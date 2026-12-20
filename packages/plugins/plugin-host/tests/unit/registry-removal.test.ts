@@ -3,6 +3,19 @@ import { pluginRemoval } from '../../daemon/lib/registry/removal.ts';
 import { registryRig } from './registry-support.ts';
 import { files } from './support.ts';
 
+test('forgetting an interrupted install with no folder clears only its origin and can restore that marker', async () => {
+  const rig = registryRig();
+  const receipt = await rig.install();
+  rig.source.folders.clear();
+  const operation = await rig.provider.prepareRemove(receipt);
+  await operation.apply();
+  expect(await rig.origins.all()).toEqual({});
+  await operation.rollback();
+  expect((await rig.origins.all()).standup).toBeDefined();
+  expect(rig.source.folders.size).toBe(0);
+  await rig.host.stop();
+});
+
 test('removal rollback restores foreign origin before its source folder becomes visible', async () => {
   const rig = registryRig();
   const receipt = await rig.install();

@@ -376,3 +376,15 @@ commits may leave an unapproved source folder. An exact retry recognizes that fo
 records the install without writing the folder again. An extra, missing or changed file still refuses.
 Nothing in that state grants code approval. Symbolic and hard links are refused. A local edit is never replaced
 unless the owner chooses Replace my edits in the held registry review; later edits invalidate it.
+
+A separate private origin file records only plugin id, publisher, item, version and digest before source lands.
+It also precedes source restored by a failed uninstall. Editing a downloaded plugin keeps that origin. Every
+removal road clears it; startup clears an origin only when both source and approval are absent. Registry receipts
+are checked against this live ownership record. Removing in Settings › Plugins leaves a receipt marked “Removed
+in Settings › Plugins”; uninstalling that receipt only forgets it and never touches a replacement local folder,
+even one with identical bytes. Approval, adoption and removal share a per-plugin turn.
+
+A conflicting folder during a swap keeps the original backup and refuses recovery instead of discarding it.
+The backup is discarded only after the staged replacement is proven to have landed. Removal captures and
+validates its source before runtime or approval cleanup, and deletes that captured folder; a new save at the
+original name stays intact. Staging paths and backups must be plain directories, with the same strict file reader.

@@ -11,6 +11,7 @@ test('a receipt cannot remove a same-byte local plugin recreated after Settings 
   const original = rig.source.folders.get('standup')!;
   await rig.host.remove('standup');
   expect(await rig.provider.status!(receipt)).toBe('removed');
+  await expect(rig.provider.prepare({ part: partOf(), target, previous: receipt })).rejects.toThrow('does not own');
   rig.source.folders.set('standup', original);
   await rig.host.scan();
   await rig.host.approve('standup', (await rig.host.view('standup')).pending!.hash);
@@ -46,6 +47,23 @@ test('origin is durable before source exposure and disappears on first-install r
   expect((await rig.origins.all()).standup).toBeDefined();
   await rig.host.remove('standup');
   expect(await rig.origins.all()).toEqual({});
+  await rig.host.stop();
+});
+
+test('only the matching interrupted install can adopt a marked folder, and a changed origin invalidates preview', async () => {
+  const rig = registryRig();
+  await rig.install();
+  const retry = await rig.provider.prepare({ part: partOf(), target, previous: undefined });
+  await expect(
+    retry.apply({
+      provenance: { ...provenance, itemId: `itm_${'B'.repeat(22)}` },
+      bindings: {},
+      governance: undefined,
+    }),
+  ).rejects.toThrow('different registry item');
+  const origin = (await rig.origins.all()).standup!;
+  await rig.origins.set({ ...origin, publisher: 'Another publisher' });
+  await expect(retry.apply({ provenance, bindings: {}, governance: undefined })).rejects.toThrow('does not own');
   await rig.host.stop();
 });
 

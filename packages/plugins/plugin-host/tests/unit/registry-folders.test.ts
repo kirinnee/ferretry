@@ -54,6 +54,25 @@ const wrapper = (root: RootHandle, overrides: Partial<RootHandle>): RootHandle =
   });
 
 describe('whole-folder registry writes through the fenced root', () => {
+  test('a save during capture is preserved and refuses the replacement', async () => {
+    const { root, host } = await memoryRoot();
+    const source = new RootSourceFolders(root);
+    const original = files({ 'manifest.ts': 'original' });
+    await source.create('standup', original);
+    const saving = wrapper(root, {
+      rename: async (from, to) => {
+        await root.rename(from, to);
+        if (String(to).endsWith('/before'))
+          await root.writeText(fenced(root, '.registry-stage/standup/before/manifest.ts'), 'saved during capture');
+      },
+    });
+    const store = new RootPluginInstallFolders(saving, sha256);
+    await expect(store.replace('standup', await hashOf(original), files({ 'manifest.ts': 'new' }))).rejects.toThrow(
+      'changed while it was captured',
+    );
+    expect(await store.read('standup')).toEqual(files({ 'manifest.ts': 'saved during capture' }));
+    await host.stop();
+  });
   test('a conflicting destination preserves the original backup through failure and recovery', async () => {
     const { root, host } = await memoryRoot();
     const source = new RootSourceFolders(root);
