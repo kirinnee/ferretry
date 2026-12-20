@@ -553,15 +553,16 @@ export function createTailMirror(deps: TailMirrorDeps): TailMirror {
         // Retirement has one owner (retireGone); a pending parked read is still a detach duty.
         if (!finished(detached) || named.has(ferret)) detaches.push(sendDetach(link, ferret, detached));
       }
-      await Promise.all(detaches);
-      if (current !== link) return false;
       // A ferret whose log did not answer is neither empty nor lost: the link is not whole, and the resume is asked again.
       if (unreadable.length === 0) resumeFailures = 0;
       else retryResume(link);
-      const whole = await forEach(
-        [...ferrets].filter(([ferret]) => !skipped.has(ferret)),
-        ([ferret, entry]) => converge(link, ferret, entry, heads.get(ferret)),
-      );
+      const [whole] = await Promise.all([
+        forEach(
+          [...ferrets].filter(([ferret]) => !skipped.has(ferret)),
+          ([ferret, entry]) => converge(link, ferret, entry, heads.get(ferret)),
+        ),
+        Promise.all(detaches),
+      ]);
       return whole && unreadable.length === 0 && current === link && [...gone.values()].every(finished);
     } finally {
       snapshots.delete(asked);

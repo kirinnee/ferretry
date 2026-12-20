@@ -115,6 +115,44 @@ const turns = async (n = 8): Promise<void> => {
   for (let i = 0; i < n; i += 1) await settle();
 };
 
+test('a reconnect catches up healthy windows while another detach is unanswered', async () => {
+  const { mirror } = make();
+  const log = logs({ oak: 1, elm: 1 });
+  await mirror.link(
+    fakePeer({
+      'tails.resume': resumed(
+        heads([
+          ['oak', 1],
+          ['elm', 1],
+        ]),
+      ),
+      'tails.read': log.read,
+    }).peer,
+  );
+  mirror.unlink();
+  await mirror.detach('oak');
+  log.head.elm = 2;
+  const gate = Promise.withResolvers<BusResult<unknown>>();
+  const linking = mirror.link(
+    fakePeer({
+      'tails.resume': resumed(
+        heads([
+          ['oak', 1],
+          ['elm', 2],
+        ]),
+      ),
+      'tails.detach': () => gate.promise,
+      'tails.read': log.read,
+    }).peer,
+  );
+  await turns();
+  const healthy = mirror.view('elm')?.head();
+  gate.resolve(okay({ epoch: 1, seq: 1 }));
+  await linking;
+  mirror.unlink();
+  expect(healthy).toEqual({ epoch: 1, seq: 2 });
+});
+
 describe('the tail mirror: linking', () => {
   test('the live stream is opened BEFORE the host is asked what it holds, then each ferret is caught up from the log', async () => {
     const { mirror } = make();
