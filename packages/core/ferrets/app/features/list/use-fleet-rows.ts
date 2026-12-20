@@ -17,7 +17,7 @@ import { useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 import { FerretSummarySchema, type ListedFerret, listedOf } from '../../../contract/index.ts';
 import { type FleetRead, holdsEveryLive, readFleet, stableRows } from './fleet-rows.ts';
 
-export const FLEET_OBJECT = 'fleet:rows';
+const FLEET_OBJECT = 'fleet:rows';
 
 /** The most ferrets outside the window the list follows one by one. */
 export const MAX_EXTRA = 8;

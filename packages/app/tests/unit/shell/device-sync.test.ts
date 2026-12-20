@@ -127,7 +127,7 @@ test('the browser ports: a sealed IndexedDB cache when there is a vault, memory 
     removeEventListener: (name: string) => listeners.delete(name),
   };
   const page = {
-    document: doc,
+    document: doc as never,
     addEventListener: ((name: string, run: () => void) => listeners.set(name, run)) as never,
     removeEventListener: ((name: string) => listeners.delete(name)) as never,
   };
