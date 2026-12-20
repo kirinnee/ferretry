@@ -174,6 +174,11 @@ const screencasts = new Map<string, CDPSession>();
 const heldFrames = new Map<number, HeldFrame>();
 const castEpochs = new Map<string, number>();
 const framesInFlight = new Set<string>();
+/** The newest frame each cast's one-at-a-time rule dropped (already acknowledged), looked at once the frame in flight is done. */
+const flightWaiting = new Map<
+  string,
+  { readonly event: CaptureFrameEvent; readonly session: CDPSession; readonly page: Page }
+>();
 const castListeners = new Map<string, (event: CaptureFrameEvent) => void>();
 const rearm = new CastRearm({
   restart: async (page, id) => await startScreencast(page, viewports.get(id) ?? DEFAULT_VIEWPORT),
@@ -1069,6 +1074,8 @@ function deliver(
   const flight = `${id}:${String(epoch)}`;
   if (framesInFlight.has(flight)) {
     if (!acknowledged) acknowledge(session, event);
+    // Dropped, but not forgotten: a still page sends no later frame, so the newest one dropped here is looked at when the flight lands.
+    flightWaiting.set(flight, { event, session, page });
     return;
   }
   framesInFlight.add(flight);
@@ -1078,7 +1085,13 @@ function deliver(
       if (!acknowledged) acknowledge(session, event);
       rearm.withheld(page, id, epoch);
     })
-    .finally(() => framesInFlight.delete(flight));
+    .finally(() => {
+      framesInFlight.delete(flight);
+      const next = flightWaiting.get(flight);
+      flightWaiting.delete(flight);
+      if (next !== undefined && castEpochs.get(id) === epoch && screencasts.get(id) === next.session)
+        deliver(next.event, next.session, next.page, epoch, true);
+    });
 }
 
 async function stopScreencast(id: string): Promise<void> {
