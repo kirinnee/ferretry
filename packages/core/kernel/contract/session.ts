@@ -18,7 +18,7 @@ export type Protocol = typeof PROTOCOL;
  */
 export interface SessionPrincipal {
   readonly kind: 'device' | 'member' | 'link';
-  /** For a Catalogs member session: the member KEY id (SessionMember.keyId), for per-key tracking, unlock and revoke. */
+  /** For a Registry member session: the member KEY id (SessionMember.keyId), for per-key tracking, unlock and revoke. */
   readonly holder: HolderId;
   readonly session: SessionId;
   /** The access lease (15 min from proof, renewed; R241). */
@@ -157,14 +157,14 @@ export interface SignedTunnelSignature {
   readonly signature: string;
 }
 
-/** A shared-catalog document to sign (docs/catalogs.md): its kind and its canonical (RFC 8785) JSON bytes. */
-export interface CatalogSignRequest {
+/** A shared-registry document to sign (docs/registry.md): its kind and its canonical (RFC 8785) JSON bytes. */
+export interface RegistrySignRequest {
   readonly kind: 'manifest' | 'versions' | 'link' | 'plugin-list';
   readonly canonical: Uint8Array;
 }
 
-/** A catalog signature, in its wire spelling (today's `spki` / `sig`). */
-export interface SignedCatalogSignature {
+/** A registry signature, in its wire spelling (today's `spki` / `sig`). */
+export interface SignedRegistrySignature {
   readonly daemonId: string;
   /** The identity's Ed25519 SubjectPublicKeyInfo, base64url. */
   readonly publicKey: string;
@@ -173,7 +173,7 @@ export interface SignedCatalogSignature {
 }
 
 /**
- * A link-store request to sign (Catalogs): the store's host, its challenge nonce (32 bytes) and the request body as
+ * A link-store request to sign (Registry): the store's host, its challenge nonce (32 bytes) and the request body as
  * canonical JSON text (UTF-8): `{ request: 'upload' | 'delete' | 'status', … }`, only the fields the action signs.
  * The kernel parses and checks it, builds the one transcript for that action itself and signs it; the caller never
  * supplies bytes to sign.
@@ -247,8 +247,8 @@ export interface IdentitySigner {
   sign(request: RelayClaimRequest): Promise<SignedRelayClaim>;
   /** `ferretry-tunnel-{provision,release}-v1` ‖ LP(protocol) ‖ LP(daemonId) ‖ LP(host) ‖ LP(nonce) ‖ LP(port|""). */
   signTunnel(request: TunnelSignRequest): Promise<SignedTunnelSignature>;
-  /** `ferretry-catalog-{manifest,versions,link}-v1` ‖ 0x00 ‖ SHA-256(canonical): today's catalog signatures. */
-  signCatalog(request: CatalogSignRequest): Promise<SignedCatalogSignature>;
+  /** `ferretry-catalog-{manifest,versions,link}-v1` ‖ 0x00 ‖ SHA-256(canonical): today's registry signatures. */
+  signRegistry(request: RegistrySignRequest): Promise<SignedRegistrySignature>;
   /** `ferretry-link-store-{upload,delete,status}-v1` ‖ LP(protocol) ‖ LP(daemonId) ‖ LP(host) ‖ LP(nonce) ‖ the action's fields. */
   signLinkStoreRequest(request: LinkStoreSignRequest): Promise<SignedLinkStoreSignature>;
   /** LP(`ferretry-secret-import-offer-v1`) ‖ LP(v) ‖ LP(importId) ‖ LP(daemonId) ‖ LP(identityKey) ‖ LP(publicKey) ‖ LP(expiresAt). */
