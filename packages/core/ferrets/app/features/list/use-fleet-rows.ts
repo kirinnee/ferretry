@@ -12,7 +12,7 @@
  * object (`ferret:<id>`), at most {@link MAX_EXTRA}.
  */
 
-import type { DeviceSync, LinkState, ObjectView } from '@ferretry/app';
+import type { DeviceSync, ObjectView } from '@ferretry/app';
 import { useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 import { FerretSummarySchema, type ListedFerret, listedOf } from '../../../contract/index.ts';
 import { type FleetRead, holdsEveryLive, readFleet, stableRows } from './fleet-rows.ts';
@@ -66,6 +66,8 @@ function extrasOf(views: readonly (ObjectView | undefined)[]): readonly ListedFe
   });
 }
 
+type LinkState = ReturnType<DeviceSync['store']['link']>;
+
 /** Where the machine's stream stands (`locked`: it wants its unlock first), for the lines a list draws whatever it shows. */
 export function useLinkState(sync: DeviceSync | undefined): LinkState {
   const subscribe = useSubscribe(sync);
@@ -77,7 +79,6 @@ export function useLinkState(sync: DeviceSync | undefined): LinkState {
 }
 
 export function useFleetRows(sync: DeviceSync | undefined, enabled: boolean, wanted: readonly string[]): FleetState {
-  const subscribe = useSubscribe(sync);
   const wantedKey = wanted.join('\n');
   const [fleet] = useViews(enabled ? sync : undefined, [FLEET_OBJECT]);
   const drawn = useRef<readonly ListedFerret[]>([]);

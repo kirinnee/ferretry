@@ -112,7 +112,9 @@ describe('the ferret list over Device Sync', () => {
         tab.on('pageerror', error => problems.push(error.message));
         try {
           await tab.goto(`${server?.url.origin ?? ''}/?theme=studio-${variant.scheme}&state=${scene.state}`);
-          await tab.waitForSelector('.fy-sbar__list', { timeout: 8_000 });
+          await tab.waitForSelector(scene.state === 'locked-empty' ? '[data-sbar-link="locked"]' : '.fy-sbar__list', {
+            timeout: 8_000,
+          });
           const text = await tab.locator('body').innerText();
           expect(await tab.locator('[data-sbar-session]').count()).toBe(scene.rows);
           for (const phrase of scene.says) expect(text).toContain(phrase);

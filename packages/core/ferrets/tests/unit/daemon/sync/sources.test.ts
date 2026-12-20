@@ -337,7 +337,12 @@ describe('a window that fills up while a device follows it', () => {
       let told = fleet.length;
       // One change every 25 ms for a second: forty ticks.
       for (let step = 0; step < 40; step += 1) {
-        registry.put(record('f' + String(step).padStart(3, '0'), { state: 'working', title: 'task ' + step }));
+        registry.put(
+          record('f' + String(step).padStart(3, '0'), {
+            state: 'working',
+            stateAt: new Date(Date.parse(T0) + step * 1000).toISOString() as FerretRecord['stateAt'],
+          }),
+        );
         tick(25);
         if (fleet.length > told) {
           batches += 1;
