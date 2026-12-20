@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import type { RegistryPartProvider } from '../../../contract/items/parts.ts';
+import { RegistryItemSourceSchema } from '../../../contract/wire/index.ts';
 import { rig } from './support.ts';
 
 function sourceProvider() {
@@ -46,6 +47,32 @@ test('plugin publication refuses without a fresh owner authorization before writ
   await expect(subject.service.addItem(registry.id, { ...request, digest: preview.digest })).rejects.toThrow(
     'fresh passkey',
   );
+  expect((await subject.service.list()).registries[0]?.items).toEqual([]);
+});
+
+test('a tool source cannot hide plugin bytes behind the ordinary tool publication path', async () => {
+  const source = sourceProvider();
+  const subject = await rig({ parts: () => source.provider });
+  const registry = await subject.service.create({ name: 'Team' });
+  const part = (await source.provider.source!('standup')).part;
+  const input = RegistryItemSourceSchema.parse({
+    kind: 'tool',
+    name: 'greeting-tool',
+    package: {
+      source: {
+        type: 'public',
+        url: 'https://example.invalid/tool',
+        namespace: 'example/tool',
+        revision: '1',
+        signedByPerson: false,
+      },
+      pin: { digest: `sha256:${'a'.repeat(64)}`, size: 10, publishedAt: '2026-12-17T08:00:00.000Z' },
+      license: 'MIT',
+      parts: [part],
+    },
+  });
+  const request = { source: input, summary: 'A greeting tool' };
+  await expect(subject.service.previewItem(registry.id, request)).rejects.toThrow('one tool part');
   expect((await subject.service.list()).registries[0]?.items).toEqual([]);
 });
 

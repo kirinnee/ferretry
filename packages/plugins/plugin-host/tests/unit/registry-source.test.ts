@@ -129,7 +129,25 @@ test('checks relative carried modules, node and Bun builtins without running cod
   expect(source.part.kind).toBe('plugin');
   expect(sourceImports('file.ts', "import value from '\\u006eot-carried';")).toEqual(['not-carried']);
   expect(sourceImports('view.tsx', 'export const View=()=> <span />')).toEqual([]);
+  expect(sourceImports('settings.json', '{"name":"standup"}')).toEqual([]);
+  expect(sourceImports('settings.toml', 'name = "standup"')).toEqual([]);
   expect(() => sourceImports('bad.ts', 'export import ???')).toThrow('imports could not be read');
+  await rig.host.stop();
+});
+
+test('an approved binary asset leaves as exact base64 bytes with its size and digest in the review', async () => {
+  const rig = await local();
+  const bytes = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
+  const saved = new Map(rig.source.folders.get('standup'));
+  saved.set('icon.png', bytes);
+  rig.source.folders.set('standup', saved);
+  await rig.host.scan();
+  await rig.host.approve('standup', (await rig.host.view('standup')).pending!.hash);
+  const source = await rig.read();
+  expect(source.part.payload).toMatchObject({
+    files: expect.arrayContaining([{ path: 'icon.png', encoding: 'base64', content: 'iVBORw0KGgo=', size: 8 }]),
+  });
+  expect(source.review.find(entry => entry.label === 'icon.png')?.text).toContain('iVBORw0KGgo=');
   await rig.host.stop();
 });
 

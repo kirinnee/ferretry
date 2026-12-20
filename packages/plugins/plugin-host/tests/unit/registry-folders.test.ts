@@ -4,6 +4,7 @@ import { definePlugin, implementDaemon } from '@ferretry/kernel/manifest';
 import { testHost } from '@ferretry/kernel/testing';
 import { RootPluginInstallFolders } from '../../daemon/adapters/registry-folders.ts';
 import { RootSourceFolders } from '../../daemon/adapters/source-folders.ts';
+import { RootApprovedCopies } from '../../daemon/adapters/approved-copies.ts';
 import { fenced } from '../../daemon/adapters/roots.ts';
 import { files, hashOf, sha256 } from './support.ts';
 
@@ -52,6 +53,18 @@ const wrapper = (root: RootHandle, overrides: Partial<RootHandle>): RootHandle =
       return key in overrides ? Reflect.get(overrides, key) : Reflect.get(target, key);
     },
   });
+
+test('approved-copy publication uses held strict reads and refuses a named unsafe copy', async () => {
+  const { root, host } = await memoryRoot();
+  const copies = new RootApprovedCopies(root);
+  const original = files({ 'manifest.ts': 'source' });
+  await new RootSourceFolders(root).create('plugins/standup/hash', original);
+  expect(await copies.read('standup', 'hash', { strict: true })).toEqual(original);
+  expect(await copies.read('standup', 'missing', { strict: true })).toBeUndefined();
+  const unsafe = wrapper(root, { openBytes: undefined });
+  await expect(new RootApprovedCopies(unsafe).read('standup', 'hash', { strict: true })).rejects.toThrow('held');
+  await host.stop();
+});
 
 describe('whole-folder registry writes through the fenced root', () => {
   test.each(['install', 'recover'])(
