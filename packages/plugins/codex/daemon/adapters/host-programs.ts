@@ -24,9 +24,10 @@ export class HostPrograms implements ExecutableResolverPort {
   }
 
   /** One finished command's trimmed standard output when it exited 0, else `undefined`. */
-  async #answer(program: string, args: readonly string[]): Promise<string | undefined> {
+  async #answer(program: string, args: readonly string[], signal?: AbortSignal): Promise<string | undefined> {
+    if (signal?.aborted) return undefined;
     try {
-      const result = await this.#spawn.run(program, args, { timeout: FACT_TIMEOUT });
+      const result = await this.#spawn.run(program, args, { timeout: FACT_TIMEOUT, signal });
       return result.exitCode === 0 ? result.stdout.trim() : undefined;
     } catch {
       return undefined;
@@ -48,20 +49,42 @@ export class HostPrograms implements ExecutableResolverPort {
     return resolved === undefined || resolved === '' ? path : resolved;
   }
 
+  /** The file reached now, including replacement in place. No file content is opened. */
+  async executableIdentity(path: string, signal?: AbortSignal): Promise<string | undefined> {
+    const [resolved, platform] = await Promise.all([this.#answer('realpath', [path], signal), this.platform(signal)]);
+    if (
+      signal?.aborted ||
+      resolved === undefined ||
+      !resolved.startsWith('/') ||
+      !['darwin', 'linux'].includes(platform)
+    )
+      return undefined;
+    const metadata = await this.#answer(
+      'stat',
+      platform === 'darwin' ? ['-f', '%d:%i:%z:%Fm:%Fc', resolved] : ['-c', '%d:%i:%s:%y:%z', resolved],
+      signal,
+    );
+    const stamp =
+      platform === 'darwin'
+        ? /^\d+:\d+:\d+:\d+(?:\.\d+)?:\d+(?:\.\d+)?$/u
+        : /^\d+:\d+:\d+:\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d+ [+-]\d{4}:\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d+ [+-]\d{4}$/u;
+    return metadata !== undefined && stamp.test(metadata) ? JSON.stringify([resolved, metadata]) : undefined;
+  }
+
   /** A link's target, or `undefined` when the path is not a link (or is not there). */
   async readLink(path: string): Promise<string | undefined> {
     const target = await this.#answer('readlink', [path]);
     return target === undefined || target === '' ? undefined : target;
   }
 
-  async environment(name: EnvironmentName): Promise<string | undefined> {
-    const value = await this.#answer('printenv', [name]);
+  async environment(name: EnvironmentName, signal?: AbortSignal): Promise<string | undefined> {
+    const value = await this.#answer('printenv', [name], signal);
     return value === undefined || value === '' ? undefined : value;
   }
 
   /** `darwin`, `linux`, or the lower-cased kernel name. */
-  async platform(): Promise<string> {
-    return ((await this.#answer('uname', ['-s'])) ?? 'linux').toLowerCase();
+  async platform(signal?: AbortSignal): Promise<string> {
+    return ((await this.#answer('uname', ['-s'], signal)) ?? 'linux').toLowerCase();
   }
 
   /** `nix profile list --json`, parsed; `undefined` without Nix or when it did not answer. */

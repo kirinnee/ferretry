@@ -1,9 +1,9 @@
+import { harnessFrom } from '../lib/harnesses.ts';
 import { milliseconds } from '@ferretry/std';
 import {
   COMPACTION_HISTORY_KEY,
   CompactionHistoryHook,
   type FerretId,
-  Harnesses,
   REPLY_DRAFTS_KEY,
   ReplyDraftsHook,
 } from '../../contract/index.ts';
@@ -28,8 +28,7 @@ function register(f: FerretsContext): FeatureContribution | undefined {
     // `?draft=1`: the ferret's harness, by the key the registry holds for it (as the transcript reader resolves it).
     harness: ferret => {
       const key = registry.get(ferret)?.harness;
-      const found = key === undefined ? 'unavailable' : hooks.provider(Harnesses, key);
-      return found === 'unavailable' ? undefined : found;
+      return key === undefined ? undefined : harnessFrom(hooks, key);
     },
     // The Live replies plugin's source while it is on; off, nothing provides it and no draft frame ever goes out.
     drafts: () => {

@@ -143,7 +143,7 @@ export const OUTSIDE_THE_KERNEL: readonly { readonly pkg: string; readonly folde
       reason:
         'the worker program (fyw), its own process on another machine, outside any kernel: it registers with a daemon over a relay, keeps its key in one 0600 file and reads its own clock',
     },
-    { pkg: 'catalogs', folder: 'worker/', reason: 'the standalone Cloudflare catalog Worker, deployed on its own' },
+    { pkg: 'registry', folder: 'worker/', reason: 'the standalone Cloudflare catalog Worker, deployed on its own' },
     {
       pkg: 'logins',
       folder: 'scripts/publish-model-catalog.ts',
@@ -266,16 +266,16 @@ export const OUTSIDE_THE_KERNEL: readonly { readonly pkg: string; readonly folde
         'fy at the person terminal writes the screenshot to the file the person named, a path outside every declared root; the file holds only the picture bytes the daemon sent (owner-ruled gap: the CLI half has no file-write port)',
     },
     {
-      pkg: 'catalogs',
+      pkg: 'registry',
       folder: 'cli/adapters/export-file.ts',
       reason:
-        'fy at the person terminal writes the signed catalog file to the path the person named, outside every declared root: create-exclusive, or a temp file renamed over, a symbolic link refused; the file holds only what the daemon signed (v4 FileCatalogWriter; same owner-ruled gap as the Browsers screenshot: the CLI half has no file-write port)',
+        'fy at the person terminal writes the signed catalog file to the path the person named, outside every declared root: create-exclusive, or a temp file renamed over, a symbolic link refused; the file holds only what the daemon signed (v4 FileRegistryWriter; same owner-ruled gap as the Browsers screenshot: the CLI half has no file-write port)',
     },
     {
       pkg: 'tools',
       folder: 'cli/adapters/disk-package-folder.ts',
       reason:
-        'fy at the person terminal reads the package folder the person named (tool.yaml and its skill folder, a path outside every declared root) to send it to the daemon: lstat, a directory listing and text reads only; a link, a file past the skill size bounds or a depth past 8 is refused, nothing is written (Registry 4a; same owner-ruled gap as the Catalogs export: the CLI half has no directory-read port)',
+        'fy at the person terminal reads the package folder the person named (tool.yaml and its skill folder, a path outside every declared root) to send it to the daemon: lstat, a directory listing and text reads only; a link, a file past the skill size bounds or a depth past 8 is refused, nothing is written (Registry 4a; same owner-ruled gap as the Registry export: the CLI half has no directory-read port)',
     },
     {
       pkg: 'git-accounts',

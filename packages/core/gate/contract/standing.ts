@@ -196,12 +196,12 @@ export type ClaimStoredProof = <A extends StoredProofStepUpAct>(
 
 // ─── member standing ──────────────────────────────────────────────────────────────────────────────────────────────
 
-/** A member as its provider answers for it right now (Catalogs' `credentials:member`). */
+/** A member as its provider answers for it right now (Registry' `credentials:member`). */
 export interface MemberHolderStanding {
   readonly kind: 'member';
   readonly holder: HolderId;
-  /** The catalogs shared with this member (ids). A `catalog: 'path'` route re-reads it per request (R617). */
-  readonly catalogs: readonly string[];
+  /** The registries shared with this member (ids). A `registry: 'path'` route re-reads it per request (R617). */
+  readonly registries: readonly string[];
   readonly unlockedUntil?: Instant;
 }
 

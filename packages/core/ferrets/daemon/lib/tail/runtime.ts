@@ -82,10 +82,9 @@ function withSource(
 ): Checkpoint['sources'] {
   // A pane or protocol source keeps its place (only the order of transcript files means anything), so a look never reorders the saved envelope.
   const placed = !isTranscriptKey(key) && key in sources;
-  const moved = placed
-    ? Object.entries(sources).map(([held, entry]) => (held === key ? [held, value] : [held, entry]))
-    : Object.entries(sources).filter(([held]) => held !== key);
-  if (!placed) moved.push([key, value]);
+  const moved: [string, Checkpoint['sources'][string]][] = placed
+    ? Object.entries({ ...sources, [key]: value })
+    : [...Object.entries(sources).filter(([held]) => held !== key), [key, value]];
   const kept = new Set(
     moved
       .map(([held]) => held)

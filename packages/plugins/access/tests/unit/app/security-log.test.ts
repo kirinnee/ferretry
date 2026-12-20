@@ -60,29 +60,31 @@ describe('security log words', () => {
     expect(AUDIT_EVENT_WORDS['device.paired']).toBe('A device was paired');
     expect(AUDIT_EVENT_WORDS['step-up.failed']).toBe('Passkey confirmation failed');
     expect(AUDIT_EVENT_WORDS['step-up.succeeded']).toBe('Passkey confirmation passed');
-    expect(AUDIT_EVENT_WORDS['catalog.share.minted']).toBe('A catalog share code was made');
-    expect(AUDIT_EVENT_WORDS['catalog.share.ended']).toBe('A catalog share code was ended');
-    expect(AUDIT_EVENT_WORDS['catalog.member.revoked']).toBe('A person who reads shared catalogs was removed');
-    expect(AUDIT_EVENT_WORDS['catalog.member.key-removed']).toBe(
-      'One browser of a person who reads shared catalogs was removed',
+    expect(AUDIT_EVENT_WORDS['registry.share.minted']).toBe('A registry share code was made');
+    expect(AUDIT_EVENT_WORDS['registry.share.ended']).toBe('A registry share code was ended');
+    expect(AUDIT_EVENT_WORDS['registry.member.revoked']).toBe('A person who reads shared registries was removed');
+    expect(AUDIT_EVENT_WORDS['registry.member.key-removed']).toBe(
+      'One browser of a person who reads shared registries was removed',
     );
-    expect(AUDIT_EVENT_WORDS['catalog.member.catalog-removed']).toBe('A shared catalog was taken away from a person');
-    expect(AUDIT_EVENT_WORDS['catalog.share.cross-member']).toBe(
+    expect(AUDIT_EVENT_WORDS['registry.member.registry-removed']).toBe(
+      'A shared registry was taken away from a person',
+    );
+    expect(AUDIT_EVENT_WORDS['registry.share.cross-member']).toBe(
       "A share code made for one person was used by another person's browser",
     );
-    expect(AUDIT_EVENT_WORDS['catalog.member.join-proved']).toBe(
+    expect(AUDIT_EVENT_WORDS['registry.member.join-proved']).toBe(
       'A new browser joined a person after one of their passkeys proved it',
     );
-    expect(AUDIT_EVENT_WORDS['catalog.member.join-proof-refused']).toBe(
+    expect(AUDIT_EVENT_WORDS['registry.member.join-proof-refused']).toBe(
       "A browser was turned away because it could not prove the person's passkey",
     );
-    expect(AUDIT_EVENT_WORDS['catalog.member.new-passkey-used']).toBe(
+    expect(AUDIT_EVENT_WORDS['registry.member.new-passkey-used']).toBe(
       'A browser joined a person on an invite approved for a new passkey',
     );
-    expect(AUDIT_EVENT_WORDS['catalog.share.new-passkey-marked']).toBe(
+    expect(AUDIT_EVENT_WORDS['registry.share.new-passkey-marked']).toBe(
       'An invite was approved to let a person set up a new passkey',
     );
-    expect(AUDIT_EVENT_WORDS['catalog.share.new-passkey-cleared']).toBe(
+    expect(AUDIT_EVENT_WORDS['registry.share.new-passkey-cleared']).toBe(
       'The approval for a new passkey was taken off an invite',
     );
     expect(Object.values(AUDIT_EVENT_WORDS).join(' ')).not.toContain('Password confirmation');
@@ -152,7 +154,7 @@ describe('security log words', () => {
     expect(at({ somethingNew: 'abc' })).not.toContain(':');
   });
 
-  it('words every detail key it knows, and the revoked browser key or catalogue is named, not dropped', () => {
+  it('words every detail key it knows, and the revoked browser key or registry is named, not dropped', () => {
     const at = (detail: Record<string, string | number | boolean>) =>
       auditDetailWords({
         at: ago(0),
@@ -161,8 +163,8 @@ describe('security log words', () => {
         actor: { kind: 'host' },
         detail,
       } as unknown as Parameters<typeof auditDetailWords>[0]);
-    expect(at({ catalogId: 'cat_1' })).toBe('Catalogue cat_1');
-    expect(at({ catalogId: 'catalog_abcdefghij' })).toBe('Catalogue …efghij');
+    expect(at({ registryId: 'cat_1' })).toBe('Registry cat_1');
+    expect(at({ registryId: 'registry_abcdefghij' })).toBe('Registry …efghij');
     expect(at({ carrier: 'tunnel' })).toBe('reached tunnel');
     expect(at({ count: 1 })).toBe('1 time');
     expect(at({ count: 'many' })).toBe('');
@@ -174,7 +176,7 @@ describe('security log words', () => {
     expect(at({ mode: 'dialog' })).toBe('answered a dialog');
     expect(at({ mode: 'other-mode' })).toBe('other mode');
     expect(at({ by: 'agent' })).toBe('done by an agent');
-    expect(at({ by: 'member' })).toBe('done by a person who reads shared catalogs');
+    expect(at({ by: 'member' })).toBe('done by a person who reads shared registries');
     expect(at({ proof: 'passkey-tap' })).toBe('proved with a passkey tap');
     expect(at({ clientName: 'Pixel 8' })).toBe('from “Pixel 8”');
     expect(at({ capabilities: 'terminal.configure, mystery.use,filesystem,,' })).toBe(

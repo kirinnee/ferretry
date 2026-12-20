@@ -12,7 +12,7 @@ import type { MemberHolderStanding, StoredStepUpProof } from './standing.ts';
 
 /**
  * The security-path provide hooks Gate offers (§4.13, §7.1): `credentials`, taken only by Access (`device`) and
- * Catalogs (`member`), and `step-up`, taken only by Access (`device`). Plugins answer only for the holders they
+ * Registry (`member`), and `step-up`, taken only by Access (`device`). Plugins answer only for the holders they
  * enrolled, by holder id from the kernel's principal, never by a token. The policy itself (daemon-wide grants, unlock
  * and step-up settings) is Gate's (`gate.yaml`).
  *
@@ -65,7 +65,7 @@ export const Credentials = defineHook('credentials', {
   mode: 'provide',
   key: HolderKindSchema,
   value: z.custom<CredentialProvider>(),
-  takers: ['access', 'catalogs'],
+  takers: ['access', 'registry'],
 });
 
 // ─── step-up wire shapes (Access and Accounts read these) ─────────────────────────────────────────────────────────
@@ -174,7 +174,7 @@ export interface StepUpWitness {
   rotateBy(deviceId: string): number | undefined;
 }
 
-/** Access alone answers for the step-up: Catalogs' members unlock with their own passkeys and never step up. */
+/** Access alone answers for the step-up: Registry' members unlock with their own passkeys and never step up. */
 export const StepUp = defineHook('step-up', {
   mode: 'provide',
   key: z.enum(['device']),
