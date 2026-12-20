@@ -1,0 +1,26 @@
+{
+  "name": "@ferretry/plugin-registry-mcp",
+  "version": "5.0.0",
+  "private": true,
+  "description": "The official MCP Registry as a public list in Find: read in the background, off until the person adds it",
+  "type": "module",
+  "ferretry": {
+    "id": "registry-mcp",
+    "manifest": "./manifest.ts"
+  },
+  "exports": {
+    "./contract": "./contract/index.ts",
+    "./manifest": "./manifest.ts",
+    "./daemon": "./daemon/index.ts",
+    "./app": "./app/index.ts",
+    "./cli": "./cli/index.ts"
+  },
+  "dependencies": {
+    "@ferretry/core-gate": "workspace:*",
+    "@ferretry/kernel": "workspace:*",
+    "@ferretry/plugin-registry": "workspace:*",
+    "@ferretry/std": "workspace:*",
+    "zod": "4.4.3"
+  },
+  "sideEffects": false
+}

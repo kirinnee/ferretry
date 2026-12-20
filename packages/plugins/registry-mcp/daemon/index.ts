@@ -1,0 +1,36 @@
+import { implementDaemon } from '@ferretry/kernel/manifest';
+import { milliseconds } from '@ferretry/std';
+import manifest from '../manifest.ts';
+import { MCP_REGISTRY_LIST_ID } from '../contract/index.ts';
+import { cacheStore, loadSwitch, saveSwitch } from './adapters/state.ts';
+import { McpRegistryList } from './lib/list.ts';
+import { registryMcpRoutes } from './lib/routes.ts';
+
+export default implementDaemon(manifest, {
+  build({ kernel }) {
+    // Off until the person adds it. Held in memory so Find may ask it at once; read from the file at boot.
+    let added = false;
+    const ready = loadSwitch(kernel.state).then(value => {
+      added = value;
+    });
+    const list = new McpRegistryList({
+      request: async (url, init) => await kernel.fetch.request(url, init),
+      now: () => kernel.clock.nowMs(),
+      sleep: async (ms, signal) => await kernel.clock.sleep(milliseconds(ms), signal),
+      ...cacheStore(kernel.state),
+      added: () => added,
+      userAgent: `${kernel.identity.binaries.daemon} (MCP Registry list)`,
+    });
+    return {
+      routes: registryMcpRoutes({
+        added: () => added,
+        set: async value => {
+          await ready;
+          await saveSwitch(kernel.state, value);
+          added = value;
+        },
+      }),
+      hooks: { [`registry.find-sources:${MCP_REGISTRY_LIST_ID}`]: list },
+    };
+  },
+});
