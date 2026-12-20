@@ -282,3 +282,42 @@ test('a stopped lead sends the reboot refusal to the next live lead, once across
   expect((await w.conversation.sends(ferretId('top'))).sends).toHaveLength(1);
   expect(w.ferrets.resumes).toHaveLength(0);
 });
+
+for (const hasLead of [true, false])
+  test('a definite boot launch refusal is told once across restart, live lead=' + hasLead, async () => {
+    const w = world();
+    await w.seed;
+    if (hasLead) {
+      w.ferrets.add({ id: ferretId('boss'), mode: 'auto', state: 'working' });
+      w.ferrets.add({
+        id: ferretId('dead'),
+        parent: ferretId('boss'),
+        mode: 'auto',
+        runtime: 'work-wrapper',
+        state: 'stopped',
+        stateAt: at,
+        cause: { kind: 'terminal_gone' },
+      });
+    }
+    let attempts = 0;
+    w.ferrets.resume = async () => {
+      attempts++;
+      return { ok: false, error: { code: 'failed', reason: 'its work folder is missing' } };
+    };
+    await w.mount().run(false);
+    await Bun.sleep(20);
+    await w.mount().run(false);
+    await Bun.sleep(20);
+    expect(attempts).toBe(1);
+    if (hasLead) {
+      const sent = (await w.conversation.sends(ferretId('boss'))).sends;
+      expect(sent).toHaveLength(1);
+      expect(sent[0]?.message).toContain('machine restarted');
+      expect(sent[0]?.message).toContain('its work folder is missing');
+      expect(sent[0]?.message).toContain('fy resume dead');
+    } else {
+      const open = (await w.asks.find({ state: ['open'] })).rows;
+      expect(open).toHaveLength(1);
+      expect(JSON.stringify(open)).toContain('its work folder is missing');
+    }
+  });
