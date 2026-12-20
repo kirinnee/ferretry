@@ -1,7 +1,7 @@
 import type { RemoteProcess } from '@ferretry/plugin-remotes/contract';
 import { BrowserControlError } from './control/index.ts';
 
-/** Daemon-only retirement. The worker holds no policy, generation, acknowledgment or state between launches. */
+/** Daemon-only retirement. The worker holds no policy or acknowledgment state between launches. */
 export class RemoteLaunches {
   private revision = 0;
   private readonly running = new Map<string, { process: RemoteProcess; inherited: boolean }>();
@@ -14,7 +14,12 @@ export class RemoteLaunches {
 
   async run<T>(
     identity: string,
-    work: (ticket: { inherit(): void; valid(): boolean; record(process: RemoteProcess): Promise<void> }) => Promise<T>,
+    work: (ticket: {
+      inherit(): void;
+      valid(): boolean;
+      track(process: RemoteProcess): void;
+      record(process: RemoteProcess): Promise<void>;
+    }) => Promise<T>,
   ): Promise<T> {
     const before = this.starts.get(identity) ?? Promise.resolve();
     const start = before
@@ -28,17 +33,21 @@ export class RemoteLaunches {
         const revision = this.revision;
         let inherited = false;
         const valid = (): boolean => !inherited || revision === this.revision;
+        const track = (process: RemoteProcess): void => {
+          const entry = { process, inherited };
+          this.running.set(identity, entry);
+          void process.ended.then(() => {
+            if (this.running.get(identity) === entry) this.running.delete(identity);
+          });
+        };
         return await work({
           inherit: () => {
             inherited = true;
           },
           valid,
+          track,
           record: async process => {
-            const entry = { process, inherited };
-            this.running.set(identity, entry);
-            void process.ended.then(() => {
-              if (this.running.get(identity) === entry) this.running.delete(identity);
-            });
+            track(process);
             if (!valid()) {
               process.close();
               await process.ended;

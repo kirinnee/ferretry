@@ -72,6 +72,8 @@ export function serveBrowserChannels(ports: BrowserDriverPorts, pipe: ByteLink):
       running.set(frame.ch, child);
       frames.send({ t: 'opened', ch: frame.ch });
       child.write(`${frame.launch}\n`);
+      // The asynchronous output loop must not retain the secret-bearing launch document.
+      frame.launch = '';
       // Its last words are carried before its end is told: an end that overtook them would drop what the browser said last.
       void (async () => {
         try {

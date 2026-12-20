@@ -30,6 +30,7 @@ interface Pending {
 interface Live {
   readonly output: ReadableStreamDefaultController<Uint8Array>;
   readonly ended: (end: RemoteEnd) => void;
+  closing: boolean;
 }
 
 /**
@@ -40,6 +41,7 @@ class LinkChannels {
   readonly #frames: FrameLink<WorkerFrame, HostFrame>;
   readonly #pending = new Map<number, Pending>();
   readonly #live = new Map<number, Live>();
+  readonly #processes = new Map<number, RemoteProcess>();
   #next = 1;
   #over = false;
 
@@ -67,7 +69,7 @@ class LinkChannels {
   }
 
   get count(): number {
-    return this.#pending.size + this.#live.size;
+    return this.#live.size;
   }
 
   async open(
@@ -75,6 +77,7 @@ class LinkChannels {
     launch: string,
     before?: RemoteOpenOptions['before'],
     valid?: () => boolean,
+    started?: RemoteOpenOptions['started'],
   ): Promise<RemoteOpen> {
     const name = this.worker.name;
     if (!this.worker.capabilities.includes(kind))
@@ -100,6 +103,13 @@ class LinkChannels {
         sentence: 'The browser proxy choice changed; start the browser again from Settings › Proxies.',
       };
     const ch = this.#next++;
+    const process = this.#adopt(ch);
+    try {
+      started?.(process);
+    } catch {
+      this.#finish(ch, this.#live.get(ch)!, { code: null, sentence: 'The launch could not be tracked safely.' });
+      return { ok: false, sentence: 'The browser launch could not be tracked safely.' };
+    }
     return await new Promise<RemoteOpen>(resolve => {
       const cancel = this.clock.after(milliseconds(OPEN_DEADLINE_MS), () => {
         this.#pending.delete(ch);
@@ -110,6 +120,7 @@ class LinkChannels {
       if (!this.#over && this.#frames.send({ t: 'open', ch, kind, launch })) return;
       cancel();
       this.#pending.delete(ch);
+      this.#finish(ch, this.#live.get(ch)!, { code: null, sentence: 'The machine is offline.' });
       resolve({ ok: false, sentence: `The machine "${name}" is offline.` });
     });
   }
@@ -117,11 +128,19 @@ class LinkChannels {
   #hear(frame: WorkerFrame): void {
     const pending = this.#pending.get(frame.ch);
     if (frame.t === 'opened' || frame.t === 'refused') {
-      if (pending === undefined) return;
+      if (pending === undefined) {
+        const live = this.#live.get(frame.ch);
+        if (frame.t === 'refused' && live !== undefined)
+          this.#finish(frame.ch, live, { code: null, sentence: frame.sentence });
+        return;
+      }
       pending.cancel();
       this.#pending.delete(frame.ch);
-      if (frame.t === 'refused') pending.done({ ok: false, sentence: frame.sentence });
-      else pending.done({ ok: true, process: this.#adopt(frame.ch) });
+      if (frame.t === 'refused') {
+        const live = this.#live.get(frame.ch);
+        if (live !== undefined) this.#finish(frame.ch, live, { code: null, sentence: frame.sentence });
+        pending.done({ ok: false, sentence: frame.sentence });
+      } else pending.done({ ok: true, process: this.#adopt(frame.ch) });
       return;
     }
     if (pending !== undefined) {
@@ -129,6 +148,12 @@ class LinkChannels {
       if (frame.t !== 'ended') return;
       pending.cancel();
       this.#pending.delete(frame.ch);
+      const live = this.#live.get(frame.ch);
+      if (live !== undefined)
+        this.#finish(frame.ch, live, {
+          code: frame.code,
+          sentence: frame.sentence ?? 'The process ended before answering.',
+        });
       pending.done({ ok: false, sentence: frame.sentence ?? `The machine "${this.worker.name}" could not start it.` });
       return;
     }
@@ -143,6 +168,8 @@ class LinkChannels {
   }
 
   #adopt(ch: number): RemoteProcess {
+    const existing = this.#processes.get(ch);
+    if (existing !== undefined) return existing;
     let output!: ReadableStreamDefaultController<Uint8Array>;
     let ended!: (end: RemoteEnd) => void;
     const stream = new ReadableStream<Uint8Array>({
@@ -153,8 +180,8 @@ class LinkChannels {
     const settled = new Promise<RemoteEnd>(resolve => {
       ended = resolve;
     });
-    this.#live.set(ch, { output, ended });
-    return {
+    this.#live.set(ch, { output, ended, closing: false });
+    const process: RemoteProcess = {
       output: stream,
       ended: settled,
       write: text => {
@@ -162,14 +189,21 @@ class LinkChannels {
         for (const chunk of chunksOf(text)) this.#frames.send({ t: 'data', ch, text: chunk });
       },
       close: () => {
-        if (this.#live.has(ch)) this.#frames.send({ t: 'close', ch });
+        const live = this.#live.get(ch);
+        if (live !== undefined && !live.closing) {
+          live.closing = true;
+          this.#frames.send({ t: 'close', ch });
+        }
       },
     };
+    this.#processes.set(ch, process);
+    return process;
   }
 
   #finish(ch: number, live: Live, end: RemoteEnd): void {
-    if (this.#live.get(ch) !== live) return;
+    if (live === undefined || this.#live.get(ch) !== live) return;
     this.#live.delete(ch);
+    this.#processes.delete(ch);
     try {
       live.output.close();
     } catch {
@@ -231,7 +265,7 @@ export class RemoteChannels {
         ok: false,
         sentence: `Two workers call themselves "${machine}". Rename one (FYW_NAME), then try again.`,
       };
-    return await only.open(kind, launch, options.before, options.valid);
+    return await only.open(kind, launch, options.before, options.valid, options.started);
   }
 
   /** The links whose device id is exactly `machine`. */

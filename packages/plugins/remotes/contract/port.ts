@@ -45,6 +45,8 @@ export interface RemoteOpenOptions {
   readonly before?: (worker: string) => Promise<void>;
   /** Synchronous final admission check after auditing, immediately before sending launch bytes. */
   readonly valid?: () => boolean;
+  /** Tracks the process before open bytes leave, so a policy change can stop even an unanswered launch. */
+  readonly started?: (process: RemoteProcess) => void;
 }
 
 /** One worker whose link is up, with the way to talk to it. The id is the device id the session proved. */

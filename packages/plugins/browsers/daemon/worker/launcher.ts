@@ -408,6 +408,7 @@ export class NodeSessionBrowserLauncher implements BrowserSessionLauncher {
         );
       const opened = await remote(machine, JSON.stringify(launch), {
         valid,
+        started: process => ticket.track(process),
         ...(proxy?.credentials === undefined || audit === undefined
           ? {}
           : {

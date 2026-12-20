@@ -64,3 +64,34 @@ describe('daemon remote browser retirement', () => {
     await expect(launch).rejects.toThrow('changed during this launch');
   });
 });
+
+test('retiring a launch before its open acknowledgment closes it immediately and keeps the identity until exit', async () => {
+  // Arrange
+  const subject = new RemoteLaunches();
+  const program = process();
+  const queued = Promise.withResolvers<void>();
+  const ack = Promise.withResolvers<void>();
+  const first = subject.run('agent', async ticket => {
+    ticket.inherit();
+    ticket.track(program.running);
+    queued.resolve();
+    await ack.promise;
+    await ticket.record(program.running);
+  });
+  // Act
+  await queued.promise;
+  subject.changed();
+  expect(program.closed()).toBe(1);
+  let replaced = false;
+  const next = subject.run('agent', async () => {
+    replaced = true;
+  });
+  ack.resolve();
+  for (let i = 0; i < 5; i++) await Promise.resolve();
+  // Assert
+  expect(replaced).toBe(false);
+  program.end();
+  await expect(first).rejects.toThrow('changed during this launch');
+  await next;
+  expect(replaced).toBe(true);
+});
