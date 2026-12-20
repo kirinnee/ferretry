@@ -32,4 +32,35 @@ describe('the notice for a send that could not be proven', () => {
       /\(ferret ended\) after 1 attempt\(s\)/u,
     );
   });
+  test('a returned send gives back its own verified words, cut at 2,000 characters without splitting a pair', () => {
+    const message = `${'a'.repeat(1_999)}😀 and more`;
+    const notice = sendFailureNotice(
+      'hadi',
+      record({ fate: 'timed_out', unaccountedReason: 'not_delivered', messageComplete: true, message }),
+      'fy',
+    );
+    expect(notice).toContain(
+      `Returned message:\n${'a'.repeat(1_999)}\n[Shortened to 2,000 characters; the original is kept.]`,
+    );
+    expect(
+      sendFailureNotice('hadi', record({ fate: 'timed_out', messageComplete: true, message: 'short' }), 'fy'),
+    ).toMatch(/Returned message:\nshort$/u);
+  });
+
+  test('a returned send that was one of several sent together never repeats the others’ words', () => {
+    const notice = sendFailureNotice(
+      'hadi',
+      record({
+        fate: 'timed_out',
+        message: 'peer words',
+        batch: [
+          { queueId: 'q1', from: 'nima' },
+          { queueId: 'q2', from: 'jace' },
+        ],
+      } as Partial<LedgerRecord>),
+      'fy',
+    );
+    expect(notice).toContain('one of several messages sent together to hadi');
+    expect(notice).not.toContain('peer words');
+  });
 });
