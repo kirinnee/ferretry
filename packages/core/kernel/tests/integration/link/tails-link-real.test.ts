@@ -196,7 +196,12 @@ describe('the real ports of `fyd tails link`', () => {
     });
     try {
       // Act
-      const carrier = await realTailsLinkPorts([], REGISTRY).dialRelay(`http://127.0.0.1:${server.port}`, 'daemon');
+      const carrier = await realTailsLinkPorts([], REGISTRY).dialRelay(
+        `http://127.0.0.1:${server.port}`,
+        'daemon',
+        undefined,
+        () => {},
+      );
       carrier?.close(1000, 'done');
 
       // Assert: an open carrier started its keepalive, and closing it ends the socket.
