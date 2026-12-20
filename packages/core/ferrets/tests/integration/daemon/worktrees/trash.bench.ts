@@ -142,8 +142,8 @@ const native: typeof ferrets = {
               remove: async (at, options) =>
                 await root.remove(at, {
                   ...options,
-                  beforeDelete: timed('delete:veto', async () => {
-                    await options?.beforeDelete?.();
+                  beforeDelete: timed('delete:veto', async (relative?: string) => {
+                    await options?.beforeDelete?.(relative);
                     if (measuring && at.includes('.fy-remove-')) {
                       vetoes++;
                       if (vetoes === 1) firstDeleteAt = performance.now();

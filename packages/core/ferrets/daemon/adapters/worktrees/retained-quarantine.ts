@@ -114,18 +114,43 @@ export class RetainedQuarantine {
     if (expected.checkoutRemoved && (await this.files.type(quarantinePath(entry))) !== 'missing') return refuse();
     let looked = false;
     let idleAt: number | undefined;
+    let proofAt: number | undefined,
+      proofEntries = 0;
     let chunkAt = this.monotonic.elapsedMs(),
       entries = 0;
     const guarded: WorktreeFileSystem = {
       ...this.files,
       removeTree: async (target, identity, veto) =>
-        await this.files.removeTree(target, identity, async () => {
+        await this.files.removeTree(target, identity, async relative => {
+          const checkout = target === quarantinePath(entry);
+          let reacquired = false;
           // Keep the descriptor walk alive: restarting it can lose the ignore files already unlinked.
-          if (looked && cooperate !== undefined && (++entries >= 256 || this.monotonic.elapsedMs() - chunkAt >= 250)) {
+          if (
+            checkout &&
+            looked &&
+            cooperate !== undefined &&
+            (++entries >= 256 || this.monotonic.elapsedMs() - chunkAt >= 250)
+          ) {
             await cooperate();
             entries = 0;
             chunkAt = this.monotonic.elapsedMs();
+            reacquired = true;
           }
+          // The native walk still proves every child/parent identity. Expensive external evidence is sampled.
+          if (
+            checkout &&
+            looked &&
+            !reacquired &&
+            relative !== undefined &&
+            relative !== '' &&
+            path.basename(relative) !== '.git' &&
+            ++proofEntries < 256 &&
+            proofAt !== undefined &&
+            this.monotonic.elapsedMs() - proofAt < 1000
+          )
+            return;
+          proofAt = this.monotonic.elapsedMs();
+          proofEntries = 0;
           await check();
           if ((await this.files.type(entry.path)) !== 'missing') return refuse();
           if (!looked) {
@@ -137,6 +162,11 @@ export class RetainedQuarantine {
             looked = true;
           }
           await veto?.();
+          if (
+            checkout &&
+            (await this.files.readText(path.join(entry.gitDir, 'worktree-owner'))) !== entry.ownershipToken
+          )
+            return refuse();
           if (
             target === quarantinePath(entry) &&
             (idleAt === undefined || this.monotonic.elapsedMs() - idleAt >= 1000)
