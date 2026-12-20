@@ -10,6 +10,7 @@ import { useEffect, useState } from 'react';
 import type { ContextAnalysis, ContextMember, ContextScope } from '../../../contract/index.ts';
 import type { UsageClient } from '../../shell.ts';
 import { agoText } from './format.ts';
+import { FixedLoadTable } from './fixed-load-table.tsx';
 import { GrowthChart } from './growth-chart.tsx';
 import { KpiStrip } from './kpi-strip.tsx';
 import { ScopeSwitch } from './scope-switch.tsx';
@@ -146,6 +147,9 @@ export function ContextPanel({
               </Section>
               <Section title="Where the input went" hint="billed input by source, all calls">
                 <WhereInputWent analysis={analysis} />
+              </Section>
+              <Section title="Fixed load at start" hint="what every call carries before any work">
+                <FixedLoadTable analysis={analysis} />
               </Section>
               <Section title="Turns" hint="one row per turn, by start time">
                 <TurnsTable analysis={analysis} />

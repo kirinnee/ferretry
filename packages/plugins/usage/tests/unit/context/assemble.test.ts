@@ -10,6 +10,7 @@ import {
   TURNS_SHOWN,
 } from '../../../daemon/lib/context/assemble.ts';
 import { emptyFold, KEPT_TURNS } from '../../../daemon/lib/context/fold-state.ts';
+import { fixedLoadOf } from '../../../daemon/lib/context/fixed-load.ts';
 import { foldEvents } from '../../../daemon/lib/context/turn-fold.ts';
 import { call, CATALOG, compaction, message, result, T0, turn, usage } from '../../support/context-fixtures.ts';
 
@@ -30,7 +31,20 @@ const folded = (name: string, events: readonly ContextEvent[]): Folded => {
 };
 
 const assemble = (members: readonly Folded[], partial: Parameters<typeof assembleContext>[0]['partial'] = null) =>
-  assembleContext({ ferret: id('lead'), scope: 'pack', now: T0 + 3_600_000, folded: members, partial });
+  assembleContext({
+    ferret: id('lead'),
+    scope: 'pack',
+    now: T0 + 3_600_000,
+    folded: members,
+    partial,
+    fixedLoad: fixedLoadOf({
+      ferret: id('lead'),
+      harness: 'claude-code',
+      fold: undefined,
+      launch: undefined,
+      why: 'No launch record',
+    }),
+  });
 
 const lead = (): Folded =>
   folded('lead', [

@@ -5,6 +5,7 @@ import {
   CONTEXT_ESTIMATED_FIELDS,
   type ContextAnalysis,
   type ContextCompaction,
+  type ContextFixedLoad,
   type ContextMember,
   type ContextScope,
   type ContextTool,
@@ -154,6 +155,7 @@ export function assembleContext(input: {
   readonly now: number;
   readonly folded: readonly Folded[];
   readonly partial: ContextAnalysis['partial'];
+  readonly fixedLoad: ContextFixedLoad;
 }): ContextAnalysis {
   const { folded } = input;
   const totals = { calls: 0, turns: 0, inCache: 0, inNew: 0, out: 0 };
@@ -233,6 +235,7 @@ export function assembleContext(input: {
     turns: rows.slice(-TURNS_SHOWN),
     turnsTotal: totals.turns,
     tools: toolsOf(folded),
+    fixedLoad: input.fixedLoad,
     inputSources: sourcesOf(folded),
     estimatedFields: CONTEXT_ESTIMATED_FIELDS,
   };

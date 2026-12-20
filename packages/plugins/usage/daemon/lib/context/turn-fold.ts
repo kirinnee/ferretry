@@ -11,6 +11,8 @@ import {
   KEPT_MISSES,
   KEPT_PENDING_CALLS,
   KEPT_POINTS,
+  KEPT_SEEN_CALLS,
+  KEPT_USES,
   KEPT_TOOLS,
   KEPT_TURNS,
   type LastCall,
@@ -18,7 +20,7 @@ import {
   type ToolTotals,
   type TurnDraft,
 } from './fold-state.ts';
-import { estimatedTokens, isFileRead } from './tool-kind.ts';
+import { estimatedTokens, isFileRead, isSkillTool, serverKey, serverOf } from './tool-kind.ts';
 
 /** The longest an item's label is, in characters. */
 const LABEL_MAX = 96;
@@ -326,6 +328,7 @@ function onUsage(fold: FerretFold, raw: Usage, catalog: readonly AnalyticsPricin
     fold.window = Math.max(fold.window ?? 0, event.contextWindow);
   }
   fold.ctx = context;
+  if (fold.firstContext === null && !history) fold.firstContext = context;
   if (fold.peak === null || context > fold.peak.tokens)
     fold.peak = { tokens: context, window: event.contextWindow ?? fold.window, turn: turn?.n ?? 0 };
   if (timestamp !== undefined) fold.growth.push([at, context]);
@@ -373,7 +376,28 @@ const toolKey = (fold: FerretFold, tool: string): string =>
     ? tool
     : OTHER_TOOLS;
 
-function onToolCall(fold: FerretFold, event: Extract<ContextEvent, { kind: 'tool-call' }>): void {
+/** Counts `name` in a bounded table; a full table leaves a name out and says so. */
+function bump(fold: FerretFold, table: Record<string, number>, name: string): void {
+  if (Object.hasOwn(table, name)) table[name] = (table[name] as number) + 1;
+  else if (Object.keys(table).length < KEPT_USES && !inherited(name)) table[name] = 1;
+  else fold.usesFull = true;
+}
+
+/**
+ * What the ferret itself loaded and called: MCP servers by call, skills by name. A call it inherited from the conversation it
+ * was forked from is not its own, and a record written twice counts once.
+ */
+function trackUse(fold: FerretFold, event: Extract<ContextEvent, { kind: 'tool-call' }>): void {
+  if (fold.seenCalls.includes(event.callId)) return;
+  fold.seenCalls.push(event.callId);
+  if (fold.seenCalls.length > KEPT_SEEN_CALLS) fold.seenCalls.shift();
+  const server = serverOf(event.tool);
+  if (server !== null) bump(fold, fold.servers, serverKey(server));
+  else if (isSkillTool(event.tool) && event.target !== undefined) bump(fold, fold.skills, serverKey(event.target));
+}
+
+function onToolCall(fold: FerretFold, event: Extract<ContextEvent, { kind: 'tool-call' }>, history: boolean): void {
+  if (!history) trackUse(fold, event);
   const at = atMs(event.at);
   const turn = fold.open ? fold.turns.at(-1) : undefined;
   if (at !== undefined) touch(fold, turn, at);
@@ -480,7 +504,7 @@ export function foldEvents(
         onUsage(fold, event, catalog);
         break;
       case 'tool-call':
-        onToolCall(fold, event);
+        onToolCall(fold, event, history);
         break;
       case 'tool-result':
         onToolResult(fold, event);

@@ -201,6 +201,43 @@ export const ContextPartialSchema = z.strictObject({
   ofFerrets: Count,
 });
 
+export const FIXED_LOAD_KINDS = ['instruction', 'mcp', 'skill', 'instruction-file', 'brief'] as const;
+/** `used`/`never-used`: the ferret's own calls say so. `not-tracked`: nothing in a transcript can say (an instruction, a file, the brief; or a harness whose calls name no server or skill). */
+export const FIXED_USES = ['used', 'never-used', 'not-tracked'] as const;
+
+/** One part a launch loaded: what every request of the ferret carries. */
+export const FixedLoadRowSchema = z.strictObject({
+  kind: z.enum(FIXED_LOAD_KINDS),
+  name: z.string(),
+  /** Where it came from, when the launch said (a file's name, a skill's folder). */
+  source: z.string().optional(),
+  /** Its size counted from the bytes the launch recorded; `null` when the launch recorded none (a skill, an unstated size). */
+  size: EstimatedTokensSchema.nullable(),
+  use: z.enum(FIXED_USES),
+  /** Calls the ferret made to it: an MCP server's tools, a skill's loads. */
+  calls: Count,
+});
+export type FixedLoadRow = z.infer<typeof FixedLoadRowSchema>;
+
+/**
+ * WHAT EVERY TURN PAYS FOR, for the ferret the page is opened on. `firstRequest` is MEASURED (the context its first request
+ * stated); the rows are the launch's own record, sized by counting bytes (estimated). `unrecorded` is what the first request
+ * held beyond the recorded parts: the harness's system prompt and built-in tool definitions, which no launch records.
+ * A ferret launched without a record has `record.status: 'none'` and no rows: today's settings are never put in its place.
+ */
+export const ContextFixedLoadSchema = z.strictObject({
+  ferret: FerretIdSchema,
+  record: z.discriminatedUnion('status', [
+    z.strictObject({ status: z.literal('recorded'), at: InstantSchema }),
+    z.strictObject({ status: z.literal('none'), why: z.string() }),
+  ]),
+  firstRequest: Count.nullable(),
+  rows: z.array(FixedLoadRowSchema).readonly(),
+  recorded: EstimatedTokensSchema,
+  unrecorded: EstimatedTokensSchema.nullable(),
+});
+export type ContextFixedLoad = z.infer<typeof ContextFixedLoadSchema>;
+
 export const ContextAnalysisSchema = z.strictObject({
   v: z.literal(1),
   ferret: FerretIdSchema,
@@ -217,6 +254,7 @@ export const ContextAnalysisSchema = z.strictObject({
   turns: z.array(ContextTurnSchema).readonly(),
   turnsTotal: Count,
   tools: z.array(ContextToolSchema).readonly(),
+  fixedLoad: ContextFixedLoadSchema,
   /** Where the billed input went, by source; the shares add to 100. */
   inputSources: z.array(InputSourceSchema).readonly(),
   /** The paths in this document that are estimated. Everything else is measured. */
@@ -249,4 +287,7 @@ export const CONTEXT_ESTIMATED_FIELDS: readonly string[] = [
   'turns[].items[].tokens',
   'tools[].returned',
   'inputSources[].tokens',
+  'fixedLoad.rows[].size',
+  'fixedLoad.recorded',
+  'fixedLoad.unrecorded',
 ];

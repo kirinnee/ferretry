@@ -379,3 +379,49 @@ it('shows a fork’s populated history chart even before it spends on a new call
     view.unmount();
   }
 });
+
+describe('usage#0 Context panel · fixed load', () => {
+  it('lists what the launch loaded with ~ sizes, never-used servers, the unrecorded rest and the measured first request', async () => {
+    const { view } = await open(() => contextAnalysis());
+    try {
+      const fixed = text(view.container.querySelector('[data-context-fixed]') as HTMLElement);
+      for (const part of [
+        'CLAUDE.md',
+        '~7.4k',
+        'mobbin',
+        'never used',
+        'ferretry',
+        'used · 41',
+        'not recorded',
+        '~21.2k',
+      ])
+        expect(fixed).toContain(part);
+      expect(fixed).toContain('First request, measured');
+      expect(fixed).toContain('31.0k');
+      expect(fixed).toContain('16% of window');
+    } finally {
+      view.unmount();
+    }
+  });
+
+  it('says there is no launch record, and lists nothing in its place', async () => {
+    const answer = contextAnalysis('pack', {
+      fixedLoad: {
+        ferret: IDS.mara,
+        record: { status: 'none', why: 'No launch record' },
+        firstRequest: null,
+        rows: [],
+        recorded: { tokens: 0, estimated: true },
+        unrecorded: null,
+      },
+    });
+    const { view } = await open(() => answer);
+    try {
+      const fixed = text(view.container.querySelector('[data-context-fixed]') as HTMLElement);
+      expect(fixed).toContain('No launch record');
+      expect(fixed).not.toContain('Loaded at start');
+    } finally {
+      view.unmount();
+    }
+  });
+});

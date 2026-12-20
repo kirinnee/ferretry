@@ -15,6 +15,9 @@ export const KEPT_MISSES = 200;
 export const KEPT_COMPACTIONS = 50;
 export const KEPT_TOOLS = 80;
 export const KEPT_PENDING_CALLS = 256;
+/** MCP servers and skills whose calls are counted, and the call ids remembered so a repeated record counts once. */
+export const KEPT_USES = 80;
+export const KEPT_SEEN_CALLS = 512;
 /** Candidate items one turn keeps while it is open; the row shows the largest few. */
 export const KEPT_ITEMS = 8;
 /** The tool name the overflow of a full tool table is counted under. */
@@ -154,6 +157,15 @@ export interface FerretFold {
   lastAt: number | undefined;
   totals: Totals;
   turns: TurnDraft[];
+  /** The context the first request of the ferret's own work stated: what it carried before it did anything (measured). */
+  firstContext: number | null;
+  /** Calls made to each MCP server (its name as `serverKey` spells it) and each skill the ferret loaded, by name. */
+  servers: Record<string, number>;
+  skills: Record<string, number>;
+  /** Whether every server or skill name found a row: a full table says "not tracked", never "never called". */
+  usesFull: boolean;
+  /** The newest call ids seen, so a record written twice counts once. */
+  seenCalls: string[];
   peak: { tokens: number; window: number | null; turn: number } | null;
   tools: Record<string, ToolTotals>;
   pending: Record<string, PendingCall>;
@@ -209,6 +221,11 @@ export const emptyFold = (): FerretFold => ({
     priceReasons: {},
   },
   turns: [],
+  firstContext: null,
+  servers: {},
+  skills: {},
+  usesFull: false,
+  seenCalls: [],
   peak: null,
   tools: {},
   pending: {},

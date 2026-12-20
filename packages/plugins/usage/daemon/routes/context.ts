@@ -48,7 +48,7 @@ export function contextHandler(
  */
 export function buildContext(deps: {
   readonly kernel: Pick<KernelPorts, 'clock'>;
-  readonly ferrets: Pick<FerretsApi, 'get' | 'list' | 'mayTouch'>;
+  readonly ferrets: Pick<FerretsApi, 'get' | 'list' | 'mayTouch' | 'launchRecord'>;
   readonly conversation: Pick<ConversationApi, 'events'>;
   readonly rates: () => Promise<readonly AnalyticsPricingRate[]>;
 }): {
@@ -81,6 +81,8 @@ export function buildContext(deps: {
       get: async ferret => await ferrets.get(ferret),
       list: async () => await ferrets.list(),
       rates: deps.rates,
+      launchRecord:
+        ferrets.launchRecord === undefined ? undefined : async ferret => await ferrets.launchRecord?.(ferret),
       nowMs,
       yieldToLoop,
     },

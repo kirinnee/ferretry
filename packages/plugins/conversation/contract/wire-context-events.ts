@@ -57,6 +57,12 @@ interface ContextToolCallEvent extends ContextEventPlace {
   readonly target?: string;
   /** Bytes of the call's input as the harness wrote it. */
   readonly inputBytes: number;
+  /**
+   * A keyed hash of what the call acted on, whole (a file path, a URL or a command line, masked first): two calls with
+   * the same key acted on the same thing, within one ferret or across a pack. Opaque: it names no text and cannot be
+   * reversed. Absent when the call names nothing.
+   */
+  readonly key?: string;
 }
 
 interface ContextToolResultEvent extends ContextEventPlace {

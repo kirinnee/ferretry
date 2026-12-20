@@ -107,7 +107,15 @@ export function targetOf(input: TranscriptJsonValue): string | undefined {
 interface ToolLabel {
   readonly name: string;
   readonly target?: string;
+  /** The call's whole masked input (path, URL, command line): kept inside the reader, only ever hashed into `key`. */
+  readonly identity?: string;
 }
+
+/** The fields whose values, whole, say what a call acted on (a path, a URL, a command line). */
+const IDENTITY_KEYS = [...PLACE_KEYS, 'url', 'uri', 'command', 'cmd'] as const;
+/** The tool that loads a skill by name, and the characters a skill's name may hold. */
+const SKILL_TOOL = 'skill';
+const SKILL_NAME = /^[A-Za-z0-9_.:-]{1,80}$/u;
 
 async function labelOf(
   call: Extract<TranscriptEvent, { kind: 'tool-call' }>['call'],
@@ -118,14 +126,17 @@ async function labelOf(
   const source = object(call.input);
   if (source === undefined) return { name };
   const safe: Record<string, TranscriptJsonValue> = {};
-  for (const key of [...PLACE_KEYS, 'command', 'cmd']) {
+  for (const key of IDENTITY_KEYS) {
     const value = source[key];
     if (typeof value === 'string') safe[key] = await scrub.text(value);
     else if (Array.isArray(value) && value.every(part => typeof part === 'string'))
       safe[key] = await scrub.text(value.join(' '));
   }
-  const target = targetOf(safe);
-  return { name, ...(target === undefined ? {} : { target }) };
+  const skill =
+    name.toLowerCase() === SKILL_TOOL && typeof source.skill === 'string' ? await scrub.text(source.skill) : undefined;
+  const target = skill !== undefined && SKILL_NAME.test(skill) ? skill : targetOf(safe);
+  const identity = IDENTITY_KEYS.flatMap(key => (typeof safe[key] === 'string' ? [safe[key]] : [])).join('\u0000');
+  return { name, ...(target === undefined ? {} : { target }), ...(identity === '' ? {} : { identity }) };
 }
 
 const bytesOf = (value: string): number => new TextEncoder().encode(value).byteLength;
@@ -312,8 +323,15 @@ export class ContextEventReads {
         else if (raw.kind === 'tool-result')
           item = { ...raw, result: { ...raw.result, callId: this.#opaque(namespace, 'tool', raw.result.callId) } };
         if (item.timestamp !== undefined) item = { ...item, timestamp: await scrub.text(item.timestamp) };
-        const kept = projected(item, item.kind === 'tool-call' ? await labelOf(item.call, scrub) : undefined);
+        const label = item.kind === 'tool-call' ? await labelOf(item.call, scrub) : undefined;
+        let kept = projected(item, label);
         if (kept === undefined) continue;
+        // What the call acted on, whole, as a keyed hash: equal inputs share it across every ferret of this daemon.
+        if (kept.event.kind === 'tool-call' && label?.identity !== undefined)
+          kept = {
+            ...kept,
+            event: { ...kept.event, key: this.correlate(JSON.stringify(['input', label.identity])).slice(-20) },
+          };
         if (kept.target === undefined || kept.event.kind !== 'tool-call') {
           out.push(
             raw.kind === 'usage' &&

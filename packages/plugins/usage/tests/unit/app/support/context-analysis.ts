@@ -135,13 +135,41 @@ export const contextAnalysis = (
       { tool: 'Bash', server: null, calls: 71, errors: 3, returned: est(186_000), sharePercent: 34 },
       { tool: 'mcp__mobbin__search', server: 'mobbin', calls: 9, errors: 0, returned: est(37_000), sharePercent: 7 },
     ],
+    fixedLoad: {
+      ferret: IDS.mara,
+      record: { status: 'recorded', at: at(-1) },
+      firstRequest: 31_000,
+      rows: [
+        {
+          kind: 'instruction-file',
+          name: 'CLAUDE.md',
+          source: 'CLAUDE.md',
+          size: est(7_400),
+          use: 'not-tracked',
+          calls: 0,
+        },
+        { kind: 'mcp', name: 'ferretry', size: est(900), use: 'used', calls: 41 },
+        { kind: 'mcp', name: 'mobbin', size: est(300), use: 'never-used', calls: 0 },
+        { kind: 'skill', name: 'cli-authoring', size: null, use: 'used', calls: 1 },
+        { kind: 'brief', name: 'Assigned task', size: est(1_200), use: 'not-tracked', calls: 0 },
+      ],
+      recorded: est(9_800),
+      unrecorded: est(21_200),
+    },
     inputSources: [
       { source: 'fixed', tokens: est(8_730_000), sharePercent: 43 },
       { source: 'tool-results', tokens: est(4_260_000), sharePercent: 21 },
       { source: 'file-reads', tokens: est(3_860_000), sharePercent: 19 },
       { source: 'messages', tokens: est(3_450_000), sharePercent: 17 },
     ],
-    estimatedFields: ['turns[].items[].tokens', 'tools[].returned', 'inputSources[].tokens'],
+    estimatedFields: [
+      'turns[].items[].tokens',
+      'tools[].returned',
+      'inputSources[].tokens',
+      'fixedLoad.rows[].size',
+      'fixedLoad.recorded',
+      'fixedLoad.unrecorded',
+    ],
     ...patch,
   });
 

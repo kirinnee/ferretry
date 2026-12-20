@@ -1,8 +1,9 @@
-import type { FerretId, FerretSummary } from '@ferretry/core-ferrets/contract';
+import type { FerretId, FerretSummary, LaunchRecord } from '@ferretry/core-ferrets/contract';
 import { ApiError } from '@ferretry/kernel/contract';
 import type { AnalyticsPricingRate, ContextAnalysis, ContextScope } from '../../../contract/index.ts';
 import { assembleContext, type Folded } from './assemble.ts';
 import { emptyFold } from './fold-state.ts';
+import { fixedLoadOf } from './fixed-load.ts';
 import { type Budget, FoldReads, type FoldReadsDeps, type Read } from './fold-reads.ts';
 
 /**
@@ -27,6 +28,8 @@ export interface ContextAnalyzerDeps extends Omit<FoldReadsDeps, 'pageBytes'> {
   readonly get: (ferret: FerretId) => Promise<FerretSummary | undefined>;
   readonly list: () => Promise<readonly FerretSummary[]>;
   readonly rates: () => Promise<readonly AnalyticsPricingRate[]>;
+  /** What the ferret's last launch loaded; absent where Ferrets keeps none. */
+  readonly launchRecord?: (ferret: FerretId) => Promise<LaunchRecord | undefined>;
 }
 
 /** The ferrets of a pack: the root, then everything under it, the newest first. A ferret of no list is the root alone. */
@@ -152,11 +155,22 @@ export class ContextAnalyzer {
       const uncertain = reads.filter(read => read.status === 'unreadable').length;
       const stalled = reads.filter(read => read.stalled && !read.limited).length;
       const incomplete = reads.some(read => read.fold.incompleteUsage);
+      const launch = await this.deps.launchRecord?.(root).catch(() => undefined);
+      const own = folded.find(entry => entry.member.id === root);
+      const fixedLoad = fixedLoadOf({
+        ferret: root,
+        harness: summary.harness,
+        fold: own?.fold,
+        launch,
+        why:
+          this.deps.launchRecord === undefined ? 'Ferrets keeps no launch record on this daemon.' : 'No launch record',
+      });
       return assembleContext({
         ferret: root,
         scope,
         now: this.deps.nowMs(),
         folded,
+        fixedLoad,
         partial:
           limited === 0 && uncertain === 0 && stalled === 0 && !incomplete
             ? null
