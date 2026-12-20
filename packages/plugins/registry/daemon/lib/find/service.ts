@@ -92,7 +92,9 @@ const openOf = ({ hit, key, publisher }: FindRowFound): RegistryFindOpen | undef
 export class RegistryFindService {
   readonly #deps: FindServiceDeps;
   /** The public lists being read: a list still answering is not asked twice. */
-  readonly #reading = new Map<string, Promise<void>>();
+  readonly #reading = new Map<string, { readonly read: Promise<void>; readonly stop: AbortController }>();
+  /** Includes a cancelled source until its last index operation has settled. */
+  readonly #tasks = new Set<Promise<void>>();
   #own: Promise<void> | undefined;
   /** This machine's own lists have changed since they were last read. */
   #stale = true;
@@ -146,7 +148,7 @@ export class RegistryFindService {
 
   async close(): Promise<void> {
     this.#stop.abort();
-    await Promise.allSettled([this.#own, this.#public, this.#preparing, ...this.#reading.values()]);
+    await Promise.allSettled([this.#own, this.#public, this.#preparing, ...this.#tasks]);
   }
 
   // read-scoped: none — a list's public text and the names this machine already publishes (registries refuse a written-out credential).
@@ -284,14 +286,21 @@ export class RegistryFindService {
   #read(list: FindListSource): Promise<void> {
     const id = list.source ?? list.id;
     const running = this.#reading.get(id);
-    if (running !== undefined) return running;
-    const read = readFindList(list, this.#ports(), this.#limits(), this.#stop.signal)
+    if (running !== undefined && !running.stop.signal.aborted) return running.read;
+    const stop = new AbortController();
+    const signal = AbortSignal.any([this.#stop.signal, stop.signal]);
+    const read = readFindList(list, this.#ports(), this.#limits(), signal)
       .catch(() => undefined)
       .finally(async () => {
-        this.#reading.delete(id);
-        await this.#sweep();
+        if (this.#reading.get(id)?.read === read) this.#reading.delete(id);
+        try {
+          await this.#sweep();
+        } finally {
+          this.#tasks.delete(read);
+        }
       });
-    this.#reading.set(id, read);
+    this.#tasks.add(read);
+    this.#reading.set(id, { read, stop });
     return read;
   }
 
@@ -318,10 +327,9 @@ export class RegistryFindService {
   }
 
   async #admit(): Promise<void> {
-    await this.#deps.index.retain(
-      this.#admitted().map(list => list.source ?? list.id),
-      this.#ownKnown,
-    );
+    const admitted = this.#admitted().map(list => list.source ?? list.id);
+    for (const [id, reading] of this.#reading) if (!admitted.includes(id)) reading.stop.abort();
+    await this.#deps.index.retain(admitted, this.#ownKnown);
     await this.#sweep();
   }
 

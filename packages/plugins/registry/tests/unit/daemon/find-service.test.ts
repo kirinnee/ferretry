@@ -590,3 +590,34 @@ test('a failed boot discovery is owed again and succeeds on the next search', as
   world.ownFails = false;
   expect(await names()).toEqual(['notes']);
 });
+
+test('turning off a source aborts its in-flight read and lets a new active read replace it', async () => {
+  const { service, world } = rig();
+  let active = true;
+  const signals: AbortSignal[] = [];
+  world.lists = [
+    {
+      id: 'switchable',
+      name: 'Switchable',
+      type: 'public',
+      active: () => active,
+      page: async (_cursor, signal) => {
+        signals.push(signal);
+        return await new Promise(() => undefined);
+      },
+    },
+  ];
+  service.start();
+  await settled();
+  expect(signals).toHaveLength(1);
+  active = false;
+  expect((await service.search(ask(), false)).lists).toEqual([]);
+  expect(signals[0]?.aborted).toBe(true);
+  active = true;
+  service.start(undefined, true);
+  await settled();
+  expect(signals).toHaveLength(2);
+  expect(signals[1]?.aborted).toBe(false);
+  await service.close();
+  expect(signals[1]?.aborted).toBe(true);
+});
