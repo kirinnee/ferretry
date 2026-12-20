@@ -191,17 +191,30 @@ export async function runTailsLink(ports: TailsLinkPorts): Promise<number> {
     epoch: ports.clock.nowMs() as ProcessEpoch,
   };
   const signer = key.signer();
+  // Resolves when an offer finds this machine paired with another daemon since this link began.
+  const overtaken = Promise.withResolvers<void>();
+  const offer = ports.offer;
+  const offered =
+    offer === undefined
+      ? undefined
+      : async (): Promise<LinkHostOffer> => {
+          // Read again at every ask: a pairing typed since must not be answered with the old daemon's consent.
+          if (savedDaemon(await ports.files.read(savedPath).catch(() => undefined)) === daemonId)
+            return await offer(daemonId);
+          ports.say('tails link: this machine has been paired with another daemon since, so this link ends.');
+          overtaken.resolve();
+          return { folders: [], logins: [] };
+        };
   return await runLinkedChild({
     program,
     identity,
     build: ports.build,
     halves: ports.halves,
     environment: { STATE: stateFolder, ROOTS: JSON.stringify(ports.transcriptRoots) },
-    // Asked for the daemon THIS link is with, whatever a later pairing writes.
-    ...(ports.offer === undefined ? {} : { offer: offerFor(ports.offer, daemonId) }),
+    ...(offered === undefined ? {} : { offer: offered }),
     clock: ports.clock,
     say: line => ports.say(`tails link: ${line}`),
-    stopped: ports.stopped(),
+    stopped: Promise.race([ports.stopped(), overtaken.promise]),
     runner: onConnected => {
       // Said once per reason: a daemon that is away, or refuses, is asked again for as long as it takes.
       let said: string | undefined;
@@ -238,9 +251,6 @@ export async function runTailsLink(ports: TailsLinkPorts): Promise<number> {
 export function savedDaemon(text: string | undefined): string | undefined {
   return readSaved(text)?.daemonId;
 }
-
-const offerFor = (offer: NonNullable<TailsLinkPorts['offer']>, daemonId: string) => async (): Promise<LinkHostOffer> =>
-  await offer(daemonId);
 
 function readSaved(text: string | undefined): z.infer<typeof Saved> | undefined {
   if (text === undefined) return undefined;

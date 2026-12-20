@@ -13,13 +13,32 @@ function box(folders: readonly string[] = ['/home/box/work', '/home/box/Other', 
   let unsafe: string | undefined;
   const said: string[] = [];
   let daemon: string | undefined = DAEMON;
+  // The lock as the disk gives it: one holder at a time, the next waits its turn.
+  let turn: Promise<void> = Promise.resolve();
+  let busy: string | undefined;
+  let gate: (() => Promise<void>) | undefined;
   const store: ConsentStore = {
     read: async () => {
       if (unsafe !== undefined) throw new Error(unsafe);
-      return text;
+      const seen = text;
+      const held = gate;
+      gate = undefined;
+      await held?.();
+      return seen;
     },
-    write: async next => {
-      text = next;
+    lock: async () => {
+      if (busy !== undefined) throw new Error(busy);
+      const before = turn;
+      let free: () => void = () => undefined;
+      turn = new Promise<void>(resolve => (free = resolve));
+      await before;
+      return {
+        commit: async next => {
+          text = next;
+          free();
+        },
+        release: async () => free(),
+      };
     },
   };
   const places: ConsentPlaces & { readonly forbidden: string[] } = {
@@ -56,6 +75,13 @@ function box(folders: readonly string[] = ['/home/box/work', '/home/box/Other', 
     },
     distrust: (why: string) => {
       unsafe = why;
+    },
+    /** The next read of the list waits for this. */
+    holdRead: (until: () => Promise<void>) => {
+      gate = until;
+    },
+    lockedBy: (why: string) => {
+      busy = why;
     },
     pairedWith: (next: string | undefined) => {
       daemon = next;
@@ -247,6 +273,38 @@ describe('the daemon a list is given to', () => {
     expect((await disk.offer()).folders.map(folder => folder.name)).toEqual(['other']);
     disk.pairedWith(DAEMON);
     expect((await disk.offer()).folders).toEqual([]);
+  });
+});
+
+describe('two commands at once', () => {
+  test('a folder taken back while another is being allowed stays taken back', async () => {
+    // Arrange
+    const disk = box();
+    await disk.run(...allow('/srv/work', '--name', 'first'));
+    let letGo: () => void = () => undefined;
+    disk.holdRead(() => new Promise<void>(resolve => (letGo = resolve)));
+
+    // Act: the allow has read the list, then the deny is typed, then the allow goes on.
+    const allowing = disk.run(...allow('/home/box/work'));
+    await new Promise(resolve => setTimeout(resolve, 5));
+    const denying = disk.run('deny', 'first');
+    await new Promise(resolve => setTimeout(resolve, 5));
+    letGo();
+    await Promise.all([allowing, denying]);
+
+    // Assert
+    expect((await disk.offer()).folders.map(folder => folder.name)).toEqual(['work']);
+  });
+
+  test('a command that cannot take its turn says why and changes nothing', async () => {
+    const disk = box();
+    await disk.run(...allow('/srv/work'));
+    disk.lockedBy('another command is running');
+    for (const args of [allow('/home/box/work'), ['deny', 'work']]) {
+      const done = await disk.run(...args);
+      expect(done.code).toBe(64);
+      expect(done.said).toBe('another command is running');
+    }
   });
 });
 

@@ -17,7 +17,7 @@ export function realTailsConsentPorts(args: readonly string[], registry: Generat
       savedDaemon(await nodeFiles.read(join(tailsLinkFolder(home), 'link.json')).catch(() => undefined)),
     store: consentStore(tailsLinkFolder(home)),
     places: consentPlaces(homedir(), home, process.env),
-    logins: hostLogins(registry.tailHalves, homedir()),
+    logins: hostLogins(registry.tailHalves, homedir(), process.env),
     say: line => void process.stderr.write(`fyd tails: ${line}\n`),
   };
 }

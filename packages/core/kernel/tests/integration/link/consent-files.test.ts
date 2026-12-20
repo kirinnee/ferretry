@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
-import { chmod, mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { GeneratedHosted } from '../../../host/generated-registry.ts';
@@ -10,7 +10,12 @@ import { realTailsLinkPorts } from '../../../host/link/adapters/tails-link-real.
 const REGISTRY: GeneratedHosted = {
   hostedPrograms: [],
   tailHalves: [
-    { half: 'tail', plugin: 'claude-code', translator: undefined, hostSignInFile: 'no-such-sign-in-file' },
+    {
+      half: 'tail',
+      plugin: 'claude-code',
+      translator: undefined,
+      hostSignIn: { directory: '.', file: 'no-such-sign-in-file' },
+    },
     { half: 'tail', plugin: 'codex', translator: undefined },
   ],
 };
@@ -35,14 +40,16 @@ afterEach(async () => {
   await rm(root, { recursive: true, force: true });
 });
 
+const put = async (store: ReturnType<typeof consentStore>, text: string) => (await store.lock()).commit(text);
+
 describe('`allow.json` on the disk of a linked machine', () => {
   const folder = () => join(home, 'state', 'tails-link');
 
   test('is written 0600 in a 0700 folder and read back; none yet is nothing', async () => {
     const store = consentStore(folder());
     expect(await store.read()).toBeUndefined();
-    await store.write('one');
-    await store.write('two');
+    await put(store, 'one');
+    await put(store, 'two');
     expect(await store.read()).toBe('two');
     expect((await stat(join(folder(), 'allow.json'))).mode & 0o777).toBe(0o600);
     expect((await stat(folder())).mode & 0o777).toBe(0o700);
@@ -51,7 +58,7 @@ describe('`allow.json` on the disk of a linked machine', () => {
 
   test('is refused when somebody else could have written it: open to others, or a link', async () => {
     const store = consentStore(folder());
-    await store.write('mine');
+    await put(store, 'mine');
     await chmod(join(folder(), 'allow.json'), 0o620);
     await expect(store.read()).rejects.toThrow("not this user's own private file");
     await rm(join(folder(), 'allow.json'));
@@ -62,8 +69,45 @@ describe('`allow.json` on the disk of a linked machine', () => {
 
   test('is refused when it is larger than anything this command writes', async () => {
     const store = consentStore(folder());
-    await store.write('x'.repeat(512 * 1024 + 1));
+    await put(store, 'x'.repeat(512 * 1024 + 1));
     await expect(store.read()).rejects.toThrow('larger than anything this command writes');
+  });
+
+  test('gives one command a turn at a time: the next waits, then says so; a turn let go of writes nothing', async () => {
+    const store = consentStore(folder());
+    const first = await store.lock();
+    await expect(store.lock()).rejects.toThrow('is running on this machine');
+    const waiting = store.lock();
+    await first.release();
+    const second = await waiting;
+    await second.commit('second');
+    await second.release();
+    expect(await store.read()).toBe('second');
+    const third = await store.lock();
+    await third.release();
+    await third.release();
+    expect(await store.read()).toBe('second');
+  }, 20_000);
+
+  test('takes over a turn a command that died left behind', async () => {
+    const store = consentStore(folder());
+    await store.lock();
+    const left = join(folder(), 'allow.json.tmp');
+    const old = new Date(Date.now() - 31_000);
+    await utimes(left, old, old);
+    const lock = await store.lock();
+    await lock.commit('after');
+    expect(await store.read()).toBe('after');
+  });
+
+  test('fails a turn for any reason but another holding it', async () => {
+    await mkdir(folder(), { recursive: true, mode: 0o700 });
+    await chmod(folder(), 0o500);
+    try {
+      await expect(consentStore(folder()).lock()).rejects.toThrow();
+    } finally {
+      await chmod(folder(), 0o700);
+    }
   });
 
   test('fails a read for any reason but a missing file', async () => {
@@ -97,15 +141,39 @@ describe('where a folder may not be allowed', () => {
   });
 });
 
+describe('where a sign-in is kept', () => {
+  test('follows the variable that moves it, when it names an absolute folder', async () => {
+    const halves = [
+      {
+        half: 'tail' as const,
+        plugin: 'claude-code',
+        translator: undefined,
+        hostSignIn: { directory: '.claude', directoryVariable: 'CLAUDE_CONFIG_DIR', file: 'signed' },
+      },
+    ];
+    await mkdir(join(root, 'moved'));
+    await writeFile(join(root, 'moved', 'signed'), 'secret');
+    const signedIn = async (env: Record<string, string>) => (await hostLogins(halves, root, env)())[0]?.signedIn;
+    expect(await signedIn({ CLAUDE_CONFIG_DIR: join(root, 'moved') })).toBe(true);
+    expect(await signedIn({ CLAUDE_CONFIG_DIR: 'moved' })).toBe(false);
+    expect(await signedIn({})).toBe(false);
+  });
+});
+
 describe('the logins of a linked machine', () => {
   test('say by name whether each harness that names a sign-in file has it, and nothing of the file', async () => {
     const halves = [
-      { half: 'tail' as const, plugin: 'claude-code', translator: undefined, hostSignInFile: 'signed' },
-      { half: 'tail' as const, plugin: 'other', translator: undefined, hostSignInFile: 'absent' },
+      {
+        half: 'tail' as const,
+        plugin: 'claude-code',
+        translator: undefined,
+        hostSignIn: { directory: '.', file: 'signed' },
+      },
+      { half: 'tail' as const, plugin: 'other', translator: undefined, hostSignIn: { directory: '.', file: 'absent' } },
       { half: 'tail' as const, plugin: 'codex', translator: undefined },
     ];
     await writeFile(join(root, 'signed'), 'secret');
-    expect(await hostLogins(halves, root)()).toEqual([
+    expect(await hostLogins(halves, root, {})()).toEqual([
       { harness: 'claude-code', name: 'host', signedIn: true },
       { harness: 'other', name: 'host', signedIn: false },
     ]);

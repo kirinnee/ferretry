@@ -10,5 +10,5 @@ export const claudeTailImplementation: FerretTailImplementation = {
   translator: createClaudeTranslator(),
   channels: ['mcp-channel', 'typed'],
   // Claude Code's own sign-in on Linux; a machine that keeps it elsewhere (a keychain) reads as not signed in.
-  hostSignInFile: '.claude/.credentials.json',
+  hostSignIn: { directory: '.claude', directoryVariable: 'CLAUDE_CONFIG_DIR', file: '.credentials.json' },
 };

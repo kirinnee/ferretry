@@ -427,6 +427,43 @@ describe('`fyd tails link`', () => {
     expect(asked).toEqual([rig.daemonId]);
   });
 
+  test.each(['another daemon has been paired with', 'the pairing can no longer be read'])(
+    'offers nothing and ends itself once %s',
+    async change => {
+      // Arrange
+      const program = recordingProgram();
+      let offered: (() => Promise<unknown>) | undefined;
+      const factory = {
+        ...program.factory,
+        build: async (context: Parameters<typeof program.factory.build>[0]) => {
+          offered = context.offer;
+          return await program.factory.build(context);
+        },
+      };
+      const { ports, rig, machine, said } = await world();
+      const running = runTailsLink(
+        ports(['GOOD', '--url', URL, '--fingerprint', rig.daemonId], {
+          programs: [factory],
+          offer: async () => ({ folders: [{ name: 'work', harness: ['claude-code'], auto: false }], logins: [] }),
+        }),
+      );
+      await until(() => offered !== undefined, 'the program built');
+      const before = await offered?.();
+
+      // Act: `fyd tails link` run again elsewhere pairs this machine with another daemon.
+      if (change === 'the pairing can no longer be read')
+        machine.files.read = async () => Promise.reject(new Error('gone'));
+      else machine.saved.set(`${tailsLinkFolder(HOME)}/link.json`, '{"daemonId":"another-daemon"}');
+      const after = await offered?.();
+
+      // Assert: nobody asked it to stop; it ends by itself.
+      expect(await running).toBe(0);
+      expect(before).toMatchObject({ folders: [{ name: 'work' }] });
+      expect(after).toEqual({ folders: [], logins: [] });
+      expect(said.join('\n')).toContain('paired with another daemon since');
+    },
+  );
+
   test('a host that paired before links again from what it kept, with no code', async () => {
     // Arrange
     const { ports, rig, registry, stop, machine, program } = await world();

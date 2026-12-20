@@ -40,10 +40,19 @@ const NOT_PAIRED = 'This machine is not paired with a daemon yet: pair first (fy
 export const otherDaemon = (given: string): string =>
   `allow.json was written for another daemon (${given}), so it allows nothing here; allow your folders again.`;
 
+/** One command's turn at the list: taken before it is read, so another command's change is never written over. */
+export interface ConsentLock {
+  /** Replaces the list with this text and ends the turn. */
+  readonly commit: (text: string) => Promise<void>;
+  /** Ends the turn without writing; nothing after a commit. */
+  readonly release: () => Promise<void>;
+}
+
 export interface ConsentStore {
   /** The file's text; `undefined` when there is none. Rejects with a sentence when somebody else could have written it. */
   readonly read: () => Promise<string | undefined>;
-  readonly write: (text: string) => Promise<void>;
+  /** Waits briefly for another command to finish; rejects with a sentence when it does not. */
+  readonly lock: () => Promise<ConsentLock>;
 }
 
 export interface ConsentPlaces {
@@ -99,8 +108,26 @@ export async function readAllowed(
     : { folders: [], other: parsed.data.daemonId };
 }
 
-const save = async (store: ConsentStore, daemonId: string, folders: readonly AllowedFolder[]): Promise<void> =>
-  await store.write(`${JSON.stringify({ version: 1, daemonId, folders }, null, 2)}\n`);
+const listText = (daemonId: string, folders: readonly AllowedFolder[]): string =>
+  `${JSON.stringify({ version: 1, daemonId, folders }, null, 2)}\n`;
+
+/** Runs `change` on the list while no other command can: it reads, decides and commits inside one turn. */
+async function inTurn<T>(
+  store: ConsentStore,
+  change: (commit: ConsentLock['commit']) => Promise<T>,
+): Promise<T | { readonly refused: string }> {
+  let lock: ConsentLock;
+  try {
+    lock = await store.lock();
+  } catch (error) {
+    return { refused: error instanceof Error ? error.message : 'allow.json could not be changed.' };
+  }
+  try {
+    return await change(lock.commit);
+  } finally {
+    await lock.release();
+  }
+}
 
 /** Whether a start in an allowed folder would still be in the folder that was allowed. */
 export async function stillThere(places: ConsentPlaces, folder: AllowedFolder): Promise<boolean> {
@@ -134,22 +161,24 @@ export async function allowFolder(
         ? `${path} contains ${forbidden.root}, which holds keys or sign-ins: allow a folder inside it instead.`
         : `${path} is inside ${forbidden.root}, which holds keys or sign-ins: it can never be allowed.`,
     };
-  const read = await readAllowed(store, daemonId);
-  if ('refused' in read) return read;
-  const before = read.folders.find(folder => folder.path === path);
-  const others = read.folders.filter(folder => folder.path !== path);
-  const name = asked.name ?? before?.name ?? path.slice(path.lastIndexOf('/') + 1).toLowerCase();
-  if (!NAME.test(name))
-    return {
-      refused: `"${name}" cannot be a folder's name (small letters, digits, ".", "_" and "-", starting with a letter or digit): give one with --name.`,
-    };
-  const taken = others.find(folder => folder.name === name);
-  if (taken !== undefined)
-    return { refused: `"${name}" already names ${taken.path}: give this folder another with --name.` };
-  if (others.length >= MAX_FOLDERS) return { refused: `No more than ${MAX_FOLDERS} folders can be allowed.` };
-  const allowed: AllowedFolder = { name, path, harness: [harness satisfies Harness], auto: asked.auto };
-  await save(store, daemonId, [...others, allowed]);
-  return { allowed, ...(read.other === undefined ? {} : { replaced: read.other }) };
+  return await inTurn(store, async commit => {
+    const read = await readAllowed(store, daemonId);
+    if ('refused' in read) return read;
+    const before = read.folders.find(folder => folder.path === path);
+    const others = read.folders.filter(folder => folder.path !== path);
+    const name = asked.name ?? before?.name ?? path.slice(path.lastIndexOf('/') + 1).toLowerCase();
+    if (!NAME.test(name))
+      return {
+        refused: `"${name}" cannot be a folder's name (small letters, digits, ".", "_" and "-", starting with a letter or digit): give one with --name.`,
+      };
+    const taken = others.find(folder => folder.name === name);
+    if (taken !== undefined)
+      return { refused: `"${name}" already names ${taken.path}: give this folder another with --name.` };
+    if (others.length >= MAX_FOLDERS) return { refused: `No more than ${MAX_FOLDERS} folders can be allowed.` };
+    const allowed: AllowedFolder = { name, path, harness: [harness satisfies Harness], auto: asked.auto };
+    await commit(listText(daemonId, [...others, allowed]));
+    return { allowed, ...(read.other === undefined ? {} : { replaced: read.other }) };
+  });
 }
 
 /** Takes a folder back, by its name or its path (a folder that has since moved or gone is still named by both). */
@@ -160,20 +189,23 @@ export async function denyFolder(
   which: string,
 ): Promise<{ readonly denied: AllowedFolder } | { readonly refused: string }> {
   if (daemonId === undefined) return { refused: NOT_PAIRED };
-  const read = await readAllowed(store, daemonId);
-  if ('refused' in read) return read;
-  if (read.other !== undefined) return { refused: otherDaemon(read.other) };
   const real = await places.realFolder(which);
-  const denied =
-    read.folders.find(folder => folder.name === which) ??
-    read.folders.find(folder => folder.path === which || folder.path === real);
-  if (denied === undefined) return { refused: `Nothing is allowed by the name or path ${which}.` };
-  await save(
-    store,
-    daemonId,
-    read.folders.filter(folder => folder !== denied),
-  );
-  return { denied };
+  return await inTurn(store, async commit => {
+    const read = await readAllowed(store, daemonId);
+    if ('refused' in read) return read;
+    if (read.other !== undefined) return { refused: otherDaemon(read.other) };
+    const denied =
+      read.folders.find(folder => folder.name === which) ??
+      read.folders.find(folder => folder.path === which || folder.path === real);
+    if (denied === undefined) return { refused: `Nothing is allowed by the name or path ${which}.` };
+    await commit(
+      listText(
+        daemonId,
+        read.folders.filter(folder => folder !== denied),
+      ),
+    );
+    return { denied };
+  });
 }
 
 /** What this machine tells the daemon it offers: names only, and only folders a start would still be in. */

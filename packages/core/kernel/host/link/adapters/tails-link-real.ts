@@ -66,7 +66,7 @@ export function realTailsLinkPorts(args: readonly string[], registry: GeneratedH
         consentStore(tailsLinkFolder(home)),
         consentPlaces(homedir(), home, process.env),
         daemonId,
-        hostLogins(registry.tailHalves, homedir()),
+        hostLogins(registry.tailHalves, homedir(), process.env),
         line => void process.stderr.write(`fyd tails: ${line}\n`),
       ),
     stopped: stopSignal,
