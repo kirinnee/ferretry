@@ -111,13 +111,9 @@ export function usePluginProse<Read extends { readonly doc: Document }>(
  */
 function ChangedBy({ plugins }: { readonly plugins: readonly string[] }): ReactNode {
   return (
-    <p
-      className="m-0 mt-1 select-none text-meta text-muted"
-      data-plugin-mark=""
-      title="The original is what is saved and copied."
-    >
+    <div className="fy-plugin-changed-by" data-plugin-mark="" title="The original is what is saved and copied.">
       {changedByLine(plugins)}
-    </p>
+    </div>
   );
 }
 
