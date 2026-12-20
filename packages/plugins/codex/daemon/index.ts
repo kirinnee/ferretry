@@ -220,7 +220,19 @@ export default implementDaemon(manifest, {
 
     // Shared by drafts and protocol turn operations; lazy after restart, and bound only to a proved launch thread.
     const protocolThreads: CodexProtocolConnections = new CodexProtocolConnections({
+      generation: async ferret => {
+        const recorded = await kernel.state.read(CODEX_LAUNCH_SETTINGS, ferret);
+        if (!recorded.ok) throw new Error('Codex launch identity could not be read');
+        // Live protocol launches recorded before launch ids existed still recover; their next launch writes a new id.
+        return recorded.value?.channel === 'protocol' ? (recorded.value.launchId ?? 'unidentified') : undefined;
+      },
       resolve: async ferret => {
+        const live = async () => {
+          const current = await ctx.uses.ferrets.current()?.get(ferret);
+          return current !== undefined && current.state !== 'stopped' && current.state !== 'starting';
+        };
+        // A daemon restart has no in-memory release fence. A recorded launch alone never proves a live process.
+        if (!(await live())) return undefined;
         const recorded = await kernel.state.read(CODEX_LAUNCH_SETTINGS, ferret);
         if (!recorded.ok || recorded.value?.channel !== 'protocol') return undefined;
         const proof = await harness.provedConversation?.(ferret);
@@ -229,6 +241,7 @@ export default implementDaemon(manifest, {
         if (!home.ok || home.value !== proof.home) return undefined;
         const location = await locate();
         if (location.outcome !== 'located') return undefined;
+        if (!(await live())) return undefined;
         return { threadId: proof.id, home: home.value, binary: location.path };
       },
       open: (binding, ferret) =>

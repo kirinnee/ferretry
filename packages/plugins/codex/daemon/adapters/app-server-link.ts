@@ -130,8 +130,9 @@ interface Connection {
   cancelBeat: (() => void) | undefined;
   phase: Phase;
   head: Uint8Array;
-  /** Events heard before the resume answered: they come AFTER the snapshot that re-states the thread, in order. */
+  /** Events held while opening. The reply's wire position separates older events from newer ones. */
   readonly held: CodexEvent[];
+  snapshotAt: number;
 }
 
 interface Subscription {
@@ -267,6 +268,7 @@ export class CodexAppServerLink implements CodexLink<CodexEvent> {
       phase: 'upgrading',
       head: new Uint8Array(0),
       held: [],
+      snapshotAt: 0,
     };
     this.#connection = connection;
     // The proxy's own words are not read: it is a byte pipe, and what it says on stderr may name a path.
@@ -345,10 +347,13 @@ export class CodexAppServerLink implements CodexLink<CodexEvent> {
     this.#attempts = 0;
     this.#state = 'ready';
     this.#log({ event: 'ready' });
-    // The stream's gap marker comes BEFORE the snapshot: the view ends its open drafts on the first and re-states the
-    // thread on the second.
+    // Older handshake events cannot overwrite the authoritative snapshot. A reply and NEW events can share one read,
+    // so use the reply's wire position, rather than the later async handshake continuation, as the boundary.
+    // The gap belongs to the old socket: it must precede EVERY event heard on this one, including before resume replied.
     if (this.#everReady) this.#emit({ type: 'reconnected', threadId });
     this.#everReady = true;
+    const older = connection.held.splice(0, connection.snapshotAt);
+    for (const event of older) this.#emit(event);
     this.#emit(snapshot);
     for (const event of connection.held.splice(0)) this.#emit(event);
   }
@@ -408,6 +413,8 @@ export class CodexAppServerLink implements CodexLink<CodexEvent> {
           this.#log({ event: 'late-reply', id: outcome.id });
           return;
         }
+        if (connection.phase === 'handshaking' && connection.waiters.get(outcome.id)?.method === 'thread/resume')
+          connection.snapshotAt = connection.held.length;
         this.#settle(
           connection,
           outcome.id,
@@ -444,8 +451,7 @@ export class CodexAppServerLink implements CodexLink<CodexEvent> {
         // An event. The server writes every thread's notifications to every client, so only this ferret's thread (and
         // the account's own `threadId: null` events) go on.
         if (message.threadId !== null && message.threadId !== this.#options.threadId) return;
-        // Behind the resume reply in the same read, an event can arrive before the handshake has finished: it waits for
-        // the snapshot (bounded by the connect deadline), so the stream always reads snapshot first.
+        // The handshake emits events on the correct side of its snapshot, even when they share the reply's read.
         if (connection.phase === 'ready') this.#emit(message);
         else connection.held.push(message);
     }

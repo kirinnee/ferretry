@@ -189,6 +189,7 @@ screen_reader_detection_done = true
       expect(meta).toBeDefined();
       const threadId = meta!.payload.id;
       threads = new CodexProtocolConnections({
+        generation: async () => 'sit-launch',
         resolve: async () => ({ threadId, home, binary }),
         open: binding =>
           new CodexAppServerLink({
