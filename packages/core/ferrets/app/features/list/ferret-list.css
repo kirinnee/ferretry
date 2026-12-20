@@ -107,7 +107,8 @@
   justify-content: space-between;
   gap: var(--gap-sm);
   margin: 0;
-  padding: var(--gap-md) var(--gap-sm) var(--gap-xs);
+  min-height: var(--control-h-sm-desktop);
+  padding: 0 var(--gap-sm);
   color: var(--muted);
   font-family: var(--font-display);
   font-size: var(--label-size);
@@ -115,6 +116,11 @@
   letter-spacing: var(--tracking-label);
   text-transform: var(--label-transform);
   font-variant-caps: var(--label-variant);
+}
+/* A group is its heading (one slim line, no air under it) and its rows; the next group follows one small step below (owner,
+   19 Dec: a group took 112px for one ferret). */
+.fy-sbar__group + .fy-sbar__group {
+  margin-top: var(--gap-sm);
 }
 .fy-sbar__row {
   position: relative;
@@ -212,7 +218,10 @@
   font-size: var(--text-xs);
 }
 .fy-sbar__focus {
+  display: inline-flex;
+  align-items: center;
   min-width: 0;
+  min-height: var(--control-h-sm-desktop);
   padding: 0;
   border: 0;
   background: none;

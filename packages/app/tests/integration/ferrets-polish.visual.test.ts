@@ -108,6 +108,18 @@ describe('the drawer’s ferret list', () => {
               segmentHeight: rect('.fy-drawer .fy-sbar__segment').height,
               findHeight: rect('.fy-drawer [data-drawer-find]').height,
               rowInset: rect('.fy-drawer .fy-sbar__session').left - rect('.fy-drawer').left,
+              // One project group: its heading, the air under it, and the step to the next group.
+              groups: [...document.querySelectorAll('.fy-drawer .fy-sbar__group')].map((group, at, all) => {
+                const heading = (group.querySelector('.fy-sbar__project') as Element).getBoundingClientRect();
+                const row = (group.querySelector('.fy-sbar__session') as Element).getBoundingClientRect();
+                const next = all[at + 1]?.getBoundingClientRect();
+                return {
+                  heading: heading.height,
+                  underHeading: row.top - heading.bottom,
+                  rowHeight: row.height,
+                  toNext: next === undefined ? 0 : next.top - group.getBoundingClientRect().bottom,
+                };
+              }),
             };
             return {
               dense,
@@ -144,6 +156,15 @@ describe('the drawer’s ferret list', () => {
           expect(read.dense.segmentHeight, 'Mine / All / Agents is one slim line').toBeLessThanOrEqual(30);
           expect(read.dense.findHeight, 'Find is one slim line').toBeLessThanOrEqual(32);
           expect(read.dense.rowInset, 'a ferret row is close to the drawer edge').toBeLessThanOrEqual(8);
+          expect(read.dense.groups.length, 'the list draws project groups').toBeGreaterThan(1);
+          for (const group of read.dense.groups) {
+            expect(group.heading, 'a group heading is one slim line').toBeLessThanOrEqual(26);
+            expect(group.underHeading, 'at most 4px between a heading and its first row').toBeLessThanOrEqual(4);
+            expect(group.rowHeight, 'a ferret row keeps the finger floor on a phone').toBeGreaterThanOrEqual(
+              viewport.phone ? 44 : 30,
+            );
+            expect(group.toNext, 'at most 8px between groups').toBeLessThanOrEqual(8);
+          }
           expect(read.names.length, 'the list draws ferret names').toBeGreaterThan(0);
           for (const name of read.names) {
             expect(name.size, 'a ferret name is the small text size, not larger').toBeLessThanOrEqual(read.small + 0.5);

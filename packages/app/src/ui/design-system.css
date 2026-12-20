@@ -1067,7 +1067,8 @@ body {
      segments, their ⋯ button and the drawer's collapse toggle keep their style's own control height (28px, 24px for a
      segment; never under WCAG 2.5.8's 24px) instead of the 44px floor, so the filter row is one slim line. The ferret rows
      under them keep the full floor. */
-  :root .fy-sbar__seg {
+  :root .fy-sbar__seg,
+  :root .fy-sbar__focus {
     min-height: var(--control-h-sm-desktop);
     min-width: 0;
   }

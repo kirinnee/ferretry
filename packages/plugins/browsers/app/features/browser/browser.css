@@ -307,9 +307,14 @@
   .fy-browser-bar [data-browser-bar-part='page'] {
     max-width: 5rem;
   }
+  /* The status is JUST its dot: no box, border or fill (its tone is the dot's colour, the word its accessible name and its detail
+     popover); the button keeps its 28px hit area from the bar's floor above. */
   .fy-browser-bar [data-browser-bar-part='chip'] button {
-    min-width: 0;
-    padding-inline: var(--gap-sm);
+    padding-inline: 0;
+    border-color: transparent;
+    background: transparent;
+    box-shadow: none;
+    clip-path: none;
   }
   .fy-browser-bar [data-browser-chip-label] {
     position: absolute;
@@ -321,6 +326,8 @@
   }
   .fy-browser-bar [data-browser-bar-part='chip'] button > span[aria-hidden='true'] {
     display: inline-block;
+    width: calc(var(--gap-xs) * 2);
+    height: calc(var(--gap-xs) * 2);
   }
   .fy-browser-bar [data-browser-bar-part='forward'] {
     display: none;
