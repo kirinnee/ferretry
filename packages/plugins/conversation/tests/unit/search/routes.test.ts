@@ -312,7 +312,8 @@ describe('the search over an agenda with its own index', () => {
     expect(seen[0]?.query).toMatchObject({ q: 'backend', kind: 'agenda' });
     const tool = await indexed.tools.search_work({}, { query: 'backend', kind: 'agenda' });
     expect(tool.text).toContain('^A12');
-    expect(seen[1]?.query).toMatchObject({ kind: 'agenda' });
+    // The tool's search asked Asks for the same kind (its later reads are the excerpts of what it found).
+    expect(seen.filter(call => call.query.kind === 'agenda')).toHaveLength(2);
   });
 
   test('a bare topic is resolved against the asks store: the item’s own ferret makes the qualified key', async () => {
