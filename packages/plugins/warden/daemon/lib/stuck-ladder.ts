@@ -217,11 +217,10 @@ export class WardenStuckLadder {
   private async interrupt(state: WardenRuntimeState, id: string, write: Write): Promise<Pass> {
     if (state.recoveryEpisodes?.[id] !== undefined) return { state };
     const early = await this.guard(id, 'interrupt');
-    if (early !== undefined)
-      return await this.refused(state, id, 'interrupt', `Not recoveryEpisodes: ${early}.`, write);
+    if (early !== undefined) return await this.refused(state, id, 'interrupt', `Not interrupted: ${early}.`, write);
     const launch = await this.ports.launch(id).catch(() => undefined);
     if (launch === undefined)
-      return await this.refused(state, id, 'interrupt', 'Not recoveryEpisodes: its launch could not be told.', write);
+      return await this.refused(state, id, 'interrupt', 'Not interrupted: its launch could not be told.', write);
     const nudge = state.recoveryNotes?.[id],
       at = isoFromMs(this.ports.nowMs());
     const intent: InterruptEpisode = {
@@ -241,7 +240,7 @@ export class WardenStuckLadder {
         { ...recorded, recoveryEpisodes: rest },
         id,
         'interrupt',
-        `Not recoveryEpisodes: ${late}.`,
+        `Not interrupted: ${late}.`,
         write,
       );
     }
