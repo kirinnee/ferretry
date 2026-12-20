@@ -111,6 +111,9 @@
    family block below changes --control-h-desktop on :root these four
    re-resolve automatically. max() means no theme can drop below the floor. */
   --target-floor: 0px;
+  /* The least a compact target may be in EITHER dimension in any style (WCAG 2.5.8): a pack's small control (Retro's is 22px) is
+     clamped to it wherever a row is kept slim on purpose, instead of lifting that row to the 44px floor. */
+  --target-min: 24px;
   --input-font-floor: 0px;
   --control-h: max(var(--control-h-desktop), var(--target-floor));
   --control-h-sm: max(var(--control-h-sm-desktop), var(--target-floor));

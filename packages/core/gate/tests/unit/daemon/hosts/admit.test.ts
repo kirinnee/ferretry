@@ -38,7 +38,7 @@ async function paired() {
 }
 
 describe('admitting a linked host', () => {
-  test('a paired host is admitted and its link recorded; an unknown one gets the one refusal', async () => {
+  test('a paired host is admitted with nothing recorded yet; an unknown one gets the one refusal', async () => {
     // Arrange
     const { subject, admission } = await paired();
 
@@ -48,18 +48,44 @@ describe('admitting a linked host', () => {
 
     // Assert
     expect([known, unknown]).toEqual([true, false]);
-    expect(subject.audit.filter(row => row.event === 'host.linked')).toHaveLength(1);
+    expect(subject.audit.filter(row => row.event === 'host.linked')).toEqual([]);
+  });
+
+  test('a host that keeps coming back is recorded once per reason, and again after it linked', async () => {
+    // Arrange
+    const { subject, admission } = await paired();
+    const stale = hello({ build: 'b'.repeat(64) as BuildHash });
+    const rows = () => subject.audit.filter(row => row.event === 'host.linked').map(row => [row.outcome, row.detail]);
+    const tryTimes = async (times: number, said: ReturnType<typeof hello>) => {
+      for (let at = 0; at < times; at += 1) {
+        await admission.admit(open('host-1'));
+        await admission.hello(open('host-1'), said);
+      }
+    };
+
+    // Act
+    await tryTimes(10, stale);
+    const afterTen = rows();
+    await tryTimes(3, { ...hello(), protocol: 2 as never });
+    await tryTimes(1, hello());
+    await tryTimes(2, stale);
+
+    // Assert
+    const build = ['refused', { reason: 'host-build-mismatch' }];
+    expect(afterTen).toEqual([build]);
+    expect(rows()).toEqual([build, ['refused', { reason: 'protocol-mismatch' }], ['succeeded', undefined], build]);
   });
 
   test('its hello is welcomed as the host the KEY proved, whatever the hello claims about itself', async () => {
     // Arrange
-    const { admission } = await paired();
+    const { subject, admission } = await paired();
 
     // Act
     const actual = await admission.hello(open('host-1'), hello());
 
     // Assert
     expect(actual).toEqual({ ok: true, welcome: WELCOME, principal: { kind: 'host', hostId: 'host-1' } });
+    expect(subject.audit.at(-1)).toMatchObject({ event: 'host.linked', outcome: 'succeeded' });
   });
 
   test('a hello that names another instance than the key proved is refused', async () => {

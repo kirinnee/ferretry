@@ -45,6 +45,11 @@ describe('the producers that put a message in the queue', () => {
     ['Agenda', { agenda: true as const, unnamedAgent: false }, { kind: 'ferretry', feature: 'Agenda' }],
     ['the loops runner', { loops: true as const, unnamedAgent: false }, { kind: 'ferretry', feature: 'Loops' }],
     ['the session monitor', { monitor: true as const, unnamedAgent: false }, { kind: 'ferretry', feature: 'Monitor' }],
+    [
+      'the terminals plugin',
+      { terminals: true as const, notice: true as const, unnamedAgent: false },
+      { kind: 'ferretry', feature: 'Terminals' },
+    ],
     ['the daemon’s notices', { notice: true as const, unnamedAgent: false }, { kind: 'ferretry', feature: 'Delivery' }],
     ['an agent that names no ferret', { unnamedAgent: true }, { kind: 'ferretry' }],
   ])('should chip %s as the daemon’s own', async (_name, flags, by) => {

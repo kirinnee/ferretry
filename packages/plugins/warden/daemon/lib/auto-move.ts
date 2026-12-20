@@ -46,6 +46,8 @@ import {
   type WardenConfig,
 } from './protocol.ts';
 import { z } from 'zod';
+import { LaunchReadHoldSchema, MoveRetrySchema } from './move-retry-state.ts';
+import { moveEffortRefusal } from './move-effort.ts';
 import { QUOTA_RANK, quotaOf } from './foreign.ts';
 import { type PackFleetFacts, runtimeRefusal } from './foreign.ts';
 import { instantMs, resetInstantMs } from './time.ts';
@@ -68,6 +70,9 @@ export interface AutoMoveSubject {
   /** The login it is on: the runtime's wrapper, as the session records it. */
   readonly agent: string;
   readonly harness: HarnessKind;
+  /** The ferret's recorded model; another login must offer this exact model. */
+  readonly model?: string;
+  readonly effort?: string;
   readonly mode: 'auto' | 'interactive';
   readonly trigger: WardenAutoMoveTrigger;
   /** When the limit it sits on resets (epoch ms), as the ferret's state records it. Absent: no reset time was shown. */
@@ -104,6 +109,7 @@ export function subjectOf(view: WardenSessionView, trigger: WardenAutoMoveTrigge
     id: view.config.id,
     agent,
     harness,
+    ...(view.config.model === undefined ? {} : { model: view.config.model }),
     mode: view.config.mode,
     trigger,
     ...(resetAt === undefined ? {} : { resetAt }),
@@ -172,7 +178,12 @@ export type MoveTargetChoice =
   | { readonly kind: 'none'; readonly tried: readonly MoveTargetTried[] };
 
 export interface MoveTargetInput {
-  readonly source: { readonly agent: string; readonly harness: HarnessKind };
+  readonly source: {
+    readonly agent: string;
+    readonly harness: HarnessKind;
+    readonly model?: string;
+    readonly effort?: string;
+  };
   readonly facts: PackFleetFacts;
   /** The owner's list, in order. Empty: any ready login of the same harness and provider. */
   readonly targets: readonly string[];
@@ -233,6 +244,8 @@ export function rankMoveTargets(input: MoveTargetInput): MoveTargets {
     const why = moveRefusal(candidate, {
       own,
       harness: source.harness,
+      ...(source.model === undefined ? {} : { model: source.model }),
+      ...(source.effort === undefined ? {} : { effort: source.effort }),
       explicit,
       facts,
       minHeadroomPercent,
@@ -272,6 +285,8 @@ export function chooseFailoverTarget(input: MoveTargetInput & { readonly named: 
         : moveRefusal(runtime, {
             own,
             harness: rest.source.harness,
+            ...(rest.source.model === undefined ? {} : { model: rest.source.model }),
+            ...(rest.source.effort === undefined ? {} : { effort: rest.source.effort }),
             explicit: listed,
             facts: rest.facts,
             minHeadroomPercent: rest.minHeadroomPercent,
@@ -316,6 +331,8 @@ function moveRefusal(
   context: {
     readonly own: FleetRuntimeView;
     readonly harness: HarnessKind;
+    readonly model?: string;
+    readonly effort?: string;
     readonly explicit: boolean;
     readonly facts: PackFleetFacts;
     readonly minHeadroomPercent: number;
@@ -333,7 +350,25 @@ function moveRefusal(
     const soon = nearEndRefusal(runtime, facts);
     if (soon !== undefined) return soon;
   }
-  return runtimeRefusal(runtime, undefined, facts)?.message ?? headroomRefusal(runtime, facts, minHeadroomPercent);
+  const { model } = context;
+  // A move keeps the model exactly, so a login counts only on positive evidence (the target lists it and it is available).
+  if (model === undefined) return 'the model the ferret runs on is not known, so no login can be shown to offer it';
+  return (
+    runtimeRefusal(runtime, model, facts)?.message ??
+    (listsModel(runtime, model) ? undefined : `${runtime.name} does not list ${model} as available`) ??
+    moveEffortRefusal(runtime, model, context.effort) ??
+    headroomRefusal(runtime, facts, minHeadroomPercent)
+  );
+}
+
+/** Whether a login LISTS the model, as the exact id and available: a custom-ids catalog or an unavailable row is no evidence. */
+function listsModel(runtime: FleetRuntimeView, model: string): boolean {
+  if (runtime.models !== undefined)
+    return runtime.models.choices.some(choice => choice.id === model && choice.available === true);
+  return (
+    runtime.modelSet.source === 'model-set' &&
+    (runtime.modelSet.models ?? []).some(entry => entry.id === model && entry.available === true)
+  );
 }
 
 /** The login row a runtime runs on, when Logins listed it. */
@@ -455,6 +490,8 @@ export interface AutoMoveSessionMemory {
   readonly vetoTold?: string;
   /** The last reason it was held for the owner ({@link autoMoveHoldKey}): a standing reason is told once. */
   readonly held?: string;
+  readonly retry?: z.infer<typeof MoveRetrySchema>;
+  readonly launchReadHold?: z.infer<typeof LaunchReadHoldSchema>;
   /**
    * The owner was asked to approve moving it off `from` (an open or rejected proposal): "respect the No". Its OWN field,
    * because `held` is overwritten by later holds. This cache follows the live source; Asks remains authoritative across stays and never expires a No.
@@ -566,7 +603,8 @@ export function pruneAutoMoveMemory(memory: AutoMoveMemory, live: ReadonlySet<st
       session.held === undefined &&
       session.proposed === undefined &&
       session.resumed === undefined &&
-      session.waiting === undefined
+      session.waiting === undefined &&
+      (session.retry === undefined || nowMs >= session.retry.after)
     )
       continue;
     sessions[id] = { ...session, moves };
@@ -607,6 +645,8 @@ const AutoMoveMemorySchema = z.object({
       vetoTold: z.string().min(1).optional(),
       asked: z.object({ at: Instant, trigger: WardenAutoMoveTriggerSchema, from: z.string().min(1) }).optional(),
       held: z.string().min(1).optional(),
+      retry: MoveRetrySchema.optional(),
+      launchReadHold: LaunchReadHoldSchema.optional(),
       proposed: z
         .object({
           at: Instant,

@@ -63,6 +63,7 @@ function documentsPort(docs: Map<string, Doc>): StatePort {
     },
     version: async () => undefined,
     records: async () => ({ records: [], unreadable: 0 }),
+    checkedRecords: async () => ok(undefined),
     tail: async () => ({ records: [], unreadable: 0 }),
     stat: async () => undefined,
     entries: async () => [],

@@ -35,8 +35,7 @@ export interface MailboxRefusal {
  * Agenda's words, it never revives a stopped ferret.
  * `terminals` is the terminals plugin's one notice to a ferret ("The owner closed your terminal …", fixed text built inside
  * Terminals): accepted only from the terminals plugin, sent on the daemon-notice path
- * (the failed-send notice's) and recorded as the DAEMON's (`senderKind: 'daemon'`; its chip reads Delivery, as that path's
- * do). Unlike `agenda` and `loops` it does NOT refuse a stopped ferret itself, so it would revive one: the terminals plugin
+ * (the failed-send notice's) and recorded as the DAEMON's (`senderKind: 'daemon'`; its chip reads Terminals). Unlike `agenda` and `loops` it does NOT refuse a stopped ferret itself, so it would revive one: the terminals plugin
  * asks only for a live ferret.
  */
 export type MailboxCaller =
