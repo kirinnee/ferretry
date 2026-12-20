@@ -37,7 +37,7 @@ test('the real compiled fyd --check runs the same two-listener proof through its
       ],
     });
     expect(build.success, build.logs.map(String).join('\n')).toBe(true);
-    const child = Bun.spawn([binary, '--check'], {
+    const child = Bun.spawnSync([binary, '--check'], {
       cwd: directory,
       stdout: 'pipe',
       stderr: 'pipe',
@@ -54,11 +54,9 @@ test('the real compiled fyd --check runs the same two-listener proof through its
         FY_UPDATE_CHECK: 'off',
       },
     });
-    const [code, out, err] = await Promise.all([
-      child.exited,
-      new Response(child.stdout).text(),
-      new Response(child.stderr).text(),
-    ]);
+    const code = child.exitCode;
+    const out = new TextDecoder().decode(child.stdout);
+    const err = new TextDecoder().decode(child.stderr);
     expect({ code, err, out }).toMatchObject({ code: 0 });
     expect(out).toContain('pubweb');
     expect(out).toContain('verified checked listener A; DNS listener B received no connection');
