@@ -1,6 +1,7 @@
 /** `@ferretry/plugin-browsers/contract` (§2.1): wire schemas, port + token, events, policy refs, words. */
 export * from './policy.ts';
 export * from './slots.ts';
+export * from './step.ts';
 export * from './port.ts';
 export * from './wire.ts';
 export * from './words.ts';
@@ -15,3 +16,4 @@ export * from './wire/pointer.ts';
 export * from './wire/stream.ts';
 export * from './wire/surface.ts';
 export * from './wire/target.ts';
+export * from './wire/remote-launch.ts';

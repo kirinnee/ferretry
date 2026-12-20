@@ -270,7 +270,8 @@ import {
 } from './state.ts';
 import { scannedAfter, sweptField } from './scanned.ts';
 import { changedFields, type WardenSaveOptions } from './save-options.ts';
-import { DEFAULT_TICK_SECONDS } from './sus.ts';
+import { secondLook } from './second-look.ts';
+import { DEFAULT_TICK_SECONDS, type HostLoad, loadFactor } from './sus.ts';
 import { instantMs } from './time.ts';
 import {
   effectiveLayers,
@@ -324,6 +325,8 @@ interface WardenFleetReader {
   monitorStalled?(): boolean;
   /** Where the reflex stands with one ferret (`WardenLivenessMonitor.ladderStep`), for the status route. Absent: no step is said. */
   ladderStep?(sessionId: string): LadderLook | undefined;
+  /** The host's load now, for the load-aware sus thresholds. Absent: the host is not loaded. */
+  hostLoad?(): HostLoad | undefined;
 }
 
 export interface WardenSpawnRequest {
@@ -574,6 +577,8 @@ interface WardenOrphanList {
 }
 
 export interface WardenSweepPorts {
+  /** Host pressure pauses optional triage and starts; durable queues remain intact. */
+  readonly investigationsHeld?: () => boolean;
   readonly orphans: WardenOrphanList;
   /** The Jev guard, built for the guard settings in effect. It holds no key: see `speedups/jev.ts`. */
   readonly guard: (settings: WardenGuardConfig) => TriageGuardPort;
@@ -1262,7 +1267,12 @@ export class WardenSweepService {
     const at = new Date(nowMs).toISOString();
 
     const scannable = fleet.filter(session => isWardenScannableStatus(session.state.status));
-    const raw = detectAnomalies(scannable, nowMs, wardenDetectOptions(config), fleet);
+    const raw = detectAnomalies(
+      scannable,
+      nowMs,
+      { ...wardenDetectOptions(config), loadFactor: loadFactor(this.ports.fleet.hostLoad?.()) },
+      fleet,
+    );
     const unwatched = !this.settings.supervisesMonitors
       ? 'unsupervised'
       : this.ports.fleet.monitorStalled?.() === true
@@ -1675,6 +1685,7 @@ export class WardenSweepService {
     // in their place.
     const waiting = investigating ? [] : queued.filter(anomaly => anomaly.kind !== 'owner_request');
     const decision = decideAssignedWardens({
+      startsHeld: this.ports.investigationsHeld?.() === true,
       maxConcurrent: input.config.maxAssignedWardens,
       live: this.liveWardens(input.fleet, state),
       candidates: candidates.map(anomaly => anomaly.sessionId),
@@ -1701,6 +1712,10 @@ export class WardenSweepService {
     let nextCooldowns = { ...cooldowns };
     let records = state.investigations ?? [];
     for (const targetId of spawnNow) {
+      if (this.ports.investigationsHeld?.() === true) {
+        deferred.push(targetId);
+        continue;
+      }
       const anomaly = anomalyById.get(targetId);
       const target = byId.get(targetId);
       if (anomaly === undefined || target === undefined) continue;
@@ -1724,7 +1739,7 @@ export class WardenSweepService {
       );
       state = result.state;
       if (result.started === undefined) {
-        if (result.exhausted) {
+        if (result.exhausted || result.held === true) {
           deferred.push(targetId);
           continue;
         }
@@ -1795,7 +1810,7 @@ export class WardenSweepService {
     for (const targetId of decision.dropped) delete meta[targetId];
 
     const carried = [
-      ...[...heldBack, ...decision.queue, ...deferred]
+      ...[...deferred, ...heldBack, ...decision.queue]
         .map(targetId => anomalyById.get(targetId))
         .filter((anomaly): anomaly is WardenAnomaly => anomaly !== undefined),
       ...waiting,
@@ -1838,11 +1853,13 @@ export class WardenSweepService {
     byId: ReadonlyMap<string, WardenFleetSession>,
     investigating: boolean,
   ): Promise<{ readonly state: WardenRuntimeState; readonly passed: readonly WardenAnomaly[] }> {
+    if (this.ports.investigationsHeld?.() === true) return { state, passed: [] };
     let next = state;
     const passed: WardenAnomaly[] = [];
     let capped = false;
     const nowMs = this.ports.nowMs();
     for (const anomaly of anomalies) {
+      if (this.ports.investigationsHeld?.() === true) break;
       const key = passedOnKey(anomaly);
       const tried = jevActStanding(next.backoff ?? {}, anomaly, nowMs);
       if (tried?.standing === 'landing') continue;
@@ -3302,6 +3319,8 @@ export class WardenSweepService {
     readonly force: boolean;
   }): Promise<{ readonly state: WardenRuntimeState; readonly outcome: EscalationOutcome }> {
     const { config, force } = input;
+    if (this.ports.investigationsHeld?.() === true)
+      return { state: input.state, outcome: { message: 'machine pressure holds investigations' } };
     let state = input.state;
     if (!force && !config.enabled) return { state, outcome: { message: 'the Warden is off (enabled=false)' } };
     const nowMs = this.ports.nowMs();
@@ -3327,6 +3346,8 @@ export class WardenSweepService {
       const askable = unblessed.filter(anomaly => !investigated.has(anomaly.sessionId));
       const jev = await this.passThroughJev(askable, config, state, byId, investigating);
       state = jev.state;
+      if (this.ports.investigationsHeld?.() === true)
+        return { state, outcome: { message: 'machine pressure holds investigations' } };
       anomalies = [...unblessed.filter(anomaly => investigated.has(anomaly.sessionId)), ...jev.passed];
       if (anomalies.length === 0)
         return { state, outcome: { message: 'Jev settled every flag; nothing to investigate' } };
@@ -3366,6 +3387,7 @@ export class WardenSweepService {
     );
     state = result.state;
     if (result.started === undefined) {
+      if (result.held === true) return { state, outcome: { message: 'machine pressure holds investigations' } };
       if (result.exhausted)
         return { state, outcome: { message: 'every configured warden account is currently ineligible (exhausted)' } };
       // A FAILED launch still consumes the spawn gap, so a persistently broken
@@ -3446,6 +3468,7 @@ export class WardenSweepService {
     nowMs: number,
     force: boolean,
   ): string | undefined {
+    if (this.ports.investigationsHeld?.() === true) return 'machine pressure holds investigations';
     const live = this.liveWardens(fleet, state);
     if (wardenSlotsFree(config.maxAssignedWardens, live.length) <= 0)
       return `warden concurrency cap reached (${live.length}/${Math.max(1, config.maxAssignedWardens)} live)`;
@@ -3494,7 +3517,7 @@ export class WardenSweepService {
    * first, outside; retire second.
    */
   private async reconcileEscalations(
-    anomalies: readonly WardenAnomaly[],
+    flagged: readonly WardenAnomaly[],
     fleet: readonly WardenFleetSession[],
     sweep: {
       readonly config: WardenConfig;
@@ -3506,7 +3529,13 @@ export class WardenSweepService {
       readonly spawned: readonly string[];
     },
   ): Promise<void> {
+    // THE SECOND LOOK: a stuck flag is told to the owner only when the sweep before saw it too (`second-look.ts`).
+    const looked = secondLook(flagged, sweep.state.susSeen);
+    const anomalies = looked.confirmed;
     const verdicts = await this.ports.verdicts.recent();
+    // What this sweep saw is remembered whether or not the reports could be read: a sighting stands on its own.
+    if (JSON.stringify(looked.seen) !== JSON.stringify(sweep.state.susSeen ?? []))
+      await this.ports.state.write({ ...sweep.state, susSeen: looked.seen });
     if (verdicts === undefined) {
       // Blind, and said out loud. Reconciling from a partial verdict list would
       // clear live escalations on the strength of reports nobody could read.
@@ -3638,8 +3667,9 @@ export class WardenSweepService {
         change: write,
       });
     }
-    if (state !== sweep.state || JSON.stringify(notified) !== JSON.stringify(sweep.state.notified ?? {}))
-      await this.ports.state.write({ ...state, notified });
+    const seenChanged = JSON.stringify(looked.seen) !== JSON.stringify(sweep.state.susSeen ?? []);
+    if (state !== sweep.state || seenChanged || JSON.stringify(notified) !== JSON.stringify(sweep.state.notified ?? {}))
+      await this.ports.state.write({ ...state, notified, susSeen: looked.seen });
   }
 
   // ─── accounts ───────────────────────────────────────────────────────────────
@@ -3669,12 +3699,14 @@ export class WardenSweepService {
       readonly investigator: string;
     };
     readonly exhausted: boolean;
+    readonly held?: true;
     readonly error?: unknown;
   }> {
     const tried = new Set<string>();
     const attempts = Math.min(MAX_SPAWN_ATTEMPTS, Math.max(1, accounts.length));
     let next = state;
     let error: unknown;
+    if (this.ports.investigationsHeld?.() === true) return { state: next, exhausted: false, held: true };
     // One name per spawn, kept across the accounts it is tried on: a login that fails to start has not
     // used it, so the sequence has no gaps for a refused start.
     const issued = await this.issueInvestigator(next);
@@ -3684,6 +3716,7 @@ export class WardenSweepService {
     for (let attempt = 0; attempt < attempts; attempt += 1) {
       const picked = await this.pickAccount(accounts, config, next, tried);
       next = picked.state;
+      if (this.ports.investigationsHeld?.() === true) return { state: next, exhausted: false, held: true };
       if (picked.account === undefined) return { state: next, exhausted: attempt === 0, error };
       const start = (teammate: string): Promise<{ readonly facts?: WardenSpawnFacts; readonly error?: unknown }> =>
         this.spawn({
@@ -3705,6 +3738,7 @@ export class WardenSweepService {
         const taken = wardenInvestigatorSequence(investigator);
         const again = await this.issueInvestigator(next, taken === undefined ? [] : [taken]);
         next = again.state;
+        if (this.ports.investigationsHeld?.() === true) return { state: next, exhausted: false, held: true };
         if (again.name !== undefined) {
           investigator = again.name;
           result = await start(investigator);

@@ -1,5 +1,5 @@
 import type { RouteHandler } from '@ferretry/kernel/contract';
-import { WorkUnitsReportSchema } from '../../contract/index.ts';
+import { WorkUnitsReportSchema } from '../../contract/work-units.ts';
 import { answer } from './http.ts';
 
 /**

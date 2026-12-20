@@ -31,7 +31,6 @@ import { findRoutes } from './routes/find.ts';
 import { workPlanRoutes } from './routes/work-plan.ts';
 import { workUnitsRoutes } from './routes/work-units.ts';
 import { WorkUnitsRead } from './lib/work/units-read.ts';
-import { openWorking } from './lib/board/working-index.ts';
 import { WORK_PLAN_INTERVAL_MS, WORK_PLAN_JOB } from './lib/work/plan-job.ts';
 import { workPlanner } from './work-wiring.ts';
 import { boardProjectRoutes } from './routes/lanes.ts';
@@ -143,6 +142,7 @@ export default implementDaemon(manifest, {
       switchOf: async project => await world.switches.read(BoardProjectIdSchema.parse(project)),
       projectOf: async ferret => await world.lanes.projectOf(ferret),
       mergeGate: async pr => await service.mergeGate(pr),
+      work: { windowEnded: async (watch, end) => await settle(async () => await world.prove.windowEnded(watch, end)) },
     };
 
     // ── the planner: who would run, and who waits or failed (E5: it starts nothing) ─────────────────────────────
@@ -163,7 +163,7 @@ export default implementDaemon(manifest, {
     kickPlanner = () => kernel.jobs.kick(WORK_PLAN_JOB);
     // ── the work units: which tasks one agent builds on one branch (W2: a reading) ─────────────────────────────
     const units = new WorkUnitsRead({
-      tasks: async () => (await openWorking(world.store)).cards,
+      store: world.store,
       now: () => kernel.clock.now() as string,
     });
 

@@ -5,7 +5,9 @@
  */
 import { z } from 'zod';
 import { BoardInstantSchema, CardIdSchema } from './refs.ts';
-import { WorkUnitIdSchema, WorkUnitSchema } from './work-units.ts';
+import { WorkUnitSchema } from './work-units.ts';
+
+const WorkUnitIdSchema = WorkUnitSchema.shape.id;
 
 export const WorkJoinWaitSchema = z.strictObject({
   task: CardIdSchema,
