@@ -76,7 +76,6 @@ const WorkTrainPrSchema = z.strictObject({
   tasks: z.array(CardIdSchema).min(1),
   passed: z.array(WorkTrainPassedSchema),
 });
-export type WorkTrainPr = z.infer<typeof WorkTrainPrSchema>;
 
 export const WorkTrainSchema = z.strictObject({
   id: WorkTrainIdSchema,

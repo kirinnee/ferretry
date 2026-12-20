@@ -31,7 +31,7 @@ import {
 } from '../../../contract/work-trains.ts';
 
 /** One claim of a task of a PR: the path as claimed, and the project that owns it. */
-export interface TrainClaim {
+interface TrainClaim {
   readonly project: BoardProjectId;
   readonly path: string;
 }
