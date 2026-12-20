@@ -1,8 +1,17 @@
 import { describe, expect, it } from 'bun:test';
-import { type CardPhase, type CardStage, factsOf } from '../../../contract/index.ts';
-import { claimsClash } from '../../../daemon/lib/board/clash-queue.ts';
+import {
+  type BoardProjectId,
+  type CardPhase,
+  type CardStage,
+  factsOf,
+  type PrLink,
+  PrLinkSchema,
+  type Task,
+} from '../../../contract/index.ts';
+import { BoardIndex } from '../../../daemon/lib/board/index.ts';
+import { claimsClash, queueBehindClashes } from '../../../daemon/lib/board/clash-queue.ts';
 import { deriveUnits, UNIT_READ_STAGES, type UnitTask, unitTasksOf } from '../../../daemon/lib/work/units.ts';
-import { boardTask, MACHINE, PROJECT } from '../../support/board.ts';
+import { boardTask, lanes, MACHINE, OTHER_PROJECT, PROJECT } from '../../support/board.ts';
 import { workTask } from '../../support/work.ts';
 
 const unitTask = (id: string, over: Partial<Omit<UnitTask, 'id'>> = {}): UnitTask => ({
@@ -241,7 +250,7 @@ describe('unitTasksOf: the stored tasks as the rule reads them', () => {
     expect([...UNIT_READ_STAGES].sort()).toEqual(['built', 'plans', 'proven', 'stalled', 'work']);
   });
 
-  it('leaves out a task with no work block, a wait on another machine, and the waits the daemon wrote for a claim', () => {
+  it('leaves out a task with no work block and a wait on another machine, and keeps the waits the clash queue stored', () => {
     const queued = workTask(
       {},
       {
@@ -251,7 +260,67 @@ describe('unitTasksOf: the stored tasks as the rule reads them', () => {
       },
     );
     expect(unitTasksOf([boardTask({ id: 'F9' }), queued])).toEqual([
-      { id: 'F3', project: PROJECT, stage: 'work', files: [], waitsOn: [] },
+      { id: 'F3', project: PROJECT, stage: 'work', files: [], waitsOn: ['F1'] },
     ]);
+  });
+});
+
+describe('the waits the clash queue stores (W2 r2)', () => {
+  const NEWER = '2026-12-20T09:00:00.000Z';
+  const OLDER = '2026-12-01T09:00:00.000Z';
+  const context = (tasks: readonly Task[]) => ({
+    index: new BoardIndex(tasks, MACHINE),
+    laneSets: new Map([[PROJECT as BoardProjectId, lanes()]]),
+    now: NEWER,
+  });
+  const queue = (subject: Task, others: readonly Task[]): Task =>
+    queueBehindClashes(subject, subject.files, context([subject, ...others]));
+  const prLink = (number: number): PrLink =>
+    PrLinkSchema.parse({
+      url: `https://github.com/kirinnee/ferretry/pull/${String(number)}`,
+      number,
+      repo: 'kirinnee/ferretry',
+      state: 'open',
+      draft: false,
+      checks: 'passing',
+      mergedAt: null,
+      mergeSha: null,
+      releasedIn: null,
+      polledAt: OLDER,
+    });
+  const unitsOf = (tasks: readonly Task[]) => deriveUnits(unitTasksOf(tasks));
+
+  it('a direct clashing claim: F2 claimed src/a.ts first, so the unit is built F2 then F1 whatever the ids say', () => {
+    const first = workTask({}, { id: 'F2', files: ['src/a.ts'], createdAt: OLDER });
+    const later = queue(workTask({}, { id: 'F1', files: ['src/a.ts'], createdAt: NEWER }), [first]);
+    // The production queue wrote the wait: F1 goes behind F2.
+    expect(later.dependsOn).toEqual([{ task: { id: 'F2' }, until: 'shipped' }]);
+    const [unit, ...rest] = unitsOf([later, first]);
+    expect(rest).toEqual([]);
+    expect(unit?.tasks).toEqual(['F2', 'F1']);
+    expect(unit?.links.map(link => link.kind).sort()).toEqual(['wait']);
+  });
+
+  it('a wait through a shipping parent: F3 holds the earlier claim and ships under F2, so F1, F2 and F3 are ONE unit in wait order', () => {
+    const parent = workTask(
+      {},
+      { id: 'F2', laneId: 'implement', links: { prs: [prLink(42)], branch: null, commits: [], docs: [] } },
+    );
+    const helper = workTask({}, { id: 'F3', parent: { id: 'F2' }, files: ['src/a.ts'], createdAt: OLDER });
+    const later = queue(workTask({}, { id: 'F1', files: ['src/a.ts'], createdAt: NEWER }), [parent, helper]);
+    // The file belongs to F3 but the wait is on the card that ships it: F2, which claims no file of its own.
+    expect(later.dependsOn).toEqual([{ task: { id: 'F2' }, until: 'shipped' }]);
+    const units = unitsOf([later, parent, helper]);
+    expect(units.map(unit => unit.tasks)).toEqual([['F2', 'F1', 'F3']]);
+    expect(units[0]?.links.map(link => link.kind).sort()).toEqual(['file', 'wait']);
+  });
+
+  it('a stored wait on a task that is not eligible, or in another project, joins nothing', () => {
+    const idle = workTask({ stage: 'spec' }, { id: 'F2', files: ['src/a.ts'], createdAt: OLDER });
+    const later = queue(workTask({}, { id: 'F1', files: ['src/a.ts'], createdAt: NEWER }), [idle]);
+    expect(unitsOf([later, idle]).map(unit => unit.tasks)).toEqual([['F1']]);
+    const other = workTask({}, { id: 'F2', projectId: OTHER_PROJECT, createdAt: OLDER });
+    const waiting = workTask({}, { id: 'F1', dependsOn: [{ task: { id: 'F2' }, until: 'shipped' }] });
+    expect(unitsOf([waiting, other]).map(unit => unit.tasks)).toEqual([['F1'], ['F2']]);
   });
 });

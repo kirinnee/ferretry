@@ -22,8 +22,11 @@ The rule runs **per project**: two tasks are only ever compared when they are in
 The groups are the connected sets of those two facts (union-find), so a chain joins through a middle task: `F1` and `F3` share
 nothing, but both touch `F2`, so all three are one unit.
 
-**Not edges.** A wait the daemon itself wrote when a file claim queued a task (`claimWaits`) adds nothing the files do not say. A
-wait on a task of another machine is no edge.
+**Stored waits are edges, the clash queue's included.** When a file claim queues a task behind another, the daemon stores a wait
+(`dependsOn`, `until: shipped`). That wait says which task goes FIRST (the queue goes by who claimed first, not by task number) and
+it can name a task the files never would: the task whose PR ships a helper's claim. So the files join the tasks and the stored waits
+give the unit its order and its shipping task: a wait through a shipping parent puts the parent, the helper and the claimer in one unit,
+parent first. Only a wait on a task of another machine, a task that is not eligible, or a task of another project is no edge.
 
 ## Which tasks are in a unit
 

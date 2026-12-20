@@ -12,14 +12,16 @@
  * resumes to (`resumeTo`), so a spec that stalled is still an unshaped spec, and an old stalled row with no `resumeTo` is not
  * eligible. A task still in triage, discovery or spec, a parked one and every finished one are in NO unit, so an unshaped task
  * never moves a unit, and a wait on a task that is not eligible joins nothing. The read asks the store for exactly this set
- * ({@link UNIT_READ_STAGES}), never "the open tasks and whatever a wait names". WHY the daemon's own claim waits are not
- * edges: the clash queue writes them FROM the claims, so they add nothing the files do not already say.
+ * ({@link UNIT_READ_STAGES}), never "the open tasks and whatever a wait names".
+ *
+ * WHY the waits the clash queue stored ARE edges: they say which task goes FIRST (the queue's order is by who claimed first, not by
+ * id) and they can name a task the files never would (the card whose PR ships a helper's claim). The files join the cards; the
+ * waits give the unit its order and its shipping card.
  *
  * Every function is total and deterministic: ties break by task id, so two reads of one board answer the same.
  */
 import { normaliseClaim } from '../board/clash-queue.ts';
 import type { BoardProjectId, CardStage, Task, TaskId } from '../../../contract/index.ts';
-import { factsOf } from '../../../contract/index.ts';
 import { type WorkUnit, type WorkUnitLink, workUnitIdOf } from '../../../contract/work-units.ts';
 
 /** The stages a task stands in once it is shaped and not finished: ready or running, or built or proving. */
@@ -50,16 +52,14 @@ export interface UnitTask {
 /**
  * The rule's view of stored tasks: a task with no `work` block has no stage and is in no unit; a STALLED task stands at the stage
  * it resumes to (`resumeTo`), and one with none is left as `stalled`, which is no eligible stage; a wait on a task of another
- * machine is no edge (its id is another machine's); the daemon's own claim waits are left out (see the file comment).
+ * machine is no edge (its id is another machine's). Every stored wait counts, the clash queue's own included (see the file comment).
  */
 export function unitTasksOf(tasks: readonly Task[]): readonly UnitTask[] {
   return tasks.flatMap(task => {
     if (task.work === undefined) return [];
-    const claimWaits = factsOf(task).claimWaits.map(wait => wait.id);
     const waitsOn = task.dependsOn
       .filter(dependency => dependency.task.machineId === undefined || dependency.task.machineId === task.machineId)
-      .map(dependency => dependency.task.id)
-      .filter(id => !claimWaits.includes(id));
+      .map(dependency => dependency.task.id);
     return [
       {
         id: task.id,
@@ -90,6 +90,12 @@ class Sets {
   root(id: TaskId): TaskId {
     let at = id;
     for (let next = this.parent.get(at); next !== undefined && next !== at; next = this.parent.get(at)) at = next;
+    // Every task on the way now points straight at the root, so a long chain is walked once.
+    for (let walk = id; walk !== at; ) {
+      const next = this.parent.get(walk) as TaskId;
+      this.parent.set(walk, at);
+      walk = next;
+    }
     return at;
   }
 
@@ -112,17 +118,30 @@ function buildOrder(members: readonly UnitTask[]): {
   readonly cycle: readonly TaskId[];
 } {
   const inside = new Set(members.map(member => member.id));
-  const waits = new Map(members.map(member => [member.id, member.waitsOn.filter(id => inside.has(id))] as const));
-  const placed = new Set<TaskId>();
-  const order: TaskId[] = [];
-  for (;;) {
-    const next = [...inside]
-      .filter(id => !placed.has(id) && (waits.get(id) ?? []).every(on => placed.has(on)))
-      .sort(compareIds)[0];
-    if (next === undefined) break;
-    placed.add(next);
-    order.push(next);
+  const remaining = new Map<TaskId, number>();
+  const dependents = new Map<TaskId, TaskId[]>();
+  for (const member of members) {
+    const on = new Set(member.waitsOn.filter(id => inside.has(id)));
+    remaining.set(member.id, on.size);
+    for (const target of on) dependents.set(target, [...(dependents.get(target) ?? []), member.id]);
   }
+  const ready = [...inside].filter(id => remaining.get(id) === 0).sort(compareIds);
+  const order: TaskId[] = [];
+  // The ready tasks stay in id order; a task is only sorted in when it becomes ready, never once per step.
+  for (let head = 0; head < ready.length; head += 1) {
+    order.push(ready[head] as TaskId);
+    let freed = false;
+    for (const dependent of dependents.get(ready[head] as TaskId) ?? []) {
+      const left = (remaining.get(dependent) ?? 0) - 1;
+      remaining.set(dependent, left);
+      if (left === 0) {
+        ready.push(dependent);
+        freed = true;
+      }
+    }
+    if (freed) ready.push(...ready.splice(head + 1).sort(compareIds));
+  }
+  const placed = new Set(order);
   return { order, cycle: [...inside].filter(id => !placed.has(id)).sort(compareIds) };
 }
 
@@ -159,7 +178,9 @@ export function deriveUnits(tasks: readonly UnitTask[]): readonly WorkUnit[] {
   const links = new Map<TaskId, WorkUnitLink[]>();
   const remember = (link: WorkUnitLink, a: TaskId): void => {
     // The link is filed under a task of the set it joined; the unit's links are read back by root once every union is done.
-    links.set(a, [...(links.get(a) ?? []), link]);
+    const mine = links.get(a) ?? [];
+    mine.push(link);
+    links.set(a, mine);
   };
   for (const task of live) {
     for (const on of [...task.waitsOn].sort(compareIds)) {
