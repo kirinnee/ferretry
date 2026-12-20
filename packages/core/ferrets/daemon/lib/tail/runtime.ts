@@ -12,7 +12,6 @@ import type {
   DeliverRequest,
   FerretId,
   HarnessChannel,
-  RecordSourceKind,
   RegisterName,
   RegisterSnapshot,
   SendPort,
@@ -23,6 +22,7 @@ import type {
   TranslatorOutput,
   UnifiedRecord,
 } from '../../../contract/index.ts';
+import { RECORD_IDENTITY, RecordSourceSchema } from '../../../contract/index.ts';
 import type { TailEntry, TailLogWriter } from '../tail-log/writer.ts';
 import { MAX_BODY_BYTES, bodyBytes } from '../tail-log/schema.ts';
 import { type Masker, createConversation, gapRecord, maskOps, maskRecord } from './conversation.ts';
@@ -376,13 +376,23 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
     return ok(undefined);
   };
 
-  const shorten = (
-    record: UnifiedRecord,
-    via: RecordSourceKind,
-    file: string | undefined,
-    at: number,
-    cutFrom?: number,
-  ): UnifiedRecord => {
+  /**
+   * The row contract's place: a transcript row keeps the byte `offset` and `length` of its line (the translator knows them), with the
+   * file's `identity` beside them when it is 16 lowercase hex characters (anything else, `i:<dev:ino>` included, is no proof and is
+   * left out). A row from a pane or a protocol has no file, and a place that is not whole counts is dropped: the row is still a row.
+   */
+  const withPlace = (record: UnifiedRecord, identity: string | undefined, fromFile: boolean): UnifiedRecord => {
+    const { source: given, ...rest } = record;
+    if (!fromFile || given === undefined) return rest;
+    const parsed = RecordSourceSchema.safeParse({
+      via: 'transcript',
+      ...(identity !== undefined && RECORD_IDENTITY.test(identity) ? { identity } : {}),
+      offset: given.offset,
+      length: given.length,
+    });
+    return parsed.success ? { ...rest, source: parsed.data } : rest;
+  };
+  const shorten = (record: UnifiedRecord, cutFrom?: number): UnifiedRecord => {
     const text = record.text;
     if (text === undefined || (cutFrom === undefined && bodyBytes(JSON.stringify(record)) <= BODY_KEEP_OVER))
       return record;
@@ -393,7 +403,8 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
         bodyBytes(JSON.stringify(record)) <= BODY_KEEP_OVER
           ? text
           : `${text.slice(0, KEEP_EDGE)}\n…\n${text.slice(-KEEP_EDGE)}`,
-      source: { via, ...(file === undefined ? {} : { file }), offset: at, length: cutFrom ?? text.length },
+      // The mark of a shortened text is its own: the whole length. Where the line sits is `source`, a different fact.
+      clipped: cutFrom ?? text.length,
     };
   };
   const entryOf = (record: UnifiedRecord): TailEntry => ({
@@ -412,7 +423,6 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
     if (signal.aborted) return timedOut();
     const source = input.input;
     const via = source.source;
-    const file = source.source === 'transcript' ? source.file : undefined;
     const key = source.source === 'transcript' ? transcriptKey(source.file) : via;
     const held = checkpoint.sources[key];
     const identity =
@@ -529,10 +539,7 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
       ...out.records,
     ].map(record =>
       shorten(
-        maskRecord(deps.masker, record),
-        via,
-        file,
-        start,
+        withPlace(maskRecord(deps.masker, record), identity, source.source === 'transcript'),
         record.text === undefined ? undefined : deps.masker.cutLength?.(record.text),
       ),
     );
