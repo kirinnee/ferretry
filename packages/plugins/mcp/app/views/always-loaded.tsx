@@ -59,7 +59,8 @@ export function McpAlwaysLoaded({
         Always loaded
       </label>
       <p className="m-0 text-meta text-muted">
-        Its tools are always in the ferret’s first message. Uses more of its memory.
+        Its tools are always in the ferret’s first message. Uses more of its memory. Applies to every ferret that has
+        this server.
       </p>
       {problem === '' ? null : (
         <p className="fy-mcp-stored-problem m-0" role="alert">

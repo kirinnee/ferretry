@@ -1433,7 +1433,7 @@ ACTIVE in this session … the add button is too overloaded").
   The ⋯ holds, in order:
   - **Open SKILL.md** or, on an MCP row, **Show details** / **Hide details** (so
     every MCP row has a ⋯);
-  - **Publish in ‹default registry›**, one tap with Undo,
+  - **Publish in ‹default registry›**, one tap with Undo
     ([The app (registries 3c-4)](#the-app-registries-3c-4)). Once a registry
     here holds the item, **Publish in another registry…** too. Only for items this machine could share, never for what
     someone else's registry installed;

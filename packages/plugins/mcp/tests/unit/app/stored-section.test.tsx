@@ -183,7 +183,7 @@ describe('Stored, not on', () => {
       const { root } = await pinning();
       expect(switchOf(root, 'claude-code').checked).toBe(false);
       expect(text(row(root, 'claude-code'), '[data-mcp-pin]')).toContain(
-        'Its tools are always in the ferret’s first message. Uses more of its memory.',
+        'Its tools are always in the ferret’s first message. Uses more of its memory. Applies to every ferret that has this server.',
       );
       expect(switchOf(root, 'codex')).toBeDefined();
       expect(row(root, 'opencode').querySelector('[data-mcp-pin] input')).toBeNull();
