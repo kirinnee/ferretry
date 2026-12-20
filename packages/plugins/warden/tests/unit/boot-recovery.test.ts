@@ -65,6 +65,25 @@ test('failed, damaged and thrown writes leave ownership with core; read/change/c
   expect((await throws.take(input, true, at, 'boot')).allow).toBe(true);
 });
 
+test('a write that landed but failed afterwards stays with core: its own process never acts on the row', async () => {
+  const state = wardenState();
+  const clock = fixedClock(at);
+  const ledger = new StateBootRecovery(
+    {
+      ...state,
+      update: async (...args: Parameters<StatePort['update']>) => {
+        await state.update(...args);
+        throw new Error('directory sync failed');
+      },
+    } as StatePort,
+    clock,
+  );
+  expect((await ledger.take(input, true, at, 'boot')).allow).toBe(true);
+  expect(await ledger.owed()).toEqual([]);
+  // After a restart the row is judged on a fresh read of its ferret, as any other.
+  expect(await new StateBootRecovery(state, clock).owed()).toHaveLength(1);
+});
+
 test('two-second deadline allows core, excludes voided rows, and erases a write that completes late by its token', async () => {
   const state = wardenState();
   const clock = fixedClock(at);
@@ -87,6 +106,8 @@ test('two-second deadline allows core, excludes voided rows, and erases a write 
   const ledger = new StateBootRecovery(slow, clock);
   const taking = ledger.take(input, true, at, 'boot');
   await written;
+  // On disk already, but its write has not answered: core may still get this ferret.
+  expect(await ledger.owed()).toEqual([]);
   await clock.advance(2000);
   expect(await ledger.owed()).toEqual([]);
   expect(await taking).toEqual({ allow: true });
