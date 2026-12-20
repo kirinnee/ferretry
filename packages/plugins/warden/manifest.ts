@@ -1,3 +1,4 @@
+import { WARDEN_BOOT_RECOVERY } from './contract/boot-recovery.ts';
 import { BoardPort } from '@ferretry/plugin-board/contract';
 import { BrowsersPort } from '@ferretry/plugin-browsers/contract';
 import { ConversationPort, TurnEnded } from '@ferretry/plugin-conversation/contract';
@@ -8,6 +9,7 @@ import { appAction, definePlugin, panel, route, screen, settingsTab, verb } from
 import { AsksPortV2 } from '@ferretry/core-asks/contract/v2';
 import {
   ACTIONS_ROW_SLOT,
+  AutoResumeDecide,
   FerretChanged,
   FerretSignal,
   FerretStopIntent,
@@ -248,6 +250,7 @@ export default definePlugin({
   data: {
     state: [
       WARDEN_STATE,
+      WARDEN_BOOT_RECOVERY,
       WARDEN_REPORTS,
       WARDEN_JEV_CHECKS,
       WARDEN_REMEMBERED,
@@ -265,7 +268,13 @@ export default definePlugin({
   // The built-in dialog rules are the harness plugins' (`warden.dialog-rules.<harness>`): each takes its hook, this plugin
   // OFFERS them and reads what is provided (the Runtimes' component sources are the same shape).
   hooks: {
-    takes: [{ hook: FerretChanged }, { hook: FerretSignal }, { hook: FerretStopIntent }, { hook: TurnEnded }],
+    takes: [
+      { hook: AutoResumeDecide, priority: 100 },
+      { hook: FerretChanged },
+      { hook: FerretSignal },
+      { hook: FerretStopIntent },
+      { hook: TurnEnded },
+    ],
     offers: [{ hook: WardenDialogRulesClaude }, { hook: WardenDialogRulesCodex }],
   },
 

@@ -217,6 +217,8 @@ export function reviveMessage(
 
 /** One session that died abnormally and is a candidate. */
 export interface ReviveSubject {
+  /** The core pass's durable handoff; time can cancel it, never create it. */
+  readonly recoveryAskedAt?: string;
   readonly id: string;
   readonly mode: 'auto' | 'interactive';
   readonly parent?: string;
@@ -460,7 +462,7 @@ export function planRevives(
     const record = state.sessions[subject.id];
     const diedMs = instantMs(subject.diedAt) ?? 0;
     const why: ReviveRefusal | undefined =
-      nowMs - diedMs > config.windowMinutes * MINUTE_MS
+      subject.cause.kind !== 'reboot' && nowMs - diedMs > config.windowMinutes * MINUTE_MS
         ? 'too_old'
         : breakerOpen
           ? 'breaker_open'
