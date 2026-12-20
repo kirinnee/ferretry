@@ -132,6 +132,7 @@ describe('a change to the secret store made from a card', () => {
     await audit.stored({ ...stored, replaced: true, actor: { kind: 'device', deviceId: 'd1' } });
     await audit.stored({ ...stored, uncertain: true });
     await audit.stored({ ...stored, actor: { kind: 'rule', ruleId: 'c'.repeat(32) } });
+    await audit.stored({ ...stored, scope: 'project', scopeId: 'shop', from: 'platform.openai.com' });
     expect(drafts.map(draft => [draft.actor, draft.subject, draft.outcome, draft.detail])).toEqual([
       [{ kind: 'host' }, 'API_TOKEN', 'succeeded', { action: 'paste', requestId: REQUEST, session: 'f1' }],
       [
@@ -146,6 +147,19 @@ describe('a change to the secret store made from a card', () => {
         'API_TOKEN',
         'succeeded',
         { action: 'paste', requestId: REQUEST, session: 'f1', by: 'rule', rule: 'c'.repeat(32) },
+      ],
+      [
+        { kind: 'host' },
+        'API_TOKEN',
+        'succeeded',
+        {
+          action: 'paste',
+          requestId: REQUEST,
+          session: 'f1',
+          scope: 'project',
+          scopeId: 'shop',
+          from: 'platform.openai.com',
+        },
       ],
     ]);
   });
