@@ -59,12 +59,12 @@ const slots = {
       id: 'quota',
       view: (props: Record<string, unknown>) => {
         const quota = QUOTA[String(props.login)] ?? null;
+        const min = typeof props.minPercent === 'number' ? props.minPercent : 0;
         if (quota === null || (typeof props.minPercent === 'number' && !reaches(quota, props.minPercent))) return null;
         return (
           <span className="mono inline-flex shrink-0 items-center gap-1 text-meta" data-quota-mark="">
-            <span>5h {quota.fiveHourPercent}%</span>
-            <span className="text-border">·</span>
-            <span>wk {quota.weeklyPercent}%</span>
+            {quota.fiveHourPercent >= min ? <span>5h {quota.fiveHourPercent}%</span> : null}
+            {quota.weeklyPercent >= min ? <span>wk {quota.weeklyPercent}%</span> : null}
           </span>
         );
       },
@@ -72,6 +72,23 @@ const slots = {
   ],
 };
 
+// The project provider (`ferrets.list-scope`): the worktree files under its project, as it does on a machine with one registered.
+const scope = {
+  hook: {
+    subscribe: () => () => undefined,
+    watch: () => () => undefined,
+    snapshot: () => scope.snapshot,
+    enter: () => undefined,
+    exit: () => undefined,
+    recover: () => undefined,
+  },
+  snapshot: {
+    scope: null,
+    known: true,
+    groupOf: (folder: string) =>
+      folder === HOME || folder.startsWith(`${HOME}/`) ? { key: HOME, name: 'nitroso' } : null,
+  },
+};
 const needing = new Map([
   ['f-2', { count: 2, latestAt: '2026-11-14T09:30:00.000Z', ask: 'Which branch should this go on?' }],
 ]);
@@ -93,7 +110,7 @@ createRoot(document.getElementById('root') as HTMLElement).render(
           borderRight: '1px solid var(--border)',
         }}
       >
-        <FerretListBody client={client} needing={needing as never} />
+        <FerretListBody client={client} needing={needing as never} scope={scope as never} />
       </aside>
     </WithSlotPanels>
   </RouterProvider>,

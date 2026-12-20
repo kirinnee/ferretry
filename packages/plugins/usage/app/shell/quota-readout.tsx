@@ -82,6 +82,23 @@ export function quotaReaches(quota: Quota | null | undefined, minPercent: number
   return Math.max(quota.fiveHourPercent ?? 0, quota.weeklyPercent ?? 0) >= minPercent;
 }
 
+/**
+ * The quota a list row's chip draws at `minPercent`: only the windows that reach it ("5h 72%", not "5h 72% · wk 3%"), so the chip
+ * stays tiny and names what is actually running out. `null` when nothing reaches it (`quotaReaches`).
+ */
+export function quotaChip(quota: Quota | null | undefined, minPercent: number): Quota | null {
+  if (!quota || !quotaReaches(quota, minPercent)) return null;
+  const keep = (percent: number | undefined): number | undefined =>
+    percent !== undefined && percent >= minPercent ? percent : undefined;
+  const five = keep(quota.fiveHourPercent);
+  const week = keep(quota.weeklyPercent);
+  return {
+    ...quota,
+    ...(five === undefined ? { fiveHourPercent: undefined, fiveHourResetAt: undefined } : {}),
+    ...(week === undefined ? { weeklyPercent: undefined, weeklyResetAt: undefined } : {}),
+  };
+}
+
 function tone(percent: number): string {
   return percent >= 90 ? 'text-err' : percent >= 75 ? 'text-warn' : '';
 }

@@ -372,6 +372,53 @@ describe('the drawer’s compact targets', () => {
     });
 });
 
+// The drawer's top bar is tight (owner, 20 Dec: "the top bar still has a lot of padding"): the drawer's gap and block padding are
+// one small step (--gap-xs, 4px), and the list slot starts right under Find, so Find, the divider and Mine / All / Agents are
+// not a stack of 6px and 10px gaps.
+describe('the drawer’s top bar', () => {
+  for (const kase of [
+    { name: '390', width: 390, height: 844, phone: true },
+    { name: '1280', width: 1_280, height: 800, phone: false },
+  ] as const)
+    it(`${kase.name}: Find, the divider and the filter row sit within one small step of each other`, async () => {
+      const context = await browser.newContext({
+        viewport: { width: kase.width, height: kase.height },
+        deviceScaleFactor: kase.phone ? 2 : 1,
+        hasTouch: kase.phone,
+        isMobile: kase.phone,
+      });
+      const tab = await context.newPage();
+      tab.setDefaultTimeout(30_000);
+      try {
+        await tab.goto(`${origin}/d/ws/projects?style=studio&palette=studio&mode=light`);
+        if (kase.phone) {
+          await tab.click('button[aria-label="Menu"]');
+          await tab.waitForSelector('.fy-drawer--overlay');
+        }
+        await tab.waitForSelector('.fy-drawer [data-sbar-filter][aria-pressed="true"]');
+        await tab.waitForTimeout(300);
+        const read = await tab.evaluate(() => {
+          const drawer = document.querySelector('.fy-drawer') as HTMLElement;
+          const find = drawer.querySelector('.fy-search') as HTMLElement;
+          const list = drawer.querySelector('.fy-drawer__list') as HTMLElement;
+          const filters = drawer.querySelector('.fy-sbar__filters') as HTMLElement;
+          const step = parseFloat(getComputedStyle(drawer).getPropertyValue('--gap-xs')) || 4;
+          return {
+            step,
+            gap: parseFloat(getComputedStyle(drawer).rowGap),
+            findToDivider: list.getBoundingClientRect().top - find.getBoundingClientRect().bottom,
+            dividerToFilters: filters.getBoundingClientRect().top - list.getBoundingClientRect().top,
+          };
+        });
+        expect(read.gap, 'the drawer’s own gap is one small step').toBeLessThanOrEqual(read.step);
+        expect(read.findToDivider, 'Find to the divider').toBeLessThanOrEqual(read.step * 2 + 1);
+        expect(read.dividerToFilters, 'the divider to Mine / All / Agents').toBeLessThanOrEqual(read.step * 2 + 1);
+      } finally {
+        await context.close();
+      }
+    });
+});
+
 const PROJECT_ID = '9f3c2a54-7b1e-4d6a-9c11-2f8e77d3b901';
 
 describe('Info › Project', () => {

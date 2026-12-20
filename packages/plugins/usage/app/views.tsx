@@ -18,7 +18,7 @@ import type { DaemonUsageStore } from './lib/usage-store.ts';
 import { type InsightsView, type UsageClient, useDaemonConnection } from './shell.ts';
 import { InsightsFrame } from './shell/insights-frame.tsx';
 import { ComposerQuota } from './shell/composer-quota.tsx';
-import { QuotaReadout, quotaReaches } from './shell/quota-readout.tsx';
+import { QuotaReadout, quotaChip } from './shell/quota-readout.tsx';
 import { FerretUsageInfoPanel } from './shell/info-usage.tsx';
 import { SpendTodayPanel } from './shell/spend-today.tsx';
 
@@ -69,7 +69,10 @@ export function QuotaPanel({
   useUsage(store, connection);
   const quota =
     login === undefined ? null : store.quotaFor(connection.daemonId, { state: {}, config: { agent: login } });
-  if (minPercent !== undefined && !quotaReaches(quota, minPercent)) return null;
+  if (minPercent !== undefined) {
+    const chip = quotaChip(quota, minPercent);
+    return chip === null ? null : createElement(QuotaReadout, { quota: chip, className: 'text-meta' });
+  }
   return createElement(QuotaReadout, { quota, className: 'text-meta' });
 }
 

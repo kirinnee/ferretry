@@ -189,7 +189,7 @@
 /* The folder suffix (drawn only when it is not the group's own folder): mono, the quietest ink, after the title, truncated from
    the LEFT so a worktree's own name survives. The title keeps its room first. */
 .fy-sbar__dir {
-  flex: 0 1 auto;
+  flex: 0 8 auto;
   min-width: 0;
   max-width: 45%;
   overflow: hidden;

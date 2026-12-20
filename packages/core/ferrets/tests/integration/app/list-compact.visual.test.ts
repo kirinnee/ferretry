@@ -122,7 +122,7 @@ describe('the compact ferret list', () => {
         expect(read.rows.map(row => row.dir)).toEqual([null, null, '.worktrees/queue-tab', null, null]);
         // The chip: only the 72% login (f-3, f-4); the 0% ones show none.
         expect(read.rows.map(row => row.chip !== null)).toEqual([false, false, true, true, false]);
-        expect(read.rows[2]?.chip).toContain('72%');
+        expect(read.rows[2]?.chip).toBe('5h 72%');
         // The ⋯ badge lies fully inside the panel (it was clipped by its edge), and inside the list column.
         expect(read.badge.right, 'badge inside the panel at the right').toBeLessThanOrEqual(read.drawer.right);
         expect(read.badge.left).toBeGreaterThanOrEqual(read.drawer.left);
