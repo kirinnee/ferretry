@@ -868,6 +868,8 @@ export class SendTracker implements SendTracking, SendTrackingLoop {
     const ours = (row.attempt ?? 1) === attempt + 1 && Date.parse(row.attemptAt ?? row.acceptedAt) >= typedFrom;
     if (!ours) return row;
     if (isOpenSend(row)) return await this.settle(id, row, 'unaccounted', 'landing_unconfirmed');
+    // Cancelled or proven delivered meanwhile: there is no bad news to tell.
+    if (row.fate !== 'unaccounted') return row;
     const audience = row.senderKind === 'agent' ? failureAudience(row) : [];
     if (audience.length === 0 || (row.noticesOwed ?? []).length > 0) return row;
     const owed = (await this.patch(id, row, { noticesOwed: audience })) ?? row;

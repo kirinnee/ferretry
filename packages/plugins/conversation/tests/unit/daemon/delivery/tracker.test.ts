@@ -1006,6 +1006,18 @@ describe('an agent-to-agent send', () => {
       }
     });
 
+    it('tells nothing when its own second attempt was cancelled or delivered meanwhile', async () => {
+      for (const fate of ['cancelled', 'delivered'] as const) {
+        const world = new World(agentSend());
+        world.afterTyped = next => ({ stored: { ...next, fate }, error: new Error('answer lost') });
+        await world.checkAt(15_000);
+        await world.checkAt(60_000);
+        should(world.only.fate).equal(fate);
+        should(world.only.noticesOwed).be.undefined();
+        should(world.notices).be.empty();
+      }
+    });
+
     it('tells a person’s send nothing: only an agent sender has an audience', async () => {
       const world = new World(record());
       world.afterTyped = landingUnconfirmed;
