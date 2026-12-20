@@ -1683,6 +1683,11 @@ programs: [curl]
   environment (`VaultApi.stillAdmitted`); the same decision is taken for that program, so a program that changed since
   (a new path, another install, a binary that no longer proves) is refused by name before the handle is opened, and a
   program that is still permitted launches. The remaining window is the one between that check and the harness's own exec.
+- **GAP — the harness picks its executable again.** The Claude Code and Codex harnesses choose the executable inside their
+  own launch method, so the file that runs is not bound to the one the recheck admitted: a harness path changed in the
+  instant between the recheck and that launch (an owner edit of `config/harness-claude-code.yaml` or `harness-codex.yaml`, or a reinstall) can
+  start a program the limit never saw. Binding it means handing the admitted path into each harness's launch; until
+  then, a program limit on a launch secret is a check, not a lock.
 - **GAP:** a plugin's own `childEnvironment` (an MCP server's variables, a check) names no program and resolves machine
   scope only, so it is not program-checked; a program-limited secret there is handed over if that plugin's manifest names it.
 - **GAP:** a secret's limits file stays when the secret is deleted, and a ferret secret's stays after the ferret ends (a
