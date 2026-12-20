@@ -42,11 +42,11 @@ export { CatalogInstallPreviewIdSchema, CatalogInstallIdSchema, type CatalogInst
 export const CATALOG_INSTALLS_PATH = '/v1/catalog-installs' as const;
 
 /** `PATCH <CATALOG_INSTALLS_PATH>/<scope>/<installId>`: stay on a version or skip one (docs/catalogs.md § Stay or skip). */
-export const catalogInstallPath = (scope: 'project' | 'runtime', installId: string): string =>
+export const catalogInstallPath = (scope: CatalogInstallScope, installId: string): string =>
   `${CATALOG_INSTALLS_PATH}/${scope}/${installId}`;
 
 /** The two scopes' own routes: `<CATALOG_INSTALLS_PATH>/project` and `…/runtime`, each with a `/preview`. */
-export const catalogInstallsPath = (scope: 'project' | 'runtime', preview = false): string =>
+export const catalogInstallsPath = (scope: CatalogInstallScope, preview = false): string =>
   `${CATALOG_INSTALLS_PATH}/${scope}${preview ? '/preview' : ''}`;
 
 /**
@@ -67,7 +67,7 @@ export type CatalogSecretBindings = z.infer<typeof CatalogSecretBindingsSchema>;
 
 export type CatalogInstallPreviewId = z.infer<typeof CatalogInstallPreviewIdSchema>;
 
-export const CatalogInstallScopeSchema = z.enum(['project', 'runtime']);
+export const CatalogInstallScopeSchema = z.enum(['project', 'runtime', 'machine']);
 export type CatalogInstallScope = z.infer<typeof CatalogInstallScopeSchema>;
 
 /**
@@ -76,6 +76,7 @@ export type CatalogInstallScope = z.infer<typeof CatalogInstallScopeSchema>;
  * existing runtime and one of its profiles. B refuses a target it does not know rather than making one.
  */
 export const CatalogInstallTargetSchema = z.discriminatedUnion('scope', [
+  z.strictObject({ scope: z.literal('machine') }),
   z.strictObject({
     scope: z.literal('project'),
     /** Absolute; B resolves it against the projects it knows. */

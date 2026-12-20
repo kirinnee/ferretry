@@ -312,7 +312,7 @@ const TERMINAL_AND_BROWSER_TOOLS: readonly McpToolDefinition[] = [
   {
     name: 'account_propose',
     description:
-      'After a sign-in, propose its recipe (Markdown steps, no values; [[ID]] names another account), preapprove: suggest a standing rule, and/or name the browser identity it lives in (saved for the owner to decide later). The owner decides.',
+      'After a sign-in, propose its recipe (Markdown steps, no values; [[ID]] names another account) and/or name the browser identity it lives in (saved for the owner to decide later). The owner decides.',
     inputSchema: object(
       {
         signIn: { type: 'string', description: 'Its id from account_hint, like si_3f2a….' },
@@ -324,7 +324,6 @@ const TERMINAL_AND_BROWSER_TOOLS: readonly McpToolDefinition[] = [
           description:
             'The exact origins (scheme, host, port, like https://accounts.google.com) the recipe may run on. A host the recipe is not bound to yet waits for the owner; it is never applied at once.',
         },
-        preapprove: { type: 'boolean', description: 'Also suggest a standing rule.' },
         identity: {
           type: 'string',
           pattern: IDENTITY_KEY_PATTERN,

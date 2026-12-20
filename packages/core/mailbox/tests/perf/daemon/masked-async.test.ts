@@ -50,9 +50,12 @@ describe('the mailbox masking never holds the main thread for long', () => {
     expect(holdProblems(gaps, 60)).toEqual([]);
   }, 120_000);
 
-  // DECLARED GAP (M, load 10-15): the answer is parsed and serialised whole, and JSON.stringify of 36 MB of 150,000 small
-  // objects is one hold of 32-52 ms by itself (JSON.parse 11-14 ms), which no mask can slice. The walk between them is paced
-  // (the timer keeps ticking); the bound is therefore 100 ms, a guard on the walk, not the 60 ms of the row. Reported to anitra.
+  // DECLARED GAP: the answer is parsed and serialised whole, and no mask can slice either call. Measured on a 32-core test
+  // server at 4561f5fc9a. This case, 3 runs: p90 gap 9-18 ms, p99 56-69 ms, worst 77 ms. JSON.parse and JSON.stringify of
+  // these 150,000 rows, each timed alone 15 times: p90 36 ms and 56 ms (one stringify took 142 ms). Accepted: a real sends
+  // or queue page stops at 1,000 rows (MAX_SEND_PAGE), far under this. The walk between the two calls is paced; the bound
+  // stays 100 ms, a guard on the walk, not the 60 ms of the row. The ~1 s slices once reported for this case (perf triage
+  // row 21) did not reproduce on these servers.
   it('a 150,000-string body (many small texts): the walk is paced, p90 gap under 100 ms', async () => {
     const built = jsonResponse({
       rows: Array.from({ length: 150_000 }, (_, id) => ({ id, message: `${words(200)} ${KEY}` })),

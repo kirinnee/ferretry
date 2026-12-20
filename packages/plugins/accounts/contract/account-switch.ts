@@ -30,6 +30,13 @@ export const withAccountSwitch = (
   value: AccountSwitch,
 ): AccountDefaultsFile => ({ ...file, switches: { ...file.switches, [handle]: value } });
 
+/** The file with the owner's entry for `handle` gone, so the switch reads as the account's rule says (or Ask first with none). */
+export const withoutAccountSwitch = (file: AccountDefaultsFile, handle: AccountId): AccountDefaultsFile => {
+  const { [handle]: _gone, ...kept } = file.switches ?? {};
+  const { switches: _was, ...rest } = file;
+  return Object.keys(kept).length === 0 ? rest : { ...rest, switches: kept };
+};
+
 /**
  * The accounts a default line names that have no entry of their own: what the one-time upgrade turns to Use
  * automatically (the owner proved each line with a passkey when they marked it "always use").

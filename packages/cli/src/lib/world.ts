@@ -76,10 +76,10 @@ export interface CliWorld {
   /** Starts the daemon now (`fy daemon start`). */
   launch(): Promise<LaunchResult>;
   /**
-   * The daemon's process control (`fy daemon stop|restart|install|uninstall|logs|which|reset`), built for one verb.
+   * The daemon's process control (`fy daemon stop|restart|install|uninstall|logs|which|reset`), built (and loaded) for one verb.
    * The verb hands in the two reads that need a connection; this world opens none of its own for them.
    */
-  daemon?(reads: DaemonControlReads): { readonly controller: DaemonController; exitCode(): number };
+  daemon?(reads: DaemonControlReads): Promise<{ readonly controller: DaemonController; exitCode(): number }>;
   /** Asks a person one question on the terminal and reads the line they type. Never used off a terminal. */
   readonly prompt?: IDaemonPrompt;
   /**

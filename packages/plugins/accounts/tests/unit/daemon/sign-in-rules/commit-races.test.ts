@@ -5,6 +5,7 @@ import { SignInRuleError, type SignInRulePorts } from '../../../../daemon/lib/si
 import {
   actions,
   approved,
+  approvedSwitch,
   CREDENTIAL,
   DEVICE,
   DRAFT,
@@ -211,6 +212,8 @@ describe('a suspension raises nothing in a ferret’s session (R3c §18, secrev-
       'warn',
       // A yes-or-no the build answers (`sign-in-rules-terminal.1`), never a way to reach a session.
       'terminalRules',
+      // The daemon's own settle step inside the switch rule's commit (W1-12): drops a config entry, reaches no session.
+      'switchProven',
     ];
     const every: Record<keyof SignInRulePorts, true> = {
       store: true,
@@ -223,6 +226,7 @@ describe('a suspension raises nothing in a ferret’s session (R3c §18, secrev-
       ids: true,
       warn: true,
       terminalRules: true,
+      switchProven: true,
     };
     should(Object.keys(every)).eql([...ports]);
   });
@@ -240,6 +244,7 @@ describe('a suspension raises nothing in a ferret’s session (R3c §18, secrev-
       ids: true,
       warn: true,
       terminalRules: true,
+      switchProven: true,
     };
     for (const port of Object.keys(every))
       should(port).not.match(/agenda|ask|card|notice|message|session|raise|push/iu);
@@ -282,7 +287,7 @@ describe('verified() never reads true while a check is owed (secrev-1274-delta F
   it('should not re-verify a rule on a passkey change while its pinned facts are unchecked', async () => {
     // Arrange — the accounts can't be read at load, so drift is owed
     const first = await world();
-    const { view } = await approved(first);
+    const { view } = await approvedSwitch(first);
     const again = await world({ store: first.store, load: false });
     again.state.listingBroken = true;
     await again.service.load();
@@ -319,7 +324,7 @@ describe('verified() never reads true while a check is owed (secrev-1274-delta F
   it('should read false while a re-check that will suspend the rule is still running', async () => {
     // Arrange — drift owed at load, then the accounts come back with the domains changed
     const first = await world();
-    const { view } = await approved(first);
+    const { view } = await approvedSwitch(first);
     const again = await world({ store: first.store, load: false });
     again.state.listingBroken = true;
     await again.service.load();
