@@ -19,6 +19,7 @@ export function signInApprovalKey(ref: Exclude<SignInApprovalRef, { kind: 'ident
     case 'rule-suspended':
       return `${NAMESPACE}${ref.kind}:${ref.rule}`;
     case 'phone-approval':
+    case 'copy-save':
       return `${NAMESPACE}${ref.kind}:${ref.id}`;
     case 'recipe-proposal':
       return `${NAMESPACE}${ref.kind}:${ref.signIn}:${ref.proposal}`;
@@ -68,6 +69,7 @@ export function signInApprovalRefOfKey(key: string | undefined): SignInApprovalR
       case 'rule-suspended':
         return { kind, rule: first };
       case 'phone-approval':
+      case 'copy-save':
         return { kind, id: first };
       case 'recipe-proposal':
         return { kind, signIn: first, proposal: ids[1] ?? '' };

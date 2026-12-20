@@ -9,6 +9,8 @@ import type { ToolHandler } from '@ferretry/kernel/manifest';
 import { routeHandlers } from './lib/http/routes.ts';
 import { type CopyListing, type RuleProgramHomes, secureCopyRoutes } from './lib/runtime/mounts/secure-copy.ts';
 import { phoneApprovalRoutes } from './lib/runtime/mounts/phone-approvals.ts';
+import { copySaveRoutes } from './lib/runtime/mounts/copy-saves.ts';
+import type { CopyAccountSaves } from './lib/secure-copy/account-saves.ts';
 import { signInRuleRoutes } from './lib/runtime/mounts/sign-in-rules.ts';
 import { taskPlanRoutes } from './lib/runtime/mounts/task-plans.ts';
 import { PhoneApprovalHook } from './lib/phone-approval/provider.ts';
@@ -35,6 +37,8 @@ export interface HalfBServices {
   /** Approve on your phone (docs/input-requests.md): the RAM store, its watch and its owner routes. */
   readonly phone: PhoneApprovalService;
   readonly copies: CopyListing;
+  /** A copy a ferret asked to save onto an account: the owner's list, Save and Decline (W2-4b). */
+  readonly accountSaves: CopyAccountSaves;
   /** What the Vault's input bridge reads of the copies and rules (`input.secure-copy:copy`). */
   readonly secureCopyHook: SecureCopyHook;
   /** The agent's four secure-copy tools, by the names the manifest declares. */
@@ -86,6 +90,7 @@ export function halfB(services: HalfBServices): HalfB {
       ...signInRuleRoutes(services.rules, services.suggestions),
       ...taskPlanRoutes(services.plans),
       ...phoneApprovalRoutes(services.phone),
+      ...copySaveRoutes(services.accountSaves),
       ...secureCopyRoutes(
         services.copies,
         services.pasteRules,
@@ -106,6 +111,7 @@ export function halfB(services: HalfBServices): HalfB {
         if (gone === true || state === 'stopped') {
           services.sessionEnded(ferret);
           await services.phone.ferretEnded(ferret);
+          await services.accountSaves.ferretEnded(ferret);
         }
       },
     },

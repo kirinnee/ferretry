@@ -46,6 +46,9 @@ export const SealedNameSchema = z.string().regex(/^L[0-9A-F]{24}_(?:PASSWORD|TOT
 export const PhoneApprovalIdSchema = z
   .string()
   .regex(/^pa_[0-9a-f]{24}$/u, 'a phone approval id is pa_ and 24 hex digits');
+/** A secure copy saved onto an account waits for the owner under this id (`cs_` and 24 hex digits). */
+export const CopySaveIdSchema = z.string().regex(/^cs_[0-9a-f]{24}$/u, 'a copy save id is cs_ and 24 hex digits');
+export type CopySaveId = z.infer<typeof CopySaveIdSchema>;
 export const PlanIdSchema = z.string().regex(/^[0-9a-f]{32}$/u);
 
 // ─── places ───────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -149,6 +152,8 @@ export const SignInApprovalRefSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('rule-suggestion'), suggestion: SignInRuleSuggestionIdSchema }),
   z.strictObject({ kind: z.literal('rule-suspended'), rule: SignInRuleIdSchema }),
   z.strictObject({ kind: z.literal('phone-approval'), id: PhoneApprovalIdSchema }),
+  /** A secure copy a ferret asked to save onto an account (W2-4b): the owner's one Save. The id alone, never the account. */
+  z.strictObject({ kind: z.literal('copy-save'), id: CopySaveIdSchema }),
   z.strictObject({ kind: z.literal('recipe-proposal'), signIn: SignInIdSchema, proposal: LoginRecipeProposalIdSchema }),
   /** A forgotten account<->identity link a fresh fill would have restored: yes links it again, no keeps it forgotten. */
   z.strictObject({

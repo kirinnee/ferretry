@@ -13,6 +13,7 @@ import {
   SecretScopeSchema,
   SurfaceKeySchema,
 } from '@ferretry/core-vault/contract';
+import { AccountIdSchema, CopySaveIdSchema } from '../wire.ts';
 
 /**
  * SECURE COPY: a value the agent asked the daemon to capture and may only ever name (docs/secure-copy.md).
@@ -713,9 +714,61 @@ export const SecurePasteInputSchema = z.strictObject({
       /** Absent: the ferret's project if it has one, else the machine. Which project is never the ferret's word. */
       scope: SecretScopeSchema.optional(),
     }),
+    /**
+     * Save the copy onto an ACCOUNT, with the owner's one Save (W2-4b). With `account`: a sealed extra field on that
+     * account (`field`, default "API key"); an account that is not one the ferret's project uses is refused. Without it: a
+     * NEW account of kind "API key" (`name`, default the copy's source host) whose only host is the copy's source host.
+     * The host is the DAEMON's, never the ferret's word.
+     */
+    z
+      .strictObject({
+        kind: z.literal('account'),
+        account: AccountIdSchema.optional(),
+        field: boundedLine(40).optional(),
+        name: boundedLine(80).optional(),
+      })
+      .superRefine((to, context) => {
+        if (to.account !== undefined && to.name !== undefined)
+          context.addIssue({ code: 'custom', message: 'a name is for a new account: leave it out with an account' });
+      }),
   ]),
   /** What the paste is for, shown to the owner as the agent's words. */
   prompt: z.string().trim().min(1).max(INPUT_PROMPT_MAX_LENGTH),
   submit: InputSubmitModeSchema.optional(),
   expiresInSeconds: z.number().int().min(30).max(INPUT_MAX_EXPIRY_SECONDS).optional(),
 });
+
+// ─── a copy saved onto an account (W2-4b) ─────────────────────────────────────────────────────────────────────────────
+
+/** Where the owner's Save stands. `changed`: the account or its field moved since the card was drawn, so nothing was written. */
+export const COPY_SAVE_STATES = ['pending', 'saved', 'declined', 'expired', 'changed', 'gone'] as const;
+export const CopySaveStateSchema = z.enum(COPY_SAVE_STATES);
+export type CopySaveState = z.infer<typeof CopySaveStateSchema>;
+
+/**
+ * What the owner's Save card is drawn from: the facts the DAEMON recorded, never the ferret's words and never a value.
+ * `field.replaces` is amber on the card: the field holds a value now and the save replaces it.
+ */
+export const CopySaveViewSchema = z.strictObject({
+  id: CopySaveIdSchema,
+  ferret: boundedLine(128),
+  handle: CopyHandleSchema,
+  state: CopySaveStateSchema,
+  /** The host the copy was read on (`host[:port]`), when it came from a page. */
+  from: boundedLine(256).optional(),
+  length: NonNegativeIntegerSchema,
+  account: z.strictObject({ id: AccountIdSchema.optional(), label: boundedLine(80), isNew: z.boolean() }),
+  field: z.strictObject({ label: boundedLine(40), replaces: z.boolean() }),
+  /** The browser profile the ferret's project signs in from (its home profile, else the machine's default). */
+  profile: boundedLine(32),
+  raisedAt: InstantSchema,
+  expiresAt: InstantSchema,
+});
+export type CopySaveView = z.infer<typeof CopySaveViewSchema>;
+
+/** `GET /v1/copy-saves`: the saves still waiting for the owner, oldest first. Owner only. */
+export const CopySaveListSchema = z.strictObject({ saves: z.array(CopySaveViewSchema).readonly() });
+export type CopySaveList = z.infer<typeof CopySaveListSchema>;
+
+/** What Save or Decline answered: the save as it stands now (a name and a place, never a value). */
+export const CopySaveAnswerSchema = CopySaveViewSchema;

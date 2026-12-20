@@ -1136,6 +1136,18 @@ its offers name the sign-in, and a deliver's `signIn` must be one of the account
 `accounts.signins.1` and `accounts.2fa-keys.1` now that the app draws the [Accounts screen](#the-accounts-screen); an
 older daemon, which reports neither, keeps today's saved-logins surface.
 
+### A copy saved onto an account
+
+A ferret's [secure copy](secure-copy.md#onto-an-account) can be kept on an account: as a sealed extra field on an
+account its project uses, or as a new API key account whose place is the host the copy was read on. **The owner's Save
+is the only way in**: the save is raised as an Accounts ask (`accounts.copy-save:<id>`, the id alone), answered on the
+owner-only routes `GET /v1/copy-saves`, `POST /v1/copy-saves/:saveId/save` and `/decline`, and a ferret's credential
+is refused each. Accounts writes the value itself, through the same seal path as any extra field, inside one turn of its
+directory: it opens the copy only there, bound to the capture the owner saw, and writes nothing when the account changed
+since or the copy is gone. No answer, ask, audit line or list carries the value, a prefix or a digest. A passkey is not
+asked; an account set to **Use automatically** is refused at the ferret's call instead, because saving onto it would
+widen what a ferret can do without asking.
+
 ### 2FA keys
 
 An account keeps a list of **2FA keys** (at most 8): an authenticator app (`totp`), a phone number that gets SMS

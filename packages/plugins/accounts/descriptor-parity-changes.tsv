@@ -25,3 +25,7 @@ route	POST /v1/sessions/:sessionId/task-plans/:planId/revoke	removed	session rou
 route	POST /v1/ferrets/:ferretId/task-plans/:planId/revoke	added	session routes renamed /v1/sessions/:sessionId/… to /v1/ferrets/:ferretId/… (design §1.4); descriptor fields unchanged
 tool	sign_in	added	W1-13: one tool to sign in by site or tool name; the ferret never names or sees a username or password
 tool	signin_plan	added	the new name of task_plan (O18, owner !A539): task_plan stays as the old name on the same handler
+route	GET /v1/copy-saves	added	W2-4b: the saves a ferret asked for onto an account, waiting for the owner (owner only)
+route	GET /v1/copy-saves/:saveId	added	W2-4b: one such save, read by the card by its id
+route	POST /v1/copy-saves/:saveId/save	added	W2-4b: the owner's one Save; Accounts writes the value itself
+route	POST /v1/copy-saves/:saveId/decline	added	W2-4b: the owner's Decline; nothing is written
