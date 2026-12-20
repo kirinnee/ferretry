@@ -301,8 +301,9 @@ below widens it.
   until then the last approved version keeps running (built).
 - **Each yes needs its own fresh passkey**, bound to `<plugin id>@<hash>`, whatever the unlock settings; a ferret is refused before
   any handler runs and there is no `fy plugin approve` (built; [Approval](#approval)).
-- The owner reads **What changed**, the files, the hook points, the programs it may start, the OS-limits request and the full diff
-  first. The approval screen itself is not built yet ([Declared gaps](#declared-gaps)).
+- The owner reads **What changed**, the files, the hook points, the programs it may start, the OS-limits request and the diff
+  first. The ask on the agenda may cut a long diff short; `fy plugin inspect <id> --diff` shows all of it. The approval screen
+  itself is not built yet ([Declared gaps](#declared-gaps)).
 - A save that is not approved changes nothing that runs. `fy plugin rm` forgets the approval, the refusals and the copies (built).
 
 ### Bridges and jobs (planned)
@@ -340,12 +341,14 @@ the day it lands.
 The same list as [Declared gaps](#declared-gaps) and [security.md](security.md#what-this-does-not-protect), said short:
 
 - **No jail.** An approved daemon half can read any file the owner can, **the secret store's files included**. "Use, never read"
-  holds for ferrets; it does not hold for an added daemon plugin.
+  is a promise about Ferretry's own tools, commands and API: none of them returns a secret value. It does not stop an added daemon
+  plugin, or a ferret with a shell that runs as the owner, from reading the store's files directly.
 - **A client half sees what its panel shows**, and can leak it.
 - **The source checks are advice.** A plugin that gets past the list of spellings is a gap in the list. The exact check is the
   build's own list of inputs, and it bounds what is **built**, never what the built file does when it runs.
-- **Approval is not a boundary against a ferret that can write to `$FY_HOME` from a shell**: it can write an approval record and a
-  matching copy, and the next boot runs it. Running ferrets as another user or in a jail is the only fix, and is not built.
+- **Approval is not a boundary against a ferret that can write to `$FY_HOME` from a shell.** Boot checks the approved source copy
+  and the recorded hashes of the built files, but those records are files the owner can write: a ferret that writes a record and
+  matching files is believed at the next boot. Running ferrets as another user or in a jail is the only fix, and is not built.
 - **Limits do not bound a plugin that is not on yet**, and the bridges (planned) do not bound what an approved plugin does with the
   rights it already has. They only make sure a call reaches an approved, running version.
 
