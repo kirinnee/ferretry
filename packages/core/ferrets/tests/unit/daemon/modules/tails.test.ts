@@ -64,7 +64,7 @@ function world(asking: 'stamp' | 'tail-file' | 'both' = 'stamp') {
         : {}),
     }),
   });
-  return { clock, tails, state, stops, asked, calls, events };
+  return { clock, tails, state, stops, asked, calls, events, ferrets };
 }
 
 const settled = (): Promise<void> => new Promise(resolve => setTimeout(resolve, 0));
@@ -172,5 +172,40 @@ describe('the tails wiring', () => {
     expect(texts).toEqual(['water the fern']);
     expect(calls).toContain('tails.delivered');
     expect(events.has('tails.deliver')).toBe(false);
+  });
+  test('hands the turn watch look to the host as `tails.look` once the roster names the ferret and the host is up', async () => {
+    // Arrange
+    const { tails, state, calls } = world();
+    const look = { frame: 'f1', status: 'masked screen', working: false, atPrompt: true, permission: false };
+    tails.look('live', look);
+    tails.refresh('live');
+    await settled();
+    tails.look('live', look); // the host is not up yet
+    expect(calls.filter(call => call === 'tails.look')).toHaveLength(0);
+
+    // Act
+    state.listener?.('up');
+    await settled();
+    tails.look('live', look);
+    tails.look('gone', look); // a stopped ferret has no tail
+    tails.look('live', { frame: 'f2', working: false, atPrompt: true, permission: false }); // a runner with no status text gives the tail nothing
+    await settled();
+
+    // Assert
+    expect(calls.filter(call => call === 'tails.look')).toHaveLength(1);
+  });
+
+  test('forgets what it sent of a ferret that left the roster', async () => {
+    const { tails, state, calls, ferrets } = world();
+    const look = { frame: 'f1', status: 'masked screen', working: false, atPrompt: true, permission: false };
+    tails.refresh('live');
+    state.listener?.('up');
+    await settled();
+    ferrets[0]!.state = 'stopped';
+    tails.refresh('live');
+    await settled();
+    tails.look('live', look);
+    await settled();
+    expect(calls.filter(call => call === 'tails.look')).toHaveLength(0);
   });
 });
