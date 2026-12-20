@@ -138,7 +138,8 @@ describe('an added plugin, from starter to running process', () => {
     await send(host, 'POST', '/v1/plugins/added', { id: 'hooks-demo', shape: 'daemon' });
     await writeFile(
       join(home, 'plugins/hooks-demo/manifest.ts'),
-      `export default {
+      `import { definePlugin } from '@ferretry/kernel/manifest';
+      export default definePlugin({
       id: 'hooks-demo', title: 'Hooks', version: '1.0.0', api: 5, core: false, kinds: ['command', 'tool'],
       author: 'test fixture', describe: 'Fake hook proof',
       actions: {
@@ -146,7 +147,7 @@ describe('an added plugin, from starter to running process', () => {
         agentTools: [{ name: 'hooks_demo_read', summary: 'Read', inputSchema: { type: 'object' } }],
         routes: [{ key: 'GET /v1/hooks-demo/count', method: 'GET', path: '/v1/hooks-demo/count' }],
       }, jobs: [{ id: 'poll', everyMs: 1000 }],
-    };`,
+    });`,
     );
     await writeFile(
       join(home, 'plugins/hooks-demo/daemon/index.ts'),
