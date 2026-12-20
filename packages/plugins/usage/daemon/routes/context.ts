@@ -10,11 +10,18 @@ import {
 } from '@ferretry/kernel/contract';
 import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
 import { milliseconds } from '@ferretry/std';
-import { type AnalyticsPricingRate, type SessionSpend, ContextScopeSchema, ferretReach } from '../../contract/index.ts';
+import {
+  type AnalyticsPricingRate,
+  type SessionSpend,
+  CONTEXT_FOLD_STATE,
+  ContextScopeSchema,
+  ferretReach,
+} from '../../contract/index.ts';
 import { CONTEXT_LIMITS, ContextAnalyzer } from '../lib/context/analyzer.ts';
 import { FoldReads, type FoldReadsDeps } from '../lib/context/fold-reads.ts';
 import { SessionSpendReader } from '../lib/context/session-spend.ts';
 import { StateFoldStore } from '../adapters/context/fold-store.ts';
+import { ContextRetention } from '../lib/context/retention.ts';
 
 /**
  * `GET /v1/ferrets/:ferretId/context?scope=pack|self[&fresh=1]`: the Context view's numbers (`contract/context.ts`).
@@ -48,16 +55,41 @@ export function contextHandler(
  */
 export function buildContext(deps: {
   readonly kernel: Pick<KernelPorts, 'state' | 'clock'>;
-  readonly ferrets: Pick<FerretsApi, 'get' | 'list' | 'mayTouch'>;
+  readonly ferrets: Pick<FerretsApi, 'get' | 'list' | 'mayTouch' | 'retentionStanding'>;
   readonly conversation: Pick<ConversationApi, 'events'>;
   readonly rates: () => Promise<readonly AnalyticsPricingRate[]>;
 }): {
   readonly handler: RouteHandler;
   readonly sessionSpend: (sessions: readonly string[]) => Promise<ReadonlyMap<string, SessionSpend>>;
+  readonly sweep: (signal?: AbortSignal) => Promise<void>;
 } {
   const { kernel, ferrets, conversation } = deps;
   const nowMs = (): number => kernel.clock.nowMs();
   const yieldToLoop = async (): Promise<void> => await kernel.clock.sleep(milliseconds(0));
+  const forgotten: ((ferret: string) => void)[] = [];
+  const retention = new ContextRetention({
+    standing: async ferret => await ferrets.retentionStanding(ferret as FerretId),
+    list: async () => await kernel.state.list(CONTEXT_FOLD_STATE),
+    info: async ferret => {
+      const record = await ferrets.get(ferret as FerretId);
+      return record === undefined
+        ? undefined
+        : { live: record.state !== 'stopped', createdAt: Date.parse(record.createdAt) };
+    },
+    remove: async ferret => await kernel.state.remove(CONTEXT_FOLD_STATE, ferret),
+    discard: ferret => {
+      for (const forget of forgotten) forget(ferret);
+    },
+    yieldToLoop,
+  });
+  const disk = new StateFoldStore(kernel.state, async ferret => {
+    await retention.check(ferret);
+  });
+  const store = {
+    read: async (ferret: string) => await disk.read(ferret),
+    write: async (ferret: string, fold: Parameters<typeof disk.write>[1]) =>
+      await retention.write(ferret, async () => await disk.write(ferret, fold)),
+  };
   // Conversation's read is additive: a build without it has no per-turn numbers and says so.
   const events: FoldReadsDeps['events'] = async (ferret, options) => {
     if (conversation.events === undefined)
@@ -68,15 +100,18 @@ export function buildContext(deps: {
   // ferret, so the two can only ever show the same number.
   const reads = new FoldReads({
     events,
-    store: new StateFoldStore(kernel.state),
+    store,
+    standing: async ferret => await retention.check(ferret),
+    duringRead: async (ferret, work) => await retention.read(ferret, work),
     nowMs,
     yieldToLoop,
     pageBytes: CONTEXT_LIMITS.pageBytes,
   });
   const analyzer = new ContextAnalyzer(
     {
+      pin: ferrets => retention.hold(ferrets),
       events,
-      store: new StateFoldStore(kernel.state),
+      store,
       get: async ferret => await ferrets.get(ferret),
       list: async () => await ferrets.list(),
       rates: deps.rates,
@@ -86,11 +121,41 @@ export function buildContext(deps: {
     reads,
   );
   const spend = new SessionSpendReader({
+    pin: sessions => retention.hold(sessions),
     reads,
     list: async () => await ferrets.list(),
     rates: deps.rates,
     nowMs,
     yieldToLoop,
   });
-  return { handler: contextHandler(analyzer, ferrets), sessionSpend: async sessions => spend.spend(sessions) };
+  forgotten.push(
+    ferret => reads.forget(ferret),
+    ferret => spend.forget(ferret),
+  );
+  return {
+    handler: contextHandler(analyzer, ferrets),
+    sweep: async signal => await retention.sweep(signal),
+    sessionSpend: async sessions => {
+      const allowed: string[] = [];
+      const refused = new Map<string, SessionSpend>();
+      const unique = [...new Set(sessions)];
+      for (let start = 0; start < unique.length; start += 32) {
+        await Promise.all(
+          unique.slice(start, start + 32).map(async ferret => {
+            const standing = await retention.check(ferret);
+            if (standing === 'present') allowed.push(ferret);
+            else
+              refused.set(ferret, {
+                status: 'unreadable',
+                note:
+                  standing === 'gone'
+                    ? 'This ferret was deleted or is unknown, so its usage figures are unavailable.'
+                    : 'Committed retention standing is unavailable; no cached usage figures are shown.',
+              });
+          }),
+        );
+      }
+      return new Map([...spend.spend(allowed), ...refused]);
+    },
+  };
 }

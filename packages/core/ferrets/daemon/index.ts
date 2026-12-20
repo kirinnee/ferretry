@@ -18,6 +18,7 @@ import { wireTails } from './modules/tails.ts';
 import { archivedSummaryReader, ferretReviver } from './lib/registry/ferret-disk.ts';
 import { lineageArchive } from './lib/registry/archive-membership.ts';
 import { durableLineage, gatedLineageReads, lazyLineageStore, revivalAnnouncer } from './lib/registry/lineage-store.ts';
+import { retentionStanding } from './lib/registry/retention-standing.ts';
 import { forkPortFor } from './features/forks.feature.ts';
 import { worktreePortFor } from './features/worktrees.feature.ts';
 import { RelocationFence, relocationPortFor } from './features/relocation-source.feature.ts';
@@ -38,7 +39,6 @@ import {
   type HarnessKey,
   LimitsConfigFile,
   FerretLaunchSectionsFiles,
-  Harnesses,
   LAUNCH_ROOTS_KEY,
   LaunchRoots,
   Logins,
@@ -62,6 +62,7 @@ import {
   FerretWaitFiles,
 } from '../contract/index.ts';
 import manifest from '../manifest.ts';
+import { harnessFrom, harnessKeysFrom } from './lib/harnesses.ts';
 import { archivedNameClaims } from './lib/names/session-names.ts';
 import { ferretsPort } from './lib/ferrets/port.ts';
 import { turnWatchFailureFields } from './modules/turn-watch.ts';
@@ -178,10 +179,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     const found = key === undefined ? 'unavailable' : hooks.provider(Runners, key);
     return found === 'unavailable' ? undefined : found;
   };
-  const harnessOf = (key: HarnessKey) => {
-    const found = hooks.provider(Harnesses, key);
-    return found === 'unavailable' ? undefined : found;
-  };
+  const harnessOf = (key: HarnessKey) => harnessFrom(hooks, key);
   const tails = wireTails({ kernel, registry, harnessOf });
   // Sync answers fail closed until records load. A roster missing any record or details file is not whole.
   // `hydrated` answers immediately: never clear a ferret's state on the strength of an incomplete roster.
@@ -662,7 +660,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
       return id !== undefined && stopUnconfirmedIn(await sessionStore.readState(id));
     },
     harness: harnessOf,
-    harnessKeys: () => [...hooks.providers(Harnesses).keys()] as HarnessKey[],
+    harnessKeys: () => [...harnessKeysFrom(hooks)],
     runner: runnerOf,
     decide: async input => {
       relocations.assert(input.ferret, input.realFolder ?? input.folder);
@@ -920,8 +918,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
   const transcripts = new HarnessTranscript(
     ferret => {
       const key = registry.get(ferret)?.harness;
-      const found = key === undefined ? 'unavailable' : hooks.provider(Harnesses, key);
-      return found === 'unavailable' ? undefined : found;
+      return key === undefined ? undefined : harnessOf(key);
     },
     ferret => registry.get(ferret)?.harness,
   );
@@ -1148,6 +1145,10 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     // Reads its own writes: what the index holds in memory is committed before the database is asked who is due.
     lineageStore: gatedLineageReads(lineageStore, lineageDurable),
     lineageFlush: async () => await lineageDurable.flush(),
+    retentionStanding: retentionStanding({
+      lineage: registry.lineage,
+      committed: () => hydrated && lineageDurable.known() && lineageDurable.pending() === 0,
+    }),
     pathFerret,
     mayAct,
     agentMayReach,

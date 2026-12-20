@@ -1,4 +1,8 @@
-import type { FerretId, HarnessTranscriptBytes, TranscriptFormatId } from '@ferretry/core-ferrets/contract';
+import type {
+  FerretId,
+  AccountingTranscriptBytes as HarnessTranscriptBytes,
+  TranscriptFormatId,
+} from '@ferretry/core-ferrets/contract';
 import type { ContextEventStream, ContextStreamResult } from '../lib/context-events.ts';
 import type {
   MessageRowReadResult,

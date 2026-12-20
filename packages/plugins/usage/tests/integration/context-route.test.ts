@@ -85,7 +85,7 @@ describe('GET /v1/ferrets/:ferretId/context over the real index', () => {
     const usage = h.provided(UsagePort);
     const first = await usage.sessionSpend(['lead', 'ghost']);
     expect(first.get('lead')).toMatchObject({ status: 'pending' });
-    expect(first.get('ghost')).toMatchObject({ status: 'pending' });
+    expect(first.get('ghost')).toMatchObject({ status: 'unreadable' });
 
     let later = await usage.sessionSpend(['lead', 'ghost']);
     for (let tries = 0; tries < 200 && later.get('lead')?.status !== 'read'; tries += 1) {

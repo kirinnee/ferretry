@@ -5,7 +5,7 @@
  *
  * WHAT LEAVES IS NUMBERS AND SHORT NAMES. A message is its role and size, a tool result is its size, a usage record is
  * its token counts. The only strings are a tool's name and the SHORT NAME of what it acted on (a path, a command's
- * first line, a URL), cut to {@link CONTEXT_TARGET_MAX_CHARS} and masked by the same read-scoped redaction every other
+ * first word), masked in full before shaping and cut to {@link CONTEXT_TARGET_MAX_CHARS} by the same redaction every other
  * transcript read goes through. No message text, reasoning or result content is ever carried.
  *
  * It is read forward, a bounded number of bytes at a time, from the byte the caller names: the page says where it

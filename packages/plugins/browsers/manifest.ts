@@ -6,7 +6,7 @@ import { browsersLoosens } from './contract/config-loosens.ts';
 import { InputTargets, VaultPort } from '@ferretry/core-vault/contract';
 import { ProxiesPort } from '@ferretry/plugin-proxies/contract';
 import { PairingWindowPort } from '@ferretry/plugin-access/contract';
-import { ShareWindowPort } from '@ferretry/plugin-catalogs/contract';
+import { ShareWindowPort } from '@ferretry/plugin-registry/contract';
 import { ConnectionsPort } from '@ferretry/plugin-connections/contract';
 import { ConversationPort, ReferenceCatalog } from '@ferretry/plugin-conversation/contract';
 import { RemotesPort } from '@ferretry/plugin-remotes/contract';
@@ -83,7 +83,7 @@ export default definePlugin({
     conversation: ConversationPort,
     /**
      * Whether a credential was live, and which origins are the app's (docs/pairing.md, "Never show it to an agent"): Access's
-     * pairing code, Catalogs' share invite and Connections' advertisement. Off or unbound, each is unknown, and unknown is live.
+     * pairing code, Registry' share invite and Connections' advertisement. Off or unbound, each is unknown, and unknown is live.
      */
     connections: ConnectionsPort,
     pairingWindow: PairingWindowPort,

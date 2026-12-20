@@ -669,7 +669,7 @@ class ResumeRefusal extends Error {
   }
 }
 
-export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve' | 'stop'> {
+export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve' | 'stop' | 'retentionStanding'> {
   private readonly worktreeFolders = new FerretFolderGuard();
   /** Who hears a pane being let go, and why (a feature subscribes; see `stop-listeners.ts`). */
   readonly stopListeners = new StopListeners();
@@ -1449,7 +1449,11 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve' | 's
     );
     if (!account.ok) return account;
     const record = account.value === undefined ? found : withLogin(found, account.value.login);
-    if (this.ports.harness(record.harness) === undefined) return failed('harness_unavailable', ` is off`);
+    if (this.ports.harness(record.harness) === undefined)
+      return failed(
+        'harness_unavailable',
+        `Agent ${record.harness} is no longer available, so this ferret cannot restart.`,
+      );
     if (this.ports.runner(ferret) === undefined) return failed('runner_unavailable', 'no runner plugin is on');
     return await this.loginUsable(record);
   }

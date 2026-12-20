@@ -38,6 +38,15 @@ const FLOW_DRIVING_TESTS: ReadonlySet<string> = new Set([
 const inside = (edge: ImportEdge): string => edge.from.slice(edge.fromPkg.dir.length + 1);
 
 const ROWS: readonly Row[] = [
+  // Usage's one accounting composition proof reads real Conversation records through both Usage views.
+  ({ edge, from, to, toPkg }) =>
+    from === 'tests' &&
+    edge.fromPkg.name === '@ferretry/plugin-usage' &&
+    edge.from === `${edge.fromPkg.dir}/tests/integration/context-transcript-accounting.test.ts` &&
+    toPkg.name === '@ferretry/plugin-conversation' &&
+    to === 'daemon' &&
+    edge.specifier === '@ferretry/plugin-conversation/daemon',
+
   // Codex's pinned send SIT composes the real Mailbox executor, mutation lane and harness facade. Only these
   // three exact imports can show whether a protocol send waits on the exclusive lane it already holds.
   ({ edge, from, to, toPkg }) =>

@@ -1,4 +1,4 @@
-import type { ForkPlan, ForkTarget, TurnRef } from '@ferretry/core-ferrets/contract';
+import type { AccountingForkPlan as ForkPlan, ForkTarget, TurnRef } from '@ferretry/core-ferrets/contract';
 import { MAX_ROOT_WINDOW_BYTES, type FencedPath, type FerretId, type RootHandle } from '@ferretry/kernel/contract';
 import { claudeTranscriptPath, isConversationId } from '../../lib/harness/claude-path.ts';
 import type { ClaudeCore, Serves } from './core.ts';

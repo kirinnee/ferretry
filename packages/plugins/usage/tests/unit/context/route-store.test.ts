@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { FerretId, FerretSummary } from '@ferretry/core-ferrets/contract';
-import { type RouteHandler, type StatePort } from '@ferretry/kernel/contract';
+import type { RouteHandler, StatePort } from '@ferretry/kernel/contract';
 import { ok } from '@ferretry/std';
 import { StateFoldStore } from '../../../daemon/adapters/context/fold-store.ts';
 import { buildContext, contextHandler } from '../../../daemon/routes/context.ts';
@@ -8,6 +8,7 @@ import { buildContext, contextHandler } from '../../../daemon/routes/context.ts'
 import { emptyFold, type FerretFold } from '../../../daemon/lib/context/fold-state.ts';
 import { CONTEXT_FOLD_MAX_BYTES, CONTEXT_FOLD_VERSION } from '../../../contract/index.ts';
 import { CATALOG, T0 } from '../../support/context-fixtures.ts';
+import { ContextRetention } from '../../../daemon/lib/context/retention.ts';
 
 const id = (name: string): FerretId => name as FerretId;
 
@@ -111,6 +112,49 @@ describe('the cached fold of one ferret', () => {
   });
 });
 
+for (const beforeWrite of [true, false]) {
+  test(`a purge ${beforeWrite ? 'before' : 'after'} an in-flight fold write cannot leave a cached fold`, async () => {
+    // Arrange: one gate chooses which side of the write the committed tombstone lands on.
+    const { state, files } = stateOf();
+    let gone = false;
+    let release: (() => void) | undefined;
+    const gate = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    const write = state.write.bind(state);
+    state.write = async (...args) => {
+      if (beforeWrite) await gate;
+      await write(...args);
+    };
+    const discarded: string[] = [];
+    const retention = new ContextRetention({
+      standing: async () => (gone ? 'gone' : 'present'),
+      list: async () => [...files.keys()],
+      remove: async id => {
+        files.delete(id);
+      },
+      discard: id => discarded.push(id),
+      yieldToLoop: async () => undefined,
+    });
+    const subject = new StateFoldStore(state, async id => {
+      if (!beforeWrite) await gate;
+      await retention.check(id);
+    });
+    // Act: even if a writer was already running, its post-write check sees the tombstone.
+    const pending = subject.write('fixture', emptyFold());
+    await Promise.resolve();
+    gone = true;
+    await retention.check('fixture');
+    release?.();
+    await pending;
+    // Assert: memory and disk are both discarded, and a sweep is idempotent afterwards.
+    expect(files.has('fixture')).toBe(false);
+    expect(discarded).toContain('fixture');
+    await retention.sweep();
+    expect(files.size).toBe(0);
+  });
+}
+
 const handlerOf = (
   analyze: (...args: unknown[]) => unknown,
   mayTouch = (_caller: FerretId, _ferret: FerretId) => true,
@@ -179,7 +223,12 @@ describe('wiring the context read', () => {
     const { state } = stateOf();
     return buildContext({
       kernel: { state, clock: { nowMs: () => T0, sleep: async () => undefined } } as never,
-      ferrets: { get: async () => summary, list: async () => [summary], mayTouch: () => true },
+      ferrets: {
+        get: async () => summary,
+        list: async () => [summary],
+        mayTouch: () => true,
+        retentionStanding: async () => 'present',
+      },
       conversation: conversation as never,
       rates: async () => CATALOG,
     }).handler as RouteHandler;

@@ -3,8 +3,8 @@
  * context analysis (see `contract/wire-context-events.ts` for what leaves and why).
  *
  * Two things are decided here and nowhere else:
- *  - what a tool call "acted on" ({@link targetOf}): a path, a URL, a pattern or the FIRST LINE of a command, and
- *  - that every such name is masked before it leaves, in ONE redaction read per page, exactly as the text reads are.
+ *  - the constrained label a tool call may carry: a tool identifier, file basename or first command word, and
+ *  - that WHOLE source strings are masked before selecting or cutting a label, in one redaction read per page.
  * Message text, reasoning and result content are measured (bytes) and dropped; nothing else of them is carried.
  */
 import {
@@ -15,7 +15,7 @@ import {
 } from '../../../contract/index.ts';
 import { isLargeStringReferenceNote } from './transcript/large-strings.ts';
 import type { TranscriptEvent, TranscriptJsonValue } from './transcript/types.ts';
-import type { TranscriptReadRedactor } from './reads.ts';
+import type { TranscriptReadRedactor, TranscriptReadScrub } from './reads.ts';
 
 /** The most bytes one page reads when the caller names none, and the most it ever reads. */
 export const CONTEXT_PAGE_BYTES = 4 * 1024 * 1024;
@@ -65,7 +65,7 @@ const text = (value: TranscriptJsonValue | undefined): string | undefined =>
   typeof value === 'string' && value.trim() !== '' ? value : undefined;
 
 /** The fields a harness names a path or URL in, in the order they are tried. */
-const PLACE_KEYS = ['file_path', 'path', 'notebook_path', 'filePath', 'url', 'pattern', 'query'] as const;
+const PLACE_KEYS = ['file_path', 'path', 'notebook_path', 'filePath'] as const;
 
 const firstLine = (value: string): string => value.trimStart().split('\n', 1)[0] ?? '';
 
@@ -78,19 +78,47 @@ const commandOf = (input: { readonly [key: string]: TranscriptJsonValue }): stri
 };
 
 /**
- * The unmasked short name of what a call acted on: its place (a path, URL or pattern) first, else the first line of its
- * command; absent when its input names neither. The cut comes before masking so a very long command is never held
- * whole, and again after it, since masking may lengthen.
+ * A label from ALREADY REDACTED source text. URLs, queries and arbitrary arguments carry no safe short label.
+ * Redaction must see the whole value first: cutting a known secret can turn it into an unrecognizable prefix.
  */
 export function targetOf(input: TranscriptJsonValue): string | undefined {
   const fields = object(input);
   if (fields === undefined) return undefined;
   for (const key of PLACE_KEYS) {
     const place = text(fields[key]);
-    if (place !== undefined) return firstLine(place).slice(0, CONTEXT_TARGET_MAX_CHARS * 2);
+    if (place !== undefined) {
+      const name = firstLine(place).split(/[\\/]/u).at(-1) ?? '';
+      return /^[A-Za-z0-9_. -]+$/u.test(name) ? name.slice(0, CONTEXT_TARGET_MAX_CHARS) : undefined;
+    }
   }
   const command = commandOf(fields);
-  return command === undefined ? undefined : firstLine(command).slice(0, CONTEXT_TARGET_MAX_CHARS * 2);
+  const word = command?.trimStart().split(/\s/u, 1)[0];
+  if (word === undefined || !/^[A-Za-z0-9_./-]+$/u.test(word)) return undefined;
+  return word.split('/').at(-1)?.slice(0, CONTEXT_TARGET_MAX_CHARS) || undefined;
+}
+
+interface ToolLabel {
+  readonly name: string;
+  readonly target?: string;
+}
+
+async function labelOf(
+  call: Extract<TranscriptEvent, { kind: 'tool-call' }>['call'],
+  scrub: TranscriptReadScrub,
+): Promise<ToolLabel> {
+  const masked = await scrub.text(call.name);
+  const name = /^[A-Za-z_][A-Za-z0-9_.:-]{0,95}$/u.test(masked) ? masked : 'tool';
+  const source = object(call.input);
+  if (source === undefined) return { name };
+  const safe: Record<string, TranscriptJsonValue> = {};
+  for (const key of [...PLACE_KEYS, 'command', 'cmd']) {
+    const value = source[key];
+    if (typeof value === 'string') safe[key] = await scrub.text(value);
+    else if (Array.isArray(value) && value.every(part => typeof part === 'string'))
+      safe[key] = await scrub.text(value.join(' '));
+  }
+  const target = targetOf(safe);
+  return { name, ...(target === undefined ? {} : { target }) };
 }
 
 const bytesOf = (value: string): number => new TextEncoder().encode(value).byteLength;
@@ -105,7 +133,10 @@ const placeOf = (event: TranscriptEvent): { offset: number; length: number; at?:
 });
 
 /** The context event for one transcript event, or none for a kind the analysis does not read. The target is masked by the caller. */
-function projected(event: TranscriptEvent): { readonly event: ContextEvent; readonly target?: string } | undefined {
+function projected(
+  event: TranscriptEvent,
+  label?: ToolLabel,
+): { readonly event: ContextEvent; readonly target?: string } | undefined {
   const place = placeOf(event);
   switch (event.kind) {
     case 'usage': {
@@ -136,13 +167,13 @@ function projected(event: TranscriptEvent): { readonly event: ContextEvent; read
       };
     }
     case 'tool-call': {
-      const target = targetOf(event.call.input);
+      const target = label?.target;
       return {
         event: {
           kind: 'tool-call',
           ...place,
           callId: event.call.id,
-          tool: event.call.name,
+          tool: label?.name ?? 'tool',
           inputBytes: jsonBytes(event.call.input),
         },
         ...(target === undefined ? {} : { target }),
@@ -243,14 +274,13 @@ export class ContextEventReads {
     const events = await this.redactor.batch(async scrub => {
       const out: ContextEvent[] = [];
       for (const item of read.events) {
-        const kept = projected(item);
+        const kept = projected(item, item.kind === 'tool-call' ? await labelOf(item.call, scrub) : undefined);
         if (kept === undefined) continue;
         if (kept.target === undefined || kept.event.kind !== 'tool-call') {
           out.push(kept.event);
           continue;
         }
-        const masked = (await scrub.text(kept.target)).slice(0, CONTEXT_TARGET_MAX_CHARS);
-        out.push({ ...kept.event, target: masked });
+        out.push({ ...kept.event, target: kept.target });
       }
       return out;
     });
@@ -261,9 +291,9 @@ export class ContextEventReads {
       end: read.end,
       size: read.size,
       events,
-      ...(read.checkpoint === undefined ? {} : { checkpoint: read.checkpoint }),
       ...(read.spendFromOffset === undefined ? {} : { spendFromOffset: read.spendFromOffset }),
       ...(read.ownerCreatedAt === undefined ? {} : { ownerCreatedAt: read.ownerCreatedAt }),
+      ...(read.checkpoint === undefined ? {} : { checkpoint: read.checkpoint }),
     };
   }
 }

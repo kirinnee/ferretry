@@ -86,6 +86,28 @@ const turnOf = (seconds: number, messageId: string): ContextEvent[] => [
 const analyze = (analyzer: ContextAnalyzer, root = 'lead', scope: 'pack' | 'self' = 'pack', fresh = false) =>
   analyzer.analyze(id(root), scope, { fresh, mayRead: () => true });
 
+test('an exact-accounting refusal rejects the analysis and releases its working set', async () => {
+  const h = new Harness();
+  h.ferrets = [summary('lead')];
+  h.transcripts.set('lead', {
+    file: 'invented',
+    pages: [[usage(1, { requestIdentityUnavailable: true })]],
+  });
+  let released = false;
+  h.deps.pin = members => {
+    expect(members).toEqual(['lead']);
+    return () => {
+      released = true;
+    };
+  };
+  await expect(analyze(new ContextAnalyzer(h.deps))).rejects.toMatchObject({
+    status: 503,
+    code: 'context_unavailable',
+  });
+  expect(released).toBe(true);
+  expect(h.writes).toEqual([]);
+});
+
 describe('reading a ferret’s transcript into its numbers', () => {
   test('reads page after page to the end, yields between them and keeps the fold for the next time', async () => {
     const h = new Harness();
@@ -165,16 +187,32 @@ describe('reading a ferret’s transcript into its numbers', () => {
     expect(by('a')).toMatchObject({ status: 'unreadable', note: expect.stringContaining('keeps no transcript bytes') });
     expect(by('b')).toMatchObject({ status: 'unreadable', note: expect.stringContaining('could not be read') });
     expect(by('c')).toMatchObject({ status: 'unreadable', note: expect.stringContaining('no transcript yet') });
-    expect(answer.partial).toBeNull();
+    expect(answer.partial).toMatchObject({ readFerrets: 1, ofFerrets: 4 });
+    expect(answer.partial?.why).toContain('unknown usage figures');
   });
 
   test('a stale answer twice in a row is a failure, not a loop', async () => {
     const h = new Harness();
     h.ferrets = [summary('lead')];
     h.refusals.set('lead', { code: 'log_cursor_stale', message: 'always' });
-    const answer = await analyze(new ContextAnalyzer(h.deps), 'lead', 'self');
-    expect(answer.members[0]?.status).toBe('unreadable');
+    await expect(analyze(new ContextAnalyzer(h.deps), 'lead', 'self')).rejects.toMatchObject({
+      status: 503,
+      code: 'context_unavailable',
+    });
     expect(h.asked).toHaveLength(2);
+  });
+
+  test('losing the only readable transcript refuses figures instead of showing cached money or a false zero', async () => {
+    const h = new Harness();
+    h.ferrets = [summary('lead')];
+    h.transcripts.set('lead', { file: 'original', pages: [turnOf(0, 'a')] });
+    const subject = new ContextAnalyzer(h.deps);
+    expect((await analyze(subject, 'lead', 'self')).kpis.calls).toBe(1);
+    h.refusals.set('lead', { code: 'transcript_unreadable', message: 'invented read failure' });
+    await expect(analyze(subject, 'lead', 'self')).rejects.toMatchObject({
+      status: 503,
+      code: 'context_unavailable',
+    });
   });
 
   test('a record bigger than one read may take stops that ferret and says so', async () => {
@@ -186,7 +224,8 @@ describe('reading a ferret’s transcript into its numbers', () => {
       status: 'partial',
       note: expect.stringContaining('incomplete or too large'),
     });
-    expect(answer.partial).toBeNull();
+    expect(answer.partial).toMatchObject({ readFerrets: 0, ofFerrets: 1 });
+    expect(answer.partial?.why).toContain('paused');
   });
 });
 

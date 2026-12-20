@@ -4,6 +4,7 @@ import type { Result } from '@ferretry/std';
 import type { AnalyticsPricingRate, ContextMember } from '../../../contract/index.ts';
 import { emptyFold, type FerretFold } from './fold-state.ts';
 import { foldEvents } from './turn-fold.ts';
+import type { RetentionStanding } from './retention.ts';
 
 /** Where a ferret's fold is kept between answers. */
 export interface FoldStore {
@@ -23,6 +24,8 @@ export interface FoldReadsDeps {
   readonly yieldToLoop: () => Promise<void>;
   /** The bytes one page of the Conversation read covers. */
   readonly pageBytes: number;
+  readonly standing?: (ferret: string) => Promise<RetentionStanding>;
+  readonly duringRead?: (ferret: string, work: () => Promise<Read>) => Promise<Read>;
 }
 
 /** The sentence for a refusal of the transcript read: why this ferret has no per-turn numbers. */
@@ -83,6 +86,10 @@ export class FoldReads {
 
   constructor(private readonly deps: FoldReadsDeps) {}
 
+  forget(ferret: string): void {
+    this.#stalled.delete(ferret);
+  }
+
   /** The same ferret read asked for while it is being read joins that read (and its budget), so a transcript is folded once at a time. */
   async read(
     ferret: FerretId,
@@ -90,12 +97,35 @@ export class FoldReads {
     fresh: boolean,
     budget: Budget,
   ): Promise<Read> {
+    const work = () => this.#sharedRead(ferret, catalog, fresh, budget);
+    return this.deps.duringRead === undefined ? await work() : await this.deps.duringRead(ferret, work);
+  }
+
+  async #sharedRead(
+    ferret: FerretId,
+    catalog: readonly AnalyticsPricingRate[],
+    fresh: boolean,
+    budget: Budget,
+  ): Promise<Read> {
+    const absent = (): Read => ({
+      fold: emptyFold(),
+      status: 'unreadable',
+      limited: false,
+      unavailable: true,
+      note: 'Usage is unavailable: the ferret was deleted or its committed retention standing cannot be read.',
+    });
+    if (this.deps.standing !== undefined && (await this.deps.standing(ferret)) !== 'present') return absent();
     const stalled = this.#stalled.get(ferret);
-    if (!fresh && stalled !== undefined && this.deps.nowMs() - stalled.at < STALLED_RETRY_MS)
-      return paused((await this.deps.store.read(ferret)) ?? emptyFold());
+    if (!fresh && stalled !== undefined && this.deps.nowMs() - stalled.at < STALLED_RETRY_MS) {
+      const read = paused((await this.deps.store.read(ferret)) ?? emptyFold());
+      return this.deps.standing !== undefined && (await this.deps.standing(ferret)) !== 'present' ? absent() : read;
+    }
     const key = `${ferret}:${String(fresh)}`;
     const joined = this.#inflight.get(key);
-    if (joined !== undefined) return await joined;
+    if (joined !== undefined) {
+      const read = await joined;
+      return this.deps.standing !== undefined && (await this.deps.standing(ferret)) !== 'present' ? absent() : read;
+    }
     const work = this.#read(ferret, catalog, fresh, budget)
       .then(read => {
         if (read.stalled) {
@@ -107,7 +137,9 @@ export class FoldReads {
       })
       .finally(() => this.#inflight.delete(key));
     this.#inflight.set(key, work);
-    return await work;
+    const read = await work;
+    if (this.deps.standing !== undefined && (await this.deps.standing(ferret)) !== 'present') return absent();
+    return read;
   }
 
   /** One ferret: its cached fold, read on from where it stopped until its transcript's end or a limit. */

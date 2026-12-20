@@ -4,7 +4,7 @@ import type {
   ForkedFerret,
   ForkFailure,
   ForkOptions,
-  ForkPlan,
+  AccountingForkPlan as ForkPlan,
   Harness,
   HarnessKey,
   LaunchOrigin,

@@ -133,6 +133,7 @@ export function fakeFerrets(known: readonly FerretSummary[] = [ferretSummary()])
       return found === undefined ? { kind: 'unknown' } : { kind: 'ferret', id: found.id };
     },
     list: async () => known,
+    retentionStanding: async id => (known.some(ferret => ferret.id === id) ? 'present' : 'gone'),
     mayTouch: (caller, target) => caller === target,
     children: () => [],
     harnesses: () => [],

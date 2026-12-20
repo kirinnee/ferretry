@@ -26,7 +26,10 @@ const isFold = (value: unknown): value is FerretFold => {
  * dropped for the same reason.
  */
 export class StateFoldStore implements FoldStore {
-  constructor(private readonly state: StatePort) {}
+  constructor(
+    private readonly state: StatePort,
+    private readonly afterWrite: (ferret: string) => Promise<void> = async () => undefined,
+  ) {}
 
   async read(ferret: string): Promise<FerretFold | undefined> {
     const read = await this.state.read(CONTEXT_FOLD_STATE, ferret).catch(() => undefined);
@@ -46,5 +49,6 @@ export class StateFoldStore implements FoldStore {
         ferret,
       )
       .catch(() => undefined);
+    await this.afterWrite(ferret);
   }
 }

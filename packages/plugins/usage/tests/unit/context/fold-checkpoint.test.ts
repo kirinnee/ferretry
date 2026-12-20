@@ -112,3 +112,49 @@ test('an unreadable source cannot return cached figures whose prefix was not val
   expect(result.fold.totals).toMatchObject({ calls: 0, costMicros: 0 });
   expect(result.note).toContain('could not be read');
 });
+
+for (const carried of [1, 2]) {
+  test(`a changed trusted boundary rebuilds ownership and reports ${carried} inherited requests`, async () => {
+    const cached = emptyFold();
+    Object.assign(cached, { offset: 100, size: 100, file: 'same-file', spendFromOffset: 0 });
+    Object.assign(cached.totals, { calls: 20, costMicros: 99_000 });
+    const starts: number[] = [];
+    let stored: FerretFold | undefined;
+    const subject = new FoldReads({
+      events: async (_id, options) => {
+        const from = options.from ?? 0;
+        starts.push(from);
+        return ok({
+          v: 1,
+          file: 'same-file',
+          from,
+          end: 100,
+          size: 100,
+          spendFromOffset: 50,
+          events:
+            from === 0
+              ? [
+                  ...Array.from({ length: carried }, (_, n) => usage(n + 1, { messageId: `copied-${n}`, offset: n })),
+                  usage(3, { messageId: 'owned', offset: 60 }),
+                ]
+              : [],
+        });
+      },
+      store: {
+        read: async () => cached,
+        write: async (_id, fold) => {
+          stored = structuredClone(fold);
+        },
+      },
+      nowMs: () => 0,
+      yieldToLoop: async () => undefined,
+      pageBytes: 100,
+    });
+    const result = await subject.read('invented' as FerretId, CATALOG, false, { bytes: 1_000, deadline: 1 });
+    expect(starts).toEqual([100, 0]);
+    expect(result.fold.totals.calls).toBe(1);
+    expect(result.note).toContain(carried === 1 ? '1 earlier call came' : '2 earlier calls came');
+    expect(stored?.totals).toEqual(result.fold.totals);
+    expect(stored?.spendFromOffset).toBe(50);
+  });
+}

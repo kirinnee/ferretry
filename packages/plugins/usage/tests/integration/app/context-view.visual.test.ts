@@ -112,6 +112,11 @@ const shoot = async (tab: Page, viewport: string, theme: string, name: string): 
     fullPage: true,
     path: join(shotsDir, `${viewport}-${theme}-${name}.png`),
   });
+  if (name === 'pack-chart-data')
+    await tab.locator('[data-context-chart]').screenshot({
+      animations: 'disabled',
+      path: join(shotsDir, `${viewport}-${theme}-${name}-detail.png`),
+    });
 };
 
 describe('the Context view in a browser', () => {
@@ -137,6 +142,12 @@ describe('the Context view in a browser', () => {
           await tab.waitForSelector('.ctx-detail');
           expect(await problems(tab)).toEqual([]);
           await shoot(tab, viewport.name, theme, 'pack-turn-open');
+          await tab.locator('.ctx-chart-data summary').focus();
+          await tab.keyboard.press('Enter');
+          await tab.waitForSelector('.ctx-chart-data[open] table');
+          expect(await tab.locator('.ctx-chart-data caption').textContent()).toBe('Plotted context values and markers');
+          expect(await problems(tab)).toEqual([]);
+          await shoot(tab, viewport.name, theme, 'pack-chart-data');
         } finally {
           await context.close();
         }

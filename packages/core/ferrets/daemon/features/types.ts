@@ -128,6 +128,7 @@ export interface FerretsContext {
   readonly lineageStore: Pick<LineageStore, 'due' | 'dueDelete'>;
   /** Commits every pending lineage change to the index's database; whether it is all committed. */
   readonly lineageFlush: () => Promise<boolean>;
+  readonly retentionStanding: FerretsApi['retentionStanding'];
   /** A write to an archived ferret brings its record back first (a no-op for a held one or for a read method). */
   readonly reviveForWrite: (ferret: FerretId, method: string) => Promise<void>;
   /** The ferret an id or a name addresses, or none. */

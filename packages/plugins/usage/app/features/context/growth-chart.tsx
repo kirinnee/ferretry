@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import type { ContextAnalysis, ContextCompaction } from '../../../contract/index.ts';
 import { axisTicks, clockText, tokensText } from './format.ts';
+import { GrowthData } from './growth-data.tsx';
 
 /** One colour per ferret, from the theme's chart tokens; the same order everywhere (`swatchOf`). */
 const SERIES = [
@@ -25,19 +26,22 @@ const PAD = { left: 38, right: 8, top: 14, bottom: 20 } as const;
 const DEFAULT_WIDTH = 560;
 
 /** The width of an element, kept as it resizes. */
-function useWidth(): readonly [React.RefObject<HTMLDivElement | null>, number] {
+function useWidth(visible: boolean): readonly [React.RefObject<HTMLDivElement | null>, number] {
   const ref = useRef<HTMLDivElement | null>(null);
   const [width, setWidth] = useState(DEFAULT_WIDTH);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const element = ref.current;
-    if (element === null || typeof ResizeObserver === 'undefined') return;
+    if (!visible || element === null) return;
+    const initial = Math.floor(element.getBoundingClientRect().width);
+    if (initial > 0) setWidth(initial);
+    if (typeof ResizeObserver === 'undefined') return;
     const watch = new ResizeObserver(entries => {
       const next = Math.floor(entries[0]?.contentRect.width ?? 0);
       if (next > 0) setWidth(next);
     });
     watch.observe(element);
     return () => watch.disconnect();
-  }, []);
+  }, [visible]);
   return [ref, width];
 }
 
@@ -79,7 +83,7 @@ export function GrowthChart({
   /** The ferret drawn on top (the one chosen in the scope switch). */
   readonly selected: string | undefined;
 }) {
-  const [ref, width] = useWidth();
+  const [ref, width] = useWidth(analysis.growth.series.length > 0);
   const { growth, compactions, members } = analysis;
   if (growth.series.length === 0)
     return (
@@ -102,6 +106,7 @@ export function GrowthChart({
       <svg
         width={width}
         height={HEIGHT}
+        viewBox={`0 0 ${String(width)} ${String(HEIGHT)}`}
         role="img"
         aria-label={`Context size after each request, ${String(growth.series.length)} ferrets${growth.window === null ? '' : `, window ${tokensText(growth.window)}`}`}
       >
@@ -198,6 +203,7 @@ export function GrowthChart({
           older ones are left out.
         </p>
       ) : null}
+      <GrowthData analysis={analysis} />
     </div>
   );
 }

@@ -15,7 +15,7 @@ import { KpiStrip } from './kpi-strip.tsx';
 import { ScopeSwitch } from './scope-switch.tsx';
 import { ToolsTable } from './tools-table.tsx';
 import { TurnsTable } from './turns-table.tsx';
-import { useContextAnalysis } from './use-context.ts';
+import { useContextAnalysis, useContextPanelVisible } from './use-context.ts';
 import { WhereInputWent } from './where-input-went.tsx';
 
 function Section({
@@ -104,7 +104,8 @@ export function ContextPanel({
   const [members, setMembers] = useState<readonly ContextMember[]>([]);
   const ferret = chosen ?? subject ?? '';
   const scope: ContextScope = chosen === undefined ? 'pack' : 'self';
-  const { read, reload } = useContextAnalysis(client, ferret, scope);
+  const { ref, shown } = useContextPanelVisible(ferret);
+  const { read, reload } = useContextAnalysis(client, ferret, scope, shown);
   const analysis = read.kind === 'ready' ? read.analysis : read.kind === 'loading' ? read.previous : undefined;
   // The chips are the PACK's ferrets: kept while one of them is chosen, whose own answer names only itself.
   useEffect(() => {
@@ -113,7 +114,7 @@ export function ContextPanel({
 
   if (subject === undefined) return <p className="ctx-cap">Open a ferret to see where its tokens went.</p>;
   return (
-    <div className="ctx" data-context-panel="">
+    <div ref={ref} className="ctx" data-context-panel="">
       <ScopeSwitch members={members} subject={subject} selected={chosen} onChoose={setChosen} />
       {read.kind === 'refused' ? (
         <div className="ctx-refused" role="alert">
