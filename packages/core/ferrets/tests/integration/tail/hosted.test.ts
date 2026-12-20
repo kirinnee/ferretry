@@ -57,7 +57,7 @@ describe('the Tail host program', () => {
     const built = await program.build(made);
     if ('refused' in built) throw new Error(built.refused);
     expect(Object.keys(built.methods).sort()).toEqual(
-      ['tails.attach', 'tails.detach', 'tails.read', 'tails.resume'].sort(),
+      ['tails.attach', 'tails.detach', 'tails.read', 'tails.resume', 'tails.send'].sort(),
     );
     expect((await stat(join(folder, TAIL_STATE_FILE))).mode & 0o777).toBe(0o600);
     expect((await stat(folder)).mode & 0o777).toBe(0o700);

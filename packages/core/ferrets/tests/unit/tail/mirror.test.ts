@@ -608,3 +608,26 @@ describe('the tail mirror: a host that cannot mask yet', () => {
     expect(host.calls.filter(call => call.method === 'tails.attach').length).toBe(before);
   });
 });
+
+describe('the tail mirror: the view', () => {
+  test('a ferret the mirror holds has a view of its window that answers at once; one it does not hold has none', async () => {
+    const { mirror } = make();
+    expect(mirror.view('oak')).toBeUndefined();
+    const log = logs({ oak: 2 });
+    const host = fakePeer({
+      'tails.resume': resumed([]),
+      'tails.attach': () => okay({ epoch: 1, seq: 2 }),
+      'tails.read': log.read,
+    });
+    await mirror.link(host.peer);
+    await mirror.attach('oak', 'h', '/f');
+    const view = mirror.view('oak');
+    expect(view?.all().map(record => record.recordId)).toEqual(['r1', 'r2']);
+    const heard: string[] = [];
+    const stop = view?.subscribe(event => heard.push(event.type === 'reset' ? 'reset' : event.record.recordId));
+    host.opened[0]?.listener(live('oak', 3));
+    await turns();
+    expect(heard).toEqual(['r3']);
+    stop?.();
+  });
+});

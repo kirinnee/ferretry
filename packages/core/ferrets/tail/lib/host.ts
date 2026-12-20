@@ -11,7 +11,17 @@ import type { Cancel, Clock } from '@ferretry/kernel/contract';
 import type { BusPayload, BusResult } from '@ferretry/kernel/contract/bus';
 import { milliseconds } from '@ferretry/std';
 import type { z } from 'zod';
-import type { FerretId, HarnessChannel, Translator } from '../../contract/index.ts';
+import {
+  type FerretId,
+  type HarnessChannel,
+  type ProofEventWire,
+  type SettledEventWire,
+  type Translator,
+  SendRequestSchema,
+  deliverOf,
+  wireOfProof,
+  wireOfSettled,
+} from '../../contract/index.ts';
 import type { Masker } from '../../daemon/lib/tail/conversation.ts';
 import { parseSavedRegisters, savedRegisters } from '../../daemon/lib/tail/registers.ts';
 import { type TailRuntime, createTailRuntime, cursorStrings } from '../../daemon/lib/tail/runtime.ts';
@@ -50,6 +60,11 @@ export interface TailHostDeps {
   readonly masker: Masker;
   /** A ferret's registers changed. */
   readonly emit: (event: RegistersWire) => void;
+  /** What came of a send: the channel's one answer for an attempt, and a proof the harness's own record gave. */
+  readonly send: {
+    readonly settled: (event: SettledEventWire) => void;
+    readonly proof: (event: ProofEventWire) => void;
+  };
   /** The live ring's size (tests make it small). */
   readonly ring?: { readonly items: number; readonly bytes: number };
 }
@@ -70,6 +85,8 @@ interface Tail {
   file: string;
   /** The registers last announced, as saved text: a change is told once. */
   told: string;
+  /** Ends what tells the daemon about this tail's sends. */
+  readonly unhook: readonly Cancel[];
 }
 
 const refused = (reason: string): BusResult<never> => ({
@@ -142,6 +159,10 @@ export function createTailHost(deps: TailHostDeps): TailHost {
       runtime,
       file,
       told: savedRegisters(runtime.registers()),
+      unhook: [
+        runtime.onSettled(settled => deps.send.settled(wireOfSettled(ferret, settled))),
+        runtime.onProof(proof => deps.send.proof(wireOfProof(ferret, proof))),
+      ],
       tap: createTap({
         file,
         files: deps.files,
@@ -163,6 +184,7 @@ export function createTailHost(deps: TailHostDeps): TailHost {
     const tail = tails.get(ferret);
     if (tail === undefined) return;
     tails.delete(ferret);
+    for (const stop of tail.unhook) stop();
     tail.tap.stop();
     await tail.tap.settled();
     await tail.runtime.flush();
@@ -198,6 +220,13 @@ export function createTailHost(deps: TailHostDeps): TailHost {
       }
       return { ok: true, value: { boot: deps.boot, ferrets } };
     },
+    // One attempt for a ferret's tail: answered once the tail HAS it; what the channel made of it comes as `tails.settled`.
+    'tails.send': handle(SendRequestSchema, async body => {
+      const tail = tails.get(body.ferretId);
+      if (tail === undefined) return refused('no-tail');
+      await tail.runtime.deliver(deliverOf(body));
+      return { ok: true, value: null };
+    }),
     'tails.read': handle(ReadSchema, async body => {
       if (!masksReady()) return refused('masks-unavailable');
       const read = await sync.read(body.ferretId, body.epoch, body.after);

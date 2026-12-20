@@ -58,6 +58,10 @@ const program: HostedProgramFactory = {
       halves: context.halves as never,
       masker: masks,
       emit: event => context.announce('tails.registers', event as unknown as BusPayload),
+      send: {
+        settled: event => context.announce('tails.settled', event as unknown as BusPayload),
+        proof: event => context.announce('tails.proof', event as unknown as BusPayload),
+      },
     });
     return {
       methods: host.methods,

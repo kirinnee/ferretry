@@ -11,7 +11,7 @@ import { createTailLogReader } from '../../daemon/lib/tail-log/reader.ts';
 import { createTailLogRetention } from '../../daemon/lib/tail-log/retention.ts';
 import { createTailLogWriter } from '../../daemon/lib/tail-log/writer.ts';
 import type { RegistersWire } from './api.ts';
-import { createTailHost, type TailHost } from './host.ts';
+import { createTailHost, type TailHost, type TailHostDeps } from './host.ts';
 import type { TranscriptFiles } from './taps.ts';
 
 export interface TailProcessDeps {
@@ -28,6 +28,7 @@ export interface TailProcessDeps {
   readonly halves: readonly FerretTailImplementation[];
   readonly masker: Masker;
   readonly emit: (event: RegistersWire) => void;
+  readonly send: TailHostDeps['send'];
 }
 
 export function createTailProcess(deps: TailProcessDeps): TailHost {
@@ -42,6 +43,7 @@ export function createTailProcess(deps: TailProcessDeps): TailHost {
     translators: harness => deps.halves.find(half => half.translator.harness === harness)?.translator,
     masker: deps.masker,
     emit: deps.emit,
+    send: deps.send,
   });
   return {
     ...host,

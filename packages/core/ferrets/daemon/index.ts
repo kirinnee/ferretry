@@ -1201,6 +1201,9 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     provides: {
       ferrets: perNeeder(needer => ({
         ...ferretsPort(service, needer.id, startGate),
+        // The conversation as the mirror holds it: asynchronously (the feed) and at once (the view, for a Device Sync source).
+        tailFeed: tailMirror.feed,
+        tailView: ferret => tailMirror.view(ferret),
         // What the features add to the port (a read each owns, `lastAutoResume` among them).
         ...forkPortFor(needer.id, worktreePortFor(needer.id, relocationPortFor(needer.id, served.port))),
         displayModel: displayModelOf,

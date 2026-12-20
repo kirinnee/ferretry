@@ -290,3 +290,42 @@ describe('the Tail host over the bus', () => {
     expect(rig.files.reads.length).toBe(reads);
   });
 });
+
+describe('the Tail host: sending', () => {
+  const attempt = { n: 1, channel: 'mcp-channel', phase: 'prepared', at: '2026-12-20T00:00:00.000Z' } as const;
+  const send = (peer: BusPeer<TailsApi>, ferretId = 'oak', sendId = 's1') =>
+    peer.call(nextId(), 'tails.send', { ferretId, sendId, attempt, text: 'hello' });
+
+  test('an attempt for a ferret with no tail, or a body that does not fit, is refused as a value', async () => {
+    const { peer } = await connected();
+    expect(errorOf(await send(peer))).toBe('refused:no-tail');
+    expect(errorOf(await peer.call(nextId(), 'tails.send', { ferretId: 'oak' } as never))).toBe('refused:bad-request');
+  });
+
+  test('an attempt is handed to the tail and answered at once; what the channel made of it comes as one settled event naming the ferret', async () => {
+    const { rig, peer } = await connected();
+    await attach(peer);
+    expect(await send(peer)).toEqual({ ok: true, value: null });
+    await catchUp();
+    expect(rig.settled).toEqual([
+      {
+        ferretId: 'oak',
+        sendId: 's1',
+        n: 1,
+        result: { result: 'refused', reason: 'the channel refused the send' },
+      },
+    ]);
+  });
+
+  test('a proof the harness gave is told with its ferret; a detached tail tells nothing more', async () => {
+    const { rig, peer } = await connected();
+    rig.files.append(FILE, line('a', 'sent it', undefined, 'uuid-1'));
+    await attach(peer);
+    await catchUp();
+    expect(rig.proofs).toEqual([{ ferretId: 'oak', key: 'uuid-1', recordId: 'a', via: 'transcript' }]);
+    await peer.call(nextId(), 'tails.detach', { ferretId: 'oak' });
+    rig.files.append(FILE, line('b', 'again', undefined, 'uuid-2'));
+    await catchUp();
+    expect(rig.proofs).toHaveLength(1);
+  });
+});

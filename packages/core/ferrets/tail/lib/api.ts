@@ -13,6 +13,8 @@
  *     record in it, not the log: its version is the host's own running count, so a mirror that misses items (a drop, a restart,
  *     falling behind its small ring) is told `lost` and catches every ferret up from the log by version.
  *   - event `tails.registers`: a ferret's registers changed (small, live, only the newest value matters).
+ *   - `tails.send`, events `tails.settled` and `tails.proof`: one attempt to put words into a ferret's harness, and what came of it
+ *     (contract/tail/send-wire.ts owns those shapes: Mailbox reads them from the contract).
  *
  * Payloads are plain JSON types (type aliases, not interfaces) so the bus's `Unsendable` check can read them, and every body
  * the host receives is parsed by the schema beside its type: nothing typed is trusted because it arrived.
@@ -20,7 +22,7 @@
 import type { Cancel } from '@ferretry/kernel/contract';
 import type { BusApi, BusPayload, BusResult, StreamFrom, StreamVersion } from '@ferretry/kernel/contract/bus';
 import { z } from 'zod';
-import type { TailRecord, TailRecordKind } from '../../contract/index.ts';
+import type { TailRecord, TailRecordKind, TailsSendApi } from '../../contract/index.ts';
 
 const count = z.number().int().nonnegative();
 const KINDS = [
@@ -117,8 +119,8 @@ export interface TailsApi extends BusApi {
       readonly response: ReadWire;
       readonly effect: 'none';
     };
-  };
-  readonly events: { readonly 'tails.registers': RegistersWire };
+  } & TailsSendApi['methods'];
+  readonly events: { readonly 'tails.registers': RegistersWire } & TailsSendApi['events'];
   readonly streams: { readonly 'tails.live': { readonly item: LiveWire; readonly page: ResetPage } };
 }
 

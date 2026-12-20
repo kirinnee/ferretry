@@ -24,7 +24,7 @@
 import type { Cancel, Clock } from '@ferretry/kernel/contract';
 import type { BusError, BusPeer, BusRequestId, BusResult } from '@ferretry/kernel/contract/bus';
 import { milliseconds } from '@ferretry/std';
-import type { RegisterSnapshot, TailFeed, TailRecord } from '../../contract/index.ts';
+import type { FerretTailView, RegisterSnapshot, TailFeed, TailRecord } from '../../contract/index.ts';
 import { parseSavedRegisters } from '../../daemon/lib/tail/registers.ts';
 import { type HeadWire, LIVE_TOPIC, LiveSchema, type TailsApi, WireRecordSchema, fromWire } from './api.ts';
 import { createTailFeed } from './feed.ts';
@@ -54,6 +54,8 @@ export interface TailMirrorDeps {
 
 export interface TailMirror {
   readonly feed: TailFeed;
+  /** One ferret's window as a view that answers at once, or `undefined` when this mirror holds no tail for it. */
+  view(ferret: string): FerretTailView | undefined;
   /**
    * A link is up: follow the host's live stream, ask what it holds and bring every ferret up to it from the log. `true` only
    * when every tail is caught up; `false` when the host did not answer or a tail could not be caught up (it is tried again
@@ -375,6 +377,7 @@ export function createTailMirror(deps: TailMirrorDeps): TailMirror {
 
   return {
     feed: createTailFeed({ get: ferret => ferrets.get(ferret)?.window }),
+    view: ferret => ferrets.get(ferret)?.window,
     link: async via => {
       quietAll();
       peer = via;
