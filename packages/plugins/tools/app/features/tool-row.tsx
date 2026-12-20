@@ -25,14 +25,14 @@ export function Row({
       <div className="flex min-w-0 max-w-full flex-col gap-1">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <strong className="min-w-0 break-words text-ui">{title}</strong>
-          {note === undefined ? null : <span className="text-meta text-muted">{note}</span>}
+          {note === undefined ? null : <span className="text-meta text-fg-soft">{note}</span>}
           {badge}
         </div>
         {lines.map((line, index) =>
           line === undefined ? null : (
             // The lines of one row never reorder, so their place is their identity.
             // biome-ignore lint/suspicious/noArrayIndexKey: fixed order
-            <p key={index} className="m-0 min-w-0 break-words text-meta leading-base text-muted">
+            <p key={index} className="m-0 min-w-0 break-words text-meta leading-base text-fg-soft">
               {line}
             </p>
           ),

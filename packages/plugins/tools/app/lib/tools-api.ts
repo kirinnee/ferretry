@@ -4,7 +4,7 @@
  * `fy tool need` request.
  */
 import type { PluginClient } from '@ferretry/kernel/manifest';
-import { ProjectListSchema } from '@ferretry/plugin-projects/contract';
+import { type OwningProject, ProjectListSchema } from '@ferretry/plugin-projects/contract';
 import { z } from 'zod';
 import {
   type ToolListAnswer,
@@ -24,11 +24,8 @@ import {
 
 export type ToolsClient = Pick<PluginClient, 'call'>;
 
-export interface ToolsProject {
-  readonly id: string;
-  readonly name: string;
-  readonly path: string;
-}
+/** A project with the facts the shared resolver files a folder by: the same ones the daemon's Tools reads. */
+export type ToolsProject = OwningProject & { readonly name: string; readonly archivedAt?: string | undefined };
 
 const FerretSchema = z.looseObject({
   id: z.string().min(1),
@@ -41,6 +38,7 @@ export type ToolsFerret = z.infer<typeof FerretSchema>;
 
 /** Everything the tab draws, read together. */
 export interface ToolsRead {
+  /** Every registered project, archived ones too: a folder is filed against all of them, as the daemon files it. */
   readonly projects: readonly ToolsProject[];
   readonly tools: ToolListAnswer;
   readonly needs: readonly ToolNeedRow[];
@@ -55,9 +53,7 @@ export async function readTools(client: ToolsClient, quiet: boolean): Promise<To
     client.call('GET /v1/ferrets', { quiet }),
   ]);
   return {
-    projects: ProjectListSchema.parse(projects)
-      .filter(project => project.archivedAt === undefined)
-      .map(({ id, name, path }) => ({ id, name, path })),
+    projects: ProjectListSchema.parse(projects),
     tools: ToolListAnswerSchema.parse(tools),
     needs: ToolNeedsAnswerSchema.parse(needs).needs,
     ferrets: z.array(FerretSchema).parse(ferrets),

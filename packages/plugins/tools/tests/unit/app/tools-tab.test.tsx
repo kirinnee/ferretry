@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'bun:test';
-import { mount, must, RouterProvider } from '@ferretry/app/testing';
+import { interact, mount, must, RouterProvider } from '@ferretry/app/testing';
 import { newFerretHandoff } from '@ferretry/core-ferrets/contract';
 import { ToolsTab } from '../../../app/features/tools-tab.tsx';
 import {
@@ -56,7 +56,15 @@ const tab = async (script: Script = {}, daemon: string | null = 'here') => {
   const button = (words: string) =>
     [...view.container.querySelectorAll('button, a')].find(found => found.textContent === words);
   const text = () => view.container.textContent ?? '';
-  return { ...recorded, view, row, button, text };
+  /** The page reads again when it comes back to the screen. */
+  const reread = async () => {
+    for (const state of ['hidden', 'visible']) {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => state });
+      await interact(() => void document.dispatchEvent(new Event('visibilitychange')));
+      await settle();
+    }
+  };
+  return { ...recorded, view, row, button, text, reread };
 };
 
 const sends = (calls: readonly Call[]) => calls.filter(call => call.route === 'POST /v1/ferrets/:ferretId/send');
@@ -127,6 +135,67 @@ describe('Settings › Project tools', () => {
     expect(page.text()).toContain('mira asked for it.');
     expect(page.text()).toContain('A ferret asked for it.');
     expect(page.button('Ask mira to add yq')).toBeUndefined();
+    await page.view.unmount();
+  });
+
+  it('forgets “Asked” once the request is seen, so it does not come back after the answer and can be asked again', async () => {
+    const script: Script = {};
+    const page = await tab(script);
+    await click(page.button('Ask mira to add yq'), 'ask');
+    expect(page.row('yq')?.textContent).toContain('Asked');
+    // The ferret's real request arrives.
+    script.needs = [{ ask: 'A7', tool: 'yq', project: { id: PROJECT, name: 'ferretry' }, ferret: 'mira', at: AT }];
+    await page.reread();
+    expect(page.text()).toContain('Waiting for you');
+    expect(page.text()).not.toContain('mira has your message');
+    // Declined: the request goes, and nothing of the old send returns.
+    script.needs = [];
+    await page.reread();
+    expect(page.text()).not.toContain('mira has your message');
+    expect(page.button('Ask mira to add yq')).toBeDefined();
+    await page.view.unmount();
+  });
+
+  it('lets a sent message be dismissed', async () => {
+    const page = await tab();
+    await click(page.button('Ask mira to add yq'), 'ask');
+    await click(page.button('Dismiss'), 'dismiss');
+    expect(page.button('Ask mira to add yq')).toBeDefined();
+    expect(page.text()).not.toContain('mira has your message');
+    await page.view.unmount();
+  });
+
+  it('says “Not sent” in both places, with a way to retry, choose another ferret or let it go', async () => {
+    const page = await tab({
+      send: () => new Error('the ferret is gone'),
+      ferrets: [ferret('mira', '/w/ferretry'), ferret('sol', '/w/ferretry', '2026-12-19T00:00:00.000Z')],
+    });
+    await click(page.button('Ask mira to add yq'), 'ask');
+    const places = () => [...page.view.container.querySelectorAll('[data-tools-failed]')];
+    expect(places()).toHaveLength(2);
+    for (const place of places())
+      expect([...place.querySelectorAll('button')].map(button => button.textContent)).toEqual([
+        'Try again',
+        'Choose another ferret',
+        'Dismiss',
+      ]);
+    expect(page.row('yq')?.textContent).toContain('Not sent');
+    expect(page.row('yq')?.textContent).not.toContain('Asked');
+    await click(page.button('Choose another ferret'), 'choose another');
+    expect(places()).toHaveLength(0);
+    expect(document.activeElement?.textContent).toContain('mira');
+    await click(page.button('Ask mira to add yq'), 'ask again');
+    await click(page.button('Dismiss'), 'dismiss');
+    expect(places()).toHaveLength(0);
+    await page.view.unmount();
+  });
+
+  it('with one ferret, a send that failed offers a new ferret with the request filled in', async () => {
+    const page = await tab({ send: () => new Error('the ferret is gone') });
+    await click(page.button('Ask mira to add yq'), 'ask');
+    const link = page.button('Start another ferret') as HTMLAnchorElement;
+    await click(link, 'start another');
+    expect(newFerretHandoff.peek('here')).toContain('fy tool need yq');
     await page.view.unmount();
   });
 

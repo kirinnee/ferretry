@@ -1,10 +1,12 @@
 /** The Tools tab's pure part: what a project has, what it can ask for, which ferret asks, and the words that ask. */
+import { projectOwningFolder } from '@ferretry/plugin-projects/contract';
 import {
   expiryWords,
   type PackageEntry,
   type ToolInstallRow,
   type ToolListAnswer,
   ToolNameSchema,
+  type ToolNeedRow,
   type ToolPackageSummary,
   type ToolUpdateRow,
 } from '../../contract/index.ts';
@@ -31,10 +33,10 @@ export function toolsOfProject(
   return { installed, available };
 }
 
-const inside = (folder: string, root: string): boolean =>
-  folder === root || folder.startsWith(root.endsWith('/') ? root : `${root}/`);
-
-/** The running ferrets whose folder belongs to this project (the deepest registered folder wins), most recently active first. */
+/**
+ * The running ferrets whose folder belongs to this project, most recently active first. Filed by the resolver Projects
+ * publishes, called as the daemon's Tools calls it (no Git), so the page and the request it leads to name the same project.
+ */
 export function ferretsOfProject(
   ferrets: readonly ToolsFerret[],
   project: ToolsProject,
@@ -43,9 +45,7 @@ export function ferretsOfProject(
   return ferrets
     .filter(ferret => {
       if (ferret.state === 'stopped') return false;
-      const owners = projects.filter(candidate => inside(ferret.folder, candidate.path));
-      const deepest = owners.toSorted((a, b) => b.path.length - a.path.length)[0];
-      return deepest?.id === project.id;
+      return projectOwningFolder(projects, ferret.folder, undefined)?.id === project.id;
     })
     .toSorted((a, b) => (Date.parse(b.stateAt ?? '') || 0) - (Date.parse(a.stateAt ?? '') || 0));
 }
@@ -183,4 +183,25 @@ function standing(row: ToolUpdateRow, now: string, was: string): UpdateView {
     retry: false,
     undo,
   };
+}
+
+/**
+ * The sent messages whose answer has not shown up yet. One leaves when the request it asked for is open (the row is the
+ * request's from then on) or the project has the tool: after that, yes or no, the person can ask again.
+ */
+export function unseenAsks<Sent extends { readonly project: string; readonly ask: Ask }>(
+  sent: readonly Sent[],
+  needs: readonly ToolNeedRow[],
+  tools: ToolListAnswer,
+): readonly Sent[] {
+  return sent.filter(({ project, ask }) => {
+    const names = new Set([
+      ask.name,
+      ...tools.packages.filter(tool => tool.flake.ref === `nixpkgs#${ask.name}`).map(tool => tool.name),
+    ]);
+    return (
+      !needs.some(need => need.project.id === project && names.has(need.tool)) &&
+      !tools.installs.some(row => row.project.id === project && names.has(row.tool))
+    );
+  });
 }

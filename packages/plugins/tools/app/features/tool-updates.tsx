@@ -88,7 +88,7 @@ export function ToolUpdates({
         );
       })}
       {updates.unavailable === undefined ? null : (
-        <li className="py-3 pl-panel pr-1 text-meta text-muted" role="status">
+        <li className="py-3 pl-panel pr-1 text-meta text-fg-soft" role="status">
           Could not look for newer versions: {updates.unavailable}
         </li>
       )}
