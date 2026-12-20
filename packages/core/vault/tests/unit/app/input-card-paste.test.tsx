@@ -532,13 +532,19 @@ describe('the save card: a suggested name and a scope the owner can change, and 
   it('should say what the new secret may be sent to: the page it came from, any host for a command, its own limits when replaced', () => {
     expect(pasteLimitWords(store(), false)).toBe('Only sent to platform.openai.com:8443 until you change it.');
     expect(pasteLimitWords(store({ from: { kind: 'command', program: 'vercel' } }), false)).toContain('No host limit');
-    expect(pasteLimitWords(store({ exists: true }), false)).toBe('Its host limits stay as they are.');
+    expect(pasteLimitWords(store({ exists: true }), false)).toBe(
+      'Only sent to platform.openai.com:8443 until you change it.',
+    );
+    expect(pasteLimitWords(store({ exists: true, from: { kind: 'command', program: 'vercel' } }), false)).toBe(
+      'Its host limits stay as they are.',
+    );
     expect(pasteLimitWords(store({ exists: true }), true)).toBe(
       'Only sent to platform.openai.com:8443 until you change it.',
     );
-    expect(pasteLimitWords(store({ from: { kind: 'browser', origin: 'not a url' } }), false)).toBe(
-      'Only sent to not a url until you change it.',
-    );
+    for (const origin of ['not a url', 'null'])
+      expect(pasteLimitWords(store({ from: { kind: 'browser', origin } }), false)).toBe(
+        'Ferretry cannot tell which page this came from, so it will not be saved.',
+      );
     expect(pasteLimitWords(pasteRequest(), false)).toBeUndefined();
   });
 
@@ -595,12 +601,44 @@ describe('the save card: a suggested name and a scope the owner can change, and 
     try {
       const root = mounted.container;
       expect(q(root, '[data-input-allow]').textContent).toBe('Replace secret');
-      expect(q(root, '[data-input-paste-limit]').textContent).toBe('Its host limits stay as they are.');
+      expect(q(root, '[data-input-paste-limit]').textContent).toContain('Only sent to platform.openai.com:8443');
 
       await typeInto(q(root, '[data-input-place-name]'), 'OPENAI_KEY');
 
       expect(q(root, '[data-input-allow]').textContent).toBe('Save secret');
       expect(q(root, '[data-input-paste-limit]').textContent).toContain('Only sent to platform.openai.com:8443');
+    } finally {
+      await mounted.unmount();
+    }
+  });
+
+  it('should keep the destination fixed while a save is unanswered, retry it exactly, and report what was sent', async () => {
+    let answers = 0;
+    const { mounted, calls } = await card(store(), async () => {
+      answers += 1;
+      if (answers === 1) throw new Error('connection lost');
+      return DELIVERED;
+    });
+    try {
+      const root = mounted.container;
+      await typeInto(q(root, '[data-input-place-name]'), 'OPENAI_KEY');
+      await click(root.querySelectorAll('[data-input-place-scope] [role="radio"]')[2] ?? null);
+      await click(q(root, '[data-input-allow]'));
+      await settle();
+
+      // Lost response: the controls are fixed, and edits to them change nothing.
+      expect(q<HTMLInputElement>(root, '[data-input-place-name]').disabled).toBe(true);
+      await click(root.querySelectorAll('[data-input-place-scope] [role="radio"]')[0] ?? null);
+      expect(q(root, '[data-input-paste-to]').textContent).toContain('OPENAI_KEY for this ferret only');
+
+      await click(q(root, '[data-input-allow]'));
+      await settle();
+
+      const first = calls[0]?.init?.body as { deliveryId: string; place: object };
+      const second = calls[1]?.init?.body as { deliveryId: string; place: object };
+      expect(second.deliveryId).toBe(first.deliveryId);
+      expect(second.place).toEqual({ name: 'OPENAI_KEY', scope: 'ferret' });
+      expect(mounted.container.textContent).toContain('Saved as the secret OPENAI_KEY for this ferret only.');
     } finally {
       await mounted.unmount();
     }

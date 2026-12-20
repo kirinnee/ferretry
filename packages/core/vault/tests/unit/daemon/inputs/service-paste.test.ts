@@ -1004,6 +1004,26 @@ describe('a paste into a project or a ferret secret (docs/secure-copy.md › Whe
     should(command.writes.map(write => write.options?.limitToHost)).eql([undefined]);
   });
 
+  it('should refuse a browser or clipboard copy saved into the store when no page host can be established', async () => {
+    const origins = [undefined, 'null', '', 'file:///etc/passwd', 'not a url'] as const;
+    for (const kind of ['browser', 'clipboard'] as const) {
+      for (const origin of origins) {
+        const w = world({ withSealed: true, facts: SHOP(false) });
+        w.copy({ from: { kind, ...(origin === undefined ? {} : { origin }) } });
+        await w.service.raise(SESSION_ID, STORE_RAISE);
+        const request = await w.pending();
+
+        const failed = await refusal(
+          w.service.deliver(SESSION_ID, request.id, w.send(request, { sealed: true }), OWNER),
+        );
+
+        should(failed.message).containEql('which page this copy came from');
+        should(w.writes).eql([]);
+        should(w.stores).eql([]);
+      }
+    }
+  });
+
   it('should end the card with the sentence when the target says the host limit could not be set', async () => {
     const w = world({ withSealed: true, facts: SHOP(false) });
     w.copy({ from: { kind: 'browser', origin: 'https://platform.openai.com' } });

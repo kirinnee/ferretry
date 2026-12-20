@@ -478,6 +478,22 @@ export const CopyOriginSchema = z.strictObject({
 
 export type CopyOrigin = z.infer<typeof CopyOriginSchema>;
 
+/**
+ * The host of a page origin the DAEMON observed whole (`http(s)://host[:port]`), or nothing: a missing origin, the browser's
+ * opaque `null`, another scheme and an empty host all give none, never a literal host.
+ */
+export function pageHostOf(origin: string | undefined): string | undefined {
+  if (origin === undefined) return undefined;
+  try {
+    const url = new URL(origin);
+    return (url.protocol === 'https:' || url.protocol === 'http:') && url.host !== ''
+      ? url.host.toLowerCase()
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export const CopyPlanIdSchema = z.string().regex(/^[0-9a-f]{32}$/u, 'a 128-bit hex id');
 
 export const AgendaIdSchema = z.string().regex(/^A[1-9][0-9]*$/u);

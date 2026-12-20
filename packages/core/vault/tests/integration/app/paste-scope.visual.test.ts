@@ -77,7 +77,7 @@ const VARIANTS = [
     query: '&replace=1',
     into: 'the secret OPENAI_API_KEY in project shop (replacing its value)',
     allow: 'Replace secret',
-    limit: 'Its host limits stay as they are.',
+    limit: 'Only sent to platform.openai.com until you change it.',
   },
   {
     name: 'machine',

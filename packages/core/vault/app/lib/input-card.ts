@@ -19,6 +19,7 @@ import {
   type InputSavedOffer,
   inputValueProblem,
   padInputValue,
+  pageHostOf,
   type SecretScope,
   SecretNameSchema,
 } from '../../contract/index.ts';
@@ -466,16 +467,14 @@ export function pasteLimitWords(request: InputRequest, edited: boolean): string 
   const source = request.source;
   const facts = request.observed;
   if (source === undefined || facts?.kind !== 'secret') return undefined;
-  if (facts.exists && !edited) return 'Its host limits stay as they are.';
-  if (source.from.kind === 'command' || source.from.origin === undefined)
-    return 'No host limit: this copy came from a command, so it can go to any host.';
-  let host = source.from.origin;
-  try {
-    host = new URL(source.from.origin).host;
-  } catch {
-    // The origin as the daemon recorded it is shown as it is.
-  }
-  return `Only sent to ${host} until you change it.`;
+  if (source.from.kind === 'command')
+    return facts.exists && !edited
+      ? 'Its host limits stay as they are.'
+      : 'No host limit: this copy came from a command, so it can go to any host.';
+  const host = pageHostOf(source.from.origin);
+  return host === undefined
+    ? 'Ferretry cannot tell which page this came from, so it will not be saved.'
+    : `Only sent to ${host} until you change it.`;
 }
 
 /** "sealed:vercel_token": the handle a paste card pastes (where it came from is a row of its own). */
@@ -688,3 +687,13 @@ export const pastedCode = (clipboard: string): string | undefined => {
 
 /** Said when the browser will not hand the clipboard over (no permission, or no support). */
 export const PASTE_UNAVAILABLE_WORDS = 'Paste is not available here. Press and hold the box to paste.';
+
+/** What a save the owner edited says when it settles: the name and place that were SENT (a retry repeats them exactly). */
+export const savedPlaceWords = (sent: PastePlace): string =>
+  `Saved as the secret ${sent.name.trim()}${
+    sent.scope === 'project'
+      ? " in this ferret's project"
+      : sent.scope === 'ferret'
+        ? ' for this ferret only'
+        : ' on this machine'
+  }.`;
