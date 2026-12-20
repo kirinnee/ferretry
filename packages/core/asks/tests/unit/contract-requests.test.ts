@@ -15,6 +15,8 @@ import {
   SHARED_KEY_PROMOTION,
   expiryAnswer,
   ferretExpiry,
+  NEVER_EXPIRES,
+  neverProblem,
   isYes,
   matchProblem,
   ownerOnly,
@@ -232,5 +234,27 @@ describe('the read shape', () => {
       promotedBy: 'f-lead',
       expired: { at: LATER, default: 'deny' },
     });
+  });
+});
+
+describe('a Request that never expires', () => {
+  const base = { place: 'request', default: 'wait-for-reset', expiresAt: NEVER_EXPIRES } as never;
+  test('the word sorts after every instant, so the stores need no special case', () => {
+    expect(NEVER_EXPIRES > '2999-12-31T23:59:59.999Z').toBe(true);
+    expect(RequestInputSchema.safeParse({ ...(base as object), problemKey: 'k' }).success).toBe(true);
+    expect(RequestInputSchema.safeParse({ ...(base as object), problemKey: 'k', expiresAt: 'sometime' }).success).toBe(
+      false,
+    );
+  });
+  test('is allowed only in the Requests, with the default wait-for-reset, on every write', () => {
+    expect(neverProblem(base)).toBeUndefined();
+    expect(neverProblem({ ...(base as object), place: 'inbox' } as never)).toContain('place: request');
+    expect(neverProblem({ ...(base as object), default: 'deny' } as never)).toContain('wait-for-reset');
+    expect(
+      neverProblem({ place: 'inbox', default: 'deny', expiresAt: '2030-01-01T00:00:00.000Z' } as never),
+    ).toBeUndefined();
+  });
+  test('a ferret raise or lead promotion is kept at a day, never forever', () => {
+    expect(String(ferretExpiry(NEVER_EXPIRES, '2026-12-18T12:00:00.000Z'))).toBe('2026-12-19T12:00:00.000Z');
   });
 });

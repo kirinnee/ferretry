@@ -275,3 +275,64 @@ describe('fy topic agenda', () => {
     expect(r.err.at(-1)).toContain('not a valid document');
   });
 });
+
+describe('fy request', () => {
+  const STACK = {
+    rows: [
+      {
+        id: 'A7',
+        title: 'Sign in again',
+        topic: 'A1',
+        expiresAt: '2026-12-20T09:00:00.000Z',
+        default: 'deny',
+        cause: 'other',
+        waiting: 2,
+        urgency: 1,
+      },
+      {
+        id: 'A8',
+        title: 'Disk is full',
+        expiresAt: 'never',
+        default: 'wait-for-reset',
+        topic: 'A1',
+        cause: 'disk-full',
+        waiting: 0,
+        urgency: 1,
+      },
+    ],
+  };
+
+  test('ls prints the stack, soonest first, and says when it is empty', async () => {
+    const r = run({}, { 'GET /v1/requests': STACK });
+    expect(await r.verb('request ls')).toBe(0);
+    expect(r.out[0]).toBe(
+      'A7  expires 2026-12-20T09:00:00.000Z, then deny  [other, 2 waiting]  Sign in again\nA8  never expires  [disk-full]  Disk is full',
+    );
+    const none = run({}, { 'GET /v1/requests': { rows: [] } });
+    expect(await none.verb('request ls')).toBe(0);
+    expect(none.out[0]).toBe('no open requests');
+  });
+
+  test('end sends the reason with a request id and says it ended', async () => {
+    const r = run({}, { 'POST /v1/requests/:id/end': { ended: true } });
+    expect(await r.verb('request end <id>', ['A7'], { reason: 'reset' })).toBe(0);
+    expect(r.out[0]).toBe('A7 ended (reset)');
+    expect(r.calls[0]?.route).toBe('POST /v1/requests/:id/end');
+    expect(r.calls[0]?.init?.params).toEqual({ id: 'A7' });
+    expect(r.calls[0]?.init?.body).toEqual({ reason: 'reset' });
+    expect(r.calls[0]?.init?.headers?.['x-fy-request-id']).toBeDefined();
+  });
+
+  test('end that finds nothing to end says why and is no failure; a missing or unknown reason is refused before any call', async () => {
+    const r = run(
+      {},
+      { 'POST /v1/requests/:id/end': { ended: false, reason: 'A7 is already closed: nothing was ended' } },
+    );
+    expect(await r.verb('request end <id>', ['A7'], { reason: 'cleared' })).toBe(0);
+    expect(r.out[0]).toBe('A7 not ended: A7 is already closed: nothing was ended');
+    expect(await r.verb('request end <id>', ['A7'], {})).toBe(1);
+    expect(r.err.at(-1)).toBe('say why it ended: --reason reset | signed-in-elsewhere | resolved | cleared');
+    expect(await r.verb('request end <id>', ['A7'], { reason: 'bored' })).toBe(1);
+    expect(r.calls).toHaveLength(1);
+  });
+});

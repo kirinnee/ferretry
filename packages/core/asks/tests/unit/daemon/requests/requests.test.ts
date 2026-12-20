@@ -597,3 +597,53 @@ describe('what a race or a retry leaves alone', () => {
     r.at -= minutes(61);
   });
 });
+
+describe('a Request that never expires', () => {
+  const never = { expiresAt: 'never', default: 'wait-for-reset' } as never;
+  const DAY = 24 * 60 * minutes(60);
+
+  test('is raised by a daemon part with no instant; the read says never, and the push has no end', async () => {
+    const made = await raise({ key: 'k-never-read', request: { ...never, cause: 'disk-full' } });
+    expect((await agenda(made.id)).request).toMatchObject({
+      expiresAt: 'never',
+      pushUntil: 'never',
+      default: 'wait-for-reset',
+      cause: 'disk-full',
+    });
+  });
+
+  test('is never expired: no sweep, however late, applies a default or moves it out of the Requests', async () => {
+    const made = await raise({ key: 'k-never-sweep', request: never });
+    r.at += 400 * DAY;
+    expect(await r.requests.expireDue()).toBe(0);
+    expect(await feed(made.id)).toEqual([]);
+    expect((await agenda(made.id)).request.expired).toBeUndefined();
+    expect((await r.requests.list()).map(row => row.id)).toContain(made.id);
+    r.at -= 400 * DAY;
+  });
+
+  test('is listed after every dated Request, and a second raise of its problem joins it', async () => {
+    const forever = await raise({ key: 'k-never-order', request: never });
+    const dated = await raise({ key: 'k-never-dated', request: { expiresAt: r.iso(minutes(90)) } });
+    const ids = (await r.requests.list()).map(row => row.id);
+    expect(ids.indexOf(dated.id)).toBeLessThan(ids.indexOf(forever.id));
+    const again = await raise({ key: 'k-never-order', request: never }, 'warden');
+    expect(again).toMatchObject({ joined: true, id: forever.id });
+  });
+
+  test('is refused with any default but wait-for-reset, and outside the Requests', async () => {
+    expect(
+      await sentence(raise({ key: 'k-never-deny', request: { expiresAt: 'never', default: 'deny' } as never })),
+    ).toContain('wait-for-reset');
+    expect(await sentence(raise({ key: 'k-never-inbox', request: { ...never, place: 'inbox' } }))).toContain(
+      'place: request',
+    );
+  });
+
+  test('ends with its cause like any Request, by its raiser or the owner', async () => {
+    const made = await raise({ key: 'k-never-end', request: never });
+    const ended = await r.send('POST', `/v1/requests/${made.id}/end`, human, { reason: 'resolved' });
+    expect(ended.status).toBe(200);
+    expect(await agenda(made.id)).toMatchObject({ state: 'dismissed' });
+  });
+});

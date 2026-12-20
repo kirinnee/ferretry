@@ -63,5 +63,12 @@ export default manifestFragment({
         { flag: '--later [instant]', help: 'put it away until then; with no time, 14 days (a later round)' },
       ],
     }),
+    // Requests (Work wiring E24b): the owner's stack, and the end of one whose cause ended.
+    verb('request ls', { summary: 'list the open Requests, soonest expiry first (owner)', args: [], options: [] }),
+    verb('request end <id>', {
+      summary: 'end one of the open Requests when its cause has ended (its raiser or the owner); ending twice is safe',
+      args: [{ name: 'id', help: 'the Request, like A12' }],
+      options: [{ flag: '--reason <reason>', help: 'why it ended: reset | signed-in-elsewhere | resolved | cleared' }],
+    }),
   ],
 });

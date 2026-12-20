@@ -33,18 +33,18 @@ answered asks for `--reason`, and the item reads as **withdrawn**, never as answ
 It is an agenda with the request fields (below), so an agenda written before them reads with none and is never a Request. The Work
 model's page is [ferretry-work.pages.dev/asks](https://ferretry-work.pages.dev/asks/#requests); the object model is [topics.md](topics.md).
 
-| Field             | What it holds                                                                                                                                   |
-| ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| `place`           | `request` (the modal), `inbox` or `log`. Only a fixed daemon part may write `request`.                                                          |
-| `expiresAt`       | When it ends. **Required**; a Request with no expiry or no default is refused. A ferret's raise (or a lead's promotion) is kept at 24 hours.    |
-| `default`         | What happens then: `deny`, `park`, `wait-for-reset`, `fail` or `use-option:<id>` where `<id>` is **not** a yes option (refused on every write). |
-| `yes`             | The options of a choice round that ARE a yes. **Required for a choice round** (it defaults to the option `match` guards).                       |
-| `problemKey`      | One per problem. A sign-in is keyed by place and account (`signInProblemKey`).                                                                  |
-| `pushUntil`       | A read-only restatement of `expiresAt`: a push lives exactly as long as the Request, so a dead prompt never arrives late.                       |
-| `topic`, `login`  | The agenda's own topic; the login it is about, when it is about one.                                                                            |
-| `cause`           | `code`, `daemon-down`, `disk-full`, `unknown-device` (the loudest kinds, which skip the push cap) or `other`.                                   |
-| `match`           | `{yes, text}`: a risky yes (a force-push) is accepted only when the owner types `text` exactly (`fy topic agenda answer --match`).              |
-| `unlocks`, `undo` | One line each, for the modal: what a yes unlocks, and what Undo does after it.                                                                  |
+| Field             | What it holds                                                                                                                                                                |
+| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `place`           | `request` (the modal), `inbox` or `log`. Only a fixed daemon part may write `request`.                                                                                       |
+| `expiresAt`       | When it ends: an instant, or `never` (below). **Required**; a Request with no expiry or no default is refused. A ferret's raise (or a lead's promotion) is kept at 24 hours. |
+| `default`         | What happens then: `deny`, `park`, `wait-for-reset`, `fail` or `use-option:<id>` where `<id>` is **not** a yes option (refused on every write).                              |
+| `yes`             | The options of a choice round that ARE a yes. **Required for a choice round** (it defaults to the option `match` guards).                                                    |
+| `problemKey`      | One per problem. A sign-in is keyed by place and account (`signInProblemKey`).                                                                                               |
+| `pushUntil`       | A read-only restatement of `expiresAt`: a push lives exactly as long as the Request, so a dead prompt never arrives late.                                                    |
+| `topic`, `login`  | The agenda's own topic; the login it is about, when it is about one.                                                                                                         |
+| `cause`           | `code`, `daemon-down`, `disk-full`, `unknown-device` (the loudest kinds, which skip the push cap) or `other`.                                                                |
+| `match`           | `{yes, text}`: a risky yes (a force-push) is accepted only when the owner types `text` exactly (`fy topic agenda answer --match`).                                           |
+| `unlocks`, `undo` | One line each, for the modal: what a yes unlocks, and what Undo does after it.                                                                                               |
 
 The rules are pure and live in `packages/core/asks/contract/v2/requests.ts`; the daemon half (`daemon/lib/requests/`) only calls them.
 
@@ -77,18 +77,13 @@ The rules are pure and live in `packages/core/asks/contract/v2/requests.ts`; the
   `effect: ask-again` (never a second act after the default), and the raiser raises a fresh Request. A late refusal is a plain answer.
 - **Ends with its cause.** `endRequest(ref, reason)` (`POST /v1/requests/:id/end`) closes it with `ended: reset | signed-in-elsewhere | resolved | cleared` and answers
   `{ended: true}`. An ANSWERED Request is not closed but **stops covering and joining**: a new cause with the same key raises its own Request and is never
-  `covered` by the old yes. A Request already ended, closed or archived answers `{ended: false, reason}`. Only its raiser or the owner may end it.
+  `covered` by the old yes. A Request already ended, closed or archived answers `{ended: false, reason}`. Only its raiser or the owner may end it. `fy request end <id> --reason <reason>` is that call (ending twice answers `not ended: <why>`, exit 0), and `fy request ls` prints the stack.
 - **The stack.** `GET /v1/requests` (the owner's) lists the open Requests, soonest expiry first, with the clock, default, what it unlocks and how many wait.
 - **No storms.** `requestPush(ref)` is the one question a pusher asks: at most one urgent push per cause (`problemKey`) per 10 minutes. Codes and
   the four loudest causes skip the cap; an ended Request is never pushed; a push the cap holds back is written on the agenda (the Log), never dropped.
 - **A risky yes needs a match.** The answer path refuses the guarded option without the typed text, before the raiser's `apply`.
 
-Declared gaps: the push itself and the two notification groups are the Surfaces lane's; the modal is Secrets' (`app/features/requests`); no `fy` verb
-lists or ends Requests yet (the routes are the surface; **E24b ships the `fy` end verb** with the list); `place: log` is stored but nothing writes a Log row from it yet. **The five "never auto" kinds** (loosening a
-limit, spec approval, a stopped task that blocks a chain, a merge that frees a chain, the Warden that keeps trying) **cannot be raised as Requests yet:** `expiresAt` is
-required, and a `never` expiry with a reminder is E21/E24b work, to be added before a producer needs one. **The same gap holds three more kinds the spec
-gives an expiry of "none": daemon down, disk full and an unknown device.** They are causes (`daemon-down`, `disk-full`, `unknown-device`) and skip the push cap, but
-they cannot be raised as the spec draws them (no expiry) until that work lands: a producer today gives them a far-off `expiresAt` it ends itself.
+Declared gaps: the push itself and the two notification groups are the Surfaces lane's; the modal is Secrets' (`app/features/requests`); `place: log` is stored but nothing writes a Log row from it yet. **Never expires.** The kinds the spec gives an expiry of "none" (daemon down, disk full, an unknown device, a loosened limit, a spec approval, a stopped task that blocks a chain, a merge that frees one, the Warden that keeps trying) are raised with `expiresAt: never` and the default `wait-for-reset` ("stay until the cause ends"; any other default is refused). Only a fixed daemon part may: it needs `place: request`, so a ferret's raise (kept at 24 hours) and a lead's promotion can never be one. The word is stored as it is and sorts after every instant, so no sweep ever applies a default to it, a second raise of its problem still joins it, and the stack lists it after every dated Request. It ends with its cause (`fy request end`) or the owner's answer. No "remind me" reminder is built: the push cap and the Requests modal are what keep it in front of the owner.
 
 ## One channel per topic
 
