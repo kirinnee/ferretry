@@ -177,7 +177,13 @@ export class ReplyKeywords {
 
   /** The hit's words are the turn's; a final read records it, so the gate can ask a window to vouch for it. */
   private take(hit: Hit, final: boolean): string {
-    if (final) this.used = hit;
+    if (final) {
+      this.used = hit;
+      if (!hit.vouched) {
+        hit.vouched = true; // a window of the caller covered it at the final read
+        this.quietUntil = this.host.clock.nowMs() + QUIET_MS;
+      }
+    }
     return hit.words;
   }
 
@@ -192,7 +198,13 @@ export class ReplyKeywords {
     if (hit === undefined || hit.vouched || hit.turn !== this.host.turn() || this.host.phase() !== 'hearing') return;
     if (!this.host.vouches(hit.onsetUnit, hit.endUnit)) return;
     hit.vouched = true;
-    this.host.keyword(hit.words, hit.onsetUnit);
+    this.accept(hit.words, hit.onsetUnit);
+  }
+
+  /** A hit that is accepted (the page may see its words) starts the quiet window, so one word is one cut. */
+  private accept(words: string, onsetUnit: number): void {
+    this.quietUntil = this.host.clock.nowMs() + QUIET_MS;
+    this.host.keyword(words, onsetUnit);
   }
 
   close(): void {
@@ -226,10 +238,10 @@ export class ReplyKeywords {
       // window of the caller covers it (the page cuts on words before the gate has judged the voice).
       const locked = host.speakerLocked();
       if ((locked && !isStopWordOnly(words)) || !this.inTurn(onsetUnit, unit)) return;
-      this.quietUntil = host.clock.nowMs() + QUIET_MS;
+      // Only an accepted hit starts the quiet window: a voice no window of the caller covers must not mute the owner's own stop after it.
       this.hit = { turn: host.turn(), words, onsetUnit, endUnit: unit + 1, vouched: !locked };
       if (locked) this.vouch();
-      else host.keyword(words, onsetUnit);
+      else this.accept(words, onsetUnit);
       return;
     }
     // With none open only a stop-class word is a turn of its own ("no" is an answer, never a cut by itself), never while the speaker
