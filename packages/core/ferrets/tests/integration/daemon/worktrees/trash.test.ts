@@ -35,7 +35,7 @@ test('real process cwd facts hold only a containing folder and unreadable facts 
   ).toBeUndefined();
 });
 
-async function fixture() {
+async function fixture(monotonic?: { elapsedMs(): number }) {
   const w = await worktreeRouteWorld('retained-trash');
   await Bun.write(
     path.join(w.repository.root, '.gitignore'),
@@ -64,6 +64,7 @@ async function fixture() {
   ];
   let processUse: boolean | undefined = false;
   let terminals: readonly string[] | undefined = [];
+  const terminalSamples: number[] = [];
   const kept: string[] = [];
   const build = () =>
     buildWorktrees({
@@ -71,7 +72,11 @@ async function fixture() {
       clock: w.clock,
       io: w.io,
       sessions: async () => sessions,
-      terminalRoots: async () => terminals,
+      monotonic,
+      terminalRoots: async () => {
+        terminalSamples.push(monotonic?.elapsedMs() ?? 0);
+        return terminals;
+      },
       trashKept: (_path, reason) => kept.push(reason),
       stateHomeHolding: async () => undefined,
       processInUse: async () => processUse,
@@ -96,6 +101,7 @@ async function fixture() {
       sessions = value;
     },
     kept,
+    terminalSamples,
     setTerminals: (value: typeof terminals) => {
       terminals = value;
     },
@@ -772,23 +778,52 @@ test('an original name occupied at the inverse rename leaves a held refusal inst
   expect(await f.io.fileSystem.type(quarantinePath(f.row()))).toBe('directory');
 });
 
-test.each(['ferret', 'terminal'] as const)('a %s arriving between deletion vetoes stops a purge', async kind => {
-  const f = await fixture();
+test.each(['ferret', 'terminal'] as const)(
+  'a %s arriving between one-second deletion samples stops a purge',
+  async kind => {
+    let elapsed = 0;
+    const f = await fixture({ elapsedMs: () => elapsed });
+    await f.trash();
+    f.clock.advance(7 * 86400000);
+    const held = quarantinePath(f.row()),
+      remove = f.io.fileSystem.removeTree;
+    f.io.fileSystem.removeTree = async (...args) => {
+      if (args[0] === held) {
+        await args[2]?.();
+        if (kind === 'ferret') f.setSessions([{ id: 'visitor', cwd: held, status: 'running' }]);
+        else f.setTerminals([held]);
+        elapsed += 1000;
+        await args[2]?.();
+        throw new Error('second deletion veto did not refuse');
+      }
+      return await remove(...args);
+    };
+    await f.built.trash!.purge();
+    expect(f.kept.at(-1)).toContain(kind === 'ferret' ? 'a ferret is inside' : 'a live terminal is inside');
+    expect(await f.io.fileSystem.type(held)).toBe('directory');
+  },
+);
+
+test('purge samples occupancy once per monotonic second while every delete veto still runs', async () => {
+  let elapsed = 0;
+  const f = await fixture({ elapsedMs: () => elapsed });
   await f.trash();
   f.clock.advance(7 * 86400000);
+  f.terminalSamples.length = 0;
   const held = quarantinePath(f.row()),
     remove = f.io.fileSystem.removeTree;
+  let vetoes = 0;
   f.io.fileSystem.removeTree = async (...args) => {
-    if (args[0] === held) {
-      await args[2]?.();
-      if (kind === 'ferret') f.setSessions([{ id: 'visitor', cwd: held, status: 'running' }]);
-      else f.setTerminals([held]);
-      await args[2]?.();
-      throw new Error('second deletion veto did not refuse');
-    }
+    if (args[0] === held)
+      for (const at of [0, 100, 999, 1000, 1100, 2000]) {
+        elapsed = at;
+        await args[2]?.();
+        vetoes++;
+      }
     return await remove(...args);
   };
   await f.built.trash!.purge();
-  expect(f.kept.at(-1)).toContain(kind === 'ferret' ? 'a ferret is inside' : 'a live terminal is inside');
-  expect(await f.io.fileSystem.type(held)).toBe('directory');
+  expect(vetoes).toBe(6);
+  expect(f.terminalSamples).toEqual([0, 1000, 2000]);
+  expect(f.row().removedAt).toBeString();
 });

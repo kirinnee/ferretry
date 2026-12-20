@@ -1,3 +1,5 @@
+import { SystemMonotonicClock } from '../session/health/system-monotonic-clock.ts';
+import type { MonotonicClockPort } from '../../lib/session/health/types.ts';
 import path from 'node:path';
 import type { WorktreeFileSystem } from '../../lib/worktrees/ports.ts';
 import type { ManagedWorktree, RecordRemovalIdentity } from '../../lib/worktrees/types.ts';
@@ -21,6 +23,7 @@ export class RetainedQuarantine {
     private readonly processInUse: (folder: string) => Promise<boolean | undefined>,
     private readonly unchanged: (entry: ManagedWorktree) => Promise<void>,
     private readonly idle?: (entry: ManagedWorktree) => Promise<void>,
+    private readonly monotonic: MonotonicClockPort = new SystemMonotonicClock(),
   ) {}
 
   private async verify(entry: ManagedWorktree, check: () => Promise<void>, allowUnlocked = false): Promise<void> {
@@ -105,6 +108,7 @@ export class RetainedQuarantine {
     await this.verify(entry, check);
     if (expected.checkoutRemoved && (await this.files.type(quarantinePath(entry))) !== 'missing') return refuse();
     let looked = false;
+    let idleAt: number | undefined;
     const guarded: WorktreeFileSystem = {
       ...this.files,
       removeTree: async (target, identity, veto) =>
@@ -120,7 +124,13 @@ export class RetainedQuarantine {
             looked = true;
           }
           await veto?.();
-          if (target === quarantinePath(entry)) await this.idle?.(entry);
+          if (
+            target === quarantinePath(entry) &&
+            (idleAt === undefined || this.monotonic.elapsedMs() - idleAt >= 1000)
+          ) {
+            await this.idle?.(entry);
+            idleAt = this.monotonic.elapsedMs();
+          }
         }),
     };
     let completed = expected;
