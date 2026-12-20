@@ -11,7 +11,8 @@ const must = <T>(value: T | undefined): T => {
   return value;
 };
 
-const request = {} as ApiRequest;
+const request = { principal: { kind: 'device' } } as unknown as ApiRequest;
+const notADevice = {} as ApiRequest;
 const record = (id: string, over: Partial<FerretRecord> = {}): FerretRecord => ({
   format: 1,
   id: ferretId(id),
@@ -27,7 +28,7 @@ const record = (id: string, over: Partial<FerretRecord> = {}): FerretRecord => (
 });
 
 /** The sources over a real registry: every registry change is told the way the daemon tells it, and the timer is the test's. */
-function rig(options: { audience?: boolean; archived?: Set<string> } = {}) {
+function rig(options: { archived?: Set<string> } = {}) {
   const timers: (() => void)[] = [];
   const archived = options.archived ?? new Set<string>();
   const holder: { sources?: FerretSyncSources } = {};
@@ -39,7 +40,6 @@ function rig(options: { audience?: boolean; archived?: Set<string> } = {}) {
       const found = registry.summary(ferretId(ferret));
       return found !== undefined && live(found) ? found : undefined;
     },
-    audience: () => options.audience ?? true,
     epoch: 5,
     defer: run => void timers.push(run),
   });
@@ -74,7 +74,7 @@ describe('the two sources', () => {
     expect(sources.ferret.head('thing:a')).toBeUndefined();
   });
 
-  test('the guard says no to a caller outside the audience, and to an object that is not there', () => {
+  test('the guard says no to a caller that is not a paired device, and to an object that is not there', () => {
     const open = rig();
     open.registry.put(record('a'));
     expect(open.sources.fleet.allows('fleet:rows', request)).toBe(true);
@@ -83,10 +83,8 @@ describe('the two sources', () => {
     expect(open.sources.ferret.allows('ferret:nobody', request)).toBe(false);
     expect(open.sources.ferret.allows('other:a', request)).toBe(false);
 
-    const shut = rig({ audience: false });
-    shut.registry.put(record('a'));
-    expect(shut.sources.fleet.allows('fleet:rows', request)).toBe(false);
-    expect(shut.sources.ferret.allows('ferret:a', request)).toBe(false);
+    expect(open.sources.fleet.allows('fleet:rows', notADevice)).toBe(false);
+    expect(open.sources.ferret.allows('ferret:a', notADevice)).toBe(false);
   });
 
   test('an archived stopped ferret is not in the fleet and has no status, as the live list leaves it out', () => {

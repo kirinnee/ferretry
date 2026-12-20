@@ -1,5 +1,5 @@
 import type { ApiRequest, SyncRecord, SyncSource, SyncVersion } from '@ferretry/kernel/contract';
-import { VersionedObjects } from '@ferretry/kernel/contract';
+import { deviceAudience, VersionedObjects } from '@ferretry/kernel/contract';
 import type { JsonValue } from '@ferretry/std';
 import type { FerretSummary } from '../../../contract/index.ts';
 import { FLEET_OBJECT, ferretObject, ferretOfObject, ferretStatus, fitFleet, fleetDocument } from './projection.ts';
@@ -10,8 +10,6 @@ export interface FerretSyncDeps {
   readonly live: () => readonly FerretSummary[];
   /** One live ferret's summary, or `undefined` when it does not exist or left the live set. */
   readonly summary: (ferret: string) => FerretSummary | undefined;
-  /** Whether this caller may follow the fleet at all: a person's session. Never a ferret, a member or a link. */
-  readonly audience: (request: ApiRequest) => boolean;
   /** The epoch of every version: the data's, new each time the daemon rebuilds its history from the records. */
   readonly epoch: number;
   /** Runs a function soon, once the changes of this moment have all been told (a timer); refreshes ride it. */
@@ -74,7 +72,7 @@ export class FerretSyncSources {
     return {
       kind,
       // An object that is not there answers no, so a caller cannot tell "absent" from "not yours".
-      allows: (object: string, request: ApiRequest): boolean => this.deps.audience(request) && this.#exists(object),
+      allows: (object: string, request: ApiRequest): boolean => deviceAudience(request) && this.#exists(object),
       head: (object: string): SyncVersion | undefined => objects.head(object),
       since: (object: string, from: SyncVersion, limit: number): readonly SyncRecord[] | undefined =>
         objects.since(object, from, limit),

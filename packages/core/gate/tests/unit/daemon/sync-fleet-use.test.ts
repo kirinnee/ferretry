@@ -9,7 +9,7 @@ import { ADMIN, carried, declaredRoute, local, request, world } from './support.
  * here), compared with `GET /v1/ferrets` for every kind of caller. A device narrowed off `fleet.use` and a device that has
  * not unlocked the machine are refused the stream exactly as they are refused the list; a `--limited` device, which holds
  * `fleet.use`, follows it as it reads it. (Whether each object admits the caller is the source's `allows`, in the
- * Ferrets and Asks unit tests.)
+ * Ferrets and Asks unit tests: only a paired device, whatever the socket admits.)
  */
 
 const NO_FLEET_USE: CapabilityGrants = {
@@ -64,7 +64,7 @@ test('a device narrowed off fleet.use, and a locked one, are refused the sync st
   expect(stream.locked).toBe(list.locked);
 });
 
-test('a device that holds fleet.use (a default one, a --limited one) and the owner at the machine follow the stream as they read the list', async () => {
+test('a device that holds fleet.use (a default one, a --limited one) and the owner at the machine are admitted to the stream as to the list', async () => {
   const stream = await outcomes('GET /v1/sync', 'socket');
   const list = await outcomes('GET /v1/ferrets', 'route');
   for (const caller of ['full', 'limited', 'host'] as const) {

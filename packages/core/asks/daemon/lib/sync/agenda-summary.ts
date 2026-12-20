@@ -1,5 +1,5 @@
 import type { ApiRequest, SyncRecord, SyncSource, SyncVersion } from '@ferretry/kernel/contract';
-import { VersionedObjects } from '@ferretry/kernel/contract';
+import { deviceAudience, VersionedObjects } from '@ferretry/kernel/contract';
 import type { JsonValue } from '@ferretry/std';
 
 /** The one object this source serves: the machine agenda's summary, for the owner's devices. */
@@ -29,12 +29,6 @@ export function summaryDocument(rows: readonly AgendaCountRow[]): JsonValue {
   }
   return { ...total, kinds, ...(newest === undefined ? {} : { newest }) };
 }
-
-/**
- * Who may follow the agenda summary: the owner's paired device. Not a ferret (whose token arrives like the host's CLI, with no
- * session principal, and who reads only its own board), not a catalog member or a link, and not a door or delegated arrival.
- */
-export const ownerAudience = (request: ApiRequest): boolean => request.principal?.kind === 'device';
 
 export interface AgendaSummaryDeps {
   /** The open asks, grouped. Throws when the store cannot answer. */
@@ -101,7 +95,7 @@ export class AgendaSummarySource implements SyncSource {
   }
 
   allows(id: string, request: ApiRequest): boolean {
-    return ownerAudience(request) && id === AGENDA_OBJECT && this.#document !== undefined;
+    return deviceAudience(request) && id === AGENDA_OBJECT && this.#document !== undefined;
   }
 
   head(id: string): SyncVersion | undefined {
