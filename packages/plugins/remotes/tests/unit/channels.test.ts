@@ -170,6 +170,28 @@ describe('channels to a worker machine', () => {
     expect(hub.state('mac-mini')).toBe('offline');
   });
 
+  test('a link that drops while the record of an open is being written says the machine is offline', async () => {
+    const { hub, worker } = rig();
+    const opening = hub.open('w1', 'browser', LAUNCH, {
+      byId: true,
+      before: async () => {
+        worker.drop();
+      },
+    });
+    expect(await opening).toEqual({ ok: false, sentence: 'The machine "mac-mini" is offline.' });
+  });
+
+  test('a reader that gave up on the output does not stop the end being told', async () => {
+    const { hub, worker } = rig();
+    const opening = hub.open('mac-mini', 'browser', LAUNCH);
+    worker.say({ t: 'opened', ch: 1 });
+    const answer = await opening;
+    if (!answer.ok) throw new Error(answer.sentence);
+    await answer.process.output.cancel();
+    worker.say({ t: 'ended', ch: 1, code: 0 });
+    expect(await answer.process.ended).toEqual({ code: 0, sentence: 'The process on "mac-mini" ended.' });
+  });
+
   test('a worker that sends a frame it should not is cut off, and its session is ended', async () => {
     const { hub, worker } = rig();
     const opening = hub.open('mac-mini', 'browser', LAUNCH);
