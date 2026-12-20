@@ -281,10 +281,13 @@ export class WardenReviveService {
     );
 
     for (const { subject, why } of plan.refused) {
-      if (subject.cause.kind === 'reboot') await this.ports.recovery?.close(subject.id);
+      if (subject.cause.kind === 'reboot' && why !== 'breaker_open' && why !== 'hourly_cap')
+        await this.ports.recovery?.close(subject.id);
+      if (state.refused[deathKey(subject)] === undefined) {
+        await this.refuse(subject.id, why);
+        await this.tellDied(subject, { status: 'left', why: leftWhy(why, state, subject.id, nowMs) });
+      }
       state = { ...state, refused: { ...state.refused, [deathKey(subject)]: at } };
-      await this.refuse(subject.id, why);
-      await this.tellDied(subject, { status: 'left', why: leftWhy(why, state, subject.id, nowMs) });
       if (why === 'hourly_cap') state = await this.tellCapped(subject, state, nowMs);
     }
 
@@ -764,6 +767,7 @@ export class WardenReviveService {
             recent: [...revivesInCapWindow(previous, nowMs), at],
             crashRevives: previous?.crashRevives ?? 0,
             streak: withRevive(previous?.streak, planned.login, at),
+            ...(previous?.capNoticedAt === undefined ? {} : { capNoticedAt: previous.capNoticedAt }),
           },
         },
       };

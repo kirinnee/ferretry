@@ -15,5 +15,6 @@ export const WARDEN_BOOT_RECOVERY = defineState({
   store: 'json',
   format: 1,
   maxBytes: 64 * 1024,
+  onDamaged: { narrower: 'no boot recovery is launched; takeover declines and core retains ownership' },
   schema: z.strictObject({ format: z.literal(1), owed: z.array(BootRecoveryRow) }),
 });

@@ -98,6 +98,8 @@ const harness = (
     ownerHold?: (id: string) => string | undefined;
     withoutGuard?: 'spend' | 'hold';
     owed?: boolean;
+    owedIds?: Set<string>;
+    autoResume?: () => boolean | undefined;
     startsHeld?: () => boolean;
   } = {},
 ): Harness => {
@@ -111,7 +113,8 @@ const harness = (
   const persisted: { revive: ReviveState; actions: readonly WardenAction[] }[] = [];
   let probes = 0;
   const reads = new Map<string, number>();
-  const owed = new Set(options.boot !== undefined && options.owed !== false ? Object.keys(events) : []);
+  const owed =
+    options.owedIds ?? new Set(options.boot !== undefined && options.owed !== false ? Object.keys(events) : []);
   const service = new WardenReviveService({
     startsHeld: options.startsHeld,
     recovery: {
@@ -139,7 +142,7 @@ const harness = (
       return options.resume?.(id) ?? { ok: true };
     },
     tmuxReady: async () => options.tmux?.(++probes) ?? true,
-    autoResume: async () => true,
+    autoResume: async () => (options.autoResume === undefined ? true : options.autoResume()),
     sleep: async ms => {
       sleeps.push(ms);
     },
@@ -1305,4 +1308,63 @@ it('rechecks machine load after the final read and keeps the obligation held', a
   const first = await run(h, [rebootView('a')]);
   should(h.resumed).have.length(0);
   should(first.actions[0]?.detail).equal('machine load holds starts');
+});
+
+it('a daemon lost inside a launch cannot start that death twice or retell an earlier wave member', async () => {
+  const owedIds = new Set(['a', 'b', 'c']);
+  const events = { a: [gone()], b: [gone()], c: [gone()] };
+  const fleet = ['a', 'b', 'c'].map(id => rebootView(id));
+  const h = rebootHarness(events, {
+    owedIds,
+    resume: id => {
+      if (id === 'b') throw new Error('daemon died during launch');
+      return { ok: true };
+    },
+  });
+  await h.service.run({ fleet, config: config(), nowMs: NOW, revive: undefined }, h.persist).then(
+    () => {
+      throw new Error('launch should be interrupted');
+    },
+    () => undefined,
+  );
+  should(h.resumed.map(row => row.id)).deepEqual(['a', 'b']);
+  should([...owedIds]).deepEqual(['c']);
+  const state = h.persisted.at(-1)?.revive;
+  should(state?.sessions.b?.attempts).equal(1);
+  const restarted = rebootHarness(events, { owedIds });
+  await run(restarted, fleet, state);
+  should(restarted.resumed.map(row => row.id)).deepEqual(['c']);
+  should(restarted.leads.some(row => row.sessionId === 'a' || row.sessionId === 'b')).equal(false);
+});
+
+it('an unreadable switch during a wave holds the row; an explicit off closes it', async () => {
+  for (const switched of [undefined, false]) {
+    const owedIds = new Set(['a']);
+    let reads = 0;
+    const h = rebootHarness({ a: [gone()] }, { owedIds, autoResume: () => (++reads === 1 ? true : switched) });
+    await run(h, [rebootView('a')]);
+    should(h.resumed).have.length(0);
+    should(owedIds.has('a')).equal(switched === undefined);
+  }
+});
+
+it('a persisted hourly cap and breaker hold the obligation until the limit frees', async () => {
+  for (const breaker of [false, true]) {
+    const h = rebootHarness({ a: [gone()] });
+    const before: ReviveState = {
+      ...EMPTY_REVIVE_STATE,
+      sessions: {
+        a: { revivedAt: ago(3600), attempts: 3, crashRevives: 0, recent: [ago(3500), ago(3400), ago(3300)] },
+      },
+      ...(breaker ? { breaker: { openedAt: ago(20), until: new Date(NOW + 30_000).toISOString(), why: 'pause' } } : {}),
+    };
+    const first = await run(h, [rebootView('a')], before);
+    should(h.resumed).have.length(0);
+    const restarted = h.service;
+    await restarted.run(
+      { fleet: [rebootView('a')], config: config(), nowMs: NOW + 3_600_000, revive: first.revive },
+      h.persist,
+    );
+    should(h.resumed).have.length(1);
+  }
 });
