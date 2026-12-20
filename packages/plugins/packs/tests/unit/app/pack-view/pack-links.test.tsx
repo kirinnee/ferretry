@@ -6,7 +6,7 @@ import type { PackTable } from '../../../../contract/index.ts';
 import { type Mounted, mount } from '../../support/dom.ts';
 import { mockupEvents, PACK_NOW, mockupPack } from '../../support/pack-fixtures.ts';
 import { steeredClock } from '../../support/timers.ts';
-import { mockUi, testClock } from '../../support/ui-doubles.tsx';
+import { mockUi, sidePanelRequests, testClock } from '../../support/ui-doubles.tsx';
 
 mockUi();
 const { createPanel } = await import('../../../../app/views/pack-panel.tsx');
@@ -120,6 +120,15 @@ describe('Open chat and Reply open the registered Conversation page of the machi
       await click(buttons.find(node => node.textContent === 'Open chat'));
       expect(landed()).toMatchObject(chatOf('desktop-2', 'f-wren'));
     });
+  });
+  it('asks the shell to take the side column back to the chat when the chat opened is this same ferret’s', async () => {
+    sidePanelRequests.length = 0;
+    view = await mount(draw('laptop'));
+    await settle();
+    await click(view.container.querySelector('[data-pack-node="f-tobi"]'));
+    expect(sidePanelRequests).toEqual([]);
+    await click(view.container.querySelector('[data-pack-node="f-mara"]'));
+    expect(sidePanelRequests).toEqual([{ daemon: 'laptop', ferret: 'f-mara', panelId: 'chat' }]);
   });
   it('says so, and goes nowhere, when no installed plugin declares a chat page', async () => {
     view = await mount(draw('laptop', false));

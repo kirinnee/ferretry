@@ -29,7 +29,15 @@ import {
 } from '../lib/pack-model.ts';
 import { chatTarget } from '../lib/chat-link.ts';
 import { oneAtATime } from '../lib/one-at-a-time.ts';
-import { daemonOfClient, Loading, useDocumentVisible, useOptionalRouter, useScreenHref, useShellClock } from '../ui.ts';
+import {
+  daemonOfClient,
+  Loading,
+  requestSidePanel,
+  useDocumentVisible,
+  useOptionalRouter,
+  useScreenHref,
+  useShellClock,
+} from '../ui.ts';
 
 /** How long after one read finishes the next starts, while the panel is on screen, in milliseconds. */
 const REFRESH_MS = 10_000;
@@ -71,13 +79,15 @@ export const createPanel = (client: PacksClient): AppComponent<PanelProps> =>
     /** Opens a ferret's chat on THIS machine through the shell's own route table; says so when the shell has no such page. */
     const openChat = useCallback(
       (id: string): void => {
+        // The chat of THIS ferret is on this very page (an expanded column covers it): ask the shell to take the column back to it.
+        if (id === subject) requestSidePanel({ daemon, ferret: id, panelId: 'chat' });
         const to = chatTarget(screenHref, daemon, id);
         setUnlinked(to === undefined);
         if (to === undefined) return;
         if (router === null) window.location.assign(to);
         else router.navigate(to);
       },
-      [screenHref, daemon, router],
+      [screenHref, daemon, router, subject],
     );
 
     // Reads happen only while this panel is the one on screen and the page is visible, one request at a time, and the next one is
