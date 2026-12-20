@@ -122,6 +122,34 @@ const cases: Record<string, unknown> = {
   },
 };
 
+/** P4: one repository with a release and a few merged PRs waiting, so the section draws under every case. */
+const RELEASES = {
+  project: A,
+  repos: [
+    {
+      state: 'read',
+      repo: REPO,
+      latest: {
+        tag: 'v1.4.0',
+        name: 'Faster exports',
+        publishedAt: '2026-01-31T12:00:00Z',
+        url: 'https://github.com/octo-fake/ferretry-demo/releases/tag/v1.4.0',
+      },
+      ready: {
+        branch: 'main',
+        commits: 7,
+        pulls: [
+          { number: 44, title: 'Docs pass' },
+          { number: 41, title: 'Fix the flaky retry in the handoff' },
+        ],
+        morePulls: 0,
+        capped: false,
+      },
+      checkedAt: '2026-02-03T11:59:20Z',
+    },
+  ],
+};
+
 // ─── r11 S7: a client that decides like the daemon ───────────────────────────────────────────────────────────────────
 const stored: PullsConfig['projects'] = {};
 const LINKED: Record<string, boolean> = { [A]: true, [B]: false };
@@ -149,6 +177,7 @@ const defaultOverview = () => ({
 const defaultClient: ListClient = {
   call: (async (route: string, init?: { params?: { project?: string }; body?: WatchPatch }) => {
     if (route === 'GET /v1/pulls/watch') return WatchOverviewSchema.parse(defaultOverview());
+    if (route === 'GET /v1/pulls/:project/releases') return RELEASES;
     if (route === 'GET /v1/projects') return [{ id: A, name: 'ferretry-demo', repos: [{}] }];
     if (route === 'PATCH /v1/pulls/watch/:project') {
       const id = init?.params?.project ?? '';
@@ -164,6 +193,7 @@ const defaultClient: ListClient = {
 const client: ListClient = {
   call: (async (route: string) => {
     if (route === 'GET /v1/pulls/watch') return WatchOverviewSchema.parse(cases[kind]);
+    if (route === 'GET /v1/pulls/:project/releases') return RELEASES;
     if (route === 'GET /v1/projects')
       return [
         { id: A, name: 'ferretry-demo' },

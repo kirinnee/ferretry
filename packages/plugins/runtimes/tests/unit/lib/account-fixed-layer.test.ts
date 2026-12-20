@@ -298,7 +298,7 @@ describe('fixedLayerFor — Claude', () => {
 });
 
 describe('fixedLayerFor — Codex', () => {
-  it('should map Auto mode to on-request in the workspace, with the measured trust table', () => {
+  it('should map Auto mode to on-request in the workspace, with the measured trust table (the folder trusted, each folder above it untrusted)', () => {
     // Act
     const actual = layerOf({ harness: 'codex', agentPermissions: 'auto', cwd: CWD, fyCommand: FY });
 
@@ -309,7 +309,7 @@ describe('fixedLayerFor — Codex', () => {
       '-c',
       'sandbox_mode="workspace-write"',
       '-c',
-      `projects={"${CWD}"={trust_level="trusted"}}`,
+      `projects={"${CWD}"={trust_level="trusted"},"/home/me"={trust_level="untrusted"},"/home"={trust_level="untrusted"}}`,
       '--no-alt-screen',
       ...CODEX_NOTICE_ARGS,
       ...CODEX_TOOL_ARGS,
@@ -321,6 +321,8 @@ describe('fixedLayerFor — Codex', () => {
       ['settings', 'approval_policy', 'on-request'],
       ['settings', 'sandbox_mode', 'workspace-write'],
       ['settings', `projects."${CWD}".trust_level`, 'trusted'],
+      ['settings', 'projects."/home/me".trust_level', 'untrusted'],
+      ['settings', 'projects."/home".trust_level', 'untrusted'],
       ['launch', CODEX_NO_ALT_SCREEN_FLAG, true],
       ...CODEX_HIDDEN_NOTICES.map(key => [
         'settings',
@@ -473,7 +475,7 @@ describe('applyFixedLayer', () => {
     should(actual.settings).containDeep({
       approval_policy: 'never',
       sandbox_mode: 'danger-full-access',
-      projects: { [CWD]: { trust_level: 'trusted' } },
+      projects: { [CWD]: { trust_level: 'trusted' }, '/home/me': { trust_level: 'untrusted' } },
     });
   });
 

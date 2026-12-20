@@ -408,6 +408,10 @@ describe('turning automatic install on is the owner’s act; turning it off is n
         kind: 'failed' as const,
         reason: 'updates did not declare permissions.updateHost.',
       }),
+      launchRestart: async () => ({
+        kind: 'failed' as const,
+        reason: 'updates did not declare permissions.updateHost.',
+      }),
     };
     const noHost = updateRoutes(serviceWith([]), door, () => updateHostUsable(undeclared));
     const cases = [
@@ -427,5 +431,69 @@ describe('turning automatic install on is the owner’s act; turning it off is n
       expect([retry.status, json(retry).code]).toEqual([403, STEP_UP_REQUIRED_CODE]);
     }
     expect(writes).toEqual([]);
+  });
+});
+
+describe('restarting the daemon (POST /v1/daemon/restart)', () => {
+  const restarter = (outcome: { kind: 'started' } | { kind: 'failed'; reason: string }, started: number[] = []) => ({
+    clientName: 'fy',
+    launch: async () => {
+      started.push(started.length);
+      return outcome;
+    },
+  });
+  const restartRoute = (outcome: Parameters<typeof restarter>[0], started: number[] = []) =>
+    updateRoutes(serviceWith([]), undefined, undefined, restarter(outcome, started))['POST /v1/daemon/restart'];
+
+  test('the owner at the machine restarts it: 202, one launch, no proof spent', async () => {
+    const started: number[] = [];
+    const answer = await restartRoute({ kind: 'started' }, started)(call(undefined, ownerStanding()));
+    expect([answer.status, json(answer), started.length]).toEqual([202, { restarting: true }, 1]);
+  });
+
+  test('a governed device needs a fresh passkey, claimed before the restart starts: without one nothing is launched', async () => {
+    const started: number[] = [];
+    const route = restartRoute({ kind: 'started' }, started);
+    const stale = remoteDevice(false);
+    const refused = await route(call(undefined, stale.standing()));
+    expect([refused.status, json(refused).code, started.length]).toEqual([403, STEP_UP_REQUIRED_CODE, 0]);
+    const phone = remoteDevice(true);
+    const done = await route(call(undefined, phone.standing()));
+    expect([done.status, phone.state.spent, started.length]).toEqual([202, 1, 1]);
+  });
+
+  test('a ferret cannot restart the machine', async () => {
+    const started: number[] = [];
+    await expect(
+      restartRoute({ kind: 'started' }, started)(call(undefined, ferretStanding('F1' as never))),
+    ).rejects.toMatchObject({
+      status: 403,
+    });
+    expect(started).toEqual([]);
+  });
+
+  test('when its own restart cannot be started the daemon is left running and the sentence says how to restart by hand', async () => {
+    const answer = await restartRoute({ kind: 'failed', reason: 'no fy beside it' })(call(undefined, ownerStanding()));
+    expect([answer.status, json(answer).code]).toEqual([409, UPDATE_HOST_CODES.restartUnavailable]);
+    expect(json(answer).error).toContain('no fy beside it');
+    expect(json(answer).error).toContain('`fy daemon restart`');
+  });
+
+  test('a daemon built without the means answers the same refusal, naming the default client', async () => {
+    const route = updateRoutes(serviceWith([]), undefined)['POST /v1/daemon/restart'];
+    const answer = await route(call(undefined, ownerStanding()));
+    expect([answer.status, json(answer).code]).toEqual([409, UPDATE_HOST_CODES.restartUnavailable]);
+    expect(json(answer).error).toContain('it was not given the means');
+    expect(json(answer).error).toContain('`fy daemon restart`');
+  });
+
+  test('on the test host: the kernel update host starts the client restart; an agent is turned away', async () => {
+    const { port, restarts } = fakeHost();
+    const host = await testHost({ plugins: [daemon], updateHost: port, fakes: { ferrets: { list: async () => [] } } });
+    const done = await host.request('POST', '/v1/daemon/restart', { as: owner() });
+    expect([done.status, done.json<{ restarting: boolean }>().restarting, restarts.length]).toEqual([202, true, 1]);
+    expect((await host.request('POST', '/v1/daemon/restart', { as: ferret('F1') })).status).toBe(403);
+    expect(restarts.length).toBe(1);
+    await host.stop();
   });
 });

@@ -33,3 +33,14 @@ describe('parsing a harness document', () => {
     expect(() => parseHarnessDocument('[mcp_servers', 'toml')).toThrow();
   });
 });
+
+describe('a document the parser reads as empty without reading it', () => {
+  test('a TOML text with content that parses to nothing (a leftover byte-order mark) is unreadable, not an empty file', () => {
+    expect(() => parseHarnessDocument('﻿', 'toml')).toThrow();
+  });
+
+  test('a blank or comments-only TOML text is an empty document', () => {
+    expect(parseHarnessDocument('', 'toml')).toEqual({});
+    expect(parseHarnessDocument('  \r\n\t\n# only a comment\n   # another\n', 'toml')).toEqual({});
+  });
+});

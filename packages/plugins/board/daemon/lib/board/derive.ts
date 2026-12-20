@@ -18,7 +18,7 @@ import {
   type LaneCategory,
   type Rollup,
 } from '../../../contract/index.ts';
-import { type BoardIndex, blockedBy, taskCategory, type LaneSets, shippedIn } from './graph.ts';
+import { type BoardIndex, blockedBy, danglingBy, taskCategory, type LaneSets, shippedIn } from './graph.ts';
 import { askFerretOf, taskAskedBy, taskOrigin, humanParentOf, type OriginFacts } from './origin.ts';
 import type {
   ActivityDeriver,
@@ -144,6 +144,7 @@ export const deriveView = (task: Task, inputs: DerivationInputs): TaskView => {
       category: taskCategory(task, inputs.laneSets),
       index: inputs.index,
       blockedBy: blocked,
+      dangling: danglingBy(task, inputs.index, inputs.laneSets).length > 0,
       openAsks: [...asks.open],
       now: inputs.now,
     }),

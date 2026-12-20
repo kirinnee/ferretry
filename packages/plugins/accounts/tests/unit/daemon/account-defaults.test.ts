@@ -256,3 +256,25 @@ describe('the warnings for a line the daemon cannot use', () => {
     should(warned[1]?.message).containEql('GONE is not an account');
   });
 });
+
+describe('the switch in effect for one account (what the just-in-time matcher consults)', () => {
+  it('answers the owner entry, and Ask first for an account with no entry', () => {
+    const { defaults } = world({ file: { switches: { GITHUB: 'never', GITLAB: 'auto' } } });
+
+    should(defaults.switchOf('GITHUB' as never)).equal('never');
+    should(defaults.switchOf('GITLAB' as never)).equal('auto');
+    should(defaults.switchOf('VERCEL' as never)).equal('ask-first');
+  });
+
+  it('is Ask first, never a throw, when the file in effect cannot be read', () => {
+    const defaults = new AccountDefaults({
+      inEffect: () => {
+        throw new Error('the file does not check');
+      },
+      writer: { amend: async () => undefined },
+      listing: async () => list(),
+    });
+
+    should(defaults.switchOf('GITHUB' as never)).equal('ask-first');
+  });
+});

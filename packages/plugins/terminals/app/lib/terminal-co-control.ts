@@ -29,6 +29,7 @@
  */
 
 import type { SurfaceOwnership } from '@ferretry/app';
+import { TERMINAL_ENDED_CLOSE_CODE } from '../../contract/index.ts';
 
 /** Where one viewer socket stands, as the deck's lamp and status line read it. */
 export type TerminalLinkState =
@@ -41,7 +42,9 @@ export type TerminalLinkState =
   /** The socket dropped and will be retried. */
   | 'reconnecting'
   /** The daemon refused, and retrying would only ask it the same question. */
-  | 'refused';
+  | 'refused'
+  /** The shell is gone (the daemon ended the stream with its ended code): nothing to reconnect to. */
+  | 'ended';
 
 /** WebSocket close codes this client can be given, and what they mean for retry. */
 const TERMINAL_CLOSE_NORMAL = 1000;
@@ -49,14 +52,15 @@ const TERMINAL_CLOSE_NORMAL = 1000;
 /**
  * Whether a closed stream should be reopened.
  *
- * 1000 is the deck detaching on purpose. 1008 and 1009 are the daemon's own
+ * 1000 is the deck detaching on purpose. The ended code is the daemon saying the shell is gone: nothing is left to
+ * reconnect to. 1008 and 1009 are the daemon's own
  * framing and queue refusals — it has judged this client and reconnecting would
  * put the same client back with the same behaviour. Everything else is a
  * transport that failed for reasons neither side chose, which is exactly what a
  * phone changing network looks like.
  */
 export function shouldReopenTerminalStream(code: number): boolean {
-  if (code === TERMINAL_CLOSE_NORMAL) return false;
+  if (code === TERMINAL_CLOSE_NORMAL || code === TERMINAL_ENDED_CLOSE_CODE) return false;
   return code !== 1008 && code !== 1009;
 }
 
@@ -102,6 +106,7 @@ function linkWord(state: TerminalLinkState): string {
   if (state === 'connecting') return 'connecting';
   if (state === 'reconnecting') return 'reconnecting';
   if (state === 'refused') return 'refused';
+  if (state === 'ended') return 'ended';
   return 'detached';
 }
 

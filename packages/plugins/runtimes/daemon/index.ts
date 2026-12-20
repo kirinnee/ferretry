@@ -60,6 +60,7 @@ import { organizationTypeOfAccountDocument } from './lib/account-organization-ty
 import { loginOrganizationType } from './lib/login-organization-type.ts';
 import { LaunchGate, type RuntimeLaunchFactsSource } from './lib/launch-gate.ts';
 import { FleetPublication } from './lib/service/publication.ts';
+import { type RepliesSource, repliesCatalog } from './lib/service/replies-catalog.ts';
 import { startableCatalog } from './lib/service/startable-catalog.ts';
 import { assembleServices, unavailableCatalogDeps, unavailableSetupDeps } from './lib/service/assembly.ts';
 import type { FleetCatalogService } from './lib/service/catalog-service.ts';
@@ -578,10 +579,20 @@ export function runtimesDaemon(assemble: RuntimesAssembler = hostAssembly) {
         },
       };
 
+      // How a runtime's replies are talked to (`replies-catalog.ts`): its file's `channel` and what its harness declares.
+      // GAP: Live replies has no hook to read until the streaming plugin lands, so it reads as on; this is where it plugs in.
+      const replies: RepliesSource = {
+        asked: name => config.collection(runtimeItems).get(name)?.channel,
+        protocol: harness => ctx.needs.ferrets.harnessFacts(harness)?.protocol,
+        liveOn: () => true,
+      };
+      const listed = async () =>
+        repliesCatalog(await startableCatalog(await assembly.catalog.runtimes(), api), replies);
+
       // `GET /v1/runtimes` calls a runtime ready only when a start would take it (`startable-catalog.ts`).
       const catalogForRoutes = new Proxy(assembly.catalog, {
         get(target, property) {
-          if (property === 'runtimes') return async () => await startableCatalog(await target.runtimes(), api);
+          if (property === 'runtimes') return listed;
           const value: unknown = Reflect.get(target, property, target);
           return typeof value === 'function' ? value.bind(target) : value;
         },
@@ -593,11 +604,13 @@ export function runtimesDaemon(assemble: RuntimesAssembler = hostAssembly) {
           autoResumeSwitch(config.fileState(runtimesFile).state, config.file(runtimesFile)),
         );
 
-      // What is published, read as `GET /v1/runtimes` and `GET /v1/runtimes/machine` read it (no caller: the machine's own view).
+      // Published facts and cached settings (no caller: the machine’s own view).
       const facts: RuntimeFactsApi = {
+        // Config already holds the parsed runtime files: no catalogue, discovery or login roster under a launch lock.
+        channel: async runtime => config.collection(runtimeItems).get(runtime)?.channel,
         // The machine's one switch for unattended resumes: the Warden's auto-revive reads it (no per-ferret one exists).
         autoResume: async () => autoResumeOn(),
-        catalog: async () => (await startableCatalog(await assembly.catalog.runtimes(), api)).runtimes,
+        catalog: async () => (await listed()).runtimes,
         tools: async () => (await assembly.catalog.machine(undefined)).tools,
         // Two settings only, never the rest of the machine view: Browsers' loopback firewall and Logins' shared-ports fact.
         // They are `runtimes.yaml` keys, left out = `random` and `warn`, as a file that is not there. A file that cannot be

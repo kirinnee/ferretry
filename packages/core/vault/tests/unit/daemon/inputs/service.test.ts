@@ -1,12 +1,7 @@
 import { describe, it } from 'bun:test';
 import type { AgendaId } from '../../../../daemon/lib/inputs/wire.ts';
 import { INPUT_MAX_REBINDS, type InputRaise, type InputTargetFacts } from '../../../../contract/index.ts';
-import {
-  type InputDeliverBody,
-  type InputEvent,
-  type InputQuarantineEvent,
-  padInputValue,
-} from '../../../../daemon/lib/inputs/wire.ts';
+import { type InputDeliverBody, type InputEvent, padInputValue } from '../../../../daemon/lib/inputs/wire.ts';
 import should from 'should';
 import { digestFacts } from '../../../../daemon/lib/inputs/digest.ts';
 import { EphemeralValues } from '../../../../daemon/lib/inputs/ephemeral-values.ts';
@@ -18,7 +13,6 @@ import type {
   ObserveResult,
   TypeResult,
 } from '../../../../daemon/lib/inputs/ports.ts';
-import { QuarantineRegistry } from '../../../../daemon/lib/inputs/quarantine.ts';
 import { InputRequestService } from '../../../../daemon/lib/inputs/service.ts';
 
 const SESSION = 'mvv6b4qw-49d0158d';
@@ -68,24 +62,12 @@ interface World {
   audits: InputAuditEntry[];
   events: InputEvent[];
   names: string[] | undefined;
-  quarantineEvents: InputQuarantineEvent[];
-  quarantineHistory: InputQuarantineEvent[];
   prompt: string | undefined;
   sleeps: (() => void)[];
   nextId: number;
   gate: Promise<void> | undefined;
   observeGate: Promise<void> | undefined;
   failJournal: string | undefined;
-  /** Fails a quarantine journal append of this type (or every one with 'all'). */
-  failQuarantine: string | undefined;
-  /** Holds a quarantine journal append: the delay before the write. */
-  quarantineGate: Promise<void> | undefined;
-  /** The quarantine journal cannot be read. */
-  quarantinesThrow: boolean;
-  /** The list of sessions that have a quarantine journal cannot be read. */
-  durableSessionsThrow: boolean;
-  /** Fails every quarantine append once this many have been taken. */
-  quarantineBudget: number | undefined;
   /** Holds the read of the request history. */
   historyGate: Promise<void> | undefined;
   /** The request history cannot be read. */
@@ -127,19 +109,12 @@ function build(overrides: Partial<World> = {}) {
     audits: [],
     events: [],
     names: undefined,
-    quarantineEvents: [],
-    quarantineHistory: [],
     prompt: 'sudo wants your password',
     sleeps: [],
     nextId: 1,
     gate: undefined,
     observeGate: undefined,
     failJournal: undefined,
-    failQuarantine: undefined,
-    quarantineGate: undefined,
-    quarantinesThrow: false,
-    durableSessionsThrow: false,
-    quarantineBudget: undefined,
     historyGate: undefined,
     historyThrows: false,
     promptGate: undefined,
@@ -156,7 +131,6 @@ function build(overrides: Partial<World> = {}) {
   };
   const clock = { now: () => w.now };
   const values = new EphemeralValues(clock);
-  const quarantine = new QuarantineRegistry(clock);
   const service = new InputRequestService({
     target: {
       observe: async (): Promise<ObserveResult> => {
@@ -215,26 +189,11 @@ function build(overrides: Partial<World> = {}) {
         if (w.historyThrows) throw new Error('the history cannot be read');
         return w.history;
       },
-      quarantine: async (_session, event) => {
-        await w.quarantineGate;
-        if (w.failQuarantine === 'all' || w.failQuarantine === event.type) throw new Error('the journal is full');
-        if (w.quarantineBudget !== undefined && w.quarantineEvents.length >= w.quarantineBudget)
-          throw new Error('the journal is full');
-        w.quarantineEvents.push(event);
-      },
-      quarantineSessions: async () => {
-        if (w.durableSessionsThrow) throw new Error('the journal cannot be listed');
-        return [];
-      },
-      quarantines: async () => {
-        if (w.quarantinesThrow) throw new Error('the journal cannot be read');
-        return w.quarantineHistory;
-      },
     },
     audit: {
       record: async entry => {
         if (entry.event === 'input.refused') await w.refusalAuditGate;
-        if (w.auditThrows && entry.event === 'input.quarantine_revealed') throw new Error('the audit sink is down');
+        if (w.auditThrows) throw new Error('the audit sink is down');
         w.audits.push(entry);
       },
       saved: async () => undefined,
@@ -251,7 +210,6 @@ function build(overrides: Partial<World> = {}) {
       },
     },
     values,
-    quarantine,
     redact: async text => {
       if (w.redactOnly === undefined || w.redactOnly === text) {
         w.redacting += w.redactGate === undefined ? 0 : 1;
@@ -260,7 +218,7 @@ function build(overrides: Partial<World> = {}) {
       return values.scrubAll(text);
     },
   });
-  return { w, service, values, quarantine };
+  return { w, service, values };
 }
 
 const bodyFor = (digest: string, over: Partial<InputDeliverBody> = {}, value = VALUE): InputDeliverBody => ({
@@ -685,7 +643,6 @@ describe('InputRequestService.deliver', () => {
     should(done.state).equal('delivered');
     should(w.writes).eql([{ text: VALUE, submit: true }]);
     should(values.scrub(SESSION, VALUE)).equal('[redacted:input A1]');
-    should(w.quarantineEvents.length).equal(0);
   });
 
   it('should still refuse a private code with a control character', async () => {
@@ -847,12 +804,11 @@ describe('the value never leaves the one write', () => {
   });
 
   it('should keep the full redaction window though nothing is held from the ferret', async () => {
-    const { w, service, values, quarantine, request, id, digest } = await raised({
+    const { w, service, values, request, id, digest } = await raised({
       facts: { ...FACTS, trustedProgram: true },
     });
     should(request.lock).be.undefined();
     await service.deliver(SESSION, id, bodyFor(digest), HOST);
-    should(quarantine.until(SESSION, ['dev'])).be.undefined();
     w.now += 599_000;
     should(values.scrub(SESSION, VALUE)).equal('[redacted:input A1]');
   });
@@ -1380,105 +1336,22 @@ describe('review regressions: what is shown is masked whole, then clipped, and n
   });
 });
 
-describe('holds an older daemon left, and the owner’s hand on them (no delivery takes a new one)', () => {
-  const NAMES = ['dev', '000000000001'];
-  const WINDOW = 120_000;
-  const STARTED = 'surface.input_quarantined';
-  const ENDED = 'surface.input_quarantine_ended';
-  const AT = '2026-10-30T12:00:00.000Z';
-  const event = (type: string, hold: string, until: string, over: Partial<InputQuarantineEvent> = {}) =>
-    ({ type, sessionId: SESSION, names: NAMES, hold, until, at: AT, ...over }) as InputQuarantineEvent;
-  const NOW = Date.parse(AT);
-
+describe('no hold after an answer: no quarantine, no replay lock (!A607, owner 2026-12-17)', () => {
   it('I21 should hold nothing for a plain answer', async () => {
     const { w, service, id, digest } = await raised({}, { ...RAISE, sensitivity: 'plain' });
     await service.deliver(SESSION, id, bodyFor(digest, {}, 'y'), HOST);
 
-    should(service.quarantinedUntil(SESSION, ['dev'])).be.undefined();
-    should(w.quarantineEvents.length).equal(0);
     should(w.writes[0]?.text).equal('y');
   });
 
-  it('should come back after a restart for the time it had left, and not once it ended or was ended', async () => {
-    const started = event(STARTED, 'a/1', new Date(NOW + WINDOW).toISOString());
-    const ended = { ...started, type: ENDED } as InputQuarantineEvent;
-
-    const live = build({ quarantineHistory: [started], now: NOW + 60_000 });
-    await live.service.restore();
-    const over = build({ quarantineHistory: [started], now: NOW + WINDOW });
-    await over.service.restore();
-    const closed = build({ quarantineHistory: [started, ended], now: NOW + 60_000 });
-    await closed.service.restore();
-    const foreign = build({ quarantineHistory: [{ ...started, sessionId: 'x-1' }], now: NOW + 60_000 });
-    await foreign.service.restore();
-
-    should(live.service.quarantinedUntil(SESSION, ['000000000001'])).equal(NOW + WINDOW);
-    should(over.service.quarantinedUntil(SESSION, ['dev'])).be.undefined();
-    should(closed.service.quarantinedUntil(SESSION, ['dev'])).be.undefined();
-    should(foreign.service.quarantinedUntil(SESSION, ['dev'])).be.undefined();
-  });
-
-  it('should give a hold that was unresolved when the daemon stopped a fresh window, and journal it settled', async () => {
-    const { w, service } = build({
-      quarantineHistory: [event(STARTED, 'a/1', AT, { unresolved: true })],
-      now: NOW + 10 * WINDOW,
-    });
-
-    await service.restore();
-
-    should(service.quarantinedUntil(SESSION, ['dev'])).equal(NOW + 11 * WINDOW);
-    should(w.quarantineEvents.map(each => each.type)).eql([STARTED]);
-    should(w.quarantineEvents[0]?.unresolved).be.undefined();
-  });
-
-  it('should hold every terminal while recovery runs, and read closed again once it is done', async () => {
-    const { w, service, quarantine } = build({ sessions: [SESSION] });
-    quarantine.lock();
-
-    await service.restore();
-
-    should(quarantine.until(SESSION, ['anything'])).be.undefined();
-    should(w.quarantineEvents.length).equal(0);
-  });
-
-  it('should hold a session whose quarantine journal cannot be read, and not another', async () => {
-    const { w, service } = build({ quarantinesThrow: true, sessions: [SESSION] });
-    w.sessions = [SESSION];
-
-    await service.restore();
-
-    should(service.quarantinedUntil(SESSION, ['anything'])).equal(w.now + WINDOW);
-    should(service.quarantinedUntil('x-1', ['anything'])).be.undefined();
-  });
-
-  it('should keep every terminal held, for a window, when the sessions cannot be listed', async () => {
-    const { w, service, quarantine } = build({ sessionsThrow: true });
-    quarantine.lock();
-
-    await service.restore().catch(() => undefined);
-
-    should(quarantine.until('x-1', ['anything'])).equal(w.now + WINDOW);
-    w.now += WINDOW;
-    should(quarantine.until('x-1', ['anything'])).be.undefined();
-  });
-
-  it('should keep every terminal held, for a window, when the quarantine journals cannot be listed', async () => {
-    const { w, service, quarantine } = build({ durableSessionsThrow: true });
-    quarantine.lock();
-
-    await service.restore().catch(() => undefined);
-
-    should(quarantine.until('x-1', ['anything'])).equal(w.now + WINDOW);
-  });
-
-  it('I76 should show a request on a held terminal no prompt line, argv or program name', async () => {
-    const { w, service, quarantine } = build({ names: NAMES });
+  it('should show a card on a terminal no typed value in its prompt line, argv or program name', async () => {
+    const { w, service, values } = build({ names: ['dev', '000000000001'] });
+    values.hold(SESSION, VALUE, 'A9');
     w.facts = {
       ...FACTS,
       promptLine: `login: ${VALUE}`,
       foreground: { ...FACTS.foreground, comm: VALUE, argv: `tool --password=${VALUE}` },
     };
-    quarantine.begin(SESSION, NAMES, 'old');
 
     const view = await service.raise(SESSION, { ...RAISE, sensitivity: 'plain' });
     const listed = JSON.stringify(await service.list(HOST));
@@ -1487,64 +1360,26 @@ describe('holds an older daemon left, and the owner’s hand on them (no deliver
     should(listed).not.containEql(VALUE);
     should(JSON.stringify(w.cards)).not.containEql(VALUE);
     should(JSON.stringify(w.audits)).not.containEql(VALUE);
-    should(view.observed?.consumer).containEql('hidden');
   });
 
-  it('I76 should seal a listed card when a hold began while its text was being redacted', async () => {
-    const { w, service, quarantine } = await raised({ names: NAMES });
-    let open!: () => void;
-    w.redactGate = new Promise<void>(resolve => (open = resolve));
-    w.redactOnly = FACTS.promptLine;
+  it('should restore with no hold to replay: a restart reads no hold log and lets every reader in', async () => {
+    const { service } = build({ sessions: [SESSION] });
 
-    const pending = service.list(HOST);
-    for (let n = 0; n < 50 && w.redacting === 0; n += 1) await new Promise(resolve => setTimeout(resolve, 0));
-    quarantine.lockSession(SESSION);
-    open();
-    const [request] = await pending;
+    await service.restore();
 
-    const facts = request?.observed;
-    if (facts?.kind !== 'terminal') throw new Error('expected terminal facts');
-    should(facts.promptLine).not.equal(FACTS.promptLine);
-    should(facts.foreground.argv).equal('');
+    // The service has no read barrier to lift: nothing is asked of a hold registry, and a restore that finds nothing ends.
+    should(await service.list(HOST)).eql([]);
   });
 
-  it('I77 should let only the owner see, end or reveal a quarantine, and record each', async () => {
-    const { w, service, quarantine } = build({ names: NAMES });
-    quarantine.settle(quarantine.begin(SESSION, NAMES, 'old'));
+  it('should fail a restore only for what it could not read: the sessions of the daemon', async () => {
+    const { service } = build({ sessionsThrow: true });
 
-    should(() => service.quarantines(AGENT, SESSION)).throw();
-    await refused(service.endQuarantine(AGENT, SESSION, 'dev'));
-    await refused(service.revealed(AGENT, SESSION, 'dev'));
-    should(service.quarantines(HOST, SESSION).map(entry => entry.key)).eql(['dev']);
-    await service.revealed(DEVICE, SESSION, 'dev');
-    await service.endQuarantine(HOST, SESSION, 'dev');
+    const failure = await service.restore().then(
+      () => undefined,
+      (error: unknown) => String(error),
+    );
 
-    should(service.quarantinedUntil(SESSION, ['dev'])).be.undefined();
-    should(w.audits.map(entry => entry.event).slice(-2)).eql(['input.quarantine_revealed', 'input.quarantine_ended']);
-    should(w.audits.at(-1)?.requestId).be.undefined();
-    const gone = await refused(service.endQuarantine(HOST, SESSION, 'dev'));
-    should(gone.code).equal('not_found');
-  });
-
-  it('should say when a page the owner held is held until, and show no hold for one never held', async () => {
-    const { w, service, quarantine } = build();
-    quarantine.begin(SESSION, ['~page:app'], 'old');
-
-    const held = service.pageHeld(SESSION, ['app', undefined]);
-
-    should(held?.until).equal(w.now + WINDOW);
-    should(held?.documents).eql([]);
-    should(service.pageHeld(SESSION, ['other'])).be.undefined();
-  });
-
-  it('I83 should refuse to reveal a quarantined terminal when the reveal cannot be recorded', async () => {
-    const { w, service, quarantine } = build({ auditThrows: true });
-    quarantine.begin(SESSION, ['dev'], 'old');
-
-    const error = await refused(service.revealed(HOST, SESSION, 'dev'));
-
-    should(error.code).equal('unavailable');
-    should(w.audits.some(entry => entry.event === 'input.quarantine_revealed')).be.false();
+    should(failure).containEql('storage is gone');
   });
 });
 
@@ -1642,7 +1477,6 @@ describe('when the terminal changes under the card (#B100)', () => {
     should(error.reason).equal('target_rebound');
     should(w.writes.length).equal(1);
     should((await service.list(HOST))[0]?.observedDigest).equal(digestFacts(REDRAWN));
-    should(service.quarantinedUntil(SESSION, ['dev'])).be.undefined();
   });
 });
 
@@ -1683,8 +1517,6 @@ describe('a one-time code (`code`): visible, never locked, never masked when the
     should(done.state).equal('delivered');
     should(w.writes).eql([{ text: VALUE, submit: true }]);
     should(values.scrub(SESSION, `screen: ${VALUE}`)).equal(`screen: ${VALUE}`);
-    should(w.quarantineEvents.length).equal(0);
-    should(service.quarantinedUntil(SESSION, ['dev'])).be.undefined();
   });
 
   it('should still refuse a code that would press keys', async () => {
@@ -1742,7 +1574,6 @@ describe('a one-time code (`code`): visible, never locked, never masked when the
       should(w.cards[0]?.blocking).be.true();
       should(gate).equal('A1');
       should(values.scrub(SESSION, VALUE)).equal('[redacted:input A1]');
-      should(w.quarantineEvents.length).equal(0);
       should(w.events.map(event => event.sensitivity)).containEql('secret');
       should(w.events.map(event => event.sensitivity)).not.containEql('code');
       should(w.audits.map(entry => entry.detail.sensitivity)).not.containEql('code');
@@ -1806,7 +1637,6 @@ describe('a one-time code (`code`): visible, never locked, never masked when the
     // Assert
     should(back?.sensitivity).equal('secret');
     should(back?.fields[0]?.risk?.reason).equal('Treated as a secret: this is a password field.');
-    should(second.w.quarantineEvents.length).equal(0);
   });
 });
 

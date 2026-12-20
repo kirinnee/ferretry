@@ -39,7 +39,8 @@
         "restart": true,
         "failover": true,
         "stop": false,
-        "closeLeftovers": true
+        "closeLeftovers": true,
+        "kill": true
       },
       "jevActs": {
         "nudge": 0.7,
@@ -73,7 +74,8 @@
       "susSubprocessSeconds": 600,
       "maxAssignedWardens": 1,
       "assignedCooldownMinutes": 30,
-      "blessMinutes": 15
+      "blessMinutes": 15,
+      "staleAfterMs": 30000
     },
     "flags": [],
     "fingerprint": "",
@@ -206,7 +208,8 @@
         "restart": true,
         "failover": true,
         "stop": false,
-        "closeLeftovers": true
+        "closeLeftovers": true,
+        "kill": true
       },
       "jevActs": {
         "nudge": 0.7,
@@ -240,7 +243,8 @@
       "susSubprocessSeconds": 600,
       "maxAssignedWardens": 1,
       "assignedCooldownMinutes": 30,
-      "blessMinutes": 15
+      "blessMinutes": 15,
+      "staleAfterMs": 30000
     },
     "lastSweepAt": "2026-11-06T09:00:00.000Z",
     "flags": [

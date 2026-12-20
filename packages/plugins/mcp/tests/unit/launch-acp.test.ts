@@ -1,3 +1,4 @@
+import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
 import { describe, expect, test } from 'bun:test';
 import type {
   HarnessFacts,
@@ -41,17 +42,16 @@ const ITEMS: ReadonlyMap<string, McpItem> = new Map<string, McpItem>([
   ['signed', { url: 'https://signed.example.test/mcp', auth: 'oauth' }],
 ]);
 
-const composer = (acp: boolean) =>
+const composer = (acp: boolean, format: 'json' | 'none' = 'json') =>
   new McpLaunchParts({
     client: 'fy',
     items: () => ITEMS,
     // A token IS held for the signed-in server: it must still not be written for a harness that cannot read it.
     held: async () => new Set([mcpOAuthSecretNames('signed', 'https://signed.example.test/mcp').access]),
     renewal: { refreshForLaunch: async () => {} },
-    mcpFormat: () => 'json',
+    mcpFormat: () => (format === 'none' ? undefined : format),
     mcpAcp: () => acp,
     layered: async () => new Set(ITEMS.keys()),
-    project: async () => ({ root: '', servers: {}, env: {} }),
   });
 const configs = (parts: readonly LaunchPart[]) =>
   Object.fromEntries(parts.flatMap(part => (part.kind === 'mcp' ? [[part.name, part.config]] : [])));
@@ -69,8 +69,8 @@ describe('the launch parts an ACP harness gets', () => {
     expect(parts.some(part => part.kind === 'env')).toBe(false);
   });
 
-  test('a harness that is not recorded and does not declare ACP is still served nothing', async () => {
-    expect((await composer(false).parts(spec('dsh'))).some(part => part.kind === 'mcp')).toBe(false);
+  test('a harness that declares no MCP document and no ACP is served nothing', async () => {
+    expect((await composer(false, 'none').parts(spec('dsh'))).some(part => part.kind === 'mcp')).toBe(false);
   });
 
   test('a recorded harness is unaffected: its signed-in server still names its token variable', async () => {
@@ -82,6 +82,7 @@ describe('the launch parts an ACP harness gets', () => {
 describe('the production wiring: the MCP daemon half asks the harness what it takes', () => {
   class DshFerrets extends FakeFerrets {
     override harnessFacts(key: HarnessKey): HarnessFacts | undefined {
+      if (key === 'no-mcp') return undefined;
       return key === 'dsh'
         ? { ...FAKE_HARNESS_FACTS, mcp: { format: 'json', file: 'mcp.json', acp: true } }
         : super.harnessFacts(key);
@@ -92,19 +93,24 @@ describe('the production wiring: the MCP daemon half asks the harness what it ta
     runtimes.setProfiles([], [{ runtime: RUNTIME, profile: 'work', mcp: ['plain'], skills: [] }]);
     const half = daemon.build?.({
       manifest,
-      needs: { ferrets, vault: new FakeVault(), sealed: new FakeSealedDocuments() },
+      needs: { asks: new StubAsksV2(), ferrets, vault: new FakeVault(), sealed: new FakeSealedDocuments() },
       uses: {
+        usage: { current: () => undefined },
         claudeCode: { current: () => undefined },
         conversation: { current: () => undefined },
+        kiro: { current: () => undefined },
         logins: { current: () => undefined },
         projects: { current: () => undefined },
         runtimes: { current: () => runtimes },
       },
       hooks: {} as never,
       kernel: {
+        jobs: { add: () => undefined },
         identity: { binaries: { client: 'fy' } },
         config: { collection: () => ITEMS },
         clock: { nowMs: () => 0 },
+        lifecycle: { onStop: () => undefined },
+        state: { read: async () => ({ ok: true, value: undefined }), write: async () => undefined },
         roots: { root: () => ({ resolve: () => ({ ok: false }) }) },
       } as unknown as DaemonContext<typeof manifest>['kernel'],
     } as DaemonContext<typeof manifest>);
@@ -114,13 +120,13 @@ describe('the production wiring: the MCP daemon half asks the harness what it ta
     return source;
   };
 
-  test('the production source gives dsh the profile’s plain stdio server, and the same ferrets give another harness none', async () => {
+  test('the production source gives dsh the profile’s plain stdio server, and a harness that declares no MCP document none', async () => {
     const ferrets = new DshFerrets();
     ferrets.add({ id: ferretId('f1'), folder: '/work/app' });
     const launch = launchFor(ferrets);
     expect(configs(await launch.parts(spec('dsh') as LaunchSpec))).toEqual({
       plain: { command: '/usr/bin/tool', args: ['--serve'], env: { MODE: 'fast' } },
     });
-    expect((await launch.parts(spec('opencode') as LaunchSpec)).some(part => part.kind === 'mcp')).toBe(false);
+    expect((await launch.parts(spec('no-mcp') as LaunchSpec)).some(part => part.kind === 'mcp')).toBe(false);
   });
 });

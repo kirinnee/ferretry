@@ -14,6 +14,8 @@ import {
   type RunnerHeldAt,
   type RunnerPaneIdentity,
   type RunnerPaneObservation,
+  type RunnerReplyPane,
+  RUNNER_REPLY_PANE_LINES,
   type Runner,
   type RunnerDelivery,
   type RunnerDeliveryFailure,
@@ -44,6 +46,7 @@ import { agentScopeInCommand, LAUNCH_WRAPPER_PROGRAMS, MANAGER_ENVIRONMENT_NAMES
 import { sessionTarget } from '../../lib/tmux/address.ts';
 import { tmuxStartDirectory } from '../../lib/tmux/format-escape.ts';
 import { maskedScreen } from '../../lib/tmux/screen-mask.ts';
+import { DEAD_REPLY_PANE, FreshReads, parsePaneSize, replyPaneOf } from '../../lib/tmux/reply-pane.ts';
 import { PANE_EXIT_FACTS, parsePaneExits } from '../../lib/tmux/pane-exit.ts';
 import { killSessionArguments, paneActivityFormat, remainOnExitArguments } from '../../lib/tmux/commands.ts';
 import type { TmuxCommandPort, TmuxCommandResult } from '../../lib/tmux/contracts.ts';
@@ -130,7 +133,7 @@ const BLOCKED_SENTENCES: Readonly<Record<BindingBlock, string>> = {
 };
 
 /**
- * A write the runner's own act was refused (a Vault hold, a quarantine, an input card, or no hold check at all), with
+ * A write the runner's own act was refused (a Vault hold, an input card, or no hold check at all), with
  * NOTHING of the payload typed: the kernel's closed code, carried as the runner contract's `held` failure and said in
  * the kernel's fixed sentence.
  */
@@ -366,6 +369,8 @@ export class TmuxRunner implements Runner {
   readonly #frames = new Map<string, CapturedFrame>();
   /** A stop increments this after forgetting its frame: an in-flight look may never put that frame back. */
   #stopEpoch = 0;
+  /** One capture per pane for a pane draft, held for 150 ms (`replyPane`). */
+  readonly #replyReads = new FreshReads<RunnerReplyPane | undefined>();
 
   readonly #launches = new Map<string, LaunchChain>();
   readonly #stopper: SessionStop;
@@ -670,12 +675,12 @@ export class TmuxRunner implements Runner {
    * longer the one bound is a stop at a gone ferret pane). A hold that refused the press is its closed code.
    */
   async stopTurn(handle: RunnerHandle, stop: RunnerStop, ferret?: FerretId): Promise<RunnerStopOutcome> {
-    return await this.#stop(handle, stop, false, ferret);
+    return await this.#stop(handle, stop, stop.refuseOverPrompt === true, ferret);
   }
 
   /**
    * `stopTurn`'s press. `overPrompt: false` is the person's own interrupt (today's rule: pressed whenever
-   * `shouldPressStopKey` says so). `true` is a send-now's stop: the frame read INSIDE the act must also show no
+   * `shouldPressStopKey` says so). `true` is a send-now's stop and an unattended caller's (`RunnerStop.refuseOverPrompt`): the frame read INSIDE the act must also show no
    * blocking prompt and no startup wait, since a permission that came up after the caller's own read can sit beneath a
    * still-drawn active-work line, and Escape would then answer it "no" for the person. Nothing is pressed then.
    */
@@ -890,6 +895,39 @@ export class TmuxRunner implements Runner {
       .catch(() => undefined);
     if (acted === undefined || !acted.ok) return undefined;
     return acted.value.data === undefined ? undefined : (acted.value.data as unknown as RunnerFormCapture);
+  }
+
+  /**
+   * Reply streaming: ONE masked capture of the live ferret pane for a pane draft (`Runner.replyPane`), like
+   * {@link TmuxRunner.formCapture} in every guard (one `read` act, a pane that is gone, dead, held or not the ferret's own
+   * answers `undefined`/dead, nothing written) but holding its answer for 150 ms so any number of readers cost one capture.
+   */
+  async replyPane(handle: RunnerHandle, ferret?: FerretId): Promise<RunnerReplyPane | undefined> {
+    const watch = this.options.look;
+    if (watch === undefined || !PANE_ID.test(handle)) return undefined;
+    return await this.#replyReads.get(`${handle}|${ferret ?? ''}`, Date.parse(this.options.now()), async () => {
+      const tmux = this.options.tmux;
+      const acted = await watch
+        .act(targetRef('terminal', handle), 'read', async () => {
+          const facts = await this.facts(handle);
+          if (facts === undefined || !isFerretSession(facts.session) || !TmuxRunner.owns(facts, ferret))
+            return { kind: 'content' as const };
+          if (facts.dead) return { kind: 'content' as const, data: DEAD_REPLY_PANE as never };
+          const [shown, size] = await Promise.all([
+            tmux.execute(['capture-pane', '-p', '-S', `-${String(RUNNER_REPLY_PANE_LINES)}`, '-t', handle]),
+            tmux.execute(['display-message', '-p', '-t', handle, '#{pane_width}|#{pane_height}']),
+          ]);
+          const shape = size.code === 0 ? parsePaneSize(size.stdout) : undefined;
+          if (shown.code !== 0 || shape === undefined) return { kind: 'content' as const };
+          return await watch.redaction.read(async scope => ({
+            kind: 'content' as const,
+            data: replyPaneOf(await maskedScreen(scope, shown.stdout, watch.yieldToLoop), shape) as never,
+          }));
+        })
+        .catch(() => undefined);
+      if (acted === undefined || !acted.ok) return undefined;
+      return acted.value.data === undefined ? undefined : (acted.value.data as unknown as RunnerReplyPane);
+    });
   }
 
   /**

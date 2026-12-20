@@ -43,6 +43,7 @@ done
 echo '</testsuites>' >>"$out/junit.xml"
 if [[ $crash == true ]]; then rm -f "$out/junit.xml"; echo "boom" >"$out/console.log"; exit 1; fi
 echo "ran $*" >"$out/console.log"
+for f in "$@"; do case "$(basename "$f")" in warn*) echo "perf-warn: \${f#./}:12: p99 90.0 ms over budget 60 ms (n=200; p90 2.0 ms, 4 gaps over)" >>"$out/console.log" ;; esac; done
 exit $status
 `;
 
@@ -162,4 +163,43 @@ test('perf-junit reads bun reports: failures, skips, escapes and times', () => {
     { file: 'f.ts', name: 'boom', ms: 1500, verdict: 'FAIL' },
     { file: 'g.ts', name: 'later', ms: 0, verdict: 'skip' },
   ]);
+});
+
+test('a p99 over budget is REPORTED in the summary and never changes the verdict', () => {
+  const r = tier(['packages/x/tests/perf/ok.test.ts', 'packages/x/tests/perf/warn-a.test.ts']);
+  expect(r.status).toBe(0);
+  expect(r.summary).toContain('perf: all 2 files within budget');
+  expect(r.summary).toContain('perf-warn: 1 p99 over budget (reported, not blocking)');
+  expect(r.summary).toContain('- perf-warn: packages/x/tests/perf/warn-a.test.ts:12: p99 90.0 ms over budget 60 ms');
+  expect(tier(['packages/x/tests/perf/ok.test.ts']).summary).not.toContain('perf-warn:');
+});
+
+// The processes split by measured seconds (scripts/ci/perf-split.ts), and a split that fails never drops a file.
+const splitRoot = (weights: string) => {
+  const root = mkdtempSync(join(tmpdir(), 'fy-perf-weights-'));
+  roots.push(root);
+  const path = join(root, 'weights.tsv');
+  writeFileSync(path, weights);
+  return path;
+};
+
+test('the files are split across the processes by the weights file, heaviest first, each file once', () => {
+  const heavy = 'packages/x/tests/perf/heavy.test.ts';
+  const names = ['a', 'b', 'c', 'd'].map(name => `packages/x/tests/perf/ok-${name}.test.ts`);
+  const weights = splitRoot([`${heavy}\t100`, ...names.map(name => `${name}\t30`)].join('\n'));
+  const r = tier([heavy, ...names], { FY_PERF_WEIGHTS: weights, FY_PERF_REPORT_ONLY: 'true' });
+  expect(r.status).toBe(0);
+  // heavy alone in one process, the four 30 s files (120 s) in the other: 100 against 120, not 3 against 2 by count.
+  expect(r.out).toContain(`ran ./${heavy}\n`);
+  expect(r.out).toContain(`ran ${names.map(name => `./${name}`).join(' ')}\n`);
+  for (const base of ['heavy', 'ok-a', 'ok-b', 'ok-c', 'ok-d']) expect(r.runs(`${base}.test.ts`)).toBe(1);
+});
+
+test('a weights file that does not parse never drops a file: the tier splits round-robin and says so', () => {
+  const weights = splitRoot('this is not a row\n');
+  const r = tier(files.slice(0, 2), { FY_PERF_WEIGHTS: weights, FY_PERF_REPORT_ONLY: 'true' });
+  expect(r.status).toBe(0);
+  expect(r.out).toContain('the split by seconds did not assign all 2 files (0); splitting round-robin');
+  expect(r.runs('ok.test.ts')).toBe(1);
+  expect(r.runs('flaky.test.ts')).toBe(1);
 });

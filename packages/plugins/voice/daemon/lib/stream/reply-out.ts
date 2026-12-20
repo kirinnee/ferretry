@@ -14,6 +14,8 @@ import {
   type ReplyState,
   type SpeechCut,
   ECHO_TAIL_MS,
+  isStopOnly,
+  isStopWordOnly,
   VoiceEngineError,
   decodeLineFrame,
 } from '../../../contract/index.ts';
@@ -93,12 +95,22 @@ const none = (id: number, failed?: string): Outgoing => ({
 });
 
 /**
+ * Where the ids of the machine's OWN lines (the speaker lock's question and its re-learn sentence) begin. The device names the line it
+ * was playing by ITS id (its own counter, from 0, growing for the whole stream), so an own line takes an id from this range, which no
+ * device line reaches: a cut that names one is told apart from a cut of the reply without a guess, and the device still plays the line
+ * (it ignores only sound with an id below its last hush, and the device's counter stays far below this).
+ */
+const OWN_LINE_ID_BASE = 2_000_000_000;
+
+/**
  * How long after the first sound of a run went down the phone may still not be playing it (the downlink, its decoder and its
  * output). Speech that starts inside it may have begun before the person heard anything, so it is never counted as overlap.
  */
 const PLAY_START_MARGIN_MS = 500;
 /** Speech that starts this close to the projected end of the sound is not certainly over it: a short answer there is kept. */
 const PLAY_END_MARGIN_MS = 300;
+/** A turn that began this close (either side) to a stop the keyword spotter heard is that same spoken stop, not a second one. */
+const SPOTTED_SLACK_MS = 600;
 /** How many runs of sound are remembered: speech onset is looked up a second or two late, never further back. */
 const RUNS_KEPT = 4;
 
@@ -134,6 +146,10 @@ export class ReplyOut {
   /** What the person has heard of the reply, and the note for the ferret when they cut it off. Words stay here, in memory. */
   readonly said: Said = createSaid();
   private replyState: ReplyState | undefined;
+  /** Where (capture clock, ms) the keyword spotter's bare stop began: its own turn owes the ferret that stop (`StopAlone`). */
+  private spottedAt: number | undefined;
+  /** The turn `dropOver` last dropped was the speech detector's own turn on that same stop: it owes the ferret nothing more. */
+  sameStop = false;
   private readonly spokenQueue: { id: number; text: string }[] = [];
   private readonly outgoing: Outgoing[] = [];
   private outgoingSamples = 0;
@@ -154,6 +170,8 @@ export class ReplyOut {
    * (a heard line is what the barge-in note reports). Bounded to the newest `BEGAN_MAX`: the machine holds far fewer waiting.
    */
   private nextId = 0;
+  /** The id of the next line of the machine's OWN ({@link OWN_LINE_ID_BASE}). */
+  private nextOwnId = OWN_LINE_ID_BASE;
   private readonly began = new Set<number>();
   /**
    * The runs of sound the phone plays, projected from what went down (newest last), for {@link playingAt}. A phone plays the
@@ -210,6 +228,24 @@ export class ReplyOut {
     return atMs !== undefined && this.runs.some(run => atMs >= run.start && atMs <= run.end + ECHO_TAIL_MS);
   }
 
+  /** {@link nearReply} for a moment `offsetMs` from `onsetMs` (a turn's onset; the offset may be before it): `undefined` when the onset could not be placed. */
+  nearFrom(onsetMs: number | undefined): (offsetMs: number) => boolean | undefined {
+    return offsetMs => (onsetMs === undefined ? undefined : this.nearReply(onsetMs + offsetMs));
+  }
+
+  /** The words the reply's own sound said around `atMs` (the echo window): what a keyword heard there may be only the reply coming back. */
+  echoWords(atMs: number | undefined): readonly string[] {
+    return this.echo.recent(atMs);
+  }
+
+  /**
+   * The keyword spotter heard a bare stop that began at `onsetMs` (capture clock): its own turn carries it (the cut note, or the
+   * machine's own send of it), so the speech detector's own turn on the same audio is that stop, never a second one ({@link dropOver}).
+   */
+  spotted(onsetMs: number | undefined): void {
+    this.spottedAt = onsetMs;
+  }
+
   /**
    * Whether a finished turn that began at `onset` (the stream clock) is no message: noise or a bare "Stop." said over the reply, or
    * the reply's own words coming back through the microphone, over it or in its tail. Only a chat turn is ever dropped.
@@ -225,6 +261,12 @@ export class ReplyOut {
     /** Every word the engine heard, before the speaker lock kept only the caller's: the lock may remove words, never let an echo through. */
     whole?: string,
   ): OverReplyDrop | undefined {
+    const same =
+      this.spottedAt !== undefined &&
+      turn.onset !== undefined &&
+      Math.abs(turn.onset - this.spottedAt) <= SPOTTED_SLACK_MS;
+    this.sameStop = same && turn.purpose === 'chat' && (isStopOnly(turn.text) || isStopWordOnly(turn.text));
+    if (this.sameStop) return 'stop_word';
     const input = {
       text: turn.text,
       chat: turn.purpose === 'chat',
@@ -240,6 +282,15 @@ export class ReplyOut {
     if (drop !== undefined || whole === undefined || whole === turn.text) return drop;
     // Trimmed to the caller's words, an echo can shrink below what the check recognises ("Cedar Hall" -> "Hall"): the whole is read too.
     return overReplyDrop({ ...input, text: whole }) === 'echo' ? 'echo' : undefined;
+  }
+
+  /**
+   * Whether a finished chat turn that began at `onset` and was NOT dropped over the reply is a bare "stop" with nothing playing to
+   * cut: the person stopping the ferret (its timers and watchers), never the reply's own "stop" coming back in the tail.
+   */
+  stopsIdle(text: string, purpose: string | undefined, onset: number | undefined): boolean {
+    if (purpose !== 'chat' || !isStopOnly(text)) return false;
+    return !(this.nearReply(onset) && this.echo.recent(onset).includes('stop'));
   }
 
   private extendRun(samples: number): void {
@@ -331,7 +382,7 @@ export class ReplyOut {
       this.queueSound(none(frame.id, refusal));
       return;
     }
-    this.enqueue(frame.id, frame.text);
+    this.enqueue(frame.id, frame.text, true);
   }
 
   private refusalFor(): string | undefined {
@@ -342,8 +393,8 @@ export class ReplyOut {
         : undefined;
   }
 
-  private enqueue(id: number, text: string): void {
-    this.said.line(id, text);
+  private enqueue(id: number, text: string, counted: boolean): void {
+    if (counted) this.said.line(id, text);
     this.spokenQueue.push({ id, text });
     void this.drain();
   }
@@ -356,8 +407,20 @@ export class ReplyOut {
     if (this.refusalFor() !== undefined) return undefined;
     const id = this.nextId;
     this.nextId += 1;
-    this.enqueue(id, text);
+    this.enqueue(id, text, true);
     return id;
+  }
+
+  /**
+   * A line that is the machine's OWN (the speaker lock's question and its re-learn sentence), not the ferret's reply: spoken like any
+   * line, but it takes an id from {@link OWN_LINE_ID_BASE} and is never counted in what the person heard of a reply, so a cut that
+   * names it makes no cut note and leaves the reply's lines as they were.
+   */
+  sayOwn(text: string): void {
+    if (this.refusalFor() !== undefined) return;
+    const id = this.nextOwnId;
+    this.nextOwnId += 1;
+    this.enqueue(id, text, false);
   }
 
   /** The machine takes a line it chose back (a newer line outdated it): nothing of it is sent unless the person already heard its start. */
@@ -379,7 +442,9 @@ export class ReplyOut {
   private hush(cut?: SpeechCut, voiced?: number): void {
     if (cut === undefined) this.said.clear();
     else {
-      if (this.said.cut(cut)) this.host.noteSoon(this.host.pauseMs(), voiced);
+      // A cut of the machine's own line is no cut of the reply: nothing is told and the reply's lines are left as they were.
+      const own = 'samples' in cut && cut.id >= OWN_LINE_ID_BASE;
+      if (!own && this.said.cut(cut)) this.host.noteSoon(this.host.pauseMs(), voiced);
       for (const listener of [...this.cutListeners]) listener();
     }
     this.hushes += 1;

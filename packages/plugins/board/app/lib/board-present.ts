@@ -135,16 +135,28 @@ export const headlinePr = (prs: readonly PrLink[]): PrLink | null => {
   return merged[0] ?? prs[prs.length - 1] ?? null;
 };
 
+/**
+ * How far a card that ships PRs in SEVERAL repos has got: merged ones of those still in play (a closed PR is given up on,
+ * so it is no longer owed). `null` for a card whose PRs sit in one repo: the one PR is the whole story.
+ */
+export const prSetOf = (prs: readonly Pick<PrLink, 'repo' | 'state'>[]): { merged: number; total: number } | null => {
+  if (new Set(prs.map(pr => pr.repo.toLowerCase())).size < 2) return null;
+  const owed = prs.filter(pr => pr.state !== 'closed');
+  return { merged: owed.filter(pr => pr.state === 'merged').length, total: owed.length };
+};
+
 const prSegment = (prs: readonly PrLink[]): BoardSegment | null => {
   const pr = headlinePr(prs);
   if (pr === null) return null;
-  const more = prs.length > 1 ? ` +${prs.length - 1}` : '';
+  const set = prSetOf(prs);
+  const more = set === null && prs.length > 1 ? ` +${prs.length - 1}` : '';
   const make = (text: string, icon: BoardIconName | null, tone: BoardTone, title: string): BoardSegment => ({
     key: 'pr',
-    text: `${text}${more}`,
+    // Short on purpose: a lane card on a laptop is ~160 px wide and clips whole items that do not fit; the tooltip says it in full.
+    text: set === null ? `${text}${more}` : `${set.merged}/${set.total} PRs`,
     icon,
     tone,
-    title: `${title} (${pr.repo}#${pr.number})`,
+    title: `${set === null ? '' : `${set.merged} of ${set.total} merged · `}${title} (${pr.repo}#${pr.number})`,
     optional: false,
   });
   if (pr.state === 'merged') return make('PR', 'pr-merged', 'ok', 'Merged');

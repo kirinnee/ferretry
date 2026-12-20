@@ -13,6 +13,7 @@ import {
 import manifest from '../manifest.ts';
 import { FetchGithubHttp } from './adapters/github-http.ts';
 import { gitAccountRoutes } from './routes.ts';
+import { gitAccountsProvides } from './provides.ts';
 import { psAgentProcesses } from './adapters/agent-processes.ts';
 import { rootGhShimFolder, rootRunFolder } from './adapters/run-folder.ts';
 import { accountLaunchParts } from './features/launch/parts.ts';
@@ -43,6 +44,7 @@ import { forgeFor } from './forges/index.ts';
 import { GitAccountsService } from './lib/service.ts';
 import { TokenConnect } from './lib/token-connect.ts';
 import { GitSshCheck } from './features/push-check/check.ts';
+import { defaultBranchReader } from './features/push-check/default-branch.ts';
 import { gitSshRoutes } from './features/push-check/routes.ts';
 import type { ProjectId } from '@ferretry/plugin-projects/contract';
 
@@ -256,6 +258,7 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
         accounts: service,
         consent,
         poke: async request => await pulls.current()?.poke(request),
+        mergeOrder: async (repo, number) => await pulls.current()?.mergeOrder(repo, number),
         help: args => service.help(args),
         projects: async () => (await projects.current()?.list()) ?? [],
         workFolder: async ferret => (await ferrets.current()?.workFolder(ferret as never))?.folder,
@@ -268,6 +271,8 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
         workFolder: async ferret => (await ferrets.current()?.workFolder(ferret as never))?.folder,
         kit: (account, project) => keyService.launchKit(account, project),
         ssh: async () => (await sshPrograms.ssh()).program,
+        mayPushDefault: async (ferret, project) => await consent.mayPushDefault(ferret, project),
+        defaultBranch: defaultBranchReader(service, kernel.clock),
         poke: async request => await pulls.current()?.poke(request),
       });
       // The optional backup of project settings (owner Q6): a person's switch, then one commit a minute after the last change.
@@ -370,7 +375,10 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
             reconcile();
             backup.changed();
           },
-          'projects.changed': () => backup.changed(),
+          'projects.changed': () => {
+            reconcile();
+            backup.changed();
+          },
           'ferrets.changed': merge.onFerretsChanged,
           'git-accounts.removed': payload => void backup.accountGone((payload as { id: string }).id),
         },
@@ -380,18 +388,7 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
           merge.sweep();
           void boot().catch(() => kernel.log.warn('git-accounts: the project keys were not brought back at boot'));
         },
-        provides: {
-          gitAccounts: {
-            list: () => service.list(),
-            api: (account, call) => service.api(account, call),
-            jobLog: (account, job, options) => service.jobLog(account, job, options),
-            run: (account, spec) => service.run(account, spec),
-            mergePull: (account, merge) => service.mergePull(account, merge),
-            recordKeys: (account, keys) => service.recordKeys(account, keys),
-            agentSocket: (account, project) => keyService.agentSocket(account, project),
-            knownHostsFile: () => agents.knownHostsFile(),
-          },
-        },
+        provides: { gitAccounts: gitAccountsProvides(service, keyService, agents) },
       };
     },
   });

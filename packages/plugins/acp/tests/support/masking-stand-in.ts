@@ -40,18 +40,3 @@ export const standIn = (gauge: Gauge, withAsync: boolean): Redaction => {
   };
   return { read: async (fn: (scope: never) => unknown) => await fn(scope as never) } as unknown as Redaction;
 };
-/** The main thread's longest hold while `work` runs, over 1 ms ticks. */
-export const maxGapOf = async (work: () => Promise<unknown>): Promise<number> => {
-  let last = performance.now();
-  let maxGap = 0;
-  const timer = setInterval(() => {
-    const now = performance.now();
-    maxGap = Math.max(maxGap, now - last);
-    last = now;
-  }, 1);
-  last = performance.now();
-  await work();
-  maxGap = Math.max(maxGap, performance.now() - last);
-  clearInterval(timer);
-  return maxGap;
-};

@@ -155,7 +155,12 @@ export const AcpLaunchSchema = z.strictObject({
   resume: z.enum(['session/resume', 'session/load']),
   permissions: z.enum(['ask', 'allow-once']),
   config: z
-    .strictObject({ model: z.string().min(1).optional(), reasoning_effort: z.string().min(1).optional() })
+    .strictObject({
+      model: z.string().min(1).optional(),
+      reasoning_effort: z.string().min(1).optional(),
+      thought_level: z.string().min(1).optional(),
+      effortLevel: z.string().min(1).optional(),
+    })
     .optional(),
 });
 
@@ -403,3 +408,4 @@ export interface AcpApi {
   ): Promise<Result<unknown, RpcFailure>>;
 }
 export const AcpPort = definePort<AcpApi>('acp');
+export * from './transcript-reader.ts';

@@ -1,6 +1,7 @@
 /** Copied from the current account fixed layer: machine permission, trust, notices and terminal mode. */
 import type { HarnessConfig } from '../../contract/index.ts';
-import { tomlString } from './toml.ts';
+import { FERRETRY_MCP_ARGS, FERRETRY_MCP_ENV_VARS, FERRETRY_MCP_SERVER } from '@ferretry/plugin-runtimes/contract';
+import { tomlInline, tomlString } from './toml.ts';
 
 const CODEX_PERMISSIONS = {
   auto: { approvalPolicy: 'on-request', sandboxMode: 'workspace-write' },
@@ -35,6 +36,35 @@ export function codexPermissionArguments(permissionMode: HarnessConfig['permissi
   return [`--ask-for-approval=${approvalPolicy}`, `--sandbox=${sandboxMode}`];
 }
 
+/**
+ * The folder a ferret works in and each folder above it (not `/`), nearest first. Codex takes a project's `.codex/config.toml`
+ * files from the nearest `.git` (its top) down to the folder, and loads the ones above the folder only when that top is trusted
+ * (measured, codex-cli 0.170.0). Ferretry does not know where the top is without reading the disk, and a top it missed stays
+ * trusted by a host-imported `[projects."<top>"]`; so every folder above is named.
+ */
+export function codexProjectFolders(cwd: string): readonly string[] {
+  const folders: string[] = [];
+  let at = cwd.replace(/\/+$/u, '');
+  while (at !== '' && at !== '/') {
+    folders.push(at);
+    at = at.slice(0, Math.max(at.lastIndexOf('/'), 0));
+  }
+  return folders;
+}
+
+/**
+ * The `-c projects={…}` that narrows Codex's project layer to ONE file: the ferret's own folder is trusted (so Codex never asks
+ * the trust question — measured: marking it `untrusted` instead stops every launch at a "Folder access · Open restricted"
+ * screen), and each folder above it is marked `untrusted`, over any host-imported trust. Measured with a host config that trusts
+ * the repository's top: Codex then loads `<folder>/.codex/config.toml` and no file of a folder above it, still reads
+ * `AGENTS.md` at every level, and asks nothing. The one file left is the one the catalog reads and blocks
+ * (docs/mcp-scopes.md › What Codex loads from a repository).
+ */
+export const codexProjectTrustOverride = (cwd: string): string =>
+  `projects={${codexProjectFolders(cwd)
+    .map((folder, at) => `${tomlString(folder)}={trust_level="${at === 0 ? 'trusted' : 'untrusted'}"}`)
+    .join(',')}}`;
+
 export function codexFixedArguments(permissionMode: HarnessConfig['permissionMode'], cwd: string): readonly string[] {
   const { approvalPolicy, sandboxMode } = CODEX_PERMISSIONS[permissionMode];
   return [
@@ -43,7 +73,7 @@ export function codexFixedArguments(permissionMode: HarnessConfig['permissionMod
     '-c',
     `sandbox_mode=${tomlString(sandboxMode)}`,
     '-c',
-    `projects={${tomlString(cwd)}={trust_level="trusted"}}`,
+    codexProjectTrustOverride(cwd),
     '--no-alt-screen',
     // Every launch keeps the sign-in in a FILE: one moved into a keyring is one the link in this home cannot reach. A `-c`
     // outranks a settings item that says `keyring`.
@@ -75,3 +105,32 @@ export const CODEX_QUESTIONS_FEATURE = 'default_mode_request_user_input';
  * section, so a change can never make a recorded launch read as outdated.
  */
 export const CODEX_QUESTIONS_OFF: readonly string[] = ['-c', `features.${CODEX_QUESTIONS_FEATURE}=false`];
+
+/**
+ * Ferretry's own tools server (`fy mcp serve`) as the reserved `mcp_servers.ferretry` table, on EVERY launch: without it a
+ * Codex ferret has no Ferretry tools at all. The FULL table is pinned (command, args, env_vars and `enabled`): a `-c`
+ * override beats `config.toml`, but it MERGES into a table of the same name rather than replacing it (measured on Codex
+ * 0.170.0 with a `config.toml` holding `enabled = false` and an `env` table: both survived a whole-table override), so a
+ * runtime's own table of that name cannot swap the command or arguments, and the keys the pin does not name are removed from
+ * the home's `config.toml` by `settingsDocument` instead. `enabled = true` is pinned beside a command because Codex refuses
+ * to start on a server with no command (a bare `enabled` pin was tried and dropped).
+ *
+ * The pane's credential is NEVER here: `env_vars` names variables Codex copies from its own environment into the server,
+ * so `FY_SESSION_TOKEN` reaches it through the environment the daemon started the pane with, never through argv.
+ *
+ * Deliberately NOT part of {@link codexFixedArguments}, like {@link CODEX_QUESTIONS_OFF}: the launch record's
+ * `fixed-layer` section fingerprints that function, and this one names the `fy` path a machine may move, so folding it in
+ * would read every recorded launch as outdated the day a path or the argument list changed.
+ */
+export function codexToolsServerArguments(fyCommand: string): readonly string[] {
+  const set = (field: string, text: string): readonly string[] => [
+    '-c',
+    `mcp_servers.${FERRETRY_MCP_SERVER}.${field}=${text}`,
+  ];
+  return [
+    ...set('command', tomlString(fyCommand)),
+    ...set('args', tomlInline(FERRETRY_MCP_ARGS)),
+    ...set('env_vars', tomlInline(FERRETRY_MCP_ENV_VARS)),
+    ...set('enabled', 'true'),
+  ];
+}

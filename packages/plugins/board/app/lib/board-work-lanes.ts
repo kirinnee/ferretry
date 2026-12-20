@@ -247,6 +247,11 @@ export const BADGE_TEXT: Readonly<
   >
 > = {
   blocked: { text: 'blocked', title: 'Something holds it back; it keeps its place', tone: 'warn' },
+  dangling: {
+    text: 'wait can never end',
+    title: 'A block waits on a task that is gone or ended without finishing: remove or replace the wait',
+    tone: 'err',
+  },
   stalled: { text: 'waiting for a slot', title: 'Over capacity: it keeps its place in the queue', tone: 'pend' },
   'needs-you': { text: 'needs you', title: 'An open ask waits for you', tone: 'accent' },
   deadline: { text: 'deadline', title: 'It has a deadline and fails when it passes', tone: 'warn' },

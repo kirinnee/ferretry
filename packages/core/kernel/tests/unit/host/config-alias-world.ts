@@ -61,6 +61,11 @@ export type World = Awaited<ReturnType<typeof boot>>;
 export async function bootOnce(at: string, prepare: (world: World) => Promise<void>): Promise<void> {
   const world = await boot(at);
   await prepare(world);
+  await stopWorld(world);
+}
+
+/** Stops a booted world's host (the `afterEach` would too, later): a test that boots the same home again does this between boots. */
+export async function stopWorld(world: World): Promise<void> {
   await world.host.stop();
   hosts.splice(hosts.indexOf(world.host), 1);
 }

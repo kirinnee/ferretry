@@ -1,0 +1,158 @@
+import { afterEach, describe, expect, test } from 'bun:test';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { MCP_WRAPPER_URL } from '../../daemon/adapters/wrapper-process.ts';
+import { type McpWrapperCommand, type McpWrapperEvent, mcpWrapperUrl } from '../../contract/index.ts';
+
+/**
+ * THE REAL WRAPPER PROCESS, against a real (fake) server on loopback: it adds the token to each call, keeps it out of its
+ * own argument list and environment, renews on a 401 through the control channel, and leaves when its stdin closes.
+ * Fake tokens built at run time; the server is this test's own.
+ */
+const credential = 'q'.repeat(43);
+const tokenOf = (n: number): string => `fake-token-${n}-${crypto.randomUUID()}`;
+
+const cleanup: (() => void)[] = [];
+afterEach(() => {
+  for (const undo of cleanup.splice(0)) undo();
+});
+
+/** A server that accepts exactly one bearer token and records what it was sent. */
+function upstream(accepted: () => string) {
+  const seen: { authorization: string | null; body: string; session: string | null }[] = [];
+  const server = Bun.serve({
+    hostname: '127.0.0.1',
+    port: 0,
+    fetch: async request => {
+      const authorization = request.headers.get('authorization');
+      seen.push({ authorization, body: await request.text(), session: request.headers.get('mcp-session-id') });
+      return authorization === `Bearer ${accepted()}`
+        ? new Response(JSON.stringify({ ok: true }), { headers: { 'content-type': 'application/json' } })
+        : new Response('no', { status: 401, headers: { 'www-authenticate': 'Bearer' } });
+    },
+  });
+  cleanup.push(() => void server.stop(true));
+  return { url: `http://127.0.0.1:${server.port}/mcp`, seen };
+}
+
+async function startWrapper(upstreamUrl: string) {
+  const child = Bun.spawn([process.execPath, fileURLToPath(MCP_WRAPPER_URL)], {
+    stdin: 'pipe',
+    stdout: 'pipe',
+    stderr: 'pipe',
+    env: {},
+  });
+  cleanup.push(() => child.kill());
+  const events: McpWrapperEvent[] = [];
+  const waiting: (() => void)[] = [];
+  void (async () => {
+    const decoder = new TextDecoder();
+    let pending = '';
+    for await (const chunk of child.stdout) {
+      pending += decoder.decode(chunk, { stream: true });
+      for (let end = pending.indexOf('\n'); end >= 0; end = pending.indexOf('\n')) {
+        events.push(JSON.parse(pending.slice(0, end)) as McpWrapperEvent);
+        pending = pending.slice(end + 1);
+        for (const wake of waiting.splice(0)) wake();
+      }
+    }
+  })();
+  const send = (command: McpWrapperCommand): void => {
+    child.stdin.write(`${JSON.stringify(command)}\n`);
+    child.stdin.flush();
+  };
+  const event = async <T extends McpWrapperEvent['type']>(type: T): Promise<Extract<McpWrapperEvent, { type: T }>> => {
+    for (;;) {
+      const found = events.find(
+        (candidate): candidate is Extract<McpWrapperEvent, { type: T }> => candidate.type === type,
+      );
+      if (found !== undefined) return found;
+      await new Promise<void>(resolve => waiting.push(resolve));
+    }
+  };
+  send({ type: 'configure', upstream: upstreamUrl, host: '127.0.0.1', port: 0 });
+  const { port } = await event('ready');
+  return { child, send, event, events, port, address: mcpWrapperUrl('127.0.0.1', port, credential) };
+}
+
+const call = async (address: string, body = '{"jsonrpc":"2.0","method":"tools/list"}'): Promise<Response> =>
+  await fetch(address, {
+    method: 'POST',
+    body,
+    headers: { 'content-type': 'application/json', 'mcp-session-id': 'session-1' },
+  });
+
+describe('the wrapper process', () => {
+  test('adds the token to each call, and never holds it in its argument list or environment', async () => {
+    const token = tokenOf(1);
+    const server = upstream(() => token);
+    const wrapper = await startWrapper(server.url);
+    wrapper.send({ type: 'grant', credential });
+    wrapper.send({ type: 'token', token });
+
+    const answer = await call(wrapper.address);
+    expect(answer.status).toBe(200);
+    expect(await answer.json()).toEqual({ ok: true });
+    expect(server.seen).toEqual([
+      { authorization: `Bearer ${token}`, body: '{"jsonrpc":"2.0","method":"tools/list"}', session: 'session-1' },
+    ]);
+
+    // The token went over stdin and nowhere else: not argv, not the environment.
+    if (process.platform === 'linux') {
+      const cmdline = readFileSync(`/proc/${wrapper.child.pid}/cmdline`, 'utf8');
+      const environ = readFileSync(`/proc/${wrapper.child.pid}/environ`, 'utf8');
+      expect(cmdline).not.toContain(token);
+      expect(environ).not.toContain(token);
+      expect(cmdline).not.toContain(server.url);
+    }
+  });
+
+  test('refuses a call that has no credential the daemon granted, and one that was revoked', async () => {
+    const token = tokenOf(2);
+    const server = upstream(() => token);
+    const wrapper = await startWrapper(server.url);
+    wrapper.send({ type: 'grant', credential });
+    wrapper.send({ type: 'token', token });
+    expect((await call(mcpWrapperUrl('127.0.0.1', wrapper.port, 'r'.repeat(43)))).status).toBe(401);
+    expect((await call(`http://127.0.0.1:${wrapper.port}/mcp`)).status).toBe(401);
+    expect((await call(wrapper.address)).status).toBe(200);
+    wrapper.send({ type: 'revoke', credential });
+    // A command is handled in order, so the next call meets the revocation.
+    for (let tries = 0; tries < 50 && (await call(wrapper.address)).status !== 401; tries++) await Bun.sleep(20);
+    expect((await call(wrapper.address)).status).toBe(401);
+    expect(server.seen.every(seen => seen.authorization === `Bearer ${token}`)).toBe(true);
+  });
+
+  test('a 401 asks the daemon for a new token over the control channel, and the call is retried once with it', async () => {
+    const fresh = tokenOf(4);
+    const server = upstream(() => fresh);
+    const wrapper = await startWrapper(server.url);
+    wrapper.send({ type: 'grant', credential });
+    wrapper.send({ type: 'token', token: tokenOf(3) });
+
+    const pending = call(wrapper.address);
+    expect(await wrapper.event('renew')).toEqual({ type: 'renew', reason: 'unauthorized' });
+    wrapper.send({ type: 'token', token: fresh });
+    const answer = await pending;
+    expect(answer.status).toBe(200);
+    expect(server.seen.map(seen => seen.authorization?.endsWith(fresh))).toEqual([false, true]);
+  });
+
+  test('a sign-in the daemon says is gone answers in words and never reaches the server again', async () => {
+    const server = upstream(() => 'unused');
+    const wrapper = await startWrapper(server.url);
+    wrapper.send({ type: 'grant', credential });
+    wrapper.send({ type: 'unavailable', reason: 'Sign in to this server again in Ferretry.' });
+    let answer = await call(wrapper.address);
+    for (let tries = 0; tries < 50 && answer.status === 502; tries++) answer = await call(wrapper.address);
+    expect(answer.status).toBe(401);
+    expect(await answer.text()).toContain('Sign in to this server again');
+    expect(server.seen).toHaveLength(0);
+  });
+
+  test('leaves when the daemon’s end of the channel closes, so it can never outlive the daemon', async () => {
+    const wrapper = await startWrapper(upstream(() => 'unused').url);
+    wrapper.child.stdin.end();
+    expect(await wrapper.child.exited).toBe(0);
+  });
+});

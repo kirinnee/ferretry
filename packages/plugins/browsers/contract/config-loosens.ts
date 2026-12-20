@@ -1,5 +1,12 @@
 import type { Loosens } from '@ferretry/kernel/contract';
-import { type BrowserProxySetting, type BrowsersConfig, stealthOn } from './wire.ts';
+import {
+  type BrowserIdentitySetting,
+  type BrowserProxySetting,
+  type BrowsersConfig,
+  isRemoteBrowserMachine,
+  LOCAL_BROWSER_MACHINE,
+  stealthOn,
+} from './wire.ts';
 
 const PROXY_SENTENCE = (url: string): string => `the agent browser now sends its traffic through the proxy at ${url}`;
 /** What a held machine-wide `off` → `on` says; the Browser tab reads it from the kernel's pending list to know the switch is NOT in effect. */
@@ -25,6 +32,26 @@ const proxyMoved = (was: BrowserProxySetting | undefined, proxy: BrowserProxySet
   proxy !== undefined &&
   !(was !== undefined && was.url === proxy.url && was.username === proxy.username && was.password === proxy.password);
 
+/**
+ * Which proxy an identity uses is the pool's whole point, and the proxy sees every host the identity visits, so ANY
+ * change of that route is held for the owner unless it moves onto a stricter setting:
+ * - the pool newly on (`proxyMode` or `pool` where there was neither): the identity leaves the machine proxy, or
+ *   direct, for the pool — a new exit address for an account that may hold logins;
+ * - the pool off again (both dropped): it falls back to the machine proxy or direct, also a new exit address;
+ * - rotating newly, or a pool entry newly named or changed: a re-aim.
+ * Rotate to sticky, and sticky dropping its named entry (it keeps the one it used last), only narrow, so apply at once.
+ */
+const poolMoved = (was: BrowserIdentitySetting | undefined, now: BrowserIdentitySetting): string | undefined => {
+  const wasOn = was?.proxyMode !== undefined || was?.pool !== undefined;
+  const nowOn = now.proxyMode !== undefined || now.pool !== undefined;
+  if (wasOn && !nowOn) return 'now leaves the proxy pool';
+  if (!nowOn) return undefined;
+  if (now.proxyMode === 'rotate' && was?.proxyMode !== 'rotate') return 'now rotates through the proxy pool';
+  if (now.pool !== undefined && now.pool !== was?.pool) return `now keeps to the proxy "${now.pool}" of the pool`;
+  if (!wasOn) return 'now goes through the proxy pool, keeping to one proxy';
+  return undefined;
+};
+
 export const browsersLoosens: Loosens<BrowsersConfig> = (before, after) => {
   const sentences: string[] = [];
   if (proxyMoved(before?.proxy, after.proxy) && after.proxy !== undefined)
@@ -35,6 +62,19 @@ export const browsersLoosens: Loosens<BrowsersConfig> = (before, after) => {
       sentences.push(
         `the ${identity} browser identity now sends its traffic through the proxy at ${setting.proxy.url}`,
       );
+  // An identity dropped from the file altogether leaves the pool too.
+  for (const identity of new Set([...Object.keys(before?.identities ?? {}), ...Object.keys(after.identities ?? {})])) {
+    const moved = poolMoved(before?.identities?.[identity], after.identities?.[identity] ?? {});
+    if (moved !== undefined) sentences.push(`the ${identity} browser identity ${moved}`);
+  }
+  // A profile put on another machine is the same act for that identity: its cookies and sign-ins now live on a computer the
+  // daemon does not run on. Back to `local` (or dropping the field) tightens and applies at once.
+  for (const [identity, setting] of Object.entries(after.identities ?? {}))
+    if (
+      isRemoteBrowserMachine(setting.machine) &&
+      (before?.identities?.[identity]?.machine ?? LOCAL_BROWSER_MACHINE) !== setting.machine
+    )
+      sentences.push(`the ${identity} browser identity's profile now lives on the machine ${setting.machine}`);
   if (after.captcha !== undefined && before?.captcha === undefined) sentences.push(CAPTCHA_SENTENCE);
   const machineNewlyOn = stealthOn(after) && (before === undefined || !stealthOn(before));
   if (machineNewlyOn) sentences.push(STEALTH_LOOSENING);

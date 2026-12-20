@@ -216,6 +216,11 @@ export default implementDaemon(manifest, {
 
     const harness = codexHarness({
       kernel,
+      // A pane draft's capture: the ferret's own pane through Ferrets' harness seam (read late: Ferrets takes this harness).
+      replyPane: async ferret => {
+        const read = await (await ctx.uses.ferrets.current()?.harness?.(ferret))?.replyPane?.();
+        return read?.ok === true ? read.value : undefined;
+      },
       // Changing a running ferret's model, effort or fast mode. The models are the held catalog's (the same list a fast
       // start is judged against), read without spawning anything; a catalog not yet held is a stated failure, never an
       // empty list. GAP(codex): that catalog is read without the ferret's login, so it is the list Codex advertises to
@@ -240,6 +245,13 @@ export default implementDaemon(manifest, {
         return fastLaunchVerified(model, catalog.held());
       },
       selected: async runtime => await selectedComponents(ctx.uses.runtimes.current(), runtime),
+      // The channel the runtime resolves to NOW (its file's `channel`, Codex's measured protocol and the Live replies switch,
+      // `resolveChannel`), asked at every launch; anything unreadable is the plain TUI.
+      channel: async runtime => {
+        if (runtime === undefined) return 'typed';
+        const views = await ctx.uses.runtimes.current()?.catalog();
+        return views?.find(view => view.id === runtime || view.name === runtime)?.channel?.resolved ?? 'typed';
+      },
       locate,
       probe,
       permissionMode: () => paths().permissionMode,

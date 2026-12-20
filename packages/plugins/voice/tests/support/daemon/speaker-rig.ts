@@ -5,6 +5,7 @@ import {
   type SpeakerEmbedder,
   type StreamSnapshot,
   type VoiceSpan,
+  type VoiceTranscription,
   decodeDownlinkUnit,
 } from '../../../contract/index.ts';
 import { spansFromProbabilities, VAD_CHUNK } from '../../../daemon/lib/engine/spans.ts';
@@ -50,7 +51,11 @@ export class FakeEmbedder implements SpeakerEmbedder {
   /** Called as each embed begins. */
   onEmbed: () => void = () => undefined;
   delayMs = 0;
+  /** Which voice an embed hears, by its number (counted in `calls`, this one included); `undefined` keeps `voice`. */
+  pick: ((call: number) => Float32Array | undefined) | undefined;
   fail = false;
+  /** Embeds from this call number on (counted in `calls`) never come back: a stuck model, so the budget of the end of a turn runs out. */
+  hangFrom: number | undefined;
   /** An embed longer than one window (stage 2's stretch) throws; the windows embed as usual. */
   failStretch = false;
   async available(): Promise<SpeakerAvailability> {
@@ -59,11 +64,14 @@ export class FakeEmbedder implements SpeakerEmbedder {
   async embed(samples: Float32Array): Promise<Float32Array> {
     this.calls.push(samples.length / 16_000);
     this.onEmbed();
+    if (this.hangFrom !== undefined && this.calls.length >= this.hangFrom)
+      return new Promise<Float32Array>(() => undefined);
     if (this.delayMs > 0) await new Promise(resolve => setTimeout(resolve, this.delayMs));
     if (this.fail) throw new Error('embedder broke');
     if (this.failStretch && samples.length > 24_000) throw new Error('stretch broke');
     // A window is 1.5 s (24 000 samples) at the longest; anything longer is stage 2's stretch.
-    return samples.length > 24_000 && this.stretchVoice !== undefined ? this.stretchVoice : this.voice;
+    if (samples.length > 24_000 && this.stretchVoice !== undefined) return this.stretchVoice;
+    return this.pick?.(this.calls.length) ?? this.voice;
   }
 }
 
@@ -80,14 +88,28 @@ export async function rig(
     words?: (voice: Float32Array) => string;
     /** The words the engine heard WITH their times (ms from the turn's start): the text is then these words. */
     timed?: readonly [text: string, startMs: number][];
+    /** The whole take decoded from the samples it is given (their length says how far the turn has gone); replaces `words` and `timed`. */
+    transcribe?: (samples: Float32Array) => VoiceTranscription;
+    /** Which engine decodes: `native` keeps interim words the whole turn (default WebAssembly: 5 s). */
+    runtime?: 'native' | 'wasm';
     reply?: StreamParts['reply'];
+    /** The keyword spotter of a playing reply. */
+    spotter?: StreamParts['spotter'];
     decode?: () => Promise<void>;
+    /** What the ferret's mailbox answers (default: accepted); every attempt is recorded in `sentIds` first. */
+    send?: (message: string, sendId: string) => Promise<{ ok: true } | { ok: false; code: string }>;
+    mayChat?: () => boolean;
   } = {},
 ) {
   const clock = fixedClock();
   const frames: Uint8Array[] = [];
   const closes: { code: number; reason: string }[] = [];
   const sent: string[] = [];
+  /** The send id of each message in `sent`, and a switch that makes the next sends fail. */
+  const sendIds: string[] = [];
+  const control = { refuseSend: false, chatGranted: true };
+  /** The send id of every attempt, in order (a refused one included). */
+  const sentIds: string[] = [];
   const logs: Logged[] = [];
   let counter = 0;
   const registry = new StreamRegistry();
@@ -105,31 +127,43 @@ export async function rig(
     codecs: fakeCodecs(),
     engine: {
       detectSpeech: async samples => fakeSpans(samples),
-      openTurn: turnsOver(async () => {
-        await options.decode?.();
-        const text =
-          options.words?.((options.speaker as FakeEmbedder | undefined)?.voice ?? CALLER) ?? 'please check the build';
-        if (options.timed === undefined) return { text, decodeMs: 1, realTimeFactor: 0 };
-        const words = options.timed.map(([word, startMs]) => ({
-          text: word,
-          startMs,
-          lastMs: startMs,
-          endMs: startMs + 300,
-        }));
-        return { text: words.map(word => word.text).join(' '), decodeMs: 1, realTimeFactor: 0, words };
-      }),
+      openTurn: turnsOver(
+        async samples => {
+          await options.decode?.();
+          if (options.transcribe !== undefined) return options.transcribe(samples);
+          const text =
+            options.words?.((options.speaker as FakeEmbedder | undefined)?.voice ?? CALLER) ?? 'please check the build';
+          if (options.timed === undefined) return { text, decodeMs: 1, realTimeFactor: 0 };
+          const words = options.timed.map(([word, startMs]) => ({
+            text: word,
+            startMs,
+            lastMs: startMs,
+            endMs: startMs + 300,
+          }));
+          return { text: words.map(word => word.text).join(' '), decodeMs: 1, realTimeFactor: 0, words };
+        },
+        undefined,
+        options.runtime,
+      ),
     },
     ...(options.reply === undefined ? {} : { reply: options.reply }),
+    ...(options.spotter === undefined ? {} : { spotter: options.spotter }),
     ...('speaker' in options && options.speaker !== undefined ? { speaker: options.speaker } : {}),
     clock,
     downstream,
     streamId: 'spk123',
     nonce: () => `${(counter++).toString(16).padStart(16, '0')}`.replace(/^0{16}$/u, '0000000000000001'),
-    send: async (_ferretId, message) => {
-      sent.push(message);
-      return { ok: true };
+    send: async (_ferretId, message, sendId) => {
+      sentIds.push(sendId);
+      if (control.refuseSend) return { ok: false, code: 'send_failed' };
+      const answer = (await options.send?.(message, sendId)) ?? { ok: true as const };
+      if (answer.ok) {
+        sent.push(message);
+        sendIds.push(sendId);
+      }
+      return answer;
     },
-    mayChat: () => true,
+    mayChat: () => control.chatGranted && (options.mayChat?.() ?? true),
     resolveFerret: async reference => reference,
     recordSent: () => undefined,
     claimFerret: ferret => registry.claimFerret(ferret),
@@ -142,6 +176,9 @@ export async function rig(
   return {
     clock,
     sent,
+    sendIds,
+    control,
+    sentIds,
     logs,
     closes,
     stream,

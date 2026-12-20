@@ -290,6 +290,26 @@ const TERMINAL_AND_BROWSER_TOOLS: readonly McpToolDefinition[] = [
     inputSchema: object({ name: NAME, site: { type: 'string', description: 'Or a host or URL.' } }),
   },
   {
+    name: 'sign_in',
+    description:
+      'Sign in to a site or a tool by name. You never name or see a username or password. Answers: signed in (account, profile), waiting on the owner (request id), or stopped (login, step, why). 10 calls an hour.',
+    inputSchema: object({
+      site: { type: 'string', description: 'A host like github.com, or a URL.' },
+      tool: { type: 'string', description: 'Or the program at a prompt, like sudo or gh.' },
+      terminal: {
+        type: 'string',
+        description:
+          'With a tool that signs in with a device code (aws, gcloud, az): the terminal it runs in. Its code goes to the owner, never to you.',
+      },
+      words: {
+        type: 'string',
+        maxLength: 80,
+        description:
+          'Optional: a word or two like "work" to choose among accounts that are on. The owner\'s own default always wins.',
+      },
+    }),
+  },
+  {
     name: 'account_propose',
     description:
       'After a sign-in, propose its recipe (Markdown steps, no values; [[ID]] names another account), preapprove: suggest a standing rule, and/or name the browser identity it lives in (saved for the owner to decide later). The owner decides.',
@@ -297,6 +317,13 @@ const TERMINAL_AND_BROWSER_TOOLS: readonly McpToolDefinition[] = [
       {
         signIn: { type: 'string', description: 'Its id from account_hint, like si_3f2a….' },
         recipe: { type: 'string', maxLength: LOGIN_RECIPE_MAX_LENGTH, description: 'The whole new recipe.' },
+        hosts: {
+          type: 'array',
+          maxItems: 8,
+          items: { type: 'string', maxLength: 300 },
+          description:
+            'The exact origins (scheme, host, port, like https://accounts.google.com) the recipe may run on. A host the recipe is not bound to yet waits for the owner; it is never applied at once.',
+        },
         preapprove: { type: 'boolean', description: 'Also suggest a standing rule.' },
         identity: {
           type: 'string',
@@ -881,12 +908,14 @@ const LESSON_TOOLS: readonly McpToolDefinition[] = [
 const SEARCH_TOOLS: readonly McpToolDefinition[] = [
   {
     name: 'search_work',
-    description: 'Find tasks and agenda items by words or id (F303) before filing a duplicate; all adds old closed.',
+    description:
+      'Find tasks and agenda items by words or id (F303) before filing a duplicate; state open|closed|all (open: true is state open); all adds old closed.',
     inputSchema: object(
       {
         query: { type: 'string', minLength: 1, maxLength: 200 },
         kind: { type: 'string', enum: ['task', 'agenda'] },
         open: { type: 'boolean' },
+        state: { type: 'string', enum: ['open', 'closed', 'all'] },
         all: { type: 'boolean' },
       },
       ['query'],

@@ -154,12 +154,14 @@ describe('browser_type and browser_fill_form', () => {
     expect(w.typed).toHaveLength(0);
   });
 
-  test('I118 a code-only card keeps I32: browser_type goes through, browser_fill_form waits', async () => {
+  test('a code-only card freezes the tab: browser_type and browser_fill_form are refused too', async () => {
     const w = world();
     w.holds.pendingCard(target, { codeOnly: true });
-    expect((await w.tools.browser_type(CALL, TYPE)).isError).toBeUndefined();
+    const typed = await w.tools.browser_type(CALL, TYPE);
+    expect(typed.isError).toBe(true);
+    expect(typed.text).toContain('an input request is pending on %browser:app');
     expect((await w.tools.browser_fill_form(CALL, FILL)).isError).toBe(true);
-    expect(w.typed.map(action => action.action)).toEqual(['type']);
+    expect(w.typed).toHaveLength(0);
   });
 
   test('I116 a page hold refuses no write: typing and filling still land on a held page', async () => {

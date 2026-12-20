@@ -1,5 +1,5 @@
 /**
- * The Warden's two contributions to Ferrets' own pages, each reading only through the half's own client and the ferret
+ * The Warden's three contributions to Ferrets' own pages, each reading only through the half's own client and the ferret
  * the slot hands it:
  *
  *  - `ferret-warden` on `ferret.side`: what the Warden has said and done about this ferret (today's Info › Overview ›
@@ -8,6 +8,8 @@
  *    in a dialog. The row is offered only to a caller who may control the ferret and whose grants open `warden.use` (a
  *    passkey step-up counts as open: the carrier asks for it at the request, through the shell's mounted seam — this
  *    code holds no ceremony). A grants read that fails offers nothing.
+ *  - `ferret-why` on `ferret.toolbar`: "Stopped by you" / "Stopped by the Warden: …" for a stopped ferret, or the stuck-ladder
+ *    step ("Checking", "Nudged", "Interrupted") for a running one (Surfaces S4).
  */
 
 import { type ActionsRowOffer, FerretSummarySchema, isActionsRowSlotProps } from '@ferretry/core-ferrets/contract';
@@ -17,6 +19,8 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { z } from 'zod';
 import { AskWardenForm, ASK_WARDEN_ACTION_ID } from '../features/warden/ask-warden.tsx';
 import { mayAskWarden } from '../features/warden/ask-warden-model.ts';
+import { FerretWhyChip } from '../features/warden/ferret-why.tsx';
+import { useFerretWhy } from '../features/warden/use-ferret-why.ts';
 import { FerretVerdicts, type FerretVerdictsRead } from '../features/warden/ferret-verdicts.tsx';
 import { displayCallsign } from '../lib/callsign.ts';
 import { failureMessage } from '../lib/form-parts.tsx';
@@ -211,5 +215,13 @@ export function createAskWardenPanel(client: PluginClient) {
         offer={props.offer}
       />
     ) : null;
+  };
+}
+
+/** `ferret.toolbar` — why this ferret is stopped, or the stuck-ladder step it is on. Draws nothing when there is neither. */
+export function createWardenWhyPanel(client: PluginClient) {
+  return function WardenWhyPanel({ subject }: PanelProps) {
+    const why = useFerretWhy(client, subject ?? '');
+    return why === null ? null : <FerretWhyChip why={why} />;
   };
 }

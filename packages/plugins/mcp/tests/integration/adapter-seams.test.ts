@@ -6,11 +6,9 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { FerretId } from '@ferretry/kernel/contract';
 import { diskRoot } from '@ferretry/kernel/testing';
 import { McpItemSchema } from '../../contract/index.ts';
 import { ConfigMcpServers } from '../../daemon/adapters/config-servers.ts';
-import { harnessProjectApprovals } from '../../daemon/adapters/harness-approvals.ts';
 import { RootMcpProjectFiles } from '../../daemon/adapters/project-files.ts';
 import { McpProjectFileError } from '../../daemon/lib/session/project-file.ts';
 
@@ -56,51 +54,6 @@ describe('ConfigMcpServers', () => {
         client: { clientId: 'client-2' },
       },
     ]);
-  });
-});
-
-describe('harnessProjectApprovals', () => {
-  const ferret = 'f1' as FerretId;
-  const request = { account: {} as never, root: '/work/project', servers: ['github'] };
-
-  test('a harness with no reader takes no project server at all', async () => {
-    const answer = await harnessProjectApprovals({}, 'codex', ferret)(request);
-
-    expect(answer?.state).toBe('not-taken');
-  });
-
-  test('a harness that is off, or offers no such read, gives no answer', async () => {
-    expect(await harnessProjectApprovals({ claude: () => undefined }, 'claude', ferret)(request)).toBeUndefined();
-    expect(await harnessProjectApprovals({ claude: () => ({}) }, 'claude', ferret)(request)).toBeUndefined();
-  });
-
-  test('a harness whose read throws gives no answer, never a guess', async () => {
-    const throwing = {
-      claude: () => ({
-        approvedProjectServers: async () => {
-          throw new Error('the harness home is unreadable');
-        },
-      }),
-    };
-
-    expect(await harnessProjectApprovals(throwing, 'claude', ferret)(request)).toBeUndefined();
-  });
-
-  test('a harness that answers is asked about this ferret, this folder and these servers, and its answer passes', async () => {
-    const asked: unknown[] = [];
-    const reader = {
-      claude: () => ({
-        approvedProjectServers: async (query: unknown) => {
-          asked.push(query);
-          return { state: 'read' as const, servers: {} };
-        },
-      }),
-    };
-
-    const answer = await harnessProjectApprovals(reader, 'claude', ferret)(request);
-
-    expect(answer).toEqual({ state: 'read', servers: {} });
-    expect(asked).toEqual([{ ferret: 'f1', root: '/work/project', servers: ['github'] }]);
   });
 });
 

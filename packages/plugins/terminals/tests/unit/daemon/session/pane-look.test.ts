@@ -81,6 +81,8 @@ function subject(
       asked.screens.push(paneId);
       return options.screen;
     },
+    consoleOpen: () => false,
+    attachedClients: async () => 0,
     digest: text => `digest(${text.length})`,
     nowMs: () => NOW,
   };

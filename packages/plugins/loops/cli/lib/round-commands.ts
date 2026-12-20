@@ -6,14 +6,15 @@ import {
   type FindingSubmission,
   type RoundsAnswer,
   RoundsAnswerSchema,
+  RulingSchema,
   VerdictAnswerSchema,
 } from '../../contract/index.ts';
-import { renderFindings, renderRound, renderVerdict } from './round-render.ts';
+import { renderFindings, renderRound, renderRuling, renderVerdict } from './round-render.ts';
 
 const OK = 0;
 const USAGE = 2;
 
-type RoundVerb = 'round show' | 'round finding' | 'round verdict';
+type RoundVerb = 'round show' | 'round finding' | 'round verdict' | 'round rule';
 
 /** A sentence for a person: how they asked is wrong. Thrown by the readers below, answered as usage before anything is sent. */
 class Usage extends Error {}
@@ -76,11 +77,23 @@ const evidenceOf = (pair: string): { kind: string; detail: string } | undefined 
     : { kind, detail: pair.slice(at + 1) };
 };
 
+/** The needs a verdict addresses: each flag's words are finding ids, comma separated, each closed with the outcome the flag names. */
+const idsOf = (
+  words: readonly string[],
+  outcome: 'resolved' | 'not-reproduced',
+): readonly { finding: string; outcome: 'resolved' | 'not-reproduced' }[] =>
+  words
+    .flatMap(word => word.split(','))
+    .map(id => id.trim())
+    .filter(id => id !== '')
+    .map(finding => ({ finding, outcome }));
+
 /** Every flag that names a finding's field: none may ride beside `--json`, which holds the whole finding. */
 const FINDING_FLAGS = ['issue', 'outside-diff', 'lens', 'severity', 'text', 'evidence', 'at', 'reach'] as const;
 
 /** The findings a person named, from flags or from `--json`, or the sentence that says what is wrong with how they asked. */
-const findingsOf = (invocation: VerbInvocation): { findings: readonly FindingSubmission[] } | string => {
+const findingsOf = (invocation: VerbInvocation): { sha: string; findings: readonly FindingSubmission[] } | string => {
+  const sha = textOf(invocation, 'sha');
   const json = textOf(invocation, 'json');
   if (json !== undefined) {
     // `--json` is INSTEAD of the flags: a flag beside it would be silently dropped (a repeat named by `--issue` filed as a new issue).
@@ -94,11 +107,14 @@ const findingsOf = (invocation: VerbInvocation): { findings: readonly FindingSub
     } catch {
       return '--json is not JSON';
     }
-    const parsed = FindingsRequestSchema.safeParse(Array.isArray(raw) ? { findings: raw } : raw);
+    const parsed = FindingsRequestSchema.safeParse(
+      Array.isArray(raw) ? { sha, findings: raw } : { sha, ...(raw as object) },
+    );
     if (!parsed.success)
       return `--json is not usable: ${parsed.error.issues[0]?.path.join('.') ?? ''} ${parsed.error.issues[0]?.message ?? ''}`.trim();
     return parsed.data;
   }
+  if (sha === undefined) return '--sha is required: the full commit you reviewed';
   const lens = textOf(invocation, 'lens');
   const severity = textOf(invocation, 'severity');
   const text = textOf(invocation, 'text');
@@ -115,6 +131,7 @@ const findingsOf = (invocation: VerbInvocation): { findings: readonly FindingSub
   const issue = textOf(invocation, 'issue');
   const reach = textOf(invocation, 'reach');
   const parsed = FindingsRequestSchema.safeParse({
+    sha,
     findings: [
       {
         lens,
@@ -200,6 +217,30 @@ export function buildRoundVerbs(client: PluginClient, io: TerminalIo): Record<Ro
       }
     };
   const verbs: Record<RoundVerb, VerbHandler> = {
+    'round rule': async invocation => {
+      const task = taskOf(invocation);
+      const issue = invocation.args[1];
+      if (task === undefined || issue === undefined || issue === '')
+        return usage('name the task and the issue (for example: fy round rule F12 iss-4 --reason "...")');
+      const reason = textOf(invocation, 'reason');
+      if (reason === undefined) return usage('--reason is required: why it does not block');
+      const given = [];
+      for (const pair of listOf(invocation, 'evidence')) {
+        const piece = evidenceOf(pair);
+        if (piece === undefined)
+          return usage(`--evidence wants kind:detail with a kind of ${EVIDENCE_KINDS.join(', ')}, not "${pair}"`);
+        given.push(piece);
+      }
+      const ruling = RulingSchema.parse(
+        await client.call('POST /v1/rounds/:task/rule', {
+          params: { task },
+          body: { issue, reason, ...(given.length === 0 ? {} : { given }) },
+          headers: headers(),
+        }),
+      );
+      io.out(has(invocation, 'json') ? JSON.stringify(ruling) : renderRuling(ruling));
+      return OK;
+    },
     'round show': async invocation => {
       const task = taskOf(invocation);
       if (task === undefined) return usage('name the task (for example F12)');
@@ -227,10 +268,18 @@ export function buildRoundVerbs(client: PluginClient, io: TerminalIo): Record<Ro
       if (has(invocation, 'ready') === has(invocation, 'blocked')) return usage('choose --ready or --blocked');
       const sha = textOf(invocation, 'sha');
       if (sha === undefined) return usage('--sha is required: the full commit you reviewed');
+      const addresses = [
+        ...idsOf(listOf(invocation, 'resolved'), 'resolved'),
+        ...idsOf(listOf(invocation, 'not-reproduced'), 'not-reproduced'),
+      ];
       const answer = VerdictAnswerSchema.parse(
         await client.call('POST /v1/rounds/:task/verdict', {
           params: { task },
-          body: { verdict: has(invocation, 'ready') ? 'ready' : 'blocked', sha },
+          body: {
+            verdict: has(invocation, 'ready') ? 'ready' : 'blocked',
+            sha,
+            ...(addresses.length === 0 ? {} : { addresses }),
+          },
           headers: headers(),
         }),
       );
@@ -239,6 +288,7 @@ export function buildRoundVerbs(client: PluginClient, io: TerminalIo): Record<Ro
     },
   };
   return {
+    'round rule': guarded(verbs['round rule']),
     'round show': guarded(verbs['round show']),
     'round finding': guarded(verbs['round finding']),
     'round verdict': guarded(verbs['round verdict']),

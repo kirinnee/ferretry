@@ -20,7 +20,17 @@ import {
   type RootHandle,
   type RootOpenedBytes,
 } from '@ferretry/kernel/contract';
-import { err, ok, seconds, type Instant, type JsonValue, type Result } from '@ferretry/std';
+import {
+  err,
+  ok,
+  type ReplyRecord,
+  type ReplyTurn,
+  replyTurnOf,
+  seconds,
+  type Instant,
+  type JsonValue,
+  type Result,
+} from '@ferretry/std';
 import { CODEX_ROLLOUTS, type CodexRolloutBinding as Binding } from '../../contract/index.ts';
 import { cutRollout, rolloutName } from '../lib/fork.ts';
 import { CodexTranscriptParser } from '../lib/transcript/codex.ts';
@@ -56,6 +66,10 @@ const PROOF_REUSE_MS = 5_000;
 /** How much of the end of a rollout one tail read takes: a turn's records are near the end. */
 const TAIL_READ_BYTES = 512 * 1024;
 const decoder = new TextDecoder();
+/** How much of a reply's front a turn's newest reply keeps, masked: only its first sixty letters and digits are ever compared. */
+const REPLY_FRONT_CHARS = 400;
+/** How long a ferret's turn summary may sit unread before it is forgotten (it is also dropped the moment the stamp moves). */
+const TURN_KEEP_MS = 60_000;
 /**
  * The scope's `textAsync` when it has one (sliced by work, the event loop handed a turn between slices), else its `text`.
  * A rollout's strings reach hundreds of KiB (a tool output, a failure message), and the synchronous `text` cannot hand the
@@ -525,6 +539,7 @@ export class CodexRollouts {
   /** Drops what was proved about this ferret (a relaunch, a stop): the next read proves it afresh. */
   forget(ferret: FerretId): void {
     this.#proved.forget(ferret);
+    this.#turns.forget(ferret);
   }
 
   /**
@@ -704,6 +719,51 @@ export class CodexRollouts {
     // larger than it, or only bookkeeping follows the cut one): a turn at work, never "no records", so one idle-looking
     // frame cannot end it. The window is never widened.
     return { kind: 'read', records: markCutWindow(records, partial).slice(-limit) };
+  };
+
+  /** The turn summary each ferret's rollout last gave, with the stamp (file, size, mtime) it was read at. */
+  readonly #turns = new ProofCache<FerretId, { readonly stamp: string; readonly turn: ReplyTurn | undefined }>(
+    TURN_KEEP_MS,
+  );
+
+  /**
+   * Where the ferret's newest turn stands in its rollout (`docs/reply-streaming.md`): the instant the turn started, how many
+   * agent messages with words it holds, and the front of the newest one, MASKED. Read from the END of the file and only
+   * when the stamp moved, so asking every 150 ms while a reply streams costs one stat. `undefined`: no rollout is proved, it
+   * cannot be read, or its newest window holds no turn start.
+   */
+  readonly replyTurn = async (ferret: FerretId): Promise<ReplyTurn | undefined> => {
+    // A rollout that cannot be read is a throw, which `Harness.replyDraft` reads as "no draft".
+    const found = await this.proved(ferret, true);
+    if (found === undefined) return undefined;
+    const stamp = `${found.rollout.file}|${found.rollout.size}|${found.rollout.modified}`;
+    const nowMs = Date.parse(this.kernel.clock.now());
+    const kept = this.#turns.fresh(ferret, nowMs);
+    if (kept?.stamp === stamp) return kept.turn;
+    const read = await found.root.readTail(found.rollout.file, TAIL_READ_BYTES);
+    const lines = decoder.decode(read.bytes).split('\n');
+    if (read.size > read.bytes.length) lines.shift();
+    lines.pop();
+    const records: ReplyRecord[] = this.#eventsOf(lines, found.rollout, 1).flatMap(event => {
+      const at = event.timestamp ?? found.rollout.modified;
+      if (event.kind === 'turn' && event.state === 'started') return [{ at, role: 'user', text: 'turn' }];
+      return event.kind === 'message' && event.role === 'assistant'
+        ? [{ at, role: 'assistant', text: event.text }]
+        : [];
+    });
+    const summary = replyTurnOf(records);
+    const newest = summary?.newest;
+    const turn =
+      summary === undefined || newest === undefined
+        ? summary
+        : {
+            ...summary,
+            newest: await this.kernel.redaction.read(async scope =>
+              maskText(scope, newest.slice(0, REPLY_FRONT_CHARS)),
+            ),
+          };
+    this.#turns.remember(ferret, { stamp, turn }, nowMs);
+    return turn;
   };
 
   /** The events of complete rollout lines; `firstLine` is the 1-based number of `lines[0]` in the file. */

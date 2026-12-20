@@ -203,6 +203,11 @@ const ONE_LINE_REPLY = [
   'I looked at the login redirect and found the bug. The session cookie was written after the redirect, so the page never saw it. I moved the write before the redirect, and the tests pass now.',
 ] as const;
 
+/** KWS spike: a one-line reply that says no, cancel, pause, stop and wait itself. */
+const ONE_LINE_NO_REPLY = [
+  'No, the cookie was not the bug. Cancel that thought and pause here: no change was needed, so I did not stop the server or wait for it, and no test failed.',
+] as const;
+
 /** {@link STOP_WORDS_REPLY} as ONE line: its "stop" and "wait" are in its first 6 s. */
 const ONE_LINE_STOP_WORDS_REPLY = [STOP_WORDS_REPLY.slice(1).join(' ')] as const;
 
@@ -237,6 +242,11 @@ export const CELLS: readonly Cell[] = [
       { id: `${tag}-stop@5.5s`, words: 'Stop.', atS: 5.5, reply: ONE_LINE_REPLY, load },
       { id: `${tag}-sw-stop@9s`, words: 'Stop.', atS: 9, reply: ONE_LINE_STOP_WORDS_REPLY, load },
       { id: `${tag}-sw-echo`, reply: ONE_LINE_STOP_WORDS_REPLY, load },
+      { id: `${tag}-wait@5.5s`, words: 'Wait.', atS: 5.5, reply: ONE_LINE_REPLY, load },
+      { id: `${tag}-hold@5.5s`, words: 'Hold on.', atS: 5.5, reply: ONE_LINE_REPLY, load },
+      { id: `${tag}-no-echo`, reply: ONE_LINE_NO_REPLY, load },
+      { id: `${tag}-echo`, reply: ONE_LINE_REPLY, load },
+      { id: `${tag}-music@5.5s`, words: '#music', atS: 5.5, reply: ONE_LINE_REPLY, load },
     ];
   }),
 ];

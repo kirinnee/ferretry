@@ -1,0 +1,419 @@
+/** The adapters' edges that a booted daemon does not reach: the config writer's other answers, a package store that was tampered with, and a package folder on a real disk. */
+import { afterEach, describe, expect, test } from 'bun:test';
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { ConfigWriteOutcome, StateFileDef } from '@ferretry/kernel/contract';
+import { DiskPackageFolder } from '../../cli/adapters/disk-package-folder.ts';
+import { TOOLS_PACKAGES_STATE, TOOLS_SKILLS_STATE } from '../../contract/index.ts';
+import { ConfigInstallFiles } from '../../daemon/adapters/config-install-files.ts';
+import { lockedReference, MAX_CONCURRENT_BUILDS, NixPrograms } from '../../daemon/adapters/nix-programs.ts';
+import { RootShimFolders } from '../../daemon/adapters/root-shims.ts';
+import { StatePackageFiles } from '../../daemon/adapters/state-package-files.ts';
+import { ToolsRefused } from '../../daemon/lib/ports.ts';
+import { manifest, skill } from '../unit/support.ts';
+
+const watchers: (() => void)[] = [];
+const configWith = (outcome: ConfigWriteOutcome) =>
+  new ConfigInstallFiles({
+    collection: () => new Map(),
+    etag: async () => 'absent',
+    fileState: (_def: unknown, name?: string) =>
+      name === 'held-one'
+        ? { state: 'held' as const, inEffect: true, sentences: [] }
+        : { state: 'valid' as const, inEffect: true, sentences: [] },
+    writeAsCaller: async () => outcome,
+    remove: async () => outcome,
+    watch: (_def: unknown, listener: () => void) => {
+      watchers.push(listener);
+      return () => void watchers.splice(watchers.indexOf(listener), 1);
+    },
+  });
+
+describe('the install files through the config writer', () => {
+  test('a write the kernel did not put into effect is a sentence with a status, never a value', async () => {
+    const refusal = async (
+      outcome: ConfigWriteOutcome,
+      file: Parameters<ConfigInstallFiles['write']>[1] = { tools: {} },
+    ) =>
+      (await configWith(outcome)
+        .write('p', file, 'absent')
+        .catch((error: unknown) => error)) as ToolsRefused;
+    expect(await refusal({ kind: 'conflict' })).toMatchObject({
+      status: 409,
+      message: expect.stringContaining('changed while this ran'),
+    });
+    expect(
+      await refusal({ kind: 'refused', reason: 'schema', issues: [{ path: 'tools.aws', message: 'is not usable' }] }),
+    ).toMatchObject({
+      status: 400,
+      message: expect.stringContaining('tools.aws is not usable'),
+    });
+    expect((await refusal({ kind: 'refused', reason: 'yaml', issues: [] }, undefined)).message).toBe(
+      'the project’s tools file was refused',
+    );
+    const written = configWith({ kind: 'written', etag: 'e', loosened: [] });
+    expect(await written.write('p', { tools: {} }, 'absent')).toEqual({ kind: 'written' });
+    expect(await written.write('p', undefined, 'e')).toEqual({ kind: 'written' });
+    expect(written.held('p')).toBe(false);
+    expect(written.held('held-one')).toBe(true);
+    expect(await configWith({ kind: 'conflict' }).etag('p')).toBe('absent');
+    // A change of a project's file reaches a listener until it is cancelled.
+    const heard: number[] = [];
+    const stop = written.onChange(() => void heard.push(1));
+    for (const listener of [...watchers]) listener();
+    stop();
+    for (const listener of [...watchers]) listener();
+    expect(heard).toHaveLength(1);
+  });
+
+  test('a write the kernel holds for the owner is an answer that says so, for a write and for a removal', async () => {
+    const held = configWith({ kind: 'held', etag: 'e', id: 'h', sentences: ['names a secret'] });
+    for (const file of [{ tools: {} }, undefined])
+      expect(await held.write('p', file, 'absent')).toEqual({
+        kind: 'held',
+        sentence: 'the change waits for the owner to confirm it (names a secret)',
+      });
+    expect(configWith({ kind: 'conflict' }).all().size).toBe(0);
+  });
+});
+
+/** A state folder in memory: names are `<state>/<name>`, folders exist while a file lies under them. */
+function memoryState() {
+  const files = new Map<string, string>();
+  const key = (def: StateFileDef, name: string): string => `${def.name}/${name}`;
+  return {
+    files,
+    port: {
+      read: async (def: StateFileDef, name?: string) => ({
+        ok: true as const,
+        value: files.get(key(def, name as string)),
+      }),
+      write: async (def: StateFileDef, value: string, name?: string) => void files.set(key(def, name as string), value),
+      remove: async (def: StateFileDef, name?: string) => void files.delete(key(def, name as string)),
+      list: async (def: StateFileDef) => [
+        ...new Set(
+          [...files.keys()].filter(path => path.startsWith(`${def.name}/`)).map(path => path.split('/')[1] as string),
+        ),
+        'Not_A_Tool',
+      ],
+      stat: async (def: StateFileDef, name: string) =>
+        [...files.keys()].some(path => path.startsWith(`${def.name}/${name}/`))
+          ? { kind: 'directory' as const, modifiedMs: 0 }
+          : undefined,
+      removeEmptyDirectory: async () => {},
+    },
+  };
+}
+
+describe('the package store', () => {
+  const build = () => {
+    const state = memoryState();
+    const shared: string[] = [];
+    const store = new StatePackageFiles(
+      state.port as never,
+      {
+        share: async (request: { name: string }) => {
+          shared.push(request.name);
+          return { shared: request.name } as never;
+        },
+      } as never,
+    );
+    return { state, store, shared };
+  };
+
+  test('a stored package reads back, lists, shares its skill and goes away whole', async () => {
+    const { state, store, shared } = build();
+    await store.put(manifest(), skill());
+    expect(await store.read('aws')).toMatchObject({ package: { name: 'aws' }, skillFiles: 2 });
+    expect(await store.list()).toEqual(['aws']);
+    expect(await store.tree('aws')).toEqual({ shared: 'aws' } as never);
+    expect(shared).toEqual(['aws']);
+    await store.remove('aws');
+    expect(await store.read('aws')).toBeUndefined();
+    expect(await store.tree('aws')).toBeUndefined();
+    expect([...state.files.keys()]).toEqual([]);
+    expect(await store.read('Not_A_Tool')).toBeUndefined();
+    expect(await store.tree('Not_A_Tool')).toBeUndefined();
+    await store.remove('Not_A_Tool');
+  });
+
+  test('the stored skill reads back file by file, and a file that is gone or a name that is no tool reads as nothing', async () => {
+    const { state, store } = build();
+    await store.put(manifest(), skill());
+    expect(await store.skill('aws')).toEqual(skill());
+    state.files.delete(`${TOOLS_SKILLS_STATE.name}/aws/references/profiles.md`);
+    expect(await store.skill('aws')).toEqual(skill().slice(0, 1));
+    expect(await store.skill('Not_A_Tool')).toEqual([]);
+    state.port.read = (async () => {
+      throw new Error('io');
+    }) as never;
+    expect(await store.skill('aws')).toEqual([]);
+  });
+
+  test('a manifest that was damaged, renamed, or written by hand reads as nothing', async () => {
+    const { state, store } = build();
+    await store.put(manifest(), skill());
+    state.files.set(`${TOOLS_PACKAGES_STATE.name}/aws/package.json`, '{ not json');
+    expect(await store.read('aws')).toBeUndefined();
+    state.files.set(`${TOOLS_PACKAGES_STATE.name}/aws/package.json`, JSON.stringify(manifest({ name: 'other' })));
+    expect(await store.read('aws')).toBeUndefined();
+    state.files.delete(`${TOOLS_PACKAGES_STATE.name}/aws/package.json`);
+    expect(await store.read('aws')).toBeUndefined();
+    state.files.set(`${TOOLS_PACKAGES_STATE.name}/aws/package.json`, JSON.stringify(manifest()));
+    state.files.set(`${TOOLS_PACKAGES_STATE.name}/aws/files.json`, '{"not":"a list"}');
+    expect(await store.read('aws')).toMatchObject({ skillFiles: 0 });
+  });
+
+  test('a package that cannot read its state at all reads as nothing, and a binary file reads as text', async () => {
+    const { state, store } = build();
+    state.port.read = async () => {
+      throw new Error('io');
+    };
+    expect(await store.read('aws')).toBeUndefined();
+    state.port.read = (async () => ({ ok: false })) as never;
+    expect(await store.read('aws')).toBeUndefined();
+    state.port.read = (async () => ({
+      ok: true,
+      value: new TextEncoder().encode(JSON.stringify(manifest())),
+    })) as never;
+    expect(await store.read('aws')).toMatchObject({ package: { name: 'aws' } });
+    state.port.read = (async () => ({ ok: true, value: 7 })) as never;
+    expect(await store.read('aws')).toBeUndefined();
+    expect(TOOLS_SKILLS_STATE.name).toBe('skills');
+  });
+});
+
+const folders: string[] = [];
+afterEach(async () => {
+  for (const folder of folders.splice(0)) await rm(folder, { recursive: true, force: true });
+});
+const scratch = async () => {
+  const folder = await mkdtemp(join(tmpdir(), 'fy-tools-folder-'));
+  folders.push(folder);
+  return folder;
+};
+
+describe('a package folder on disk', () => {
+  test('files and folders are told apart, and the skill is read with its relative paths', async () => {
+    const root = await scratch();
+    await mkdir(join(root, 'skill/references'), { recursive: true });
+    await writeFile(join(root, 'tool.yaml'), 'name: aws\n');
+    await writeFile(join(root, 'skill/SKILL.md'), 'hello');
+    await writeFile(join(root, 'skill/references/a.md'), 'a');
+    const disk = new DiskPackageFolder();
+    expect(await disk.isFolder(root)).toBe(true);
+    expect(await disk.isFolder(join(root, 'tool.yaml'))).toBe(false);
+    expect(await disk.isFolder(join(root, 'missing'))).toBe(false);
+    expect(await disk.text(join(root, 'tool.yaml'))).toBe('name: aws\n');
+    expect(await disk.text(join(root, 'skill'))).toBeUndefined();
+    expect(await disk.text(join(root, 'missing'))).toBeUndefined();
+    expect(await disk.files(join(root, 'skill'))).toEqual({
+      files: [
+        { path: 'SKILL.md', content: 'hello' },
+        { path: 'references/a.md', content: 'a' },
+      ],
+    });
+  });
+
+  test('hidden files and folders are left out of a skill, never named', async () => {
+    const root = await scratch();
+    await mkdir(join(root, '.git'), { recursive: true });
+    await writeFile(join(root, '.git/config'), 'x');
+    await writeFile(join(root, '.DS_Store'), 'x');
+    await writeFile(join(root, 'SKILL.md'), 'hello');
+    expect(await new DiskPackageFolder().files(root)).toEqual({ files: [{ path: 'SKILL.md', content: 'hello' }] });
+  });
+
+  test('a link, a file too large, a folder too deep, too many files and a folder that cannot be read are refused by name', async () => {
+    const root = await scratch();
+    const disk = new DiskPackageFolder();
+    await writeFile(join(root, 'real.md'), 'x');
+    await symlink(join(root, 'real.md'), join(root, 'link.md'));
+    expect(await disk.files(root)).toEqual({ refused: 'link.md is a link, and a skill holds plain files only' });
+
+    const big = await scratch();
+    await writeFile(join(big, 'SKILL.md'), 'x'.repeat(129 * 1024));
+    expect(await disk.files(big)).toEqual({ refused: 'SKILL.md makes the skill larger than a skill may be' });
+
+    const deep = await scratch();
+    await mkdir(join(deep, 'a/b/c/d/e/f/g/h/i'), { recursive: true });
+    expect(await disk.files(deep)).toEqual({ refused: 'a/b/c/d/e/f/g/h/i is nested too deep for a skill' });
+
+    const many = await scratch();
+    for (let index = 0; index < 101; index += 1) await writeFile(join(many, `f${String(index)}.md`), 'x');
+    expect(await disk.files(many)).toEqual({ refused: 'the skill holds more than 100 files' });
+
+    expect(await disk.files(join(root, 'missing'))).toEqual({ refused: `${join(root, 'missing')} cannot be read` });
+    const sum = await scratch();
+    for (let index = 0; index < 9; index += 1)
+      await writeFile(join(sum, `f${String(index)}.md`), 'x'.repeat(120 * 1024));
+    expect(await disk.files(sum)).toEqual({ refused: 'f8.md makes the skill larger than a skill may be' });
+  });
+});
+
+describe('a folder entry that is neither a file nor a folder', () => {
+  test('a named pipe is refused by name', async () => {
+    const root = await scratch();
+    await Bun.spawn(['mkfifo', join(root, 'pipe')]).exited;
+    expect(await new DiskPackageFolder().files(root)).toEqual({ refused: 'pipe is not a plain file' });
+  });
+});
+
+describe('the nix programs: a pinned build in the background, remembered, never a search', () => {
+  const FLAKE = { ref: 'github:example/aws-login', lock: `sha256-${'B'.repeat(43)}=` };
+  type Answer = { exitCode: number; stdout: string; stderr: string } | 'throw';
+  /** A fake spawn: each build takes the next answer, and waits for `release()` of its own when `slow`. */
+  const spawnOf = (answers: Answer[], slow = false) => {
+    const calls: { program: string; args: readonly string[] }[] = [];
+    const gates: (() => void)[] = [];
+    return {
+      calls,
+      release: () => gates.shift()?.(),
+      spawn: {
+        run: async (program: string, args: readonly string[]) => {
+          calls.push({ program, args });
+          if (slow) await new Promise<void>(resolve => gates.push(resolve));
+          const next = answers.shift() ?? { exitCode: 1, stdout: '', stderr: '' };
+          if (next === 'throw') throw new Error('ENOENT');
+          return { ...next, signal: null };
+        },
+      },
+    };
+  };
+  const settle = async () => await new Promise(resolve => setTimeout(resolve, 5));
+
+  test('the hash goes in the query BEFORE the #attribute (after it nix reads it as part of the attribute name); an existing query gets &', () => {
+    const hash = `sha256-${'B'.repeat(43)}%3D`;
+    expect(lockedReference('github:o/r', FLAKE.lock)).toBe(`github:o/r?narHash=${hash}`);
+    expect(lockedReference('git+https://h/r?ref=main', FLAKE.lock)).toContain('?ref=main&narHash=');
+    expect(lockedReference('github:NixOS/nixpkgs/0123abcd#awscli2', FLAKE.lock)).toBe(
+      `github:NixOS/nixpkgs/0123abcd?narHash=${hash}#awscli2`,
+    );
+    expect(lockedReference('git+https://h/r?ref=main#pkgs.jq', FLAKE.lock)).toBe(
+      `git+https://h/r?ref=main&narHash=${hash}#pkgs.jq`,
+    );
+  });
+
+  test('a run asked for before the build ends is told it is building; once it ends the program is in the built folder, and nothing builds twice', async () => {
+    const { calls, spawn, release } = spawnOf(
+      [{ exitCode: 0, stdout: 'warning\n/nix/store/abc-aws\n', stderr: '' }],
+      true,
+    );
+    const programs = new NixPrograms(spawn as never);
+    programs.prepare(FLAKE);
+    programs.prepare(FLAKE);
+    expect(programs.locate(FLAKE, 'aws')).toEqual({ ok: false, state: 'building' });
+    await settle();
+    expect(programs.locate(FLAKE, 'aws')).toEqual({ ok: false, state: 'building' });
+    release();
+    await settle();
+    expect(programs.locate(FLAKE, 'aws')).toEqual({ ok: true, path: '/nix/store/abc-aws/bin/aws' });
+    expect(programs.locate(FLAKE, 'aws-time-left')).toEqual({ ok: true, path: '/nix/store/abc-aws/bin/aws-time-left' });
+    programs.prepare(FLAKE);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.program).toBe('nix');
+    expect(calls[0]?.args.slice(0, 3)).toEqual(['build', '--no-link', '--print-out-paths']);
+    expect(calls[0]?.args.join(' ')).not.toContain('search');
+  });
+
+  test('a flake nobody prepared starts building at the first ask, and the ask is answered at once', async () => {
+    const { calls, spawn } = spawnOf([{ exitCode: 0, stdout: '/nix/store/late\n', stderr: '' }]);
+    const programs = new NixPrograms(spawn as never);
+    expect(programs.locate(FLAKE, 'aws')).toEqual({ ok: false, state: 'building' });
+    await settle();
+    expect(programs.locate(FLAKE, 'aws')).toEqual({ ok: true, path: '/nix/store/late/bin/aws' });
+    expect(calls).toHaveLength(1);
+  });
+
+  test('a build that fails says what nix said (cut short) once, is started again, and no nix at all says so', async () => {
+    const { calls, spawn } = spawnOf([
+      { exitCode: 1, stdout: '', stderr: `first line\n${'e'.repeat(500)}` },
+      { exitCode: 0, stdout: '', stderr: '' },
+      { exitCode: 1, stdout: '', stderr: '' },
+      'throw',
+      { exitCode: 0, stdout: '/nix/store/ok\n', stderr: '' },
+    ]);
+    const programs = new NixPrograms(spawn as never);
+    const said = async () => {
+      await settle();
+      const found = programs.locate(FLAKE, 'aws');
+      return found.ok || found.state === 'building' ? '' : found.sentence;
+    };
+    programs.prepare(FLAKE);
+    const first = await said();
+    expect(first.startsWith('its flake did not build (nix said: eeee')).toBe(true);
+    expect(first.length < 400).toBe(true);
+    // Told once; the retry is already running, so the next ask is "building", then the next failure (exit 0, no path printed).
+    expect(programs.locate(FLAKE, 'aws')).toEqual({ ok: false, state: 'building' });
+    expect(await said()).toBe('its flake did not build');
+    expect(await said()).toBe('its flake did not build');
+    expect(await said()).toContain('Tools need Nix');
+    // A prepare of a failed flake starts it again too.
+    programs.prepare(FLAKE);
+    await settle();
+    expect(programs.locate(FLAKE, 'aws')).toEqual({ ok: true, path: '/nix/store/ok/bin/aws' });
+    expect(calls).toHaveLength(5);
+  });
+
+  test('a forgotten path is built again, and a build that ends after its flake was forgotten and started again changes nothing', async () => {
+    const { calls, spawn, release } = spawnOf(
+      [
+        { exitCode: 0, stdout: '/nix/store/old\n', stderr: '' },
+        { exitCode: 0, stdout: '/nix/store/new\n', stderr: '' },
+      ],
+      true,
+    );
+    const programs = new NixPrograms(spawn as never);
+    programs.prepare(FLAKE);
+    programs.forget(FLAKE);
+    programs.prepare(FLAKE);
+    expect(calls).toHaveLength(2);
+    release();
+    await settle();
+    // The first build's answer belongs to a flake nobody holds any more: still building the second.
+    expect(programs.locate(FLAKE, 'aws')).toEqual({ ok: false, state: 'building' });
+    release();
+    await settle();
+    expect(programs.locate(FLAKE, 'aws')).toEqual({ ok: true, path: '/nix/store/new/bin/aws' });
+    programs.forget(FLAKE);
+    expect(programs.locate(FLAKE, 'aws')).toEqual({ ok: false, state: 'building' });
+  });
+
+  test('at most three builds run at once: a fourth waits for a place, one build per flake still, and a waiting flake that was forgotten is never built', async () => {
+    const ok = (n: number) => ({ exitCode: 0, stdout: `/nix/store/p${n}\n`, stderr: '' });
+    const { calls, spawn, release } = spawnOf([ok(1), ok(2), ok(3), ok(4), ok(5)], true);
+    const programs = new NixPrograms(spawn as never);
+    const flakes = [1, 2, 3, 4, 5].map(n => ({ ref: `github:example/tool${n}`, lock: FLAKE.lock }));
+    for (const flake of flakes) programs.prepare(flake);
+    programs.prepare(flakes[3] as never);
+    expect(calls).toHaveLength(MAX_CONCURRENT_BUILDS);
+    expect(MAX_CONCURRENT_BUILDS).toBe(3);
+    // The waiting ones answer "building" like the running ones.
+    expect(programs.locate(flakes[3] as never, 'x')).toEqual({ ok: false, state: 'building' });
+    // The fifth is forgotten while it waits: it is never built.
+    programs.forget(flakes[4] as never);
+    release();
+    await settle();
+    expect(calls).toHaveLength(4);
+    expect(calls[3]?.args.join(' ')).toContain('tool4');
+    expect(programs.locate(flakes[0] as never, 'x')).toEqual({ ok: true, path: '/nix/store/p1/bin/x' });
+    release();
+    release();
+    release();
+    await settle();
+    expect(calls).toHaveLength(4);
+    expect(programs.locate(flakes[3] as never, 'x')).toEqual({ ok: true, path: '/nix/store/p4/bin/x' });
+  });
+});
+
+describe('the wrapper folder: a refused place is a thrown sentence, never a write elsewhere', () => {
+  test('a folder the roots will not resolve refuses the publish before anything is written', async () => {
+    const roots = {
+      root: () => ({ resolve: () => ({ ok: false as const, error: 'outside' }) }),
+    };
+    await expect(new RootShimFolders(roots as never).publish('p', [{ name: 'aws', tool: 'aws' }])).rejects.toThrow(
+      'the wrapper folder cannot be used (outside)',
+    );
+  });
+});

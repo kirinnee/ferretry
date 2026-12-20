@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { PluginClient } from '@ferretry/kernel/manifest';
+import { type CauseRecord, CausesAnswerSchema } from '../../contract/causes.ts';
 import { z } from 'zod';
 import {
   type FerretLiveRead,
@@ -16,6 +17,7 @@ import {
   type RestartStatus,
   startFingerprintText,
 } from '../../contract/index.ts';
+import { EVENT_PAGE } from './events/ports.ts';
 import type { IRestartGateway } from './restart/ports.ts';
 import type { ListedFerret } from './session/display.ts';
 import type { PinnedView, ISessionPinGateway } from './session/pin-agent.ts';
@@ -46,6 +48,8 @@ export const FERRET_ROUTES = {
   get: 'GET /v1/ferrets/:ferretId',
   events: 'GET /v1/ferrets/:ferretId/events',
   live: 'GET /v1/ferrets/:ferretId/live',
+  /** Who started, stopped and revived a ferret and why. */
+  causes: 'GET /v1/ferrets/:ferretId/causes',
   start: 'POST /v1/ferrets',
   recoverStart: 'GET /v1/ferrets/by-request/:requestId',
   stop: 'POST /v1/ferrets/:ferretId/stop',
@@ -61,8 +65,6 @@ export const FERRET_ROUTES = {
   cancelRestarts: 'DELETE /v1/restarts',
 } as const;
 
-/** The most events one journal page holds (the daemon's own bound). */
-const EVENT_PAGE = 1_000;
 const ListedSchema = FerretSummarySchema.array();
 const LastScreenSchema = z.object({ screen: z.string() });
 const at = (reference: string) => ({ params: { ferretId: reference } });
@@ -161,17 +163,22 @@ export class ClientSessionApi
     const events: FyEvent[] = [];
     let cursor = after;
     for (;;) {
-      const call = this.client.call<unknown>(FERRET_ROUTES.events, {
-        ...at(reference),
-        query: { after: String(cursor), limit: String(EVENT_PAGE) },
-        quiet: true,
-      });
-      const page = FyEventListSchema.parse(signal === undefined ? await call : await abandonOnAbort(call, signal));
+      const page = await this.eventsPage(reference, cursor, EVENT_PAGE, signal);
       events.push(...page);
       const last = page.at(-1);
       if (last === undefined || page.length < EVENT_PAGE) return events;
       cursor = last.sequence;
     }
+  }
+
+  /** ONE page of the journal: the events after sequence `after`, at most `limit` (the daemon holds a page to 1,000). */
+  async eventsPage(reference: string, after: number, limit: number, signal?: AbortSignal): Promise<readonly FyEvent[]> {
+    const call = this.client.call<unknown>(FERRET_ROUTES.events, {
+      ...at(reference),
+      query: { after: String(after), limit: String(limit) },
+      quiet: true,
+    });
+    return FyEventListSchema.parse(signal === undefined ? await call : await abandonOnAbort(call, signal));
   }
 
   /**
@@ -184,6 +191,15 @@ export class ClientSessionApi
       .catch(() => undefined);
     const parsed = LastScreenSchema.safeParse(answer);
     return parsed.success ? parsed.data.screen : undefined;
+  }
+
+  /** The ferret's latest causes, or `undefined` when the daemon cannot say: a detail line is never a failure. */
+  async causes(reference: string): Promise<readonly CauseRecord[] | undefined> {
+    const answer = await this.client
+      .call<unknown>(FERRET_ROUTES.causes, { ...at(reference), quiet: true })
+      .catch(() => undefined);
+    const parsed = CausesAnswerSchema.safeParse(answer);
+    return parsed.success ? parsed.data.causes : undefined;
   }
 
   /** The ferret's turns and context fill, or `undefined` when the daemon cannot say: a detail line is never a failure. */

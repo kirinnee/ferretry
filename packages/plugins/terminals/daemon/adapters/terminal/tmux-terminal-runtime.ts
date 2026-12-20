@@ -61,6 +61,14 @@ export interface TerminalLimiter {
   command(sessionId: string, command: readonly string[], kind: { readonly terminal: true }): Promise<readonly string[]>;
 }
 
+/**
+ * What a process an AGENT starts must also carry (today: the machine proxy's environment while the owner's switch routes
+ * ferrets). Asked afresh at every open, only for an agent-opened terminal or job: the owner's own shell is the person's,
+ * and the switch's scope is `ferrets`. It rejects when the launch cannot be routed; the open then fails, never starting a
+ * shell around the proxy.
+ */
+export type AgentEnvironment = () => Promise<Readonly<Record<string, string>>>;
+
 /** tmux-backed independent shell terminals over the daemon's injected private socket. */
 export class TmuxTerminalRuntime implements TerminalRuntimePort {
   private readonly knownSessions = new Map<string, readonly (number | undefined)[]>();
@@ -81,6 +89,8 @@ export class TmuxTerminalRuntime implements TerminalRuntimePort {
      * whoever opened it. Each entry is passed as `new-session -e NAME=value`: argv, never a shell string.
      */
     private readonly environment: () => Readonly<Record<string, string>> = () => ({}),
+    /** Added over {@link environment} for a terminal an AGENT opened, and for no other (see {@link AgentEnvironment}). */
+    private readonly agentEnvironment: AgentEnvironment = async () => ({}),
   ) {}
 
   /** Destructive evidence: never turn an unreachable (possibly moved) socket into an empty server. */
@@ -145,6 +155,8 @@ export class TmuxTerminalRuntime implements TerminalRuntimePort {
       '#{window_height}',
       '#{pane_id}',
       '#{pane_pid}',
+      '#{pane_current_command}',
+      '#{pane_dead}',
     ].join(SEPARATOR);
     const result = await this.tmux.execute(['list-sessions', '-F', format]);
     if (result.code !== 0) {
@@ -169,6 +181,8 @@ export class TmuxTerminalRuntime implements TerminalRuntimePort {
         rows = '',
         paneId = '',
         panePid = '',
+        command = '',
+        dead = '',
       ] = line.split(SEPARATOR);
       const parsedCreatedAtMs = Date.parse(created);
       // An unreadable or unwritten opener contributes no key at all, so the view
@@ -201,8 +215,18 @@ export class TmuxTerminalRuntime implements TerminalRuntimePort {
         ...(opener === undefined ? {} : { openedBy: opener }),
         ...(name === '' ? {} : { name }),
         ...(/^%(?:0|[1-9][0-9]*)$/u.test(paneId) ? { paneId } : {}),
+        ...(command === '' ? {} : { foreground: command }),
       };
       if (!tmuxSession.startsWith('fy-webterm-') || !isRecordId(id) || !ownerId || !root.startsWith('/')) continue;
+      if (dead === '1') {
+        // A shell that exited while tmux kept its pane (`remain-on-exit`) is an ended terminal, not a running one —
+        // and tmux would keep that dead session forever, so it is killed here, where it is first noticed: a close
+        // or a clear can no longer find it once it is not listed. A kill tmux refuses is retried by the next listing.
+        const killed = await this.tmux.execute(['kill-session', '-t', tmuxSession]).catch(() => undefined);
+        if (killed?.code === 0 || /can't find session/iu.test(killed?.stderr ?? ''))
+          this.knownSessions.delete(tmuxSession);
+        continue;
+      }
       const pid = Number(panePid);
       this.knownSessions.set(tmuxSession, [
         ...new Set([
@@ -224,6 +248,10 @@ export class TmuxTerminalRuntime implements TerminalRuntimePort {
       input.openedBy?.by === 'agent' && this.limits !== undefined
         ? await this.limits.command(input.openedBy.sessionId, [shell, '-l'], { terminal: true })
         : [shell, '-l'];
+    const environment = {
+      ...this.environment(),
+      ...(input.openedBy?.by === 'agent' ? await this.agentEnvironment() : {}),
+    };
     const result = await this.tmux.execute([
       'new-session',
       '-d',
@@ -238,7 +266,7 @@ export class TmuxTerminalRuntime implements TerminalRuntimePort {
       String(input.size.cols),
       '-y',
       String(input.size.rows),
-      ...Object.entries(this.environment()).flatMap(([name, value]) => ['-e', `${name}=${value}`]),
+      ...Object.entries(environment).flatMap(([name, value]) => ['-e', `${name}=${value}`]),
       ...argv,
       ';',
       'set-option',
@@ -355,9 +383,12 @@ export class TmuxTerminalRuntime implements TerminalRuntimePort {
       '-p',
       '-t',
       target,
-      '#{cursor_x}|#{cursor_y}|#{pane_width}|#{pane_height}|#{history_size}',
+      '#{cursor_x}|#{cursor_y}|#{pane_width}|#{pane_height}|#{history_size}|#{pane_dead}',
     ]);
     if (result.code !== 0) throw new TerminalRuntimeError('terminal no longer exists');
+    // The pane outlived its shell (tmux `remain-on-exit`): the capture still works, but the terminal is over.
+    const geometry = result.stdout.replace(/\n$/u, '').split('\n').at(-1) ?? '';
+    if (geometry.trim().split('|')[5] === '1') throw new TerminalRuntimeError('terminal no longer exists');
     return parseTerminalCapture(result.stdout);
   }
 
