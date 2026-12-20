@@ -61,6 +61,7 @@ import { builtInDialogRules, type DialogRuleProvision } from './dialog-rules-sou
 import type { DialogLearnAnswer, DialogLearnRequest, DialogRulesView } from '../contract/dialog-rules.ts';
 import {
   AUTO_MOVE_FAILED_REF,
+  type HostLoad,
   AutoMoveFailures,
   DIALOG_CLEAR_REF,
   DIALOG_PROPOSALS_REF,
@@ -97,6 +98,7 @@ import {
   type WardenReadScope,
   wardenTriggerEnabled,
 } from './lib/index.ts';
+import { hostLoad } from './host-load.ts';
 import { parseStoredWardenConfig, parseWardenConfigPatch } from './lib/config.ts';
 import { JevTriageGuard } from './lib/jev.ts';
 import type {
@@ -137,6 +139,8 @@ export interface WardenHost {
    * an interrupt are counted on it, never on the wall clock a person or NTP can move). Absent: `performance.now()`. A test lends one.
    */
   readonly monotonicMs?: () => number;
+  /** The host's load now (`hostLoad`): the sus thresholds stretch by it. Absent: the machine's own. A test lends a quiet one. */
+  readonly hostLoad?: () => HostLoad;
   /**
    * The built-in dialog rules each harness plugin provides, read now (`warden.dialog-rules.<harness>`): a harness that
    * provides none, or whose plugin is off, has none. Absent: no built-in rules at all.
@@ -690,6 +694,7 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
         // A monitor that has stopped seeing is ONE fault of this daemon, never one per ferret.
         monitorStalled: () => monitorOn() && liveness.stalled(),
         ladderStep: id => (monitorOn() ? liveness.ladderStep(id) : undefined),
+        hostLoad: host.hostLoad ?? hostLoad,
       },
       ladder: stuckLadder,
       spawner,
