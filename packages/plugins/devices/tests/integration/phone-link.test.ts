@@ -2,12 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import type { AuditDraft } from '@ferretry/core-gate/contract';
 import { device, ferret, owner, testHost } from '@ferretry/kernel/testing';
 import remotes from '@ferretry/plugin-remotes/daemon';
-import {
-  PHONE_REFUSALS,
-  PICTURE_CHUNK_HEADER_BYTES,
-  PhonesAnswerSchema,
-  TreeAnswerSchema,
-} from '../../contract/index.ts';
+import { PICTURE_CHUNK_HEADER_BYTES, PhonesAnswerSchema, TreeAnswerSchema } from '../../contract/index.ts';
 import devices from '../../daemon/index.ts';
 import { IPHONE, PIXEL, WORKER, linkWorker } from '../support/fake-worker.ts';
 
