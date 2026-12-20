@@ -235,6 +235,25 @@ describe('the person cutting the voice off (round 9)', () => {
     expect(spoken()).toEqual(['On it.', 'Give me about a minute.']);
   });
 
+  test('voice mode turned on mid-reply speaks nothing of the reply on screen (nor its plain text) at its end; the next NEW voice block is spoken once', async () => {
+    const r = rig();
+    const ask = person('u1');
+    const onScreen = ferret('Looking at the build.\n\n<voice>Old line.</voice>\n\nMore plain text.');
+    // The reply is under way with voice mode OFF; it is switched on in the middle of it.
+    mounted = await mount(r.tree({ rows: [person('u0'), ask, onScreen], turn: 'working', at: 1_000, active: false }));
+    await mounted.render(r.tree({ rows: [person('u0'), ask, onScreen], turn: 'working', at: 1_000 }));
+    // The turn ends: nothing of the old reply is said live, and the end-of-turn reading reads none of it either.
+    await mounted.render(r.tree({ rows: [person('u0'), ask, onScreen], turn: 'your-turn', at: 9_000 }));
+    await interact(() => new Promise(resolve => setTimeout(resolve, 700)));
+    expect(r.said).toHaveLength(0);
+    expect(r.synth.spoken).toHaveLength(0);
+    // The next new block is spoken, once.
+    const next = person('u2');
+    const fresh = ferret('<voice>New block.</voice>', 'a2');
+    await mounted.render(r.tree({ rows: [person('u0'), ask, onScreen, next, fresh], turn: 'working', at: 12_000 }));
+    expect(r.said.map(line => line.text)).toEqual(['New block.']);
+  });
+
   test('lines the turn before still held (Speak progress off) are said when the next message begins a new turn, never dropped', async () => {
     const r = rig({ speakProgress: false });
     mounted = await mount(r.tree(START));

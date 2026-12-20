@@ -13,6 +13,11 @@
  * A LINE IS KNOWN BY ITS ID: its row and its place in the row. Its words are not an identity (a result can open with the very
  * sentence a progress line said), so progress, playback and the end-of-turn reading all follow ids.
  *
+ * VOICE MODE SPEAKS ONLY THE `<voice>` BLOCKS THAT ARRIVE AFTER IT WAS TURNED ON (owner call 2026-12-20: "voice mode mid-reply shouldn't
+ * cause the old reply and onwards to speak"). What a silent look finds already on screen (the first look, or a copy the daemon has
+ * not confirmed) is HISTORY: its lines are never said live, and the end-of-turn reading never says them either, nor the plain text
+ * of a reply that was already under way (only the `<voice>` blocks that closed after the switch-on are owed from it).
+ *
  * `unsaid` answers one question for the end-of-turn reading: which of the reply's spoken lines were not said live? Each line
  * handed on is followed to what became of it: `played`, `hushed` (the tab went to the background) and `dropped` (outdated, or
  * the person cut in) are never read again, `failed` and `unplayed` (a piece
@@ -127,6 +132,12 @@ export function createReader(closedLines: ClosedLines, silencesTurn?: (message: 
   /** Per row: how many closed lines of it were already handled. */
   let consumed = new Map<string, number>();
   let seeded = false;
+  /** The reply rows a silent look found, and how many closed lines each held then: history, never said by anyone. */
+  const past = new Map<string, number>();
+  const isHistory = (id: string): boolean => {
+    const at = id.lastIndexOf('#');
+    return Number(id.slice(at + 1)) < (past.get(id.slice(0, at)) ?? 0);
+  };
   let turnKey: string | undefined;
   let linesThisTurn = 0;
   /** The person cut in on this turn: nothing more of it is said. */
@@ -177,6 +188,7 @@ export function createReader(closedLines: ClosedLines, silencesTurn?: (message: 
         const followed = rowKey(row);
         const from = consumed.get(followed) ?? 0;
         consumed.set(followed, Math.max(from, lines.length));
+        if (!wasSeeded) past.set(followed, Math.max(past.get(followed) ?? 0, lines.length));
         // A row from before the person's last message belongs to an earlier turn: it is never said now.
         if (silent || index < lastPerson || !visible || cutTurn) return;
         lines.slice(from).forEach((text, offset) => {
@@ -224,19 +236,23 @@ export function createReader(closedLines: ClosedLines, silencesTurn?: (message: 
       const lines = (pick.rows ?? []).flatMap(row =>
         closedLines(row.text, true).map((text, index) => ({ id: lineId(rowKey(row), index), text })),
       );
-      if (lines.length === 0) return pick.markdown;
-      const owed = lines.filter(line => !said.has(line.id));
+      // A reply that was already on screen when voice mode came on: its first lines are history, and its plain text is never read.
+      const underway = (pick.rows ?? []).some(row => past.has(rowKey(row)));
+      if (lines.length === 0) return underway ? '' : pick.markdown;
+      const owed = lines.filter(line => !said.has(line.id) && !isHistory(line.id));
       const pending = lines.filter(line => said.get(line.id) === 'pending').map(line => line.id);
       waiting = again !== undefined && pending.length > 0 ? { ids: new Set(pending), again } : undefined;
       if (owed.length === 0) return '';
       // What is handed to the reading is the reading's: a failure later must not hand it out a second time.
       for (const line of owed) said.set(line.id, 'played');
-      if (owed.length === lines.length) return pick.markdown;
+      // A reply that began after voice mode came on and had nothing said live is read whole, as before; one under way never is.
+      if (owed.length === lines.length && !underway) return pick.markdown;
       // A line's words may hold a literal tag (it was inline code): it goes back in a code span, so reading the lines again
       // neither ends a line early nor drops it (the words never hold a backtick: the grammar takes them out).
       return owed.map(line => `<voice>${line.text.replace(/<\/?voice>/gu, '`$&`')}</voice>`).join('\n\n');
     },
     reset() {
+      past.clear();
       consumed = new Map();
       seeded = false;
       turnKey = undefined;
