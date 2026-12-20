@@ -1,7 +1,14 @@
 import type { LineageStore } from '../lib/registry/lineage-store.ts';
 import type { CallContext, FerretId, RouteHandler, SocketAccept, StateFileDef } from '@ferretry/kernel/contract';
 import type { DaemonContext } from '@ferretry/kernel/manifest';
-import type { FerretIngestEvidence, FerretsApi, FerretSummary, FerretWaitFiles, Runner } from '../../contract/index.ts';
+import type {
+  FerretIngestEvidence,
+  FerretsApi,
+  FerretSummary,
+  FerretWaitFiles,
+  Runner,
+  RunnerLook,
+} from '../../contract/index.ts';
 import type manifest from '../../manifest.ts';
 import type { RunnerSessionGit } from '../adapters/session/filesystem/index.ts';
 import type { SessionFilesystem } from '../lib/session/filesystem/index.ts';
@@ -55,8 +62,8 @@ export interface FeatureContribution {
 export interface LateBindings {
   /** Brings a ferret's next turn-watch look forward (the turn-watch feature). */
   wakeTurnWatch?: (ferret: FerretId) => void;
-  /** Hands a pane look of the turn watch to that ferret's tail (the composition, which owns the tails). */
-  tailLook?: (ferret: FerretId, look: { readonly frame: string; readonly text: string }) => void;
+  /** Hands each pane look of the turn watch to that ferret's tail: the same look the turn uses, never a second capture (the composition, which owns the tails). */
+  tailLook?: (ferret: FerretId, look: RunnerLook) => void;
   /** Opens once the auto-resume boot pass has closed its recorder; the turn watch's vanished-pane observers wait on it. */
   bootPass?: BootPassGate;
   /** Gate revoked this linked host (the remote-machines feature). */
