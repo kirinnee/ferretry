@@ -93,7 +93,7 @@
 .fy-sbar__footer .kt-btn {
   flex: 1 1 auto;
   justify-content: center;
-  min-height: var(--control-h);
+  min-height: 44px;
 }
 .fy-sbar__empty {
   margin: 0;

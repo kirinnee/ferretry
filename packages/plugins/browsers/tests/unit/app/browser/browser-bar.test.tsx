@@ -65,7 +65,9 @@ describe('BrowserBar in a narrow dock', () => {
     expect(narrow).not.toMatch(/flex:\s*1 1 100%/u);
     expect(narrow).toMatch(/\[data-browser-bar-part='chip'\] button\s*\{[^}]*min-width:\s*0/u);
     // The 44px phone floor is lifted for this bar, down to the style's own control height.
-    expect(css).toMatch(/:root \.fy-browser-bar :is\(button, a\)\s*\{[^}]*min-height:\s*var\(--control-h-desktop\)/u);
+    expect(css).toMatch(
+      /:root \.fy-browser-bar :is\(button, a\),\s*:root \.fy-browser-bar input[^{]*\{[^}]*min-height:\s*var\(--control-h-desktop\)/u,
+    );
   });
 });
 

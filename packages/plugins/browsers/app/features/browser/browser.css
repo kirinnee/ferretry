@@ -290,9 +290,14 @@
   container-type: inline-size;
   container-name: fy-browser-bar;
 }
-:root .fy-browser-bar :is(button, a) {
+:root .fy-browser-bar :is(button, a),
+:root .fy-browser-bar input:not([type='checkbox']):not([type='radio']) {
   min-height: var(--control-h-desktop);
   min-width: var(--control-h-desktop);
+}
+/* `.kt-btn` sets its own height from `--control-h`, which is the 44px floor on a phone. */
+:root .fy-browser-bar .kt-btn {
+  height: var(--control-h-desktop);
 }
 @container fy-browser-bar (max-width: 440px) {
   .fy-browser-bar {
