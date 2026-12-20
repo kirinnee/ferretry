@@ -1,0 +1,2 @@
+kind	path	limit	expires	reason
+oversize	daemon/index.ts	160	2027-01-15	hot (6 of the last 80 merges): the loops composition root, one hook contribution per feature; Work E6 adds the board.work-dispatch taker beside board.round-roles; move each feature to its own file after 5.0
