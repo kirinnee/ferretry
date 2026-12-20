@@ -18,7 +18,7 @@ import { safeGithubUrl } from '../threads/place.ts';
 import { agoLabel, CI_ROW_WORDS } from './model.ts';
 
 /** The CI state a row shows, in the status vocabulary the CI pages use (so one icon means one thing everywhere). */
-const CI_STATUS: Readonly<Record<CiState, CiStatus | undefined>> = {
+export const CI_STATUS: Readonly<Record<CiState, CiStatus | undefined>> = {
   none: undefined,
   queued: 'queued',
   running: 'running',

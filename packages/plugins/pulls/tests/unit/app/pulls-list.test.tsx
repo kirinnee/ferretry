@@ -1,12 +1,13 @@
 import { describe, expect, it } from 'bun:test';
-import { ScreenHrefProvider } from '@ferretry/app';
+import { ScreenHrefProvider, useRouter } from '@ferretry/app';
+import { type ReactNode, useState } from 'react';
 import { interact, type Mounted, mount, must, RouterProvider, settleUntil } from '@ferretry/app/testing';
 import type { ListClient } from '../../../app/features/list/api.ts';
 import { EVENT_ORDER } from '../../../app/features/list/model.ts';
 import { PullsList } from '../../../app/features/list/pulls-list.tsx';
 import { ProjectPulls } from '../../../app/features/list/project-section.tsx';
 import type { WatchOverview } from '../../../contract/index.ts';
-import { mixed, NOW, overview, PROJECT, pull, REPO, view } from '../../fixtures/pulls-list-views.ts';
+import { mixed, NOW, OTHER, overview, PROJECT, pull, REPO, view } from '../../fixtures/pulls-list-views.ts';
 
 interface Call {
   readonly route: string;
@@ -34,12 +35,26 @@ const fake = (
 const href = (_daemon: string, plugin: string, screen: string, params: Readonly<Record<string, string>> = {}) =>
   `/d/${plugin}/${screen}/${params.repo ?? ''}/${params.number ?? ''}`;
 
-const screen = (client: ListClient) => (
-  <RouterProvider>
-    <ScreenHrefProvider href={href}>
-      <PullsList client={client} daemon="workstation" nowMs={NOW} onNavigate={() => undefined} />
-    </ScreenHrefProvider>
-  </RouterProvider>
+/** The address the screen is opened at: the list reads its project and filter from it, as the shell's own page does. */
+function At({ url, children }: { readonly url: string; readonly children: ReactNode }) {
+  useState(() => window.history.replaceState(null, '', url));
+  return children;
+}
+
+/** The PRs screen as the shell draws it: its navigation writes the address, and the address is what the list shows. */
+function Live({ client }: { readonly client: ListClient }) {
+  const { navigate } = useRouter();
+  return <PullsList client={client} daemon="workstation" nowMs={NOW} onNavigate={navigate} />;
+}
+
+const screen = (client: ListClient, url = '/pulls') => (
+  <At url={url}>
+    <RouterProvider>
+      <ScreenHrefProvider href={href}>
+        <Live client={client} />
+      </ScreenHrefProvider>
+    </RouterProvider>
+  </At>
 );
 
 const shown = async (mounted: Mounted, selector: string): Promise<void> =>
@@ -317,17 +332,19 @@ describe('the PRs screen', () => {
 describe('the PRs section on a project page', () => {
   it('draws this project’s PRs with the same block, and says so when the daemon does not list it', async () => {
     const section = (project: string, client: ListClient) => (
-      <RouterProvider>
-        <ScreenHrefProvider href={href}>
-          <ProjectPulls
-            client={client}
-            daemon="workstation"
-            nowMs={NOW}
-            onNavigate={() => undefined}
-            project={project}
-          />
-        </ScreenHrefProvider>
-      </RouterProvider>
+      <At url={`/d/workstation/projects/${project}?tab=prs`}>
+        <RouterProvider>
+          <ScreenHrefProvider href={href}>
+            <ProjectPulls
+              client={client}
+              daemon="workstation"
+              nowMs={NOW}
+              onNavigate={() => undefined}
+              project={project}
+            />
+          </ScreenHrefProvider>
+        </RouterProvider>
+      </At>
     );
     let mounted = await mount(section(PROJECT, fake(mixed)));
     await shown(mounted, '[data-pull-row]');
@@ -336,5 +353,101 @@ describe('the PRs section on a project page', () => {
     mounted = await mount(section('99999999-9999-4999-8999-999999999999', fake(mixed)));
     await shown(mounted, '[data-pulls-empty="unknown-project"]');
     await mounted.unmount();
+  });
+});
+
+describe('the PRs screen scoped to one project (the project page’s red-checks link)', () => {
+  const two = (): WatchOverview =>
+    overview(
+      view({
+        repos: [
+          {
+            repo: REPO,
+            account: 'github-1',
+            login: 'me',
+            checkedAt: '2026-02-03T11:59:00Z',
+            pulls: [pull(1, { mine: true, ci: 'failing' })],
+          },
+        ],
+      }),
+      view({
+        project: OTHER,
+        repos: [
+          {
+            repo: REPO,
+            account: 'github-1',
+            login: 'me',
+            checkedAt: '2026-02-03T11:59:00Z',
+            pulls: [pull(7, { mine: true })],
+          },
+        ],
+      }),
+    );
+  const scoped = (project: string) => screen(fake(two), `/pulls?project=${project}`);
+  const sections = (mounted: Mounted): string[] =>
+    [...mounted.container.querySelectorAll('[data-pulls-section]')].map(
+      el => el.getAttribute('data-pulls-section') ?? '',
+    );
+
+  it('draws only that project, says so, and "Show every project" brings the rest back', async () => {
+    const mounted = await mount(scoped(PROJECT));
+    await shown(mounted, '[data-pulls-scope]');
+    expect(sections(mounted)).toEqual([PROJECT]);
+    expect(chip(mounted, 'all').textContent).toContain('1');
+    await click(must(mounted.container.querySelector('[data-pulls-scope] button'), 'show every project'));
+    expect(sections(mounted).sort()).toEqual([OTHER, PROJECT].sort());
+    expect(mounted.container.querySelector('[data-pulls-scope]')).toBeNull();
+    await mounted.unmount();
+  });
+
+  it('shows every project, with no notice, when the address names a project this daemon does not list', async () => {
+    const mounted = await mount(scoped('99999999-9999-4999-8999-999999999999'));
+    await shown(mounted, '[data-pulls-section]');
+    expect(sections(mounted).length).toBe(2);
+    expect(mounted.container.querySelector('[data-pulls-scope]')).toBeNull();
+    await mounted.unmount();
+  });
+});
+
+describe('the PRs tab keeps the last good rows', () => {
+  it('draws them at once when the tab is opened again, and says it could not refresh after a failed read', async () => {
+    let answer: WatchOverview | Error = mixed();
+    let wake: (() => void) | undefined;
+    const base = fake(() => (answer instanceof Error ? mixed() : answer));
+    const client: ListClient = {
+      call: (async (route: string, init?: Call['init']) => {
+        if (route === 'GET /v1/pulls/watch' && answer instanceof Error) throw answer;
+        return await base.call(route as never, init as never);
+      }) as ListClient['call'],
+      subscribe: ((_event: unknown, handler: () => void) => {
+        wake = handler;
+        return () => undefined;
+      }) as never,
+    };
+    const section = () => (
+      <At url={`/d/workstation/projects/${PROJECT}?tab=prs`}>
+        <RouterProvider>
+          <ScreenHrefProvider href={href}>
+            <ProjectPulls
+              client={client}
+              daemon="workstation"
+              nowMs={NOW}
+              onNavigate={() => undefined}
+              project={PROJECT}
+            />
+          </ScreenHrefProvider>
+        </RouterProvider>
+      </At>
+    );
+    const first = await mount(section());
+    await shown(first, '[data-pull-row]');
+    await first.unmount();
+    answer = new Error('daemon is offline');
+    const again = await mount(section());
+    expect(again.container.querySelector('[data-pull-row]')).not.toBeNull();
+    await interact(() => wake?.());
+    await settleUntil(() => again.container.textContent?.includes('Couldn’t refresh') === true, 'the line', interact);
+    expect(again.container.querySelector('[data-pull-row]')).not.toBeNull();
+    await again.unmount();
   });
 });

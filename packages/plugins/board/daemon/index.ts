@@ -43,6 +43,7 @@ import { boardTell, workPlanner } from './work-wiring.ts';
 import { dispatchLine } from './lib/work/dispatch.ts';
 import { KickGate } from './lib/work/kick-gate.ts';
 import { boardProjectRoutes } from './routes/lanes.ts';
+import { projectNeeds } from './project-needs-wiring.ts';
 import { reraiseBoardError } from './routes/http.ts';
 
 const stateOf = (name: string): StateFileDef =>
@@ -255,13 +256,26 @@ export default implementDaemon(manifest, {
     if (world.watchEnabled()) kernel.jobs.add(github.watch);
     kernel.jobs.add(github.refile);
 
-    const lanes = boardProjectRoutes(world.lanes, world.switches, {
-      nameOf: async ferret => (await ctx.needs.ferrets.get(ferret as FerretId))?.name ?? ferret,
-      helperRefusal: async ferret => {
-        const lead = await world.helpers.leadOf(ferret);
-        return lead === undefined ? null : "You are a helper, so you can't edit the board lanes. Ask your lead.";
-      },
+    const needsRead = projectNeeds({
+      service,
+      waiting: world.waiting,
+      asks: ctx.needs.asks,
+      laneFacts: world.laneFacts,
+      links: world.askLinks,
+      nowMs: () => kernel.clock.nowMs(),
     });
+    const lanes = boardProjectRoutes(
+      world.lanes,
+      world.switches,
+      {
+        nameOf: async ferret => (await ctx.needs.ferrets.get(ferret as FerretId))?.name ?? ferret,
+        helperRefusal: async ferret => {
+          const lead = await world.helpers.leadOf(ferret);
+          return lead === undefined ? null : "You are a helper, so you can't edit the board lanes. Ask your lead.";
+        },
+      },
+      needsRead.reader,
+    );
 
     const writeProgress: ToolHandler = async (call, input) => {
       const asked = TaskProgressToolInputSchema.safeParse(input);
@@ -338,7 +352,10 @@ export default implementDaemon(manifest, {
       },
       subscribers: {
         // Anything about the machine's asks changed: the tasks' asks are read once more, then kept until the next change.
-        'asks.v2.changed': () => world.asksChanged(),
+        'asks.v2.changed': () => {
+          world.asksChanged();
+          needsRead.asksChanged();
+        },
         'asks.v2.answered': async wake => {
           if (wake.raiser !== manifest.id) return;
           // A wake-up is never the truth: the answers feed is read from the board's durable cursor, and every answer past
