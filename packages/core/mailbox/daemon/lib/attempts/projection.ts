@@ -23,7 +23,7 @@ export class AttemptProjection {
       readonly warn: () => void;
     },
   ) {
-    this.events = new EventRetry(deps.clock, deps.warn, async () => await this.flush());
+    this.events = new EventRetry(deps.clock, deps.warn, this.flush.bind(this));
   }
 
   /** Coalesce any number of wakeups. The durable store owns the work even when every wakeup was lost at a crash. */

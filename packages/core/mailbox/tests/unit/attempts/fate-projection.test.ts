@@ -200,3 +200,52 @@ test('a repaired delivered row never moves back to uncertainty, and cancelled ro
   await projectAttemptFate(entry(), cancelled.deps);
   expect(cancelled.row()?.fate).toBe('delivered');
 });
+
+test('a merged batch owes each original sender and queue id, and a late proof stops the remaining notices', async () => {
+  const w = world();
+  w.change({
+    batch: [
+      { from: 'invented-first', queueId: 'invented-q1' },
+      { from: 'invented-second', queueId: 'invented-q2' },
+    ],
+  });
+  await projectAttemptFate(entry('unconfirmed'), {
+    ...w.deps,
+    notify: async (from, sendId, row) => {
+      await w.deps.notify(from, sendId, row);
+      await projectAttemptFate(entry('proven'), w.deps);
+    },
+  });
+  expect(w.patches[0]?.noticesOwed).toEqual([
+    { from: 'invented-first', sendId: 'invented-q1' },
+    { from: 'invented-second', sendId: 'invented-q2' },
+  ]);
+  expect(w.trace.filter(line => line.startsWith('notice '))).toEqual(['notice invented-first invented-q1']);
+  expect(w.row()?.fate).toBe('delivered');
+  expect(w.row()?.noticesOwed).toBeUndefined();
+});
+
+test('an agent row without a sender produces no invented notice recipient', async () => {
+  const w = world();
+  w.change({ from: undefined });
+  await projectAttemptFate(entry('unconfirmed'), w.deps);
+  expect(w.trace).toEqual(['write unaccounted', 'broken']);
+  expect(w.row()?.noticesOwed).toBeUndefined();
+});
+
+test('a different published canonical record or failed alias publication keeps projection debt', async () => {
+  const w = world();
+  await projectAttemptFate(entry(), w.deps);
+  w.change({ evidence: { ...w.row()!.evidence!, key: 'invented-other-record' } });
+  await expect(projectAttemptFate(entry(), w.deps)).rejects.toThrow('different consumed record');
+  w.change({ evidence: { ...w.row()!.evidence!, key: 'invented-record' } });
+  await expect(
+    projectAttemptFate(entry(), {
+      ...w.deps,
+      aliases: async () => ['invented-new-alias'],
+      settle: async () => undefined,
+    }),
+  ).rejects.toThrow('aliases could not be published');
+  expect(w.row()?.evidenceAliases).toEqual(['invented-old-proof']);
+  expect(w.trace.filter(line => line === 'received')).toHaveLength(1);
+});
