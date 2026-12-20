@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdir } from 'node:fs/promises';
-import { basename, dirname } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import type { BuildHash } from '../../../contract/bus/index.ts';
 import { PRODUCT_BINARIES } from '../../binaries.ts';
 import { nodeFs } from '../../adapters/node-fs.ts';
@@ -8,13 +8,27 @@ import type { HostedAdapters } from '../lib/mount.ts';
 import { scopePlanner } from './scope.ts';
 import { nodeHostedSpawn } from './spawn.ts';
 
+/** The harness homes a transcript may live in on a machine: the user's own (shared in place) and one per runtime under the state home's fleet folder. */
+export const harnessTranscriptRoots = (userHome: string, stateHome: string): readonly string[] => [
+  join(userHome, '.claude'),
+  join(userHome, '.codex'),
+  join(stateHome, 'fleet', 'homes'),
+];
+
+/** The hash a daemon and its hosts both echo for one release: a name for the release, never of its bytes (the bytes are proved separately). */
+export function releaseBuild(release: string | undefined): BuildHash {
+  return createHash('sha256')
+    .update(release ?? 'source')
+    .digest('hex') as BuildHash;
+}
+
 /**
  * The folder a hosted process keeps its state in, made THROUGH its held parent (`openChild`: `mkdir` and `O_NOFOLLOW` by
  * descriptor, never a path a link could redirect) and proven private: a parent or a folder that is not this user's and `0700`,
  * or a link, is refused by sentence and never chmodded, so nothing is narrowed or used behind the owner's back. The state home
  * above it is made private if it is missing, as the daemon makes it at boot.
  */
-async function makePrivateFolder(path: string): Promise<void> {
+export async function makePrivateFolder(path: string): Promise<void> {
   const uid = process.getuid?.();
   const parentPath = dirname(path);
   await mkdir(parentPath, { recursive: true, mode: 0o700 });
@@ -73,9 +87,7 @@ export function realHostedAdapters(options: {
         environment: { ...options.environment, ...environment },
       }),
     transcriptRoots: options.transcriptRoots,
-    build: createHash('sha256')
-      .update(options.release ?? 'source')
-      .digest('hex') as BuildHash,
+    build: releaseBuild(options.release),
     makeFolder: makePrivateFolder,
   };
 }

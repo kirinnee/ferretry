@@ -72,7 +72,18 @@ describe('the Tail host program', () => {
     parents.push(parent);
     await Bun.write(join(parent, TAIL_STATE_FILE), 'not a database');
     expect(await program.build(context({ STATE: parent }).made)).toEqual({
-      refused: 'the Tail host could not open its tail log',
+      refused: expect.stringContaining('could not open its tail log: '),
     });
+  });
+
+  test("passes the store's own sentence on when another process holds the log", async () => {
+    const parent = await mkdtemp(join(tmpdir(), 'ferretry-tail-hosted-'));
+    parents.push(parent);
+    const first = await program.build(context({ STATE: parent }).made);
+    if ('refused' in first) throw new Error(first.refused);
+    expect(await program.build(context({ STATE: parent }).made)).toEqual({
+      refused: expect.stringContaining('already in use by another process'),
+    });
+    await first.stop();
   });
 });

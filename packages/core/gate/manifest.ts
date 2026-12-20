@@ -13,6 +13,7 @@ import {
   GatePolicyChanged,
   GatePort,
   GrantAuditEntryViewSchema,
+  HostLinkPort,
   HostsFile,
   HostsPort,
   StepUp,
@@ -79,7 +80,7 @@ export default definePlugin({
     { word: 'local', means: "arrived through this machine's own listener", insteadOf: ['loopback'] },
     { word: 'audit', means: 'the record of security acts', insteadOf: ['security log'] },
   ],
-  provides: { gate: GatePort, admission: AdmissionPort, hosts: HostsPort },
+  provides: { gate: GatePort, admission: AdmissionPort, hosts: HostsPort, hostLink: HostLinkPort },
   actions: {
     routes: [
       // The log is not only the device list: it says which secrets were used and which terminals were typed into, so

@@ -82,6 +82,8 @@ export interface HostedProgramContext {
 export interface HostedProgramFactory {
   /** The word after `fyd` this program answers to (`tails`). */
   readonly word: string;
+  /** The plugin that owns this program: the id its process says in its hello. A program a host may run on its own (`fyd tails link`) names it. */
+  readonly owner?: string;
   /** Builds the program, or says in one sentence why it cannot run here (the process then exits as not started). */
   build(context: HostedProgramContext): Promise<HostedProgram | { readonly refused: string }>;
 }

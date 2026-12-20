@@ -4451,6 +4451,4 @@ more legible than a request session's; nothing about a frame's content, kind or 
 - **Built — who a host is.** Gate provides the `link` mode: a host is paired with a `--host` pairing code, holds `tails.link` only, is named
   `linked-host` in the audit, and a revoke ends its open links at once (docs/pairing.md "Pairing a host"). Its key is a `0600` file in a `0700`
   folder (a declared gap against a phone's non-extractable key).
-- **GAP — nothing mounts the dispatch yet.** The daemon serves the `link` mode but builds no link dispatch at boot, and `fyd` has no `tails link`
-  command: the Tail host in `fyd` (FT-7b) wires both. Until then a `link` credential is refused like an unknown holder. No process opens a link;
-  hosted processes and the Tail host are what do.
+- **Built — the dispatch is mounted.** The kernel serves each accepted link with its own host-side bus (`host/link/lib/link-bus.ts`, docs/process-bus.md "A Tail host on another machine"), admitted by Gate through the kernel-bound `HostLinkPort`, and `fyd tails link <code>` runs the Tail host on the far machine. A link of a host Gate does not hold is refused like an unknown holder.

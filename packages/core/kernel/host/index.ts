@@ -36,6 +36,8 @@ export * from './roots.ts';
 export * from './router.ts';
 export * from './snapshot.ts';
 export * from './wiring.ts';
+export * as bus from '../bus/index.ts';
+export * as hosted from './hosted/index.ts';
 export * as link from './link/index.ts';
 export * as session from './session/index.ts';
 export * as state from './state/index.ts';
