@@ -826,8 +826,7 @@ facts are `packages/daemon/src/lib/input-requests/login-observer.ts`.
   whole new `recipe`, `why`). It is keyed by the **sign-in**: the older `{ login }` (and `login.propose`) is
   accepted by the same one schema and resolved to that account's **only** sign-in before any check runs; an account
   that signs in at several places is refused ("That account signs in at 2 places; name one as signIn (si*…, si*…)."),
-  and one that signs in nowhere too. A rule suggestion (`preapprove`) resolves the sign-in with the same decision,
-  codes and words, so the two halves of one call never answer differently. The audit names the sign-in it resolved to. The proposal waits on that sign-in (three at most;
+  and one that signs in nowhere too. The audit names the sign-in it resolved to. The proposal waits on that sign-in (three at most;
   a fourth pushes out the oldest and closes its input) and on an agenda item, "Recipe change on github.com" (the place only: agenda text is every ferret's to
   read, so no daemon input names an account's label or username) whose context is ONE FIXED sentence ("A ferret proposed a sign-in recipe change — review it here"): the changed lines and the ferret's reason are never in the ask, because non-Warden asks pass through ferret reads, and are shown only from the owner-only accounts read below. **The input's generic answer approves nothing.** The item names the proposal (`recipe-proposal`: a sign-in id and a proposal id, kept
   on the item as `askRef` by the daemon's Asks port when it raises the ask; a ferret's own raise cannot carry one), so the Accounts app draws the proposal's own form on it, in the chat's
@@ -1694,10 +1693,8 @@ in the table above holds for a rule too, plus these:
   (ssh, npm, passwd) can never have a rule (`tool-not-covered`). Its history is the owner's own taps into a proved
   setuid sudo, su or doas ([secrets › What can have a rule](secrets.md#what-can-have-a-rule)), and a miss leaves the
   ferret's view byte-identical to sudo with no rule, as for a page.
-- **A ferret can only suggest one.** `account.propose` takes `preapprove: true` (then `recipe` is optional). It raises a
-  input that opens the owner's sheet with nothing ticked, and creates, stages and widens nothing
-  ([agent tools › Suggesting a standing rule](agent-tools.md#suggesting-a-standing-rule)). A daemon with no suggestion
-  port refuses such a call whole (`unavailable`) and files no recipe from it.
+- **A ferret cannot suggest one (W1-12b).** `account_propose` takes a recipe and/or a browser identity only; a `preapprove`
+  field is refused as an unknown key. A website account's one automatic fill is its switch, and a ferret never asks for it.
 - **Audited, never a value.** `input.delivered` carries `by: 'rule'`, `signInRule` and `revision` beside the sign-in,
   the account handle and the 2FA key id; a miss is `input.requested` with `preapproval: 'did-not-apply'`, the rule and
   `because`. Each suspension is `sign-in-rule-suspended` with its reason.
@@ -1898,7 +1895,9 @@ queue and Accounts draws and answers it). Design: [The modal](https://ferretry-s
 Design: [Accounts](https://ferretry-secrets.pages.dev/accounts/#switch) and [Just-in-time grant](https://ferretry-secrets.pages.dev/grant/)
 (owner rulings 17 Dec 2026). Every account has **one switch** that says what a ferret may do with it. It replaces the standing
 sign-in rules and task plans. **Use automatically IS a standing rule, made only by the switch (W1-12)**: the rule service stays as the
-engine and every check below stays on it; its public create/edit surface goes in the next piece (W1-12b), task plans in W1-11.
+engine and every check below stays on it. **Since W1-12b no route, screen, `fy` verb or tool makes, lists, edits or ends any OTHER page
+rule**: the public rule routes answer a website sign-in `409 use_the_switch` (stage), "not there" (narrow, revoke) or `use-switch`
+(eligibility), and a hand-made page rule a file still holds is retired at boot. Task plans go in W1-11.
 
 | Switch                    | What happens                                                                                                                          | Words in the app                                                          |
 | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
@@ -1941,9 +1940,11 @@ engine and every check below stays on it; its public create/edit surface goes in
   — the form, host list or 2FA keys changed, a rename or merge, **60 days unused** (from the last fill, checked at every fill and by
   the sweep: reason `unused`), and a revoked phone's passkey (`passkey-removed`). A pause is sticky: only a new passkey turns the
   switch back on (the next revision of the same rule).
-- **Dropped:** the 30–90 day cap, "one rule per sign-in" as a screen, and the rule sheet's ticks. **Kept for now, declared:** "sign in by
-  hand twice first" (the first-fill picture is W1-12c), and the standing-rule routes and screens until W1-12b. **No data migration:** 0 standing rules are
-  in use on this machine; a hand-made page rule (not signed for the switch's lifetime) no longer turns the switch on, and W1-12b names leftovers in the doctor note.
+- **Dropped:** the 30–90 day cap, "one rule per sign-in" as a screen, the rule sheet's ticks for a website, the ferrets' rule suggestions and the
+  public page-rule routes (W1-12b). **Kept for now, declared:** "sign in by hand twice first" (the first-fill picture is W1-12c). **No data
+  migration:** 0 standing rules are in use on this machine; a hand-made page rule (not signed for the switch's lifetime) is **retired at boot**
+  (never loaded, removed from the file, audited, and named once in the daemon log: "a standing rule for <account> was removed; turn on Use
+  automatically to keep signing in"), so `switchState` only ever sees the switch's own record. A terminal rule (sudo, su, doas) is untouched.
 - **A direct edit of `accounts.yaml` to `auto` is HELD** like any default line (`accountSwitchDifferences` compares the switch **in
   effect** before and after for every handle either side names, so removing an entry or moving a default line can never reach Use
   automatically unseen). An `auto` entry written that way, or by the one-time upgrade below, has **no rule**: it reads **Ask first**

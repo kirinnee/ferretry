@@ -1,3 +1,4 @@
+import { SIGN_IN_SWITCH_LIFETIME_SECONDS } from '../../../../contract/routes/index.ts';
 import type {
   AccountId,
   AccountSummary,
@@ -252,8 +253,9 @@ export async function approved(
   draft: SignInRuleDraft = DRAFT,
   caller: PasteRuleCaller = deviceOwner(),
   deviceId = DEVICE,
+  lifetimeSeconds?: number,
 ) {
-  const staged = await w.service.stage(caller, draft);
+  const staged = await w.service.stage(caller, draft, lifetimeSeconds);
   if (caller.kind === 'owner' && caller.actor.kind === 'host') {
     w.service.confirmInApp(caller, staged.stage);
     await w.service.bind(deviceOwner(deviceId), staged.stage);
@@ -269,3 +271,10 @@ export async function approved(
 
 /** The audit actions written, in order. */
 export const actions = (w: World): readonly unknown[] => w.audits.map(line => line.detail?.['action']);
+
+/**
+ * Stages a rule from the owner's device as the account switch does: signed for the switch's lifetime. It is the only page
+ * rule that survives a restart (W1-12b: a hand-made page rule is retired at load), so a test that reloads the file uses it.
+ */
+export const approvedSwitch = async (w: World, draft: SignInRuleDraft = DRAFT) =>
+  await approved(w, draft, deviceOwner(), DEVICE, SIGN_IN_SWITCH_LIFETIME_SECONDS);

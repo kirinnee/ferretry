@@ -5,6 +5,7 @@ import { SignInRuleError, type SignInRulePorts } from '../../../../daemon/lib/si
 import {
   actions,
   approved,
+  approvedSwitch,
   CREDENTIAL,
   DEVICE,
   DRAFT,
@@ -286,7 +287,7 @@ describe('verified() never reads true while a check is owed (secrev-1274-delta F
   it('should not re-verify a rule on a passkey change while its pinned facts are unchecked', async () => {
     // Arrange — the accounts can't be read at load, so drift is owed
     const first = await world();
-    const { view } = await approved(first);
+    const { view } = await approvedSwitch(first);
     const again = await world({ store: first.store, load: false });
     again.state.listingBroken = true;
     await again.service.load();
@@ -323,7 +324,7 @@ describe('verified() never reads true while a check is owed (secrev-1274-delta F
   it('should read false while a re-check that will suspend the rule is still running', async () => {
     // Arrange — drift owed at load, then the accounts come back with the domains changed
     const first = await world();
-    const { view } = await approved(first);
+    const { view } = await approvedSwitch(first);
     const again = await world({ store: first.store, load: false });
     again.state.listingBroken = true;
     await again.service.load();

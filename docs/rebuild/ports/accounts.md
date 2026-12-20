@@ -449,7 +449,7 @@ Every row below gets a test whose name contains the row id, e.g. `test('G90 …'
 - **I227** kept (input-requests) — A suspension raises no card in the ferret's session · enforcer: behaviour as written · test name: `I227`
 - **I228** kept (input-requests) — A rule-filled agenda card closes as "Input request delivered.", quiet; a miss buzzes once · enforcer: `grantMissLineFor`, `grantFilledLineFor` · test name: `I228`
 - **I229** kept (input-requests) — Terminal rules cover only sudo, su or doas on this host, password only, need kernel proof and the guard; Enter only after re-proof; a changed reader suspends; any other program never gets a rule · enforcer: `sign-in-rules-terminal.1`, `program-changed`, `tool-not-covered` · test name: `I229`
-- **I230** kept (input-requests) — A ferret can only suggest a rule; the suggestion creates, stages and widens nothing, and no port refuses the call whole · enforcer: `preapprove`, `unavailable` · test name: `I230`
+- **I230** removed (input-requests) — W1-12b: a ferret can no longer suggest a rule (the tool field, routes and screens are gone).
 - **I231** kept (input-requests) — Rule fills are audited without the value, and each suspension is recorded with its reason · enforcer: `input.delivered`, `sign-in-rule-suspended` · test name: `I231`
 - **I232** kept (input-requests) — A rule fills a code only as a join right after its own password in the same session and tab, within 3 min, with no ferret act between · enforcer: `code-without-sign-in` · test name: `I232`
 - **I233** kept (input-requests) — A username-only page, or a form with a plain-text code box, asks the owner · enforcer: `no-history` · test name: `I233`
@@ -515,7 +515,7 @@ Every row below gets a test whose name contains the row id, e.g. `test('G90 …'
 - **S128** kept (secrets) — The rules file is parsed strictly; if damaged: zero rules, `health: damaged`, a stderr line, an audit record. The next write copies it aside and deletes nothing · enforcer: `sign-in-rules-damaged`, `sign-in-rules.json.damaged-<stamp>` · test name: `S128`
 - **S129** kept (secrets) — The unsigned overlay can never widen the signed body; the schema refuses it · enforcer: behaviour as written · test name: `S129`
 - **S130** kept (secrets) — Every rule route is `caller: 'person'` with listed grants; each change is a `security.changed` record without username or value · enforcer: behaviour as written · test name: `S130`
-- **S131** kept (secrets) — A ferret's rule suggestion raises only a card and an in-memory line · enforcer: `account_propose` with `preapprove` · test name: `S131`
+- **S131** removed (secrets) — W1-12b: a ferret's rule suggestion is gone with the tool field and the routes.
 - **S132** kept (secrets) — `fy rules` is refused in a pane, only stages, cannot commit, requires `--i-understand-one-factor` with `--totp`, and polls up to 125 s · enforcer: `fy rules` · test name: `S132`
 - **S134** kept (secrets) — The list shows which fields exist, never a value; a damaged store is shown as damaged, never as an empty list · enforcer: behaviour as written · test name: `S134`
 - **S135** kept (secrets) — The password box is write-only and empty every time; an account handle is not an env var, and `${secret:…}` cannot reach it · enforcer: behaviour as written · test name: `S135`

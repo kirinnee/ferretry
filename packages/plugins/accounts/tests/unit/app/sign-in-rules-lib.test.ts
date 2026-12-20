@@ -35,6 +35,7 @@ import {
 import {
   codeRule,
   machineStage,
+  handRule,
   pageRule,
   RULE_ID,
   SITE_SIGN_IN,
@@ -120,12 +121,6 @@ describe('flags come from the structured fields', () => {
 });
 
 describe('the sheet ticks', () => {
-  it('ticks NOTHING for a ferret suggestion', () => {
-    const ticks = initialRuleTicks({ surface: 'page', origin: 'suggestion', hasUsername: true });
-    expect([ticks.username, ticks.password, ticks.totp]).toEqual([false, false, false]);
-    expect(ticksProblem(ticks, 'page')).toBe('Tick what Ferretry may type.');
-  });
-
   it('never carries the code over on resume or renew', () => {
     const ticks = initialRuleTicks({ surface: 'page', origin: 'renew', hasUsername: true, before: codeRule() });
     expect(ticks.totp).toBe(false);
@@ -167,7 +162,7 @@ describe('the approval', () => {
       calls.push(key);
       if (key === 'POST /v1/sign-in-rules/stages') return stagedRule();
       if (key === `DELETE /v1/sign-in-rules/stages/${STAGE_ID}`) return { stage: STAGE_ID, dropped: true };
-      if (key === `POST /v1/sign-in-rules/stages/${STAGE_ID}/commit`) return pageRule({ id: RULE_ID });
+      if (key === `POST /v1/sign-in-rules/stages/${STAGE_ID}/commit`) return handRule({ id: RULE_ID });
       throw new Error(`no answer for ${key}`);
     }).client;
 
@@ -281,7 +276,7 @@ describe('the words the sheet and the card draw', () => {
     expect(words.rows.find(row => row.label === 'Uses')?.value).toBe(
       `4 of 5 uses left · used 1×, last ${localTimeWords('2026-10-31T09:00:00Z')}`,
     );
-    expect(ruleWordsOf(pageRule()).rows.find(row => row.label === 'Uses')?.value).toBe('No limit · not used yet');
+    expect(ruleWordsOf(handRule()).rows.find(row => row.label === 'Uses')?.value).toBe('No limit · not used yet');
     expect(words.rows.at(-1)).toEqual({ label: 'Approved with', value: 'Kirin’s phone' });
     expect(ruleWordsOf(terminalRule()).does).toBe(
       "Ferretry types kirin's sudo password for any ferret on kirin-box, without asking.",
@@ -339,7 +334,7 @@ describe('what revoking a device does to the rules its passkey approved', () => 
   const PHONE = 'fy_device_id_AAAAAAAAAAAAAAAAAAAAAA';
 
   it('counts the rules a device’s passkey approved, leaving out one already suspended', () => {
-    const rules = [pageRule(), codeRule(), suspendedRule()];
+    const rules = [handRule(), codeRule(), suspendedRule()];
     expect(rulesApprovedWith(rules, PHONE)).toBe(2);
     expect(rulesApprovedWith(rules, 'fy_device_id_BBBBBBBBBBBBBBBBBBBBBB')).toBe(0);
   });
