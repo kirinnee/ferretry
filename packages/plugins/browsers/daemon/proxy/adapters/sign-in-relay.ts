@@ -196,6 +196,8 @@ export class ProxySignInRelay {
       client.destroy();
       complete();
     });
+    // The intake deadline is not a response deadline: a valid response may stream or wait for an event.
+    void bodyDone.then(() => client.setTimeout(0));
     let declined = false;
     let why = proxyUnreachable(this.upstream);
     try {

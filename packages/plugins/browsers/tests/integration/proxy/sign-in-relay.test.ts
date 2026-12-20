@@ -112,6 +112,32 @@ afterEach(async () => {
   for (const server of servers.splice(0)) server.close();
 });
 
+for (const direct of [false, true])
+  it(`keeps a framed response alive beyond the request deadline (${direct ? 'direct fallback' : 'proxy'})`, async () => {
+    // Arrange: headers arrive immediately; the body waits longer than the intake/handshake deadline.
+    const destination = await listen(
+      createServer(socket =>
+        socket.once('data', () => {
+          socket.write('HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\n');
+          const timer = setTimeout(() => socket.end('done'), 650);
+          socket.once('close', () => clearTimeout(timer));
+        }),
+      ),
+    );
+    const port = direct ? await listen(createServer(socket => socket.destroy())) : destination;
+    const started = await ProxySignInRelay.start(
+      { scheme: 'http', host: '127.0.0.1', port },
+      { username: 'user', password: 'pass' },
+      250,
+      { holder: noHolder, onDown: 'direct' },
+    );
+    relays.push(started);
+    // Act
+    const response = await exchange(started.port, `GET http://127.0.0.1:${destination}/ HTTP/1.1\r\n\r\n`, undefined);
+    // Assert
+    should(response).endWith('done');
+  });
+
 describe('ProxySignInRelay', () => {
   it('destroys a connection accepted just as its relay is retired', async () => {
     const started = await relay('http', await httpProxy(await origin(), []));
