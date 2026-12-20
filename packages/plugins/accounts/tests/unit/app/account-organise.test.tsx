@@ -317,4 +317,12 @@ describe('the words a row carries for its kind', () => {
     expect(kindLine(summary({ kind: 'api-key', fields: { password: true } }))).toEqual(['key saved']);
     expect(kindLine(summary({ kind: 'api-key', fields: { password: false } }))).toEqual(['no key saved']);
   });
+
+  it('says an authenticator by its keys, and recovery codes by how many are left or that none are saved', () => {
+    expect(kindLine(summary({ kind: 'authenticator', fields: { password: false } }))).toHaveLength(1);
+    expect(
+      kindLine(summary({ kind: 'recovery-codes', fields: { password: false }, recoveryCodes: { left: 3, total: 10 } })),
+    ).toEqual(['3 of 10 codes left']);
+    expect(kindLine(summary({ kind: 'recovery-codes', fields: { password: false } }))).toEqual(['no codes saved']);
+  });
 });
