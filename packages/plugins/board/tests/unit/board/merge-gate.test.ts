@@ -3,7 +3,7 @@ import { type BoardProjectId, type Task, type LaneSet, type PrLink, PrLinkSchema
 import should from 'should';
 import { workBlock, workTask } from '../../support/work.ts';
 import { BoardIndex } from '../../../daemon/lib/board/index.ts';
-import { mergeGateOf } from '../../../daemon/lib/board/merge-gate.ts';
+import { gateAfterReconcile, mergeGateOf } from '../../../daemon/lib/board/merge-gate.ts';
 import { boardTask, lanes, MACHINE, NOW, PROJECT, withHistory } from './support.ts';
 
 const PR = 'https://github.com/kirinnee/ferretry/pull/42';
@@ -492,5 +492,67 @@ describe('mergeGateOf', () => {
 
   it('should answer null for something that is not a PR URL', () => {
     should(mergeGateOf('F12', { index: new BoardIndex([], MACHINE), laneSets, unreadable: [] })).be.null();
+  });
+});
+
+describe('gateAfterReconcile', () => {
+  const index = new BoardIndex([], MACHINE);
+  const answered = (unit: readonly string[]) => ({
+    answer: {
+      pr: PR,
+      unit: unit.map(id => ({ id })),
+      waits: [],
+      repoWaits: [],
+      unreadable: [],
+    } as unknown as NonNullable<ReturnType<typeof gate>>,
+    index,
+  });
+
+  it('should reconcile every task of the unit, then answer from a second read', async () => {
+    const calls: string[] = [];
+    const reads = [answered(['F1', 'F2']), answered(['F1', 'F2', 'F3'])];
+    const read = async () => {
+      calls.push('read');
+      return reads.shift() ?? answered([]);
+    };
+
+    const got = await gateAfterReconcile(read, {
+      reconcile: async (id, on) => {
+        calls.push(id);
+        should(on).equal(index);
+      },
+    });
+
+    should(calls).eql(['read', 'F1', 'F2', 'read']);
+    should(got.unit.map(task => task.id)).eql(['F1', 'F2', 'F3']);
+  });
+
+  it('should answer from one read when no stack keeper is wired', async () => {
+    let reads = 0;
+    const got = await gateAfterReconcile(async () => {
+      reads += 1;
+      return answered(['F1']);
+    }, undefined);
+
+    should(reads).equal(1);
+    should(got.unit.map(task => task.id)).eql(['F1']);
+  });
+
+  it('should answer from one read when the PR ships no task', async () => {
+    let reads = 0;
+    let reconciled = 0;
+    await gateAfterReconcile(
+      async () => {
+        reads += 1;
+        return answered([]);
+      },
+      {
+        reconcile: async () => {
+          reconciled += 1;
+        },
+      },
+    );
+
+    should([reads, reconciled]).eql([1, 0]);
   });
 });

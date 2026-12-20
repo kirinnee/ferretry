@@ -1192,6 +1192,23 @@ describe('the session layer: pairing and modes', () => {
     expect(client.last('paired')).toMatchObject({ response: { daemonName: 'Studio box' } });
   });
 
+  test('a HOST key that redeems the code never names the machine, whatever name it sent', async () => {
+    const named: string[] = [];
+    const fx = await fixture({
+      nameMachine: async name => {
+        named.push(name);
+        return name;
+      },
+    });
+    fx.pair.host = true;
+    const client = TestClient.open(fx, 'direct', { address: '192.0.2.9' });
+    await client.handshake(fx.daemonId);
+    await client.send({ ...(await pairRecord(client)), machineName: 'Studio box' });
+    await client.pump();
+    expect(named).toEqual([]);
+    expect(client.last('paired')).toMatchObject({ response: { daemonName: 'host-box' } });
+  });
+
   test('a refused pairing names nothing, and a pairing with no name answers the host’s own', async () => {
     const named: string[] = [];
     const nameMachine = async (name: string): Promise<string> => {

@@ -8,6 +8,7 @@ import {
   type RunSpec,
 } from '@ferretry/core-ferrets/contract';
 import { acpHarnessReaders, type AcpApi } from '@ferretry/plugin-acp/contract';
+import type { RuntimesApi } from '@ferretry/plugin-runtimes/contract';
 import { err, ok, seconds } from '@ferretry/std';
 import { HarnessConfigSchema, KIRO_SESSION_ID, type HarnessConfig } from '../contract/index.ts';
 import { isolatedCommand, KIRO_HOME_ENV, KIRO_SETTABLE_NAMES } from './lib/environment.ts';
@@ -61,11 +62,16 @@ export function refuseCloud(args: readonly string[]): readonly string[] {
   return args;
 }
 
+export const KIRO_NEEDS_REPO_GATE =
+  'Kiro needs repository-files approval; leave Simple mode, enable the MCP plugin, and try again.';
+
 export function kiroHarness(
   kernel: KernelPorts,
   config: () => HarnessConfig,
   acp: () => AcpApi | undefined,
+  runtimes: () => RuntimesApi | undefined,
   install: typeof installRelease = installRelease,
+  repoFilesAvailable: () => boolean = () => false,
 ): Harness {
   const homes = kiroHomes(kernel);
   const readers = acpHarnessReaders(kernel, acp);
@@ -99,7 +105,7 @@ export function kiroHarness(
     return found === undefined ? { found: false as const, reason: KIRO_MISSING } : { found: true as const, ...found };
   };
   /**
-   * `acp: true`: Kiro runs as `kiro-cli acp` over stdio on the ACP runner (no pane). The model and effort are its own `model` and
+   * The ACP route (the runtime's channel is `protocol`): Kiro runs as `kiro-cli acp` over stdio on the ACP runner (no pane). The model and effort are its own `model` and
    * `effortLevel` config options, set once the session exists; permissions are ACP requests (`skip` takes the one-time allow,
    * `auto` holds each for a person); a relaunch restores the recorded session with `session/load` (the runner drops the replay).
    * Only ever run against fixtures: no Kiro is installed where this was built.
@@ -150,6 +156,7 @@ export function kiroHarness(
    * conversation on a relaunch (README: Known gaps). A resume of an id somebody did record is `--resume-id <id>`.
    */
   const launch = async (spec: LaunchSpec, runner: Runner, env: RunSpec['env'], resume?: string) => {
+    if (!repoFilesAvailable()) throw new LaunchRefusal(KIRO_NEEDS_REPO_GATE);
     if (spec.harness !== 'kiro') throw new LaunchRefusal('This launch is not for Kiro');
     const settings = config();
     if (runner.key === 'acp') return await launchAcp(spec, runner, env, resume);
@@ -177,10 +184,17 @@ export function kiroHarness(
   };
   return {
     key: 'kiro',
-    // A pane, unless the owner chose the ACP route (`acp: true`): then a NEW ferret's record names the ACP runner. Existing ferrets keep
-    // the runner their record names, and every member below follows that, not this setting.
-    get runner() {
-      return (config().acp ? 'acp' : undefined) as 'acp';
+    // A pane, unless the runtime's channel resolved to the protocol: then a NEW ferret's record names the ACP runner (asked once, at
+    // creation). Existing ferrets keep the runner their record names, and every member below follows that, never the runtime again.
+    // There is no static `runner`: a pane is the answer whenever this has none.
+    async runnerFor(runtime) {
+      if (runtime === undefined || acp() === undefined) return undefined;
+      // Runtimes' own answer (`resolveChannel` over the runtime's `channel`, this harness's `facts.protocol` and the Live replies
+      // switch), never a second copy of that table here. A runtime the list does not name has no answer, so it is a pane.
+      const view = (await runtimes()?.catalog())?.find(candidate => candidate.name === runtime);
+      // ACP cannot express an untrusted workspace. Only an explicit protocol request may override the pane default.
+      if (config().trustWorkspace !== true && view?.channel?.asked !== 'protocol') return undefined;
+      return view?.channel?.resolved === 'protocol' ? 'acp' : undefined;
     },
     screenReader: kiroScreen,
     facts: KIRO_FACTS,

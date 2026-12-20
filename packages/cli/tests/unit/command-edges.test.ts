@@ -53,7 +53,7 @@ function restartWorld(probe: typeof up | typeof down) {
   const restarted: boolean[] = [];
   const world = {
     ...made.world,
-    daemon: (reads: DaemonControlReads) => ({
+    daemon: async (reads: DaemonControlReads) => ({
       controller: {
         restart: async (options: { whenIdle?: boolean } = {}) => {
           await passMidTurn(

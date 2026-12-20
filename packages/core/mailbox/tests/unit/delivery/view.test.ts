@@ -3,7 +3,13 @@ import { SendRecordSchema } from '../../../contract/index.ts';
 import should from 'should';
 import { parseSessionId, type SessionId } from '../../../contract/index.ts';
 import { type LedgerRecord as SendRecord } from '../../../contract/index.ts';
-import { type SendTarget, sendFailureNotice, sendRecordView, TranscriptSendEvidence } from '../../../contract/index.ts';
+import {
+  type SendTarget,
+  sendFailureNotice,
+  sendRecordView,
+  sendStuckNotice,
+  TranscriptSendEvidence,
+} from '../../../contract/index.ts';
 import { AgentSendFailureNotifier } from '../../../daemon/lib/delivery/index.ts';
 import type { SessionTranscriptReader, TranscriptTarget } from '../../../contract/index.ts';
 import type {
@@ -381,5 +387,52 @@ describe('telling an agent its message did not arrive', () => {
       message: /to hadi/,
     });
     should(sent[1]).match({ message: new RegExp(`to ${ID}`) });
+  });
+
+  it('should tell a sender once that its message was not delivered because the recipient is stopped, naming it', async () => {
+    const sent: { id: string; sendId: string; message: string; origin?: string }[] = [];
+    const sender: SendTarget = { id: parseSessionId('session-2'), status: 'running', mode: 'auto', turn: 1 };
+    const recipient: SendTarget = { id: ID, status: 'stopped', mode: 'auto', turn: 1, teammate: 'hadi' };
+    const subject = (found: boolean, named: boolean) =>
+      new AgentSendFailureNotifier(
+        { send: async request => void sent.push(request) as never },
+        { resolveSender: async () => (found ? sender : undefined), read: async () => (named ? recipient : undefined) },
+        'fy',
+      );
+
+    await subject(true, true).notifyStopped('session-2', ID, 'send-1');
+    await subject(true, false).notifyStopped('session-2', ID, 'send-2');
+    await subject(false, true).notifyStopped('gone', ID, 'send-3');
+
+    should(sent.map(entry => entry.sendId)).eql([`send-stopped:${ID}:send-1`, `send-stopped:${ID}:send-2`]);
+    should(sent[0]).match({
+      id: 'session-2',
+      origin: 'daemon',
+      message:
+        /hadi is stopped, and a message never starts it.*fy resume session-1 "<message>".*only the owner can start it.*ask the owner/s,
+    });
+    should(sent[1]).match({ message: new RegExp(`to ${ID} \\(send send-2\\): ${ID} is stopped`) });
+  });
+
+  it('should tell a sender once that its message is stuck, as the daemon, keyed by the send, and nothing for a sender that no longer resolves', async () => {
+    const sent: { id: string; sendId: string; message: string; origin?: string }[] = [];
+    const sender: SendTarget = { id: parseSessionId('session-2'), status: 'running', mode: 'auto', turn: 1 };
+    const recipient: SendTarget = { id: ID, status: 'running', mode: 'auto', turn: 1, teammate: 'hadi' };
+    const subject = (found: boolean, named: boolean) =>
+      new AgentSendFailureNotifier(
+        { send: async request => void sent.push(request) as never },
+        { resolveSender: async () => (found ? sender : undefined), read: async () => (named ? recipient : undefined) },
+        'fy',
+      );
+    const stuck = record({ fate: 'timed_out' });
+
+    await subject(true, true).notifyStuck('session-2', ID, stuck, 180_000);
+    await subject(true, false).notifyStuck('session-2', ID, stuck, 180_000);
+    await subject(false, true).notifyStuck('gone', ID, stuck, 180_000);
+
+    should(sent.map(entry => entry.sendId)).eql([`send-stuck:${ID}:send-1`, `send-stuck:${ID}:send-1`]);
+    should(sent[0]).match({ id: 'session-2', origin: 'daemon' });
+    should(sent[0]!.message).equal(sendStuckNotice('hadi', stuck, 180_000));
+    should(sent[1]!.message).equal(sendStuckNotice(ID, stuck, 180_000));
   });
 });

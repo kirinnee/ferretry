@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import {
+  ferretObserved,
   foldObservation,
   hidesCharacters,
   LoginRecipeProposeRequestSchema,
@@ -114,6 +115,32 @@ describe('what the daemon saw', () => {
     expect(
       LoginObservedSchema.safeParse({ ...twice[0], tapped: { value: 'yes', observedAt: AT, count: 1 } }).success,
     ).toBe(false);
+  });
+
+  it('should keep the forms the owner said yes to beside the facts: never a tap, and past a change of form (W1-12c)', () => {
+    // Arrange
+    const base = { at: 'github.com', surface: 'page' } as const;
+    const login = '0123456789abcdef';
+    const password = 'fedcba9876543210';
+
+    // Act
+    const yes = foldObservation([], { ...base, identity: login, shown: true }, AT);
+    const filled = foldObservation(yes, { ...base, identity: login, masked: true }, AT);
+    const next = foldObservation(filled, { ...base, identity: password, shown: true }, AT);
+    const again = foldObservation(next, { ...base, identity: password, shown: true }, AT);
+    const back = foldObservation(again, { ...base, identity: login }, AT);
+
+    // Assert — a yes is not a tap, a fill keeps it, and a second form is added beside the first, once each
+    expect(yes[0]?.shown).toEqual([login]);
+    expect(yes[0]?.tapped).toBeUndefined();
+    expect(filled[0]?.shown).toEqual([login]);
+    expect(next[0]?.shown).toEqual([login, password]);
+    expect(again[0]?.shown).toEqual([login, password]);
+    expect(back[0]?.shown).toEqual([login, password]);
+    expect(LoginObservedSchema.safeParse(back[0]).success).toBe(true);
+    expect(LoginObservedSchema.safeParse({ ...back[0], shown: ['not-an-identity'] }).success).toBe(false);
+    // A ferret's hint never carries it.
+    expect(JSON.stringify(ferretObserved(back))).not.toContain('shown');
   });
 
   it('should say it in a few words', () => {

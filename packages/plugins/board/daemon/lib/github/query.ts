@@ -30,7 +30,7 @@ export interface RepositoryPoll {
 }
 
 const PR_FIELDS =
-  'number url state isDraft createdAt mergedAt mergeCommit { oid } headRefName headRefOid ' +
+  'number url state isDraft createdAt mergedAt mergeCommit { oid } headRefName baseRefName headRefOid ' +
   'commits(last: 1) { nodes { commit { oid statusCheckRollup { state } } } } ' +
   `files(first: ${PR_FILES_READ}) { totalCount nodes { path } }`;
 
@@ -108,6 +108,8 @@ const PrNodeSchema = z.object({
   mergedAt: InstantString.nullable(),
   mergeCommit: z.object({ oid: z.string().regex(/^[0-9a-f]{40}$/u) }).nullable(),
   headRefName: z.string(),
+  /** The branch it merges into; one that does not parse leaves the base unknown, never the PR unobserved. */
+  baseRefName: z.string().min(1).nullable().optional().catch(undefined),
   /** The head commit; one that does not parse leaves the PR's change kind unbound to a commit, never the PR unobserved. */
   headRefOid: z
     .string()
@@ -194,6 +196,8 @@ const polledPr = (node: unknown, repo: string): PolledPr | null => {
       checks,
       ...(checksSha === undefined ? {} : { checksSha }),
       createdAt: pr.createdAt ?? null,
+      headRef: pr.headRefName,
+      ...(pr.baseRefName === null || pr.baseRefName === undefined ? {} : { baseRef: pr.baseRefName }),
       ...(changes === undefined ? {} : { changes }),
       ...(head === undefined ? {} : { headSha: head }),
       mergedAt: merged ? pr.mergedAt : null,

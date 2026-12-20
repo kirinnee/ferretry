@@ -5,6 +5,7 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import type { Mounted } from '@ferretry/app/testing';
 import { REPO_FILES_CONTENT_BOUNDARY, type RepoFilesRead } from '../../../contract/index.ts';
+import { McpServersPanel } from '../../../app/views/servers-panel.tsx';
 import { RepoFilesBanner } from '../../../app/views/repo-files-banner.tsx';
 import { repoFileGroups, repoFilesApprovedWords, repoFilesApproveLabel } from '../../../app/lib/repo-files-model.ts';
 import { type Call, scriptedClient } from './mcp-fixtures.ts';
@@ -159,4 +160,30 @@ describe('the repository-files banner', () => {
       ['.claude/settings.local.json', 1],
     ]);
   });
+});
+
+it('Kiro can review and approve even while server inventory rejects its harness', async () => {
+  const calls: Call[] = [];
+  mounted = await mountSettled(
+    <McpServersPanel
+      ferretId="kiro-ferret"
+      client={scriptedClient(
+        {
+          'GET /v1/ferrets/:ferretId/mcp/servers': new Error('unsupported harness'),
+          [READ]: {
+            ...pending,
+            entries: [{ file: '.kiro/hooks/start.json', kind: 'hook', label: 'hooks', text: './start' }],
+          },
+          [APPROVE]: { approval: 'approved', changed: true, resumed: 1 },
+        },
+        calls,
+      )}
+    />,
+  );
+  const root = mounted.container;
+  await click(root, '[data-repo-files-toggle]');
+  expect(text(root, '[data-repo-files-review]')).toContain('./start');
+  await click(root, '[data-repo-files-approve]');
+  expect(text(root, '[data-repo-files-approved]')).toContain('1 ferret');
+  expect(calls.find(c => c.route === APPROVE)?.body).toEqual({ digest: DIGEST });
 });
