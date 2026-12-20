@@ -394,6 +394,11 @@ describe('the consumer fake', () => {
     repo: REPO,
     target: { pr: 7 },
   });
+  ciRunsConformance('the fake, nothing scripted', () => fakeCiRuns([]).port, {
+    project: PROJECT,
+    repo: REPO,
+    target: { pr: 7 },
+  });
   ciRunsConformance(
     'the real port',
     async () => {
