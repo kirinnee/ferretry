@@ -36,5 +36,6 @@ bounded page; the newest 16 gap reasons per object; 64 echoes of 16 KiB of text 
 changes that arrive meanwhile are one more, never a queue.
 
 **An older view never replaces a newer one:** the version is compared inside the cache's own transaction, so a delayed
-write from another tab cannot leave an older state than the one held. Only a rollback the machine made explicit (a reset it
-sent in answer to the version this device asked from) lowers a view.
+write from another tab cannot leave an older state than the one held. On screen only a rollback the machine made explicit
+(a reset it sent in answer to the version this device asked from) lowers a view. In the cache a reset older than the saved
+copy never replaces it: it deletes it, and the next save writes the true one.
