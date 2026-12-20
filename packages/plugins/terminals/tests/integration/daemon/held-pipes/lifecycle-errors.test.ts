@@ -71,30 +71,31 @@ test('unavailable pane proof during an interrupted start refuses a replacement',
   });
   expect(await w.pipes.alive(w.ferret)).toBe(false);
 });
-test('a failed pane-stop command reports still-running and can be retried', async () => {
-  let refuse = true;
-  let tmux: TmuxCommandPort;
-  const w = await world(
-    { stopGraceMs: 0 },
-    {
-      tmux: {
-        execute: async args => {
-          if (refuse && args[0] === 'if-shell') throw new Error('invented stop failure');
-          return await tmux.execute(args);
+for (const failedCommand of ['if-shell', 'display-message'])
+  test(`a failed ${failedCommand} stop request is retryable`, async () => {
+    let refuse = true;
+    let tmux: TmuxCommandPort;
+    const w = await world(
+      { stopGraceMs: 0 },
+      {
+        tmux: {
+          execute: async args => {
+            if (refuse && args[0] === failedCommand) throw new Error('invented stop failure');
+            return await tmux.execute(args);
+          },
         },
       },
-    },
-  );
-  tmux = new BunTmuxProcess('tmux', w.socket);
-  const pipe = await launched(w);
-  try {
-    expect(await pipe.stop()).toEqual({ ok: false, error: 'still-running' });
-    expect(await w.pipes.alive(w.ferret)).toBe(true);
-  } finally {
-    refuse = false;
-    expect((await pipe.stop()).ok).toBe(true);
-  }
-});
+    );
+    tmux = new BunTmuxProcess('tmux', w.socket);
+    const pipe = await launched(w);
+    try {
+      expect(await pipe.stop()).toEqual({ ok: false, error: 'still-running' });
+      expect(await w.pipes.alive(w.ferret)).toBe(true);
+    } finally {
+      refuse = false;
+      expect((await pipe.stop()).ok).toBe(true);
+    }
+  });
 test('unreadable output never yields a writable reattachment', async () => {
   const w = await world();
   const pipe = await launched(w);

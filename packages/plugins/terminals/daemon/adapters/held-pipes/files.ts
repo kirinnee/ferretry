@@ -108,6 +108,13 @@ export class HeldFiles {
     const words = value?.split(' ');
     return words?.[0] === generation && /^%\d+$/u.test(words[1] ?? '') ? words[1] : undefined;
   }
+  /** Whether a shell ever wrote its identity, independent of the metadata being readable or well-formed. */
+  async hasIdentity(name: string): Promise<boolean | undefined> {
+    return await this.state.stat(this.tree, `${name}/${HELD_FILES.identity}`).then(
+      found => found !== undefined,
+      () => undefined,
+    );
+  }
   async hasPipe(name: string): Promise<boolean> {
     if ((await this.state.stat(this.tree, name))?.kind !== 'directory') return false;
     return (await lstat(this.path(name, HELD_FILES.input)).catch(() => undefined))?.isFIFO() === true;

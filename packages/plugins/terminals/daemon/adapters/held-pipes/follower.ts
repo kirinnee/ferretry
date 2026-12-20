@@ -38,15 +38,19 @@ export class Follower {
   async *records(): AsyncIterable<HeldPipeRecord> {
     if (this.#reading) throw new Error('a held pipe has only one reader');
     this.#reading = true;
+    let idleMs = 10;
     try {
       while (!this.#stopped) {
+        const finishedBeforeRead = this.#finished;
         const bytes = await this.output.read(this.#position);
         if (this.#stopped) return;
         if (bytes.length === 0) {
-          if (this.#finished) return;
-          await this.clock.sleep(milliseconds(10), this.#abort.signal);
+          if (finishedBeforeRead) return;
+          await this.clock.sleep(milliseconds(idleMs), this.#abort.signal);
+          idleMs = Math.min(200, idleMs * 2);
           continue;
         }
+        idleMs = 10;
         this.#position += bytes.length;
         for (const record of this.#cursor.push(bytes).records) {
           if (this.#stopped) return;

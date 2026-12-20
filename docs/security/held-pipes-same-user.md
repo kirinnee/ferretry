@@ -18,12 +18,17 @@ uses the same proof and single-writer lock and never launches or guesses when pr
 The pane shell records its generation and exact pane id. Its child records its own pid and Linux start ticks before executing
 the agent. A daemon killed after pane startup therefore leaves recoverable identity without a later daemon write. Missing or
 malformed proc proof never proves a process live; a readable live incarnation takes precedence over an exit file. A surviving
-pane of that generation prevents a second launch even when startup proof is not yet available.
+pane of that generation prevents a second launch even when startup proof is not yet available. A failed tmux question is
+unknown and keeps blocking; only the established session/server-absence replies permit recovery. A refused launch with no
+identity may retry immediately after that proof. An absent pane with identity but no pid gets a bounded startup look, then
+may retry. No uncertain tmux failure is treated as absence.
 
 Lifecycle actions share one queue per ferret. Stops and kills verify the current generation, exact pane id and full session
 name immediately before asking tmux to end that pane. The tmux-side condition and pane end run in one server request.
 The owning shell traps HUP/TERM: it re-reads this generation's start mark immediately before TERM, waits the configured grace,
-re-proves before KILL, then waits and records the status. Shells can reap children internally: parenthood alone does not pin
+re-proves before KILL, then waits and records the status. Every grace turn reads the start mark again; before that file
+exists the shell binds the process by its live proc parent id and start ticks. The last-background-pid fallback covers a
+hangup between fork and assignment. Shells can reap children internally: parenthood alone does not pin
 a pid. A tiny start-mark-read-to-signal PID reuse race remains in the shell; there is no pidfd binding. The daemon itself
 never signals a numeric agent pid. stop returns still-running when it cannot prove the generation ended; an unreadable proc
 entry is unknown, not proof of death, and cannot authorize a replacement. tmux session names
@@ -41,7 +46,8 @@ the worker dies. Neither unrelated output nor replayed backlog acknowledges inpu
 the pipe, never that the agent processed them. Retry needs an application acknowledgement with the generation and request id.
 If every pipe holder dies, buffered bytes are lost; a killed writer may leave one torn line for the next worker's fence.
 
-Output is read on demand from one pinned descriptor, in bounded pieces. Each whole-line record carries its own resume offset;
+Output is read on demand from one pinned descriptor, in bounded pieces. Empty reads back off from 10 ms to at most 200 ms;
+any byte resets the interval to 10 ms. Only an end known before a read can make an empty read final. Each whole-line record carries its own resume offset;
 the caller must save both atomically with its durable sink. No reader means no output buffering. Normal process exit does not
 throw unread final records away. A line longer than the configured byte limit (excluding its newline) is discarded through
 its newline and reported as an `oversize` record with its complete half-open byte range. Reading then continues. An unfinished

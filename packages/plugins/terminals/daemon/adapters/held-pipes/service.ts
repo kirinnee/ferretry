@@ -14,6 +14,8 @@ import { heldSessionName, HELD_FILES, launchLine } from '../../lib/held-pipes/la
 import { killPaneArguments, newSessionArguments } from '../../lib/tmux/commands.ts';
 import type { TmuxCommandPort } from '../../lib/tmux/contracts.ts';
 import type { HeldFiles } from './files.ts';
+import { isTmuxServerAbsent } from '../../lib/tmux/server-absent.ts';
+import { isServerEmpty } from '../tmux/tmux-runner.ts';
 import { HeldChild, type ProcessProof } from './held-child.ts';
 import { HeldWriter } from './writer.ts';
 
@@ -74,7 +76,8 @@ export class HeldPipes implements HeldPipesApi {
         }),
       )
       .catch(() => undefined);
-    if (started?.code !== 0) return err('no-tmux');
+    if (started?.code !== 0 && (await this.#sessionState(launch.ferret, generation)) !== 'present')
+      return err('no-tmux');
     for (let waited = 0; waited < this.limits.startDeadlineMs; waited += 25) {
       const pid = await this.files.number(name, HELD_FILES.pid);
       const start = await this.files.number(name, HELD_FILES.start);
@@ -127,11 +130,34 @@ export class HeldPipes implements HeldPipesApi {
     const pid = await this.files.number(name, HELD_FILES.pid);
     const start = await this.files.number(name, HELD_FILES.start);
     if (pid !== undefined) return start === undefined || !(await this.proof.gone(pid, start));
-    // A daemon interrupted during startup may have a pane before its child writes proof. Unknown is never a relaunch permit.
-    return (
-      (await this.#pane(ferret, generation)) !== undefined ||
-      (await this.files.number(name, HELD_FILES.exit)) === undefined
-    );
+    const state = await this.#sessionState(ferret, generation);
+    if (state !== 'absent') return true;
+    const identity = await this.files.hasIdentity(name);
+    if (identity === undefined) return true;
+    if (!identity) return false;
+    // The shell may have left during startup before its child wrote proof. Only a bounded look may delay recovery.
+    const bound = Math.max(this.limits.startDeadlineMs, this.limits.stopGraceMs);
+    for (let waited = 0; waited < bound; waited += 25) {
+      const pendingPid = await this.files.number(name, HELD_FILES.pid);
+      const pendingStart = await this.files.number(name, HELD_FILES.start);
+      if (pendingPid !== undefined)
+        return pendingStart === undefined || !(await this.proof.gone(pendingPid, pendingStart));
+      if ((await this.files.number(name, HELD_FILES.exit)) !== undefined) break;
+      await this.clock.sleep(milliseconds(25));
+    }
+    return (await this.#sessionState(ferret, generation)) !== 'absent';
+  }
+  async #sessionState(ferret: FerretId, generation: string): Promise<'present' | 'absent' | 'unknown'> {
+    const result = await this.tmux
+      .execute(['has-session', '-t', `=${this.#session(ferret, generation)}`])
+      .catch(() => undefined);
+    if (result === undefined) return 'unknown';
+    if (result.code === 0) return 'present';
+    return /can't find session/iu.test(result.stderr) ||
+      isServerEmpty(result.stderr) ||
+      isTmuxServerAbsent(result.stderr)
+      ? 'absent'
+      : 'unknown';
   }
   async #child(
     ferret: FerretId,

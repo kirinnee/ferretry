@@ -34,9 +34,10 @@ const CHILD = [
 /** The owning shell survives pane HUP long enough to stop and collect its direct child. */
 const STOP = [
   // biome-ignore lint/suspicious/noTemplateCurlyInString: POSIX shell parameter expansion, never JavaScript interpolation.
-  'prove_child() { ACTUAL=$(read -r STAT <"/proc/$CHILD/stat" 2>/dev/null || exit 1; REST=${STAT##*) }; set -- $REST; case "$1" in Z|X|x) exit 1;; esac; shift 19; printf "%s" "$1"); [ -n "$EXPECTED" ] && [ "$ACTUAL" = "$EXPECTED" ]; }',
+  'prove_child() { RECORDED=; read -r RECORDED 2>/dev/null <"$DIR/start" || :; [ -z "$RECORDED" ] || EXPECTED=$RECORDED; ACTUAL=$(read -r STAT 2>/dev/null <"/proc/$CHILD/stat" || exit 1; REST=${STAT##*) }; set -- $REST; [ "$2" = "$$" ] || exit 1; case "$1" in Z|X|x) exit 1;; esac; shift 19; printf "%s" "$1"); [ -n "$ACTUAL" ] || return 1; [ -n "$EXPECTED" ] || EXPECTED=$ACTUAL; [ "$ACTUAL" = "$EXPECTED" ]; }',
   'write_exit() { printf "%s\\n" "$STATUS" >"$DIR/exit.tmp" && mv "$DIR/exit.tmp" "$DIR/exit"; }',
-  'stop_child() { trap "" HUP TERM; [ -n "$CHILD" ] || exit 0; read -r EXPECTED <"$DIR/start" || EXPECTED=; if prove_child; then kill -TERM "$CHILD" 2>/dev/null; fi; LEFT=$GRACE; while [ "$LEFT" -gt 0 ] && prove_child; do sleep 0.05; LEFT=$((LEFT - 1)); done; if prove_child; then kill -KILL "$CHILD" 2>/dev/null; fi; wait "$CHILD"; STATUS=$?; write_exit; exit 0; }',
+  // biome-ignore lint/suspicious/noTemplateCurlyInString: the shell's last background pid closes the fork/assignment trap window.
+  'stop_child() { trap "" HUP TERM; CHILD=${CHILD:-$!}; [ -n "$CHILD" ] || exit 0; EXPECTED=; TERM_SENT=0; LEFT=$GRACE; while :; do if prove_child && [ "$TERM_SENT" -eq 0 ]; then kill -TERM "$CHILD" 2>/dev/null; TERM_SENT=1; fi; [ "$LEFT" -gt 0 ] || break; kill -0 "$CHILD" 2>/dev/null || break; sleep 0.05; LEFT=$((LEFT - 1)); done; if prove_child; then kill -KILL "$CHILD" 2>/dev/null; fi; wait "$CHILD"; STATUS=$?; write_exit; exit 0; }',
   'CHILD=',
   'trap stop_child HUP TERM',
 ].join('; ');

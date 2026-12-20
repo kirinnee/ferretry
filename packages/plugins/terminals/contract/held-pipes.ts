@@ -54,7 +54,7 @@ export interface HeldPipesApi {
    * 512 bytes, so it stays off until that brief is re-run. A caller that wants a held child and finds this false runs a plain one.
    */
   readonly supported: boolean;
-  /** Starts the child. Refused when this ferret already holds a live one. */
+  /** Starts the child. Refused when this ferret holds a live one. Drain the earlier run first: launch deletes its files. */
   launch(launch: HeldPipeLaunch): Promise<Result<HeldPipe, HeldPipeRefusal>>;
   /**
    * Resume a saved generation/offset strictly; a missing or different generation is ok(undefined).
