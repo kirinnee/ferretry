@@ -119,7 +119,7 @@ test('Vault-backed consent refuses hand-written, edited and corrupt records on r
     plugins: [vaultDaemon, daemon],
     config: { 'proxies.yaml': { pool: { home: entry }, machine: { via: 'home' } } },
     vault: { PROXY_U: 'fixture-user', PROXY_P: 'fixture-password' },
-    fakes: { gate: new FakeGate(), asks: {} },
+    fakes: { gate: new FakeGate(), asks: { registerSource: () => {} } },
     uses: {
       access: fakeAccess({
         devices: [

@@ -5,6 +5,8 @@ import { STEP_UP_ACTS } from '@ferretry/core-gate/contract';
 import type { SealedDocumentHandle } from '@ferretry/core-vault/contract';
 import { WorkerProxyRecordsSchema, type ProxiesFile } from '../../contract/index.ts';
 
+const APPROVALS_MAX_BYTES = 128 * 1024;
+
 type Approval = (typeof WorkerProxyRecordsSchema)['_output'][number];
 type Worker = { readonly id: string; readonly name: string; readonly platform: string; readonly createdAt: string };
 const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
@@ -32,7 +34,7 @@ export class WorkerProxyApprovals {
     this.loaded = (async () => {
       try {
         const read = await ports.document.get('approvals');
-        if (read === undefined) throw new Error('missing');
+        if (read === undefined || Buffer.byteLength(read) > APPROVALS_MAX_BYTES) throw new Error('missing or oversize');
         const records = WorkerProxyRecordsSchema.parse(JSON.parse(read));
         this.approvals = records.filter(one => same(this.previous.pool[one.proxy], one.entry));
       } catch {
@@ -49,7 +51,9 @@ export class WorkerProxyApprovals {
 
   private async save(next: Approval[]): Promise<void> {
     try {
-      await this.ports.document.put('approvals', JSON.stringify(next));
+      const encoded = JSON.stringify(next);
+      if (Buffer.byteLength(encoded) > APPROVALS_MAX_BYTES) throw new Error('approval record is full');
+      await this.ports.document.put('approvals', encoded);
       this.problem = undefined;
     } catch {
       this.approvals = [];
@@ -99,7 +103,8 @@ export class WorkerProxyApprovals {
   }
 
   async stop(): Promise<void> {
-    this.changed();
+    this.revision = randomUUID();
+    for (const listener of this.listeners) listener();
     await this.writes.catch(() => undefined);
   }
 
@@ -144,7 +149,7 @@ export class WorkerProxyApprovals {
     const write = this.writes.then(async () => {
       if (!pair.valid())
         throw new ApiError(409, 'The proxy changed during approval; approve it again.', 'proxy_changed');
-      const next = [
+      const next = WorkerProxyRecordsSchema.parse([
         ...this.approvals.filter(one => one.worker !== worker || one.proxy !== proxy),
         {
           worker,
@@ -154,7 +159,7 @@ export class WorkerProxyApprovals {
           approvedAt: this.ports.now(),
           workerCreatedAt: pair.workerCreatedAt,
         },
-      ];
+      ]);
       await this.save(next);
       if (!pair.valid())
         throw new ApiError(409, 'The proxy changed during approval; approve it again.', 'proxy_changed');

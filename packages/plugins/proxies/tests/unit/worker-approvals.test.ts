@@ -249,3 +249,41 @@ test('a change queued after claiming the proof cancels an approval before it can
   await expect(approving).rejects.toThrow('changed during approval');
   expect((await subject.pair(worker, 'home')).approved).toBe(false);
 });
+
+test('sealed approvals retain the existing 128 KiB payload bound on load and write', async () => {
+  // Arrange
+  const record = {
+    worker: `fy_device_id_${'b'.repeat(22)}`,
+    proxy: 'home',
+    entry,
+    approvalId: 'a6682ae9-9975-4262-a0cc-f6ddad047b27',
+    approvedAt: '2026-12-20T01:00:00.000Z',
+    workerCreatedAt: '2026-12-20T00:00:00.000Z',
+  };
+  const records = [record];
+  while (Buffer.byteLength(JSON.stringify([...records, record])) < 128 * 1024) records.push(record);
+  const ports = {
+    file: () => ProxiesFileSchema.parse({ pool: { home: entry } }),
+    workers: async () => [{ id: worker, name: 'worker', platform: 'worker', createdAt: record.workerCreatedAt }],
+    now: () => record.approvedAt,
+  };
+  let writes = 0;
+  const full = new WorkerProxyApprovals({
+    ...ports,
+    document: {
+      get: async () => JSON.stringify(records),
+      put: async () => {
+        writes++;
+      },
+    },
+  });
+  // Act + assert: adding a pair past the payload bound never reaches the sealed writer.
+  await expect(full.approve(worker, 'home', (() => true) as ClaimFreshStepUp)).rejects.toThrow('could not be saved');
+  expect(writes).toBe(0);
+  const oversize = new WorkerProxyApprovals({
+    ...ports,
+    document: { get: async () => ' '.repeat(128 * 1024 + 1), put: async () => {} },
+  });
+  expect((await oversize.pair(worker, 'home')).approved).toBe(false);
+  expect(oversize.sentence()).toContain('could not be opened');
+});

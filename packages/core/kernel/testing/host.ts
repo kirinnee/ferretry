@@ -3012,7 +3012,7 @@ async function start(world: World): Promise<TestHost> {
         enabled: () =>
           lookup(options.uses ?? {}, field, token) !== undefined ||
           options.plugins.some(one =>
-            Object.values(one.manifest.provides ?? {}).some(port => port.name === token.name),
+            Object.values((one.manifest as Manifest).provides ?? {}).some(port => port.name === token.name),
           ),
         current: () => {
           if (!usesBound.done) throw new Error(`${manifest.id}: uses.${field}.current() during build`);

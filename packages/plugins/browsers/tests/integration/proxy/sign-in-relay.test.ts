@@ -937,3 +937,27 @@ it('never sends extra unframed bytes on a direct fallback', async () => {
   // Assert
   should(received).eql([]);
 });
+
+for (const malformed of [
+  'Bad Name: value',
+  'Proxy-Authorization : copied',
+  'Name: a\u0000b',
+  'Name: a\u0001b',
+  'Name:\tvalue',
+  'Name: a\u007fb',
+])
+  it(`rejects ${JSON.stringify(malformed)} through the production relay before any upstream request`, async () => {
+    // Arrange
+    const requests: string[] = [];
+    const upstream = await httpProxy(await origin(), requests);
+    const subject = await relay('http', upstream);
+    // Act
+    const response = await exchange(
+      subject.port,
+      `GET http://example.test/ HTTP/1.1\r\nHost: example.test\r\n${malformed}\r\n\r\n`,
+      undefined,
+    );
+    // Assert
+    response.should.startWith('HTTP/1.1 400');
+    requests.should.have.length(0);
+  });

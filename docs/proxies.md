@@ -203,13 +203,13 @@ applies to a proxy connection or sign-in failure, including a final HTTP 407, af
 Settings › Proxies lists each registered worker and its approved pool entries. **Approve sign-in** requires an owner
 passkey for that exact worker device id, entry name, address and sign-in references. The confirmation names the worker
 and proxy without truncating long names. The host admin token, agents and YAML edits cannot create consent. Consent is
-kept in daemon-owned `state/proxies/worker-approvals.json`, not in `proxies.yaml`. Editing, renaming or deleting an entry,
+kept in Vault’s authenticated, per-plugin sealed `state/proxies/worker-approvals.json`, with an approval id, timestamp and worker pairing lifetime. A missing or unreadable record grants nothing and explains why in Settings; the machine proxy route remains available. It is not a YAML setting. Editing, renaming or deleting an entry,
 or removing its worker, destroys the consent; restoring the same values does not restore approval. Entries without a
-sign-in need no approval. **Remove approval** takes effect immediately.
+sign-in need no approval. **Remove approval** invalidates launches immediately and reports success only after its withdrawal is saved.
 
 A switch, pool entry or approval change closes affected inherited worker browsers. Replacement launches of the same
-identity wait for the previous browser program to exit, with its relay closed and Chrome reaped. Launch admission is
-checked again after the audit, immediately before bytes go to the authenticated worker device link. A change while an
+identity wait at most twelve seconds for the previous browser program to confirm exit, with its relay closed and Chrome reaped; otherwise they refuse. A lost link is distinct from confirmed exit: after reconnect the worker refuses an identity while its earlier program is still stopping. Launch admission is
+checked again after its own successfully appended audit entry, synchronously with admission to an empty authenticated worker link. A link that stays busy for three seconds refuses the launch; withdrawal with credential bytes still buffered ends the link. Proxies enabled but unavailable always refuses an inheriting browser; only an owner-disabled provider permits direct. A change while an
 open is pending retires that process too. The worker never stores a current proxy policy: no proxy channel, generation,
 guard version or acknowledgment protocol exists. A launch it cannot read says to update the worker.
 
