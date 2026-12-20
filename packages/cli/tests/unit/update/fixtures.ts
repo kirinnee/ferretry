@@ -271,6 +271,11 @@ export class FakeStandalone implements IStandaloneReleasePort {
 /** A service manager over `FakeHost`: restart serves whatever the definition's path now reports. */
 export class FakeLifecycle implements IUpdateLifecyclePort {
   missing: string | undefined;
+  isolatedFailure: string | undefined;
+  async verifyIsolated(path: string, version: string): Promise<void> {
+    this.host.trail.push(`isolated:${path}:${version}`);
+    if (this.isolatedFailure !== undefined) throw new Error(this.isolatedFailure);
+  }
   /** Why the installed definition is stale; `undefined` for one that is current. */
   stale: string | undefined;
   readonly executables = new Set<string>();

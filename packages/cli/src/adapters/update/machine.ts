@@ -29,6 +29,7 @@ import { HostInstallFacts } from './install-facts.ts';
 import { GitHubLatestRelease } from './latest-release.ts';
 import { CommandPackageManagers } from './package-managers.ts';
 import { StandaloneRelease } from './standalone-release.ts';
+import { verifyIsolatedDaemon } from './isolated-probe.ts';
 
 export interface UpdateMachineInputs {
   readonly environment: Environment;
@@ -130,6 +131,8 @@ export function buildUpdateMachine(
     },
     versionOf,
     executable,
+    verifyIsolated: (path, version, timeoutMs) =>
+      verifyIsolatedDaemon(path, version, timeoutMs, environment.PATH ?? ''),
     health: async () => {
       try {
         // Always this home's own listener, as the kernel recorded it. FY_URL may name a forwarded or remote daemon.

@@ -727,11 +727,23 @@ describe('DaemonUpdater — standalone commit and recovery', () => {
     should(h.report().outcome).equal('succeeded');
   });
 
-  it('commits a stopped daemon after the installed version is proved', async () => {
+  it('commits a stopped daemon only after an isolated serving probe, without starting the owner daemon', async () => {
     const h = harness('standalone', { running: false });
     await h.run();
     should(h.standalone.calls).deepEqual(['lock:/opt/fy', 'recover:/opt/fy', 'commit:/opt/fy', 'unlock:/opt/fy']);
     should(h.report().message).match(/it was not running/u);
+    should(h.host.trail).deepEqual(['stage:1.3.0:/opt/fy', 'swap:fy,fyd', 'isolated:/opt/fy/fyd:1.3.0']);
+    should(h.host.running).be.undefined();
+  });
+
+  it('undoes a stopped standalone activation when its isolated serving probe fails', async () => {
+    const h = harness('standalone', { running: false });
+    h.lifecycle.isolatedFailure = 'startup failed';
+    await h.run();
+    should(h.report()).match({ outcome: 'rolled-back', message: /serving probe failed: startup failed/u });
+    should(h.host.running).be.undefined();
+    should(h.host.versions.get('/opt/fy/fyd')).equal('1.2.3');
+    should(h.standalone.calls).not.containEql('commit:/opt/fy');
   });
 
   it('never commits an activation that was rolled back or refused', async () => {

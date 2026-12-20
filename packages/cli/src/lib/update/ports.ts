@@ -125,6 +125,8 @@ export interface IUpdateLifecyclePort {
   staleDefinition(): Promise<string | undefined>;
   /** Which build serves; the update never judges the protocol (the guard does). */
   probe(): Promise<{ readonly version: string } | undefined>;
+  /** Prove a stopped standalone install serves in a disposable home; never start the owner's daemon. */
+  verifyIsolated(path: string, version: string, timeoutMs: number): Promise<void>;
 }
 
 /** The daemon's own account of its update state; `undefined` when the daemon does not answer. */

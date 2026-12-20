@@ -605,6 +605,13 @@ export class DaemonUpdater {
     }
     const newer = installed === intent.target ? '' : ` (newer than the ${intent.target} release you were offered)`;
     if (!intent.running) {
+      if (intent.method.kind === 'standalone') {
+        try {
+          await this.deps.lifecycle.verifyIsolated(applied.daemonPath, installed, this.healthTimeoutMs);
+        } catch (error: unknown) {
+          return await this.#rollBack(intent, applied, `the serving probe failed: ${errorText(error)}`, options);
+        }
+      }
       const next =
         applied.daemonPath === intent.daemon.path
           ? `start it with ${this.deps.clientName} daemon start`
