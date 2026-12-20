@@ -236,6 +236,36 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
     clock: deps.clock,
     limits: { ...limits, translate: { ...limits.translate, running: 1 } },
   });
+  // A lane deadline answers its caller before uncancellable work ends. Detach must join the actual work,
+  // including queued inputs, before a replacement runtime can change the same durable source selection.
+  // These joins end at the database request/batching deadlines or redaction.mask request deadline. The tap
+  // joins its own bounded read (10 s) before flushing; translators are pure over the bounded input.
+  const translations = new Set<Promise<void>>();
+  const runTranslate = <T>(task: (signal: AbortSignal) => Promise<T>): Promise<Result<T, LaneFailure>> => {
+    const settled = Promise.withResolvers<void>();
+    translations.add(settled.promise);
+    let started = false;
+    const finish = (): void => {
+      translations.delete(settled.promise);
+      settled.resolve();
+    };
+    return lanes
+      .run('translate', async signal => {
+        started = true;
+        try {
+          return await task(signal);
+        } finally {
+          try {
+            deps.masker.done?.();
+          } finally {
+            finish();
+          }
+        }
+      })
+      .finally(() => {
+        if (!started) finish();
+      });
+  };
   const conversation = createConversation(deps.remember);
   let table = createRegisterTable(deps.boot, deps.restored);
   const settledListeners = new Set<(settled: AttemptSettled) => void>();
@@ -254,6 +284,9 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
   let dirty = false;
   let flushTimer: Cancel | undefined;
   const flush = async (): Promise<void> => {
+    flushTimer?.();
+    flushTimer = undefined;
+    while (translations.size > 0) await Promise.all(translations);
     flushTimer?.();
     flushTimer = undefined;
     if (!dirty) return;
@@ -541,12 +574,12 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
   return {
     ingest: async input => {
       // What the ingest asked a masker that asks elsewhere is let go the moment it is over, whichever way it ended.
-      const ran = await lanes.run('translate', signal => translate(input, signal).finally(() => deps.masker.done?.()));
+      const ran = await runTranslate(signal => translate(input, signal));
       return ran.ok ? ran.value : err(ran.error);
     },
     registers: () => table.snapshot(),
     select: async file => {
-      const ran = await lanes.run('translate', signal => select(file, signal).finally(() => deps.masker.done?.()));
+      const ran = await runTranslate(signal => select(file, signal));
       return ran.ok ? ran.value : err(ran.error);
     },
     currentFile: () =>
