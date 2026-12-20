@@ -1,3 +1,4 @@
+import type { BootRecoveryRow } from '../../contract/boot-recovery.ts';
 /**
  * Auto-revive: which dead sessions the Warden starts again, and in what order.
  *
@@ -31,6 +32,7 @@
  */
 
 import type { WardenReviveConfig } from './protocol.ts';
+import { type CutCommand, cutCommandNote } from './cut-command.ts';
 import { focusTaskBrief, type WardenFocusTask } from './focus-task.ts';
 import { type ReviveStreak, reviveStep } from './revive-backoff.ts';
 import { instantMs, pacificOf } from './time.ts';
@@ -46,6 +48,8 @@ export interface ReviveEvent {
 export type ReviveCause =
   | { readonly kind: 'tmux_crashed' }
   | { readonly kind: 'terminal_gone' }
+  /** The machine restarted: the ferret's own cause record shows it ran under an earlier boot (`reboot.ts`). */
+  | { readonly kind: 'reboot' }
   | { readonly kind: 'signal'; readonly signal: number }
   | { readonly kind: 'agent_crashed'; readonly exitCode: number };
 
@@ -163,6 +167,8 @@ export function causeText(cause: ReviveCause): string {
       return 'several terminals ended together';
     case 'terminal_gone':
       return 'its terminal disappeared';
+    case 'reboot':
+      return 'the machine restarted';
     case 'signal':
       return `it was killed by a signal (${signalName(cause.signal)})`;
     case 'agent_crashed':
@@ -175,6 +181,7 @@ export function causeKey(cause: ReviveCause): string {
   switch (cause.kind) {
     case 'tmux_crashed':
     case 'terminal_gone':
+    case 'reboot':
       return cause.kind;
     case 'signal':
       return `signal:${signalName(cause.signal)}`;
@@ -201,17 +208,22 @@ export function reviveMessage(
   diedAt: string,
   mode: 'auto' | 'interactive',
   task?: WardenFocusTask,
+  cut?: CutCommand,
 ): string {
   const notice = `Ferretry started your terminal again: it ended because ${causeText(cause)} at ${clock(diedAt)}.`;
-  if (mode === 'interactive') return notice;
+  const cutNote = cut === undefined ? '' : `\n\n${cutCommandNote(cut, mode)}`;
+  if (mode === 'interactive') return `${notice}${cutNote}`;
   return (
     `${notice} Your conversation was resumed as it was. Re-read your last turn, then continue from where you stopped` +
-    (task === undefined ? '.' : `, on the task below.\n\n${focusTaskBrief(task)}`)
+    (task === undefined ? '.' : `, on the task below.\n\n${focusTaskBrief(task)}`) +
+    cutNote
   );
 }
 
 /** One session that died abnormally and is a candidate. */
 export interface ReviveSubject {
+  /** The core pass's durable handoff; time can cancel it, never create it. */
+  readonly recovery?: BootRecoveryRow;
   readonly id: string;
   readonly mode: 'auto' | 'interactive';
   readonly parent?: string;
@@ -455,7 +467,7 @@ export function planRevives(
     const record = state.sessions[subject.id];
     const diedMs = instantMs(subject.diedAt) ?? 0;
     const why: ReviveRefusal | undefined =
-      nowMs - diedMs > config.windowMinutes * MINUTE_MS
+      subject.cause.kind !== 'reboot' && nowMs - diedMs > config.windowMinutes * MINUTE_MS
         ? 'too_old'
         : breakerOpen
           ? 'breaker_open'
@@ -524,5 +536,11 @@ export function planRevives(
     );
     for (const placed of wave) waiting.splice(waiting.indexOf(placed), 1);
   }
-  return { waves, refused, waiting: deferred, cascade: accepted.some(subject => members.has(subject.id)) };
+  // A restart takes every terminal at once, so it waits for the terminal server like any fleet-wide death.
+  return {
+    waves,
+    refused,
+    waiting: deferred,
+    cascade: accepted.some(subject => members.has(subject.id) || subject.cause.kind === 'reboot'),
+  };
 }

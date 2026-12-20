@@ -45,7 +45,7 @@ codex: # what Codex is given, the same shape without tiers
 - **Halves.** A catalog lists models per harness: `claude:` and `codex:`, and the newer `gemini:`, `copilot:`,
   `opencode:` and `kiro:` (Gemini CLI, GitHub Copilot CLI, OpenCode, Kiro CLI). At least one is required, every half has the same
   shape (one default, tiers only on `claude:`, a context `suffix` only on `claude:`). The newer halves are data
-  only for now: no preset or picker reads them until the harness plugins land. Catalogs that only have a newer
+  only for now: no preset or picker reads them until the harness plugins land. Registry that only have a newer
   half: `google-gemini` (`gemini:`, `opencode:`), `github-copilot` (`copilot:`), `kiro` (`kiro:`, only `auto`: Kiro's own list needs a sign-in), `xai` and
   `mistral` (`opencode:`).
 - Every id in a catalog was read on the provider's own documentation or on models.dev **the day `verified:`
@@ -186,7 +186,7 @@ paired daemon follows them.
 `pwa-pages.yaml` on every push to `main`) writes two files beside the app:
 
 - `https://ferretry.pages.dev/catalog/version.json` — `{ "version": N, "digest": "<SHA-256 base64url>" }`;
-- `https://ferretry.pages.dev/catalog/models.json` — `{ "version": N, "catalogs": { … }, "prices": { … }, "catalogsV2": { … }, "suggestions": { … } }`,
+- `https://ferretry.pages.dev/catalog/models.json` — `{ "version": N, "registry": { … }, "prices": { … }, "catalogsV2": { … }, "suggestions": { … } }`,
   every `packages/plugins/logins/daemon/data/models/*.yaml` as JSON, with each model's price moved into `prices` (§ Prices),
   the catalogs with a newer half in `catalogsV2` and a trimmed models.dev snapshot in `suggestions` (§ Suggestions).
 

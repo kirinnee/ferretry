@@ -26,9 +26,10 @@ nothing, but both touch `F2`, so all three are one unit.
 (`dependsOn`, `until: shipped`). That wait says which task goes FIRST (the queue goes by who claimed first, not by task number) and
 it can name a task the files never would: the task whose PR ships a helper's claim. So the files join the tasks and the stored waits
 give the unit its order and its shipping task: a wait through a shipping parent puts the parent, the helper and the claimer in one unit,
-parent first. **Grouping reads every stored wait; the build order reads only the OPEN ones**, by the board's own rule
-(`effectiveBlocks`, the set the scheduler and the cycle refusal use). A wait the owner overrode, or an old row that was freed, still says
-the two tasks belong together, but it does not order them and can never close a false loop. The order is a heap over the ready tasks, so a
+parent first. **Grouping reads every stored wait; the build order reads only the OPEN ones**, by the board's LIVE dependency status
+(`dependencyStatus`, as the scheduler reads it). A wait whose event already happened (a `spec-after` on an approved spec, a `build-after`
+on a built task, a `proven-after` on a proven one), one the owner overrode and an old row that was freed still say the two tasks belong
+together, but they do not order them, so a ready task is never sent behind an unrelated pending wait and none of them can close a false loop. The order is a heap over the ready tasks, so a
 unit of thousands of tasks is ordered in n log n. Only a wait on a task of another machine, a task that is not eligible, or a task of another project is no edge.
 
 ## Which tasks are in a unit

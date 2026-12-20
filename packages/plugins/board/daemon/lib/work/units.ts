@@ -19,14 +19,17 @@
  * waits give the unit its order and its shipping task.
  *
  * Two sets of waits, on purpose. GROUPING reads every stored wait (a wait the owner overrode, or an old row that was freed, still
- * says these two belong together). ORDER reads only the waits that are still OPEN, by the board's own rule (`effectiveBlocks`,
- * the set the scheduler and the cycle refusal use): a waived wait does not order a unit, and so can never close a false loop.
+ * says these two belong together). ORDER reads only the waits that are still OPEN by the board's LIVE dependency status (`dependencyStatus`,
+ * as the scheduler reads it): a wait whose event already happened (a spec-after on an approved spec, a build-after on a built task, a
+ * proven-after on a proven one), a waived one and a freed one group but never order, so a ready task is never sent behind an
+ * unrelated pending wait and none of them can close a false loop. The recorded Work holds (a parent held by the tasks its triage
+ * made) still order while they are unfinished.
  *
  * Every function is total and deterministic: ties break by task id, so two reads of one board answer the same.
  */
 import { normaliseClaim } from '../board/clash-queue.ts';
-import { BoardIndex } from '../board/graph.ts';
-import { effectiveBlocks } from './holds.ts';
+import { BoardIndex, dependencyStatus, type LaneSets } from '../board/graph.ts';
+import { recordedHolds } from './holds.ts';
 import type { BoardProjectId, CardStage, Task, TaskId } from '../../../contract/index.ts';
 import { type WorkUnit, type WorkUnitLink, workUnitIdOf } from '../../../contract/work-units.ts';
 
@@ -40,7 +43,7 @@ const ELIGIBLE_STAGES: ReadonlySet<CardStage> = new Set<CardStage>(['plans', 'wo
 export const UNIT_READ_STAGES: readonly CardStage[] = [...ELIGIBLE_STAGES, 'stalled'];
 
 /** THE eligibility rule: whether an effective stage puts a task in a unit. */
-const isEligible = (stage: CardStage): boolean => ELIGIBLE_STAGES.has(stage);
+export const isEligible = (stage: CardStage): boolean => ELIGIBLE_STAGES.has(stage);
 
 /** What the rule reads of a task. */
 export interface UnitTask {
@@ -56,6 +59,15 @@ export interface UnitTask {
   /** The tasks it still waits for by the board's open-blocks rule (a wait the owner overrode or an old row that was freed is not here): they ORDER. */
   readonly orderedBy: readonly TaskId[];
 }
+
+/** Every task of the units read is Work, so a wait's status needs no lane set: a legacy blocker with none reads as not done. */
+const NO_LANES: LaneSets = new Map();
+
+/** The tasks a task is still waiting on by the live status of each wait (open, or dangling and so never freed), this machine's only. */
+const openWaitsOf = (task: Task, index: BoardIndex): readonly TaskId[] =>
+  task.dependsOn
+    .filter(dependency => index.isLocal(dependency.task) && dependencyStatus(dependency, index, NO_LANES) !== 'freed')
+    .map(dependency => dependency.task.id);
 
 /**
  * The rule's view of stored tasks: a task with no `work` block has no stage and is in no unit; a STALLED task stands at the stage
@@ -76,7 +88,7 @@ export function unitTasksOf(tasks: readonly Task[]): readonly UnitTask[] {
         stage: task.work.stage === 'stalled' ? (task.work.resumeTo ?? 'stalled') : task.work.stage,
         files: task.files,
         waitsOn: [...new Set(waitsOn)],
-        orderedBy: [...new Set(effectiveBlocks(task, index).flatMap(block => (block.on === null ? [] : [block.on])))],
+        orderedBy: [...new Set([...openWaitsOf(task, index), ...recordedHolds(task, index).map(hold => hold.id)])],
       },
     ];
   });

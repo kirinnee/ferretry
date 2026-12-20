@@ -60,7 +60,10 @@ async function boot(store: StubAsksV2Store) {
   await mkdir(join(out, 'bin'), { recursive: true });
   await writeFile(join(out, 'bin', 'aws'), '#!/bin/sh\necho "ran $*"\n');
   await chmod(join(out, 'bin', 'aws'), 0o755);
-  await writeFile(join(bin, 'nix'), `#!/bin/sh\necho ${out}\n`);
+  await writeFile(
+    join(bin, 'nix'),
+    `#!/bin/sh\nif [ "$1" = build ] && [ "$2" = --offline ]; then for selected; do :; done; ln -sfn "$selected" "$4"; echo "$selected"; exit 0; fi\necho ${out}\n`,
+  );
   await chmod(join(bin, 'nix'), 0o755);
   const outcome = await bootHost({
     home,
@@ -191,6 +194,24 @@ describe('a ferret asks for a tool on a real host', () => {
     }
     expect(ran.json, JSON.stringify(ran.json)).toMatchObject({ exitCode: 0, stdout: 'ran sts whoami\n' });
   }, 60_000);
+
+  test('a changed first-install offer refuses Allow and keeps the ask open', async () => {
+    const store = new StubAsksV2Store();
+    const { host, home } = await boot(store);
+    await addElsewhere(host);
+    const ask = (await need(host)).json.ask as string;
+    const shown = await store.view('agenda').show(ask as never);
+    for (const fact of [manifest().flake.ref, manifest().flake.lock, 'skill']) expect(shown?.why).toContain(fact);
+    const packageFile = join(home, 'state/tools/packages/aws/package.json');
+    const before = JSON.parse(await readFile(packageFile, 'utf8'));
+    await writeFile(
+      packageFile,
+      JSON.stringify({ ...before, flake: { ...before.flake, ref: 'github:example/changed' } }),
+    );
+    await expect(ownerAnswers(store, ask, 'approve')).rejects.toThrow('This changed since you looked');
+    expect((await store.view('agenda').show(ask as never))?.state).toBe('open');
+    expect((await call(host, 'GET', '/v1/tools', 'owner')).json.installs).toHaveLength(1);
+  }, 30_000);
 
   test('Not now installs nothing, and a later need after that is a new ask', async () => {
     const store = new StubAsksV2Store();

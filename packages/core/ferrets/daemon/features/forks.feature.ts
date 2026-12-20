@@ -1,6 +1,7 @@
+import { harnessFrom } from '../lib/harnesses.ts';
 import { randomUUID } from 'node:crypto';
 import type { FerretId } from '@ferretry/kernel/contract';
-import { Harnesses, type FerretsApi, type Harness } from '../../contract/index.ts';
+import { type FerretsApi, type Harness } from '../../contract/index.ts';
 import type { BuiltWorktrees } from '../modules/worktrees.ts';
 import type { SessionFiles } from '../modules/session-files.ts';
 import { parseSessionId } from '../lib/session-id.ts';
@@ -213,8 +214,7 @@ function register(f: FerretsContext): FeatureContribution | undefined {
     },
     mayTouch: (caller, target) => registry.mayTouch(caller, target),
     harness: key => {
-      const found = hooks.provider(Harnesses, key);
-      return found === 'unavailable' ? undefined : found;
+      return harnessFrom(hooks, key);
     },
     start: async (request, origin, admission) => await service.start(request, origin, admission),
     worktrees: () => forkWorktrees(late.worktrees),
@@ -223,8 +223,7 @@ function register(f: FerretsContext): FeatureContribution | undefined {
       log,
       retainedConversation(ferret => {
         const key = registry.get(ferret)?.harness;
-        const found = key === undefined ? 'unavailable' : hooks.provider(Harnesses, key);
-        return found === 'unavailable' ? undefined : found;
+        return key === undefined ? undefined : harnessFrom(hooks, key);
       }),
     ),
     newId: () => randomUUID(),

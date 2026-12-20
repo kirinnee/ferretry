@@ -3,7 +3,7 @@ import {
   SkillFolderChanged,
   type SkillFilesReading,
   type SkillFolderReading,
-} from '@ferretry/plugin-catalogs/contract';
+} from '@ferretry/plugin-registry/contract';
 import type { SkillStore } from '../lib/skill-store.ts';
 import { sha256Hex } from './sha256.ts';
 import { SKILL_FILE_MAX_BYTES, SKILL_MAX_BYTES } from './skill-bounds.ts';
