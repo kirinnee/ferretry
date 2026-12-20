@@ -235,9 +235,11 @@ export class AgentSupervisor implements SshAgentSupervisor {
     // prints `SSH_AUTH_SOCK`, and a stream nobody reads can stall it.
     void child.stdout.pipeTo(new WritableStream()).catch(() => undefined);
     void child.stderr.pipeTo(new WritableStream()).catch(() => undefined);
-    void child.exited.then(() => {
+    // An agent that ends, or whose exit cannot be read, is no longer running (a rejection must never go unhandled).
+    const forget = (): void => {
       if (this.#running.get(id)?.child === child) this.#running.delete(id);
-    });
+    };
+    void child.exited.then(forget, forget);
     try {
       await this.#untilReady(socket, addProgram);
       // A daemon that stopped while this agent was coming up must not hand it the key.
