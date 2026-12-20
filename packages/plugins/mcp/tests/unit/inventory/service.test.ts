@@ -21,6 +21,22 @@ const byName = (servers: readonly McpInventoryServer[], name: string, scope?: st
 };
 
 describe('McpInventoryService', () => {
+  it('keeps credential-bearing URL paths out of inventory display targets', async () => {
+    // Arrange
+    const marker = ['FAKE', 'PATH', 'CREDENTIAL'].join('-');
+    const files = new Map<string, unknown>([
+      [`${CLAUDE_HOME}/.claude.json`, { mcpServers: { remote: { url: `https://mcp.example/${marker}/mcp` } } }],
+    ]);
+    const subject = new McpInventoryService(inventoryWorld(files).deps);
+
+    // Act
+    const actual = await subject.machine();
+
+    // Assert
+    should(byName(actual.servers, 'remote').target).equal('https://mcp.example');
+    should(JSON.stringify(actual)).not.containEql(marker);
+  });
+
   describe('one ferret', () => {
     it('should list what a Claude ferret sees from every scope, with each project server’s approval', async () => {
       // Arrange

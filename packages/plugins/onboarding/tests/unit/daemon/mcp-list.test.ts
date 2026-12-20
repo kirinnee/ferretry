@@ -69,7 +69,7 @@ describe('listServers', () => {
   });
   test('kind and target say what runs or where, and nothing else', () => {
     expect(rows[0]).toMatchObject({ kind: 'command', target: 'npx' });
-    expect(rows[1]).toMatchObject({ kind: 'address', target: 'https://g.test/mcp' });
+    expect(rows[1]).toMatchObject({ kind: 'address', target: 'https://g.test' });
   });
   test('a key is named and its file flagged, never its value', () => {
     expect(rows[0]?.keyNames).toEqual(['GH_KEY']);

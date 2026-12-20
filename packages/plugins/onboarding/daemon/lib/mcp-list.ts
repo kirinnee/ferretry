@@ -85,7 +85,10 @@ export function listServers(found: readonly FoundServer[]): readonly McpListRow[
     name: row.first.name,
     otherNames: row.names,
     kind: row.first.url === undefined ? ('command' as const) : ('address' as const),
-    target: row.first.url === undefined ? (row.first.command ?? '') : normalizedAddress(row.first.url),
+    target:
+      row.first.url === undefined
+        ? (row.first.command ?? '')
+        : (URL.parse(row.first.url)?.origin ?? 'an address that does not parse'),
     foundIn: row.where,
     keyNames: [...row.keys],
     suggestedLayer: suggestedLayer(row.where),

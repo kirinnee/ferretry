@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { McpInventory, McpInventoryServer } from '@ferretry/plugin-mcp/contract';
 import { foundFromInventory, scanFromInventory } from '../../../daemon/lib/mcp-sources.ts';
+import { renderScan } from '../../../cli/lib/mcp-first-run.ts';
 
 const server = (over: Partial<McpInventoryServer>): McpInventoryServer => ({
   id: 'x',
@@ -46,6 +47,22 @@ describe('foundFromInventory', () => {
 });
 
 describe('scanFromInventory', () => {
+  test('a URL path credential never reaches the scan response or rendered CLI', () => {
+    // Arrange
+    const marker = ['FAKE', 'PATH', 'CREDENTIAL'].join('-');
+    const input: McpInventory = {
+      servers: [server({ transport: 'http', target: `https://mcp.example/${marker}/mcp` })],
+      problems: [],
+    };
+
+    // Act
+    const actual = scanFromInventory(input);
+
+    // Assert
+    expect(actual.rows[0]?.target).toBe('https://mcp.example');
+    expect(JSON.stringify(actual)).not.toContain(marker);
+    expect(renderScan(actual)).not.toContain(marker);
+  });
   test('MCP off says so', () => {
     expect(scanFromInventory(undefined)).toEqual({
       rows: [],
