@@ -65,8 +65,13 @@ const NEAR_LEAD_UNITS = 2;
 
 type Phase = 'loading' | 'idle' | 'hearing' | 'working';
 
-/** The most pending hits kept at once (a television's can follow the owner's, each judged by its own windows). */
-const HITS_KEPT = 4;
+/**
+ * How long a hit waits for its own speaker windows (ms). It covers the worst window delay under load: the final decode's deadline
+ * (5 s) plus the window's own round trip, doubled. Only age drops a hit that is still waiting, never how many others followed it.
+ */
+const HIT_MAX_AGE_MS = 10_000;
+/** A memory guard only (a television's hits never reach it in practice): past it the NEWEST unvouched hit goes, never the oldest. */
+const HITS_GUARD = 32;
 
 /** What the spotter needs from the stream that owns it. */
 export interface KeywordHost {
@@ -102,6 +107,8 @@ interface Hit {
   readonly words: string;
   readonly onsetUnit: number;
   readonly endUnit: number;
+  /** When the hit was heard (the host's clock, ms): it ages out of the list. */
+  readonly at: number;
   /** A locked stream shows a hit's words only once a window of the caller covers it. */
   vouched: boolean;
 }
@@ -198,6 +205,8 @@ export class ReplyKeywords {
 
   /** A hit kept while locked is shown once a window of the caller covers it. */
   private vouch(): void {
+    const now = this.host.clock.nowMs();
+    this.hits = this.hits.filter(hit => hit.vouched || now - hit.at <= HIT_MAX_AGE_MS); // a pending hit no window judged in time is let go
     if (this.host.phase() !== 'hearing') return;
     const covered = this.hits.filter(
       hit => !hit.vouched && hit.turn === this.host.turn() && this.host.vouches(hit.onsetUnit, hit.endUnit),
@@ -245,10 +254,11 @@ export class ReplyKeywords {
       const locked = host.speakerLocked();
       if ((locked && !isStopWordOnly(words)) || !this.inTurn(onsetUnit, unit)) return;
       // Only an accepted hit starts the quiet window: a voice no window of the caller covers must not mute the owner's own stop after it.
-      this.hits = [
-        ...this.hits.filter(item => item.turn === host.turn()),
-        { turn: host.turn(), words, onsetUnit, endUnit: unit + 1, vouched: !locked },
-      ].slice(-HITS_KEPT);
+      const now = host.clock.nowMs();
+      this.hits = this.guarded([
+        ...this.hits.filter(item => item.turn === host.turn() && now - item.at <= HIT_MAX_AGE_MS),
+        { turn: host.turn(), words, onsetUnit, endUnit: unit + 1, at: now, vouched: !locked },
+      ]);
       if (locked) this.vouch();
       else this.accept(words, onsetUnit);
       return;
@@ -260,6 +270,20 @@ export class ReplyKeywords {
     this.quietUntil = host.clock.nowMs() + QUIET_MS;
     host.replyOut.spotted(onsetMs);
     host.keyword(words, onsetUnit);
+  }
+
+  /** Keeps the list within the memory guard: the newest unvouched hit goes first (an older one may still be the owner's), else the oldest. */
+  private guarded(hits: Hit[]): Hit[] {
+    const kept = [...hits];
+    while (kept.length > HITS_GUARD)
+      kept.splice(
+        Math.max(
+          0,
+          kept.findLastIndex(hit => !hit.vouched),
+        ),
+        1,
+      );
+    return kept;
   }
 
   /**
