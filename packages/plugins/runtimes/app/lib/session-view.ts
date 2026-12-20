@@ -116,3 +116,47 @@ export const runtimeReadout = (view: RuntimeSessionView, modelName: (id: string)
     .filter(part => part !== undefined)
     .join(' · ');
 };
+
+/**
+ * A model this browser chose that the harness has not reported yet. `baseline` is what the harness reported when it was
+ * chosen, so a LATER report (any value other than that one) is the harness answering for it.
+ */
+export interface ChosenModel {
+  readonly model: string;
+  readonly baseline: string | undefined;
+}
+
+/** The model chip's one fact: which model it names, whether that is still only a choice, and any disagreement to explain. */
+export interface ModelReadout {
+  readonly model: string | undefined;
+  /** The chip names the model that was CHOSEN; the harness has not reported one since. */
+  readonly pending: boolean;
+  /** What was asked for and what the harness reports running, when they are two models. */
+  readonly mismatch?: { readonly asked: string; readonly served: string };
+}
+
+/** The same model, a `[1m]`-style selector aside. */
+export const sameModel = (a: string, b: string): boolean => a.replace(SELECTOR, '') === b.replace(SELECTOR, '');
+
+/**
+ * What the model chip names. With no choice of this browser's it is the harness's own report (else the launch's), with
+ * the launch-versus-served disagreement `servedMismatch` finds. After a choice it is the CHOSEN model at once, pending,
+ * until the harness reports a model; then the OBSERVED one, and when that is not the one chosen the pair is named.
+ */
+export const modelReadout = (view: RuntimeSessionView, chosen: ChosenModel | undefined): ModelReadout => {
+  const served = present(view.state.observedModel);
+  if (chosen === undefined) {
+    const mismatch = servedMismatch(view);
+    return {
+      model: served ?? launchedModel(view.config),
+      pending: false,
+      ...(mismatch === undefined ? {} : { mismatch }),
+    };
+  }
+  if (served === undefined || served === chosen.baseline) return { model: chosen.model, pending: true };
+  return {
+    model: served,
+    pending: false,
+    ...(sameModel(chosen.model, served) ? {} : { mismatch: { asked: chosen.model, served } }),
+  };
+};
