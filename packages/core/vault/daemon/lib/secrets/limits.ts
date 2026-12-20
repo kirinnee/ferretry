@@ -42,6 +42,12 @@ export const NO_LIMITS: SecretLimitsSource = {
   view: names => names.map(name => ({ name, hosts: [], programs: [], suggestedHosts: [...suggestedHosts(name)] })),
 };
 
+/** Whether a secret has ANY limit, or its limits cannot be read (fail closed): such a secret never goes in every terminal. */
+export function hasAnyLimit(source: SecretLimitsSource, name: SecretName): boolean {
+  const answer = source.of(name);
+  return answer.kind === 'unreadable' || answer.limits.hosts.length > 0 || answer.limits.programs.length > 0;
+}
+
 /** A program the daemon has proven: the canonical absolute path of the file that will run, and a recheck before exec. */
 export interface ProvenProgram {
   readonly path: string;

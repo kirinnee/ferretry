@@ -81,7 +81,11 @@ function subsystem(documents = new MemorySecretDocuments(), identityKey?: Daemon
     uses: new SecretUseService(vault, runner, ENVS),
     imports: new SecretImportService({ crypto, identity, directory, clock: CLOCK }),
     exports,
-    everyTerminal: new EveryTerminalMarks(new MemoryEveryTerminalStore(), async name => await vault.openEntry(name)),
+    everyTerminal: new EveryTerminalMarks(
+      new MemoryEveryTerminalStore(),
+      async name => await vault.openEntry(name),
+      () => false,
+    ),
     limits,
     changed: () => {
       changes += 1;
@@ -750,6 +754,7 @@ describe('the secret routes: per-secret limits', () => {
       everyTerminal: new EveryTerminalMarks(
         new MemoryEveryTerminalStore(),
         async name => await new SecretVault(documents, cipher).openEntry(name),
+        () => false,
       ),
       exports: undefined as never,
       limits,

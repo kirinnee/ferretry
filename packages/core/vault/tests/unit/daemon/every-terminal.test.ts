@@ -18,6 +18,7 @@ import manifest from '../../../manifest.ts';
 import { secretRouteHandlers } from '../../../daemon/lib/runtime/mounts/secrets.ts';
 import { ChildEnvironments } from '../../../daemon/lib/secrets/child-environments.ts';
 import { EveryTerminalMarks } from '../../../daemon/lib/secrets/every-terminal.ts';
+import { hasAnyLimit } from '../../../daemon/lib/secrets/limits.ts';
 import { SecretExportService, SecretImportService } from '../../../daemon/lib/secrets/clone.ts';
 import { SecretUseService } from '../../../daemon/lib/secrets/use.ts';
 import { NO_REFERENCES } from '../../../daemon/lib/secrets/view.ts';
@@ -44,7 +45,17 @@ function world(store = new MemoryEveryTerminalStore()) {
   const cipher = new FakeSecretCipher();
   const directory = new SecretDirectory(documents, cipher, CLOCK);
   const secretVault = new SecretVault(documents, cipher);
-  const marks = new EveryTerminalMarks(store, async name => await secretVault.openEntry(name));
+  // The limits are the real adapter over a fake config service: `inEffect` is what is in force, `broken` names files that do not check.
+  const broken: string[] = [];
+  const limitsConfig = fakeLimitsConfig({}, broken);
+  const limits = new ConfigSecretLimits(limitsConfig.config);
+  const paused: (readonly string[])[] = [];
+  const marks = new EveryTerminalMarks(
+    store,
+    async name => await secretVault.openEntry(name),
+    name => hasAnyLimit(limits, name),
+    names => paused.push(names),
+  );
   const crypto = new WebCryptoCloneCrypto();
   const identity = { load: async () => undefined };
   let changes = 0;
@@ -55,12 +66,22 @@ function world(store = new MemoryEveryTerminalStore()) {
     imports: new SecretImportService({ crypto, identity, directory, clock: CLOCK }),
     exports: new SecretExportService({ crypto, identity, vault: secretVault, clock: CLOCK }),
     everyTerminal: marks,
-    limits: new ConfigSecretLimits(fakeLimitsConfig().config),
+    limits,
     changed: () => {
       changes += 1;
     },
   });
-  return { directory, documents, marks, handlers, store, changes: () => changes };
+  return {
+    directory,
+    documents,
+    marks,
+    handlers,
+    store,
+    paused,
+    broken,
+    limitsInEffect: limitsConfig.inEffect,
+    changes: () => changes,
+  };
 }
 
 function call(standing: ReturnType<typeof ownerStanding>, name: string): CallContext {
@@ -233,6 +254,131 @@ describe('the marks: names in their own file', () => {
   });
 });
 
+describe('a secret with limits never goes in every terminal (a terminal is an unrestricted shell)', () => {
+  const PROGRAM_LIMIT = { hosts: [], programs: ['curl'] } as const;
+  const HOST_LIMIT = { hosts: ['api.stripe.com'], programs: [] } as const;
+
+  it('refuses to turn the mark ON for a secret with a program limit, naming it and the way out, and marks nothing', async () => {
+    const { directory, handlers, store, limitsInEffect } = world();
+    await directory.put('STRIPE_KEY' as SecretName, TOKEN);
+    limitsInEffect.set('STRIPE_KEY', PROGRAM_LIMIT);
+
+    const failure = await refusal(
+      handlers['PUT /v1/secrets/:name/every-terminal'](call(ownerStanding(), 'STRIPE_KEY')),
+    );
+
+    expect(failure.status).toBe(409);
+    expect(failure.message).toBe(
+      "STRIPE_KEY has limits on which programs or sites may use it, so it can't go in every terminal; remove its limits first",
+    );
+    expect(store.document).toBeUndefined();
+  });
+
+  it('refuses a host limit the same way, and a secret whose limits cannot be read (fail closed)', async () => {
+    const { directory, handlers, store, limitsInEffect, broken } = world();
+    await directory.put('STRIPE_KEY' as SecretName, TOKEN);
+    await directory.put('BROKEN_KEY' as SecretName, TOKEN);
+    limitsInEffect.set('STRIPE_KEY', HOST_LIMIT);
+    broken.push('BROKEN_KEY');
+
+    const host = await refusal(handlers['PUT /v1/secrets/:name/every-terminal'](call(ownerStanding(), 'STRIPE_KEY')));
+    const unreadable = await refusal(
+      handlers['PUT /v1/secrets/:name/every-terminal'](call(ownerStanding(), 'BROKEN_KEY')),
+    );
+
+    expect([host.status, unreadable.status]).toEqual([409, 409]);
+    expect(store.document).toBeUndefined();
+  });
+
+  it('answers the limit refusal BEFORE the passkey: a governed device with no proof is told about the limit, and no proof is spent', async () => {
+    const { directory, handlers, limitsInEffect } = world();
+    await directory.put('STRIPE_KEY' as SecretName, TOKEN);
+    limitsInEffect.set('STRIPE_KEY', PROGRAM_LIMIT);
+    const claims: string[] = [];
+    const base = deviceStanding('phone', undefined, true);
+    const standing = {
+      ...base,
+      governance: { governed: true, decide: () => ({ allowed: true, refusal: 'granted' as const }) },
+      claimFreshStepUp: ((act?: string) => {
+        claims.push(String(act));
+        return true;
+      }) as NonNullable<ReturnType<typeof ownerStanding>['claimFreshStepUp']>,
+    };
+
+    const failure = await refusal(handlers['PUT /v1/secrets/:name/every-terminal'](call(standing, 'STRIPE_KEY')));
+
+    expect(failure.status).toBe(409);
+    expect(claims).toEqual([]);
+  });
+
+  it('a limit added to an already marked secret PAUSES it: the open skips it, still gives the others, and says so once by name', async () => {
+    const { directory, marks, paused, limitsInEffect } = world();
+    await directory.put('GITHUB_TOKEN' as SecretName, TOKEN);
+    await directory.put('STRIPE_KEY' as SecretName, 'stripe-value-0123456789');
+    await marks.mark('GITHUB_TOKEN' as SecretName, true);
+    await marks.mark('STRIPE_KEY' as SecretName, true);
+    expect(await marks.environment()).toEqual({
+      ok: true,
+      value: { GITHUB_TOKEN: TOKEN, STRIPE_KEY: 'stripe-value-0123456789' },
+    });
+
+    limitsInEffect.set('STRIPE_KEY', PROGRAM_LIMIT);
+    const first = await marks.environment();
+    const second = await marks.environment();
+
+    expect(first).toEqual({ ok: true, value: { GITHUB_TOKEN: TOKEN } });
+    expect(second).toEqual(first);
+    expect(JSON.stringify(first)).not.toContain('stripe-value');
+    expect(paused).toEqual([['STRIPE_KEY']]);
+  });
+
+  it('is said again only after the secret was last in effect: removing the limit resumes it, adding one again says it again', async () => {
+    const { directory, marks, paused, limitsInEffect } = world();
+    await directory.put('STRIPE_KEY' as SecretName, 'stripe-value-0123456789');
+    await marks.mark('STRIPE_KEY' as SecretName, true);
+
+    limitsInEffect.set('STRIPE_KEY', HOST_LIMIT);
+    await marks.environment();
+    limitsInEffect.delete('STRIPE_KEY');
+    const resumed = await marks.environment();
+    limitsInEffect.set('STRIPE_KEY', HOST_LIMIT);
+    await marks.environment();
+
+    expect(resumed).toEqual({ ok: true, value: { STRIPE_KEY: 'stripe-value-0123456789' } });
+    expect(paused).toEqual([['STRIPE_KEY'], ['STRIPE_KEY']]);
+  });
+
+  it('an unreadable limit pauses a mark too, so a later narrowing or a damaged limits file fails closed at every open', async () => {
+    const { directory, marks, paused, broken } = world();
+    await directory.put('STRIPE_KEY' as SecretName, 'stripe-value-0123456789');
+    await marks.mark('STRIPE_KEY' as SecretName, true);
+
+    broken.push('STRIPE_KEY');
+
+    expect(await marks.environment()).toEqual({ ok: true, value: {} });
+    expect(paused).toEqual([['STRIPE_KEY']]);
+  });
+
+  it('the listing shows the mark as paused, and turning the mark off still works (the way back needs no passkey)', async () => {
+    const { directory, marks, handlers, store, limitsInEffect } = world();
+    await directory.put('STRIPE_KEY' as SecretName, TOKEN);
+    await directory.put('GITHUB_TOKEN' as SecretName, TOKEN);
+    await marks.mark('STRIPE_KEY' as SecretName, true);
+    await marks.mark('GITHUB_TOKEN' as SecretName, true);
+    limitsInEffect.set('STRIPE_KEY', PROGRAM_LIMIT);
+
+    const listing = SecretListSchema.parse(JSON.parse((await handlers['GET /v1/secrets']()).body));
+    const off = await handlers['DELETE /v1/secrets/:name/every-terminal'](call(ownerStanding(), 'STRIPE_KEY'));
+
+    expect(listing.secrets.map(secret => [secret.name, secret.everyTerminal, secret.everyTerminalPaused])).toEqual([
+      ['GITHUB_TOKEN', true, undefined],
+      ['STRIPE_KEY', true, true],
+    ]);
+    expect(JSON.parse(off.body)).toEqual({ name: 'STRIPE_KEY', everyTerminal: false });
+    expect(store.document?.names).toEqual(['GITHUB_TOKEN']);
+  });
+});
+
 describe('the marked environment: one open', () => {
   it('has every marked secret by name and no unmarked one', async () => {
     const { directory, marks } = world();
@@ -296,14 +442,49 @@ describe('who is handed the marked environment: Terminals alone', () => {
     );
 
   async function open() {
+    const gate = new FakeGate();
     const host = await testHost({
       plugins: [vault, tenant(EVERY_TERMINAL_READER), tenant('rival')],
-      fakes: { asks: new StubAsksV2(), gate: new FakeGate() },
+      fakes: { asks: new StubAsksV2(), gate },
     });
     hosts.push(host);
     await host.runJob('inputs-restore');
-    return { host, core: host.provided(VaultPort), of: (id: string) => host.provided(VaultPort, id) };
+    return { host, gate, core: host.provided(VaultPort), of: (id: string) => host.provided(VaultPort, id) };
   }
+
+  test('a limit set AFTER the mark pauses it at the very next open (Terminals gets the rest), says so once by name in the security log, and a new mark is refused', async () => {
+    const { host, gate, core, of } = await open();
+    await core.put('STRIPE_KEY' as SecretName, 'stripe-value-0123456789');
+    await core.put('GITHUB_TOKEN' as SecretName, TOKEN);
+    await host.request('PUT', '/v1/secrets/STRIPE_KEY/every-terminal');
+    await host.request('PUT', '/v1/secrets/GITHUB_TOKEN/every-terminal');
+    expect(await of(EVERY_TERMINAL_READER).everyTerminalEnvironment?.()).toEqual({
+      ok: true,
+      value: { GITHUB_TOKEN: TOKEN, STRIPE_KEY: 'stripe-value-0123456789' },
+    });
+
+    const limited = await host.request('PUT', '/v1/secrets/STRIPE_KEY/limits', { body: { programs: ['curl'] } });
+    const first = await of(EVERY_TERMINAL_READER).everyTerminalEnvironment?.();
+    const second = await of(EVERY_TERMINAL_READER).everyTerminalEnvironment?.();
+
+    expect(limited.status).toBe(200);
+    expect(first).toEqual({ ok: true, value: { GITHUB_TOKEN: TOKEN } });
+    expect(second).toEqual(first);
+    const said = gate.audits.filter(audit => audit.detail?.['action'] === 'every-terminal-paused');
+    expect(said.map(audit => audit.detail)).toEqual([
+      { action: 'every-terminal-paused', names: 'STRIPE_KEY', why: 'has limits' },
+    ]);
+    expect(JSON.stringify(gate.audits)).not.toContain('stripe-value');
+    const listing = SecretListSchema.parse(JSON.parse((await host.request('GET', '/v1/secrets')).body));
+    expect(listing.secrets.find(secret => secret.name === 'STRIPE_KEY')).toMatchObject({
+      everyTerminal: true,
+      everyTerminalPaused: true,
+    });
+    await host.request('DELETE', '/v1/secrets/STRIPE_KEY/every-terminal');
+    const again = await host.request('PUT', '/v1/secrets/STRIPE_KEY/every-terminal');
+    expect(again.status).toBe(409);
+    expect(again.body).toContain('remove its limits first');
+  });
 
   test('the whole path: set a secret, mark it, and Terminals reads it; unmark and it does not; no other plugin has the method', async () => {
     const { host, core, of } = await open();
@@ -417,6 +598,7 @@ describe('a damaged marks file never blocks the way back', () => {
         },
       },
       async () => undefined,
+      () => false,
     );
 
     await expect(marks.unmark('GITHUB_TOKEN' as SecretName)).rejects.toThrow('disk full');

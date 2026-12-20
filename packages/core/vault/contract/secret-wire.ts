@@ -35,7 +35,11 @@ export const SecretStoreHealthSchema = z.enum(['ready', 'damaged']);
 export type SecretStoreHealth = z.infer<typeof SecretStoreHealthSchema>;
 
 /** One secret in the listing: its summary, and `everyTerminal: true` when the owner marked it "In every terminal" (absent otherwise). */
-export const SecretListEntrySchema = SecretSummarySchema.extend({ everyTerminal: z.literal(true).optional() });
+export const SecretListEntrySchema = SecretSummarySchema.extend({
+  everyTerminal: z.literal(true).optional(),
+  /** Present with `everyTerminal` when the mark is not in effect: the secret has (or may have) limits, so the open skips it. */
+  everyTerminalPaused: z.literal(true).optional(),
+});
 export type SecretListEntry = z.infer<typeof SecretListEntrySchema>;
 
 export const SecretListSchema = z

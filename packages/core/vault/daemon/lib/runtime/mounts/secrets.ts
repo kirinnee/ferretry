@@ -7,6 +7,7 @@ import {
   type StepUpRequiredBody,
 } from '@ferretry/core-gate/contract';
 import {
+  everyTerminalLimitedSentence,
   everyTerminalNameProblem,
   type EveryTerminalAnswer,
   type SecretName,
@@ -191,7 +192,15 @@ export function secretRouteHandlers(subsystem: SecretSubsystem) {
     // Deliberately NOT wrapped in `reraise`: a damaged store is part of this answer (S141), reported as
     // `health: 'damaged'` with a diagnosis. A person shown an empty list would recreate every secret on top of it.
     'GET /v1/secrets': async (): Promise<ApiResponse> =>
-      jsonResponse(await secretListView(directory, references, async () => await everyTerminal.names(), limits)),
+      jsonResponse(
+        await secretListView(
+          directory,
+          references,
+          async () => await everyTerminal.names(),
+          limits,
+          name => everyTerminal.hasLimits(name),
+        ),
+      ),
 
     'POST /v1/secrets/use': async (call: CallContext): Promise<ApiResponse> => {
       const request = await parseBody(call.request, SecretUseRequestSchema);
@@ -258,6 +267,10 @@ export function secretRouteHandlers(subsystem: SecretSubsystem) {
       } catch (error) {
         return reraise(error);
       }
+      // Before the passkey is asked for (and so before a proof is spent): a terminal is an unrestricted shell, so a secret
+      // with any host or program limit never goes in every terminal.
+      if (everyTerminal.hasLimits(name))
+        throw new ApiError(409, everyTerminalLimitedSentence(name), 'every_terminal_limited');
       const act = openLooseningAct(call, 'put a secret in every terminal');
       if ('refused' in act) return act.refused;
       try {

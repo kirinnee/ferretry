@@ -124,6 +124,22 @@ describe('every terminal and job the daemon opens', () => {
     await host.stop();
   });
 
+  it('a marked secret the Vault pauses because it has limits is in no terminal and no job, and both still open', async () => {
+    // The Vault answers what it gives: a paused secret (a limit was added after the mark) is simply not in it, and the
+    // open goes ahead with the rest (docs/secrets.md › In every terminal).
+    const STRIPE = 'stripe-value-0123456789';
+    const { host, tmux, as } = await subject(async () => ok({ GITHUB_TOKEN: TOKEN }));
+
+    as('owner');
+    expect((await host.request('POST', `/v1/ferrets/${FERRET}/terminals`, { body: {} })).status).toBe(201);
+    as('ferret');
+    await host.request('POST', `/v1/ferrets/${FERRET}/jobs`, { body: { command: 'gh api user', cwd: '/' } });
+
+    expect(opens(tmux)).toEqual([[`GITHUB_TOKEN=${TOKEN}`], [`GITHUB_TOKEN=${TOKEN}`]]);
+    expect(JSON.stringify(tmux.calls)).not.toContain(STRIPE);
+    await host.stop();
+  });
+
   it('running terminals keep what they started with: the next open asks the Vault afresh', async () => {
     let value = 'first-value-0123456789';
     const { host, tmux } = await subject(async () => ok({ API_KEY: value }));

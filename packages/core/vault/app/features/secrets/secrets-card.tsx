@@ -29,6 +29,7 @@ import { AlertTriangle, KeyRound, Plus, RefreshCw, ShieldCheck, Trash2 } from '.
 import { limitsSummary, SecretLimitsDialog } from './secret-limits.tsx';
 import {
   EVERY_TERMINAL_LABEL,
+  EVERY_TERMINAL_PAUSED,
   EVERY_TERMINAL_WARNING,
   SECRET_LIMIT,
   SECRET_MASK,
@@ -236,7 +237,14 @@ export function SecretsCard({
                   onChange={event => void onEveryTerminal(secret.name, event.target.checked)}
                 />
                 <span className="flex min-w-0 flex-col py-2.5">
-                  <span className="font-medium">{EVERY_TERMINAL_LABEL}</span>
+                  <span className="font-medium">
+                    {EVERY_TERMINAL_LABEL}
+                    {secret.everyTerminalPaused === true && (
+                      <span className="ml-2 text-meta font-normal text-warn" data-every-terminal-paused={secret.name}>
+                        {EVERY_TERMINAL_PAUSED}
+                      </span>
+                    )}
+                  </span>
                   <span
                     className={`text-meta leading-base ${secret.everyTerminal === true ? 'text-warn' : 'text-faint'}`}
                   >

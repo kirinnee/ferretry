@@ -46,6 +46,16 @@ export function everyTerminalNameProblem(name: string): string | undefined {
   return undefined;
 }
 
+/**
+ * A terminal is an unrestricted shell, so a secret with ANY host or program limit never goes in every terminal: turning the
+ * mark ON is refused with this sentence, and a limit added to an already marked secret PAUSES the mark (the open skips it).
+ */
+export const everyTerminalLimitedSentence = (name: string): string =>
+  `${name} has limits on which programs or sites may use it, so it can't go in every terminal; remove its limits first`;
+
+/** What a Settings row says of a mark that is on but not in effect because the secret has limits. */
+export const EVERY_TERMINAL_PAUSED = 'Paused: has limits';
+
 /** `PUT /v1/secrets/:name/every-terminal` and `DELETE …`: what both answer (a name and the mark; never a value). */
 export const EveryTerminalAnswerSchema = z.strictObject({ name: SecretNameSchema, everyTerminal: z.boolean() });
 export type EveryTerminalAnswer = z.infer<typeof EveryTerminalAnswerSchema>;

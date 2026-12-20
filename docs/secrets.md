@@ -2031,6 +2031,16 @@ grant_step_up_required` otherwise) and the owner at the machine is asked nothing
   names, never a value).
 - **Running terminals keep what they started with.** Turning a mark on or off, or changing the secret's value, reaches only
   the NEXT open; a terminal already running keeps the value it started with and is never rewritten.
+- **A secret with limits never goes in every terminal.** A terminal is an unrestricted shell and it passes its environment to
+  every program it runs, so a program limit cannot be kept once a value is in it, and a host limit is kept only for what the
+  Vault itself sends. So a secret with **any** host or program limit (see [Per-secret limits](#per-secret-limits)), or whose limits
+  file cannot be read, is never handed to a terminal. (a) Turning the mark **on** for such a secret is refused `409
+every_terminal_limited` — "STRIPE_KEY has limits on which programs or sites may use it, so it can't go in every terminal; remove
+  its limits first" — before the passkey is asked for, so no proof is spent. (b) A limit added to an **already marked** secret
+  **pauses** the mark: limits are read afresh at every open, that open **skips** the secret (the terminal or job still opens, with
+  the others), and the skip is said once by name in the security log (`secrets.used`, `action: every-terminal-paused`, `why:
+has limits`; the names, never a value; said again only after the secret was last in effect). Settings shows the mark as
+  "Paused: has limits"; turning the mark off still works as before. Removing the limits resumes the mark at the next open.
 - **A marked secret that cannot be had refuses the open.** If a marked secret is no longer held, the store or the marks file
   cannot be read, the name is one no shell may carry (`PATH`, `HOME`, `SHELL`, `FY_*`, `LD_*`, `DYLD_*`) or the value holds a
   NUL, the terminal or job is **not opened** and the sentence names the secret and never a value ("The secret X is marked "In
@@ -2052,7 +2062,7 @@ grant_step_up_required` otherwise) and the owner at the machine is asked nothing
   machine) remain the default.
 
 Tests: `packages/core/vault/tests/unit/daemon/every-terminal.test.ts` (who may mark, the passkey, the file holds names, Terminals
-alone is handed it, a removed secret loses its mark), `packages/plugins/terminals/tests/unit/daemon/every-terminal-environment.test.ts`
+alone is handed it, a removed secret loses its mark, a secret with limits is refused and a limit added later pauses the mark), `packages/plugins/terminals/tests/unit/daemon/every-terminal-environment.test.ts`
 (marked present in a new terminal and job, unmarked absent, a refused open, nothing written to a file) and
 `packages/core/vault/tests/unit/app/secrets-surface.test.tsx` (the switch and its warning).
 

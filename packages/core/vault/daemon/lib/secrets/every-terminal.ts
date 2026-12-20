@@ -21,10 +21,22 @@ export interface EveryTerminalStore {
  * names the secret and never a value: the caller refuses the open, never a shell without what the owner asked it to have.
  */
 export class EveryTerminalMarks {
+  /** The paused names already reported: a name is said once, and again only after it was last in effect. */
+  readonly #said = new Set<string>();
+
   constructor(
     private readonly store: EveryTerminalStore,
     private readonly open: OpenEntry,
+    /** Whether a secret has any limit (or unreadable limits). A terminal is an unrestricted shell, so such a secret is never given. */
+    private readonly limited: (name: SecretName) => boolean,
+    /** Told the NAMES (never a value) of marked secrets this open skipped because they have limits, once each. */
+    private readonly paused: (names: readonly string[]) => void = () => undefined,
   ) {}
+
+  /** Whether the secret has limits, so a mark of it is refused (and one already on is paused). */
+  hasLimits(name: SecretName): boolean {
+    return this.limited(name);
+  }
 
   /** The marked names. Raises when the file cannot be read (a caller that must not guess asks this). */
   async names(): Promise<ReadonlySet<string>> {
@@ -75,7 +87,18 @@ export class EveryTerminalMarks {
     }
   }
 
-  /** The marked secrets as one open's environment, each opened by its own name; a refusal when one cannot be had. */
+  #report(skipped: readonly string[]): void {
+    for (const name of [...this.#said]) if (!skipped.includes(name)) this.#said.delete(name);
+    const fresh = skipped.filter(name => !this.#said.has(name));
+    for (const name of fresh) this.#said.add(name);
+    if (fresh.length > 0) this.paused(fresh);
+  }
+
+  /**
+   * The marked secrets as one open's environment, each opened by its own name; a refusal when one cannot be had.
+   * A marked secret that has limits (or whose limits cannot be read) is SKIPPED, never opened: the terminal still opens
+   * and the skip is reported by name once. The limit is read afresh at every open, so one added later takes effect at once.
+   */
   async environment(): Promise<EveryTerminalOutcome> {
     let names: ReadonlySet<string>;
     try {
@@ -84,7 +107,12 @@ export class EveryTerminalMarks {
       return err({ kind: 'unreadable' });
     }
     const environment: Record<string, string> = {};
+    const skipped: string[] = [];
     for (const name of [...names].sort()) {
+      if (this.limited(name as SecretName)) {
+        skipped.push(name);
+        continue;
+      }
       let opened: { readonly value: string } | undefined;
       try {
         opened = await this.open(name as SecretName);
@@ -94,6 +122,7 @@ export class EveryTerminalMarks {
       if (opened === undefined) return err({ kind: 'missing', name });
       environment[name] = opened.value;
     }
+    this.#report(skipped);
     return ok(environment);
   }
 }

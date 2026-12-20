@@ -8,7 +8,12 @@
  * where the honest sentence about what the store can and cannot promise has to be true.
  */
 
-import { SECRET_SCHEMA_VERSION, type SecretList, type SecretReferenceView } from '../../../contract/index.ts';
+import {
+  SECRET_SCHEMA_VERSION,
+  type SecretList,
+  type SecretName,
+  type SecretReferenceView,
+} from '../../../contract/index.ts';
 import { NO_LIMITS, type SecretLimitsSource } from './limits.ts';
 import { SecretStoreError, type SecretReferenceSource } from './types.ts';
 import type { SecretDirectory } from './vault.ts';
@@ -69,6 +74,8 @@ export async function secretListView(
   /** The names marked "In every terminal" (a mark of a name the store no longer holds is not shown). None by default. */
   marked: () => Promise<ReadonlySet<string>> = async () => new Set(),
   limits: SecretLimitsSource = NO_LIMITS,
+  /** Whether a marked secret is paused (it has limits): shown beside the mark. Nothing is paused by default. */
+  paused: (name: SecretName) => boolean = () => false,
 ): Promise<SecretList> {
   const configured = await references.references();
   try {
@@ -81,7 +88,13 @@ export async function secretListView(
       marksProblem = MARKS_UNREADABLE;
     }
     const secrets = (await directory.list()).map(secret =>
-      everyTerminal.has(secret.name) ? { ...secret, everyTerminal: true as const } : secret,
+      everyTerminal.has(secret.name)
+        ? {
+            ...secret,
+            everyTerminal: true as const,
+            ...(paused(secret.name) ? { everyTerminalPaused: true as const } : {}),
+          }
+        : secret,
     );
     const held = new Set(secrets.map(secret => secret.name));
     return {

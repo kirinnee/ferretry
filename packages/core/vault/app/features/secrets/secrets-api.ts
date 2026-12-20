@@ -9,6 +9,7 @@
  * module scope and every function takes the client it speaks through.
  */
 import {
+  EVERY_TERMINAL_PAUSED,
   EVERY_TERMINAL_WARNING,
   EveryTerminalAnswerSchema,
   PutSecretBodySchema,
@@ -66,7 +67,7 @@ export async function setEveryTerminal(client: VaultClient, name: string, on: bo
 
 /** Said beside every "In every terminal" switch, verbatim from the design: the owner reads it BEFORE turning one on. */
 export const EVERY_TERMINAL_LABEL = 'In every terminal';
-export { EVERY_TERMINAL_WARNING };
+export { EVERY_TERMINAL_PAUSED, EVERY_TERMINAL_WARNING };
 
 /**
  * What the screen renders for a value. It is a constant rather than a length-derived run of dots: the length of a

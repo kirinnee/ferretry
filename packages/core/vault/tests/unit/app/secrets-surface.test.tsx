@@ -437,6 +437,36 @@ describe('the Secrets page: In every terminal', () => {
     }
   });
 
+  it('a mark the daemon paused because the secret has limits says so beside the switch, and the switch still turns it off', async () => {
+    const { client, calls } = recordingClient(async (route, init) => {
+      if (route === 'GET /v1/secrets')
+        return list([
+          {
+            name: 'GITHUB_TOKEN',
+            createdAt: CREATED,
+            updatedAt: CHANGED,
+            everyTerminal: true,
+            everyTerminalPaused: true,
+          },
+        ]);
+      if (route === 'DELETE /v1/secrets/:name/every-terminal')
+        return { name: init?.params?.name, everyTerminal: false };
+      throw new Error(`unexpected ${route}`);
+    });
+    const mounted = await mount(<SecretsSurface client={client} />);
+    await settle();
+    try {
+      const row = q(mounted.container, '[data-secret="GITHUB_TOKEN"]');
+      expect(row.textContent).toContain('Paused: has limits');
+      expect(box(row).checked).toBe(true);
+      await click(box(mounted.container));
+      await settle();
+      expect(calls.some(each => each.route === 'DELETE /v1/secrets/:name/every-terminal')).toBe(true);
+    } finally {
+      await mounted.unmount();
+    }
+  });
+
   it('a refused turn-on says why and leaves the mark off', async () => {
     const { client } = marking(true);
     const mounted = await mount(<SecretsSurface client={client} />);

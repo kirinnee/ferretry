@@ -47,7 +47,7 @@ import { secretRouteHandlers } from './lib/runtime/mounts/secrets.ts';
 import { OutboundProviderAuthorizer } from './lib/secrets/authorizer.ts';
 import { echoMask, maskReplyHeaders, maskText, sanitizeBody } from '../contract/echo-mask.ts';
 import { EveryTerminalMarks } from './lib/secrets/every-terminal.ts';
-import { type LimitRefusals, refuseHost, refuseUnnamedHost } from './lib/secrets/limits.ts';
+import { hasAnyLimit, type LimitRefusals, refuseHost, refuseUnnamedHost } from './lib/secrets/limits.ts';
 import { MintLedger } from './lib/secrets/mint-ledger.ts';
 import { sameText } from './lib/secrets/same-text.ts';
 import {
@@ -205,6 +205,20 @@ export default implementDaemon(manifest, {
         },
       },
       async name => await vault.openEntry(name),
+      // A terminal is an unrestricted shell: a secret with ANY limit (or limits that cannot be read) is never given to one.
+      name => hasAnyLimit(limits, name),
+      // Said once per name, by name, never a value: the open still goes ahead without it (docs/secrets.md › In every terminal).
+      names => {
+        void ctx.needs.gate
+          .audit({
+            event: auditKind('secrets.used'),
+            actor: { kind: 'host' },
+            subject: 'every-terminal',
+            outcome: 'refused',
+            detail: { action: 'every-terminal-paused', names: names.join(','), why: 'has limits' },
+          })
+          .catch(() => undefined);
+      },
     );
     const authorizer = new OutboundProviderAuthorizer(
       vault,
