@@ -1,0 +1,100 @@
+import { ApiError } from '@ferretry/kernel/contract';
+import type { AttemptResult, FerretsApi, TailDelivery } from '@ferretry/core-ferrets/contract';
+import { type ClaudeChannel, MaybeTyped, PaneBusy, terminalSeam, Unconfirmed } from '../contract/index.ts';
+import { SessionSendError } from './lib/delivery/mounts/session-send.ts';
+
+/**
+ * HOW LONG a channel send waits for the MCP server to CLAIM it before it is taken back. This is NOT the contract's
+ * `writeBudgetMs`: that is the time the server has to WRITE a message after it claimed it. The server polls, and claims a
+ * candidate right before it writes, so an unclaimed message is withdrawn after this and the ledger may type it instead.
+ */
+export const CHANNEL_CLAIM_WAIT_MS = 5_000;
+/** How often a waiting channel send looks for the claim. */
+export const CHANNEL_CLAIM_POLL_MS = 100;
+
+/** The longest a reason is kept: it is a sentence, never a dump. */
+const REASON_MAX = 300;
+const reasonOf = (error: unknown): string =>
+  (error instanceof Error ? error.message : String(error)).slice(0, REASON_MAX);
+
+export interface TailDeliveryDeps {
+  readonly ferrets: Pick<FerretsApi, 'harness' | 'exclusive'>;
+  /** Claude's channel. Absent: `mcp-channel` is refused (nothing is listening). */
+  readonly claude?: Pick<ClaudeChannel, 'connected' | 'push' | 'claimedAt' | 'withdraw'>;
+  readonly sleep: (ms: number) => Promise<void>;
+  readonly claimWaitMs?: number;
+}
+
+/**
+ * THE DAEMON'S EXECUTOR for a tail send (FT-A2c): what the Tail host's `mcp-channel` and `typed` channels ask for, done with
+ * the send path's own seams. It adds no send path: the existing one (send-half.ts) is untouched, and this answers ONE attempt
+ * with exactly one of the three results (S-3), `refused` only when it can show nothing left.
+ *
+ *   - `mcp-channel`: the push the daemon does today (`ClaudeChannel.push`). Not connected: refused. Pushed and CLAIMED by
+ *     the server: acked, and never withdrawn (a claimed message may be on its way to Claude). Not claimed in time: withdrawn,
+ *     so refused; the race where the claim lands as it is withdrawn answers acked, and a message the outbox no longer holds
+ *     (`not-held`: its claim ended by a receipt, or the ferret was forgotten) is unknown, never refused.
+ *   - `typed`: the terminal's own typing (`terminalSeam(...).deliver`) on the ferret's lane, so a tail send and an ordinary
+ *     send never type into one pane together. Nothing typed (busy, held, refused, no pane): refused. Typed and not proven, or
+ *     a failure nobody could classify once keys may have gone: unknown, never typed again.
+ *
+ * GAPS: the sender's name (`from`) is not on the wire, so a channel push carries none and a typed send is held for a person
+ * typing as an agent's words are; both wait for the send-half replacement. Nothing here calls `claude.received()` for a tail send,
+ * so a claimed entry stays until the ferret is forgotten and the channel is never `proven`, and an unconfirmed claim never marks
+ * it broken: the ledger must do both when `tails.proof` arrives or the window runs out. A long message is typed as it is given
+ * (today's path writes a turn document and types its pointer): the sender stays responsible for the pointer.
+ */
+export function createTailDelivery(deps: TailDeliveryDeps): TailDelivery {
+  const refused = (reason: string): AttemptResult => ({ result: 'refused', reason });
+  const claimWaitMs = deps.claimWaitMs ?? CHANNEL_CLAIM_WAIT_MS;
+
+  const pushed = async (ferret: string, sendId: string, text: string): Promise<AttemptResult> => {
+    const { claude } = deps;
+    if (claude === undefined || !claude.connected(ferret)) return refused("the ferret's channel is not listening");
+    claude.push(ferret, { sendId, text });
+    for (let waited = 0; waited < claimWaitMs; waited += CHANNEL_CLAIM_POLL_MS) {
+      if (claude.claimedAt(ferret, sendId) !== undefined) return { result: 'acked' };
+      await deps.sleep(CHANNEL_CLAIM_POLL_MS);
+    }
+    if (claude.claimedAt(ferret, sendId) !== undefined) return { result: 'acked' };
+    const taken = claude.withdraw(ferret, sendId);
+    if (taken === 'claimed') return { result: 'acked' };
+    // Not held is NOT taken back: a receipt or a forgotten ferret may have ended its claim after it was written, and a
+    // refusal here would have the ledger type the same message a second time.
+    if (taken === 'not-held')
+      return {
+        result: 'unknown',
+        reason: 'the channel no longer holds the message, so what became of it is not known',
+      };
+    return refused('the channel did not take the message in time, so it was taken back');
+  };
+
+  const typed = async (ferret: string, text: string): Promise<AttemptResult> => {
+    /** Set when the first key may go: before it, any failure left nothing typed. */
+    let reached = false;
+    const type = async (): Promise<AttemptResult> => {
+      const bound = await terminalSeam(deps.ferrets).bind(ferret, 'agent');
+      reached = true;
+      await bound.deliver(text);
+      return { result: 'acked' };
+    };
+    try {
+      return await (deps.ferrets.exclusive === undefined ? type() : deps.ferrets.exclusive(ferret as never, type));
+    } catch (error) {
+      if (!reached) return refused(reasonOf(error));
+      if (error instanceof Unconfirmed || error instanceof MaybeTyped)
+        return { result: 'unknown', reason: reasonOf(error) };
+      if (error instanceof PaneBusy || error instanceof SessionSendError || error instanceof ApiError)
+        return refused(reasonOf(error));
+      return { result: 'unknown', reason: reasonOf(error) };
+    }
+  };
+
+  return {
+    deliver: async request => {
+      if (request.channel === 'mcp-channel') return await pushed(request.ferretId, request.sendId, request.text);
+      if (request.channel === 'typed') return await typed(request.ferretId, request.text);
+      return refused(`this daemon has no ${request.channel} channel for the Tail host`);
+    },
+  };
+}

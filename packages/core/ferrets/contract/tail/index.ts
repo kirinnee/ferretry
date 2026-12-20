@@ -1,8 +1,10 @@
 import type { TailImplementation } from '@ferretry/kernel/contract';
+import type { ChannelKind } from './send.ts';
 import type { Translator } from './translator.ts';
 
 export * from './channel.ts';
 export * from './control-wire.ts';
+export * from './delivery.ts';
 export * from './feed.ts';
 export * from './link.ts';
 export * from './registers.ts';
@@ -11,5 +13,11 @@ export * from './send-wire.ts';
 export * from './translator.ts';
 export * from './unified.ts';
 
-/** A plugin's `tail` half: it supplies the Translator for its harness and nothing else. */
-export type FerretTailImplementation = TailImplementation<Translator<unknown>>;
+/**
+ * A plugin's `tail` half: the Translator for its harness, and the channels its harness is sent through, in the order a send
+ * tries them (Claude: `mcp-channel`, then `typed`). The ledger picks one per attempt (its runtime's `channel` setting and the
+ * sender decide); the host only offers them. None named: every send to that harness is refused.
+ */
+export type FerretTailImplementation = TailImplementation<Translator<unknown>> & {
+  readonly channels?: readonly ChannelKind[];
+};
