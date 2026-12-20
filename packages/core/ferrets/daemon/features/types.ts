@@ -55,6 +55,8 @@ export interface FeatureContribution {
 export interface LateBindings {
   /** Brings a ferret's next turn-watch look forward (the turn-watch feature). */
   wakeTurnWatch?: (ferret: FerretId) => void;
+  /** Hands a pane look of the turn watch to that ferret's tail (the composition, which owns the tails). */
+  tailLook?: (ferret: FerretId, look: { readonly frame: string; readonly text: string }) => void;
   /** Opens once the auto-resume boot pass has closed its recorder; the turn watch's vanished-pane observers wait on it. */
   bootPass?: BootPassGate;
   /** Gate revoked this linked host (the remote-machines feature). */

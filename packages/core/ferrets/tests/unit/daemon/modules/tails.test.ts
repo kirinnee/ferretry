@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { fixedClock } from '@ferretry/kernel/testing';
+import { instantFromEpochMs } from '@ferretry/std';
 import { type TailsDeps, wireTails } from '../../../../daemon/modules/tails.ts';
 
 type HostState = Parameters<Parameters<TailsDeps['kernel']['hosted']['onState']>[1]>[0];
@@ -52,7 +53,7 @@ function world() {
       },
     }),
   });
-  return { clock, tails, state, stops, asked, calls, events };
+  return { clock, tails, state, stops, asked, calls, events, ferrets };
 }
 
 const settled = (): Promise<void> => new Promise(resolve => setTimeout(resolve, 0));
@@ -144,5 +145,39 @@ describe('the tails wiring', () => {
     expect(texts).toEqual(['water the fern']);
     expect(calls).toContain('tails.delivered');
     expect(events.has('tails.deliver')).toBe(false);
+  });
+  test('hands the turn watch look to the host as `tails.look` once the roster names the ferret and the host is up', async () => {
+    // Arrange
+    const { tails, state, calls, clock } = world();
+    const look = { frame: 'f1', text: 'masked screen', at: instantFromEpochMs(clock.nowMs()) };
+    tails.look('live', look);
+    tails.refresh('live');
+    await settled();
+    tails.look('live', look); // the host is not up yet
+    expect(calls.filter(call => call === 'tails.look')).toHaveLength(0);
+
+    // Act
+    state.listener?.('up');
+    await settled();
+    tails.look('live', look);
+    tails.look('gone', look); // a stopped ferret has no tail
+    await settled();
+
+    // Assert
+    expect(calls.filter(call => call === 'tails.look')).toHaveLength(1);
+  });
+
+  test('forgets what it sent of a ferret that left the roster', async () => {
+    const { tails, state, calls, clock, ferrets } = world();
+    const look = { frame: 'f1', text: 'masked screen', at: instantFromEpochMs(clock.nowMs()) };
+    tails.refresh('live');
+    state.listener?.('up');
+    await settled();
+    ferrets[0]!.state = 'stopped';
+    tails.refresh('live');
+    await settled();
+    tails.look('live', look);
+    await settled();
+    expect(calls.filter(call => call === 'tails.look')).toHaveLength(0);
   });
 });

@@ -5,7 +5,7 @@
  */
 import type { Cancel, Clock } from '@ferretry/kernel/contract';
 import { type DbFailure, requestDigest } from '@ferretry/kernel/worker-db';
-import { type Result, epochMs, err, milliseconds, ok } from '@ferretry/std';
+import { type Result, epochMs, err, instantFromEpochMs, milliseconds, ok } from '@ferretry/std';
 import { z } from 'zod';
 import type {
   AttemptSettled,
@@ -501,7 +501,9 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
       });
     };
     const staged = table.fork();
-    const changed = staged.apply(maskOps(deps.masker, out.registers));
+    // A look is dated by the instant it was taken; a file read by now: the order rule never lets a read-late line go back in time.
+    const arrival = source.source === 'pane' ? source.at : instantFromEpochMs(deps.clock.nowMs());
+    const changed = staged.apply(maskOps(deps.masker, out.registers), arrival);
     const anchor = JSON.stringify(
       source.source === 'transcript' ? [key, identity ?? null, start] : [key, input.cursor ?? start],
     );

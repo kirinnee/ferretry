@@ -640,3 +640,50 @@ describe('FT-7b carry-overs', () => {
     expect(log.checkpoints).toHaveLength(1);
   });
 });
+
+describe('ingest: the order rule is given the arrival of each input', () => {
+  const turnOp = (state: 'working' | 'idle', since: number): RegisterOp => ({
+    register: 'turn',
+    value: { state, since: instantFromEpochMs(since) },
+  });
+  const paneAt = (at: number): TranslatorInput<string> => ({
+    input: { source: 'pane', look: 'screen', at: instantFromEpochMs(at) },
+  });
+
+  test('a file line written before a look but read after it does not take the turn back', async () => {
+    // Arrange: an idle look at 5_000, then a line stamped 2_000 read late (the clock stands at its start time)
+    const { runtime } = rig(
+      scripted(
+        out({ registers: [turnOp('idle', 5_000)] }),
+        out({ registers: [turnOp('working', 2_000)], consumed: 10 }),
+      ),
+    );
+    await runtime.ingest(paneAt(5_000));
+
+    // Act
+    const read = await runtime.ingest(transcript(0));
+
+    // Assert
+    expect(read).toMatchObject({ ok: true, value: { changed: [] } });
+    expect(runtime.registers().turn?.value).toEqual({ state: 'idle', since: instantFromEpochMs(5_000) });
+  });
+
+  test('a look is dated by its own `at`, and a file read by the clock when it is read', async () => {
+    // Arrange: a stamp far ahead of everything, from a pane look at 5_000 and then from a file read now
+    const { runtime, time } = rig(
+      scripted(
+        out({ registers: [turnOp('working', 9_000_000_000_000)] }),
+        out({ registers: [turnOp('idle', 9_000_000_000_001)], consumed: 10 }),
+      ),
+    );
+
+    // Act
+    await runtime.ingest(paneAt(5_000));
+    const first = runtime.registers().turn?.value.since;
+    await runtime.ingest(transcript(0));
+
+    // Assert
+    expect(first).toBe(instantFromEpochMs(5_000));
+    expect(runtime.registers().turn?.value).toEqual({ state: 'idle', since: instantFromEpochMs(time.nowMs()) });
+  });
+});

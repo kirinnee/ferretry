@@ -60,6 +60,8 @@ export interface TurnWatchDeps {
   readonly runner: (ferret: FerretId) => Runner | undefined;
   /** The ferret's registry state follows a recorded turn (`FerretsService.turnObserved`). */
   readonly turnObserved: (ferret: FerretId, turn: SessionTurnState) => Promise<void>;
+  /** A pane look's masked status text and frame, for the tail (FT-25): the same look the turn uses. Never waits, never throws. */
+  readonly tailLook?: (ferret: FerretId, look: { readonly frame: string; readonly text: string }) => void;
   /** A recorded `login-ended` dialog: asks Logins to read that ferret's login file soon (`FerretsService.hintLoginEnded`). A hint, never a status. */
   readonly loginEndedHint?: (ferret: FerretId) => void;
   /**
@@ -234,6 +236,8 @@ export function buildTurnWatch(deps: TurnWatchDeps): {
       ?.look?.(record.handle as RunnerHandle, record.id)
       .catch(() => undefined);
     if (look === undefined) noticeGone(record);
+    if (look !== undefined && typeof look.frame === 'string' && typeof look.status === 'string')
+      deps.tailLook?.(record.id, { frame: look.frame, text: look.status });
     return look === undefined ? undefined : turnPaneEvidenceOfLook(look);
   };
   // A pane no look can read may be a pane that is not there: a tmux session killed by hand, or lost with its server, left

@@ -365,6 +365,14 @@ token, by the rule above. Shape is a floor, not a guarantee: the store is the on
 Say the narrow version wherever this is described. Someone who believes the wide one will hand an
 untrusted agent a production credential.
 
+### A pane look crosses the loopback link (the Tail host)
+
+The turn watch's look at a pane is handed on to the Tail host as `tails.look`: the SAME masked last lines (at most 4,096 characters)
+the live readout already holds, never a second capture. It crosses only the loopback bus between the daemon and its own Tail host
+process, is masked again by the host like every text it stores, and is never logged or kept: only what a translator reads from it
+(a turn state, an approval ask) is saved. A screen that held a secret the masks do not know is exposed exactly as far as the status
+line already was. Declared gap: a ferret on another machine (FT-24) is not looked at by this route.
+
 ### The daemon never writes a core dump
 
 What the daemon holds in memory — proxy credentials, the CapSolver key, every `${secret:NAME}` it resolves for a child —
