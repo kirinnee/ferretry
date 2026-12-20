@@ -54,6 +54,14 @@ export const AttachSchema = z.object({
 export const FerretOnlySchema = z.object({ ferretId: FerretNameSchema });
 export const ReadSchema = z.object({ ferretId: FerretNameSchema, epoch: count, after: count });
 
+/** A page of old rows: 1 to 50 of them. `before` is a log version (never a host's own count); `null` asks for the newest. */
+export const PageSchema = z.object({
+  ferretId: FerretNameSchema,
+  before: z.object({ epoch: count, seq: count }).nullable(),
+  max: z.number().int().min(1).max(50),
+});
+export const RecordRequestSchema = z.object({ ferretId: FerretNameSchema, recordId: z.string().min(1).max(512) });
+
 export type HeadWire = { readonly epoch: number; readonly seq: number };
 export const DetachReplySchema = z.object({
   head: z.object({ epoch: count, seq: count }).nullable(),
@@ -80,6 +88,18 @@ export type ResumeWire = {
   readonly unreadable?: string[];
 };
 export type ReadWire = { readonly records: WireRecord[]; readonly gapBefore: boolean };
+/**
+ * The rows before a version, oldest first (the newest `max` of them), and what lies below them: `more`, `start` (the very first
+ * record) or `gone` (nothing below, but the log does not begin at its first record: swept or rebuilt, NOT the beginning).
+ * `head` is the log's newest version now, so a caller sees an epoch move; `null`: the log holds nothing.
+ */
+export type PageWire = {
+  readonly records: WireRecord[];
+  readonly below: 'more' | 'start' | 'gone';
+  readonly head: HeadWire | null;
+};
+/** One record whole, or `null` when that id was never stored. `shortened`: the stored text is a cut one of an original this long. */
+export type RecordWire = { readonly record: WireRecord | null; readonly shortened?: { readonly length: number } };
 export type RegistersWire = { readonly ferretId: string; readonly registers: string };
 /** The page of a reset: nothing, because a reset says "you missed items", and the mirror fetches what it needs by version. */
 type ResetPage = { readonly records: WireRecord[] };
@@ -125,6 +145,16 @@ export interface TailsApi extends BusApi {
     readonly 'tails.read': {
       readonly request: z.infer<typeof ReadSchema>;
       readonly response: ReadWire;
+      readonly effect: 'none';
+    };
+    readonly 'tails.page': {
+      readonly request: z.infer<typeof PageSchema>;
+      readonly response: PageWire;
+      readonly effect: 'none';
+    };
+    readonly 'tails.record': {
+      readonly request: z.infer<typeof RecordRequestSchema>;
+      readonly response: RecordWire;
       readonly effect: 'none';
     };
   } & TailsSendApi['methods'];

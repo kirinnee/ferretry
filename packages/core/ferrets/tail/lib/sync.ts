@@ -21,7 +21,9 @@ import {
   type HeadWire,
   LIVE_TOPIC,
   type LiveWire,
+  type PageWire,
   type ReadWire,
+  type RecordWire,
   type TailStreamItem as StreamItem,
   type TailStreamSource as StreamSource,
   type TailStreamStart as StreamStart,
@@ -33,7 +35,7 @@ export const RING_ITEMS = 4_096;
 export const RING_BYTES = 4 * 1024 * 1024;
 
 export interface TailSyncDeps {
-  readonly reader: Pick<TailLogReader, 'page' | 'head'>;
+  readonly reader: Pick<TailLogReader, 'page' | 'head' | 'before' | 'byId'>;
   /** Names this start of the host: a number that differs on every start, so a version of another start is never mistaken. */
   readonly epoch: number;
   readonly ring?: { readonly items: number; readonly bytes: number };
@@ -63,6 +65,13 @@ export interface TailSync {
    */
   head(ferret: string): Promise<Result<HeadWire | undefined, 'log-unreadable'>>;
   read(ferret: string, epoch: number, after: number): Promise<ReadWire | undefined>;
+  /**
+   * The rows before a version, from the log alone: a ferret with no tail attached, or one that ended, is read the same way.
+   * `undefined`: the log did not answer (never an empty page).
+   */
+  page(ferret: string, before: TailVersion | undefined, max: number): Promise<PageWire | undefined>;
+  /** One record whole by id. `undefined`: the log did not answer; `'too-large'`: it holds the record but cannot carry it. */
+  record(ferret: string, recordId: string): Promise<RecordWire | 'too-large' | undefined>;
   has(ferret: string): boolean;
   /** Tells every live reader to look again (the masks came back). */
   wake(): void;
@@ -92,6 +101,16 @@ export function recordOfRow(row: TailLogRow): TailRecord {
     ...(body.at === undefined ? {} : { at: body.at as TailRecord['at'] }),
   };
 }
+
+const SourceShape = z.object({ source: z.object({ length: z.number().int().nonnegative() }).optional() });
+
+/** A row the store could not carry stands in as the gap the chat already knows (`gap:too-large:<id>`), at the row's own version. */
+const standIn = (row: TailLogRow): TailRecord => ({
+  recordId: `gap:too-large:${row.recordId}`,
+  version: row.version,
+  kind: 'turn',
+  text: `gap:too-large:${row.recordId}`,
+});
 
 interface Entry {
   /** The newest version published on the ring (or already committed when the ferret was attached). */
@@ -232,6 +251,37 @@ export function createTailSync(deps: TailSyncDeps): TailSync {
       const page = await deps.reader.page(ferret as never, epoch, after);
       if (!page.ok) return undefined;
       return { records: page.value.rows.map(row => toWire(recordOfRow(row))), gapBefore: page.value.gapBefore };
+    },
+    page: async (ferret, before, max) => {
+      try {
+        const [earlier, head] = await Promise.all([
+          deps.reader.before(ferret as never, before, max),
+          deps.reader.head(ferret as never),
+        ]);
+        if (!earlier.ok || !head.ok) return undefined;
+        const records = earlier.value.rows.map(row => toWire(row.oversize === true ? standIn(row) : recordOfRow(row)));
+        return { records, below: earlier.value.below, head: head.value?.version ?? null };
+      } catch {
+        return undefined;
+      }
+    },
+    record: async (ferret, recordId) => {
+      try {
+        const found = await deps.reader.byId(ferret as never, recordId);
+        if (!found.ok) return undefined;
+        const row = found.value;
+        if (row === undefined) return { record: null };
+        if (row.oversize === true) return 'too-large';
+        let length: number | undefined;
+        try {
+          length = SourceShape.safeParse(JSON.parse(row.body)).data?.source?.length;
+        } catch {
+          // A body that is not JSON has no source to name.
+        }
+        return { record: toWire(recordOfRow(row)), ...(length === undefined ? {} : { shortened: { length } }) };
+      } catch {
+        return undefined;
+      }
     },
     has: ferret => entries.has(ferret),
     wake: () => {
