@@ -7,7 +7,7 @@ import { daemonHomeHref, SettingGroup, useOptionalRouter } from '@ferretry/app';
 import { newFerretHandoff } from '@ferretry/core-ferrets/contract';
 import { Badge, Button, ConfirmToSee, ExternalLink, RouteLink, SelectBox, Spinner } from '@ferretry/app/ui';
 import { Search } from 'lucide-react';
-import { type FormEvent, type ReactNode, useState } from 'react';
+import { type FormEvent, type ReactNode, useEffect, useRef, useState } from 'react';
 import type { ToolNeedRow, ToolSearchAnswer } from '../../contract/index.ts';
 import { reasonOf, searchPackages, sendToFerret, type ToolsClient, type ToolsProject } from '../lib/tools-api.ts';
 import {
@@ -20,6 +20,7 @@ import {
   installsState,
   toolFacts,
   toolsOfProject,
+  unseenAsks,
 } from '../lib/tools-model.ts';
 import { useTools } from './use-tools.ts';
 
@@ -50,6 +51,16 @@ export function ToolsTab({ client, daemon }: { readonly client: ToolsClient; rea
   const [searching, setSearching] = useState(false);
   const [answer, setAnswer] = useState<ToolSearchAnswer>();
   const [searchError, setSearchError] = useState<string>();
+  const picker = useRef<HTMLDivElement>(null);
+
+  // What has been seen is forgotten for good, so it cannot come back once the request is answered.
+  useEffect(() => {
+    if (data === undefined) return;
+    setSent(known => {
+      const left = unseenAsks(known, data.needs, data.tools);
+      return left.length === known.length ? known : left;
+    });
+  }, [data]);
 
   if (data === undefined)
     return (
@@ -57,7 +68,7 @@ export function ToolsTab({ client, daemon }: { readonly client: ToolsClient; rea
         {stepUp ? (
           <ConfirmToSee onConfirm={confirm} />
         ) : error === undefined ? (
-          <p className="m-0 flex items-center gap-2 text-meta text-muted" role="status">
+          <p className="m-0 flex items-center gap-2 text-meta text-fg-soft" role="status">
             <Spinner size={16} /> Reading tools…
           </p>
         ) : (
@@ -73,11 +84,11 @@ export function ToolsTab({ client, daemon }: { readonly client: ToolsClient; rea
       </div>
     );
 
-  const project: ToolsProject | undefined =
-    data.projects.find(candidate => candidate.id === chosenProject) ?? data.projects[0];
+  const open = data.projects.filter(candidate => candidate.archivedAt === undefined);
+  const project: ToolsProject | undefined = open.find(candidate => candidate.id === chosenProject) ?? open[0];
   if (project === undefined)
     return (
-      <p className="m-0 text-meta text-muted" data-tools-tab="">
+      <p className="m-0 text-meta text-fg-soft" data-tools-tab="">
         Tools are added to a project. Add a project first, then come back here.
       </p>
     );
@@ -86,8 +97,8 @@ export function ToolsTab({ client, daemon }: { readonly client: ToolsClient; rea
   const ferret = ferrets.find(candidate => candidate.id === chosenFerret) ?? ferrets[0];
   const { installed, available } = toolsOfProject(data.tools, project.id);
   const needs = data.needs.filter(need => need.project.id === project.id);
-  // A sent message gives way to the request it led to.
-  const mine = sent.filter(entry => entry.project === project.id && !needs.some(need => need.tool === entry.ask.name));
+  // A sent message gives way to the request or the install it led to.
+  const mine = unseenAsks(sent, data.needs, data.tools).filter(entry => entry.project === project.id);
 
   const link = (path: string, label: string, handOver?: string) =>
     daemon === undefined ? null : (
@@ -108,8 +119,14 @@ export function ToolsTab({ client, daemon }: { readonly client: ToolsClient; rea
   const deliver = async (entry: Sent) => {
     const message = askMessage(entry.ask);
     if (message === undefined) return;
-    const mark = (next: Sent) => setSent(known => [...known.filter(one => one.sendId !== next.sendId), next]);
-    mark({ ...entry, state: 'sending' });
+    // Only an entry still there is marked: one dismissed or already answered while sending stays gone.
+    const mark = (next: Sent) => setSent(known => known.map(one => (one.sendId === next.sendId ? next : one)));
+    const going: Sent = { ...entry, state: 'sending' };
+    setSent(known =>
+      known.some(one => one.sendId === going.sendId)
+        ? known.map(one => (one.sendId === going.sendId ? going : one))
+        : [...known, going],
+    );
     try {
       await sendToFerret(client, entry.ferret.id, message, entry.sendId);
       mark({ ...entry, state: 'sent' });
@@ -119,10 +136,48 @@ export function ToolsTab({ client, daemon }: { readonly client: ToolsClient; rea
     }
   };
 
+  const dismiss = (entry: Sent) => setSent(known => known.filter(one => one.sendId !== entry.sendId));
+  const dismissButton = (entry: Sent) => (
+    <Button type="button" size="sm" variant="quiet" onClick={() => dismiss(entry)}>
+      Dismiss
+    </Button>
+  );
+  /** A message that did not go, wherever its tool is drawn: send it again, ask another ferret, or let it go. */
+  const failedActions = (entry: Sent) => (
+    <div className="flex flex-wrap gap-2" data-tools-failed="">
+      <Button type="button" size="sm" onClick={() => void deliver(entry)}>
+        Try again
+      </Button>
+      {ferrets.length > 1 ? (
+        <Button
+          type="button"
+          size="sm"
+          onClick={() => {
+            dismiss(entry);
+            picker.current?.querySelector('button')?.focus();
+          }}
+        >
+          Choose another ferret
+        </Button>
+      ) : (
+        link(`/new?folder=${encodeURIComponent(project.path)}`, 'Start another ferret', askMessage(entry.ask))
+      )}
+      {dismissButton(entry)}
+    </div>
+  );
+
   const askSlot: AskSlot = ask => {
     const waiting = needs.find(need => need.tool === ask.name);
     if (waiting !== undefined) return <Badge tone="warn">Waiting for you</Badge>;
-    if (mine.some(entry => entry.ask.name === ask.name)) return <Badge tone="pend">Asked</Badge>;
+    const pending = mine.find(entry => entry.ask.name === ask.name);
+    if (pending?.state === 'failed')
+      return (
+        <div className="flex flex-col items-start gap-2 sm:items-end">
+          <Badge tone="err">Not sent</Badge>
+          {failedActions(pending)}
+        </div>
+      );
+    if (pending !== undefined) return <Badge tone="pend">{pending.state === 'sending' ? 'Sending…' : 'Asked'}</Badge>;
     const message = askMessage(ask);
     if (message === undefined) return null;
     if (ferret === undefined)
@@ -170,11 +225,11 @@ export function ToolsTab({ client, daemon }: { readonly client: ToolsClient; rea
     <div className="min-w-0" data-tools-tab="">
       <div className="mb-6 flex min-w-0 flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-end">
         <div className="flex min-w-0 flex-col gap-1 sm:w-64">
-          <span className="text-meta text-muted">Project</span>
+          <span className="text-meta text-fg-soft">Project</span>
           <SelectBox
             label="Project"
             value={project.id}
-            options={data.projects.map(candidate => ({ value: candidate.id, label: candidate.name }))}
+            options={open.map(candidate => ({ value: candidate.id, label: candidate.name }))}
             onChange={value => {
               setProject(value);
               setFerret('');
@@ -182,8 +237,8 @@ export function ToolsTab({ client, daemon }: { readonly client: ToolsClient; rea
           />
         </div>
         {ferret === undefined ? null : (
-          <div className="flex min-w-0 flex-col gap-1 sm:w-64">
-            <span className="text-meta text-muted">Ferret that asks</span>
+          <div className="flex min-w-0 flex-col gap-1 sm:w-64" ref={picker}>
+            <span className="text-meta text-fg-soft">Ferret that asks</span>
             <SelectBox
               label="Ferret that asks"
               value={ferret.id}
@@ -194,7 +249,7 @@ export function ToolsTab({ client, daemon }: { readonly client: ToolsClient; rea
         )}
       </div>
       {ferret === undefined ? (
-        <p className="m-0 mb-6 text-meta text-muted" data-tools-no-ferret="">
+        <p className="m-0 mb-6 text-meta text-fg-soft" data-tools-no-ferret="">
           No ferret is running in {project.name}. To ask for a tool, start one: the request is filled in for you.
         </p>
       ) : null}
@@ -240,11 +295,12 @@ export function ToolsTab({ client, daemon }: { readonly client: ToolsClient; rea
               ]}
               action={
                 entry.state === 'failed' ? (
-                  <Button type="button" size="sm" onClick={() => void deliver(entry)}>
-                    Try again
-                  </Button>
+                  failedActions(entry)
                 ) : (
-                  link(chat(entry.ferret.id), 'Open chat')
+                  <div className="flex flex-wrap gap-2">
+                    {link(chat(entry.ferret.id), 'Open chat')}
+                    {dismissButton(entry)}
+                  </div>
                 )
               }
             />
@@ -254,7 +310,7 @@ export function ToolsTab({ client, daemon }: { readonly client: ToolsClient; rea
 
       <SettingGroup label={`In ${project.name}`}>
         {installed.length === 0 ? (
-          <li className="py-3 pl-panel pr-1 text-meta text-muted">
+          <li className="py-3 pl-panel pr-1 text-meta text-fg-soft">
             No tools yet. Ask for one below: a ferret gets it on its next start.
           </li>
         ) : (
@@ -320,7 +376,7 @@ export function ToolsTab({ client, daemon }: { readonly client: ToolsClient; rea
             </Button>
           </form>
           {searching ? (
-            <p className="m-0 text-meta text-muted" role="status">
+            <p className="m-0 text-meta text-fg-soft" role="status">
               The first search downloads the package list, so it can take a minute.
             </p>
           ) : null}
@@ -335,7 +391,7 @@ export function ToolsTab({ client, daemon }: { readonly client: ToolsClient; rea
             </p>
           ) : null}
           {answer !== undefined && 'results' in answer ? (
-            <p className="m-0 text-meta text-muted" role="status">
+            <p className="m-0 text-meta text-fg-soft" role="status">
               {answer.total === 0
                 ? 'Nothing found. Try another word.'
                 : answer.total > answer.results.length
@@ -404,14 +460,14 @@ function Row({
       <div className="flex min-w-0 max-w-full flex-col gap-1">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <strong className="min-w-0 break-words text-ui">{title}</strong>
-          {note === undefined ? null : <span className="text-meta text-muted">{note}</span>}
+          {note === undefined ? null : <span className="text-meta text-fg-soft">{note}</span>}
           {badge}
         </div>
         {lines.map((line, index) =>
           line === undefined ? null : (
             // The lines of one row never reorder, so their place is their identity.
             // biome-ignore lint/suspicious/noArrayIndexKey: fixed order
-            <p key={index} className="m-0 min-w-0 break-words text-meta leading-base text-muted">
+            <p key={index} className="m-0 min-w-0 break-words text-meta leading-base text-fg-soft">
               {line}
             </p>
           ),

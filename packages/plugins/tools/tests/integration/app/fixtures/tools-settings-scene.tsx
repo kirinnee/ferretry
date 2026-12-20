@@ -2,7 +2,7 @@
  * The browser entry for Settings › Project tools, over fake data: the REAL tab under a stand-in page head, with a client that
  * answers from a script and no daemon behind it.
  *
- *   ?theme=<family>-<mode>   ?ferrets=none   no ferret is running in the project
+ *   ?theme=<family>-<mode>   ?ferrets=none   no ferret is running in the project   ?send=fail   a message does not go
  */
 import { createRoot } from 'react-dom/client';
 import { ToolsTab } from '../../../../app/features/tools-tab.tsx';
@@ -93,7 +93,13 @@ const answers: Record<string, unknown> = {
   'POST /v1/ferrets/:ferretId/send': {},
 };
 
-const client = { call: async (route: string) => answers[route] } as unknown as ToolsClient;
+const client = {
+  call: async (route: string) => {
+    if (route === 'POST /v1/ferrets/:ferretId/send' && params.get('send') === 'fail')
+      throw new Error('The ferret did not answer.');
+    return answers[route];
+  },
+} as unknown as ToolsClient;
 
 const root = document.getElementById('root');
 if (root !== null)

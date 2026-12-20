@@ -128,6 +128,31 @@ describe('Settings › Project tools', () => {
           await page.waitForSelector('[data-tools-no-ferret]');
           expect(await sideways(page), 'nothing scrolls sideways').toBeLessThanOrEqual(0);
           await shot('no-ferret');
+          // The way out when nobody is running: the button itself, in the picture.
+          const view = async (name: string): Promise<void> => {
+            if (shotsDir === '') return;
+            await page.screenshot({
+              path: join(shotsDir, `${variant.name}-${scheme}-${name}.jpg`),
+              type: 'jpeg',
+              quality: 55,
+            });
+          };
+          await page.fill('input[type="search"]', 'ripgrep');
+          await page.click('button[type="submit"]');
+          const start = page.locator('[data-tool-row="ripgrep"] a.kt-btn');
+          await start.scrollIntoViewIfNeeded();
+          expect(await start.textContent()).toBe('New ferret to set up ripgrep');
+          if (variant.phone) expect((await start.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(43.5);
+          await view('no-ferret-button');
+
+          await page.goto(`${address}&send=fail`);
+          await page.fill('input[type="search"]', 'ripgrep');
+          await page.click('button[type="submit"]');
+          await page.click('[data-tool-row="ripgrep"] button');
+          const failed = page.locator('[data-tool-row="ripgrep"] [data-tools-failed]');
+          await failed.scrollIntoViewIfNeeded();
+          expect(await sideways(page), 'nothing scrolls sideways').toBeLessThanOrEqual(0);
+          await view('not-sent');
         } finally {
           await context.close();
         }
