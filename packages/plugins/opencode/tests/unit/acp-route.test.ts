@@ -139,6 +139,7 @@ async function fixture(
     runs: options.acpRuns ?? false,
     ...('session' in options ? { session: options.session } : {}),
   });
+  let catalogEnv = options.catalogEnv;
   const host = await testHost({
     plugins: [owner, daemon],
     clock: fixedClock('2026-12-18T08:00:00Z'),
@@ -152,9 +153,7 @@ async function fixture(
             presets: [],
             discovery: {
               providers:
-                options.catalogEnv === undefined
-                  ? {}
-                  : { fakeco: { name: 'FakeCo', env: [...options.catalogEnv], models: {} } },
+                catalogEnv === undefined ? {} : { fakeco: { name: 'FakeCo', env: [...catalogEnv], models: {} } },
             },
           });
         },
@@ -195,7 +194,17 @@ async function fixture(
     login: 'key',
     model: 'deepseek/deepseek-flash',
   } as LaunchSpec;
-  return { host, probe, harness, spec, acp };
+  return {
+    host,
+    probe,
+    harness,
+    spec,
+    acp,
+    /** Changes what the catalog lists from now on (a models.dev refresh). */
+    setCatalog: (names: readonly string[]) => {
+      catalogEnv = names;
+    },
+  };
 }
 
 const acpRunner = () => Object.assign(new FakeRunner(), { key: 'acp' }) as unknown as Runner & FakeRunner;
@@ -686,6 +695,36 @@ describe('one ownership policy: the pane, the ACP route and the reservation agre
     for (const name of ['NEWCO_API_KEY', 'NEWCO_AUTH_TOKEN', 'NEWCO_BASE_URL', 'NEWCO_MODEL', 'NEWCO_RESOURCE_NAME'])
       expect(f.harness.loginOwnedEnv?.(name)).toBe(true);
     expect(f.harness.loginOwnedEnv?.('NEWCO_TENANT_CODE')).toBe(false); // the declared residual: neither named nor shaped
+    await f.host.stop();
+  });
+
+  test('a catalog that lists tool variables (GITHUB_TOKEN, GH_TOKEN) never reserves or strips them, on both routes', async () => {
+    const f = await fixture({ catalogEnv: ['GITHUB_TOKEN', 'GH_TOKEN', 'FAKECO_API_KEY'] });
+    await f.probe.decide({ harness: 'opencode', login: 'key' } as never);
+    for (const name of ['GITHUB_TOKEN', 'GH_TOKEN']) expect(f.harness.loginOwnedEnv?.(name)).toBe(false);
+    expect(f.harness.loginOwnedEnv?.('FAKECO_API_KEY')).toBe(true);
+    const out = await unsetOnBoth(f, none);
+    expect(out['acp']).toEqual(out['tmux']);
+    for (const name of ['GITHUB_TOKEN', 'GH_TOKEN']) expect(out['acp']).not.toContain(name);
+    expect(out['acp']).toContain('FAKECO_API_KEY');
+    await f.host.stop();
+  });
+
+  test('a catalog refresh between the start decision and the launch changes neither the reservation nor the strip', async () => {
+    const f = await fixture({ catalogEnv: ['FAKECO_API_KEY', 'FAKECO_TENANT_CODE'] });
+    await f.probe.decide({ harness: 'opencode', login: 'key' } as never);
+    const reserved = f.harness.loginOwnedEnv?.('LATECO_TENANT_CODE');
+    expect(reserved).toBe(false);
+    f.setCatalog(['FAKECO_API_KEY', 'FAKECO_TENANT_CODE', 'LATECO_TENANT_CODE']); // models.dev moves before the launch
+    const out = await unsetOnBoth(f, none);
+    expect(out['acp']).toEqual(out['tmux']);
+    expect(out['acp']).toContain('FAKECO_TENANT_CODE'); // the decision's snapshot, on both routes
+    expect(out['acp']).not.toContain('LATECO_TENANT_CODE'); // the launch never reads a newer one
+    expect(f.harness.loginOwnedEnv?.('LATECO_TENANT_CODE')).toBe(reserved);
+    // The next decision is a new launch decision: it reads again, and then the reservation and the strip move together.
+    await f.probe.decide({ harness: 'opencode', login: 'key' } as never);
+    expect(f.harness.loginOwnedEnv?.('LATECO_TENANT_CODE')).toBe(true);
+    expect((await unsetOnBoth(f, none))['acp']).toContain('LATECO_TENANT_CODE');
     await f.host.stop();
   });
 

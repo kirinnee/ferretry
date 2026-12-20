@@ -17,3 +17,17 @@ test('the catalog names are read on refresh, only ever grow, and an unreadable r
   expect(await catalog.refresh()).toEqual(['A_API_KEY', 'B_API_KEY']);
   expect(catalog.names()).toEqual(['A_API_KEY', 'B_API_KEY']);
 });
+
+test('settled is false until a read succeeds, and a failed read does not settle it', async () => {
+  let answer: readonly string[] | Error = new Error('unreadable');
+  const catalog = providerCatalog(async () => {
+    if (answer instanceof Error) throw answer;
+    return answer;
+  });
+  expect(catalog.settled()).toBe(false);
+  await catalog.refresh();
+  expect(catalog.settled()).toBe(false);
+  answer = [];
+  await catalog.refresh();
+  expect(catalog.settled()).toBe(true);
+});

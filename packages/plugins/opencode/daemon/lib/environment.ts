@@ -95,18 +95,29 @@ export const BUILT_IN_PROVIDER_METADATA_ENVIRONMENT = [
  */
 const METADATA_NAME =
   /^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*_(?:BASE_URL|API_BASE|API_URL|ENDPOINT|(?:SMALL_FAST_|SMALL_)?MODEL|ORG_ID|ORGANIZATION|RESOURCE_NAME|API_VERSION|ACCOUNT_ID|GATEWAY_ID)$/u;
-const NOT_PROVIDER = /^(?:FY_|FERRET|GIT_|SSH_|GITHUB_|TMUX)/u;
+/**
+ * Names that belong to Ferretry or to the tools a ferret runs (git, ssh, gh, tmux, the package managers, docker, kubectl), whatever a
+ * list says: the catalog's own `env` lists GitHub account auth (`GITHUB_TOKEN`, `GH_TOKEN`) for a provider, and reserving or
+ * stripping those would break git and `gh` for the ferret. Applied to EVERY source of owned names (built-in lists, the catalog's
+ * names, the shape). The login's own value for one is never lost: a launch strips only what the login does not give, and the child
+ * environment starts from the login's own variables.
+ */
+const NOT_PROVIDER = /^(?:FY_|FERRET|GIT_|SSH_|GITHUB_|GH_|TMUX|NPM_|NODE_|BUN_|DOCKER_|KUBE|CARGO_)/u;
+
+/** Whether `name` is a tool's or Ferretry's own variable, which no provider list can claim. */
+export const isProtectedName = (name: string): boolean => NOT_PROVIDER.test(name);
 
 /** Whether `name` has the shape of a provider variable: a key (the `opencode:` half's own allowlist) or provider metadata. */
 export const isProviderShaped = (name: string): boolean =>
-  isOpencodeProviderVariable(name) ||
-  (!isOpencodeSelector(name) && !NOT_PROVIDER.test(name) && METADATA_NAME.test(name));
+  !isProtectedName(name) &&
+  (isOpencodeProviderVariable(name) || (!isOpencodeSelector(name) && METADATA_NAME.test(name)));
 
 /**
  * THE ownership policy, one for the pane and the ACP route: the login owns OpenCode's selectors and every provider variable (key and
  * metadata) of the providers it can name. `known` is the catalog's `env` names (models.dev, read at launch; empty when none was
  * read). The owned set is the selectors, the built-in lists, `known`, and — whatever the catalog says — every name SHAPED like a
- * provider variable, so an unreadable catalog only makes the policy more conservative, never looser.
+ * provider variable, so an unreadable catalog only makes the policy more conservative, never looser. A protected name (Ferretry's
+ * own or a tool's: `isProtectedName`) is in NONE of those sources, so no list can reserve or strip it.
  * - `owns(name)` is what Ferrets reserves (`Harness.loginOwnedEnv`): the child gets the login's value for it or none.
  * - `strip(provided)` is what a launch unsets from the inherited environment (`env -u`): every NAMED owned variable except the ones
  *   the login itself sets (`provided`, names only). A shaped name no list names cannot be unset by name; it is reserved instead.
@@ -116,11 +127,11 @@ export function providerOwnership(known: readonly string[] = []): {
   readonly owns: (name: string) => boolean;
   readonly strip: (provided?: readonly string[]) => readonly string[];
 } {
-  const named = new Set<string>([
-    ...BUILT_IN_PROVIDER_ENVIRONMENT,
-    ...BUILT_IN_PROVIDER_METADATA_ENVIRONMENT,
-    ...known,
-  ]);
+  const named = new Set<string>(
+    [...BUILT_IN_PROVIDER_ENVIRONMENT, ...BUILT_IN_PROVIDER_METADATA_ENVIRONMENT, ...known].filter(
+      name => !isProtectedName(name),
+    ),
+  );
   const selectors = new Set<string>(UNSET);
   return {
     owns: name => isOpencodeSelector(name) || named.has(name) || isProviderShaped(name),
