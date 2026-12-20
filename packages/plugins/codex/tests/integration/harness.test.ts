@@ -722,10 +722,14 @@ describe('SIT: a fake codex binary sees the fast tier a start and a revive were 
 
 describe('the Codex harness: the channel a launch runs on', () => {
   const launches = [
-    ['start', async (h: ReturnType<typeof harnessOver>['harness'], r: Runner) => await h.start(specOf(), r, ENV)],
+    [
+      'start',
+      async (h: ReturnType<typeof harnessOver>['harness'], r: Runner, spec = specOf()) => await h.start(spec, r, ENV),
+    ],
     [
       'resume',
-      async (h: ReturnType<typeof harnessOver>['harness'], r: Runner) => await h.resume(specOf(), r, ENV, 'conv-1'),
+      async (h: ReturnType<typeof harnessOver>['harness'], r: Runner, spec = specOf()) =>
+        await h.resume(spec, r, ENV, 'conv-1'),
     ],
   ] as const;
 
@@ -779,7 +783,7 @@ describe('the Codex harness: the channel a launch runs on', () => {
         const command = run.seen[0]?.spec.command ?? [];
         should(command.join(' ')).not.containEql(canary);
         should([...world.written.values()].some(text => text.includes(canary))).be.true();
-        if (channel === 'typed') {
+        if (channel === 'typed' || name === 'resume') {
           const overlay = command.find(word => word.startsWith('hooks=')) ?? '';
           should(Bun.TOML.parse(overlay)).eql({
             hooks: {
@@ -791,25 +795,45 @@ describe('the Codex harness: the channel a launch runs on', () => {
       });
     }
 
-    it(`a protocol ${name} passes the same native readings to its app-server`, async () => {
-      const world = harnessOver(
-        LOCATED,
-        'auto',
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        async () => 'protocol',
-        async () => ({ state: 'ok', version: '0.170.0' }),
-      );
-      const run = fakeRunner();
-      await launch(world.harness, run.runner);
-      const script = scriptOf(run.seen[0]?.spec.command ?? []);
-      const server = script.split('\n').find(line => line.includes(' app-server --listen ')) ?? '';
-      should(server).containEql('hooks=');
-      for (const event of Object.keys(CODEX_SIGNAL_HOOKS)) should(server).containEql(event);
-      should(server).not.containEql('trusted_hash');
-    });
+    it(
+      name === 'start'
+        ? 'a protocol start passes the same native readings to its app-server'
+        : 'a resume of a Live ferret runs Normal with the same native readings',
+      async () => {
+        const world = harnessOver(
+          LOCATED,
+          'auto',
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          async () => 'protocol',
+          async () => ({ state: 'ok', version: '0.170.0' }),
+        );
+        const run = fakeRunner();
+        await launch(world.harness, run.runner, specOf({ model: 'gpt-fast', effort: 'high' }));
+        const command = run.seen[0]?.spec.command ?? [];
+        if (name === 'resume') {
+          should(command).not.containEql('--remote');
+          should(command.join(' ')).not.containEql('app-server --listen');
+          should(command).containEql('resume');
+          should(command).containEql('conv-1');
+          should(command[command.indexOf('--model') + 1]).equal('gpt-fast');
+          should(command).containEql('model_reasoning_effort="high"');
+          const overlay = command.find(word => word.startsWith('hooks=')) ?? '';
+          should(Bun.TOML.parse(overlay)).eql({ hooks: CODEX_SIGNAL_HOOKS });
+          should(command.join(' ')).not.containEql('trusted_hash');
+        } else {
+          const script = scriptOf(command);
+          const server = script.split('\n').find(line => line.includes(' app-server --listen ')) ?? '';
+          should(server).containEql('hooks=');
+          for (const event of Object.keys(CODEX_SIGNAL_HOOKS)) should(server).containEql(event);
+          should(server).not.containEql('trusted_hash');
+          should(server).containEql('model_reasoning_effort="high"');
+          should(script).containEql("'--model' 'gpt-fast'");
+        }
+      },
+    );
 
     for (const channel of ['typed', 'protocol'] as const) {
       for (const [reason, version] of [
