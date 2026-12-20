@@ -81,15 +81,18 @@ import { stateRedirectWriter } from './adapters/pairing/redirect-writer.ts';
 import { pairingRoutes } from './lib/routes/pairing.ts';
 import { pairingRedirectRoutes } from './lib/routes/pairing-redirect.ts';
 import { pushRoutes } from './lib/routes/push.ts';
+import { workerRotationRoutes } from './lib/routes/worker-rotation.ts';
 import { isExpectedRefusal, stepUpRoutes } from './lib/routes/step-up.ts';
 import {
   ChallengeLedger,
   PasskeysChangedSignal,
   passkeyVerifier,
   StepUpRegistry,
+  type DeviceKeyRotationPort,
   StepUpService,
 } from './lib/step-up/index.ts';
 import type { ApiRoute } from './lib/wire.ts';
+import { WorkerKeyRotationService } from './lib/workers/rotation.ts';
 import { stepUpProvider } from './step-up-provider.ts';
 
 /**
@@ -218,6 +221,29 @@ export class AccessRuntime {
     );
     let pairing: PairingService | undefined;
     const passkeyStore = new StatePasskeyStore(kernel.state);
+    const rotation: DeviceKeyRotationPort = {
+      keyIssuedAt: deviceId => pairing?.keyIssuedAt(deviceId),
+      verify: async ({ transcriptHash, deviceId, deviceKey, proof }) =>
+        await verifyDeviceProof(
+          host.ed25519,
+          deviceKey,
+          proof,
+          deviceRotateMessage(transcriptHash, deviceId, deviceKey),
+        ),
+      rotate: async ({ deviceId, deviceKey, transcriptHash }) => {
+        if (pairing === undefined || !(await pairing.rotateDeviceKey(deviceId, deviceKey))) return false;
+        // Every OTHER session the device holds lapses (4441) and reopens on the new key (R251).
+        this.#connections.lapseDevice(deviceId, Buffer.from(transcriptHash).toString('hex'));
+        await securityAudit.record({
+          kind: 'device.key-rotated',
+          actor: `device:${deviceId}`,
+          changes: [`device.key-rotated=${deviceId}`],
+          at: clock.now(),
+        });
+        this.#changed(deviceId, 'grants');
+        return true;
+      },
+    };
     const stepUp = new StepUpService({
       store: passkeyStore,
       verifier: passkeyVerifier(new WebCryptoPasskeyCrypto()),
@@ -245,29 +271,7 @@ export class AccessRuntime {
       unlockOn: deviceId => pairing?.deviceUnlock(deviceId) ?? true,
       unlocks: this.#unlockWrites(new StateUnlockLedger(kernel.state, state.daemonId)),
       passkeysChanged,
-      rotation: {
-        keyIssuedAt: deviceId => pairing?.keyIssuedAt(deviceId),
-        verify: async ({ transcriptHash, deviceId, deviceKey, proof }) =>
-          await verifyDeviceProof(
-            host.ed25519,
-            deviceKey,
-            proof,
-            deviceRotateMessage(transcriptHash, deviceId, deviceKey),
-          ),
-        rotate: async ({ deviceId, deviceKey, transcriptHash }) => {
-          if (pairing === undefined || !(await pairing.rotateDeviceKey(deviceId, deviceKey))) return false;
-          // Every OTHER session the device holds lapses (4441) and reopens on the new key (R251).
-          this.#connections.lapseDevice(deviceId, Buffer.from(transcriptHash).toString('hex'));
-          await securityAudit.record({
-            kind: 'device.key-rotated',
-            actor: `device:${deviceId}`,
-            changes: [`device.key-rotated=${deviceId}`],
-            at: clock.now(),
-          });
-          this.#changed(deviceId, 'grants');
-          return true;
-        },
-      },
+      rotation,
     });
     pairing = new AccessPairingService(
       {
@@ -349,6 +353,7 @@ export class AccessRuntime {
         }),
       ),
       ...pushRoutes(push, guard),
+      ...workerRotationRoutes(new WorkerKeyRotationService({ workers: pairing, rotation, now: () => clock.now() })),
       ...this.#stepUpRoutes(stepUp, grantAudit),
     ])
       routes.set(routeKey(route), route.handle);

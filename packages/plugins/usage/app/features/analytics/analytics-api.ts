@@ -5,6 +5,7 @@
  * explicit input to every request (`GET /v1/usage/insights`).
  */
 import { type AnalyticsResponse, AnalyticsResponseSchema } from '../../../contract/index.ts';
+import { normalizeAnalyticsResponse } from '../../../contract/analytics-token-schema.ts';
 import type { DaemonConnection, DaemonSessionScope, UsageClient } from '../../shell.ts';
 
 const INSIGHTS_ROUTE = 'GET /v1/usage/insights';
@@ -14,7 +15,7 @@ const assertScopeDaemon = (daemon: DaemonConnection, scope: DaemonSessionScope):
 };
 
 const insightsRead = async (client: UsageClient, query: Record<string, string>): Promise<AnalyticsResponse> =>
-  AnalyticsResponseSchema.parse(await client.call(INSIGHTS_ROUTE, { query }));
+  normalizeAnalyticsResponse(AnalyticsResponseSchema.parse(await client.call(INSIGHTS_ROUTE, { query })));
 
 /**
  * Reads one insights query from the daemon the client belongs to.
