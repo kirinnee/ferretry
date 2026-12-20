@@ -2,6 +2,8 @@ import type { ContextEvent } from '@ferretry/plugin-conversation/contract';
 import type { AddedItem, AnalyticsPricingRate } from '../../../contract/index.ts';
 import { classifyMiss, type MissCall } from './cache-miss.ts';
 import { priceCall } from './call-cost.ts';
+import { accountCall, previousCall, rememberCall } from './call-accounting.ts';
+import { inheritedCall, inheritedEvent } from './call-ownership.ts';
 import {
   type FerretFold,
   KEPT_COMPACTIONS,
@@ -54,6 +56,7 @@ function startTurn(fold: FerretFold, at: number): TurnDraft {
     costMicros: 0,
     unpricedCalls: 0,
     costWhy: undefined,
+    priceReasons: {},
     models: [],
     lastModel: undefined,
     ctxBefore: fold.ctx,
@@ -89,14 +92,16 @@ function addItem(turn: TurnDraft, item: AddedItem): void {
 }
 
 /** What the context holds at this call, attributed to its sources: the parts that were added, scaled down if they overshoot. */
-function attribute(fold: FerretFold, context: number): void {
+function attribute(fold: FerretFold, context: number): FerretFold['sources'] {
   const { fileReads, toolResults, messages } = fold.buckets;
   const known = fileReads + toolResults + messages;
   const scale = known > context && known > 0 ? context / known : 1;
-  fold.sources.fileReads += fileReads * scale;
-  fold.sources.toolResults += toolResults * scale;
-  fold.sources.messages += messages * scale;
-  fold.sources.fixed += Math.max(0, context - known * scale);
+  return {
+    fileReads: fileReads * scale,
+    toolResults: toolResults * scale,
+    messages: messages * scale,
+    fixed: Math.max(0, context - known * scale),
+  };
 }
 
 /** Records the call's cache miss on its turn: the turn keeps its largest. */
@@ -110,7 +115,71 @@ function recordMiss(
   turn.miss = turn.miss === null || size > turn.miss.size ? { reason, detail, calls, size } : { ...turn.miss, calls };
 }
 
-function onUsage(fold: FerretFold, event: Usage, catalog: readonly AnalyticsPricingRate[]): void {
+/** Named requests retain their original position. Replacements also correct the bounded context curve and turn models. */
+function replacementContext(fold: FerretFold): void {
+  if (fold.hasUnnamedUsage) return;
+  const calls = Object.values(fold.requests).sort((a, b) => a.offset - b.offset);
+  fold.growth = [];
+  fold.peak = null;
+  fold.misses = [];
+  for (const turn of fold.turns) turn.miss = null;
+  let context: number | null = null;
+  const seen = new Set<number>();
+  let previous: MissCall | undefined;
+  for (const call of calls) {
+    const turn = fold.turns.find(row => row.n === call.turn);
+    const first = !seen.has(call.turn);
+    seen.add(call.turn);
+    if (turn !== undefined) {
+      if (first) {
+        turn.ctxBefore = context;
+        turn.models = [];
+      }
+      turn.ctxAfter = call.context;
+      turn.lastModel = call.model;
+      if (call.model !== undefined && !turn.models.includes(call.model) && turn.models.length < 4)
+        turn.models.push(call.model);
+    }
+    context = call.context;
+    fold.growth.push([call.at, context]);
+    fold.growth = thinned(fold.growth);
+    if (fold.peak === null || context > fold.peak.tokens)
+      fold.peak = { tokens: context, turn: call.turn, window: call.window ?? fold.window };
+    const current: MissCall = {
+      at: call.at,
+      model: call.model,
+      billed: call.input + call.cacheRead + call.cacheWrite,
+      cacheRead: call.cacheRead,
+      cacheWrite: call.cacheWrite,
+      cacheWrite1h: call.cacheWrite1h,
+      cachePolicy: call.cachePolicy,
+      writeKnown: call.writeKnown,
+    };
+    const miss = classifyMiss(current, previous, call.between);
+    if (!call.history && miss !== null) {
+      if (turn !== undefined)
+        recordMiss(
+          turn,
+          miss.reason,
+          miss.detail,
+          call.cacheWrite > 0 ? call.cacheWrite : current.billed - call.cacheRead,
+        );
+      fold.misses.push({ t: call.at, tokens: context });
+      if (fold.misses.length > KEPT_MISSES) fold.misses.shift();
+    }
+    previous = current;
+  }
+  fold.ctx = context;
+}
+
+function onUsage(fold: FerretFold, raw: Usage, catalog: readonly AnalyticsPricingRate[]): void {
+  if (raw.requestIdentityUnavailable) {
+    fold.accountingOverflow = true;
+    return;
+  }
+  const event = { ...raw, model: raw.model ?? fold.settings.model, harness: raw.harness ?? fold.settings.harness };
+  const inherited = inheritedCall(fold, event);
+  if (fold.accountingDoubt !== undefined) return;
   if (event.sessionTotal !== undefined) {
     if (event.sessionTotal === fold.sessionTotal) return;
     fold.sessionTotal = event.sessionTotal;
@@ -119,11 +188,14 @@ function onUsage(fold: FerretFold, event: Usage, catalog: readonly AnalyticsPric
   const cacheRead = event.cacheRead ?? 0;
   const cacheWrite = event.cacheWrite ?? 0;
   const output = event.output ?? 0;
-  if (input + cacheRead + cacheWrite + output === 0) return;
+  const canonical = previousCall(fold, event.messageId);
+  if (input + cacheRead + cacheWrite + output === 0 && canonical === undefined) return;
+  const history = canonical?.history ?? inherited;
   const at = atMs(event.at) ?? fold.lastAt ?? 0;
-  const turn = turnOf(fold, at);
+  const turn = canonical === undefined && !history ? turnOf(fold, at) : undefined;
   touch(fold, turn, at);
   const billed = input + cacheRead + cacheWrite;
+  const context = event.contextTokens ?? billed;
   const priced = priceCall(
     {
       model: event.model,
@@ -141,22 +213,68 @@ function onUsage(fold: FerretFold, event: Usage, catalog: readonly AnalyticsPric
   const costMicros = 'micros' in priced ? priced.micros : undefined;
   const costWhy = 'why' in priced ? priced.why : undefined;
   const previous = fold.last;
-  const repeated = previous !== undefined && event.messageId !== undefined && previous.messageId === event.messageId;
-
-  if (repeated) {
-    // Claude writes one record per content block of a reply, each with the reply's usage: one request, counted at its largest.
-    const out = Math.max(previous.output, output);
-    turn.out += out - previous.output;
-    fold.totals.out += out - previous.output;
-    const delta = (costMicros ?? 0) - (previous.costMicros ?? 0);
-    turn.costMicros += delta;
-    fold.totals.costMicros += delta;
-    fold.last = { ...previous, output: out, costMicros: costMicros ?? previous.costMicros };
+  const oldInput = canonical === undefined ? 0 : canonical.input + canonical.cacheRead + canonical.cacheWrite;
+  const sources =
+    canonical === undefined || oldInput === 0
+      ? attribute(fold, billed)
+      : {
+          fixed: (canonical.sources.fixed * billed) / oldInput,
+          fileReads: (canonical.sources.fileReads * billed) / oldInput,
+          toolResults: (canonical.sources.toolResults * billed) / oldInput,
+          messages: (canonical.sources.messages * billed) / oldInput,
+        };
+  const contribution = {
+    at: canonical?.at ?? at,
+    offset: canonical?.offset ?? event.offset,
+    context,
+    window: event.contextWindow,
+    model: event.model,
+    sources,
+    cachePolicy: event.cachePolicy,
+    cacheWrite1h: event.cacheWrite1h ?? 0,
+    writeKnown: event.cachePolicy !== 'read-only' && event.cacheWrite !== undefined,
+    between: canonical?.between ?? { compaction: fold.compactionBetween, settingsChanged: fold.settingsChanged },
+    turn: canonical?.turn ?? turn?.n ?? 0,
+    history,
+    input,
+    cacheRead,
+    cacheWrite,
+    output,
+    costMicros,
+    costWhy,
+  };
+  if (!rememberCall(fold, event.messageId, contribution)) return;
+  accountCall(fold, contribution, canonical);
+  if (canonical !== undefined) {
+    // Records can be interleaved across requests and pages. Their original turn owns the replacement, never the open turn.
+    if (previous !== undefined && previous.messageId === event.messageId)
+      fold.last = {
+        ...previous,
+        input,
+        cacheRead,
+        cacheWrite,
+        output,
+        billed,
+        costMicros,
+        costWhy,
+        model: event.model,
+        harness: event.harness,
+        cachePolicy: event.cachePolicy,
+        cacheWrite5m: event.cacheWrite5m,
+        cacheWrite1h: event.cacheWrite1h,
+        reasoning: event.reasoning,
+        writeKnown: event.cachePolicy !== 'read-only' && event.cacheWrite !== undefined,
+      };
+    replacementContext(fold);
     return;
   }
+  if (history) fold.carriedCalls += 1;
+  if (event.messageId === undefined) fold.hasUnnamedUsage = true;
 
-  const writeKnown = event.cacheWrite !== undefined;
+  const writeKnown = event.cachePolicy !== 'read-only' && event.cacheWrite !== undefined;
   const call: MissCall = {
+    harness: event.harness,
+    cachePolicy: event.cachePolicy,
     at,
     model: event.model,
     billed,
@@ -171,6 +289,8 @@ function onUsage(fold: FerretFold, event: Usage, catalog: readonly AnalyticsPric
       ? undefined
       : {
           at: previous.at,
+          harness: previous.harness,
+          cachePolicy: previous.cachePolicy,
           model: previous.model,
           billed: previous.billed,
           cacheRead: previous.cacheRead,
@@ -183,44 +303,30 @@ function onUsage(fold: FerretFold, event: Usage, catalog: readonly AnalyticsPric
   fold.compactionBetween = false;
   fold.settingsChanged = false;
 
-  const context = event.contextTokens ?? billed;
-  attribute(fold, billed);
-  turn.calls += 1;
-  turn.inCache += cacheRead;
-  turn.inNew += input + cacheWrite;
-  turn.out += output;
-  turn.ctxAfter = context;
-  turn.lastModel = event.model ?? turn.lastModel;
-  if (event.model !== undefined && !turn.models.includes(event.model) && turn.models.length < 4)
-    turn.models.push(event.model);
+  if (turn !== undefined) {
+    turn.ctxAfter = context;
+    turn.lastModel = event.model ?? turn.lastModel;
+    if (event.model !== undefined && !turn.models.includes(event.model) && turn.models.length < 4)
+      turn.models.push(event.model);
+  }
   if (event.contextWindow !== undefined) {
-    turn.window = event.contextWindow;
+    if (turn !== undefined) turn.window = event.contextWindow;
     fold.window = Math.max(fold.window ?? 0, event.contextWindow);
   }
-  if (costMicros === undefined) {
-    turn.unpricedCalls += 1;
-    turn.costWhy ??= costWhy;
-    fold.totals.unpricedCalls += 1;
-    fold.totals.costWhy ??= costWhy;
-  } else {
-    turn.costMicros += costMicros;
-    fold.totals.costMicros += costMicros;
-  }
-  fold.totals.calls += 1;
-  fold.totals.inCache += cacheRead;
-  fold.totals.inNew += input + cacheWrite;
-  fold.totals.out += output;
   fold.ctx = context;
   if (fold.peak === null || context > fold.peak.tokens)
-    fold.peak = { tokens: context, window: event.contextWindow ?? fold.window, turn: turn.n };
+    fold.peak = { tokens: context, window: event.contextWindow ?? fold.window, turn: turn?.n ?? 0 };
   fold.growth.push([at, context]);
   fold.growth = thinned(fold.growth);
-  if (miss !== null) {
-    recordMiss(turn, miss.reason, miss.detail, cacheWrite > 0 ? cacheWrite : billed - cacheRead);
+  if (miss !== null && !history) {
+    if (turn !== undefined)
+      recordMiss(turn, miss.reason, miss.detail, cacheWrite > 0 ? cacheWrite : billed - cacheRead);
     fold.misses.push({ t: at, tokens: context });
     if (fold.misses.length > KEPT_MISSES) fold.misses.shift();
   }
   const last: LastCall = {
+    harness: event.harness,
+    cachePolicy: event.cachePolicy,
     messageId: event.messageId,
     at,
     model: event.model,
@@ -322,7 +428,12 @@ function onCompaction(fold: FerretFold, event: Extract<ContextEvent, { kind: 'co
 }
 
 function onSettings(fold: FerretFold, event: Extract<ContextEvent, { kind: 'settings' }>): void {
-  const snapshot = `${event.model ?? ''}|${event.effort ?? ''}|${event.tier ?? ''}`;
+  const settings = fold.settings;
+  if (event.model !== undefined) settings.model = event.model;
+  if (event.harness !== undefined) settings.harness = event.harness;
+  if (event.effort !== undefined) settings.effort = event.effort;
+  if (event.tier !== undefined) settings.tier = event.tier;
+  const snapshot = `${settings.model ?? ''}|${settings.effort ?? ''}|${settings.tier ?? ''}`;
   if (fold.lastSettings !== undefined && fold.lastSettings !== snapshot) fold.settingsChanged = true;
   fold.lastSettings = snapshot;
 }
@@ -350,6 +461,8 @@ export function foldEvents(
   catalog: readonly AnalyticsPricingRate[],
 ): void {
   for (const event of events) {
+    if (fold.accountingOverflow || fold.accountingDoubt !== undefined) break;
+    const history = inheritedEvent(fold, event);
     switch (event.kind) {
       case 'usage':
         onUsage(fold, event, catalog);
@@ -361,16 +474,20 @@ export function foldEvents(
         onToolResult(fold, event);
         break;
       case 'message':
-        onMessage(fold, event);
+        onMessage(fold, history ? { ...event, harness: true } : event);
         break;
       case 'compaction':
-        onCompaction(fold, event);
+        if (history) {
+          fold.compactionBetween = true;
+          fold.buckets = { fileReads: 0, toolResults: 0, messages: event.tokensAfter ?? 0 };
+        } else onCompaction(fold, event);
         break;
       case 'settings':
         onSettings(fold, event);
         break;
       case 'turn':
-        onTurn(fold, event);
+        if (history) fold.sawStarted ||= event.state === 'started';
+        else onTurn(fold, event);
         break;
     }
   }

@@ -380,6 +380,7 @@ export class CodexTranscriptParser implements TranscriptParser {
       events.push({
         ...codexMetadata(record, payload, 'system', context),
         kind: 'usage',
+        cachePolicy: 'read-only',
         usage: {
           inputTokens,
           outputTokens,

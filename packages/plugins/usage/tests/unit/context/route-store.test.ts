@@ -15,6 +15,9 @@ const stateOf = (files = new Map<string, unknown>()) => {
   const writes: { name: string | undefined; value: unknown }[] = [];
   const state = {
     read: async (_def: unknown, name?: string) => ({ ok: true as const, value: files.get(name ?? '') }),
+    remove: async (_def: unknown, name?: string) => {
+      files.delete(name ?? '');
+    },
     write: async (_def: unknown, value: unknown, name?: string) => {
       writes.push({ name, value });
       files.set(name ?? '', value);
@@ -27,7 +30,7 @@ describe('the cached fold of one ferret', () => {
   test('is read back as it was written', async () => {
     const { state } = stateOf();
     const store = new StateFoldStore(state);
-    const fold = { ...emptyFold(), offset: 4_096, file: 'f', size: 9_000 };
+    const fold = { ...emptyFold(), offset: 4_096, checkpoint: 'prefix-1', file: 'f', size: 9_000 };
     await store.write('lead', fold);
     expect(await store.read('lead')).toMatchObject({ offset: 4_096, file: 'f', size: 9_000 });
   });
@@ -38,6 +41,17 @@ describe('the cached fold of one ferret', () => {
     expect(await store.read('none')).toBeUndefined();
     files.set('odd', { v: CONTEXT_FOLD_VERSION, fold: { offset: 'not a number' } });
     expect(await store.read('odd')).toBeUndefined();
+    files.set('old', { v: CONTEXT_FOLD_VERSION, fold: { ...emptyFold(), offset: 100 } });
+    expect(await store.read('old')).toBeUndefined();
+    expect(files.has('old')).toBe(false);
+    for (const [key, fields] of [
+      ['overflow', { accountingOverflow: true }],
+      ['doubt', { accountingDoubt: 'unknown' }],
+    ] as const) {
+      files.set(key, { v: CONTEXT_FOLD_VERSION, fold: { ...emptyFold(), ...fields } });
+      expect(await store.read(key)).toBeUndefined();
+      expect(files.has(key)).toBe(false);
+    }
     files.set('null', { v: CONTEXT_FOLD_VERSION, fold: null });
     expect(await store.read('null')).toBeUndefined();
     const damaged = { read: async () => ({ ok: false as const }) } as unknown as StatePort;
@@ -76,6 +90,7 @@ describe('the cached fold of one ferret', () => {
         costMicros: 0,
         unpricedCalls: 0,
         costWhy: 'x'.repeat(3_000),
+        priceReasons: {},
         models: [],
         lastModel: undefined,
         ctxBefore: null,

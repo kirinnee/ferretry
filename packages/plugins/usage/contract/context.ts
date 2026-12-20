@@ -253,7 +253,7 @@ export const CONTEXT_ESTIMATED_FIELDS: readonly string[] = [
 ];
 
 /** The file one ferret's folded analysis is kept in: a cache, dropped and re-read from the transcript on any mismatch. */
-export const CONTEXT_FOLD_VERSION = 1;
+export const CONTEXT_FOLD_VERSION = 2;
 
 /**
  * One ferret's folded context numbers, kept so the next read starts at the byte it stopped at (`daemon/lib/context`).

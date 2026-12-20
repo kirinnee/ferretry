@@ -18,7 +18,9 @@ import { call, message, result, turn, usage as usageEvent } from '../support/con
 
 const PAGE: ContextEventPage = {
   v: 1,
+  spendFromOffset: 0,
   file: 'file-1',
+  checkpoint: 'prefix-1',
   from: 0,
   end: 4_000,
   size: 4_000,

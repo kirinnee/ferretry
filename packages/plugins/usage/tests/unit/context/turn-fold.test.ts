@@ -123,6 +123,45 @@ describe('folding a Claude-shaped conversation into turns', () => {
 });
 
 describe('folding a Codex-shaped conversation', () => {
+  test('carries model and harness settings across pages, preserving partial settings and pricing uncached input once', () => {
+    const fold = run([settings(0, { model: 'gpt-x', harness: 'codex', effort: 'high' }), turn(0, 'started')]);
+    run(
+      [
+        settings(1, { harness: 'codex', effort: 'low' }),
+        usage(2, {
+          harness: 'codex',
+          cachePolicy: 'read-only',
+          model: undefined,
+          input: 100,
+          cacheRead: 900,
+          cacheWrite: 0,
+          output: 20,
+          reasoning: 5,
+          sessionTotal: 1_020,
+        }),
+      ],
+      fold,
+    );
+    expect(fold.turns[0]).toMatchObject({ models: ['gpt-x'], lastModel: 'gpt-x', inNew: 100, inCache: 900 });
+    expect(fold.totals).toMatchObject({ calls: 1, costMicros: 350, unpricedCalls: 0 });
+    run(
+      [
+        settings(3, { model: 'gpt-noreason', harness: 'codex' }),
+        usage(4, {
+          model: undefined,
+          cachePolicy: 'read-only',
+          input: 950,
+          cacheRead: 50,
+          cacheWrite: 0,
+          sessionTotal: 2_220,
+        }),
+      ],
+      fold,
+    );
+    expect(fold.turns[0]?.miss).toMatchObject({ reason: 'model-switch' });
+    expect(fold.last).toMatchObject({ model: 'gpt-noreason', harness: 'codex', writeKnown: false });
+  });
+
   const codex = (seconds: number, total: number, extra = {}) =>
     usage(seconds, {
       model: 'gpt-x',
@@ -226,31 +265,36 @@ describe('what is missing is never made up', () => {
     expect(fold.turns[0]).toMatchObject({ unpricedCalls: 2, costMicros: 0 });
   });
 
-  test('a repeated record keeps the first price when it cannot be priced the second time', () => {
+  test('a repeated record replaces a known price with an explicit unpriced call', () => {
     const fold = run([
       message(0, 'user', 1),
       usage(1, { messageId: 'm', output: 10 }),
       usage(1, { messageId: 'm', output: 20, model: 'mystery' }),
     ]);
     expect(fold.totals.calls).toBe(1);
-    expect(fold.last?.costMicros).toBeGreaterThan(0);
+    expect(fold.last?.costMicros).toBeUndefined();
+    expect(fold.totals).toMatchObject({ calls: 1, costMicros: 0, unpricedCalls: 1, out: 20 });
+    expect(fold.turns[0]).toMatchObject({ costMicros: 0, unpricedCalls: 1, out: 20 });
   });
 
-  test('a usage record that states no tokens, a request with no instant and a result with no call are all taken as they are', () => {
+  test('empty usage is ignored; missing usage time is unknown while missing result time is harmless', () => {
     const noInstant = { ...usage(5), at: undefined } as unknown as ContextEvent;
     const noResultAt = { ...result(9, 'ghost', 4_000), at: undefined } as unknown as ContextEvent;
     const fold = run([
       message(0, 'user', 1),
       usage(1, { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }),
       usage(2, { input: undefined, output: undefined, cacheRead: undefined, cacheWrite: undefined }),
-      noInstant,
+      usage(5),
       noResultAt,
       { ...call(6, 'c', 'Read'), at: undefined } as unknown as ContextEvent,
     ]);
     expect(fold.totals.calls).toBe(1);
-    expect(fold.growth[0]?.[0]).toBe(Date.parse('2026-12-20T09:00:00.000Z'));
+    expect(fold.growth[0]?.[0]).toBe(Date.parse('2026-12-20T09:00:05.000Z'));
     expect(fold.tools[OTHER_TOOLS]).toEqual({ calls: 0, errors: 0, bytes: 4_000 });
     expect(fold.turns[0]?.items[0]).toMatchObject({ label: 'A tool result' });
+    const unknown = run([noInstant]);
+    expect(unknown.totals.calls).toBe(0);
+    expect(unknown.accountingDoubt).toContain('timestamp');
   });
 
   test('a request with no turn open opens one of its own, and a turn end with none open changes nothing', () => {
@@ -271,6 +315,164 @@ describe('what is missing is never made up', () => {
     const fold = run([message(0, 'assistant', 40), call(1, 'c', 'Bash', undefined, 40)]);
     expect(fold.buckets.messages).toBe(20);
     expect(fold.turns).toEqual([]);
+  });
+});
+
+describe('canonical requests across the entire transcript', () => {
+  test('a replacement corrects context, peak, cache markers and input attribution along with financial figures', () => {
+    const fold = run([
+      usage(1, {
+        messageId: 'changed',
+        input: 100,
+        cacheRead: 0,
+        cacheWrite: 9_000,
+        cacheWrite5m: 9_000,
+        contextTokens: 9_100,
+        output: 80,
+      }),
+    ]);
+    expect(fold.misses).toHaveLength(1);
+    run(
+      [usage(2, { messageId: 'changed', input: 10, cacheRead: 90, cacheWrite: 0, contextTokens: 100, output: 5 })],
+      fold,
+    );
+    expect(fold.totals).toMatchObject({ calls: 1, inNew: 10, inCache: 90, out: 5, costMicros: 132 });
+    expect(fold.ctx).toBe(100);
+    expect(fold.peak?.tokens).toBe(100);
+    expect(fold.growth.map(point => point[1])).toEqual([100]);
+    expect(fold.turns[0]?.ctxAfter).toBe(100);
+    expect(fold.turns[0]?.miss).toBeNull();
+    expect(fold.misses).toEqual([]);
+    expect(Object.values(fold.sources).reduce((sum, value) => sum + value, 0)).toBeCloseTo(100);
+  });
+
+  test('zero-input calls can be replaced without retaining output or losing source attribution', () => {
+    const fold = run([usage(1, { messageId: 'zero', input: 0, cacheRead: 0, output: 10, contextTokens: 0 })]);
+    run([usage(2, { messageId: 'zero', input: 100, cacheRead: 0, output: 0, contextTokens: 100 })], fold);
+    expect(fold.totals).toMatchObject({ calls: 1, inNew: 100, inCache: 0, out: 0, costMicros: 300 });
+    expect(Object.values(fold.sources).reduce((sum, value) => sum + value, 0)).toBe(100);
+  });
+
+  test('legacy Codex copied history uses original birth and retains the first live request only', () => {
+    const fold = emptyFold();
+    fold.spendFromOffset = undefined;
+    fold.ownerCreatedAt = usage(5).at;
+    const codex = { harness: 'codex', cachePolicy: 'read-only' as const, model: 'gpt-x', cacheWrite: 0, output: 20 };
+    run(
+      [
+        usage(1, { ...codex, input: 100, cacheRead: 900, sessionTotal: 1_020 }),
+        usage(6, { ...codex, input: 200, cacheRead: 800, sessionTotal: 2_040 }),
+      ],
+      fold,
+    );
+    expect(fold.carriedCalls).toBe(1);
+    expect(fold.accountingDoubt).toBeUndefined();
+    expect(fold.totals).toMatchObject({ calls: 1, inNew: 200, inCache: 800, out: 20, costMicros: 440 });
+  });
+
+  test('missing birth or a usage timestamp crossing backwards over birth refuses only this fold', () => {
+    const noBirth = emptyFold();
+    noBirth.spendFromOffset = undefined;
+    run([usage(6)], noBirth);
+    expect(noBirth.accountingDoubt).toContain('creation time');
+    const backwards = emptyFold();
+    backwards.spendFromOffset = undefined;
+    backwards.ownerCreatedAt = usage(5).at;
+    run([usage(6), usage(1)], backwards);
+    expect(backwards.accountingDoubt).toContain('backwards');
+    const ordinary = emptyFold();
+    ordinary.spendFromOffset = undefined;
+    ordinary.ownerCreatedAt = usage(0).at;
+    run([usage(1), usage(6)], ordinary);
+    expect(ordinary.accountingDoubt).toBeUndefined();
+    expect(ordinary.totals.calls).toBe(2);
+    expect(ordinary.carriedCalls).toBe(0);
+  });
+
+  test('an interleaved smaller replacement corrects every token category and cost in its original turn across saved pages', () => {
+    const fold = run([
+      message(0, 'user', 1),
+      usage(1, { messageId: 'first', input: 100, cacheRead: 900, cacheWrite: 1_000, cacheWrite5m: 1_000, output: 80 }),
+      message(2, 'user', 1),
+      usage(3, { messageId: 'second', input: 1_000, cacheRead: 0, output: 50 }),
+    ]);
+    const saved = JSON.parse(JSON.stringify(fold)) as FerretFold;
+    run(
+      [usage(4, { messageId: 'first', input: 10, cacheRead: 20, cacheWrite: 30, cacheWrite5m: 30, output: 5 })],
+      saved,
+    );
+    expect(saved.totals).toMatchObject({ turns: 2, calls: 2, inCache: 20, inNew: 1_040, out: 55, costMicros: 3_974 });
+    expect(saved.turns[0]).toMatchObject({ calls: 1, inCache: 20, inNew: 40, out: 5, costMicros: 224 });
+    expect(saved.turns[1]).toMatchObject({ calls: 1, inCache: 0, inNew: 1_000, out: 50, costMicros: 3_750 });
+    expect(saved.last?.messageId).toBe('second');
+    run([usage(5, { messageId: 'first', model: 'mystery', input: 1, cacheRead: 0, output: 2 })], saved);
+    expect(saved.totals).toMatchObject({
+      calls: 2,
+      inNew: 1_001,
+      inCache: 0,
+      out: 52,
+      costMicros: 3_750,
+      unpricedCalls: 1,
+    });
+    expect(saved.totals.costWhy).toContain('mystery');
+    run([usage(6, { messageId: 'first', input: 1, cacheRead: 0, output: 1 })], saved);
+    expect(saved.totals).toMatchObject({ calls: 2, inNew: 1_001, out: 51, costMicros: 3_768, unpricedCalls: 0 });
+    expect(saved.totals.costWhy).toBeUndefined();
+    expect(saved.turns[0]?.costWhy).toBeUndefined();
+  });
+
+  test('a request identity outlives an evicted turn; hostile object member names remain ordinary ids', () => {
+    const events: ContextEvent[] = [usage(0, { messageId: '__proto__', output: 100 })];
+    for (let n = 1; n <= KEPT_TURNS; n += 1)
+      events.push(turn(n * 2, 'started'), usage(n * 2 + 1, { messageId: `call-${n}` }));
+    const fold = run(events);
+    const before = fold.totals.costMicros;
+    run([usage(1_000, { messageId: '__proto__', output: 10 })], fold);
+    expect(fold.totals.calls).toBe(KEPT_TURNS + 1);
+    expect(fold.totals.out).toBe(KEPT_TURNS * 200 + 10);
+    expect(fold.totals.costMicros).toBe(before - 1_350);
+    expect(Object.getPrototypeOf(fold.requests)).toBe(Object.prototype);
+  });
+
+  test('a trusted copied prefix seeds context and tools without becoming the new ferret’s tokens or cost', () => {
+    const fold = emptyFold();
+    fold.spendFromOffset = 5_000;
+    run(
+      [
+        message(0, 'user', 40),
+        usage(1, { messageId: 'inherited', contextTokens: 8_000 }),
+        call(2, 'read', 'Read', '/invented/file'),
+        result(3, 'read', 400),
+        message(5, 'user', 40),
+        usage(6, { messageId: 'fresh', input: 50, cacheRead: 8_000, output: 30 }),
+        usage(7, { messageId: 'inherited', output: 80, contextTokens: 8_000 }),
+      ],
+      fold,
+    );
+    expect(fold.totals).toMatchObject({
+      turns: 1,
+      calls: 1,
+      inNew: 50,
+      inCache: 8_000,
+      out: 30,
+      unpricedCalls: 0,
+      costMicros: 3_000,
+    });
+    expect(fold.turns[0]?.ctxBefore).toBe(8_000);
+    expect(fold.growth.map(point => point[1])).toEqual([8_000, 9_100]);
+    expect(fold.tools.Read?.bytes).toBe(400);
+  });
+
+  test('capacity refuses further accounting instead of losing old identities', () => {
+    const fold = run([
+      usage(1, { messageId: 'kept' }),
+      usage(2, { messageId: 'x'.repeat(600_000) }),
+      usage(3, { messageId: 'never' }),
+    ]);
+    expect(fold.accountingOverflow).toBe(true);
+    expect(fold.canonicalBytes).toBeLessThanOrEqual(512 * 1024);
+    expect(Object.keys(fold.requests)).toEqual(['request:kept']);
+    expect(fold.totals.calls).toBe(1);
   });
 });
 

@@ -13,6 +13,7 @@ import {
   type ContextEventPage,
   type ContextEventsOptions,
 } from '../../../contract/index.ts';
+import { isLargeStringReferenceNote } from './transcript/large-strings.ts';
 import type { TranscriptEvent, TranscriptJsonValue } from './transcript/types.ts';
 import type { TranscriptReadRedactor } from './reads.ts';
 
@@ -32,12 +33,15 @@ export type ContextStreamResult =
       readonly end: number;
       readonly size: number;
       readonly file: string;
+      readonly checkpoint?: string;
+      readonly spendFromOffset?: number;
+      readonly ownerCreatedAt?: string;
     };
 
 export interface ContextEventStream {
   events(
     ferret: string,
-    query: { readonly from: number; readonly file?: string; readonly maxBytes: number },
+    query: { readonly from: number; readonly file?: string; readonly checkpoint?: string; readonly maxBytes: number },
   ): Promise<ContextStreamResult>;
 }
 
@@ -109,8 +113,13 @@ function projected(event: TranscriptEvent): { readonly event: ContextEvent; read
       return {
         event: {
           kind: 'usage',
+          harness: event.harness,
+          ...(event.cachePolicy === undefined ? {} : { cachePolicy: event.cachePolicy }),
           ...place,
           ...(event.messageId === undefined ? {} : { messageId: event.messageId }),
+          ...(event.messageId !== undefined && isLargeStringReferenceNote(event.messageId)
+            ? { requestIdentityUnavailable: true }
+            : {}),
           ...(event.turnId === undefined ? {} : { turnId: event.turnId }),
           ...(usage.model === undefined ? {} : { model: usage.model }),
           ...(usage.inputTokens === undefined ? {} : { input: usage.inputTokens }),
@@ -174,6 +183,7 @@ function projected(event: TranscriptEvent): { readonly event: ContextEvent; read
       return {
         event: {
           kind: 'settings',
+          harness: event.harness,
           ...place,
           ...(event.settings.model === undefined ? {} : { model: event.settings.model }),
           ...(event.settings.reasoningEffort === undefined ? {} : { effort: event.settings.reasoningEffort }),
@@ -208,6 +218,7 @@ export class ContextEventReads {
       from,
       maxBytes,
       ...(options.file === undefined ? {} : { file: options.file }),
+      ...(options.checkpoint === undefined ? {} : { checkpoint: options.checkpoint }),
     });
     if (read.kind === 'unresolved')
       throw new ContextEventsError(
@@ -243,6 +254,16 @@ export class ContextEventReads {
       }
       return out;
     });
-    return { v: 1, file: read.file, from: read.from, end: read.end, size: read.size, events };
+    return {
+      v: 1,
+      file: read.file,
+      from: read.from,
+      end: read.end,
+      size: read.size,
+      events,
+      ...(read.checkpoint === undefined ? {} : { checkpoint: read.checkpoint }),
+      ...(read.spendFromOffset === undefined ? {} : { spendFromOffset: read.spendFromOffset }),
+      ...(read.ownerCreatedAt === undefined ? {} : { ownerCreatedAt: read.ownerCreatedAt }),
+    };
   }
 }

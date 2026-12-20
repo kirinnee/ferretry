@@ -111,6 +111,13 @@ export class ContextAnalyzer {
       }
     };
     await Promise.all(Array.from({ length: Math.min(CONTEXT_LIMITS.ferrets, members.length) }, worker));
+    const unavailable = reads.find(read => read.unavailable);
+    if (unavailable !== undefined)
+      throw new ApiError(
+        503,
+        unavailable.note ?? 'Usage figures are unknown for this transcript.',
+        'context_unavailable',
+      );
 
     const folded: Folded[] = members.map((member, index) => {
       const read = reads[index] as Read;
@@ -128,17 +135,21 @@ export class ContextAnalyzer {
       };
     });
     const limited = reads.filter(read => read.limited).length;
+    const uncertain = reads.filter(read => read.ownershipUnknown).length;
     return assembleContext({
       ferret: root,
       scope,
       now: this.deps.nowMs(),
       folded,
       partial:
-        limited === 0
+        limited === 0 && uncertain === 0
           ? null
           : {
-              why: `A read limit was reached (${String(CONTEXT_LIMITS.readBytes / 1024 / 1024)} MB or ${String(CONTEXT_LIMITS.elapsedMs / 1000)} seconds), so ${String(limited)} of ${String(members.length)} ferrets were not read to their end. What was read is kept: open Context again to read on.`,
-              readFerrets: members.length - limited,
+              why:
+                uncertain > 0
+                  ? `${String(uncertain)} of ${String(members.length)} ferrets have unknown usage ownership; their financial figures are omitted. Other readable ferrets are counted.${limited > 0 ? ' A read limit also left some transcripts unfinished.' : ''}`
+                  : `A read limit was reached (${String(CONTEXT_LIMITS.readBytes / 1024 / 1024)} MB or ${String(CONTEXT_LIMITS.elapsedMs / 1000)} seconds), so ${String(limited)} of ${String(members.length)} ferrets were not read to their end. What was read is kept: open Context again to read on.`,
+              readFerrets: members.length - limited - uncertain,
               ofFerrets: members.length,
             },
     });

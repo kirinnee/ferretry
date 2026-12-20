@@ -137,6 +137,17 @@ export function refusal(edge: ImportEdge): string | undefined {
   )
     return undefined;
 
+  // Usage's one accounting composition proof reads real Conversation records through both Usage views.
+  if (
+    from === 'tests' &&
+    edge.fromPkg.name === '@ferretry/plugin-usage' &&
+    edge.from === `${edge.fromPkg.dir}/tests/integration/context-transcript-accounting.test.ts` &&
+    toPkg.name === '@ferretry/plugin-conversation' &&
+    to === 'daemon' &&
+    edge.specifier === '@ferretry/plugin-conversation/daemon'
+  )
+    return undefined;
+
   // SECOND EXEMPTION: a step page's behaviour (a skip is recorded on the machine and drops the page for the run; Back, Later and
   // busy live in the frame) exists only in Onboarding's setup flow, so the Claude Code and Codex import pages' tests
   // drive the real flow screen. Only those two packages' tests may reach Onboarding's app half and its manifest, and only for that.

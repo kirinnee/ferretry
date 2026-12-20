@@ -315,6 +315,7 @@ describe('what each kind of transcript event is reduced to', () => {
     ]);
     expect(page.events[0]).toMatchObject({
       kind: 'usage',
+      harness: 'codex',
       turnId: 't-1',
       input: 100,
       cacheRead: 900,
@@ -357,7 +358,7 @@ describe('what each kind of transcript event is reduced to', () => {
     expect(page.events[0]).toMatchObject({ kind: 'compaction', offset: 0, length: 0 });
     expect(page.events[0]).not.toHaveProperty('at');
     expect(page.events[1]).toMatchObject({ trigger: 'manual', tokensBefore: 9, tokensAfter: 3 });
-    expect(page.events[2]).toMatchObject({ model: 'm', effort: 'high', tier: 'priority' });
+    expect(page.events[2]).toMatchObject({ harness: 'codex', model: 'm', effort: 'high', tier: 'priority' });
     expect(page.events[3]).toMatchObject({ kind: 'settings' });
     expect(page.events[4]).toMatchObject({ state: 'started', turnId: 'x' });
     expect(page.events[5]).not.toHaveProperty('turnId');
@@ -372,4 +373,17 @@ describe('what each kind of transcript event is reduced to', () => {
     expect((page.events[0] as { target: string }).target).toHaveLength(80);
     expect(asked[0]?.maxBytes).toBe(CONTEXT_PAGE_BYTES);
   });
+});
+
+test('the projection warns when a parser note replaced an exact request identity', async () => {
+  const { page } = await projecting([
+    at({
+      kind: 'usage',
+      messageId: '[base64 data: 600000 bytes at byte 100 of the transcript]',
+      usage: { inputTokens: 1 },
+    }),
+    at({ kind: 'usage', messageId: 'ordinary-request', usage: { inputTokens: 1 } }),
+  ]);
+  expect(page.events[0]).toMatchObject({ requestIdentityUnavailable: true });
+  expect(page.events[1]).not.toHaveProperty('requestIdentityUnavailable');
 });

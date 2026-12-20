@@ -5,6 +5,37 @@ import { additivesFixture } from './additives-fixture.ts';
 
 const BYTES = new TextEncoder().encode('{"a":1}\n{"b":2}\n');
 
+test('the trusted fork boundary survives restart reads and is bound to the assigned conversation', async () => {
+  const f = additivesFixture();
+  f.harness.bytes.set(f.id, BYTES);
+  const record = f.registry.get(f.id)!;
+  f.registry.put({
+    ...record,
+    harnessConversation: 'fork-conversation',
+    spendFrom: { conversation: 'fork-conversation', offset: 7 },
+  });
+  const seam = (await f.service.harness(f.id))!;
+  expect((await seam.transcriptBytes!())?.spendFromOffset).toBe(7);
+  f.registry.put({ ...f.registry.get(f.id)!, harnessConversation: 'other-conversation' });
+  expect((await seam.transcriptBytes!())?.spendFromOffset).toBeUndefined();
+});
+
+test('a trusted fork start persists its receipt; ordinary start admission cannot establish one', async () => {
+  for (const trusted of [false, true]) {
+    const f = additivesFixture({ empty: true });
+    f.harness.hasConversation = async () => true;
+    const started = await f.service.start(
+      { folder: '/work', harness: 'claude-code', harnessConversation: 'fork-conversation', by: 'owner' },
+      { kind: 'person' },
+      trusted ? { conversationInPool: true, spendFromOffset: 7 } : { spendFromOffset: 7 },
+    );
+    expect(started.ok).toBe(true);
+    expect(f.registry.get(f.id)?.spendFrom).toEqual(
+      trusted ? { conversation: 'fork-conversation', offset: 7 } : undefined,
+    );
+  }
+});
+
 test('G162: the seam surfaces the bytes its ferret’s harness proved, bound to that ferret', async () => {
   const f = additivesFixture();
   f.harness.bytes.set(f.id, BYTES);
@@ -26,7 +57,16 @@ test('G162: the handle names no path', async () => {
   const f = additivesFixture();
   f.harness.bytes.set(f.id, BYTES);
   const handle = (await (await f.service.harness(f.id))!.transcriptBytes!())!;
-  expect(Object.keys(handle).sort()).toEqual(['close', 'file', 'format', 'mtimeMs', 'read', 'size', 'stat']);
+  expect(Object.keys(handle).sort()).toEqual([
+    'close',
+    'file',
+    'format',
+    'mtimeMs',
+    'ownerCreatedAt',
+    'read',
+    'size',
+    'stat',
+  ]);
   expect(handle.file).not.toContain('/');
 });
 

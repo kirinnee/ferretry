@@ -211,12 +211,14 @@ export const forkPart = (core: ClaudeCore): Serves<'fork'> => ({
     const folder = pool.resolve(relative.slice(0, relative.lastIndexOf('/')));
     if (!file.ok || !folder.ok) throw new Error('the new conversation would be outside the folders Ferretry may use');
     await pool.makeDirectory(folder.value, { mode: 0o700 });
-    await pool.writeBytes(file.value, renamed(kept, source.conversation, id), { exclusive: true });
+    const copied = renamed(kept, source.conversation, id);
+    await pool.writeBytes(file.value, copied, { exclusive: true });
 
     return {
       from,
       ...(at === undefined ? {} : { at }),
       harnessConversation: id,
+      spendFromOffset: copied.byteLength,
     };
   },
 });

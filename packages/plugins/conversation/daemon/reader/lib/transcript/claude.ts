@@ -176,6 +176,7 @@ function claudeUsage(
   return {
     ...claudeMetadata(record, message, 'system', undefined, context),
     kind: 'usage',
+    cachePolicy: 'write-ttl',
     usage: {
       inputTokens,
       outputTokens,
