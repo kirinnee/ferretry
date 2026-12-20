@@ -8,7 +8,7 @@
  * OFF (the default) shows one quiet line, not the app: an owner who never turned apps on can see that one was there and where
  * the switch is. Nothing is fetched and no frame is made while it is off.
  */
-import { createContext, useContext, useMemo } from 'react';
+import { type ComponentProps, createContext, useContext, useMemo } from 'react';
 import type { ToolCall } from '../chat/transcript-entries.ts';
 import { resultText } from '../chat/tool-extract.ts';
 import { lazyPiece } from '../lazy-piece.tsx';
@@ -28,6 +28,9 @@ export interface McpAppMountContext {
   readonly scheme: 'dark' | 'light';
 }
 
+/** The host's props, read off the module without a static import of it (that would put the host in the first screen). */
+type McpAppHostProps = ComponentProps<typeof import('./mcp-app-host.tsx')['McpAppHost']>;
+
 export const McpAppMountScope = createContext<McpAppMountContext | undefined>(undefined);
 
 /**
@@ -35,7 +38,7 @@ export const McpAppMountScope = createContext<McpAppMountContext | undefined>(un
  * app that mounts, not with the first screen. A failed fetch of it draws one inline "could not load" line with a Retry in
  * place of the app (`lazyPiece`), and the chat stays.
  */
-export const McpAppHostPiece = lazyPiece(
+export const McpAppHostPiece = lazyPiece<McpAppHostProps>(
   () => import('./mcp-app-host.tsx').then(module => ({ default: module.McpAppHost })),
   { fallback: <McpAppPlaceholder />, what: 'the app' },
 );
