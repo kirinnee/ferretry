@@ -1,3 +1,5 @@
+import { z } from 'zod';
+
 /**
  * P3 declarations and display values are DATA. No callbacks, HTML, CSS or source code crosses this contract.
  * Per-ferret hooks belong to that ferret's daemon. Only the chosen home daemon supplies app-wide overlays/layout.
@@ -41,12 +43,34 @@ export interface OverlayDecl {
  * A layout cannot reach into or restyle another plugin's contents.
  */
 export type LayoutNode =
-  | { readonly kind: 'view'; readonly plugin: string; readonly view: string }
+  | {
+      readonly kind: 'view';
+      readonly plugin: string;
+      readonly view: string;
+      readonly surface: 'screen' | 'panel';
+    }
   | {
       readonly kind: 'split';
       readonly axis: 'row' | 'column';
       readonly children: readonly { readonly weight?: number; readonly node: LayoutNode }[];
     };
+
+/** Shared frame-boundary parser; views resolve in the selected screen or panel map. */
+export const LayoutNodeSchema: z.ZodType<LayoutNode> = z.lazy(() =>
+  z.discriminatedUnion('kind', [
+    z.strictObject({
+      kind: z.literal('view'),
+      plugin: z.string().min(1),
+      view: z.string().min(1),
+      surface: z.enum(['screen', 'panel']),
+    }),
+    z.strictObject({
+      kind: z.literal('split'),
+      axis: z.enum(['row', 'column']),
+      children: z.array(z.strictObject({ weight: z.number().positive().optional(), node: LayoutNodeSchema })),
+    }),
+  ]),
+);
 
 /** One home-daemon layout; switch it off to restore the ordinary arrangement immediately. */
 export interface LayoutDataDecl {
