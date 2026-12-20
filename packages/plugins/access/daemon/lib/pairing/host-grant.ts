@@ -1,4 +1,10 @@
-import type { HostEnroller } from '@ferretry/core-gate/contract';
+import { type HostEnroller, HostNameSchema } from '@ferretry/core-gate/contract';
+
+/**
+ * Whether Gate would take this as a host's name. Asked BEFORE the code is consumed: a pairing name may be up to 100
+ * characters and a host name up to 64, so a name that does not fit must leave the code usable for a corrected one.
+ */
+export const hostNameFits = (name: string): boolean => HostNameSchema.safeParse(name).success;
 
 /**
  * Redeeming a `--host` code (FT-5): the host key the session proved is handed to Gate, which owns what a paired host IS.

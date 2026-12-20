@@ -23,6 +23,7 @@ import { LaunchRefusal } from '@ferretry/core-ferrets/contract';
 import {
   type McpCatalogStateFile,
   REPO_FILES_CONTENT_BOUNDARY,
+  RepoFilesReadSchema,
   type RepoFileEntry,
   type RepoFilesApproved,
   type RepoFilesChanges,
@@ -42,6 +43,9 @@ import {
   entriesDigest,
   entryChanges,
   filesOf,
+  KIRO_DOCUMENT_DIRECTORIES,
+  KIRO_SETTINGS_FILES,
+  kiroEntries,
   type RepoFilesFamily,
   scriptEntry,
   scriptReferences,
@@ -50,6 +54,13 @@ import {
 
 /** The files of one ferret's folder, read through its own root: a link, a device file and a path out of the folder are refused there. */
 export interface RepoFilesReader {
+  /** JSON and Markdown agent/hook documents of a workspace directory; absent folders are empty, unreadable files refuse. */
+  documents(
+    ferret: string,
+    folder: string,
+    directory: string,
+    suffixes?: readonly string[],
+  ): Promise<readonly { readonly file: string; readonly document: unknown }[]>;
   /**
    * The parsed JSON of a Claude settings file relative to the ferret's folder, or — with `outside` — relative to ANOTHER folder
    * (the main checkout of a linked worktree); `null` when it is not there. Throws {@link McpDocumentUnreadable}.
@@ -93,7 +104,7 @@ export interface RepoFilesDeps {
   facts(root: string): Promise<RepoFacts>;
   /** The GitHub organizations the owner trusts (the MCP allowlist): an approval of an organization counts only while it is listed. */
   orgs(): readonly string[];
-  /** The files family of a harness (`claude`, `codex`), or `undefined` for a harness with none. */
+  /** The gate's files family (`claude`, `codex`, `kiro`); unlisted harnesses pass through (docs/repo-trust.md). */
   family(harness: string): RepoFilesFamily | undefined;
   readonly ferrets: {
     get(id: string): Promise<RepoFilesSubject | undefined>;
@@ -140,7 +151,8 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 
 /** The one line a ferret's panel and its refusal start from: what is off, in which files. */
 function offLine(entries: readonly RepoFileEntry[], changed: boolean): string {
-  const files = filesOf(entries).join(', ');
+  const allFiles = filesOf(entries).join(', ');
+  const files = allFiles.length > 600 ? allFiles.slice(0, 600) + '… (review lists every file)' : allFiles;
   const kinds = [
     entries.some(entry => entry.kind === 'hook') ? 'hooks' : undefined,
     entries.some(entry => entry.kind === 'env') ? 'environment variables' : undefined,
@@ -189,6 +201,16 @@ export class RepoFiles {
       };
     }
     const raw = sorted(found.entries);
+    if (!RepoFilesReadSchema.safeParse({ state: 'pending', folder, entries: raw }).success)
+      return {
+        read: {
+          state: 'unreadable',
+          folder,
+          entries: [],
+          line: 'Repository execution files exceed the review limits (2048 items, 65536 characters per item); split or shorten them, then try again.',
+        },
+        raw: [],
+      };
     const pinned = found.pin === undefined ? {} : { pin: found.pin };
     if (raw.length === 0) return { read: { state: NOTHING, folder, entries: [] }, raw, ...pinned };
     const state = await this.deps.state.read();
@@ -362,6 +384,25 @@ export class RepoFiles {
     subject: RepoFilesSubject,
     facts: RepoFacts,
   ): Promise<{ entries: readonly RepoFileEntry[]; pin?: RepoFilesPin }> {
+    if (family === 'kiro') {
+      const settings = await Promise.all(
+        KIRO_SETTINGS_FILES.map(async file => ({
+          file,
+          document: await this.deps.reader.json(subject.id, subject.folder, file),
+        })),
+      );
+      const documents = await Promise.all(
+        KIRO_DOCUMENT_DIRECTORIES.map(
+          async ({ directory, suffixes }) =>
+            await this.deps.reader.documents(subject.id, subject.folder, directory, suffixes),
+        ),
+      );
+      return {
+        entries: await this.#scrubbed(
+          [...settings, ...documents.flat()].flatMap(({ file, document }) => kiroEntries(file, document)),
+        ),
+      };
+    }
     if (family === 'codex')
       return {
         entries: await this.#scrubbed(codexEntries(await this.deps.reader.rules(subject.id, subject.folder))),

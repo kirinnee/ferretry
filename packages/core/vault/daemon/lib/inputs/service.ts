@@ -74,7 +74,7 @@ import type { EphemeralValues } from './ephemeral-values.ts';
 import { InputRequestError } from './errors.ts';
 import { barredFromLoginPassword, FIELD_LABELS, pickedOnPage } from './field-kinds.ts';
 import { lookAlike, matchable, passwordTarget, spellsPassword } from './lock.ts';
-import { type LoginDelivery, type LoginObserver, placeOf } from './login-observer.ts';
+import { identityOf, type LoginDelivery, type LoginObserver, placeOf } from './login-observer.ts';
 import type {
   InputAgendaPort,
   InputAgentNotifier,
@@ -225,6 +225,12 @@ interface Held {
   readonly upgraded: Set<string>;
   /** A rule matched this card only through a program from the owner's profile: what the write and the log name. */
   pastedInto?: ProfileProgram;
+  /**
+   * A Use-automatically rule met a form it has never filled and the owner is asked ONCE, on the picture (W1-12c): the
+   * sign-in and the form's identity, as the DAEMON saw them. Cleared when the owner says yes (the form is then kept as
+   * seen) or the request ends. RAM only.
+   */
+  formAsk?: { readonly signIn: SignInId; readonly identity: string };
 }
 
 /**
@@ -293,7 +299,7 @@ export interface InputRequestServiceDependencies {
    * (docs/input-requests.md, "Login recipes") come only from here, and so does whether a code Ferretry made went
    * through (`codeTyped`). Absent: no facts are kept.
    */
-  readonly observer?: Pick<LoginObserver, 'delivered' | 'tainted'> &
+  readonly observer?: Pick<LoginObserver, 'delivered' | 'tainted' | 'shown'> &
     Partial<Pick<LoginObserver, 'codeTyped' | 'pageSteer'>>;
 }
 
@@ -576,7 +582,7 @@ export class InputRequestService {
         const reserved = ruleId;
         ruleId = undefined;
         await this.underRule(held, reserved, seen.facts, raise.submit, seen.profileProgram);
-      } else if (copy === undefined) await this.underGrant(held, seen.facts, raise);
+      } else if (copy === undefined) await this.underGrant(held, seen.facts, raise.submit);
       return this.view(held);
     } finally {
       // A rule reserved for a card that was never raised or held is given back: nothing was typed under it.
@@ -689,7 +695,7 @@ export class InputRequestService {
    * view only), and stops a plan line or suspends a rule when the miss says so. A use is spent synchronously by the one
    * ledger; it is given back only when nothing may have been typed. Total: a fill that cannot be tried is a normal card.
    */
-  private async underGrant(held: Held, facts: InputTargetFacts, raise: InputRaise): Promise<void> {
+  private async underGrant(held: Held, facts: InputTargetFacts, submit: InputRaise['submit']): Promise<void> {
     // Bound once for the whole fill: reserve, write and settle all happen on one instance, whatever Accounts does meanwhile.
     const grants = this.deps.grants?.bound?.() ?? this.deps.grants;
     const { sessionId } = held.request;
@@ -702,7 +708,13 @@ export class InputRequestService {
     try {
       const decided = await this.decideGrant(held, facts, here, grants);
       chosen = decided.grant;
-      if (!decided.ok) return await this.grantMissed(held, decided.grant, decided.reason, decided.misses);
+      if (!decided.ok) {
+        // A Use-automatically rule on a form it has never filled: the card asks ONCE, on the picture (W1-12c).
+        const identity = facts.kind === 'page' ? identityOf(facts, placeOf(facts, held.matchKey) ?? '') : undefined;
+        if (decided.reason === 'form-unseen' && decided.grant.source === 'rule' && identity !== undefined)
+          held.formAsk = { signIn: decided.grant.signIn, identity };
+        return await this.grantMissed(held, decided.grant, decided.reason, decided.misses);
+      }
       const { grant, match, reservation, project } = decided;
       // The grants tried before this one (a plan line that missed, say) are carried to whatever this one comes to (R3,
       // C24): a later miss still reports the plan's words, and a fill still stops a line its own miss stops.
@@ -719,7 +731,7 @@ export class InputRequestService {
         signIn: grant.signIn,
         ...(match.factor !== undefined && match.fills.includes('totp') ? { factor: match.factor } : {}),
         // Under a grant nobody else could press Send: Enter goes after the last value unless the ferret submits itself.
-        submit: raise.submit !== 'agent',
+        submit: submit !== 'agent',
       };
       let written = false;
       // The form a fill pins for its field set; a rule's join-only code step pins nothing.
@@ -1085,6 +1097,44 @@ export class InputRequestService {
       .filter(held => !isFinal(held.request) && (sessionId === undefined || held.request.sessionId === sessionId))
       .sort((a, b) => (a.request.raisedAt < b.request.raisedAt ? -1 : a.request.raisedAt > b.request.raisedAt ? 1 : 0));
     return await Promise.all(open.map(async held => await this.exposed(held)));
+  }
+
+  /**
+   * THE OWNER SAYS YES TO A FORM'S PICTURE (`POST …/approve-form`, W1-12c): a Use-automatically rule met a form it had
+   * never filled, and the card asked once on the daemon's picture of it. Yes records this form as seen (one entry in the
+   * sign-in's form history, never a tap) and runs the fill again; every later fill of this form asks nothing. The page is
+   * looked at again first and must still be the form the owner was shown (same digest, same identity): a page that changed
+   * under the picture records nothing and fills nothing. No is nothing sent: the card stays an ordinary card. Never a value.
+   */
+  async approveForm(sessionId: string, requestId: string, caller: InputCaller): Promise<InputRequest> {
+    requireOwner(caller);
+    await this.sweep();
+    const held = this.held.get(requestId);
+    if (held === undefined || held.request.sessionId !== sessionId)
+      throw new InputRequestError('not_found', 'no such input request');
+    if (isFinal(held.request)) throw new InputRequestError('gone', `the request is already ${held.request.state}`);
+    await this.lock.run(sessionId, async () => {
+      const { request, formAsk } = held;
+      if (request.state !== 'pending' || formAsk === undefined || request.target.kind !== 'page')
+        throw new InputRequestError('conflict', 'no form is waiting for a yes on this request');
+      const looked = await this.deps.target
+        .observe(sessionId, request.target, request.fields.map(pointerOf))
+        .catch((): ObserveResult => ({ ok: false, reason: 'target_gone' }));
+      const place = looked.ok ? placeOf(looked.facts, held.matchKey) : undefined;
+      if (
+        !looked.ok ||
+        place === undefined ||
+        digestFacts(looked.facts) !== request.observedDigest ||
+        identityOf(looked.facts, place) !== formAsk.identity
+      )
+        throw new InputRequestError('conflict', 'the page is not the form you were shown, so nothing was recorded');
+      await this.deps.observer?.shown(formAsk.signIn, looked.facts, held.matchKey);
+      delete held.formAsk;
+      const { preapproval: _asked, ...rest } = held.request;
+      held.request = rest;
+      await this.underGrant(held, looked.facts, request.submit);
+    });
+    return await this.exposed(held);
   }
 
   /**
