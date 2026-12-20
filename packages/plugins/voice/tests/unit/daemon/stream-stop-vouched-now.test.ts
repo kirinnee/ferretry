@@ -59,6 +59,18 @@ describe("the lock is still learning: the page interrupts the work, so the machi
   });
 });
 
+describe("a page that sends no speaker key reads no lock: it interrupts, so the machine's Stop is plain", () => {
+  test('one Stop is one interrupt', async () => {
+    const b = await busy('Stop.', CALLER, 'none');
+    await b.r.talk(600, true);
+    b.ferret.interrupt();
+    b.ferret.work();
+    await b.r.talk(STOP_ALONE_MS + 3_000);
+    expect(b.ferret.state.interrupts).toBe(1);
+    expect(b.ferret.state.active).toBe(true);
+  });
+});
+
 describe("lock off: ONE Stop is exactly ONE interrupt (the page's), replacement work included", () => {
   test("the page interrupts, replacement work starts, the machine's stop does not stop it", async () => {
     const b = await busy('Stop.', CALLER, 'off');

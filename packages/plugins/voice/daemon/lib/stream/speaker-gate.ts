@@ -29,10 +29,9 @@ import { LEAD_IN, SECOND } from './samples.ts';
 import { bareStopFields, stopInOtherTurn, stopIsCallers } from './stop-verdict.ts';
 
 /**
- * THE SPEAKER LOCK OF ONE STREAM (owner order 2026-12-15): what `session.ts` talks to. It owns the lock (the matcher in
- * `../speaker/`), the stream's one embed queue and the open turn's windows, and answers: feed this audio, where the caller's voice
- * ends, embed the rest, which words are the caller's, is this turn the caller's, what the snapshot says. Chat streams only; off or
- * unavailable, every call is a no-op and every turn is heard. Nothing here logs a word or a vector; the voiceprint dies with it.
+ * THE SPEAKER LOCK OF ONE STREAM (owner order 2026-12-15): what `session.ts` talks to. It owns the lock (`../speaker/`), the stream's
+ * one embed queue and the open turn's windows, and answers whose words and whose turn it is. Chat streams only; off or unavailable,
+ * every call is a no-op and every turn is heard. Nothing here logs a word or a vector; the voiceprint dies with it.
  */
 
 type Mode = 'inactive' | 'off' | 'active' | 'unavailable';
@@ -116,13 +115,15 @@ export class SpeakerGate {
     private readonly say: (text: string) => void,
   ) {}
 
-  /**
-   * The lock runs and is locked on the caller: another voice is then judged by the gate before it may cut or send. Also while it
-   * learns AGAIN after "It's me" (a thrown print is held): the spotter has no audio to score, so it must not stop the work on a voice
-   * that may be the one just thrown away; the caller's own "Stop." is read through the turn's windows instead.
-   */
+  /** Locked on the caller (another voice is judged before it may cut or send), or learning AGAIN after "It's me": the spotter has no audio to score then. */
   get locked(): boolean {
     return this.mode === 'active' && (this.lock?.state === 'locked' || this.lock?.relearning === true);
+  }
+
+  /** The open turn's bare stop is VOUCHED: the lock is `locked` (the page then leaves the WORK stop to the machine) and a window reads at `bareStopScore` (or the stop was `spotted`). Read before `judge`. */
+  vouchesStop(spotted = false): boolean {
+    if (this.mode !== 'active' || !this.reports || this.lock?.state !== 'locked') return false;
+    return spotted || this.windows.some(w => w.score >= SPEAKER_THRESHOLDS.bareStopScore);
   }
 
   /** The start record decides whether the lock runs: chat streams only, and only unless the person turned it off. */
@@ -489,10 +490,7 @@ export class SpeakerGate {
     this.dropped.failed(turn);
   }
 
-  /**
-   * Whether a bare stop dropped over the reply is the caller's (the machine then owes the ferret that stop if the page never cuts for
-   * it). Read from the turn's windows without judging it, so `judge` is untouched. No lock running, or one not yet locked: the caller's.
-   */
+  /** Whether a bare stop dropped over the reply is the caller's (the machine then owes the ferret that stop). Read without judging; no lock running, or not yet locked: the caller's. */
   callersStop(spot?: { readonly startMs: number; readonly endMs: number } | null): boolean {
     if (this.mode === 'active' && this.lock?.relearning === true && this.thrownVoice()) {
       this.logStop('relearn', -1, false);

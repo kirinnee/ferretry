@@ -15,7 +15,7 @@ const LONG = 'x'.repeat(900);
 export const busy = async (
   said: string,
   voice: Float32Array,
-  speaker: 'on' | 'off' = 'on',
+  speaker: 'on' | 'off' | 'none' = 'on', // 'none': an older page that sends no `speaker` key (it never reads the lock)
   /** `false`: no owner turn first, so the lock is still LEARNING when the stop is said. */
   lockFirst = true,
 ) => {
@@ -29,7 +29,8 @@ export const busy = async (
     send: async (message, sendId, sendOptions) =>
       await conversationSend(ferret.conversation)('ferret', message, sendId, sendOptions),
   });
-  r.start({ ...chat, reply: 'machine', speaker });
+  const { speaker: _on, ...noKey } = chat;
+  r.start({ ...(speaker === 'none' ? noKey : { ...chat, speaker }), reply: 'machine' });
   await r.talk(1_500);
   if (lockFirst) {
     await turn(r, fake, CALLER);
