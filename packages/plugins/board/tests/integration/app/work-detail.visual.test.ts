@@ -75,6 +75,11 @@ const open = async (
     new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
   );
   const tab = await context.newPage();
+  // A blank scene is a crash in the bundle: say what the page said, so a red names its cause.
+  tab.on('pageerror', error => console.error(`PAGEERROR ${error.message}`));
+  tab.on('console', message => {
+    if (message.type() === 'error') console.error(`CONSOLE ${message.text()}`);
+  });
   await tab.goto(`${origin}/?theme=studio-${scheme}${query}`);
   return { tab, close: async () => await context.close() };
 };
