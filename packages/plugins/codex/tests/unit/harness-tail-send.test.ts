@@ -35,7 +35,8 @@ function world(busy = false) {
         calls.push({ method, params });
         if (failure === 'request') throw new Error('invented lost reply');
         if (failure === 'ack') return { ok: true, result: {} };
-        if (failure === 'timeout' || failure === 'refused') return { ok: false, reason: failure, method };
+        if (failure === 'timeout') return { ok: false, reason: 'timeout', method };
+        if (failure === 'refused') return { ok: false, reason: 'refused', method, message: 'invented refusal' };
         if (method === 'thread/queue/add')
           return {
             ok: true,

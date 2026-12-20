@@ -684,7 +684,7 @@ trust_level = "trusted"
         ['QUEUED_P7_SYNTHETIC', queuedClient],
         ['IDLE_P7_SYNTHETIC', idleClient],
         ['PLAIN_IDLE_P7_SYNTHETIC', idle.key],
-      ]) {
+      ] as const) {
         const matches = rollout
           .split('\n')
           .slice(0, -1)
