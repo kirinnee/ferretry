@@ -179,7 +179,7 @@ one `for await` over `subscribe(ferretId, 'end')`, started once the stream has c
   words alone (the entry says nothing about a conversation); search matches and quotes the words. No notification carries a person's message text.
 - **Speech always wins — on WORDS only (noise plan N1).** While the ferret is WORKING, **three real words** (not backchannel) or **one stop word** in the machine's
   words for a turn that opened while it worked ask `conversation.interrupt-turn` (the route behind "Interrupt turn": Claude Code interrupted, Codex's turn
-  interrupted), once per working turn, and stop the spoken reply with it (`speech-wins.ts`). With the speaker lock `locked`, the work waits for the turn's verdict `me` (a stop word still cuts the reply's audio at once), so another voice never stops the work. **No sound can do it**: a cough, typing or a fan never interrupts work,
+  interrupted), once per working turn, and stop the spoken reply with it (`speech-wins.ts`). With the speaker lock `locked`, the page never stops the work for a stop word (it still cuts the reply's audio at once): the work stop is the machine's judge for the person's own vouched stop, so another voice never stops the work. **No sound can do it**: a cough, typing or a fan never interrupts work,
   because the ferret would redo it. The final words of the message that SENT the work (a turn that opened before it) are never an interruption. Under the phone's own
   voice the machine hears zeros, so nothing fires until talking over it has released the microphone. The phone's own engine (the fallback) does not
   interrupt work: it records only while nothing is spoken.

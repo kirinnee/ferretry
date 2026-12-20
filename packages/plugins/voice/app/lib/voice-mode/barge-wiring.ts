@@ -169,9 +169,9 @@ export function createBargeWiring(effects: BargeEffects): BargeWiring {
   /** Words that may count (not the reply's echo, and, while the lock is on, the person's or too short to tell apart): decide. */
   const deliver = (turn: number, text: string): void => {
     act(confirm.words(turn, text), turn);
-    // A turn another voice opened never interrupts the work from here, whoever it moved to: the WORK stop is the machine's. A
-    // stop word with no `me` yet cut the reply above; the work waits for the turn's `me` (`snapshot`).
-    if (!speaker.everOther(turn) && speaker.workReady(turn)) wins.words(turn, text);
+    // A turn another voice opened never interrupts the work from here, whoever it moved to, and while the lock is locked no stop word
+    // does: the WORK stop for a stop word is the machine's judge (stop-and-wait); the page only cut the reply above.
+    if (!speaker.everOther(turn) && !speaker.ownsWorkStop(text)) wins.words(turn, text);
   };
   return {
     unit(samples, armed, isWorking, sounding = armed, echo = 0, raw, place, late) {
@@ -207,7 +207,6 @@ export function createBargeWiring(effects: BargeEffects): BargeWiring {
       const effect = speaker.snapshot({ state, turn, speaker: lock });
       if (effect.resume) act(confirm.release());
       for (const held of effect.release) deliver(held.turn, held.text);
-      for (const held of effect.work ?? []) wins.words(held.turn, held.text);
     },
     replyStarted: () => replies.startReply(units),
     spoken(text, timed) {

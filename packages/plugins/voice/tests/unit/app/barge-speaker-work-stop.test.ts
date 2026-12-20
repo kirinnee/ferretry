@@ -4,12 +4,11 @@ import { createBargeWiring } from '../../../app/lib/voice-mode/barge-wiring.ts';
 import { createSpeakerBarge } from '../../../app/lib/voice-mode/barge-speaker.ts';
 
 /**
- * THE PAGE'S WORK STOP WAITS FOR `me` (rule: another voice never stops the ferret's WORK). With the lock `locked` and no verdict on
- * the open turn yet, a stop word cuts the reply's AUDIO at once (a bare stop is too short to judge: owner pick), but it must not
- * interrupt the ferret's WORK until that turn's verdict is `me`. `other` never releases it; `unsure` does not release it on the page:
- * the machine's judge owns that. The daemon test that an owner bare stop judged `unsure` but vouched at `bareStopScore` still sends
- * stop-and-wait is `tests/unit/daemon/stream-stop-never-lost.test.ts` ("the caller at 0.42 over the reply, the page cuts: exactly ONE
- * stop and wait", and `stopIsCallers` for `unsure`).
+ * WHILE THE LOCK IS `locked`, THE PAGE NEVER STOPS THE FERRET'S WORK FOR A STOP WORD (rule: another voice never stops the work, the
+ * person's own stop always does; review round 1). A stop word cuts the reply's AUDIO as before (a bare stop is too short to judge),
+ * whatever the verdict, and nothing more: the WORK stop is the machine's judge (stop-and-wait for a bare stop vouched at
+ * `bareStopScore`), proved for the owner's stop in every case by `tests/unit/daemon/stream-owner-stop-work.test.ts`. No verdict, early,
+ * late, stale or for another turn can then interrupt work on the page. Not locked (off, learning, unavailable, no `speaker`): as before.
  */
 
 const level = (rms: number): Int16Array => new Int16Array(UNIT_SAMPLES).fill(Math.round(rms * 32768));
@@ -50,77 +49,113 @@ const locked = (verdict?: SpeakerSnapshot['verdict']): SpeakerSnapshot =>
 
 const count = (effects: readonly Effect[], effect: Effect): number => effects.filter(each => each === effect).length;
 
-describe('locked, no verdict yet: a stop word cuts the audio, the work waits for me', () => {
-  test('"Stop." stops the reply and does NOT interrupt the work; me then interrupts it exactly once', () => {
+describe('locked: a stop word cuts the audio and never interrupts the work, whatever the verdict', () => {
+  test('no verdict, then me later: the audio only', () => {
     const r = rig();
     r.snap(locked(), 'hearing', true);
     r.feed(SPEECH, 10);
     r.wiring.words({ turn: 3, text: 'Stop.' });
     expect(r.effects).toEqual(['pause', 'stop']);
     r.snap(locked('me'));
-    expect(r.effects).toEqual(['pause', 'stop', 'interruptWork', 'stop']);
-    r.snap(locked('me')); // the machine re-sends the verdict every tick: no second ask
     r.snap(locked('me'), 'working');
-    expect(count(r.effects, 'interruptWork')).toBe(1);
+    expect(r.effects).toEqual(['pause', 'stop']);
   });
 
-  test('other afterwards: the work is never interrupted, however many ticks follow', () => {
+  test('me first: the audio only', () => {
     const r = rig();
-    r.snap(locked(), 'hearing', true);
+    r.snap(locked('me'), 'hearing', true);
     r.feed(SPEECH, 10);
     r.wiring.words({ turn: 3, text: 'Stop.' });
-    r.snap(locked('other'));
-    r.snap(locked('other'));
-    expect(r.effects).not.toContain('interruptWork');
+    expect(r.effects).toEqual(['pause', 'stop']);
   });
 
-  test('unsure does not release it on the page, and a later me does', () => {
+  test('unsure, then a later me: the audio only', () => {
     const r = rig();
     r.snap(locked('unsure'), 'hearing', true);
     r.feed(SPEECH, 10);
     r.wiring.words({ turn: 3, text: 'Stop.' });
     r.snap(locked('unsure'));
-    expect(r.effects).toEqual(['pause', 'stop']);
     r.snap(locked('me'));
-    expect(r.effects).toEqual(['pause', 'stop', 'interruptWork', 'stop']);
+    expect(r.effects).toEqual(['pause', 'stop']);
   });
 
-  test('a turn that was ever other and then moves to me never interrupts the work from the page', () => {
+  test('other: nothing is cut and the work is never interrupted, however many ticks follow', () => {
+    const r = rig();
+    r.snap(locked(), 'hearing', true);
+    r.feed(SPEECH, 10);
+    r.wiring.words({ turn: 3, text: 'Stop.' });
+    r.snap(locked('other'));
+    r.snap(locked('other'));
+    expect(r.effects).not.toContain('interruptWork');
+  });
+
+  test('a turn that was ever other and then moves to me (the daemon ties the stop word to the caller): the audio, never the work', () => {
     const r = rig();
     r.snap(locked(), 'hearing', true);
     r.wiring.words({ turn: 3, text: 'Stop.' });
     r.snap(locked('other'));
     r.snap(locked('me'));
+    expect(r.effects).toContain('stop');
     expect(r.effects).not.toContain('interruptWork');
   });
 
-  test('a later revision with no stop word forgets the held one: me then asks nothing', () => {
+  test.each(['Stop.', 'Wait.', 'No.', 'Stop, use the other file.'])(
+    'the stop word %p, verdict me: never the work',
+    text => {
+      const r = rig();
+      r.snap(locked('me'), 'hearing', true);
+      r.wiring.words({ turn: 3, text });
+      expect(r.effects).not.toContain('interruptWork');
+    },
+  );
+});
+
+describe('the reviewer’s three scenarios', () => {
+  test('1. a second voice’s short "Stop" that got the short-turn grace me: the audio may cut, the work is not asked for', () => {
+    const r = rig();
+    r.snap(locked('me'), 'hearing', true); // the 8 s grace verdict at a low bar: the daemon later rejects it as speaker_unsure
+    r.feed(SPEECH, 6);
+    r.wiring.words({ turn: 3, text: 'Stop.' });
+    r.snap(locked('me'), 'working');
+    expect(count(r.effects, 'interruptWork')).toBe(0);
+  });
+
+  test('2. the first me and the final text "Stock." arrive together after an interim "Stop.": no work stop on stale text, either order', () => {
+    for (const verdictFirst of [true, false]) {
+      const r = rig();
+      r.snap(locked(), 'hearing', true);
+      r.wiring.words({ turn: 3, text: 'Stop.' });
+      if (verdictFirst) r.snap(locked('me'));
+      r.wiring.words({ turn: 3, text: 'Stock.', final: true });
+      if (!verdictFirst) r.snap(locked('me'));
+      r.snap(locked('me'), 'working');
+      expect(count(r.effects, 'interruptWork')).toBe(0);
+    }
+  });
+
+  test('3a. a held stop does not survive a local mute: a late me after the release interrupts nothing', () => {
     const r = rig();
     r.snap(locked(), 'hearing', true);
     r.wiring.words({ turn: 3, text: 'Stop.' });
-    r.wiring.words({ turn: 3, text: 'Stock.' });
+    r.wiring.release(); // the microphone was muted here
     r.snap(locked('me'));
-    expect(r.effects).not.toContain('interruptWork');
+    expect(count(r.effects, 'interruptWork')).toBe(0);
   });
 
-  test('the verdict me first: a stop word stops both at once, as before', () => {
-    const r = rig();
-    r.snap(locked('me'), 'hearing', true);
-    r.feed(SPEECH, 10);
-    r.wiring.words({ turn: 3, text: 'Stop.' });
-    expect(r.effects).toEqual(['pause', 'stop', 'interruptWork', 'stop']);
-  });
-
-  test('a stop word the machine never judges leaves the work running (the reply AUDIO was cut)', () => {
+  test('3b. a late me for the original turn cannot interrupt REPLACEMENT work after the original work ended', () => {
     const r = rig();
     r.snap(locked(), 'hearing', true);
     r.wiring.words({ turn: 3, text: 'Stop.' });
-    r.snap(locked(), 'working');
-    expect(r.effects).toEqual(['stop']);
+    r.wiring.snapshot({ state: 'working', turn: 4, speaker: locked() }); // the work ended and new work began on a later turn
+    r.snap(locked('me'), 'working'); // the late verdict for turn 3
+    r.wiring.snapshot({ state: 'working', turn: 4, speaker: locked('me') });
+    expect(count(r.effects, 'interruptWork')).toBe(0);
   });
+});
 
-  test.each([[undefined], [{ lock: 'off' }], [{ lock: 'learning' }]] as const)(
-    'with the lock not locked (%j) the work stop is today’s: at once',
+describe('not locked: today’s behaviour, the work stop at once', () => {
+  test.each([[undefined], [{ lock: 'off' }], [{ lock: 'learning' }], [{ lock: 'unavailable' }]] as const)(
+    'with the lock not locked (%j) a stop word interrupts the work as before',
     speaker => {
       const r = rig();
       r.snap(speaker as SpeakerSnapshot | undefined, 'hearing', true);
@@ -128,27 +163,24 @@ describe('locked, no verdict yet: a stop word cuts the audio, the work waits for
       expect(r.effects).toEqual(['stop', 'interruptWork', 'stop']);
     },
   );
+
+  test('locked and me, three real words with no stop word still interrupt the work (the rule is about stop words)', () => {
+    const r = rig();
+    r.snap(locked('me'), 'hearing', true);
+    r.feed(SPEECH, 10);
+    r.wiring.words({ turn: 3, text: 'please check the build' });
+    expect(r.effects).toContain('interruptWork');
+  });
 });
 
-describe('the pure gate: workReady', () => {
-  test('ready with no lock, and only on me while locked', () => {
+describe('the pure gate: ownsWorkStop', () => {
+  test('only a stop word, and only while locked', () => {
     const s = createSpeakerBarge();
-    expect(s.workReady(3)).toBe(true);
+    expect(s.ownsWorkStop('Stop.')).toBe(false);
     s.snapshot({ state: 'hearing', turn: 3, speaker: locked() });
-    expect(s.workReady(3)).toBe(false);
-    s.snapshot({ state: 'hearing', turn: 3, speaker: locked('unsure') });
-    expect(s.workReady(3)).toBe(false);
-    s.snapshot({ state: 'hearing', turn: 3, speaker: locked('me') });
-    expect(s.workReady(3)).toBe(true);
-    expect(s.workReady(4)).toBe(false);
-  });
-
-  test('the held stop word is handed back once, by me only', () => {
-    const s = createSpeakerBarge();
-    s.snapshot({ state: 'hearing', turn: 3, speaker: locked() });
-    expect(s.words(3, 'Stop.')).toBe('go');
-    expect(s.snapshot({ state: 'hearing', turn: 3, speaker: locked('unsure') }).work).toBeUndefined();
-    expect(s.snapshot({ state: 'hearing', turn: 3, speaker: locked('me') }).work).toEqual([{ turn: 3, text: 'Stop.' }]);
-    expect(s.snapshot({ state: 'hearing', turn: 3, speaker: locked('me') }).work).toBeUndefined();
+    expect(s.ownsWorkStop('Stop.')).toBe(true);
+    expect(s.ownsWorkStop('please check the build')).toBe(false);
+    s.snapshot({ state: 'hearing', turn: 3, speaker: { lock: 'learning' } });
+    expect(s.ownsWorkStop('Stop.')).toBe(false);
   });
 });
