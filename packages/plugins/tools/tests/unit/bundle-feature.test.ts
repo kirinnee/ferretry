@@ -1,10 +1,38 @@
 import { describe, expect, test } from 'bun:test';
 import { toolAuthoringSource } from '../../daemon/features/bundle/authoring.ts';
 import { createToolBundleProvider } from '../../daemon/features/bundle/index.ts';
+import { ToolsRefused } from '../../daemon/lib/ports.ts';
+import { RegistryItemRefusal } from '@ferretry/plugin-registry/contract';
 import { approval, part, target } from './bundle-support.ts';
 import { PROJECTS, world } from './support.ts';
 
 describe('tool bundle wiring', () => {
+  test('the common installer’s business refusals reach the registry as their sentence; unexpected faults stay faults', async () => {
+    // Arrange
+    const base = world();
+    let failure: Error = new ToolsRefused(409, 'a different package already owns this tool name');
+    const subject = createToolBundleProvider({
+      packages: base.packages,
+      installs: base.installs,
+      projects: async () => PROJECTS,
+      change: async () => {
+        throw failure;
+      },
+      programs: {
+        prepare: () => {},
+        locate: () => ({ ok: true, path: '/a/program' }),
+        forget: () => {},
+        state: () => ({ state: 'ready' }),
+      },
+    });
+    const prepared = await subject.prepare({ part: part(), target, previous: undefined });
+    // Act / Assert
+    await expect(prepared.apply(approval)).rejects.toBeInstanceOf(RegistryItemRefusal);
+    await expect(prepared.apply(approval)).rejects.toThrow('different package already owns');
+    failure = new Error('unexpected write fault');
+    await expect(prepared.apply(approval)).rejects.toBe(failure);
+  });
+
   test('starts all builds first and refuses the entire install until all pins are ready', async () => {
     // Arrange
     const base = world();

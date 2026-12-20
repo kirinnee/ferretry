@@ -1,6 +1,6 @@
 import { RegistryItemRefusal } from '@ferretry/plugin-registry/contract';
 import { toolBundleProvider, type ToolBundleProviderDeps } from '../../lib/bundle/provider.ts';
-import type { ToolPrograms } from '../../lib/ports.ts';
+import { ToolsRefused, type ToolPrograms } from '../../lib/ports.ts';
 
 /** Wires the registry part to the SAME installer and pinned builds as individual project tools. */
 export function createToolBundleProvider(
@@ -8,6 +8,14 @@ export function createToolBundleProvider(
 ) {
   return toolBundleProvider({
     ...input,
+    change: async (project, work) => {
+      try {
+        return await input.change(project, work);
+      } catch (error) {
+        if (error instanceof ToolsRefused) throw new RegistryItemRefusal('registry_install_conflict', error.message);
+        throw error;
+      }
+    },
     async build(bundle) {
       // Start every build first. A request never waits minutes: while any is building the entire install is refused.
       for (const member of bundle.tools) input.programs.prepare(member.manifest.flake);
