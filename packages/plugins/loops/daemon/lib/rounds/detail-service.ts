@@ -9,13 +9,13 @@ import {
   type WatchRow,
 } from '../../../contract/index.ts';
 import type { RoundRecord, RoundStore } from '../round-store.ts';
-import { type JudgementInput, reviewPlanOf } from './assess.ts';
+import { reviewPlanOf } from './assess.ts';
 import { CheckpointSchema } from './checkpoint.ts';
-import { projectRoundDetail } from './detail.ts';
+import { projectRoundDetail, type DetailFacts } from './detail.ts';
 import type { Ledger } from './ledger.ts';
 import type { RoundBoard, RoundCi, RoundFerrets, RoundGit, RoundLimits, TaskFacts } from './ports.ts';
 import type { RunStore } from './run-store.ts';
-import { currentReviewers, currentVerdicts, readRoundChecks, readRoundLedger } from './snapshot.ts';
+import { currentReviewers, readRoundChecks, readRoundLedger } from './snapshot.ts';
 import { pendingName, verifyQueue, verifySlot } from './verify.ts';
 
 export interface DetailDeps {
@@ -62,13 +62,28 @@ export class RoundDetailService {
       verdicts,
       judgement,
       deadlineMs: facts?.deadlineMs,
-      nowMs,
+      nowMs: this.deps.nowMs(),
       watch,
       askId: null,
     });
-    return picture.breaker === null
-      ? picture
-      : { ...picture, breaker: { ...picture.breaker, askId: await this.deps.ask(picture.breaker.askKey) } };
+    const answer =
+      picture.breaker === null
+        ? picture
+        : { ...picture, breaker: { ...picture.breaker, askId: await this.deps.ask(picture.breaker.askKey) } };
+    // Fence an asynchronous read too: returning to the same SHA on a new visit while CI is read must not resurrect READY.
+    const currentRun = await runs.get(task.data);
+    const currentRound = await rounds.latestRound(task.data);
+    const currentFacts = run === undefined ? undefined : await this.deps.board.facts(task.data);
+    if (
+      currentRun?.generation !== run?.generation ||
+      currentRun?.state !== run?.state ||
+      currentRound?.rev !== latest?.rev ||
+      currentRound?.n !== latest?.n ||
+      currentFacts?.specDigest !== facts?.specDigest ||
+      currentFacts?.specApproved !== facts?.specApproved
+    )
+      throw new ApiError(409, 'the review changed while it was read: retry the detail', 'conflict');
+    return answer;
   }
 
   private async judgement(
@@ -77,7 +92,7 @@ export class RoundDetailService {
     facts: TaskFacts | undefined,
     ledger: Awaited<ReturnType<typeof readRoundLedger>>,
     nowMs: number,
-  ): Promise<JudgementInput | string | null> {
+  ): Promise<DetailFacts['judgement']> {
     if (run === undefined) return null;
     if (facts === undefined) return 'the task could not be read';
     if (!facts.specApproved || facts.specDigest !== round?.specDigest)
@@ -117,12 +132,7 @@ export class RoundDetailService {
       head,
       spec: spec.value,
       checks,
-      ledger,
-      missedRounds: ledger.missed,
       expectedReviewers: expected,
-      verdicts: currentVerdicts(round, await this.deps.rounds.verdicts(run.task, round.n)),
-      deadlineMs: facts.deadlineMs,
-      nowMs,
       pendingReviewers: [...queue.pending, ...queue.toStart.map(finding => pendingName(verifySlot(finding.id)))],
     };
   }

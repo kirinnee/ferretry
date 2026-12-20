@@ -23,6 +23,7 @@ export const CHECKPOINT = {
   head: HEAD_A,
   at: 1,
   visit: 3,
+  openIssues: [],
   commands: [
     { name: 'local:bun test packages/x', sha: HEAD_A, exitCode: 0, timedOut: false, status: 'pass', tail: 'ok' },
   ],

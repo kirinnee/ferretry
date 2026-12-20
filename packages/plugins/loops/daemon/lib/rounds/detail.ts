@@ -20,7 +20,10 @@ export interface DetailFacts {
   readonly total: number;
   readonly ledger: NeedsLedger & { readonly missed: number; readonly rulings: number };
   readonly verdicts: readonly VerdictAt[];
-  readonly judgement: JudgementInput | string | null;
+  readonly judgement:
+    | Omit<JudgementInput, 'ledger' | 'verdicts' | 'missedRounds' | 'deadlineMs' | 'nowMs'>
+    | string
+    | null;
   readonly deadlineMs: number | undefined;
   readonly nowMs: number;
   readonly watch: WatchRow | null;
@@ -29,8 +32,18 @@ export interface DetailFacts {
 
 export const projectRoundDetail = (input: DetailFacts): RoundDetail => {
   const { run, round, ledger } = input;
+  const verdicts = round === undefined ? [] : currentVerdicts(round, input.verdicts);
   const judgement =
-    typeof input.judgement === 'object' && input.judgement !== null ? judgeRound(input.judgement) : null;
+    typeof input.judgement === 'object' && input.judgement !== null
+      ? judgeRound({
+          ...input.judgement,
+          ledger,
+          verdicts,
+          missedRounds: ledger.missed,
+          deadlineMs: input.deadlineMs,
+          nowMs: input.nowMs,
+        })
+      : null;
   const trip =
     judgement?.trip ??
     evaluateBreaker({
@@ -68,7 +81,7 @@ export const projectRoundDetail = (input: DetailFacts): RoundDetail => {
             missed: round.missed,
             total: input.total,
           },
-    verdicts: round === undefined ? [] : currentVerdicts(round, input.verdicts),
+    verdicts,
     needs: [...ledger.open],
     verify: [...(current?.verify ?? [])],
     notes: [...(current?.notes ?? [])],

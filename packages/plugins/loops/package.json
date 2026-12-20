@@ -30,5 +30,8 @@
   "ferretry": {
     "id": "loops",
     "manifest": "./manifest.ts"
+  },
+  "devDependencies": {
+    "@types/react": "^19.0.0"
   }
 }

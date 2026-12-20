@@ -94,7 +94,7 @@ describe('the read-only detail service', () => {
     r.fakes.task = facts({ specMarkdown: undefined });
     expect((await outcome(r))?.outcome).toBe('waiting');
     r.fakes.task = facts({ specMarkdown: 'bad' });
-    r.state.round = { ...ROUND, specDigest: r.fakes.task.specDigest };
+    r.state.round = { ...ROUND, specDigest: r.fakes.task.specDigest ?? null };
     expect((await outcome(r))?.outcome).toBe('waiting');
     r.fakes.task = facts();
     r.state.round = { ...ROUND, checkpoint: null };
@@ -174,4 +174,51 @@ describe('the read-only detail service', () => {
       await w.host.stop();
     }
   });
+});
+
+test('the composed detail resolves the actual breaker Inbox reference, missing item, or unavailable Inbox', async () => {
+  for (const kind of ['found', 'missing', 'off'] as const) {
+    const keys: string[] = [];
+    const w = await world(undefined, {
+      board: { card: async () => undefined },
+      ...(kind === 'off'
+        ? {}
+        : {
+            asks: {
+              find: async ({ key }: { key: string }) => {
+                keys.push(key);
+                return { rows: kind === 'found' ? [{ ref: '^A71' }] : [], more: null };
+              },
+            },
+          }),
+    });
+    try {
+      w.db.exec(
+        "INSERT INTO round_runs (task, project, lead, state, reason, config, started_at) VALUES ('F12', 'unfiled', 'fy-lead', 'tripped', 'stopped before the first round', ?, 1)",
+        [JSON.stringify(RUN.config)],
+      );
+      const answer = await w.call('GET', '/v1/rounds/F12/detail');
+      expect(answer).toMatchObject({ status: 200 });
+      expect(answer.json).toMatchObject({ breaker: { askId: kind === 'found' ? '^A71' : null } });
+      if (kind !== 'off') expect(keys).toEqual(['loops.trip:F12:g1:0']);
+    } finally {
+      await w.host.stop();
+    }
+  }
+});
+
+test('a visit, generation or approved spec that moves during an asynchronous detail read is refused for retry', async () => {
+  for (const changed of ['visit', 'generation', 'spec'] as const) {
+    const r = fixture();
+    const service = new RoundDetailService({
+      ...r.deps,
+      watch: async () => {
+        if (changed === 'visit') r.state.round = { ...ROUND, rev: 1, visit: 4 };
+        if (changed === 'generation') r.state.run = { ...RUN, generation: 2 };
+        if (changed === 'spec') r.fakes.task = facts({ specApproved: false });
+        return WATCH;
+      },
+    });
+    await expect(service.show('F12')).rejects.toMatchObject({ status: 409 });
+  }
 });

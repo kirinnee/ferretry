@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { ensureDom, interact, mount, type Mounted } from '@ferretry/app/testing';
+import { instantFromEpochMs } from '@ferretry/std';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { createRoundsPanel, RoundDetailSections } from '../../app/views/round-detail.tsx';
 import { type DetailState, type DetailTimer, followDetail } from '../../app/lib/detail-client.ts';
@@ -93,8 +94,8 @@ describe('the loops-owned rounds panel', () => {
       recent: [
         { tickAt: WATCH.stats.startedAt, at: WATCH.stats.startedAt, outcome: 'quiet' as const, reason: 'unchanged' },
         {
-          tickAt: '2027-01-01T17:01:00.000Z',
-          at: '2027-01-01T17:01:00.000Z',
+          tickAt: instantFromEpochMs(Date.parse(WATCH.stats.startedAt) + 60_000),
+          at: instantFromEpochMs(Date.parse(WATCH.stats.startedAt) + 60_000),
           outcome: 'wake' as const,
           reason: 'changed',
         },
@@ -114,7 +115,7 @@ describe('the loops-owned rounds panel', () => {
     await mounted.unmount();
     mounted = await mount(
       <RoundDetailSections
-        detail={projectRoundDetail(detailFacts({ judgement: judgement({ verdicts: [] }) }))}
+        detail={projectRoundDetail(detailFacts({ verdicts: [], judgement: judgement() }))}
         now={10}
       />,
     );
@@ -216,7 +217,12 @@ describe('detail reads and wording', () => {
     for (const state of ['active', 'passed', 'tripped', 'stopped'] as const) expect(runText(state)).not.toBe('');
     for (const state of ['running', 'passed-quiet', 'passed-with-wakes', 'stopped'] as const) {
       const facts = watchFacts(
-        { ...WATCH, approval: 'approved', window: { state, canProve: true }, stats: { ...WATCH.stats, lastRunAt: at } },
+        {
+          ...WATCH,
+          approval: 'approved',
+          window: { state, canProve: true },
+          stats: { ...WATCH.stats, lastRunAt: instantFromEpochMs(start) },
+        },
         start,
       );
       expect(facts.find(row => row.label === 'Last check')?.value).toBe('now ago');

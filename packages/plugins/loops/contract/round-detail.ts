@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { FindingSchema } from './round/finding.ts';
 import { BreakerTripSchema, OWNER_CHOICES } from './round/breaker.ts';
 import { ShaSchema } from './round/judge.ts';
-import { RoundStateSchema, RoundTaskSchema } from './rounds.ts';
+import { RoundStateSchema, RoundTaskSchema, VerdictAtSchema } from './rounds.ts';
 import { RoundRunStateSchema } from './round-run.ts';
 import { WatchRowSchema } from './watch-wire.ts';
 
@@ -27,14 +27,7 @@ export const RoundDetailSchema = z.strictObject({
       total: z.number().int().positive(),
     })
     .nullable(),
-  verdicts: z.array(
-    z.strictObject({
-      reviewer: z.string(),
-      sha: ShaSchema,
-      visit: z.number().int(),
-      verdict: z.enum(['ready', 'blocked']),
-    }),
-  ),
+  verdicts: z.array(VerdictAtSchema),
   needs: z.array(FindingSchema),
   verify: z.array(FindingSchema),
   notes: z.array(FindingSchema),

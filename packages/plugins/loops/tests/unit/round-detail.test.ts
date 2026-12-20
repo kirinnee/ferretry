@@ -33,8 +33,7 @@ describe('E17 review probes: the authoritative round detail', () => {
       { ...VERDICT, visit: 1 },
       { ...VERDICT, sha: HEAD_B },
     ];
-    const counting = currentVerdicts(ROUND, verdicts);
-    const view = projectRoundDetail(detailFacts({ verdicts, judgement: judgement({ verdicts: counting }) }));
+    const view = projectRoundDetail(detailFacts({ verdicts, judgement: judgement({ verdicts }) }));
     expect(view.verdicts).toEqual([]);
     expect(view.judge?.outcome).toBe('another-round');
     expect(currentVerdicts({ ...ROUND, checkpoint: null }, [VERDICT])).toEqual([]);
