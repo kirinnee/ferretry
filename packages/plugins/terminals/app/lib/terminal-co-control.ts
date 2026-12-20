@@ -42,7 +42,9 @@ export type TerminalLinkState =
   /** The socket dropped and will be retried. */
   | 'reconnecting'
   /** The daemon refused, and retrying would only ask it the same question. */
-  | 'refused';
+  | 'refused'
+  /** The shell is gone (the daemon ended the stream with its ended code): nothing to reconnect to. */
+  | 'ended';
 
 /** WebSocket close codes this client can be given, and what they mean for retry. */
 const TERMINAL_CLOSE_NORMAL = 1000;
@@ -104,6 +106,7 @@ function linkWord(state: TerminalLinkState): string {
   if (state === 'connecting') return 'connecting';
   if (state === 'reconnecting') return 'reconnecting';
   if (state === 'refused') return 'refused';
+  if (state === 'ended') return 'ended';
   return 'detached';
 }
 

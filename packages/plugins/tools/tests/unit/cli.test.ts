@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { PluginClient, VerbInvocation } from '@ferretry/kernel/manifest';
-import { buildToolVerbs, secretMap } from '../../cli/lib/commands.ts';
+import { buildToolVerbs, runWords, secretMap } from '../../cli/lib/commands.ts';
 import { type PackageFolder, readPackageFolder } from '../../cli/lib/package-folder.ts';
 import { renderAdd, renderList, renderRemove, renderShow } from '../../cli/lib/render.ts';
 import type { SkillFile } from '../../contract/index.ts';
@@ -41,8 +41,10 @@ class FakeFolder implements PackageFolder {
   }
 }
 
+const runAnswer: { current: unknown } = { current: { exitCode: 0, stdout: '', stderr: '' } };
+
 /** A client that answers each route from the daemon's real service, so the verbs are checked against real answers. */
-function harness(folder: PackageFolder = new FakeFolder()) {
+function harness(folder: PackageFolder = new FakeFolder(), pwd: string | null = '/work/ferretry') {
   const { service, installs } = world();
   const out: string[] = [];
   const err: string[] = [];
@@ -58,6 +60,8 @@ function harness(folder: PackageFolder = new FakeFolder()) {
       switch (route) {
         case 'POST /v1/tools/installs':
           return await service.add(body as never);
+        case 'POST /v1/tools/run':
+          return runAnswer.current;
         case 'GET /v1/tools':
           return await service.list(project);
         case 'GET /v1/tools/:tool':
@@ -70,7 +74,7 @@ function harness(folder: PackageFolder = new FakeFolder()) {
     },
   } as unknown as PluginClient;
   const io = { out: (text: string) => void out.push(text), err: (text: string) => void err.push(text), isTty: false };
-  const verbs = buildToolVerbs(client, io, folder);
+  const verbs = buildToolVerbs(client, io, folder, () => pwd ?? undefined);
   const run = async (verb: keyof typeof verbs, args: string[], options: VerbInvocation['options'] = {}) =>
     await verbs[verb]({ args, options } as VerbInvocation);
   return { run, out, err, calls, installs };
@@ -269,5 +273,76 @@ describe('secretMap and the words', () => {
       }),
     ).toContain('A_B (optional)');
     expect(ID_A).toBeDefined();
+  });
+});
+
+describe('fy tool run', () => {
+  const words = (...typed: string[]) => ({ words: typed, args: typed, options: {} }) as unknown as VerbInvocation;
+
+  test('the words as typed: a tool and an install, then everything after the first -- is the tool’s, byte for byte', () => {
+    expect(runWords(['aws', '--', 's3', 'ls', '--project', 'x', '--'])).toEqual({
+      tool: 'aws',
+      argv: ['s3', 'ls', '--project', 'x', '--'],
+    });
+    expect(runWords(['aws:work', '--', 'sts'])).toEqual({ tool: 'aws', install: 'work', argv: ['sts'] });
+    expect(runWords(['aws', 's3'])).toEqual({ tool: 'aws', argv: ['s3'] });
+    expect(runWords(['aws', '--'])).toEqual({ tool: 'aws', argv: [] });
+    for (const bad of [
+      [],
+      ['--', 'x'],
+      ['AWS', '--'],
+      ['aws:', '--'],
+      ['aws:a:b', '--'],
+      ['aws:Work', '--'],
+      ['aws', 'extra', '--', 'x'],
+    ])
+      expect(runWords(bad)).toBeUndefined();
+  });
+
+  test('it sends the tool, the install, the arguments and the folder it stands in, prints what came back and exits with the tool’s own code', async () => {
+    const { calls, out, err } = harness();
+    const verbs = buildToolVerbs(
+      {
+        call: async (route: string, init: unknown) => (
+          calls.push({ route, init }), { exitCode: 3, stdout: 'hello\n', stderr: 'warn\n', truncated: true }
+        ),
+      } as unknown as PluginClient,
+      { out: (text: string) => void out.push(text), err: (text: string) => void err.push(text), isTty: false },
+      new FakeFolder(),
+      () => '/work/ferretry',
+    );
+    expect(await verbs['tool run'](words('aws:work', '--', 's3', 'ls'))).toBe(3);
+    expect(calls.at(-1)).toMatchObject({
+      route: 'POST /v1/tools/run',
+      init: {
+        body: { tool: 'aws', install: 'work', argv: ['s3', 'ls'], cwd: '/work/ferretry' },
+        headers: { 'x-fy-request-id': expect.any(String) },
+      },
+    });
+    expect(out.join('')).toBe('hello\n');
+    expect(err.join('')).toContain('warn');
+    expect(err.join('')).toContain('cut this output');
+  });
+
+  test('a refusal is the daemon’s sentence on stderr and a failure; a tool ended by a signal exits 124; empty output prints nothing', async () => {
+    const { run, out, err } = harness();
+    runAnswer.current = { refused: 'aws · work waits for sign-in' };
+    expect(await run('tool run', ['aws'])).toBe(1);
+    expect(err.join('')).toBe('aws · work waits for sign-in\n');
+    runAnswer.current = { exitCode: null, stdout: '', stderr: '' };
+    expect(await run('tool run', ['aws'])).toBe(124);
+    expect(out).toEqual([]);
+    runAnswer.current = { exitCode: 0, stdout: '', stderr: '' };
+  });
+
+  test('a name that is not a tool, or a shell with no folder, is said plainly', async () => {
+    const { run, err } = harness();
+    expect(await run('tool run', [])).toBe(2);
+    expect(err.join('')).toContain('fy tool run <tool>');
+    const lost = harness(new FakeFolder(), null);
+    expect(await lost.run('tool run', ['aws'])).toBe(1);
+    expect(lost.err.join('')).toContain('could not tell which folder you are in');
+    const relative = harness(new FakeFolder(), 'relative');
+    expect(await relative.run('tool run', ['aws'])).toBe(1);
   });
 });

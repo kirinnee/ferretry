@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { useRef } from 'react';
 import { useFileInstanceSurface } from '../../../../app/features/files/file-instance-surface.tsx';
 import { resetFsProbes } from '../../../../app/features/files/files-api.ts';
@@ -210,4 +210,11 @@ describe('the Files pane as a tab strip', () => {
       await view.unmount();
     }
   });
+});
+
+// The width set above replaces the window's own `innerWidth` (happy-dom's viewport getter): put that getter back after each
+// test, so a later file in the same unit process that narrows the viewport to a phone is not run at 1,280.
+const viewportWidth = Object.getOwnPropertyDescriptor(window, 'innerWidth');
+afterEach(() => {
+  if (viewportWidth !== undefined) Object.defineProperty(window, 'innerWidth', viewportWidth);
 });

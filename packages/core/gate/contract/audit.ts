@@ -7,7 +7,7 @@ import { z } from 'zod';
  * and ids only (docs/audit.md). `event` is an audit kind ref (`AUDIT_KINDS` or a plugin's own `auditKind`).
  */
 
-export const AUDIT_ACTOR_KINDS = ['host', 'device', 'warden', 'anonymous', 'connector'] as const;
+export const AUDIT_ACTOR_KINDS = ['host', 'device', 'warden', 'anonymous', 'connector', 'linked-host'] as const;
 export const AuditActorKindSchema = z.enum(AUDIT_ACTOR_KINDS);
 export type AuditActorKind = z.infer<typeof AuditActorKindSchema>;
 
@@ -17,6 +17,10 @@ export const AuditTextSchema = z
   .max(160)
   .regex(/^[^\p{Cc}\p{Cf}]*$/u, 'audit text must be one line with no control characters');
 
+/**
+ * `host` means THIS computer (the admin token and a ferret's own token). A paired Tail host on ANOTHER machine is
+ * `linked-host`, carrying its host id and name in the device fields: it must never read as "this computer".
+ */
 export const AuditActorSchema = z.strictObject({
   kind: AuditActorKindSchema,
   deviceId: AuditTextSchema.optional(),
@@ -30,6 +34,7 @@ export const AUDIT_RESERVED_ACTOR_PHRASES = [
   'a supervising agent',
   'someone who is not paired',
   'a paired device',
+  'a linked host',
 ] as const;
 
 export function isReservedActorPhrase(name: string): boolean {
