@@ -153,3 +153,27 @@ describe('the Warden’s hold', () => {
     should(holdsOwner(clear, 'f1')).equal(false);
   });
 });
+
+describe('listing the open stops across pages', () => {
+  it('should follow the cursor to the next page and keep only the stops', async () => {
+    const asked: (string | undefined)[] = [];
+    const keys: Record<string, string> = {
+      T1: `accounts.sign-in-stop:${STOP}`,
+      T2: 'accounts.phone-approval:pa_' + 'b'.repeat(24),
+      T3: `accounts.sign-in-stop:ss_${'c'.repeat(24)}`,
+    };
+    const reads = {
+      find: async (query: { cursor?: string }) => {
+        asked.push(query.cursor);
+        return query.cursor === undefined
+          ? { rows: [{ id: 'T1' }, { id: 'T2' }], next: 'page-2' }
+          : { rows: [{ id: 'T3' }], next: null };
+      },
+      show: async (id: string) => ({ id, raiseKey: keys[id] }),
+    };
+    const adapter = new SignInStopAsksAdapter(new SignInApprovalAsks({} as never), reads as never);
+
+    should(await adapter.openStops()).eql([{ id: 'T1' }, { id: 'T3' }]);
+    should(asked).eql([undefined, 'page-2']);
+  });
+});
