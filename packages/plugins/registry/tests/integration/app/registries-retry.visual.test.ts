@@ -114,6 +114,14 @@ describe('Settings › Registries when the list cannot be read', () => {
         expect(await tab.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
         if (shotsDir !== '')
           await tab.screenshot({ path: join(shotsDir, `${name}-${scheme}-kinds.png`), fullPage: true });
+        await tab.waitForSelector('[data-registry-tool-update]');
+        expect(await tab.locator('[data-registry-tool-update]').textContent()).toContain(
+          'Prepare a new source file with your ferret, then run fy registry add',
+        );
+        expect(await tab.locator('[data-registry-publish="tool-tools"]').count()).toBe(0);
+        expect(await tab.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+        if (shotsDir !== '')
+          await tab.screenshot({ path: join(shotsDir, `${name}-${scheme}-tool.png`), fullPage: true });
       } finally {
         await context.close();
       }

@@ -12,6 +12,9 @@ import { defineState } from '@ferretry/kernel/contract';
 import { state } from '@ferretry/kernel/host';
 import { z } from 'zod';
 import manifest from '../../../manifest.ts';
+import { RegistryDocumentSchema, EMPTY_REGISTRIES_DOCUMENT } from '../../../daemon/lib/shared-registries/document.ts';
+import { rig } from '../../unit/shared-registries/support.ts';
+import { toolSourceWithFiles } from '../../unit/shared-registries/tool-source-fixtures.ts';
 import { StatePasskeyStore } from '../../../daemon/adapters/member-passkey-store.ts';
 import { StateUnlockLedger } from '../../../daemon/adapters/member-unlocks.ts';
 import {
@@ -54,6 +57,65 @@ type Notes = z.infer<typeof Notes>;
 const EMPTY: Notes = { notes: [] };
 
 describe('documentStore', () => {
+  it('ten versions of a 1 MiB tool bundle keep bytes in blobs and leave the real document and listings small', async () => {
+    const documents = documentStore(
+      port,
+      file('registries'),
+      RegistryDocumentSchema,
+      EMPTY_REGISTRIES_DOCUMENT,
+      registriesDamage,
+    );
+    const blobs = blobStore(port, file('blobs'));
+    const subject = await rig({
+      documents,
+      blobs,
+      parts: () => ({
+        kind: 'tool',
+        check: async () => {},
+        prepare: async () => {
+          throw new Error('publication does not install');
+        },
+        prepareRemove: async () => {
+          throw new Error('publication does not remove');
+        },
+      }),
+    });
+    const registry = await subject.service.create({ name: 'Team' });
+    const files = Array.from({ length: 8 }, (_, index) => ({
+      path: index === 0 ? 'SKILL.md' : `notes-${index}.txt`,
+      content: 'x'.repeat(128 * 1024),
+    }));
+    let itemId: string | undefined;
+    for (let version = 1; version <= 10; version++) {
+      const source = toolSourceWithFiles(files, String(version));
+      const preview = await subject.service.previewItem(registry.id, { source, summary: 'Cloud' });
+      const published = await subject.service.addItem(registry.id, {
+        source,
+        digest: preview.digest,
+        summary: 'Cloud',
+      });
+      if (itemId === undefined) itemId = published.itemId;
+      expect(published.itemId).toBe(itemId);
+      expect(published.itemVersion).toBe(version);
+    }
+    const document = await documents.read();
+    expect(document.items).toHaveLength(1);
+    expect(document.items[0]!.versions).toHaveLength(10);
+    for (const version of document.items[0]!.versions) {
+      expect(version.source).toEqual({ kind: 'tool', name: 'cloud-tools', digest: version.contentDigest });
+      expect((await blobs.get(version.contentDigest))!.length).toBeGreaterThan(1024 * 1024);
+    }
+    const actualFile = await readFile(onDisk('registries.json'), 'utf8');
+    for (const text of [
+      actualFile,
+      JSON.stringify(await subject.service.list()),
+      JSON.stringify(await subject.service.listItems()),
+    ]) {
+      expect(text).not.toContain('x'.repeat(100));
+      expect(Buffer.byteLength(text)).toBeLessThan(32 * 1024);
+    }
+  });
+
   it('reads the empty document before anything is written, and what was written afterwards, across stores', async () => {
     const store = documentStore(port, file('links'), Notes, EMPTY, linksDamage);
 

@@ -5,6 +5,7 @@ import { registryTerminal } from './adapters/terminal.ts';
 import { workingDirectory } from './adapters/working-directory.ts';
 import { ClientItemGateway } from './lib/item/gateway.ts';
 import { ItemController } from './lib/item/controller.ts';
+import { readToolSource } from './lib/registry/tool-source.ts';
 import { RegistryController } from './lib/registry/controller.ts';
 import { ClientRegistryGateway } from './lib/registry/gateway.ts';
 import { RegistryInstallController } from './lib/registry-install/controller.ts';
@@ -155,7 +156,7 @@ export default implementCli(manifest, {
         }),
         'registry add': verb(
           1,
-          'registry add <registry> --skill <source> | --mcp <source> | --item <item> [--summary <text>] [--yes]',
+          'registry add <registry> --skill <source> | --mcp <source> | --tool <source.json> | --item <item> [--summary <text>] [--yes]',
           async ([registry], invocation) => {
             await registries.add(
               String(registry),
@@ -163,6 +164,10 @@ export default implementCli(manifest, {
                 ...confirmed(invocation),
                 skill: text(invocation, 'skill'),
                 mcp: text(invocation, 'mcp'),
+                tool:
+                  text(invocation, 'tool') === undefined
+                    ? undefined
+                    : await readToolSource(terminal.reader, text(invocation, 'tool')!),
                 item: text(invocation, 'item'),
                 summary: text(invocation, 'summary'),
               }),

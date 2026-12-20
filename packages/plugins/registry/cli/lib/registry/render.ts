@@ -15,6 +15,8 @@ import type {
 export const visibleText = (text: string): string =>
   revealHidden(text).replace(/[\t\r]/gu, character => (character === '\t' ? '⟨U+0009⟩' : '⟨U+000D⟩'));
 
+export const visibleLine = (text: string): string => visibleText(text).replaceAll('\n', '⟨U+000A⟩');
+
 const INDENT = '  ';
 
 const plural = (count: number, singular: string): string => `${count} ${count === 1 ? singular : `${singular}s`}`;
@@ -90,13 +92,14 @@ export function renderPreview(preview: RegistryItemPreview): string {
     `Read from: ${preview.location}`,
     '',
   ];
+  if (preview.updateNotice !== undefined) lines.unshift(preview.updateNotice, '');
   if (preview.changes !== undefined) lines.push(renderChanges(preview.changes), '');
   lines.push('What an installer would get:');
   for (const entry of preview.review) {
     if (entry.document) {
-      lines.push(`${INDENT}${entry.label}:`, block(entry.text, `${INDENT}${INDENT}`));
+      lines.push(`${INDENT}${visibleLine(entry.label)}:`, block(entry.text, `${INDENT}${INDENT}`));
     } else {
-      lines.push(`${INDENT}${entry.label}: ${entry.text}`);
+      lines.push(`${INDENT}${visibleLine(entry.label)}: ${visibleLine(entry.text)}`);
     }
   }
   if (preview.warnings.length > 0) {

@@ -34,6 +34,8 @@ test('project summaries, wrappers, skills, bundle snapshots and adds use its com
   const w = await selectedWorld();
   expect((await w.service.show('aws', 'ferretry')).package.flake).toEqual(w.older.flake);
   expect((await w.service.list('ferretry')).installs[0]!.setup).toBe('none');
+  expect((await w.service.list('ferretry')).packages[0]!.flake).toEqual(w.older.flake);
+  expect(await w.service.packageFiles('aws', 'ferretry')).toEqual({ manifest: w.older, skill: skill() });
   expect((await w.service.wrappersForFolder('/work/ferretry'))!.wrappers[0]!.name).toBe('aws-old');
   expect(await w.service.skillTree('aws', '/unknown')).toBeUndefined();
   expect(await w.service.skillTree('absent', '/work/ferretry')).toBeUndefined();
@@ -85,4 +87,17 @@ test('the run service chooses the program from the selected revision before the 
   expect(await service.run({}, { tool: 'aws', cwd: '/work/ferretry', argv: ['help'] })).toEqual({
     refused: 'stopped before spawn',
   });
+});
+
+test('a portable export refuses a project changed between its manifest and skill reads', async () => {
+  const w = await selectedWorld();
+  const readSkill = w.packages.skill.bind(w.packages);
+  w.packages.skill = async (...args) => {
+    const result = await readSkill(...args);
+    const file = structuredClone(w.installs.files.get(ID_A)!);
+    delete file.tools.aws!.packageRevision;
+    w.installs.files.set(ID_A, file);
+    return result;
+  };
+  await expect(w.service.packageFiles('aws', 'ferretry')).rejects.toThrow('changed');
 });

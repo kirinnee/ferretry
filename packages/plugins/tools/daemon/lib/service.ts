@@ -3,6 +3,7 @@ import type { Instant } from '@ferretry/std';
 import {
   CHANGED_SINCE,
   defaultSecretName,
+  pinnedFlake,
   installLabel,
   type ProjectToolsFile,
   secretReferenceTo,
@@ -83,7 +84,7 @@ export class ToolsService {
   async list(projectRef?: string): Promise<ToolListAnswer> {
     const project = projectRef === undefined ? undefined : await resolveProject(this.deps.projects, projectRef);
     await this.#sweep();
-    const packages = await this.#packages();
+    const packages = await this.#packages(project?.id);
     const rows = await this.#rows(packages, project?.id);
     const waiting = await this.#anyHeld();
     const counts = new Map<string, number>();
@@ -167,6 +168,26 @@ export class ToolsService {
     if (project === undefined) return undefined;
     const entry = this.deps.installs.all().get(project.id)?.tools[tool];
     return entry === undefined ? undefined : await this.deps.packages.tree(tool, entry.packageRevision);
+  }
+
+  /** Portable source bytes only: no project installs, secret references or machine storage paths. */
+  async packageFiles(tool: string, projectRef?: string) {
+    const project = projectRef === undefined ? undefined : await resolveProject(this.deps.projects, projectRef);
+    const entry = project === undefined ? undefined : this.deps.installs.all().get(project.id)?.tools[tool];
+    if (project !== undefined && entry === undefined)
+      throw new ToolsRefused(404, `${tool} is not installed in ${project.name}`);
+    const found = await this.deps.packages.read(tool, entry?.packageRevision);
+    if (found === undefined) throw new ToolsRefused(404, `no tool ${tool}; \`fy tool ls\` lists the tools added`);
+    const skill = await this.deps.packages.skill(tool, entry?.packageRevision);
+    const unchanged =
+      project === undefined
+        ? isDeepStrictEqual(found.package, (await this.deps.packages.read(tool))?.package)
+        : isDeepStrictEqual(entry, this.deps.installs.all().get(project.id)?.tools[tool]);
+    if (!unchanged) throw new ToolsRefused(409, CHANGED_SINCE);
+    return {
+      manifest: { ...found.package, flake: pinnedFlake(found.package, entry?.pin) },
+      skill: [...skill],
+    };
   }
 
   // ─── writes ────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -631,10 +652,14 @@ export class ToolsService {
     };
   }
 
-  async #packages(): Promise<ReadonlyMap<string, { readonly package: ToolPackage; readonly skillFiles: number }>> {
+  async #packages(
+    projectId?: string,
+  ): Promise<ReadonlyMap<string, { readonly package: ToolPackage; readonly skillFiles: number }>> {
     const found = new Map<string, { readonly package: ToolPackage; readonly skillFiles: number }>();
     for (const name of await this.deps.packages.list()) {
-      const read = await this.deps.packages.read(name);
+      const revision =
+        projectId === undefined ? undefined : this.deps.installs.all().get(projectId)?.tools[name]?.packageRevision;
+      const read = await this.deps.packages.read(name, revision);
       if (read !== undefined) found.set(name, read);
     }
     return found;

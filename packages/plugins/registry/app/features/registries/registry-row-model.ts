@@ -26,6 +26,7 @@ const isPath = (value: string): boolean => value.includes('/') || value.includes
  * matches by name. A withdrawn item is not held any more.
  */
 export function ownedMatches(registries: readonly OwnedRegistry[], source: RegistryItemSource): readonly OwnedMatch[] {
+  if (source.kind === 'tool') return [];
   const matches: OwnedMatch[] = [];
   for (const registry of registries) {
     for (const item of registry.items) {
@@ -46,6 +47,7 @@ export function sharedItemFor(
   items: readonly OwnedSharedItem[],
   source: RegistryItemSource,
 ): OwnedSharedItem | undefined {
+  if (source.kind === 'tool') return undefined;
   const path = source.kind === 'skill' && isPath(source.skill);
   return items.find(item =>
     source.kind === 'mcp'

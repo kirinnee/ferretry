@@ -10,7 +10,7 @@ import { createRoot } from 'react-dom/client';
 import { RegistrySurface } from '../../../../app/features/registries/registries-surface.tsx';
 import { daemonConnection } from '../../../../app/lib/machine.ts';
 import type { RegistryClient } from '../../../../app/lib/registry-client.ts';
-import { ownedRegistry } from '../../../unit/app/support/registry-views.ts';
+import { DIGEST, ownedRegistry } from '../../../unit/app/support/registry-views.ts';
 
 const params = new URLSearchParams(window.location.search);
 document.documentElement.dataset.theme = params.get('theme') ?? 'studio-light';
@@ -28,9 +28,11 @@ const items = (['skill', 'mcp', 'tool'] as const).map(
         name: `${kind}-tools`,
         sourceState: 'unchanged',
         source:
-          kind === 'mcp'
-            ? { kind: 'mcp', id: 'test-mcp', name: 'mcp-tools' }
-            : { kind: 'skill', path: `/skills/${kind}-tools/SKILL.md` },
+          kind === 'tool'
+            ? { kind: 'tool', name: 'tool-tools', digest: DIGEST }
+            : kind === 'mcp'
+              ? { kind: 'mcp', id: 'test-mcp', name: 'mcp-tools' }
+              : { kind: 'skill', path: `/skills/${kind}-tools/SKILL.md` },
       },
     ).items[0]!,
 );
