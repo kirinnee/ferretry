@@ -1,7 +1,8 @@
 /**
  * RUNNING A FERRET ON A LINKED MACHINE, AS THE KERNEL DOES IT (FT-24 part b). The Tail host asks by names; here consent is
  * read again, a private home is made, the harness's half builds the launch into it and the tmux half starts it in the
- * folder this machine resolved itself. A home holds the instructions: it goes when its ferret is gone.
+ * folder this machine resolved itself. A home holds the instructions: when its ferret is gone, only the conversation
+ * stays in it.
  */
 import type { LinkedFerrets, LinkedStart } from '../../../contract/bus/index.ts';
 import type { LinkAllowedFolder, LinkedLaunchHalf, LinkedPanes, LinkedStarted } from '../../../contract/host-link.ts';
@@ -30,10 +31,11 @@ export const socketRefusal = (socketPath: string): string | undefined =>
 
 /** The ferrets' private homes, each named by its ferret. */
 export interface LinkedHomes {
-  /** An empty `0700` folder for this ferret, whatever was there before. */
-  readonly make: (ferret: string) => Promise<string>;
+  /** This ferret's `0700` folder, holding nothing but what `keep` names from an earlier launch. */
+  readonly make: (ferret: string, keep: readonly string[]) => Promise<string>;
   readonly write: (home: string, name: string, text: string) => Promise<void>;
-  readonly remove: (ferret: string) => Promise<void>;
+  /** Removes everything in this ferret's folder that `keep` does not name. */
+  readonly clear: (ferret: string, keep: readonly string[]) => Promise<void>;
   /** The ferrets that have a home. */
   readonly list: () => Promise<readonly string[]>;
 }
@@ -55,9 +57,10 @@ export interface LinkedRunning extends LinkedFerrets {
 }
 
 export function createLinkedFerrets(ports: LinkedFerretsPorts): LinkedRunning {
-  /** The home is extra: failing to remove one is said, and the next start of the host tries again. */
+  const kept = ports.launches.flatMap(half => half.keeps);
+  /** Clearing is extra: a failure is said, and the next start of the host tries again. */
   const clear = async (ferret: string): Promise<void> => {
-    await ports.homes.remove(ferret).catch(() => ports.say(`the home of ferret ${ferret} could not be removed`));
+    await ports.homes.clear(ferret, kept).catch(() => ports.say(`the home of ferret ${ferret} could not be cleared`));
   };
 
   /** Consent once more, here, where the path comes from: the folder, the harness and whether unattended ones are allowed. */
@@ -80,7 +83,7 @@ export function createLinkedFerrets(ports: LinkedFerretsPorts): LinkedRunning {
     // Up to the panes nothing runs, so every failure here is certain.
     let pane: Parameters<LinkedPanes['start']>[0];
     try {
-      const home = await ports.homes.make(asked.ferret);
+      const home = await ports.homes.make(asked.ferret, kept);
       const built = await half.build({
         home,
         cwd: folder.path,

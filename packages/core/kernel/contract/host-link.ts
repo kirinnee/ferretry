@@ -140,5 +140,7 @@ export type LinkedLaunch =
 
 export interface LinkedLaunchHalf {
   readonly harness: string;
+  /** The names in a home that hold the conversation: all that is left of a home once its ferret is gone, for a resume. */
+  readonly keeps: readonly string[];
   readonly build: (input: LinkedLaunchInput) => Promise<LinkedLaunch>;
 }

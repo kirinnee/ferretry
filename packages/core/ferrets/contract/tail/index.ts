@@ -21,3 +21,4 @@ export * from './unified.ts';
 export type FerretTailImplementation = TailImplementation<Translator<unknown>> & {
   readonly channels?: readonly ChannelKind[];
 };
+export { HOST_START_GRAMMAR } from './start-wire.ts';

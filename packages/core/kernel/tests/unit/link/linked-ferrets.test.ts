@@ -20,6 +20,10 @@ const asked = (more: Partial<LinkedStart> = {}): LinkedStart => ({
   ...more,
 });
 
+/** How many homes still hold something of a launch. */
+const held = (homes: ReadonlyMap<string, ReadonlyMap<string, string>>): number =>
+  [...homes.values()].filter(files => [...files.keys()].some(name => name !== 'projects')).length;
+
 function machine() {
   const did: string[] = [];
   const homes = new Map<string, Map<string, string>>();
@@ -40,6 +44,7 @@ function machine() {
     launches: [
       {
         harness: 'claude-code',
+        keeps: ['projects'],
         build: async input => {
           state.input = input;
           await input.write('memory.md', input.instructions);
@@ -65,14 +70,16 @@ function machine() {
       alive: async ferret => running.has(ferret),
     },
     homes: {
-      make: async ferret => {
-        homes.set(`/state/homes/${ferret}`, new Map());
-        return `/state/homes/${ferret}`;
+      make: async (ferret, keep) => {
+        const path = `/state/homes/${ferret}`;
+        homes.set(path, new Map([...(homes.get(path) ?? [])].filter(([name]) => keep.includes(name))));
+        return path;
       },
       write: async (home, name, text) => void homes.get(home)?.set(name, text),
-      remove: async ferret => {
+      clear: async (ferret, keep) => {
         if (state.removeFails) throw new Error('busy');
-        homes.delete(`/state/homes/${ferret}`);
+        const home = homes.get(`/state/homes/${ferret}`);
+        for (const name of home?.keys() ?? []) if (!keep.includes(name)) home?.delete(name);
       },
       list: async () => [...homes.keys()].map(path => path.slice(path.lastIndexOf('/') + 1)),
     },
@@ -167,13 +174,24 @@ describe('starting a ferret on a linked machine', () => {
     Object.assign(state, state_);
     expect((await ferrets.start(asked(more))).failed).toContain(why);
     expect(did).toEqual([]);
-    expect(homes.size).toBe(0);
+    expect(held(homes)).toBe(0);
   });
 
   test('takes an auto ferret where auto was allowed', async () => {
     const { ferrets, state } = machine();
     state.folder = { ...FOLDER, auto: true };
     expect(await ferrets.start(asked({ mode: 'auto' }))).toEqual({});
+  });
+
+  test('a resume finds the conversation of the launch before, and nothing else of it', async () => {
+    const { ferrets, homes } = machine();
+    await ferrets.start(asked());
+    homes.get('/state/homes/f1')?.set('projects', 'the conversation');
+    homes.get('/state/homes/f1')?.set('settings.json', '{}');
+    await ferrets.stop('f1', 'now');
+    expect([...(homes.get('/state/homes/f1')?.keys() ?? [])]).toEqual(['projects']);
+    await ferrets.start(asked({ conversation: { kind: 'resume', id: asked().conversation.id } }));
+    expect([...(homes.get('/state/homes/f1')?.keys() ?? [])]).toEqual(['projects', 'memory.md']);
   });
 
   test.each([
@@ -184,14 +202,14 @@ describe('starting a ferret on a linked machine', () => {
     const { ferrets, state, homes } = machine();
     Object.assign(state, state_);
     expect((await ferrets.start(asked())).failed).toContain(why);
-    expect(homes.size).toBe(0);
+    expect(held(homes)).toBe(0);
   });
 
   test('cannot tell when the panes throw: the home stays, and nothing is said to have failed', async () => {
     const { ferrets, state, homes } = machine();
     state.startThrows = true;
     await expect(ferrets.start(asked())).rejects.toThrow('tmux went away');
-    expect(homes.size).toBe(1);
+    expect(held(homes)).toBe(1);
   });
 });
 
@@ -201,10 +219,10 @@ describe('the homes go with their ferrets', () => {
     await ferrets.start(asked());
     state.stuck = true;
     expect(await ferrets.stop('f1', 'now')).toBe(false);
-    expect(homes.size).toBe(1);
+    expect(held(homes)).toBe(1);
     state.stuck = false;
     expect(await ferrets.stop('f1', 'polite')).toBe(true);
-    expect(homes.size).toBe(0);
+    expect(held(homes)).toBe(0);
   });
 
   test('one found gone loses its home; at the start of the host, only the homes with nothing running go', async () => {
@@ -214,10 +232,10 @@ describe('the homes go with their ferrets', () => {
     expect(await ferrets.alive('f1')).toBe(true);
     running.delete('f1');
     await ferrets.sweep();
-    expect([...homes.keys()]).toEqual(['/state/homes/f2']);
+    expect([...homes].filter(([, files]) => files.size > 0).map(([path]) => path)).toEqual(['/state/homes/f2']);
     running.delete('f2');
     expect(await ferrets.alive('f2')).toBe(false);
-    expect(homes.size).toBe(0);
+    expect(held(homes)).toBe(0);
   });
 
   test('a home that cannot be removed is said, and changes no answer', async () => {
@@ -225,6 +243,6 @@ describe('the homes go with their ferrets', () => {
     await ferrets.start(asked());
     state.removeFails = true;
     expect(await ferrets.stop('f1', 'now')).toBe(true);
-    expect(did.at(-1)).toBe('say the home of ferret f1 could not be removed');
+    expect(did.at(-1)).toBe('say the home of ferret f1 could not be cleared');
   });
 });

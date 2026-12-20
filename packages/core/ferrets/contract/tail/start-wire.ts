@@ -18,6 +18,13 @@ const PLUGIN = /^[a-z][a-z0-9-]{0,63}$/u;
 /** The most of the instructions, and of the first prompt, in one start. Both go to a file or the pane, never to argv. */
 const HOST_START_TEXT_MAX = 256 * 1024;
 
+/** What a value that reaches a command line may hold, for the host to check once more where the line is built. */
+export const HOST_START_GRAMMAR = {
+  model: MODEL,
+  effort: EFFORT,
+  conversation: /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu,
+} as const;
+
 const Text = z
   .string()
   .max(HOST_START_TEXT_MAX)
