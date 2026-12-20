@@ -826,6 +826,7 @@ post-handshake daemon decision.
 | `4401` | claim rejected: fingerprint mismatch or bad signature                                           |
 | `4402` | claim deadline expired                                                                          |
 | `4403` | the daemon refused the client's device proof — unknown, idle-expired, revoked or bad signature  |
+| `4406` | a link (§18) whose host this daemon remembers revoking                                          |
 | `4404` | no daemon holds this rendezvous                                                                 |
 | `4408` | heartbeat timeout                                                                               |
 | `4409` | a daemon already holds this rendezvous (and the claim did not carry its handover token)         |
@@ -4351,10 +4352,16 @@ renew = "ferretry-host-link-renew-v1" ‖ 0x00 ‖ TH ‖ LP(nonce)
 Each field enters as its base64url text, as in §6. One label per act, so a link proof can never be read as a device, member or pairing
 proof, or the reverse; `TH` binds the session, so a captured proof verifies for no other.
 
-An unknown `linkId`, a revoked or expired host, a mode that is off, a daemon with no link service, a link service that declines and a
-proof that does not verify are **one refusal**: the session ends with `4403` sealed inside the channel and the carrier closes `4440`, as any
-ended session does, so a caller cannot tell them apart.
-An accepted link is answered, inside the channel:
+An expired host, a mode that is off, a daemon with no link service, a link service that declines, a proof that does not verify
+and a list of hosts that cannot be read are **one refusal**: the session ends with `4403` sealed inside the channel and the
+carrier closes `4440`, as any ended session does, so a caller cannot tell them apart.
+
+**Revoked is told apart, and only revoked.** A live link whose host is revoked, and a `linkId` the daemon remembers revoking
+(the newest 256, saved in the same write as the list of hosts), end with `4406`, sealed the same way. A Tail host stops its
+ferrets on that code and on no other: a setting switched off, a daemon rolled back to a version with no link service, a
+lost or older list of hosts and an id the daemon does not know all say `4403`, and must not end anyone's work. A host that
+sees `4406` twice, ten minutes apart, with no accepted link between, stops them. A daemon from before this code says `4403`
+to a revoked host, and its ferrets keep running there until `fyd tails deny --stop` is typed on that machine.
 
 ```json
 { "t": "link-opened", "protocol": "ferretry-relay/2", "accessExpiresAt": "<ISO-8601 instant>" }
