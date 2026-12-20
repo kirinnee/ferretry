@@ -355,8 +355,7 @@ be unlocked and to permit the helper's access already.
 absence. A positively absent service permits a file key. On Linux, neither session-bus variable in the daemon's
 environment also means no session bus for this integration. A bus present without gjs permits file birth only while
 there are no existing sealed documents; `fy doctor` says “key: file beside the store - install gjs to use the Secret Service”.
-A verified `printenv` probe checks just those two names when gjs is missing. A reachable bus whose installed service
-fails to answer is unavailable, never absent.
+A reachable bus whose installed service fails to answer is unavailable, never absent.
 
 **Where a key is born is where it stays.** An existing file key keeps working if a keychain appears later. A keychain
 key is never moved into a file. All Vault and plugin document writes share one in-process first-use lock, and backing

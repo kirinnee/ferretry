@@ -1,4 +1,4 @@
-import { keychainDidNotAnswer, type KeyLocation, type KeychainLookup, type VaultKeySource } from './key-source.ts';
+import { keychainDidNotAnswer, type KeyLocation, type KeychainLookup } from './key-source.ts';
 import { SecretStoreError } from './types.ts';
 
 /** The state files placement reads: the key file (it also writes it) and the vault, to tell a new store from a damaged one. */

@@ -46,7 +46,6 @@ describe('XX the user-manager environment', () => {
     for (const program of [
       '/usr/bin/gjs',
       '/nix/store/x-gjs/bin/gjs',
-      '/usr/bin/printenv',
       '/usr/bin/security',
       'systemctl',
       '/usr/bin/systemctl',

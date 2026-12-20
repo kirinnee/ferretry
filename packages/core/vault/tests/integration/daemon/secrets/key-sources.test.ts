@@ -135,17 +135,11 @@ describe('finding the keychain', () => {
     expect(linux.kind).toBe('usable');
     if (linux.kind === 'usable') expect(linux.source.location).toBe('secret-service');
   });
-  test('no bus is absent; a desktop without gjs carries the installation rule', async () => {
-    const probe = { '/usr/bin/printenv': bound('/usr/bin/printenv') };
-    expect(await finder({ present: probe, answer: () => ({ exitCode: 1 }) })()).toMatchObject({
+  test('a missing Linux helper carries the installation rule; existing documents are guarded by placement', async () => {
+    expect(await finder({ present: {} })()).toMatchObject({
       kind: 'absent',
-      reason: 'no session bus in the daemon environment',
+      reason: 'install gjs to use the Secret Service',
     });
-    expect(
-      await finder({ present: probe, answer: () => ({ exitCode: 0, stdout: 'unix:path=/run/user/1000/bus' }) })(),
-    ).toMatchObject({ kind: 'absent', reason: 'install gjs to use the Secret Service' });
-    expect(await finder({ present: {} })()).toMatchObject({ kind: 'unavailable' });
-    expect(await finder({ present: probe, answer: () => ({ exitCode: 2 }) })()).toMatchObject({ kind: 'unavailable' });
   });
   test('a service positively absent is cached; failures are never cached as absence', async () => {
     let at = 0;

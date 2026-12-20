@@ -6,7 +6,6 @@ import { SecretServiceKeySource } from './secret-service-key-source.ts';
 
 const MACOS_PROGRAMS = ['/usr/bin/security'] as const;
 const LINUX_PROGRAMS = ['/usr/bin/gjs', '/run/current-system/sw/bin/gjs', '/usr/local/bin/gjs'] as const;
-const ENV_PROGRAMS = ['/usr/bin/printenv', '/run/current-system/sw/bin/printenv'] as const;
 const ASK_TIMEOUT = seconds(10);
 export const NO_KEYCHAIN_FOR_MS = 5 * 60_000;
 
@@ -52,21 +51,7 @@ export function keychainFinder(deps: {
       } else {
         const linux = await bound(deps.paths, LINUX_PROGRAMS);
         if (linux === undefined) {
-          const probe = await bound(deps.paths, ENV_PROGRAMS);
-          if (probe === undefined)
-            return {
-              kind: 'unavailable',
-              sentence: "can't open: the session bus could not be checked. Nothing was changed",
-            };
-          const env = await commandOver(probe)(
-            probe.program,
-            ['DBUS_SESSION_BUS_ADDRESS', 'XDG_RUNTIME_DIR'],
-            undefined,
-          );
-          if (env.stderr !== '' || (env.exitCode !== 0 && env.exitCode !== 1)) throw new Error('bus probe refused');
-          return env.stdout.trim() === ''
-            ? { kind: 'absent', reason: 'no session bus in the daemon environment' }
-            : { kind: 'absent', reason: 'install gjs to use the Secret Service' };
+          return { kind: 'absent', reason: 'install gjs to use the Secret Service' };
         }
         const secretService = new SecretServiceKeySource(linux.program, deps.daemonId, commandOver(linux));
         if (!(await secretService.available()))

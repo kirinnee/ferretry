@@ -64,7 +64,7 @@ function binder(verifies: () => boolean = () => true) {
   const asked: string[] = [];
   const bindProgram = async (path: string): Promise<Bound> => {
     // The vault key looks for a keychain program through this same port; that is not a secret's program.
-    if (!/^\/(usr|run|opt)\/.*\/(security|secret-tool)$/u.test(path)) asked.push(path);
+    if (!/^\/(usr|run|opt)\/.*\/(security|gjs)$/u.test(path)) asked.push(path);
     return path.startsWith('/nix/store/')
       ? ({ program: path, verify: async () => verifies() } as unknown as Bound)
       : undefined;

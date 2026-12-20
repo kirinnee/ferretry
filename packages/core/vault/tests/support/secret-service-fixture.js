@@ -49,7 +49,7 @@ Gio.bus_own_name(
         get Locked() {
           return mode === 'locked';
         },
-        GetSecret: () => [[session, [], Array.from(imports.byteArray.fromString(kept || '')), 'text/plain']],
+        GetSecret: () => [session, [], Array.from(imports.byteArray.fromString(kept || '')), 'text/plain'],
       },
     );
     exportAt(
