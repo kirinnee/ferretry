@@ -135,6 +135,12 @@ describe('passwordrules', () => {
     should(generatePassword({ style: 'pin', maxlength: 8 }).value).match(/^\d{8}$/u);
   });
 
+  it('should refuse more required kinds than the field can hold', () => {
+    const nine =
+      'required: [a]; required: [b]; required: [c]; required: [d]; required: [e]; required: [f]; required: [g]; required: [h]; required: [i]; maxlength: 8';
+    should(() => generatePassword({ style: 'random', rules: nine })).throw(/fewer characters than the kinds/u);
+  });
+
   it('should refuse a site whose field takes fewer than 8 characters, before anything is made', () => {
     for (const style of ['random', 'words', 'pin'] as const)
       should(() => generatePassword({ style, maxlength: 7 })).throw(GeneratorRefused);
