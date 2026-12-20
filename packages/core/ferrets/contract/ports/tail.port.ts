@@ -1,4 +1,5 @@
 import type { TailEvent, TailFeed, TailRecord } from '../tail/feed.ts';
+import type { TailBefore, TailOlderResult, TailPageView, TailRecordView } from '../tail/older.ts';
 import type { FerretId } from '../ids.ts';
 import type { TailDelivery } from '../tail/delivery.ts';
 
@@ -23,6 +24,19 @@ export interface TailApi {
   readonly tailFeed?: TailFeed;
   /** Additive (FT-7b): the synchronous view of one ferret's tail, or `undefined` when it has none. Absent until the mirror is wired. */
   readonly tailView?: (ferret: FerretId) => FerretTailView | undefined;
+  /**
+   * Additive (FT-25, old rows): the newest `max` (1 to 50) records BEFORE a version, oldest first, read from the Tail's log, so it
+   * reaches past the window and answers for a ferret that has no tail attached any more (an ended one). No version: the newest.
+   * Never an empty page for a log that did not answer: a failure comes back with its word and its sentence. Absent until the
+   * daemon has wired its mirror.
+   */
+  readonly tailPage?: (
+    ferret: FerretId,
+    before: TailBefore | undefined,
+    max: number,
+  ) => Promise<TailOlderResult<TailPageView>>;
+  /** Additive (FT-25): one record whole by id, from the log; the stored words, which may be a cut text (it says so). */
+  readonly tailRecord?: (ferret: FerretId, recordId: string) => Promise<TailOlderResult<TailRecordView>>;
   /**
    * Additive (FT-A2c): the Mailbox gives Ferrets the way to put one tail attempt on a channel (the MCP server's push, the
    * pane). The latest one stands until its returned function is called. Absent until the daemon has wired the Tail host's send.

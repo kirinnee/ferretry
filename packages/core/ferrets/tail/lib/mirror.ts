@@ -31,7 +31,17 @@
 import type { Cancel, Clock } from '@ferretry/kernel/contract';
 import type { BusError, BusPeer, BusRequestId, BusResult } from '@ferretry/kernel/contract/bus';
 import { milliseconds } from '@ferretry/std';
-import type { FerretTailView, RegisterSnapshot, TailFeed, TailRecord, Versioned } from '../../contract/index.ts';
+import type {
+  FerretTailView,
+  RegisterSnapshot,
+  TailFeed,
+  TailBefore,
+  TailOlderResult,
+  TailPageView,
+  TailRecord,
+  TailRecordView,
+  Versioned,
+} from '../../contract/index.ts';
 import { parseSavedRegisters } from '../../daemon/lib/tail/registers.ts';
 import {
   DetachReplySchema,
@@ -43,6 +53,7 @@ import {
   fromWire,
 } from './api.ts';
 import { createTailFeed } from './feed.ts';
+import { olderFailure, olderOf } from './older.ts';
 import { type TailWindow, type WindowLimits, WINDOW_LIMITS, createTailWindow } from './window.ts';
 import { z } from 'zod';
 
@@ -61,12 +72,16 @@ export const CATCH_UP_RETRY_MS = 1_000;
 const RETRY_CAP_MS = 30_000;
 /** A resume names every tail, and the host reads each one's head: far more than the bus's 2 s default. */
 const RESUME_DEADLINE_MS = 15_000;
+/** How long a read of old rows waits for the host: past it the person is told, once, and may ask again. Never retried here. */
+export const OLDER_DEADLINE_MS = 5_000;
 
 export interface TailMirrorDeps {
   /** A request id nobody has used on this bus: every call here is `none`, and a repeated id would be answered from memory. */
   readonly newId: () => BusRequestId;
   readonly clock: Pick<Clock, 'after'>;
   readonly window?: WindowLimits;
+  /** Whether a ferret's log is on this machine's host (default: yes). A ferret placed on a linked machine keeps its log there. */
+  readonly onThisMachine?: (ferret: string) => boolean;
   /** A ferret's registers changed (or were first learned on a return). */
   readonly onRegisters?: (ferret: string, registers: RegisterSnapshot) => void;
   /** The file was read through its final EOF and the followed log answered empty. The consumer also proves process exit. */
@@ -89,6 +104,14 @@ export interface TailMirror {
   attach(ferret: string, harness: string, file: string): Promise<HeadWire | null | undefined>;
   detach(ferret: string): Promise<void>;
   registers(ferret: string): RegisterSnapshot | undefined;
+  /**
+   * The newest `max` records before a version (`undefined`: the newest), oldest first, from the host's LOG: it needs no tail, so
+   * a ferret that ended answers like a live one. One request with a deadline, never retried: a host that is down, busy or whose log
+   * would not answer comes back as a failure with a sentence, never as an empty page.
+   */
+  page(ferret: string, before: TailBefore | undefined, max: number): Promise<TailOlderResult<TailPageView>>;
+  /** One record whole by id, from the host's log, under the same rules as {@link TailMirror.page}. */
+  record(ferret: string, recordId: string): Promise<TailOlderResult<TailRecordView>>;
   linked(): boolean;
   /** Retained state counts for lifecycle diagnostics; no transcript content. */
   retained(): { following: number; detached: number; parked: number; lanes: number };
@@ -135,6 +158,16 @@ interface Followed {
 
 const EventShape = z.object({ ferretId: z.string(), registers: z.string() });
 const ReadShape = z.object({ records: z.array(WireRecordSchema), gapBefore: z.boolean() });
+const HeadShape = z.object({ epoch: z.number().int().nonnegative(), seq: z.number().int().nonnegative() });
+const PageShape = z.object({
+  records: z.array(WireRecordSchema),
+  below: z.enum(['more', 'start', 'gone']),
+  head: HeadShape.nullable(),
+});
+const RecordShape = z.object({
+  record: WireRecordSchema.nullable(),
+  shortened: z.object({ length: z.number().int().nonnegative() }).optional(),
+});
 
 const newer = (a: HeadWire, b: HeadWire | undefined): boolean =>
   b === undefined || a.epoch > b.epoch || (a.epoch === b.epoch && a.seq > b.seq);
@@ -299,9 +332,10 @@ export function createTailMirror(deps: TailMirrorDeps): TailMirror {
     body: TailsApi['methods'][K]['request'],
     deadlineMs?: number,
     wanted: () => boolean = () => true,
+    tries: number = RPC_TRIES,
   ): Promise<BusResult<TailsApi['methods'][K]['response']>> => {
     let answer: BusResult<TailsApi['methods'][K]['response']> = closedAnswer;
-    for (let attempt = 0; attempt < RPC_TRIES; attempt += 1) {
+    for (let attempt = 0; attempt < tries; attempt += 1) {
       if (current !== link || !wanted()) return closedAnswer;
       await slot();
       // The wait for a free place can be long: the link may be another one by now, or the request no longer wanted.
@@ -320,7 +354,7 @@ export function createTailMirror(deps: TailMirrorDeps): TailMirror {
         release();
       }
       if (answer.ok || !mayPass(answer.error)) return answer;
-      if (attempt < RPC_TRIES - 1) await pause(Math.min(4_000, RPC_PAUSE_MS * 2 ** attempt));
+      if (attempt < tries - 1) await pause(Math.min(4_000, RPC_PAUSE_MS * 2 ** attempt));
     }
     return answer;
   };
@@ -767,6 +801,45 @@ export function createTailMirror(deps: TailMirrorDeps): TailMirror {
       retireGone();
     },
     registers: ferret => ferrets.get(ferret)?.registers,
+    page: async (ferret, before, max) => {
+      if (deps.onThisMachine?.(ferret) === false) return olderFailure('not-on-this-machine');
+      const link = current;
+      if (link === undefined) return olderFailure('host-down');
+      const answer = await rpc(
+        link,
+        'tails.page',
+        { ferretId: ferret, before: before ?? null, max },
+        OLDER_DEADLINE_MS,
+        undefined,
+        1,
+      );
+      if (!answer.ok) return olderOf(answer.error);
+      const parsed = PageShape.safeParse(answer.value);
+      if (!parsed.success) return olderFailure('host-refused');
+      const { records, below, head } = parsed.data;
+      return {
+        ok: true,
+        value: {
+          records: records.map(fromWire),
+          below,
+          head: head === null ? null : { epoch: head.epoch, seq: head.seq },
+        },
+      };
+    },
+    record: async (ferret, recordId) => {
+      if (deps.onThisMachine?.(ferret) === false) return olderFailure('not-on-this-machine');
+      const link = current;
+      if (link === undefined) return olderFailure('host-down');
+      const answer = await rpc(link, 'tails.record', { ferretId: ferret, recordId }, OLDER_DEADLINE_MS, undefined, 1);
+      if (!answer.ok) return olderOf(answer.error);
+      const parsed = RecordShape.safeParse(answer.value);
+      if (!parsed.success) return olderFailure('host-refused');
+      const { record, shortened } = parsed.data;
+      return {
+        ok: true,
+        value: { record: record === null ? null : fromWire(record), ...(shortened === undefined ? {} : { shortened }) },
+      };
+    },
     linked: () => current !== undefined,
     retained: () => ({ following: ferrets.size, detached: gone.size, parked: parked.size, lanes: lanes.size }),
   };

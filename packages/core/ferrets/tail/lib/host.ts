@@ -36,7 +36,9 @@ import {
   type HeadWire,
   LOOK_MAX_AGE_MS,
   LookSchema,
+  PageSchema,
   ReadSchema,
+  RecordRequestSchema,
   type RegistersWire,
   type ResumeWire,
   type TailHandler,
@@ -339,6 +341,19 @@ export function createTailHost(deps: TailHostDeps): TailHost {
       announce(body.ferretId, tail);
       void sync.refresh(body.ferretId);
       return { ok: true, value: null };
+    }),
+    // The rows before a version, read from the log alone: it needs no tail, so an ended ferret answers as a live one does.
+    'tails.page': handle(PageSchema, async body => {
+      if (!masksReady()) return refused('masks-unavailable');
+      const page = await sync.page(body.ferretId, body.before ?? undefined, body.max);
+      if (page === 'unknown-row') return refused('unknown-row');
+      return page === undefined ? refused('log-unreadable') : { ok: true, value: page };
+    }),
+    'tails.record': handle(RecordRequestSchema, async body => {
+      if (!masksReady()) return refused('masks-unavailable');
+      const found = await sync.record(body.ferretId, body.recordId);
+      if (found === 'too-large') return refused('record-too-large');
+      return found === undefined ? refused('log-unreadable') : { ok: true, value: found };
     }),
     'tails.read': handle(ReadSchema, async body => {
       if (!masksReady()) return refused('masks-unavailable');
