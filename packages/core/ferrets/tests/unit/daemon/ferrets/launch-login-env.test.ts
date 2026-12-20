@@ -436,6 +436,17 @@ describe('a ferret launch carries its login’s environment', () => {
     expect(f.programs).toEqual(['']);
   });
 
+  test('a harness whose discovery throws names an empty program too, and the launch still reaches the Vault', async () => {
+    const f = fixture({ loginEnv: env({ TOKEN: '${secret:API_KEY}' }) });
+    f.harness.discover = (async () => {
+      throw new Error('probe failed');
+    }) as unknown as typeof f.harness.discover;
+
+    await f.service.start({ folder: '/work', harness: 'claude-code', login: 'gw', by: 'owner' }, PERSON_ORIGIN);
+
+    expect(f.programs).toEqual(['']);
+  });
+
   test('the port is asked with the ferret’s own harness, so a codex ferret gets the codex half', async () => {
     const seen: string[] = [];
     const f = fixture({
