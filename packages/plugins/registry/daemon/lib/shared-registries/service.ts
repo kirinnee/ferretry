@@ -260,19 +260,35 @@ export type PluginAuthorization = (id: string, digest: string) => void;
 const holdsPlugin = (item: SharedRegistryItem): boolean =>
   (item.kind === 'plugin' || item.kind === 'tool') && item.package.parts.some(part => part.kind === 'plugin');
 
-function authorizePlugin(item: SharedRegistryItem, id: string, digest: string, authorize?: PluginAuthorization): void {
-  if (!holdsPlugin(item)) return;
-  if (authorize === undefined)
-    throw new RegistryRefusal(
-      'source_refused',
-      'Publishing or exporting a plugin requires a fresh passkey confirmation.',
-    );
-  authorize(id, digest);
-}
-
 export class SharedRegistryService {
   #queue: Promise<unknown> = Promise.resolve();
   readonly #ledger: UndoLedger;
+  readonly #codeReviews = new Map<string, { readonly id: string; readonly until: number }>();
+
+  #authorizePlugin(item: SharedRegistryItem, binding: string, digest: string, authorize?: PluginAuthorization): void {
+    if (!holdsPlugin(item)) return;
+    if (authorize === undefined)
+      throw new RegistryRefusal(
+        'source_refused',
+        'Publishing or exporting a plugin requires a fresh passkey confirmation.',
+      );
+    const now = this.deps.now();
+    for (const [key, review] of this.#codeReviews) if (review.until <= now) this.#codeReviews.delete(key);
+    const key = JSON.stringify([binding, digest]);
+    let review = this.#codeReviews.get(key);
+    if (review === undefined) {
+      if (this.#codeReviews.size >= 128) this.#codeReviews.delete(this.#codeReviews.keys().next().value!);
+      const bytes = this.deps.crypto.randomBytes(12);
+      review = {
+        id: 'pcp_' + Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join(''),
+        until: now + 120_000,
+      };
+      this.#codeReviews.set(key, review);
+    }
+    // The request has just been re-read and digest-bound. Hold its exact operation while the owner proves it.
+    authorize(review.id, digest);
+    this.#codeReviews.delete(key);
+  }
 
   constructor(private readonly deps: SharedRegistryDeps) {
     this.#ledger = new UndoLedger(deps.crypto);
@@ -603,9 +619,9 @@ export class SharedRegistryService {
         return await this.#published(next, identity, findRegistry(next, registryId), prepared.existing.itemId);
       }
       await this.#bind(identity, prepared, request.digest);
-      authorizePlugin(
+      this.#authorizePlugin(
         freezeItem(this.#input(identity, registry.id, prepared, NORMALISED_ITEM_ID, 1)),
-        prepared.name,
+        `add:${registryId}:${prepared.name}`,
         request.digest,
         authorize,
       );
@@ -642,7 +658,12 @@ export class SharedRegistryService {
       const item = findItem(document, itemId);
       const next = await this.#listExisting(document, registry.id, item, version);
       const stored = this.#versionOfItem(item, version);
-      authorizePlugin(await this.#sharedCopy(item, stored), itemId, stored.contentDigest, authorize);
+      this.#authorizePlugin(
+        await this.#sharedCopy(item, stored),
+        `list:${registryId}:${itemId}`,
+        stored.contentDigest,
+        authorize,
+      );
       await this.#commit(next);
       return await this.#published(next, identity, findRegistry(next, registryId), itemId);
     });
@@ -971,7 +992,12 @@ export class SharedRegistryService {
       const document = await this.#writable();
       const item = findItem(document, itemId);
       const target = this.#versionOfItem(item, request.version);
-      authorizePlugin(await this.#sharedCopy(item, target), itemId, target.contentDigest, authorize);
+      this.#authorizePlugin(
+        await this.#sharedCopy(item, target),
+        `current:${itemId}:${request.from}:${request.version}`,
+        target.contentDigest,
+        authorize,
+      );
       const next = withCurrentVersion(document, itemId, request.version, request.from, instant(this.deps.now()));
       await this.#commit(next);
       const stored = itemOf(next, itemId);
@@ -1027,9 +1053,9 @@ export class SharedRegistryService {
     const { item } = listed;
     const prepared = candidate ?? (await this.#prepare(listed));
     await this.#bind(identity, prepared, digest);
-    authorizePlugin(
+    this.#authorizePlugin(
       freezeItem(this.#input(identity, NORMALISED_REGISTRY_ID, prepared, item.itemId, prepared.version)),
-      item.itemId,
+      `publish:${item.itemId}`,
       digest,
       authorize,
     );
@@ -1132,9 +1158,9 @@ export class SharedRegistryService {
       };
       const bytes = await this.deps.crypto.sha256(new TextEncoder().encode(JSON.stringify(preview)));
       const digest = `sha256:${Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('')}`;
-      authorizePlugin(plugins[0]!, registryId, digest, authorize);
+      this.#authorizePlugin(plugins[0]!, `export:${registryId}`, digest, authorize);
     }
-    const signed = await this.#signedManifest(document, identity, registry);
+    const signed = await this.#signedManifest(document, identity, registry, chosen);
     const parsed = SharedRegistryFileSchema.safeParse({
       format: SHARED_REGISTRY_FILE_FORMAT,
       version: 1,
@@ -1263,15 +1289,17 @@ export class SharedRegistryService {
     document: RegistryDocument,
     identity: RegistrySigningIdentity,
     registry: StoredRegistry,
+    chosen?: ReadonlySet<string>,
   ): Promise<SignedRegistryManifest> {
-    for (const entry of liveEntries(registry)) {
+    const live = liveEntries(registry).filter(entry => chosen === undefined || chosen.has(entry.itemId));
+    for (const entry of live) {
       const item = itemOf(document, entry.itemId);
       if (item.kind === 'tool' || item.kind === 'plugin') {
         const frozen = await this.#frozen(registry.id, item, currentVersion(item));
         if (frozen.kind === 'tool' || frozen.kind === 'plugin') await this.#checkTool(frozen);
       }
     }
-    const entries: SharedRegistryManifestEntry[] = liveEntries(registry).map(entry => {
+    const entries: SharedRegistryManifestEntry[] = live.map(entry => {
       const item = itemOf(document, entry.itemId);
       const version = currentVersion(item);
       const binding = bindingOf(version, registry.id);
@@ -1300,7 +1328,9 @@ export class SharedRegistryService {
       issuedAt: registry.issuedAt,
       items: entries,
       withdrawn: registry.entries.flatMap(entry =>
-        entry.withdrawnAt === undefined ? [] : [{ itemId: entry.itemId, at: entry.withdrawnAt }],
+        entry.withdrawnAt === undefined || (chosen !== undefined && !chosen.has(entry.itemId))
+          ? []
+          : [{ itemId: entry.itemId, at: entry.withdrawnAt }],
       ),
     });
     if (!signed.ok) throw new RegistryRefusal('export_failed', signed.reason);

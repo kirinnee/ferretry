@@ -62,6 +62,11 @@ test('provider refusal, identity and payload facts are checked before any plugin
   ).rejects.toThrow('no publishing identity');
   source.provider.source = async () => ({ ...original, summary: ['ghp', 'FAKE'.repeat(12)].join('_') });
   await expect(readPluginSource(deps, 'standup')).rejects.toThrow('remove credentials');
+  source.provider.source = async () => ({
+    ...original,
+    part: { ...original.part, payload: { filename: ['ghp', 'FAKE'.repeat(12)].join('_') } },
+  });
+  await expect(readPluginSource(deps, 'standup')).rejects.toThrow('remove credentials');
   source.provider.source = async () => original;
   const registry = await subject.service.create({ name: 'Team' });
   const preview = await subject.service.previewItem(registry.id, { source: { kind: 'plugin', plugin: 'standup' } });
@@ -95,6 +100,79 @@ test('plugin publication refuses without a fresh owner authorization before writ
     'fresh passkey',
   );
   expect((await subject.service.list()).registries[0]?.items).toEqual([]);
+});
+
+test('the held code review binds its operation and digest, survives a proof retry, expires, and is spent after success', async () => {
+  const source = sourceProvider();
+  const subject = await rig({ parts: () => source.provider });
+  const registry = await subject.service.create({ name: 'Team' });
+  const other = await subject.service.create({ name: 'Other' });
+  const input = { source: { kind: 'plugin' as const, plugin: 'standup' } };
+  let preview = await subject.service.previewItem(registry.id, input);
+  const held: string[] = [];
+  const wait = (id: string) => {
+    held.push(id);
+    throw new Error('waiting for proof');
+  };
+  const attempt = async (registryId = registry.id) => {
+    await expect(subject.service.addItem(registryId, { ...input, digest: preview.digest }, wait)).rejects.toThrow(
+      'waiting for proof',
+    );
+  };
+  await attempt();
+  await attempt();
+  expect(held[0]).toMatch(/^pcp_[0-9a-f]{24}$/u);
+  expect(held[1]).toBe(held[0]);
+  await attempt(other.id);
+  expect(held[2]).not.toBe(held[0]);
+  subject.clock.ms += 120_000;
+  await attempt();
+  expect(held[3]).not.toBe(held[0]);
+  source.edit();
+  preview = await subject.service.previewItem(registry.id, input);
+  await attempt();
+  expect(held[4]).not.toBe(held[3]);
+  await subject.service.addItem(registry.id, { ...input, digest: preview.digest }, id => expect(id).toBe(held[4]!));
+  // Even an unchanged publication needs another ceremony after a successful action spent the held review.
+  await attempt();
+  expect(held[5]).not.toBe(held[4]);
+});
+
+test('a partial export signs only the chosen plugin entries and authorizes only that exact selection', async () => {
+  const source = sourceProvider();
+  const subject = await rig({ parts: () => source.provider });
+  const registry = await subject.service.create({ name: 'Team' });
+  const ids: string[] = [];
+  for (const plugin of ['standup', 'greeting']) {
+    const input = { source: { kind: 'plugin' as const, plugin } };
+    const preview = await subject.service.previewItem(registry.id, input);
+    ids.push((await subject.service.addItem(registry.id, { ...input, digest: preview.digest }, () => {})).itemId);
+  }
+  const selected = await subject.service.exportRegistry(registry.id, { itemIds: [ids[0]!] }, () => {});
+  expect(selected.items.map(item => item.itemId)).toEqual([ids[0]!]);
+  expect(selected.signedManifest.manifest.items.map(item => item.itemId)).toEqual([ids[0]!]);
+  expect(selected.signedManifest.manifest.withdrawn).toEqual([]);
+  expect(JSON.stringify(selected)).not.toContain(ids[1]!);
+});
+
+test('unanswered code reviews are bounded and evict the oldest preview', async () => {
+  const source = sourceProvider();
+  const subject = await rig({ parts: () => source.provider });
+  const registry = await subject.service.create({ name: 'Team' });
+  const held: string[] = [];
+  const attempt = async (plugin: string) => {
+    const input = { source: { kind: 'plugin' as const, plugin } };
+    const preview = await subject.service.previewItem(registry.id, input);
+    await expect(
+      subject.service.addItem(registry.id, { ...input, digest: preview.digest }, id => {
+        held.push(id);
+        throw new Error('waiting');
+      }),
+    ).rejects.toThrow('waiting');
+  };
+  for (let i = 0; i < 129; i++) await attempt(`plug${i}`);
+  await attempt('plug0');
+  expect(held.at(-1)).not.toBe(held[0]);
 });
 
 test('a tool source cannot hide plugin bytes behind the ordinary tool publication path', async () => {

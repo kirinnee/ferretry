@@ -1996,8 +1996,10 @@ warning; static import inspection cannot promise which code arbitrary runtime ex
 
 Adding the same plugin name publishes its next immutable version; unchanged approved bytes write nothing.
 Every confirmation re-reads the approved source and binds it to the reviewed digest. Publishing and exporting
-an item holding a plugin require a fresh `share-registry` passkey proof bound to its id and reviewed digest,
-including the machine's own CLI. A ferret may prepare a preview but cannot publish or export with any proof.
+an item holding a plugin require a fresh `publish-code` passkey proof, including the machine's own CLI. It is bound to a held review id,
+which covers that operation and its reviewed digest. Unanswered reviews last two minutes, are bounded,
+and are discarded after a successful confirmation. Partial exports sign only the selected entries.
+A ferret may prepare a preview but cannot publish or export with any proof.
 Declared runtime loading stays eligible; both reviews say, “This plugin loads code while it runs. Ferretry cannot
 check whether everything it needs is inside.” Code plugins leave as signed registry files,
 never as public download links, and installation still requires its own passkey and the separate plugin approval.

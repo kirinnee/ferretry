@@ -59,8 +59,8 @@ export async function readPluginSource(
   const identity = await deps.identity.identity();
   if (identity === undefined) throw new RegistryRefusal('source_refused', 'This machine has no publishing identity.');
   const encoded = canonicalJson(part.payload);
-  if (!encoded.ok || holdsCredential(source.summary))
-    throw new RegistryRefusal('source_refused', `${name}: remove credentials from the plugin summary.`);
+  if (!encoded.ok || holdsCredential(encoded.text) || holdsCredential(source.summary))
+    throw new RegistryRefusal('source_refused', `${name}: remove credentials from the plugin source or summary.`);
   const bytes = new TextEncoder().encode(encoded.text);
   const digest = await deps.crypto.sha256(bytes);
   const pkg = RegistryPackageSchema.parse({

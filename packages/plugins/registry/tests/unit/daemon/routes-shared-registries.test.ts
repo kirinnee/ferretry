@@ -12,6 +12,7 @@ const REGISTRY = `cat_${'c'.repeat(22)}`;
 const ITEM = `itm_${'i'.repeat(22)}`;
 const UNDO = `cqu_${'u'.repeat(22)}`;
 const OTHER = `itm_${'o'.repeat(22)}`;
+const PREVIEW = `pcp_${'a'.repeat(24)}`;
 const DIGEST = `sha256:${'a'.repeat(64)}`;
 
 it('requires fresh proof for plugin mutations and export even for local callers, binds id and digest, and refuses ferrets', async () => {
@@ -26,7 +27,7 @@ it('requires fresh proof for plugin mutations and export even for local callers,
     let writes = 0;
     const { routes } = table({
       [name]: async (...args: unknown[]) => {
-        (args.at(-1) as (id: string, digest: string) => void)(ITEM, DIGEST);
+        (args.at(-1) as (id: string, digest: string) => void)(PREVIEW, DIGEST);
         writes += 1;
         return {};
       },
@@ -35,7 +36,7 @@ it('requires fresh proof for plugin mutations and export even for local callers,
       const result = await callRoute(routes, method, path, { params: { id: REGISTRY, itemId: ITEM }, body, ...caller });
       expect(result.error?.code).toBe(STEP_UP_REQUIRED_CODE);
       expect(result.error?.extra).toEqual({
-        demand: { capability: 'sharing', axis: 'use', act: STEP_UP_ACTS.shareRegistry, subject: `${ITEM}:${DIGEST}` },
+        demand: { capability: 'sharing', axis: 'use', act: STEP_UP_ACTS.publishCode, subject: PREVIEW },
       });
     }
     expect(writes).toBe(0);
@@ -63,17 +64,17 @@ it('requires fresh proof for plugin mutations and export even for local callers,
   }
 });
 
-it('claims a subject-bound publishing proof once and refuses a different digest', async () => {
+it('claims a subject-bound publishing proof once and refuses another held preview', async () => {
   let claimed = false;
   const proof = (act: string, subject?: string) => {
-    if (act !== STEP_UP_ACTS.shareRegistry || subject !== `${ITEM}:${DIGEST}` || claimed) return false;
+    if (act !== STEP_UP_ACTS.publishCode || subject !== PREVIEW || claimed) return false;
     claimed = true;
     return true;
   };
-  let digest = `sha256:${'b'.repeat(64)}`;
+  let preview = `pcp_${'b'.repeat(24)}`;
   const { routes } = table({
     addItem: async (...args: unknown[]) => {
-      (args.at(-1) as (id: string, digest: string) => void)(ITEM, digest);
+      (args.at(-1) as (id: string, digest: string) => void)(preview, DIGEST);
       return {};
     },
   });
@@ -84,7 +85,7 @@ it('claims a subject-bound publishing proof once and refuses a different digest'
   };
   expect(status(await callRoute(routes, 'POST', '/v1/registries/:id/items', request))).toBe(403);
   expect(claimed).toBe(false);
-  digest = DIGEST;
+  preview = PREVIEW;
   expect(status(await callRoute(routes, 'POST', '/v1/registries/:id/items', request))).toBe(201);
   expect(status(await callRoute(routes, 'POST', '/v1/registries/:id/items', request))).toBe(403);
 });

@@ -33,6 +33,8 @@ export async function checkedPluginPackage(value: unknown, deps: PackageChecks) 
   const files = new Map<string, Uint8Array>();
   const names = new Set<string>();
   for (const file of pkg.files) {
+    if (holdsCredential(file.path))
+      return refusePlugin('A plugin file name contains a known credential shape. Rename it before sharing.');
     if (
       !plainRelativePath(file.path) ||
       file.path.split('/').length > 16 ||

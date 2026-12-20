@@ -43,16 +43,15 @@ const SHARING_USE = { capability: CAPABILITIES.sharing, axis: 'use' } as const s
 
 const pluginAuthorization =
   (context: RouteContext): PluginAuthorization =>
-  (id, digest) => {
+  subject => {
     ownerOnly(context, 'publish or export a plugin');
-    const subject = `${id}:${digest}`;
-    if (context.claimFreshStepUp?.(STEP_UP_ACTS.shareRegistry, subject) === true) return;
+    if (context.claimFreshStepUp?.(STEP_UP_ACTS.publishCode, subject) === true) return;
     throw new ApiError(
       403,
       'Publishing or exporting a plugin needs a fresh passkey confirmation for these reviewed bytes.',
       STEP_UP_REQUIRED_CODE,
       undefined,
-      { demand: { ...SHARING_USE, act: STEP_UP_ACTS.shareRegistry, subject } },
+      { demand: { ...SHARING_USE, act: STEP_UP_ACTS.publishCode, subject } },
     );
   };
 

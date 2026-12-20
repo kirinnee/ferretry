@@ -60,6 +60,8 @@ export async function approvedPluginSource(
   const problems: { subject: string; reason: string }[] = [];
   const warnings: { code: 'personal-path' | 'possible-secret'; text: string }[] = [];
   for (const [path, bytes] of [...source].sort(([a], [b]) => a.localeCompare(b))) {
+    if (holdsCredential(path))
+      return refusePlugin('A plugin file name contains a known credential shape. Rename it before publishing.');
     if (privatePluginPath(path)) {
       problems.push({
         subject: path,
@@ -95,6 +97,8 @@ export async function approvedPluginSource(
     await deps.pause();
     if (file.encoding !== 'text' || !CODE_INPUT.test(file.path)) continue;
     for (const specifier of deps.imports(file.path, file.content)) {
+      if (holdsCredential(specifier))
+        return refusePlugin(`${file.path}: an import contains a known credential shape. Remove it before publishing.`);
       if (
         file.path === 'manifest.ts' &&
         (specifier === '@ferretry/kernel/manifest' || specifier === '@ferretry/kernel')

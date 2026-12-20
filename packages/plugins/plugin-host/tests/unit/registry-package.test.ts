@@ -10,6 +10,19 @@ const textFile = (path: string, content = '') => ({
 });
 
 describe('the install and publication parser', () => {
+  test('credential-shaped file names refuse before being repeated by a parser error', async () => {
+    const value = ['ghp', 'FAKE'.repeat(12)].join('_');
+    const pkg = packageOf();
+    pkg.files.push(textFile(`${value}.txt`, 'ordinary text'));
+    let message = '';
+    try {
+      await checkedPluginPackage(pkg, checks);
+    } catch (error) {
+      message = String(error);
+    }
+    expect(message).toContain('credential shape');
+    expect(message).not.toContain(value);
+  });
   test('the recipient parser refuses a credential shape without exposing its value', async () => {
     const pkg = packageOf();
     const value = ['ghp', 'FAKE'.repeat(12)].join('_');

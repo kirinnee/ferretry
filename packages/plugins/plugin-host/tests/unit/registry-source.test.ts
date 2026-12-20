@@ -109,6 +109,35 @@ test('refuses a credential by file name before exposing its value in a preview o
   await rig.host.stop();
 });
 
+test('a credential-shaped file name is refused without repeating the value', async () => {
+  const value = ['ghp', 'FAKE'.repeat(12)].join('_');
+  const rig = await local({ [`${value}.txt`]: 'ordinary text' });
+  let message = '';
+  try {
+    await rig.read();
+  } catch (error) {
+    message = String(error);
+  }
+  expect(message).toContain('credential shape');
+  expect(message).not.toContain(value);
+  await rig.host.stop();
+});
+
+test('a decoded import refusal never repeats a credential-shaped specifier', async () => {
+  const value = ['ghp', 'FAKE'.repeat(12)].join('_');
+  const escaped = [...value].map(character => `\\u${character.charCodeAt(0).toString(16).padStart(4, '0')}`).join('');
+  const rig = await local({ 'daemon/index.ts': `import value from '${escaped}'; export default value;` });
+  let message = '';
+  try {
+    await rig.read();
+  } catch (error) {
+    message = String(error);
+  }
+  expect(message).toContain('credential shape');
+  expect(message).not.toContain(value);
+  await rig.host.stop();
+});
+
 test.each(['not-carried', '../outside', '/tmp/personal', './missing'])(
   'refuses unresolved import %s, including escaped specifiers',
   async specifier => {
