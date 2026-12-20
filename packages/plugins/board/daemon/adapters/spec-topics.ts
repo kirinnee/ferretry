@@ -9,7 +9,7 @@ import type { SpecTopics, TopicFields } from '../lib/work/spec-service.ts';
  * direction that asks the owner (`autonomy` defaults to `ask`).
  */
 /** The ferret name a standing topic of the board carries in a task's `work.topic` (the board is its raiser). */
-export const STANDING_TOPIC_FERRET = 'board';
+const STANDING_TOPIC_FERRET = 'board';
 
 export class AsksSpecTopics implements SpecTopics {
   constructor(
