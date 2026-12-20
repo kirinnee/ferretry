@@ -101,7 +101,7 @@ export function createRowsTap(deps: RowsTapDeps): Tap {
    * One gap row for a new incident, with the number of its own the id carries, saved with the marker: a second row and not the first
    * one's id again. `open` keeps the incident open (a look that fails again says nothing more) until a read works.
    */
-  const sayLost = async (open: boolean): Promise<boolean> => {
+  const sayLost = async (open: string | undefined): Promise<boolean> => {
     const held = decodeReader(deps.runtime.reader('protocol'));
     const incident = held.incident + 1;
     const said = await deps.runtime.ingest({
@@ -119,8 +119,8 @@ export function createRowsTap(deps: RowsTapDeps): Tap {
 
   /** A database that cannot be read for good is said in the log, once per incident (a busy one is not an incident). */
   const reportLost = async (): Promise<void> => {
-    if (decodeReader(deps.runtime.reader('protocol')).open) return;
-    await sayLost(true);
+    if (decodeReader(deps.runtime.reader('protocol')).open === target) return;
+    await sayLost(target);
   };
 
   /**
@@ -137,7 +137,7 @@ export function createRowsTap(deps: RowsTapDeps): Tap {
         events: [],
         lost: { why: 'source-unreadable' },
         incident,
-        reader: encodeReader({ scan: {}, incident, open: false, session: deps.session(target) }),
+        reader: encodeReader({ scan: {}, incident, session: deps.session(target) }),
       },
       cursor: '',
     });
@@ -191,7 +191,7 @@ export function createRowsTap(deps: RowsTapDeps): Tap {
         reader: encodeReader({
           ...reader,
           scan: polled.value.scan,
-          open: false,
+          open: undefined,
           db: polled.value.identity,
           session,
         }),
@@ -296,7 +296,7 @@ export function createRowsTap(deps: RowsTapDeps): Tap {
         // source already reported unreadable has said so): a log that does not answer keeps the old source, and the switch is refused.
         await running;
         const drained = await drain();
-        if (!drained && !decodeReader(deps.runtime.reader('protocol')).open && !(await sayLost(false))) {
+        if (!drained && decodeReader(deps.runtime.reader('protocol')).open !== target && !(await sayLost(undefined))) {
           state = 'waiting';
           return false;
         }

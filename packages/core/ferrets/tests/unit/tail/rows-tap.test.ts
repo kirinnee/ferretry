@@ -23,7 +23,7 @@ const LOST_ONE = {
   events: [],
   lost: { why: 'source-unreadable' },
   incident: 1,
-  reader: encodeReader({ scan: {}, incident: 1, open: true }),
+  reader: encodeReader({ scan: {}, incident: 1, open: rowsTarget('db', 'ses_a') }),
 };
 type Polled = Extract<PollRead, { ok: true }>;
 const row = (id: string): RawRow => ({ table: 'message', columns: { id } });
@@ -180,7 +180,7 @@ describe('the rows tap', () => {
     expect(r.ingests).toEqual([
       {
         events: ['m1', 'm2'],
-        reader: encodeReader({ scan: {}, incident: 0, open: false, db: 'obj:1', session: 'ses_a' }),
+        reader: encodeReader({ scan: {}, incident: 0, db: 'obj:1', session: 'ses_a' }),
       },
     ]);
     expect(r.ingested()).toBe(1);
@@ -309,7 +309,6 @@ describe('the position belongs to ONE database and ONE session', () => {
     encodeReader({
       scan: { messages: [9000, 'm9'] },
       incident: 0,
-      open: false,
       db: 'obj:1',
       session: 'ses_a',
       ...extra,
@@ -337,7 +336,7 @@ describe('the position belongs to ONE database and ONE session', () => {
     await r.tap.settled();
     const lost = r.ingests.find(ingest => ingest.lost !== undefined);
     expect(lost).toMatchObject({ events: [], lost: { why: 'source-unreadable' }, cursor: '', incident: 1 });
-    expect(decodeReader(lost?.reader)).toEqual({ scan: {}, incident: 1, open: false, session: 'ses_a' });
+    expect(decodeReader(lost?.reader)).toEqual({ scan: {}, incident: 1, session: 'ses_a' });
     // The old position is never used on the new database.
     expect(r.first().polls.map(poll => poll.scan)).toEqual([{ messages: [9000, 'm9'] }, {}]);
     expect(decodeReader(r.ingests.at(-1)?.reader)).toMatchObject({ db: 'obj:2', session: 'ses_a' });
@@ -406,12 +405,12 @@ describe('every incident has a number of its own', () => {
     await r.advance(LOOK_MS);
     expect(incidents(r)).toEqual([1, 2]);
     expect(r.ingests.at(-1)?.reader).toBe(
-      encodeReader({ scan: {}, incident: 2, open: true, db: 'obj:1', session: 'ses_a' }),
+      encodeReader({ scan: {}, incident: 2, open: rowsTarget('db', 'ses_a'), db: 'obj:1', session: 'ses_a' }),
     );
   });
 
   test('the same incident is said once, and the number is kept in the saved state, not in memory', async () => {
-    const r = rig({ saved: encodeReader({ scan: {}, incident: 7, open: true }) });
+    const r = rig({ saved: encodeReader({ scan: {}, incident: 7, open: rowsTarget('db', 'ses_a') }) });
     r.first().state.failure = 'unreadable';
     r.tap.poke();
     await r.tap.settled();
@@ -420,7 +419,7 @@ describe('every incident has a number of its own', () => {
     expect(incidents(r)).toEqual([]);
     r.first().state.failure = undefined;
     await r.advance(LOOK_MS);
-    expect(decodeReader(r.ingests.at(-1)?.reader)).toMatchObject({ incident: 7, open: false });
+    expect(decodeReader(r.ingests.at(-1)?.reader)).toMatchObject({ incident: 7 });
     r.first().state.failure = 'unreadable';
     r.first().state.version = 3;
     await r.advance(LOOK_MS);
@@ -428,7 +427,7 @@ describe('every incident has a number of its own', () => {
   });
 
   test('a rotation is an incident too, and the number never goes back', async () => {
-    const r = rig({ saved: encodeReader({ scan: { messages: [1, 'a'] }, incident: 4, open: false }) });
+    const r = rig({ saved: encodeReader({ scan: { messages: [1, 'a'] }, incident: 4 }) });
     r.tap.poke();
     await r.tap.settled();
     r.first().state.failure = 'replaced';
@@ -615,14 +614,14 @@ describe('following another session, draining, stopping', () => {
     expect(r.ingests.at(-1)).toEqual({
       events: [],
       cursor: '',
-      reader: encodeReader({ scan: {}, incident: 0, open: false, db: 'obj:1', session: 'ses_b' }),
+      reader: encodeReader({ scan: {}, incident: 0, db: 'obj:1', session: 'ses_b' }),
     });
     next.state.rows = [row('new')];
     next.state.version = 9;
     await r.advance(LOOK_MS);
     expect(r.ingests.at(-1)).toEqual({
       events: ['new'],
-      reader: encodeReader({ scan: {}, incident: 0, open: false, db: 'obj:1', session: 'ses_b' }),
+      reader: encodeReader({ scan: {}, incident: 0, db: 'obj:1', session: 'ses_b' }),
     });
   });
 
@@ -736,7 +735,7 @@ describe('switching to another session never abandons the old one without a word
     expect(at(r.log, 'close')).toBeLessThan(r.log.lastIndexOf('open ses_b\ndb'));
     expect(r.ingests.find(ingest => ingest.lost !== undefined)).toMatchObject({ events: [], incident: 1 });
     // The gap row is one incident of its own: the new source's first read is not part of it.
-    expect(decodeReader(r.ingests.find(ingest => ingest.lost !== undefined)?.reader).open).toBe(false);
+    expect(decodeReader(r.ingests.find(ingest => ingest.lost !== undefined)?.reader).open).toBeUndefined();
   });
 
   test('a clean drain says nothing: no gap row', async () => {
@@ -811,5 +810,56 @@ describe('what the tap is told it follows', () => {
     expect(rowsSession(target)).toBe('ses_1');
     expect(rowsFile(target)).toBe('/home/a b/data/x.db');
     expect(rowsFile(rowsTarget('/odd\nname.db', 'ses_1'))).toBe('/odd\nname.db');
+  });
+});
+
+describe('an open incident belongs to its own target (N4)', () => {
+  const lostOf = (r: ReturnType<typeof rig>) => r.ingests.filter(ingest => ingest.lost !== undefined);
+  const at = (name: string) => rowsTarget('db', name);
+
+  test('A unreadable, then B missing, then C: the switch away from B says B’s own gap, A’s incident does not cover it', async () => {
+    const r = rig();
+    r.first().state.failure = 'unreadable';
+    r.tap.poke();
+    await r.tap.settled();
+    expect(lostOf(r)).toHaveLength(1);
+    // A's gap was said: leaving A needs no second one.
+    expect(await r.tap.follow(at('ses_b'))).toBe(true);
+    expect(lostOf(r)).toHaveLength(1);
+    const b = r.sources.get(at('ses_b'));
+    if (b !== undefined) b.state.failure = 'missing';
+    r.tap.poke();
+    await r.tap.settled();
+    // B is missing and its drain fails: whatever it held is abandoned, so ITS gap is said before it is let go.
+    expect(await r.tap.follow(at('ses_c'))).toBe(true);
+    expect(lostOf(r)).toHaveLength(2);
+    expect(b?.state.closed).toBe(1);
+    // The row of an abandoned drain is its own incident: the number went up, and C starts with none open.
+    expect(lostOf(r)[1]).toMatchObject({ incident: 2 });
+    expect(decodeReader(lostOf(r)[1]?.reader).open).toBeUndefined();
+  });
+
+  test('A unreadable, then B unreadable too: B’s own incident is said, once', async () => {
+    const r = rig();
+    r.first().state.failure = 'unreadable';
+    r.tap.poke();
+    await r.tap.settled();
+    expect(await r.tap.follow(at('ses_b'))).toBe(true);
+    const b = r.sources.get(at('ses_b'));
+    if (b !== undefined) b.state.failure = 'unreadable';
+    for (let look = 0; look < 4; look += 1) await r.advance(LOOK_MS);
+    expect(lostOf(r)).toHaveLength(2);
+    expect(decodeReader(lostOf(r)[1]?.reader).open).toBe(at('ses_b'));
+  });
+
+  test('a read that works clears the incident of its own target', async () => {
+    const r = rig();
+    r.first().state.failure = 'unreadable';
+    r.tap.poke();
+    await r.tap.settled();
+    expect(decodeReader(lostOf(r)[0]?.reader).open).toBe(at('ses_a'));
+    r.first().state.failure = undefined;
+    await r.advance(LOOK_MS);
+    expect(decodeReader(r.ingests.at(-1)?.reader).open).toBeUndefined();
   });
 });

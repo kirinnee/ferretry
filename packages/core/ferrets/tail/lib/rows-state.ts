@@ -10,7 +10,8 @@
  *   says so with a gap row.
  * - `incident`: how many incidents (a source that could not be read, a source that was replaced) this one has had. It only goes up:
  *   the gap row of an incident has an id of its own because the number is in it.
- * - `open`: the latest incident has been said in the log and no read has worked since, so a look that fails again says nothing more.
+ * - `open`: the target (session and file) whose latest incident has been said in the log and which no read has worked on since, so a look
+ *   that fails again on THAT target says nothing more. Another target's incident never stands in for it: its own gap is its own.
  */
 import { z } from 'zod';
 import type { Scan } from '../../daemon/lib/tail-rows/read.ts';
@@ -24,7 +25,7 @@ const schema = z.strictObject({
   m: key.optional(),
   p: key.optional(),
   i: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).default(0),
-  o: z.boolean().default(false),
+  o: z.string().max(1024).optional(),
   d: z.string().max(128).optional(),
   s: z.string().max(400).optional(),
 });
@@ -32,13 +33,13 @@ const schema = z.strictObject({
 export interface ReaderState {
   readonly scan: Scan;
   readonly incident: number;
-  readonly open: boolean;
+  readonly open?: string | undefined;
   /** The object the position was taken on; `undefined` before the first read of a database. */
   readonly db?: string;
   readonly session?: string;
 }
 
-export const EMPTY_READER: ReaderState = { scan: {}, incident: 0, open: false };
+export const EMPTY_READER: ReaderState = { scan: {}, incident: 0 };
 
 export const encodeReader = (state: ReaderState): string =>
   JSON.stringify({
@@ -46,7 +47,7 @@ export const encodeReader = (state: ReaderState): string =>
     ...(state.scan.messages === undefined ? {} : { m: state.scan.messages }),
     ...(state.scan.parts === undefined ? {} : { p: state.scan.parts }),
     i: state.incident,
-    o: state.open,
+    ...(state.open === undefined ? {} : { o: state.open }),
     ...(state.db === undefined ? {} : { d: state.db }),
     ...(state.session === undefined ? {} : { s: state.session }),
   });
@@ -61,7 +62,7 @@ export function decodeReader(text: string | undefined): ReaderState {
     return {
       scan: { ...(m === undefined ? {} : { messages: m }), ...(p === undefined ? {} : { parts: p }) },
       incident: i,
-      open: o,
+      ...(o === undefined ? {} : { open: o }),
       ...(d === undefined ? {} : { db: d }),
       ...(s === undefined ? {} : { session: s }),
     };
