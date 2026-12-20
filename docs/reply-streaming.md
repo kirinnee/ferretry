@@ -11,7 +11,7 @@ Owner order, 2026-12-17: "those that can stream, should stream".
 | --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | ACP (Ferretry harness, dsh) | the agent's own message chunks, held in memory until the message ends                                                                                 | native, every chunk                                                                                                                                                                                                    |
 | Antigravity                 | the ACP chunks of `agy acp`, using the host login linked in place; `channel: typed` keeps the pane with no draft                                      | agy streams over ACP (agy 1.5.32: 10 chunks about 0.12 s apart on a 15-line reply); the private-HOME host-link path completed a live authenticated turn                                                                |
-| Kiro                        | **opt-in:** ACP chunks when the ferret was created with `acp: true` (`harness-kiro.yaml`); **none by default**                                        | the default run is a pane whose conversation Ferretry cannot read. The ACP route streams (kiro-cli 3.11.1: 9 chunks about 0.25 s apart on a 15-line reply)                                                             |
+| Kiro                        | ACP chunks when its runtime channel selects protocol (a default runtime needs `trustWorkspace: true`); none on the pane                               | measured streaming on 3.11.1 (9 chunks about 0.25 s apart); a default runtime stays on the pane while `trustWorkspace: false`                                                                                          |
 | Copilot                     | **ACP chunks** (`copilot --acp`) when its runtime says `channel: protocol`; **by default** the `assistant.message_delta` pieces in its `events.jsonl` | the ACP route streams every delta (575 chunks over 14.8 s, first at 0.06 s, measured), but its GitHub sign-in has never run live, so it is opt-in; the pane route writes the same deltas to the file it already writes |
 | Claude Code, Codex (Normal) | the harness's own reply as its TUI paints it in the pane (a **pane draft**)                                                                           | their transcript files get a message only when it is finished                                                                                                                                                          |
 
@@ -38,7 +38,7 @@ It is only ever shown until the real message replaces it.
 
 ### Antigravity and Kiro
 
-**Antigravity** is chosen once per ferret, from its runtime. A runtime file's `channel` key (`default`, `typed`, `protocol`) is resolved
+**Antigravity** and **Kiro** choose their runner once per ferret (Kiro: its runtime channel and the workspace-trust rule in **Kiro**, below). Antigravity is chosen from its runtime. A runtime file's `channel` key (`default`, `typed`, `protocol`) is resolved
 by the one resolver (`resolveChannel`) when a NEW ferret is created: `protocol` is the ACP runner (`agy acp`, no pane), anything else
 a pane. The answer is the ferret's own `runner` in its record, and every later launch, resume, message, draft and transcript read
 follows that record, never the live setting: a ferret that started as a pane stays one, and a ferret created on ACP keeps its
@@ -61,11 +61,14 @@ launch with one sign-in sentence; unshareable files fail closed. `channel: typed
 The current daemon wiring assumes Live replies is on because it has no switch-read hook yet; explicit `typed` remains effective.
 
 **Kiro** has an ACP mode (`kiro-cli acp`, documented at kiro.dev/docs/cli/acp, streaming `agent_message_chunk`, `session/load`,
-`session/set_config_option` for `model` and `effortLevel`). It is **untested live**: only run against fixtures (no Kiro is installed
-on the machine it was built on), the runner's launch guard cannot pass `--agent-engine=v3` or `--workspace-trust` (so the engine comes
-from a `acp.agentEngine` setting and the folder is trusted, Kiro's documented ACP default), and the documented flags post-date the
-pinned 3.8.1. Without the opt-in Kiro stays a pane with no readable conversation, so it cannot stream; a pane draft for it would
-need a working Kiro TUI to fixture, which is out of scope.
+`session/set_config_option` for `model` and `effortLevel`) and it **streams: measured live** on kiro-cli 3.11.1 (2026-12-17, the host's
+login, one prompt): a 1047-character reply arrived as 9 chunks about 0.25 s apart, the first at 1.46 s. Kiro declares that as
+`HarnessFacts.protocol` (`streams: true`, with a pane to fall back to), so **the route is its runtime's `channel`, not an `acp` switch**:
+`harness-kiro.yaml` has no `acp` key any more (a leftover line is dropped on read, never converted; set `channel: protocol` on the
+runtime instead). A NEW ferret whose runtime resolves to the protocol is created on ACP when it explicitly asks for `protocol`, or when `trustWorkspace: true` permits the default; the choice is the record's own `runner`, so a ferret never changes route when the runtime's channel
+changes later. The runner's launch guard cannot pass `--agent-engine=v3` or `--workspace-trust` (the engine comes from a
+`acp.agentEngine` setting and the folder is trusted, Kiro's documented ACP default). With `trustWorkspace: false`, a `default` runtime stays on the pane; only an explicit `channel: protocol` selects ACP. Both routes pass the [repository files approval](repo-trust.md) before starting. Over the pane Kiro has no readable conversation,
+so it cannot stream; a pane draft for it would need a working Kiro TUI to fixture, which is out of scope.
 
 **OpenCode** (`opencode acp`, OpenCode 2.4.5) **streams: measured** against a fake OpenAI-compatible endpoint (a 3445-character reply as 138 chunks
 over 14.9 s, the first at 0.18 s), so it declares that as `HarnessFacts.protocol` (`streams: true`, with its pane to fall back to) and **the route
@@ -100,16 +103,16 @@ Only a protocol that was **measured to stream** is ever offered. A harness decla
 | any        | none, or does not stream           | any          | typed; the reason is said when `protocol` was asked                                               |
 | any        | the protocol is its **only** route | any          | protocol, never typed                                                                             |
 
-| Harness          | Protocol              | Streams (measured 2026-12-17)                                                                                       | Control shown                                                    |
-| ---------------- | --------------------- | ------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------- |
-| Codex            | app-server            | yes: 628 deltas over 16.6 s, first at 126 ms                                                                        | Normal (default) / Live (explicit opt-in)                        |
-| Claude Code      | none                  | n/a                                                                                                                 | one line: shows live text from its screen, nothing to switch     |
-| Ferretry harness | ACP, the only route   | yes: 139 chunks over 14.7 s                                                                                         | one line: replies always stream live                             |
-| dsh              | ACP, the only route   | **no**: one chunk, the whole reply at the end                                                                       | one line: sends its reply when it is finished                    |
-| OpenCode         | ACP                   | yes: 138 chunks over 14.9 s, first at 0.18 s                                                                        | Live / Normal (the default stays Normal for now)                 |
-| Antigravity      | ACP (`agy acp`)       | yes (agy 1.5.32): 10 chunks about 0.12 s apart on a 15-line reply; authenticated private-HOME host-link path proved | Live (default) / Normal                                          |
-| Copilot          | ACP (`copilot --acp`) | yes: 575 chunks over 14.8 s, first at 0.06 s, GitHub Copilot CLI 1.0.121 on a fake BYOK endpoint                    | Live / Normal (default): Normal until a person picks Live        |
-| Kiro             | none declared yet     | not declared                                                                                                        | one line: has no live route in Ferretry yet, so it runs normally |
+| Harness          | Protocol              | Streams (measured 2026-12-17)                                                                                       | Control shown                                                              |
+| ---------------- | --------------------- | ------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| Codex            | app-server            | yes: 628 deltas over 16.6 s, first at 126 ms                                                                        | Normal (default) / Live (explicit opt-in)                                  |
+| Claude Code      | none                  | n/a                                                                                                                 | one line: shows live text from its screen, nothing to switch               |
+| Ferretry harness | ACP, the only route   | yes: 139 chunks over 14.7 s                                                                                         | one line: replies always stream live                                       |
+| dsh              | ACP, the only route   | **no**: one chunk, the whole reply at the end                                                                       | one line: sends its reply when it is finished                              |
+| OpenCode         | ACP                   | yes: 138 chunks over 14.9 s, first at 0.18 s                                                                        | Live / Normal (the default stays Normal for now)                           |
+| Antigravity      | ACP (`agy acp`)       | yes (agy 1.5.32): 10 chunks about 0.12 s apart on a 15-line reply; authenticated private-HOME host-link path proved | Live (default) / Normal                                                    |
+| Copilot          | ACP (`copilot --acp`) | yes: 575 chunks over 14.8 s, first at 0.06 s, GitHub Copilot CLI 1.0.121 on a fake BYOK endpoint                    | Live / Normal (default): Normal until a person picks Live                  |
+| Kiro             | ACP                   | yes: 9 chunks over about 1.9 s                                                                                      | Live / Normal; a default runtime stays on the pane without workspace trust |
 
 A harness with nothing to switch shows **one plain line and no choice, never a disabled Live**. Codex currently defaults to Normal even with Live replies on: its protocol is offered but stays opt-in until P6 connects production drafts. An explicit `protocol` stays chosen. Switching to `protocol` is not a loosening: same login, same spend, same approvals.
 
@@ -119,7 +122,7 @@ A harness with nothing to switch shows **one plain line and no choice, never a d
 
 **The production daemon does not construct the Codex app-server link yet.** P6 connects it and supplies reply drafts; P7 adds protocol send/stop. Only an explicit `channel: protocol` uses the app-server launch; `default` stays typed until P6.
 
-**Built, and what is not.** The resolver, the control and the Codex **launch** are built: a Codex ferret reads its runtime's resolved channel at every start, resume and revive and runs the route below (**The Codex route**). Not built yet: reply drafts from the app-server's deltas (a Live Codex ferret still shows the pane draft), and sending and stopping a turn over the protocol (they still use `codex queue` and Escape). Copilot's ACP runner is built (above); Antigravity picks its runner from its runtime's channel (above); the Kiro ACP runner choice is a later change, and Live replies reads as on until the streaming plugin provides it to Runtimes. A Codex ferret follows its runtime's channel at every launch; an ACP harness at creation only.
+**Built, and what is not.** The resolver, the control and the Codex **launch** are built: a Codex ferret reads its runtime's resolved channel at every start, resume and revive and runs the route below (**The Codex route**). Not built yet: reply drafts from the app-server's deltas (a Live Codex ferret still shows the pane draft), and sending and stopping a turn over the protocol (they still use `codex queue` and Escape). Copilot's ACP runner is built (above); Antigravity picks its runner from its runtime's channel (above); Kiro picks its runner from its runtime channel behind the workspace-trust guard (above); Live replies reads as on until the streaming plugin provides it to Runtimes. A Codex ferret follows its runtime's channel at every launch; an ACP harness at creation only.
 
 ## The Codex route
 
@@ -258,7 +261,7 @@ ends that reader's wait. A ferret nobody has asked about for 60 s is forgotten, 
 Built: the wire contract, the `Harness.replyDraft` member, the daemon's `draft` frames (`?draft=1`, sampled every 150 ms
 while a turn works, diffed per socket, split into frames of at most 8 000 characters, `end` once per id), the Live
 replies plugin with its switch, the ACP drafts (`AcpApi.draft`, served by the Ferretry harness and dsh;
-Antigravity only for a ferret created on the ACP runner, Kiro only with `acp: true`), the pane
+Antigravity only for a ferret created on the ACP runner, and Kiro when its runtime channel and workspace trust select ACP), the pane
 drafts for Claude Code and Codex (the runner's `replyPane` capture, one pure parser per harness, `replyDraft` in both
 harnesses), the Copilot source (it tail-reads the last 256 KiB of the proved `events.jsonl`, skipped when the file has
 not moved, and drafts nothing when a block began before that window), the chat's draft row, the `covered` rule and

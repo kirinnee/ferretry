@@ -13,10 +13,14 @@
  * ferret, so it is a slice for the same reason, and it must never act as the owner either: its slim root (`bin/acp.ts`) takes the
  * ferret's own `fys_` credential at most, and refuses `FY_TOKEN` and `--as-owner`.
  *
- * What stays on the full path is only what never connects: help, version and an option the router refuses by name.
+ * What stays on the full path is only what never connects: help and an option the router refuses by name. `--version`
+ * is the third slice (`bin/version.ts`): it is asked thousands of times by scripts and status lines, and it reads nothing
+ * but this binary's own version, so it loads nothing else. It answers exactly when the router would answer it: the
+ * leading flags (`leading.ts`, the router's own reading) are all known and one of them is `--version` or `-v`.
  */
+import { leadingFlags } from './leading.ts';
 
-export type EntrySlice = 'mcp-serve' | 'agent-stdio' | 'full';
+export type EntrySlice = 'mcp-serve' | 'agent-stdio' | 'version' | 'full';
 
 /** What `mcp serve` was asked with, for the slim root to refuse what it must. */
 export interface ServeInvocation {
@@ -76,5 +80,7 @@ export function acpInvocation(args: readonly string[]): AcpInvocation | undefine
 
 export function entrySlice(args: readonly string[]): EntrySlice {
   if (mcpServeInvocation(args) !== undefined) return 'mcp-serve';
-  return acpInvocation(args) === undefined ? 'full' : 'agent-stdio';
+  if (acpInvocation(args) !== undefined) return 'agent-stdio';
+  const leading = leadingFlags(args);
+  return typeof leading !== 'string' && leading.version ? 'version' : 'full';
 }

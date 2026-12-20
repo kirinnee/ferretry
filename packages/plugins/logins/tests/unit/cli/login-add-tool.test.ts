@@ -181,7 +181,7 @@ describe('login add words that name no harness', () => {
   });
 
   it('should send a person with no login to the tool and provider lists, not to two named tools', () => {
-    const text = renderLoginList(loginList(), 'fz');
+    const text = renderLoginList(loginList(), 'fz', 0);
 
     should(text).not.match(/claude|codex/iu);
     should(text).containEql('fz runtime scan');
