@@ -29,8 +29,6 @@ export const DOWNLOADED_FILTER = 'Downloaded';
 const DOWNLOAD_BUTTON = 'Download';
 const UPDATE_BUTTON = 'Update';
 const DOWNLOADED_BADGE = 'Downloaded';
-const UPDATE_BADGE = 'Update';
-const SIGNED_BADGE = 'Signed';
 const NOT_SIGNED_BADGE = 'Not signed';
 const SCREENS_BADGE = 'Has screens';
 export const SHOW_MORE = 'Show more';
@@ -127,11 +125,9 @@ export interface FindRow {
   readonly id: string;
   readonly name: string;
   readonly summary: string | undefined;
-  readonly kind: string;
   readonly version: string | undefined;
-  /** "MCP Registry", then how it is held: "your registry", "joined", "public list". */
-  readonly listName: string;
-  readonly listType: string;
+  /** "Skill · from MCP Registry", or "Skill · from Mine (your registry)": a public list is not said to be one twice. */
+  readonly from: string;
   readonly badges: readonly string[];
   readonly installed: boolean;
   readonly update: boolean;
@@ -149,18 +145,18 @@ const LIST_TYPE_WORD: Readonly<Record<RegistryFindListType, string>> = {
 const listTypeWord = (type: RegistryFindListType): string => LIST_TYPE_WORD[type];
 
 export function findRow(item: RegistryFindItem): FindRow {
-  const badges = [item.signed ? SIGNED_BADGE : NOT_SIGNED_BADGE];
+  // Signed is the normal case and stays in the item's sheet; Update is what the button says. Only what is unusual is a badge.
+  const badges: string[] = [];
+  if (!item.signed) badges.push(NOT_SIGNED_BADGE);
   if (item.screens) badges.push(SCREENS_BADGE);
   if (item.installed) badges.push(DOWNLOADED_BADGE);
-  if (item.update) badges.push(UPDATE_BADGE);
+  const held = item.list.type === 'public' ? '' : ` (${listTypeWord(item.list.type)})`;
   return {
     id: item.id,
     name: item.name,
     summary: item.summary,
-    kind: kindWord(item.kind),
     version: item.version,
-    listName: item.list.name,
-    listType: listTypeWord(item.list.type),
+    from: `${kindWord(item.kind)} · from ${item.list.name}${held}`,
     badges,
     installed: item.installed,
     update: item.update,
@@ -273,8 +269,11 @@ export function emptyState({ filter, answer, failure }: EmptyInput): EmptyState 
 export const everyListFailed = (lists: readonly RegistryFindList[]): boolean =>
   lists.length > 0 && lists.every(list => list.state === 'failed');
 
-/** What a count of rows says to a screen reader: "50 results", "1 result", "50 results, more available". */
+/**
+ * What the count says. While more pages wait, a total would be a guess (the engine does not count), so it says how far the
+ * list has been shown; on the last page it says how many there are.
+ */
 export function resultsSummary(shown: number, more: boolean): string {
-  const base = `${String(shown)} ${shown === 1 ? 'result' : 'results'}`;
-  return more ? `${base}, more available` : base;
+  if (more) return `Showing the first ${String(shown)}`;
+  return `${String(shown)} ${shown === 1 ? 'result' : 'results'}`;
 }
