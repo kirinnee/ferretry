@@ -57,6 +57,35 @@ afterAll(async () => {
 });
 
 describe('the action toast over the Bottom bar and the Terminal keys', () => {
+  it('keeps its old place at 390x844 with no Bottom bar (side rail layout)', async () => {
+    const context = await browser.newContext({
+      viewport: { width: 390, height: 844 },
+      deviceScaleFactor: 2,
+      hasTouch: true,
+      isMobile: true,
+    });
+    const origin = server?.url.origin ?? '';
+    await context.route('**/*', async route =>
+      new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
+    );
+    const page = await context.newPage();
+    try {
+      await page.goto(`${origin}/d/ws/settings/toast-probe/probe?nav=left`);
+      await page.waitForSelector('[data-ferret-action-item="toast-probe"]');
+      await page.click('[data-ferret-action-item="toast-probe"]');
+      await page.click('[data-raise-toast]');
+      await page.waitForSelector('.fy-action-toast');
+      const found = await page.evaluate(() => ({
+        bar: document.querySelector('.fy-nav--bottom') !== null,
+        published: document.documentElement.style.getPropertyValue('--bottom-nav-h'),
+        bottom: Number.parseFloat(getComputedStyle(document.querySelector('.fy-action-toast') as HTMLElement).bottom),
+      }));
+      expect(found).toEqual({ bar: false, published: '', bottom: 96 });
+    } finally {
+      await context.close();
+    }
+  });
+
   for (const inset of [0, 34]) {
     it(`covers no key at 390x844 (home inset ${inset})`, async () => {
       const context = await browser.newContext({
@@ -76,11 +105,15 @@ describe('the action toast over the Bottom bar and the Terminal keys', () => {
         const cdp = await context.newCDPSession(page);
         await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { bottom: inset } } as never);
         await page.goto(`${origin}/d/ws/settings/toast-probe/probe`);
-        await page.waitForSelector('.fy-action-toast');
+        await page.waitForSelector('[data-ferret-action-item="toast-probe"]');
         await page.waitForSelector('.fy-nav--bottom', { timeout: 15_000 }).catch(async (error: Error) => {
           throw new Error(`${error.message}\n${(await page.evaluate(() => document.body.innerHTML)).slice(0, 3_000)}`);
         });
         await page.waitForSelector('[data-terminal-key]');
+        // The toast arrives through the REAL panel: the form's button calls `host.notify`, `Floating` draws it in document.body.
+        await page.click('[data-ferret-action-item="toast-probe"]');
+        await page.click('[data-raise-toast]');
+        await page.waitForSelector('.fy-action-toast');
         const found = await page.evaluate(() => {
           const rect = (element: Element) => {
             const { left, right, top, bottom, width, height } = element.getBoundingClientRect();
@@ -106,6 +139,9 @@ describe('the action toast over the Bottom bar and the Terminal keys', () => {
             toast: rect(toast),
             keys,
             published: document.documentElement.style.getPropertyValue('--bottom-nav-h'),
+            inFrame: toast.closest('.fy-frame') !== null,
+            parentIsBody: toast.parentElement === document.body,
+            toastBottomOffset: Number.parseFloat(getComputedStyle(toast).bottom),
             width: window.innerWidth,
             height: window.innerHeight,
           };
@@ -117,6 +153,10 @@ describe('the action toast over the Bottom bar and the Terminal keys', () => {
         expect(published).toBeLessThan(found.nav.height + 1);
         // The stand-in key bar ends exactly where the real bar begins, as the workspace column does.
         expect(Math.abs(found.bar.bottom - found.nav.top)).toBeLessThan(1);
+        // Portalled out of the frame (the rule must not depend on a frame ancestor), and raised by the bar's height.
+        expect(found.inFrame).toBe(false);
+        expect(found.parentIsBody).toBe(true);
+        expect(found.toastBottomOffset).toBeGreaterThanOrEqual(96 + published);
         expect(found.keys.length).toBe(8);
         for (const key of found.keys) {
           expect({ key: key.name, centre: key.centre }).toEqual({ key: key.name, centre: true });

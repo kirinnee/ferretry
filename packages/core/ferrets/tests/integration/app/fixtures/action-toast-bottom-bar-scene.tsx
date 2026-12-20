@@ -1,6 +1,8 @@
 /**
- * Core's ActionToast over the REAL shell with the phone's Bottom bar on: the real `App` (frame, `BottomNav`, stylesheet) over a fake
- * machine, a page that holds the real `ActionToast` and the Terminal tab's key bar. No daemon, no network.
+ * Core's action toast over the REAL shell with the phone's Bottom bar on: the real `App` (frame, `BottomNav`, stylesheet) over a fake
+ * machine, a page that holds the real `ActionsPanel` (its `Floating` toast) inside a `FloatingHost` on `document.body` — what
+ * Conversation's Modes menu provides — and the Terminal tab's key bar. So the toast is PORTALLED OUT of the frame, as it is in the
+ * app. A stand-in form action raises the toast through the panel's own `host.notify`. No daemon, no network.
  * `/d/ws/settings/toast-probe/probe` (the page is a stand-in only for WHERE the shell puts it).
  *
  * The key bar is the markup of `terminals/app/features/workspace/phone/terminal-key-bar.tsx`, class for class (a core test reaches
@@ -8,7 +10,12 @@
  * its bottom edge IS the top of the real bar, so the stand-in cannot drift into a layout the real one does not have.
  */
 import { renderSettingsShell } from '@ferretry/app/testing/settings-shell';
-import { ActionToast } from '../../../../app/features/header/action-toast.tsx';
+import { FloatingHost } from '@ferretry/app/ui';
+import { Bell } from 'lucide-react';
+import { ActionsPanel } from '../../../../app/features/header/actions-panel.tsx';
+import type { FerretActionContribution } from '../../../../app/features/header/registry.ts';
+import type { LiveFerretsClient } from '../../../../app/lib/client.ts';
+import { FerretSummarySchema } from '../../../../contract/index.ts';
 import '../../../../app/features/header/ferret-actions.css';
 
 const params = new URLSearchParams(window.location.search);
@@ -28,6 +35,51 @@ const KEY_CLASS =
   'flex min-h-control min-w-0 flex-1 items-center justify-center gap-xs rounded-control border px-0 font-mono text-ui transition-colors sm:min-w-[var(--control-h)] sm:flex-none sm:shrink-0 sm:px-control-x border-border-soft bg-surface-2 text-fg';
 const KEYS = ['ctrl', 'esc', 'tab', 'Up arrow', 'Down arrow', 'Left arrow', 'Right arrow', 'keyboard'];
 
+const ferret = FerretSummarySchema.parse({
+  id: 'wren',
+  name: 'wren',
+  role: 'lead',
+  harness: 'claude-code',
+  runner: 'tmux',
+  folder: '/work/a',
+  state: 'working',
+  createdAt: '2026-11-26T00:00:00.000Z',
+  stateAt: '2026-11-26T00:00:00.000Z',
+});
+
+const client: LiveFerretsClient = {
+  call: (async (route: string) => {
+    if (route === 'GET /v1/ferrets/:ferretId') return ferret;
+    throw new Error(`the scene does not answer ${route}`);
+  }) as never,
+  subscribe: (() => () => undefined) as never,
+};
+
+/** A form action whose one button settles the form and says so, as a real Actions form does. */
+const probeAction: FerretActionContribution<unknown> = {
+  group: 'ferret',
+  order: 5,
+  build: () => ({
+    id: 'toast-probe',
+    label: 'Raise the toast',
+    icon: Bell,
+    kind: 'form',
+    title: 'Raise the toast',
+    render: host => (
+      <button
+        data-raise-toast=""
+        onClick={() => {
+          host.close();
+          host.notify('Couldn’t open the fork form. Try again.');
+        }}
+        type="button"
+      >
+        Raise
+      </button>
+    ),
+  }),
+};
+
 function Probe() {
   return (
     <div data-probe="">
@@ -45,7 +97,9 @@ function Probe() {
           </button>
         ))}
       </div>
-      <ActionToast notice="Couldn’t open the fork form. Try again." onDismiss={() => undefined} dismissMs={3_600_000} />
+      <FloatingHost dismiss={() => undefined} element={document.body}>
+        <ActionsPanel client={client} contributions={[probeAction as never]} subject="wren" />
+      </FloatingHost>
     </div>
   );
 }
@@ -59,7 +113,8 @@ renderSettingsShell({
       'composer.tools': [],
       panels: { 'ferret.side': [] },
       side: { holds: 'none' },
-      phone: { nav: { side: 'bottom' } },
+      // `?nav=left` keeps the page's side rail (no Bottom bar), to pin that the toast keeps its old place there.
+      ...(params.get('nav') === 'left' ? {} : { phone: { nav: { side: 'bottom' } } }),
     },
   },
 });
