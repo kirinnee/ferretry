@@ -27,6 +27,7 @@ import {
   type LaneCategory,
   type BoardQuarantinedTask,
   CardEventSchema,
+  type CardStage,
   CardSchema,
   factsFromHistory,
   type Task,
@@ -74,6 +75,8 @@ import { readDropped, readSnoozed } from './snoozed-lanes.ts';
 import { requireRowBudget } from './row-budget.ts';
 import { SPEC_COLUMNS, type SpecText, specStatements, withSpecText } from './work-rows.ts';
 import { workHeldBy } from './work-held.ts';
+import { workAtSql } from './work-at.ts';
+import { readWorkAt } from '../../lib/work/work-at.ts';
 import { WorkTree } from './work-tree.ts';
 import { MAX_COUNTER, type TaskWriteHost, writeTask } from './task-write.ts';
 import {
@@ -551,6 +554,18 @@ export class SqliteTaskStore implements BoardStore {
       }),
     );
     return await this.idPage(rows, limit, page.tail);
+  }
+
+  /** The Work tasks standing at these stages (see `work-at.ts`). */
+  async workAt(stages: readonly CardStage[]): Promise<readonly Task[]> {
+    if (stages.length === 0) return [];
+    return await readWorkAt({
+      rows: async (after, limit) => {
+        const read = await this.db.read<StoredCard>(workAtSql(stages.length, limit), [...stages, after]);
+        return !read.ok && read.error.kind === 'too-large' ? 'too-large' : this.unwrap(read);
+      },
+      join: async rows => (await this.joinRows(rows, OPEN_WINDOW)).tasks,
+    });
   }
 
   /** One Work task per live ferret per project it holds Work in, whatever became of it (see `work-held.ts`). */

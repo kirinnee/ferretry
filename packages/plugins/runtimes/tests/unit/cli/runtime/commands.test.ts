@@ -362,6 +362,26 @@ describe('how a runtime page says its replies are talked to', () => {
     should(renderRuntime(choice('typed', 'typed'))).match(/Replies: Normal \(set to typed\)\n/);
   });
 
+  it('should say the condition, never "Live (default)", when the default holds only sometimes (Kiro)', () => {
+    const kiro = runtime({
+      channel: {
+        asked: 'default',
+        resolved: 'protocol',
+        replies: {
+          control: 'choice',
+          protocol: 'acp',
+          defaultsTo: 'protocol',
+          liveRepliesOn: true,
+          defaultCondition:
+            'Kiro starts Live by default only when its workspace is trusted (trustWorkspace); otherwise it stays Normal.',
+        },
+      },
+    });
+    const text = renderRuntime(kiro);
+    should(text).match(/Replies: default — Kiro starts Live by default only when its workspace is trusted/);
+    should(text).not.match(/Live \(default\)/);
+  });
+
   it('should say why when what was set is not what runs', () => {
     should(renderRuntime(choice('protocol', 'typed', 'It cannot stream.'))).match(
       /Replies: Normal \(set to protocol\) — It cannot stream\.\n/,
