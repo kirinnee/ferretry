@@ -8,7 +8,14 @@
 import { type PointerEvent, type WheelEvent, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { PackRow, PackSelfRow } from '../../../contract/index.ts';
 import { type PackNode, heldBack } from '../../lib/pack-model.ts';
-import { type Pair, type Point, twoFingerStep } from '../../lib/touch-gesture.ts';
+import {
+  claimsTouches,
+  GESTURE_TAIL_MS,
+  isCanvasTouch,
+  type Pair,
+  type Point,
+  twoFingerStep,
+} from '../../lib/touch-gesture.ts';
 import { relativeTime, Button } from '../../ui.ts';
 import { NodeCard } from './node-card.tsx';
 import { fitView, layoutTree, NODE_H, NODE_W, openView, panBy, type View, zoomAt } from './tree-layout.ts';
@@ -40,6 +47,15 @@ export function TreeCanvas({
   const [tip, setTip] = useState<string | undefined>(undefined);
   const drag = useRef<{ x: number; y: number } | undefined>(undefined);
   const touches = useRef(new Map<number, Point>());
+  /** When the last two-finger gesture ended (infinity while one is going on): a tap on a card inside its tail is not a tap. */
+  const gestured = useRef(Number.NEGATIVE_INFINITY);
+  const open = useCallback(
+    (id: string): void => {
+      if (performance.now() - gestured.current < GESTURE_TAIL_MS) return;
+      onOpen(id);
+    },
+    [onOpen],
+  );
   const tipId = useId();
   const fitted = useRef(false);
   const size = useCallback((): { width: number; height: number } => {
@@ -69,12 +85,13 @@ export function TreeCanvas({
     setView(current => panBy(current, -event.deltaX, -event.deltaY));
   };
   // One finger is the page's scroll and is never read; a second one starts the gesture. The browser is told to leave the
-  // gesture to us by cancelling the second finger's moves (a listener that is not passive: React's are).
+  // gesture to us by cancelling the moves of two fingers (a listener that is not passive: React's are) — by the SAME rule that
+  // decides which fingers are tracked (`isCanvasTouch`), so a gesture that starts on a card is followed, not just swallowed.
   useEffect(() => {
     const element = frame.current;
     if (element === null) return undefined;
     const hold = (event: TouchEvent): void => {
-      if (event.touches.length >= 2 && event.cancelable) event.preventDefault();
+      if (claimsTouches(event.touches) && event.cancelable) event.preventDefault();
     };
     element.addEventListener('touchmove', hold, { passive: false });
     return () => element.removeEventListener('touchmove', hold);
@@ -84,12 +101,12 @@ export function TreeCanvas({
     return first === undefined || second === undefined || touches.current.size !== 2 ? undefined : [first, second];
   };
   const onPointerDown = (event: PointerEvent): void => {
-    const onControl = (event.target as HTMLElement).closest('[data-pack-node],[data-pack-control]') !== null;
     if (event.pointerType === 'touch') {
-      if (!onControl) touches.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
+      if (isCanvasTouch(event.target)) touches.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
       return;
     }
-    if (onControl) return;
+    // A mouse drags the empty canvas; on a card or a control it clicks.
+    if ((event.target as HTMLElement).closest('[data-pack-node],[data-pack-control]') !== null) return;
     drag.current = { x: event.clientX, y: event.clientY };
     (event.currentTarget as HTMLElement).setPointerCapture?.(event.pointerId);
   };
@@ -100,6 +117,7 @@ export function TreeCanvas({
       touches.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
       const after = fingers();
       if (before === undefined || after === undefined) return;
+      gestured.current = Number.POSITIVE_INFINITY;
       const box = frame.current?.getBoundingClientRect();
       const step = twoFingerStep(before, after);
       const anchor = { x: step.anchor.x - (box?.left ?? 0), y: step.anchor.y - (box?.top ?? 0) };
@@ -113,6 +131,8 @@ export function TreeCanvas({
   };
   const endDrag = (event: PointerEvent): void => {
     touches.current.delete(event.pointerId);
+    if (gestured.current === Number.POSITIVE_INFINITY && touches.current.size === 0)
+      gestured.current = performance.now();
     drag.current = undefined;
   };
   const tipped = tip === undefined ? undefined : (nodes.get(tip)?.member as Member | undefined);
@@ -178,7 +198,7 @@ export function TreeCanvas({
               <NodeCard
                 key={node.id}
                 member={member}
-                onOpen={onOpen}
+                onOpen={open}
                 describedBy={node.id === tip && tipped?.last !== undefined ? tipId : undefined}
                 onTip={setTip}
                 root={node.id === root}

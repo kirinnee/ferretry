@@ -70,12 +70,13 @@ const open = async (
   pack: 'mockup' | 'reading' | 'big' | 'empty' | 'crowded',
   width: number = viewport.panel,
   style = '',
+  touch: boolean = viewport.phone,
 ) => {
   const context = await browser.newContext({
     viewport: { width: viewport.width, height: viewport.height },
     colorScheme: scheme,
     deviceScaleFactor: viewport.phone ? 2 : 1,
-    hasTouch: viewport.phone,
+    hasTouch: touch,
     isMobile: viewport.phone,
   });
   const origin = server?.url.origin ?? '';
@@ -377,6 +378,54 @@ describe('the Pack view', () => {
     const { context, tab } = await open(VIEWPORTS[0], 'light', 'empty');
     try {
       expect(await tab.locator('[data-pack-empty]').innerText()).toContain('has no sub-ferrets yet');
+    } finally {
+      await context.close();
+    }
+  });
+
+  // A REAL TWO-CONTACT GESTURE (the browser's own touch pipeline, through the DevTools protocol), starting ON A CARD: the page must
+  // lose nothing it still needs and the tree must pan and zoom; a lone tap on a card still opens its chat.
+  it('pans and zooms with two real fingers that start on cards, and a tap on a card still opens it', async () => {
+    const { context, tab } = await open(VIEWPORTS[0], 'light', 'mockup', VIEWPORTS[0].panel, '', true);
+    try {
+      const cdp = await context.newCDPSession(tab);
+      const centre = async (id: string) => {
+        const box = await tab.locator(`[data-pack-node="${id}"]`).boundingBox();
+        if (box === null) throw new Error(`no card ${id}`);
+        return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+      };
+      const first = await centre('f-tobi');
+      const second = await centre('f-wren');
+      const scale = async () => Number(await tab.locator('[data-pack-canvas]').getAttribute('data-scale'));
+      const layer = async () =>
+        await tab.locator('.fy-pk-layer').evaluate(node => (node as HTMLElement).style.transform);
+      const touch = async (
+        type: 'touchStart' | 'touchMove' | 'touchEnd',
+        points: readonly { x: number; y: number }[],
+      ) =>
+        await cdp.send('Input.dispatchTouchEvent', {
+          type,
+          touchPoints: points.map((point, id) => ({ x: point.x, y: point.y, id })),
+        });
+      const scaleBefore = await scale();
+      const layerBefore = await layer();
+      await touch('touchStart', [first, second]);
+      // Spread the fingers apart and move them down in small steps, as a hand does.
+      for (let step = 1; step <= 8; step += 1)
+        await touch('touchMove', [
+          { x: first.x - step * 6, y: first.y + step * 4 },
+          { x: second.x + step * 6, y: second.y + step * 4 },
+        ]);
+      await touch('touchEnd', []);
+      expect(await scale(), 'two fingers on cards zoom the tree').toBeGreaterThan(scaleBefore);
+      expect(await layer(), 'and pan it').not.toBe(layerBefore);
+      // The gesture's tail did not open a chat (no "not linked" note); a tap a moment later does.
+      expect(await tab.locator('[data-pack-unlinked]').count()).toBe(0);
+      await tab.waitForTimeout(500);
+      const target = await centre('f-ines');
+      await touch('touchStart', [target]);
+      await touch('touchEnd', []);
+      await tab.locator('[data-pack-unlinked]').waitFor({ state: 'visible', timeout: 5_000 });
     } finally {
       await context.close();
     }
