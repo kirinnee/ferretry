@@ -3,7 +3,7 @@ import { implementDaemon } from '@ferretry/kernel/manifest';
 import { instantFromEpochMs } from '@ferretry/std';
 import type { ToolsApi } from '../contract/index.ts';
 import manifest from '../manifest.ts';
-import { AsksNeeds } from './adapters/asks-needs.ts';
+import { AsksNeeds, AsksOpenNeeds } from './adapters/asks-needs.ts';
 import { ConfigInstallFiles } from './adapters/config-install-files.ts';
 import { NixPrograms } from './adapters/nix-programs.ts';
 import { RootShimFolders } from './adapters/root-shims.ts';
@@ -12,6 +12,7 @@ import { ChannelPackageList } from './adapters/channel-package-list.ts';
 import { StatePackageList } from './adapters/state-package-list.ts';
 import { NeedApply } from './lib/need-apply.ts';
 import { ToolNeedService } from './lib/need-service.ts';
+import { openNeeds } from './lib/need-list.ts';
 import { buildAhead } from './lib/build-ahead.ts';
 import { toolLaunchSource } from './lib/launch-parts.ts';
 import { PackageSearch } from './lib/package-search.ts';
@@ -107,11 +108,12 @@ export default implementDaemon(manifest, {
       workFolder,
       asks: new AsksNeeds(needs.asks),
     });
+    const waiting = new AsksOpenNeeds(needs.asks, manifest.id);
     // The owner's answer to a tool request reaches this plugin BEFORE Asks marks it answered; a refusal leaves the ask open.
     const applying = new NeedApply({ packages, installs, add: async request => await service.add(request) });
     needs.asks.registerSource({ apply: async answer => await applying.apply(answer) });
     return {
-      routes: toolRoutes(service, runs, needService, search),
+      routes: toolRoutes(service, runs, needService, search, async () => await openNeeds({ projects, asks: waiting })),
       resolvers: { 'tool-programs': (): readonly string[] => reach.programs() },
       provides: { tools: api },
       hooks: {

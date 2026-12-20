@@ -1,4 +1,5 @@
 import { GatePort } from '@ferretry/core-gate/contract';
+import { SyncObjects } from '@ferretry/kernel/contract';
 import { definePlugin, route } from '@ferretry/kernel/manifest';
 import { AgendaContext, AskDeliveries } from './contract/index.ts';
 import { AskAnsweredV2, AskArchivedV2, AsksChangedV2, AsksDbFile, AsksPortV2 } from './contract/v2/index.ts';
@@ -42,6 +43,7 @@ export default definePlugin({
   },
   hooks: {
     offers: [{ hook: AskDeliveries }, { hook: AgendaContext }],
+    takes: [{ hook: SyncObjects }],
   },
   actions: {
     ...generated,

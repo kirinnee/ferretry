@@ -126,6 +126,7 @@ describe('one derivation of a project server’s subject', () => {
       const documents = new MemoryDocuments(machineFiles());
       const folders = knownFolders(FOLDERS, ferrets);
       const inventory = new McpInventoryService({
+        definitionKey: new Uint8Array(32).fill(1),
         accounts: async () => ACCOUNTS,
         components: async () => [],
         folders,

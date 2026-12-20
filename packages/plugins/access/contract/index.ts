@@ -10,4 +10,5 @@ export * from './push.ts';
 export * from './state.ts';
 export * from './step-up.ts';
 export * from './wire.ts';
+export * from './worker-rotation.ts';
 export * from './words.ts';
