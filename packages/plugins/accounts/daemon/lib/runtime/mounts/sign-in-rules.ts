@@ -22,6 +22,7 @@ import {
   SignInRuleStageViewSchema,
   SignInRuleViewSchema,
 } from '../../../../contract/routes/index.ts';
+import type { z } from 'zod';
 import { parseBody } from '../../http/body.ts';
 import { ApiError, type ApiResponse, decodeParameter, jsonResponse } from '@ferretry/kernel/contract';
 import type { RouteContext } from '../../http/grants.ts';
@@ -134,6 +135,24 @@ async function refusePageSignIn(rules: SignInRuleService, signIn: SignInId): Pro
   if ((await rules.surfaceOfSignIn(signIn).catch(answered)) === 'page') throw USE_THE_SWITCH;
 }
 
+/** The stage's optional body: no body at all reads as no choice (codes off); anything else must be the schema. */
+async function stageChoice(context: RouteContext): Promise<z.output<typeof StageAccountSwitchRequestSchema>> {
+  const text = await context.request.text(1_024).catch(() => {
+    throw new ApiError(400, 'the request body could not be read', 'unreadable_body');
+  });
+  const parsed = StageAccountSwitchRequestSchema.safeParse(text.trim() === '' ? {} : safeJson(text));
+  if (!parsed.success) throw new ApiError(400, 'the request body is invalid', 'invalid_request');
+  return parsed.data;
+}
+
+const safeJson = (text: string): unknown => {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+};
+
 /** A page rule is the switch's: by id it is not found here, as one that was never made. */
 function refusePageRule(rules: SignInRuleService, id: SignInRuleId): void {
   if (rules.surfaceOfRule(id) === 'page') throw new ApiError(404, `there is no standing rule ${id}`, 'not_found');
@@ -170,7 +189,7 @@ export function signInRuleRoutes(
         if (refused !== undefined) return refused;
         const account = accountOf(context);
         // The owner's choice of "codes made here" is part of what the one passkey covers (W1-19); none reads as off.
-        const { codes } = await parseBody(context.request, StageAccountSwitchRequestSchema);
+        const { codes } = await stageChoice(context);
         await prepareAuto(account).catch(error => {
           if (error instanceof AccountSwitchIsNever) throw new ApiError(409, error.message, 'switch_is_never');
           throw error;
