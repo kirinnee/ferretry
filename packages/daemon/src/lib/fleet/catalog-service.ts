@@ -255,7 +255,7 @@ export interface FleetCatalogServiceDeps {
   /** 22 URL-safe characters for a change handle. */
   mintId(): string;
   now(): number;
-  /** Claude's statusLine command, bound to `claudeStatuslineCommand(binary, own)`. */
+  /** Claude's statusLine command, bound to `claudeStatuslineCommand(binary, own, usageInterval)`. */
   readonly claudeStatusline: ClaudeStatuslineCommand;
   /** The `fy` executable a wrapper runs to claim a conversation. */
   readonly fyCommand: string;

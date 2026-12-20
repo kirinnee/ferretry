@@ -132,7 +132,7 @@ export interface MaterialiseInput {
   readonly mint: () => string;
   readonly generatedAt: string;
   readonly bodies?: MaterialiseBodies;
-  /** Claude's statusLine command, bound by the caller to `claudeStatuslineCommand(binary, own)` (`../usage.ts`). */
+  /** Claude's statusLine command, bound by the caller to `claudeStatuslineCommand(binary, own, usageInterval)` (`../usage.ts`). */
   readonly claudeStatusline: ClaudeStatuslineCommand;
   /** The `fy` executable a wrapper runs to claim a conversation. */
   readonly fyCommand: string;
@@ -384,7 +384,7 @@ export function materialiseFleet(input: MaterialiseInput): FleetModelApplyPlan {
         harness === 'claude'
           ? {
               harness,
-              statusLine: input.claudeStatusline,
+              statusLine: own => input.claudeStatusline(own, model.advanced.usage.interval),
               mcpToken: variable => claudeMcpTokenCommand(input.fyCommand, variable),
             }
           : { harness, sqliteHome: codexSqliteHome },

@@ -27,6 +27,9 @@ import {
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import {
+  claudeStatuslineCommand,
+  EMPTY_RUNTIME_IDS,
+  materialiseFleet,
   parseAccountModel,
   RETIRED_FLEET_CONFIG_SENTENCE,
   RetiredFleetConfigError,
@@ -952,5 +955,53 @@ describe('whether the launcher scripts on disk are the ones a plan would write',
     should(absent).be.false();
     should(stale).be.false();
     should(current).be.true();
+  });
+});
+
+describe('the statusLine command the real catalog bindings materialise', () => {
+  const statusLineOf = (plan: ReturnType<typeof materialiseFleet>): string => {
+    const operation = plan.operations.find(
+      candidate => candidate.kind === 'settings' && candidate.path.endsWith('/settings.json'),
+    );
+    if (operation?.kind !== 'settings') throw new Error('no Claude settings in the plan');
+    const layer = operation.layers[0];
+    if (layer?.from !== 'inline') throw new Error('no inline settings layer');
+    return (layer.settings as { statusLine: { command: string } }).statusLine.command;
+  };
+  const claudeModel = (usage: Record<string, unknown>) =>
+    parseAccountModel({
+      version: 2,
+      credentials: { 'claude-you': { harness: 'claude', store: 'host' } },
+      components: {},
+      profiles: { default: { layers: [] } },
+      runtimes: { 'claude-default': { credential: 'claude-you', profile: 'default' } },
+      advanced: { usage },
+    });
+
+  it.each([
+    { declared: 20, window: 10 },
+    { declared: 600, window: 60 },
+  ])('should throttle to the declared usage interval of $declared s, not the default', async ({ declared, window }) => {
+    // Arrange
+    const host = await machine();
+    let counter = 0;
+
+    // Act
+    const plan = materialiseFleet({
+      model: claudeModel({ interval: declared }),
+      layout: host.deps.layout,
+      ids: EMPTY_RUNTIME_IDS,
+      mint: () => `00000000-0000-4000-8000-${String(++counter).padStart(12, '0')}`,
+      generatedAt: '2026-12-20T00:00:00.000Z',
+      claudeStatusline: host.deps.claudeStatusline,
+      fyCommand: host.deps.fyCommand,
+      acceptsAutoPermissionMode: true,
+    });
+
+    // Assert
+    const command = statusLineOf(plan);
+    should(command).equal(claudeStatuslineCommand('fy', undefined, declared));
+    should(command).containEql(`-lt ${window} ]`);
+    should(command).not.equal(claudeStatuslineCommand('fy'));
   });
 });

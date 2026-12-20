@@ -7,6 +7,9 @@ import {
   normalizeResetAt,
   PassiveUsageRecordSchema,
   ProviderResponseFingerprintSchema,
+  STATUSLINE_RECORD_MAX_SECONDS,
+  STATUSLINE_RECORD_MIN_SECONDS,
+  statuslineRecordSeconds,
 } from '../../src/lib/usage.ts';
 
 describe('fleet usage normalization', () => {
@@ -75,16 +78,34 @@ describe('fleet usage normalization', () => {
   });
 });
 
+describe('statuslineRecordSeconds', () => {
+  it('should be half the usage interval, never below 10 s nor above 60 s', () => {
+    should(statuslineRecordSeconds(30)).equal(15);
+    should(statuslineRecordSeconds(60)).equal(30);
+    should(statuslineRecordSeconds(1)).equal(STATUSLINE_RECORD_MIN_SECONDS);
+    should(statuslineRecordSeconds(300)).equal(STATUSLINE_RECORD_MAX_SECONDS);
+  });
+
+  it('should use the schema default interval when none is declared or it is unusable', () => {
+    should(statuslineRecordSeconds(undefined)).equal(30);
+    should(statuslineRecordSeconds(0)).equal(30);
+    should(statuslineRecordSeconds(Number.NaN)).equal(30);
+  });
+});
+
 describe('claudeStatuslineCommand', () => {
   it('should spell the plain command from the derived binary name', () => {
-    should(claudeStatuslineCommand('fy')).equal("'fy' statusline");
-    should(claudeStatuslineCommand('fy', '   ')).equal("'fy' statusline");
+    const command = claudeStatuslineCommand('fy');
+    should(command.endsWith("; exec 'fy' statusline")).be.true();
+    should(command).containEql('exit 0');
+    should(claudeStatuslineCommand('fy', '   ')).equal(command);
   });
 
   it("should chain the person's own command as one inert word, never replace it", () => {
-    should(claudeStatuslineCommand('fy', " echo 'hi' $(whoami) ")).equal(
-      "'fy' statusline --then 'echo '\\''hi'\\'' $(whoami)'",
-    );
+    const command = claudeStatuslineCommand('fy', " echo 'hi' $(whoami) ");
+    const own = "'echo '\\''hi'\\'' $(whoami)'";
+    should(command).containEql(`exec sh -c ${own}`);
+    should(command.endsWith(`; exec 'fy' statusline --then ${own}`)).be.true();
   });
 });
 
