@@ -1,5 +1,6 @@
 import type { FerretId } from '@ferretry/kernel/contract';
 import type { Result } from '@ferretry/std';
+import type { CauseRecord } from '../causes.ts';
 import type { FerretState, FerretSummary, HarnessKey, LoginKindKey, PackId } from '../ids.ts';
 import type { ConversationImport, HarnessFacts, PackedConversation, SitrepLine } from '../kinds.ts';
 import type { HarnessRuntimeDescriptor } from '../kinds/runtime-descriptor.ts';
@@ -165,6 +166,18 @@ export interface ReadsApi {
    * worktree was made on. `undefined` for an unknown ferret or a work folder that fails {@link workFolder}'s checks.
    */
   workBranch?(ferret: FerretId): Promise<FerretWorkBranch | undefined>;
+  /**
+   * Why a ferret was started, stopped and revived, newest last: the latest few lines of its cause record (additive, read
+   * only; what `GET /v1/ferrets/:ferretId/causes` answers). Each line carries the machine's boot id from when it was written,
+   * so the Warden can tell a reboot from a crash (`bootId`). Empty for an unknown ferret or one with no cause on disk; rejects
+   * when the record cannot be read, so a reader never mistakes "unreadable" for "no stop".
+   */
+  causes?(ferret: FerretId): Promise<readonly CauseRecord[]>;
+  /**
+   * This machine's boot id now (Linux `boot_id`, macOS `kern.bootsessionuuid`), the same one each cause line was written
+   * with; `undefined` when the host cannot say (additive, read only).
+   */
+  bootId?(): Promise<string | undefined>;
   /**
    * One folder of a ferret's work tree, listed the way the file browser lists it (`GET /v1/ferrets/:ferretId/fs`), so
    * the composer's `@` menu offers exactly what the browser would. Additive, read only, names only.
