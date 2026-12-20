@@ -1278,15 +1278,17 @@ describe('the session layer: the identity signer it offers carriers', () => {
     const nonce = toBase64Url(relayCrypto.randomBytes(32));
     const signed = await fx.layer.signer.sign({ host: 'relay.example.test', nonce });
     expect(signed.daemonId).toBe(fx.daemonId);
-    expect(Object.keys(fx.layer.signer).sort()).toEqual([
-      'sign',
-      'signRegistry',
-      'signLinkStoreRequest',
-      'signRelocateBundle',
-      'signRelocateOffer',
-      'signSecretOffer',
-      'signTunnel',
-    ]);
+    expect(Object.keys(fx.layer.signer).sort()).toEqual(
+      [
+        'sign',
+        'signRegistry',
+        'signLinkStoreRequest',
+        'signRelocateBundle',
+        'signRelocateOffer',
+        'signSecretOffer',
+        'signTunnel',
+      ].sort(),
+    );
   });
 });
 

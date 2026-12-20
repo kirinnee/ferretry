@@ -141,7 +141,6 @@ export default implementDaemon(manifest, {
         throw new McpDocumentUnreadable(`${path} is outside every ferret folder, so Ferretry will not read it.`);
       return { root: kernel.roots.root('work', { ferret: owner[1] }), base: owner[0] };
     };
-
     const items = (): ReadonlyMap<string, McpItem> =>
       kernel.config.collection(MCP_CONFIG as ConfigCollectionDef<McpItem>);
 

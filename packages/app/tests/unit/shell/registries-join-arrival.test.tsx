@@ -21,7 +21,7 @@ import { CORE, FakeTransport, json } from '../client/fixtures.ts';
  * before the first render and before any chunk, and on every arrival after.
  */
 
-const registries = generated.surfaces.find(entry => entry.id === 'registries') as SurfaceEntry;
+const registries = generated.surfaces.find(entry => entry.id === 'registry') as SurfaceEntry;
 const surfaces: SurfaceEntry[] = [...CORE, registries];
 
 const browser: ShellWindow = {
