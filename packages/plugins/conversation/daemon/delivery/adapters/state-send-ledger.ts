@@ -96,9 +96,19 @@ export class StateSendLedger implements SendLedger {
       if (expected && (current.attempt !== expected.attempt || current.attemptAt !== expected.attemptAt))
         return current;
       if (current.fate === 'withdrawn') return undefined;
+      if ('owner' in patch && patch.owner !== current.owner && !(current.owner === 'tail' && patch.owner === 'mailbox'))
+        return undefined;
       if (current.fate === 'cancelled' && patch.fate !== 'delivered') return undefined;
       const merged: Record<string, unknown> = { ...current, ...patch };
       for (const [key, value] of Object.entries(patch)) if (value === undefined) delete merged[key];
+      if ('evidenceAliases' in patch) {
+        const aliases = [...new Set([...(current.evidenceAliases ?? []), ...(patch.evidenceAliases ?? [])])];
+        const unchanged =
+          aliases.length === (current.evidenceAliases?.length ?? 0) &&
+          aliases.every((key, at) => key === current.evidenceAliases?.[at]);
+        if (Object.keys(patch).length === 1 && unchanged) return current;
+        if (aliases.length > 0 || current.evidenceAliases !== undefined) merged.evidenceAliases = aliases;
+      }
       const next = merged as unknown as SendRecord;
       await this.append(id, next);
       return next;

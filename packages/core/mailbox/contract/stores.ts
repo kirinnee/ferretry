@@ -78,6 +78,12 @@ export interface SendNoticeOwed {
 }
 
 export interface SendRecord {
+  /** The one transport owner. Absent means Mailbox; only Tail may hand a never-called send back to Mailbox. */
+  readonly owner?: 'mailbox' | 'tail' | undefined;
+  /** A person's explicit retry is a new send; the old id remains uncertain and is never revived. */
+  readonly retryOf?: string | undefined;
+  /** Exact other names of consumed evidence, retained when the cohort returns to ordinary matching. */
+  readonly evidenceAliases?: readonly string[] | undefined;
   /** Passive inbox receipt: never eligible for a harness act, queue, tracker retry or Enter. */
   readonly passive?: true | undefined;
   /** Passive inbox ids carried by this independently requested turn; acceptance consumes them atomically. */
@@ -194,6 +200,8 @@ export interface SendRecord {
 export type SendSettlement = Partial<
   Pick<
     SendRecord,
+    | 'owner'
+    | 'evidenceAliases'
     | 'fate'
     | 'acceptedAt'
     | 'fateAt'
