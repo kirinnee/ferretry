@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { type PrLink, type Task, workSpecOf } from '../../../contract/index.ts';
+import { NO_FACTS, type PrLink, type Task, workSpecOf } from '../../../contract/index.ts';
 import { type WorkTrainsReport, WorkTrainsReportSchema } from '../../../contract/work-trains.ts';
 import { BoardIndex, type LaneSets } from '../../../daemon/lib/board/graph.ts';
 import { composeTrains } from '../../../daemon/lib/work/trains.ts';
@@ -168,7 +168,7 @@ describe('E23’s stack resolution, before and after the keeper writes its row (
 
   test('a stack the lead waived is no stack: the two ride as they are', () => {
     const waived = upper({ files: ['x'] });
-    const withWaiver: Task = { ...waived, facts: { ...waived.facts, released: [{ id: 'F2' }] } };
+    const withWaiver: Task = { ...waived, facts: { ...NO_FACTS, released: [{ id: 'F2' as never }] } };
     const result = plan(withWaiver, lower());
     expect(result.trains).toHaveLength(1);
     expect(result.trains[0]?.groups.map(group => group.passed)).toEqual([[], []]);
