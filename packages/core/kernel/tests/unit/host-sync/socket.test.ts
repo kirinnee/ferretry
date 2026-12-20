@@ -306,12 +306,12 @@ test('an object denied while it waits to start is told gone, and one unsubscribe
 
 test('an object that is denied by the time its catch-up would start is told gone instead', async () => {
   const source = new FakeSource();
-  paged(source, 30_000);
+  paged(source, 60_000);
   const down = new PacedDownstream();
   const { send } = await attach({ sources: () => [source] }, down);
   send({ t: 'sync-subscribe', objects: objects(14).map(id => ({ id, from: 'none' })) });
   source.allowed = false;
-  for (let round = 0; round < 20; round += 1) down.release();
+  for (let round = 0; round < 30; round += 1) down.release();
   expect(down.of('sync-gone').length).toBeGreaterThan(0);
   expect(down.of('sync-reset').length + down.of('sync-gone').length).toBe(14);
 });
@@ -322,6 +322,7 @@ test('frames queued for an object that was dropped are never written', async () 
   const down = new PacedDownstream();
   const { send } = await attach({ sources: () => [source] }, down);
   send({ t: 'sync-subscribe', objects: [{ id: 'thing:a', from: 'none' }] });
+  down.buffered = SYNC_PACE_BYTES;
   for (let n = 0; n < 6; n += 1) source.push(append(`live-${n}`));
   send({ t: 'sync-unsubscribe', objects: ['thing:a'] });
   const before = down.frames.length;
