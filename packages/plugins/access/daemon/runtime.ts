@@ -13,6 +13,7 @@ import {
   DEFAULT_SECURITY_SETTINGS,
   type DeviceHolderStanding,
   type GateApi,
+  type HostEnroller,
   type SecuritySettings,
   type StepUpWitness,
 } from '@ferretry/core-gate/contract';
@@ -104,6 +105,8 @@ export interface AccessHost {
 export interface AccessRuntimeDeps {
   readonly kernel: KernelPorts;
   readonly gate: GateApi;
+  /** Gate's host registry: a `--host` pairing code enrols a Tail host there instead of a device. */
+  readonly hosts: HostEnroller;
   readonly connections: () => ConnectionsApi | undefined;
   readonly host: AccessHost;
   /** The plugin that staged an act's subject (`step-up.stages:<act>`), or nothing when no plugin provides it. */
@@ -289,6 +292,7 @@ export class AccessRuntime {
         // A worker dials out and stays: its live link is what keeps it from idling out (`PairingService.linked`).
         linked: deviceId => this.#connections.isLive(deviceId),
         audit: grantAudit,
+        hosts: this.#deps.hosts,
         idleExpiryDays: () => this.settings().idleExpiryDays,
       },
       {
@@ -543,7 +547,11 @@ export class AccessRuntime {
       );
       if (result.kind !== 'paired') return 'refused';
       this.#changed(result.response.deviceId, 'paired');
-      return { outcome: 'paired', fields: { response: result.response } };
+      // A host key is flagged so the session never lets its redeemer name an unnamed machine.
+      return {
+        outcome: 'paired',
+        fields: { response: result.response, ...(result.host === true ? { host: true } : {}) },
+      };
     },
   };
 

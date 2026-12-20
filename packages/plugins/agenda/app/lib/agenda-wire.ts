@@ -11,6 +11,10 @@
 export const SESSION_AGENDA_ACT = 'POST /v1/ferrets/:ferretId/agenda';
 /** `POST` one owner act on the machine's own ask. */
 export const MACHINE_AGENDA_ACT = 'POST /v1/machine/agenda';
+/** One E7a agenda object (Asks' own route): its words, its rounds and the current action. */
+export const AGENDA_ONE = 'GET /v1/agendas/:id';
+/** The owner's reply to the current round of an E7a agenda, under the etag its read returned. */
+export const AGENDA_ANSWER = 'POST /v1/agendas/:id/answer';
 /** Dismiss the agent ferrets' backlog. */
 export const AGENDA_CLEAR_AGENTS = 'POST /v1/agenda/clear-agents';
 /** One ferret's Agenda mode switch. */

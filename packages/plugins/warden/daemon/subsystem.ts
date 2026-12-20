@@ -54,7 +54,8 @@ import { conversationStuckInbox, conversationStuckInput } from './stuck-ports.ts
 import { agendaDialogNotices } from './dialogs.ts';
 import { ownerFacingDialog, watchableDialogs } from './login-ended-dialog.ts';
 import { ferretCommandPrompt } from './command-prompt.ts';
-import { dialogRulesInEffect, ferretClearPane } from './dialog-clear.ts';
+import { dialogRuleSource, ferretClearPane } from './dialog-clear.ts';
+import { ferretScreenState } from './screen-state.ts';
 import { dialogLearnService, dialogRulesView } from './dialog-learn.ts';
 import { builtInDialogRules, type DialogRuleProvision } from './dialog-rules-source.ts';
 import type { DialogLearnAnswer, DialogLearnRequest, DialogRulesView } from '../contract/dialog-rules.ts';
@@ -107,6 +108,7 @@ import type {
 } from './lib/protocol.ts';
 import { wardenFlags } from './lib/protocol.ts';
 import { isoFromMs } from './lib/time.ts';
+import { MachineReadingNotice } from './lib/machine-load-notice.ts';
 
 /** The reports folder inside the warden's own state; a report's path is `reports/<stamp>.md`. */
 const REPORTS_DIRECTORY = 'reports';
@@ -195,6 +197,7 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
   const entries = new NoticeEntries();
   const agenda = new AsksWardenAgenda(asks, entries);
   const machineNotices = agenda.machineNotices(new StateListedNotices(kernel.state));
+  const machineReadingNotice = new MachineReadingNotice(machineNotices);
   const nowIso = (): string => new Date(kernel.clock.nowMs()).toISOString();
   const files = new StateWardenReportFiles(kernel.state);
   const reader = new WardenReportReader(files, REPORTS_DIRECTORY);
@@ -568,7 +571,9 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
   });
 
   // What the sweep and the stuck ladder's model step (`stuck-asker.ts`) share: one guard, one redactor, one state.
+  const investigationsHeld = (): boolean => kernel.loop?.machineHold?.().shedOptional === true;
   const stuckPorts: StuckAskerPorts = {
+    investigationsHeld,
     guard: () => new JevTriageGuard(kernelSecretSender(kernel.secrets), stopwatch),
     redactor: maskedRedactor(kernel.redaction),
     state: new StateWardenStateStore(kernel.state, leadMemory),
@@ -641,6 +646,7 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
   });
   const service = new WardenSweepService(
     {
+      investigationsHeld,
       orphans: {
         // Every orphaned card nobody can be messaged about is a row of ONE item on the machine board, as v4 listed
         // them (a standing raise): the same item while the list changes, nothing written when it is the same,
@@ -683,6 +689,7 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
         },
         // A monitor that has stopped seeing is ONE fault of this daemon, never one per ferret.
         monitorStalled: () => monitorOn() && liveness.stalled(),
+        ladderStep: id => (monitorOn() ? liveness.ladderStep(id) : undefined),
       },
       ladder: stuckLadder,
       spawner,
@@ -738,8 +745,28 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
   // Not a flag and not a sweep step: a rule over the dialog Ferrets already recorded (`dialog-watch.ts`).
   // A screen a rule knows how to leave is left in the same look, before the owner is told of anything (`dialog-clear.ts`).
   const builtInRules = builtInDialogRules(host.dialogRules ?? (() => []), (type, data) => kernel.log.info(type, data));
+  // A ferret the owner drives is pressed only while idle and unheld: the same reads the stuck ladder makes, plus a typing look.
+  const screenStateOf = ferretScreenState(ferrets, {
+    accountsHold: id => host.accounts?.()?.ownerHold?.(id),
+    // SIDE terminals only (shells the ferret opened). GAP: Terminals' `of` swallows a failed read to `[]`, so an unreadable
+    // list counts as no side terminal; the ferret's own pane below is the read that fails closed.
+    viewers: async id => {
+      const open = await terminals()?.of(id as FerretId);
+      return open?.reduce((sum, terminal) => sum + terminal.viewers, 0);
+    },
+    // The ferret's OWN pane: the app's Console polling it, or a `tmux attach` client. Unreadable (or no Terminals): undefined, held.
+    ownPane: async id => {
+      const read = await terminals()?.paneWatchers(id as FerretId);
+      return read?.kind === 'read' ? read.watchers : undefined;
+    },
+    // No Browsers plugin: no page to hold. A plugin that cannot answer is an unread fact.
+    pages: async id => (browsers() === undefined ? 0 : (await browsers()?.pagesOf(id as FerretId))?.length),
+  });
+  const dialogRules = dialogRuleSource(kernel.config, builtInRules);
   const dialogClear = new WardenDialogClear({
-    rules: dialogRulesInEffect(kernel.config, builtInRules),
+    rules: dialogRules.rules,
+    builtIn: dialogRules.isBuiltIn,
+    screenState: screenStateOf,
     nudgeOf: ruleId => builtInRules.nudgeOf(ruleId),
     ...ferretClearPane(ferrets),
     sleep: async ms => await kernel.clock.sleep(milliseconds(ms)),
@@ -748,6 +775,7 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
   });
   const commandPrompts = new WardenCommandPrompts({
     ...ferretCommandPrompt(ferrets, conversation),
+    screenState: screenStateOf,
     ...ferretClearPane(ferrets),
     sleep: async ms => await kernel.clock.sleep(milliseconds(ms)),
     nowMs,
@@ -815,6 +843,7 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
   const loop = new WardenSweepLoop(
     {
       run: async options => {
+        await machineReadingNotice.sync(kernel.loop?.machineHold?.()).catch(() => undefined);
         const view = await service.run(options);
         void drainLeadReports();
         announce(view);

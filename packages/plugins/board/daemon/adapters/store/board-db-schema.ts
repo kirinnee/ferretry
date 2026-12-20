@@ -112,6 +112,10 @@ export const BOARD_DB_SCHEMA: readonly string[] = [
      WHERE ${DROPPED_FILTER_SQL}`,
   // Work wiring E22 (appended): the full-text index of tasks and the triggers that keep it current (a file that already holds tasks is filled by a background job, never here).
   ...TASK_SEARCH_SCHEMA,
+  // Work wiring E5 (appended): the Work tasks a ferret is assigned, ARCHIVED ones included. A ferret keeps its slot until it
+  // stops, whatever became of its task (`tasks_assignee` holds the unarchived only), and the planner asks for one such task
+  // per live ferret by (assignee, id). Only Work tasks are held, so a ferret with thousands of legacy cards costs nothing.
+  'CREATE INDEX tasks_work_assignee ON tasks (assignee, id) WHERE assignee IS NOT NULL AND stage IS NOT NULL',
   // Asks' topic pruning (appended): the tasks that name a topic, found by the ask id alone (the ferret in the key is whoever wrote it).
   `CREATE INDEX tasks_topic_ask ON tasks (${TOPIC_ASK_SQL}) WHERE topic IS NOT NULL`,
   // Work wiring E3' (appended): every spec VERSION, kept as written (one row per task and version, never updated): `work_specs` holds only the version that stands, and a change of mind needs the old ones.

@@ -29,6 +29,7 @@ import {
   MCP_READ_MODELS,
   MCP_WRAPPER_CONFIG,
   MCP_WORDS,
+  McpHarnessTrust,
   McpPort,
   McpServerAdded,
   McpSignInChanged,
@@ -69,8 +70,8 @@ export default definePlugin({
   // that say which items a runtime carries, a launch's runtime, and a login add's runtime and profile (it also takes
   // the one `mcp/<name>` layer). Off = no accounts and no item on any launch. Logins answers the account (email or plan)
   // that tells two look-alike runtimes apart in "Seen by" (the app half reads `GET /v1/logins`; off = the profile words).
-  // Conversation supplies the "Show MCP apps in chat" switch; Usage supplies the live owner zone for the evening job.
-  // Neither depends on MCP, so these reads keep the graph acyclic. With Usage off the evening job does nothing.
+  // Conversation supplies the "Show MCP apps in chat" switch (the app half edits its file and key); Usage supplies the live owner zone for the evening job.
+  // Kiro answers one fact (whether its chat launch trusts the folder) through MCP's own `mcp.harness-trust` hook, which Kiro takes: Kiro uses MCP (the required repository-files gate), so MCP never uses Kiro. None of these uses MCP, so the graph stays acyclic. With Usage off the evening job does nothing.
   uses: {
     claudeCode: ClaudeCodePort,
     conversation: ConversationPort,
@@ -474,6 +475,8 @@ export default definePlugin({
   },
 
   hooks: {
+    // Kiro (which uses MCP for the repository-files gate) answers its own trust switch through this, so MCP never uses Kiro.
+    offers: [{ hook: McpHarnessTrust }],
     // Runtimes reads the `mcp` components a profile names through this plugin, which alone owns them (its `takers` list).
     takes: [
       { hook: LaunchParts },

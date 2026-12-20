@@ -26,6 +26,7 @@ import {
   type BoardDependency,
   workLaneCategory,
   workLaneOfTask,
+  currentPrs,
 } from '../../../contract/index.ts';
 
 import { blockStatus, freedEventOf, type BlockStatus, type TargetEvents, type TargetFacts } from '../work/open.ts';
@@ -88,10 +89,24 @@ export const taskCategory = (task: Task, laneSets: LaneSets): LaneCategory | und
   return category.ok ? category.value : undefined;
 };
 
-/** The earliest release any of the task's merged PRs shipped in. */
+/**
+ * The category a write stores with a task. A Work task's comes from its STAGE alone (`taskCategory` derives it before it looks at a
+ * lane set), so no lane file is read for one: a damaged lane file of its project must not stop a write to it, a deadline fail
+ * above all. The lane set of the project is looked up only for a task with no `work` block, whose lane decides its category.
+ */
+export const storedCategory = async (
+  task: Task,
+  laneSetOf: (project: BoardProjectId) => Promise<LaneSet | null>,
+): Promise<LaneCategory | undefined> => {
+  if (task.work !== undefined) return taskCategory(task, new Map());
+  const laneSet = await laneSetOf(task.projectId);
+  return laneSet === null ? undefined : taskCategory(task, new Map([[task.projectId, laneSet]]));
+};
+
+/** The earliest release any of the PRs of the spec that stands shipped in (an older version's release is history, not this one's). */
 export const shippedIn = (task: Task): ReleasedIn | null => {
   let earliest: ReleasedIn | null = null;
-  for (const pr of task.links.prs) {
+  for (const pr of currentPrs(task)) {
     if (pr.releasedIn !== null && (earliest === null || pr.releasedIn.at < earliest.at)) earliest = pr.releasedIn;
   }
   return earliest;
@@ -111,8 +126,8 @@ const isReleased = (task: Task, laneSets: LaneSets): boolean => {
   return lane.ok && lane.value.enterOn?.includes('release.published') === true;
 };
 
-/** The PR states a task has linked: a `merged` one is the task's change landing. */
-const hasMergedPr = (task: Task): boolean => task.links.prs.some(pr => pr.state === 'merged');
+/** The PR states a task has linked under the spec that stands: a `merged` one is the task's change landing. */
+const hasMergedPr = (task: Task): boolean => currentPrs(task).some(pr => pr.state === 'merged');
 
 /**
  * What has happened to a task that others may wait for, one flag per event the board can see (`CARD_BLOCK_EVENTS`). ONE

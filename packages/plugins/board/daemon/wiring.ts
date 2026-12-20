@@ -1,10 +1,4 @@
-import {
-  type ApplyingAnswer,
-  type AskRef,
-  type AsksApiV2,
-  type TopicActivitySource,
-  isOwner,
-} from '@ferretry/core-asks/contract/v2';
+import { type ApplyingAnswer, type AsksApiV2 } from '@ferretry/core-asks/contract/v2';
 import {
   FerretIdSchema,
   type FerretsApi,
@@ -31,7 +25,6 @@ import {
   type OrphanedTasks,
   BoardQuerySchema,
   parseGateReference,
-  parseLaneProposalReference,
   type SweepFile,
   type AnswersFile,
 } from '../contract/index.ts';
@@ -49,7 +42,7 @@ import {
   isGateEffect,
 } from './adapters/asks.ts';
 import { AnswerFeed, type FeedOutcome } from './adapters/answer-feed.ts';
-import { boardTopicActivity } from './adapters/topic-activity.ts';
+import { type BoardTopics, topicAttached, topicsWiring } from './topics-wiring.ts';
 import { KernelAnswerLog } from './adapters/store/answer-log.ts';
 import { FerretsHelpers, FerretsLiveness, FerretsNames, FerretsParents } from './adapters/ferrets.ts';
 import { GhSpawnRunner, GitSpawnCopies } from './adapters/github.ts';
@@ -84,6 +77,7 @@ import { KernelSweepMemory } from './adapters/store/sweep-memory.ts';
 import {
   actorOf,
   BoardService,
+  type BoardCaller,
   BoardSweep,
   requireValidTask,
   TaskAskLinks,
@@ -108,6 +102,7 @@ import {
   BoardIndex,
   isOpenOnBoard,
   taskCategory,
+  storedCategory,
   stillBuilding,
   ownerDelegation,
   BoardGateCheck,
@@ -120,6 +115,8 @@ import {
 import type { ArchivedBoards } from './lib/board/archived.ts';
 import { prOf } from './lib/board/task-pr.ts';
 import { writeStamp } from './lib/board/working-index.ts';
+import { ProveService } from './lib/work/prove-service.ts';
+import { StackKeeper } from './lib/work/index.ts';
 import { WorkService } from './lib/work/stage-service.ts';
 import { specWiring } from './spec-wiring.ts';
 import { githubWatchJob, type GithubWatch } from './lib/github/index.ts';
@@ -132,7 +129,6 @@ import {
   LaneSetService,
   ProjectAdoption,
   expandProjectRoots,
-  LANE_PROPOSAL_SOURCE,
   LaneProposalAcceptance,
 } from './lib/lanes/index.ts';
 
@@ -158,17 +154,21 @@ export interface BoardWiringNeeds {
   readonly product: string;
   readonly version: string;
   readonly defs: BoardDefs;
+  /** Told after every board write that published `board.changed`: the planner is kicked to look again. */
+  readonly onChanged?: () => void;
 }
 
 /** Everything the plugin assembles, so `index.ts` stays a table of what is provided. */
 export interface BoardWorld {
-  /** What still runs on a topic, for Asks' pruning (`topic.activity:board`). */
-  readonly topicActivity: TopicActivitySource;
+  readonly topics: BoardTopics;
   readonly service: BoardService;
+  readonly store: import('./lib/board/index.ts').BoardStore;
   /** Triage and stage moves of a Work task. */
   readonly work: WorkService;
   /** A Work task's spec, its yes and a change of mind (E3'). */
   readonly spec: ReturnType<typeof specWiring>['service'];
+  /** What the end of a watch window does to a task (E14). */
+  readonly prove: ProveService;
   /** The board's Find (pages, deltas, history) and its counts: what the app paints from. */
   readonly find: FindReader;
   readonly counts: CountsReader;
@@ -217,8 +217,6 @@ export interface BoardWorld {
   readonly turnEnded: (ferret: string) => Promise<void>;
   /** `asks.v2.changed` (Asks): the tasks' asks are read again on the next derivation, not on every one. */
   readonly asksChanged: () => void;
-  /** `loops.watch-started` (Loops): a watch now runs on this task, so the topic it hangs on is brought back if it was archived. Never rejects. */
-  readonly watchStarted: (task: TaskId) => Promise<void>;
   /** `ferret.started` (Ferrets): the started ferret's task (today's `SessionCards`). Never rejects. */
   readonly ferretStarted: (started: FerretStartedPayload) => Promise<void>;
 }
@@ -301,13 +299,10 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     diagnostics,
     machineId,
     now: clock.now,
-    // A card put on a topic wakes it (an archived topic is open again); Asks without topics has nothing to wake.
-    attached: async topic => await asks.touchTopic?.(topic as AskRef),
-    // The lane's category is stored with the card so a lane page reads it from an index (B4 re-reads it on a lane edit).
-    categoryOf: async task => {
-      const laneSet = await lanes.laneSet(task.projectId);
-      return laneSet === null ? undefined : taskCategory(task, new Map([[task.projectId, laneSet]]));
-    },
+    attached: topicAttached(asks),
+    // The lane's category is stored with the card so a lane page reads it from an index (B4 re-reads it on a lane edit). A Work
+    // card's comes from its stage alone: a damaged lane file never stops a write to one (a deadline fail among them).
+    categoryOf: async task => await storedCategory(task, async project => await lanes.laneSet(project)),
   });
   const proposer = new InferredLaneProposer(lanes, gitFacts);
   const adoption = new ProjectAdoption({
@@ -365,6 +360,8 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   };
   // gates are told after every committed write of a task; bound late for the same reason as the lanes.
   let gateItems: GateItems | undefined;
+  // the stack keeper writes through the service, so the service reaches it late (the merge gate asks it before it answers).
+  let stackKeeper: StackKeeper | undefined;
   const askLinks = new TaskAskLinks(new AsksTaskAskReader(obligations, asks), diagnostics);
   const activity = new LivenessActivityDeriver({ sessions: liveness, clock });
   const names = new FerretsNames(ferrets);
@@ -384,6 +381,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
         // The job is started first: a publication that fails must not leave a written task unindexed.
         indexed();
         kernel.events.publish(BoardChanged, event);
+        needs.onChanged?.();
       },
     },
     clock,
@@ -400,6 +398,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     moving: needs.moving,
     moved: needs.moved,
     archived,
+    stack: { reconcile: async (id, index) => await stackKeeper?.reconcile(id, index) },
   });
   board = service;
   // Work (E2): triage and stage moves, over the same ports and the board service's own task write.
@@ -413,11 +412,14 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     serial,
     archived,
     valid: requireValidTask,
-    actorOf: (caller: import('./lib/board/index.ts').BoardCaller) => actorOf(caller, names),
+    actorOf: (caller: BoardCaller) => actorOf(caller, names),
   };
-  const work = new WorkService(workPorts, service);
   // The spec (E3'): its three writes, the asks they raise and what the owner's answer to them comes to.
   const specs = specWiring({ ports: workPorts, host: service, asks });
+  // Work starting on a topic asks the topic's word once, whichever way the task got there (the spec path asks it itself).
+  const work = new WorkService(workPorts, service, (task, caller) => specs.service.topicWord(task, caller));
+  // E14: what a watch window's end does to a task (the loops plugin tells it through the board port).
+  const prove = new ProveService(workPorts, service);
 
   // ── gates: the card's entry into a gate lane is an obligation Asks shows; answering it moves the task ─────────
   const gateTask = async (stored: Task, view?: TaskView): Promise<GateTask> => {
@@ -489,9 +491,17 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   gateItems = gates;
 
   // ── starting a ferret on a task ───────────────────────────────────────────────────────────────────────────────
+  const stack = new StackKeeper({
+    store,
+    machineId: () => machineId() ?? '',
+    act: async (id, request, requestId) => await service.act(id, request, { kind: 'daemon' }, undefined, requestId),
+    diagnostics,
+  });
+  stackKeeper = stack;
   const startResults = new Map<string, import('../contract/index.ts').TaskStartResponse>();
   const startPorts: StartOnTaskPorts = {
     card: async id => await service.card(id),
+    mergeTargetOf: async id => await stack.mergeTarget(id),
     folderOf: async task => {
       const project = ProjectIdSchema.safeParse(task.projectId);
       return project.success ? (await needs.projects()?.find(project.data))?.path : undefined;
@@ -615,6 +625,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     board: service,
     sessions: liveness,
     guard: liveness,
+    stack,
     memory: sweepMemory,
     nudges: {
       send: async (ferret, message) => {
@@ -741,7 +752,6 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
    * sentence the owner is told. A replay finds the task gone from that gate and moves nothing.
    */
   const proposalAcceptance = new LaneProposalAcceptance(lanes);
-  const appliedProposals = new Set<string>();
   type Applied = 'applied' | { readonly refused: string; readonly kind: 'gone' | 'transient' | 'final' };
   const refusal = (refused: string, kind: 'gone' | 'transient' | 'final'): Applied => ({ refused, kind });
   /** `committed`: Asks has recorded the answer (the feed); the apply hook runs BEFORE it does, and a spec's agenda writes nothing then. */
@@ -754,23 +764,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     const specAnswer = await specs.apply(entry, answer, committed);
     if (specAnswer !== undefined) return specAnswer;
     // A lane proposal's Accept (a daemon ask whose key names the project and version), once per answer id.
-    if (parseGateReference(entry) === undefined) {
-      if (parseLaneProposalReference(entry) === undefined)
-        return refusal('that question is not a task’s gate, so nothing was moved', 'final');
-      // Only the owner accepts a lane change: a lead may answer its sub-ferret's ask, but never as the owner (H1).
-      if (!isOwner(answer.by)) return refusal('only the owner accepts a lane change', 'final');
-      if (appliedProposals.has(answer.answerId)) return 'applied';
-      const written = await proposalAcceptance.answered({
-        source: LANE_PROPOSAL_SOURCE,
-        entry,
-        effect: answer.answer.effect,
-        choice: answer.answer.choice,
-      });
-      // Applied only when the write happened: a failed one is tried again (the feed counts the tries), never lost.
-      if (!written) return refusal('the lanes could not be written, so nothing was moved', 'transient');
-      appliedProposals.add(answer.answerId);
-      return 'applied';
-    }
+    if (parseGateReference(entry) === undefined) return await proposalAcceptance.applyAnswer(entry, answer);
     // Any other act of the owner (a dismissal, a done, an approve) is not an answer to a gate: nothing to apply.
     if (!isGateEffect(answer.answer.effect)) return 'applied';
     const shaped = await gateAnswerOf(asks, answer);
@@ -859,10 +853,12 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   });
 
   return {
-    topicActivity: boardTopicActivity(cardsDb),
+    topics: topicsWiring(cardsDb, store),
     service,
+    store,
     work,
     spec: specs.service,
+    prove,
     find,
     counts,
     kickSearchIndex: indexed,
@@ -958,6 +954,5 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
       askLinks.invalidate();
     },
     ferretStarted,
-    watchStarted: async task => await store.wakeTopicOf(task),
   };
 };

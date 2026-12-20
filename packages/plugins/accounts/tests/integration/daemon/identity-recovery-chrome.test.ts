@@ -288,6 +288,8 @@ describe.if(process.platform === 'linux')('logged out → back in, with no value
     );
     // Synthetic owner approvals only: the real rule grant source reads an in-memory rule/proof service.
     const ruleGrants = new RuleSignInGrants({
+      // W1-12: a page rule fills only while its account reads Use automatically; this world has that switch on.
+      switchAuto: () => true,
       ledger,
       keys: account => planGrants.keyOf(account),
       clock: { now: Date.now },
@@ -326,6 +328,10 @@ describe.if(process.platform === 'linux')('logged out → back in, with no value
       accounts: { list: async () => listing },
       audit: async press => void presses.push(press),
       providerHosts: { google: [fixture.idpHost] },
+      // The owner's standing approval covers this chain: the press is theirs already.
+      chainCovered: async () => true,
+      signedIn: async ask => observer.signedIn(ask),
+      walled: async ask => observer.walled(ask),
     });
 
     // Browsers: the real launcher and a real Chrome per identity.
@@ -492,8 +498,16 @@ describe.if(process.platform === 'linux')('logged out → back in, with no value
           ({
             identityFor: async host => await recovery.identityFor(host),
             names: async ask => await recovery.names(ask),
+            // What W1-14 added to the guide: the page's sign-in proof, the log of a sign-back-in and the profile's turn.
+            root: async ask => await recovery.root(ask),
+            beginSignIn: async ask => await recovery.beginSignIn(ask),
+            signedBack: async ask => await recovery.signedBack(ask),
+            signedIn: async ask => await recovery.signedIn(ask),
+            walled: async ask => await recovery.walled(ask),
             next: async ask => {
               const next = await recovery.next(ask);
+              // The read-only probe (does this page need a sign-in at all?) is not the decision the test interrupts.
+              if (ask.probe === true) return next;
               const intervene = duringDecision;
               duringDecision = undefined;
               await intervene?.();
@@ -524,11 +538,25 @@ describe.if(process.platform === 'linux')('logged out → back in, with no value
             ),
         },
         act: kernel.kernel.act,
+        nowMs: () => Date.now(),
         sleep: async ms => await Bun.sleep(ms),
+        profileOf: async (session, key) => await pages.profileOf(session, key),
+        // As Browsers wires it: the recovery's own page reads go to the host trail.
+        landed: (page, url, lifetime) => identities.landed(page, url, lifetime),
         raise: async (ferret, raise) => {
           const view = await inputs.raise(ferret, raise);
           transcript.push(JSON.stringify(view));
-          return view.state === 'delivered' ? 'filled' : view.state === 'pending' ? 'asked' : 'refused';
+          if (view.state === 'delivered') return { outcome: 'filled', settled: Promise.resolve('refused' as const) };
+          if (view.state !== 'pending') return { outcome: 'refused', settled: Promise.resolve('refused' as const) };
+          // As the product wires it: the recovery waits for the OWNER's card to leave `pending`, and only a delivered one is an answer.
+          const settled = (async (): Promise<'answered' | 'refused'> => {
+            for (;;) {
+              const state = await inputs.requestState(view.id);
+              if (state !== 'pending' && state !== 'delivering') return state === 'delivered' ? 'answered' : 'refused';
+              await Bun.sleep(50);
+            }
+          })();
+          return { outcome: 'asked', settled, request: view.id };
         },
       }),
     });
@@ -540,7 +568,7 @@ describe.if(process.platform === 'linux')('logged out → back in, with no value
     if (root !== '') await rm(root, { recursive: true, force: true });
   });
 
-  it('should sign the site back in through the chooser, with no owner card, when the site logs out and the agent names no identity', async () => {
+  it('should press the chooser, with no owner card, and say it could not confirm the sign-in, when the site logs out and the agent names no identity', async () => {
     // Arrange — the setup of U6: alice signs into the IdP in the identity `work` (saved password, then her code), then the site through it.
     const opened = await pages.openPage(SESSION, PAGE, { identity: 'work', url: fixture.idpUrl('/login') });
     const lifetime = pages.pageLifetime(opened.id);
@@ -563,7 +591,11 @@ describe.if(process.platform === 'linux')('logged out → back in, with no value
 
     // Assert — it landed in `work` and was signed back in through the provider's button and alice on the chooser; no card.
     should(opening).containEql('in identity work');
-    should(opening).containEql('signed back in');
+    // W1-14: "signed back in" is logged only on the identity observer's proof, which is a saved login the Vault typed into this
+    // page. A chooser round trip through a provider session that is still live types nothing, so it is NOT proof: the page is
+    // signed in (read below), recovery says it could not confirm that and logs nothing (fail closed, a declared gap).
+    should(opening).containEql('could not confirm you are signed in');
+    should(opening).not.containEql('signed back in');
     should(await pageText('site')).containEql('Site: signed in as');
     should((await pages.status(SESSION)).pages.find(each => each.name === 'site')?.identity).equal('work');
     should(await pendingCards()).eql([]);
@@ -667,7 +699,13 @@ describe.if(process.platform === 'linux')('logged out → back in, with no value
     should(surfaceEvents.filter(each => each.type === 'surface.asked').length).equal(askedBefore + 1);
     should(presses.length).equal(before);
     should(await pendingCards()).eql([]);
+    // The owner gives the page back: the recovery holds this profile's turn until they do, and the next test needs it free.
+    const row = (await pages.status(SESSION)).pages.find(each => each.name === 'verification');
+    if (row === undefined) throw new Error('expected the handed-over page');
+    await control.handback(SESSION, { surface: 'browser', id: row.id });
     await pages.closePage(SESSION, 'verification');
+    // The recovery notices the hand-back on its next poll (HAND_BACK_POLL_MS, 2 s), re-reads the closed page and lets go.
+    await Bun.sleep(8_000);
   }, 120_000);
 
   it('should refuse a queued recovery press after owner takeover', async () => {

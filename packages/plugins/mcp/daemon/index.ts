@@ -15,6 +15,7 @@ import {
   parseMcpProjectSubject,
   McpWrapperAddressSchema,
   type McpOAuthConnection,
+  McpHarnessTrust,
   McpServerAdded,
   McpSignInChanged,
   type McpApi,
@@ -34,6 +35,7 @@ import { McpProjectApproval } from './lib/inventory/approve.ts';
 import { StateMcpCatalogStore } from './adapters/catalog-store.ts';
 import { gitRepoFacts } from './adapters/git-repo-facts.ts';
 import { repoFilesFeature } from './features/repo-files/index.ts';
+import { harnessFacts } from './features/harness-facts/index.ts';
 import { ConfigTrustOrgs } from './adapters/trust-orgs.ts';
 import { McpCatalog } from './lib/catalog/service.ts';
 import { REPO_MCP_FILE_SUFFIXES, projectRootMcpFile } from './adapters/project-root-files.ts';
@@ -123,7 +125,7 @@ export default implementDaemon(manifest, {
   build(ctx) {
     const { kernel } = ctx;
     const { asks, ferrets, vault, sealed } = ctx.needs;
-    const { projects, runtimes } = ctx.uses;
+    const { claudeCode, projects, runtimes } = ctx.uses;
     const published = (): PublishedHomes | undefined => runtimes.current();
 
     // ── what a ferret's folder is: these folders are inventory read roots, never project registrations ────────────
@@ -324,6 +326,10 @@ export default implementDaemon(manifest, {
 
     // ── inventory and check ────────────────────────────────────────────────────────────────────────────────────────
     const inventory = new McpInventoryService({
+      ...harnessFacts({
+        claudeCode,
+        harnessTrust: () => ctx.hooks.contributions(McpHarnessTrust).map(contribution => contribution.item),
+      }),
       catalog: { servers: async (ferret, harness) => await catalog.servers(ferret, harness) },
       accounts,
       components: async () => await componentsOf(items(), runtimes.current()),
@@ -333,11 +339,14 @@ export default implementDaemon(manifest, {
       ferrets: {
         get: async id => {
           const ferret = await ferrets.get(id as FerretId);
-          return ferret === undefined || !isRecordedHarnessKey(ferret.harness)
+          // Any harness that declares an MCP document is listed (every ferret is handed the catalog); the add and approve
+          // routes below still serve only the harnesses whose own files they write.
+          return ferret === undefined || ferrets.harnessFacts(ferret.harness) === undefined
             ? undefined
             : {
                 id: ferret.id,
                 harness: ferret.harness,
+                runner: ferret.runner,
                 folder: ferret.folder,
                 ...(ferret.runtime === undefined ? {} : { runtime: ferret.runtime }),
               };

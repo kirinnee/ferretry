@@ -36,7 +36,16 @@ const PRS: Readonly<Record<string, string>> = {
   F4: 'https://github.com/o/r/pull/43',
 };
 const PATHS = ['x.ts', 'dir/', 'dir/a.ts', 'y.ts'] as const;
-const KINDS = ['build-after', 'release-after', 'decision', 'legal-review', 'spec-after', 'someone-else', 'my-own-kind'];
+const KINDS = [
+  'build-after',
+  'release-after',
+  'decision',
+  'legal-review',
+  'spec-after',
+  'someone-else',
+  'stack-after',
+  'my-own-kind',
+];
 const SHIP_KINDS = new Set(['build-after', 'release-after', 'shipped', 'released']);
 const SEEDS = 300;
 const STEPS = 28;

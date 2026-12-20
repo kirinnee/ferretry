@@ -607,7 +607,10 @@ export class SpecService {
    */
   private async ensureAsks(task: Task, caller: BoardCaller): Promise<void> {
     const spec = task.work?.spec;
-    if (task.work?.stage !== 'spec' || spec === undefined || spec.approved !== undefined) return;
+    if (spec === undefined) return;
+    // The topic's word does not depend on whether THIS spec needs a yes: a spec that runs on, and every other way a task reaches work, ask it too.
+    await this.topicWord(task, caller);
+    if (task.work?.stage !== 'spec' || spec.approved !== undefined) return;
     const decided = await this.decide(task, spec.markdown ?? '');
     if (decided.topic === undefined) {
       if (decided.approver === 'owner')
@@ -619,7 +622,6 @@ export class SpecService {
       return;
     }
     try {
-      if (decided.autonomy === undefined) await this.asks.autonomy({ topic: decided.topic });
       if (decided.approver === 'owner')
         await this.asks.approval({
           task,
@@ -633,6 +635,27 @@ export class SpecService {
         task.id,
         caller,
         `the owner’s question about spec version ${String(spec.version)} could not be raised: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+  }
+
+  /**
+   * The topic's own word ("keep going on its own / ask me every time"), raised when work first starts on the topic: the first task
+   * to reach a spec or work, whichever way it got there. Once per topic (the agenda's entry is the topic's), and only while the topic
+   * has no word yet. A task with no topic has none to ask; a question that cannot be raised is a note, never a failed move.
+   */
+  async topicWord(task: Task, caller: BoardCaller): Promise<void> {
+    try {
+      const topic = (await this.topTask(task)).work?.topic;
+      if (topic === undefined) return;
+      const fields = await this.topics.fieldsOf(topic);
+      if (fields?.autonomy !== undefined) return;
+      await this.asks.autonomy({ topic });
+    } catch (error) {
+      await this.noteFailure(
+        task.id,
+        caller,
+        `the owner’s question about how this topic runs could not be raised: ${error instanceof Error ? error.message : String(error)}`,
       );
     }
   }

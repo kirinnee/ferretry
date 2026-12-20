@@ -37,6 +37,7 @@ import {
 } from '../../../contract/index.ts';
 import type { Waiting } from './dependencies.ts';
 import { type Holds, NO_HOLDS } from './holds.ts';
+import { hasProvenCheck } from './spec-facts.ts';
 
 /** A refusal: the board's own code and the sentence the caller reads, saying what to do instead. */
 export interface WorkRefusal {
@@ -121,11 +122,14 @@ export const triagedWork = (
   return boardOk({ work, route: routeAfterTriage(mitigation ? { ...record, emergency: false } : record) });
 };
 
-/** Which of the facts a spec holds a move reads: read from the stored spec text (a task with none splits nowhere and has no proof check). */
-const specFactsOf = (work: WorkBlock): { readonly splits: boolean; readonly hasProvenCheck: boolean } =>
-  work.spec?.markdown === undefined
-    ? { splits: false, hasProvenCheck: false }
-    : specPhaseFacts(work.kind, work.spec.markdown);
+/**
+ * Which of the facts a spec holds a move reads: `splits` from the stored spec text (a task with none splits nowhere), and
+ * `hasProvenCheck` from the one proof-check reader (E14: the proof of a quiet watch window needs it).
+ */
+const specFactsOf = (work: WorkBlock): { readonly splits: boolean; readonly hasProvenCheck: boolean } => ({
+  splits: work.spec?.markdown === undefined ? false : specPhaseFacts(work.kind, work.spec.markdown).splits,
+  hasProvenCheck: hasProvenCheck(work.spec?.markdown),
+});
 
 /** The stages a caller may never name: each has its own verb or owner. */
 const NOT_BY_STAGE: Readonly<Partial<Record<CardStage, string>>> = {

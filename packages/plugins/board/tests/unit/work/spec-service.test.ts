@@ -342,6 +342,39 @@ describe('SpecService.write', () => {
     should(asked.approval).containEql({ state: 'waiting-lead', approver: 'lead' });
   });
 
+  it('should raise the topic’s word once when work starts on a spec that needs no yes, and ask no approval', async () => {
+    const record = triage({ kind: 'find-out', discovery: null });
+    const world = workWorld(
+      [atSpec(record, {}, { topic: TOPIC }), { ...atSpec(record, {}, { topic: TOPIC }), id: F2 }],
+      {
+        topics: { A7: { autonomy: undefined, pinned: [] } },
+      },
+    );
+
+    const first = await world.spec.write(F1, { markdown: spec(record, { Bound: '2 hours, 3 rounds' }) }, LEAD);
+    await world.spec.write(F2, { markdown: spec(record, { Bound: '2 hours, 3 rounds' }) }, LEAD);
+
+    should(first.approval).containEql({ state: 'approved', approver: 'none' });
+    should(stored(world, F1).work?.stage).equal('work');
+    should(world.raised.autonomy.map(draft => draft.topic)).deepEqual([TOPIC]);
+    should(world.raised.approvals).have.length(0);
+  });
+
+  it('should leave a note, and still write the spec, when the topic’s question cannot be raised', async () => {
+    const record = triage({ kind: 'find-out', discovery: null });
+    const world = workWorld([atSpec(record, {}, { topic: TOPIC })], {
+      topics: { A7: { autonomy: undefined, pinned: [] } },
+      autonomyFails: 'Asks is down',
+    });
+
+    const written = await world.spec.write(F1, { markdown: spec(record, { Bound: '2 hours, 3 rounds' }) }, LEAD);
+
+    should(written.approval).containEql({ state: 'approved', approver: 'none' });
+    const note = stored(world, F1).history.at(-1);
+    should(note).containEql({ type: 'note' });
+    should((note as { text: string }).text).containEql('how this topic runs could not be raised: Asks is down');
+  });
+
   it('should read a Bound that says none in a list, or with a label, as no bound', async () => {
     const record = triage({ kind: 'find-out', discovery: null });
     for (const bound of ['- None', '* **Time:** none\n* **Rounds:** none', '1. unbounded']) {

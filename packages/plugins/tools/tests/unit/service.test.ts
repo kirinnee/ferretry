@@ -533,6 +533,21 @@ describe('the ferret’s project', () => {
     expect(await projectOfFolder(async () => undefined, '/w/a')).toBeUndefined();
   });
 
+  test('a folder in a repository from elsewhere belongs to the project that holds that repository', async () => {
+    const holding = [
+      {
+        id: ID_A,
+        name: 'a',
+        path: '/w/a',
+        extraRepos: [{ path: '/srv/tool', commonDirectory: '/srv/tool/.git', addedAt: '2026-12-19T00:00:00.000Z' }],
+      },
+      { id: ID_B, name: 'b', path: '/w/b' },
+    ];
+    const directory = async () => holding as never;
+    expect((await projectOfFolder(directory, '/srv/tool/src'))?.id).toBe(ID_A);
+    expect(await projectOfFolder(directory, '/srv/other')).toBeUndefined();
+  });
+
   test('a project is found by id, folder or name, and an ambiguous or unknown name is refused', async () => {
     const twins = [
       { id: ID_A, name: 'Same', path: '/a' },
@@ -566,6 +581,8 @@ describe('the launch source', () => {
     const source = toolLaunchSource({
       toolsFor: async folder => (folder === '/work/ferretry' ? ['aws'] : []),
       tree: async tool => ({ tree: tool }) as never,
+      wrappersFor: async () => undefined,
+      publish: async () => '',
       warn: () => {},
     });
     expect(await source.parts(spec)).toMatchObject([{ kind: 'skill', name: 'aws' }]);
@@ -579,15 +596,19 @@ describe('the launch source', () => {
         throw new Error('state is damaged');
       },
       tree: async () => undefined,
+      wrappersFor: async () => undefined,
+      publish: async () => '',
       warn: sentence => void warned.push(sentence),
     });
     expect(await source.parts(spec)).toEqual([]);
-    expect(warned).toEqual(['Tools: ferret f1 started without its tool skills (state is damaged)']);
+    expect(warned).toEqual(['Tools: ferret f1 started without its tool skills and wrappers (state is damaged)']);
     const other = toolLaunchSource({
       toolsFor: async () => {
         throw 'plain';
       },
       tree: async () => undefined,
+      wrappersFor: async () => undefined,
+      publish: async () => '',
       warn: sentence => void warned.push(sentence),
     });
     await other.parts(spec);

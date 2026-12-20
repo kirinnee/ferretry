@@ -88,6 +88,17 @@ describe('what is watched', () => {
     should(isIssueCard(from('session mxr8'))).be.false();
   });
 
+  it('should tell an issue card from a GitHub Enterprise Server by the same shape, and nothing else', () => {
+    const from = (source: string) => boardTask({ ask: { text: 'look at it', source } });
+    should(isIssueCard(from('https://ghe.example.com/o/argon/issues/40'))).be.true();
+    should(isIssueCard(from('https://git.corp.example.net:8443/o/argon/issues/7'))).be.true();
+    should(isIssueCard(from('https://ghe.example.com/o/argon/pull/40'))).be.false();
+    should(isIssueCard(from('http://ghe.example.com/o/argon/issues/40'))).be.false();
+    should(isIssueCard(from('https://ghe.example.com/o/argon/issues/0'))).be.false();
+    should(isIssueCard(from('https://ghe.example.com/argon/issues/40'))).be.false();
+    should(isIssueCard(from('https://-bad.example.com/o/argon/issues/40'))).be.false();
+  });
+
   it('should settle a to-test card once every PR it links is final, and never one still waiting on its release', () => {
     const released = { version: '1.0.0', tag: 'v1.0.0', at: NOW };
     const links = (...prs: PrLink[]) => ({ prs, branch: null, commits: [], docs: [] });

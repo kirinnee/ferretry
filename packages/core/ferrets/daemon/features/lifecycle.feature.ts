@@ -120,6 +120,8 @@ function register(f: FerretsContext): FeatureContribution | undefined {
             `a start must carry ${FY_REQUEST_ID_HEADER}: without it a retried request starts a second session`,
             'missing_request_id',
           );
+        // Secure browsing (a helper's inheritance, a project's default) is decided in `FerretsService.start`, which every start
+        // passes, so this route says nothing of it.
         const gated = await startGate.start(
           {
             ...parsed,

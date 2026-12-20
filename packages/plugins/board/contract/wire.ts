@@ -51,6 +51,7 @@ import { NonNegativeIntegerSchema, PositiveIntegerSchema } from '@ferretry/std';
 import { BoardInstantSchema as InstantSchema } from './refs.ts';
 import { CardFactsSchema } from './facts.ts';
 import { WorkBadgeSchema, WorkLaneIdSchema } from './work-lanes.ts';
+import { DEFAULT_WORK_CONFIG, WorkConfigSchema } from './work-config.ts';
 import {
   SPEC_APPROVED_EVENT_FIELDS,
   SPEC_WRITTEN_EVENT_FIELDS,
@@ -258,6 +259,10 @@ export const PrLinkSchema = z
     createdAt: InstantSchema.nullable().optional(),
     /** What the PR changed (docs and tests only, or code); absent when its files were not read: an older link. */
     changes: PrChangeKindSchema.optional(),
+    /** The branch the PR was opened from (the watcher reads it): how a task whose own branch nobody linked is found as the base of a stack. Absent on a link cached before it was kept. */
+    headRefName: z.string().min(1).max(MAX_BOARD_LINK_LENGTH).optional(),
+    /** The branch the PR merges into, as GitHub last said (a retarget moves it): where a stacked PR goes once the one below merged. Absent on a link cached before it was kept. */
+    baseRefName: z.string().min(1).max(MAX_BOARD_LINK_LENGTH).optional(),
     /**
      * The commit `changes` was read at: the head while the PR is open, the merge commit once merged. A kind is kept
      * across polls only for that SAME commit; absent on a link cached before it was kept, whose kind then goes unless a
@@ -1338,7 +1343,7 @@ export const GithubFileSchema = z.strictObject({
   prs: z.record(z.string(), PrLinkSchema),
 });
 
-/** `config/board.yaml`: the GitHub watch. Nothing here widens authority or spend. */
+/** `config/board.yaml`: the GitHub watch, and the Work limits (`work-config.ts`: raising one is held for the owner). */
 export const BoardConfigSchema = z.strictObject({
   github: z.strictObject({ watch: z.boolean().default(true) }).default({ watch: true }),
   /**
@@ -1346,6 +1351,7 @@ export const BoardConfigSchema = z.strictObject({
    * (`~` is the home folder). A repository outside every one of them stays Unfiled.
    */
   projectRoots: z.array(z.string().trim().min(1)).default(['~/Workspace', '~/.config']),
+  work: WorkConfigSchema.default(DEFAULT_WORK_CONFIG),
 });
 export type BoardConfig = z.infer<typeof BoardConfigSchema>;
 

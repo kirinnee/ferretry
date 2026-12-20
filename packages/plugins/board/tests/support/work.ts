@@ -1,6 +1,7 @@
 import { type Task, type TaskId, type WorkBlock, workSpecOf } from '../../contract/index.ts';
 import {
   actorOf,
+  type BoardCaller,
   BoardService,
   type BoardServiceDependencies,
   type HelperDirectory,
@@ -14,6 +15,7 @@ import {
   type SpecTopics,
   type TopicFields,
 } from '../../daemon/lib/work/spec-service.ts';
+import { ProveService } from '../../daemon/lib/work/prove-service.ts';
 import { WorkService } from '../../daemon/lib/work/stage-service.ts';
 import { boardTask, type FakeLanes, MemoryBoardStore, NOW, world } from './board.ts';
 
@@ -41,6 +43,8 @@ export const workWorld = (
     readonly archived?: BoardServiceDependencies['archived'];
     /** The topics' fields (by topic id), as Asks would answer them. */
     readonly topics?: Readonly<Record<string, TopicFields>>;
+    /** The topic question cannot be raised (Asks is down): the message its failure carries. */
+    readonly autonomyFails?: string;
     /** What a pause does (E6's hook); absent: none. */
     readonly pause?: (ids: readonly TaskId[]) => Promise<void>;
   } = {},
@@ -53,21 +57,19 @@ export const workWorld = (
     ...(options.moving === undefined ? {} : { moving: options.moving }),
     ...(options.archived === undefined ? {} : { archived: options.archived }),
   });
-  const work = new WorkService(
-    {
-      store,
-      lanes: ports.lanes,
-      clock: ports.clock,
-      names: ports.names,
-      machineId: ports.machineId,
-      ...(options.helpers === undefined ? {} : { helpers: options.helpers }),
-      serial: ports.serial,
-      ...(options.archived === undefined ? {} : { archived: options.archived }),
-      valid: requireValidTask,
-      actorOf: caller => actorOf(caller, ports.names),
-    },
-    board,
-  );
+  const workPorts = {
+    store,
+    lanes: ports.lanes,
+    clock: ports.clock,
+    names: ports.names,
+    machineId: ports.machineId,
+    ...(options.helpers === undefined ? {} : { helpers: options.helpers }),
+    serial: ports.serial,
+    ...(options.archived === undefined ? {} : { archived: options.archived }),
+    valid: requireValidTask,
+    actorOf: (caller: BoardCaller) => actorOf(caller, ports.names),
+  };
+  const prove = new ProveService(workPorts, board);
   // The asks a spec raises are only recorded: what the owner answers is the wiring's, tested there.
   const raised: { approvals: SpecApprovalDraft[]; autonomy: AutonomyDraft[]; withdrawn: string[] } = {
     approvals: [],
@@ -81,29 +83,22 @@ export const workWorld = (
         raised.approvals.push(draft);
     },
     autonomy: async draft => {
+      if (options.autonomyFails !== undefined) throw new Error(options.autonomyFails);
       if (!raised.autonomy.some(each => each.topic.id === draft.topic.id)) raised.autonomy.push(draft);
     },
     withdraw: async entry => void raised.withdrawn.push(entry),
   };
   const topics: SpecTopics = { fieldsOf: async topic => options.topics?.[topic.id] };
   const spec = new SpecService(
-    {
-      store,
-      lanes: ports.lanes,
-      clock: ports.clock,
-      names: ports.names,
-      machineId: ports.machineId,
-      ...(options.helpers === undefined ? {} : { helpers: options.helpers }),
-      serial: ports.serial,
-      valid: requireValidTask,
-      actorOf: caller => actorOf(caller, ports.names),
-    },
+    workPorts,
     board,
     topics,
     asks,
     options.pause === undefined ? {} : { pause: options.pause },
   );
-  return { store, ports, board, work, spec, raised };
+  // As the daemon wires it: work starting on a topic asks the topic's word once, whichever way the task got there.
+  const work = new WorkService(workPorts, board, (task, caller) => spec.topicWord(task, caller));
+  return { store, ports, board, work, prove, spec, raised };
 };
 
 /** A spec that holds the owner's yes: what a task needs to leave spec (the gate out of it is `stagedWork`'s). */

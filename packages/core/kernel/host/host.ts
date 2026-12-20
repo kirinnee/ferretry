@@ -1,4 +1,5 @@
 import { stat } from 'node:fs/promises';
+import { createMachineLoopMeter as createLoopMeter, type MachineLoopHealth } from './machine-loop.ts';
 import { join, relative } from 'node:path';
 import type {
   BinaryNames,
@@ -61,7 +62,6 @@ import {
   type DoctorFinding,
   DoctorChecks,
   PluginsChanged,
-  SessionModes,
 } from '../contract/kernel.ts';
 import { KERNEL_REFUSALS } from '../contract/refusals.ts';
 import { delegateFor } from './delegate.ts';
@@ -107,6 +107,7 @@ import { EventBus } from './events.ts';
 import { DEFAULT_RECHECK_MS, type PlaceBudget, type TruncationWatcher } from './fence-index.ts';
 import { dependentsOf, type GraphRefusal, planGraph } from './graph.ts';
 import { type Deadline, HookEngine } from './hooks.ts';
+import { liveMode, modeDown, SESSION_MODE_KEYS } from './session-modes.ts';
 import {
   type InventoryEntry,
   type InventorySurfaces,
@@ -137,14 +138,7 @@ import { NO_HOST_FACTS } from './no-host-facts.ts';
 import { undeclaredHostFacts } from './adapters/host-facts.ts';
 import { NO_SELF_COUNTERS, undeclaredSelfCounters } from './adapters/self-counters.ts';
 import { NO_FILE_EVENTS, polledOnly, undeclaredFileEvents } from './adapters/file-events.ts';
-import {
-  BUSY_AGE_MS,
-  createLoopMeter,
-  describeLoopStall,
-  type IoPressureSource,
-  type LoopWatchdogPort,
-  startLoopTicks,
-} from './loop-health.ts';
+import { BUSY_AGE_MS, describeLoopStall, startLoopTicks } from './loop-health.ts';
 import { tapFs, tapSpawn, WorkFeed } from './work-feed.ts';
 import { type UpdateHostFiles, undeclaredUpdateHost } from './adapters/update-host.ts';
 import { PRODUCT_BINARIES } from './binaries.ts';
@@ -303,7 +297,7 @@ export interface HostAdapters {
    * disk's reading for stalls and `/healthz` (absent on macOS or without PSI); `watchdog`: starts the thread that
    * ends a process whose loop has stopped (absent: none).
    */
-  readonly loopHealth?: { readonly ioPressure?: IoPressureSource; readonly watchdog?: () => LoopWatchdogPort };
+  readonly loopHealth?: MachineLoopHealth;
   /**
    * A monotonic millisecond clock: the Pacer, the loop meter's lateness and the job charges read it, so a laptop's sleep
    * or a clock step is never work or a stall. Absent: `performance.now`. A suite with a driven clock passes that clock's.
@@ -622,7 +616,10 @@ async function bootLocked(
       // What the watchdog quotes if it has to end the process: the boot step still running, never a path or value.
       onTick: () => watchdog?.beat(serving ? [] : [`boot: ${phases.current(knownIds)?.step ?? 'start'}`]),
     });
-  const stopTick = (): void => loopTicks?.stop();
+  const stopTick = (): void => {
+    loop.stopMachine();
+    loopTicks?.stop();
+  };
   const stopLoopHealth = (): void => {
     stopTick();
     stopIoPressure?.();
@@ -1147,11 +1144,7 @@ async function bootLocked(
       timings: options.timings ?? DEFAULT_DAEMON_TIMINGS,
       relayDirectory: options.relayDirectory ?? relayDirectoryFrom(process.env),
       // Read-only and for every plugin: the same meter `/healthz` reports, never ticked (so 0) unless the root asked.
-      loop: {
-        blockedMs: () => (adapters.loopHealth === undefined ? 0 : loop.blockedMs()),
-        observe: observer => (adapters.loopHealth === undefined ? (): void => {} : loop.observe(observer)),
-        observeWork: observer => work.observe(observer),
-      },
+      loop: loop.port(adapters.loopHealth, work, log),
       // `send` goes through this plugin's OWN guarded fetch, to the exact hosts its manifest names (`./secrets.ts`).
       secrets: ownSecretsPort(
         declaredSecrets(manifest.permissions),
@@ -1718,10 +1711,8 @@ async function bootLocked(
   const sessionLayer = createSessionLayer({
     crypto: options.sessionCrypto ?? new WebCryptoSessionCrypto(),
     identity,
-    modes: mode => {
-      const provided = hooks.provider(SessionModes, mode);
-      return provided === 'unavailable' ? undefined : provided;
-    },
+    modes: mode => liveMode(hooks, mode),
+    linkMode: () => liveMode(hooks, 'link'),
     dispatch: request => dispatcher.dispatch(request),
     sockets: {
       upgrade: request => dispatcher.upgrade(request),
@@ -1788,8 +1779,7 @@ async function bootLocked(
     }
     if (!changed) return;
     carriersChanged();
-    for (const mode of ['device', 'pair', 'member'] as const)
-      if (hooks.provider(SessionModes, mode) === 'unavailable') sessionLayer.endMode(mode);
+    for (const mode of SESSION_MODE_KEYS) if (modeDown(hooks, mode)) sessionLayer.endMode(mode);
     // Admission and other bound security providers may affect every standing, including in-flight proofs.
     if (
       [AdmissionPort, OutputGuardPort, InputHoldsPort, RedactionPort].some(token => {

@@ -321,12 +321,19 @@ export interface Rig {
   roots: string[];
 }
 
-export function rig(options: { maxKept?: number; fleet?: CatalogInstallServiceDeps['fleet'] } = {}): Rig {
+export function rig(
+  options: {
+    maxKept?: number;
+    fleet?: CatalogInstallServiceDeps['fleet'];
+    parts?: CatalogInstallServiceDeps['parts'];
+  } = {},
+): Rig {
   const store = new MemoryStore();
   const prefs = new MemoryPrefs();
   const mcp = new FakeMcpFiles();
   const folders = new FakeFolders();
   const fleet = new FakeFleet(folders);
+  const packageRuntimes = fleet.api.runtimes;
   const clock = { now: Date.parse('2026-10-31T10:00:00.000Z') };
   const previews = new CatalogPreviews(600_000, options.maxKept);
   let minted = 0;
@@ -355,6 +362,15 @@ export function rig(options: { maxKept?: number; fleet?: CatalogInstallServiceDe
       skillFiles: new FakeProjectSkills(folders),
       runtimeSkills: new FakeRuntimeSkills(folders),
       fleet: options.fleet ?? fleet.api,
+      ...(options.parts === undefined ? {} : { parts: options.parts }),
+      ...(options.parts === undefined
+        ? {}
+        : {
+            packageTargets: async () => ({
+              projectRoots: state.roots,
+              runtimes: (await packageRuntimes()).runtimes,
+            }),
+          }),
       secretNames: async () => {
         state.secretNameReads += 1;
         return state.secrets;

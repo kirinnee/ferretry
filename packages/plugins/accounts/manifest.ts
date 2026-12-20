@@ -1,6 +1,8 @@
 import { AsksPortV2 } from '@ferretry/core-asks/contract/v2';
 import { GatePort, STEP_UP_ACTS } from '@ferretry/core-gate/contract';
+import { accountSwitchDifferences } from './contract/account-switch.ts';
 import { accountDefaultsDifferences } from './contract/defaults-differences.ts';
+import { signInApprovalDifferences } from './contract/sign-in-strength.ts';
 import { AccessPort, DevicesChanged, StepUpStages } from '@ferretry/plugin-access/contract';
 import { BrowsersPort } from '@ferretry/plugin-browsers/contract';
 import { FerretsChanged, FerretsPort } from '@ferretry/core-ferrets/contract';
@@ -47,7 +49,7 @@ const TOOL = { minimum: 'authenticated', caller: 'any', audit: { record: AUDIT.a
 const NO_VALUE = { none: 'ids, places and item state only; a saved value never leaves the Vault' } as const;
 
 /**
- * Accounts (§2.3): your website accounts — saved sign-ins, one-tap fill, 2FA codes, standing rules and login recipes.
+ * Accounts (§2.3): your website accounts — saved sign-ins, one-tap fill, 2FA codes, the account switch, sudo/su/doas rules and login recipes.
  * Off: every sign-in asks you to type; saved values stay sealed in the Vault and stay masked.
  *
  * Routes copied from today's `runtime/mounts/secrets.ts` (the `/v1/accounts` half; the `/v1/secrets/logins` routes
@@ -232,6 +234,23 @@ export default definePlugin({
           'an account signs in at a place once; a repeat is refused as already there and adds nothing',
       }),
       route('PUT /v1/accounts/defaults', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: NARROW_CONFIGURE.secrets,
+        noStore: true,
+        audit: { record: AUDIT.secretsChanged },
+        guard: GUARD_NONE,
+        naturallyIdempotent: SET,
+      }),
+      route('GET /v1/accounts/switches', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: USE.secrets,
+        noStore: true,
+        audit: SKIP_READ,
+        guard: GUARD_NONE,
+      }),
+      route('PUT /v1/accounts/:id/switch', {
         minimum: 'operator',
         caller: 'person',
         capability: NARROW_CONFIGURE.secrets,
@@ -453,6 +472,44 @@ export default definePlugin({
         audit: SKIP_READ,
         guard: GUARD_NONE,
       }),
+      // DEVICE CODES (W3-2): the owner's card reads the request (the code lives nowhere else) and says "Not me".
+      route('GET /v1/device-codes', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: USE.terminal,
+        noStore: true,
+        audit: SKIP_READ,
+        guard: GUARD_NONE,
+      }),
+      // The just-in-time grant (W1-9): the cards the Requests modal draws, and the owner's yes or no to one. A card names
+      // accounts, so both need the secrets permission; a yes at strength `passkey` also claims a fresh `approve-sign-in-grant` proof.
+      route('GET /v1/sign-in-grants', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: USE.secrets,
+        noStore: true,
+        audit: SKIP_READ,
+        guard: GUARD_NONE,
+      }),
+      route('POST /v1/ferrets/:ferretId/device-codes/:requestId/dismiss', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: USE.terminal,
+        noStore: true,
+        audit: SKIP_UNRECORDED,
+        guard: GUARD_NONE,
+        naturallyIdempotent: 'a dismissed request stays dismissed; a repeat answers the same final request',
+      }),
+      route('POST /v1/sign-in-grants/:ask/answer', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: { ...USE.secrets, act: STEP_UP_ACTS.approveSignInGrant },
+        noStore: true,
+        audit: { record: AUDIT.securityChanged },
+        guard: GUARD_NONE,
+        naturallyIdempotent:
+          'an answered request is closed: a repeat finds it gone and grants nothing; a yes never extends an earlier one',
+      }),
       route('GET /v1/ferrets/:ferretId/copies', {
         minimum: 'operator',
         caller: 'person',
@@ -613,6 +670,16 @@ export default definePlugin({
         audit: SKIP_READ,
         guard: GUARD_NONE,
       }),
+      route('POST /v1/accounts/:id/switch/stage', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: CONFIGURE.secrets,
+        noStore: true,
+        audit: SKIP_BY_SERVICE,
+        guard: GUARD_NONE,
+        naturallyIdempotent:
+          'one stage per sign-in: a newer stage replaces the waiting one, so a repeat leaves one waiting stage of the same rule',
+      }),
       route('POST /v1/sign-in-rules/stages/:stage/bind', {
         minimum: 'operator',
         caller: 'person',
@@ -640,23 +707,6 @@ export default definePlugin({
         guard: GUARD_NONE,
         naturallyIdempotent: 'puts the stage in the app once; a repeat keeps the first asked-at time',
       }),
-      route('GET /v1/sign-in-rules/suggestions', {
-        minimum: 'operator',
-        caller: 'person',
-        capability: USE.secrets,
-        noStore: true,
-        audit: SKIP_READ,
-        guard: GUARD_NONE,
-      }),
-      route('DELETE /v1/sign-in-rules/suggestions/:sid', {
-        minimum: 'operator',
-        caller: 'person',
-        capability: USE.secrets,
-        noStore: true,
-        audit: SKIP_BY_SERVICE,
-        guard: GUARD_NONE,
-        naturallyIdempotent: 'dismisses a suggestion; a repeat finds it gone and changes nothing',
-      }),
       route('GET /v1/accounts/plans', {
         minimum: 'operator',
         caller: 'person',
@@ -676,6 +726,14 @@ export default definePlugin({
       // SECURE COPY (docs/secure-copy.md): a value moves page/command → secure clipboard → terminal / page field / named
       // secret without entering the agent's context. Each tool parses its own call (the strict schemas are the contract's
       // `CopyCaptureSchema`, `SecurePasteInputSchema`, …) and answers a handle, a name, an origin, a length and a state.
+      // SIGN IN (W1-13): the ferret names a site or a tool and maybe a word like "work"; the machine decides which account and
+      // whether to ask. The answer holds a label, a profile, a request id or a reason: never a username or a value.
+      tool('sign_in', {
+        ...TOOL,
+        capability: USE.secrets,
+        guard: NO_VALUE,
+        summary: 'sign in to a site or tool by name; you never name or see a username or password',
+      }),
       tool('secure_copy', {
         ...TOOL,
         capability: USE.terminal,
@@ -702,7 +760,7 @@ export default definePlugin({
         ...TOOL,
         capability: USE.secrets,
         guard: NO_VALUE,
-        summary: "propose a sign-in's recipe and/or suggest a standing rule; the owner decides",
+        summary: "propose a sign-in's recipe and/or the browser identity it lives in; the owner decides",
       }),
       tool('signin_plan', {
         ...TOOL,
@@ -838,12 +896,13 @@ export default definePlugin({
         options: [{ flag: '--json', help: 'print the protocol payload instead of the human rendering' }],
       }),
       verb('rules ls', {
-        summary: 'list the rules and the ones waiting for a passkey',
+        summary: 'list the sudo, su and doas rules, the account switches and the ones waiting for a passkey',
         args: [],
         options: [{ flag: '--json', help: 'print the protocol payload instead of the human rendering' }],
       }),
       verb('rules add', {
-        summary: 'stage a rule for a sign-in; you approve it with your passkey in the app',
+        summary:
+          'stage a sudo, su or doas rule; you approve it with your passkey in the app (a website sign-in uses the account switch)',
         args: [{ name: 'sign-in', help: 'the sign-in, as si_… (see `fy account site ls`)' }],
         options: [
           { flag: '--username', help: 'also type the username (default: the password only)' },
@@ -855,7 +914,7 @@ export default definePlugin({
           { flag: '--scope <scope>', help: 'any ferret (default), project:<uuid> or session:<id>' },
           {
             flag: '--expires <time>',
-            help: 'how long it lasts, like 12h or 7d (default: 30 days for a page, 1 day for a terminal)',
+            help: 'how long it lasts, like 12h or 7d (default: 1 day; at most 7 days)',
           },
           { flag: '--uses <n>', help: 'at most this many fills (at least 1)' },
           { flag: '--open', help: "open the rule's page in this machine's browser to confirm with your passkey" },
@@ -886,7 +945,7 @@ export default definePlugin({
           },
           {
             flag: '--expires <time>',
-            help: 'how long it lasts, like 12h or 7d (default: 30 days for a page, 1 day for a terminal)',
+            help: 'how long it lasts, like 12h or 7d (default: 1 day; at most 7 days)',
           },
           { flag: '--uses <n>', help: 'at most this many fills (at least 1)' },
           { flag: '--open', help: "open the rule's page in this machine's browser to confirm with your passkey" },
@@ -1170,6 +1229,10 @@ export default definePlugin({
       LOGIN_SECRETS.state,
       /** The account → browser-identity graph (W-124): keys, ids and times, never a value. */
       defineState({ name: 'identity-links', path: 'identity-links.json', store: 'json', format: 1, mode: 0o600 }),
+      /** Whether the one-time account-switch upgrade ran (W1-10): a marker only, kept out of `accounts.yaml`. */
+      defineState({ name: 'switch-upgrade', path: 'switch-upgrade.json', store: 'json', format: 1 }),
+      /** Whether the one-time account-kinds upgrade ran (W3-1): a marker only. */
+      defineState({ name: 'kinds-upgrade', path: 'kinds-upgrade.json', store: 'json', format: 1 }),
       defineState({ name: 'sign-in-rules', path: 'sign-in-rules.json', store: 'json', format: 1 }),
       defineState({ name: 'copy-rules', path: 'copy-rules.json', store: 'json', format: 1 }),
       defineState({ name: 'copy-plans', path: 'copy-plans/*.json', store: 'json', format: 1 }),
@@ -1180,7 +1243,11 @@ export default definePlugin({
         schema: AccountsConfigSchema,
         axis: 'configure',
         // Only an ADDED or CHANGED line is a lasting choice made in the owner's name; removing one never is.
-        loosens: (before, after) => accountDefaultsDifferences(before ?? {}, after, 'added-or-changed'),
+        loosens: (before, after) => [
+          ...accountDefaultsDifferences(before ?? {}, after, 'added-or-changed'),
+          ...accountSwitchDifferences(before ?? {}, after),
+          ...signInApprovalDifferences(before ?? {}, after),
+        ],
       }) as ConfigDef,
     ],
     readModels: ['sign-ins'],

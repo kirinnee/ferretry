@@ -9,13 +9,11 @@ import {
 import {
   canRenew,
   canResume,
-  dismissSuggestion,
   draftOf,
   dropRuleStage,
   INELIGIBLE_WORDS,
   isForbidden,
   listRules,
-  listSuggestions,
   narrowRule,
   RULE_NO_PASSKEY_DEVICE_WORDS,
   readEligibility,
@@ -32,7 +30,7 @@ import {
 import { refused, ruleClient } from '../../support/app/sign-in-rule-client.ts';
 import {
   machineStage,
-  pageRule,
+  handRule,
   RULE_ID,
   SITE_SIGN_IN,
   STAGE_ID,
@@ -52,16 +50,11 @@ const ticks = {
 const draft = draftOf(SITE_SIGN_IN, ticks);
 
 describe('the routes', () => {
-  it('lists rules, reads eligibility and lists suggestions', async () => {
+  it('lists rules and reads eligibility', async () => {
     const fake = ruleClient();
     expect((await listRules(fake.client)).rules).toEqual([]);
     expect(await readEligibility(fake.client, SITE_SIGN_IN)).toEqual({ signIn: SITE_SIGN_IN, eligible: true });
-    expect((await listSuggestions(fake.client)).suggestions).toHaveLength(1);
-    expect(fake.keys()).toEqual([
-      'GET /v1/sign-in-rules',
-      `GET /v1/sign-in-rules/eligibility?signIn=${SITE_SIGN_IN}`,
-      'GET /v1/sign-in-rules/suggestions',
-    ]);
+    expect(fake.keys()).toEqual(['GET /v1/sign-in-rules', `GET /v1/sign-in-rules/eligibility?signIn=${SITE_SIGN_IN}`]);
   });
 
   it('reads the board project of the asking ferret from its own record, and only a project id', async () => {
@@ -83,16 +76,11 @@ describe('the routes', () => {
     ]);
   });
 
-  it('revokes a rule, drops a stage and dismisses a suggestion with a DELETE each', async () => {
+  it('revokes a rule and drops a stage with a DELETE each', async () => {
     const fake = ruleClient();
     await revokeRule(fake.client, RULE_ID);
     await dropRuleStage(fake.client, STAGE_ID);
-    await dismissSuggestion(fake.client, 'srg_dddddddddddddddd');
-    expect(fake.keys()).toEqual([
-      `DELETE /v1/sign-in-rules/${RULE_ID}`,
-      `DELETE /v1/sign-in-rules/stages/${STAGE_ID}`,
-      'DELETE /v1/sign-in-rules/suggestions/srg_dddddddddddddddd',
-    ]);
+    expect(fake.keys()).toEqual([`DELETE /v1/sign-in-rules/${RULE_ID}`, `DELETE /v1/sign-in-rules/stages/${STAGE_ID}`]);
   });
 
   it('reads only a 403 as the daemon refusing this device', () => {
@@ -230,28 +218,28 @@ describe('the owner’s words', () => {
   });
 
   it('says the status, with the reason for a suspension and the wait for an unverified rule', () => {
-    expect(statusWords(pageRule())).toBe('Active');
-    expect(statusWords(pageRule({ unverified: true }))).toBe('Active once Ferretry has checked it');
+    expect(statusWords(handRule())).toBe('Active');
+    expect(statusWords(handRule({ unverified: true }))).toBe('Active once Ferretry has checked it');
     expect(statusWords(suspendedRule()).startsWith('Suspended: ')).toBe(true);
-    expect(statusWords(pageRule({ status: 'used-up' }))).toBe('All uses spent');
-    expect(statusWords(pageRule({ status: 'expired' }))).toBe('Expired');
+    expect(statusWords(handRule({ status: 'used-up' }))).toBe('All uses spent');
+    expect(statusWords(handRule({ status: 'expired' }))).toBe('Expired');
   });
 
   it('lets a suspended rule resume unless its sign-in is gone, and an ended rule renew', () => {
     expect(canResume(suspendedRule())).toBe(true);
     expect(
       canResume(
-        pageRule({ status: 'suspended', suspended: { at: '2026-10-31T09:00:00.000Z', because: 'sign-in-gone' } }),
+        handRule({ status: 'suspended', suspended: { at: '2026-10-31T09:00:00.000Z', because: 'sign-in-gone' } }),
       ),
     ).toBe(false);
-    expect(canResume(pageRule())).toBe(false);
-    expect(canRenew(pageRule({ status: 'expired' }))).toBe(true);
-    expect(canRenew(pageRule({ status: 'used-up' }))).toBe(true);
-    expect(canRenew(pageRule())).toBe(false);
+    expect(canResume(handRule())).toBe(false);
+    expect(canRenew(handRule({ status: 'expired' }))).toBe(true);
+    expect(canRenew(handRule({ status: 'used-up' }))).toBe(true);
+    expect(canRenew(handRule())).toBe(false);
   });
 
   it('counts only the live rules of this sign-in as ones an edit would suspend', () => {
-    const rules = [pageRule(), pageRule({ status: 'expired' }), terminalRule()];
+    const rules = [handRule(), handRule({ status: 'expired' }), terminalRule()];
     expect(suspendableRules(rules, SITE_SIGN_IN)).toHaveLength(1);
     expect(suspendWarning(1)).toBe('Saving this suspends 1 standing rule: you approve again with a passkey.');
     expect(suspendWarning(2)).toBe('Saving this suspends 2 standing rules: you approve again with a passkey.');

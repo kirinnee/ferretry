@@ -14,6 +14,7 @@ import { asksMergedGreen, githubMoved, mayBeBuiltByMerge } from '../../../daemon
 import { NOW } from '../../support/board.ts';
 import { workTask, workWorld } from '../../support/work.ts';
 import { BoardError } from '../../../daemon/lib/board/index.ts';
+import { shippedIn, targetEvents } from '../../../daemon/lib/board/graph.ts';
 import { triage } from './fixtures.ts';
 
 const refusal = async (work: Promise<unknown>): Promise<BoardError> => {
@@ -629,5 +630,34 @@ describe('a PR covers the spec version it was linked under', () => {
 
     should(mayBeBuiltByMerge(v2([history, current]))).equal(true);
     should(mayBeBuiltByMerge(v2([history, { ...current, checks: 'pending' }]))).equal(false);
+  });
+
+  describe('the facts others wait on read the SAME selection', () => {
+    const RELEASE = { version: '1.2.3', tag: 'v1.2.3', at: NOW };
+    const built2 = (prs: readonly PrLink[]): Task =>
+      makeTask({ stage: 'built', milestones: { builtAt: NOW }, spec: workSpecOf({ version: 2, markdown: SPEC }) }, prs);
+
+    it('should not call a built spec v2 released or merged on the strength of v1’s release alone', () => {
+      const task = built2([pr({ specVersion: 1, releasedIn: RELEASE })]);
+
+      const facts = targetEvents(task, new Map());
+
+      should(facts.built).equal(true);
+      should(facts.released).equal(false);
+      should(facts.merged).equal(false);
+      should(shippedIn(task)).equal(null);
+    });
+
+    it('should count the PRs of the version that stands, and keep the old one out of the evidence', () => {
+      const current = pr({ specVersion: 2, url: 'https://github.com/o/r/pull/2', number: 2, releasedIn: RELEASE });
+      const task = built2([pr({ specVersion: 1 }), current]);
+
+      const facts = targetEvents(task, new Map());
+
+      should(facts.released).equal(true);
+      should(facts.merged).equal(true);
+      should(shippedIn(task)).equal(RELEASE);
+      should(task.links.prs).have.length(2);
+    });
   });
 });
