@@ -3,7 +3,7 @@
  * scripted machine (fake data only, no daemon). A pick is sent as the real `runtime.channel` change and the scene answers it,
  * so the page shows the result of the click.
  *
- *   ?runtime=<name>   the runtime page to open: codex-live | codex-off | codex-normal | claude-work | kiro-work | dsh-work | ferretry-work
+ *   ?runtime=<name>   the runtime page to open: codex-live | codex-off | codex-normal | kiro-trust | claude-work | kiro-work | dsh-work | ferretry-work
  *   ?theme=<family>-<mode>
  */
 import { createRoot } from 'react-dom/client';
@@ -26,6 +26,20 @@ const choice = (
   resolved: asked === 'default' ? defaultsTo : asked === 'typed' ? 'typed' : 'protocol',
   replies: { control: 'choice', protocol: 'app-server', defaultsTo, liveRepliesOn },
 });
+/** Kiro: Live is the default only when its workspace is trusted, so the daemon words the default as conditional. */
+const KIRO_CONDITION =
+  'Kiro starts Live by default only when its workspace is trusted (trustWorkspace); otherwise it stays Normal.';
+const conditional: ChannelView = {
+  asked: 'default',
+  resolved: 'protocol',
+  replies: {
+    control: 'choice',
+    protocol: 'acp',
+    defaultsTo: 'protocol',
+    liveRepliesOn: true,
+    defaultCondition: KIRO_CONDITION,
+  },
+};
 const line = (text: string): ChannelView => ({
   asked: 'default',
   resolved: 'typed',
@@ -51,6 +65,7 @@ let runtimes: RuntimeView[] = [
     credential: { id: 'codex-personal', store: 'host', label: 'personal', status: 'ready' },
     channel: choice('typed', 'protocol', true),
   }),
+  runtime({ name: 'kiro-trust', harness: 'kiro', channel: conditional }),
   runtime({
     name: 'claude-work',
     channel: line('Claude Code shows live text from its screen; there is no protocol to switch.'),

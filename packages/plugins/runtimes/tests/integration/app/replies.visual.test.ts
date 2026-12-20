@@ -115,6 +115,23 @@ for (const size of WINDOWS)
         }
       });
 
+      it('words the default as conditional for Kiro: Live only when the workspace is trusted', async () => {
+        const { tab, keep, close } = await open('kiro-trust');
+        try {
+          await tab.waitForSelector('[data-runtime-replies]');
+          expect(await tab.locator('[data-choice]').allTextContents()).toEqual([
+            'Live (default when trusted)Words appear as the agent writes them (its streaming protocol).',
+            'Normal (default otherwise)The reply appears when it is finished.',
+          ]);
+          expect(await tab.locator('[data-runtime-replies-condition]').textContent()).toBe(
+            'Kiro starts Live by default only when its workspace is trusted (trustWorkspace); otherwise it stays Normal.',
+          );
+          await keep();
+        } finally {
+          await close();
+        }
+      });
+
       it('holds Live while Live replies is off and says why in words', async () => {
         const { tab, keep, close } = await open('codex-off');
         try {
