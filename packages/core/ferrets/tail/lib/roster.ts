@@ -10,13 +10,18 @@
  * proven file yet, those a change touched in the last {@link HOT_MS} (a new transcript after `/clear` or a resume shows up a
  * moment after the message that caused it), and a rotating slice of the rest so that each is seen at least once a minute.
  */
-import type { Cancel } from '@ferretry/kernel/contract';
+import type { Cancel, Clock } from '@ferretry/kernel/contract';
+import { milliseconds } from '@ferretry/std';
 import type { RosterItem } from './supervisor.ts';
 
 /** How long a ferret a change touched is looked at on every tick (the harness proves a new file a moment after the message). */
 export const HOT_MS = 15_000;
 /** The ticks (5 s each) in which every ferret is seen at least once, whatever changed: a minute. */
 export const ROTATION_TICKS = 12;
+/** A stamp gets one second; expired generations are ignored and fresh attempts back off to a minute. */
+const STAMP_TIMEOUT_MS = 1_000;
+const STAMP_PARALLEL = 8;
+const STAMP_RETRY_CAP_MS = 60_000;
 
 export interface RosterSource {
   /** Every ferret that is not stopped, with the harness it runs. */
@@ -25,6 +30,7 @@ export interface RosterSource {
   transcript(ferretId: string): Promise<string | undefined>;
   /** The time now, in milliseconds (the clock the daemon runs on). */
   nowMs(): number;
+  readonly after: Clock['after'];
 }
 
 export interface TailRoster {
@@ -49,13 +55,19 @@ export function createTailRoster(source: RosterSource): TailRoster {
   let cursor = 0;
   let chain: Promise<void> = Promise.resolve();
   let fullQueued: Promise<void> | undefined;
+  let tickQueued: Promise<void> | undefined;
+  let changesQueued: Promise<void> | undefined;
   const queued = new Set<string>();
+  const pending = new Map<string, { readonly done: Promise<void>; readonly retire: Cancel }>();
+  const retries = new Map<string, { readonly failures: number; readonly at: number }>();
 
   const publish = (): void => {
     const live = source.live();
     const liveIds = new Set(live.map(ferret => ferret.ferretId));
     for (const id of [...proved.keys()]) if (!liveIds.has(id)) proved.delete(id);
     for (const id of [...hotUntil.keys()]) if (!liveIds.has(id)) hotUntil.delete(id);
+    for (const [id, lookup] of pending) if (!liveIds.has(id)) lookup.retire();
+    for (const id of [...retries.keys()]) if (!liveIds.has(id)) retries.delete(id);
     const next: RosterItem[] = [];
     for (const { ferretId, harness } of live) {
       const file = proved.get(ferretId);
@@ -72,16 +84,58 @@ export function createTailRoster(source: RosterSource): TailRoster {
         // The other listeners still hear the change.
       }
   };
-  /** Looks at these ferrets, one at a time, then says what changed. */
+  const stamp = (id: string): Promise<void> => {
+    const held = pending.get(id);
+    if (held !== undefined) return held.done;
+    // Ticks choose an unproved ferret again. Backoff is a skip, never a wait shared by healthy ferrets.
+    if ((retries.get(id)?.at ?? 0) > source.nowMs()) return Promise.resolve();
+    let resolve!: () => void;
+    const done = new Promise<void>(finished => {
+      resolve = finished;
+    });
+    let cancel: Cancel = () => {};
+    const mine = {
+      done,
+      retire: () => {
+        cancel();
+        if (pending.get(id) === mine) pending.delete(id);
+        resolve();
+      },
+    };
+    pending.set(id, mine);
+    const start = (): void => {
+      cancel = source.after(milliseconds(STAMP_TIMEOUT_MS), () => {
+        const failures = Math.min((retries.get(id)?.failures ?? 0) + 1, 7);
+        const pause = Math.min(STAMP_RETRY_CAP_MS, STAMP_TIMEOUT_MS * 2 ** (failures - 1));
+        retries.set(id, { failures, at: source.nowMs() + pause });
+        mine.retire();
+      });
+      void source
+        .transcript(id)
+        .catch(() => undefined)
+        .then(file => {
+          // Only this generation may publish. An answer from a retired timeout cannot overwrite its replacement.
+          if (pending.get(id) !== mine) return;
+          proved.set(id, file);
+          retries.delete(id);
+          mine.retire();
+        });
+    };
+    start();
+    return done;
+  };
+  /** Bounded concurrent lookups: a stuck stamp cannot hold the roster or grow a backlog. */
   const look = async (ids: readonly string[]): Promise<void> => {
     const harnessOf = new Map(source.live().map(ferret => [ferret.ferretId, ferret.harness]));
-    for (const id of ids) {
-      if (harnessOf.get(id) === undefined) {
-        proved.delete(id);
-        continue;
+    let at = 0;
+    const worker = async (): Promise<void> => {
+      while (at < ids.length) {
+        const id = ids[at++] as string;
+        if (harnessOf.get(id) === undefined) proved.delete(id);
+        else await stamp(id);
       }
-      proved.set(id, await source.transcript(id).catch(() => undefined));
-    }
+    };
+    await Promise.all(Array.from({ length: Math.min(STAMP_PARALLEL, ids.length) }, worker));
     publish();
   };
   /** Jobs run one at a time, in the order they were asked. */
@@ -105,16 +159,21 @@ export function createTailRoster(source: RosterSource): TailRoster {
       return fullQueued;
     },
     refreshFerret: ferretId => {
+      // A stop needs no stamp and is published even while an earlier pass is awaiting one.
+      publish();
       hotUntil.set(ferretId, source.nowMs() + HOT_MS);
       queued.add(ferretId);
-      return serial(async () => {
+      changesQueued ??= serial(async () => {
+        changesQueued = undefined;
         const ids = [...queued];
         queued.clear();
         if (ids.length > 0) await look(ids);
       });
+      return changesQueued;
     },
-    tick: () =>
-      serial(async () => {
+    tick: () => {
+      tickQueued ??= serial(async () => {
+        tickQueued = undefined;
         const now = source.nowMs();
         const live = source.live().map(ferret => ferret.ferretId);
         const chosen = new Set(live.filter(id => proved.get(id) === undefined || (hotUntil.get(id) ?? 0) > now));
@@ -127,6 +186,8 @@ export function createTailRoster(source: RosterSource): TailRoster {
         }
         cursor = all.length === 0 ? 0 : (cursor + size) % all.length;
         await look([...chosen]);
-      }),
+      });
+      return tickQueued;
+    },
   };
 }

@@ -135,7 +135,10 @@ describe('the Tail host over the bus', () => {
     await attach(peer);
     await catchUp();
     expect(await peer.call(nextId(), 'tails.detach', { ferretId: 'ghost' })).toEqual({ ok: true, value: null });
-    expect(await peer.call(nextId(), 'tails.detach', { ferretId: 'oak' })).toEqual({ ok: true, value: null });
+    expect(await peer.call(nextId(), 'tails.detach', { ferretId: 'oak' })).toEqual({
+      ok: true,
+      value: { epoch: 1, seq: 1 },
+    });
     rig.files.append(FILE, line('b'));
     await catchUp();
     expect(rig.db.raw.query('SELECT count(*) AS n FROM tail_log').get()).toEqual({ n: 1 });
@@ -456,4 +459,92 @@ describe('the Tail host: its channels', () => {
     await catchUp();
     expect(rig.settled.map(event => event.result.result)).toEqual(['unknown', 'unknown']);
   });
+});
+
+test('concurrent attaches acknowledge the newest file and watch it once', async () => {
+  const rig = tailRig();
+  const { peer } = await rig.connect();
+  const first = attach(peer);
+  const second = attach(peer, 'oak', '/h/elm.jsonl');
+  expect((await first).ok && (await second).ok).toBe(true);
+  await catchUp();
+  expect(rig.files.watched.get('/h/elm.jsonl')?.size ?? 0).toBe(1);
+  expect(rig.files.watched.get(FILE)?.size ?? 0).toBe(0);
+  await rig.host.stop();
+});
+
+test('a detach retry joins cleanup before a new attach can create its live stream', async () => {
+  const { memoryFiles } = await import('./support.ts');
+  const files = memoryFiles();
+  const gate = Promise.withResolvers<void>();
+  const rig = tailRig({
+    files: {
+      ...files,
+      read: async (...args) => {
+        if (args[0] === FILE) await gate.promise;
+        return await files.read(...args);
+      },
+    },
+  });
+  const { peer } = await rig.connect();
+  await attach(peer);
+  const first = peer.call(nextId(), 'tails.detach', { ferretId: 'oak' });
+  await settle();
+  let retryDone = false;
+  const retry = peer.call(nextId(), 'tails.detach', { ferretId: 'oak' }).then(answer => {
+    retryDone = true;
+    return answer;
+  });
+  await settle();
+  const premature = retryDone;
+  const replacement = attach(peer, 'oak', '/h/elm.jsonl');
+  await settle();
+  gate.resolve();
+  await Promise.all([first, retry, replacement]);
+  files.append('/h/elm.jsonl', line('new-after-detach'));
+  await catchUp();
+  const live = rig.host.sources['tails.live']?.read(null, 10);
+  expect({ premature, published: live?.length }).toEqual({ premature: false, published: 1 });
+  await rig.host.stop();
+});
+
+test('restored cursor preparation is cleared before attach answers and detach releases its masker', async () => {
+  const { memoryFiles } = await import('./support.ts');
+  const files = memoryFiles();
+  const gate = Promise.withResolvers<void>();
+  let block = false;
+  let cleared = 0;
+  const released: string[] = [];
+  const masker = {
+    ...literalMasker(),
+    prepare: async () => true,
+    done: () => {
+      cleared += 1;
+    },
+    releaseFerret: (ferret: string) => {
+      released.push(ferret);
+    },
+  };
+  const rig = tailRig({
+    masker,
+    files: {
+      ...files,
+      read: async (...args) => {
+        if (block) await gate.promise;
+        return await files.read(...args);
+      },
+    },
+  });
+  const { peer } = await rig.connect();
+  files.append(FILE, line('saved'));
+  await attach(peer);
+  await catchUp();
+  await peer.call(nextId(), 'tails.detach', { ferretId: 'oak' });
+  expect(released).toEqual(['oak']);
+  block = true;
+  const before = cleared;
+  await attach(peer);
+  expect(cleared).toBe(before + 1);
+  gate.resolve();
+  await rig.host.stop();
 });
