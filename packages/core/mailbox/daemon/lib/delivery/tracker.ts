@@ -796,7 +796,11 @@ export class SendTracker implements SendTracking, SendTrackingLoop {
       for (const row of watching) {
         const proof = verdicts.get(row.sendId);
         if (proof?.delivered !== undefined || proof?.holding === true) freshProofs.set(row.sendId, proof);
-        if (proof?.delivered !== undefined) await this.deliver(id, row, proof);
+        // Another row's changed attempt ends only that row's work, never this row's own hold-off below.
+        if (proof?.delivered !== undefined)
+          await this.deliver(id, row, proof).catch((error: unknown) => {
+            if (!(error instanceof ChangedSendAttempt) || row.sendId === record.sendId) throw error;
+          });
       }
       const again = verdicts.get(record.sendId);
       if (again?.delivered !== undefined) {
@@ -810,9 +814,12 @@ export class SendTracker implements SendTracking, SendTrackingLoop {
       const words = (text: string): string => text.normalize('NFC').replace(/\s+/gu, '');
       const needle = words(current.matchText ?? current.message);
       const found = fresh.inputs.some(
-        input => Date.parse(input.observedAt) >= Date.parse(current.acceptedAt) && words(input.text).includes(needle),
+        input =>
+          Date.parse(input.observedAt) >= Date.parse(current.acceptedAt) - this.settings.matchSlackMs &&
+          words(input.text).includes(needle),
       );
       if (alone?.delivered !== undefined || found) return await this.holdOff(id, current, now);
+      const typedFrom = Date.parse(this.ports.clock.now());
       const retried = await this.ports.attempts.reattempt(id, record.sendId, current).then(
         (next): SendRecord | SendRetypeWithheld | undefined => next,
         (error: unknown) =>
@@ -824,7 +831,7 @@ export class SendTracker implements SendTracking, SendTrackingLoop {
       );
       // The absence proof preceded this typing: an unknown failure may have sent keys, so it
       // cannot prove the new attempt absent or offer the sender an unqualified Retry.
-      if (retried === undefined) return await this.settle(id, record, 'unaccounted', 'landing_unconfirmed');
+      if (retried === undefined) return await this.afterUnknownRetype(id, record, typedFrom);
       // The pane, re-read under the send lock, said not to type: held or mid-turn is waiting, and a
       // pane that could not rule a held copy out is unconfirmed — never "not delivered".
       if (retried instanceof SendRetypeWithheld)
@@ -837,6 +844,34 @@ export class SendTracker implements SendTracking, SendTrackingLoop {
         : retried;
     }
     return await this.settle(id, record, 'timed_out', reason);
+  }
+
+  /**
+   * An unknown failure of this lease's own resend: the stored row, not our snapshot, says what happened.
+   *
+   * The service stores its attempt BEFORE the keys and a landing it could not confirm AFTER them, so the
+   * row may already be attempt N+1 and final, with the error thrown past us. Settling with the old
+   * attempt would be refused and swallowed, and a final row is looked at by nobody: its sender would
+   * never be told. So: this lease's own N+1 that is final still owes its audience (told once, no second
+   * journal line); that one still open is settled unconfirmed with its notice; the old attempt is settled
+   * as before; anything else (a person's Retry, a vanished row) is left alone. Never typed again.
+   */
+  private async afterUnknownRetype(id: SessionId, record: SendRecord, typedFrom: number): Promise<SendRecord> {
+    const row = await this.ports.ledger
+      .list(id)
+      .then(rows => rows.find(entry => entry.sendId === record.sendId))
+      .catch(() => undefined);
+    if (row === undefined) return record;
+    const attempt = record.attempt ?? 1;
+    if ((row.attempt ?? 1) === attempt && row.attemptAt === record.attemptAt)
+      return await this.settle(id, record, 'unaccounted', 'landing_unconfirmed');
+    const ours = (row.attempt ?? 1) === attempt + 1 && Date.parse(row.attemptAt ?? row.acceptedAt) >= typedFrom;
+    if (!ours) return row;
+    if (isOpenSend(row)) return await this.settle(id, row, 'unaccounted', 'landing_unconfirmed');
+    const audience = row.senderKind === 'agent' ? failureAudience(row) : [];
+    if (audience.length === 0 || (row.noticesOwed ?? []).length > 0) return row;
+    const owed = (await this.patch(id, row, { noticesOwed: audience })) ?? row;
+    return await this.tell(id, owed, audience);
   }
 
   /**

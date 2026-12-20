@@ -164,6 +164,8 @@ class World {
   /** The resend was counted and its keys went, then the transport's answer was lost. */
   retypeFailsAfterKeys = false;
   draftRefused = false;
+  /** After the keys: what the service stored for the new attempt (it may settle it), and the error it then threw. */
+  afterTyped: ((next: SendRecord) => { stored: SendRecord; error: Error }) | undefined;
   /** The service, re-reading the pane under its lock, refuses to type — and why. */
   withhold: SendRetypeWithholding | undefined;
   /** The service's re-read finds the send held, and proves it queued instead of typing it. */
@@ -283,6 +285,11 @@ class World {
             delete (next as { deadlineAt?: string }).deadlineAt;
             delete (next as { untyped?: boolean }).untyped;
             this.records.set(sendId, next);
+            if (this.afterTyped !== undefined) {
+              const after = this.afterTyped(next);
+              this.records.set(sendId, after.stored);
+              throw after.error;
+            }
             if (this.retypeFailsAfterKeys) throw new Error('resend answer lost after keys');
             return next;
           },
@@ -742,7 +749,7 @@ describe('an agent-to-agent send', () => {
       const world = new World(agentSend());
       let newer = world.only;
       world.onRetype = () => {
-        newer = { ...world.only, attempt: 2, attemptAt: at(15_000), deadlineAt: at(900_000) };
+        newer = { ...world.only, attempt: 2, attemptAt: at(14_000), deadlineAt: at(900_000) };
         world.records.set('send-1', newer);
       };
       world.retypeFails = outcome === 'throw';
@@ -916,24 +923,124 @@ describe('an agent-to-agent send', () => {
     should(world.notices[0]?.record).match({ fate: 'unaccounted', unaccountedReason: 'transcript_unreadable' });
   });
 
-  it('leaves a changed attempt untouched after a lost resend answer and lets fresh proof judge it after restart', async () => {
+  it('settles its own open second attempt as unconfirmed, with its notice, after a lost resend answer', async () => {
     const world = new World(agentSend());
     world.retypeFailsAfterKeys = true;
     await world.checkAt(15_000);
-    should(world.only).match({
-      fate: 'accepted',
-      attempt: 2,
-    });
+    should(world.only).match({ fate: 'unaccounted', attempt: 2, unaccountedReason: 'landing_unconfirmed' });
     should(world.retyped).eql(['send-1']);
-    should(world.notices).be.empty();
-    const boot = new World(world.only);
-    boot.reading = { readable: false, inputs: [] };
-    await boot.checkAt(30_000);
-    await boot.checkAt(60_000);
-    should(boot.retyped).be.empty();
-    should(boot.notices).have.length(1);
-    should(boot.only).match({ fate: 'unaccounted', retryable: false });
-    should(boot.only.message).equal(world.only.message);
+    should(world.notices).have.length(1);
+    await world.checkAt(60_000);
+    await world.checkAt(600_000);
+    should(world.retyped).eql(['send-1']);
+    should(world.notices).have.length(1);
+  });
+
+  const landingUnconfirmed = (next: SendRecord) => ({
+    stored: {
+      ...next,
+      fate: 'unaccounted' as const,
+      fateAt: next.attemptAt,
+      unaccountedReason: 'landing_unconfirmed' as const,
+      retryable: undefined,
+    },
+    error: new Error('typed, landing unconfirmed'),
+  });
+
+  describe('a resend the service stored as unconfirmed before it threw', () => {
+    it('tells an agent sender exactly once, however often it is looked at, and never types a third time', async () => {
+      const world = new World(agentSend());
+      world.afterTyped = landingUnconfirmed;
+      for (const ms of [15_000, 60_000, 600_000, 3_600_000]) await world.checkAt(ms);
+      should(world.retyped).eql(['send-1']);
+      should(world.notices).have.length(1);
+      should(world.notices[0]).match({ sender: SENDER, recipient: ID, record: { attempt: 2, fate: 'unaccounted' } });
+      should(world.only).match({ attempt: 2, unaccountedReason: 'landing_unconfirmed' });
+      should(world.only.noticesOwed).be.undefined();
+      should(world.events.filter(event => event === 'control.send_unaccounted')).have.length(0);
+    });
+
+    it('(a) keeps the debt when the notice cannot be sent, and a later look pays it once', async () => {
+      const world = new World(agentSend());
+      world.afterTyped = landingUnconfirmed;
+      world.noticeFails = true;
+      await world.checkAt(15_000);
+      should(world.only.noticesOwed).eql([{ from: SENDER, sendId: 'send-1' }]);
+      world.noticeFails = false;
+      await world.checkAt(60_000);
+      await world.checkAt(600_000);
+      should(world.only.noticesOwed).be.undefined();
+      should(world.notices.filter(entry => entry.record.attempt === 2 && world.told.size > 0)).not.be.empty();
+      should(world.told.size).equal(1);
+    });
+
+    it('(b) settles its own still-open second attempt as unconfirmed, with its notice', async () => {
+      const world = new World(agentSend());
+      world.afterTyped = next => ({ stored: { ...next, deadlineAt: at(900_000) }, error: new Error('answer lost') });
+      await world.checkAt(15_000);
+      should(world.only).match({ attempt: 2, fate: 'unaccounted', unaccountedReason: 'landing_unconfirmed' });
+      should(world.notices).have.length(1);
+      should(world.events.filter(event => event === 'control.send_unaccounted')).have.length(1);
+    });
+
+    it('(c) settles the old attempt as before when the service never stored a new one', async () => {
+      const world = new World(agentSend());
+      world.retypeFails = true;
+      await world.checkAt(15_000);
+      should(world.only).match({ attempt: 1, fate: 'unaccounted', unaccountedReason: 'landing_unconfirmed' });
+      should(world.notices).have.length(1);
+    });
+
+    it('(d) leaves a newer attempt that is not this lease’s own alone, and never tells', async () => {
+      for (const attempt of [3, 2]) {
+        const world = new World(agentSend());
+        world.afterTyped = next => ({
+          // A person's Retry: either a further attempt, or one made before this typing began.
+          stored: { ...next, attempt, attemptAt: attempt === 3 ? next.attemptAt : at(14_000), deadlineAt: at(900_000) },
+          error: new Error('answer lost'),
+        });
+        await world.checkAt(15_000);
+        should(world.only).match({ attempt, fate: 'accepted' });
+        should(world.notices).be.empty();
+        should(world.events).not.containEql('control.send_unaccounted');
+      }
+    });
+
+    it('tells a person’s send nothing: only an agent sender has an audience', async () => {
+      const world = new World(record());
+      world.afterTyped = landingUnconfirmed;
+      await world.checkAt(15_000);
+      await world.checkAt(60_000);
+      should(world.notices).be.empty();
+      should(world.only.noticesOwed).be.undefined();
+    });
+  });
+
+  it('does not skip its own look when another row’s delivery meets a changed attempt', async () => {
+    const world = new World(agentSend(), {
+      ...agentSend(),
+      sendId: 'send-2',
+      message: 'hello',
+      matchText: 'hello',
+    });
+    const inputs = observe(new CodexObservedInputObserver(), [codex.user('hello', 14_999)]);
+    let reads = 0;
+    world.onRead = () => {
+      // The second read is the fresh one: while it is read, a person's Retry takes send-2 to a new attempt.
+      if (++reads === 2)
+        world.records.set('send-2', {
+          ...(world.records.get('send-2') as SendRecord),
+          attempt: 2,
+          attemptAt: at(14_000),
+        });
+    };
+    world.readings = [
+      { readable: true, inputs: [] },
+      { readable: true, inputs },
+    ];
+    await world.checkAt(15_000);
+    should(world.retyped).eql(['send-1']);
+    should(world.records.get('send-2')).match({ attempt: 2, fate: 'accepted' });
   });
 });
 
