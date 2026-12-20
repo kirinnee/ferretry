@@ -32,7 +32,7 @@ type Figures = Pick<
 >;
 
 function apply(figures: Figures, call: CallContribution, sign: 1 | -1): void {
-  if (call.history) return;
+  if (call.history || call.uncertain) return;
   figures.calls += sign;
   figures.inCache += sign * call.cacheRead;
   figures.inNew += sign * (call.input + call.cacheWrite);
@@ -59,5 +59,6 @@ export function accountCall(fold: FerretFold, next: CallContribution, previous?:
   if (turn !== undefined) apply(turn, next, 1);
   for (const key of ['fixed', 'fileReads', 'toolResults', 'messages'] as const)
     fold.sources[key] +=
-      (next.history ? 0 : next.sources[key]) - (previous?.history === false ? previous.sources[key] : 0);
+      (next.history || next.uncertain ? 0 : next.sources[key]) -
+      (previous?.history === false && !previous.uncertain ? previous.sources[key] : 0);
 }

@@ -134,7 +134,9 @@ function recordMiss(
 /** Named requests retain their original position. Replacements also correct the bounded context curve and turn models. */
 function replacementContext(fold: FerretFold): void {
   if (fold.hasUnnamedUsage) return;
-  const calls = Object.values(fold.requests).sort((a, b) => a.offset - b.offset);
+  const calls = Object.values(fold.requests)
+    .filter(call => !call.uncertain)
+    .sort((a, b) => a.offset - b.offset);
   fold.growth = [];
   fold.peak = null;
   fold.misses = [];
@@ -202,20 +204,27 @@ function onUsage(fold: FerretFold, raw: Usage, catalog: readonly AnalyticsPricin
     ...(event.cachePolicy === 'read-only' ? [event.reasoning, event.sessionTotal] : []),
   ];
   if (required.some(value => value === undefined || !Number.isSafeInteger(value) || value < 0)) {
-    fold.incompleteUsage = true;
+    const previous = previousCall(fold, event.messageId);
+    if (previous === undefined) fold.incompleteUsage = true;
+    if (previous !== undefined && !previous.uncertain) {
+      const uncertain = { ...previous, uncertain: true };
+      accountCall(fold, uncertain, previous);
+      rememberCall(fold, event.messageId, uncertain);
+      replacementContext(fold);
+    }
     return;
   }
   const inherited = inheritedCall(fold, event);
   if (fold.accountingDoubt !== undefined) return;
+  const canonical = previousCall(fold, event.messageId);
   if (event.sessionTotal !== undefined) {
-    if (event.sessionTotal === fold.sessionTotal) return;
+    if (event.sessionTotal === fold.sessionTotal && !canonical?.uncertain) return;
     fold.sessionTotal = event.sessionTotal;
   }
   const input = event.input ?? 0;
   const cacheRead = event.cacheRead ?? 0;
   const cacheWrite = event.cacheWrite ?? 0;
   const output = event.output ?? 0;
-  const canonical = previousCall(fold, event.messageId);
   if (input + cacheRead + cacheWrite + output === 0 && canonical === undefined) return;
   const history = canonical?.history ?? inherited;
   const timestamp = atMs(event.at);

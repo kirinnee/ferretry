@@ -1,6 +1,6 @@
 import type { FerretId } from '@ferretry/core-ferrets/contract';
 import type { ContextRepeat, ContextUnreferenced } from '../../../contract/index.ts';
-import type { FerretFold } from './fold-state.ts';
+import type { FoldSnapshot } from './fold-state.ts';
 
 /** The repeated files one answer names (the largest by what the repeats added), and the large unread results. */
 export const REPEATS_SHOWN = 12;
@@ -10,7 +10,7 @@ const EVIDENCE_SHOWN = 8;
 
 interface Source {
   readonly id: FerretId;
-  readonly fold: Pick<FerretFold, 'reads' | 'readsDropped' | 'big'>;
+  readonly fold: Pick<FoldSnapshot, 'reads' | 'readsDropped' | 'big'>;
 }
 
 export interface RepeatsAnswer {

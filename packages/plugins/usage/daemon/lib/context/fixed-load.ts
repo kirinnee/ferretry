@@ -1,6 +1,6 @@
 import type { LaunchRecord, LaunchRecordEntry } from '@ferretry/core-ferrets/contract';
 import type { ContextFixedLoad, FixedLoadRow } from '../../../contract/index.ts';
-import type { FerretFold } from './fold-state.ts';
+import type { FoldSnapshot } from './fold-state.ts';
 import { estimatedTokens, serverKey } from './tool-kind.ts';
 
 /** The harness whose tool calls name an MCP server (`mcp__server__tool`) and a skill (the `Skill` tool). */
@@ -9,7 +9,7 @@ const NAMES_ITS_CALLS = 'claude-code';
 function useOf(
   entry: LaunchRecordEntry,
   harness: string,
-  fold: FerretFold | undefined,
+  fold: FoldSnapshot | undefined,
 ): { use: FixedLoadRow['use']; calls: number } {
   const table = entry.kind === 'mcp' ? fold?.servers : entry.kind === 'skill' ? fold?.skills : undefined;
   if (table === undefined || fold === undefined || harness !== NAMES_ITS_CALLS) return { use: 'not-tracked', calls: 0 };
@@ -27,7 +27,7 @@ function useOf(
 export function fixedLoadOf(input: {
   readonly ferret: ContextFixedLoad['ferret'];
   readonly harness: string;
-  readonly fold: FerretFold | undefined;
+  readonly fold: FoldSnapshot | undefined;
   readonly launch: LaunchRecord | undefined;
   readonly why: string;
 }): ContextFixedLoad {

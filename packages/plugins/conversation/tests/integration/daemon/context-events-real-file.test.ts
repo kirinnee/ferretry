@@ -56,7 +56,15 @@ afterEach(async () => {
   await Promise.all(folders.splice(0).map(folder => rm(folder, { recursive: true, force: true })));
 });
 
-type Mode = 'real' | 'replaced-mid-read' | 'rewritten-mid-read' | 'broken-read' | 'short-read';
+type Mode =
+  | 'real'
+  | 'replaced-mid-read'
+  | 'rewritten-mid-read'
+  | 'rewritten-after-validation'
+  | 'append-during-prefix'
+  | 'append-after-parse'
+  | 'broken-read'
+  | 'short-read';
 
 async function world(mode: Mode = 'real', spendFromOffset?: number) {
   const folder = await mkdtemp('context-events-real-');
@@ -69,9 +77,37 @@ async function world(mode: Mode = 'real', spendFromOffset?: number) {
     if (handle === undefined) return undefined;
     const trusted = spendFromOffset === undefined ? handle : { ...handle, spendFromOffset };
     if (mode === 'real') return trusted;
+    let parsed = false;
+    let validations = 0;
+    let stats = 0;
+    let appended = false;
     return {
       ...trusted,
+      stat: async () => {
+        const stat = await trusted.stat();
+        stats++;
+        if (
+          !appended &&
+          ((mode === 'append-during-prefix' && stats === 2) ||
+            (mode === 'append-after-parse' && parsed && ++validations === 2))
+        ) {
+          appended = true;
+          const { appendFile } = await import('node:fs/promises');
+          await appendFile(path, lines().replaceAll('m-1', 'm-2'));
+        }
+        if (mode === 'rewritten-after-validation' && parsed && ++validations === 3) {
+          const { utimes } = await import('node:fs/promises');
+          await writeFile(path, lines().replace('40000', '50000'));
+          await utimes(path, 2, 2);
+        }
+        return stat;
+      },
       read: async (offset, length) => {
+        if (mode === 'rewritten-after-validation' || mode.startsWith('append-')) {
+          const bytes = await trusted.read(offset, length);
+          parsed = true;
+          return bytes;
+        }
         if (mode === 'rewritten-mid-read') {
           const bytes = await trusted.read(offset, length);
           const { utimes } = await import('node:fs/promises');
@@ -115,6 +151,50 @@ const refusal = async (promise: Promise<unknown>) =>
   );
 
 describe('the context events of a real transcript file', () => {
+  for (const mode of ['append-during-prefix', 'append-after-parse'] as const) {
+    test(`${mode}: a live append preserves the parsed revision and resumes without repeating events`, async () => {
+      // Arrange / Act: the real descriptor grows between the reader's revision checks.
+      const subject = await world(mode);
+      await subject.put(lines());
+      const first = await subject.contextEvents.page('lead');
+      const next = await subject.contextEvents.page('lead', {
+        from: first.end,
+        file: first.file,
+        checkpoint: first.checkpoint,
+      });
+      const tail = await subject.contextEvents.page('lead', {
+        from: next.end,
+        file: next.file,
+        checkpoint: next.checkpoint,
+      });
+      // Assert: both named requests appear once, and the cursor reaches the grown file's end.
+      const requests = [...first.events, ...next.events].filter(event => event.kind === 'usage');
+      expect(requests).toHaveLength(2);
+      expect(new Set(requests.map(event => event.messageId)).size).toBe(2);
+      expect(next.from).toBe(first.end);
+      expect(tail).toMatchObject({ events: [], from: next.end, end: next.end, size: next.end });
+    });
+  }
+  test('a rewrite after post-parse validation cannot stamp old events with a new revision', async () => {
+    // Arrange: return the validated stat, then rewrite before any new checkpoint could be read.
+    const subject = await world('rewritten-after-validation');
+    await subject.put(lines());
+    const first = await subject.contextEvents.page('lead');
+    expect(first.events.find(event => event.kind === 'usage')).toMatchObject({ cacheRead: 40_000 });
+    // Act / Assert: the old answer cannot validate against the rewritten bytes.
+    expect(
+      await refusal(
+        subject.contextEvents.page('lead', {
+          from: first.end,
+          file: first.file,
+          checkpoint: first.checkpoint,
+        }),
+      ),
+    ).toMatchObject({ failure: 'log_cursor_stale' });
+    expect((await subject.contextEvents.page('lead')).events.find(event => event.kind === 'usage')).toMatchObject({
+      cacheRead: 50_000,
+    });
+  });
   for (const boundary of [-1, 0.5, Number.MAX_SAFE_INTEGER + 1, 1_000_000]) {
     test(`refuses an invalid trusted spend boundary (${String(boundary)})`, async () => {
       const w = await world('real', boundary);

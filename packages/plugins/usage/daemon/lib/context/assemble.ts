@@ -12,7 +12,7 @@ import {
   type ContextTurn,
   type InputSourceRow,
 } from '../../../contract/index.ts';
-import type { FerretFold, TurnDraft } from './fold-state.ts';
+import type { FoldSnapshot, TurnDraft } from './fold-state.ts';
 import { compareOf, type PackFigures } from './median-pack.ts';
 import { insightsOf } from './insights.ts';
 import { repeatsOf } from './repeats.ts';
@@ -35,7 +35,7 @@ const ITEMS_SHOWN = 4;
 /** One ferret of the scope, with what its read made of it. */
 export interface Folded {
   readonly member: ContextMember;
-  readonly fold: FerretFold;
+  readonly fold: FoldSnapshot;
 }
 
 const instant = (ms: number): string => new Date(ms).toISOString();
