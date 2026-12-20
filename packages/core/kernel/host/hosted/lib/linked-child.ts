@@ -90,6 +90,7 @@ export async function runLinkedChild(ports: LinkedChildPorts): Promise<number> {
     identity: ports.identity,
     halves: ports.halves,
     environment: ports.environment,
+    linked: true,
   });
   if ('refused' in built) {
     ports.say(built.refused);

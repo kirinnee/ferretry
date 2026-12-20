@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { TailService, TailServiceContext } from './bus/hosted.ts';
 import { defineEvent, defineHook } from './define.ts';
 import { PROTOCOL } from './session.ts';
 import type { Carrier, SessionMode } from './session.ts';
@@ -178,10 +179,16 @@ export interface ManifestKernelFields {
  * A plugin's `tail` half (ferret tails, CORE-30/31): the Tail host composes it from a generated registry and hands it
  * only roots (read), masks and its own state. Generic over the translator the plugin supplies; the ferrets contract
  * names that type, so this leaf names none of its vocabulary.
+ *
+ * A half has a `translator` (a harness's transcript reader), a `service` (methods the plugin answers in the Tail host, named
+ * `<plugin>.…`: the host merges them and leaves out any that clash or name another plugin), or both. A half with neither is
+ * a type error.
  */
-export interface TailImplementation<Translator = unknown> {
+export type TailImplementation<Translator = unknown> = {
   readonly half: 'tail';
   /** The plugin's id, as its manifest names it. */
   readonly plugin: string;
-  readonly translator: Translator;
-}
+} & (
+  | { readonly translator: Translator; readonly service?: (context: TailServiceContext) => TailService }
+  | { readonly translator?: undefined; readonly service: (context: TailServiceContext) => TailService }
+);

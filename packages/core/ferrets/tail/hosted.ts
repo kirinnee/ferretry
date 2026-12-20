@@ -18,6 +18,7 @@ import { createTailProcess } from './lib/process.ts';
 import { transcriptRootsOf } from './lib/roots.ts';
 import { TAIL_MASK_DEADLINE_MS, TAIL_STATE_FILE } from './lib/names.ts';
 import type { TailHost } from './lib/host.ts';
+import { mergeTailServices } from './lib/services.ts';
 
 const program: HostedProgramFactory = {
   word: 'tails',
@@ -67,15 +68,27 @@ const program: HostedProgramFactory = {
         proof: event => context.announce('tails.proof', event as unknown as BusPayload),
       },
     });
+    // Other plugins' services (the MCP wrappers) answer beside the tails; neither one's failure stops the other.
+    const services = mergeTailServices({
+      halves: context.halves,
+      context,
+      taken: new Set([...Object.keys(host.methods), ...Object.keys(host.handlers)]),
+    });
     return {
-      methods: host.methods,
-      handlers: host.handlers as never,
+      methods: { ...services.methods, ...host.methods },
+      handlers: { ...services.handlers, ...(host.handlers as never) },
       sources: host.sources as never,
       start: () => {
-        host.start();
-        void masks.probe();
+        try {
+          host.start();
+          void masks.probe();
+        } catch (error) {
+          context.say(`the tails could not start (${error instanceof Error ? error.message : String(error)})`);
+        }
+        services.start();
       },
       stop: async () => {
+        await services.stop();
         masks.stop();
         await host.stop();
         db.close();

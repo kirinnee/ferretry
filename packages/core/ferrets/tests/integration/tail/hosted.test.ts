@@ -67,6 +67,38 @@ describe('the Tail host program', () => {
     await built.stop();
   });
 
+  test("serves a plugin's service beside the tails, starts and stops it with the host, and never lets it stop the tails", async () => {
+    const parent = await mkdtemp(join(tmpdir(), 'ferretry-tail-hosted-'));
+    parents.push(parent);
+    const { made } = context({ STATE: join(parent, 'tails') });
+    const log: string[] = [];
+    const built = await program.build({
+      ...made,
+      halves: [
+        {
+          half: 'tail',
+          plugin: 'demo',
+          service: () => ({
+            methods: { 'demo.ping': { effect: 'none' } },
+            handlers: { 'demo.ping': async () => ({ ok: true, value: null }) },
+            start: () => {
+              log.push('start');
+              throw new Error('service start broke');
+            },
+            stop: async () => void log.push('stop'),
+          }),
+        },
+      ],
+    });
+    if ('refused' in built) throw new Error(built.refused);
+    expect(Object.keys(built.methods)).toContain('demo.ping');
+    expect(Object.keys(built.handlers)).toContain('demo.ping');
+    expect(Object.keys(built.methods)).toContain('tails.attach');
+    built.start?.();
+    await built.stop();
+    expect(log).toEqual(['start', 'stop']);
+  });
+
   test('says why when its log cannot be opened', async () => {
     const parent = await mkdtemp(join(tmpdir(), 'ferretry-tail-hosted-'));
     parents.push(parent);

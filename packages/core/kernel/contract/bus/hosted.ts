@@ -77,7 +77,24 @@ export interface HostedProgramContext {
   readonly announce: (topic: string, body: BusPayload) => void;
   /** The values the daemon put in this process's launch environment for the program (a folder, a list), by name. */
   readonly environment: Readonly<Record<string, string>>;
+  /** `true` when this host runs on its own machine, linked to a daemon elsewhere (`fyd tails link`); absent when the daemon launched it. */
+  readonly linked?: true;
 }
+
+/**
+ * What a plugin's `tail` half is given to build its service (`TailImplementation.service`): the process's way to the
+ * daemon and nothing of any plugin's own (no halves, no registry).
+ */
+export type TailServiceContext = Pick<
+  HostedProgramContext,
+  'clock' | 'say' | 'identity' | 'host' | 'announce' | 'environment' | 'linked'
+>;
+
+/**
+ * What a plugin's `tail` half serves on the Tail host's bus besides tails: methods and handlers named
+ * `<plugin id>.`, started once the bus is ready and stopped when it ends. It is the program's own shape without streams or lanes (the kind's lanes are the host's own).
+ */
+export type TailService = Pick<HostedProgram, 'methods' | 'handlers' | 'start' | 'stop'>;
 
 export interface HostedProgramFactory {
   /** The word after `fyd` this program answers to (`tails`). */
