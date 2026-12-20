@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { RunSpec } from '@ferretry/core-ferrets/contract';
+import type { RunnerHandle, RunSpec } from '@ferretry/core-ferrets/contract';
 import type { CodexHarness } from '../../daemon/adapters/codex-harness.ts';
 import { FakeAppServer, fakeProxy } from '../support/fake-app-server.ts';
 import { registeredCodex } from '../support/registered.ts';
@@ -145,7 +145,7 @@ test.each(['stop', 'credential'] as const)(
       await until(() => server.resumed.includes(threadId));
       if (how === 'stop') {
         box.live(false);
-        await harness.stop(spec.ferret, '%1', box.runner, 'now');
+        await harness.stop(spec.ferret, '%1' as RunnerHandle, box.runner, 'now');
       } else {
         await harness.credentials.released(spec.ferret);
       }
@@ -201,7 +201,9 @@ test.each(['stop', 'credential'] as const)(
       const reading = harness.replyDraft!(spec.ferret, signal);
       await held.entered;
       const ending =
-        how === 'stop' ? harness.stop(spec.ferret, '%1', box.runner, 'now') : harness.credentials.released(spec.ferret);
+        how === 'stop'
+          ? harness.stop(spec.ferret, '%1' as RunnerHandle, box.runner, 'now')
+          : harness.credentials.released(spec.ferret);
       const late = harness.replyDraft!(spec.ferret, signal);
       held.release();
       await ending;
