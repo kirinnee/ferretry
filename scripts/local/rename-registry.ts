@@ -404,7 +404,7 @@ function git(args: string[]): string {
 }
 
 /** A longer replacement name may wrap a line; retain the existing declared size by trimming only blank code separators. */
-function retainSizeBudgets(files: readonly string[]): void {
+function retainSizeBudgets(files: readonly string[]): readonly string[] {
   const caps = new Map<string, number>();
   const roots = new Set(['', ...files.map(file => /^packages\/(?:core|plugins)\/[^/]+/u.exec(file)?.[0] ?? '')]);
   for (const root of roots) {
@@ -453,6 +453,7 @@ function retainSizeBudgets(files: readonly string[]): void {
       if (linesOf(readFileSync(file, 'utf8')) > (caps.get(file) as number))
         throw new Error(`Formatting grew ${file} beyond its existing declared size`);
   }
+  return trimmed;
 }
 
 if (import.meta.main) {
@@ -572,7 +573,9 @@ if (import.meta.main) {
   if (formatted.length > 0) {
     const result = Bun.spawnSync(['nix', 'fmt', '--', ...formatted], { stdout: 'pipe', stderr: 'pipe' });
     if (result.exitCode !== 0) throw new Error(result.stderr.toString() + result.stdout.toString());
-    retainSizeBudgets(formatted);
   }
+  // A base merge can restore whitespace in an already-renamed composition root.
+  const budgeted = [...new Set([...formatted, 'packages/plugins/mcp/daemon/index.ts'])].filter(existsSync);
+  changed += retainSizeBudgets(budgeted).filter(file => !formatted.includes(file)).length;
   console.log(`${mode}: ${changed} files changed`);
 }

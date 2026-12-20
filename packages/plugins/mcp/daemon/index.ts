@@ -67,12 +67,10 @@ import { runtimesLoginTarget } from './lib/session/login-target.ts';
 import { HttpChallengeProbe } from './lib/probe-challenge.ts';
 import { SessionMcpService } from './lib/session/service.ts';
 import { inventoryRoutes, oauthRoutes, repoFilesRoutes, sessionRoutes } from './routes.ts';
-
 /** Why the seams MCP may not fill itself refuse. Each says what is missing, in words. */
 const NOT_YET = (what: string): never => {
   throw new Error(`${what} is not available on this machine yet.`);
 };
-
 /**
  * MCP (§2.3): MCP servers as items, their sign-ins, and the per-ferret wiring.
  *
@@ -127,7 +125,6 @@ export default implementDaemon(manifest, {
     const { asks, ferrets, vault, sealed } = ctx.needs;
     const { claudeCode, projects, runtimes } = ctx.uses;
     const published = (): PublishedHomes | undefined => runtimes.current();
-
     // ── what a ferret's folder is: these folders are inventory read roots, never project registrations ────────────
     const owners = new Map<string, FerretId>();
     const refreshOwners = async (): Promise<readonly string[]> => {
