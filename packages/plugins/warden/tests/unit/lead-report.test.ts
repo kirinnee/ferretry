@@ -380,6 +380,29 @@ describe('what a lead is told when the words after Escape never arrived', () => 
   });
 });
 
+describe('what a lead is told when the stop check could not end a survivor', () => {
+  it('should say a held screen was left alone and offer the stop for later', () => {
+    const report = buildLeadReport(WREN, {
+      kind: 'stop_unfinished',
+      why: { code: 'held', reason: 'it has an input open for the owner' },
+    });
+    should(report.happened).equal('wren was stopped but is still running. The Warden did not stop it again.');
+    should(report.why).containEql('it has an input open for the owner');
+    should(report.options.flatMap(option => option.commands)).eql(['fy stop wren-1']);
+  });
+
+  it('should say the second stop did not take, why, and that there is no third try', () => {
+    const report = buildLeadReport(WREN, {
+      kind: 'stop_unfinished',
+      why: { code: 'failed', reason: 'the harness is unavailable' },
+    });
+    should(report.happened).containEql("the Warden's second stop did not end it");
+    should(report.why).containEql('the harness is unavailable');
+    should(report.why).containEql('no third time');
+    should(report.options.flatMap(option => option.commands)).eql(['fy stop wren-1']);
+  });
+});
+
 describe('what the owner reads when there is no lead', () => {
   it('should say investigations need approval even when both logins are allowed', () => {
     const report = buildLeadReport(WREN, {
