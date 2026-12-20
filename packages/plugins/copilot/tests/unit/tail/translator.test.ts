@@ -4,11 +4,6 @@ import { decodeCursor, encodeCursor, fileFingerprint } from '../../../tail/lib/c
 import { splitLines } from '../../../tail/lib/lines.ts';
 import { AT, bytesOf, event, fixtureBytes, look, read, screen, translator } from './support.ts';
 
-const turnOf = (out: ReturnType<typeof read>) => {
-  const op = out.registers.find(register => register.register === 'turn');
-  return op?.register === 'turn' ? op.value : undefined;
-};
-
 describe('Copilot tail: a turn', () => {
   it('turns a plain turn into the person, the reply and the usage, with one proof and no partial', () => {
     const bytes = fixtureBytes('plain-turn');
