@@ -24,9 +24,12 @@ export class RootPluginInstallFolders implements PluginInstallFolders {
     const before = await this.#plain(backup);
     const next = await this.#plain(`${stage}/next`);
     if (before) {
-      await this.read(backup);
+      const saved = (await this.read(backup))!;
       if (!(await this.root.lstat(fenced(this.root, id)))) {
         await this.root.rename(fenced(this.root, backup), fenced(this.root, id));
+        await this.#landed(id, async () => {
+          await this.#sources.create(id, saved);
+        });
       } else {
         const marker = await this.root.lstat(fenced(this.root, `${stage}/next-hash`));
         const digest =
@@ -39,6 +42,16 @@ export class RootPluginInstallFolders implements PluginInstallFolders {
       }
     }
     await this.root.remove(fenced(this.root, stage));
+  }
+
+  async #landed(path: string, restore: () => Promise<void>): Promise<void> {
+    const stat = await this.root.lstat(fenced(this.root, path));
+    if (stat?.kind === 'directory') return;
+    // rename moves a leaf link, never its target. Remove that name without following it.
+    // A staged leaf may have changed after the earlier no-follow read.
+    await this.root.remove(fenced(this.root, path));
+    await restore();
+    return refusePlugin(`${path}: a moved folder was not plain; the replacement was refused.`);
   }
 
   async #plain(path: string): Promise<boolean> {
@@ -98,6 +111,9 @@ export class RootPluginInstallFolders implements PluginInstallFolders {
         return refusePlugin(`${id}: the plugin changed while its replacement was prepared.`);
       if (current !== undefined) {
         await this.root.rename(fenced(this.root, id), fenced(this.root, `${stage}/before`));
+        await this.#landed(`${stage}/before`, async () => {
+          await this.#sources.create(id, current);
+        });
         // Validate the moved folder before deleting it or exposing any replacement. A save can race with rename.
         const captured = await this.read(`${stage}/before`);
         if (captured === undefined || (await contentHash(captured, this.sha256)) !== expected)
@@ -106,6 +122,7 @@ export class RootPluginInstallFolders implements PluginInstallFolders {
       if (files !== undefined) {
         await this.#plain(`${stage}/next`);
         await this.root.rename(fenced(this.root, `${stage}/next`), fenced(this.root, id));
+        await this.#landed(id, async () => {});
         await this.#recover(id);
       } else {
         // Only the captured name is removed. An editor recreating <id> keeps that new folder.

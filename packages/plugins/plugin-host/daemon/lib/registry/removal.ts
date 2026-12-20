@@ -3,6 +3,7 @@ import { contentHash, type FileSet, type Sha256 } from '../files.ts';
 import type { ApprovalRecord, ApprovedCopies } from '../ports.ts';
 import type { PluginHost } from '../service.ts';
 import type { PluginInstallFolders, PluginOrigins } from './ports.ts';
+import { sameOrigin } from './origins.ts';
 
 /** An uninstall uses the host's ordinary stop/revoke/remove road. Keep only what a failed transaction must restore. */
 export async function pluginRemoval(
@@ -13,7 +14,7 @@ export async function pluginRemoval(
     readonly approvals: ApprovalRecord;
     readonly copies: ApprovedCopies;
     readonly origins: PluginOrigins;
-    readonly host: Pick<PluginHost, 'remove' | 'boot' | 'scan'>;
+    readonly host: Pick<PluginHost, 'remove' | 'boot' | 'scan' | 'mutate'>;
     readonly sha256: Sha256;
   },
   owns: () => Promise<boolean> = async () => true,
@@ -53,26 +54,38 @@ export async function pluginRemoval(
       }
     },
     async rollback() {
-      if (!touched) return;
-      const current = await deps.folders.read(id);
-      if (current !== undefined && (sourceTaken || (await contentHash(current, deps.sha256)) !== hash))
-        throw new Error(`${id}: changed during removal; your changes were kept.`);
-      if (origin !== undefined) await deps.origins.set(origin);
-      if (current === undefined && files !== undefined) await deps.folders.replace(id, undefined, files);
-      for (const [hash, copy] of copies) {
-        await deps.copies.write(id, hash, copy.files);
-        if (copy.client !== undefined) await deps.copies.writeBuilt(id, hash, 'client', copy.client);
-        if (copy.daemon !== undefined) await deps.copies.writeBuilt(id, hash, 'daemon', copy.daemon);
-      }
-      if (approved !== undefined) {
-        const { running, ...record }: ApprovedPlugin = approved;
-        await deps.approvals.set(id, record);
-        if (running !== undefined) await deps.approvals.markRunning(id, running);
-      }
-      await deps.host.boot(id);
-      await deps.host.scan();
-      for (const hash of rejected) await deps.approvals.reject(id, hash);
-      touched = false;
+      await deps.host.mutate(id, async () => {
+        if (!touched) return;
+        const current = await deps.folders.read(id);
+        if (current !== undefined && (sourceTaken || (await contentHash(current, deps.sha256)) !== hash))
+          throw new Error(`${id}: changed during removal; your changes were kept.`);
+        const priorOrigin = (await deps.origins.all())[id];
+        if (priorOrigin !== undefined && !sameOrigin(priorOrigin, origin))
+          throw new Error(`${id}: registry ownership changed during removal; your changes were kept.`);
+        if (origin !== undefined) await deps.origins.set(origin);
+        try {
+          if (current === undefined && files !== undefined) await deps.folders.replace(id, undefined, files);
+        } catch (error) {
+          // A local writer can win the filesystem CAS even while host actions are serialized.
+          // Undo our marker before leaving its folder visible as somebody else's installation.
+          if (priorOrigin === undefined) await deps.origins.delete(id);
+          throw error;
+        }
+        for (const [hash, copy] of copies) {
+          await deps.copies.write(id, hash, copy.files);
+          if (copy.client !== undefined) await deps.copies.writeBuilt(id, hash, 'client', copy.client);
+          if (copy.daemon !== undefined) await deps.copies.writeBuilt(id, hash, 'daemon', copy.daemon);
+        }
+        if (approved !== undefined) {
+          const { running, ...record }: ApprovedPlugin = approved;
+          await deps.approvals.set(id, record);
+          if (running !== undefined) await deps.approvals.markRunning(id, running);
+        }
+        await deps.host.boot(id);
+        await deps.host.scan();
+        for (const hash of rejected) await deps.approvals.reject(id, hash);
+        touched = false;
+      });
     },
   };
 }

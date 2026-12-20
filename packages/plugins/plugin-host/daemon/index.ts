@@ -13,6 +13,7 @@ import { webSha256 } from './adapters/sha256.ts';
 import { RootSourceFolders } from './adapters/source-folders.ts';
 import { RootPluginInstallFolders } from './adapters/registry-folders.ts';
 import { StatePluginOrigins } from './adapters/registry-origins.ts';
+import { reconcilePluginOrigins } from './lib/registry/origins.ts';
 import { pluginPartProvider } from './lib/registry/provider.ts';
 import type { PluginInstallFolders } from './lib/registry/ports.ts';
 import type { ApprovedCopies, HalfBundler, SourceFolders } from './lib/ports.ts';
@@ -139,9 +140,7 @@ export function pluginHostDaemon(options: PluginHostOptions = {}) {
         schedule: { onceAfterStart: true },
         run: async () => {
           await installFolders.recover();
-          for (const id of Object.keys(await origins.all()))
-            if ((await folders.mark(id)) === undefined && (await approvals.all())[id] === undefined)
-              await origins.delete(id);
+          await reconcilePluginOrigins({ origins, folders, approvals, host });
           await programs.prepare();
           await host.boot();
         },

@@ -1,7 +1,80 @@
 import { expect, test } from 'bun:test';
 import { pluginRemoval } from '../../daemon/lib/registry/removal.ts';
+import { reconcilePluginOrigins } from '../../daemon/lib/registry/origins.ts';
 import { registryRig } from './registry-support.ts';
 import { files } from './support.ts';
+
+test('startup origin cleanup waits for an install holding the plugin mutation turn', async () => {
+  const rig = registryRig();
+  await rig.install();
+  const source = rig.source.folders.get('standup')!;
+  rig.source.folders.clear();
+  let release!: () => void;
+  const wait = new Promise<void>(resolve => {
+    release = resolve;
+  });
+  let entered!: () => void;
+  const ready = new Promise<void>(resolve => {
+    entered = resolve;
+  });
+  const installing = rig.host.mutate('standup', async () => {
+    entered();
+    await wait;
+    rig.source.folders.set('standup', source);
+  });
+  await ready;
+  const cleanup = reconcilePluginOrigins({ ...rig, folders: rig.source });
+  await Promise.resolve();
+  release();
+  await Promise.all([installing, cleanup]);
+  expect((await rig.origins.all()).standup).toBeDefined();
+  rig.source.folders.clear();
+  await reconcilePluginOrigins({ ...rig, folders: rig.source });
+  expect(await rig.origins.all()).toEqual({});
+  await reconcilePluginOrigins({ ...rig, folders: rig.source });
+  await rig.host.stop();
+});
+
+test('startup retains the origin of an approved plugin whose editable folder is gone', async () => {
+  const rig = registryRig();
+  await rig.install();
+  await rig.host.approve('standup', (await rig.host.view('standup')).pending!.hash);
+  rig.source.folders.clear();
+  await reconcilePluginOrigins({ ...rig, folders: rig.source });
+  expect((await rig.origins.all()).standup).toBeDefined();
+  await rig.host.stop();
+});
+
+test('rollback preserves an origin established by a later registry transaction', async () => {
+  const rig = registryRig();
+  const receipt = await rig.install();
+  const old = (await rig.origins.all()).standup!;
+  const operation = await rig.provider.prepareRemove(receipt);
+  await operation.apply();
+  const newer = { ...old, version: old.version + 1 };
+  await rig.origins.set(newer);
+  await expect(operation.rollback()).rejects.toThrow('ownership changed');
+  expect((await rig.origins.all()).standup).toEqual(newer);
+  await rig.host.stop();
+});
+
+test('failed rollback cannot give registry ownership to an identical local replacement', async () => {
+  const rig = registryRig();
+  const receipt = await rig.install();
+  const original = rig.source.folders.get('standup')!;
+  const operation = await rig.provider.prepareRemove(receipt);
+  await operation.apply();
+  const set = rig.origins.set;
+  rig.origins.set = async origin => {
+    await set(origin);
+    rig.source.folders.set('standup', new Map(original));
+  };
+  await expect(operation.rollback()).rejects.toThrow('changed after review');
+  expect(await rig.origins.all()).toEqual({});
+  await (await rig.provider.prepareRemove(receipt)).apply();
+  expect(rig.source.folders.get('standup')).toEqual(original);
+  await rig.host.stop();
+});
 
 test('forgetting an interrupted install with no folder clears only its origin and can restore that marker', async () => {
   const rig = registryRig();
@@ -56,6 +129,7 @@ test('a missing approved copy refuses before removal and a partial failure resto
     ...rig,
     host: {
       ...rig.host,
+      mutate: rig.host.mutate.bind(rig.host),
       remove: async () => {
         throw new Error('remove failed before source');
       },

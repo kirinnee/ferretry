@@ -54,6 +54,51 @@ const wrapper = (root: RootHandle, overrides: Partial<RootHandle>): RootHandle =
   });
 
 describe('whole-folder registry writes through the fenced root', () => {
+  test.each(['capture', 'install', 'recover'])('refuses and repairs a late linked leaf during %s', async phase => {
+    const { root, host } = await memoryRoot();
+    const source = new RootSourceFolders(root);
+    const original = files({ 'manifest.ts': 'original' });
+    await source.create(phase === 'recover' ? '.registry-stage/standup/before' : 'standup', original);
+    let linked: string | undefined;
+    let swapped = false;
+    let removed = false;
+    const racing = wrapper(root, {
+      rename: async (from, to) => {
+        await root.rename(from, to);
+        if (
+          !swapped &&
+          (phase === 'capture'
+            ? String(to).endsWith('/before')
+            : phase === 'install'
+              ? String(from).endsWith('/next')
+              : true)
+        ) {
+          swapped = true;
+          linked = String(to);
+        }
+      },
+      lstat: async path => {
+        const stat = await root.lstat(path);
+        return stat !== undefined && String(path) === linked ? { ...stat, kind: 'symlink' as const } : stat;
+      },
+      remove: async path => {
+        if (String(path) === linked) {
+          removed = true;
+          linked = undefined;
+        }
+        await root.remove(path);
+      },
+    });
+    const store = new RootPluginInstallFolders(racing, sha256);
+    await expect(
+      phase === 'recover'
+        ? store.recover()
+        : store.replace('standup', await hashOf(original), files({ 'manifest.ts': 'new' })),
+    ).rejects.toThrow();
+    expect(removed).toBe(true);
+    expect(await store.read('standup')).toEqual(original);
+    await host.stop();
+  });
   test('a backup beside an unproven destination is retained instead of cleaned', async () => {
     const { root, host } = await memoryRoot();
     const source = new RootSourceFolders(root);

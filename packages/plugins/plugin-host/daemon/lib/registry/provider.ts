@@ -13,6 +13,7 @@ import type { PluginHost } from '../service.ts';
 import { checkedPluginPackage, pluginPackageReview, refusePlugin, type PackageChecks } from './package.ts';
 import type { PluginInstallFolders, PluginOrigins } from './ports.ts';
 import { pluginRemoval } from './removal.ts';
+import { sameOrigin } from './origins.ts';
 
 const Receipt = z.strictObject({
   id: PluginHostIdSchema,
@@ -20,12 +21,6 @@ const Receipt = z.strictObject({
   owner: z.string().max(4096),
   origin: RegistryPluginOriginSchema,
 });
-const sameOrigin = (a: unknown, b: unknown) => {
-  if (a === b) return true;
-  const left = canonicalJson(a),
-    right = canonicalJson(b);
-  return left.ok && right.ok && left.text === right.text;
-};
 const ownerOf = (part: RegistryPart, target: RegistryPartReceipt['target']) => {
   const encoded = canonicalJson({ id: part.id, kind: part.kind, target });
   if (!encoded.ok) return refusePlugin('This plugin has no canonical owner.');
