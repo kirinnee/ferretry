@@ -133,5 +133,7 @@ it('refuses the W2 eligible set when a closed proven bridge is quarantined, inst
   });
 
   // Act / Assert
-  await should(read()).be.rejectedWith(BoardUnavailableError, { detail: 'a Work row could not be read whole' });
+  await should(read()).be.rejectedWith(new BoardUnavailableError('a Work row could not be read whole'), {
+    detail: 'a Work row could not be read whole',
+  });
 });
