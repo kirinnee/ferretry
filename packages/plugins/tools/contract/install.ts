@@ -17,6 +17,7 @@ export type SignInState = z.infer<typeof SignInStateSchema>;
 export const SECRET_REFERENCE = /^\$\{secret:([A-Z][A-Z0-9_]{0,63})\}$/u;
 export const SecretReferenceSchema = z
   .string()
+  // biome-ignore lint/suspicious/noTemplateCurlyInString: the pointer’s own spelling
   .regex(SECRET_REFERENCE, 'a pointer such as ${secret:NAME}, never a value');
 export const secretReferenceTo = (name: string): string => `\${secret:${name}}`;
 
@@ -30,10 +31,30 @@ export const ToolInstallSchema = z.strictObject({
 });
 export type ToolInstall = z.infer<typeof ToolInstallSchema>;
 
+/**
+ * The NixOS/nixpkgs revision a project runs a tool at instead of the package's own flake (TL-5). Only the revision and its
+ * hash are stored: the address is built from them and the package's own attribute, so a pin can never name another flake.
+ */
+export const ToolPinSchema = z.strictObject({
+  rev: z.string().regex(/^[0-9a-f]{40}$/u, 'a full 40 character git revision'),
+  lock: z.string().regex(/^sha256-[A-Za-z0-9+/]{43}=$/u, 'an SRI hash such as sha256-<44 characters>'),
+  version: z.string().min(1).max(100),
+});
+export type ToolPin = z.infer<typeof ToolPinSchema>;
+
+/** What an undo goes back to: the pin before the last update (none: the package's own flake), and the version it was. */
+export const ToolPreviousSchema = z.strictObject({
+  pin: ToolPinSchema.optional(),
+  version: z.string().min(1).max(100).optional(),
+});
+export type ToolPrevious = z.infer<typeof ToolPreviousSchema>;
+
 export const ToolInstallsSchema = z.strictObject({
   /** The install a ferret of this project uses when it names none (`fy tool use`). */
   default: InstallNameSchema.optional(),
   installs: z.record(InstallNameSchema, ToolInstallSchema),
+  pin: ToolPinSchema.optional(),
+  previous: ToolPreviousSchema.optional(),
 });
 export type ToolInstalls = z.infer<typeof ToolInstallsSchema>;
 

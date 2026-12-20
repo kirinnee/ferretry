@@ -55,30 +55,30 @@ export const AUDIT_EVENT_WORDS: Readonly<Record<AuditEvent, string>> = {
   'grants.changed': 'Remote permissions were changed',
   'secrets.used': 'A secret was used',
   'secrets.changed': 'A secret was stored or deleted',
-  'catalog.changed': 'A catalog this machine publishes was changed',
-  'catalog.exported': 'A catalog was exported as a signed file',
-  'catalog.share.minted': 'A catalog share code was made',
-  'catalog.share.ended': 'A catalog share code was ended',
-  'catalog.member.joined': 'A browser joined and can now read shared catalogs',
-  'catalog.member.passkey-added': 'A person who reads shared catalogs added a passkey',
-  'catalog.member.unlocked': 'A person who reads shared catalogs unlocked with a passkey',
-  'catalog.member.join-refused': 'A share code was turned away',
-  'catalog.member.join-proved': 'A new browser joined a person after one of their passkeys proved it',
-  'catalog.member.join-proof-refused': "A browser was turned away because it could not prove the person's passkey",
-  'catalog.member.new-passkey-used': 'A browser joined a person on an invite approved for a new passkey',
-  'catalog.share.new-passkey-marked': 'An invite was approved to let a person set up a new passkey',
-  'catalog.share.new-passkey-cleared': 'The approval for a new passkey was taken off an invite',
-  'catalog.member.revoked': 'A person who reads shared catalogs was removed',
-  'catalog.member.key-removed': 'One browser of a person who reads shared catalogs was removed',
-  'catalog.member.catalog-removed': 'A shared catalog was taken away from a person',
-  'catalog.member.renamed': 'A person who reads shared catalogs was given a different name',
-  'catalog.share.cross-member': "A share code made for one person was used by another person's browser",
-  'catalog.link.minted': 'A download link was made',
-  'catalog.link.copied': 'A download link was copied',
-  'catalog.link.ended': 'A download link was turned off',
-  'catalog.link.moved': 'A download link was moved to another version',
-  'catalog.link.changed': "A download link's end or limit was changed",
-  'catalog.link.revived': 'A download link was put back after the link store let it lapse',
+  'registry.changed': 'A registry this machine publishes was changed',
+  'registry.exported': 'A registry was exported as a signed file',
+  'registry.share.minted': 'A registry share code was made',
+  'registry.share.ended': 'A registry share code was ended',
+  'registry.member.joined': 'A browser joined and can now read shared registries',
+  'registry.member.passkey-added': 'A person who reads shared registries added a passkey',
+  'registry.member.unlocked': 'A person who reads shared registries unlocked with a passkey',
+  'registry.member.join-refused': 'A share code was turned away',
+  'registry.member.join-proved': 'A new browser joined a person after one of their passkeys proved it',
+  'registry.member.join-proof-refused': "A browser was turned away because it could not prove the person's passkey",
+  'registry.member.new-passkey-used': 'A browser joined a person on an invite approved for a new passkey',
+  'registry.share.new-passkey-marked': 'An invite was approved to let a person set up a new passkey',
+  'registry.share.new-passkey-cleared': 'The approval for a new passkey was taken off an invite',
+  'registry.member.revoked': 'A person who reads shared registries was removed',
+  'registry.member.key-removed': 'One browser of a person who reads shared registries was removed',
+  'registry.member.registry-removed': 'A shared registry was taken away from a person',
+  'registry.member.renamed': 'A person who reads shared registries was given a different name',
+  'registry.share.cross-member': "A share code made for one person was used by another person's browser",
+  'registry.link.minted': 'A download link was made',
+  'registry.link.copied': 'A download link was copied',
+  'registry.link.ended': 'A download link was turned off',
+  'registry.link.moved': 'A download link was moved to another version',
+  'registry.link.changed': "A download link's end or limit was changed",
+  'registry.link.revived': 'A download link was put back after the link store let it lapse',
   'security.changed': 'A security setting was changed',
   'push.changed': 'Notifications were turned on or off for a device',
   'warden.configured': 'The supervisor was reconfigured',
@@ -181,7 +181,7 @@ const MODE_PHRASE: Readonly<Record<string, string>> = {
 };
 const BY_PHRASE: Readonly<Record<string, string>> = {
   agent: 'done by an agent',
-  member: 'done by a person who reads shared catalogs',
+  member: 'done by a person who reads shared registries',
 };
 
 const isCapabilityName = (name: string): name is keyof typeof CAPABILITY_WORDS => Object.hasOwn(CAPABILITY_WORDS, name);
@@ -217,9 +217,9 @@ const INTERNAL_KEY = /(?:Id|Ids|Length|Offset)$|^(?:sequence|subjects|proposal|s
 /** One fact as a short phrase, or `null` when there is nothing a person could use. */
 function detailPhrase(key: string, value: DetailValue): string | null {
   const text = String(value);
-  // The only target a browser-key or catalogue revocation carries (the row has no subject): kept, under a readable label.
+  // The only target a browser-key or registry revocation carries (the row has no subject): kept, under a readable label.
   if (key === 'keyId') return `Browser key ${auditShortId(text)}`;
-  if (key === 'catalogId') return `Catalogue ${auditShortId(text)}`;
+  if (key === 'registryId') return `Registry ${auditShortId(text)}`;
   if (INTERNAL_KEY.test(key)) return null;
   switch (key) {
     case 'carrier':

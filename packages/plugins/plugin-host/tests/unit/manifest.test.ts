@@ -31,14 +31,28 @@ const check = (
 const problems = (verdict: ManifestVerdict): readonly string[] => (verdict.ok ? [] : verdict.problems);
 
 describe('an added manifest', () => {
+  test('keeps approved jobs and concrete OS limits with the same version', () => {
+    const verdict = check({
+      jobs: [{ id: 'refresh', everyMs: 60_000 }],
+      osLimits: true,
+      limits: { memoryMiB: 128, folders: [{ path: '/srv/standup', write: false }] },
+    });
+    expect(verdict.ok).toBe(true);
+    if (!verdict.ok) throw new Error(verdict.problems.join('\n'));
+    expect(verdict.manifest.daemonHooks?.jobs).toEqual([{ id: 'refresh', everyMs: 60_000 }]);
+    expect(verdict.manifest.limits).toEqual({ memoryMiB: 128, folders: [{ path: '/srv/standup', write: false }] });
+    expect(verdict.manifest.hookPoints).toContain('job refresh every 60000 ms');
+    expect(verdict.manifest.hookPoints).toContain('OS limits: 128 MiB; extra folders: 1 (manifest.ts)');
+    expect(problems(check({ jobs: [{ id: 'refresh', everyMs: 0 }] })).length).toBeGreaterThan(0);
+  });
   test('a good one is accepted, with its hook points named', () => {
     const verdict = check({
       programs: ['grafana-cli'],
       osLimits: true,
       actions: {
         routes: [{ key: 'GET /v1/standup/today', method: 'GET', path: '/v1/standup/today' }],
-        cli: [{ verb: 'standup today' }, { notAVerb: 1 }],
-        agentTools: [{ name: 'standup_today' }],
+        cli: [{ verb: 'x-standup today', summary: 'Read today' }],
+        agentTools: [{ name: 'standup_today', summary: 'Read today' }],
       },
       ui: {
         panels: [{ slot: 'main', id: 'p', order: 1 }],
@@ -55,7 +69,7 @@ describe('an added manifest', () => {
     expect(manifest.programs).toEqual(['grafana-cli']);
     expect(manifest.hookPoints).toEqual([
       'route GET /v1/standup/today',
-      'fy standup today',
+      'fy x-standup today',
       'ferret tool standup_today',
       'panel in main',
       'screen standup',
@@ -64,6 +78,7 @@ describe('an added manifest', () => {
       'layout wide',
       'theme dusk',
       'starts program grafana-cli',
+      'OS limits: 512 MiB; extra folders: 0 (manifest.ts)',
     ]);
   });
 
@@ -112,7 +127,7 @@ describe('an added manifest', () => {
   });
 
   test('REJECTS an id that is a core or security-path plugin, even one the build does not list', () => {
-    for (const id of ['gate', 'access', 'connections', 'catalogs', 'kernel'])
+    for (const id of ['gate', 'access', 'connections', 'registry', 'kernel'])
       expect(problems(check({ id }, { folderId: id, inTreeIds: new Set() })).join()).toContain(
         'belongs to a plugin built into Ferretry',
       );

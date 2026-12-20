@@ -161,6 +161,7 @@ describe('the routes', () => {
     launcher.started[0]!.channel.autoReady = true;
     const call = host.request('GET', '/v1/standup/hello', { as: owner() });
     await host.settle();
+    await launcher.started[0]!.channel.whenRequested();
     launcher.started[0]!.channel.answerNext(200, 'hello');
     const answered = await call;
     expect(answered.status).toBe(200);
@@ -187,6 +188,7 @@ describe('the routes', () => {
     await host.request('POST', '/v1/plugins/added/standup/approve', { as: ownerWithPasskey(), body: { hash } });
     const posted = host.request('POST', '/v1/standup/note', { as: owner(), body: { text: 'hello' } });
     await host.settle();
+    await launcher.started[0]!.channel.whenRequested();
     const sent = launcher.started[0]!.channel.sent.find(message => message.t === 'req');
     expect(sent).toMatchObject({ method: 'POST', path: '/v1/standup/note', body: '{"text":"hello"}' });
     launcher.started[0]!.channel.answerNext(201, 'noted');
@@ -297,6 +299,7 @@ describe('the routes', () => {
     await host.request('POST', '/v1/plugins/added/standup/approve', { as: ownerWithPasskey(), body: { hash } });
     const hanging = host.request('GET', '/v1/standup/hello', { as: owner() });
     await host.settle();
+    await launcher.started[0]!.channel.whenRequested();
     launcher.started[0]!.channel.end('killed mid-request');
     expect((await hanging).status).toBe(502);
     expect((await host.request('GET', '/v1/standup/hello', { as: owner() })).status).toBe(503);

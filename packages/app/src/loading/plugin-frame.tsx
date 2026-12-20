@@ -47,6 +47,10 @@ export interface PluginFrameProps {
   readonly onDescribed?: (described: Described) => void;
   readonly onRendered?: () => void;
   readonly onResize?: (height: number) => void;
+  /** The hook host's answer to a request the app posted through `onPost`. */
+  readonly onHookResult?: (id: number, result: unknown) => void;
+  /** The way to post to this frame once its port is up (and `undefined` once it is gone). Hooks use it; nothing else. */
+  readonly onPost?: (post: ((message: ToFrame) => void) | undefined) => void;
   readonly onFailed: (failure: PluginFrameFailure) => void;
   /** Shortened deadlines so the watchdog can be proven; the app never passes this. */
   readonly deadlines?: { readonly readyMs: number; readonly stallMs: number; readonly describeMs?: number };
@@ -101,6 +105,7 @@ export function PluginFrame(props: PluginFrameProps) {
     const settle = (failure: PluginFrameFailure): void => {
       if (done) return;
       done = true;
+      latest.current.onPost?.(undefined);
       window.clearTimeout(describeTimer);
       // Torn down at once, not left for the owner to unmount: nothing more is heard from, or sent to, a failed half.
       gate?.close();
@@ -140,6 +145,9 @@ export function PluginFrame(props: PluginFrameProps) {
       onResize: height => {
         if (!done) latest.current.onResize?.(height);
       },
+      onHookResult: (id, result) => {
+        if (!done) latest.current.onHookResult?.(id, result);
+      },
     };
 
     const onGlobalMessage = (event: MessageEvent): void => {
@@ -153,6 +161,7 @@ export function PluginFrame(props: PluginFrameProps) {
       portRef.current = port;
       const opened = port;
       gate = wall.open(pluginId, message => opened.postMessage(message), handlers);
+      latest.current.onPost?.(message => opened.postMessage(message));
       opened.onmessage = (message: MessageEvent) => gate?.receive(message.data);
       frame.contentWindow?.postMessage({ kind: 'init' }, '*', [channel.port2]);
       // A DESCRIBE FRAME IS HIDDEN, so nobody would see it hang, and no stall guard watches it (it draws nothing): once its
@@ -187,6 +196,7 @@ export function PluginFrame(props: PluginFrameProps) {
 
     return () => {
       done = true;
+      latest.current.onPost?.(undefined);
       window.clearTimeout(readyTimer);
       window.clearTimeout(describeTimer);
       window.clearInterval(stallTimer);

@@ -117,15 +117,15 @@ const passkey = registeredPasskey(generated.surfaces, {
 });
 for (const failure of passkey.failures)
   console.warn(`${failure.plugin} could not set up its passkey prompt: ${failure.reason}`);
-const device = browserDeviceStores(window, now); // sealed held reads and Device Sync's copy, per machine
 const runtime = new ShellRuntime({
+  homeStorage: storage,
   appVersion: generated.appVersion,
   surfaces: generated.surfaces,
   daemons,
   connect: connector({ crypto, claims: registered.claims, carriers: registered.carriers, direct }),
   passkey: () => passkey.passkey,
   daemonless: { views: daemonless.views, location: () => window.location.href },
-  ...device,
+  ...browserDeviceStores(window, now), // sealed held reads and Device Sync's copy, one store per daemon (none where IndexedDB is refused)
   onVisible: whenBackOnScreen(document),
   address: window, // the declared fragments leave the address bar here, before the first render (S3)
   notificationOpens: browserNotificationOpens(window, navigator), // held before React mounts: a tap is never lost (S6)
@@ -134,7 +134,7 @@ const themes = new ThemePreferenceStore(storage);
 const install = createBrowserInstallPrompt(window); // before React: Chromium fires beforeinstallprompt once, early (S13)
 const layouts = new DeviceLayoutStore(storage);
 // Another tab changed the theme, this device's layout or its pairings (`fy pair --open`): take it on without writing it back.
-window.addEventListener('storage', () => [themes, layouts, daemons].forEach(store => void store.adopt()));
+window.addEventListener('storage', () => [themes, layouts, daemons, runtime.home].forEach(store => void store.adopt()));
 keepStorageAtStart(daemons, navigator); // ask the browser to keep the pairings (a request, never a gate)
 preloadThemeFonts(themes.snapshot().style);
 installPortraitLock(window, document); // a phone held sideways gets today's portrait gate

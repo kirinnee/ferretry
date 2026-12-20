@@ -13,6 +13,15 @@ import {
   ToolNeedsAnswerSchema,
   type ToolSearchAnswer,
   ToolSearchAnswerSchema,
+  isToolHeld,
+  ToolHeldAnswerSchema,
+  ToolMovedAnswerSchema,
+  type ToolUndoRequest,
+  type ToolApproval,
+  ToolApprovalSchema,
+  type ToolUpdateRequest,
+  type ToolUpdatesAnswer,
+  ToolUpdatesAnswerSchema,
 } from '../../contract/index.ts';
 
 export type ToolsClient = Pick<PluginClient, 'call'>;
@@ -69,5 +78,26 @@ export async function sendToFerret(
     headers: { 'x-fy-request-id': sendId },
   });
 }
+
+/** Versions are read quietly: looking never raises a passkey prompt. */
+export const readUpdates = async (client: ToolsClient, project: string): Promise<ToolUpdatesAnswer> =>
+  ToolUpdatesAnswerSchema.parse(await client.call('GET /v1/tools/updates', { quiet: true, query: { project } }));
+
+const MovedSchema = z.union([ToolHeldAnswerSchema, ToolMovedAnswerSchema]);
+/** The sentence when the change was kept for the owner to confirm, else nothing. */
+const heldWords = (answer: unknown): string | undefined => {
+  const parsed = MovedSchema.parse(answer);
+  return isToolHeld(parsed) ? parsed.sentence : undefined;
+};
+
+/** The exact old and new program of one update. The first time, Nix fetches the revision: it can take a minute. */
+export const readOffer = async (client: ToolsClient, project: string, tool: string): Promise<ToolApproval> =>
+  ToolApprovalSchema.parse(await client.call('GET /v1/tools/update-offer', { quiet: true, query: { project, tool } }));
+
+export const updateTool = async (client: ToolsClient, body: ToolUpdateRequest): Promise<string | undefined> =>
+  heldWords(await client.call('POST /v1/tools/update', { body }));
+
+export const undoTool = async (client: ToolsClient, body: ToolUndoRequest): Promise<string | undefined> =>
+  heldWords(await client.call('POST /v1/tools/undo', { body }));
 
 export const reasonOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
