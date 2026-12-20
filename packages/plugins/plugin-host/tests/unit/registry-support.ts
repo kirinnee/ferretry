@@ -65,12 +65,13 @@ export function registryRig() {
   const folders: PluginInstallFolders = {
     read: async id => source.folders.get(id),
     recover: async () => {},
-    async replace(id, expected, files) {
+    async replace(id, expected, files, placed) {
       const current = source.folders.get(id);
       if ((current === undefined ? undefined : await contentHash(current, sha256)) !== expected)
         throw new Error('changed after review');
       if (files === undefined) source.folders.delete(id);
       else source.folders.set(id, new Map(files));
+      if (files !== undefined) placed?.();
       if (failAfterWrite) {
         failAfterWrite = false;
         throw new Error('write failed after swapping');

@@ -68,12 +68,16 @@ export async function pluginRemoval(
         if (priorOrigin !== undefined && !sameOrigin(priorOrigin, origin))
           throw new Error(`${id}: registry ownership changed during removal; your changes were kept.`);
         if (origin !== undefined) await deps.origins.set(origin);
+        let placed = false;
         try {
-          if (current === undefined && files !== undefined) await deps.folders.replace(id, undefined, files);
+          if (current === undefined && files !== undefined)
+            await deps.folders.replace(id, undefined, files, () => {
+              placed = true;
+            });
         } catch (error) {
           // A local writer can win the filesystem CAS even while host actions are serialized.
-          // Undo our marker before leaving its folder visible as somebody else's installation.
-          if (priorOrigin === undefined) await deps.origins.delete(id);
+          // Clear a refused restore's marker, but keep provenance when only post-placement cleanup failed.
+          if (!placed && priorOrigin === undefined) await deps.origins.delete(id);
           throw error;
         }
         for (const [hash, copy] of copies) {

@@ -28,7 +28,7 @@ export class RootPluginInstallFolders implements PluginInstallFolders {
       if (!(await this.root.lstat(fenced(this.root, id)))) {
         await this.root.rename(fenced(this.root, backup), fenced(this.root, id));
         await this.#landed(id, async () => {
-          await this.#sources.create(id, saved);
+          if (!(await this.#sources.create(id, saved))) await this.#sources.create(backup, saved);
         });
       } else {
         const marker = await this.root.lstat(fenced(this.root, `${stage}/next-hash`));
@@ -49,8 +49,12 @@ export class RootPluginInstallFolders implements PluginInstallFolders {
     if (stat?.kind === 'directory') return;
     // rename moves a leaf link, never its target. Remove that name without following it.
     // A staged leaf may have changed after the earlier no-follow read.
-    await this.root.remove(fenced(this.root, path));
-    await restore();
+    try {
+      await this.root.remove(fenced(this.root, path), { onlyIfEmpty: true });
+    } finally {
+      // A local folder may now occupy the checked name. Keep it and persist the safe backup instead.
+      await restore();
+    }
     return refusePlugin(`${path}: a moved folder was not plain; the replacement was refused.`);
   }
 
@@ -85,7 +89,12 @@ export class RootPluginInstallFolders implements PluginInstallFolders {
     return read?.files;
   }
 
-  async replace(id: string, expected: string | undefined, files: FileSet | undefined): Promise<void> {
+  async replace(
+    id: string,
+    expected: string | undefined,
+    files: FileSet | undefined,
+    placed?: () => void,
+  ): Promise<void> {
     const before = this.#tail;
     let release!: () => void;
     this.#tail = new Promise(resolve => {
@@ -123,6 +132,7 @@ export class RootPluginInstallFolders implements PluginInstallFolders {
         await this.#plain(`${stage}/next`);
         await this.root.rename(fenced(this.root, `${stage}/next`), fenced(this.root, id));
         await this.#landed(id, async () => {});
+        placed?.();
         await this.#recover(id);
       } else {
         // Only the captured name is removed. An editor recreating <id> keeps that new folder.

@@ -54,6 +54,65 @@ const wrapper = (root: RootHandle, overrides: Partial<RootHandle>): RootHandle =
   });
 
 describe('whole-folder registry writes through the fenced root', () => {
+  test.each(['install', 'recover'])(
+    'a local folder replacing an unsafe leaf during %s keeps it and the original backup',
+    async phase => {
+      const { root, host } = await memoryRoot();
+      const source = new RootSourceFolders(root);
+      const original = files({ 'manifest.ts': 'original' });
+      const local = files({ 'mine.txt': 'saved after the leaf check' });
+      await source.create(phase === 'recover' ? '.registry-stage/standup/before' : 'standup', original);
+      let linked: string | undefined;
+      let swapped = false;
+      const racing = wrapper(root, {
+        rename: async (from, to) => {
+          await root.rename(from, to);
+          if (!swapped && String(from).endsWith(phase === 'install' ? '/next' : '/before')) linked = String(to);
+        },
+        lstat: async path => {
+          const stat = await root.lstat(path);
+          if (stat !== undefined && String(path) === linked && !swapped) {
+            swapped = true;
+            // The stand-in linked leaf is replaced by an editor after classification, before cleanup.
+            await root.remove(path);
+            await source.create('standup', local);
+            return { ...stat, kind: 'symlink' as const };
+          }
+          return stat;
+        },
+      });
+      const store = new RootPluginInstallFolders(racing, sha256);
+      await expect(
+        phase === 'recover'
+          ? store.recover()
+          : store.replace('standup', await hashOf(original), files({ 'manifest.ts': 'new' })),
+      ).rejects.toThrow();
+      expect(await store.read('standup')).toEqual(local);
+      expect(await source.read('.registry-stage/standup/before')).toMatchObject({ ok: true, files: original });
+      await host.stop();
+    },
+  );
+
+  test('placement is acknowledged before a failure to clean its stage', async () => {
+    const { root, host } = await memoryRoot();
+    const fault = wrapper(root, {
+      remove: async (path, options) => {
+        if (String(path).endsWith('/.registry-stage/standup')) throw new Error('cleanup failed');
+        return await root.remove(path, options);
+      },
+    });
+    const store = new RootPluginInstallFolders(fault, sha256);
+    const next = files({ 'manifest.ts': 'restored registry source' });
+    let placements = 0;
+    await expect(
+      store.replace('standup', undefined, next, () => {
+        placements++;
+      }),
+    ).rejects.toThrow('cleanup failed');
+    expect(placements).toBe(1);
+    expect(await store.read('standup')).toEqual(next);
+    await host.stop();
+  });
   test.each(['capture', 'install', 'recover'])('refuses and repairs a late linked leaf during %s', async phase => {
     const { root, host } = await memoryRoot();
     const source = new RootSourceFolders(root);

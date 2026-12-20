@@ -157,6 +157,19 @@ test('removal rollback restores foreign origin before its source folder becomes 
   await rig.host.stop();
 });
 
+test('a restore that lands before cleanup fails keeps its foreign provenance', async () => {
+  const rig = registryRig();
+  const receipt = await rig.install();
+  const original = rig.source.folders.get('standup')!;
+  const operation = await rig.provider.prepareRemove(receipt);
+  await operation.apply();
+  rig.failNext();
+  await expect(operation.rollback()).rejects.toThrow('after swapping');
+  expect(rig.source.folders.get('standup')).toEqual(original);
+  expect((await rig.origins.all()).standup).toBeDefined();
+  await rig.host.stop();
+});
+
 test('failed removal restores an approved binary client and refuses to erase changes made during rollback', async () => {
   const rig = registryRig();
   const receipt = await rig.install();

@@ -388,9 +388,12 @@ A conflicting folder during a swap keeps the original backup and refuses recover
 The backup is discarded only after the staged replacement is proven to have landed. Removal captures and
 validates its source before runtime or approval cleanup, and deletes that captured folder; a new save at the
 original name stays intact. Staging paths and backups must be plain directories, with the same strict file reader.
-Every rename also checks its destination with lstat. A late link is removed without following it, the
-original folder is restored, and the operation refuses. Rename moves a leaf link, never its target; the
+Every rename also checks its destination with lstat. A late link is removed without following it using
+nonrecursive removal. A nonempty local folder that replaces that name is kept, and the original is restored
+or retained as a safe backup. The operation refuses. Rename moves a leaf link, never its target; the
 scanner already treats a top-level link as absent. This needs no broader kernel rename permission.
 Startup origin cleanup and uninstall compensation take the same per-plugin mutation turn as installation.
 If a local folder wins the restore comparison, compensation removes its temporary origin marker and keeps
 that local folder, including when its bytes happen to match the removed installation.
+The folder adapter reports placement before stage cleanup. A cleanup failure after placement keeps the
+foreign origin, so restored registry code cannot become publishable as locally authored code.
