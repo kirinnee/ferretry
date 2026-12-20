@@ -15,7 +15,7 @@
  * LoginsPort is required and supplies safe sign-in facts: they are also what the model's logins are read from.
  */
 import type { ConfigCollectionDef, ConfigFileDef, DoctorFinding } from '@ferretry/kernel/contract';
-import { REPLY_DRAFTS_KEY } from '@ferretry/core-ferrets/contract';
+import { liveRepliesOn } from '@ferretry/core-ferrets/contract';
 import { implementDaemon, type DaemonContext } from '@ferretry/kernel/manifest';
 import { milliseconds } from '@ferretry/std';
 import { profileSecretNames } from './lib/service/profile-references.ts';
@@ -585,7 +585,7 @@ export function runtimesDaemon(assemble: RuntimesAssembler = hostAssembly) {
       const replies: RepliesSource = {
         asked: name => config.collection(runtimeItems).get(name)?.channel,
         protocol: harness => ctx.needs.ferrets.harnessFacts(harness)?.protocol,
-        liveOn: () => ctx.kernel.plugins.inventory().some(plugin => plugin.id === REPLY_DRAFTS_KEY && plugin.on),
+        liveOn: () => liveRepliesOn(ctx.kernel),
       };
       const listed = async () =>
         repliesCatalog(await startableCatalog(await assembly.catalog.runtimes(), api), replies);

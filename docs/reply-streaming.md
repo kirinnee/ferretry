@@ -58,7 +58,8 @@ an empty unified-session marker, ACP initialization, a new session and one authe
 Logins mints fresh opaque capabilities for each creation and revive. The kernel links the host token and, when present,
 the owner's existing onboarding record in place, never copying either or generating consent. A missing host token refuses
 launch with one sign-in sentence; unshareable files fail closed. `channel: typed` keeps the normal pane route.
-**Declared GAP:** Antigravity's own launch wiring still assumes Live replies is on; explicit `typed` remains effective. The Runtimes catalogue now reads the applied switch from the kernel's plugin inventory, and Codex's launch follows that catalogue: absent or off means Normal for a default runtime. This does not change Antigravity's separate runner decision.
+
+**The Live replies switch is read one way.** Runtimes' catalogue, Codex's draft provider and the OpenCode, Copilot and Antigravity launchers all call `liveRepliesOn(kernel)` (`@ferretry/core-ferrets/contract`, next to `REPLY_DRAFTS_KEY`): the applied `streaming` entry in the kernel's plugin inventory, absent or off meaning off. With it off, a `default` runtime of OpenCode or Antigravity launches Normal (the pane) for a new ferret, as Settings says; an explicit `protocol` stays chosen. Copilot defaults to Normal either way, so the switch does not move it.
 
 **Kiro** has an ACP mode (`kiro-cli acp`, documented at kiro.dev/docs/cli/acp, streaming `agent_message_chunk`, `session/load`,
 `session/set_config_option` for `model` and `effortLevel`) and it **streams: measured live** on kiro-cli 3.11.1 (2026-12-17, the host's
