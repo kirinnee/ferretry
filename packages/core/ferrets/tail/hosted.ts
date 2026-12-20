@@ -9,7 +9,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import type { BusPayload, BusRequestId, HostedProgramFactory } from '@ferretry/kernel/contract/bus';
+import type { BusPayload, BusRequestId, HostedHandler, HostedProgramFactory } from '@ferretry/kernel/contract/bus';
 import { openLocalWorkerDb, SELF_CALLER } from '@ferretry/kernel/worker-db';
 import { TAIL_LOG_SCHEMA } from '../daemon/lib/tail-log/schema.ts';
 import { LAUNCH_LEDGER_FILE, LAUNCH_SCHEMA, launchLedger } from './adapters/launch-ledger.ts';
@@ -22,6 +22,7 @@ import { createTailProcess } from './lib/process.ts';
 import { transcriptRootsOf } from './lib/roots.ts';
 import { TAIL_MASK_DEADLINE_MS, TAIL_STATE_FILE } from './lib/names.ts';
 import type { TailHost } from './lib/host.ts';
+import { mergeTailServices } from './lib/services.ts';
 
 const program: HostedProgramFactory = {
   word: 'tails',
@@ -107,21 +108,35 @@ const program: HostedProgramFactory = {
             say: context.say,
           });
     const served = linked ?? offered;
+    // Other plugins' services (the MCP wrappers) answer beside the tails; neither one's failure stops the other.
+    const services = mergeTailServices({
+      halves: context.halves,
+      context,
+      taken: new Set([...Object.keys(served.methods), ...Object.keys(served.handlers)]),
+    });
     return {
-      methods: served.methods,
-      handlers: served.handlers as never,
+      methods: { ...services.methods, ...served.methods },
+      handlers: { ...services.handlers, ...(served.handlers as unknown as Record<string, HostedHandler>) },
       sources: host.sources as never,
+      // A tails start failure ends the process (the supervisor starts it again); a service fails alone, said once.
       start: () => {
         linked?.start();
         host.start();
         void masks.probe();
+        services.start();
       },
+      // Both at once: a service whose stop is slow never holds up the tails' flush (its own wait is bounded).
       stop: async () => {
         linked?.stop();
-        masks.stop();
-        await host.stop();
-        ledger?.value.close();
-        db.close();
+        await Promise.all([
+          services.stop(),
+          (async () => {
+            masks.stop();
+            await host.stop();
+            ledger?.value.close();
+            db.close();
+          })(),
+        ]);
       },
     };
   },

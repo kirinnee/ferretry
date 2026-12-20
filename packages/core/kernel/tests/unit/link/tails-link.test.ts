@@ -99,13 +99,13 @@ function recordingProgram(
   options: { readonly refused?: string; readonly owner?: string | null; readonly stopFails?: boolean } = {},
 ) {
   const holder: { value: Parameters<HostedProgramFactory['build']>[0] | undefined } = { value: undefined };
-  const built: { environment: Readonly<Record<string, string>>; identity: unknown }[] = [];
+  const built: { environment: Readonly<Record<string, string>>; identity: unknown; linked: boolean | undefined }[] = [];
   const events: string[] = [];
   const factory: HostedProgramFactory = {
     word: 'tails',
     ...(options.owner === null ? {} : { owner: options.owner ?? 'ferrets' }),
     build: async context => {
-      built.push({ environment: context.environment, identity: context.identity });
+      built.push({ environment: context.environment, identity: context.identity, linked: context.linked });
       holder.value = context;
       if (options.refused !== undefined) return { refused: options.refused };
       const program: HostedProgram = {
@@ -317,6 +317,8 @@ describe('`fyd tails link`', () => {
       {
         environment: { STATE: tailsStateFolder(HOME), ROOTS: JSON.stringify(['/home/box/.claude']) },
         identity: expect.objectContaining({ kind: 'tails', owner: 'ferrets', instance: 'host-1' }),
+        // A host that runs on its own machine says so: a plugin's service in it refuses what only the daemon's own host may do.
+        linked: true,
       },
     ]);
     expect(program.events).toEqual(['start', 'stop']);

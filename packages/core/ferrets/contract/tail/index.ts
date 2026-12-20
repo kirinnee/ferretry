@@ -20,6 +20,7 @@ export * from './unified.ts';
  * sender decide); the host only offers them. None named: every send to that harness is refused.
  */
 export type FerretTailImplementation = TailImplementation<Translator<unknown>> & {
+  readonly translator: Translator<unknown>;
   readonly channels?: readonly ChannelKind[];
 };
 export { HOST_START_GRAMMAR } from './start-wire.ts';
