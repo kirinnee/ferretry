@@ -104,7 +104,7 @@ export function createKernelWorktreeHostIo(input: KernelWorktreeHostInputs): Ker
       const to = root.resolve(target);
       if (!to.ok) throw new Error('restore target is outside the managed root');
       const [device, inode] = expected.split(':').map(BigInt);
-      await root.quarantineRestore(fenced, to.value, { device: device!, inode: inode! }, beforeRename);
+      await root.quarantineRestore!(fenced, to.value, { device: device!, inode: inode! }, beforeRename);
     },
     removeFile: async (target, beforeDelete) => {
       const { root, fenced } = route(target);
@@ -136,7 +136,13 @@ export function createKernelWorktreeHostIo(input: KernelWorktreeHostInputs): Ker
       const to = root.resolve(quarantine);
       if (!to.ok) throw new Error('quarantine is outside the managed root');
       const [device, inode] = expected.split(':').map(BigInt);
-      await root.quarantineRename(fenced, to.value, { device: device!, inode: inode! }, beforeRename, requireExclusive);
+      await root.quarantineRename!(
+        fenced,
+        to.value,
+        { device: device!, inode: inode! },
+        beforeRename,
+        requireExclusive,
+      );
     },
     removeTree: async (target, expected, beforeDelete) => {
       const { root, fenced } = route(target);

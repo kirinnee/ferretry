@@ -564,3 +564,22 @@ describe('the managed-worktree mount', () => {
     should(thrown).not.be.instanceOf(ApiError);
   });
 });
+
+it('the current module without a managed root refuses both trash routes', async () => {
+  const { buildWorktrees } = await import('../../../../../daemon/modules/worktrees.ts');
+  const { fixedClock, MemoryStateFolder } = await import('@ferretry/kernel/testing');
+  const { WorktreesFile } = await import('../../../../../contract/index.ts');
+  const built = buildWorktrees({
+    state: new MemoryStateFolder().port([WorktreesFile]),
+    clock: fixedClock('2026-11-16T00:00:00.000Z'),
+    sessions: async () => [],
+    terminalRoots: async () => [],
+    newId: () => 'unused',
+  });
+  await should(built.routes['GET /v1/worktrees/trash']({} as never)).be.rejectedWith({ code: 'no_managed_root' });
+  await should(
+    built.routes['POST /v1/worktrees/restore']({
+      request: { text: async () => JSON.stringify({ path: PATH }) },
+    } as never),
+  ).be.rejectedWith({ code: 'no_managed_root' });
+});

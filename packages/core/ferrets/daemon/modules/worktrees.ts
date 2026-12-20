@@ -38,9 +38,7 @@ import type { ProjectListPaths, RepoListScope } from '../lib/runtime/mounts/repo
 
 /**
  * The host IO the Git operations need: byte-level Git, the managed root's file system, and the directory pinner.
- * These are the `kernel.spawn` / `RootHandle` additions being made on `rebuild/port-kernel`; until they land the host
- * passes none, and this daemon hosts no managed checkouts — which every route then says plainly (`no_managed_root`),
- * exactly as today's daemon did without a managed root.
+ * A current host without authority for a managed root supplies no IO; every mutation then refuses `no_managed_root`.
  */
 export interface WorktreeHostIo {
   readonly repoAccess: RepoWorktreeAccess;
@@ -360,9 +358,14 @@ export function buildWorktrees(needs: WorktreesNeeds): BuiltWorktrees {
     return scope?.full === true ? await moves.offers(project, list) : list;
   };
   const subsystem: WorktreeSubsystem = {
-    ...(trash === undefined
-      ? {}
-      : { listTrashed: () => trash.list(), restoreWorktree: (path: string) => trash.restore(path) }),
+    listTrashed: async () => {
+      if (trash === undefined) throw new WorktreeError('no_managed_root', 'this daemon hosts no managed worktrees');
+      return await trash.list();
+    },
+    restoreWorktree: async path => {
+      if (trash === undefined) throw new WorktreeError('no_managed_root', 'this daemon hosts no managed worktrees');
+      await trash.restore(path);
+    },
     list: async () => await service.list(),
     checkRemoval: async (path, cwd) => await service.checkRemoval(path, cwd),
     remove: async request => await service.remove(request),
