@@ -12,6 +12,7 @@ import {
   Harnesses,
   StartDecide,
   type Harness,
+  type TailFileHarness,
   type StartDecideInput,
   type RunSpec,
 } from '@ferretry/core-ferrets/contract';
@@ -504,9 +505,10 @@ describe('Copilot private launches', () => {
 
   test('tailFile names the bound session’s events file for the Tail’s roster, and nothing for a ferret that has none', async () => {
     const f = await fixture();
-    expect(await f.harness.tailFile?.(f.spec.ferret)).toBeUndefined();
+    const harness = f.harness as typeof f.harness & TailFileHarness;
+    expect(await harness.tailFile?.(f.spec.ferret)).toBeUndefined();
     f.seed();
-    const named = await f.harness.tailFile?.(f.spec.ferret);
+    const named = await harness.tailFile?.(f.spec.ferret);
     expect(named?.file).toEndWith(`/session-state/${SESSION}/events.jsonl`);
   });
 
