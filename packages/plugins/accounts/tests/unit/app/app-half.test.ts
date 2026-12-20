@@ -49,6 +49,7 @@ describe('the app half', () => {
       () => api.mergeAccounts(client, id, 'OTHER' as never),
       () => api.keepApart(client, id, 'OTHER' as never),
       () => api.readAccounts(client),
+      () => api.readAccountsWithArchived(client),
       () => api.putAccountDefault(client, {} as never),
       () => api.commitSeed(client, id, 'st_a' as never),
       () => api.dropSeed(client, id, 'st_a' as never),

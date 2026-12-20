@@ -2144,8 +2144,8 @@ trusted.
 
 ### Kinds of account
 
-Design: [Accounts](https://ferretry-secrets.pages.dev/accounts/#kinds) (W3-1, part 1: the daemon and the contract; the list, tags,
-favourites, archive, search and the screens are part 2). An account has a **kind**: `login`, `api-key`, `authenticator` (a 2FA seed on
+Design: [Accounts](https://ferretry-secrets.pages.dev/accounts/#kinds) (W3-1, part 1: the daemon and the contract; part 2:
+[tags, favourites, archive and search](#tags-favourites-archive-and-search) and the screens). An account has a **kind**: `login`, `api-key`, `authenticator` (a 2FA seed on
 its own), `recovery-codes` or `secure-note`. SSH key and passkey note come later; payment, identity and bank items are not planned. An API key
 can live ON a login account as a sealed extra field.
 
@@ -2154,10 +2154,12 @@ can live ON a login account as a sealed extra field.
   Vault under `<key>_EXTRA_…`, `_CODE_…` or `_NOTE_…`, claimed by its own account exactly as a password is, and is swept when it leaves the record.
 - **A sealed value is only said to exist.** The owner's list says `sealed: true`, how many recovery codes are `left` and whether a note is
   private; a plain extra field's `text` is the owner's own text and is shown to the owner. A ferret's `account_hint` carries none of it, not even
-  the kind. Search (part 2) matches names, labels, tags and hosts only.
+  the kind. [Search](#tags-favourites-archive-and-search) matches names, labels, tags, kinds and hosts only.
 - **A write.** `PUT /v1/accounts/:id` takes `kind`, `extras` (the list replaces the fields; an `id` with no `value` keeps what the field holds), `recoveryCodes`
   (the list replaces every code, none crossed off) and `note`; `null` removes a part. A new account is a login. A merge that would drop one of these
-  from the account folded in is refused; move them first.
+  from the account folded in is refused; move them first. **Recovery codes have two writes:** `addRecoveryCodes` appends (the codes saved, and the
+  ones already crossed off, stay as they are; at most 24 in all) and `recoveryCodes` replaces every code with fresh, uncrossed ones. The two are never sent
+  together, and the app says plainly, before it sends a replacement, that it forgets which codes were used.
 - **A recovery code is typed once.** `AccountVault.useRecoveryCode` takes the next code not yet used, under the store's lock, and writes
   `usedAt` BEFORE it hands the value on, so a failure loses a code rather than allowing a second use. **GAP: nothing calls it yet.** The input
   request's typing path asks for a username, password or code role only; a recovery-code role arrives with the input work (W4), as does revealing a sealed value.
@@ -2165,6 +2167,30 @@ can live ON a login account as a sealed extra field.
   down for every such account (`accounts.kinds-upgrade`, a boot job): `api-key` when it holds a password and nothing else (no username, no 2FA key, no
   sign-in), `login` otherwise; an account that already has a kind keeps it. Only the `kind` word is added, so a sealed field stays sealed and the sealed
   document is untouched. The marker is `state/accounts/kinds-upgrade.json`, set only after the write, so a failed boot tries again and a second boot writes nothing.
+
+### Tags, favourites, archive and search
+
+Design: [Accounts](https://ferretry-secrets.pages.dev/accounts/) "Every field of an account" and "The rest of 1Password" (W3-1, part 2). Three plain facts
+about how the owner keeps their list, none of them secret and none of them in a ferret's hint.
+
+- **The record.** `tags` (up to 12, one lowercase spelling each, a repeat refused at the edge), `favourite` (a `true` or absent) and `archivedAt`. The owner's
+  view says `tags`, `favourite` and `archived`. `PUT /v1/accounts/:id` takes `tags` (the list replaces them; `null` removes them) and `favourite`.
+- **Archive hides an account from ferrets entirely, and from the default list.** `POST /v1/accounts/:id/archive` and `…/unarchive` are the owner's own acts and only
+  ever narrow, so neither takes a passkey. An archived account is: **left out of `AccountDirectory.list()`** (the one listing the ferret's hint, the sign-in tree, the
+  rules and the fills read, so it is never offered to `account_hint` or by `sign_in`, and its sign-ins go with it); **Never** for the account switch
+  (`AccountDefaults.switchOf` and `switches()` read it so whatever the file says; the just-in-time grant therefore refuses a chain through it and asks nothing); refused by
+  name (`account_archived`) at `AccountVault.fill` and `useRecoveryCode`, whoever asks; and its switch cannot be set (`409 account_archived`). Masking
+  still knows its values, so archiving never un-masks a secret. (The `sign_in` tool itself is W1-13; it reads the same listing and the same switch, so it inherits all of this.) The owner's `GET /v1/accounts` hides archived accounts unless `?archived=include` (every account, each marked)
+  or `?archived=only`; the app asks for `include` and filters.
+- **Unarchive returns the account to Ask first, never to Use automatically.** Archive and unarchive each write an explicit Use automatically down to an explicit Ask first
+  FIRST (`AccountDefaults.stepDown`, a tightening that is never held); a Never the owner chose stays Never. Archive proceeds even if that write cannot be made (it reads
+  Never regardless); unarchive refuses if it cannot, so the account can never come back automatic. Turning Use automatically on again is the passkey act it always was.
+- **Search never shows a value.** `searchAccounts` (shared by the route's `?q=` and the app) reads an account's id, label, kind, tags, extra-field LABELS and the hosts of its
+  sign-ins, and nothing else: not a username, a note, a field's text or any value. It answers the summaries it was given, so it cannot show more than the list does.
+- **The screens.** The list draws a kind icon, a favourite star, tags and a kind-specific line (an API key says "key saved", recovery codes "8 of 10 codes left") and has a
+  search box and chips for All, Favourites, Archived and each tag. An account's page draws the parts its kind has (a sealed value is dots and the words "hidden": there is no
+  reveal here), its extra fields, a note and the recovery-code panel, then favourite, tags and Archive. An archived account's page says ferrets cannot see it and offers Unarchive
+  instead of the ferret switch.
 
 ## Who reads the terminal
 

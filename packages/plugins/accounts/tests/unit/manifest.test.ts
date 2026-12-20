@@ -8,8 +8,8 @@ const oneOf = (given: unknown, allowed: readonly unknown[]): boolean =>
   allowed.some(each => JSON.stringify(each) === JSON.stringify(given));
 
 describe('accounts manifest', () => {
-  test("declares today's account, rule, secure-copy, task-plan and phone-approval routes, the two just-in-time grant routes and the two stopped-sign-in routes", () => {
-    expect(routes).toHaveLength(73);
+  test("declares today's account, rule, secure-copy, task-plan and phone-approval routes, the two just-in-time grant routes the two stopped-sign-in routes and the archive and unarchive routes", () => {
+    expect(routes).toHaveLength(75);
   });
   test('no route suggests a standing rule (W1-12b)', () => {
     expect(routes.some(entry => entry.key.includes('suggestion'))).toBe(false);
