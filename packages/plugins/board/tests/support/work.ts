@@ -43,6 +43,8 @@ export const workWorld = (
     readonly archived?: BoardServiceDependencies['archived'];
     /** The topics' fields (by topic id), as Asks would answer them. */
     readonly topics?: Readonly<Record<string, TopicFields>>;
+    /** The topic question cannot be raised (Asks is down): the message its failure carries. */
+    readonly autonomyFails?: string;
     /** What a pause does (E6's hook); absent: none. */
     readonly pause?: (ids: readonly TaskId[]) => Promise<void>;
   } = {},
@@ -81,6 +83,7 @@ export const workWorld = (
         raised.approvals.push(draft);
     },
     autonomy: async draft => {
+      if (options.autonomyFails !== undefined) throw new Error(options.autonomyFails);
       if (!raised.autonomy.some(each => each.topic.id === draft.topic.id)) raised.autonomy.push(draft);
     },
     withdraw: async entry => void raised.withdrawn.push(entry),

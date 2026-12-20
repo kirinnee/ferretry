@@ -95,6 +95,8 @@ const answer = (
 export const askAnswers = (source: AnswerSource): readonly AskAnswer[] => {
   const resolve = (key: string, label: string, primary: boolean, response?: AnswerResponse): AskAnswer =>
     answer(key, label, primary, false, resolveWith(source, response));
+  // An agenda (or a topic) is answered in its own round, read from its own route: no generic answer stands for it, whoever raised it.
+  if (source.type === 'agenda' || source.type === 'topic') return [];
   if (isMachineAsk(source)) return [resolve('done', source.type === 'notice' ? 'Got it' : 'Done', true)];
   switch (source.type) {
     case 'notice':

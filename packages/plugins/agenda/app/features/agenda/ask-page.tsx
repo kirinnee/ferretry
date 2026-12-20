@@ -23,6 +23,8 @@ import {
   useReferenceSurface,
   useRouter,
 } from '../../shell.ts';
+import { type AgendaRound, answerAgendaRound } from '../../lib/agenda-round.ts';
+import { AgendaRoundView, useAgendaRound } from './agenda-round.tsx';
 import { askFormFor, askFromOf } from './ask-renderers.tsx';
 
 /** Where an answer stands on this page. */
@@ -92,6 +94,10 @@ export function AskPage({ runtime, ask: id, onBack }: AskPageProps) {
   const daemon = runtime.connection.daemonId;
   const shown = read.kind === 'ready' ? read.ask : undefined;
   const subject = shown ?? row;
+  /** An agenda ask (an E7a object, whoever raised it) is answered in its own round, never with the generic Done row. */
+  const agenda = subject?.type === 'agenda';
+  const [roundTurn, setRoundTurn] = useState(0);
+  const round = useAgendaRound(runtime, id, agenda, String(roundTurn));
   /** Set the moment a press starts, so a second press in the same frame (before the page redraws) sends nothing. */
   const giving = useRef(false);
   const give = async (key: string, body: ReturnType<AskAnswer['body']>): Promise<void> => {
@@ -103,6 +109,25 @@ export function AskPage({ runtime, ask: id, onBack }: AskPageProps) {
       const outcome = await runtime.answers.give(daemon, subject, body);
       setPhase({ kind: 'sent', maybe: outcome === 'maybe' });
       reload();
+    } catch (failure) {
+      setPhase({ kind: 'refused', message: wordsOf(failure) });
+    } finally {
+      giving.current = false;
+    }
+  };
+  const choose = async (
+    held: AgendaRound,
+    reply: { readonly type: 'got-it' } | { readonly type: 'choice'; readonly choice: string },
+  ): Promise<void> => {
+    if (giving.current) return;
+    giving.current = true;
+    setPressed(reply.type === 'choice' ? reply.choice : 'got-it');
+    setPhase({ kind: 'sending' });
+    try {
+      await answerAgendaRound(runtime.client, held, reply);
+      setPhase({ kind: 'sent', maybe: false });
+      reload();
+      setRoundTurn(turn => turn + 1);
     } catch (failure) {
       setPhase({ kind: 'refused', message: wordsOf(failure) });
     } finally {
@@ -206,6 +231,15 @@ export function AskPage({ runtime, ask: id, onBack }: AskPageProps) {
             ))}
           </div>
         </section>
+      ) : null}
+      {agenda && open ? (
+        <AgendaRoundView
+          disabled={!sendable}
+          id={id}
+          onChoose={(held, reply) => void choose(held, reply)}
+          pressed={pressed}
+          read={round}
+        />
       ) : null}
       {phase.kind === 'sending' ? <p role="status">Sending…</p> : null}
       {phase.kind === 'sent' ? (

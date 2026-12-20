@@ -151,6 +151,13 @@
   color: var(--surface);
   border-color: var(--accent);
 }
+.fy-ask-page__details {
+  margin: 0;
+  padding-left: var(--gap-md);
+  color: var(--muted);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
 .fy-ask-page__note {
   width: 100%;
   min-height: 4rem;

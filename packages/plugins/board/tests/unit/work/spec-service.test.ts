@@ -360,6 +360,21 @@ describe('SpecService.write', () => {
     should(world.raised.approvals).have.length(0);
   });
 
+  it('should leave a note, and still write the spec, when the topic’s question cannot be raised', async () => {
+    const record = triage({ kind: 'find-out', discovery: null });
+    const world = workWorld([atSpec(record, {}, { topic: TOPIC })], {
+      topics: { A7: { autonomy: undefined, pinned: [] } },
+      autonomyFails: 'Asks is down',
+    });
+
+    const written = await world.spec.write(F1, { markdown: spec(record, { Bound: '2 hours, 3 rounds' }) }, LEAD);
+
+    should(written.approval).containEql({ state: 'approved', approver: 'none' });
+    const note = stored(world, F1).history.at(-1);
+    should(note).containEql({ type: 'note' });
+    should((note as { text: string }).text).containEql('how this topic runs could not be raised: Asks is down');
+  });
+
   it('should read a Bound that says none in a list, or with a label, as no bound', async () => {
     const record = triage({ kind: 'find-out', discovery: null });
     for (const bound of ['- None', '* **Time:** none\n* **Rounds:** none', '1. unbounded']) {

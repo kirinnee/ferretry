@@ -7,6 +7,7 @@ import { afterEach, describe, it } from 'bun:test';
 import should from 'should';
 import {
   CardActionRequestSchema,
+  linkedUnder,
   type PrLink,
   type Task,
   type TaskId,
@@ -91,11 +92,17 @@ const open = async () => {
     });
     return await kept.reconcile(id as TaskId);
   };
-  /** What the watcher does when a PR merges. */
+  /** What the watcher does when a PR merges: the link is made under the spec version that stands. */
   const merge = async (id: string, number: number, refs: Refs = {}) => {
     await rig.store.write(id as TaskId, async current => {
       const task = current as Task;
-      return { task: { ...task, links: { ...task.links, prs: [pr(number, 'merged', refs)] } }, result: null };
+      return {
+        task: {
+          ...task,
+          links: { ...task.links, prs: [{ ...pr(number, 'merged', refs), ...linkedUnder(task.work) }] },
+        },
+        result: null,
+      };
     });
   };
   /** What the watcher does when a PR is retargeted or moved: the open PR now says these branches. */
