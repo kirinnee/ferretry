@@ -169,6 +169,14 @@ const ROWS: readonly Row[] = [
     edge.from.endsWith('/antigravity/tests/unit/delivery.test.ts') &&
     /\/terminals\/daemon\/(adapters|lib)\/tmux\/(pane-delivery|contracts|harness-screen)\.ts$/u.test(edge.specifier),
 
+  // A followed conversation survives a stop and a revive only if the REAL Tail mirror and its REAL window sit under the sync feed
+  // (FT-14 blocker 2): a stand-in window cannot tell a parked window from a dropped one. Only Conversation's tests may reach that one file.
+  ({ edge, from, toPkg }) =>
+    from === 'tests' &&
+    edge.fromPkg.name === '@ferretry/plugin-conversation' &&
+    toPkg.name === '@ferretry/core-ferrets' &&
+    /\/ferrets\/tail\/lib\/mirror\.ts$/u.test(edge.specifier),
+
   // The exemptions named in their own files, each with its own reason.
   ({ edge }) => identityJourneyExemption(edge),
   ({ edge }) => isMoveRelayFixtureImport(edge),
