@@ -4,4 +4,5 @@ export * from './port.ts';
 export * from './wire.ts';
 export * from './words.ts';
 export * from './items/index.ts';
+export * from './find.ts';
 export * from './config.ts';
