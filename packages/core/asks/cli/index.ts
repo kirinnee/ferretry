@@ -60,6 +60,7 @@ export default implementCli(manifest, {
             ...(word(v, 'reply') === undefined ? {} : { reply: word(v, 'reply') as string }),
             ...(word(v, 'choice') === undefined ? {} : { choice: word(v, 'choice') as string }),
             ...(word(v, 'text') === undefined ? {} : { text: word(v, 'text') as string }),
+            ...(word(v, 'match') === undefined ? {} : { match: word(v, 'match') as string }),
             ...(word(v, 'values') === undefined ? {} : { values: word(v, 'values') as string }),
             ...(v.options.later === true
               ? { later: true as const }

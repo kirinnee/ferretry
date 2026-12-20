@@ -10,6 +10,7 @@ import {
   AgendaReplyInputSchema,
   type AgendaRound,
   type AgendaSummary,
+  type AgendaAction,
   type AgendaClosedAs,
   type AskId,
   AskForbiddenError,
@@ -40,9 +41,20 @@ import {
   digestOf,
   etagOf,
   isOwner,
+  isYes,
+  LEAD_CANNOT_ANSWER,
+  matchProblem,
+  ownerOnly,
   nextThread,
+  raiserProblem,
+  readOfRequest,
   replyProblem,
+  ferretExpiry,
+  requestProblem,
   requireOwnerOrRaiser,
+  roundProblem,
+  type StoredRequest,
+  StoredRequestSchema,
   threadProblem,
 } from '../../../contract/v2/index.ts';
 import { readDocument } from '../document.ts';
@@ -134,7 +146,7 @@ const numberOf = (ref: string): number => {
 
 type Who = { readonly raisedBy: 'human' | 'agent' | 'daemon'; readonly from?: string };
 /** Who a write is by: the owner, a ferret a transport carried (its own agenda), or a plugin as itself. */
-const whoOf = (by: string, caller: string): Who =>
+export const whoOf = (by: string, caller: string): Who =>
   isOwner(by) ? { raisedBy: 'human' } : by !== caller ? { raisedBy: 'agent', from: by } : { raisedBy: 'daemon' };
 
 /** How a closed agenda ended: with the owner's reply, or without one (dismissed by the owner, or withdrawn by its writer). */
@@ -193,6 +205,8 @@ export class TopicsService {
     input: AgendaCreate,
     meta: RequestMeta,
     raiseKey?: string,
+    /** Who waits on it, when that is not the writer (a daemon part raising for a ferret). */
+    waiter?: string,
   ): Promise<{ readonly id: AskId; readonly etag: string }> {
     const parsed = AgendaCreateSchema.parse(input);
     const { requestId } = RequestMetaSchema.parse(meta);
@@ -211,6 +225,17 @@ export class TopicsService {
       document: { whereWeAre: agenda.whereWeAre, rounds: agenda.rounds, links: agenda.links },
       topicId: topic.id,
       urgency: parsed.urgency,
+      ...(parsed.request === undefined
+        ? {}
+        : {
+            request: this.#requestOf(
+              parsed.request,
+              who,
+              caller,
+              waiter ?? by,
+              agenda.rounds[0]?.action as AgendaAction,
+            ),
+          }),
     };
     this.#fits(write);
     // An agenda written on an ARCHIVED topic brings the topic back, in the same transaction as the agenda.
@@ -356,6 +381,11 @@ export class TopicsService {
         const answered = row.state === 'answered';
         const problem = threadProblem(stored.rounds, answered, parsed.agenda.rounds);
         if (problem !== undefined) throw new AskRefusedError(problem, 'invalid');
+        // A Request's expiry, default, yes and match are checked against EVERY round written, not only the first.
+        const asked = object.request_json === null ? undefined : (JSON.parse(object.request_json) as StoredRequest);
+        const lastAction = parsed.agenda.rounds.at(-1)?.action;
+        const unfit = asked === undefined || lastAction === undefined ? undefined : roundProblem(asked, lastAction);
+        if (unfit !== undefined) throw new AskRefusedError(unfit, 'invalid');
         const movesOn = answered && parsed.agenda.rounds.length > stored.rounds.length;
         // The owner's reply was to the agenda AS IT STOOD: whatever trusts an answered agenda (a gate that reads its title and links)
         // must read the same words the owner did. So an answered agenda changes only by adding the next round, which reopens it.
@@ -413,6 +443,10 @@ export class TopicsService {
   ): Promise<{ readonly until?: string }> {
     const parsed = AgendaReplyInputSchema.parse(input);
     const version = Number(parsed.etag.slice(parsed.etag.indexOf('.v') + 2));
+    const by = actorOf(caller, meta.by, 'answer');
+    // A Request whose default already ran offers no yes: the owner's late allow is recorded as "ask again" for the raiser (never a second
+    // act after the default). The expiry cannot be undone, so a Request seen expired here is expired in the queue too (checked there).
+    const late = await this.#lateYes(ref, parsed.reply);
     // Run inside the ask's queue, on the row as it stands: a retry of a reply already recorded never gets here (its request id answers
     // from the stamp), so every reply that does is to the CURRENT round of an agenda that is still open, at the version it was read at.
     const check = async (row: AskDb): Promise<void> => {
@@ -421,11 +455,26 @@ export class TopicsService {
         throw new AskRefusedError('the agenda changed since you read it: read it again, then reply', 'ask_changed');
       const object = await this.#object(row.id);
       const stored = JSON.parse(object.body_json) as StoredAgenda;
+      const request = object.request_json === null ? undefined : (JSON.parse(object.request_json) as StoredRequest);
+      // Only the owner answers a Request (or snoozes it): its waiting ferrets act on the answer, a lead's included. Authority comes before the
+      // reply's shape. (An expiry moves the etag, so a yes read before it is refused above as changed, never recorded after the default.)
+      if (request !== undefined && ownerOnly(request, object.expired_at) && !isOwner(by))
+        throw new AskForbiddenError(LEAD_CANNOT_ANSWER);
       const problem = replyProblem((stored.rounds.at(-1) as AgendaRound).action, parsed.reply);
       if (problem !== undefined) throw new AskRefusedError(problem, 'invalid');
+      // A risky yes carries its match, checked on the round the answer applies to, before the raiser's `apply`.
+      const unmatched = matchProblem(
+        request,
+        parsed.reply.type === 'choice' ? parsed.reply.choice : undefined,
+        parsed.reply.type === 'choice' ? parsed.reply.match : undefined,
+      );
+      if (unmatched !== undefined) throw new AskRefusedError(unmatched, 'invalid');
     };
     if (parsed.reply.type !== 'later') {
-      await this.deps.asks.answerAgenda(caller, ref, answerOfReply(parsed.reply, version), parsed.etag, meta, check);
+      const answer = late
+        ? { effect: 'ask-again' as const, text: late, version }
+        : answerOfReply(parsed.reply, version);
+      await this.deps.asks.answerAgenda(caller, ref, answer, parsed.etag, meta, check);
       return {};
     }
     // A later with no time returns after LATER_DEFAULT_DAYS (the asks service sets it); the time recorded is what comes back.
@@ -438,6 +487,21 @@ export class TopicsService {
       check,
     );
     return { until: parked.until };
+  }
+
+  /** Whether a reply is a yes the Request names (a choice of one of its yes options). */
+  #yesOf(request: StoredRequest, reply: AgendaReplyInput['reply']): boolean {
+    return isYes(request, reply.type === 'choice' ? { effect: 'choose', choice: reply.choice } : undefined);
+  }
+
+  /** What to tell the raiser when the owner says yes to a Request whose default already ran, or undefined: it is not that. */
+  async #lateYes(ref: AskRef, reply: AgendaReplyInput['reply']): Promise<string | undefined> {
+    const found = await this.deps.store.one<ObjectDb>(planObject(numberOf(ref)));
+    if (found?.request_json == null || found.expired_at === null) return undefined;
+    const request = JSON.parse(found.request_json) as StoredRequest;
+    return this.#yesOf(request, reply)
+      ? `ask-again: the owner allowed it after it expired (${request.expired?.default ?? request.default} was used); raise it again`
+      : undefined;
   }
 
   // ─── reads ──────────────────────────────────────────────────────────────────────────────────────────────────
@@ -529,6 +593,9 @@ export class TopicsService {
         links: stored.links,
       },
       action: (rounds.at(-1) as AgendaRound).action,
+      ...(object.request_json === null
+        ? {}
+        : { request: readOfRequest(StoredRequestSchema.parse(JSON.parse(object.request_json))) }),
       ...(closedAs === undefined ? {} : { closedAs }),
     };
   }
@@ -839,6 +906,24 @@ export class TopicsService {
     const object = objects[0];
     if ((row.kind === 'topic' || row.kind === 'agenda') && object === undefined) throw noDocument(id);
     return { row, object, listing: listing ? pages : undefined };
+  }
+
+  /** The stored Request of a create: who may set the place, and that its expiry, default and match fit the round (the pure rules are the contract's). */
+  #requestOf(
+    fields: NonNullable<AgendaCreate['request']>,
+    who: Who,
+    caller: string,
+    waiting: string,
+    action: AgendaAction,
+  ): StoredRequest {
+    const refused = raiserProblem(fields.place, who, caller);
+    if (refused !== undefined) throw new AskForbiddenError(refused);
+    const problem = requestProblem(fields, action, this.deps.clock.now());
+    if (problem !== undefined) throw new AskRefusedError(problem, 'invalid');
+    // A ferret's own raise waits no longer than a day: a stale row of its own cannot hold a key for months.
+    const expiresAt =
+      who.raisedBy === 'agent' ? ferretExpiry(fields.expiresAt, this.deps.clock.now()) : fields.expiresAt;
+    return { ...fields, expiresAt, waiting: [waiting] };
   }
 
   async #object(id: number): Promise<ObjectDb> {

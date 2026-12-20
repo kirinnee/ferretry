@@ -68,6 +68,70 @@ Nothing is stored twice: every place reads what the daemon already holds.
   A machine without the search (a 404, or an older search refusing `v`) says "Update its daemon"; any other refusal shows the
   daemon's own sentence.
 
+## Requests
+
+**A Request is an agenda that blocks work: only the owner can unblock it, so it carries a clock and a default.** It is not a third object, and it is
+**ONE question**: a choice, a form or a got-it, never a choice followed by a got-it round (a round that is not a choice after a choice Request is refused).
+It is an agenda with the request fields (below), so an agenda written before them reads with none and is never a Request. The Work
+model's page is [ferretry-work.pages.dev/asks](https://ferretry-work.pages.dev/asks/#requests); the object model is [topics.md](topics.md).
+
+| Field             | What it holds                                                                                                                                   |
+| ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `place`           | `request` (the modal), `inbox` or `log`. Only a fixed daemon part may write `request`.                                                          |
+| `expiresAt`       | When it ends. **Required**; a Request with no expiry or no default is refused. A ferret's raise (or a lead's promotion) is kept at 24 hours.    |
+| `default`         | What happens then: `deny`, `park`, `wait-for-reset`, `fail` or `use-option:<id>` where `<id>` is **not** a yes option (refused on every write). |
+| `yes`             | The options of a choice round that ARE a yes. **Required for a choice round** (it defaults to the option `match` guards).                       |
+| `problemKey`      | One per problem. A sign-in is keyed by place and account (`signInProblemKey`).                                                                  |
+| `pushUntil`       | A read-only restatement of `expiresAt`: a push lives exactly as long as the Request, so a dead prompt never arrives late.                       |
+| `topic`, `login`  | The agenda's own topic; the login it is about, when it is about one.                                                                            |
+| `cause`           | `code`, `daemon-down`, `disk-full`, `unknown-device` (the loudest kinds, which skip the push cap) or `other`.                                   |
+| `match`           | `{yes, text}`: a risky yes (a force-push) is accepted only when the owner types `text` exactly (`fy topic agenda answer --match`).              |
+| `unlocks`, `undo` | One line each, for the modal: what a yes unlocks, and what Undo does after it.                                                                  |
+
+The rules are pure and live in `packages/core/asks/contract/v2/requests.ts`; the daemon half (`daemon/lib/requests/`) only calls them.
+
+- **Who raises.** Only a fixed daemon part (`REQUEST_RAISERS`: Warden, the board, logins, detected prompts, held changes, health checks) sets
+  `place: request`, through its view: `asksV2.raiseRequest(…)`. A ferret's raise (`POST /v1/agendas` with the fields) lands in the Inbox; its lead may
+  **promote it once** (`POST /v1/agendas/:id/promote`, the lead's own session credential). The owner raises none.
+- **One per problem.** A raise with the key an open Request holds **joins** it: the waiting ferret is added and the same id comes back
+  (`joined`). Everything that makes or joins a Request runs in one queue per key. A late joiner is `covered` only when the owner's last act CHOSE a yes option
+  (never a refusal, a got-it, a form, a dismissal or any other option), and only until the Request expires. A ferret joins only a Request it is party to
+  (its raiser, a waiting ferret, or in the lineage of one) or, on a key shared by design (`signin:`), the row the logins part raised; any other ferret's raise,
+  a sign-in raise included, is its own row. **The one rule: a fixed part (and the owner's own path) joins ONLY a row a daemon part raised.** A row a ferret
+  raised, promoted by its lead or not, NEVER shares a yes with a part (problem keys are free text a ferret or its lead chooses, `signin:` and `warden:npm-publish`
+  alike): the part always makes its OWN Request, both may hold the key, and the lookup walks the rows oldest first and SKIPS the ones the joiner may not join.
+  A promotion moves a ferret's row to the owner's Requests and nothing more, and **a promotion onto a sign-in key is refused** (only the logins part raises
+  one). So a ferret's question is never lifted into the Requests, and the owner's yes to it never marks the part's raise `covered`. A ferret's raise waits at most 24 hours (`expiresAt` is kept there), so a stale
+  row of its own holds nothing for long.
+- **Expiry.** The sweep is the job that already wakes snoozes (`asks-wake`, every 30 s); there is no second timer. In the ask's own queue and ONE
+  transaction it records the default as an act in the answers feed (`by: asks`, `expired: <default> was used`; never an `approve`), moves the
+  agenda to the Inbox (`place: inbox`, `expired` on the read) and marks it applied, so a crash leaves all of it or none and a second sweep does
+  nothing. The agenda stays open: **the owner can still answer it in the Inbox.**
+- **Nothing says yes for the owner.** A choice round names its yes options (`yes`), a default can never be one, and the rule is re-checked on EVERY write of the
+  round (a promotion, the raiser's whole write, the round after a reply): a round that drops an option the Request names is refused. The sweep skips a Request
+  whose round is answering (the owner's answer is still being applied), so a default never follows a yes and a stuck row never holds the head of the sweep; a round
+  that has been answering longer than the apply deadline plus 30 s is settled with its raiser by the sweep, as a restart settles one, outside the ask's queue,
+  within 5 s and once per raiser per sweep, so one raiser that never answers cannot hold back any other Request's expiry.
+- **Only the owner answers one.** A lead cannot answer or snooze a Request (one in the Requests, or one whose default already ran), even one it promoted:
+  `403 A lead cannot answer a Request`. A lead cannot promote an expired one either (`409`: its default was already applied: raise it again), and cannot
+  close or dismiss a promoted or expired one (`403 A lead cannot close a Request`): that is the owner's, and the raiser keeps `end`.
+- **A late Allow asks again.** The owner may still answer an expired Request in the Inbox, but it offers no yes: a late yes is recorded for the raiser as
+  `effect: ask-again` (never a second act after the default), and the raiser raises a fresh Request. A late refusal is a plain answer.
+- **Ends with its cause.** `endRequest(ref, reason)` (`POST /v1/requests/:id/end`) closes it with `ended: reset | signed-in-elsewhere | resolved | cleared` and answers
+  `{ended: true}`. An ANSWERED Request is not closed but **stops covering and joining**: a new cause with the same key raises its own Request and is never
+  `covered` by the old yes. A Request already ended, closed or archived answers `{ended: false, reason}`. Only its raiser or the owner may end it.
+- **The stack.** `GET /v1/requests` (the owner's) lists the open Requests, soonest expiry first, with the clock, default, what it unlocks and how many wait.
+- **No storms.** `requestPush(ref)` is the one question a pusher asks: at most one urgent push per cause (`problemKey`) per 10 minutes. Codes and
+  the four loudest causes skip the cap; an ended Request is never pushed; a push the cap holds back is written on the agenda (the Log), never dropped.
+- **A risky yes needs a match.** The answer path refuses the guarded option without the typed text, before the raiser's `apply`.
+
+Declared gaps: the push itself and the two notification groups are the Surfaces lane's; the modal is Secrets' (`app/features/requests`); no `fy` verb
+lists or ends Requests yet (the routes are the surface; **E24b ships the `fy` end verb** with the list); `place: log` is stored but nothing writes a Log row from it yet. **The five "never auto" kinds** (loosening a
+limit, spec approval, a stopped task that blocks a chain, a merge that frees a chain, the Warden that keeps trying) **cannot be raised as Requests yet:** `expiresAt` is
+required, and a `never` expiry with a reminder is E21/E24b work, to be added before a producer needs one. **The same gap holds three more kinds the spec
+gives an expiry of "none": daemon down, disk full and an unknown device.** They are causes (`daemon-down`, `disk-full`, `unknown-device`) and skip the push cap, but
+they cannot be raised as the spec draws them (no expiry) until that work lands: a producer today gives them a far-off `expiresAt` it ends itself.
+
 ## One channel per topic
 
 **An agenda is one channel of the owner's attention: one context they switch into.** Everything in it is something
