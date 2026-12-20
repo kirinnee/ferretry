@@ -131,6 +131,7 @@ interface FerretsApiAtBase {
   forks?: ForksApi['forks'];
   readonly tailFeed?: TailApi['tailFeed'];
   readonly tailView?: TailApi['tailView'];
+  readonly registerTailDelivery?: TailApi['registerTailDelivery'];
 }
 
 type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
