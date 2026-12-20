@@ -1,3 +1,4 @@
+import { AGENT_ORIGIN } from '@ferretry/core-ferrets/contract';
 /**
  * Durable fix ladder: nudge (2 attempts), resume (1), restart (3 per ferret in 30 minutes), then stop and tell its lead once.
  * A resume needs confirmed Escape and delivered words; only valid observation after them can advance the ladder.
@@ -20,9 +21,6 @@ import type { WardenRemedyPort } from './remedy.ts';
 
 /** The reason a ladder stop is recorded with: what the ferret did not do. */
 export const LADDER_STOP_REASON = 'no answer after a nudge and an interrupt';
-
-/** How long an act that failed or was refused is left alone before the ladder tries it again. */
-const RETRY_MS = 5 * 60_000;
 
 /** At most two failed stop calls; resume has its own one-attempt budget. */
 const MAX_ATTEMPTS = 2;
@@ -197,11 +195,8 @@ export class WardenStuckLadder {
     const before = state.interrupted?.[id];
     if (before !== undefined && before.phase !== 'intended') return { state };
     if (before?.told === true) return { state };
-    const attempts = before?.attempts ?? 0;
-    if (before !== undefined) {
-      if (attempts >= RESUME_BUDGET) return { state: await this.tell(state, id, before, 'unconfirmed', write) };
-      if (this.ports.nowMs() - Date.parse(before.at) < RETRY_MS) return { state };
-    }
+    // An existing intent already spent the one resume budget, even if the daemon never confirmed its result.
+    if (before !== undefined) return { state: await this.tell(state, id, before, 'unconfirmed', write) };
     const early = await this.guard(id, 'interrupt');
     if (early !== undefined) return this.refused(state, id, 'interrupt', `Not interrupted: ${early}.`, write);
     const launch = await this.ports.launch(id).catch(() => undefined);
@@ -211,7 +206,7 @@ export class WardenStuckLadder {
       at: isoFromMs(this.ports.nowMs()),
       launch,
       phase: 'intended',
-      attempts: attempts + 1,
+      attempts: RESUME_BUDGET,
     };
     const recorded = await this.put(state, id, intent, write);
     // The write took time: the ferret is read again, live, right before the key.
@@ -341,7 +336,7 @@ export class WardenStuckLadder {
       await this.ports.remedies.restart!(
         id,
         'You stayed silent after a nudge and resume. Continue the task; check the last step before repeating it.',
-        'agent',
+        AGENT_ORIGIN,
       );
     } catch (error) {
       return this.failed(

@@ -12,4 +12,4 @@ export const LadderNudgeSchema = z.object({
 });
 export type LadderNudge = z.infer<typeof LadderNudgeSchema>;
 export const LadderRetrySchema = z.object({ count: z.number().int().positive(), lastAtMs: z.number().finite() });
-export const LadderRestartCountsSchema = z.record(z.string(), z.array(z.string().min(1)));
+export const LadderRestartCountsSchema = z.record(z.string(), z.array(z.string().min(1)).readonly());

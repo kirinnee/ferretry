@@ -22,7 +22,7 @@ function world() {
     acts: [] as string[],
     told: [] as string[],
     gates: [] as LadderAct[],
-    gate: (act: LadderAct, n: number) => undefined as string | undefined,
+    gate: (_act: LadderAct, _n: number) => undefined as string | undefined,
     fail: 'none' as 'none' | 'error' | 'string',
     key: true,
     conditional: false,
@@ -245,3 +245,55 @@ test('disabling restarts and stops leaves one word to the lead', async () => {
   expect(w.told).toHaveLength(1);
   expect(w.told[0]).toBe(`unanswered:${AT}`);
 });
+
+test.each(['restart-launch', 'episode-launch', 'first-launch', 'stop-ended', 'gate', 'lead'] as const)(
+  '%s read failure preserves budgets and performs no action',
+  async kind => {
+    const { w, ports } = world();
+    w.state = { interrupted: { f: { ...pressed } }, ladderRestarts: { f: [AT, AT, AT] } };
+    if (kind === 'restart-launch') w.state.interrupted = { f: { ...pressed, phase: 'restart-requested' } };
+    if (kind === 'stop-ended') w.state.interrupted = { f: { ...pressed, phase: 'stop-requested' } };
+    if (kind === 'lead') w.state.interrupted = { f: { ...pressed, phase: 'stopped' } };
+    if (kind === 'first-launch') w.state = {};
+    if (kind.endsWith('launch'))
+      ports.launch = async () => {
+        throw new Error('launch unreadable');
+      };
+    if (kind === 'stop-ended')
+      ports.ended = async () => {
+        throw new Error('end unreadable');
+      };
+    if (kind === 'gate')
+      ports.gate = async () => {
+        throw new Error('gate unreadable');
+      };
+    const ladder = new WardenStuckLadder({
+      ...ports,
+      ...(kind === 'lead'
+        ? {
+            lead: async () => {
+              throw new Error('lead unreadable');
+            },
+          }
+        : {}),
+    });
+    const events =
+      kind === 'first-launch'
+        ? [{ sessionId: 'f', kind: 'interrupt' as const }]
+        : kind === 'gate'
+          ? [{ sessionId: 'f', kind: 'unanswered' as const }]
+          : [];
+    const pass = await ladder.run(
+      events,
+      DEFAULT_WARDEN_CONFIG,
+      parseWardenRuntimeState(JSON.parse(JSON.stringify(w.state))),
+      async next => {
+        w.state = next;
+      },
+    );
+    expect(w.acts).toEqual([]);
+    if (kind === 'first-launch' || kind === 'gate') expect(pass.state.ladderRetries?.f?.count).toBe(1);
+    else expect(pass.state.ladderRestarts?.f).toEqual([AT, AT, AT]);
+    if (kind === 'lead') expect(pass.state.interrupted?.f?.told).toBeUndefined();
+  },
+);

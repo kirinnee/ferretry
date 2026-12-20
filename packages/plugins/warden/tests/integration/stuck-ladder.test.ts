@@ -22,6 +22,8 @@ const TICK = 30_000;
 function world(
   options: {
     readonly config?: unknown;
+    /** These cases exercise resume/stop; the rolling restart rung has its own case. */
+    readonly restartRung?: boolean;
     /** Something of the owner's is open on the ferret. */
     readonly held?: boolean;
     /** The ferret has a lead; `false`: it is a top-level ferret and the owner is told instead. */
@@ -36,8 +38,13 @@ function world(
     readonly surfaces?: 'viewed' | 'page' | 'terminals-fail' | 'browsers-fail';
   } = {},
 ) {
+  const configured = options.config as { enabled?: boolean; mayActAlone?: Record<string, boolean> } | undefined;
   const fake = fakeKernel({
-    config: wardenConfig(options.config ?? { enabled: true }),
+    config: wardenConfig({
+      enabled: true,
+      ...configured,
+      mayActAlone: { restart: options.restartRung ?? false, ...configured?.mayActAlone },
+    }),
     start: '2026-12-18T18:00:00.000Z',
   });
   const ferrets = new FakeFerrets();
@@ -52,6 +59,8 @@ function world(
   // Both are mid-turn with nothing asked of anyone; the model last wrote long ago.
   ferrets.setPrompt(ferretId('f1'), { turnState: 'working' });
   ferrets.setPrompt(ferretId('boss'), { turnState: 'working' });
+  ferrets.handle = async id =>
+    (await ferrets.get(id))?.state === 'stopped' ? undefined : (ferrets.launchOf(id) as never);
   const conversation = fakeConversation();
   const modelWrote = (ferret: string, at: string): void =>
     conversation.setEvents(ferretId(ferret), [
@@ -122,6 +131,15 @@ function world(
       monotonicMs: () => fake.kernel.clock.nowMs(),
     });
   let subsystem = boot();
+  const resume = ferrets.resume.bind(ferrets);
+  ferrets.resume = async (id, message, settings) => {
+    const answer = await resume(id, message, settings);
+    if (answer.ok && settings.replaceLiveTerminal) {
+      ferrets.relaunch(id);
+      subsystem.launched(id);
+    }
+    return answer;
+  };
   const settle = async (): Promise<void> => {
     for (let turn = 0; turn < 4; turn += 1) await new Promise(resolve => setTimeout(resolve, 2));
   };
@@ -414,4 +432,16 @@ describe('a ferret that ignores Escape', () => {
       should(w.ferrets.stops).eql([]);
     }
   });
+});
+
+it('exhausts three real restart calls in one rolling window before the conditional stop and one lead word', async () => {
+  const w = world({ restartRung: true });
+  await w.pass(55 * 60);
+  await w.sweep();
+  const restarts = w.ferrets.resumes.filter(resume => resume.ferret === 'f1');
+  should(restarts).have.length(3);
+  should(w.ferrets.stops).eql([{ ferret: 'f1', how: 'polite', reason: LADDER_STOP_REASON }]);
+  should((await w.typedTo('boss')).filter(text => text.includes(TOLD))).have.length(1);
+  const state = await w.state();
+  should((state.ladderRestarts as Record<string, string[]>).f1).have.length(3);
 });

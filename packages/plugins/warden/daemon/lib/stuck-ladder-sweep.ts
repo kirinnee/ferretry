@@ -103,7 +103,7 @@ export async function runReflex(
 
 /** The ladder's episodes (id → where each stands): the monitor's next tick watches the ones that wait for an answer. */
 export const ladderWatches = (state: WardenRuntimeState): ReadonlyMap<string, InterruptWatch> =>
-  new Map([
+  new Map<string, InterruptWatch>([
     ...Object.keys(state.ladderNudges ?? {}).map(id => [id, { phase: 'intended' as const }] as const),
     ...Object.entries(state.interrupted ?? {}).map(
       ([id, entry]) =>

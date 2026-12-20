@@ -49,6 +49,7 @@ export function livenessHost(options: LivenessHostOptions = {}) {
     ...options.ferret,
   } as never);
   const base = fakeConversation();
+  base.setEvents(FERRET, [{ kind: 'message', role: 'assistant', text: 'working', timestamp: START }]);
   const conversation =
     options.transcript === 'unreadable'
       ? {
