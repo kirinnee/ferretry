@@ -208,6 +208,7 @@ describe('a list being read again', () => {
     fill(store, PUBLIC, [row('whole')]);
     expect(names(store)).toEqual(['whole']);
     store.retain([]);
+    store.retain([PUBLIC.id]);
     fill(store, PUBLIC, [row('back')]);
     expect(names(store)).toEqual(['back']);
   });
@@ -238,7 +239,7 @@ describe('a list being read again', () => {
     expect(store.sweep()).toBe(false);
     const db = handleAt(join(home, 'find-index.sqlite'));
     expect(db.query('SELECT (SELECT count(*) FROM items) AS items, (SELECT count(*) FROM lists) AS lists')).toEqual([
-      { items: 0, lists: 1 },
+      { items: 0, lists: 0 },
     ]);
   });
 });
@@ -264,5 +265,77 @@ describe('the file', () => {
   test('that fails SQLite’s own check is refused, never read', () => {
     const broken = { query: () => [{ quick_check: 'row 1 missing from index' }] } as unknown as SqliteHandle;
     expect(() => openFindStore(broken)).toThrow(FindIndexDamaged);
+  });
+});
+
+describe('review storage regressions', () => {
+  test('publishes replacement headers and rows together', () => {
+    const store = storeAt();
+    fill(store, PUBLIC, [row('old')]);
+    const generation = store.begin({ ...PUBLIC, name: 'Replacement', type: 'yours', publisher: 'private' });
+    store.add(PUBLIC.id, generation, [row('new')]);
+    expect(ask(store, { includeYours: false }).hits[0]?.list).toEqual(PUBLIC);
+    expect(ask(store, { includeYours: false }).lists[0]?.name).toBe(PUBLIC.name);
+    store.commit(PUBLIC.id, generation, READ_AT);
+    expect(names(store, { includeYours: false })).toEqual([]);
+    expect(ask(store).hits[0]?.list).toEqual({ ...PUBLIC, name: 'Replacement', type: 'yours' });
+  });
+
+  test('scopes chip limits and direct lookups inside storage', () => {
+    const store = storeAt();
+    for (let n = 0; n < 128; n += 1) fill(store, { ...MINE, id: `private-${n}` }, [row(`secret-${n}`)]);
+    fill(store, PUBLIC, [row('visible')]);
+    const hidden = ask(store).hits.find(hit => hit.list.type === 'yours')?.id as string;
+    expect(store.row(hidden, false)).toBeUndefined();
+    expect(ask(store, { includeYours: false }).lists.map(list => list.id)).toEqual([PUBLIC.id]);
+    expect(names(store, { includeYours: false, q: 'visible' })).toEqual(['visible']);
+    expect(names(store, { includeYours: false, q: 'secret', kind: 'mcp', list: 'private-0' })).toEqual([]);
+    expect(names(store, { includeYours: false, q: 'vis' })).toEqual(['visible']);
+    expect(names(store, { includeYours: false, q: 'ible' })).toEqual(['visible']);
+  });
+
+  test('a retired read cannot be reactivated or write rows after admission changed', () => {
+    const store = storeAt();
+    store.retain([PUBLIC.id]);
+    const first = store.begin(PUBLIC);
+    store.retain([]);
+    while (store.sweep());
+    expect(store.begin(PUBLIC)).toBe(0);
+    store.add(PUBLIC.id, first, [row('late')]);
+    store.commit(PUBLIC.id, first, READ_AT);
+    expect(names(store)).toEqual([]);
+    store.retain([PUBLIC.id]);
+    const second = store.begin(PUBLIC);
+    expect(second).toBeGreaterThan(first);
+    store.add(PUBLIC.id, first, [row('stale')]);
+    store.fail(PUBLIC.id, 'stale failure', first);
+    store.add(PUBLIC.id, second, [row('current')]);
+    store.commit(PUBLIC.id, second, READ_AT);
+    expect(names(store)).toEqual(['current']);
+  });
+
+  test('50 refreshes reclaim retired headers and rows and reuse the same file pages', () => {
+    const db = handleAt(join(home, 'bounded.sqlite'));
+    const store = openFindStore(db);
+    const pages = () => db.query<{ page_count: number }>('PRAGMA page_count')[0]?.page_count;
+    let warmed: number | undefined;
+    for (let n = 0; n < 50; n += 1) {
+      const id = `list-${String(n).padStart(3, '0')}`;
+      store.retain([id]);
+      fill(
+        store,
+        { ...PUBLIC, id },
+        Array.from({ length: 100 }, (_, i) => row(`row-${i}`)),
+      );
+      while (store.sweep());
+      expect(db.query('SELECT (SELECT count(*) FROM items) AS items, (SELECT count(*) FROM lists) AS lists')).toEqual([
+        { items: 100, lists: 1 },
+      ]);
+      if (n === 9) warmed = pages();
+    }
+    expect(pages()).toBe(warmed);
+    store.retain([]);
+    while (store.sweep());
+    expect(db.query('SELECT count(*) AS lists FROM lists')).toEqual([{ lists: 0 }]);
   });
 });

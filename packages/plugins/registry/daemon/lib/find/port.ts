@@ -6,6 +6,7 @@ import type { RegistryFindEntry, RegistryFindListType } from '../../../contract/
 
 export interface FindListHead {
   readonly id: string;
+  readonly source?: string;
   readonly name: string;
   readonly type: RegistryFindListType;
   /** The daemon that signed a registry's items. A public list has none. */
@@ -41,6 +42,8 @@ export interface FindPosition {
 }
 
 export interface FindSearch {
+  /** Active hook identities, re-applied on every query. Absent only for direct storage callers. */
+  readonly sources?: readonly string[];
   /** Folded and cleaned; empty lists everything. */
   readonly q: string;
   readonly kind?: RegistryFindEntry['kind'];
@@ -88,19 +91,19 @@ type FindResult =
 
 export interface FindStore {
   search(search: FindSearch): FindResult;
-  row(id: string): FindRowFound | undefined;
+  row(id: string, includeYours?: boolean, sources?: readonly string[]): FindRowFound | undefined;
   /** Starts a new copy of a list beside the one being searched; answers its number. */
   begin(list: FindListHead): number;
   add(list: string, generation: number, rows: readonly FindIndexRow[]): void;
   /** The new copy replaces the old one. */
   commit(list: string, generation: number, readAt: string, note?: string): void;
   /** The new copy is dropped; the old one stays. */
-  fail(list: string, note: string): void;
+  fail(list: string, note: string, generation?: number): void;
   /** Lists not named here are gone, rows and all. */
-  retain(lists: readonly string[]): void;
+  retain(lists: readonly string[], ownKnown?: boolean): void;
   setInstalled(facts: readonly FindInstalledFact[]): void;
   /** A full pass has finished. */
-  built(): void;
+  built(includeYours?: boolean): void;
   /** Deletes one bounded batch of replaced rows; `true` while more remain. */
   sweep(): boolean;
 }

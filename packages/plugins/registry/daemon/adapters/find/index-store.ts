@@ -36,10 +36,10 @@ const SCHEMA = [
   'CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT NOT NULL)',
   `CREATE TABLE IF NOT EXISTS lists (id TEXT PRIMARY KEY, name TEXT NOT NULL, type TEXT NOT NULL,
      live INTEGER NOT NULL DEFAULT 0, next INTEGER NOT NULL DEFAULT 0, pending INTEGER NOT NULL DEFAULT 0, gone INTEGER NOT NULL DEFAULT 0,
-     failed INTEGER NOT NULL DEFAULT 0, read_at TEXT, note TEXT, publisher TEXT)`,
+     failed INTEGER NOT NULL DEFAULT 0, read_at TEXT, note TEXT, publisher TEXT, display_id TEXT NOT NULL, pending_name TEXT, pending_type TEXT, pending_publisher TEXT)`,
   `CREATE TABLE IF NOT EXISTS items (list_id TEXT NOT NULL, generation INTEGER NOT NULL, item_id TEXT NOT NULL,
      kind TEXT NOT NULL, name TEXT NOT NULL, name_fold TEXT NOT NULL, sort TEXT NOT NULL, summary TEXT,
-     haystack TEXT NOT NULL, version TEXT, screens INTEGER NOT NULL, match TEXT NOT NULL, key TEXT NOT NULL)`,
+     haystack TEXT NOT NULL, version TEXT, screens INTEGER NOT NULL, match TEXT NOT NULL, key TEXT NOT NULL, private INTEGER NOT NULL)`,
   'CREATE UNIQUE INDEX IF NOT EXISTS items_list ON items (list_id, generation, item_id)',
   'CREATE INDEX IF NOT EXISTS items_list_sort ON items (list_id, generation, sort, item_id)',
   'CREATE INDEX IF NOT EXISTS items_sort ON items (sort, item_id)',
@@ -47,6 +47,9 @@ const SCHEMA = [
   'CREATE INDEX IF NOT EXISTS items_name ON items (name_fold)',
   'CREATE INDEX IF NOT EXISTS items_match ON items (match)',
   'CREATE INDEX IF NOT EXISTS items_id ON items (item_id)',
+  'CREATE INDEX IF NOT EXISTS items_public_sort ON items (sort, item_id) WHERE private = 0',
+  'CREATE INDEX IF NOT EXISTS items_public_name ON items (name_fold) WHERE private = 0',
+  'CREATE TABLE IF NOT EXISTS admitted (id TEXT PRIMARY KEY) WITHOUT ROWID',
   'CREATE TABLE IF NOT EXISTS installed (match TEXT PRIMARY KEY, version TEXT NOT NULL) WITHOUT ROWID',
 ];
 
@@ -133,14 +136,11 @@ export function openFindStore(db: SqliteHandle): FindStore {
       where.sql.push(sql);
       where.params.push(...params);
     };
-    if (!search.includeYours) add("l.type <> 'yours'");
+    if (!search.includeYours) add("i.private = 0 AND l.type <> 'yours'");
+    if (search.sources !== undefined)
+      add("(l.type <> 'public' OR l.id IN (SELECT value FROM json_each(?)))", JSON.stringify(search.sources));
     if (search.kind !== undefined) add(`${hold}i.kind = ?`, search.kind);
-    if (search.list !== undefined)
-      add(
-        `${hold}i.list_id = ? AND ${hold}i.generation = (SELECT live FROM lists WHERE id = ?)`,
-        search.list,
-        search.list,
-      );
+    if (search.list !== undefined) add('l.display_id = ?', search.list);
     if (after !== undefined) add('(i.sort, i.item_id) > (?, ?)', after.sort, after.id);
     return where;
   };
@@ -178,11 +178,13 @@ export function openFindStore(db: SqliteHandle): FindStore {
     const from =
       group === 0
         ? 'installed n CROSS JOIN items i INDEXED BY items_match ON i.match = n.match'
-        : `items i${scan ? '' : ` INDEXED BY ${index}`}`;
+        : !search.includeYours
+          ? `items i INDEXED BY ${q !== '' && tier === TIERS.exact ? 'items_public_name' : 'items_public_sort'}`
+          : `items i${scan ? '' : ` INDEXED BY ${index}`}`;
     if (group === 1) where.sql.push('NOT EXISTS (SELECT 1 FROM installed n WHERE n.match = i.match)');
     const order = group === 0 || scan ? '+i.sort, +i.item_id' : 'i.sort, i.item_id';
     return db.query<ItemRecord>(
-      `SELECT i.item_id, i.kind, i.name, i.summary, i.version, i.screens, i.sort, i.list_id,
+      `SELECT i.item_id, i.kind, i.name, i.summary, i.version, i.screens, i.sort, l.display_id AS list_id,
               l.name AS list_name, l.type AS list_type, ${group === 0 ? 'n.version' : 'NULL'} AS installed_version
          FROM ${from} CROSS JOIN lists l ON l.id = i.list_id AND l.live = i.generation
         WHERE ${where.sql.join(' AND ')}
@@ -191,11 +193,19 @@ export function openFindStore(db: SqliteHandle): FindStore {
     );
   };
 
-  const lists = (): readonly FindStoredList[] =>
+  const lists = (includeYours: boolean, sources?: readonly string[]): readonly FindStoredList[] =>
     db
       .query<ListRecord>(
-        'SELECT id, name, type, live, failed, read_at, note FROM lists WHERE gone = 0 ORDER BY type DESC, name, id LIMIT ?',
-        [REGISTRY_FIND_MAX_LISTS],
+        `SELECT display_id AS id, name, type, live, failed, read_at, note FROM lists
+          WHERE gone = 0 AND (? OR type <> 'yours')
+            AND (? IS NULL OR type <> 'public' OR id IN (SELECT value FROM json_each(?)))
+          ORDER BY type DESC, name, id LIMIT ?`,
+        [
+          includeYours ? 1 : 0,
+          sources === undefined ? null : JSON.stringify(sources),
+          JSON.stringify(sources ?? []),
+          REGISTRY_FIND_MAX_LISTS,
+        ],
       )
       .map(row => ({
         id: row.id,
@@ -229,20 +239,26 @@ export function openFindStore(db: SqliteHandle): FindStore {
         stale: false,
         hits: hits.slice(0, search.limit),
         more: hits.length > search.limit,
-        lists: lists(),
+        lists: lists(search.includeYours, search.sources),
         epoch,
-        built: meta('built') === '1',
+        built: meta(search.includeYours ? 'built' : 'built-public') === '1',
       };
     },
 
-    row: id => {
+    row: (id, includeYours = true, sources) => {
       const row = db.query<ItemRecord & { readonly key: string; readonly publisher: string | null }>(
-        `SELECT i.item_id, i.kind, i.name, i.summary, i.version, i.screens, i.sort, i.list_id, i.key,
+        `SELECT i.item_id, i.kind, i.name, i.summary, i.version, i.screens, i.sort, l.display_id AS list_id, i.key,
                 l.name AS list_name, l.type AS list_type, l.publisher, n.version AS installed_version
            FROM items i INDEXED BY items_id CROSS JOIN lists l ON l.id = i.list_id AND l.live = i.generation
            LEFT JOIN installed n ON n.match = i.match
-          WHERE i.item_id = ? AND l.gone = 0 LIMIT 1`,
-        [id],
+          WHERE i.item_id = ? AND l.gone = 0 AND (? OR l.type <> 'yours')
+            AND (? IS NULL OR l.type <> 'public' OR l.id IN (SELECT value FROM json_each(?))) LIMIT 1`,
+        [
+          id,
+          includeYours ? 1 : 0,
+          sources === undefined ? null : JSON.stringify(sources),
+          JSON.stringify(sources ?? []),
+        ],
       )[0];
       if (row === undefined) return undefined;
       return {
@@ -254,42 +270,74 @@ export function openFindStore(db: SqliteHandle): FindStore {
 
     begin: list =>
       db.transaction(() => {
+        const id = list.source ?? list.id;
+        if (
+          meta('admission') !== undefined &&
+          db.query('SELECT id FROM admitted WHERE id = ? LIMIT 1', [id]).length === 0
+        )
+          return 0;
+        const generation = Number(meta('generation') ?? 0) + 1;
+        db.run("INSERT OR REPLACE INTO meta (k, v) VALUES ('generation', ?)", [String(generation)]);
         db.run(
-          `INSERT INTO lists (id, name, type, publisher, next, pending) VALUES (?, ?, ?, ?, 1, 1)
-           ON CONFLICT (id) DO UPDATE SET name = excluded.name, type = excluded.type, publisher = excluded.publisher,
-             gone = 0,
-             next = lists.next + 1, pending = lists.next + 1`,
-          [list.id, list.name, list.type, list.publisher ?? null],
+          `INSERT INTO lists (id, display_id, name, type, publisher, pending_name, pending_type, pending_publisher, next, pending)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT (id) DO UPDATE SET pending_name = excluded.pending_name, pending_type = excluded.pending_type,
+             pending_publisher = excluded.pending_publisher, gone = 0,
+             next = excluded.next, pending = excluded.pending`,
+          [
+            id,
+            list.id,
+            list.name,
+            list.type,
+            list.publisher ?? null,
+            list.name,
+            list.type,
+            list.publisher ?? null,
+            generation,
+            generation,
+          ],
         );
-        return db.query<{ next: number }>('SELECT next FROM lists WHERE id = ? LIMIT 1', [list.id])[0]?.next as number;
+        return generation;
       }),
 
     add: (list, generation, rows) =>
       db.transaction(() => {
-        for (const row of rows) add(list, generation, row);
+        const pending = db.query<{ type: string }>(
+          'SELECT pending_type AS type FROM lists WHERE id = ? AND pending = ? AND gone = 0 LIMIT 1',
+          [list, generation],
+        )[0];
+        if (pending !== undefined) for (const row of rows) add(list, generation, row, pending.type === 'yours');
       }),
 
     commit: (list, generation, readAt, note) => {
       // Only the newest copy may go live: one overtaken by a later `begin`, or by `retain`, changes nothing.
-      db.run('UPDATE lists SET live = ?, failed = 0, read_at = ?, note = ? WHERE id = ? AND pending = ? AND gone = 0', [
-        generation,
-        readAt,
-        note ?? null,
+      db.run(
+        `UPDATE lists SET live = ?, name = pending_name, type = pending_type, publisher = pending_publisher,
+         failed = 0, read_at = ?, note = ? WHERE id = ? AND pending = ? AND gone = 0`,
+        [generation, readAt, note ?? null, list, generation],
+      );
+    },
+
+    fail: (list, note, generation) => {
+      db.run('UPDATE lists SET failed = 1, pending = live, note = ? WHERE id = ? AND (? IS NULL OR pending = ?)', [
+        note,
         list,
-        generation,
+        generation ?? null,
+        generation ?? null,
       ]);
     },
 
-    fail: (list, note) => {
-      db.run('UPDATE lists SET failed = 1, pending = live, note = ? WHERE id = ?', [note, list]);
-    },
-
-    retain: keep => {
-      db.run(
-        'UPDATE lists SET gone = 1, live = 0, pending = 0, failed = 0 WHERE id NOT IN (SELECT value FROM json_each(?))',
-        [JSON.stringify(keep)],
-      );
-    },
+    retain: (keep, ownKnown = true) =>
+      db.transaction(() => {
+        db.run("INSERT OR REPLACE INTO meta (k, v) VALUES ('admission', '1')");
+        db.run('DELETE FROM admitted');
+        for (const id of keep.slice(0, REGISTRY_FIND_MAX_LISTS))
+          db.run('INSERT OR IGNORE INTO admitted (id) VALUES (?)', [id]);
+        db.run(
+          "UPDATE lists SET gone = 1, live = 0, pending = 0, failed = 0 WHERE (? OR type = 'public') AND id NOT IN (SELECT id FROM admitted)",
+          [ownKnown ? 1 : 0],
+        );
+      }),
 
     setInstalled: facts =>
       db.transaction(() => {
@@ -298,8 +346,8 @@ export function openFindStore(db: SqliteHandle): FindStore {
           db.run('INSERT OR REPLACE INTO installed (match, version) VALUES (?, ?)', [fact.match, fact.version]);
       }),
 
-    built: () => {
-      db.run("INSERT OR REPLACE INTO meta (k, v) VALUES ('built', '1')");
+    built: (includeYours = true) => {
+      db.run("INSERT OR REPLACE INTO meta (k, v) VALUES (?, '1')", [includeYours ? 'built' : 'built-public']);
     },
 
     sweep: () => {
@@ -309,17 +357,17 @@ export function openFindStore(db: SqliteHandle): FindStore {
              ON i.list_id = l.id AND i.generation <> l.live AND i.generation <> l.pending
             LIMIT ${SWEEP_ROWS})`,
       );
-      if (changes >= SWEEP_ROWS) return true;
-      return false;
+      db.run('DELETE FROM lists WHERE gone = 1 AND NOT EXISTS (SELECT 1 FROM items WHERE list_id = lists.id)');
+      return changes >= SWEEP_ROWS;
     },
   };
 
-  function add(list: string, generation: number, row: FindIndexRow): void {
+  function add(list: string, generation: number, row: FindIndexRow, privateList: boolean): void {
     const name = fold(row.name);
     db.run(
-      `INSERT OR REPLACE INTO items
-         (list_id, generation, item_id, kind, name, name_fold, sort, summary, haystack, version, screens, match, key)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT OR IGNORE INTO items
+         (list_id, generation, item_id, kind, name, name_fold, sort, summary, haystack, version, screens, match, key, private)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         list,
         generation,
@@ -334,6 +382,7 @@ export function openFindStore(db: SqliteHandle): FindStore {
         row.screens ? 1 : 0,
         row.match,
         row.key,
+        privateList ? 1 : 0,
       ],
     );
   }
