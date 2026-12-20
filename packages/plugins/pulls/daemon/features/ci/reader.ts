@@ -154,10 +154,18 @@ export class CiReader {
           MAX_JOBS,
           raw => {
             const job = readJob(raw);
-            return job === undefined ? undefined : { id: job.id, item: job };
+            // An attempt that is there but unreadable names no attempt, so the job cannot be placed.
+            const odd = isRecord(raw) && raw.run_attempt !== undefined && job?.runAttempt === undefined;
+            return job === undefined || odd ? undefined : { id: job.id, item: job };
           },
         );
-        return jobs.ok ? ok({ run, jobs: jobs.value }) : jobs;
+        if (!jobs.ok) return jobs;
+        // Read after the run list: a re-run that began in between hides the earlier attempts from `filter=latest`.
+        if (jobs.value.some(job => (job.runAttempt ?? 0) > run.runAttempt))
+          return err(incomplete('a re-run started while this was reading'));
+        if (filter === 'all' && jobs.value.some(job => job.runAttempt === undefined))
+          return err(incomplete('GitHub listed a job of a re-run without its attempt'));
+        return ok({ run, jobs: jobs.value });
       }),
     );
     const now = this.nowMs();

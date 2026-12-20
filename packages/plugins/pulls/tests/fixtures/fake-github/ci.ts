@@ -108,7 +108,7 @@ export function seedCi(
     readonly branch?: string;
     readonly runs: readonly ReturnType<typeof ghRun>[];
     readonly jobs?: Readonly<Record<number, readonly ReturnType<typeof ghJob>[]>>;
-    /** What `filter=all` lists for a re-run: every attempt's jobs (a job says its `run_attempt`); default, the latest jobs. */
+    /** What `filter=all` lists for a re-run: every attempt's jobs (a job says its `run_attempt`); default, the latest jobs under the listed attempt. */
     readonly allJobs?: Readonly<Record<number, readonly (ReturnType<typeof ghJob> & { run_attempt?: number })[]>>;
     readonly checks?: readonly ReturnType<typeof ghCheck>[];
   },
@@ -128,8 +128,8 @@ export function seedCi(
     github.set(`${BASE}/actions/runs/${run.id}`, run);
     const jobs = seed.jobs?.[run.id] ?? [];
     github.set(`${BASE}/actions/runs/${run.id}/jobs?filter=latest`, { total_count: jobs.length, jobs });
-    // A re-run is read with `filter=all`.
-    const all = seed.allJobs?.[run.id] ?? jobs;
+    // A re-run is read with `filter=all`, where GitHub names every job's attempt.
+    const all = seed.allJobs?.[run.id] ?? jobs.map(job => ({ ...job, run_attempt: run.run_attempt }));
     github.set(`${BASE}/actions/runs/${run.id}/jobs?filter=all`, { total_count: all.length, jobs: all });
   }
 }

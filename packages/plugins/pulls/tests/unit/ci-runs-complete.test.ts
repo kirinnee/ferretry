@@ -134,6 +134,54 @@ describe('a re-run of the same workflow run', () => {
   });
 });
 
+describe('a re-run that cannot be placed is unknown', () => {
+  const cancelled = ghJob({ id: 1002, name: 'unit', status: 'completed', conclusion: 'cancelled', start: 61, end: 62 });
+
+  test('a re-run that starts between the run list and the jobs read (listed as attempt 1, jobs of attempt 2)', async () => {
+    const github = new FakeGithub();
+    seedCi(github, { pr: 7, runs: [ghRun({ id: 100 })], jobs: { 100: [{ ...cancelled, run_attempt: 2 }] } });
+    expect(why(await (await boot(github)).ciRuns(PROJECT, REPO, { pr: 7 }))).toContain('a re-run started');
+  });
+
+  test('a third attempt that starts while a run listed as attempt 2 is read', async () => {
+    const github = new FakeGithub();
+    const passed = { ...ghJob({ id: 1001, name: 'unit', start: 3, end: 50 }), run_attempt: 1 };
+    seedCi(github, {
+      pr: 7,
+      runs: [ghRun({ id: 100, attempt: 2 })],
+      allJobs: { 100: [passed, { ...cancelled, run_attempt: 3 }] },
+    });
+    expect(why(await (await boot(github)).ciRuns(PROJECT, REPO, { pr: 7 }))).toContain('a re-run started');
+  });
+
+  test('a job of a re-run that names no attempt', async () => {
+    const github = new FakeGithub();
+    seedCi(github, { pr: 7, runs: [ghRun({ id: 100, attempt: 2 })], allJobs: { 100: [cancelled] } });
+    expect(why(await (await boot(github)).ciRuns(PROJECT, REPO, { pr: 7 }))).toContain('without its attempt');
+  });
+
+  test.each([null, 0, 'two'])(
+    'a job whose attempt is %p: unknown for the port, still shown on the runs screen',
+    async odd => {
+      const github = new FakeGithub();
+      seedCi(github, { pr: 7, runs: [ghRun({ id: 100 })], jobs: { 100: [{ ...cancelled, run_attempt: odd }] } });
+      expect(why(await (await boot(github)).ciRuns(PROJECT, REPO, { pr: 7 }))).toContain('cannot read');
+
+      const bodies = new Map<string, unknown>([
+        [`${BASE}/actions/runs?head_sha=${SHA}&per_page=30`, { workflow_runs: [ghRun({ id: 100 })] }],
+        [`${BASE}/actions/runs/100/jobs?filter=latest&per_page=100`, { jobs: [{ ...cancelled, run_attempt: odd }] }],
+        [`${BASE}/commits/${SHA}/check-runs?per_page=100`, { check_runs: [] }],
+      ]);
+      const screen = new CiReader(
+        { get: async ({ path }: { path: string }) => ok({ body: bodies.get(path), fromCache: false }) } as never,
+        () => NOW_MS,
+      );
+      const runs = await screen.runs({ project: PROJECT, account: FAKE_ACCOUNT, repo: REPO } as never, SHA);
+      expect(runs.ok ? runs.value.flatMap(run => run.jobs.map(job => job.id)) : runs.error.message).toEqual([1002]);
+    },
+  );
+});
+
 describe('an incomplete read is unknown', () => {
   const seeded = () => {
     const github = new FakeGithub();

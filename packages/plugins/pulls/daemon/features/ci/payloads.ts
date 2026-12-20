@@ -29,7 +29,8 @@ const JobPayload = z.object({
   started_at: instant,
   completed_at: instant,
   html_url: url,
-  run_attempt: z.number().int().positive().optional(),
+  // Only the complete read needs it, and judges it there: an odd value must not cost the runs screen the job.
+  run_attempt: z.number().int().positive().optional().catch(undefined),
   steps: z.array(z.unknown()).max(2000).optional(),
 });
 
