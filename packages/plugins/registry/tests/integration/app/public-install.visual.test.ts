@@ -41,6 +41,36 @@ afterAll(async () => {
   if (directory !== '') await rm(directory, { recursive: true, force: true });
 });
 
+test('the installed MCP link opens the exact stored row through the registered Settings surface, without turning it on', async () => {
+  const origin = server?.url.origin;
+  if (origin === undefined) throw new Error('The scene server did not start.');
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  try {
+    await context.route('**/*', async route =>
+      new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
+    );
+    const page = await context.newPage();
+    const errors: string[] = [];
+    page.on('pageerror', error => errors.push(error.message));
+    await page.goto(`${origin}/?case=mcp&mode=light`);
+    await page.locator('[data-registry-install]').click();
+    await page.waitForSelector('[data-public-installed]');
+    expect(await page.locator('[data-public-installed]').innerText()).toContain('Installed, switched off.');
+    await page.locator('[data-public-stored-link]').click();
+    await page.waitForURL(`${origin}/d/alpha/settings/mcp?stored=weather`);
+    const row = page.locator('[data-mcp-stored-row="weather"][data-linked]');
+    await row.waitFor({ state: 'visible' });
+    expect(await row.innerText()).toContain('From registry.modelcontextprotocol.io, not signed by a person');
+    expect(await row.getByRole('button', { name: 'Turn on…', exact: true }).count()).toBe(1);
+    expect(await page.locator('[data-mcp-stored-row="another-server"][data-linked]').count()).toBe(0);
+    expect(await row.locator('code').count()).toBe(0);
+    expect(await page.evaluate(() => sessionStorage.getItem('public-auto-activation'))).toBeNull();
+    expect(errors).toEqual([]);
+  } finally {
+    await context.close();
+  }
+}, 60_000);
+
 for (const width of [390, 1280])
   for (const mode of ['light', 'dark'] as const)
     for (const kind of ['mcp', 'update', 'skill', 'signed', 'address', 'error']) {

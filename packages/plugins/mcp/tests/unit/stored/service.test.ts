@@ -55,6 +55,7 @@ describe('the stored server list', () => {
     const installed: McpItem = {
       ...WEB,
       installedFrom: {
+        source: 'registry',
         publisher: 'p',
         publisherName: 'Ines',
         registryId: 'r1',

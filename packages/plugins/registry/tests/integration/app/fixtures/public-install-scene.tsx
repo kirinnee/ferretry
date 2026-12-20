@@ -1,5 +1,7 @@
 /** Real public-review sheet and shipped styles; only the daemon answers are scripted. */
 import { createRoot } from 'react-dom/client';
+import { Suspense, type ComponentType } from 'react';
+import type { PluginClient } from '@ferretry/kernel/manifest';
 import { DaemonCallError } from '@ferretry/app';
 import {
   PublicInstallSheet,
@@ -9,6 +11,7 @@ import { daemonConnection } from '../../../../app/lib/machine.ts';
 import { RegistryInstallPreviewSchema, RegistryInstalledSchema } from '../../../../contract/wire/index.ts';
 import { fakeClient } from '../../../unit/app/support/registry-client.ts';
 import { installPreview, installRecord, INSTALL_ID } from '../../../unit/app/support/registry-views.ts';
+import { registeredSettings } from '@ferretry/app/testing/settings-shell';
 
 const params = new URLSearchParams(location.search);
 const mode = params.get('mode') === 'dark' ? 'dark' : 'light';
@@ -93,8 +96,8 @@ const fake = fakeClient({
     return answer;
   },
   'POST /v1/registry-installs/project/public-preview': () => preview,
-  'POST /v1/registry-installs/machine': () =>
-    RegistryInstalledSchema.parse({
+  'POST /v1/registry-installs/machine': () => {
+    const installed = RegistryInstalledSchema.parse({
       install: {
         ...installRecord('mcp', publicOrigin.name),
         provenance: answer.provenance,
@@ -106,7 +109,10 @@ const fake = fakeClient({
           ? 'Updated. Your runtime choices for this server are unchanged.'
           : 'Installed, switched off. Turn it on for a runtime in Settings › MCP.',
       ],
-    }),
+    });
+    sessionStorage.setItem('public-installed-server', installed.install.provenance.name);
+    return installed;
+  },
 });
 const initial: PublicInstallStart = {
   locator: locator.type === 'github' ? { ...locator, ref: 'main' } : locator,
@@ -115,11 +121,72 @@ const initial: PublicInstallStart = {
 };
 const root = document.getElementById('root');
 if (root === null) throw new Error('The public review scene has no root.');
+const storedName = sessionStorage.getItem('public-installed-server');
+const mcpAnswers: Readonly<Record<string, unknown>> = {
+  'GET /v1/mcp': { servers: [], problems: [] },
+  'GET /v1/runtimes': { format: 'none', runtimes: [] },
+  'GET /v1/logins': { logins: [] },
+  'GET /v1/mcp/auth': { connections: [] },
+  'GET /v1/mcp/trust': { items: [] },
+  'GET /v1/grants': { capabilities: [{ capability: 'fleet', configure: true, configureRefusal: 'granted' }] },
+  'GET /v1/mcp/stored': {
+    servers: [
+      {
+        name: 'another-server',
+        command: 'node',
+        args: ['other.js'],
+        etag: 'b'.repeat(64),
+        env: [],
+        headers: [],
+        everywhere: false,
+        profiles: [],
+      },
+      ...(storedName === null
+        ? []
+        : [
+            {
+              name: storedName,
+              command: 'npx',
+              args: ['-y', '@example/weather@2.3.4'],
+              etag: 'a'.repeat(64),
+              env: [],
+              headers: [],
+              everywhere: false,
+              profiles: [],
+              origin: 'From registry.modelcontextprotocol.io, not signed by a person',
+            },
+          ]),
+    ],
+    profiles: ['work'],
+    runtimes: true,
+  },
+  'POST /v1/mcp/stored/:name/use': () => {
+    sessionStorage.setItem('public-auto-activation', 'attempted');
+    return { name: storedName, everywhere: true, profiles: [], held: [] };
+  },
+};
+const mcpClient: PluginClient = {
+  call: async <Answer,>(route: string): Promise<Answer> => {
+    if (!(route in mcpAnswers)) throw new Error(`Unexpected MCP scene route ${route}`);
+    const answer = mcpAnswers[route];
+    const value = typeof answer === 'function' ? (answer as () => unknown)() : answer;
+    return (await value) as Answer;
+  },
+  subscribe: () => () => {},
+};
+// Use the actual registered surface, including its ?stored= reader, after following the real link.
+const StoredSettings = registeredSettings('mcp', 'mcp', mcpClient) as ComponentType;
 createRoot(root).render(
-  <PublicInstallSheet
-    connection={daemonConnection({ daemonId: 'alpha', daemonName: 'Studio' })}
-    {...(kind === 'address' ? {} : { initial })}
-    host={{ createClient: fake.factory, projects: [{ name: 'Notes', path: '/work/notes' }], runtimes: [] }}
-    onClose={() => {}}
-  />,
+  location.pathname === '/d/alpha/settings/mcp' ? (
+    <Suspense fallback={<p>Reading stored servers…</p>}>
+      <StoredSettings />
+    </Suspense>
+  ) : (
+    <PublicInstallSheet
+      connection={daemonConnection({ daemonId: 'alpha', daemonName: 'Studio' })}
+      {...(kind === 'address' ? {} : { initial })}
+      host={{ createClient: fake.factory, projects: [{ name: 'Notes', path: '/work/notes' }], runtimes: [] }}
+      onClose={() => {}}
+    />
+  ),
 );
