@@ -536,7 +536,7 @@ test('the machine’s own Kiro sign-in starts and resumes through the real Ferre
     expect(runner.starts).toBe(2);
     const again = await host.request('POST', '/v1/ferrets', {
       headers: { 'x-fy-request-id': 'kiro-host-2' },
-      body: { runtime: 'kiro-host', folder: '/work/project', mode: 'interactive', name: 'Fern 2' },
+      body: { runtime: 'kiro-host', folder: '/work/project', mode: 'interactive', name: 'Fern-two' },
     });
     expect(again.status, again.body).not.toBe(201);
     expect(again.body).toContain('not signed in on this machine');

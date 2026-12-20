@@ -217,14 +217,15 @@ describe('the transcript is the launch’s own session in the ferret’s own hom
   test('a session.json over the cap is refused for that session alone: a resume and a new chat still find theirs', async () => {
     const w = await world();
     await w.plant('f1', 'sess_target', '2026-12-17T08:00:00.000Z', reply('t', 'target'));
+    await bind(w, f1, 'sess_target');
+    expect(await texts(w, f1)).toEqual(['target']);
+    // A new chat: an unrelated session saved since the launch whose session.json is over the cap is passed over, not waited for.
+    await bind(w, f1);
     await w.plant('f1', 'sess_huge', '2026-12-17T08:30:00.000Z', reply('h', 'huge'), 'bbbbbbbbbbbbbbbb');
     await writeFile(
       join(w.sessionDir('f1', 'sess_huge', 'bbbbbbbbbbbbbbbb'), 'session.json'),
       'x'.repeat(1024 * 1024 + 1),
     );
-    await bind(w, f1, 'sess_target');
-    expect(await texts(w, f1)).toEqual(['target']);
-    await bind(w, f1);
     await w.plant('f1', 'sess_new', '2026-12-17T09:30:00.000Z', reply('n', 'new'), 'cccccccccccccccc');
     expect(await texts(w, f1)).toEqual(['new']);
   });

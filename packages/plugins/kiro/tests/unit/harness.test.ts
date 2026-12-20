@@ -1302,19 +1302,13 @@ describe('Kiro’s conversation is bound to the launch that made it, and only a 
     await f.host.stop();
   });
 
-  test('an unrelated session whose file is refused as too large blocks neither a resume nor a new chat', async () => {
+  test('an unrelated session whose file is refused as too large does not block a resume (a new chat: the integration tier, real roots)', async () => {
     const f = await fixture({ noAcp: true });
     plant(f, 'sess_target', { session: info('sess_target', '2026-12-17T08:00:00.000Z'), messages: said('target') });
     plant(f, 'sess_huge', { session: 'x'.repeat(1024 * 1024 + 1), messages: said('huge') }, 'bbbbbbbbbbbbbbbb');
     await launched(f, 'resume', 'sess_target');
     expect(await texts(f)).toEqual(['target']);
-    const g = await fixture({ noAcp: true });
-    plant(g, 'sess_huge', { session: 'x'.repeat(1024 * 1024 + 1), messages: said('huge') }, 'bbbbbbbbbbbbbbbb');
-    await launched(g, 'start');
-    plant(g, 'sess_new', { session: info('sess_new', '2026-12-17T09:00:00.000Z'), messages: said('new') });
-    expect(await texts(g)).toEqual(['new']);
     await f.host.stop();
-    await g.host.stop();
   });
 
   test('a resume names its own session: the unrelated half-written ones around it are never read', async () => {
