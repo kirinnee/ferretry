@@ -10,6 +10,8 @@ import { ConfigInstallFiles } from '../../daemon/adapters/config-install-files.t
 import { lockedReference, MAX_CONCURRENT_BUILDS, NixPrograms } from '../../daemon/adapters/nix-programs.ts';
 import { RootShimFolders } from '../../daemon/adapters/root-shims.ts';
 import { StatePackageFiles } from '../../daemon/adapters/state-package-files.ts';
+import { StubAsksV2Store, sampleRaise } from '@ferretry/core-asks/contract/v2/testing';
+import { AsksNeeds } from '../../daemon/adapters/asks-needs.ts';
 import { ToolsRefused } from '../../daemon/lib/ports.ts';
 import { manifest, skill } from '../unit/support.ts';
 
@@ -415,5 +417,77 @@ describe('the wrapper folder: a refused place is a thrown sentence, never a writ
     await expect(new RootShimFolders(roots as never).publish('p', [{ name: 'aws', tool: 'aws' }])).rejects.toThrow(
       'the wrapper folder cannot be used (outside)',
     );
+  });
+});
+
+describe('the agenda half of a tool request', () => {
+  const project = { id: '11111111-1111-4111-8111-111111111111', name: 'ferretry', path: '/work/ferretry' };
+  const request = { project, tool: 'jq', ferret: 'f1', why: 'parse JSON', about: ['jq (jq)', 'flake github:x/jq'] };
+
+  test('raises ONE permission ask about the ferret, keyed by project and tool; a repeat while it is open is that ask', async () => {
+    const store = new StubAsksV2Store();
+    const needs = new AsksNeeds(store.view('tools'));
+    const first = await needs.raise(request);
+    expect(first).toMatchObject({ repeat: false });
+    const ask = (first as { ask: string }).ask;
+    expect(await needs.raise({ ...request, why: 'another reason' })).toEqual({ ask, repeat: true });
+    expect(store.asks.size).toBe(1);
+    const shown = await store.view('tools').show(ask as never);
+    expect(shown).toMatchObject({
+      type: 'permission',
+      about: { kind: 'ferret', ref: 'f1' },
+      from: 'f1',
+      raisedBy: 'daemon',
+      raiseKey: `tools.need:${project.id}:jq:1`,
+    });
+    expect(shown?.why).toBe('f1 says: parse JSON');
+    expect(shown?.context).toContain('- flake github:x/jq');
+  });
+
+  test('once an ask is closed the next need is a new ask in the next round; another tool or project is its own ask', async () => {
+    const store = new StubAsksV2Store();
+    const needs = new AsksNeeds(store.view('tools'));
+    const first = (await needs.raise(request)) as { ask: string };
+    await store.view('tools').close(first.ask as never, { reason: 'withdrawn' }, { requestId: 'close-1' });
+    const second = (await needs.raise(request)) as { ask: string; repeat: boolean };
+    expect(second.repeat).toBe(false);
+    expect(second.ask).not.toBe(first.ask);
+    expect((await store.view('tools').show(second.ask as never))?.raiseKey).toBe(`tools.need:${project.id}:jq:2`);
+    const other = (await needs.raise({ ...request, tool: 'aws' })) as { ask: string };
+    expect(new Set([first.ask, second.ask, other.ask]).size).toBe(3);
+  });
+
+  test('a pair that has had 25 closed asks can still raise a new one: only OPEN asks are limited', async () => {
+    const store = new StubAsksV2Store();
+    const needs = new AsksNeeds(store.view('tools'));
+    let last = '';
+    for (let n = 1; n <= 25; n += 1) {
+      const raised = (await needs.raise(request)) as { ask: string; repeat: boolean };
+      expect(raised.repeat).toBe(false);
+      await store
+        .view('tools')
+        .close(raised.ask as never, { reason: 'withdrawn' }, { requestId: `close-${String(n)}` });
+      last = raised.ask;
+    }
+    const next = (await needs.raise(request)) as { ask: string; repeat: boolean };
+    expect(next).toMatchObject({ repeat: false });
+    expect(next.ask).not.toBe(last);
+    expect((await store.view('tools').show(next.ask as never))?.raiseKey).toBe(`tools.need:${project.id}:jq:26`);
+    expect(await needs.raise(request)).toEqual({ ask: next.ask, repeat: true });
+  });
+
+  test('a ferret with too many open asks is told in the agenda’s own sentence; a failure that is not a refusal is thrown', async () => {
+    const store = new StubAsksV2Store();
+    const needs = new AsksNeeds(store.view('tools'));
+    for (let n = 0; n < 20; n += 1)
+      await store
+        .view('tools')
+        .raise(sampleRaise(n + 1, { from: 'f1', raisedBy: 'daemon' }), { requestId: `fill-${String(n)}` });
+    expect(await needs.raise(request)).toMatchObject({ refused: expect.stringContaining('most open asks') });
+    const broken = {
+      find: async () => ({ rows: [] }),
+      raise: async () => Promise.reject(new Error('down')),
+    } as unknown as ConstructorParameters<typeof AsksNeeds>[0];
+    await expect(new AsksNeeds(broken).raise(request)).rejects.toThrow('down');
   });
 });
