@@ -391,60 +391,105 @@ describe('a new ferret in an archived project', () => {
   const live = project('11111111-1111-4111-8111-111111111111', '/work/live');
   const old = project('22222222-2222-4222-8222-222222222222', '/work/old', {
     archivedAt,
+    git: { commonDirectory: '/work/old/.git' },
+    repos: [
+      {
+        path: 'api',
+        checkouts: 2,
+        checkoutPaths: ['api', 'api-2'],
+        commonDirectories: ['/main/api/.git'],
+      },
+    ],
     extraRepos: [{ path: '/elsewhere/tool', commonDirectory: '/elsewhere/tool/.git', addedAt: archivedAt }],
   });
   const projects = [live, old];
+  /** No repository anywhere: the only disk question the check asks. */
+  const nowhere = async (): Promise<string | undefined> => undefined;
+  const decide = async (input: Parameters<typeof archivedStartDecision>[1], commonOf = nowhere) =>
+    await archivedStartDecision(projects, input, commonOf);
 
-  test('is refused, with the way to unarchive', () => {
-    const decision = archivedStartDecision(projects, { folder: '/work/old/sub', by: 'owner' });
+  test('is refused, with the way to unarchive', async () => {
+    const decision = await decide({ folder: '/work/old/sub', by: 'owner' });
     expect(decision).toEqual({ allow: false, reason: archivedStartMessage(old) });
     expect(archivedStartMessage(old)).toContain('fy project unarchive "old"');
   });
 
-  test('is refused in a repository from elsewhere and where the real folder is the archived one', () => {
-    expect(archivedStartDecision(projects, { folder: '/elsewhere/tool', by: 'ferret' }).allow).toBe(false);
-    expect(archivedStartDecision(projects, { folder: '/tmp/link', realFolder: '/work/old', by: 'owner' }).allow).toBe(
+  test('is refused in a repository from elsewhere and where the real folder is the archived one', async () => {
+    expect((await decide({ folder: '/elsewhere/tool', by: 'ferret' })).allow).toBe(false);
+    expect((await decide({ folder: '/tmp/link', realFolder: '/work/old', by: 'owner' })).allow).toBe(false);
+  });
+
+  test('is refused in a checkout filed under the project’s worktree folder', async () => {
+    const group = '22222222-2222-4222-8222-222222222222';
+    const filed = `/work/old-worktrees/${group}/repo/branch`;
+    expect((await decide({ folder: filed, by: 'owner' })).allow).toBe(false);
+    expect((await decide({ folder: '/work/other-worktrees/zzz/repo/branch', by: 'owner' })).allow).toBe(true);
+  });
+
+  test('is allowed for a resume, in a live project, outside every project, and when the deepest holder is live', async () => {
+    expect((await decide({ folder: '/work/old', by: 'resume' })).allow).toBe(true);
+    expect((await decide({ folder: '/work/live/x', by: 'owner' })).allow).toBe(true);
+    expect((await decide({ folder: '/somewhere', by: 'owner' })).allow).toBe(true);
+    const around = project('33333333-3333-4333-8333-333333333333', '/work', { archivedAt });
+    expect((await archivedStartDecision([around, live], { folder: '/work/live/x', by: 'owner' }, nowhere)).allow).toBe(
+      true,
+    );
+    expect((await archivedStartDecision([around, live], { folder: '/work/else', by: 'owner' }, nowhere)).allow).toBe(
       false,
     );
   });
 
-  test('is refused in a checkout filed under the project’s worktree folder', () => {
-    const group = '22222222-2222-4222-8222-222222222222';
-    const filed = `/work/old-worktrees/${group}/repo/branch`;
-    expect(archivedStartDecision(projects, { folder: filed, by: 'owner' }).allow).toBe(false);
-    expect(
-      archivedStartDecision(projects, { folder: '/work/other-worktrees/zzz/repo/branch', by: 'owner' }).allow,
-    ).toBe(true);
+  test('is refused in a hand-made worktree of an archived project’s repository, wherever it sits', async () => {
+    // `git worktree add ~/scratch/x` of the archived project's own repository, of a clone it holds, of a work tree whose main
+    // sits elsewhere, and of a repository from elsewhere: every one shares a common directory the project owns.
+    for (const common of ['/work/old/.git', '/work/old/api-2/.git', '/main/api/.git', '/elsewhere/tool/.git']) {
+      const decision = await decide({ folder: '/home/owner/scratch/x', by: 'owner' }, async () => common);
+      expect(decision).toEqual({ allow: false, reason: archivedStartMessage(old) });
+    }
   });
 
-  test('is allowed for a resume, in a live project, outside every project, and when the deepest holder is live', () => {
-    expect(archivedStartDecision(projects, { folder: '/work/old', by: 'resume' }).allow).toBe(true);
-    expect(archivedStartDecision(projects, { folder: '/work/live/x', by: 'owner' }).allow).toBe(true);
-    expect(archivedStartDecision(projects, { folder: '/somewhere', by: 'owner' }).allow).toBe(true);
-    const around = project('33333333-3333-4333-8333-333333333333', '/work', { archivedAt });
-    expect(archivedStartDecision([around, live], { folder: '/work/live/x', by: 'owner' }).allow).toBe(true);
-    expect(archivedStartDecision([around, live], { folder: '/work/else', by: 'owner' }).allow).toBe(false);
+  test('is allowed in a worktree of a live repository or of none, and asks Git only when a project is archived', async () => {
+    expect((await decide({ folder: '/home/owner/scratch/x', by: 'owner' }, async () => '/other/.git')).allow).toBe(
+      true,
+    );
+    const asked: string[] = [];
+    const allLive = async (folder: string) =>
+      await archivedStartDecision([live], { folder, by: 'owner' }, async each => {
+        asked.push(each);
+        return '/other/.git';
+      });
+    expect((await allLive('/home/owner/scratch/x')).allow).toBe(true);
+    expect(asked).toEqual([]);
+    // A folder Git cannot read is just a folder nobody holds.
+    expect(
+      (
+        await decide({ folder: '/home/owner/scratch/y', by: 'owner' }, async () => {
+          throw new Error('git is gone');
+        })
+      ).allow,
+    ).toBe(true);
   });
 });
 
 describe('a start when the projects file cannot be read', () => {
+  const nowhere = async (): Promise<string | undefined> => undefined;
   const damaged = async (): Promise<readonly ProjectInfo[]> => {
     throw new Error('the project registry is damaged and cannot be read');
   };
 
   test('is refused with a sentence that names the file and the way out, not "failed while deciding"', async () => {
-    const decision = await startDecision(damaged, { folder: '/work/any', by: 'owner' });
+    const decision = await startDecision(damaged, { folder: '/work/any', by: 'owner' }, nowhere);
     expect(decision).toEqual({ allow: false, reason: DAMAGED_PROJECTS_START_MESSAGE });
     expect(DAMAGED_PROJECTS_START_MESSAGE).toContain('state/projects/projects.json');
     expect(DAMAGED_PROJECTS_START_MESSAGE).toContain('move the file aside');
   });
 
   test('lets a resume through without reading the file, and judges a readable one as before', async () => {
-    expect(await startDecision(damaged, { folder: '/work/any', by: 'resume' })).toEqual({ allow: true });
+    expect(await startDecision(damaged, { folder: '/work/any', by: 'resume' }, nowhere)).toEqual({ allow: true });
     const old = project('22222222-2222-4222-8222-222222222222', '/work/old', {
       archivedAt: '2026-11-07T10:00:00.000Z' as Instant,
     });
-    expect((await startDecision(async () => [old], { folder: '/work/old', by: 'owner' })).allow).toBe(false);
-    expect((await startDecision(async () => [old], { folder: '/work/else', by: 'owner' })).allow).toBe(true);
+    expect((await startDecision(async () => [old], { folder: '/work/old', by: 'owner' }, nowhere)).allow).toBe(false);
+    expect((await startDecision(async () => [old], { folder: '/work/else', by: 'owner' }, nowhere)).allow).toBe(true);
   });
 });

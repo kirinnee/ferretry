@@ -298,4 +298,32 @@ describe('the order a run read', () => {
     });
     await expect(bare.seen(ask)).resolves.toBeUndefined();
   });
+
+  it('should file a direct sign-in’s steps under that sign-in, and nothing when two sign-ins could be the one', async () => {
+    const PLAIN = 'https://plain.example';
+    const direct = {
+      ferret: 'f1',
+      identity: 'work',
+      from: 'plain.example',
+      steps: [{ origin: PLAIN, kind: 'password' as const }],
+    };
+    const one = guideOf(world(), [edge(3)]);
+
+    await one.guide.seen(direct);
+
+    expect(one.filed.map(each => [each.signIn, each.steps])).toEqual([[SI(3), [{ origin: PLAIN, kind: 'password' }]]]);
+
+    // A second password sign-in on the same site, live in the same identity: the graph names no single route, so no order is kept.
+    const base = world();
+    const twice = AccountListSchema.parse({
+      ...base,
+      accounts: base.accounts.map(each => (each.id === 'PLAIN' ? { ...each, signIns: [SI(3), SI(4)] } : each)),
+      signIns: [...base.signIns, { ...(base.signIns[2] as object), id: SI(4) }],
+    });
+    const two = guideOf(twice, [edge(3), edge(4)]);
+
+    await two.guide.seen(direct);
+
+    expect(two.filed).toEqual([]);
+  });
 });
