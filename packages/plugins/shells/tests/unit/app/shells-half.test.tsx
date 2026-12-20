@@ -45,6 +45,9 @@ const open = async (client: Fake) => {
       <Settings />
     </Suspense>,
   );
+  // Settings is loaded lazily, and on a busy machine its first import takes longer than a few turns: wait for the page.
+  const deadline = Date.now() + 10_000;
+  while (view.container.childElementCount === 0 && Date.now() < deadline) await settle();
   await settle();
   return view;
 };

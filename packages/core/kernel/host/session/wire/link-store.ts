@@ -1,9 +1,9 @@
 /**
- * The signed bytes of a link-store request (`docs/relay-protocol.md`, the catalog link store), copied byte for byte
+ * The signed bytes of a link-store request (`docs/relay-protocol.md`, the registry link store), copied byte for byte
  * from today's `packages/relay/src/lib/link-store.ts`. Only the transcript and its check live here: the daemon signs
  * through the kernel's identity signer (`signLinkStoreRequest`), and the link-store Worker verifies with the same
  * function shape, so the two cannot disagree about a signed byte. The store's wire shapes, limits and storage are
- * Catalogs'.
+ * Registry'.
  */
 
 import { z } from 'zod';

@@ -18,8 +18,8 @@ cli/src/adapters/board/fy-board-gateway.ts	board	197	fy task
 cli/src/adapters/board/fy-merge-gate-gateway.ts	board	197	fy task
 cli/src/adapters/browser/firewall-files.ts	browsers	205	fy browser
 cli/src/adapters/browser/screenshot-writer.ts	browsers	205	fy browser
-cli/src/adapters/catalog-install/fs-catalog-file-reader.ts	catalogs	214	fy catalog
-cli/src/adapters/catalog/export-file.ts	catalogs	214	fy catalog
+cli/src/adapters/registry-install/fs-catalog-file-reader.ts	registry	214	fy catalog
+cli/src/adapters/catalog/export-file.ts	registry	214	fy catalog
 cli/src/adapters/config/files.ts	kernel	218	fy daemon
 cli/src/adapters/config/stdin.ts	kernel	218	fy daemon
 cli/src/adapters/daemon/api-token.ts	kernel	218	fy daemon
@@ -136,22 +136,22 @@ cli/src/lib/browser/parse.ts	browsers	205	fy browser
 cli/src/lib/browser/render.ts	browsers	205	fy browser
 cli/src/lib/browser/request.ts	browsers	205	fy browser
 cli/src/lib/browser/types.ts	browsers	205	fy browser
-cli/src/lib/catalog-install/commands.ts	catalogs	214	fy catalog
-cli/src/lib/catalog-install/controller.ts	catalogs	214	fy catalog
-cli/src/lib/catalog-install/ports.ts	catalogs	214	fy catalog
-cli/src/lib/catalog-install/render.ts	conversation	207	fy send / fy read / fy import
-cli/src/lib/catalog-share/commands.ts	catalogs	214	fy catalog
-cli/src/lib/catalog-share/controller.ts	catalogs	214	fy catalog
-cli/src/lib/catalog-share/gateway.ts	catalogs	214	fy catalog
-cli/src/lib/catalog-share/ports.ts	catalogs	214	fy catalog
+cli/src/lib/registry-install/commands.ts	registry	214	fy catalog
+cli/src/lib/registry-install/controller.ts	registry	214	fy catalog
+cli/src/lib/registry-install/ports.ts	registry	214	fy catalog
+cli/src/lib/registry-install/render.ts	conversation	207	fy send / fy read / fy import
+cli/src/lib/catalog-share/commands.ts	registry	214	fy catalog
+cli/src/lib/catalog-share/controller.ts	registry	214	fy catalog
+cli/src/lib/catalog-share/gateway.ts	registry	214	fy catalog
+cli/src/lib/catalog-share/ports.ts	registry	214	fy catalog
 cli/src/lib/catalog-share/render.ts	conversation	207	fy send / fy read / fy import
-cli/src/lib/catalog-share/resolve.ts	catalogs	214	fy catalog
-cli/src/lib/catalog/commands.ts	catalogs	214	fy catalog
-cli/src/lib/catalog/controller.ts	catalogs	214	fy catalog
-cli/src/lib/catalog/gateway.ts	catalogs	214	fy catalog
-cli/src/lib/catalog/ports.ts	catalogs	214	fy catalog
+cli/src/lib/catalog-share/resolve.ts	registry	214	fy catalog
+cli/src/lib/catalog/commands.ts	registry	214	fy catalog
+cli/src/lib/catalog/controller.ts	registry	214	fy catalog
+cli/src/lib/catalog/gateway.ts	registry	214	fy catalog
+cli/src/lib/catalog/ports.ts	registry	214	fy catalog
 cli/src/lib/catalog/render.ts	conversation	207	fy send / fy read / fy import
-cli/src/lib/catalog/resolve.ts	catalogs	214	fy catalog
+cli/src/lib/catalog/resolve.ts	registry	214	fy catalog
 cli/src/lib/component/commands.ts	app-shell	220	~ cli shared
 cli/src/lib/component/render.ts	conversation	207	fy send / fy read / fy import
 cli/src/lib/config/commands.ts	kernel	218	fy daemon
@@ -251,9 +251,9 @@ cli/src/lib/lesson/commands.ts	lessons	212	fy lesson
 cli/src/lib/lesson/controller.ts	lessons	212	fy lesson
 cli/src/lib/lesson/ports.ts	lessons	212	fy lesson
 cli/src/lib/lesson/render.ts	conversation	207	fy send / fy read / fy import
-cli/src/lib/local-skill-install/commands.ts	catalogs	214	fy catalog
-cli/src/lib/local-skill-install/controller.ts	catalogs	214	fy catalog
-cli/src/lib/local-skill-install/ports.ts	catalogs	214	fy catalog
+cli/src/lib/local-skill-install/commands.ts	registry	214	fy catalog
+cli/src/lib/local-skill-install/controller.ts	registry	214	fy catalog
+cli/src/lib/local-skill-install/ports.ts	registry	214	fy catalog
 cli/src/lib/local-skill-install/render.ts	conversation	207	fy send / fy read / fy import
 cli/src/lib/machine/clone-command.ts	ferrets	208	fy ferret commands
 cli/src/lib/machine/clone-update.ts	ferrets	208	fy ferret commands
@@ -462,8 +462,8 @@ cli/tests/integration/board/fixtures.ts	board	197	fy task
 cli/tests/integration/board/fy-board-gateway.test.ts	board	197	fy task
 cli/tests/integration/board/fy-merge-gate-gateway.test.ts	board	197	fy task
 cli/tests/integration/browser/screenshot-writer.test.ts	browsers	205	fy browser
-cli/tests/integration/catalog-install/fs-catalog-file-reader.test.ts	catalogs	214	fy catalog
-cli/tests/integration/catalog/export-file.test.ts	catalogs	214	fy catalog
+cli/tests/integration/registry-install/fs-catalog-file-reader.test.ts	registry	214	fy catalog
+cli/tests/integration/catalog/export-file.test.ts	registry	214	fy catalog
 cli/tests/integration/config/files.test.ts	kernel	218	fy daemon
 cli/tests/integration/config/stdin.test.ts	kernel	218	fy daemon
 cli/tests/integration/daemon/api-token.test.ts	kernel	218	fy daemon
@@ -534,7 +534,7 @@ cli/tests/sit/agenda-dod.sit.test.ts	agenda+asks	196	fy agenda / fy ask
 cli/tests/sit/agenda.sit.test.ts	agenda+asks	196	fy agenda / fy ask
 cli/tests/sit/browser-stop.sit.test.ts	browsers	205	fy browser
 cli/tests/sit/card-visibility.sit.test.ts	board	197	fy task
-cli/tests/sit/catalog-install.sit.test.ts	catalogs	214	fy catalog
+cli/tests/sit/registry-install.sit.test.ts	registry	214	fy catalog
 cli/tests/sit/cli.sit.test.ts	fy-shell	221	cli remainder: router, terminal ports, registry
 cli/tests/sit/clone-update.sit.test.ts	updates	202	fy update
 cli/tests/sit/device-revoke.sit.test.ts	access	200	fy pair / fy device
@@ -595,23 +595,23 @@ cli/tests/unit/browser/parse.test.ts	browsers	205	fy browser
 cli/tests/unit/browser/proxy-test.test.ts	browsers	205	fy browser
 cli/tests/unit/browser/render.test.ts	browsers	205	fy browser
 cli/tests/unit/browser/request.test.ts	browsers	205	fy browser
-cli/tests/unit/catalog-install/commands.test.ts	catalogs	214	fy catalog
-cli/tests/unit/catalog-install/controller.test.ts	catalogs	214	fy catalog
-cli/tests/unit/catalog-install/render.test.ts	conversation	207	fy send / fy read / fy import
-cli/tests/unit/catalog-install/support.ts	catalogs	214	fy catalog
-cli/tests/unit/catalog-share/commands.test.ts	catalogs	214	fy catalog
-cli/tests/unit/catalog-share/controller.test.ts	catalogs	214	fy catalog
-cli/tests/unit/catalog-share/fixtures.ts	catalogs	214	fy catalog
-cli/tests/unit/catalog-share/gateway.test.ts	catalogs	214	fy catalog
+cli/tests/unit/registry-install/commands.test.ts	registry	214	fy catalog
+cli/tests/unit/registry-install/controller.test.ts	registry	214	fy catalog
+cli/tests/unit/registry-install/render.test.ts	conversation	207	fy send / fy read / fy import
+cli/tests/unit/registry-install/support.ts	registry	214	fy catalog
+cli/tests/unit/catalog-share/commands.test.ts	registry	214	fy catalog
+cli/tests/unit/catalog-share/controller.test.ts	registry	214	fy catalog
+cli/tests/unit/catalog-share/fixtures.ts	registry	214	fy catalog
+cli/tests/unit/catalog-share/gateway.test.ts	registry	214	fy catalog
 cli/tests/unit/catalog-share/render.test.ts	conversation	207	fy send / fy read / fy import
-cli/tests/unit/catalog-share/resolve.test.ts	catalogs	214	fy catalog
-cli/tests/unit/catalog/both-halves.test.ts	catalogs	214	fy catalog
-cli/tests/unit/catalog/commands.test.ts	catalogs	214	fy catalog
-cli/tests/unit/catalog/controller.test.ts	catalogs	214	fy catalog
-cli/tests/unit/catalog/fixtures.ts	catalogs	214	fy catalog
-cli/tests/unit/catalog/gateway.test.ts	catalogs	214	fy catalog
+cli/tests/unit/catalog-share/resolve.test.ts	registry	214	fy catalog
+cli/tests/unit/catalog/both-halves.test.ts	registry	214	fy catalog
+cli/tests/unit/catalog/commands.test.ts	registry	214	fy catalog
+cli/tests/unit/catalog/controller.test.ts	registry	214	fy catalog
+cli/tests/unit/catalog/fixtures.ts	registry	214	fy catalog
+cli/tests/unit/catalog/gateway.test.ts	registry	214	fy catalog
 cli/tests/unit/catalog/render.test.ts	conversation	207	fy send / fy read / fy import
-cli/tests/unit/catalog/resolve.test.ts	catalogs	214	fy catalog
+cli/tests/unit/catalog/resolve.test.ts	registry	214	fy catalog
 cli/tests/unit/component/commands.test.ts	app-shell	220	~ cli shared
 cli/tests/unit/config/commands.test.ts	kernel	218	fy daemon
 cli/tests/unit/config/controller.test.ts	kernel	218	fy daemon
@@ -693,10 +693,10 @@ cli/tests/unit/learning/render.test.ts	conversation	207	fy send / fy read / fy i
 cli/tests/unit/lesson/commands.test.ts	lessons	212	fy lesson
 cli/tests/unit/lesson/controller.test.ts	lessons	212	fy lesson
 cli/tests/unit/lesson/render.test.ts	conversation	207	fy send / fy read / fy import
-cli/tests/unit/local-skill-install/commands.test.ts	catalogs	214	fy catalog
-cli/tests/unit/local-skill-install/controller.test.ts	catalogs	214	fy catalog
+cli/tests/unit/local-skill-install/commands.test.ts	registry	214	fy catalog
+cli/tests/unit/local-skill-install/controller.test.ts	registry	214	fy catalog
 cli/tests/unit/local-skill-install/render.test.ts	conversation	207	fy send / fy read / fy import
-cli/tests/unit/local-skill-install/support.ts	catalogs	214	fy catalog
+cli/tests/unit/local-skill-install/support.ts	registry	214	fy catalog
 cli/tests/unit/machine/clone-command.test.ts	ferrets	208	fy ferret commands
 cli/tests/unit/machine/clone-update.test.ts	ferrets	208	fy ferret commands
 cli/tests/unit/machine/commands.test.ts	ferrets	208	fy ferret commands
@@ -964,23 +964,23 @@ daemon/src/adapters/browser/transport/socket-downstream.ts	browsers	13	browser r
 daemon/src/adapters/browser/transport/system-frame-clock.ts	browsers	13	browser runtime
 daemon/src/adapters/browser/transport/worker-client.ts	browsers	13	browser runtime
 daemon/src/adapters/budget/ports.ts	usage	116	usage
-daemon/src/adapters/catalog-installs/file-store.ts	catalogs	119	catalogs
-daemon/src/adapters/catalog-installs/prefs-file-store.ts	catalogs	119	catalogs
-daemon/src/adapters/catalog-installs/project-skill-files.ts	catalogs	119	catalogs
-daemon/src/adapters/catalog-installs/runtime-skill-assets.ts	catalogs	119	catalogs
-daemon/src/adapters/catalog-installs/skill-folder.ts	catalogs	119	catalogs
-daemon/src/adapters/catalog-links/file-link-key-vault.ts	catalogs	119	catalogs
-daemon/src/adapters/catalog-links/file-store.ts	catalogs	119	catalogs
-daemon/src/adapters/catalog-links/http-link-store-client.ts	catalogs	119	catalogs
-daemon/src/adapters/catalog-links/index.ts	catalogs	119	catalogs
-daemon/src/adapters/catalog-links/link-store-locator.ts	catalogs	119	catalogs
-daemon/src/adapters/catalog-members/file-store.ts	catalogs	119	catalogs
-daemon/src/adapters/catalog-members/index.ts	catalogs	119	catalogs
-daemon/src/adapters/catalog-members/sha256-hasher.ts	catalogs	119	catalogs
-daemon/src/adapters/catalog-members/sweep-timer.ts	catalogs	119	catalogs
-daemon/src/adapters/catalog/file-project-catalog.ts	catalogs	119	catalogs
-daemon/src/adapters/catalog/index.ts	catalogs	119	catalogs
-daemon/src/adapters/catalog/node-catalog.ts	catalogs	119	catalogs
+daemon/src/adapters/registry-installs/file-store.ts	registry	119	registry
+daemon/src/adapters/registry-installs/prefs-file-store.ts	registry	119	registry
+daemon/src/adapters/registry-installs/project-skill-files.ts	registry	119	registry
+daemon/src/adapters/registry-installs/runtime-skill-assets.ts	registry	119	registry
+daemon/src/adapters/registry-installs/skill-folder.ts	registry	119	registry
+daemon/src/adapters/catalog-links/file-link-key-vault.ts	registry	119	registry
+daemon/src/adapters/catalog-links/file-store.ts	registry	119	registry
+daemon/src/adapters/catalog-links/http-link-store-client.ts	registry	119	registry
+daemon/src/adapters/catalog-links/index.ts	registry	119	registry
+daemon/src/adapters/catalog-links/link-store-locator.ts	registry	119	registry
+daemon/src/adapters/catalog-members/file-store.ts	registry	119	registry
+daemon/src/adapters/catalog-members/index.ts	registry	119	registry
+daemon/src/adapters/catalog-members/sha256-hasher.ts	registry	119	registry
+daemon/src/adapters/catalog-members/sweep-timer.ts	registry	119	registry
+daemon/src/adapters/catalog/file-project-catalog.ts	registry	119	registry
+daemon/src/adapters/catalog/index.ts	registry	119	registry
+daemon/src/adapters/catalog/node-catalog.ts	registry	119	registry
 daemon/src/adapters/cgroups/disk-scheduler.ts	terminals	108	terminal, tmux, cgroups, processes
 daemon/src/adapters/cgroups/file-session-spawn-facts.ts	terminals	108	terminal, tmux, cgroups, processes
 daemon/src/adapters/cgroups/fleet-memory.ts	terminals	108	terminal, tmux, cgroups, processes
@@ -1035,7 +1035,7 @@ daemon/src/adapters/learning/file-store.ts	lessons	117	learning
 daemon/src/adapters/learning/index.ts	lessons	117	learning
 daemon/src/adapters/learning/lessons-ports.ts	lessons	117	learning
 daemon/src/adapters/learning/miner.ts	lessons	117	learning
-daemon/src/adapters/local-skill-installs/file-store.ts	catalogs	119	catalogs
+daemon/src/adapters/local-skill-installs/file-store.ts	registry	119	registry
 daemon/src/adapters/mcp-inventory/harness-documents.ts	mcp	120	mcp
 daemon/src/adapters/mcp-inventory/index.ts	mcp	120	mcp
 daemon/src/adapters/mcp-inventory/probe.ts	mcp	120	mcp
@@ -1220,9 +1220,9 @@ daemon/src/adapters/session/turn/index.ts	conversation	28	send/queue/turn/questi
 daemon/src/adapters/session/turn/pane-frames.ts	conversation	28	send/queue/turn/questions/transcript
 daemon/src/adapters/session/turn/storage-pane-limits.ts	conversation	28	send/queue/turn/questions/transcript
 daemon/src/adapters/session/turn/storage-turn-ports.ts	conversation	28	send/queue/turn/questions/transcript
-daemon/src/adapters/shared-catalogs/file-store.ts	catalogs	119	catalogs
-daemon/src/adapters/shared-catalogs/index.ts	catalogs	119	catalogs
-daemon/src/adapters/shared-catalogs/node-skill-folder.ts	catalogs	119	catalogs
+daemon/src/adapters/shared-catalogs/file-store.ts	registry	119	registry
+daemon/src/adapters/shared-catalogs/index.ts	registry	119	registry
+daemon/src/adapters/shared-catalogs/node-skill-folder.ts	registry	119	registry
 daemon/src/adapters/shared-drafts/file-shared-draft-repository.ts	conversation	113	conversation
 daemon/src/adapters/shared-drafts/index.ts	conversation	113	conversation
 daemon/src/adapters/sign-in-rules/file-sign-in-rules.ts	accounts	110	sign-in rules, secure copy
@@ -1538,38 +1538,38 @@ daemon/src/lib/budget/notice.ts	usage	116	usage
 daemon/src/lib/budget/service.ts	usage	116	usage
 daemon/src/lib/budget/spend-fold.ts	usage	116	usage
 daemon/src/lib/budget/state.ts	usage	116	usage
-daemon/src/lib/catalog-installs/conservative-changes.ts	catalogs	119	catalogs
-daemon/src/lib/catalog-installs/edited.ts	catalogs	119	catalogs
-daemon/src/lib/catalog-installs/on-disk-item.ts	catalogs	119	catalogs
-daemon/src/lib/catalog-installs/ports.ts	catalogs	119	catalogs
-daemon/src/lib/catalog-installs/prefs.ts	catalogs	119	catalogs
-daemon/src/lib/catalog-installs/previews.ts	catalogs	119	catalogs
-daemon/src/lib/catalog-installs/service.ts	catalogs	119	catalogs
-daemon/src/lib/catalog-installs/store.ts	catalogs	119	catalogs
-daemon/src/lib/catalog-links/document.ts	catalogs	119	catalogs
-daemon/src/lib/catalog-links/index.ts	catalogs	119	catalogs
-daemon/src/lib/catalog-links/ports.ts	catalogs	119	catalogs
-daemon/src/lib/catalog-links/refusal.ts	catalogs	119	catalogs
-daemon/src/lib/catalog-links/service.ts	catalogs	119	catalogs
-daemon/src/lib/catalog-links/store-origin.ts	catalogs	119	catalogs
-daemon/src/lib/catalog-links/usage.ts	catalogs	119	catalogs
-daemon/src/lib/catalog-members/admission.ts	catalogs	119	catalogs
-daemon/src/lib/catalog-members/document.ts	catalogs	119	catalogs
-daemon/src/lib/catalog-members/gateway.ts	catalogs	119	catalogs
-daemon/src/lib/catalog-members/index.ts	catalogs	119	catalogs
-daemon/src/lib/catalog-members/join-proof.ts	catalogs	119	catalogs
-daemon/src/lib/catalog-members/join.ts	catalogs	119	catalogs
-daemon/src/lib/catalog-members/link-target.ts	catalogs	119	catalogs
-daemon/src/lib/catalog-members/names.ts	catalogs	119	catalogs
-daemon/src/lib/catalog-members/passkeys.ts	catalogs	119	catalogs
-daemon/src/lib/catalog-members/ports.ts	catalogs	119	catalogs
-daemon/src/lib/catalog-members/prune.ts	catalogs	119	catalogs
-daemon/src/lib/catalog-members/refusal.ts	catalogs	119	catalogs
-daemon/src/lib/catalog-members/service.ts	catalogs	119	catalogs
-daemon/src/lib/catalog-members/sessions.ts	catalogs	119	catalogs
-daemon/src/lib/catalog-members/shared-routes.ts	catalogs	119	catalogs
-daemon/src/lib/catalog-members/sweep.ts	catalogs	119	catalogs
-daemon/src/lib/catalog-members/views.ts	catalogs	119	catalogs
+daemon/src/lib/registry-installs/conservative-changes.ts	registry	119	registry
+daemon/src/lib/registry-installs/edited.ts	registry	119	registry
+daemon/src/lib/registry-installs/on-disk-item.ts	registry	119	registry
+daemon/src/lib/registry-installs/ports.ts	registry	119	registry
+daemon/src/lib/registry-installs/prefs.ts	registry	119	registry
+daemon/src/lib/registry-installs/previews.ts	registry	119	registry
+daemon/src/lib/registry-installs/service.ts	registry	119	registry
+daemon/src/lib/registry-installs/store.ts	registry	119	registry
+daemon/src/lib/catalog-links/document.ts	registry	119	registry
+daemon/src/lib/catalog-links/index.ts	registry	119	registry
+daemon/src/lib/catalog-links/ports.ts	registry	119	registry
+daemon/src/lib/catalog-links/refusal.ts	registry	119	registry
+daemon/src/lib/catalog-links/service.ts	registry	119	registry
+daemon/src/lib/catalog-links/store-origin.ts	registry	119	registry
+daemon/src/lib/catalog-links/usage.ts	registry	119	registry
+daemon/src/lib/catalog-members/admission.ts	registry	119	registry
+daemon/src/lib/catalog-members/document.ts	registry	119	registry
+daemon/src/lib/catalog-members/gateway.ts	registry	119	registry
+daemon/src/lib/catalog-members/index.ts	registry	119	registry
+daemon/src/lib/catalog-members/join-proof.ts	registry	119	registry
+daemon/src/lib/catalog-members/join.ts	registry	119	registry
+daemon/src/lib/catalog-members/link-target.ts	registry	119	registry
+daemon/src/lib/catalog-members/names.ts	registry	119	registry
+daemon/src/lib/catalog-members/passkeys.ts	registry	119	registry
+daemon/src/lib/catalog-members/ports.ts	registry	119	registry
+daemon/src/lib/catalog-members/prune.ts	registry	119	registry
+daemon/src/lib/catalog-members/refusal.ts	registry	119	registry
+daemon/src/lib/catalog-members/service.ts	registry	119	registry
+daemon/src/lib/catalog-members/sessions.ts	registry	119	registry
+daemon/src/lib/catalog-members/shared-routes.ts	registry	119	registry
+daemon/src/lib/catalog-members/sweep.ts	registry	119	registry
+daemon/src/lib/catalog-members/views.ts	registry	119	registry
 daemon/src/lib/cgroups/apply.ts	terminals	108	terminal, tmux, cgroups, processes
 daemon/src/lib/cgroups/ceiling.ts	terminals	108	terminal, tmux, cgroups, processes
 daemon/src/lib/cgroups/enforcement.ts	terminals	108	terminal, tmux, cgroups, processes
@@ -1724,11 +1724,11 @@ daemon/src/lib/learning/types.ts	lessons	117	learning
 daemon/src/lib/local-models/index.ts	logins	107	fleet-login, provider-probe, models
 daemon/src/lib/local-models/ollama.ts	logins	107	fleet-login, provider-probe, models
 daemon/src/lib/local-models/service.ts	logins	107	fleet-login, provider-probe, models
-daemon/src/lib/local-skill-installs/credentials.ts	catalogs	119	catalogs
-daemon/src/lib/local-skill-installs/ports.ts	catalogs	119	catalogs
-daemon/src/lib/local-skill-installs/previews.ts	catalogs	119	catalogs
-daemon/src/lib/local-skill-installs/service.ts	catalogs	119	catalogs
-daemon/src/lib/local-skill-installs/store.ts	catalogs	119	catalogs
+daemon/src/lib/local-skill-installs/credentials.ts	registry	119	registry
+daemon/src/lib/local-skill-installs/ports.ts	registry	119	registry
+daemon/src/lib/local-skill-installs/previews.ts	registry	119	registry
+daemon/src/lib/local-skill-installs/service.ts	registry	119	registry
+daemon/src/lib/local-skill-installs/store.ts	registry	119	registry
 daemon/src/lib/mcp-inventory/check.ts	mcp	120	mcp
 daemon/src/lib/mcp-inventory/declarations.ts	mcp	120	mcp
 daemon/src/lib/mcp-inventory/folders.ts	mcp	120	mcp
@@ -1876,10 +1876,10 @@ daemon/src/lib/runtime/mounts/browser-login.ts	accounts	40	accounts mounts
 daemon/src/lib/runtime/mounts/browser-proxy.ts	browsers	50	browser mounts
 daemon/src/lib/runtime/mounts/browser.ts	browsers	50	browser mounts
 daemon/src/lib/runtime/mounts/carriers.ts	connections	44	connections mounts
-daemon/src/lib/runtime/mounts/catalog-installs.ts	catalogs	45	catalogs mounts
-daemon/src/lib/runtime/mounts/catalog-links.ts	catalogs	45	catalogs mounts
-daemon/src/lib/runtime/mounts/catalog-members.ts	catalogs	45	catalogs mounts
-daemon/src/lib/runtime/mounts/catalogs.ts	catalogs	45	catalogs mounts
+daemon/src/lib/runtime/mounts/registry-installs.ts	registry	45	catalogs mounts
+daemon/src/lib/runtime/mounts/catalog-links.ts	registry	45	catalogs mounts
+daemon/src/lib/runtime/mounts/catalog-members.ts	registry	45	catalogs mounts
+daemon/src/lib/runtime/mounts/catalogs.ts	registry	45	catalogs mounts
 daemon/src/lib/runtime/mounts/cgroups.ts	terminals	56	terminals mounts
 daemon/src/lib/runtime/mounts/config-files.ts	kernel	67	config files, mount index
 daemon/src/lib/runtime/mounts/conversation-import.ts	conversation	55	conversation mounts
@@ -1901,7 +1901,7 @@ daemon/src/lib/runtime/mounts/index.ts	kernel	67	config files, mount index
 daemon/src/lib/runtime/mounts/input-requests.ts	vault	41	vault mounts
 daemon/src/lib/runtime/mounts/learning.ts	lessons	57	lessons mount
 daemon/src/lib/runtime/mounts/legacy-tasks.ts	drop+board	7	old tasks.json mount
-daemon/src/lib/runtime/mounts/local-skill-installs.ts	catalogs	45	catalogs mounts
+daemon/src/lib/runtime/mounts/local-skill-installs.ts	registry	45	catalogs mounts
 daemon/src/lib/runtime/mounts/mcp-inventory.ts	mcp	58	mcp mounts
 daemon/src/lib/runtime/mounts/mcp-oauth.ts	mcp	58	mcp mounts
 daemon/src/lib/runtime/mounts/mcp.ts	mcp	58	mcp mounts
@@ -1947,7 +1947,7 @@ daemon/src/lib/runtime/mounts/session-runtime.ts	ferrets	53	ferrets mounts
 daemon/src/lib/runtime/mounts/session-send.ts	conversation	55	conversation mounts
 daemon/src/lib/runtime/mounts/session-signal.ts	ferrets	53	ferrets mounts
 daemon/src/lib/runtime/mounts/sessions.ts	ferrets	53	ferrets mounts
-daemon/src/lib/runtime/mounts/shared-catalogs.ts	catalogs	45	catalogs mounts
+daemon/src/lib/runtime/mounts/shared-catalogs.ts	registry	45	catalogs mounts
 daemon/src/lib/runtime/mounts/shared-drafts.ts	conversation	55	conversation mounts
 daemon/src/lib/runtime/mounts/sign-in-rules.ts	accounts	40	accounts mounts
 daemon/src/lib/runtime/mounts/speedups.ts	voice	60	voice mounts
@@ -2214,17 +2214,17 @@ daemon/src/lib/session/turn/index.ts	conversation	28	send/queue/turn/questions/t
 daemon/src/lib/session/turn/policy.ts	conversation	28	send/queue/turn/questions/transcript
 daemon/src/lib/session/turn/service.ts	conversation	28	send/queue/turn/questions/transcript
 daemon/src/lib/session/turn/usage-limit.ts	conversation	28	send/queue/turn/questions/transcript
-daemon/src/lib/shared-catalogs/document-v1.ts	catalogs	119	catalogs
-daemon/src/lib/shared-catalogs/document.ts	catalogs	119	catalogs
-daemon/src/lib/shared-catalogs/freeze.ts	catalogs	119	catalogs
-daemon/src/lib/shared-catalogs/index.ts	catalogs	119	catalogs
-daemon/src/lib/shared-catalogs/mcp-source.ts	catalogs	119	catalogs
-daemon/src/lib/shared-catalogs/migrate.ts	catalogs	119	catalogs
-daemon/src/lib/shared-catalogs/ports.ts	catalogs	119	catalogs
-daemon/src/lib/shared-catalogs/refusal.ts	catalogs	119	catalogs
-daemon/src/lib/shared-catalogs/service.ts	catalogs	119	catalogs
-daemon/src/lib/shared-catalogs/skill-source.ts	catalogs	119	catalogs
-daemon/src/lib/shared-catalogs/undo-ledger.ts	catalogs	119	catalogs
+daemon/src/lib/shared-catalogs/document-v1.ts	registry	119	registry
+daemon/src/lib/shared-catalogs/document.ts	registry	119	registry
+daemon/src/lib/shared-catalogs/freeze.ts	registry	119	registry
+daemon/src/lib/shared-catalogs/index.ts	registry	119	registry
+daemon/src/lib/shared-catalogs/mcp-source.ts	registry	119	registry
+daemon/src/lib/shared-catalogs/migrate.ts	registry	119	registry
+daemon/src/lib/shared-catalogs/ports.ts	registry	119	registry
+daemon/src/lib/shared-catalogs/refusal.ts	registry	119	registry
+daemon/src/lib/shared-catalogs/service.ts	registry	119	registry
+daemon/src/lib/shared-catalogs/skill-source.ts	registry	119	registry
+daemon/src/lib/shared-catalogs/undo-ledger.ts	registry	119	registry
 daemon/src/lib/shared-drafts/agenda-items.ts	conversation	113	conversation
 daemon/src/lib/shared-drafts/index.ts	conversation	113	conversation
 daemon/src/lib/shared-drafts/service.ts	conversation	113	conversation
@@ -2780,18 +2780,18 @@ daemon/tests/integration/browser/transport/viewer-transport.test.ts	browsers	13	
 daemon/tests/integration/browser/transport/worker-client.test.ts	browsers	13	browser runtime
 daemon/tests/integration/browser/transport/worker-loads.test.ts	browsers	13	browser runtime
 daemon/tests/integration/budget/ports.test.ts	usage	116	usage
-daemon/tests/integration/catalog-installs/file-store.test.ts	catalogs	119	catalogs
-daemon/tests/integration/catalog-installs/prefs-file-store.test.ts	catalogs	119	catalogs
-daemon/tests/integration/catalog-installs/project-skill-files.test.ts	catalogs	119	catalogs
-daemon/tests/integration/catalog-installs/runtime-skill-assets.test.ts	catalogs	119	catalogs
-daemon/tests/integration/catalog-installs/skill-folder.test.ts	catalogs	119	catalogs
-daemon/tests/integration/catalog-installs/two-daemons.test.ts	catalogs	119	catalogs
-daemon/tests/integration/catalog-links/file-store.test.ts	catalogs	119	catalogs
-daemon/tests/integration/catalog-links/http-store.test.ts	catalogs	119	catalogs
-daemon/tests/integration/catalog-members/file-store.test.ts	catalogs	119	catalogs
-daemon/tests/integration/catalog-members/sweep-timer.test.ts	catalogs	119	catalogs
-daemon/tests/integration/catalog/file-project-catalog.test.ts	catalogs	119	catalogs
-daemon/tests/integration/catalog/node-catalog.test.ts	catalogs	119	catalogs
+daemon/tests/integration/registry-installs/file-store.test.ts	registry	119	registry
+daemon/tests/integration/registry-installs/prefs-file-store.test.ts	registry	119	registry
+daemon/tests/integration/registry-installs/project-skill-files.test.ts	registry	119	registry
+daemon/tests/integration/registry-installs/runtime-skill-assets.test.ts	registry	119	registry
+daemon/tests/integration/registry-installs/skill-folder.test.ts	registry	119	registry
+daemon/tests/integration/registry-installs/two-daemons.test.ts	registry	119	registry
+daemon/tests/integration/catalog-links/file-store.test.ts	registry	119	registry
+daemon/tests/integration/catalog-links/http-store.test.ts	registry	119	registry
+daemon/tests/integration/catalog-members/file-store.test.ts	registry	119	registry
+daemon/tests/integration/catalog-members/sweep-timer.test.ts	registry	119	registry
+daemon/tests/integration/catalog/file-project-catalog.test.ts	registry	119	registry
+daemon/tests/integration/catalog/node-catalog.test.ts	registry	119	registry
 daemon/tests/integration/cgroups/adapters.test.ts	terminals	108	terminal, tmux, cgroups, processes
 daemon/tests/integration/config-files/component-source-fence.test.ts	kernel	77	kernel tests
 daemon/tests/integration/config-files/files.test.ts	kernel	77	kernel tests
@@ -2849,7 +2849,7 @@ daemon/tests/integration/learning/lessons-ports.test.ts	lessons	117	learning
 daemon/tests/integration/learning/miner.test.ts	lessons	117	learning
 daemon/tests/integration/listed-session-index.test.ts	ferrets	33	~ session storage
 daemon/tests/integration/local-models/ollama-reading.test.ts	logins	107	fleet-login, provider-probe, models
-daemon/tests/integration/local-skill-installs/file-store.test.ts	catalogs	119	catalogs
+daemon/tests/integration/local-skill-installs/file-store.test.ts	registry	119	registry
 daemon/tests/integration/mcp-inventory/harness-documents.test.ts	mcp	120	mcp
 daemon/tests/integration/mcp-inventory/probe.test.ts	mcp	120	mcp
 daemon/tests/integration/mcp-inventory/project-sign-in.test.ts	mcp	120	mcp
@@ -3009,9 +3009,9 @@ daemon/tests/integration/session/transcript/provenance-adapters.test.ts	conversa
 daemon/tests/integration/session/turn/pane-frames.test.ts	conversation	28	send/queue/turn/questions/transcript
 daemon/tests/integration/session/turn/storage-turn-ports-settled.test.ts	conversation	28	send/queue/turn/questions/transcript
 daemon/tests/integration/session/turn/storage-turn-ports.test.ts	conversation	28	send/queue/turn/questions/transcript
-daemon/tests/integration/shared-catalogs/file-store.test.ts	catalogs	119	catalogs
-daemon/tests/integration/shared-catalogs/node-skill-folder.test.ts	catalogs	119	catalogs
-daemon/tests/integration/shared-catalogs/routes-journey.test.ts	catalogs	119	catalogs
+daemon/tests/integration/shared-catalogs/file-store.test.ts	registry	119	registry
+daemon/tests/integration/shared-catalogs/node-skill-folder.test.ts	registry	119	registry
+daemon/tests/integration/shared-catalogs/routes-journey.test.ts	registry	119	registry
 daemon/tests/integration/shared-drafts/file-shared-draft-repository.test.ts	conversation	113	conversation
 daemon/tests/integration/sign-in-rules/file-sign-in-rules.test.ts	accounts	110	sign-in rules, secure copy
 daemon/tests/integration/skills/node-skill-files.test.ts	skills	121	skills
@@ -3159,7 +3159,7 @@ daemon/tests/support/agenda-versions-worker-contract.ts	asks	17	agenda versions 
 daemon/tests/support/agenda-versions-worker.ts	asks	17	agenda versions are Asks (versions/<ask>.sqlite)
 daemon/tests/support/ambient-session.ts	kernel	147	~ shared daemon test support
 daemon/tests/support/bearer-socket.ts	gate	84	route-contract / bearer test support
-daemon/tests/support/catalog-fixtures.ts	catalogs	146	catalogs support
+daemon/tests/support/catalog-fixtures.ts	registry	146	catalogs support
 daemon/tests/support/config-reading.ts	kernel	147	~ shared daemon test support
 daemon/tests/support/file-agenda-versions-contract.ts	asks	17	agenda versions are Asks (versions/<ask>.sqlite)
 daemon/tests/support/frame-envelope.ts	gate	84	route-contract / bearer test support
@@ -3395,56 +3395,56 @@ daemon/tests/unit/browser/transport/worker-protocol.test.ts	browsers	13	browser 
 daemon/tests/unit/budget/meter.test.ts	usage	116	usage
 daemon/tests/unit/budget/service.test.ts	usage	116	usage
 daemon/tests/unit/budget/state.test.ts	usage	116	usage
-daemon/tests/unit/catalog-installs/conservative-changes.test.ts	catalogs	119	catalogs
-daemon/tests/unit/catalog-installs/edited.test.ts	catalogs	119	catalogs
-daemon/tests/unit/catalog-installs/on-disk-item.test.ts	catalogs	119	catalogs
-daemon/tests/unit/catalog-installs/ports.test.ts	catalogs	119	catalogs
-daemon/tests/unit/catalog-installs/prefs.test.ts	catalogs	119	catalogs
-daemon/tests/unit/catalog-installs/previews.test.ts	catalogs	119	catalogs
-daemon/tests/unit/catalog-installs/service-hidden.test.ts	catalogs	119	catalogs
-daemon/tests/unit/catalog-installs/service-support.ts	catalogs	119	catalogs
-daemon/tests/unit/catalog-installs/service-updates.test.ts	catalogs	119	catalogs
-daemon/tests/unit/catalog-installs/service.test.ts	catalogs	119	catalogs
-daemon/tests/unit/catalog-installs/store.test.ts	catalogs	119	catalogs
-daemon/tests/unit/catalog-links/adapters.test.ts	catalogs	119	catalogs
-daemon/tests/unit/catalog-links/document.test.ts	catalogs	119	catalogs
-daemon/tests/unit/catalog-links/http-client.test.ts	catalogs	119	catalogs
-daemon/tests/unit/catalog-links/service-mint.test.ts	catalogs	119	catalogs
-daemon/tests/unit/catalog-links/service-move.test.ts	catalogs	119	catalogs
-daemon/tests/unit/catalog-links/service-state.test.ts	catalogs	119	catalogs
-daemon/tests/unit/catalog-links/support.ts	catalogs	119	catalogs
-daemon/tests/unit/catalog-links/usage.test.ts	catalogs	119	catalogs
-daemon/tests/unit/catalog-links/wire-secrets.test.ts	catalogs	119	catalogs
-daemon/tests/unit/catalog-members/adapter-file-store.test.ts	catalogs	119	catalogs
-daemon/tests/unit/catalog-members/adapter-member-placement.test.ts	catalogs	119	catalogs
-daemon/tests/unit/catalog-members/adapter-sha256-hasher.test.ts	catalogs	119	catalogs
-daemon/tests/unit/catalog-members/adapter-sweep-timer.test.ts	catalogs	119	catalogs
-daemon/tests/unit/catalog-members/admission.test.ts	catalogs	119	catalogs
-daemon/tests/unit/catalog-members/document.test.ts	catalogs	119	catalogs
-daemon/tests/unit/catalog-members/gateway.test.ts	catalogs	119	catalogs
-daemon/tests/unit/catalog-members/index.test.ts	catalogs	119	catalogs
-daemon/tests/unit/catalog-members/join-by-proof.test.ts	catalogs	119	catalogs
-daemon/tests/unit/catalog-members/join-proof.test.ts	catalogs	119	catalogs
-daemon/tests/unit/catalog-members/join.test.ts	catalogs	119	catalogs
-daemon/tests/unit/catalog-members/link-target.test.ts	catalogs	119	catalogs
-daemon/tests/unit/catalog-members/names.test.ts	catalogs	119	catalogs
-daemon/tests/unit/catalog-members/new-passkey-never-automatic.test.ts	catalogs	119	catalogs
-daemon/tests/unit/catalog-members/passkeys.test.ts	catalogs	119	catalogs
-daemon/tests/unit/catalog-members/prune.test.ts	catalogs	119	catalogs
-daemon/tests/unit/catalog-members/refusal.test.ts	catalogs	119	catalogs
-daemon/tests/unit/catalog-members/service-admission.test.ts	catalogs	119	catalogs
-daemon/tests/unit/catalog-members/service-members.test.ts	catalogs	119	catalogs
-daemon/tests/unit/catalog-members/service-names.test.ts	catalogs	119	catalogs
-daemon/tests/unit/catalog-members/service-new-passkey.test.ts	catalogs	119	catalogs
-daemon/tests/unit/catalog-members/service-persistence.test.ts	catalogs	119	catalogs
-daemon/tests/unit/catalog-members/service-reservations.test.ts	catalogs	119	catalogs
-daemon/tests/unit/catalog-members/service-shares.test.ts	catalogs	119	catalogs
-daemon/tests/unit/catalog-members/service-sweep.test.ts	catalogs	119	catalogs
-daemon/tests/unit/catalog-members/sessions.test.ts	catalogs	119	catalogs
-daemon/tests/unit/catalog-members/shared-routes.test.ts	catalogs	119	catalogs
-daemon/tests/unit/catalog-members/support.ts	catalogs	119	catalogs
-daemon/tests/unit/catalog-members/sweep.test.ts	catalogs	119	catalogs
-daemon/tests/unit/catalog-members/views.test.ts	catalogs	119	catalogs
+daemon/tests/unit/registry-installs/conservative-changes.test.ts	registry	119	registry
+daemon/tests/unit/registry-installs/edited.test.ts	registry	119	registry
+daemon/tests/unit/registry-installs/on-disk-item.test.ts	registry	119	registry
+daemon/tests/unit/registry-installs/ports.test.ts	registry	119	registry
+daemon/tests/unit/registry-installs/prefs.test.ts	registry	119	registry
+daemon/tests/unit/registry-installs/previews.test.ts	registry	119	registry
+daemon/tests/unit/registry-installs/service-hidden.test.ts	registry	119	registry
+daemon/tests/unit/registry-installs/service-support.ts	registry	119	registry
+daemon/tests/unit/registry-installs/service-updates.test.ts	registry	119	registry
+daemon/tests/unit/registry-installs/service.test.ts	registry	119	registry
+daemon/tests/unit/registry-installs/store.test.ts	registry	119	registry
+daemon/tests/unit/catalog-links/adapters.test.ts	registry	119	registry
+daemon/tests/unit/catalog-links/document.test.ts	registry	119	registry
+daemon/tests/unit/catalog-links/http-client.test.ts	registry	119	registry
+daemon/tests/unit/catalog-links/service-mint.test.ts	registry	119	registry
+daemon/tests/unit/catalog-links/service-move.test.ts	registry	119	registry
+daemon/tests/unit/catalog-links/service-state.test.ts	registry	119	registry
+daemon/tests/unit/catalog-links/support.ts	registry	119	registry
+daemon/tests/unit/catalog-links/usage.test.ts	registry	119	registry
+daemon/tests/unit/catalog-links/wire-secrets.test.ts	registry	119	registry
+daemon/tests/unit/catalog-members/adapter-file-store.test.ts	registry	119	registry
+daemon/tests/unit/catalog-members/adapter-member-placement.test.ts	registry	119	registry
+daemon/tests/unit/catalog-members/adapter-sha256-hasher.test.ts	registry	119	registry
+daemon/tests/unit/catalog-members/adapter-sweep-timer.test.ts	registry	119	registry
+daemon/tests/unit/catalog-members/admission.test.ts	registry	119	registry
+daemon/tests/unit/catalog-members/document.test.ts	registry	119	registry
+daemon/tests/unit/catalog-members/gateway.test.ts	registry	119	registry
+daemon/tests/unit/catalog-members/index.test.ts	registry	119	registry
+daemon/tests/unit/catalog-members/join-by-proof.test.ts	registry	119	registry
+daemon/tests/unit/catalog-members/join-proof.test.ts	registry	119	registry
+daemon/tests/unit/catalog-members/join.test.ts	registry	119	registry
+daemon/tests/unit/catalog-members/link-target.test.ts	registry	119	registry
+daemon/tests/unit/catalog-members/names.test.ts	registry	119	registry
+daemon/tests/unit/catalog-members/new-passkey-never-automatic.test.ts	registry	119	registry
+daemon/tests/unit/catalog-members/passkeys.test.ts	registry	119	registry
+daemon/tests/unit/catalog-members/prune.test.ts	registry	119	registry
+daemon/tests/unit/catalog-members/refusal.test.ts	registry	119	registry
+daemon/tests/unit/catalog-members/service-admission.test.ts	registry	119	registry
+daemon/tests/unit/catalog-members/service-members.test.ts	registry	119	registry
+daemon/tests/unit/catalog-members/service-names.test.ts	registry	119	registry
+daemon/tests/unit/catalog-members/service-new-passkey.test.ts	registry	119	registry
+daemon/tests/unit/catalog-members/service-persistence.test.ts	registry	119	registry
+daemon/tests/unit/catalog-members/service-reservations.test.ts	registry	119	registry
+daemon/tests/unit/catalog-members/service-shares.test.ts	registry	119	registry
+daemon/tests/unit/catalog-members/service-sweep.test.ts	registry	119	registry
+daemon/tests/unit/catalog-members/sessions.test.ts	registry	119	registry
+daemon/tests/unit/catalog-members/shared-routes.test.ts	registry	119	registry
+daemon/tests/unit/catalog-members/support.ts	registry	119	registry
+daemon/tests/unit/catalog-members/sweep.test.ts	registry	119	registry
+daemon/tests/unit/catalog-members/views.test.ts	registry	119	registry
 daemon/tests/unit/cgroups/ceiling-and-units.test.ts	terminals	108	terminal, tmux, cgroups, processes
 daemon/tests/unit/cgroups/enforcement-and-view.test.ts	terminals	108	terminal, tmux, cgroups, processes
 daemon/tests/unit/cgroups/launch.test.ts	terminals	108	terminal, tmux, cgroups, processes
@@ -3581,11 +3581,11 @@ daemon/tests/unit/learning/scan.test.ts	lessons	117	learning
 daemon/tests/unit/learning/suggest.test.ts	lessons	117	learning
 daemon/tests/unit/local-models/ollama.test.ts	logins	107	fleet-login, provider-probe, models
 daemon/tests/unit/local-models/service.test.ts	logins	107	fleet-login, provider-probe, models
-daemon/tests/unit/local-skill-installs/credentials.test.ts	catalogs	119	catalogs
-daemon/tests/unit/local-skill-installs/previews.test.ts	catalogs	119	catalogs
-daemon/tests/unit/local-skill-installs/service.test.ts	catalogs	119	catalogs
-daemon/tests/unit/local-skill-installs/store.test.ts	catalogs	119	catalogs
-daemon/tests/unit/local-skill-installs/support.ts	catalogs	119	catalogs
+daemon/tests/unit/local-skill-installs/credentials.test.ts	registry	119	registry
+daemon/tests/unit/local-skill-installs/previews.test.ts	registry	119	registry
+daemon/tests/unit/local-skill-installs/service.test.ts	registry	119	registry
+daemon/tests/unit/local-skill-installs/store.test.ts	registry	119	registry
+daemon/tests/unit/local-skill-installs/support.ts	registry	119	registry
 daemon/tests/unit/mcp-inventory/check.test.ts	mcp	120	mcp
 daemon/tests/unit/mcp-inventory/declarations.test.ts	mcp	120	mcp
 daemon/tests/unit/mcp-inventory/folders.test.ts	mcp	120	mcp
@@ -3774,11 +3774,11 @@ daemon/tests/unit/runtime/mounts/board.test.ts	board	49	board mount
 daemon/tests/unit/runtime/mounts/browser-login.test.ts	accounts	40	accounts mounts
 daemon/tests/unit/runtime/mounts/browser-proxy.test.ts	browsers	50	browser mounts
 daemon/tests/unit/runtime/mounts/carriers.test.ts	connections	44	connections mounts
-daemon/tests/unit/runtime/mounts/catalog-installs.test.ts	catalogs	45	catalogs mounts
-daemon/tests/unit/runtime/mounts/catalog-links-boundary.test.ts	catalogs	45	catalogs mounts
-daemon/tests/unit/runtime/mounts/catalog-links.test.ts	catalogs	45	catalogs mounts
-daemon/tests/unit/runtime/mounts/catalog-members.test.ts	catalogs	45	catalogs mounts
-daemon/tests/unit/runtime/mounts/catalogs.test.ts	catalogs	45	catalogs mounts
+daemon/tests/unit/runtime/mounts/registry-installs.test.ts	registry	45	catalogs mounts
+daemon/tests/unit/runtime/mounts/catalog-links-boundary.test.ts	registry	45	catalogs mounts
+daemon/tests/unit/runtime/mounts/catalog-links.test.ts	registry	45	catalogs mounts
+daemon/tests/unit/runtime/mounts/catalog-members.test.ts	registry	45	catalogs mounts
+daemon/tests/unit/runtime/mounts/catalogs.test.ts	registry	45	catalogs mounts
 daemon/tests/unit/runtime/mounts/cgroups.test.ts	terminals	56	terminals mounts
 daemon/tests/unit/runtime/mounts/composed-audit-rules.ts	gate	42	gate mounts
 daemon/tests/unit/runtime/mounts/config-files.test.ts	kernel	67	config files, mount index
@@ -3797,7 +3797,7 @@ daemon/tests/unit/runtime/mounts/health.test.ts	gate	42	gate mounts
 daemon/tests/unit/runtime/mounts/input-requests.test.ts	vault	41	vault mounts
 daemon/tests/unit/runtime/mounts/learning.test.ts	lessons	57	lessons mount
 daemon/tests/unit/runtime/mounts/legacy-tasks.test.ts	drop+board	36	old tasks.json mount
-daemon/tests/unit/runtime/mounts/local-skill-installs.test.ts	catalogs	45	catalogs mounts
+daemon/tests/unit/runtime/mounts/local-skill-installs.test.ts	registry	45	catalogs mounts
 daemon/tests/unit/runtime/mounts/login-entries.test.ts	accounts	40	accounts mounts
 daemon/tests/unit/runtime/mounts/mcp-inventory.test.ts	mcp	58	mcp mounts
 daemon/tests/unit/runtime/mounts/mcp-oauth.test.ts	mcp	58	mcp mounts
@@ -3846,7 +3846,7 @@ daemon/tests/unit/runtime/mounts/session-runtime.test.ts	ferrets	53	ferrets moun
 daemon/tests/unit/runtime/mounts/session-send.test.ts	conversation	55	conversation mounts
 daemon/tests/unit/runtime/mounts/session-signal.test.ts	ferrets	53	ferrets mounts
 daemon/tests/unit/runtime/mounts/sessions.test.ts	ferrets	53	ferrets mounts
-daemon/tests/unit/runtime/mounts/shared-catalogs.test.ts	catalogs	45	catalogs mounts
+daemon/tests/unit/runtime/mounts/shared-catalogs.test.ts	registry	45	catalogs mounts
 daemon/tests/unit/runtime/mounts/shared-drafts.test.ts	conversation	55	conversation mounts
 daemon/tests/unit/runtime/mounts/sign-in-rule-routes.test.ts	accounts	40	accounts mounts
 daemon/tests/unit/runtime/mounts/speedups.test.ts	voice	60	voice mounts
@@ -4076,26 +4076,26 @@ daemon/tests/unit/session/transcript/wrapper-home.test.ts	conversation	28	send/q
 daemon/tests/unit/session/turn/policy.test.ts	conversation	28	send/queue/turn/questions/transcript
 daemon/tests/unit/session/turn/service.test.ts	conversation	28	send/queue/turn/questions/transcript
 daemon/tests/unit/session/turn/usage-limit.test.ts	conversation	28	send/queue/turn/questions/transcript
-daemon/tests/unit/shared-catalogs/current-retire.test.ts	catalogs	119	catalogs
-daemon/tests/unit/shared-catalogs/document-v1.test.ts	catalogs	119	catalogs
-daemon/tests/unit/shared-catalogs/document.test.ts	catalogs	119	catalogs
-daemon/tests/unit/shared-catalogs/freeze.test.ts	catalogs	119	catalogs
-daemon/tests/unit/shared-catalogs/golden/README.md	catalogs	119	catalogs
-daemon/tests/unit/shared-catalogs/golden/main-output.json	catalogs	119	catalogs
-daemon/tests/unit/shared-catalogs/golden/v1-state.json	catalogs	119	catalogs
-daemon/tests/unit/shared-catalogs/item-service.test.ts	catalogs	119	catalogs
-daemon/tests/unit/shared-catalogs/items-default.test.ts	catalogs	119	catalogs
-daemon/tests/unit/shared-catalogs/legacy.ts	catalogs	119	catalogs
-daemon/tests/unit/shared-catalogs/link-subject.test.ts	catalogs	119	catalogs
-daemon/tests/unit/shared-catalogs/links.test.ts	catalogs	119	catalogs
-daemon/tests/unit/shared-catalogs/mcp-source.test.ts	catalogs	119	catalogs
-daemon/tests/unit/shared-catalogs/membership.test.ts	catalogs	119	catalogs
-daemon/tests/unit/shared-catalogs/migration.test.ts	catalogs	119	catalogs
-daemon/tests/unit/shared-catalogs/quick-add.test.ts	catalogs	119	catalogs
-daemon/tests/unit/shared-catalogs/service.test.ts	catalogs	119	catalogs
-daemon/tests/unit/shared-catalogs/skill-source.test.ts	catalogs	119	catalogs
-daemon/tests/unit/shared-catalogs/support.ts	catalogs	119	catalogs
-daemon/tests/unit/shared-catalogs/undo-ledger.test.ts	catalogs	119	catalogs
+daemon/tests/unit/shared-catalogs/current-retire.test.ts	registry	119	registry
+daemon/tests/unit/shared-catalogs/document-v1.test.ts	registry	119	registry
+daemon/tests/unit/shared-catalogs/document.test.ts	registry	119	registry
+daemon/tests/unit/shared-catalogs/freeze.test.ts	registry	119	registry
+daemon/tests/unit/shared-catalogs/golden/README.md	registry	119	registry
+daemon/tests/unit/shared-catalogs/golden/main-output.json	registry	119	registry
+daemon/tests/unit/shared-catalogs/golden/v1-state.json	registry	119	registry
+daemon/tests/unit/shared-catalogs/item-service.test.ts	registry	119	registry
+daemon/tests/unit/shared-catalogs/items-default.test.ts	registry	119	registry
+daemon/tests/unit/shared-catalogs/legacy.ts	registry	119	registry
+daemon/tests/unit/shared-catalogs/link-subject.test.ts	registry	119	registry
+daemon/tests/unit/shared-catalogs/links.test.ts	registry	119	registry
+daemon/tests/unit/shared-catalogs/mcp-source.test.ts	registry	119	registry
+daemon/tests/unit/shared-catalogs/membership.test.ts	registry	119	registry
+daemon/tests/unit/shared-catalogs/migration.test.ts	registry	119	registry
+daemon/tests/unit/shared-catalogs/quick-add.test.ts	registry	119	registry
+daemon/tests/unit/shared-catalogs/service.test.ts	registry	119	registry
+daemon/tests/unit/shared-catalogs/skill-source.test.ts	registry	119	registry
+daemon/tests/unit/shared-catalogs/support.ts	registry	119	registry
+daemon/tests/unit/shared-catalogs/undo-ledger.test.ts	registry	119	registry
 daemon/tests/unit/shared-drafts/agenda-items.test.ts	conversation	113	conversation
 daemon/tests/unit/shared-drafts/service.test.ts	conversation	113	conversation
 daemon/tests/unit/shared-drafts/stream.test.ts	conversation	113	conversation
@@ -4585,10 +4585,10 @@ protocol/src/lib/browser-target.ts	browsers	165	browser wire
 protocol/src/lib/browser.ts	browsers	165	browser wire
 protocol/src/lib/canonical-json.ts	kernel	158	kernel wire
 protocol/src/lib/carriers.ts	connections	159	connections wire
-protocol/src/lib/catalog-install.ts	catalogs	171	catalogs wire
-protocol/src/lib/catalog-link.ts	catalogs	171	catalogs wire
-protocol/src/lib/catalog-member.ts	catalogs	171	catalogs wire
-protocol/src/lib/catalog.ts	catalogs	171	catalogs wire
+protocol/src/lib/registry-install.ts	registry	171	catalogs wire
+protocol/src/lib/catalog-link.ts	registry	171	catalogs wire
+protocol/src/lib/catalog-member.ts	registry	171	catalogs wire
+protocol/src/lib/catalog.ts	registry	171	catalogs wire
 protocol/src/lib/client.ts	app-shell	179	shared render/words helpers
 protocol/src/lib/common.ts	app-shell	179	shared render/words helpers
 protocol/src/lib/compact-at.ts	conversation	177	conversation wire
@@ -4630,7 +4630,7 @@ protocol/src/lib/input-request.ts	vault	155	vault wire
 protocol/src/lib/io-pressure.ts	kernel	158	kernel wire
 protocol/src/lib/learning.ts	lessons	167	lessons wire
 protocol/src/lib/limits.ts	runtimes	162	runtimes wire
-protocol/src/lib/local-skill-install.ts	catalogs	171	catalogs wire
+protocol/src/lib/local-skill-install.ts	registry	171	catalogs wire
 protocol/src/lib/login-entries.ts	accounts	154	accounts wire
 protocol/src/lib/login-recipes.ts	accounts	154	accounts wire
 protocol/src/lib/loopback-firewall.ts	kernel	158	kernel wire
@@ -4679,11 +4679,11 @@ protocol/src/lib/session-transcript.ts	conversation	177	conversation wire
 protocol/src/lib/session-transfer-edge.ts	ferrets	176	ferrets wire
 protocol/src/lib/session-transfer.ts	ferrets	176	ferrets wire
 protocol/src/lib/session.ts	ferrets	176	ferrets wire
-protocol/src/lib/shared-catalog-diff.ts	catalogs	171	catalogs wire
-protocol/src/lib/shared-catalog-link.ts	catalogs	171	catalogs wire
-protocol/src/lib/shared-catalog-owner.ts	catalogs	171	catalogs wire
-protocol/src/lib/shared-catalog-review.ts	catalogs	171	catalogs wire
-protocol/src/lib/shared-catalog.ts	catalogs	171	catalogs wire
+protocol/src/lib/shared-catalog-diff.ts	registry	171	catalogs wire
+protocol/src/lib/shared-catalog-link.ts	registry	171	catalogs wire
+protocol/src/lib/shared-catalog-owner.ts	registry	171	catalogs wire
+protocol/src/lib/shared-catalog-review.ts	registry	171	catalogs wire
+protocol/src/lib/shared-catalog.ts	registry	171	catalogs wire
 protocol/src/lib/shared-draft.ts	conversation	177	conversation wire
 protocol/src/lib/sign-in-rules.ts	accounts	154	accounts wire
 protocol/src/lib/skills-inventory.ts	skills	173	skills wire
@@ -4719,10 +4719,10 @@ protocol/tests/fixtures/login-index-v1.ts	drop+accounts	8	login index v1->v2 (S6
 protocol/tests/fork-fixtures.ts	ferrets	176	ferrets wire
 protocol/tests/integration/client-harness.ts	spine	180	protocol remainder: SDK contracts plumbing
 protocol/tests/integration/fakes.ts	spine	180	protocol remainder: SDK contracts plumbing
-protocol/tests/integration/fy-api-client-catalog-install.test.ts	catalogs	171	catalogs wire
+protocol/tests/integration/fy-api-client-registry-install.test.ts	registry	171	catalogs wire
 protocol/tests/integration/fy-api-client-fork.test.ts	conversation	177	conversation wire
 protocol/tests/integration/fy-api-client-handover.test.ts	conversation	177	conversation wire
-protocol/tests/integration/fy-api-client-local-skill-install.test.ts	catalogs	171	catalogs wire
+protocol/tests/integration/fy-api-client-local-skill-install.test.ts	registry	171	catalogs wire
 protocol/tests/integration/fy-api-client-log-page.test.ts	conversation	177	conversation wire
 protocol/tests/integration/fy-api-client-logs.test.ts	conversation	177	conversation wire
 protocol/tests/integration/fy-api-client-methods.test.ts	spine	180	protocol remainder: SDK contracts plumbing
@@ -4782,10 +4782,10 @@ protocol/tests/unit/browser-target.test.ts	browsers	165	browser wire
 protocol/tests/unit/browser.test.ts	browsers	165	browser wire
 protocol/tests/unit/canonical-json.test.ts	kernel	158	kernel wire
 protocol/tests/unit/carriers.test.ts	connections	159	connections wire
-protocol/tests/unit/catalog-install.test.ts	catalogs	171	catalogs wire
-protocol/tests/unit/catalog-link.test.ts	catalogs	171	catalogs wire
-protocol/tests/unit/catalog-member.test.ts	catalogs	171	catalogs wire
-protocol/tests/unit/catalog.test.ts	catalogs	171	catalogs wire
+protocol/tests/unit/registry-install.test.ts	registry	171	catalogs wire
+protocol/tests/unit/catalog-link.test.ts	registry	171	catalogs wire
+protocol/tests/unit/catalog-member.test.ts	registry	171	catalogs wire
+protocol/tests/unit/catalog.test.ts	registry	171	catalogs wire
 protocol/tests/unit/code-cards.test.ts	board	152	board wire
 protocol/tests/unit/common-version.test.ts	app-shell	179	shared render/words helpers
 protocol/tests/unit/compact-at.test.ts	conversation	177	conversation wire
@@ -4815,7 +4815,7 @@ protocol/tests/unit/input-request.test.ts	vault	155	vault wire
 protocol/tests/unit/io-pressure.test.ts	kernel	158	kernel wire
 protocol/tests/unit/learning.test.ts	lessons	167	lessons wire
 protocol/tests/unit/limits.test.ts	runtimes	162	runtimes wire
-protocol/tests/unit/local-skill-install.test.ts	catalogs	171	catalogs wire
+protocol/tests/unit/local-skill-install.test.ts	registry	171	catalogs wire
 protocol/tests/unit/login-entries.test.ts	accounts	154	accounts wire
 protocol/tests/unit/login-recipes.test.ts	accounts	154	accounts wire
 protocol/tests/unit/loopback-firewall.test.ts	kernel	158	kernel wire
@@ -4861,11 +4861,11 @@ protocol/tests/unit/session-service.test.ts	ferrets	176	ferrets wire
 protocol/tests/unit/session-subtree.test.ts	ferrets	176	ferrets wire
 protocol/tests/unit/session-transcript.test.ts	conversation	177	conversation wire
 protocol/tests/unit/session-transfer.test.ts	ferrets	176	ferrets wire
-protocol/tests/unit/shared-catalog-diff.test.ts	catalogs	171	catalogs wire
-protocol/tests/unit/shared-catalog-link.test.ts	catalogs	171	catalogs wire
-protocol/tests/unit/shared-catalog-owner.test.ts	catalogs	171	catalogs wire
-protocol/tests/unit/shared-catalog-review.test.ts	catalogs	171	catalogs wire
-protocol/tests/unit/shared-catalog.test.ts	catalogs	171	catalogs wire
+protocol/tests/unit/shared-catalog-diff.test.ts	registry	171	catalogs wire
+protocol/tests/unit/shared-catalog-link.test.ts	registry	171	catalogs wire
+protocol/tests/unit/shared-catalog-owner.test.ts	registry	171	catalogs wire
+protocol/tests/unit/shared-catalog-review.test.ts	registry	171	catalogs wire
+protocol/tests/unit/shared-catalog.test.ts	registry	171	catalogs wire
 protocol/tests/unit/shared-draft.test.ts	conversation	177	conversation wire
 protocol/tests/unit/sign-in-rules.test.ts	accounts	154	accounts wire
 protocol/tests/unit/skills-inventory.test.ts	skills	173	skills wire
@@ -4902,7 +4902,7 @@ pwa/harness/analytics-fixture.ts	usage	250	usage app
 pwa/harness/app-screenshot.ts	app-shell	267	pwa remainder: shell, UI primitives, router, theme, sealed client, dev harness
 pwa/harness/board-page.tsx	board	224	board app
 pwa/harness/board-screenshot.ts	board	224	board app
-pwa/harness/catalogs-versions-screenshot.tsx	catalogs	227	catalogs app
+pwa/harness/catalogs-versions-screenshot.tsx	registry	227	catalogs app
 pwa/harness/clone-review-screenshot.tsx	app-shell	267	pwa remainder: shell, UI primitives, router, theme, sealed client, dev harness
 pwa/harness/config-files-fixture.ts	kernel	262	kernel app: config files, doctor
 pwa/harness/context-tools.tsx	app-shell	267	pwa remainder: shell, UI primitives, router, theme, sealed client, dev harness
@@ -5298,32 +5298,32 @@ pwa/src/features/browser/use-session-browser.ts	browsers	226	browsers app
 pwa/src/features/browser/use-settled-busy.ts	browsers	226	browsers app
 pwa/src/features/carrier/active-carrier-card.tsx	connections	230	connections app
 pwa/src/features/carrier/carrier-preference-selector.tsx	connections	230	connections app
-pwa/src/features/catalogs/add-from-link.tsx	catalogs	227	catalogs app
-pwa/src/features/catalogs/add-to-catalog-sheet.tsx	catalogs	227	catalogs app
-pwa/src/features/catalogs/catalog-add-toast.tsx	catalogs	227	catalogs app
-pwa/src/features/catalogs/catalog-install-model.ts	catalogs	227	catalogs app
-pwa/src/features/catalogs/catalog-installs-api.ts	catalogs	227	catalogs app
-pwa/src/features/catalogs/catalog-item-row.tsx	catalogs	227	catalogs app
-pwa/src/features/catalogs/catalog-members.tsx	catalogs	227	catalogs app
-pwa/src/features/catalogs/catalog-more-menu.tsx	catalogs	227	catalogs app
-pwa/src/features/catalogs/catalog-parts.tsx	catalogs	227	catalogs app
-pwa/src/features/catalogs/catalog-review-model.ts	catalogs	227	catalogs app
-pwa/src/features/catalogs/catalog-review-view.tsx	catalogs	227	catalogs app
-pwa/src/features/catalogs/catalog-row-model.ts	catalogs	227	catalogs app
-pwa/src/features/catalogs/catalog-row-tools.tsx	catalogs	227	catalogs app
-pwa/src/features/catalogs/catalog-shares-api.ts	catalogs	227	catalogs app
-pwa/src/features/catalogs/catalog-sharing-model.ts	catalogs	227	catalogs app
-pwa/src/features/catalogs/catalogs-api.ts	catalogs	227	catalogs app
-pwa/src/features/catalogs/catalogs-model.ts	catalogs	227	catalogs app
-pwa/src/features/catalogs/catalogs-surface.tsx	catalogs	227	catalogs app
-pwa/src/features/catalogs/changes-view.tsx	catalogs	227	catalogs app
-pwa/src/features/catalogs/install-from-file-sheet.tsx	catalogs	227	catalogs app
-pwa/src/features/catalogs/local-skill-installs-api.ts	catalogs	227	catalogs app
-pwa/src/features/catalogs/publish-skills-model.ts	catalogs	227	catalogs app
-pwa/src/features/catalogs/publish-skills-sheet.tsx	catalogs	227	catalogs app
-pwa/src/features/catalogs/share-sheet.tsx	catalogs	227	catalogs app
-pwa/src/features/catalogs/versions-model.ts	catalogs	227	catalogs app
-pwa/src/features/catalogs/versions-sheet.tsx	catalogs	227	catalogs app
+pwa/src/features/catalogs/add-from-link.tsx	registry	227	catalogs app
+pwa/src/features/catalogs/add-to-catalog-sheet.tsx	registry	227	catalogs app
+pwa/src/features/catalogs/catalog-add-toast.tsx	registry	227	catalogs app
+pwa/src/features/catalogs/registry-install-model.ts	registry	227	catalogs app
+pwa/src/features/catalogs/registry-installs-api.ts	registry	227	catalogs app
+pwa/src/features/catalogs/catalog-item-row.tsx	registry	227	catalogs app
+pwa/src/features/catalogs/catalog-members.tsx	registry	227	catalogs app
+pwa/src/features/catalogs/catalog-more-menu.tsx	registry	227	catalogs app
+pwa/src/features/catalogs/catalog-parts.tsx	registry	227	catalogs app
+pwa/src/features/catalogs/catalog-review-model.ts	registry	227	catalogs app
+pwa/src/features/catalogs/catalog-review-view.tsx	registry	227	catalogs app
+pwa/src/features/catalogs/catalog-row-model.ts	registry	227	catalogs app
+pwa/src/features/catalogs/catalog-row-tools.tsx	registry	227	catalogs app
+pwa/src/features/catalogs/catalog-shares-api.ts	registry	227	catalogs app
+pwa/src/features/catalogs/catalog-sharing-model.ts	registry	227	catalogs app
+pwa/src/features/catalogs/catalogs-api.ts	registry	227	catalogs app
+pwa/src/features/catalogs/catalogs-model.ts	registry	227	catalogs app
+pwa/src/features/catalogs/catalogs-surface.tsx	registry	227	catalogs app
+pwa/src/features/catalogs/changes-view.tsx	registry	227	catalogs app
+pwa/src/features/catalogs/install-from-file-sheet.tsx	registry	227	catalogs app
+pwa/src/features/catalogs/local-skill-installs-api.ts	registry	227	catalogs app
+pwa/src/features/catalogs/publish-skills-model.ts	registry	227	catalogs app
+pwa/src/features/catalogs/publish-skills-sheet.tsx	registry	227	catalogs app
+pwa/src/features/catalogs/share-sheet.tsx	registry	227	catalogs app
+pwa/src/features/catalogs/versions-model.ts	registry	227	catalogs app
+pwa/src/features/catalogs/versions-sheet.tsx	registry	227	catalogs app
 pwa/src/features/config-files/config-files-api.ts	kernel	262	kernel app: config files, doctor
 pwa/src/features/config-files/config-files-settings.tsx	kernel	262	kernel app: config files, doctor
 pwa/src/features/connection/connection-copy.ts	connections	230	connections app
@@ -5341,11 +5341,11 @@ pwa/src/features/context-rail/machine-skills-group.tsx	conversation	243	conversa
 pwa/src/features/context-rail/machine-skills-model.ts	conversation	243	conversation app
 pwa/src/features/device-notice/devices-looked.ts	access	231	access app
 pwa/src/features/device-notice/new-device-notice.tsx	access	231	access app
-pwa/src/features/fleet/catalog-api.ts	catalogs	227	catalogs app
+pwa/src/features/fleet/catalog-api.ts	registry	227	catalogs app
 pwa/src/features/fleet/claude-login-panel.tsx	ferrets	246	ferrets app
 pwa/src/features/fleet/codex-login-panel.tsx	codex	184	codex defaults
 pwa/src/features/fleet/components/account-catalog.ts	accounts	222	accounts app
-pwa/src/features/fleet/components/catalog-ui.tsx	catalogs	227	catalogs app
+pwa/src/features/fleet/components/catalog-ui.tsx	registry	227	catalogs app
 pwa/src/features/fleet/components/component-form.tsx	ferrets	246	ferrets app
 pwa/src/features/fleet/components/component-model.ts	ferrets	246	ferrets app
 pwa/src/features/fleet/components/components-tab.tsx	ferrets	246	ferrets app
@@ -5667,22 +5667,22 @@ pwa/src/features/settings/viewport-details.tsx	app-shell	267	pwa remainder: shel
 pwa/src/features/settings/voice-cleanup-settings.tsx	voice	249	voice app + workers
 pwa/src/features/settings/voice-engine-choice.tsx	voice	249	voice app + workers
 pwa/src/features/settings/voice-picker.tsx	app-shell	267	pwa remainder: shell, UI primitives, router, theme, sealed client, dev harness
-pwa/src/features/shared/access-refused.tsx	catalogs	258	catalogs app
-pwa/src/features/shared/join-screen.tsx	catalogs	258	catalogs app
-pwa/src/features/shared/shared-api.ts	catalogs	258	catalogs app
-pwa/src/features/shared/shared-controller.ts	catalogs	258	catalogs app
-pwa/src/features/shared/shared-entry.tsx	catalogs	258	catalogs app
-pwa/src/features/shared/shared-installs.ts	catalogs	258	catalogs app
-pwa/src/features/shared/shared-item-sheet.tsx	catalogs	258	catalogs app
-pwa/src/features/shared/shared-model.ts	catalogs	258	catalogs app
-pwa/src/features/shared/shared-parts.tsx	catalogs	258	catalogs app
-pwa/src/features/shared/shared-screens-model.ts	catalogs	258	catalogs app
-pwa/src/features/shared/shared-with-me.tsx	catalogs	258	catalogs app
-pwa/src/features/shared/store-row-actions.tsx	catalogs	258	catalogs app
-pwa/src/features/shared/store-row-model.ts	catalogs	258	catalogs app
-pwa/src/features/shared/update-install-sheet.tsx	catalogs	258	catalogs app
-pwa/src/features/shared/use-clock.ts	catalogs	258	catalogs app
-pwa/src/features/sharing/sharing-page.tsx	catalogs	227	catalogs app
+pwa/src/features/shared/access-refused.tsx	registry	258	catalogs app
+pwa/src/features/shared/join-screen.tsx	registry	258	catalogs app
+pwa/src/features/shared/shared-api.ts	registry	258	catalogs app
+pwa/src/features/shared/shared-controller.ts	registry	258	catalogs app
+pwa/src/features/shared/shared-entry.tsx	registry	258	catalogs app
+pwa/src/features/shared/shared-installs.ts	registry	258	catalogs app
+pwa/src/features/shared/shared-item-sheet.tsx	registry	258	catalogs app
+pwa/src/features/shared/shared-model.ts	registry	258	catalogs app
+pwa/src/features/shared/shared-parts.tsx	registry	258	catalogs app
+pwa/src/features/shared/shared-screens-model.ts	registry	258	catalogs app
+pwa/src/features/shared/shared-with-me.tsx	registry	258	catalogs app
+pwa/src/features/shared/store-row-actions.tsx	registry	258	catalogs app
+pwa/src/features/shared/store-row-model.ts	registry	258	catalogs app
+pwa/src/features/shared/update-install-sheet.tsx	registry	258	catalogs app
+pwa/src/features/shared/use-clock.ts	registry	258	catalogs app
+pwa/src/features/sharing/sharing-page.tsx	registry	227	catalogs app
 pwa/src/features/skills/machine-skills-api.ts	skills	228	skills app
 pwa/src/features/skills/session-skills-store.ts	skills	228	skills app
 pwa/src/features/skills/skills-api.ts	skills	228	skills app
@@ -5909,7 +5909,7 @@ pwa/src/lib/card-kind.ts	board	224	board app
 pwa/src/lib/card-pull-requests.tsx	board	253	board app
 pwa/src/lib/carrier-drops.ts	connections	230	connections app
 pwa/src/lib/carrier-preference.ts	connections	230	connections app
-pwa/src/lib/catalog-link.ts	catalogs	227	catalogs app
+pwa/src/lib/catalog-link.ts	registry	227	catalogs app
 pwa/src/lib/changelog.ts	updates	232	updates app
 pwa/src/lib/chat-search.ts	conversation	243	conversation app
 pwa/src/lib/class-names.ts	app-shell	267	pwa remainder: shell, UI primitives, router, theme, sealed client, dev harness
@@ -5997,8 +5997,8 @@ pwa/src/lib/machine-order.ts	ferrets	246	ferrets app
 pwa/src/lib/machine-outage.ts	ferrets	246	ferrets app
 pwa/src/lib/machine-update-words.ts	ferrets	246	ferrets app
 pwa/src/lib/md-compose.ts	conversation	243	conversation app
-pwa/src/lib/member-client.ts	catalogs	227	catalogs app
-pwa/src/lib/member-keys.ts	catalogs	227	catalogs app
+pwa/src/lib/member-client.ts	registry	227	catalogs app
+pwa/src/lib/member-keys.ts	registry	227	catalogs app
 pwa/src/lib/message-clock.ts	conversation	243	conversation app
 pwa/src/lib/message-cursor.ts	conversation	243	conversation app
 pwa/src/lib/message-framing.ts	conversation	243	conversation app
@@ -6058,11 +6058,11 @@ pwa/src/lib/relay-compression.ts	connections	230	connections app
 pwa/src/lib/relay-join.ts	connections	230	connections app
 pwa/src/lib/relay-pairing.ts	connections	230	connections app
 pwa/src/lib/relay-session.ts	connections	230	connections app
-pwa/src/lib/release-headers.ts	catalogs	227	catalogs app
-pwa/src/lib/release-keeper.ts	catalogs	227	catalogs app
-pwa/src/lib/release-manifest.ts	catalogs	227	catalogs app
-pwa/src/lib/release-storage.ts	catalogs	227	catalogs app
-pwa/src/lib/release-verification.ts	catalogs	227	catalogs app
+pwa/src/lib/release-headers.ts	registry	227	catalogs app
+pwa/src/lib/release-keeper.ts	registry	227	catalogs app
+pwa/src/lib/release-manifest.ts	registry	227	catalogs app
+pwa/src/lib/release-storage.ts	registry	227	catalogs app
+pwa/src/lib/release-verification.ts	registry	227	catalogs app
 pwa/src/lib/remark-table-labels.ts	conversation	247	fy-render, composer, transcript helpers
 pwa/src/lib/remote-browser.ts	browsers	226	browsers app
 pwa/src/lib/reply-approval.ts	agenda+asks	223	agenda app
@@ -6092,7 +6092,7 @@ pwa/src/lib/session-screens.ts	ferrets	246	ferrets app
 pwa/src/lib/shared-draft-client.ts	conversation	243	conversation app
 pwa/src/lib/shared-draft-stream.ts	conversation	243	conversation app
 pwa/src/lib/shared-draft-sync.ts	conversation	243	conversation app
-pwa/src/lib/shared-reads.ts	catalogs	227	catalogs app
+pwa/src/lib/shared-reads.ts	registry	227	catalogs app
 pwa/src/lib/sign-in-rules.ts	accounts	222	accounts app
 pwa/src/lib/slash-commands.ts	conversation	243	conversation app
 pwa/src/lib/step-up-ceremony.ts	access	231	access app
@@ -6235,7 +6235,7 @@ pwa/src/shell/primitives.tsx	app-shell	267	pwa remainder: shell, UI primitives, 
 pwa/src/shell/pull-to-palette-region.tsx	app-shell	267	pwa remainder: shell, UI primitives, router, theme, sealed client, dev harness
 pwa/src/shell/quota-readout.tsx	usage	234	usage app
 pwa/src/shell/rc-badge.tsx	app-shell	267	pwa remainder: shell, UI primitives, router, theme, sealed client, dev harness
-pwa/src/shell/release-notice.tsx	catalogs	227	catalogs app
+pwa/src/shell/release-notice.tsx	registry	227	catalogs app
 pwa/src/shell/revive-offer.ts	updates	232	updates app
 pwa/src/shell/route-link.tsx	app-shell	267	pwa remainder: shell, UI primitives, router, theme, sealed client, dev harness
 pwa/src/shell/row-context-gesture.ts	app-shell	267	pwa remainder: shell, UI primitives, router, theme, sealed client, dev harness
@@ -6307,7 +6307,7 @@ pwa/tests/integration/features/board-phone-scroll.visual.test.ts	board	224	board
 pwa/tests/integration/features/browser-mode.visual.test.tsx	browsers	226	browsers app
 pwa/tests/integration/features/browser-proxy.visual.test.tsx	browsers	226	browsers app
 pwa/tests/integration/features/browser-tab.visual.test.tsx	browsers	226	browsers app
-pwa/tests/integration/features/catalog-review.visual.test.tsx	catalogs	227	catalogs app
+pwa/tests/integration/features/catalog-review.visual.test.tsx	registry	227	catalogs app
 pwa/tests/integration/features/connection-health.visual.test.tsx	connections	230	connections app
 pwa/tests/integration/features/machine-reorder.visual.test.ts	ferrets	246	ferrets app
 pwa/tests/integration/features/one-machine-down.visual.test.ts	app-shell	267	pwa remainder: shell, UI primitives, router, theme, sealed client, dev harness
@@ -6387,8 +6387,8 @@ pwa/tests/integration/pages/warden-page.visual.test.tsx	warden	248	warden app
 pwa/tests/integration/plus-viewer.visual.test.ts	app-shell	267	pwa remainder: shell, UI primitives, router, theme, sealed client, dev harness
 pwa/tests/integration/queue-page-older.visual.test.ts	conversation	243	conversation app
 pwa/tests/integration/relay-carrier-end-to-end.test.ts	connections	230	connections app
-pwa/tests/integration/release-signing.test.ts	catalogs	227	catalogs app
-pwa/tests/integration/release-worker.test.ts	catalogs	227	catalogs app
+pwa/tests/integration/release-signing.test.ts	registry	227	catalogs app
+pwa/tests/integration/release-worker.test.ts	registry	227	catalogs app
 pwa/tests/integration/send-handover.visual.test.ts	conversation	243	conversation app
 pwa/tests/integration/shell/nav-cache.test.ts	app-shell	267	pwa remainder: shell, UI primitives, router, theme, sealed client, dev harness
 pwa/tests/integration/shell/theme-picker-shell-scroll.test.tsx	app-shell	267	pwa remainder: shell, UI primitives, router, theme, sealed client, dev harness
@@ -6423,11 +6423,11 @@ pwa/tests/support/analytics-query-fixtures.ts	usage	250	usage app
 pwa/tests/support/analytics-rows.ts	usage	250	usage app
 pwa/tests/support/browser-pane-state.ts	browsers	226	browsers app
 pwa/tests/support/browser-recognition.ts	browsers	226	browsers app
-pwa/tests/support/catalog-add.ts	catalogs	227	catalogs app
-pwa/tests/support/catalog-client.ts	catalogs	227	catalogs app
-pwa/tests/support/catalog-files.ts	catalogs	227	catalogs app
-pwa/tests/support/catalog-sharing.ts	catalogs	227	catalogs app
-pwa/tests/support/catalog-views.ts	catalogs	227	catalogs app
+pwa/tests/support/catalog-add.ts	registry	227	catalogs app
+pwa/tests/support/catalog-client.ts	registry	227	catalogs app
+pwa/tests/support/catalog-files.ts	registry	227	catalogs app
+pwa/tests/support/catalog-sharing.ts	registry	227	catalogs app
+pwa/tests/support/catalog-views.ts	registry	227	catalogs app
 pwa/tests/support/device-keys.ts	access	231	access app
 pwa/tests/support/dom-form.ts	app-shell	267	pwa remainder: shell, UI primitives, router, theme, sealed client, dev harness
 pwa/tests/support/dom-leak-guard.ts	app-shell	267	pwa remainder: shell, UI primitives, router, theme, sealed client, dev harness
@@ -6447,7 +6447,7 @@ pwa/tests/support/local-skills.ts	skills	259	skills app
 pwa/tests/support/login-recipe-fixtures.ts	accounts	256	accounts app
 pwa/tests/support/manual-clock.ts	app-shell	267	pwa remainder: shell, UI primitives, router, theme, sealed client, dev harness
 pwa/tests/support/manual-interval.ts	app-shell	267	pwa remainder: shell, UI primitives, router, theme, sealed client, dev harness
-pwa/tests/support/member-keys.ts	catalogs	227	catalogs app
+pwa/tests/support/member-keys.ts	registry	227	catalogs app
 pwa/tests/support/pack.ts	packs	238	packs app
 pwa/tests/support/react.ts	app-shell	267	pwa remainder: shell, UI primitives, router, theme, sealed client, dev harness
 pwa/tests/support/relay.ts	connections	230	connections app
@@ -6458,7 +6458,7 @@ pwa/tests/support/session-cards.ts	ferrets	246	ferrets app
 pwa/tests/support/session-processes.ts	terminals	239	terminals app
 pwa/tests/support/sessions.ts	app-shell	267	pwa remainder: shell, UI primitives, router, theme, sealed client, dev harness
 pwa/tests/support/settle.ts	app-shell	267	pwa remainder: shell, UI primitives, router, theme, sealed client, dev harness
-pwa/tests/support/shared-screens.ts	catalogs	258	catalogs app
+pwa/tests/support/shared-screens.ts	registry	258	catalogs app
 pwa/tests/support/sign-in-rule-client.ts	accounts	222	accounts app
 pwa/tests/support/sign-in-rule-fixtures.ts	accounts	222	accounts app
 pwa/tests/support/task-plan-fixtures.ts	board	224	board app
@@ -6554,7 +6554,7 @@ pwa/tests/unit/callsign.test.ts	ferrets	246	ferrets app
 pwa/tests/unit/card-kind.test.ts	board	224	board app
 pwa/tests/unit/carrier-drops.test.ts	connections	230	connections app
 pwa/tests/unit/carrier-preference.test.ts	connections	230	connections app
-pwa/tests/unit/catalog-link.test.ts	catalogs	227	catalogs app
+pwa/tests/unit/catalog-link.test.ts	registry	227	catalogs app
 pwa/tests/unit/changelog.test.ts	updates	232	updates app
 pwa/tests/unit/chat-log-cell.test.ts	conversation	243	conversation app
 pwa/tests/unit/chat-rerender-stability.test.tsx	conversation	243	conversation app
@@ -6751,32 +6751,32 @@ pwa/tests/unit/features/browser-surface-list.test.tsx	browsers	226	browsers app
 pwa/tests/unit/features/card-kind-chip.test.tsx	agenda	265	agenda app
 pwa/tests/unit/features/card-meta-line.test.tsx	agenda	265	agenda app
 pwa/tests/unit/features/carrier/carrier-preference-selector.test.tsx	connections	230	connections app
-pwa/tests/unit/features/catalogs/add-from-link.test.tsx	catalogs	227	catalogs app
-pwa/tests/unit/features/catalogs/add-to-catalog-sheet.test.tsx	catalogs	227	catalogs app
-pwa/tests/unit/features/catalogs/catalog-install-model.test.ts	catalogs	227	catalogs app
-pwa/tests/unit/features/catalogs/catalog-item-row.test.tsx	catalogs	227	catalogs app
-pwa/tests/unit/features/catalogs/catalog-members.test.tsx	catalogs	227	catalogs app
-pwa/tests/unit/features/catalogs/catalog-quick-add.test.tsx	catalogs	227	catalogs app
-pwa/tests/unit/features/catalogs/catalog-review-model.test.ts	catalogs	227	catalogs app
-pwa/tests/unit/features/catalogs/catalog-review-view.test.tsx	catalogs	227	catalogs app
-pwa/tests/unit/features/catalogs/catalog-row-model.test.ts	catalogs	227	catalogs app
-pwa/tests/unit/features/catalogs/catalog-row-tools.test.tsx	catalogs	227	catalogs app
-pwa/tests/unit/features/catalogs/catalog-shares-api.test.ts	catalogs	227	catalogs app
-pwa/tests/unit/features/catalogs/catalog-sharing-model.test.ts	catalogs	227	catalogs app
-pwa/tests/unit/features/catalogs/catalog-sheet-cleanup.test.tsx	catalogs	227	catalogs app
-pwa/tests/unit/features/catalogs/catalogs-api.test.ts	catalogs	227	catalogs app
-pwa/tests/unit/features/catalogs/catalogs-default.test.tsx	catalogs	227	catalogs app
-pwa/tests/unit/features/catalogs/catalogs-model.test.ts	catalogs	227	catalogs app
-pwa/tests/unit/features/catalogs/catalogs-quick-add-api.test.ts	catalogs	227	catalogs app
-pwa/tests/unit/features/catalogs/catalogs-quick-add-model.test.ts	catalogs	227	catalogs app
-pwa/tests/unit/features/catalogs/catalogs-surface.test.tsx	catalogs	227	catalogs app
-pwa/tests/unit/features/catalogs/changes-view.test.tsx	catalogs	227	catalogs app
-pwa/tests/unit/features/catalogs/install-from-file-sheet.test.tsx	catalogs	227	catalogs app
-pwa/tests/unit/features/catalogs/publish-skills-model.test.ts	catalogs	227	catalogs app
-pwa/tests/unit/features/catalogs/publish-skills-sheet.test.tsx	catalogs	227	catalogs app
-pwa/tests/unit/features/catalogs/share-sheet.test.tsx	catalogs	227	catalogs app
-pwa/tests/unit/features/catalogs/versions-model.test.ts	catalogs	227	catalogs app
-pwa/tests/unit/features/catalogs/versions-sheet.test.tsx	catalogs	227	catalogs app
+pwa/tests/unit/features/catalogs/add-from-link.test.tsx	registry	227	catalogs app
+pwa/tests/unit/features/catalogs/add-to-catalog-sheet.test.tsx	registry	227	catalogs app
+pwa/tests/unit/features/catalogs/registry-install-model.test.ts	registry	227	catalogs app
+pwa/tests/unit/features/catalogs/catalog-item-row.test.tsx	registry	227	catalogs app
+pwa/tests/unit/features/catalogs/catalog-members.test.tsx	registry	227	catalogs app
+pwa/tests/unit/features/catalogs/catalog-quick-add.test.tsx	registry	227	catalogs app
+pwa/tests/unit/features/catalogs/catalog-review-model.test.ts	registry	227	catalogs app
+pwa/tests/unit/features/catalogs/catalog-review-view.test.tsx	registry	227	catalogs app
+pwa/tests/unit/features/catalogs/catalog-row-model.test.ts	registry	227	catalogs app
+pwa/tests/unit/features/catalogs/catalog-row-tools.test.tsx	registry	227	catalogs app
+pwa/tests/unit/features/catalogs/catalog-shares-api.test.ts	registry	227	catalogs app
+pwa/tests/unit/features/catalogs/catalog-sharing-model.test.ts	registry	227	catalogs app
+pwa/tests/unit/features/catalogs/catalog-sheet-cleanup.test.tsx	registry	227	catalogs app
+pwa/tests/unit/features/catalogs/catalogs-api.test.ts	registry	227	catalogs app
+pwa/tests/unit/features/catalogs/catalogs-default.test.tsx	registry	227	catalogs app
+pwa/tests/unit/features/catalogs/catalogs-model.test.ts	registry	227	catalogs app
+pwa/tests/unit/features/catalogs/catalogs-quick-add-api.test.ts	registry	227	catalogs app
+pwa/tests/unit/features/catalogs/catalogs-quick-add-model.test.ts	registry	227	catalogs app
+pwa/tests/unit/features/catalogs/catalogs-surface.test.tsx	registry	227	catalogs app
+pwa/tests/unit/features/catalogs/changes-view.test.tsx	registry	227	catalogs app
+pwa/tests/unit/features/catalogs/install-from-file-sheet.test.tsx	registry	227	catalogs app
+pwa/tests/unit/features/catalogs/publish-skills-model.test.ts	registry	227	catalogs app
+pwa/tests/unit/features/catalogs/publish-skills-sheet.test.tsx	registry	227	catalogs app
+pwa/tests/unit/features/catalogs/share-sheet.test.tsx	registry	227	catalogs app
+pwa/tests/unit/features/catalogs/versions-model.test.ts	registry	227	catalogs app
+pwa/tests/unit/features/catalogs/versions-sheet.test.tsx	registry	227	catalogs app
 pwa/tests/unit/features/chat-tasks.test.tsx	conversation	243	conversation app
 pwa/tests/unit/features/command-block.test.tsx	app-shell	267	pwa remainder: shell, UI primitives, router, theme, sealed client, dev harness
 pwa/tests/unit/features/command-syntax.test.ts	app-shell	267	pwa remainder: shell, UI primitives, router, theme, sealed client, dev harness
@@ -6803,11 +6803,11 @@ pwa/tests/unit/features/device-notice/new-device-notice.test.tsx	access	231	acce
 pwa/tests/unit/features/external-link.test.tsx	app-shell	267	pwa remainder: shell, UI primitives, router, theme, sealed client, dev harness
 pwa/tests/unit/features/first-run-entry.test.ts	onboarding	252	onboarding app
 pwa/tests/unit/features/fleet/account-support.ts	accounts	222	accounts app
-pwa/tests/unit/features/fleet/catalog-api.test.ts	catalogs	227	catalogs app
+pwa/tests/unit/features/fleet/catalog-api.test.ts	registry	227	catalogs app
 pwa/tests/unit/features/fleet/claude-login-panel.test.tsx	ferrets	246	ferrets app
 pwa/tests/unit/features/fleet/codex-login-panel.test.tsx	codex	184	codex defaults
 pwa/tests/unit/features/fleet/components/account-catalog.test.tsx	accounts	222	accounts app
-pwa/tests/unit/features/fleet/components/catalog-fixture.ts	catalogs	227	catalogs app
+pwa/tests/unit/features/fleet/components/catalog-fixture.ts	registry	227	catalogs app
 pwa/tests/unit/features/fleet/components/component-model.test.ts	ferrets	246	ferrets app
 pwa/tests/unit/features/fleet/components/components-tab.test.tsx	ferrets	246	ferrets app
 pwa/tests/unit/features/fleet/components/machine-links.test.ts	ferrets	246	ferrets app
@@ -7073,21 +7073,21 @@ pwa/tests/unit/features/settings/voice-cleanup-settings.test.tsx	voice	249	voice
 pwa/tests/unit/features/settings/voice-engine-choice.test.tsx	voice	249	voice app + workers
 pwa/tests/unit/features/setup-diagram.test.tsx	onboarding	252	onboarding app
 pwa/tests/unit/features/setup-handoff.test.ts	onboarding	252	onboarding app
-pwa/tests/unit/features/shared/join-screen.test.tsx	catalogs	258	catalogs app
-pwa/tests/unit/features/shared/shared-api.test.ts	catalogs	258	catalogs app
-pwa/tests/unit/features/shared/shared-controller.test.ts	catalogs	258	catalogs app
-pwa/tests/unit/features/shared/shared-entry.test.tsx	catalogs	258	catalogs app
-pwa/tests/unit/features/shared/shared-installs.test.ts	catalogs	258	catalogs app
-pwa/tests/unit/features/shared/shared-item-sheet.test.tsx	catalogs	258	catalogs app
-pwa/tests/unit/features/shared/shared-model.test.ts	catalogs	258	catalogs app
-pwa/tests/unit/features/shared/shared-parts.test.tsx	catalogs	258	catalogs app
-pwa/tests/unit/features/shared/shared-screens-model.test.ts	catalogs	258	catalogs app
-pwa/tests/unit/features/shared/shared-with-me.test.tsx	catalogs	258	catalogs app
-pwa/tests/unit/features/shared/store-row-actions.test.tsx	catalogs	258	catalogs app
-pwa/tests/unit/features/shared/store-row-model.test.ts	catalogs	258	catalogs app
-pwa/tests/unit/features/shared/update-install-sheet.test.tsx	catalogs	258	catalogs app
-pwa/tests/unit/features/shared/use-clock.test.tsx	catalogs	258	catalogs app
-pwa/tests/unit/features/sharing/sharing-page.test.tsx	catalogs	227	catalogs app
+pwa/tests/unit/features/shared/join-screen.test.tsx	registry	258	catalogs app
+pwa/tests/unit/features/shared/shared-api.test.ts	registry	258	catalogs app
+pwa/tests/unit/features/shared/shared-controller.test.ts	registry	258	catalogs app
+pwa/tests/unit/features/shared/shared-entry.test.tsx	registry	258	catalogs app
+pwa/tests/unit/features/shared/shared-installs.test.ts	registry	258	catalogs app
+pwa/tests/unit/features/shared/shared-item-sheet.test.tsx	registry	258	catalogs app
+pwa/tests/unit/features/shared/shared-model.test.ts	registry	258	catalogs app
+pwa/tests/unit/features/shared/shared-parts.test.tsx	registry	258	catalogs app
+pwa/tests/unit/features/shared/shared-screens-model.test.ts	registry	258	catalogs app
+pwa/tests/unit/features/shared/shared-with-me.test.tsx	registry	258	catalogs app
+pwa/tests/unit/features/shared/store-row-actions.test.tsx	registry	258	catalogs app
+pwa/tests/unit/features/shared/store-row-model.test.ts	registry	258	catalogs app
+pwa/tests/unit/features/shared/update-install-sheet.test.tsx	registry	258	catalogs app
+pwa/tests/unit/features/shared/use-clock.test.tsx	registry	258	catalogs app
+pwa/tests/unit/features/sharing/sharing-page.test.tsx	registry	227	catalogs app
 pwa/tests/unit/features/sign-in-rule-card.test.tsx	accounts	222	accounts app
 pwa/tests/unit/features/sign-in-rule-panel.test.tsx	accounts	222	accounts app
 pwa/tests/unit/features/sign-in-rule-suggestion.test.tsx	accounts	222	accounts app
@@ -7247,8 +7247,8 @@ pwa/tests/unit/markdown-table.test.tsx	conversation	243	conversation app
 pwa/tests/unit/markdown.test.tsx	conversation	243	conversation app
 pwa/tests/unit/mcp-callback-page.test.ts	mcp	229	mcp app
 pwa/tests/unit/md-compose.test.tsx	conversation	243	conversation app
-pwa/tests/unit/member-client.test.ts	catalogs	227	catalogs app
-pwa/tests/unit/member-keys.test.ts	catalogs	227	catalogs app
+pwa/tests/unit/member-client.test.ts	registry	227	catalogs app
+pwa/tests/unit/member-keys.test.ts	registry	227	catalogs app
 pwa/tests/unit/message-clock.test.ts	conversation	243	conversation app
 pwa/tests/unit/message-framing.test.tsx	conversation	243	conversation app
 pwa/tests/unit/migrate-model.test.ts	ferrets	246	ferrets app
@@ -7346,12 +7346,12 @@ pwa/tests/unit/relay-pairing.test.ts	connections	230	connections app
 pwa/tests/unit/relay-routed-screens.test.tsx	connections	230	connections app
 pwa/tests/unit/relay-session-member.test.ts	connections	230	connections app
 pwa/tests/unit/relay-session.test.ts	connections	230	connections app
-pwa/tests/unit/release-headers.test.ts	catalogs	227	catalogs app
-pwa/tests/unit/release-keeper.test.ts	catalogs	227	catalogs app
-pwa/tests/unit/release-manifest.test.ts	catalogs	227	catalogs app
-pwa/tests/unit/release-notice.test.tsx	catalogs	227	catalogs app
-pwa/tests/unit/release-storage.test.ts	catalogs	227	catalogs app
-pwa/tests/unit/release-verification.test.ts	catalogs	227	catalogs app
+pwa/tests/unit/release-headers.test.ts	registry	227	catalogs app
+pwa/tests/unit/release-keeper.test.ts	registry	227	catalogs app
+pwa/tests/unit/release-manifest.test.ts	registry	227	catalogs app
+pwa/tests/unit/release-notice.test.tsx	registry	227	catalogs app
+pwa/tests/unit/release-storage.test.ts	registry	227	catalogs app
+pwa/tests/unit/release-verification.test.ts	registry	227	catalogs app
 pwa/tests/unit/remark-table-labels.test.ts	conversation	247	fy-render, composer, transcript helpers
 pwa/tests/unit/remote-browser.test.ts	browsers	226	browsers app
 pwa/tests/unit/rename-sheet.test.tsx	ferrets	246	ferrets app
@@ -7422,7 +7422,7 @@ pwa/tests/unit/settled-send-note.test.tsx	conversation	243	conversation app
 pwa/tests/unit/shared-draft-client.test.ts	conversation	243	conversation app
 pwa/tests/unit/shared-draft-live.test.tsx	conversation	243	conversation app
 pwa/tests/unit/shared-draft-sync.test.ts	conversation	243	conversation app
-pwa/tests/unit/shared-reads.test.ts	catalogs	227	catalogs app
+pwa/tests/unit/shared-reads.test.ts	registry	227	catalogs app
 pwa/tests/unit/sheet-tabs.test.tsx	app-shell	267	pwa remainder: shell, UI primitives, router, theme, sealed client, dev harness
 pwa/tests/unit/side-pane-search.test.tsx	layouts	245	layouts app (today hard-coded in App.tsx)
 pwa/tests/unit/side-pane-tab-icons.test.ts	layouts	245	layouts app (today hard-coded in App.tsx)
@@ -7640,17 +7640,17 @@ relay/README.md	connections	193	relay Worker package
 relay/package.json	connections	193	relay Worker package
 relay/src/adapters/cloudflare-tunnel-api.ts	connections	192	relay Worker, tunnel control
 relay/src/adapters/hosted-control.ts	connections	192	relay Worker, tunnel control
-relay/src/adapters/hosted-link-store-routes.ts	catalogs	190	link-store Worker (catalogs/worker)
+relay/src/adapters/hosted-link-store-routes.ts	registry	190	link-store Worker (catalogs/worker)
 relay/src/adapters/hosted-tunnel-control.ts	connections	192	relay Worker, tunnel control
 relay/src/adapters/hosted-tunnel-routes.ts	connections	192	relay Worker, tunnel control
 relay/src/adapters/index.ts	kernel	194	session layer: sealing, frames, handshake, permits
-relay/src/adapters/link-store-objects.ts	catalogs	190	link-store Worker (catalogs/worker)
-relay/src/adapters/link-store-worker.ts	catalogs	190	link-store Worker (catalogs/worker)
+relay/src/adapters/link-store-objects.ts	registry	190	link-store Worker (catalogs/worker)
+relay/src/adapters/link-store-worker.ts	registry	190	link-store Worker (catalogs/worker)
 relay/src/adapters/operator-auth.ts	connections	192	relay Worker, tunnel control
 relay/src/adapters/webcrypto-relay-crypto.ts	kernel	194	session layer: sealing, frames, handshake, permits
 relay/src/adapters/worker.ts	connections	192	relay Worker, tunnel control
 relay/src/lib/binary.ts	kernel	194	session layer: sealing, frames, handshake, permits
-relay/src/lib/catalog-signature.ts	catalogs	190	link-store Worker (catalogs/worker)
+relay/src/lib/registry-signature.ts	registry	190	link-store Worker (catalogs/worker)
 relay/src/lib/channel.ts	kernel	194	session layer: sealing, frames, handshake, permits
 relay/src/lib/claim.ts	kernel	194	session layer: sealing, frames, handshake, permits
 relay/src/lib/connection.ts	connections	192	relay Worker, tunnel control
@@ -7665,12 +7665,12 @@ relay/src/lib/hosted-directory-default.ts	connections	192	relay Worker, tunnel c
 relay/src/lib/hosted.ts	connections	192	relay Worker, tunnel control
 relay/src/lib/identity.ts	kernel	194	session layer: sealing, frames, handshake, permits
 relay/src/lib/index.ts	kernel	194	session layer: sealing, frames, handshake, permits
-relay/src/lib/link-bundle.ts	catalogs	190	link-store Worker (catalogs/worker)
-relay/src/lib/link-store-bundle.ts	catalogs	190	link-store Worker (catalogs/worker)
-relay/src/lib/link-store-reducer.ts	catalogs	190	link-store Worker (catalogs/worker)
-relay/src/lib/link-store-shards.ts	catalogs	190	link-store Worker (catalogs/worker)
-relay/src/lib/link-store.ts	catalogs	190	link-store Worker (catalogs/worker)
-relay/src/lib/member-session.ts	catalogs	190	link-store Worker (catalogs/worker)
+relay/src/lib/link-bundle.ts	registry	190	link-store Worker (catalogs/worker)
+relay/src/lib/link-store-bundle.ts	registry	190	link-store Worker (catalogs/worker)
+relay/src/lib/link-store-reducer.ts	registry	190	link-store Worker (catalogs/worker)
+relay/src/lib/link-store-shards.ts	registry	190	link-store Worker (catalogs/worker)
+relay/src/lib/link-store.ts	registry	190	link-store Worker (catalogs/worker)
+relay/src/lib/member-session.ts	registry	190	link-store Worker (catalogs/worker)
 relay/src/lib/rendezvous.ts	connections	192	relay Worker, tunnel control
 relay/src/lib/tenancy.ts	connections	192	relay Worker, tunnel control
 relay/src/lib/tunnel-pool.ts	connections	192	relay Worker, tunnel control
@@ -7679,23 +7679,23 @@ relay/src/lib/tunnel.ts	connections	192	relay Worker, tunnel control
 relay/tests/integration/cloudflare-tunnel-api.test.ts	connections	192	relay Worker, tunnel control
 relay/tests/integration/end-to-end-through-relay.test.ts	connections	192	relay Worker, tunnel control
 relay/tests/integration/hosted-control-durable-object.test.ts	connections	192	relay Worker, tunnel control
-relay/tests/integration/hosted-link-store-routes.test.ts	catalogs	190	link-store Worker (catalogs/worker)
+relay/tests/integration/hosted-link-store-routes.test.ts	registry	190	link-store Worker (catalogs/worker)
 relay/tests/integration/hosted-tunnel-control.test.ts	connections	192	relay Worker, tunnel control
-relay/tests/integration/link-store-objects.test.ts	catalogs	190	link-store Worker (catalogs/worker)
-relay/tests/integration/link-store-worker.test.ts	catalogs	190	link-store Worker (catalogs/worker)
+relay/tests/integration/link-store-objects.test.ts	registry	190	link-store Worker (catalogs/worker)
+relay/tests/integration/link-store-worker.test.ts	registry	190	link-store Worker (catalogs/worker)
 relay/tests/integration/relay-worker-route.test.ts	connections	192	relay Worker, tunnel control
 relay/tests/integration/rendezvous-durable-object.test.ts	connections	192	relay Worker, tunnel control
 relay/tests/integration/webcrypto-relay-crypto.test.ts	kernel	194	session layer: sealing, frames, handshake, permits
 relay/tests/support/fake-cloudflare.ts	connections	192	relay Worker, tunnel control
 relay/tests/support/hosted-control-fakes.ts	connections	192	relay Worker, tunnel control
 relay/tests/support/identities.ts	kernel	195	relay remainder: session layer
-relay/tests/support/link-store-fakes.ts	catalogs	190	link-store Worker (catalogs/worker)
-relay/tests/support/links.ts	catalogs	190	link-store Worker (catalogs/worker)
+relay/tests/support/link-store-fakes.ts	registry	190	link-store Worker (catalogs/worker)
+relay/tests/support/links.ts	registry	190	link-store Worker (catalogs/worker)
 relay/tests/support/memory-tunnel-store.ts	connections	192	relay Worker, tunnel control
 relay/tests/support/workers-fakes.ts	connections	192	relay Worker, tunnel control
 relay/tests/unit/binary.test.ts	kernel	194	session layer: sealing, frames, handshake, permits
-relay/tests/unit/catalog-signature.test.ts	catalogs	190	link-store Worker (catalogs/worker)
-relay/tests/unit/catalog-versions-signature.test.ts	catalogs	190	link-store Worker (catalogs/worker)
+relay/tests/unit/catalog-signature.test.ts	registry	190	link-store Worker (catalogs/worker)
+relay/tests/unit/catalog-versions-signature.test.ts	registry	190	link-store Worker (catalogs/worker)
 relay/tests/unit/channel.test.ts	kernel	194	session layer: sealing, frames, handshake, permits
 relay/tests/unit/connection.test.ts	connections	192	relay Worker, tunnel control
 relay/tests/unit/control.test.ts	connections	192	relay Worker, tunnel control
@@ -7705,13 +7705,13 @@ relay/tests/unit/frames.test.ts	kernel	194	session layer: sealing, frames, hands
 relay/tests/unit/handshake.test.ts	kernel	194	session layer: sealing, frames, handshake, permits
 relay/tests/unit/hosted.test.ts	connections	192	relay Worker, tunnel control
 relay/tests/unit/identity-and-claim.test.ts	kernel	194	session layer: sealing, frames, handshake, permits
-relay/tests/unit/link-bundle.test.ts	catalogs	190	link-store Worker (catalogs/worker)
-relay/tests/unit/link-signature.test.ts	catalogs	190	link-store Worker (catalogs/worker)
-relay/tests/unit/link-store-bundle.test.ts	catalogs	190	link-store Worker (catalogs/worker)
-relay/tests/unit/link-store-reducer.test.ts	catalogs	190	link-store Worker (catalogs/worker)
-relay/tests/unit/link-store-shards.test.ts	catalogs	190	link-store Worker (catalogs/worker)
-relay/tests/unit/link-store.test.ts	catalogs	190	link-store Worker (catalogs/worker)
-relay/tests/unit/member-session.test.ts	catalogs	190	link-store Worker (catalogs/worker)
+relay/tests/unit/link-bundle.test.ts	registry	190	link-store Worker (catalogs/worker)
+relay/tests/unit/link-signature.test.ts	registry	190	link-store Worker (catalogs/worker)
+relay/tests/unit/link-store-bundle.test.ts	registry	190	link-store Worker (catalogs/worker)
+relay/tests/unit/link-store-reducer.test.ts	registry	190	link-store Worker (catalogs/worker)
+relay/tests/unit/link-store-shards.test.ts	registry	190	link-store Worker (catalogs/worker)
+relay/tests/unit/link-store.test.ts	registry	190	link-store Worker (catalogs/worker)
+relay/tests/unit/member-session.test.ts	registry	190	link-store Worker (catalogs/worker)
 relay/tests/unit/rendezvous.test.ts	connections	192	relay Worker, tunnel control
 relay/tests/unit/tenancy.test.ts	connections	192	relay Worker, tunnel control
 relay/tests/unit/tunnel-pool.test.ts	connections	192	relay Worker, tunnel control
@@ -7720,5 +7720,5 @@ relay/tests/unit/tunnel.test.ts	connections	192	relay Worker, tunnel control
 relay/tsconfig.json	connections	193	relay Worker package
 relay/wrangler.hosted.json	connections	193	relay Worker package
 relay/wrangler.jsonc	connections	193	relay Worker package
-relay/wrangler.link-store.hosted.json	catalogs	191	link-store Worker config
-relay/wrangler.link-store.jsonc	catalogs	191	link-store Worker config
+relay/wrangler.link-store.hosted.json	registry	191	link-store Worker config
+relay/wrangler.link-store.jsonc	registry	191	link-store Worker config

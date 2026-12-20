@@ -144,6 +144,17 @@ export class PackageSearch {
     return { pin: loaded.pin, total, results: [...results], from: loaded.from };
   }
 
+  /** The one entry with exactly this attribute in the pinned list, and the revision the list stands for. */
+  // read-scoped: none — public Nix package names and descriptions; no secret value is ever read or shown
+  async entry(
+    attr: string,
+  ): Promise<{ readonly pin: string; readonly entry?: PackageEntry } | { readonly unavailable: string }> {
+    const loaded = await this.#load();
+    if (typeof loaded === 'string') return { unavailable: loaded };
+    const entry = loaded.entries.find(candidate => candidate.attr === attr);
+    return { pin: loaded.pin, ...(entry === undefined ? {} : { entry }) };
+  }
+
   async #load() {
     if (this.#index !== undefined && this.deps.clock.nowMs() - this.#checkedAt < this.deps.pinTtlMs)
       return { ...this.#index, from: 'stored' as const };
