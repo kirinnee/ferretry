@@ -21,6 +21,7 @@ function setup() {
   const changed = defineEvent('board.changed', z.string());
   let emit: ((payload: string) => void) | undefined;
   let known = true;
+  let why: string | undefined;
   let read = 0;
   const client: PluginClient = {
     call: async <T>() => null as T,
@@ -64,10 +65,15 @@ function setup() {
       },
     },
     () => (known ? access : undefined),
+    () => why,
   );
   const subject = createPortClient(message => gate.receive(message), { compiled: true });
   const gate = wall.open('notes', message => subject.receive(message), handlers);
   return {
+    stale: (sentence: string) => {
+      known = false;
+      why = sentence;
+    },
     subject,
     gate,
     wall,
@@ -150,4 +156,17 @@ test('claiming compiled mode does not grant a door that the parent did not provi
   await expect(subject.client.call('GET /v1/board/one')).rejects.toMatchObject({ code: 'compiled_plugin_refused' });
   subject.close();
   gate.close();
+});
+
+test('a plugin the app must be updated for says so, in its own sentence, to a conditional read and a call', async () => {
+  const s = setup();
+  s.stale('This app does not know notes 9.0.0. Update the app.');
+  await expect(s.subject.client.call('GET /v1/board/:id', { params: { id: 'one' } })).rejects.toMatchObject({
+    code: 'compiled_plugin_refused',
+    message: 'This app does not know notes 9.0.0. Update the app.',
+  });
+  await expect(s.subject.client.conditional?.('GET /v1/board/:id', { id: 'one' })).rejects.toMatchObject({
+    message: 'This app does not know notes 9.0.0. Update the app.',
+  });
+  s.close();
 });

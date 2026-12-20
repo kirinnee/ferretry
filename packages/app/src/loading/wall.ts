@@ -2,7 +2,7 @@ import { allowedCallHeaders, type PluginCallHeaders } from '@ferretry/kernel/man
 import { isFetchedMethod, isOwnEvent, MAX_FETCHED_BODY_CHARS, ownPath, ownQuery } from './path-guard.ts';
 import { type Described, FromFrameSchema, type ToFrame } from './wall-wire.ts';
 import type { CompiledAccess } from './compiled-access.ts';
-import { CompiledClient } from './compiled-client.ts';
+import { COMPILED_REFUSED, CompiledClient } from './compiled-client.ts';
 import { DaemonCallError } from '../client/transport.ts';
 
 /**
@@ -54,11 +54,20 @@ export class DaemonWall {
     readonly daemon: string,
     private readonly port: FetchedPluginPort,
     private readonly lookupCompiled: (plugin: string) => CompiledAccess | undefined = () => undefined,
+    /** The app's named reason a plugin has no compiled access (`Update the app`), when it has one. */
+    private readonly lookupRefusal: (plugin: string) => string | undefined = () => undefined,
   ) {}
 
   /** The gate for ONE frame of ONE plugin of this daemon. `send` posts to the frame's port. */
   open(pluginId: string, send: (message: ToFrame) => void, handlers: FrameHandlers): FrameGate {
-    return new FrameGate(pluginId, this.port, send, handlers, () => this.lookupCompiled(pluginId));
+    return new FrameGate(
+      pluginId,
+      this.port,
+      send,
+      handlers,
+      () => this.lookupCompiled(pluginId),
+      () => this.lookupRefusal(pluginId),
+    );
   }
 
   compiled(pluginId: string): boolean {
@@ -80,8 +89,9 @@ export class FrameGate {
     private readonly send: (message: ToFrame) => void,
     private readonly handlers: FrameHandlers,
     private readonly lookupCompiled: () => CompiledAccess | undefined = () => undefined,
+    lookupRefusal: () => string | undefined = () => undefined,
   ) {
-    this.#compiled = new CompiledClient(lookupCompiled);
+    this.#compiled = new CompiledClient(lookupCompiled, lookupRefusal);
   }
 
   /** One message from the frame's port. Anything that is not a message of the schema is dropped. */
@@ -190,6 +200,11 @@ export class FrameGate {
     } catch (error) {
       if (message.route !== undefined && error instanceof DaemonCallError && error.body !== undefined) {
         reply(error.status, error.body);
+        return;
+      }
+      if (message.route !== undefined && error instanceof DaemonCallError && error.code === COMPILED_REFUSED) {
+        // The app's own sentence (it may say "Update the app"), never text the frame or the daemon supplied.
+        reply(0, { code: COMPILED_REFUSED, error: error.message.slice(0, 200) });
         return;
       }
       const status = (error as { readonly status?: unknown } | null)?.status;

@@ -70,10 +70,18 @@ export class LoadingHub {
     const stopEvent = ports.onListChanged(() => void loader.refresh());
     this.#attached.set(daemon, {
       loader,
-      wall: new DaemonWall(daemon, ports.port, id => {
-        const plugin = loader.snapshot.plugins.find(candidate => candidate.entry.id === id);
-        return plugin?.resolution.kind === 'fetched' ? ports.compiled?.(plugin.entry) : undefined;
-      }),
+      wall: new DaemonWall(
+        daemon,
+        ports.port,
+        id => {
+          const plugin = loader.snapshot.plugins.find(candidate => candidate.entry.id === id);
+          return plugin?.resolution.kind === 'fetched' ? ports.compiled?.(plugin.entry) : undefined;
+        },
+        id => {
+          const resolution = loader.snapshot.plugins.find(candidate => candidate.entry.id === id)?.resolution;
+          return resolution?.kind === 'update-app' ? resolution.why : undefined;
+        },
+      ),
       stop: () => {
         stopLoader();
         stopEvent();

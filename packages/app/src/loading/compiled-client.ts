@@ -8,8 +8,10 @@ import type {
 import { DaemonCallError } from '../client/transport.ts';
 import type { CompiledAccess } from './compiled-access.ts';
 
-const refused = (): DaemonCallError =>
-  new DaemonCallError(0, 'compiled_plugin_refused', 'This app does not allow this plugin request.');
+export const COMPILED_REFUSED = 'compiled_plugin_refused';
+
+const refused = (why?: string): DaemonCallError =>
+  new DaemonCallError(0, COMPILED_REFUSED, why ?? 'This app does not allow this plugin request.');
 
 /**
  * A frame's compiled-contract door. The lookup is the parent's current signed-list verdict, never data supplied
@@ -19,11 +21,15 @@ export class CompiledClient {
   #closed = false;
   readonly #stops = new Set<() => void>();
 
-  constructor(private readonly lookup: () => CompiledAccess | undefined) {}
+  /** `why`: the app's own sentence for a refusal that has a named cause (an app that must be updated), else the generic one. */
+  constructor(
+    private readonly lookup: () => CompiledAccess | undefined,
+    private readonly why: () => string | undefined = () => undefined,
+  ) {}
 
   #access(): CompiledAccess {
     const known = this.#closed ? undefined : this.lookup();
-    if (known === undefined) throw refused();
+    if (known === undefined) throw refused(this.why());
     return known;
   }
 
@@ -68,6 +74,7 @@ export class CompiledClient {
     const access = this.#access();
     if (!access.sockets.has(key) || access.client.socket === undefined) throw refused();
     let ended = false;
+    let finished = false;
     let raw: PluginSocket | undefined;
     const cancel = (): void => {
       if (this.#stops.delete(cancel)) raw?.close();
@@ -91,13 +98,16 @@ export class CompiledClient {
         },
         onClose: (reason, code, refusal) => {
           ended = true;
+          finished = true;
           this.#stops.delete(cancel);
           if (!this.#closed) listeners.onClose(reason, code, refusal);
         },
       },
       query,
     );
-    if (!ended) this.#stops.add(cancel);
+    // A revoke that arrived before the transport handed its socket back could only mark it ended: close it now.
+    if (ended && !finished) raw.close();
+    else if (!ended) this.#stops.add(cancel);
     return {
       send: frame => {
         if (ended || this.#closed) return;

@@ -206,3 +206,30 @@ test('closing the frame stops a live event and socket, and mutes late callbacks'
   expect(s.seen.filter(input => Array.isArray(input) && input[0] === 'stop-event')).toHaveLength(1);
   expect(s.seen.filter(input => Array.isArray(input) && input[0] === 'close')).toHaveLength(1);
 });
+
+test('a socket revoked before the transport returns it is closed once it does, and a self-closed one is not closed again', () => {
+  const s = setup();
+  const closed: unknown[] = [];
+  s.client.socket = (_key, _params, listeners) => {
+    // The transport delivers a frame while still inside the call, after the app revoked the plugin.
+    s.revoke();
+    listeners.onFrame('too-early');
+    return { send: () => undefined, close: (code, reason) => closed.push([code, reason]) };
+  };
+  const heard: unknown[] = [];
+  s.subject.socket('GET /v1/notes/live', {}, { onFrame: frame => heard.push(frame), onClose: () => undefined });
+  expect(heard).toEqual([]);
+  expect(closed).toEqual([[undefined, undefined]]);
+  s.subject.close();
+  expect(closed).toHaveLength(1);
+
+  const other = setup();
+  const again: unknown[] = [];
+  other.client.socket = (_key, _params, listeners) => {
+    listeners.onClose('gone', 1006);
+    return { send: () => undefined, close: () => again.push('closed') };
+  };
+  other.subject.socket('GET /v1/notes/live', {}, { onFrame: () => undefined, onClose: () => undefined });
+  expect(again).toEqual([]);
+  other.subject.close();
+});
