@@ -39,7 +39,8 @@ const DESCRIPTOR: RowsDescriptor = {
 };
 const REQUEST: PollRequest = {
   session: 'ses',
-  mark: 0,
+  scan: {},
+  overlapRows: 2000,
   overlapMs: 5000,
   openMessages: [],
   pageRows: 500,

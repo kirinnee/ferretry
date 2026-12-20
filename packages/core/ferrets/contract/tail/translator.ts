@@ -46,6 +46,12 @@ export type SourceInput<E> =
        * and keeps the cursor, so the next input that reads goes on from there. Said once per incident, never for a busy file.
        */
       readonly lost?: { readonly why: 'source-unreadable' };
+      /**
+       * What the tap that reads this source keeps between its looks (a database's scan positions): saved in the same checkpoint as
+       * the translator's cursor and handed back by `runtime.reader('protocol')`, but never given to the translator. Absent keeps the
+       * one already saved. Ids and times only: it is checked against the masks like a cursor.
+       */
+      readonly reader?: string;
     };
 
 export interface TranslatorInput<E> {

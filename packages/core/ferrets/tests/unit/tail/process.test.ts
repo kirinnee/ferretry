@@ -69,7 +69,7 @@ test('a half with rows opens its database through the host’s source, found by 
       messages: { table: 'm', session: 'sid', time: 't', key: ['id'], parent: 'id', columns: ['id'] },
       parts: { table: 'p', session: 'sid', time: 't', key: ['mid', 'o'], parent: 'mid', columns: ['mid'] },
     },
-    plan: () => ({ mark: 0, openMessages: [] }),
+    plan: () => ({ openMessages: [] }),
     events: () => [],
   };
   const db = sqliteDouble();

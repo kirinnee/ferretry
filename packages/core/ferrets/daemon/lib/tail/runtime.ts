@@ -44,6 +44,7 @@ const checkpointSchema = z.object({
       offset: offsetSchema,
       cursor: cursorSchema,
       identity: z.string().max(128).optional(),
+      reader: z.string().max(4096).optional(),
       file: z.string().max(4096).optional(),
       discarding: z.boolean().optional(),
     }),
@@ -154,6 +155,8 @@ export interface TailRuntime<E> extends SendPort {
   currentFile(): string | undefined;
   /** The translator cursor the checkpoint holds for a non-file source (`protocol`): where a rows tap reads from. */
   cursor(source: 'protocol'): string | undefined;
+  /** What the tap that reads `protocol` input last saved beside the cursor (see `SourceInput.reader`): never part of the translator's cursor. */
+  reader(source: 'protocol'): string | undefined;
   /** Durably selects a source even before its first bytes exist. Selecting the current source is a no-op. */
   select(file: string): Promise<Result<void, IngestFailure>>;
   /** The saved offset is inside a line over the cap: continue bounded discard until its newline. */
@@ -409,6 +412,8 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
       source.source === 'transcript'
         ? (source.identity ?? (source.lost?.why === 'source-unreadable' ? held?.identity : undefined))
         : undefined;
+    // What the tap that reads a protocol source keeps beside the cursor: the new one, or the one already saved.
+    const reader = source.source === 'protocol' ? (source.reader ?? held?.reader) : undefined;
     // A NEW transcript file has no cursor of its own: it is handed the previous file's, so its translator can see that
     // the file changed and say `source-rotated` (the entries keep insertion order, the newest file last).
     const previous = Object.entries(checkpoint.sources)
@@ -462,6 +467,7 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
           offset: end,
           cursor: out.cursor,
           ...(identity === undefined ? {} : { identity }),
+          ...(reader === undefined ? {} : { reader }),
           ...(source.source === 'transcript' ? { file: source.file } : {}),
           ...(source.source === 'transcript' && lost?.why === 'line-too-large' && source.bytes.at(-1) !== 10
             ? { discarding: true }
@@ -597,6 +603,7 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
       return ran.ok ? ran.value : err(ran.error);
     },
     cursor: source => checkpoint.sources[source]?.cursor,
+    reader: source => checkpoint.sources[source]?.reader,
     currentFile: () =>
       Object.entries(checkpoint.sources)
         .filter(([key]) => isTranscriptKey(key))

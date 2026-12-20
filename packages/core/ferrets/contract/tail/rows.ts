@@ -45,6 +45,7 @@ export type RawRow = {
  */
 export interface RowsHalf {
   readonly descriptor: RowsDescriptor;
-  plan(cursor: string | undefined): { readonly mark: number; readonly openMessages: readonly string[] };
+  /** What the translator's own cursor asks the host to read by key: the messages it keeps open. Where the host's read of the tables goes on from is the host's own. */
+  plan(cursor: string | undefined): { readonly openMessages: readonly string[] };
   events(rows: readonly RawRow[]): readonly unknown[];
 }

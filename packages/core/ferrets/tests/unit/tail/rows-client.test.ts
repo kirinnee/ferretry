@@ -13,7 +13,7 @@ import {
 import type { TranscriptFiles } from '../../../tail/lib/taps.ts';
 
 const descriptor = {} as RowsDescriptor;
-const request = { session: 's', mark: 0, overlapMs: 1, openMessages: [], pageRows: 1, capRows: 1 };
+const request = { session: 's', scan: {}, overlapMs: 1, overlapRows: 1, openMessages: [], pageRows: 1, capRows: 1 };
 
 interface Thread {
   posted: RowsRequest[];

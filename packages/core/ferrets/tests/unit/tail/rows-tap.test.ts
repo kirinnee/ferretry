@@ -6,6 +6,7 @@ import {
   CAP_ROWS,
   LOOK_MS,
   OVERLAP_MS,
+  OVERLAP_ROWS,
   PAGE_ROWS,
   SAFETY_MS,
   createRowsTap,
@@ -14,8 +15,9 @@ import {
   rowsTarget,
   type RowsSource,
 } from '../../../tail/lib/rows-tap.ts';
-import type { PollRead, PollRequest } from '../../../daemon/lib/tail-rows/read.ts';
+import type { PollRead, PollRequest, Scan } from '../../../daemon/lib/tail-rows/read.ts';
 import type { RowsFailure } from '../../../daemon/lib/tail-rows/serve.ts';
+import { decodeReader, encodeReader } from '../../../tail/lib/rows-state.ts';
 
 type Polled = Extract<PollRead, { ok: true }>;
 const row = (id: string): RawRow => ({ table: 'message', columns: { id } });
@@ -26,6 +28,8 @@ function source(name: string, log: string[]) {
     version: 1,
     rows: [] as RawRow[],
     truncated: [] as boolean[],
+    /** The position the next poll answers (what the forward read took last). */
+    scan: {} as Scan,
     failure: undefined as RowsFailure | undefined,
     closed: 0,
   };
@@ -37,7 +41,12 @@ function source(name: string, log: string[]) {
       polls.push(request);
       log.push(`poll ${name}`);
       if (state.failure !== undefined) return err(state.failure);
-      return ok({ ok: true, rows: state.rows, truncated: state.truncated.shift() ?? false } satisfies Polled);
+      return ok({
+        ok: true,
+        rows: state.rows,
+        truncated: state.truncated.shift() ?? false,
+        scan: state.scan,
+      } satisfies Polled);
     },
     close: async () => {
       state.closed += 1;
@@ -47,11 +56,12 @@ function source(name: string, log: string[]) {
 }
 
 function rig(options: { open?: readonly string[]; ingest?: () => Result<unknown, IngestFailure> } = {}) {
+  let saved: string | undefined;
   const log: string[] = [];
   const sources = new Map<string, ReturnType<typeof source>>();
   let now = 0;
   const timers: { at: number; fn: () => void; live: boolean }[] = [];
-  const ingests: { events: readonly unknown[]; cursor?: string; lost?: unknown }[] = [];
+  const ingests: { events: readonly unknown[]; cursor?: string; lost?: unknown; reader?: string }[] = [];
   let held: string | undefined = 'held-cursor';
   const planned: (string | undefined)[] = [];
   let ingested = 0;
@@ -67,22 +77,28 @@ function rig(options: { open?: readonly string[]; ingest?: () => Result<unknown,
     half: {
       plan: cursor => {
         planned.push(cursor);
-        return { mark: 1000, openMessages: options.open ?? [] };
+        return { openMessages: options.open ?? [] };
       },
       events: rows => rows.map(r => r.columns.id),
     },
     runtime: {
       cursor: () => held,
+      reader: () => saved,
       ingest: async input => {
+        const reader = (input.input as { reader?: string }).reader;
         ingests.push({
           events: (input.input as { events: readonly unknown[] }).events,
+          ...(reader === undefined ? {} : { reader }),
           ...((input.input as { lost?: unknown }).lost === undefined
             ? {}
             : { lost: (input.input as { lost?: unknown }).lost }),
           ...(input.cursor === undefined ? {} : { cursor: input.cursor }),
         });
         const result = options.ingest?.() ?? ok({});
-        if (result.ok) held = 'after-ingest';
+        if (result.ok) {
+          held = 'after-ingest';
+          if (reader !== undefined) saved = reader;
+        }
         return result as never;
       },
     },
@@ -119,9 +135,17 @@ describe('the rows tap', () => {
     r.tap.poke();
     await r.tap.settled();
     expect(r.first().polls).toEqual([
-      { session: 'ses_a', mark: 1000, overlapMs: OVERLAP_MS, openMessages: [], pageRows: PAGE_ROWS, capRows: CAP_ROWS },
+      {
+        session: 'ses_a',
+        scan: {},
+        overlapMs: OVERLAP_MS,
+        overlapRows: OVERLAP_ROWS,
+        openMessages: [],
+        pageRows: PAGE_ROWS,
+        capRows: CAP_ROWS,
+      },
     ]);
-    expect(r.ingests).toEqual([{ events: ['m1', 'm2'] }]);
+    expect(r.ingests).toEqual([{ events: ['m1', 'm2'], reader: encodeReader({ scan: {} }) }]);
     expect(r.ingested()).toBe(1);
     expect(r.tap.state()).toBe('idle');
     expect(r.planned[0]).toBe('held-cursor');
@@ -179,6 +203,67 @@ describe('the rows tap', () => {
     await r.tap.settled();
     expect(r.first().polls.length).toBeLessThanOrEqual(1);
     expect(r.log.filter(line => line.startsWith('poll'))).toHaveLength(1);
+  });
+});
+
+describe('where the read of the tables goes on from is the tap’s own position', () => {
+  test('the position a poll answered is saved WITH the ingest, and the next poll is asked from it', async () => {
+    const r = rig();
+    r.first().state.scan = { messages: [5000, 'm9'], parts: [4000, 'm9', 1] };
+    r.first().state.version = 1;
+    r.tap.poke();
+    await r.tap.settled();
+    expect(decodeReader(r.ingests[0]?.reader).scan).toEqual({ messages: [5000, 'm9'], parts: [4000, 'm9', 1] });
+    r.first().state.scan = { messages: [6000, 'm12'], parts: [4000, 'm9', 1] };
+    r.first().state.version = 2;
+    await r.advance(LOOK_MS);
+    expect(r.first().polls[1]?.scan).toEqual({ messages: [5000, 'm9'], parts: [4000, 'm9', 1] });
+    expect(decodeReader(r.ingests[1]?.reader).scan.messages).toEqual([6000, 'm12']);
+  });
+
+  test('an ingest the tail did not take leaves the position where it was: the same rows are read again', async () => {
+    let down = true;
+    const r = rig({ ingest: () => (down ? err({ kind: 'masks-unavailable' }) : ok({})) });
+    r.first().state.scan = { messages: [5000, 'm9'] };
+    r.tap.poke();
+    await r.tap.settled();
+    expect(r.tap.state()).toBe('waiting');
+    down = false;
+    r.first().state.scan = { messages: [5000, 'm9'] };
+    await r.advance(LOOK_MS);
+    expect(r.first().polls.map(poll => poll.scan)).toEqual([{}, {}]);
+    expect(decodeReader(r.ingests.at(-1)?.reader).scan).toEqual({ messages: [5000, 'm9'] });
+  });
+
+  test('it is kept apart from the translator: the plan is asked with the translator’s cursor, the poll with the position', async () => {
+    const r = rig();
+    r.first().state.scan = { messages: [1, 'a'] };
+    r.tap.poke();
+    await r.tap.settled();
+    expect(r.planned[0]).toBe('held-cursor');
+    expect(r.ingests[0]?.cursor).toBeUndefined();
+    expect(r.first().polls[0]?.scan).toEqual({});
+  });
+
+  test('a truncated read goes on from the position it delivered, not from the start', async () => {
+    const r = rig();
+    r.first().state.truncated = [true, false];
+    r.first().state.scan = { messages: [5000, 'm9'] };
+    r.tap.poke();
+    await r.tap.settled();
+    expect(r.first().polls.map(poll => poll.scan)).toEqual([{}, { messages: [5000, 'm9'] }]);
+  });
+
+  test('a replaced database, or a read of another session, starts from the first row', async () => {
+    const r = rig();
+    r.first().state.scan = { messages: [5000, 'm9'] };
+    r.tap.poke();
+    await r.tap.settled();
+    r.first().state.failure = 'replaced';
+    await r.advance(LOOK_MS);
+    r.first().state.failure = undefined;
+    await r.advance(LOOK_MS);
+    expect(r.first().polls.at(-1)?.scan).toEqual({});
   });
 });
 
@@ -352,11 +437,11 @@ describe('following another session, draining, stopping', () => {
     await r.tap.settled();
     expect(next.polls[0]?.session).toBe('ses_b');
     // The first read of the new session starts the translator afresh; the one after it goes on from there.
-    expect(r.ingests.at(-1)).toEqual({ events: [], cursor: '' });
+    expect(r.ingests.at(-1)).toEqual({ events: [], cursor: '', reader: encodeReader({ scan: {} }) });
     next.state.rows = [row('new')];
     next.state.version = 9;
     await r.advance(LOOK_MS);
-    expect(r.ingests.at(-1)).toEqual({ events: ['new'] });
+    expect(r.ingests.at(-1)).toEqual({ events: ['new'], reader: encodeReader({ scan: {} }) });
   });
 
   test('drain reads to the end: true when whole, false when the read failed, true when there is no file to read', async () => {

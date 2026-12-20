@@ -8,7 +8,15 @@ const descriptor: RowsDescriptor = {
   messages: { table: 'm', session: 'sid', time: 't', key: ['id'], parent: 'id', columns: ['id'] },
   parts: { table: 'p', session: 'sid', time: 't', key: ['mid', 'o'], parent: 'mid', columns: ['mid'] },
 };
-const request: PollRequest = { session: 'x', mark: 0, overlapMs: 5000, openMessages: [], pageRows: 10, capRows: 100 };
+const request: PollRequest = {
+  session: 'x',
+  scan: {},
+  overlapMs: 5000,
+  overlapRows: 100,
+  openMessages: [],
+  pageRows: 10,
+  capRows: 100,
+};
 
 function rig(handle: Partial<RowsHandle> = {}) {
   const opened: string[] = [];

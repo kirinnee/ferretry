@@ -133,3 +133,36 @@ test('a protocol source that cannot be read is one gap row, and its cursor and o
   // The marker never reaches the translator, and it moved nothing.
   expect(said.ok && said.value.offset).toBe(0);
 });
+
+test('what the tap keeps beside a protocol cursor is saved with it, never given to the translator, kept when an input names none, and restored after a restart', async () => {
+  const rig = subject();
+  const seen: unknown[] = [];
+  rig.deps.translator.translate = input => {
+    seen.push(input);
+    return { records: [], registers: [], proofs: [], gaps: [], cursor: 'position-1', consumed: 0 };
+  };
+  const runtime = createTailRuntime(rig.deps);
+  expect(runtime.reader('protocol')).toBeUndefined();
+  expect((await runtime.ingest({ input: { source: 'protocol', events: [], reader: '{"v":1,"m":[5,"a"]}' } })).ok).toBe(
+    true,
+  );
+  expect(runtime.reader('protocol')).toBe('{"v":1,"m":[5,"a"]}');
+  expect(runtime.cursor('protocol')).toBe('position-1');
+  // An input that names none keeps the saved one; so does the lost marker that never reaches the translator.
+  expect((await runtime.ingest({ input: { source: 'protocol', events: [] } })).ok).toBe(true);
+  expect(runtime.reader('protocol')).toBe('{"v":1,"m":[5,"a"]}');
+  expect(
+    (await runtime.ingest({ input: { source: 'protocol', events: [], lost: { why: 'source-unreadable' } } })).ok,
+  ).toBe(true);
+  expect(runtime.reader('protocol')).toBe('{"v":1,"m":[5,"a"]}');
+  expect((await runtime.ingest({ input: { source: 'protocol', events: [], reader: '{"v":1,"m":[9,"b"]}' } })).ok).toBe(
+    true,
+  );
+  expect(runtime.reader('protocol')).toBe('{"v":1,"m":[9,"b"]}');
+  expect(JSON.stringify(seen)).not.toContain('"m":[');
+  await runtime.flush();
+  const head = await rig.reader.head(ferret('oak'));
+  if (!head.ok || head.value === undefined) throw new Error('missing checkpoint');
+  const restored = createTailRuntime({ ...rig.deps, boot: 'next', cursor: head.value.cursors });
+  expect(restored.reader('protocol')).toBe('{"v":1,"m":[9,"b"]}');
+});

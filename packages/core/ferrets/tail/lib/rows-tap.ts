@@ -21,6 +21,7 @@ import type { TailRuntime } from '../../daemon/lib/tail/runtime.ts';
 import type { RowsHalf } from '../../contract/index.ts';
 import type { PollRead, PollRequest } from '../../daemon/lib/tail-rows/read.ts';
 import type { RowsFailure } from '../../daemon/lib/tail-rows/serve.ts';
+import { EMPTY_READER, decodeReader, encodeReader } from './rows-state.ts';
 import type { Tap } from './taps.ts';
 
 /** One ferret's database, as the tap sees it. The worker behind it owns the connection, the deadline and the reopening. */
@@ -39,7 +40,7 @@ export interface RowsTapDeps {
   /** What the plugin contributes: where to read from, and its own events from raw rows. */
   readonly half: Pick<RowsHalf, 'plan' | 'events'>;
   readonly session: (target: string) => string;
-  readonly runtime: Pick<TailRuntime<never>, 'ingest' | 'cursor'>;
+  readonly runtime: Pick<TailRuntime<never>, 'ingest' | 'cursor' | 'reader'>;
   readonly clock: Pick<Clock, 'after' | 'nowMs'>;
   readonly onIngest: () => void;
 }
@@ -49,8 +50,11 @@ export const LOOK_MS = 1_000;
 /** A full read at least this often, whatever `data_version` said (it costs two selects). */
 export const SAFETY_MS = 30_000;
 export const OVERLAP_MS = 5_000;
+/** The newest rows of the overlap window read again, per table. */
+export const OVERLAP_ROWS = 2_000;
 export const PAGE_ROWS = 500;
-export const CAP_ROWS = 20_000;
+/** Rows taken going forward, per table, in one poll (two tables: at most twice this a poll). */
+export const CAP_ROWS = 10_000;
 /** A pass that keeps getting truncated answers still ends: this many reads in one pass at most. */
 const MAX_READS_PER_PASS = 8;
 
@@ -104,10 +108,13 @@ export function createRowsTap(deps: RowsTapDeps): Tap {
   const read = async (version: number): Promise<'done' | 'more' | 'failed'> => {
     const held = deps.runtime.cursor('protocol');
     const plan = deps.half.plan(fresh ? undefined : held);
+    // Where the forward read goes on from is the tap's own state, saved with the ingest and never inside the translator's cursor.
+    const reader = fresh ? EMPTY_READER : decodeReader(deps.runtime.reader('protocol'));
     const polled = await source.poll({
       session: deps.session(target),
-      mark: plan.mark,
+      scan: reader.scan,
       overlapMs: OVERLAP_MS,
+      overlapRows: OVERLAP_ROWS,
       openMessages: plan.openMessages,
       pageRows: PAGE_ROWS,
       capRows: CAP_ROWS,
@@ -118,7 +125,12 @@ export function createRowsTap(deps: RowsTapDeps): Tap {
     }
     const events = deps.half.events(polled.value.rows);
     const ingested = await deps.runtime.ingest({
-      input: { source: 'protocol', events: events as readonly never[] },
+      // The position moves only with an ingest the tail took: a failed one leaves it where it was, and the same rows come again.
+      input: {
+        source: 'protocol',
+        events: events as readonly never[],
+        reader: encodeReader({ ...reader, scan: polled.value.scan }),
+      },
       ...(fresh ? { cursor: '' } : {}),
     });
     if (!ingested.ok) {

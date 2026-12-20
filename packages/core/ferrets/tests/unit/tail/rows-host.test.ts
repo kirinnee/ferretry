@@ -38,7 +38,7 @@ const half: RowsHalf = {
     messages: { table: 'm', session: 'sid', time: 't', key: ['id'], parent: 'id', columns: ['id'] },
     parts: { table: 'p', session: 'sid', time: 't', key: ['mid', 'o'], parent: 'mid', columns: ['mid'] },
   },
-  plan: () => ({ mark: 0, openMessages: [] }),
+  plan: () => ({ openMessages: [] }),
   events: rows => rows.map(row => String(row.columns.id)),
 };
 
@@ -53,7 +53,7 @@ function sources() {
       poll: async request => {
         mine.session.push(request.session);
         const rows = mine.rows.splice(0).map(id => ({ table: 'message' as const, columns: { id } }));
-        return ok({ ok: true as const, rows, truncated: false });
+        return ok({ ok: true as const, rows, truncated: false, scan: {} });
       },
       close: async () => {
         mine.closed += 1;
