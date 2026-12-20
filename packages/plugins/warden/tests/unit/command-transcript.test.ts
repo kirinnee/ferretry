@@ -209,7 +209,7 @@ describe('the transcript says one thing and the screen another', () => {
     const run = stand({ screen: pane('ls'), events: [call('toolu_1', 'cat README.md')] });
     const out = await run.prompts.handle([run.watched]);
     should(run.pressed).eql([]);
-    should(out.toTell).eql([run.watched]);
+    should(out.toTell).eql([{ ...run.watched, requestId: 'toolu_1' }]);
     should(run.acts).eql([]);
   });
 
@@ -222,7 +222,7 @@ describe('the transcript says one thing and the screen another', () => {
     });
     const out = await run.prompts.handle([run.watched]);
     should(run.pressed).not.containEql('Enter');
-    should(out.toTell).eql([run.watched]);
+    should(out.toTell).eql([{ ...run.watched, requestId: 'toolu_1' }]);
   });
 
   it('never gives Yes to a multi-line transcript command that the screen shows as one line of it', async () => {
