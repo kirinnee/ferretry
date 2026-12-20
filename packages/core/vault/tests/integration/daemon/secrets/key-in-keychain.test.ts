@@ -95,7 +95,12 @@ describe('the vault key born in a keychain', () => {
     w.kc.locked = false;
     expect(w.kc.value).toBe(key);
     expect(at(w.fs, 'vault/vault.json')).toBe(sealed);
-    expect(await w.start().directory.list().then(list => list.length)).toBe(1);
+    expect(
+      await w
+        .start()
+        .directory.list()
+        .then(list => list.length),
+    ).toBe(1);
   });
 
   test('a store whose key is not where it was put is refused with the sentence, and nothing is minted over it', async () => {

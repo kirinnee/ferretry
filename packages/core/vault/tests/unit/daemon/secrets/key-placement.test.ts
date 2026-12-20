@@ -84,7 +84,10 @@ describe('a new store’s key is born where the machine keeps keys', () => {
   });
 
   test.each([
-    ['one that already holds a key this daemon did not write', (s: ReturnType<typeof keychain>) => (s.state.value = OTHER)],
+    [
+      'one that already holds a key this daemon did not write',
+      (s: ReturnType<typeof keychain>) => (s.state.value = OTHER),
+    ],
     ['one that keeps something else', (s: ReturnType<typeof keychain>) => (s.state.keep = OTHER)],
     ['one that cannot be asked', (s: ReturnType<typeof keychain>) => (s.state.locked = true)],
   ])('a keychain %s refuses the birth: no silent fallback to the file', async (_name, break_) => {
@@ -104,9 +107,7 @@ describe('a store whose key is not where it was put fails closed', () => {
     const files = folder({ vault: '{}' });
     const value = placement(files, keychain().source);
 
-    await expect(value.readKey()).rejects.toThrow(
-      'Move the state folder aside and set this machine up again',
-    );
+    await expect(value.readKey()).rejects.toThrow('Move the state folder aside and set this machine up again');
     await expect(value.report()).rejects.toThrow('set this machine up again');
     expect(files.text.has('key')).toBe(false);
   });

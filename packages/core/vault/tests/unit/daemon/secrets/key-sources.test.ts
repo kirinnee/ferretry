@@ -43,7 +43,11 @@ describe('the vault key row of fy doctor', () => {
 
   test('a keychain is ok; a file warns in the exact words', async () => {
     expect(
-      await report({ location: 'secret-service', rule: 'born in the keychain', protects: 'key: the Secret Service keyring' }),
+      await report({
+        location: 'secret-service',
+        rule: 'born in the keychain',
+        protects: 'key: the Secret Service keyring',
+      }),
     ).toMatchObject({ state: 'ok' });
     const warning = await report({
       location: 'file',
