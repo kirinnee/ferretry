@@ -54,6 +54,47 @@ describe('projectAddresses', () => {
   });
 });
 
+/** A project that holds repositories from elsewhere, each with the remote it was added with (or none). */
+const withExtras = (
+  name: string,
+  remotes: readonly (string | undefined)[],
+  inside: readonly string[] = [],
+): ProjectInfo =>
+  ProjectInfoSchema.parse({
+    ...project(name, inside),
+    extraRepos: remotes.map((remote, index) => ({
+      path: `/srv/${name}-${String(index)}`,
+      commonDirectory: `/srv/${name}-${String(index)}/.git`,
+      addedAt: '2026-12-19T00:00:00.000Z',
+      ...(remote === undefined ? {} : { remote }),
+    })),
+  });
+
+describe('a repository from elsewhere takes part in the same-project match', () => {
+  it('counts its remote beside the repositories inside the folder, and skips one with no readable remote', () => {
+    const held = withExtras(
+      'site',
+      ['https://github.com/o/lib', undefined, 'https://github.com/o/LIB.git'],
+      ['https://github.com/o/site'],
+    );
+    expect([...projectAddresses(held)]).toEqual(['github.com/o/site', 'github.com/o/lib']);
+  });
+
+  it('puts the same project on two machines in ONE row when they share only a repository from elsewhere', () => {
+    const laptop = withExtras('nitroso', ['https://github.com/o/nitroso']);
+    const box = project('nitroso-box', ['https://github.com/O/nitroso.git']);
+    const rows = groupProjects([machine('box', [box]), machine('laptop', [laptop])], 'laptop');
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.chips.map(chip => chip.daemon)).toEqual(['laptop', 'box']);
+  });
+
+  it('keeps apart two projects whose repositories from elsewhere share nothing', () => {
+    const a = withExtras('a', ['https://github.com/o/one']);
+    const b = withExtras('b', ['https://github.com/o/two']);
+    expect(groupProjects([machine('x', [a]), machine('y', [b])], 'x')).toHaveLength(2);
+  });
+});
+
 describe('groupProjects', () => {
   it('draws the same project on two machines as ONE row with a chip each, this machine first', () => {
     const laptop = project('nitroso', ['https://github.com/o/nitroso']);

@@ -140,6 +140,7 @@ export default implementDaemon(manifest, {
       switchOf: async project => await world.switches.read(BoardProjectIdSchema.parse(project)),
       projectOf: async ferret => await world.lanes.projectOf(ferret),
       mergeGate: async pr => await service.mergeGate(pr),
+      work: { windowEnded: async (watch, end) => await settle(async () => await world.prove.windowEnded(watch, end)) },
     };
 
     // ── the planner: who would run, and who waits or failed (E5: it starts nothing) ─────────────────────────────
@@ -251,7 +252,7 @@ export default implementDaemon(manifest, {
           machineId: () => machineIdOf(kernel),
         }),
         // What still runs on a topic, asked of Board when Asks decides whether to archive it (`topic.activity`).
-        'topic.activity:board': world.topicActivity,
+        'topic.activity:board': world.topics.activity,
         'sitrep.lines': () => [{ id: 'board', order: 50, item: { lines: async ferret => await world.lines(ferret) } }],
         // Board's tasks are work Conversation's search finds (`fy search`, `search_work`).
         // read-scoped: none — Board hands over its tasks raw; Conversation scrubs every text through the read-scoped redaction before it indexes or shows it
@@ -284,7 +285,7 @@ export default implementDaemon(manifest, {
         // A watch started on a task (Loops): the topic the task hangs on is brought back if it was archived.
         'loops.v1.watch-started': async started => {
           // Loops names the task by its id as Board wrote it; an id Board does not hold wakes nothing.
-          await world.watchStarted(started.task as TaskId);
+          await world.topics.watchStarted(started.task as TaskId);
         },
         'asks.v2.answered': async wake => {
           if (wake.raiser !== manifest.id) return;
