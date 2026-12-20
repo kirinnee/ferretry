@@ -2918,8 +2918,8 @@ whose remote changed since reads the old one until Projects rescans.
 
 ### A ferret merges only with consent (owner, Q4 and point 21: `git-accounts`, `pulls`)
 
-**Only a LEAD ferret merges, never a helper, and only on the owner’s word: the pull request’s TOPIC runs on its own, or he says
-yes to that one merge** (owner decisions 16 and 17 Dec, D18). `gh pr merge` and REST writes to merge resources are **a ferret's merge**. P8's project
+**Only a LEAD ferret merges, never a helper, only what the judge passed on that exact commit, and only on the owner’s word: the
+pull request’s TOPIC runs on its own, or he says yes to that one merge** (owner decisions 16 and 17 Dec, D18). `gh pr merge` and REST writes to merge resources are **a ferret's merge**. P8's project
 repository fence runs first; ambiguous merge writes and raw GraphQL merge mutations are refused. The consent gate constructs
 the dispatched command from the checked repository, PR number, method and full SHA. Consent is checked in one place
 (`GhRunner` asking `MergeConsent`), on the PR as GitHub has it right now, in this order, and the first answer wins:
@@ -2933,20 +2933,25 @@ the dispatched command from the checked repository, PR number, method and full S
    asked, with a sentence telling it to hand the PR to its lead (`fy send <lead> …`). Nothing outranks it: not `always`, not a
    CLAUDE.md line, not a grant on file. A ferret Ferrets cannot place is not read as a lead. The refusal is audited like every
    merge refusal, with `reason: helper`. Cancelling a queued auto-merge merges nothing and stays allowed.
-3. **The owner's topic grant** (source `topic-grant`, D18). "Keep experimenting, running specs and merging on its own" on a topic
+3. **The judge's pass on the current head** (proof, not consent; `daemon/lib/merge-grant/review-proof.ts`). Every ferret merge
+   needs it, whoever says yes: the owner's one-time yes never replaces it. It holds only when every task on the board can be
+   read, at least one open task links the pull request (Board's merge gate, and only the links of the spec that stands), and
+   **the judge passed each of those tasks on exactly this head**: its rounds ended `passed`, on this commit, under the spec that
+   is approved now (`LoopsApi.judgePassed`). Without it the merge is refused with `reason: unreviewed` and nobody is asked;
+   it is looked at again as the last step before the send. **The cost, plainly:** a pull request with no board task, or whose
+   tasks never ran rounds, is never a ferret's to merge (the same with Board or Loops switched off): the owner merges it.
+4. **The owner's topic grant** (source `topic-grant`, D18). "Keep experimenting, running specs and merging on its own" on a topic
    (`autonomy: own`; `fy topic autonomy <id> own|ask`, or his answer on the topic's agenda) is the grant. Git accounts stores
    nothing: the rule (`daemon/lib/merge-grant`) reads it at the moment of the merge and again as the last step before the send.
    It covers a pull request only when all of this holds:
    - every task on the board can be read, and at least one open task links the pull request (Board's merge gate);
    - **every** open task linking it is on a topic that runs on its own, so linking a pull request to a task of a granted topic
      does not carry another topic's work in with it;
-   - the lead holds each of those tasks (owner or assignee), or the task above it;
-   - **the judge passed each of those tasks on exactly this head**: its rounds ended `passed`, on this commit, under the spec
-     that is approved now (`LoopsApi.judgePassed`).
+   - the lead holds each of those tasks (owner or assignee), or the task above it.
 
-   Anything missing, unread or switched off is not a refusal: the owner is asked (4), and the ferret is told which part did not
-   hold. **The cost of the judge rule, plainly:** a pull request whose tasks never ran rounds asks him every time, whatever the
-   topic says. Inside the grant there are no further rules: the lead decides when a change is risky enough to ask him anyway. The
+   Anything missing, unread or switched off is not a refusal: the owner is asked (5), and the ferret is told which part did not
+   hold. A task started from no topic of its own sits on its project's one standing approvals topic, so letting THAT topic run
+   on its own grants every lead task on it. Inside the grant there are no further rules: the lead decides when a change is risky enough to ask him anyway. The
    merge goes out as the **same immediate, head-checked REST merge as the owner's yes**: never `--auto`, never a queue, and a
    head named with `--match-head-commit` is a precondition.
 
@@ -2954,11 +2959,12 @@ the dispatched command from the checked repository, PR number, method and full S
    topic. `fy merge grant` (and `PUT /v1/git-accounts/merge-grants/:ferret`) refuses and names the topic verb;
    `fy merge grants` lists the old records only to say they allow nothing; `fy merge revoke <ferret>` deletes one.
 
-4. **The owner's yes to this one merge**: one yes/no question on the agenda ("<ferret> wants to merge <repo>#<n>"), bound to the
+5. **The owner's yes to this one merge**: one yes/no question on the agenda ("<ferret> wants to merge <repo>#<n>"), bound to the
    requester, PR and full head commit. One-time consent sends an immediate REST merge pinned with that full SHA; caller pins
    are replaced. It cannot enable auto-merge or join a queue: use GitHub to queue it. The deadline is 30 minutes from the
    ask's creation; expired asks close and a new ask has a new id. An atomic persisted claim spends the answer BEFORE dispatch,
-   even when delivery fails or is uncertain, and survives a daemon restart. A new head asks again. The ferret's call waits for the answer and
+   even when delivery fails or is uncertain, and survives a daemon restart. A spent yes buys nothing more: the next run asks
+   him anew. A new head asks again. The ferret's call waits for the answer and
    otherwise says "still waiting"; it runs the same command again. Only an answer from the owner (the host or a paired device)
    counts. `--auto` is never a ferret's. Raw API merge commands need the topic grant. Cancellation is exempt only with strict cancellation-only argv.
 
@@ -2995,7 +3001,7 @@ detail) through `GitAccountsApi.enqueuePull`: the one `enqueuePullRequest` Graph
 
 **GAPS.** The queue spot is read when the page opens and when it changes; it is not polled on its own (no new poller, Q5). The
 suggestion from `CLAUDE.md` is only as good as the default branch's protection: anyone who can push to it can write the line (it allows nothing by itself now). A project with
-several repositories gets one standing answer per repository from `CLAUDE.md`, and one setting for all. A lead that may attach its own task to a granted topic has that topic’s grant for it (the topic’s word is read, not who put the task there). A push straight to the default branch has no pull request, so no topic covers it: it always asks him.
+several repositories gets one standing answer per repository from `CLAUDE.md`, and one setting for all. A lead that may attach its own task to a granted topic has that topic’s grant for it (the topic’s word is read, not who put the task there). A push straight to the default branch has no pull request, so no topic covers it and no rounds can have passed it: it always asks him, and the helper asks only once Git has finished listing what the push changes.
 SSH write access can still integrate code by pushing to the default/base branch or change its consent file; protect those
 branches and require review in GitHub. P8's REST allow-list refuses repository settings, contents and git-ref writes.
 

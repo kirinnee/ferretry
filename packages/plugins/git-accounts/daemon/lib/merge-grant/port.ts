@@ -1,5 +1,5 @@
 /**
- * WHAT THE TOPIC GRANT READS (D18, `topic-grant.ts`), each from the plugin that owns it. Nothing here is stored by Git accounts:
+ * WHAT THE TOPIC GRANT AND THE REVIEW PROOF READ (D18, `topic-grant.ts`, `review-proof.ts`), each from the plugin that owns it. Nothing here is stored by Git accounts:
  * every fact is read at the moment it is used. A read that cannot be made rejects or answers `undefined`, and both are "no grant".
  */
 

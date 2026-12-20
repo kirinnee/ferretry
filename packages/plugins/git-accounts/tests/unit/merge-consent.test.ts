@@ -47,7 +47,9 @@ interface World {
   lineage: Lineage;
   /** Whether the owner's topic grant covers the pull request; the rule itself is `topic-grant.test.ts`. */
   granted: boolean;
-  /** The owner's topic now runs on its own and the judge passed; or no longer. */
+  /** The commit the judge passed; `undefined`: none. The rule itself is `review-proof.test.ts`. */
+  passed: string | undefined;
+  /** The owner's topic now runs on its own; or no longer. */
   grant: () => Promise<void>;
   revoke: () => Promise<void>;
   /** What the topic grant was asked about. */
@@ -69,6 +71,7 @@ function world(options: { asks?: boolean; waitMs?: number; sleep?: () => Promise
     state: 'open',
     lineage: { kind: 'lead' } as Lineage,
     granted: false,
+    passed: HEAD as string | undefined,
     asked: [] as unknown[],
   };
   const api = async (_account: unknown, call: GitApiCall): Promise<GitApiAnswer> => {
@@ -95,6 +98,10 @@ function world(options: { asks?: boolean; waitMs?: number; sleep?: () => Promise
     new MergeConsent({
       state,
       lineage: async () => w.lineage,
+      reviewProof: async request =>
+        w.passed === request.headSha
+          ? { passed: true }
+          : { passed: false, why: 'the rounds have not passed F1 on this commit' },
       topicGrant: async request => {
         w.asked.push(request);
         return w.granted
@@ -102,6 +109,7 @@ function world(options: { asks?: boolean; waitMs?: number; sleep?: () => Promise
           : { granted: false, why: 'F1 is on no topic' };
       },
       claim: (identity, ask) => new MergeClaims(state).claim(identity, ask),
+      claimed: (identity, ask) => new MergeClaims(state).claimed(identity, ask),
       setting: async () => w.setting,
       api,
       asks: () => {
@@ -355,7 +363,7 @@ describe('without a grant the owner is asked, once, for this merge', () => {
     });
   });
 
-  test('one yes is one merge: once it has been used it covers no second', async () => {
+  test('one yes is one merge: once it has been used it covers no second, and he is asked anew', async () => {
     const w = world();
     await w.consent.decide(target());
     const [ask] = [...w.store.asks.values()];
@@ -366,8 +374,9 @@ describe('without a grant the owner is asked, once, for this merge', () => {
     expect((await w.consent.dispatch(target(), yes.source)).allowed).toBe(true);
     expect(await w.consent.dispatch(target(), yes.source)).toMatchObject({
       allowed: false,
-      sentence: expect.stringContaining('already used'),
+      sentence: expect.stringContaining('Still waiting'),
     });
+    expect(w.store.asks.size).toBe(2);
   });
 
   test('a yes is for the commit the owner was asked about: a new head asks again', async () => {
@@ -375,6 +384,8 @@ describe('without a grant the owner is asked, once, for this merge', () => {
     await w.consent.decide(target());
     const [ask] = [...w.store.asks.values()];
     await owner(w).answer(ask!.full.id, { effect: 'approve' }, { requestId: 'y1', by: 'host' });
+    // The judge passed the new head too: the old yes is still not for it.
+    w.passed = 'b'.repeat(40);
     const moved = await w.consent.decide(target({ headSha: 'b'.repeat(40) }));
     expect(moved).toMatchObject({ allowed: false, sentence: expect.stringContaining('Still waiting') });
     expect(w.store.asks.size).toBe(2);
@@ -424,6 +435,68 @@ describe('without a grant the owner is asked, once, for this merge', () => {
       reason: 'no-grant',
     });
     expect(w.store.asks.size).toBe(0);
+  });
+});
+
+describe('the judge’s pass on the current head gates every ferret merge, whoever says yes (D18)', () => {
+  const NO_PASS = { allowed: false, reason: 'unreviewed', sentence: expect.stringContaining('judge has not passed') };
+  const answeredYes = async (w: World) => {
+    await w.consent.decide(target());
+    const [ask] = [...w.store.asks.values()];
+    await w.store.view('agenda').answer(ask!.full.id, { effect: 'approve' }, { requestId: 'yes', by: 'host' });
+    const yes = await w.consent.decide(target());
+    if (!yes.allowed) throw new Error('expected approval');
+    return yes.source;
+  };
+
+  test('with no judge evidence nobody is asked, under a grant or without one', async () => {
+    for (const granted of [false, true]) {
+      const w = world();
+      w.passed = undefined;
+      w.granted = granted;
+      expect(await w.consent.decide(target())).toMatchObject(NO_PASS);
+      expect(w.store.asks.size).toBe(0);
+    }
+  });
+
+  test('the owner’s yes never replaces it: evidence gone after the yes refuses at dispatch and at the last look', async () => {
+    const w = world();
+    const source = await answeredYes(w);
+    w.passed = undefined;
+    expect(await w.consent.decide(target())).toMatchObject(NO_PASS);
+    expect(await w.consent.dispatch(target(), source)).toMatchObject(NO_PASS);
+    expect(await w.consent.verify(target(), source)).toMatchObject(NO_PASS);
+  });
+
+  test('the owner’s yes and a pass on this head merge', async () => {
+    const w = world();
+    const source = await answeredYes(w);
+    expect(await w.consent.dispatch(target(), source)).toEqual({ allowed: true, source });
+    expect(await w.consent.verify(target(), source)).toEqual({ allowed: true, source });
+  });
+
+  test('a pass on an older head is no pass for this one', async () => {
+    const w = world();
+    w.passed = 'b'.repeat(40);
+    expect(await w.consent.decide(target())).toMatchObject(NO_PASS);
+    expect(await w.consent.decide(target(), { standingOnly: true })).toMatchObject(NO_PASS);
+  });
+
+  test('evidence gone while the audit is pending: nothing is sent, under a grant or the owner’s yes', async () => {
+    for (const granted of [false, true]) {
+      const w = world();
+      w.granted = granted;
+      if (!granted) await answeredYes(w);
+      const gh = ferretRunner(w, {
+        duringAudit: async () => {
+          w.passed = undefined;
+        },
+      });
+      expect(await gh.ferret(['pr', 'merge', '12'])).toMatchObject({
+        refused: expect.stringContaining('judge has not passed'),
+      });
+      expect(gh.ran).toEqual([]);
+    }
   });
 });
 
@@ -643,7 +716,7 @@ describe('review regressions: merge authority at dispatch', () => {
     expect(gh.ran).toHaveLength(1);
     const restarted = Object.assign(w, { consent: w.restart() });
     expect(await ferretRunner(restarted).ferret(['pr', 'merge', '12'])).toMatchObject({
-      refused: expect.stringContaining('already used'),
+      refused: expect.stringContaining('Still waiting'),
     });
   });
 
@@ -882,7 +955,8 @@ describe('Ferretry’s gh in front of a ferret’s merge', () => {
     expect(gh.ran).toEqual([immediateMergeArgs('acme/app', 12, 'squash', HEAD)]);
     expect(gh.audits.at(-1)?.detail).toMatchObject({ consent: 'owner-yes', consentRef: ask!.full.id });
     // Used: a second merge of the same commit asks again.
-    expect(await gh.ferret(['pr', 'merge', '12'])).toMatchObject({ refused: expect.stringContaining('already used') });
+    expect(await gh.ferret(['pr', 'merge', '12'])).toMatchObject({ refused: expect.stringContaining('Still waiting') });
+    expect(gh.ran).toHaveLength(1);
   });
 
   test('--admin is never a ferret’s, whatever the consent', async () => {
@@ -1258,9 +1332,10 @@ describe('a direct push to the default branch asks the owner about that push (D1
     await w.consent.decidePush(push());
     await answer(w, 'approve');
     expect(await w.consent.decidePush(push())).toMatchObject({ allowed: true, source: { kind: 'owner-yes' } });
+    // Spent: the same push asked again is a new question, never the old yes.
     expect(await w.consent.decidePush(push())).toMatchObject({
       allowed: false,
-      sentence: expect.stringContaining('already used'),
+      sentence: expect.stringContaining('Still waiting'),
     });
     expect(await w.consent.decidePush(push({ newSha: '3'.repeat(40) }))).toMatchObject({
       allowed: false,

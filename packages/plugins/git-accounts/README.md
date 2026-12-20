@@ -49,8 +49,8 @@ An org may also restrict classic tokens by policy; then only an org owner can al
   A ferret's `gh pr merge` for a later repo's PR is refused, with a sentence naming the earlier open PR, whatever consent it
   holds (Pulls asks Board's merge gate). The owner's Merge bar shows the wait and asks "Merge anyway?"; only the person may
   go on, and the audit line says the order was overridden. If Pulls is off nothing here knows the order (a declared gap).
-- **A ferret merges on the owner's word only**: the pull request's topic runs on its own (and the judge passed that head), or
-  he says yes to that merge. The rule is `daemon/lib/merge-grant`; the whole order is in docs/secrets.md.
+- **A ferret merges only what the judge passed on that exact head, and only on the owner's word**: the pull request's topic
+  runs on its own, or he says yes to that merge. His yes never replaces the judge's pass. The rule is `daemon/lib/merge-grant`; the whole order is in docs/secrets.md.
 - **A push to the default branch is a merge with no pull request**, so no topic covers it: he is asked about that push. For a set-up project
   the push check tells the `fy git-ssh` helper which refs a ferret may not change (the repository's default branch as
   GitHub names it). The helper reads the command list git sends first, before ssh sends a byte; for a push that names it,

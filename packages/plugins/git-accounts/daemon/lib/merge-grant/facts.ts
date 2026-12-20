@@ -1,9 +1,9 @@
 /**
- * The topic grant's facts from the plugins that own them: Board (the task and its topic), Asks (the owner's word on the topic)
+ * The facts of the topic grant and the review proof, from the plugins that own them: Board (the task and its topic), Asks (the owner's word on the topic)
  * and Loops (the judge's pass). Each is optional: one that is off answers "nothing", which is no grant.
  */
 import { type AsksApiV2, AskIdSchema } from '@ferretry/core-asks/contract/v2';
-import type { BoardApi } from '@ferretry/plugin-board/contract';
+import { type BoardApi, livePrs } from '@ferretry/plugin-board/contract';
 import type { LoopsApi } from '@ferretry/plugin-loops/contract';
 import type { MergeGrantFacts } from './port.ts';
 
@@ -29,7 +29,8 @@ export function mergeGrantFacts(sources: MergeGrantSources): MergeGrantFacts {
       if (view === undefined) return undefined;
       return {
         id: view.id,
-        prs: view.links.prs.map(pr => pr.url),
+        // Only the links of the spec that stands: a replaced spec's PRs are history (Board's one selection rule).
+        prs: livePrs(view).map(pr => pr.url),
         topic: view.effectiveTopic?.id,
         holders: [view.owner, ...(view.assignee === null ? [] : [view.assignee])],
         parent: view.parent === null || view.parent.machineId !== undefined ? undefined : view.parent.id,

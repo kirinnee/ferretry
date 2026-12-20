@@ -6,6 +6,7 @@ import { copilotDeliveryExemption } from './copilot-delivery-exemption.ts';
 import { identityJourneyExemption } from './identity-journey-exemption.ts';
 import { kiroLoginExemption } from './kiro-login-exemption.ts';
 import { mcpCodexRealExemption } from './mcp-codex-real-exemption.ts';
+import { mergeGrantStoresExemption } from './merge-grant-stores-exemption.ts';
 import { isMoveRelayFixtureImport } from './move-relay-imports.ts';
 import { streamingRealRedactionExemption } from './streaming-real-redaction-exemption.ts';
 import { tailFenceExemption } from './tail-fence-exemption.ts';
@@ -205,6 +206,7 @@ const ROWS: readonly Row[] = [
   ({ edge }) => boardPerfExemption(edge), // Board's perf tests boot Asks' real daemon half
   ({ edge }) => wardenMoveApprovalExemption(edge), // One real Asks/Warden approval-race integration test
   ({ edge }) => streamingRealRedactionExemption(edge), // Live replies' real-redaction test
+  ({ edge }) => mergeGrantStoresExemption(edge), // The merge grant over the real Board, Asks and Loops stores (D18)
 ];
 
 /** Whether a narrow exemption lets this edge through. `to` and `toPkg` are the edge's target, known by the caller. */

@@ -12,6 +12,7 @@ import type { ProjectsApi, ProjectId } from '@ferretry/plugin-projects/contract'
 import { milliseconds } from '@ferretry/std';
 import type { GitAccountId, GitApiAnswer, GitApiCall } from '../../../contract/index.ts';
 import { mergeGrantFacts } from '../../lib/merge-grant/facts.ts';
+import { reviewProof } from '../../lib/merge-grant/review-proof.ts';
 import { topicGrant } from '../../lib/merge-grant/topic-grant.ts';
 import { MergeClaims } from './claims.ts';
 import { mergeGrantRoutes } from './grant-routes.ts';
@@ -44,11 +45,14 @@ export function mergeWiring(ports: MergeWiringPorts) {
     return { kind: 'helper', lead: lead?.name ?? found.parent };
   };
   const facts = mergeGrantFacts(ports);
+  const claims = new MergeClaims(ports.state);
   const consent = new MergeConsent({
     state: ports.state,
     lineage,
+    reviewProof: async request => await reviewProof(facts, request),
     topicGrant: async request => await topicGrant(facts, request),
-    claim: async (identity, ask) => await new MergeClaims(ports.state).claim(identity, ask),
+    claim: async (identity, ask) => await claims.claim(identity, ask),
+    claimed: async (identity, ask) => await claims.claimed(identity, ask),
     setting: async project => (await ports.projects()?.mergeConsent(project as ProjectId)) ?? 'ask',
     api: ports.api,
     asks: ports.asks,

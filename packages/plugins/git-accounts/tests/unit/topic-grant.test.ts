@@ -1,7 +1,8 @@
 /** The owner's merge grant per topic (D18): every condition, and every doubt falling to his question. */
 import { describe, expect, test } from 'bun:test';
 import type { GrantTask, MergeGrantFacts } from '../../daemon/lib/merge-grant/port.ts';
-import { type GrantRequest, prUrlOf, topicGrant } from '../../daemon/lib/merge-grant/topic-grant.ts';
+import { type GrantRequest, prUrlOf } from '../../daemon/lib/merge-grant/review-proof.ts';
+import { topicGrant } from '../../daemon/lib/merge-grant/topic-grant.ts';
 
 const HEAD = 'a'.repeat(40);
 const REQUEST: GrantRequest = { ferret: 'lead-1', repo: 'acme/app', number: 12, headSha: HEAD };
@@ -21,7 +22,6 @@ interface World {
   noBoard?: boolean;
   tasks?: GrantTask[];
   autonomy?: Record<string, 'own' | 'ask' | undefined>;
-  passed?: string[];
 }
 
 const facts = (world: World = {}): MergeGrantFacts => {
@@ -33,7 +33,8 @@ const facts = (world: World = {}): MergeGrantFacts => {
         : { unit: world.unit ?? tasks.map(each => each.id), unreadable: world.unreadable === true },
     task: async id => tasks.find(each => each.id === id),
     autonomy: async topic => (world.autonomy ?? { A1: 'own' })[topic],
-    judgePassed: async (id, head) => head === HEAD && (world.passed ?? tasks.map(each => each.id)).includes(id),
+    // The judge is proof, not consent (review-proof.test.ts): it never changes a grant.
+    judgePassed: async () => false,
   };
 };
 const why = async (world: World): Promise<string> => {
@@ -42,7 +43,7 @@ const why = async (world: World): Promise<string> => {
 };
 
 describe('a topic grant covers a pull request only when all of it holds', () => {
-  test('a granted topic, held by the lead, passed by the judge on this head', async () => {
+  test('a granted topic, held by the lead, whatever the judge has said', async () => {
     expect(await topicGrant(facts(), REQUEST)).toEqual({ granted: true, tasks: ['F1'], topics: ['A1'] });
   });
 
@@ -73,15 +74,9 @@ describe('a topic grant covers a pull request only when all of it holds', () => 
     expect(await why({ tasks, autonomy: { A1: 'own', A2: 'ask' } })).toContain('F2’s topic');
   });
 
-  test('every linking task must have passed on exactly this head', async () => {
-    expect(await why({ passed: [] })).toContain('rounds have not passed F1');
-    expect((await topicGrant(facts(), { ...REQUEST, headSha: 'b'.repeat(40) })).granted).toBe(false);
-    expect(await why({ tasks: [task('F1'), task('F2')], passed: ['F1'] })).toContain('passed F2');
-  });
-
   test('a task riding the unit without linking the pull request is not asked about', async () => {
     const tasks = [task('F1'), task('F3', { prs: [], topic: undefined })];
-    expect(await why({ tasks, passed: ['F1'] })).toBe('GRANTED');
+    expect(await why({ tasks })).toBe('GRANTED');
   });
 
   test('no board, an unreadable task, an unknown task or no linking task is no grant', async () => {

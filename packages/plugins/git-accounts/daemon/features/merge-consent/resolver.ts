@@ -5,13 +5,14 @@
  * In this order, and each refusal ends it:
  * 1. the project's setting `consent.merge` is `never`: refused;
  * 2. the ferret has a lead (it is a helper): refused, and told to hand the pull request to that lead;
- * 3. the owner let the pull request's TOPIC run on its own and the judge passed this exact head (source `topic-grant`;
- *    the whole rule is `lib/merge-grant/topic-grant.ts`);
- * 4. the owner's yes to THIS merge: one agenda question, bound to the pull request and its head commit (source `owner-yes`);
- * 5. otherwise the owner is asked (4).
+ * 3. the judge has not passed this exact head: refused, whoever would say yes (`lib/merge-grant/review-proof.ts`);
+ * 4. the owner let the pull request's TOPIC run on its own (source `topic-grant`; `lib/merge-grant/topic-grant.ts`);
+ * 5. else the owner's yes to THIS merge: one agenda question, bound to the pull request and its head commit (`owner-yes`).
  *
- * A push straight to the default branch is a merge with no pull request: no task and no topic, so it is 1, 2 and then the
- * owner's yes to THAT push (bound to the branch and the two commits).
+ * 3 is proof and 4 and 5 are consent: consent says WHO may allow a merge, and never stands in for the proof.
+ *
+ * A push straight to the default branch is a merge with no pull request: no task, no topic and no rounds to have passed, so
+ * it is 1, 2 and then the owner's yes to THAT push (bound to the branch and the two commits).
  *
  * `consent.merge: always` and a "may merge" line in CLAUDE.md or AGENTS.md ON THE DEFAULT BRANCH (never a file in a
  * ferret's folder, which the ferret can edit) are STANDING consent: shown to the owner, but they allow nothing by
@@ -23,7 +24,8 @@
 import { randomUUID } from 'node:crypto';
 import type { StatePort } from '@ferretry/kernel/contract';
 import type { AsksApiV2, AskId, RaiseInput } from '@ferretry/core-asks/contract/v2';
-import type { GrantRequest, TopicGrant } from '../../lib/merge-grant/topic-grant.ts';
+import type { GrantRequest, ReviewProof } from '../../lib/merge-grant/review-proof.ts';
+import type { TopicGrant } from '../../lib/merge-grant/topic-grant.ts';
 import { mergeIdentity, pushIdentity } from './claims.ts';
 import type {
   GitAccountId,
@@ -56,10 +58,14 @@ export interface MergeConsentDeps {
   readonly after: (ms: number, fn: () => void) => void;
   /** Who started this ferret: a helper never merges. `unknown` is never read as a lead. */
   readonly lineage: (ferret: string) => Promise<Lineage>;
+  /** Whether the judge passed what is being merged on this head (D18). Never rejects. */
+  readonly reviewProof: (request: GrantRequest) => Promise<ReviewProof>;
   /** Whether the owner's word on the pull request's topic covers this merge now (D18). Never rejects. */
   readonly topicGrant: (request: GrantRequest) => Promise<TopicGrant>;
   /** Atomic durable claim of one yes for one merge or push; absent means one-time consent cannot dispatch. */
   readonly claim?: (identity: string, ask: string) => Promise<boolean>;
+  /** Whether that yes was already spent: then the next call asks the owner anew. */
+  readonly claimed?: (identity: string, ask: string) => Promise<boolean>;
 }
 
 /** The pull request a merge is of, as GitHub has it right now. */
@@ -97,7 +103,7 @@ interface Question {
 }
 
 /** Why a merge was refused, in one word for the audit line (`helper` is the point-21 rule). */
-export type MergeRefusal = 'never' | 'helper' | 'no-grant' | 'owner' | 'consent';
+export type MergeRefusal = 'never' | 'helper' | 'unreviewed' | 'no-grant' | 'owner' | 'consent';
 
 export type MergeVerdict =
   | { readonly allowed: true; readonly source: MergeConsentSource }
@@ -172,6 +178,9 @@ export class MergeConsent {
       where: `${target.repo}#${target.number}`,
     });
     if (refused !== undefined) return refused;
+    // Before anyone is asked: the owner is never asked about a commit his yes could not merge.
+    const unreviewed = await this.#unreviewed(target);
+    if (unreviewed !== undefined) return unreviewed;
     const grant = await this.deps.topicGrant(target);
     if (grant.granted)
       return { allowed: true, source: { kind: 'topic-grant', tasks: [...grant.tasks], topics: [...grant.topics] } };
@@ -248,7 +257,7 @@ export class MergeConsent {
       return {
         allowed: false,
         reason: 'helper',
-        sentence: `A helper ferret never merges. Hand this pull request to your lead, ${lineage.lead}: \`fy send ${lineage.lead} "${subject.where === undefined ? 'my pull request' : `PR ${subject.where}`} is ready to merge"\`. Only a lead the owner granted merging for this session can merge it.`,
+        sentence: `A helper ferret never merges. Hand this pull request to your lead, ${lineage.lead}: \`fy send ${lineage.lead} "${subject.where === undefined ? 'my pull request' : `PR ${subject.where}`} is ready to merge"\`. Only a lead merges.`,
       };
     if (lineage.kind === 'unknown')
       return {
@@ -315,13 +324,15 @@ export class MergeConsent {
   }
 
   /**
-   * The LAST look before a send: lineage, the topic grant and then the project setting, all as they are now. The setting
-   * is read last and nothing is awaited after it, so the caller sends in the very next step.
+   * The LAST look before a send: lineage, the judge's pass, the topic grant and then the project setting, all as they are
+   * now. The setting is read last and nothing is awaited after it, so the caller sends in the very next step.
    */
   async verify(target: MergeTarget, source: MergeConsentSource): Promise<MergeVerdict> {
     const lineage = await this.deps.lineage(target.ferret).catch((): Lineage => ({ kind: 'unknown' }));
     if (lineage.kind !== 'lead')
       return { allowed: false, reason: 'helper', sentence: 'This ferret is not a lead, so it does not merge.' };
+    const unreviewed = await this.#unreviewed(target);
+    if (unreviewed !== undefined) return unreviewed;
     if (source.kind === 'topic-grant' && !(await this.deps.topicGrant(target)).granted)
       return {
         allowed: false,
@@ -331,6 +342,17 @@ export class MergeConsent {
     if ((await this.deps.setting(target.project)) === 'never')
       return { allowed: false, reason: 'never', sentence: 'This project is now set to never let ferrets merge.' };
     return { allowed: true, source };
+  }
+
+  /** The refusal when the judge has not passed this head, or `undefined` when it has. */
+  async #unreviewed(target: MergeTarget): Promise<MergeVerdict | undefined> {
+    const proof = await this.deps.reviewProof(target);
+    if (proof.passed) return undefined;
+    return {
+      allowed: false,
+      reason: 'unreviewed',
+      sentence: `The judge has not passed this commit, so no ferret merges it, whoever says yes: ${proof.why}. Run the rounds on this head, or ask the owner to merge it on GitHub.`,
+    };
   }
 
   /** Revalidate and durably spend one approval BEFORE sending, including uncertain delivery. */
@@ -364,7 +386,9 @@ export class MergeConsent {
       MergeRequestsState,
       async current => {
         const row = current === undefined ? undefined : await asks.show(current.ask as AskId);
-        if (row !== undefined) {
+        // A yes already spent buys nothing more (the send may have failed): he is asked again.
+        const spent = row !== undefined && (await this.deps.claimed?.(question.identity, row.id)) === true;
+        if (row !== undefined && !spent) {
           const age = this.deps.nowMs() - Date.parse(row.at);
           if (Number.isFinite(age) && age < WINDOW_MS) return current!;
           if (row.state === 'open')

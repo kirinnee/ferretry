@@ -65,10 +65,30 @@ describe('merge consent, wired', () => {
     expect(await sentence('stranger')).toContain('could not tell');
   });
 
-  test('with no board there is no topic grant: the owner is asked, after the wait, with a deadline armed', async () => {
+  test('with no board there is no proof the judge passed: refused, and nobody is asked', async () => {
     const world = boot();
     const verdict = await mergeWiring(world.ports).consent.decide(TARGET);
-    expect(verdict).toMatchObject({ allowed: false, sentence: expect.stringContaining('there is no board here') });
+    expect(verdict).toMatchObject({ allowed: false, reason: 'unreviewed' });
+    expect(verdict).toMatchObject({ sentence: expect.stringContaining('there is no board here') });
+    expect(world.store.asks.size).toBe(0);
+  });
+
+  test('passed but on no topic: the owner is asked, after the wait, with a deadline armed', async () => {
+    const card = {
+      id: 'F1',
+      links: { prs: [{ url: 'https://github.com/acme/app/pull/12', mergedAt: null }] },
+      effectiveTopic: null,
+      owner: 'lead-1',
+      assignee: null,
+      parent: null,
+    };
+    const world = boot({
+      board: () =>
+        ({ card: async () => card, mergeGate: async () => ({ unit: [{ id: 'F1' }], unreadable: [] }) }) as never,
+      loops: () => ({ judgePassed: async () => true }) as never,
+    });
+    const verdict = await mergeWiring(world.ports).consent.decide(TARGET);
+    expect(verdict).toMatchObject({ allowed: false, sentence: expect.stringContaining('F1 is on no topic') });
     expect(world.store.asks.size).toBe(1);
     expect(world.timers.filter(timer => timer.ms === 2_000)).toHaveLength(MERGE_WAIT_MS / 2_000);
     expect(world.timers.some(timer => timer.ms > MERGE_WAIT_MS)).toBe(true);

@@ -44,6 +44,19 @@ describe('the merge grant’s facts', () => {
     expect(await task(undefined)).toBeUndefined();
   });
 
+  test('only the links of the spec that stands count: a replaced spec’s pull request is history', async () => {
+    const work = { spec: { version: 2 } };
+    const prs = [
+      { url: 'https://github.com/acme/app/pull/1', specVersion: 1, mergedAt: null },
+      { url: 'https://github.com/acme/app/pull/2', specVersion: 2, mergedAt: null },
+    ];
+    const found = await mergeGrantFacts({
+      ...off,
+      board: () => ({ card: async () => view({ work, links: { prs } }) }) as never,
+    }).task('F2');
+    expect(found?.prs).toEqual(['https://github.com/acme/app/pull/2']);
+  });
+
   test('the topic’s word is Asks’, and the judge’s pass is Loops’', async () => {
     const facts = mergeGrantFacts({
       ...off,

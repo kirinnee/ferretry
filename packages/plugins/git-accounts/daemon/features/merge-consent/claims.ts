@@ -36,12 +36,21 @@ export const pushIdentity = (push: PushTarget): string =>
     )
     .digest('hex');
 
+const claimKey = (identity: string, ask: string): string =>
+  createHash('sha256')
+    .update(JSON.stringify([identity, ask]))
+    .digest('hex');
+
 export class MergeClaims {
   constructor(private readonly state: StatePort) {}
+  /** Whether this yes is on record as spent. Unreadable is `false`: the claim itself then refuses. */
+  async claimed(identity: string, ask: string): Promise<boolean> {
+    const read = await this.state.read(MergeClaimsState, claimKey(identity, ask)).catch(() => undefined);
+    return read?.ok === true && read.value !== undefined;
+  }
+
   async claim(identity: string, ask: string): Promise<boolean> {
-    const key = createHash('sha256')
-      .update(JSON.stringify([identity, ask]))
-      .digest('hex');
+    const key = claimKey(identity, ask);
     let won = false;
     const result = await this.state.update(
       MergeClaimsState,

@@ -45,6 +45,11 @@ export const runGitSsh = async (
   const scanned = async (held: Uint8Array): Promise<PushScan> => {
     const look = (): PushScan => scanPushCommands(held, protect, createOnly !== undefined);
     let scan = look();
+    if (scan.kind !== 'refused' || scan.change === undefined || options.ask === undefined) return scan;
+    // Nothing is asked until Git has FINISHED its list: a yes is spent by the ask, so an interrupted or unreadable list,
+    // which sends no push, asks nothing.
+    const whole = scanPushCommands(held, new Set(), createOnly !== undefined);
+    if (whole.kind !== 'clear') return whole;
     while (scan.kind === 'refused' && scan.change !== undefined && options.ask !== undefined) {
       const { change } = scan;
       const no = await options.ask(change).catch(() => refusalOf(change.ref));
