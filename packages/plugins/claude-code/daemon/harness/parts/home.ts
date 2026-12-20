@@ -1,12 +1,9 @@
 import type { FencedPath, FerretId, RootHandle } from '@ferretry/kernel/contract';
 import type { HomePlan, LaunchSpec } from '@ferretry/core-ferrets/contract';
-import { LaunchRefusal, materializeSkills, poolHomeHistory } from '@ferretry/core-ferrets/contract';
+import { materializeSkills, poolHomeHistory } from '@ferretry/core-ferrets/contract';
 import { CLAUDE_CODE_HISTORY_ENTRIES } from '../../../contract/index.ts';
-import { MAX_HOME_DOCUMENT_BYTES as MAX_CLAUDE_JSON_BYTES, mergeClaudeJson } from '../../lib/harness/claude-json.ts';
+import { requirePrivateChain, writeHomeFiles } from '../../lib/harness/home-files.ts';
 import {
-  channelsOn,
-  HOME_FILES,
-  homeText,
   projectPinOf,
   REPO_CONTENT_FOLDER,
   REPO_CONTENT_KINDS,
@@ -43,33 +40,6 @@ export async function ensureHome(core: ClaudeCore, spec: LaunchSpec): Promise<Ro
   const homes = core.deps.roots.root('agent-homes');
   await homes.ensurePrivateDirectory(fenced(homes.resolve(spec.ferret)));
   return home;
-}
-
-/**
- * Refuses the launch, with the kernel's sentence, when any folder from FY_HOME down to the ferret's home is a link, is
- * owned by someone else or is writable by its group or everyone. Nothing is changed or narrowed: a check, not a lock
- * (docs/secrets.md names what that leaves).
- */
-export async function requirePrivateChain(home: RootHandle): Promise<void> {
-  const verdict = await home.checkPrivateChain(fenced(home.resolve('.')));
-  if (!verdict.ok) throw new LaunchRefusal(`the ferret was not started: ${verdict.error.reason}`);
-}
-
-/**
- * The `.claude.json` to write, or `undefined` to leave it as it is (already seeded, or a document that cannot be
- * merged — see `mergeClaudeJson`). Read through the ferret's own home, so a link or a file the root refuses fails
- * the launch exactly as the write would; one too large to read is left as it is, like one that is not JSON.
- */
-async function claudeJsonText(
-  home: RootHandle,
-  fresh: string,
-  version: string | undefined,
-): Promise<string | undefined> {
-  const path = fenced(home.resolve(HOME_FILES.claudeJson));
-  const info = await home.stat(path);
-  if (info === undefined || info.kind !== 'file') return mergeClaudeJson(undefined, fresh, version);
-  if (info.size > MAX_CLAUDE_JSON_BYTES) return undefined;
-  return mergeClaudeJson(await home.readText(path, MAX_CLAUDE_JSON_BYTES), fresh, version);
 }
 
 /** The most entries (folders and files) of one of the three folders that are copied; past it the folder is left out. */
@@ -193,34 +163,8 @@ export async function prepareHomeFrom(
   // The selected skills: Skills' shared folders linked into `skills/`, the rest of that folder swept (one link rule).
   await materializeSkills(home, spec.parts, []);
   await materializeRepoContent(core, home, spec);
-  const text = homeText({
-    folder: spec.folder,
-    permissionMode: inputs.permissionMode,
-    instructions: spec.instructions,
-    parts: spec.parts,
-    settings: inputs.settings as never,
-    hooks: inputs.hooks as never,
-    effort: spec.effort,
-    fast: spec.options?.fast,
-    channels: channelsOn(inputs.channels, spec.parts),
-    tokenLogin: inputs.tokenLogin,
-    fyCommand: core.deps.fyCommand ?? 'fy',
-  });
-  const files: FencedPath[] = [];
-  const write = async (name: string, content: string): Promise<void> => {
-    const path = fenced(home.resolve(name));
-    await home.writeText(path, content);
-    files.push(path);
-  };
-  await write(HOME_FILES.memory, text.memory);
-  await write(HOME_FILES.settings, text.settings);
-  await write(HOME_FILES.overlay, text.overlay);
-  // MERGED into the document already there, never replaced: Claude keeps its own decisions in it (a project
-  // server the person disabled among them), and a launch must not undo them (today's wrapper seed).
-  const claudeJson = await claudeJsonText(home, text.claudeJson, version);
-  if (claudeJson !== undefined) await write(HOME_FILES.claudeJson, claudeJson);
-  await write(HOME_FILES.mcp, text.mcp);
-  return { files, args: [] };
+  const files = await writeHomeFiles(home, { spec, inputs, version, fyCommand: core.deps.fyCommand ?? 'fy' });
+  return { files: [...files], args: [] };
 }
 
 export const homePart = (core: ClaudeCore): Serves<'homeFor' | 'prepareHome'> => ({
