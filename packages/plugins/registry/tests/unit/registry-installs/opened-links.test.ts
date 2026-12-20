@@ -111,6 +111,61 @@ test('link copies use the existing preview/apply and cannot extend their open li
   );
   expect(older.warnings).toContainEqual(expect.objectContaining({ code: 'older-version' }));
   expect(older.expiresAt).toBe(opened.expiresAt);
+  for (const changed of [{ name: 'another-installed-name' }, { kind: 'mcp' as const }]) {
+    r.store.state = { ...r.store.state, installs: [{ ...record, provenance: { ...record.provenance, ...changed } }] };
+    await expect(
+      r.inner.previewLink('project', { openedId: opened.openedId, target: projectTarget() }, caller),
+    ).rejects.toMatchObject({ code: 'registry_install_conflict' });
+  }
+});
+
+test('a download never overwrites a different signer at the same destination', async () => {
+  const first = await linkWorld();
+  const second = await linkWorld();
+  const r = rig();
+  r.clock.now = Date.parse(LINK_AT);
+  const opened = await r.inner.openLink({ publisher: first.link.publisher, bundle: first.bundle }, caller);
+  const preview = await r.inner.previewLink('project', { openedId: opened.openedId, target: projectTarget() }, caller);
+  await r.inner.apply('project', { previewId: preview.previewId, secretBindings: {} }, caller, GOVERNANCE);
+  const another = await r.inner.openLink({ publisher: second.link.publisher, bundle: second.bundle }, caller);
+  await expect(
+    r.inner.previewLink('project', { openedId: another.openedId, target: projectTarget() }, caller),
+  ).rejects.toThrow('from a signed download link');
+  expect(r.store.writes).toBe(1);
+});
+
+test('even a validly signed tool or plugin is refused before any download is held', async () => {
+  const w = await linkWorld();
+  const r = held();
+  const { skill: _skill, ...base } = w.item.kind === 'skill' ? w.item : { ...w.item, skill: undefined };
+  for (const kind of ['tool', 'plugin'] as const) {
+    const item = SharedRegistryItemSchema.parse({
+      ...base,
+      kind,
+      package: {
+        source: {
+          type: 'public',
+          url: 'https://example.test/tool',
+          namespace: 'example',
+          revision: '1',
+          signedByPerson: false,
+        },
+        pin: { digest: `sha256:${'a'.repeat(64)}`, size: 1, publishedAt: LINK_AT },
+        license: 'MIT',
+        parts: [{ id: 'tool', kind: 'tool', name: 'example', payload: {} }],
+      },
+    });
+    const measured = await registryItemDigest(relayCrypto, item);
+    if (measured === null) throw Error('test item failed');
+    const link = { ...w.link, item: { ...w.link.item, kind, digest: measured.digest, size: measured.size } };
+    const signed = await signRegistryLink(relayCrypto, w.identity, link);
+    if (!signed.ok) throw Error('test signature failed');
+    const bundle = SharedRegistryLinkBundleSchema.parse({ ...w.bundle, item, signedLink: signed.value });
+    await expect(r.service.open({ publisher: link.publisher, bundle }, 'one')).rejects.toMatchObject({
+      code: 'registry_not_installable',
+    });
+  }
+  expect(() => r.service.get(`cip_${String(1).padStart(22, 'A')}`, 'one')).toThrow('The review ended');
 });
 
 test('an MCP link is stored without a profile using the ordinary public storage transaction', async () => {

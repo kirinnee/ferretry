@@ -212,6 +212,11 @@ test('the production network wrapper uses only the configured directory when no 
   try {
     Reflect.deleteProperty(globalThis, '__FY_RELAY_DIRECTORY__');
     expect(defaultDownloadStore()).toBeUndefined();
+    for (const unavailable of ['off', '', 'not an address', 'http://hosted.example.test']) {
+      Reflect.set(globalThis, '__FY_RELAY_DIRECTORY__', unavailable);
+      expect(defaultDownloadStore()).toBeUndefined();
+    }
+    Reflect.deleteProperty(globalThis, '__FY_RELAY_DIRECTORY__');
     await expect(
       downloadLinkNetwork(async () => {
         throw Error('must not dial');

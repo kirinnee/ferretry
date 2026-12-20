@@ -10,10 +10,11 @@ import {
 import { browserLinkToken, LINK_DOWNLOAD_MAX_BYTES, openBrowserLink } from './link-envelope.ts';
 
 declare const __FY_RELAY_DIRECTORY__: string | undefined;
-export const defaultDownloadStore = (): string | undefined =>
-  typeof __FY_RELAY_DIRECTORY__ === 'string' && __FY_RELAY_DIRECTORY__ !== ''
-    ? new URL(__FY_RELAY_DIRECTORY__).origin
-    : undefined;
+export const defaultDownloadStore = (): string | undefined => {
+  if (typeof __FY_RELAY_DIRECTORY__ !== 'string' || !URL.canParse(__FY_RELAY_DIRECTORY__)) return undefined;
+  const origin = new URL(__FY_RELAY_DIRECTORY__).origin;
+  return linkStoreOriginProblem(origin) === null ? origin : undefined;
+};
 const PeekSchema = z.strictObject({
   version: z.literal(1),
   kind: z.enum(['one-time', 'public']),

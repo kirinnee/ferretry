@@ -8,7 +8,7 @@ import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
 let directory = '';
 let server: ReturnType<typeof Bun.serve> | undefined;
 let browser: Browser;
-const shots = process.env.FY_LINK_SHOTS ?? '';
+const shots = process.env.FY_TEST_REGISTRY_LINK_SHOTS ?? '';
 beforeAll(async () => {
   browser = await sharedChromium();
   directory = await mkdtemp(join(tmpdir(), 'ferretry-open-link-'));
@@ -49,6 +49,7 @@ for (const width of [390, 1280])
         const context = await browser.newContext({
           viewport: { width, height: width === 390 ? 844 : 900 },
           colorScheme: mode,
+          timezoneId: 'America/Los_Angeles',
           reducedMotion: 'reduce',
           hasTouch: width === 390,
           isMobile: width === 390,
