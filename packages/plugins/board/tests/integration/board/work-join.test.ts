@@ -1,87 +1,126 @@
-/** Join is a read of real board.sqlite rows, including persisted claim waits; no proposed impact is written. */
+/** The actual SQLite snapshot and async W3 read; the database version must never change during previews. */
 import { afterEach, describe, expect, test } from 'bun:test';
-import { workSpecOf, type Task, type TaskId } from '../../../contract/index.ts';
+import type { Task } from '../../../contract/index.ts';
+import { BoardService } from '../../../daemon/lib/board/service.ts';
 import { workJoinRead } from '../../../daemon/work-join-wiring.ts';
 import { workJoinRoutes } from '../../../daemon/routes/work-join.ts';
 import { boardDbRig, type BoardDbRig } from '../../support/board-db-rig.ts';
-import { OTHER_PROJECT, FakeLanes, MACHINE } from '../../support/board.ts';
-import { workTask } from '../../support/work.ts';
-import { triage } from '../../unit/work/fixtures.ts';
+import { OTHER_PROJECT, FakeLanes, MACHINE, PROJECT, oldQuickLanes, world } from '../../support/board.ts';
+import { JOIN_AT, joinTask, joinGreen } from '../../support/join.ts';
 
 const rigs: BoardDbRig[] = [];
 afterEach(async () => {
   for (const rig of rigs.splice(0)) await rig.dispose();
 });
-const named = (id: string, over: Partial<Task> = {}): Task =>
-  workTask(
-    { triage: triage(), spec: workSpecOf({ version: 1, markdown: '## Goal\nThe shaped goal\n' }) },
-    { id, files: ['src/a.ts'], ...over },
-  );
+async function stored(tasks: readonly Task[]) {
+  const rig = await boardDbRig();
+  rigs.push(rig);
+  for (const task of tasks) await rig.store.write(task.id, async () => ({ task, result: null }));
+  const lanes = new FakeLanes(new Map([[PROJECT, oldQuickLanes()]]));
+  const service = new BoardService(world({ store: rig.store, lanes }));
+  const reader = workJoinRead({
+    store: rig.store,
+    lanes,
+    machineId: () => MACHINE,
+    now: () => JOIN_AT,
+    running: async () => new Set(['worker']),
+    standing: (caller, task) => service.standing(caller, task),
+  });
+  return { rig, reader };
+}
 
-describe('the join read on board.sqlite', () => {
-  test('should read stored file claims, list running replacements and leave the database unchanged', async () => {
-    const rig = await boardDbRig();
-    rigs.push(rig);
-    for (const task of [named('F1', { assignee: 'worker' }), named('F3'), named('F4', { projectId: OTHER_PROJECT })]) {
-      await rig.store.write(task.id as TaskId, async () => ({ task, result: null }));
-    }
+describe('join preview over real board.sqlite', () => {
+  test('R5: verified lead HTTP mark replaces disjoint work and preserves the source with zero writes', async () => {
+    const { rig, reader } = await stored([
+      joinTask('F1', {}, { files: ['old'], assignee: 'worker' }),
+      joinTask('F3', {}, { files: ['new'] }),
+    ]);
     const version = await rig.store.version();
-    const reader = workJoinRead({
-      store: rig.store,
-      lanes: new FakeLanes(),
-      machineId: () => MACHINE,
-      running: async () => new Set(['worker']),
-      now: () => '2026-12-20T10:00:00.000Z',
-    });
-    const preview = await reader.read('F3');
-    expect(preview.clashes).toEqual([{ task: 'F3', on: 'F1', ours: 'src/a.ts', theirs: 'src/a.ts' }]);
-    expect(preview.waits).toEqual([{ task: 'F3', on: 'F1', reason: 'file' }]);
     const route = workJoinRoutes(reader)['GET /v1/board/work/join/:taskId'];
     const response = await route({
       params: new Map([['taskId', 'F3']]),
-      request: { query: new Map([['replaces', ['F1']]]) },
+      request: {
+        query: new Map([
+          ['replaces', ['F1']],
+          ['source', ['owner']],
+        ]),
+      },
+      credential: { tokenClass: 'ferret', ferret: 'lead' },
     } as never);
     const report = JSON.parse(String((response as { body: string }).body));
-    expect(report.invalidations[0]).toMatchObject({ task: 'F1', by: 'F3', running: true });
+    expect(report.invalidations[0]).toMatchObject({ task: 'F1', by: 'F3', source: 'lead', running: true });
     expect(report.approval).toBe('owner');
+    await expect(reader.read('F3', ['F1'], 'new goal', { kind: 'ferret', ferret: 'stranger' })).rejects.toMatchObject({
+      code: 'forbidden',
+    });
     expect(await rig.store.version()).toBe(version);
     expect((await rig.store.get('F1'))?.work?.stage).toBe('work');
     expect((await reader.read('F99')).refused).toEqual([{ task: 'F99', reason: 'missing' }]);
   });
-  test('should report canonical merge-group train moves through the actual SQLite snapshot and W3 adapter', async () => {
-    const rig = await boardDbRig();
-    rigs.push(rig);
-    const task = named('F3', {
-      links: {
-        branch: 'work/join',
-        commits: [],
-        docs: [],
-        prs: [
-          {
-            url: 'https://github.com/example/work/pull/3',
-            repo: 'example/work',
-            number: 3,
-            state: 'open',
-            draft: false,
-            checks: 'passing',
-            mergedAt: null,
-            mergeSha: null,
-            releasedIn: null,
-            polledAt: '2026-12-20T09:00:00.000Z',
-          },
-        ],
-      },
-    });
-    await rig.store.write('F3', async () => ({ task, result: null }));
+  test('R1: blocked approved spec and closed legacy child preview before any start', async () => {
+    const { rig, reader } = await stored([
+      joinTask('F1'),
+      joinTask('F3', { stage: 'spec' }, { dependsOn: [{ task: { id: 'F1' }, until: 'shipped' }] }),
+      joinTask('F4', {}, { work: undefined, laneId: 'closed', parent: { id: 'F3' } }),
+    ]);
     const version = await rig.store.version();
-    const report = await workJoinRead({
-      store: rig.store,
-      lanes: new FakeLanes(),
-      machineId: () => MACHINE,
-      running: async () => new Set(),
-      now: () => '2026-12-20T10:00:00.000Z',
-    }).read('F3');
-    expect(report.trains).toEqual([{ group: 'merge-F3', before: null, after: 'train-1' }]);
+    const report = await reader.read('F3');
+    expect(report.refused).toEqual([]);
+    expect(report.units.flatMap(unit => unit.tasks)).toContain('F3');
+    expect(report.waits).toEqual([{ task: 'F3', on: 'F1', reason: 'dependency' }]);
+    expect((await rig.store.get('F3'))?.work?.stage).toBe('spec');
+    expect(await rig.store.version()).toBe(version);
+  });
+  test('R2: canonical file-cycle refusal includes the spec-stage task outside W2 units', async () => {
+    const { rig, reader } = await stored([
+      joinTask('F1', {}, { dependsOn: [{ task: { id: 'F2' }, until: 'shipped' }] }),
+      joinTask('F2', { stage: 'spec' }, { files: [], dependsOn: [{ task: { id: 'F3' }, until: 'shipped' }] }),
+      joinTask('F3'),
+    ]);
+    const version = await rig.store.version();
+    const report = await reader.read('F3');
+    expect(report.refused[0]?.message).toContain('&F3 -> &F1 -> &F2 -> &F3');
+    expect(report.waits).toEqual([]);
+    expect(await rig.store.version()).toBe(version);
+  });
+  test('R3: legacy active PR claimant queues the incoming file claim', async () => {
+    const { rig, reader } = await stored([joinGreen('F1', { work: undefined, laneId: 'doing' }), joinTask('F3')]);
+    const version = await rig.store.version();
+    expect((await reader.read('F3')).waits).toEqual([{ task: 'F3', on: 'F1', reason: 'file' }]);
+    expect(await rig.store.version()).toBe(version);
+  });
+  test.each([false, true])(
+    'R4: canonical W3 holds a converged release in either persisted row order (reverse=%s)',
+    async reverse => {
+      const rows = [
+        { task: { id: 'F3' }, until: 'shipped' },
+        { task: { id: 'F1' }, until: 'released' },
+      ];
+      const { rig, reader } = await stored([
+        joinGreen('F1'),
+        joinGreen('F2', { projectId: OTHER_PROJECT, files: ['other'], dependsOn: reverse ? rows.reverse() : rows }),
+        joinGreen('F3'),
+      ]);
+      const version = await rig.store.version();
+      const report = await reader.read('F3', ['F1'], 'new goal', { kind: 'ferret', ferret: 'lead' });
+      expect(report.refused).toEqual([]);
+      expect(report.trains.some(move => move.pr === 'example/work#2' && move.after !== null)).toBe(false);
+      expect(report.trains).toContainEqual({
+        pr: 'example/work#3',
+        url: 'https://github.com/example/work/pull/3',
+        before: null,
+        after: 'train-1',
+      });
+      expect(await rig.store.version()).toBe(version);
+      expect((await rig.store.get('F2'))?.dependsOn).toEqual(rows);
+    },
+  );
+  test('reports per-PR train moves through the actual SQLite snapshot', async () => {
+    const { rig, reader } = await stored([joinGreen('F3')]);
+    const version = await rig.store.version();
+    expect((await reader.read('F3')).trains).toEqual([
+      { pr: 'example/work#3', url: 'https://github.com/example/work/pull/3', before: null, after: 'train-1' },
+    ]);
     expect(await rig.store.version()).toBe(version);
   });
 });

@@ -415,7 +415,10 @@ export default definePlugin({
         args: [{ name: 'id', help: 'the shaped intent task, like &F21' }],
         options: [
           { flag: '--json', help: 'print the daemon response as JSON' },
-          { flag: '--replaces <ids>', help: 'propose replacing overlapping tasks (comma-separated ids)' },
+          {
+            flag: '--replaces <ids>',
+            help: 'propose replacements as the verified lead or owner (comma-separated ids)',
+          },
           { flag: '--reason <text>', help: 'why this intent replaces their goal' },
         ],
       }),

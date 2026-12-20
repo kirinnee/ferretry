@@ -32,8 +32,8 @@ describe('fy board join', () => {
         waits: [{ task: 'F3', on: 'F1', reason: 'file' }],
         clashes: [{ task: 'F3', on: 'F1', ours: 'a', theirs: 'a' }],
         trains: [
-          { group: 'merge-F1', before: 'train-1', after: null },
-          { group: 'merge-F3', before: null, after: 'train-2' },
+          { pr: 'example/work#1', url: 'https://github.com/example/work/pull/1', before: 'train-1', after: null },
+          { pr: 'example/work#3', url: 'https://github.com/example/work/pull/3', before: null, after: 'train-2' },
         ],
         approval: 'owner',
       }),
@@ -51,9 +51,7 @@ describe('fy board join', () => {
   test('should show shaping refusals without claiming the intent joined', () => {
     // Arrange + Act
     // Assert
-    expect(joinLines(report({ refused: [{ task: 'F3', reason: 'unshaped' }] }))).toEqual([
-      '&F3: unshaped; shape the whole intent before joining',
-    ]);
+    expect(joinLines(report({ refused: [{ task: 'F3', reason: 'unshaped' }] }))).toEqual(['&F3: unshaped']);
   });
   test('should return a failing exit status while keeping an unshaped report readable', async () => {
     // Arrange

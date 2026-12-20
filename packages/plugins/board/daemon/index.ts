@@ -178,6 +178,7 @@ export default implementDaemon(manifest, {
       now: () => kernel.clock.now() as string,
     });
     const join = workJoinRead({
+      standing: (caller, task) => world.service.standing(caller, task),
       store: world.store,
       lanes: world.lanes,
       machineId: () => machineIdOf(kernel),

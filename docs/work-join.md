@@ -1,24 +1,26 @@
 # Joining a shaped intent
 
-`fy board join F3` previews how an intent fits into the current work graph, including waits across projects. File claims are compared within their own project. Triage and any required discovery happen first. The intent and every unfinished step beneath it need their stored triage, cleared discovery and spec, and must have reached a live work stage. Missing or unshaped work refuses the whole preview and the CLI exits with status 1 (also with `--json`).
+`fy board join F3` previews how a shaped intent fits into the work graph before its work starts. The intent and every unfinished step beneath it need stored triage, cleared discovery and an approved spec. An approved task still at spec can be previewed while its prerequisites prevent work from starting. Finished descendants use the board's completion rule, including closed legacy children.
 
 The report lists:
 
-- The units the intent needs, including existing tasks it couples to. W2 derives these from file claims and dependencies; one agent builds each unit on one branch, in order.
-- Explicit replacement proposals and the units they invalidate. File overlap alone never means a goal was replaced.
-- Dependencies across the intent boundary in both directions, and waits proposed for clashing claims. Dependents of replaced tasks wait for their replacements; they are never silently released. Waived or freed waits are not reopened from a file claim. Existing dependency order wins over a proposed file wait. Cycles stay visible in the unit report.
-- File clashes with open work, including tasks whose PRs are still open. Folder claims overlap their contained files, using the board's existing clash rule.
-- Merge-group train positions before and after the proposed change, composed by W3. These moves use `group: merge-F…`; the new-unit list keeps W2's planning units. One planning unit can contain several merge groups, and W3 counts pull requests toward its train cap.
+- New planning units, grouped and ordered by W2 from the prospective placement and stored file claims.
+- Explicit replacement proposals and the units they invalidate. File overlap alone never replaces a goal.
+- New waits across the intent boundary in either direction. Replacements redirect dependents to the new task. When two waits converge, the later Work milestone survives regardless of row order; shipped plus released becomes released.
+- File clashes and waits from the board's real claim queue, including legacy PR claimants, shipping units and deliberate file waivers. Overriding a spec-only wait does not waive a file wait.
+- Per-PR train moves from W3's canonical trains read: `{pr: "owner/name#N", url, before, after}`. New-unit reports retain W2's planning units. W3 owns readiness, repository ordering, merge effects and the PR cap.
 
-For an overlapping goal that this intent would replace:
+Missing, unshaped, finished or unreadable intent data refuses the preview. A proposed dependency or file wait that closes a cycle is refused at report level, even through spec-stage tasks or another project. Refusals include the board's reason; the CLI exits with status 1, including with `--json`.
+
+A verified lead or owner can propose replacing work, including disjoint file claims:
 
 ```sh
-fy board join F3 --replaces F1,F2 --reason 'The new spec replaces their goal'
+fy board join F3 --replaces F1,F2 --reason 'The new goal replaces their work'
 fy board join F3 --json
 ```
 
-The replacement arguments propose spec replacements; a spec replacement must overlap the victim's claims. The pure join contract also accepts explicit lead or owner marks, which can replace disjoint work. Claims come from the board's existing `task.files`, where the spec workflow publishes them. Spec text is never scanned for guessed file paths or guessed contradictions.
+The route checks the same replan authority as replacement: the task's owner ferret, its lead ancestors, or the human owner. It derives `source: lead|owner` from trusted caller identity; a query cannot claim authority. The pure engine also accepts spec replacement marks, which require overlapping claims. Claims come from `task.files`, where the spec workflow publishes them; spec text is never scanned for guessed paths or contradictions.
 
-This is a read. It stores nothing, changes no dependencies, starts no agent and stops no agent. Applying a shown report is a separate act by the lead; superseding a running task needs the owner's yes. The later applying flow must deliver the change to that unit's agent and stop it at a safe point, keeping its branch. This PR provides no applying endpoint, automatic cancellation, scheduling gate or topic-page view.
+This is a read. The proposed changes run on an in-memory copy with the real lane sets, repository order and one fixed clock instant. W3 reads that copy through a port with no writes. The preview stores nothing, starts no agent and stops no agent. Applying a shown report is a later authorized act; superseding a running unit needs the owner's yes and must deliver the change to its agent at a safe stopping point, keeping its branch.
 
-The daemon serves the same report at `GET /v1/board/work/join/:taskId`, with optional comma-separated `replaces` and `reason` query fields. The CLI and route both parse the published `work-join.ts` response. Every read recomputes the report from current facts; a preview never grants authority to apply a stale graph.
+The daemon serves the report at `GET /v1/board/work/join/:taskId`, with optional comma-separated `replaces` and `reason` query fields. Every read recomputes current facts. Applying replacements and the agenda topic-page view remain later wiring steps. The later real retarget act must call the shared convergence rule when it redirects waits; this PR adds the preview and shared rule only.

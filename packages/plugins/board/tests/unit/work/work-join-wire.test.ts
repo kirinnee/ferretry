@@ -10,7 +10,7 @@ describe('the work join contract', () => {
     invalidations: [{ unit: 'unit-F1', task: 'F1', by: 'F3', reason: 'new goal', source: 'spec', running: true }],
     waits: [{ task: 'F3', on: 'F1', reason: 'file' }],
     clashes: [{ task: 'F3', on: 'F1', ours: 'src', theirs: 'src/a.ts' }],
-    trains: [{ group: 'merge-F1', before: 'train-1', after: null }],
+    trains: [{ pr: 'example/work#1', url: 'https://github.com/example/work/pull/1', before: 'train-1', after: null }],
     approval: 'owner',
   };
   test('accepts the preview without granting an apply', () => {

@@ -1,26 +1,28 @@
 /** W4 composition: the existing indexed board read and roster feed a pure join preview. */
-import type { TaskId } from '../contract/index.ts';
+import type { Task, TaskId } from '../contract/index.ts';
+import type { BoardCaller, BoardStanding } from './lib/board/authority.ts';
 import type { BoardStore, LaneSetSource } from './lib/board/ports.ts';
 import { BoardIndex, type LaneSets } from './lib/board/graph.ts';
 import { openWorking } from './lib/board/working-index.ts';
+import { repoOrdersOf } from './lib/board/merge-gate.ts';
 import { WorkJoinRead } from './lib/work/join-read.ts';
-import type { JoinTrains } from './lib/work/join.ts';
+import type { JoinBoard, JoinTrains } from './lib/work/join.ts';
 import { joinTrainsOf } from './lib/work/join-trains.ts';
 import { UNIT_READ_STAGES } from './lib/work/units.ts';
-import type { TrainBoard } from './lib/work/trains-read.ts';
 
 interface WorkJoinNeeds {
   readonly store: Pick<BoardStore, 'read' | 'get' | 'many' | 'childrenOf' | 'workAt'>;
-  readonly lanes: Pick<LaneSetSource, 'laneSet'>;
+  readonly lanes: Pick<LaneSetSource, 'laneSet' | 'repoOrder'>;
+  readonly standing: (caller: BoardCaller, task: Task) => Promise<BoardStanding>;
   readonly machineId: () => string | undefined;
   readonly running: () => Promise<ReadonlySet<string>>;
   readonly now: () => string;
-  readonly trains?: (board: TrainBoard) => JoinTrains;
+  readonly trains?: JoinTrains;
 }
 
 export const workJoinRead = (needs: WorkJoinNeeds): WorkJoinRead =>
   new WorkJoinRead({
-    board: async (intent: TaskId): Promise<TrainBoard> => {
+    board: async (intent: TaskId): Promise<JoinBoard> => {
       const [open, eligible] = await Promise.all([openWorking(needs.store), needs.store.workAt(UNIT_READ_STAGES)]);
       const tasks = [...new Map([...open.cards, ...eligible].map(task => [task.id, task])).values()];
       const root = tasks.find(task => task.id === intent) ?? (await needs.store.get(intent));
@@ -45,10 +47,12 @@ export const workJoinRead = (needs: WorkJoinNeeds): WorkJoinRead =>
       return {
         index: new BoardIndex(cards, needs.machineId() ?? cards[0]?.machineId ?? ''),
         laneSets,
+        repoOrders: await repoOrdersOf(cards, project => needs.lanes.repoOrder(project)),
         unreadable: open.quarantined.map(task => task.id),
       };
     },
     running: needs.running,
+    standing: needs.standing,
     now: needs.now,
     trains: needs.trains ?? joinTrainsOf,
   });

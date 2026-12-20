@@ -10,7 +10,7 @@ import { WorkTrainSchema } from './work-trains.ts';
 
 const WorkUnitIdSchema = WorkUnitSchema.shape.id;
 const WorkTrainIdSchema = WorkTrainSchema.shape.id;
-const WorkMergeIdSchema = WorkTrainSchema.shape.groups.element.shape.group;
+const WorkTrainPrSchema = WorkTrainSchema.shape.prs.element;
 
 const WorkJoinWaitSchema = z.strictObject({
   task: CardIdSchema,
@@ -47,7 +47,8 @@ const WorkJoinReplacementSchema = z.strictObject({
 export type WorkJoinReplacement = z.infer<typeof WorkJoinReplacementSchema>;
 
 const WorkJoinTrainMoveSchema = z.strictObject({
-  group: WorkMergeIdSchema,
+  pr: WorkTrainPrSchema.shape.pr,
+  url: WorkTrainPrSchema.shape.url,
   /** null means no train (new, blocked, unready or removed). */
   before: WorkTrainIdSchema.nullable(),
   after: WorkTrainIdSchema.nullable(),
@@ -57,7 +58,13 @@ export type WorkJoinTrainMove = z.infer<typeof WorkJoinTrainMoveSchema>;
 const WorkJoinImpactSchema = z.strictObject({
   intent: CardIdSchema,
   /** No graph changes are proposed if any member is missing or still unshaped. */
-  refused: z.array(z.strictObject({ task: CardIdSchema, reason: z.enum(['missing', 'unshaped']) })),
+  refused: z.array(
+    z.strictObject({
+      task: CardIdSchema,
+      reason: z.enum(['missing', 'unshaped', 'finished', 'unreadable', 'cycle', 'refused']),
+      message: z.string().min(1).optional(),
+    }),
+  ),
   /** Units containing the intent's tasks after joining; existing members can be coupled into these by W2. */
   units: z.array(WorkUnitSchema),
   invalidations: z.array(WorkJoinInvalidationSchema),

@@ -1,38 +1,37 @@
-/** W4: preview a shaped intent against the whole work graph. Pure; nothing here writes, starts or stops work. */
-import type { TaskId } from '../../../contract/index.ts';
+/** W4: simulate a shaped intent on a full board copy, then diff the canonical rules' answers. */
+import type { TaskId, WorkBlock } from '../../../contract/index.ts';
 import type {
   WorkJoinImpact,
   WorkJoinInvalidation,
   WorkJoinReplacement,
   WorkJoinTrainMove,
-  WorkJoinWait,
 } from '../../../contract/work-join.ts';
 import { claimsClash } from '../board/clash-queue.ts';
-import { deriveUnits, type UnitTask } from './units.ts';
-import { wouldCycleOver } from './graph.ts';
+import { BoardError } from '../board/errors.ts';
+import { type BoardIndex, type LaneSets } from '../board/graph.ts';
+import { copyBoard, joinCycles, joinQueue, joinWaits, retarget } from './join-copy.ts';
+import { joinFinished, joinMembers, joinPlacement } from './join-shaping.ts';
+import { deriveUnits, unitTasksOf } from './units.ts';
 
-export interface JoinTask extends UnitTask {
-  /** Derived from the stored triage/discovery/spec facts, never from the read request. */
-  readonly shaped: boolean;
-  readonly running: boolean;
+export interface JoinBoard {
+  readonly index: BoardIndex;
+  readonly laneSets: LaneSets;
+  readonly repoOrders: ReadonlyMap<string, readonly string[]>;
+  readonly unreadable: readonly TaskId[];
 }
-
-/** An explicit replacement proposal, not a semantic guess based on overlapping files. */
-type JoinReplacement = WorkJoinReplacement;
-
-/** W3 owns train composition. The caller supplies its pure projection over each graph snapshot. */
-export interface JoinTrains {
-  positions(tasks: readonly JoinTask[], replaces: readonly WorkJoinInvalidation[]): ReadonlyMap<string, string>;
+export interface JoinProjection {
+  readonly unreadable: readonly TaskId[];
+  readonly positions: ReadonlyMap<string, { readonly url: string; readonly train: string }>;
 }
-
+/** W3 owns the async projection. Both calls receive the same snapshot instant and no writable port. */
+export type JoinTrains = (board: JoinBoard, at: string) => Promise<JoinProjection>;
 export interface JoinInput {
   readonly intent: TaskId;
-  /** The intent and the work steps it shaped, including its descendants. */
-  readonly members: readonly TaskId[];
-  readonly tasks: readonly JoinTask[];
-  readonly replaces: readonly JoinReplacement[];
+  readonly board: JoinBoard;
+  readonly running: ReadonlySet<string>;
+  readonly replaces: readonly WorkJoinReplacement[];
+  readonly now: string;
 }
-
 const emptyImpact = (intent: TaskId): WorkJoinImpact => ({
   intent,
   refused: [],
@@ -43,128 +42,113 @@ const emptyImpact = (intent: TaskId): WorkJoinImpact => ({
   trains: [],
   approval: 'lead',
 });
-
-const trainMoves = (before: ReadonlyMap<string, string>, after: ReadonlyMap<string, string>): WorkJoinTrainMove[] =>
-  [...new Set([...before.keys(), ...after.keys()])].sort().flatMap(group => {
-    const from = before.get(group) ?? null;
-    const to = after.get(group) ?? null;
-    return from === to ? [] : [{ group, before: from, after: to }];
+const trainMoves = (before: JoinProjection, after: JoinProjection): WorkJoinTrainMove[] =>
+  [...new Set([...before.positions.keys(), ...after.positions.keys()])].sort().flatMap(pr => {
+    const from = before.positions.get(pr);
+    const to = after.positions.get(pr);
+    return from?.train === to?.train
+      ? []
+      : [{ pr, url: (to ?? from)!.url, before: from?.train ?? null, after: to?.train ?? null }];
   });
 
-export function joinIntent(input: JoinInput, trains: JoinTrains): WorkJoinImpact {
+export async function joinIntent(input: JoinInput, trains: JoinTrains): Promise<WorkJoinImpact> {
   const result = emptyImpact(input.intent);
-  const members = new Set([input.intent, ...input.members]);
-  const ordered = [...input.tasks].sort((a, b) => a.id.localeCompare(b.id));
-  const refused = [...members].sort().flatMap((task): WorkJoinImpact['refused'] => {
-    const found = ordered.find(candidate => candidate.id === task);
-    return found === undefined
-      ? [{ task, reason: 'missing' as const }]
-      : !found.shaped
-        ? [{ task, reason: 'unshaped' as const }]
-        : [];
-  });
-  if (refused.length > 0) return { ...result, refused };
-
-  // Shaping gates incoming work. W2 still owns eligibility for tasks already in the graph.
-  const old = ordered.filter(task => !members.has(task.id));
-  const beforeUnits = deriveUnits(old);
-  const open = new Set(beforeUnits.flatMap(unit => unit.tasks));
-  const incoming = ordered.filter(task => members.has(task.id));
-  // Only a live victim and a member of this intent can be in a replacement. A spec replacement also needs file overlap.
+  const board = copyBoard(
+    input.board,
+    [...input.board.index.cards].sort((a, b) => a.id.localeCompare(b.id)),
+  );
+  if (board.unreadable.length > 0)
+    return { ...result, refused: board.unreadable.map(task => ({ task, reason: 'unreadable' })) };
+  const root = board.index.get({ id: input.intent });
+  if (root === undefined) return { ...result, refused: [{ task: input.intent, reason: 'missing' }] };
+  if (joinFinished(root, board)) return { ...result, refused: [{ task: root.id, reason: 'finished' }] };
+  const members = new Set(joinMembers(input.intent, board));
+  const placement = new Map<TaskId, WorkBlock>();
+  for (const id of members) {
+    try {
+      placement.set(id, joinPlacement(board.index.get({ id })!, board, input.now));
+    } catch (error) {
+      if (!(error instanceof BoardError)) throw error;
+      result.refused.push({ task: id, reason: 'unshaped', message: error.message });
+    }
+  }
+  if (result.refused.length > 0) return result;
+  const old = board.index.cards.filter(task => !members.has(task.id));
+  const before = copyBoard(board, old);
+  const units = deriveUnits(unitTasksOf(old.filter(task => task.dropped === null)));
   const invalidations: WorkJoinInvalidation[] = [];
   for (const mark of input.replaces) {
-    const victim = old.find(task => task.id === mark.task);
-    const author = incoming.find(task => task.id === mark.by);
-    const unit = beforeUnits.find(candidate => candidate.tasks.includes(mark.task));
-    if (victim === undefined || author === undefined || unit === undefined || mark.reason.trim() === '') continue;
+    const victim = before.index.get({ id: mark.task });
+    const author = board.index.get({ id: mark.by });
+    const unit = units.find(item => item.tasks.includes(mark.task));
+    if (
+      victim === undefined ||
+      author === undefined ||
+      !members.has(author.id) ||
+      unit === undefined ||
+      mark.reason.trim() === ''
+    )
+      throw new BoardError(
+        'invalid',
+        `replacement &${mark.task} must name open work and an incoming author with a reason`,
+      );
     if (
       mark.source === 'spec' &&
-      !incoming.some(
-        step => step.project === victim.project && step.files.some(a => victim.files.some(b => claimsClash(a, b))),
+      !board.index.cards.some(
+        task =>
+          members.has(task.id) &&
+          task.projectId === victim.projectId &&
+          task.files.some(a => victim.files.some(b => claimsClash(a, b))),
       )
     )
-      continue;
-    if (invalidations.some(item => item.task === victim.id && item.by === author.id)) continue;
+      throw new BoardError('invalid', `spec replacement &${mark.task} needs overlapping file claims`);
+    if (invalidations.some(item => item.task === mark.task)) continue;
     invalidations.push({
-      unit: unit.id,
-      task: victim.id,
-      by: author.id,
+      ...mark,
       reason: mark.reason.trim(),
-      source: mark.source,
-      running: unit.tasks.some(id => old.some(task => task.id === id && task.running)),
+      unit: unit.id,
+      running: unit.tasks.some(id => {
+        const task = before.index.get({ id });
+        return task?.assignee != null && input.running.has(task.assignee);
+      }),
     });
   }
   const removed = new Set(invalidations.map(item => item.task));
-  const retarget = (task: JoinTask, targets: readonly TaskId[]): TaskId[] => [
-    ...new Set(
-      targets.flatMap(on =>
-        removed.has(on)
-          ? invalidations.filter(item => item.task === on && item.by !== task.id).map(item => item.by)
-          : [on],
-      ),
-    ),
-  ];
-  // A replaced task's dependents wait for its replacement, never become ready because their old blocker disappeared.
-  const live = ordered
-    .filter(task => (members.has(task.id) || open.has(task.id)) && !removed.has(task.id))
-    .map(task => ({
-      ...task,
-      waitsOn: retarget(task, task.waitsOn),
-      orderedBy: retarget(task, task.orderedBy),
-    }));
-  const waits: WorkJoinWait[] = [];
-  for (const task of live) {
-    for (const on of [...new Set(task.orderedBy)].sort()) {
-      if (members.has(task.id) !== members.has(on) && live.some(candidate => candidate.id === on))
-        waits.push({ task: task.id, on, reason: 'dependency' });
-    }
-  }
-  const clashes: WorkJoinImpact['clashes'] = [];
-  const edges = new Map(live.map(task => [task.id, task.orderedBy]));
-  // The existing graph walk decides reachability, including the file waits already proposed in this preview.
-  const reaches = (from: TaskId, to: TaskId): boolean =>
-    wouldCycleOver(id => edges.get(id) ?? [], { card: to, on: from }) !== null;
-  for (const task of incoming) {
-    for (const other of old.filter(candidate => open.has(candidate.id) && candidate.project === task.project)) {
-      for (const ours of [...new Set(task.files)].sort()) {
-        for (const theirs of [...new Set(other.files)].sort()) {
-          if (claimsClash(ours, theirs)) clashes.push({ task: task.id, on: other.id, ours, theirs });
-        }
-      }
-      if (removed.has(other.id) || !clashes.some(clash => clash.task === task.id && clash.on === other.id)) continue;
-      // A stored wait already records this claim's ordering or its waiver. Do not reopen it from the file claim.
-      if (task.waitsOn.includes(other.id)) continue;
-      if (reaches(other.id, task.id) || reaches(task.id, other.id)) continue;
-      if (!waits.some(wait => wait.task === task.id && wait.on === other.id)) {
-        waits.push({ task: task.id, on: other.id, reason: 'file' });
-        edges.set(task.id, [...(edges.get(task.id) ?? []), other.id]);
-      }
-    }
-  }
-  const projected = live.map(task => ({
-    ...task,
-    waitsOn: [
-      ...new Set([
-        ...task.waitsOn.filter(on => !removed.has(on)),
-        ...waits.filter(wait => wait.task === task.id).map(wait => wait.on),
-      ]),
-    ],
-    orderedBy: [...new Set([...task.orderedBy, ...waits.filter(wait => wait.task === task.id).map(wait => wait.on)])],
-  }));
-  const afterUnits = deriveUnits(projected);
+  const changed = new Set(members);
+  let after = copyBoard(
+    board,
+    board.index.cards
+      .filter(task => !removed.has(task.id))
+      .map(task => {
+        if (task.dependsOn.some(row => board.index.isLocal(row.task) && removed.has(row.task.id))) changed.add(task.id);
+        return retarget(task, invalidations, board);
+      }),
+  );
+  const refused = joinCycles(after, changed);
+  if (refused.length > 0) return { ...result, refused };
+  const queued = joinQueue(after, before, input.now);
+  if (queued.refused.length > 0) return { ...result, refused: queued.refused };
+  after = queued.board;
+  const priorWaits = joinWaits(before);
+  const waits = [...joinWaits(after)].flatMap(([key, wait]) =>
+    !priorWaits.has(key) && (members.has(wait.task) || members.has(wait.on))
+      ? [{ ...wait, reason: queued.files.has(key) ? ('file' as const) : ('dependency' as const) }]
+      : [],
+  );
+  const [was, next] = await Promise.all([trains(before, input.now), trains(after, input.now)]);
+  const unreadable = [...new Set([...was.unreadable, ...next.unreadable])];
+  if (unreadable.length > 0) return { ...result, refused: unreadable.map(task => ({ task, reason: 'unreadable' })) };
+  // Prospective W2 grouping only. A blocked approved spec is never advanced in the real/counterfactual board handed to W3.
+  const planned = after.index.cards
+    .filter(task => task.dropped === null)
+    .map(task => (placement.has(task.id) ? { ...task, work: placement.get(task.id)! } : task));
   return {
     ...result,
-    units: afterUnits.filter(unit => unit.tasks.some(task => members.has(task))),
+    units: deriveUnits(unitTasksOf(planned)).filter(unit => unit.tasks.some(task => members.has(task))),
     invalidations,
     waits,
-    clashes,
-    trains: trainMoves(
-      trains.positions(
-        old.filter(task => open.has(task.id)),
-        [],
-      ),
-      trains.positions(projected, invalidations),
-    ),
+    clashes: queued.clashes.filter(clash => members.has(clash.task) || members.has(clash.on)),
+    trains: trainMoves(was, next),
     approval: invalidations.some(item => item.running) ? 'owner' : 'lead',
   };
 }

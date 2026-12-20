@@ -10,7 +10,9 @@ const ref = (id: string): string => formatTaskRef({ id });
 /** Every part of the impact is visible before any applying act, including refusals and both directions of waits. */
 export function joinLines(report: WorkJoinReport): readonly string[] {
   if (report.refused.length > 0)
-    return report.refused.map(item => `${ref(item.task)}: ${item.reason}; shape the whole intent before joining`);
+    return report.refused.map(
+      item => `${ref(item.task)}: ${item.reason}${item.message === undefined ? '' : `; ${item.message}`}`,
+    );
   return [
     `Join preview for ${ref(report.intent)} (changes nothing; apply needs the ${report.approval}'s yes)`,
     ...report.units.map(
@@ -23,7 +25,9 @@ export function joinLines(report: WorkJoinReport): readonly string[] {
     ),
     ...report.waits.map(wait => `  ${ref(wait.task)} waits on ${ref(wait.on)} (${wait.reason})`),
     ...report.clashes.map(clash => `  clash: ${ref(clash.task)} ${clash.ours} / ${ref(clash.on)} ${clash.theirs}`),
-    ...report.trains.map(move => `  train ${move.group}: ${move.before ?? 'none'} -> ${move.after ?? 'none'}`),
+    ...report.trains.map(
+      move => `  train ${move.pr}: ${move.before ?? 'none'} -> ${move.after ?? 'none'} (${move.url})`,
+    ),
   ];
 }
 
