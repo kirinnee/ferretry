@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { WardenStuckLadder, type StuckLadderPorts, type LadderAct } from '../../daemon/lib/stuck-ladder.ts';
+import { WardenStuckLadder, type StuckLadderPorts } from '../../daemon/lib/stuck-ladder.ts';
 import type { WardenRuntimeState, InterruptEpisode } from '../../daemon/lib/state.ts';
 import { DEFAULT_WARDEN_CONFIG } from '../../contract/wire.ts';
 import type { WardenRestartResult } from '../../daemon/lib/remedy.ts';
@@ -258,4 +258,56 @@ test('lead reports distinguish an unknown restart, stopped without replacement, 
   expect(unknown.happened).toContain('will not repeat');
   expect(stopped.happened).toContain('no replacement launch');
   expect(note.happened).toContain('did not interrupt or stop');
+});
+
+test('a resume whose final pre-send gate is refused stays owed, retaining one Escape and one send id', async () => {
+  const { w, run } = world();
+  w.state = {};
+  w.holdAt = 4;
+  await run('interrupt');
+  expect(w.calls).toEqual(['escape']);
+  expect(w.state.interrupted?.f?.messaged).toBe('owed');
+  w.holdAt = 0;
+  w.now += 10000;
+  await run('none');
+  expect(w.calls).toHaveLength(2);
+  expect(w.calls[1]).toStartWith('warden-resume:f:');
+  expect(w.state.interrupted?.f?.messaged).toBe('delivered');
+});
+test('a crash before an undelivered word was reported retains that debt even through disabled recovery', async () => {
+  const { w, run } = world();
+  w.state = { interrupted: { f: { ...row, messaged: 'undelivered' } } };
+  await run('answered', false);
+  expect(w.state.interrupted?.f).toMatchObject({ closed: true, leadOwed: 'words' });
+  w.lead = 'pending';
+  await run('none');
+  expect(w.state.interrupted?.f?.told).toBe(true);
+});
+test('a nudge-only episode survives unreadable launch reconciliation and is cleared only by a new launch', async () => {
+  const { w, ports, run } = world();
+  w.state = {
+    ladderNudges: { f: { at: AT, launch: '%old', tries: 1, phase: 'sent', sendId: 'n', delivery: 'unknown' } },
+  };
+  ports.launch = async () => {
+    throw Error('read');
+  };
+  await run('none');
+  expect(w.state.ladderNudges?.f?.sendId).toBe('n');
+  ports.launch = async () => '%external';
+  await run('none');
+  expect(w.state.ladderNudges?.f).toBeUndefined();
+  expect(w.calls).toEqual([]);
+});
+test('monitor watches restore the durable nudge and latest action, excluding closed episodes', async () => {
+  const { ladderWatches } = await import('../../daemon/lib/stuck-ladder-sweep.ts');
+  const watches = ladderWatches({
+    ladderNudges: {
+      f: { at: AT, launch: '%old', tries: 1, phase: 'sent', sendId: 'n', delivery: 'unknown' },
+      closed: { at: AT, launch: '%old', tries: 1, phase: 'sent', sendId: 'c', closed: true },
+    },
+    interrupted: { pressed: { ...row, lastActAt: AT }, closed: { ...row, closed: true } },
+  });
+  expect(watches.get('f')).toMatchObject({ at: AT, lastActAt: AT, nudge: { at: AT, delivery: 'unknown', tries: 1 } });
+  expect(watches.get('pressed')).toMatchObject({ at: AT, lastActAt: AT, phase: 'pressed' });
+  expect(watches.has('closed')).toBe(false);
 });

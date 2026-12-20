@@ -1,6 +1,7 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
 import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
+import type { FerretId, ResumeOptions } from '@ferretry/core-ferrets/contract';
 import { fakeConversation } from '@ferretry/plugin-conversation/contract/testing';
 import { fakeRuntimes } from '@ferretry/plugin-runtimes/contract/testing';
 import { fakeTerminals } from '@ferretry/plugin-terminals/contract/testing';
@@ -61,6 +62,21 @@ function world(
   ferrets.setPrompt(ferretId('boss'), { turnState: 'working' });
   ferrets.handle = async id =>
     (await ferrets.get(id))?.state === 'stopped' ? undefined : (ferrets.launchOf(id) as never);
+  Object.assign(ferrets, {
+    restartOnly: async (
+      id: FerretId,
+      message: string | undefined,
+      settings: ResumeOptions & { launch: string; confirm: () => Promise<boolean> },
+    ) => {
+      if ((await ferrets.handle(id)) !== settings.launch)
+        return { ok: false, error: { code: 'restart_launch_moved', reason: 'moved' } };
+      if (!(await settings.confirm())) return { ok: false, error: { code: 'restart_declined', reason: 'held' } };
+      const resumed = await ferrets.resume(id, message, { ...settings, replaceLiveTerminal: true });
+      if (!resumed.ok) return resumed;
+      settings.onCarried?.({ text: 'carried turn', turn: 1, file: '/tmp/carried-turn.md' });
+      return { ok: true, value: { ferret: id, launch: await ferrets.handle(id) } };
+    },
+  });
   const conversation = fakeConversation();
   const modelWrote = (ferret: string, at: string): void =>
     conversation.setEvents(ferretId(ferret), [

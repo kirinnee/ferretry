@@ -74,7 +74,7 @@ export class WardenStuckLadder {
   private paused(id: string, state: WardenRuntimeState) {
     return waitLeftMs(state.ladderRetries?.[id], this.ports.nowMs()) > 0;
   }
-  private async clock(state: WardenRuntimeState, write: Write) {
+  private async clock(state: WardenRuntimeState, write: Write): Promise<WardenRuntimeState> {
     const now = this.ports.nowMs();
     const next = {
       ...state,
@@ -100,13 +100,19 @@ export class WardenStuckLadder {
   ): WardenAction {
     return { at: isoFromMs(this.ports.nowMs()), sessionId: id, action, outcome, by: 'warden', actor: 'auto', detail };
   }
-  private async put(state: WardenRuntimeState, id: string, row: InterruptEpisode, write: Write) {
+  private async put(
+    state: WardenRuntimeState,
+    id: string,
+    row: InterruptEpisode,
+    write: Write,
+  ): Promise<WardenRuntimeState> {
     const next = { ...state, interrupted: { ...state.interrupted, [id]: row } };
     await write(next);
     return next;
   }
-  private async close(state: WardenRuntimeState, id: string, write: Write) {
+  private async close(state: WardenRuntimeState, id: string, write: Write, moved = false) {
     let row = state.interrupted?.[id];
+    if (row?.phase === 'stopped' && row.told === true && !moved) return state;
     // An interrupted effect can have happened, even if a later launch or real progress ended the silence.
     if (row?.phase === 'intended' && !row.told) row = { ...row, leadOwed: row.leadOwed ?? 'unconfirmed' };
     if (row?.phase === 'restart-requested' && !row.told) row = { ...row, leadOwed: row.leadOwed ?? 'restart-unknown' };
@@ -132,7 +138,7 @@ export class WardenStuckLadder {
       if (row.closed) continue;
       const launch = await this.ports.launch(id).catch(() => undefined);
       if (row.launch === undefined || (launch !== undefined && launch !== row.launch))
-        state = await this.close(state, id, write);
+        state = await this.close(state, id, write, true);
     }
     for (const [id, row] of Object.entries(start.ladderNudges ?? {})) {
       if (row.closed || state.interrupted?.[id] !== undefined) continue;
@@ -200,7 +206,7 @@ export class WardenStuckLadder {
       phase: 'intended',
       attempts: 1,
       ...(nudge?.cause === undefined ? {} : { cause: nudge.cause }),
-      ...(nudge?.message === undefined ? {} : { message: nudge.message }),
+      ...(nudge?.cause === 'loop' && nudge.message !== undefined ? { message: nudge.message } : {}),
     };
     const recorded = await this.put(state, id, intent, write);
     const late = await this.guard(id, 'interrupt', intent);
@@ -380,7 +386,7 @@ export class WardenStuckLadder {
       result = await door.call(
         this.ports.remedies,
         id,
-        row.message ?? INTERRUPT_MESSAGE,
+        row.source === 'report' ? row.message : (row.message ?? INTERRUPT_MESSAGE),
         WARDEN_SWEEP_ORIGIN,
         row.launch,
         async () => (await this.guard(id, 'restart', row)) === undefined,
@@ -502,7 +508,7 @@ export class WardenStuckLadder {
     ]);
     for (const id of ids) {
       if (await this.ports.present(id).catch(() => true)) continue;
-      next = await this.close(next, id, write);
+      next = await this.close(next, id, write, true);
       const row = next.interrupted?.[id],
         nudge = next.ladderNudges?.[id];
       if ((row?.leadOwed !== undefined && !row.told) || (nudge?.leadOwed && !nudge.told)) continue;

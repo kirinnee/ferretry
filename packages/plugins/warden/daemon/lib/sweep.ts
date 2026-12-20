@@ -1724,10 +1724,15 @@ export class WardenSweepService {
         continue;
       }
       const anomaly = anomalyById.get(targetId);
-      const target = byId.get(targetId);
+      let target = byId.get(targetId);
       if (anomaly === undefined || target === undefined) continue;
       const reportPath = this.ports.artifacts.reportPath(input.at, targetId);
       const targetLaunch = await this.ports.remedies.handle?.(targetId).catch(() => undefined);
+      // Capture the launch BEFORE reading the facts handed to this investigator.
+      if (targetLaunch !== undefined) {
+        target = (await this.ports.fleet.fleet()).find(session => session.config.id === targetId);
+        if (target === undefined || isTerminalStatus(target.state.status)) continue;
+      }
       const capability = this.ports.capabilities();
       // Per spawn, so round-robin rotates across targets and fallback re-checks
       // the preferred account every time; a login that fails to start hands the
@@ -2002,6 +2007,11 @@ export class WardenSweepService {
   }> {
     const nowMs = this.ports.nowMs();
     const targetLaunch = await this.ports.remedies.handle?.(anomaly.sessionId).catch(() => undefined);
+    if (targetLaunch !== undefined) {
+      const current = (await this.ports.fleet.fleet()).find(session => session.config.id === anomaly.sessionId);
+      if (current === undefined || isTerminalStatus(current.state.status)) return { state };
+      target = current;
+    }
     const at = new Date(nowMs).toISOString();
     const today = triageDayFor(state.triageDay, nowMs);
     if (!jevWithinBudget(today, config.caps, nowMs)) return { state };
@@ -2643,9 +2653,19 @@ export class WardenSweepService {
             state,
             async next => await this.ports.state.write(next),
           );
-          if (pass === undefined) return { state, done: false };
-          state = pass.state;
-          if (pass.act?.outcome !== 'done') return { state, done: false };
+          state = pass?.state ?? state;
+          if (pass?.act?.outcome !== 'done')
+            return {
+              state: this.recordAction(state, {
+                ...base,
+                outcome: pass?.act?.outcome ?? 'held',
+                detail: words.detail(
+                  'failed',
+                  pass?.act?.detail ?? 'The guarded restart was unavailable, stale or outside its budget.',
+                ),
+              }),
+              done: false,
+            };
         }
       } else await this.ports.remedies.stop(targetId, words.stopReason);
     } catch (error) {

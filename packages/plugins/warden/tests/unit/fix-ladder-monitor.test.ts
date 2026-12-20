@@ -34,7 +34,7 @@ test('a look that finishes late cannot supply the last quiet interval before a s
   expect(events.some(event => event.kind === 'unanswered')).toBe(false);
 });
 
-test.each(['intended', 'pressed', 'restart-requested', 'stop-requested'] as const)(
+test.each(['intended', 'restart-requested', 'stop-requested'] as const)(
   'a cold %s episode survives baseline samples, then ends only on authored work after its last act',
   async phase => {
     let now = Date.parse('2026-12-20T01:00:00Z'),

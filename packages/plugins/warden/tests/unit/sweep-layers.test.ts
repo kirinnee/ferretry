@@ -658,7 +658,16 @@ describe('the liveness reflex', () => {
     should(actual).deepEqual({ frozen: false, nudges: [] });
     should(done).deepEqual(['interrupt s1', 'say s1 You looked stuck. Resume, or retry the last step.']);
     should([...interrupted]).deepEqual([
-      ['s1', { phase: 'pressed', pressedAt: '2026-12-18T18:00:00.000Z', messaged: 'delivered' }],
+      [
+        's1',
+        {
+          phase: 'pressed',
+          at: '2026-12-18T18:00:00.000Z',
+          lastActAt: '2026-12-18T18:00:00.000Z',
+          pressedAt: '2026-12-18T18:00:00.000Z',
+          messaged: 'delivered',
+        },
+      ],
     ]);
     should(subject.state().actions?.[0]).match({ action: 'interrupt', outcome: 'done', by: 'warden', actor: 'auto' });
   });

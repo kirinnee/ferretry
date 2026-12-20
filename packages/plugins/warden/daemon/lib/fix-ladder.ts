@@ -19,14 +19,12 @@
 
 /** Nudges tried in one episode. */
 export const NUDGE_BUDGET = 2;
-/** Resumes (Escape and the resume words) in one episode. */
-export const RESUME_BUDGET = 1;
 /** Restarts of one ferret within {@link RESTART_WINDOW_MS}. */
 export const RESTART_BUDGET = 3;
 export const RESTART_WINDOW_MS = 30 * 60_000;
 
 /** The first wait, doubled by each try after it. */
-export const WAIT_FIRST_MS = 10_000;
+const WAIT_FIRST_MS = 10_000;
 /** No wait is longer than this. */
 const WAIT_CAP_MS = 5 * 60_000;
 /** A ferret left alone this long starts its waits again. */

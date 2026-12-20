@@ -1,11 +1,12 @@
 import { expect, test } from 'bun:test';
-import type { SendRecord } from '@ferretry/core-mailbox/contract';
+import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
 import { nudgeStatusOf, runLadderNudge, settleNudges } from '../../daemon/lib/fix-ladder-nudge.ts';
 import { parseWardenRuntimeState, type WardenRuntimeState } from '../../daemon/lib/state.ts';
 import type { StuckLadderPorts } from '../../daemon/lib/stuck-ladder.ts';
 import type { NudgeDelivery } from '../../contract/ladder-state.ts';
 import { WardenStateFileSchema } from '../../contract/wire.ts';
 const NOW = Date.parse('2026-12-20T01:00:00Z');
+type SendRecord = NonNullable<Awaited<ReturnType<ConversationApi['sendRecord']>>>;
 function world() {
   const w = {
     state: {} as WardenRuntimeState,
@@ -156,7 +157,7 @@ test('a proven loop note never creates the missing-proof report', async () => {
 test.each(['unknown', 'episode', 'early', 'early-throw', 'late', 'late-throw'] as const)(
   '%s refuses before typing; a proven no-call can be retried under the same planned id',
   async kind => {
-    const { w, ports, run } = world();
+    const { w, ports, run, settle } = world();
     await run('probe');
     expect(w.calls).toHaveLength(1);
     w.calls = [];
@@ -178,7 +179,7 @@ test.each(['unknown', 'episode', 'early', 'early-throw', 'late', 'late-throw'] a
       const id = w.state.ladderNudges!.f!.sendId;
       w.now += 10000;
       ports.gate = async () => undefined;
-      await run();
+      await settle();
       expect(w.calls).toEqual([id]);
       expect(w.state.ladderNudges!.f!.tries).toBe(1);
     }
@@ -267,3 +268,14 @@ test.each(['valid', 'missing', 'future', 'before-accept', 'invalid'] as const)(
     expect(nudgeStatusOf(row, NOW).provenAt).toBe(kind === 'valid' ? new Date(NOW).toISOString() : undefined);
   },
 );
+
+test('a closed loop note without a debt is not read, retried, or newly reported', async () => {
+  const { w, run, settle } = world();
+  await run('f', 'loop');
+  expect(w.calls).toHaveLength(1);
+  w.state = { ...w.state, ladderNudges: { f: { ...w.state.ladderNudges!.f!, closed: true } } };
+  w.now += 10000;
+  await settle();
+  expect(w.calls).toHaveLength(1);
+  expect(w.told).toEqual([]);
+});

@@ -1,3 +1,4 @@
+import { withGuardedRestart } from './sweep-harness.ts';
 import { describe, it } from 'bun:test';
 import type { WardenAction } from '../../daemon/lib/protocol.ts';
 import type { Instant } from '@ferretry/std';
@@ -133,6 +134,7 @@ describe('what reaches a ferret from Jev, whatever the act', () => {
         ...(scenario.state === undefined ? {} : { state: scenario.state }),
       });
 
+      if (scenario.act === 'restart') withGuardedRestart(subject);
       // Act
       await subject.service.run({ force: false });
 

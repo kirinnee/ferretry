@@ -1,5 +1,5 @@
 /** The one durable nudge record: each attempt has one mailbox id; an unknown send is never retyped. */
-import type { SendRecord } from '@ferretry/core-mailbox/contract';
+import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
 import type { LadderNudge } from '../../contract/state.ts';
 import type { NudgeStatus, NudgeReceipt } from './remedy.ts';
 import { REFLEX_NUDGE_MESSAGE } from './liveness.ts';
@@ -8,6 +8,7 @@ import type { StuckLadderPorts } from './stuck-ladder.ts';
 import type { WardenRuntimeState } from './state.ts';
 import type { WardenAction } from './protocol.ts';
 type Write = (state: WardenRuntimeState) => Promise<void>;
+type SendRecord = NonNullable<Awaited<ReturnType<ConversationApi['sendRecord']>>>;
 interface NudgePass {
   readonly state: WardenRuntimeState;
   readonly receipt?: NudgeReceipt;
@@ -82,7 +83,7 @@ export async function settleNudges(
     const status =
       row.tries === 0
         ? undefined
-        : await ports.remedies.nudgeStatus?.(id, row.sendId).catch(() => ({ state: 'unknown' as const }));
+        : await ports.remedies.nudgeStatus?.(id, row.sendId).catch((): NudgeStatus => ({ state: 'unknown' }));
     if (status !== undefined) {
       const delivery =
         status.state === 'unknown' && (row.delivery === 'not-delivered' || row.delivered === true)

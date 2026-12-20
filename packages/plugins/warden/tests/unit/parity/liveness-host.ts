@@ -41,6 +41,7 @@ const settle = async (): Promise<void> => await new Promise(resolve => setTimeou
 export function livenessHost(options: LivenessHostOptions = {}) {
   const fake = fakeKernel({ start: START, config: wardenConfig(options.config) });
   const ferrets = new FakeFerrets();
+  ferrets.handle = async id => ferrets.launchOf(id) as never;
   ferrets.add({
     id: FERRET,
     state: options.state ?? 'working',

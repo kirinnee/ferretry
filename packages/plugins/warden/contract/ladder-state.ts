@@ -1,6 +1,6 @@
 import { z } from 'zod';
 const Instant = z.iso.datetime({ offset: true });
-export const NudgeDeliverySchema = z.enum(['pending', 'delivered', 'not-delivered', 'unknown']);
+const NudgeDeliverySchema = z.enum(['pending', 'delivered', 'not-delivered', 'unknown']);
 export type NudgeDelivery = z.infer<typeof NudgeDeliverySchema>;
 /** One episode and one mailbox id per attempt. Unknown attempts are never repeated. */
 export const LadderNudgeSchema = z.object({
@@ -23,7 +23,7 @@ export type LadderNudge = z.infer<typeof LadderNudgeSchema>;
 export const LadderRetrySchema = z.object({ count: z.number().int().positive(), lastAtMs: z.number().finite() });
 export const LadderRestartCountsSchema = z.record(z.string(), z.array(Instant).readonly());
 /** Recovery intent is critical state: malformed rows stop the reader, never become an empty budget. */
-export const InterruptEpisodeSchema = z.object({
+const InterruptEpisodeSchema = z.object({
   at: Instant,
   launch: z.string().min(1).optional(),
   phase: z.enum(['intended', 'pressed', 'restart-requested', 'stop-requested', 'stopped']).optional(),
