@@ -86,7 +86,7 @@ describe('the tail send over the channel the daemon already has', () => {
         return { sender: 'agent', from: 'Invented Sender' };
       },
     });
-    expect(await delivery.deliver(request('mcp-channel'))).toEqual({ result: 'acked' });
+    expect(await delivery.deliver(request('mcp-channel'))).toEqual({ result: 'acked', key: 's1' });
     expect(pushed[0]?.message.from).toBe('Invented Sender');
   });
 
@@ -115,7 +115,7 @@ describe('the tail send over the channel the daemon already has', () => {
       claude,
       sleep: noSleep,
     });
-    expect(await delivery.deliver(request('mcp-channel'))).toEqual({ result: 'acked' });
+    expect(await delivery.deliver(request('mcp-channel'))).toEqual({ result: 'acked', key: 's1' });
     expect(pushed).toEqual([{ ferret: FERRET, message: { sendId: 's1', text: 'hello oak' } }]);
     expect(withdrawn).toEqual([]);
   });
@@ -156,7 +156,7 @@ describe('the tail send over the channel the daemon already has', () => {
       sleep: noSleep,
       claimWaitMs: 200,
     });
-    expect(await delivery.deliver(request('mcp-channel'))).toEqual({ result: 'acked' });
+    expect(await delivery.deliver(request('mcp-channel'))).toEqual({ result: 'acked', key: 's1' });
   });
 
   test('a message the outbox no longer holds is UNKNOWN, never refused: a receipt or a forgotten ferret may have ended its claim after it was written', async () => {
@@ -182,7 +182,7 @@ describe('the tail send over the channel the daemon already has', () => {
       sleep: noSleep,
       claimWaitMs: 200,
     });
-    expect(await delivery.deliver(request('mcp-channel'))).toEqual({ result: 'acked' });
+    expect(await delivery.deliver(request('mcp-channel'))).toEqual({ result: 'acked', key: 's1' });
     expect(withdrawn).toEqual([]);
   });
 });

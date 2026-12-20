@@ -39,6 +39,13 @@ const FLOW_DRIVING_TESTS: ReadonlySet<string> = new Set([
 const inside = (edge: ImportEdge): string => edge.from.slice(edge.fromPkg.dir.length + 1);
 
 const ROWS: readonly Row[] = [
+  // FT-13: one linked native-key proof needs the actual Claude translator, never a guessed transcript key.
+  ({ edge, from, toPkg }) =>
+    from === 'tests' &&
+    edge.fromPkg.name === '@ferretry/core-mailbox' &&
+    inside(edge) === 'tests/unit/daemon/tail-channel-link-key.test.ts' &&
+    toPkg.name === '@ferretry/plugin-claude-code' &&
+    resolve(dirname(edge.from), edge.specifier) === resolve(toPkg.dir, 'tail/index.ts'),
   // One source-path regression needs the daemon's real redaction and Vault values to prove checkpoints stay safe.
   ({ edge, from, toPkg }) =>
     from === 'tests' &&

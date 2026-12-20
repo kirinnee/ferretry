@@ -114,12 +114,12 @@ export function createTailDelivery(deps: TailDeliveryDeps): TailDelivery {
     // Only check and push hold the lane; claim polling must let stop and resume run.
     if (claude === undefined) return refused("the ferret's channel is not listening");
     for (let waited = 0; waited < claimWaitMs; waited += CHANNEL_CLAIM_POLL_MS) {
-      if (claude.claimedAt(ferret, sendId) !== undefined) return { result: 'acked' };
+      if (claude.claimedAt(ferret, sendId) !== undefined) return { result: 'acked', key: sendId };
       await deps.sleep(CHANNEL_CLAIM_POLL_MS);
     }
-    if (claude.claimedAt(ferret, sendId) !== undefined) return { result: 'acked' };
+    if (claude.claimedAt(ferret, sendId) !== undefined) return { result: 'acked', key: sendId };
     const taken = claude.withdraw(ferret, sendId);
-    if (taken === 'claimed') return { result: 'acked' };
+    if (taken === 'claimed') return { result: 'acked', key: sendId };
     // Not held is NOT taken back: a receipt or a forgotten ferret may have ended its claim after it was written, and a
     // refusal here would have the ledger type the same message a second time.
     if (taken === 'not-held')

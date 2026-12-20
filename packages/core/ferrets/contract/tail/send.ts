@@ -50,8 +50,8 @@ export interface SendProof {
 }
 
 /**
- * One attempt handed to a ferret's tail. `sendId` is the request id the sender chose; when it crosses a host link
- * the forwarder prefixes it with the caller (link.ts), so ids of two hosts never collide.
+ * One attempt handed to a ferret's tail. `sendId` is the logical id the sender chose and crosses a host link unchanged.
+ * The forwarder namespaces bus exchange ids, not this payload field. The receiving ledger scopes it to its ferret.
  */
 export interface DeliverRequest {
   readonly sendId: string;
