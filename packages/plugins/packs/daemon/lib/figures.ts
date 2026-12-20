@@ -41,7 +41,7 @@ const MICROS = 1_000_000;
  */
 export function spendOf(reading: SessionSpend | undefined, whyNone: string): Pick<PackRow, 'spend' | 'spendWhy'> {
   if (reading === undefined) return { spendWhy: whyNone };
-  if (reading.status === 'pending' || reading.status === 'unreadable') return { spendWhy: reading.note };
+  if (!('cost' in reading)) return { spendWhy: reading.note };
   const { cost } = reading;
   const priced = cost.usdMicros > 0 || cost.unpricedCalls === 0;
   return {

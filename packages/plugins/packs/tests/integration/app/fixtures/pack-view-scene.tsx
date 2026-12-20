@@ -18,7 +18,7 @@ import {
   mockupEvents,
   mockupPack,
   PACK_NOW,
-  pricedMockupPack,
+  readingPack,
 } from '../../../unit/support/pack-fixtures.ts';
 
 // A fixed clock, so "1m" and "2h 11m" read the same on every run and every machine.
@@ -41,8 +41,8 @@ const table =
       ? bigPack(60, 300)
       : which === 'empty'
         ? { ...mockupPack(), rows: [] }
-        : which === 'priced'
-          ? pricedMockupPack()
+        : which === 'reading'
+          ? readingPack()
           : mockupPack();
 
 const client = {
