@@ -15,15 +15,16 @@ describe('the sweep that runs only while the Tail host is up', () => {
     sweep.onState('up');
     sweep.onState('up');
     await time.advance(15_000);
-    expect(runs).toBe(3); // one timer, not two
+    expect(runs).toBe(5); // two ups ran it at once each, then one timer (not two) ran it 3 times
     sweep.onState('restarting');
     await time.advance(60_000);
-    expect(runs).toBe(3);
+    expect(runs).toBe(5);
     sweep.onState('up');
+    expect(runs).toBe(6); // at once on up
     await time.advance(5_000);
-    expect(runs).toBe(4);
+    expect(runs).toBe(7);
     sweep.stop();
     await time.advance(60_000);
-    expect(runs).toBe(4);
+    expect(runs).toBe(7);
   });
 });

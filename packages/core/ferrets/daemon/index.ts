@@ -21,7 +21,7 @@ import { createTailRoster } from '../tail/lib/roster.ts';
 import { createTailSupervisor } from '../tail/lib/supervisor.ts';
 import { sweepWhileUp } from '../tail/lib/sweep.ts';
 
-/** How often every live ferret is asked again which transcript file it writes (a harness proves its file a moment after it starts). */
+/** How often the roster looks again while the host is up (ferrets with no file yet, ones a change touched, a slice of the rest). */
 const TAIL_ROSTER_SWEEP_MS = 5_000;
 import { archivedSummaryReader, ferretReviver } from './lib/registry/ferret-disk.ts';
 import { lineageArchive } from './lib/registry/archive-membership.ts';
@@ -188,6 +188,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
   // Tails run in the Tail host (FT-7b): the mirror follows every ferret's tail over the kernel's read-only `hosted` port, and
   // the roster says which ferrets have one. Nothing here starts the host; the kernel does, and tells this when it is up.
   const tailRoster = createTailRoster({
+    nowMs: () => kernel.clock.nowMs(),
     live: () =>
       registry
         .list()
@@ -219,7 +220,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
   const sweepTails = sweepWhileUp({
     clock: kernel.clock,
     everyMs: TAIL_ROSTER_SWEEP_MS,
-    job: () => void tailRoster.refresh(),
+    job: () => void tailRoster.tick(),
   });
   const stopTailState = kernel.hosted.onState('tails', state => {
     tailSupervisor.onState(state);
@@ -852,9 +853,12 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     // The folder the ferret will really work in, judged by the kernel's identity fence (a work folder or a link swapped
     // in after the route's check lands here).
     stateHomeHolding: async path => await kernel.paths.stateHomeHolding(path),
-    delivered: ferret => late.wakeTurnWatch?.(ferret),
+    delivered: ferret => {
+      late.wakeTurnWatch?.(ferret);
+      void tailRoster.refreshFerret(ferret);
+    },
     changed: payload => {
-      void tailRoster.refresh();
+      void tailRoster.refreshFerret(payload.ferret);
       followStatus(payload.ferret, payload.state, 'lifecycle');
       if (payload.state === 'stopped') {
         transcripts.forget(payload.ferret);
@@ -868,7 +872,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     lastSnapshot: async (ferret, runner, handle, deadPane) =>
       await lastSnapshots.capture(ferret, runner, handle, deadPane),
     started: payload => {
-      void tailRoster.refresh();
+      void tailRoster.refreshFerret(payload.ferret);
       hooks.observe(FerretStarted, payload);
     },
     saveDetails: async (ferret, details) => await kernel.state.write(FerretDetailsFile, details, ferret),
