@@ -36,7 +36,12 @@ export class MachineLoadGuard {
     ) {
       this.slowSince = undefined;
       this.reading = undefined;
-      this.current = Object.freeze({ shedOptional: true, holdStarts: disk, reason: disk ? 'disk' : 'unknown' });
+      this.current = Object.freeze({
+        shedOptional: true,
+        holdStarts: disk,
+        reason: disk ? 'disk' : 'unknown',
+        ...(disk ? { pressureMissing: true as const } : {}),
+      });
       return this.current;
     }
     this.lastAt = atMs;

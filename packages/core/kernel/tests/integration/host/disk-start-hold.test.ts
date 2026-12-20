@@ -7,20 +7,22 @@ const folders: string[] = [];
 afterEach(async () => {
   for (const folder of folders.splice(0)) await rm(folder, { recursive: true, force: true });
 });
-test('total and available disk bytes read through the existing HostFacts port', async () => {
+test('one paired disk snapshot and the existing free-byte reader use the HostFacts port', async () => {
   const folder = await mkdtemp(`${tmpdir()}/fy-disk-hold-`);
   folders.push(folder);
   const facts = nodeHostFacts();
-  const total = await facts.diskTotalBytes(folder);
-  const free = await facts.diskFreeBytes(folder);
+  const space = await facts.diskSpace(folder);
+  const total = space?.totalBytes,
+    free = space?.freeBytes;
+  expect(await facts.diskFreeBytes(folder)).toBeGreaterThanOrEqual(0);
   expect(total).toBeGreaterThan(0);
   expect(free).toBeGreaterThanOrEqual(0);
   expect(free!).toBeLessThanOrEqual(total!);
   expect(await diskFreeFraction(facts, folder)).toBeGreaterThanOrEqual(0);
-  expect(await facts.diskTotalBytes(`${folder}/missing`)).toBeUndefined();
-  await expect(facts.diskTotalBytes('relative')).rejects.toThrow('absolute');
+  expect(await facts.diskSpace(`${folder}/missing`)).toBeUndefined();
+  await expect(facts.diskSpace('relative')).rejects.toThrow('absolute');
   await symlink('loop', `${folder}/loop`);
-  await expect(facts.diskTotalBytes(`${folder}/loop`)).rejects.toThrow();
+  await expect(facts.diskSpace(`${folder}/loop`)).rejects.toThrow();
   const denied = undeclaredHostFacts('fixture', facts);
-  expect(() => denied.diskTotalBytes(folder)).toThrow('hostFacts');
+  expect(() => denied.diskSpace(folder)).toThrow('hostFacts');
 });

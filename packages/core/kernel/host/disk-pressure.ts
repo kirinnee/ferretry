@@ -1,12 +1,14 @@
 import type { HostFactsPort } from '../contract/ports/host-facts.ts';
 
-/** The real host's existing facts port supplies both numbers; an incomplete or contradictory pair has no opinion. */
+/** The host supplies both numbers from one filesystem snapshot; an incomplete or contradictory pair has no opinion. */
 export async function diskFreeFraction(
-  facts: Pick<HostFactsPort, 'diskFreeBytes' | 'diskTotalBytes'>,
+  facts: Pick<HostFactsPort, 'diskSpace'>,
   home: string,
 ): Promise<number | undefined> {
   try {
-    const [free, total] = await Promise.all([facts.diskFreeBytes(home), facts.diskTotalBytes(home)]);
+    const space = await facts.diskSpace(home);
+    const free = space?.freeBytes,
+      total = space?.totalBytes;
     if (
       free === undefined ||
       total === undefined ||
