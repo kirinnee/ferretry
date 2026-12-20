@@ -13,9 +13,8 @@ export const refusePlugin = (message: string): never => {
 /** The same exclusions apply to the publisher and recipient, including at any nested level. */
 export function privatePluginPath(path: string): boolean {
   return (
-    path
-      .split('/')
-      .some(part => part.startsWith('.') || /^(?:state|settings|secrets|config|node_modules)$/iu.test(part)) ||
+    path.split('/').some(part => part.startsWith('.') || part.toLowerCase() === 'node_modules') ||
+    /^(?:state|settings|secrets|config)(?:\/|$)/iu.test(path) ||
     path.toLowerCase() === 'plugin.yaml'
   );
 }

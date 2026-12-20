@@ -28,9 +28,19 @@ export class RootPluginInstallFolders implements PluginInstallFolders {
   }
 
   async recover(): Promise<void> {
-    for (const entry of await this.root.entries(fenced(this.root, '.registry-stage')))
-      if (entry.kind === 'directory' && /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/u.test(entry.name))
-        await this.#recover(entry.name);
+    const before = this.#tail;
+    let release!: () => void;
+    this.#tail = new Promise(resolve => {
+      release = resolve;
+    });
+    await before;
+    try {
+      for (const entry of await this.root.entries(fenced(this.root, '.registry-stage')))
+        if (entry.kind === 'directory' && /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/u.test(entry.name))
+          await this.#recover(entry.name);
+    } finally {
+      release();
+    }
   }
 
   async read(id: string): Promise<FileSet | undefined> {

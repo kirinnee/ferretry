@@ -111,3 +111,14 @@ describe('the install and publication parser', () => {
     await expect(checkedPluginPackage(pkg, checks)).rejects.toThrow('larger than 8 MiB');
   });
 });
+
+test('code under app/settings and daemon/config is ordinary carried source; only top-level private folders are excluded', async () => {
+  const pkg = packageOf();
+  pkg.files.push(
+    textFile('app/settings/view.ts', 'export default {}'),
+    textFile('daemon/config/read.ts', 'export default {}'),
+  );
+  const checked = await checkedPluginPackage(pkg, checks);
+  expect(checked.files.has('app/settings/view.ts')).toBe(true);
+  expect(checked.files.has('daemon/config/read.ts')).toBe(true);
+});

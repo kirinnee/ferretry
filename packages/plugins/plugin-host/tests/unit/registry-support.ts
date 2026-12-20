@@ -35,7 +35,7 @@ export const partOf = (pkg = packageOf()): RegistryPart => ({
   payload: pkg,
 });
 export const target = { scope: 'machine' as const };
-export const provenance: RegistryProvenance = {
+export const provenance = {
   source: 'registry',
   publisher: `fy_daemon_${'A'.repeat(43)}`,
   publisherName: 'Publisher',
@@ -46,7 +46,7 @@ export const provenance: RegistryProvenance = {
   name: 'standup',
   version: 1,
   digest: `sha256:${'a'.repeat(64)}`,
-};
+} satisfies RegistryProvenance;
 export const checks = {
   context: (id: string) => ({
     folderId: id,

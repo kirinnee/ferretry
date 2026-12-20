@@ -64,6 +64,11 @@ export function pluginPartProvider(deps: PluginProviderDeps) {
       if (target.scope !== 'machine') return refusePlugin('Code plugins install on the whole machine.');
       const next = await checked(part);
       const old = previous === undefined ? undefined : previousOf(previous, next.pkg.id);
+      const approved = (await deps.approvals.all())[next.pkg.id];
+      if (old === undefined && approved !== undefined)
+        return refusePlugin(`You already have a plugin called ${next.pkg.id}. Remove it first.`);
+      if (old !== undefined && approved !== undefined && next.manifest.whatChanged === undefined)
+        return refusePlugin('Every update of an approved plugin needs whatChanged.');
       if (previous !== undefined) {
         const prior = await checked(previous.part);
         if (prior.pkg.id !== next.pkg.id) return refusePlugin('A plugin update cannot change its id.');

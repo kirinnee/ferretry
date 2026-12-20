@@ -243,3 +243,39 @@ test('a taken staging name refuses without replacing the plugin', async () => {
   expect(await root.lstat(fenced(root, 'standup'))).toBeUndefined();
   await host.stop();
 });
+
+test('boot recovery waits in the same queue as an in-flight staged install', async () => {
+  const { root, host } = await memoryRoot();
+  let release!: () => void;
+  const wait = new Promise<void>(resolve => {
+    release = resolve;
+  });
+  let staged!: () => void;
+  const arrived = new Promise<void>(resolve => {
+    staged = resolve;
+  });
+  const fault = wrapper(root, {
+    publish: async (...args) => {
+      const result = await root.publish(...args);
+      if (String(args[0]).includes('/next/')) {
+        staged();
+        await wait;
+      }
+      return result;
+    },
+  });
+  const store = new RootPluginInstallFolders(fault, sha256);
+  const installing = store.replace('standup', undefined, files({ 'manifest.ts': 'whole' }));
+  await arrived;
+  let recovered = false;
+  const recovering = store.recover().then(() => {
+    recovered = true;
+  });
+  await Promise.resolve();
+  expect(recovered).toBe(false);
+  release();
+  await installing;
+  await recovering;
+  expect(await store.read('standup')).toEqual(files({ 'manifest.ts': 'whole' }));
+  await host.stop();
+});

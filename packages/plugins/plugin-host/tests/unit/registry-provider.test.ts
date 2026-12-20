@@ -166,3 +166,47 @@ describe('registry plugin provider', () => {
     expect(await rig.installed('standup')).toBeUndefined();
   });
 });
+
+test('an exact source retry never takes over a plugin the owner already approved, even if its folder is missing', async () => {
+  const rig = registryRig();
+  await rig.install();
+  await rig.host.approve('standup', (await rig.host.view('standup')).pending!.hash);
+  await expect(rig.provider.prepare({ part: partOf(), target, previous: undefined })).rejects.toThrow(
+    'You already have a plugin called standup',
+  );
+  rig.source.folders.clear();
+  await expect(rig.provider.prepare({ part: partOf(), target, previous: undefined })).rejects.toThrow(
+    'Remove it first',
+  );
+  await rig.host.stop();
+});
+
+test('a scan during the directory-swap gap keeps the approved process, approval and visible row', async () => {
+  const rig = registryRig();
+  await rig.install();
+  await rig.host.approve('standup', (await rig.host.view('standup')).pending!.hash);
+  const approved = structuredClone(rig.approvals.record.standup);
+  const source = rig.source.folders.get('standup')!;
+  rig.source.folders.delete('standup');
+  await rig.host.scan();
+  expect((await rig.host.view('standup')).state).toBe('running');
+  expect(rig.approvals.record.standup).toEqual(approved);
+  expect(rig.launcher.started[0]?.channel.sent.some(message => message.t === 'stop')).toBe(false);
+  rig.source.folders.set('standup', source);
+  await rig.host.stop();
+});
+
+test('an approved plugin update requires whatChanged and keeps the same route prefix', async () => {
+  const rig = registryRig();
+  const previous = await rig.install();
+  await rig.host.approve('standup', (await rig.host.view('standup')).pending!.hash);
+  const pkg = packageOf('1.1.0');
+  const manifest = pkg.files.find(file => file.path === 'manifest.ts')!;
+  manifest.content = manifest.content.replace(/\s*"whatChanged": "First version.",/u, '');
+  manifest.size = new TextEncoder().encode(manifest.content).length;
+  await expect(rig.provider.prepare({ part: partOf(pkg), target, previous })).rejects.toThrow('whatChanged');
+  await expect(rig.provider.prepare({ part: partOf(packageOf('1.1.0')), target, previous })).resolves.toMatchObject({
+    view: { destination: 'plugins:standup' },
+  });
+  await rig.host.stop();
+});
