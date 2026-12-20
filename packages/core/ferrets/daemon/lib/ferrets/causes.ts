@@ -61,6 +61,8 @@ export interface CauseLedger {
   stopped(ferret: FerretId, actor: CauseActor, reason: string, alreadyStopped: boolean): Promise<boolean>;
   /** The latest {@link RECENT_CAUSES} lines of a ferret's causes, oldest first. Rejects when they cannot be read. */
   recent(ferret: FerretId): Promise<readonly CauseRecord[]>;
+  /** This machine's boot id now, as each cause line is written with it; `undefined` when the host cannot say. Never rejects. */
+  bootId(): Promise<string | undefined>;
   /**
    * Why `actor` may NOT start or revive `ferret`, or `undefined` when it may. Only the owner lifts the owner's own stop,
    * so any other actor is refused while it holds; a history that cannot be read refuses too (fail closed).
@@ -115,6 +117,7 @@ export function createCauseLedger(deps: CauseLedgerDeps): CauseLedger {
       }
     },
     recent: async ferret => (await deps.store.read(ferret)).slice(-RECENT_CAUSES),
+    bootId: async () => await deps.boot.read().catch(() => undefined),
     refusal: async (ferret, actor) => {
       if (actor.kind === 'owner') return undefined;
       try {

@@ -247,3 +247,18 @@ describe('beginning and stopping through the ledger', () => {
     expect(reviveReason(options, replacing)).toBe(words);
   });
 });
+
+describe('the boot id now', () => {
+  test('should answer the one the lines are written with, and undefined when the host cannot say or the read fails', async () => {
+    // Arrange / Act / Assert
+    expect(await ledger({ read: async () => 'boot-9' }).ledger.bootId()).toBe('boot-9');
+    expect(await ledger({ read: async () => undefined }).ledger.bootId()).toBeUndefined();
+    expect(
+      await ledger({
+        read: async () => {
+          throw new Error('no /proc');
+        },
+      }).ledger.bootId(),
+    ).toBeUndefined();
+  });
+});

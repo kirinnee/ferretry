@@ -284,6 +284,8 @@ export function ferretsPort(service: FerretsService, consumer: string, gate?: St
     },
     workFolder: ferret => service.workFolder(ferret),
     workBranch: ferret => service.workBranch(ferret),
+    causes: async ferret => (await service.core.ports.causes?.recent(ferret)) ?? [],
+    bootId: async () => await service.core.ports.causes?.bootId(),
     sitrep: ferret => service.sitrep(ferret),
     summary: ferret => service.summary(ferret),
     managedWorktrees: () => service.managedWorktrees(),
