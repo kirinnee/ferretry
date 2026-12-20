@@ -261,10 +261,19 @@ offered); **one plugin reads the lane** (Devices today).
 
 ### The worker's half
 
-A key a daemon wants replaced is replaced without a moment where the worker has no key or two. The replacement is **kept beside** the
-identity (`identity.pending.json`, `0600`, written under a temporary name and renamed) until the daemon's answer settles it:
-`rotated` renames it over `identity.json` in one atomic step; `refused` deletes it; **no answer** keeps both, and the session transport
-tries the pending key once when the old one is refused (the browser's own recovery), promoting it when that opens. The NEW key signs
+**`fyw rotate`** replaces this machine's key when its owner runs it (the daemon never asks): it opens a session on the current key, sends
+the replacement with its proof on that session (`agent/rotate-command.ts`), and prints one sentence. A worker is never left holding only a key the
+daemon has moved off:
+
+The replacement is **kept beside** the identity (`identity.pending.json`, `0600`, written under a temporary name and renamed) until the daemon's
+answer settles it. `rotated` renames it over `identity.json` in one atomic step. Only a refusal made **before any swap** (`400`, `401`, `403`,
+`404`) deletes it. **Everything else keeps both keys**: no answer, a `5xx` (the swap can have happened and a later step failed), `409 same-key` (the
+daemon already holds it) and a `2xx` nobody can read. The session transport then tries the pending key once when the old one is refused (the
+browser's own recovery), promoting it when that opens.
+
+**A new rotation settles an unsettled pending key first.** If one is left over, `fyw rotate` reaches the daemon before staging anything (opening
+that session runs the recovery above, which promotes the pending key if the daemon holds it); if the daemon cannot be reached it stages nothing and
+says so, and if the current key was accepted the daemon never took the old pending one, so it is forgotten and the rotation goes on. The NEW key signs
 `deviceRotateMessage` over the session that carries it, so it can never be replayed in another session or for another device.
 
 ## The Android driver (the worker's half)

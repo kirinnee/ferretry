@@ -3,19 +3,50 @@ import type { HostedRelayFallback } from '@ferretry/plugin-connections/discovery
 import { type ByteLink, LaneMux, type RemoteCapability } from '../contract/index.ts';
 import type { Advertisement } from './advertise.ts';
 import { deviceKeyHandle } from './device-key.ts';
-import { identityPath, KeyFileError, loadIdentity } from './key-file.ts';
+import { identityPath, KeyFileError, loadIdentity, type WorkerIdentity } from './key-file.ts';
 import { openLink, type RunningLink } from './link.ts';
 import { linkPipe } from './pipe.ts';
 import { FileKeyRotation } from './rotate.ts';
 
-/** What one dial needs from the world. `main.ts` names the real ones; the integration tests name a real rendezvous. */
-export interface DialConfig {
+/** What opening a session as this worker needs from the world (every dial, and a rotation of the key). */
+export interface TransportConfig {
   readonly directory: string;
-  /** The hosted relay's advertisement, read fresh at every dial (it may have moved while this machine was away). */
+  /** The hosted relay's advertisement, read fresh each time (it may have moved while this machine was away). */
   readonly discoverRelay: () => Promise<HostedRelayFallback>;
   readonly openSocket: (url: string) => SocketLike;
   /** Fire-and-forget timer, as the carrier wants it. */
   readonly after: (delayMs: number, run: () => void) => void;
+}
+
+/**
+ * The worker's session transport for `identity`: the hosted relay, the device key, and the key-file rotation port, so a key a
+ * rotation left pending is tried once when the current one is refused. The caller closes it.
+ */
+export async function workerTransport(config: TransportConfig, identity: WorkerIdentity): Promise<SessionTransport> {
+  const crypto = new WebCryptoRelayCrypto();
+  const handleFor = (privateKey: string) => deviceKeyHandle(globalThis.crypto.subtle, crypto, privateKey);
+  const relay = await config.discoverRelay();
+  if (relay.kind !== 'available') throw new Error('the hosted relay could not be found');
+  return new SessionTransport({
+    crypto,
+    daemonId: identity.daemonId,
+    device: {
+      deviceId: identity.deviceId,
+      appSession: identity.appSession,
+      key: await handleFor(identity.privateKey),
+    },
+    rotation: new FileKeyRotation(config.directory, handleFor),
+    dial: directDial({
+      address: relay.relayUrl,
+      daemonId: identity.daemonId,
+      openSocket: config.openSocket,
+      after: config.after,
+    }),
+  });
+}
+
+/** What one dial needs from the world. `main.ts` names the real ones; the integration tests name a real rendezvous. */
+export interface DialConfig extends TransportConfig {
   /** A timer that can be cancelled, as the link wants it. */
   readonly timer: (delayMs: number, run: () => void) => () => void;
   readonly name: string;
@@ -35,30 +66,11 @@ export interface DialConfig {
  * An unusable key file throws {@link KeyFileError}, which the loop treats as final; anything else is a failed dial.
  */
 export function linkDialer(config: DialConfig): () => Promise<RunningLink> {
-  const crypto = new WebCryptoRelayCrypto();
-  const handleFor = (privateKey: string) => deviceKeyHandle(globalThis.crypto.subtle, crypto, privateKey);
   return async () => {
     const identity = loadIdentity(config.directory);
     if (identity === undefined) throw new KeyFileError(`The key file ${identityPath(config.directory)} is gone.`);
     const advertised = (await config.advertise?.()) ?? { offers: config.offers, counts: {} };
-    const relay = await config.discoverRelay();
-    if (relay.kind !== 'available') throw new Error('the hosted relay could not be found');
-    const transport = new SessionTransport({
-      crypto,
-      daemonId: identity.daemonId,
-      device: {
-        deviceId: identity.deviceId,
-        appSession: identity.appSession,
-        key: await handleFor(identity.privateKey),
-      },
-      rotation: new FileKeyRotation(config.directory, handleFor),
-      dial: directDial({
-        address: relay.relayUrl,
-        daemonId: identity.daemonId,
-        openSocket: config.openSocket,
-        after: config.after,
-      }),
-    });
+    const transport = await workerTransport(config, identity);
     // The link going away for any reason: from here a lane closing is the link's end, not a fault of the lane.
     let over = false;
     const wire =

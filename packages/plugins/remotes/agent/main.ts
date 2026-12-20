@@ -25,16 +25,18 @@ import {
   saveIdentity,
   WORKER_BIN,
 } from './key-file.ts';
-import { linkDialer } from './dial.ts';
+import { linkDialer, workerTransport } from './dial.ts';
 import { stayConnected } from './reconnect.ts';
 import { ProxySwitch, type ProxyProbe } from './proxy/switch.ts';
 import { register, RegisterRefusal } from './register.ts';
+import { rotateCommand } from './rotate-command.ts';
 
 /** The worker program. This file is the composition root: the only place that names a real socket, clock, file or network. */
 
 const USAGE = [
   `Usage: ${WORKER_BIN} register <pairing link>       register this machine with a daemon, once`,
   `       ${WORKER_BIN} run --offer <what it can run>  stay connected to that daemon (browser, proxy, android, ios, ipados, watchos)`,
+  `       ${WORKER_BIN} rotate                         replace this machine's key (the old one stops opening sessions)`,
   `       ${WORKER_BIN} install --offer <…>            keep \`run\` going across logins and reboots, as you`,
   `       ${WORKER_BIN} uninstall                      undo install`,
 ].join('\n');
@@ -252,6 +254,26 @@ async function run(argv: readonly string[], env: Env): Promise<number> {
   const [command, ...args] = argv;
   if (command === 'register' && args.length === 1 && args[0] !== undefined) return await registerCommand(args[0], env);
   if (command === 'run') return await runCommand(args, env);
+  if (command === 'rotate' && args.length === 0) {
+    console.log(
+      await rotateCommand({
+        directory: keyDirectory(env),
+        open: async identity =>
+          await workerTransport(
+            {
+              directory: keyDirectory(env),
+              discoverRelay: async () =>
+                await readHostedRelayFallback({ directoryUrl: HOSTED_RELAY_DIRECTORY_ORIGIN, fetcher: fetch }),
+              openSocket,
+              after,
+            },
+            identity,
+          ),
+        newKey: async () => await generateDeviceKey(globalThis.crypto.subtle, crypto),
+      }),
+    );
+    return 0;
+  }
   if (command === 'install') {
     const directory = keyDirectory(env);
     if (loadIdentity(directory) === undefined) {

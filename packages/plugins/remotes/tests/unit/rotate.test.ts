@@ -8,9 +8,18 @@ import {
   loadIdentity,
   loadPendingIdentity,
   saveIdentity,
+  stagePendingIdentity,
   type WorkerIdentity,
 } from '../../agent/key-file.ts';
-import { FileKeyRotation, rotateKey, submitOverTransport } from '../../agent/rotate.ts';
+import { rotateCommand } from '../../agent/rotate-command.ts';
+import {
+  FileKeyRotation,
+  judgeAnswer,
+  reachOverTransport,
+  rotateKey,
+  type RotationVerdict,
+  submitOverTransport,
+} from '../../agent/rotate.ts';
 import { WORKER_KEY_ROTATION_PATH } from '@ferretry/plugin-access/contract';
 
 const identity: WorkerIdentity = {
@@ -37,11 +46,16 @@ afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
-const ports = (directory: string, submit: () => Promise<'rotated' | 'refused'>) => ({
+const ports = (
+  directory: string,
+  submit: () => Promise<RotationVerdict>,
+  reach: () => Promise<boolean> = async () => true,
+) => ({
   directory,
   identity,
   newKey: async () => next,
   submit,
+  reach,
 });
 
 describe('rotating the key', () => {
@@ -147,23 +161,107 @@ describe('rotating the key', () => {
     expect(signed).toEqual([{ deviceId: identity.deviceId, handle: { algorithm: 'NEW-PRIVATE' }, publicKey: 'bmV3' }]);
   });
 
-  test('the answer settles it: rotated promotes the staged key; a refusal or a malformed answer forgets it', async () => {
+  test('the answer settles it: rotated promotes the staged key; only a refusal made before any swap forgets it', async () => {
     const directory = setup();
     const { port } = wired(directory);
     await rotateKey(ports(directory, async () => Promise.reject(new Error('lost'))));
     await port.settle(identity.daemonId, { status: 200, body: ROTATED });
     expect(loadIdentity(directory)?.privateKey).toBe('NEW-PRIVATE');
 
-    for (const answer of [
-      { status: 409, body: { code: 'worker_key_same_key' } },
-      { status: 200, body: { rotated: false } },
-      { status: 200, body: {} },
-    ]) {
+    for (const status of [400, 401, 403, 404]) {
       await rotateKey(ports(directory, async () => Promise.reject(new Error('lost'))));
-      await port.settle(identity.daemonId, answer);
+      await port.settle(identity.daemonId, { status, body: { code: 'worker_key_bad_proof' } });
       expect(loadPendingIdentity(directory)).toBeUndefined();
       expect(loadIdentity(directory)?.privateKey).toBe('NEW-PRIVATE');
     }
+  });
+
+  test('a 5xx after the swap, a same-key, or an answer nobody can read settles nothing: the pending key is KEPT', async () => {
+    const directory = setup();
+    const { port } = wired(directory);
+    for (const answer of [
+      { status: 500, body: { code: 'internal' } },
+      { status: 503, body: 'x' },
+      { status: 409, body: { code: 'worker_key_same_key' } },
+      { status: 200, body: { rotated: false } },
+      { status: 200, body: {} },
+      { status: 302, body: null },
+    ]) {
+      await rotateKey(ports(directory, async () => Promise.reject(new Error('lost'))));
+      await port.settle(identity.daemonId, answer);
+      expect(loadPendingIdentity(directory)?.privateKey).toBe('NEW-PRIVATE');
+      expect(loadIdentity(directory)?.privateKey).toBe('OLD-PRIVATE');
+      await port.discard();
+    }
+  });
+
+  test('the verdict of an answer: rotated, refused before any swap, or unsettled', () => {
+    expect(judgeAnswer({ status: 200, body: ROTATED })).toBe('rotated');
+    expect(judgeAnswer({ status: 403, body: {} })).toBe('refused');
+    expect(judgeAnswer({ status: 409, body: {} })).toBe('unsettled');
+    expect(judgeAnswer({ status: 500, body: {} })).toBe('unsettled');
+    expect(judgeAnswer({ status: 200, body: 'x' })).toBe('unsettled');
+  });
+
+  test('a 5xx from the daemon leaves the worker holding BOTH keys, so a swap that did happen is recovered, not lost', async () => {
+    const directory = setup();
+    const send = (status: number) => ({ request: async () => ({ status, body: { code: 'internal' } }) });
+    expect(await rotateKey(ports(directory, submitOverTransport(send(500))))).toBe('unsettled');
+    expect(loadIdentity(directory)?.privateKey).toBe('OLD-PRIVATE');
+    expect(loadPendingIdentity(directory)?.privateKey).toBe('NEW-PRIVATE');
+    // The transport's recovery (old key refused, pending opens) then promotes it.
+    await new FileKeyRotation(directory, async () => ({}) as never).promote();
+    expect(loadIdentity(directory)?.privateKey).toBe('NEW-PRIVATE');
+  });
+
+  test('a new rotation settles an unsettled pending key FIRST: unreachable stages nothing; reached and still pending forgets it; promoted is built on', async () => {
+    const directory = setup();
+    stagePendingIdentity(directory, { ...identity, publicKey: 'cGVuZA', privateKey: 'STALE-PENDING' });
+    let submitted = 0;
+    const submit = async (): Promise<RotationVerdict> => {
+      submitted += 1;
+      return 'rotated';
+    };
+    // The daemon cannot be reached: the pending key is still the only record of what it may hold, so nothing is staged over it.
+    expect(await rotateKey(ports(directory, submit, async () => false))).toBe('unsettled');
+    expect(await rotateKey(ports(directory, submit, async () => Promise.reject(new Error('no route'))))).toBe(
+      'unsettled',
+    );
+    expect(loadPendingIdentity(directory)?.privateKey).toBe('STALE-PENDING');
+    expect(submitted).toBe(0);
+
+    // Reached, and the current key was accepted: the daemon never took the pending key, so the rotation goes on with a new one.
+    expect(await rotateKey(ports(directory, submit))).toBe('rotated');
+    expect(submitted).toBe(1);
+    expect(loadIdentity(directory)?.privateKey).toBe('NEW-PRIVATE');
+    expect(loadPendingIdentity(directory)).toBeUndefined();
+
+    // Reached, and the transport promoted the pending key while opening the session: the new rotation builds on that.
+    stagePendingIdentity(directory, { ...identity, publicKey: 'cGVuZA', privateKey: 'TAKEN-PENDING' });
+    const promoting = new FileKeyRotation(directory, async () => ({}) as never);
+    expect(
+      await rotateKey(
+        ports(directory, submit, async () => {
+          await promoting.promote();
+          return true;
+        }),
+      ),
+    ).toBe('rotated');
+    expect(submitted).toBe(2);
+    expect(loadIdentity(directory)?.privateKey).toBe('NEW-PRIVATE');
+  });
+
+  test('the reach port counts any answer as reached, and no answer as not', async () => {
+    const seen: unknown[] = [];
+    const answers = {
+      request: async (given: unknown) => {
+        seen.push(given);
+        return { status: 403, body: {} };
+      },
+    };
+    expect(await reachOverTransport(answers)()).toBe(true);
+    expect(seen).toEqual([{ method: 'GET', path: '/v1/health', body: undefined }]);
+    expect(await reachOverTransport({ request: async () => Promise.reject(new Error('down')) })()).toBe(false);
   });
 
   test('submit over the transport asks the route with an empty body and reads only a rotated answer as rotated', async () => {
@@ -177,8 +275,36 @@ describe('rotating the key', () => {
     expect(await submitOverTransport(send({ status: 200, body: ROTATED }))()).toBe('rotated');
     expect(sent).toEqual([{ method: 'POST', path: WORKER_KEY_ROTATION_PATH, body: {} }]);
     expect(await submitOverTransport(send({ status: 403, body: { code: 'worker_key_bad_proof' } }))()).toBe('refused');
-    expect(await submitOverTransport(send({ status: 200, body: 'x' }))()).toBe('refused');
+    expect(await submitOverTransport(send({ status: 500, body: {} }))()).toBe('unsettled');
+    expect(await submitOverTransport(send({ status: 200, body: 'x' }))()).toBe('unsettled');
     const lost = { request: async () => Promise.reject(new Error('no answer')) };
     await expect(submitOverTransport(lost)()).rejects.toThrow('no answer');
+  });
+
+  test('fyw rotate: not registered is a sentence; each verdict is one sentence; the transport is always closed', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'fyw-cmd-'));
+    roots.push(root);
+    const empty = join(root, 'none');
+    const open = async () => ({ request: async () => ({ status: 200, body: ROTATED }), close: () => undefined });
+    await expect(rotateCommand({ directory: empty, open, newKey: async () => next })).rejects.toThrow('not registered');
+
+    const directory = setup();
+    let closed = 0;
+    const via = (status: number, body: unknown) => async () => ({
+      request: async () => ({ status, body }),
+      close: () => {
+        closed += 1;
+      },
+    });
+    expect(await rotateCommand({ directory, open: via(200, ROTATED), newKey: async () => next })).toContain('new key');
+    expect(loadIdentity(directory)?.privateKey).toBe('NEW-PRIVATE');
+    expect(
+      await rotateCommand({ directory, open: via(403, {}), newKey: async () => ({ ...next, privateKey: 'N2' }) }),
+    ).toContain('did not take');
+    expect(
+      await rotateCommand({ directory, open: via(500, {}), newKey: async () => ({ ...next, privateKey: 'N3' }) }),
+    ).toContain('Nothing settled');
+    expect(loadPendingIdentity(directory)?.privateKey).toBe('N3');
+    expect(closed).toBe(3);
   });
 });
