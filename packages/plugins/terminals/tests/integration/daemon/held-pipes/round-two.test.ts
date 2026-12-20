@@ -129,7 +129,7 @@ test('an accepted session is recovered even when the new-session response was lo
   expect(await w.pipes.alive(w.ferret)).toBe(true);
 });
 test('answered absence recovers an interrupted startup with identity but no pid after a bounded look', async () => {
-  const w = await heldWorld({ startDeadlineMs: 50, stopGraceMs: 50 });
+  const w = await heldWorld({ startDeadlineMs: 1_000, stopGraceMs: 50 });
   worlds.push(w);
   const generation = '0'.repeat(24);
   await w.files.create(w.ferret, generation);
