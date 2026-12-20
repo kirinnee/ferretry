@@ -3,6 +3,7 @@
  * that starts with NO core limit runs what `fyd` runs first, and `/proc/self/limits` says what the kernel then holds.
  */
 import { afterEach, expect, test } from 'bun:test';
+import { dlopen, FFIType } from 'bun:ffi';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -10,6 +11,7 @@ import {
   closeCoreDumpsAtStart,
   coreDumpsClosed,
   readCoreDumpState,
+  secretMemoryRefusal,
   THIS_HOST,
 } from '../../../host/adapters/core-dumps.ts';
 
@@ -205,7 +207,7 @@ test.skipIf(!supported)(
   },
 );
 
-/** Dumpability changes belong in a child: this runner also proves daemon FD-pinned spawns. */
+/** Permanent dumpability changes stay in children: this runner also proves daemon FD-pinned spawns. */
 function workerProtection(patch: Record<string, unknown> = {}, confirm = true) {
   const source = `import { dlopen, FFIType } from 'bun:ffi';
     import { secretMemoryRefusal, readCoreDumpState, THIS_HOST } from ${JSON.stringify(ADAPTER)};
@@ -247,4 +249,24 @@ test.skipIf(process.platform !== 'linux')('the macOS worker path uses verified c
   expect(actual.sentence).toBeNull();
   expect(actual.state).toMatchObject({ soft: 0, hard: 0 });
   expect(actual.dumpable).toBe(1);
+});
+
+test.skipIf(!linux)('the worker guard confirms native dumpability and every refusal in the owning CI group', () => {
+  const library = dlopen(THIS_HOST.libc, {
+    prctl: { args: [FFIType.i32, FFIType.u64, FFIType.u64, FFIType.u64, FFIType.u64], returns: FFIType.i32 },
+  });
+  const before = library.symbols.prctl(3, 0n, 0n, 0n, 0n);
+  try {
+    expect(before).toBeGreaterThanOrEqual(0);
+    expect(secretMemoryRefusal()).toBeUndefined();
+    expect(library.symbols.prctl(3, 0n, 0n, 0n, 0n)).toBe(0);
+    expect(secretMemoryRefusal({ ...THIS_HOST, libc: '/nonexistent/worker-guard-test.so' })).toContain('crash dumps');
+    expect(secretMemoryRefusal({ ...THIS_HOST, platform: 'unsupported' })).toContain('crash dumps');
+    expect(secretMemoryRefusal({ ...THIS_HOST, resource: 9999 })).toContain('crash dumps');
+  } finally {
+    // This serial test owns no secret. Put its flag back synchronously, before another fixture needs /proc/<pid>/fd.
+    const restored = before < 0 ? -1 : library.symbols.prctl(4, BigInt(before), 0n, 0n, 0n);
+    library.close();
+    expect(restored).toBe(0);
+  }
 });
