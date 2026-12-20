@@ -115,4 +115,5 @@ export interface KernelPorts {
   readonly lifecycle: LifecyclePort;
   /** This plugin's OWN effective contract hash, and no other package's (§9.6). */
   readonly contract: ContractPort;
+  readonly publicWeb: import('./public-web.ts').PublicWebPort;
 }
