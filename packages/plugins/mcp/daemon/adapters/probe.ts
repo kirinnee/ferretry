@@ -9,7 +9,7 @@
 
 import type { MintedExchangeOutcome, MintedExchangeRequest } from '@ferretry/core-vault/contract';
 import type { ChildEnvironment, ChildHandle, KernelPorts } from '@ferretry/kernel/contract';
-import type { Result } from '@ferretry/std';
+import { milliseconds, type Result } from '@ferretry/std';
 import { ProbeInbox, ProbeInput } from '../features/screens/stream.ts';
 import { readScreenResources, screenInitializeRequest } from '../features/screens/exchange.ts';
 import { type McpProbe, type McpProbeAnswer, McpProbeFailure, type McpProbeSpec } from '../lib/inventory/check.ts';
@@ -74,6 +74,9 @@ const discard = async (reply: Reply): Promise<void> => {
 
 const timedOut = (signal: AbortSignal): McpProbeFailure | undefined =>
   signal.aborted ? new McpProbeFailure('timeout', '') : undefined;
+
+/** Lets other work run between pieces of a long answer. Zero is "one turn of the event loop", never a wait on time. */
+const turnOf = (ports: Pick<ProbePorts, 'clock'>) => (): Promise<void> => ports.clock.sleep(milliseconds(0));
 
 /** Runs the session-opening exchange over any request/response pair. */
 async function exchange(
@@ -164,8 +167,8 @@ async function probeStdio(
 
   const reader = child.stdout.getReader();
   const decoder = new TextDecoder();
-  const input = new ProbeInput(false, () => ports.clock.sleep(1 as never));
-  const inbox = new ProbeInbox(() => ports.clock.sleep(1 as never));
+  const input = new ProbeInput(false, turnOf(ports));
+  const inbox = new ProbeInbox(turnOf(ports));
   let receivedBytes = 0;
   const next = async (): Promise<boolean> => {
     const read = await Promise.race([reader.read(), exited.then(() => ({ done: true, value: undefined }) as const)]);
@@ -404,7 +407,7 @@ async function messagesOf(
 }
 
 async function probeHttp(ports: ProbePorts, secrets: ProbeSecrets | undefined, spec: RemoteSpec, signal: AbortSignal) {
-  const inbox = new ProbeInbox(() => ports.clock.sleep(1 as never));
+  const inbox = new ProbeInbox(turnOf(ports));
   let session: string | undefined;
   let protocol: string | undefined;
   const carried = { secrets, credential: spec.credential };
@@ -437,7 +440,7 @@ async function probeHttp(ports: ProbePorts, secrets: ProbeSecrets | undefined, s
       await discard(response);
       return undefined;
     }
-    const found = responseFor(await messagesOf(response, id, () => ports.clock.sleep(1 as never), inbox), id);
+    const found = responseFor(await messagesOf(response, id, turnOf(ports), inbox), id);
     if (id === 1 && found !== undefined && typeof found.protocolVersion === 'string') protocol = found.protocolVersion;
     return found;
   }, spec.purpose);
@@ -473,8 +476,8 @@ async function probeSse(ports: ProbePorts, secrets: ProbeSecrets | undefined, sp
     throw statusFailure(stream.status);
   }
   const body = stream.pieces();
-  const input = new ProbeInput(true, () => ports.clock.sleep(1 as never));
-  const inbox = new ProbeInbox(() => ports.clock.sleep(1 as never));
+  const input = new ProbeInput(true, turnOf(ports));
+  const inbox = new ProbeInbox(turnOf(ports));
   let receivedBytes = 0;
   let endpoint: string | undefined;
   const pump = async (): Promise<boolean> => {
