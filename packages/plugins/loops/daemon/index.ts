@@ -123,7 +123,7 @@ export const loopsDaemon = (openDb: (kernel: KernelPorts) => Promise<WorkerDb>) 
         runtimes: () => uses.runtimes.current(),
       });
 
-      const api = createLoopsApi(service, store, nowMs);
+      const api = createLoopsApi(service, store, nowMs, runner.judged);
       return {
         routes: {
           ...loopRoutes({

@@ -1745,8 +1745,14 @@ Three writes give a task its spec and say yes to it (`daemon/lib/work/spec-servi
 - **Approve in place.** `approveSpec` and `specApprovalRefusal` (`app/lib/board-client.ts`) are the one call and its refusal
   sentences, so a button on the topic page's Decisions row is one line over them. The button itself is a declared gap: it is wired
   once E16 (#3775, the topic page) lands.
-- **Declared gaps.** The merge grant per topic (D18) is split to E3m; the Approve-in-place button waits for E16; a spec yes that
+- **Declared gaps.** The Approve-in-place button waits for E16; a spec yes that
   waits only because the topic had no word is not re-read when the owner later answers `own` (the next write is).
+
+**The topic's word is also the merge grant (D18).** A topic that runs on its own lets the lead holding a task there merge its
+pull request. The judge's pass on that head is needed for every ferret merge, grant or not, so a task that never ran rounds is
+merged by the owner. Git accounts reads the topic's word from here
+(the merge gate and the task's effective topic) and stores nothing: [secrets.md](secrets.md), "A ferret merges only with
+consent".
 
 ## Block kinds (Work wiring E4)
 

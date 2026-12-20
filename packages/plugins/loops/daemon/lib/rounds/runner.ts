@@ -524,7 +524,7 @@ export class RoundRunner {
       message.unverified === 0
         ? ''
         : ` ${String(message.unverified)} finding(s) were code reading only and a verifier could not turn them into a test or an input, so they are notes: read them with \`fy round show ${entry.task}\`.`;
-    return `Rounds passed on ${message.sha} (round ${String(entry.round)}). ${board} ${where} Auto-merge is not armed. Merge only if the owner granted you merge for this session, and only this exact commit (\`gh pr merge --squash --match-head-commit ${message.sha}\`); otherwise tell the owner it is ready.${verify}`;
+    return `Rounds passed on ${message.sha} (round ${String(entry.round)}). ${board} ${where} Auto-merge is not armed. Merge only this exact commit: your topic's grant covers it, or the owner is asked (\`gh pr merge --squash --match-head-commit ${message.sha}\`); otherwise tell the owner it is ready.${verify}`;
   }
 
   // ── opening a round and starting its roles ──────────────────────────────────────────────────────────────────────────────

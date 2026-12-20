@@ -28,6 +28,7 @@ import {
   makersAdapter,
   wakeAdapter,
 } from './adapters.ts';
+import { judgePassedOn } from './judged.ts';
 import { Ledger } from './ledger.ts';
 import type { WatchService } from '../watch/service.ts';
 import { RoundDetailService } from './detail-service.ts';
@@ -43,6 +44,8 @@ export interface RoundsWiring {
   readonly service: RunsService;
   readonly runner: RoundRunner;
   readonly detail: RoundDetailService;
+  /** Whether the judge passed a task on a commit, for the merge paths (`LoopsApi.judgePassed`). */
+  readonly judged: (task: string, head: string) => Promise<boolean>;
   /** The runs the runner keeps: read by the board's scheduler orders (`board.work-dispatch`). */
   readonly runs: RunStore;
 }
@@ -132,5 +135,5 @@ export function buildRounds(input: {
       (await input.asks()?.find({ key, state: ['open', 'answered', 'dismissed', 'archived'], limit: 1 }))?.rows[0]
         ?.ref ?? null,
   });
-  return { service, runner, detail, runs };
+  return { service, runner, detail, runs, judged: judgePassedOn({ runs, rounds: input.rounds, board }) };
 }
