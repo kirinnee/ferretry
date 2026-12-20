@@ -219,8 +219,8 @@ treated like a `secret` for everything the ferret can read, and shown only to th
   sensitivity but `plain`, so a value whose kind is unsure is masked.
 - **No tool, result, event or audit entry carries it**: the answer a ferret waits on says only that the input was
   entered (never the value), as for a `secret`; the schemas have no field for it.
-- **The ferret may still type a code it read itself** (from an inbox it has) with `terminal_send` or `browser_type`: that
-  code never came from Ferretry. A pending input whose every field is a `code` does not keep those two off the surface; a
+- **The ferret may still type a code it read itself** (from an inbox it has) with `terminal_send`: that
+  code never came from Ferretry. A pending input whose every field is a `code` does not keep `terminal_send` off a terminal; a
   script, a key press or a form fill still waits, and an input with any other field still blocks them all. The input
   stays open (the owner can dismiss it), and an owner's Send after the ferret typed is checked against the target like
   any other. **A page is different: its tab is frozen to the ferret** while any input waits on it, a code included
