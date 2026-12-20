@@ -1,5 +1,7 @@
 import { expect, test } from 'bun:test';
 import { err, milliseconds } from '@ferretry/std';
+import type { Translator } from '../../../contract/index.ts';
+import { createTailLogWriter } from '../../../daemon/lib/tail-log/writer.ts';
 import { LANE_LIMITS } from '../../../daemon/lib/tail/lanes.ts';
 import { line, nextId, settle, tailRig } from './support.ts';
 
@@ -144,4 +146,70 @@ test('a refused selection followed by detach leaves no old checkpoint timer or l
   const row = rig.db.raw.query('SELECT cursors FROM tail_view').get() as { cursors: string };
   expect(Object.values(JSON.parse(row.cursors).sources as Record<string, { file: string }>).at(-1)?.file).toBe(next);
   await rig.host.stop();
+});
+
+test('detach joins a coalesced checkpoint already waiting for its database retry deadline', async () => {
+  const silent: Translator<never> = {
+    harness: 'fake',
+    translate: ({ input }) => ({
+      records: [],
+      registers: [],
+      proofs: [],
+      gaps: [],
+      cursor: input.source === 'transcript' ? String(input.from + input.bytes.length) : 'none',
+      consumed: input.source === 'transcript' ? input.bytes.length : 0,
+    }),
+  };
+  let writer!: ReturnType<typeof createTailLogWriter>;
+  const rig = tailRig({
+    translators: () => silent,
+    writer: {
+      ensureFormat: id => writer.ensureFormat(id),
+      append: (entry, group) => writer.append(entry, group),
+      checkpoint: saved => writer.checkpoint(saved),
+      stop: () => writer.stop(),
+      flush: () => writer.flush(),
+    },
+  });
+  let fail = false;
+  let timedOut = false;
+  writer = createTailLogWriter({
+    clock: rig.time,
+    db: {
+      mutate: mutation => {
+        if (fail && !timedOut) {
+          timedOut = true;
+          return Promise.resolve(err({ kind: 'timeout' }));
+        }
+        return rig.db.mutate(mutation);
+      },
+    },
+  });
+  const file = '/demo/coalesced.jsonl';
+  rig.files.append(file, '');
+  await rig.host.handlers['tails.attach']?.({ ferretId: 'oak', harness: 'fake', file });
+  await settle();
+  rig.files.append(file, 'invented metadata\n');
+  await settle();
+  fail = true;
+  await rig.time.advance(250);
+  await settle();
+  expect(timedOut).toBe(true);
+  let answered = false;
+  const handler = rig.host.handlers['tails.detach'];
+  if (handler === undefined) throw new Error('the test host must serve detach');
+  const detaching = handler({ ferretId: 'oak' }).then(answer => {
+    answered = true;
+    return answer;
+  });
+  await settle();
+  await rig.time.advance(0);
+  await settle();
+  const early = answered;
+  await rig.time.advance(1_000);
+  expect((await detaching).ok).toBe(true);
+  const view = rig.db.raw.query('SELECT cursors FROM tail_view').get() as { cursors: string };
+  expect(JSON.parse(view.cursors).transcriptOffset).toBeGreaterThan(0);
+  await rig.host.stop();
+  expect(early).toBe(false);
 });
