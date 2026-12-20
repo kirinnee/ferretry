@@ -24,8 +24,6 @@ export type SourceInput<E> =
       readonly bytes: Uint8Array;
       readonly from: number;
       readonly file: string;
-      /** Short opaque generation from the same opened file as `bytes`; absent when not provable. */
-      readonly identity?: string;
     }
   | {
       readonly source: 'pane';

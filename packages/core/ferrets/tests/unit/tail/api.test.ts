@@ -12,24 +12,6 @@ const full: TailRecord = {
 };
 
 describe('the tail wire shapes', () => {
-  for (const source of [
-    { via: 'transcript' as const, identity: '0123456789abcdef' },
-    { via: 'transcript' as const, file: '/invented-cut', offset: 7, length: 70_000 },
-  ])
-    test('existing shortened-source metadata and a complete user identity survive the wire', () => {
-      const record: TailRecord = { ...full, kind: 'user', source };
-      expect(fromWire(WireRecordSchema.parse(JSON.parse(JSON.stringify(toWire(record)))))).toEqual(record);
-    });
-
-  test('malformed source evidence is refused instead of appearing complete', () => {
-    for (const source of [
-      { via: 'invented' },
-      { via: 'transcript', length: -1 },
-      { via: 'transcript', identity: 'a'.repeat(64) },
-    ])
-      expect(WireRecordSchema.safeParse({ ...toWire(full), source }).success).toBe(false);
-  });
-
   test('a record crosses and comes back the same, with every optional field', () => {
     expect(fromWire(WireRecordSchema.parse(JSON.parse(JSON.stringify(toWire(full)))))).toEqual(full);
   });

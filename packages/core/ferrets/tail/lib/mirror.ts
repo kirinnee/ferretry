@@ -61,8 +61,6 @@ export interface TailMirrorDeps {
   readonly window?: WindowLimits;
   /** A ferret's registers changed (or were first learned on a return). */
   readonly onRegisters?: (ferret: string, registers: RegisterSnapshot) => void;
-  /** A successful detach followed by an actual final empty read. The consumer also proves the process stopped. */
-  readonly onDrained?: (ferret: string, file: string | undefined) => void;
 }
 
 export interface TailMirror {
@@ -93,9 +91,6 @@ interface Link {
 interface Gone {
   sealed?: number;
   told: boolean;
-  drained?: boolean;
-  readonly window: TailWindow;
-  readonly file?: string;
 }
 
 interface Followed {
@@ -324,19 +319,6 @@ export function createTailMirror(deps: TailMirrorDeps): TailMirror {
       const answer = await rpc(link, 'tails.detach', { ferretId: ferret });
       if (gone.get(ferret) !== token) return;
       token.told = answer.ok;
-      // This also runs when a detach made while disconnected is delivered at the next resume.
-      if (
-        token.told &&
-        !token.drained &&
-        token.window.followed() &&
-        (await lastWords(link, ferret, token.window)) &&
-        current === link &&
-        gone.get(ferret) === token &&
-        !ferrets.has(ferret)
-      ) {
-        token.drained = true;
-        deps.onDrained?.(ferret, token.file);
-      }
       token.sealed = ++tick;
     });
 
@@ -345,21 +327,19 @@ export function createTailMirror(deps: TailMirrorDeps): TailMirror {
    * empty (at most {@link LAST_WORDS_PAGES}). Each page is taken only while the window's head is exactly the one it was read from:
    * a revive that moved the window meanwhile (its catch-up brings everything after it) is never taken back. Never throws.
    */
-  const lastWords = async (link: Link, ferret: string, window: TailWindow): Promise<boolean> => {
+  const lastWords = async (link: Link, ferret: string, window: TailWindow): Promise<void> => {
     let from = window.head();
     for (let page = 0; from !== undefined && page < LAST_WORDS_PAGES; page += 1) {
       const read = await rpc(link, 'tails.read', { ferretId: ferret, epoch: from.epoch, after: from.seq });
       const parsed = read.ok ? ReadShape.safeParse(read.value) : undefined;
-      if (parsed === undefined || !parsed.success) return false;
+      if (parsed === undefined || !parsed.success || parsed.data.records.length === 0) return;
       const now = window.head();
-      if (current !== link || now?.epoch !== from.epoch || now.seq !== from.seq) return false;
-      if (parsed.data.records.length === 0) return true;
+      if (now?.epoch !== from.epoch || now.seq !== from.seq) return;
       const records = parsed.data.records.map(fromWire);
       if (parsed.data.gapBefore) window.reset(records);
       else for (const record of records) window.push(record);
       from = window.head();
     }
-    return false;
   };
 
   /** Brings one ferret's window up to `want` from the log; `false` when a read failed or the host had nothing more to give. */
@@ -659,7 +639,7 @@ export function createTailMirror(deps: TailMirrorDeps): TailMirror {
         });
         parked.set(ferret, { window, release });
       }
-      const token: Gone = { told: false, window, file: entry.attach?.file };
+      const token: Gone = { told: false };
       gone.set(ferret, token);
       const link = current;
       // Without a link nobody is told: the next link says so.
@@ -668,6 +648,8 @@ export function createTailMirror(deps: TailMirrorDeps): TailMirror {
         return;
       }
       await sendDetach(link, ferret, token);
+      // The host settled the tap and flushed before it answered: its last rows are in the log, not on the stream any more.
+      if (token.told && window.followed()) await lastWords(link, ferret, window);
     },
     registers: ferret => ferrets.get(ferret)?.registers,
     linked: () => current !== undefined,

@@ -61,35 +61,6 @@ const rig = (script?: Parameters<typeof fakeRuntime>[0], file = '/t/a.jsonl') =>
 };
 
 describe('a tap', () => {
-  test('only the opened file generation supplied by the reader reaches the translator', async () => {
-    const base = fakeRuntime();
-    const identities: (string | undefined)[] = [];
-    const tap = createTap({
-      file: '/invented-transcript',
-      files: {
-        read: async (_file, from) =>
-          ok({
-            bytes: from === 0 ? new Uint8Array([10]) : new Uint8Array(),
-            size: 1,
-            identity: 'device:inode',
-            sourceId: '0123456789abcdef',
-          }),
-        watch: () => () => undefined,
-      },
-      runtime: {
-        position: base.runtime.position,
-        ingest: async input => {
-          if (input.input.source === 'transcript') identities.push(input.input.identity);
-          return await base.runtime.ingest(input);
-        },
-      },
-      onIngest: () => undefined,
-    });
-    tap.poke();
-    await tap.settled();
-    expect(identities).toEqual(['0123456789abcdef']);
-  });
-
   test("reads what was written since the runtime's position and hands it over, then waits for more", async () => {
     const { files, tap, state, told } = rig();
     files.append('/t/a.jsonl', line('a') + line('b'));

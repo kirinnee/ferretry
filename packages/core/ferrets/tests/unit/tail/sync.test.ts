@@ -292,8 +292,6 @@ describe('records from rows', () => {
   });
 
   test('words, the tool and the time come from the body', () => {
-    const source = { via: 'transcript' as const, identity: '0123456789abcdef' };
-    expect(recordOfRow(row(JSON.stringify({ text: 'Invented words.', source }))).source).toEqual(source);
     const record = recordOfRow(
       row(JSON.stringify({ text: 'hi', tool: { name: 'bash', id: 'c1' }, at: '2026-12-19T00:00:00.000Z', extra: 1 })),
     );

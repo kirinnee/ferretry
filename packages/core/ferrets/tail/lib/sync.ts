@@ -17,7 +17,6 @@ import type { TailRecord, TailRecordKind, TailVersion } from '../../contract/ind
 import type { TailLogReader, TailLogRow } from '../../daemon/lib/tail-log/reader.ts';
 import { type Result, err, ok } from '@ferretry/std';
 import { z } from 'zod';
-import { RecordSourceSchema } from '../../contract/tail/source.ts';
 import {
   type HeadWire,
   LIVE_TOPIC,
@@ -73,7 +72,6 @@ const BodyShape = z.object({
   text: z.string().optional(),
   tool: z.object({ name: z.string(), id: z.string() }).optional(),
   at: z.string().optional(),
-  source: RecordSourceSchema.optional(),
 });
 
 /** A stored row as a record. A body the log cannot read still yields the record's id, kind and version: never a hole. */
@@ -92,7 +90,6 @@ export function recordOfRow(row: TailLogRow): TailRecord {
     ...(body.text === undefined ? {} : { text: body.text }),
     ...(body.tool === undefined ? {} : { tool: body.tool }),
     ...(body.at === undefined ? {} : { at: body.at as TailRecord['at'] }),
-    ...(body.source === undefined ? {} : { source: body.source }),
   };
 }
 
