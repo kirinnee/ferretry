@@ -9,11 +9,24 @@ function worker(id: string, ended: LinkClose[] = []): LiveWorker {
     capabilities: ['android'],
     linkedAt: '2026-12-19T09:00:00.000Z',
     bytes: {} as LiveWorker['bytes'],
+    lane: () => ({}) as ReturnType<LiveWorker['lane']>,
     end: close => ended.push(close),
   };
 }
 
 describe('the registry of live workers', () => {
+  test('refuses a worker whose name is another live worker’s id, and lets that id stay its own worker’s', () => {
+    const registry = new WorkerRegistry();
+    registry.admit(worker('a'), () => undefined);
+    const welcomed: string[] = [];
+    const liar = registry.admit({ ...worker('b'), name: 'a' }, () => welcomed.push('b'));
+    expect(liar).toEqual({ ok: false, close: LINK_CLOSES.nameIsAnId });
+    expect(welcomed).toEqual([]);
+    expect(registry.list().map(entry => entry.id)).toEqual(['a']);
+    // The worker may of course call itself what it likes when nobody else has that id.
+    expect(registry.admit({ ...worker('c'), name: 'zzz' }, () => undefined).ok).toBe(true);
+  });
+
   test('lists the workers whose links are up, in the order they came up, and forgets one that goes', () => {
     const registry = new WorkerRegistry();
     const a = registry.admit(worker('a'), () => undefined);

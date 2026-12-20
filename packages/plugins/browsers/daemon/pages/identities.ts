@@ -276,8 +276,8 @@ export class IdentityBrowsers implements BrowserSubsystem {
   }
 
   /** Closes ONE identity's Chrome and its pages, leaving every other identity's browser as it was (the login window for that identity). */
-  async closeIdentity(identity: string): Promise<void> {
-    await this.services.get(identity)?.closeAll();
+  async closeIdentity(identity: string, sentence?: string): Promise<void> {
+    await this.services.get(identity)?.closeAll(sentence);
   }
 
   /** Whether any identity's browser runs, since when (the earliest), and the proxy the first of them started with. */
