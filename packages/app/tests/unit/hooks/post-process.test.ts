@@ -1,0 +1,94 @@
+import { expect, test } from 'bun:test';
+import { HookBus, type HookRequest } from '../../../src/hooks/bus.ts';
+import {
+  MAX_PROCESSORS,
+  MAX_TEXT_FOR_PLUGIN,
+  plainTextOf,
+  postProcess,
+  processorsFor,
+} from '../../../src/hooks/post-process.ts';
+import type { LoadedPlugin } from '../../../src/loading/daemon-loader.ts';
+import { entry, HASH_A, withClient } from '../loading/support.ts';
+
+const plugin = (id: string, hooks: object | undefined, over: Partial<LoadedPlugin> = {}): LoadedPlugin => ({
+  entry: entry(id, withClient(id, HASH_A)),
+  resolution: { kind: 'fetched', hash: HASH_A, code: 'x', from: 'daemon' },
+  described: { title: id, panels: [], ...(hooks === undefined ? {} : { hooks }) } as never,
+  ...over,
+});
+const post = (id: string, on: string, order?: number) => ({ id, on, ...(order === undefined ? {} : { order }) });
+
+test('processors are the fetched plugins that declared the target, in order, capped', () => {
+  const plugins = [
+    plugin('zeta', { postProcessing: [post('z', 'ferret-message'), post('t', 'terminal-output')] }),
+    plugin('alpha', { postProcessing: [post('a', 'ferret-message', 3), post('b', 'ferret-message')] }),
+    plugin('none', undefined),
+    plugin('broken', undefined, { described: { failed: 'x' } }),
+    plugin('own', { postProcessing: [post('o', 'ferret-message')] }, { resolution: { kind: 'bundled', hash: HASH_A } }),
+    plugin('many', { postProcessing: Array.from({ length: 8 }, (_, index) => post(`m${index}`, 'ferret-message', 9)) }),
+  ];
+  const got = processorsFor(plugins, 'ferret-message').map(item => `${item.plugin}.${item.decl}`);
+  expect(got).toEqual(['alpha.b', 'zeta.z', 'alpha.a', 'many.m0']);
+  expect(got).toHaveLength(MAX_PROCESSORS);
+});
+
+function bus(answer: (request: HookRequest, bus: HookBus) => void) {
+  const b = new HookBus();
+  const asked: HookRequest[] = [];
+  for (const id of ['one', 'two'])
+    b.attach('d', id, {
+      post: request => {
+        asked.push(request);
+        answer(request, b);
+      },
+    });
+  return { b, asked };
+}
+const one = { plugin: 'one', decl: 'x' };
+const two = { plugin: 'two', decl: 'y' };
+
+test('each processor is given the plain text of what the one before made, and the last good result stands', async () => {
+  const { b, asked } = bus((request, hub) => {
+    if (request.hook !== 'post-process') return;
+    hub.answer(
+      request.id,
+      request.decl === 'x'
+        ? [
+            { kind: 'text', text: 'see ' },
+            { kind: 'link', text: 'docs', href: 'https://example.com' },
+          ]
+        : [{ kind: 'text', text: request.text.toUpperCase() }],
+    );
+  });
+  const spans = await postProcess(b, 'd', [one, two], 'see docs');
+  expect(asked.map(request => (request.hook === 'post-process' ? request.text : ''))).toEqual(['see docs', 'see docs']);
+  expect(spans).toEqual([{ kind: 'text', text: 'SEE DOCS' }]);
+  expect(
+    plainTextOf([
+      { kind: 'text', text: 'a' },
+      { kind: 'link', text: 'b', href: 'https://e.com/' },
+    ]),
+  ).toBe('ab');
+});
+
+test('a processor that does not answer is skipped; with none answering the original stands', async () => {
+  const silent = bus(() => undefined);
+  expect(await postProcess(silent.b, 'd', [one, two], 'raw', Date.now, 20)).toBeUndefined();
+  const second = bus((request, hub) => {
+    if (request.hook === 'post-process' && request.decl === 'y') hub.answer(request.id, [{ kind: 'text', text: 'ok' }]);
+  });
+  expect(await postProcess(second.b, 'd', [one, two], 'raw')).toEqual([{ kind: 'text', text: 'ok' }]);
+});
+
+test('the whole batch shares one budget, and empty or very long text is never sent', async () => {
+  const silent = bus(() => undefined);
+  let clock = 0;
+  const now = () => {
+    clock += 100;
+    return clock;
+  };
+  expect(await postProcess(silent.b, 'd', [one, two], 'raw', now, 150)).toBeUndefined();
+  expect(silent.asked.length).toBeLessThanOrEqual(1);
+  expect(await postProcess(silent.b, 'd', [one], '')).toBeUndefined();
+  expect(await postProcess(silent.b, 'd', [one], 'x'.repeat(MAX_TEXT_FOR_PLUGIN + 1))).toBeUndefined();
+});
