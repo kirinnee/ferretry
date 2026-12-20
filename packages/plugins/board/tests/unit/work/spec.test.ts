@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import {
   WORK_KINDS,
   requiredSections,
+  specSectionLines,
   specSection,
   specSectionList,
   specTemplate,
@@ -207,6 +208,37 @@ describe('validateSpec', () => {
     for (const kind of ['find-out', 'act', 'watch'] as const) {
       expect(validateSpec(kind, 'full', fill(requiredSections(kind, 'full')))).toEqual([]);
     }
+  });
+});
+
+describe('specSectionLines', () => {
+  test('keeps every source line, including comments, indentation and fence delimiters', () => {
+    const lines = ['', '<!-- hint -->', '   merged green  ', '    example', '\tmore', bt(3), '## Goal', bt(3), ''];
+    const spec = '## Built check\n' + lines.join('\n') + '\n## Rollback\nundo';
+    expect(specSectionLines(spec, 'built CHECK')).toEqual(lines);
+    expect(specSectionLines(spec, 'Goal')).toBeUndefined();
+    expect(specSectionLines(spec, 'Rollback')).toEqual(['undo']);
+  });
+
+  test('distinguishes an absent section from an empty one and joins repeated sections', () => {
+    expect(specSectionLines('## Goal\nx', 'Built check')).toBeUndefined();
+    expect(specSectionLines('## Built check', 'Built check')).toEqual([]);
+    expect(specSectionLines('## Built check\none\n# Next title\nnot here\n## Built check\ntwo', 'Built check')).toEqual(
+      ['one', 'two'],
+    );
+  });
+
+  test('leaves what the list and words readers read unchanged: an indented line is still a detail and still words', () => {
+    const spec = '## Done when\n\n- G1: a\n    - nested\n    more\n';
+    expect(specSectionList(spec, 'Done when')).toEqual({
+      items: [
+        { text: 'G1: a', top: true },
+        { text: 'nested', top: false },
+      ],
+      details: ['more'],
+      prose: [],
+    });
+    expect(specSection(spec, 'Done when')).toBe('- G1: a\n    - nested\n    more');
   });
 });
 

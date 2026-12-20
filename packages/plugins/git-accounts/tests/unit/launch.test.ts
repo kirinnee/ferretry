@@ -7,7 +7,7 @@ import type { LaunchPart, LaunchSpec } from '@ferretry/core-ferrets/contract';
 import type { ProjectInfo } from '@ferretry/plugin-projects/contract';
 import type { GitAccount } from '../../contract/index.ts';
 import { forgeFor } from '../../daemon/forges/index.ts';
-import { accountForFolder as resolveAccount } from '../../daemon/lib/account-for-folder.ts';
+import { type CommonDirectory, accountForFolder as resolveAccount } from '../../daemon/lib/account-for-folder.ts';
 import {
   type AccountKit,
   gitEnvironment,
@@ -78,6 +78,42 @@ describe('which account a folder pushes as (one resolver)', () => {
     expect((await accountForFolder('/work/app/api/vendor/lib/x', projects, everyone))?.account).toBe('github-3');
     expect((await accountForFolder('/work/app/web', projects, everyone))?.account).toBe('github-1');
     expect((await accountForFolder('/work/app', projects, everyone))?.account).toBe('github-1');
+  });
+  test('every clone a grouped repository holds gets the repository’s account, not only the first', async () => {
+    const projects = [
+      project('/work/nitroso', {
+        accounts: ['github-1'],
+        repos: [
+          { path: 'argon', checkouts: 2, checkoutPaths: ['argon', 'argon-2'] },
+          { path: 'other', account: 'github-2' },
+        ],
+      }),
+    ];
+    expect((await accountForFolder('/work/nitroso/argon', projects, everyone))?.account).toBe('github-1');
+    expect((await accountForFolder('/work/nitroso/argon-2', projects, everyone))?.account).toBe('github-1');
+    expect((await accountForFolder('/work/nitroso/argon-2/src', projects, everyone))?.account).toBe('github-1');
+  });
+  test('a folder that is not one of the grouped checkouts still gets nothing', async () => {
+    const projects = [
+      project('/elsewhere/nitroso', {
+        accounts: ['github-1'],
+        repos: [{ path: 'argon', checkouts: 2, checkoutPaths: ['argon', 'argon-2'] }],
+      }),
+    ];
+    // Git says a clone nobody registered (inside the project folder or not) has a common directory of its own.
+    const own: CommonDirectory = async folder => `${folder.split('/src')[0]}/.git`;
+    expect(await resolveAccount('/elsewhere/nitroso/argon-3', projects, everyone, own)).toBeUndefined();
+    expect(await resolveAccount('/elsewhere/other-clone', projects, everyone, own)).toBeUndefined();
+    expect((await resolveAccount('/elsewhere/nitroso/argon-2', projects, everyone, own))?.account).toBe('github-1');
+  });
+  test('two projects that both hold a clone of one repository stay ambiguous: refused', async () => {
+    const projects = [
+      project('/a', { accounts: ['github-1'], repos: [{ path: 'x', checkouts: 2, checkoutPaths: ['x', 'x-2'] }] }),
+      project('/b', { accounts: ['github-2'], repos: [{ path: 'y' }] }),
+    ];
+    const shared: CommonDirectory = async folder =>
+      folder.startsWith('/a/x-2') || folder.startsWith('/b/y') ? '/g' : undefined;
+    expect(await resolveAccount('/b/y', projects, everyone, shared)).toBeUndefined();
   });
   test('the longest project wins when projects nest', async () => {
     const projects = [project('/work', { accounts: ['github-1'] }), project('/work/inner', { accounts: ['github-2'] })];

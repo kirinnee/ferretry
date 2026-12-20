@@ -244,6 +244,10 @@
           "help": "launch without remote control"
         },
         {
+          "flag": "--secure-browser",
+          "help": "every browser page it opens is a throwaway one: no saved logins, nothing kept when it closes"
+        },
+        {
           "flag": "--harness <harness>",
           "help": "start on this harness (claude or codex) instead of the runtime’s own"
         },
@@ -412,6 +416,10 @@
         {
           "flag": "--no-rc",
           "help": "launch without remote control"
+        },
+        {
+          "flag": "--secure-browser",
+          "help": "every browser page it opens is a throwaway one: no saved logins, nothing kept when it closes"
         },
         {
           "flag": "--harness <harness>",
@@ -1014,6 +1022,14 @@
         {
           "flag": "--peer <id>",
           "help": "park until this teammate sends a reply"
+        },
+        {
+          "flag": "--for <duration>",
+          "help": "working: honest long work (45m, 2h; at most 4h) — it does not park you, and the Warden will not nudge you until then"
+        },
+        {
+          "flag": "--why <text>",
+          "help": "working: a short reason for the long work, shown on your summary"
         },
         {
           "flag": "--json",

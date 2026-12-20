@@ -10,7 +10,10 @@ import { join } from 'node:path';
 const ROOT = join(import.meta.dir, '../../../../../..');
 
 /** Test files that name the daemon entry, do not use the helper and start something with an async spawn, each with its reason. */
-const EXEMPT: Readonly<Record<string, string>> = {};
+const EXEMPT: Readonly<Record<string, string>> = {
+  'packages/core/kernel/tests/integration/hosted/adapters.test.ts':
+    'starts fyd as a hosted child word (Tail host) under the real HostedSupervisor, which the test stops; not a daemon',
+};
 
 test('every test file that spawns the daemon entry asynchronously does it through testDaemon', () => {
   const offenders: string[] = [];

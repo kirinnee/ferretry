@@ -2,7 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import { mount, must } from '@ferretry/app/testing';
 import { ProjectInfoSchema } from '../../../contract/index.ts';
 import { groupProjects, type MachineProjects } from '../../../app/lib/machine-groups.ts';
-import { chipLabel, ProjectCard, projectCardMeta } from '../../../app/views/project-card.tsx';
+import { chipLabel, ProjectCard, projectCardActivity, projectCardMeta } from '../../../app/views/project-card.tsx';
 
 const project = (extra: Record<string, unknown> = {}) =>
   ProjectInfoSchema.parse({
@@ -36,8 +36,70 @@ describe('projectCardMeta', () => {
   });
 });
 
+describe('projectCardActivity', () => {
+  it('says when the project was last active, and nothing without an activity time or a clock', () => {
+    const at = '2026-08-01T10:00:00.000Z';
+    const now = Date.parse(at) + 3 * 3_600_000;
+    expect(projectCardActivity(project({ lastActivity: at }), now)).toBe('Active 3h ago');
+    expect(projectCardActivity(project({ lastActivity: at }), Date.parse(at))).toBe('Active now');
+    expect(projectCardActivity(project(), now)).toBeUndefined();
+    expect(projectCardActivity(project({ lastActivity: at }), 0)).toBeUndefined();
+  });
+});
+
+describe('ProjectCard: the folder is gone', () => {
+  const card = (folderMissing: boolean | undefined) => (
+    <ul>
+      <ProjectCard
+        activeFerrets={0}
+        href="/d/d1/projects/p1"
+        project={project()}
+        {...(folderMissing === undefined ? {} : { folderMissing })}
+      />
+    </ul>
+  );
+
+  it('offers "Find the folder" (the project page) instead of a start, and keeps the pin', async () => {
+    const went: string[] = [];
+    const gone = await mount(
+      <ul>
+        <ProjectCard
+          activeFerrets={0}
+          daemon="d1"
+          folderMissing
+          href="/d/d1/projects/p1"
+          onNavigate={to => went.push(to)}
+          onTogglePin={() => {}}
+          project={project()}
+        />
+      </ul>,
+    );
+    const find = must(gone.container.querySelector('[data-project-find-folder]'), 'Find the folder');
+    expect(find.textContent).toBe('Find the folder');
+    expect(find.getAttribute('href')).toBe('/d/d1/projects/p1');
+    expect(gone.container.querySelector('[data-project-start]'), 'no start in a folder that is not there').toBeNull();
+    expect(gone.container.querySelector('[data-project-pin]')).not.toBeNull();
+    await gone.unmount();
+    const there = await mount(card(false));
+    expect(there.container.querySelector('[data-project-find-folder]')).toBeNull();
+    await there.unmount();
+  });
+
+  it('says "Folder not found" on the row when the folder is not on the machine, and nothing when it is', async () => {
+    const gone = await mount(card(true));
+    expect(gone.container.querySelector('[data-project-folder-missing]')?.textContent).toBe('Folder not found');
+    expect(gone.container.querySelector('[data-project-folder-missing]')?.getAttribute('data-tone')).toBe('warn');
+    await gone.unmount();
+    for (const present of [false, undefined]) {
+      const there = await mount(card(present));
+      expect(there.container.querySelector('[data-project-folder-missing]')).toBeNull();
+      await there.unmount();
+    }
+  });
+});
+
 describe('ProjectCard', () => {
-  it('is a link to the project page with Open and a start that goes to New ferret with the folder', async () => {
+  it('is one link to the project page, with a start icon that goes to New ferret with the folder', async () => {
     const went: string[] = [];
     const mounted = await mount(
       <ul>
@@ -45,17 +107,19 @@ describe('ProjectCard', () => {
           activeFerrets={0}
           daemon="d1"
           href="/d/d1/projects/p1"
+          now={Date.parse('2026-08-01T13:00:00.000Z')}
           onNavigate={to => went.push(to)}
-          project={project()}
+          project={project({ lastActivity: '2026-08-01T10:00:00.000Z' })}
         />
       </ul>,
     );
     const links = [...mounted.container.querySelectorAll('a')].map(a => a.getAttribute('href'));
-    expect(links).toEqual(['/d/d1/projects/p1', '/d/d1/projects/p1']);
-    must(
-      [...mounted.container.querySelectorAll('button')].find(button => button.textContent === 'Start a ferret here'),
-      'the start button',
-    ).click();
+    expect(links, 'the whole row is the one Open target: no Open button').toEqual(['/d/d1/projects/p1']);
+    expect(mounted.container.querySelector('[data-project-activity]')?.textContent).toBe('Active 3h ago');
+    const start = must(mounted.container.querySelector('[data-project-start]'), 'the start icon');
+    expect(start.getAttribute('aria-label')).toBe('Start a ferret in site');
+    expect(start.textContent, 'an icon, no words').toBe('');
+    (start as HTMLButtonElement).click();
     expect(went).toEqual(['/d/d1/new?folder=%2Fwork%2Fsite']);
     await mounted.unmount();
   });

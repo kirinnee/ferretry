@@ -62,7 +62,12 @@ import { attachHandler } from './lib/runtime/mounts/session-attach.ts';
 import { consoleInputHandler } from './lib/runtime/mounts/session-console-input.ts';
 import { processHandlers } from './lib/runtime/mounts/session-processes.ts';
 import { type RegisteredTerminalPane, SessionAttachService } from './lib/session/attach/index.ts';
-import { SessionConsoleService, type TypingHold } from './lib/session/console/index.ts';
+import {
+  type ConsoleWatch,
+  peopleAttached,
+  SessionConsoleService,
+  type TypingHold,
+} from './lib/session/console/index.ts';
 import { PaneLook } from './lib/session/pane-look.ts';
 import { ProcessHistory } from './lib/session/processes/history.ts';
 import type {
@@ -92,6 +97,8 @@ export interface ProcessesDeps {
   readonly socketPath: string;
   /** Told of every key a person types into a ferret's pane in the Console; the runner reads it for the send path. */
   readonly typing?: TypingHold;
+  /** Told of every live read of a ferret's pane the app's Console makes (an open Console polls it); the Warden's "held" reads it. */
+  readonly watch?: ConsoleWatch;
   readonly ferrets: Pick<FerretsApi, 'get' | 'list'>;
   /** The pane the tmux runner recorded for this ferret, or nothing when it has none (never started, stopped). */
   paneOf(ferret: FerretId): Promise<RunnerPane | undefined>;
@@ -198,6 +205,12 @@ export function buildProcesses(deps: ProcessesDeps): Processes {
       const registered = await deps.paneOf(ferret as FerretId);
       if (registered === undefined) return true;
       return (await deps.tmux.execute(hasSessionArguments(registered.tmuxSession))).code !== 0;
+    },
+    consoleOpen: ferret => deps.watch?.open(ferret) ?? false,
+    // The people attached to the ferret's own tmux session: any client that is not a control-mode one (the daemon's own).
+    attachedClients: async ferret => {
+      const registered = await deps.paneOf(ferret as FerretId);
+      return registered === undefined ? undefined : await peopleAttached(deps.tmux, registered.tmuxSession);
     },
     // The visible screen of the PROVED pane, read as an act on it (a hold refuses it) and masked inside that act.
     screen: async paneId => {

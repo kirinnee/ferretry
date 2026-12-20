@@ -1,5 +1,5 @@
 import { WAITING_BACKSTOP_MS } from '../peers/warden.ts';
-import { SignalRefused, type DeclaredWait, type SignalTarget } from './types.ts';
+import { SignalRefused, type DeclaredWait, type DeclaredWork, type SignalTarget } from './types.ts';
 
 /**
  * The pure decisions a signal makes, with no clock and no filesystem of their own.
@@ -97,4 +97,39 @@ export function parkedSeconds(wait: DeclaredWait, nowMs: number): number {
 /** The running credit after this park is added to whatever the session had already banked. */
 export function creditedSeconds(target: SignalTarget, wait: DeclaredWait, nowMs: number): number {
   return (target.waitingCreditSeconds ?? 0) + parkedSeconds(wait, nowMs);
+}
+
+/** The longest a session may say honest long work will take (`signal working --for`): four hours. */
+const MAX_WORKING_MS = 4 * 60 * 60 * 1000;
+
+/** The one-line reason a long-work declaration is kept with, trimmed and bounded. */
+const WORKING_WHY_LIMIT = 280;
+
+/**
+ * The instant a `--for` duration ends, from `fromMs`.
+ *
+ * ONLY A DURATION IS ACCEPTED (45m, 2h, 90s), never a date, and a duration over the cap is REFUSED rather than
+ * clamped. A park is clamped to its backstop because the teammate asked for something reasonable and is simply woken
+ * early; here the claim is "do not look at me for this long", and quietly shortening it would nudge a ferret the
+ * Warden was told to leave alone, for a reason the ferret was never given.
+ */
+export function parseWorkingFor(value: string, fromMs: number, capMs: number = MAX_WORKING_MS): string {
+  const text = value.trim();
+  const duration = DURATION.exec(text);
+  if (text === '' || !duration?.slice(1).some(part => part !== undefined))
+    throw new InvalidDeadlineRefused(`could not read ${JSON.stringify(value)} as a duration (45m, 2h, 90s)`);
+  const [hours, minutes, seconds] = duration.slice(1).map(part => Number(part ?? 0)) as [number, number, number];
+  const milliseconds = (hours * 3600 + minutes * 60 + seconds) * 1000;
+  if (milliseconds <= 0) throw new InvalidDeadlineRefused('--for must be a positive duration');
+  if (milliseconds > capMs)
+    throw new InvalidDeadlineRefused(
+      `--for ${text} is longer than the ${capMs / 3_600_000} hour limit; ask for ${capMs / 3_600_000}h or less and say working again when it runs out`,
+    );
+  return new Date(fromMs + milliseconds).toISOString();
+}
+
+/** The long work to record: when it was said, when it should be over, and the ferret's own short reason. */
+export function composeWork(sinceIso: string, until: string, why: string | undefined): DeclaredWork {
+  const reason = why?.trim().slice(0, WORKING_WHY_LIMIT);
+  return { since: sinceIso, until, ...(reason === undefined || reason === '' ? {} : { why: reason }) };
 }

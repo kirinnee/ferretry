@@ -27,6 +27,8 @@ import {
   VaultConfigFile,
 } from '../contract/index.ts';
 import { KernelOutboundTransport } from './adapters/secrets/kernel-outbound-transport.ts';
+import { ConfigSecretLimits } from './adapters/secrets/config-secret-limits.ts';
+import { KernelProgramProof } from './adapters/secrets/kernel-program-proof.ts';
 import { ConfigSecretRecipes } from './adapters/secrets/config-secret-recipes.ts';
 import { KernelSealedDocuments } from './adapters/secrets/kernel-sealed-documents.ts';
 import { kernelSealedFiles } from './adapters/secrets/kernel-sealed-files.ts';
@@ -42,6 +44,7 @@ import { InputRequestError } from './lib/inputs/errors.ts';
 import { secretRouteHandlers } from './lib/runtime/mounts/secrets.ts';
 import { OutboundProviderAuthorizer } from './lib/secrets/authorizer.ts';
 import { echoMask, maskReplyHeaders, maskText, sanitizeBody } from '../contract/echo-mask.ts';
+import { type LimitRefusals, refuseHost, refuseUnnamedHost } from './lib/secrets/limits.ts';
 import { MintLedger } from './lib/secrets/mint-ledger.ts';
 import { sameText } from './lib/secrets/same-text.ts';
 import {
@@ -63,6 +66,7 @@ import { launchEnvironment } from './lib/secrets/policy.ts';
 import { VaultRedaction } from './lib/secrets/read-scope.ts';
 import { DeclaredMaskSource } from './lib/secrets/mask-source.ts';
 import { combinedValues, SecretRedactor } from './lib/secrets/redaction.ts';
+import { savedRedaction } from './lib/secrets/saved-redaction.ts';
 import { UnknownSecretError } from './lib/secrets/types.ts';
 import { SecretUseError, SecretUseService } from './lib/secrets/use.ts';
 import { allowedDestination, optionalSecretReferenceOf, secretReferencesIn } from '../contract/index.ts';
@@ -118,8 +122,15 @@ export default implementDaemon(manifest, {
     });
     // The vault is matched by digest (one matcher per vault version); only the contributed values are opened per read.
     const maskSources = combinedValues(vault, contributedMasks);
+    const durableMasks = combinedValues(vault, { values: async () => await contributedMasks.durableValues() });
     const masks = new EphemeralAwareRedactor(new SecretRedactor(maskSources), values);
-    const redaction = new VaultRedaction(maskSources, scrub => masks.scope(scrub));
+    // An index of masked text is made under every DURABLE value: the vault's secrets AND the logins' passwords and seeds Accounts contributes,
+    // named by one identity over both stores' sealed entries. Typed values and unsaved memory-only stages are masked in the live answer below.
+    const redaction = new VaultRedaction(
+      maskSources,
+      scrub => masks.scope(scrub),
+      savedRedaction(durableMasks, { vault, contributed: contributedMasks }),
+    );
     const redact = async (text: string): Promise<string> => await masks.redact(text);
     const secretStore = directory;
     // Ferrets already needs Vault: lifecycle events carry status without a reverse needs edge (I108).
@@ -135,12 +146,29 @@ export default implementDaemon(manifest, {
     // never disagree. GAP (for the lead): the fleet accounts' references (Accounts' and Logins' code) are not offered
     // by those ports yet, so the listing shows the recipes' only.
     const recipes = new ConfigSecretRecipes(() => kernel.config.file(VaultConfigFile)?.secretEnvironment ?? {});
+    // Each secret's own limits (docs/secrets.md › Per-secret limits): `config/vault-limits/<NAME>.yaml`, never the sealed vault.
+    // A refusal is recorded in the security log by NAME: the secret, what was refused and which limit; never a value.
+    const limits = new ConfigSecretLimits(kernel.config);
+    const limitRefusals: LimitRefusals = {
+      refused: event => {
+        void ctx.needs.gate
+          .audit({
+            event: auditKind('secrets.used'),
+            actor: { kind: 'host' },
+            subject: event.secret,
+            outcome: 'refused',
+            detail: { limit: event.kind, target: event.target },
+          })
+          .catch(() => undefined);
+      },
+    };
     const uses = new SecretUseService(
       vault,
       new KernelSecretChildRunner(kernel.spawn, kernel.clock),
       environments,
       recipes,
       masks,
+      { limits, proof: new KernelProgramProof(kernel.paths), refusals: limitRefusals },
     );
     const mints = new MintLedger({
       read: async () => {
@@ -153,7 +181,12 @@ export default implementDaemon(manifest, {
         if (!done.ok) throw new Error('the mint ledger could not be written');
       },
     });
-    const authorizer = new OutboundProviderAuthorizer(vault, new KernelOutboundTransport(kernel.fetch, kernel.clock));
+    const authorizer = new OutboundProviderAuthorizer(
+      vault,
+      new KernelOutboundTransport(kernel.fetch, kernel.clock),
+      limits,
+      limitRefusals,
+    );
     const crypto = new WebCryptoCloneCrypto();
     const imports = new SecretImportService({ crypto, identity: IDENTITY_NOT_OFFERED, directory, clock: kernel.clock });
     const exports = new SecretExportService({ crypto, identity: IDENTITY_NOT_OFFERED, vault, clock: kernel.clock });
@@ -234,6 +267,11 @@ export default implementDaemon(manifest, {
     // No route, tool or other plugin receives this resolver.
     const secretResolver: SecretResolver = {
       resolve: async name => (await vault.values()).get(name as SecretName),
+      // The secret's own host limit on the kernel's own send path (and `resolve`, which names no host).
+      mayGoTo: (name, host) =>
+        host === undefined
+          ? refuseUnnamedHost(limits, limitRefusals, name as SecretName)
+          : refuseHost(limits, limitRefusals, name as SecretName, host.toLowerCase()),
     };
 
     // Its OWN sealed child path (secure-clip-1 fix1, P1-2): the sealed allowlist only, never the git/gh tool overlay.
@@ -304,6 +342,7 @@ export default implementDaemon(manifest, {
       // narrows who is handed which; a needer outside both lists is handed none (fail closed).
       pushNumber: async (ferret, key) => await inputs.phoneReach.pushNumber(ferret, key),
       observeTerminal: async (ferret, key) => await inputs.phoneReach.observeTerminal(ferret, key),
+      terminalLook: async (ferret, key) => await inputs.phoneReach.terminalLook(ferret, key),
       tainted: (ferret, kind, since) => inputs.phoneReach.tainted(ferret, kind, since),
       raisePhoneApproval: async (ferret, ask) => await inputs.phoneReach.raisePhoneApproval(ferret, ask),
       // A secure copy (docs/secure-copy.md): the command it captures runs with NO shell and an environment that holds
@@ -379,6 +418,9 @@ export default implementDaemon(manifest, {
       const placement = placed.data;
       const carries = (header: string): boolean =>
         Object.keys(request.data.headers).some(name => name.toLowerCase() === header.toLowerCase());
+      // The secret's own host limit holds for a minted secret too.
+      if (refuseHost(limits, limitRefusals, secret as SecretName, parsed.host.toLowerCase()) !== undefined)
+        return { kind: 'refused' };
       if (carries(placement.header)) return { kind: 'refused' };
       // A caller `Host` header is never forwarded (as `kernel.secrets.send`): the connection goes to the host the
       // permission was checked for, and nothing re-aims it.
@@ -446,6 +488,7 @@ export default implementDaemon(manifest, {
       const {
         pushNumber,
         observeTerminal,
+        terminalLook,
         tainted,
         raisePhoneApproval,
         captureCommand,
@@ -461,7 +504,9 @@ export default implementDaemon(manifest, {
         ...(needer.id === SECURE_COPY_OWNER ? { captureCommand, maskCopy } : {}),
         // Browsers alone reports a takeover: the report ends waiting pastes, so no other plugin may make one.
         ...(needer.id === 'browsers' ? { pageTakenOver, pageNoticed } : {}),
-        ...(needer.id === PHONE_APPROVAL_LOOKER ? { pushNumber, observeTerminal, tainted, inputOpen } : {}),
+        ...(needer.id === PHONE_APPROVAL_LOOKER
+          ? { pushNumber, observeTerminal, terminalLook, tainted, inputOpen }
+          : {}),
         ...(PHONE_APPROVAL_RAISERS.includes(needer.id) ? { raisePhoneApproval } : {}),
         // LIST reach: the secrets this needer may use or mints itself. WRITE reach is narrower: only the names it MINTS, so a
         // plugin cannot overwrite or delete a secret it merely uses (an owner's GITHUB_TOKEN named in its records), nor see
@@ -575,7 +620,7 @@ export default implementDaemon(manifest, {
 
     return {
       routes: {
-        ...secretRouteHandlers({ directory, references: recipes, uses, imports, exports, changed }),
+        ...secretRouteHandlers({ directory, references: recipes, uses, imports, exports, limits, changed }),
         ...inputs.routes,
       },
       tools: { ...inputs.tools },

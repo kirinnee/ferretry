@@ -4,6 +4,7 @@ import { dirname, join, posix } from 'node:path';
 import { bunWorkers } from '../host/adapters/process.ts';
 import { workersFor } from '../host/permissions.ts';
 import { testPublicDoor } from './public-door.ts';
+import { missingFakeSentence } from './missing-fake.ts';
 import { MAX_ROOT_WINDOW_BYTES } from '../contract/ports.ts';
 import { beforeListen } from '../host/before-listen.ts';
 import { absolute } from '../host/fence-guard.ts';
@@ -35,6 +36,10 @@ import {
   credentialFileListed,
   credentialFileRefusal,
   credentialPlacement,
+  credentialScope,
+  CREDENTIAL_DESCRIPTOR_REQUIRED,
+  credentialDestination,
+  credentialSourcePath,
   credentialSourceRefusal,
   credentialHomeLinkVerdict,
   isMintedInode,
@@ -89,6 +94,7 @@ import { HOSTED_RELAY_DIRECTORY } from '../host/relay-directory.ts';
 import { DEFAULT_DAEMON_TIMINGS } from '../host/session/timings.ts';
 import {
   addedSecretReferenceSentences,
+  declaredSecrets,
   exactNetworkHosts,
   ownSecretsPort,
   secretReferencesIn,
@@ -322,6 +328,8 @@ export interface TestHostOptions {
    * `auth.json` is the world file at `<this>/auth.json`. Default: none named, so every host mint is `absent`.
    */
   readonly hostCodexHome?: string;
+  /** The owner's `.gemini/antigravity-cli`, supplied by the test world, never a plugin. */
+  readonly hostAntigravityHome?: string;
   /**
    * The state home `kernel.paths.stateHomeHolding` judges against, a folder on the REAL disk: the production fence
    * (name, link hops, real path, identity) runs over it, so a test plants real folders and links. Default: none
@@ -444,6 +452,8 @@ export interface TestHost {
       readonly method?: string;
       /** The query the upgrade request carries, as `request` takes it. */
       readonly query?: RequestInit2['query'];
+      /** The headers the upgrade request carries (an `Authorization` bearer, for a real admission), as `request` takes them. */
+      readonly headers?: RequestInit2['headers'];
     },
   ): Promise<OpenSocket>;
   /** Delivers an event to every loaded subscriber (a wake-up from a fake). */
@@ -1578,6 +1588,8 @@ async function start(world: World): Promise<TestHost> {
   /** Every credential a test plugin minted: the key of its file in the flat world and the stand-in inode it had. */
   const sharedCredentials = new SharedCredentials<{
     readonly file: string;
+    readonly destination: string;
+    readonly idempotent: boolean;
     readonly inode: bigint;
     readonly reach: () => { readonly key: string; readonly inode: bigint };
   }>();
@@ -1662,9 +1674,14 @@ async function start(world: World): Promise<TestHost> {
           return refuseShared('not_permitted');
         const host = 'host' in source;
         if (credentialSourceRefusal(source) !== undefined) return refuseShared('not_own');
-        if (host && options.hostCodexHome === undefined) return refuseShared('absent');
-        const folder = host ? (options.hostCodexHome as string) : `/credentials/${source.folder}`;
-        const key = `${folder}/${source.file}`;
+        const hostHome = host
+          ? source.host === 'antigravity'
+            ? options.hostAntigravityHome
+            : options.hostCodexHome
+          : undefined;
+        if (host && hostHome === undefined) return refuseShared('absent');
+        const folder = host ? (hostHome as string) : `/credentials/${source.folder}`;
+        const key = `${folder}/${host ? credentialSourcePath(source) : source.file}`;
         const reach = (): { readonly key: string; readonly inode: bigint } => {
           if (testLinks.has(key) || testLinks.has(folder)) return refuseShared('not_own');
           if (!world.roots.has(key)) return refuseShared('absent');
@@ -1675,7 +1692,13 @@ async function start(world: World): Promise<TestHost> {
         return sharedCredentials.mint(
           source.file,
           source.receiver,
-          { file: source.file, inode: reach().inode, reach },
+          {
+            file: source.file,
+            destination: credentialDestination(source),
+            idempotent: host && source.host === 'antigravity',
+            inode: reach().inode,
+            reach,
+          },
           life,
         );
       },
@@ -1881,7 +1904,18 @@ async function start(world: World): Promise<TestHost> {
             rootFiles.set(path, new TextDecoder().decode(bytes));
           },
           publish: async (path, bytes, publishOptions) => {
-            if (publishOptions?.exclusive === true && rootFiles.has(path)) return { outcome: 'exists' };
+            if (name === 'agent-homes' && publishOptions?.exclusive === true) {
+              const place = ownPath(path);
+              const parts = place.split('/');
+              if (parts.slice(0, -1).some((_, index) => rootLinks.has(parts.slice(0, index + 1).join('/'))))
+                throw new RootError('link_escape');
+              if (options.noDescriptorReach === true) throw new RootError('no_descriptor_reach');
+            }
+            if (
+              publishOptions?.exclusive === true &&
+              (rootFiles.has(path) || rootLinks.has(path) || rootFolderExists(path))
+            )
+              return { outcome: 'exists' };
             if (pool === undefined) rootFiles.set(path, new TextDecoder().decode(bytes));
             else pool.write(path, bytes);
             nextInode += 1n;
@@ -1941,11 +1975,17 @@ async function start(world: World): Promise<TestHost> {
             const minted = claim.entry;
             try {
               // One ferret's home and nothing wider; the link lands at `<that home>/<file>` and nowhere else.
-              if (prefix === undefined || scoped === undefined || scoped === '') throw new RootError('outside');
+              if (prefix === undefined || !credentialScope(manifest.id, scope?.subfolder, scope?.ferret))
+                throw new RootError('outside');
+              if (options.noDescriptorReach === true)
+                throw new RootError('no_descriptor_reach', CREDENTIAL_DESCRIPTOR_REQUIRED);
               const place = ownPath(to);
-              if (!credentialPlacement(prefix, minted.file, place)) throw new RootError('outside');
+              if (!credentialPlacement(prefix, minted.destination, place)) throw new RootError('outside');
               // As production: no link on the way to the home (the root, the home or any folder between): `link_escape`.
-              const steps = prefix.split('/').map((_, at, all) => all.slice(0, at + 1).join('/'));
+              const steps = place
+                .slice(0, place.lastIndexOf('/'))
+                .split('/')
+                .map((_, at, all) => all.slice(0, at + 1).join('/'));
               if (steps.some(step => step !== '' && rootLinks.has(step))) throw new RootError('link_escape');
               const reached = (() => {
                 try {
@@ -1956,9 +1996,18 @@ async function start(world: World): Promise<TestHost> {
               })();
               if (!isMintedInode({ device: 1n, inode: minted.inode }, { device: 1n, inode: reached.inode }))
                 throw new RootError('changed');
-              if (rootFiles.has(place) || rootLinks.has(place) || rootFolderExists(place))
+              const reusing = minted.idempotent && rootLinks.get(place) === reached.key;
+              if (rootFiles.has(place) || (!reusing && rootLinks.has(place)) || rootFolderExists(place))
                 throw new RootError('outside');
               rootLinks.set(place, reached.key);
+              // Mirror the production after-placement proof and cleanup, including reuse of a pre-existing link.
+              try {
+                const after = minted.reach();
+                if (after.key !== reached.key || after.inode !== reached.inode) throw new RootError('changed');
+              } catch {
+                if (rootLinks.get(place) === reached.key) rootLinks.delete(place);
+                throw new RootError('changed');
+              }
               placedCredentialLinks.place(place, reached.key);
             } catch (error) {
               claim.release();
@@ -2861,9 +2910,12 @@ async function start(world: World): Promise<TestHost> {
       // the real order: declared, named by its own config (as the test world holds it), then the Vault stand-in;
       // `send` places the value through this plugin's own fetch guard and `options.fetch`, as the real host does
       secrets: ownSecretsPort(
-        manifest.permissions?.secrets ?? [],
+        declaredSecrets(manifest.permissions),
         () => ownedReferences(manifest),
-        () => (options.vault === undefined ? undefined : { resolve: async name => options.vault?.[name] }),
+        () =>
+          options.vault === undefined
+            ? undefined
+            : { resolve: async name => options.vault?.[name], mayGoTo: () => undefined },
         {
           hosts: exactNetworkHosts(declaredNetwork),
           mayReach,
@@ -2946,7 +2998,7 @@ async function start(world: World): Promise<TestHost> {
         needer,
         fake === undefined ? 'provided' : 'fake',
       );
-      if (value === undefined) throw new Error(`testHost: ${manifest.id} needs ${field} (${token.name}); pass a fake`);
+      if (value === undefined) throw new Error(missingFakeSentence(manifest.id, field, token.name));
       needs[field] = value;
     }
     const uses: Record<string, { current(): unknown }> = {};
@@ -3206,6 +3258,7 @@ async function start(world: World): Promise<TestHost> {
       const request = makeRequest(init.method ?? 'GET', path, {
         as: init.as ?? owner(),
         ...(init.query === undefined ? {} : { query: init.query }),
+        ...(init.headers === undefined ? {} : { headers: init.headers }),
       });
       const found = socketTable.lookup(request.method, path);
       const result: {

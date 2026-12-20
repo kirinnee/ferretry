@@ -19,6 +19,7 @@ import {
   WardenFailoverPolicySchema,
   WardenGuardConfigSchema,
   WardenJevActsSchema,
+  WardenLadderStepSchema,
   WardenLayerStatusSchema,
   WardenLayersSchema,
   WardenLeaveDurationSchema,
@@ -303,6 +304,7 @@ const WardenActionKindSchema = z.enum([
   'revive',
   'approve_command',
   'refuse_command',
+  'interrupt',
 ]);
 export type WardenActionKind = z.infer<typeof WardenActionKindSchema>;
 const WardenActionOutcomeSchema = z.enum(['done', 'held', 'failed']);
@@ -413,6 +415,7 @@ export const WardenJevCheckSchema = z.object({
     'revive',
     'approve_command',
     'refuse_command',
+    'interrupt',
   ]).optional(),
   why: WardenJevCheckWhySchema.optional(),
   route: WardenJevCheckRouteSchema.optional(),
@@ -503,6 +506,7 @@ export const WardenStatusViewSchema = z.object({
   history: z.array(WardenDayStatsSchema).optional(),
   actionTotals: z.array(WardenActionTallySchema).optional(),
   reviveTotals: WardenReviveResultsSchema.optional(),
+  ladder: z.array(WardenLadderStepSchema).optional(),
   jevChecks: z.array(WardenJevCheckSchema).optional(),
 });
 export type WardenStatusView = z.infer<typeof WardenStatusViewSchema>;

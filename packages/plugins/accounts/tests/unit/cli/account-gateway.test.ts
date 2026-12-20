@@ -16,6 +16,7 @@ const ACCOUNT = {
   id: 'GITHUB_WORK',
   label: 'work github',
   fields: { password: true },
+  kind: 'login',
   factors: [],
   signIns: [],
   createdAt: AT,

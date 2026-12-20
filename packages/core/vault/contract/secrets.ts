@@ -106,8 +106,8 @@ export const SecretUseResultSchema = z.strictObject({
 });
 export type SecretUseResult = z.infer<typeof SecretUseResultSchema>;
 
-/** `masks_unavailable`: a declared mask provider could not open, so nothing was run (a child must never spawn unmaskable). */
-export type SecretUseRefusal = 'invalid_cwd' | 'unknown_secret' | 'masks_unavailable';
+/** `secret_limited`: a secret named by the run is limited to other programs (or its limits cannot be read), so nothing ran. `masks_unavailable`: a declared mask provider could not open, so nothing was run (a child must never spawn unmaskable). */
+export type SecretUseRefusal = 'invalid_cwd' | 'unknown_secret' | 'masks_unavailable' | 'secret_limited';
 
 // ─── authorized fetch ─────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -161,7 +161,8 @@ export type AuthorizedOutcome =
   | { readonly kind: 'unreachable' }
   | { readonly kind: 'secret_missing' }
   | { readonly kind: 'vault_damaged' }
-  | { readonly kind: 'refused' };
+  /** `why`: only a secret's own limit says it: the secret, the host and the rule, never a value. */
+  | { readonly kind: 'refused'; readonly why?: string };
 
 /**
  * Today's `allowedDestination`: `https:` to an exactly listed host (port included when written), or plain `http:` to

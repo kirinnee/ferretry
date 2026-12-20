@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { FORWARD_NAME_MAX_CHARS, splitId, validForwardName } from '../../contract/bus/forward-id.ts';
 import { PluginIdSchema } from '../../contract/ids.ts';
 import {
   BUS_ERROR_SENTENCES,
@@ -23,9 +24,16 @@ import {
  * a megabyte. The brands on the frame types are compile-time only, so the parsed value is cast to them once, here.
  */
 const word = (max: number) => z.string().min(1).max(max);
-const requestId = word(128);
+/** One namespace is separate from the full raw id budget, bounded and unambiguous on the first slash. */
+const exchangeId = (rawMax: number) =>
+  word(rawMax + FORWARD_NAME_MAX_CHARS + 1).refine(id => {
+    if (id.length <= rawMax) return true;
+    const split = splitId(id);
+    return split !== undefined && validForwardName(split.name) && split.id.length <= rawMax;
+  });
+const requestId = exchangeId(128);
 const methodName = word(128);
-const streamId = word(64);
+const streamId = exchangeId(64);
 const payload = z.custom<unknown>(value => value !== undefined);
 const count = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
 
@@ -45,11 +53,13 @@ const result = z.union([
 ]);
 
 const version = z.strictObject({ epoch: count, seq: count });
-const principal = z.strictObject({
-  kind: z.enum(['owner', 'device', 'agent']),
-  deviceId: word(128).optional(),
-  ferretId: word(128).optional(),
-});
+// The same union as `HostPrincipal`: a kind names exactly its own id, so a `host` without a host id does not parse.
+const principal = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('owner') }),
+  z.strictObject({ kind: z.literal('device'), deviceId: word(128) }),
+  z.strictObject({ kind: z.literal('agent'), ferretId: word(128) }),
+  z.strictObject({ kind: z.literal('host'), hostId: word(64) }),
+]);
 const fence = z.strictObject({ target: word(256), generation: count });
 
 const request = {
@@ -106,7 +116,8 @@ const limits = z
 
 const hello = z.strictObject({
   t: z.literal('hello'),
-  protocol: z.literal(BUS_PROTOCOL),
+  // A well-formed numeric version reaches admission, which sends the specific protocol-mismatch refusal.
+  protocol: count,
   build: z.string().regex(/^[0-9a-f]{64}$/),
   identity: z.strictObject({ kind: word(64), owner: PluginIdSchema, instance: word(64), epoch: count }),
 });

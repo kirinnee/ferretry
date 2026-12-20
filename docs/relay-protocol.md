@@ -3327,8 +3327,13 @@ start (0.25–2 s) instead of its 15 s deadline.
 
 **One race per machine per page; the winner is sticky.** The first race on a page decides for that machine, and the
 winner carries every later walk for it — every panel, every new session, every reconnect — **alone**, with no new race, so
-one carrier is on screen. A walk that starts while the first race is running waits for its answer (at most 20 s; a
-race nobody answered is given up on) rather than racing for itself. The winner is forgotten, and the next walk races
+one carrier is on screen. A walk that starts while the first race is running waits for its answer rather than racing for itself. It goes on
+the moment the race is decided, and also the moment the walk running it ends undecided (the shell closed the session
+mid-race, a republish withdrew its socket, a refusal ended it), so a lost race never stalls the walks behind it. A race
+that nobody answers at all is given up on after a cap that exceeds one race attempt (the longest head start, 2 s, then the
+relay leg's own 45 s deadline, plus one more head start of slack: 49 s), so a slow but live relay is normally waited on
+without a second race. A lead walking a second relay or retrying a 4429 busy refusal can outlast the cap, so a waiter may
+rarely race again. The winner is forgotten, and the next walk races
 again, only when:
 
 - it **fails**: it cannot open, or it fails before the daemon accepts the session (the walk then dials the other
@@ -4301,6 +4306,40 @@ The lease is §14's: fifteen minutes, extended by the daemon's `renew` challenge
 `renew` label above. Every renewal asks the `link` mode again, so a host revoked since the link opened cannot renew, and a revocation ends the
 session at once (`4403`). The twelve-hour cap on one session applies: the link ends `4441` and the host reconnects.
 
+### Reconnecting
+
+The host owns reconnection. Each attempt owns its cancellation signal and deadline; timeout or stop cancels it, and a non-cooperative dial
+that returns a carrier later is closed before a handshake. Old attempts cannot clear a restarted walk's deadline.
+It walks the carriers in order, **direct first, then the relay**, gives each ten seconds to dial, handshake and be
+accepted, and after a failed walk waits 0.5 s, doubling to 30 s, before the next. A link that opens resets the wait.
+
+Each connection is a **new session and a new bus** with the **same hello**: same identity, same epoch. The epoch is the process's, not the
+connection's, so a stream the daemon follows resumes from the last version it holds (`docs/process-bus.md`, "Streams"), a request replayed with
+its first id is answered from the daemon's ledger, and nothing is lost or repeated by the drop itself. A session never resumes: a bad tag, a gap
+or a replayed record ends it (§7), and the answer to every end is a new session.
+
+### Request ids across the link
+
+Several hosts reach one engine, and each picks its own ids. The bus keys its answer memory, its caps and the store's `requests` row by
+(caller, principal, id), so two hosts that both ask with id `1` must never share a key. The **forwarder** is the one place that guarantees it:
+
+Every outward exchange is stamped with the crossing's **trusted link identity**, including replies and stream items:
+
+| direction             | request and cancel id          | stream id                      |
+| --------------------- | ------------------------------ | ------------------------------ |
+| inner → shared engine | `<name>/<id>`                  | `<name>/<stream>`              |
+| shared engine → inner | match this name, then strip it | match this name, then strip it |
+
+The engine also addresses requests and streams it originates with that namespace. A forwarder ignores exchanges addressed to another
+link, so a shared transport can deliver them to every forwarder without cross-delivery or closing an unrelated link. Outward replies and
+stream items receive the configured name just like requests: a peer-supplied prefix becomes part of its raw id and cannot impersonate a
+different link. Events keep their existing broadcast behaviour; hello, beat and drain belong to one bus and never cross.
+
+The name is 1–64 plain characters (letters, digits, underscore, dot, colon or hyphen), chosen from the proven link identity by the caller
+that constructs the crossing, never from an exchange frame. The first slash ends it; raw ids may contain any characters, including slashes.
+The bus parser keeps the complete raw budgets of **128 characters for request ids and 64 for stream ids**, plus one bounded namespace;
+the extra allowance requires a valid name and a raw part within its original bound. Longer bare ids remain refused. That stable spelling also survives reconnect for answer-ledger replay.
+
 ### What a relay can see
 
 The same as for any session (§10): who talks to whom, when, how often and how big. A link is a long one, so its size and rhythm are a little
@@ -4309,12 +4348,12 @@ more legible than a request session's; nothing about a frame's content, kind or 
 ### What is built, and what is not
 
 - **Built** — the `link` record and its proofs, the daemon's session mode (`link-opened`, lease, renewal, revocation, buffer bound), a Bun
-  session client over the kernel's own wire, the host's side of opening a link, the byte link the bus transport sits on and the direct carrier.
-- **GAP — the host does not reconnect, and ids are not namespaced yet.** A link that ends stays ended, and two hosts that reuse an id would share a
-  key at the engine; the reconnecting link, the carrier walk and the id forwarder are the next change.
-- **GAP — no relay dial.** The direct carrier exists; a relay carrier for a host (claim-less client side of §5) is not written, so today a link
-  reaches the daemon only where the direct address does.
-- **GAP — who a host is.** The daemon's `link` mode answers for no key until the gate provides one: pairing a host, its principal, its audit
-  rows and the key's storage at rest are the Tail host identity's, not this section's.
-- **GAP — nothing mounts it yet.** No process opens a link and the daemon wires no link service at boot; hosted processes and the Tail host
-  are what do.
+  session client over the kernel's own wire, the host's side of opening a link, the host's reconnecting link and the direct carrier, the byte link and the forwarder.
+- **GAP — no relay dial.** The walk takes any carrier a caller supplies and tries them in order, and the direct carrier exists; a relay carrier
+  for a host (claim-less client side of §5) is not written, so today a link reaches the daemon only where the direct address does.
+- **Built — who a host is.** Gate provides the `link` mode: a host is paired with a `--host` pairing code, holds `tails.link` only, is named
+  `linked-host` in the audit, and a revoke ends its open links at once (docs/pairing.md "Pairing a host"). Its key is a `0600` file in a `0700`
+  folder (a declared gap against a phone's non-extractable key).
+- **GAP — nothing mounts the dispatch yet.** The daemon serves the `link` mode but builds no link dispatch at boot, and `fyd` has no `tails link`
+  command: the Tail host in `fyd` (FT-7b) wires both. Until then a `link` credential is refused like an unknown holder. No process opens a link;
+  hosted processes and the Tail host are what do.
