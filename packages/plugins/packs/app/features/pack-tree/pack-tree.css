@@ -34,18 +34,24 @@
   gap: 5px;
   white-space: nowrap;
 }
-.fy-pk-counts {
-  gap: 12px !important;
+/* The counts may take as many lines as they need: each count stays whole ("48 working"), the row wraps between them, so a long
+   run ("12 needs you · 48 working · 7 at prompt · 312 done") never pushes a count past the panel's edge. */
+.fy-pk-summary > .fy-pk-counts {
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  min-width: 0;
+  white-space: normal;
 }
 .fy-pk-counts > span {
   align-items: center;
   display: inline-flex;
   gap: 5px;
+  white-space: nowrap;
 }
 .fy-pk[data-layout='narrow'] .fy-pk-counts {
   flex-basis: 100%;
   font-size: var(--text-xs);
-  gap: 10px !important;
+  gap: 2px 10px;
   order: 5;
 }
 /* A phone keeps the line for the count, the cost and the controls: "N not priced yet" is said, in full, under the list. */
@@ -275,6 +281,35 @@
 }
 .fy-pk-name {
   font-weight: 600;
+}
+/* A name is the one part of a line that may be cut: it shrinks and ends in an ellipsis (its full text is the element's title and
+   the control's accessible name) while the state, model, price and buttons beside it keep their size. */
+.fy-pk-feed-h .fy-pk-name,
+.fy-pk-sheet-h b,
+.fy-pk-prow-a b,
+.fy-pk-l1 b,
+.fy-pk-ledger .fy-pk-name,
+.fy-pk-ledger .fy-pk-link {
+  display: inline-block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fy-pk-ledger .fy-pk-name,
+.fy-pk-ledger .fy-pk-link {
+  max-width: 28ch;
+  vertical-align: bottom;
+}
+.fy-pk[data-layout='narrow'] .fy-pk-ledger .fy-pk-name,
+.fy-pk[data-layout='narrow'] .fy-pk-ledger .fy-pk-link {
+  max-width: 16ch;
+}
+.fy-pk-feed-h > :not(.fy-pk-name),
+.fy-pk-sheet-h > :not(b),
+.fy-pk-prow-a > :not(b),
+.fy-pk-l1 > :not(b) {
+  flex: none;
 }
 .fy-pk-link {
   background: none;
@@ -560,10 +595,19 @@
 .fy-pk-prow-cost {
   margin-left: auto;
 }
+/* The second line (state, task, PR) may wrap instead of being cut: it is what a person acts on. */
 .fy-pk-prow-m {
   color: var(--muted);
-  overflow: hidden;
+  flex-wrap: wrap;
   padding-left: 14px;
+  row-gap: 2px;
+  white-space: normal;
+}
+.fy-pk-prow-m > * {
+  white-space: nowrap;
+}
+.fy-pk-ask .kt-btn {
+  flex: none;
 }
 .fy-pk-ask {
   align-items: flex-end;
@@ -589,6 +633,7 @@
   align-items: center;
   display: flex;
   gap: 8px;
+  min-width: 0;
 }
 .fy-pk-sheet-when {
   color: var(--muted);

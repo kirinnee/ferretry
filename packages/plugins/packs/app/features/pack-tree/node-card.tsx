@@ -40,7 +40,7 @@ export function NodeCard({
     >
       <span className="fy-pk-l1">
         <StateDot member={member} />
-        <b>{member.name}</b>
+        <b title={member.name}>{member.name}</b>
         <ModelName model={member.model} />
         <StateWord member={member} />
       </span>

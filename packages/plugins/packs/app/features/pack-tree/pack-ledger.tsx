@@ -99,9 +99,16 @@ export function PackLedger({
                       </span>
                     ) : null}
                     {compact ? (
-                      <b className="fy-pk-name">{member.name}</b>
+                      <b className="fy-pk-name" title={member.name}>
+                        {member.name}
+                      </b>
                     ) : (
-                      <button className="fy-pk-link" onClick={() => onOpen(member.id)} type="button">
+                      <button
+                        className="fy-pk-link"
+                        onClick={() => onOpen(member.id)}
+                        title={member.name}
+                        type="button"
+                      >
                         {member.name}
                       </button>
                     )}

@@ -12,7 +12,14 @@ import type { ComponentType } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { PacksClient } from '../../../../app/lib/client.ts';
 import { createPanel } from '../../../../app/views/pack-panel.tsx';
-import { bigPack, mockupEvents, mockupPack, PACK_NOW, pricedMockupPack } from '../../../unit/support/pack-fixtures.ts';
+import {
+  bigPack,
+  crowdedPack,
+  mockupEvents,
+  mockupPack,
+  PACK_NOW,
+  pricedMockupPack,
+} from '../../../unit/support/pack-fixtures.ts';
 
 // A fixed clock, so "1m" and "2h 11m" read the same on every run and every machine.
 Date.now = () => PACK_NOW;
@@ -28,13 +35,15 @@ const which = params.get('pack') ?? 'mockup';
 const width = params.get('w');
 
 const table =
-  which === 'big'
-    ? bigPack(60, 300)
-    : which === 'empty'
-      ? { ...mockupPack(), rows: [] }
-      : which === 'priced'
-        ? pricedMockupPack()
-        : mockupPack();
+  which === 'crowded'
+    ? crowdedPack()
+    : which === 'big'
+      ? bigPack(60, 300)
+      : which === 'empty'
+        ? { ...mockupPack(), rows: [] }
+        : which === 'priced'
+          ? pricedMockupPack()
+          : mockupPack();
 
 const client = {
   call: async (route: string) => {

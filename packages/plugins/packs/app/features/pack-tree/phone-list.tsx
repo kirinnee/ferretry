@@ -50,7 +50,7 @@ function ListRow({
       >
         <span className="fy-pk-prow-a">
           <StateDot member={member} />
-          <b>{member.name}</b>
+          <b title={member.name}>{member.name}</b>
           <ModelName model={member.model} />
           <span className="fy-pk-prow-cost">
             <Cost member={member} />

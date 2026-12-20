@@ -67,7 +67,7 @@ const VIEWPORTS = [
 const open = async (
   viewport: (typeof VIEWPORTS)[number],
   scheme: 'light' | 'dark',
-  pack: 'mockup' | 'priced' | 'big' | 'empty',
+  pack: 'mockup' | 'priced' | 'big' | 'empty' | 'crowded',
   width: number = viewport.panel,
   style = '',
 ) => {
@@ -275,7 +275,13 @@ describe('the Pack view', () => {
         const spans = [...node.children] as HTMLElement[];
         return new Set(spans.map(span => Math.round(span.getBoundingClientRect().top))).size;
       });
-      expect(lineCount).toBe(1);
+      const rects = await tab.locator('[data-pack-summary] *').evaluateAll(nodes =>
+        nodes.map(n => {
+          const b = n.getBoundingClientRect();
+          return `${n.className}:${Math.round(b.left)}-${Math.round(b.right)}@${Math.round(b.top)}`;
+        }),
+      );
+      expect(lineCount, rects.join(' | ')).toBe(1);
     } finally {
       await context.close();
     }
@@ -343,4 +349,65 @@ describe('the Pack view', () => {
       await context.close();
     }
   });
+
+  it('lets one finger scroll the page over the tree: the canvas leaves vertical and horizontal panning to the browser', async () => {
+    const { context, tab } = await open(VIEWPORTS[0], 'light', 'mockup');
+    try {
+      const action = await tab.locator('[data-pack-canvas]').evaluate(node => getComputedStyle(node).touchAction);
+      expect(action).toBe('pan-x pan-y');
+    } finally {
+      await context.close();
+    }
+  });
+
+  // A PHONE WITH THE MOST COUNTS IT IS ASKED TO HOLD: 12 need you, 48 work, 7 at the prompt, 312 done, ended shown, and the first
+  // ferret has a name no row has room for. Nothing may leave the panel, and what a person acts on stays whole.
+  for (const scheme of ['light', 'dark'] as const)
+    it(`keeps every count, name and row detail inside the panel on a phone with crowded counts and a longest name (${scheme})`, async () => {
+      const { context, tab } = await open(VIEWPORTS[1], scheme, 'crowded');
+      try {
+        await tab.locator('[data-pack-hide-ended]').click();
+        expect(await tab.locator('[data-pack-hide-ended]').innerText()).toBe('Hide ended');
+        const counts = await tab.locator('[data-pack-counts] > span').allInnerTexts();
+        expect(counts.map(text => text.trim())).toEqual(['12 needs you', '48 working', '7 at prompt', '312 done']);
+        expect(await sideways(tab), 'the page does not scroll sideways').toBeLessThanOrEqual(0);
+        const strays = await tab.evaluate(() => {
+          const panel = (document.querySelector('[data-pack-panel]') as HTMLElement).getBoundingClientRect();
+          const out: string[] = [];
+          const scope = '[data-pack-summary] *, [data-pack-list] .fy-pk-prow *, .fy-pk-feed li *, .fy-pk-log li *';
+          for (const node of document.querySelectorAll<HTMLElement>(scope)) {
+            const box = node.getBoundingClientRect();
+            if (box.width === 0 || box.height === 0) continue;
+            // A name may be cut by an ellipsis (its box stays inside); nothing may poke out of the panel.
+            if (box.left < panel.left - 0.5 || box.right > panel.right + 0.5)
+              out.push(`${node.className || node.tagName}: ${Math.round(box.left)}..${Math.round(box.right)}`);
+          }
+          return out;
+        });
+        expect(strays, 'every part of the summary and of a row is inside the panel').toEqual([]);
+        const long = await tab.evaluate(() => {
+          const row = document.querySelector('[data-pack-list] [data-pack-row="f-n0"]') as HTMLElement;
+          const name = row.querySelector('.fy-pk-prow-a b') as HTMLElement;
+          const box = (selector: string) => (row.querySelector(selector) as HTMLElement).getBoundingClientRect();
+          const panel = (document.querySelector('[data-pack-panel]') as HTMLElement).getBoundingClientRect();
+          return {
+            cut: name.scrollWidth > name.clientWidth,
+            title: name.title,
+            modelRight: box('.fy-pk-model').right,
+            costRight: box('.fy-pk-prow-cost').right,
+            replyRight: box('.fy-pk-reply').right,
+            panelRight: panel.right,
+            chipVisible: box('.fy-pk-chip').width > 0,
+          };
+        });
+        expect(long.cut, 'the longest name ends in an ellipsis').toBe(true);
+        expect(long.title.length).toBeGreaterThan(60);
+        for (const edge of [long.modelRight, long.costRight, long.replyRight])
+          expect(edge, 'model, price and Reply stay in the panel').toBeLessThanOrEqual(long.panelRight + 0.5);
+        expect(long.chipVisible, 'the PR chip is drawn whole').toBe(true);
+        await shoot(tab, `390-${scheme}-crowded.png`, VIEWPORTS[1]);
+      } finally {
+        await context.close();
+      }
+    });
 });

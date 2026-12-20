@@ -23,7 +23,9 @@ export function LastReported({ members, nowMs }: { readonly members: readonly Me
           <li data-needs={toneOf(member) === 'needs' ? '' : undefined} key={member.id}>
             <div className="fy-pk-feed-h">
               <StateDot member={member} />
-              <b className="fy-pk-name">{member.name}</b>
+              <b className="fy-pk-name" title={member.name}>
+                {member.name}
+              </b>
               <ModelName model={member.model} />
               <time className="fy-pk-when" dateTime={member.last.at}>
                 {relativeTime(member.last.at, nowMs)}

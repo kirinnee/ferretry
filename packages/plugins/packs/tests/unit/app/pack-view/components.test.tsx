@@ -492,7 +492,7 @@ describe('the Pack panel', () => {
       '5 ferrets',
       '2 working',
       '1 needs you',
-      '1 at its prompt',
+      '1 at prompt',
       '1 done',
       '$19.53',
       'Ledger',
@@ -645,7 +645,7 @@ describe('Open Pack in the ferret menu', () => {
       expect(summary).toContain('$0.70 so far');
       expect(summary).toContain('4 not priced yet');
       const counts = [...view.container.querySelectorAll('[data-pack-counts] > span')].map(node => node.textContent);
-      expect(counts).toEqual(['1 needs you', '2 working', '1 at its prompt', '1 done']);
+      expect(counts).toEqual(['1 needs you', '2 working', '1 at prompt', '1 done']);
       expect(view.container.querySelector('[data-pack-price-note]')?.textContent).toContain(
         'Usage prices a finished session, not a running one.',
       );

@@ -30,7 +30,7 @@ export function ReportSheet({
         <div className="fy-pk-sheet" data-pack-sheet={member.id}>
           <div className="fy-pk-sheet-h">
             <StateDot member={member} />
-            <b>{member.name}</b>
+            <b title={member.name}>{member.name}</b>
             <ModelName model={member.model} />
             <StateWord member={member} />
           </div>

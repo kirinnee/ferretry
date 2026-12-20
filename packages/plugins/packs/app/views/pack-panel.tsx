@@ -154,7 +154,7 @@ export const createPanel = (client: PacksClient): AppComponent<PanelProps> =>
                 {totals.idle > 0 ? (
                   <span>
                     <i className="fy-pk-dot" data-tone="idle" />
-                    {totals.idle} at its prompt
+                    {totals.idle} at prompt
                   </span>
                 ) : null}
                 {totals.done > 0 ? (
