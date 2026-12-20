@@ -157,6 +157,8 @@ export interface CommandPromptPorts {
   key(sessionId: string, key: FormKey, stillOn: (frame: ClearFrame) => boolean): Promise<boolean>;
   /** Types a message to the ferret as its next turn. Never awaited, never fails the look. */
   nudge(sessionId: string, text: string): void;
+  /** A managed work folder's named trash hint, once for these exact command bytes; all other cases keep today's hint. */
+  deleteHint?(sessionId: string, command: string | undefined): Promise<string | undefined>;
   sleep(ms: number): Promise<void>;
   /** What can be proved of an interactive ferret's screen (`interactive-gate.ts`). Absent: nothing can, so it is never pressed. */
   screenState?(sessionId: string): Promise<ScreenState>;
@@ -591,13 +593,19 @@ export class WardenCommandPrompts {
       return { tell: tried >= maxTries(driven), pressed: 0 };
     }
     delete next[sessionId];
-    if (!judged.safe) this.ports.nudge(sessionId, refusalNudge(judged.kind));
+    if (!judged.safe) {
+      const hint =
+        judged.kind === 'delete'
+          ? await this.ports.deleteHint?.(sessionId, read.command).catch(() => undefined)
+          : undefined;
+      this.ports.nudge(sessionId, hint ?? refusalNudge(judged.kind));
+    }
     this.ports.acted(
       sessionId,
       action,
       'done',
       judged.safe
-        ? 'Pressed Yes on a command prompt: a plain read-only command.'
+        ? 'Pressed Yes on a command prompt: a command allowed by the local rules.'
         : `Declined a command prompt (${judged.kind}) and told the ferret how to send it again.`,
       judged.by,
     );

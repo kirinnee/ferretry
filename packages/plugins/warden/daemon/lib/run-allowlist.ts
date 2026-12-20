@@ -30,6 +30,8 @@
  * Pure and total: text in, a yes or no out.
  */
 
+import { fyRmPaths } from './fy-rm-command.ts';
+
 /** The longest command Warden reads as one plain command. */
 export const RUN_LIMIT = 200;
 
@@ -135,6 +137,8 @@ function argumentsOf(tokens: readonly string[], spec: Spec): readonly string[] |
 /** Whether Warden may let this command run. Anything not plainly listed is `false`. */
 export function isAllowedRun(command: string): boolean {
   if (command.length > RUN_LIMIT) return false;
+  // Ferrets rechecks the credential's own work folder and every path before an atomic trash move; it never runs rm.
+  if (fyRmPaths(command) !== undefined) return true;
   const tokens = command.split(' ');
   if (!tokens.every(token => TOKEN.test(token))) return false;
   const [head, ...rest] = tokens as [string, ...string[]];
