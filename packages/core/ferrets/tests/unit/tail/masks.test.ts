@@ -111,4 +111,34 @@ describe('a secret never leaves the Tail host unmasked', () => {
       errorOf(await second.peer.call(nextId(), 'tails.attach', { ferretId: 'oak', harness: 'fake', file: FILE })),
     ).toBe('ok');
   });
+
+  test('a mask check that throws refuses the restart, the same as one that says no', async () => {
+    // Arrange: a log with saved cursors, then a masker whose check fails outright.
+    let broken = false;
+    const rig = tailRig({
+      masker: {
+        longest: 0,
+        mask: text => text,
+        prepare: async () => {
+          if (broken) throw new Error('the check broke');
+          return true;
+        },
+      },
+    });
+    rig.host.start();
+    const first = await rig.connect();
+    rig.files.append(FILE, line('a', 'one'));
+    await first.peer.call(nextId(), 'tails.attach', { ferretId: 'oak', harness: 'fake', file: FILE });
+    await catchUp();
+    const host = await rig.restart('boot-2');
+    host.start();
+    broken = true;
+    const second = await rig.connect(host);
+
+    // Act
+    const answer = await second.peer.call(nextId(), 'tails.attach', { ferretId: 'oak', harness: 'fake', file: FILE });
+
+    // Assert
+    expect(errorOf(answer)).toBe('refused:masks-unavailable');
+  });
 });

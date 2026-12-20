@@ -12,6 +12,7 @@ import {
 } from '@ferretry/kernel/testing';
 import { err, instantFromEpochMs, ok } from '@ferretry/std';
 import type {
+  DeliverEventWire,
   ProofEventWire,
   RegisterOp,
   SettledEventWire,
@@ -166,7 +167,12 @@ export function tailRig(
   let emit: ((event: RegistersWire) => void) | undefined;
   const settled: SettledEventWire[] = [];
   const proofs: ProofEventWire[] = [];
-  let emitSend: { settled?: (event: SettledEventWire) => void; proof?: (event: ProofEventWire) => void } = {};
+  const deliveries: DeliverEventWire[] = [];
+  let emitSend: {
+    deliver?: (event: DeliverEventWire) => void;
+    settled?: (event: SettledEventWire) => void;
+    proof?: (event: ProofEventWire) => void;
+  } = {};
   /** Whether the newest host is running: `crash` cuts its files, so a host that was killed reads nothing more. */
   let alive = { on: true };
   const build = (boot: string): TailHost => {
@@ -185,6 +191,11 @@ export function tailRig(
         emit?.(event);
       },
       send: {
+        deliver: event => {
+          deliveries.push(event);
+          emitSend.deliver?.(event);
+          return true;
+        },
         settled: event => {
           settled.push(event);
           emitSend.settled?.(event);
@@ -220,6 +231,7 @@ export function tailRig(
     });
     emit = event => process.emitter<TailsApi>().emit('tails.registers', event);
     emitSend = {
+      deliver: event => process.emitter<TailsApi>().emit('tails.deliver', event),
       settled: event => process.emitter<TailsApi>().emit('tails.settled', event),
       proof: event => process.emitter<TailsApi>().emit('tails.proof', event),
     };
@@ -243,6 +255,7 @@ export function tailRig(
     registers,
     settled,
     proofs,
+    deliveries,
     connect,
     build,
     get host(): TailHost {
