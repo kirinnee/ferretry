@@ -76,7 +76,11 @@ test('the original is drawn at once and replaced when a plugin answers; a silent
     </ShellContext.Provider>,
   );
   await settleAll();
-  expect(view.container.textContent).toBe('tidied raw');
+  expect(view.container.querySelector('[data-plugin-processed]')?.textContent).toBe('tidied raw(notes)');
+  // The app says, in its own mark, that a plugin changed this and which one.
+  expect(view.container.querySelector('[data-plugin-processed]')?.getAttribute('data-plugin-processed')).toBe('notes');
+  expect(view.container.querySelector('[data-plugin-mark]')?.textContent).toBe('(notes)');
+  expect(view.container.querySelector('[data-plugin-mark]')?.getAttribute('title')).toContain('plugin notes');
   await view.unmount();
 
   const silent = new HookBus();
@@ -186,7 +190,7 @@ test('a copy of the drawing puts the ORIGINAL text on the clipboard, and a selec
   );
   await settleAll();
   const processed = view.container.querySelector('[data-plugin-processed]') as HTMLElement;
-  expect(processed.textContent).toBe('TIDIED');
+  expect(processed.textContent).toBe('TIDIED(notes)');
   const copy = (): { data: Map<string, string>; prevented: boolean } => {
     const data = new Map<string, string>();
     const event = new window.Event('copy', { bubbles: true, cancelable: true }) as unknown as ClipboardEvent;
