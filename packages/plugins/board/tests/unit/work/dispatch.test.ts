@@ -366,7 +366,7 @@ test('a replaced helper that the Warden revives is no longer the assignee: every
 
 const stageAfter = (r: ReturnType<typeof dispatchRig>, id: string) => {
   const work = r.tasks.get(id)?.work;
-  return [work?.stage, work?.resumeTo, work?.paused];
+  return [work?.stage, work?.resumeTo];
 };
 
 test('GPT 1: a helper that FINISHED (signal done) is not replaced: the task goes to its lead once, and nothing starts again', async () => {
@@ -377,7 +377,7 @@ test('GPT 1: a helper that FINISHED (signal done) is not replaced: the task goes
   expect(out.started).toEqual([]);
   expect(out.handedBack).toEqual([{ task: 'F1', why: 'finished' }]);
   // PARKED through Part A's moveTo, returning to the stage it left, and NOBODY holds it
-  expect(stageAfter(r, 'F1')).toEqual(['parked', 'work', undefined]);
+  expect(stageAfter(r, 'F1')).toEqual(['parked', 'work']);
   expect(r.tasks.get('F1')?.assignee).toBeNull();
   expect(r.tasks.get('F1')?.history.at(-1)).toMatchObject({
     type: 'note',
@@ -505,7 +505,7 @@ test('the hand-back is a lead’s to undo: moved back to work with nobody holdin
   const r = dispatchRig([running('F1', 'helper-1', { starts: 1 })]);
   r.set.end = () => 'finished';
   await r.dispatcher.run(readable({ plan: assign('F1') }), []);
-  expect(stageAfter(r, 'F1')).toEqual(['parked', 'work', undefined]);
+  expect(stageAfter(r, 'F1')).toEqual(['parked', 'work']);
   // the lead moves it back to work (Part A: a parked task returns to the stage it left)
   const parked = r.tasks.get('F1') as Task;
   r.tasks.set('F1', { ...parked, work: { ...(parked.work as WorkBlock), stage: 'work', resumeTo: undefined } });

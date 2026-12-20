@@ -54,8 +54,6 @@ export interface DispatchRig {
     told: () => void;
     focus: () => void;
     liveFails: boolean;
-    /** Whether a task's rounds have a live role (the round-roles sources); a throw is a source that cannot answer. */
-    roundsLive: (task: string) => boolean;
     write: (() => void) | undefined;
   };
 }
@@ -91,7 +89,6 @@ export const dispatchRig = (tasks: readonly Task[], over: Partial<DispatchPorts>
       told: () => undefined,
       focus: () => undefined,
       liveFails: false,
-      roundsLive: () => false,
       write: undefined,
     },
     dispatcher: undefined as never,
@@ -106,7 +103,6 @@ export const dispatchRig = (tasks: readonly Task[], over: Partial<DispatchPorts>
     leadOf: async () => rig.set.lead,
     folderOf: async () => rig.set.folder,
     takers: () => rig.set.takers,
-    roundsLive: async task => rig.set.roundsLive(task),
     ferrets: {
       startHelper: async job => {
         calls.push(`start:${job.key}`);
