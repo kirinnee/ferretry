@@ -58,7 +58,7 @@ an empty unified-session marker, ACP initialization, a new session and one authe
 Logins mints fresh opaque capabilities for each creation and revive. The kernel links the host token and, when present,
 the owner's existing onboarding record in place, never copying either or generating consent. A missing host token refuses
 launch with one sign-in sentence; unshareable files fail closed. `channel: typed` keeps the normal pane route.
-The Runtimes catalogue reads the applied Live replies switch from the kernel's plugin inventory; absent or off means Normal for a default runtime. Explicit channels remain effective.
+**Declared GAP:** Antigravity's own launch wiring still assumes Live replies is on; explicit `typed` remains effective. The Runtimes catalogue now reads the applied switch from the kernel's plugin inventory, and Codex's launch follows that catalogue: absent or off means Normal for a default runtime. This does not change Antigravity's separate runner decision.
 
 **Kiro** has an ACP mode (`kiro-cli acp`, documented at kiro.dev/docs/cli/acp, streaming `agent_message_chunk`, `session/load`,
 `session/set_config_option` for `model` and `effortLevel`) and it **streams: measured live** on kiro-cli 3.11.1 (2026-12-17, the host's
