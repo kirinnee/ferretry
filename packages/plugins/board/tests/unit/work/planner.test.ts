@@ -1385,6 +1385,18 @@ describe('one agent per unit (W1, E6h): the SCHEDULER admits one step per unit a
     expect(report.plan?.stalled).toEqual([{ card: 'F3', code: 'unit', why: expect.stringContaining('unit-F1') }]);
   });
 
+  test('an eligible set that cannot be read is said, and the units are read from the open board instead: the plan is still made', async () => {
+    const r = rig([claim('F1', ['a']), claim('F2', ['a'])], cap(8), {
+      dispatching: true,
+      eligible: async () => {
+        throw new Error('store down');
+      },
+    });
+    const report = await r.planner.preview();
+    expect(report.plan?.assign).toEqual([{ card: 'F1', to: 'helper' }]);
+    expect(r.warnings.join(' ')).toContain('store down');
+  });
+
   test('with dispatch off the plan is the plain reading: both steps of a unit are assigned, and nothing continues', async () => {
     const report = await rig([claim('F1', ['a']), claim('F2', ['a'])], cap(8)).planner.preview();
     expect(report.plan?.assign.map(each => each.card)).toEqual(['F1', 'F2']);

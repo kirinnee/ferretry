@@ -26,7 +26,7 @@ describe('the facts one agent per unit needs: the unit of a step, the busy units
       [step('F1', ['a.ts'], {}, { assignee: 'h1' }), step('F2', ['a.ts']), step('F9', ['z.ts'])],
       live('h1'),
     );
-    expect([...steps.active]).toEqual([steps.units.get('F1')]);
+    expect([...steps.active]).toEqual([steps.units.get('F1') as string]);
     expect(entries(steps.candidates)).toEqual([]);
   });
 

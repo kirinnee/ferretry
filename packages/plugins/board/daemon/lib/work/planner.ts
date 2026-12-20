@@ -151,6 +151,7 @@ const EMPTY: Pick<
 
 interface Computed {
   readonly stopping: readonly TaskId[];
+  readonly delivering: readonly TaskId[];
   /** The dispatch mode of the config this plan was made from: the report says it, and a dispatcher applies the plan only while it is still the effective one. */
   readonly mode: 'off' | 'on';
   readonly continues: readonly { readonly task: TaskId; readonly ferret: string }[];

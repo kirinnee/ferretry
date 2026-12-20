@@ -124,9 +124,9 @@ test('a start the dispatcher was refused is read as unstartable by the SECOND pl
   const tasks = [named('F12', { kind: 'find-out', priority: 'urgent' }), named('F14', { kind: 'find-out' })];
   let pass = 0;
   const dispatcher = {
-    run: async (planned: { plan: { assign: { card: string }[] } | null }) => {
+    run: async (planned: { plan: unknown }) => {
       pass += 1;
-      seen.push(planned.plan?.assign.map(each => each.card) ?? []);
+      seen.push((planned.plan as { assign: { card: string }[] } | null)?.assign.map(each => each.card) ?? []);
       return pass === 1
         ? report({ freed: true, refused: [{ task: 'F12', why: 'no ferret was started: boom' }] })
         : report();
