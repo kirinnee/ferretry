@@ -18,6 +18,7 @@ import {
 import { ProxyMachineSection } from './proxy-machine-section.tsx';
 import { ProxyPoolSection } from './proxy-pool-section.tsx';
 import { HeldNote, type Outcome } from './outcome.tsx';
+import { ProxyWorkerApprovals } from './proxy-worker-approvals.tsx';
 
 type Reading =
   | { readonly kind: 'reading' }
@@ -88,7 +89,14 @@ export function ProxyTab({ client }: { readonly client: CallClient }) {
         document={document}
         mayChange={mayChange(authority)}
         save={machine => save({ machine })}
-      />
+      >
+        <ProxyWorkerApprovals
+          key={(document.status.machine.approvedWorkers ?? []).join(':')}
+          document={document}
+          mayChange={mayChange(authority)}
+          save={save}
+        />
+      </ProxyMachineSection>
       <ProxyPoolSection client={client} document={document} mayChange={mayChange(authority)} save={save} />
     </div>
   );

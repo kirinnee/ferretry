@@ -15,7 +15,7 @@ import { remotesApi } from './lib/port.ts';
  * person's read of fleet state; a worker never reaches it.
  */
 export default implementDaemon(manifest, {
-  build({ kernel }) {
+  build({ kernel, uses }) {
     const registry = new WorkerRegistry();
     const channels = new RemoteChannels(registry, kernel.clock, kernel.log.child('remotes'));
     return {
@@ -25,7 +25,19 @@ export default implementDaemon(manifest, {
       sockets: {
         'GET /v1/remotes/link': acceptLink({ registry, clock: kernel.clock, log: kernel.log.child('remotes') }),
       },
-      provides: { remotes: remotesApi(registry, channels) },
+      provides: {
+        remotes: {
+          ...remotesApi(registry, channels),
+          registered: async () => {
+            const access = uses.access.current();
+            if (access === undefined)
+              throw new Error('Registered workers are unavailable. Enable Access before approving workers.');
+            return (await access.devices())
+              .filter(device => device.platform === 'worker')
+              .map(device => ({ id: String(device.id), name: device.name }));
+          },
+        },
+      },
       subscribers: {
         // The session layer ends a revoked device's sessions itself; this is the plugin's own end of it, so a link
         // (and, later, its tabs) is gone the moment the record is, whatever order the two hear it in.

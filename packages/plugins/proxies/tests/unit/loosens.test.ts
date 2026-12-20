@@ -12,6 +12,14 @@ const withPool = (pool: Record<string, unknown>, machine: Record<string, unknown
 const held = (after: typeof base, before: typeof base | undefined = base) => proxiesLoosens(before, after);
 
 describe('proxies.yaml loosens', () => {
+  test('a device approval is held even while the machine switch is off; removing one tightens immediately', () => {
+    const worker = `fy_device_id_${'w'.repeat(22)}`;
+    const approved = withPool({}, { via: 'off', approvedWorkers: [worker] });
+    const off = withPool({}, { via: 'off' });
+    expect(held(approved, off)).toEqual([`the machine proxy may now copy its sign-in to worker ${worker}`]);
+    expect(held(off, approved)).toEqual([]);
+    expect(held(approved, approved)).toEqual([]);
+  });
   test('nothing changed, or only tightened: applies at once', () => {
     expect(held(base)).toEqual([]);
     expect(held({ ...base, machine: { ...base.machine, via: 'off' } })).toEqual([]);

@@ -70,7 +70,12 @@ class LinkChannels {
     return this.#pending.size + this.#live.size;
   }
 
-  async open(kind: ChannelKind, launch: string, before?: RemoteOpenOptions['before']): Promise<RemoteOpen> {
+  async open(
+    kind: ChannelKind,
+    launch: string,
+    before?: RemoteOpenOptions['before'],
+    current?: RemoteOpenOptions['current'],
+  ): Promise<RemoteOpen> {
     const name = this.worker.name;
     if (!this.worker.capabilities.includes(kind))
       return {
@@ -83,6 +88,11 @@ class LinkChannels {
       return { ok: false, sentence: `The ${kind} launch for "${name}" is larger than the link allows.` };
     try {
       if (before !== undefined) await before(this.worker.id);
+      if (current !== undefined && !current())
+        return {
+          ok: false,
+          sentence: `Nothing was sent to "${name}": the machine proxy approval changed. Review its approval in Settings › Proxies.`,
+        };
     } catch {
       return {
         ok: false,
@@ -221,7 +231,7 @@ export class RemoteChannels {
         ok: false,
         sentence: `Two workers call themselves "${machine}". Rename one (FYW_NAME), then try again.`,
       };
-    return await only.open(kind, launch, options.before);
+    return await only.open(kind, launch, options.before, options.current);
   }
 
   /** The links whose device id is exactly `machine`. */

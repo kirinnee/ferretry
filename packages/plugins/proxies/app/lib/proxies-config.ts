@@ -44,7 +44,14 @@ export type ProxiesChange =
       };
     }
   | { readonly remove: string }
-  | { readonly machine: { readonly via: string; readonly onDown: 'stop' | 'direct' } };
+  | { readonly removeWorker: string }
+  | {
+      readonly machine: {
+        readonly via: string;
+        readonly onDown: 'stop' | 'direct';
+        readonly approvedWorkers?: readonly string[];
+      };
+    };
 
 export async function readProxies(client: CallClient): Promise<ProxiesDocument> {
   const [status, file] = await Promise.all([
@@ -75,7 +82,10 @@ const rawOf = (text: string): Record<string, unknown> => {
 };
 
 /** The text after the change, comments and order kept. */
-export function editedProxiesText(text: string, change: ProxiesChange): string {
+export function editedProxiesText(
+  text: string,
+  change: Exclude<ProxiesChange, { readonly removeWorker: string }>,
+): string {
   const raw = rawOf(text);
   const pool = isRecord(raw.pool) ? raw.pool : {};
   if ('machine' in change)
@@ -98,6 +108,11 @@ export async function writeProxies(
   current: ProxiesDocument,
   change: ProxiesChange,
 ): Promise<'applied' | 'pending'> {
+  if ('removeWorker' in change) {
+    return Written.parse(
+      await client.call('DELETE /v1/proxies/workers/:worker', { params: { worker: change.removeWorker } }),
+    ).outcome;
+  }
   const answer = Written.parse(
     await client.call('PUT /v1/config/file', {
       body: { path: FILE, text: editedProxiesText(current.text, change), etag: current.etag },

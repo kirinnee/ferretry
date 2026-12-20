@@ -11,6 +11,7 @@ import { testHost } from '../../../../core/kernel/testing/index.ts';
 import type { Clock, ConfigFileDef, Log } from '@ferretry/kernel/contract';
 import { PROXIES_CONFIG, ProxiesPort } from '../../contract/index.ts';
 import daemon from '../../daemon/index.ts';
+import { workerApprovalRoutes } from '../../daemon/worker-approval.ts';
 
 const clock: Pick<Clock, 'nowMs' | 'after' | 'every'> = {
   nowMs: () => 1_000_000,
@@ -51,6 +52,24 @@ async function files(initial?: string) {
 }
 
 describe('proxies.yaml on the real config service', () => {
+  test('worker consent is held separately from the machine switch; confirmation grants only that device and removal applies immediately', async () => {
+    const worker = `fy_device_id_${'w'.repeat(22)}`;
+    const { service } = await files('machine:\n  via: off\n');
+    const approval = `machine:\n  via: off\n  approvedWorkers: [${worker}]\n`;
+    await service.write('proxies', PROXIES_CONFIG, undefined, approval);
+    expect(service.port('proxies').file(PROXIES_CONFIG)?.machine.approvedWorkers ?? []).toEqual([]);
+    expect(service.held()).toHaveLength(1);
+    expect(service.held()[0]?.sentences.join(' ')).toContain(worker);
+    expect(await service.confirm(service.held()[0]!.id)).toBe(true);
+    expect(service.port('proxies').file(PROXIES_CONFIG)?.machine.approvedWorkers).toEqual([worker]);
+    await service.write('proxies', PROXIES_CONFIG, undefined, approval + '  onDown: direct\n');
+    expect(service.held()).toHaveLength(1);
+    const routes = workerApprovalRoutes(service.port('proxies'));
+    await routes['DELETE /v1/proxies/workers/:worker']({ params: new Map([['worker', worker]]) } as never);
+    expect(service.port('proxies').file(PROXIES_CONFIG)?.machine.approvedWorkers).toEqual([]);
+    expect(service.port('proxies').file(PROXIES_CONFIG)?.machine.onDown).toBe('stop');
+    expect(service.held()).toHaveLength(1);
+  });
   test('a good file is valid', async () => {
     const { service } = await files(GOOD);
     expect(service.port('proxies').fileState(PROXIES_CONFIG).state).not.toBe('invalid');

@@ -6,6 +6,7 @@ import { ForwarderHost } from './lib/forwarder-host.ts';
 import { machineProxyEnvironment, machineProxyLaunchPart } from './lib/launch-part.ts';
 import { ProxyResolver } from './lib/resolver.ts';
 import { WorkerSwitchPusher } from './lib/worker-switch.ts';
+import { workerApprovalRoutes } from './worker-approval.ts';
 
 /**
  * Proxies (daemon half): the pool and the machine switch from `proxies.yaml`, handed to other plugins through the port,
@@ -33,7 +34,10 @@ export default implementDaemon(manifest, {
     });
     kernel.lifecycle.onStop(() => workers.close());
     return {
-      routes: proxiesRoutes(proxies),
+      routes: {
+        ...proxiesRoutes(proxies, async () => (await uses.remotes.current()?.registered?.()) ?? []),
+        ...workerApprovalRoutes(kernel.config),
+      },
       // Once every port is ready: hear workers link and the file move (the workers already linked are taken up too).
       beforeListen: async () => {
         kernel.lifecycle.onStop(

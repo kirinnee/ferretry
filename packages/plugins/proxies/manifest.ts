@@ -29,6 +29,15 @@ export default definePlugin({
   uses: { remotes: RemotesPort, gate: GatePort },
   actions: {
     routes: [
+      route('DELETE /v1/proxies/workers/:worker', {
+        naturallyIdempotent: 'removing the same worker approval again leaves the approved set unchanged',
+        minimum: 'operator',
+        caller: 'person',
+        capability: cap('fleet', 'configure'),
+        noStore: true,
+        audit: { skip: 'a tightening saved through the kernel config writer; no secret is read or sent' },
+        guard: { none: 'only removes a worker approval; adding one still uses the held-edit passkey act' },
+      }),
       // A person's read of what the owner configured: addresses, names and whether a secret is stored; never a value.
       route('GET /v1/proxies', {
         minimum: 'operator',

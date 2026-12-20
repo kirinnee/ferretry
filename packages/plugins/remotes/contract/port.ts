@@ -43,6 +43,8 @@ export interface RemoteOpenOptions {
    * nothing (the audit record of a secret sent is written here, so no secret goes unrecorded).
    */
   readonly before?: (worker: string) => Promise<void>;
+  /** Synchronous final check after the audit, immediately before the launch is sent. */
+  readonly current?: () => boolean;
 }
 
 /** One worker whose link is up, with the way to talk to it. The id is the device id the session proved. */
@@ -69,6 +71,8 @@ export interface LinkedWorker extends RemoteWorker {
  * refused, never guessed between. A launch never falls back to this machine when the worker is not there.
  */
 export interface RemotesApi {
+  /** Registered worker labels for per-device placement controls, including offline workers. No key material. */
+  registered?(): Promise<readonly { readonly id: string; readonly name: string }[]>;
   linked(): readonly LinkedWorker[];
   onLinked(listener: (worker: LinkedWorker) => void): Cancel;
   /** The capabilities a worker said it offers, when it is linked. */

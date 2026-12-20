@@ -53,4 +53,5 @@ export type WorkerSwitch = z.infer<typeof WorkerSwitchSchema>;
 export const WORKER_SWITCH_SENT = auditKind('proxies.worker-switch.sent');
 export const WorkerSwitchSentDetailSchema = z.strictObject({
   worker: z.string().regex(/^fy_device_id_[A-Za-z0-9_-]{1,64}$/u),
+  proxy: Name,
 });

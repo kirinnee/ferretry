@@ -22,7 +22,7 @@ describe('the worker switch command', () => {
 
   test('its audit record names the worker’s device id and no value', () => {
     expect(String(WORKER_SWITCH_SENT)).toContain('proxies.worker-switch.sent');
-    expect(WorkerSwitchSentDetailSchema.safeParse({ worker: 'fy_device_id_abc' }).success).toBe(true);
+    expect(WorkerSwitchSentDetailSchema.safeParse({ worker: 'fy_device_id_abc', proxy: 'us1' }).success).toBe(true);
     expect(WorkerSwitchSentDetailSchema.safeParse({ worker: 'fy_device_id_abc', password: 'x' }).success).toBe(false);
     expect(WorkerSwitchSentDetailSchema.safeParse({ worker: 'mac-mini' }).success).toBe(false);
   });

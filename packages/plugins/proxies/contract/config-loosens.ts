@@ -34,5 +34,8 @@ export const proxiesLoosens: Loosens<ProxiesFile> = (before, after) => {
     sentences.push('when the proxy is down, traffic now goes out directly instead of stopping');
   const had = new Set(before?.machine.scope ?? ['ferrets']);
   if (after.machine.scope.some(scope => !had.has(scope))) sentences.push('the machine switch now covers more traffic');
+  const approved = new Set(before?.machine.approvedWorkers ?? []);
+  for (const worker of after.machine.approvedWorkers ?? [])
+    if (!approved.has(worker)) sentences.push(`the machine proxy may now copy its sign-in to worker ${worker}`);
   return sentences;
 };

@@ -4,6 +4,7 @@ import { useState } from 'react';
 import type { MachineSwitch } from '../../contract/index.ts';
 import type { ProxiesDocument } from '../lib/proxies-config.ts';
 import { type Outcome, OutcomeNotes } from './outcome.tsx';
+import type { ReactNode } from 'react';
 
 const OFF = 'off';
 /** What each proxy-down choice does, in a sentence that says who is protected. */
@@ -23,10 +24,12 @@ export function ProxyMachineSection({
   document,
   mayChange,
   save,
+  children,
 }: {
   readonly document: ProxiesDocument;
   readonly mayChange: boolean;
   readonly save: (machine: Pick<MachineSwitch, 'via' | 'onDown'>) => Promise<Outcome>;
+  readonly children?: ReactNode;
 }) {
   const { machine, pool } = document.status;
   const [via, setVia] = useState(machine.via);
@@ -99,6 +102,7 @@ export function ProxyMachineSection({
           setOutcome(null);
         }}
       />
+      {children}
     </SetupSection>
   );
 }

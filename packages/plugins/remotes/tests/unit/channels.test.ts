@@ -140,6 +140,20 @@ describe('channels to a worker machine', () => {
     expect(worker.heard).toEqual([]);
   });
 
+  test('the final synchronous approval check runs after the audit and sends no stale launch', async () => {
+    const { hub, worker } = rig();
+    let approved = true;
+    const answer = await hub.open('w1', 'browser', LAUNCH, {
+      byId: true,
+      before: async () => {
+        approved = false;
+      },
+      current: () => approved,
+    });
+    expect(answer).toMatchObject({ ok: false, sentence: expect.stringContaining('approval changed') });
+    expect(worker.heard).toEqual([]);
+  });
+
   test('a machine that is not linked refuses, and two links with one name are never guessed between', async () => {
     const registry = new WorkerRegistry();
     const hub = hubOver(registry);

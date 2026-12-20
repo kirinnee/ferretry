@@ -41,23 +41,36 @@ export class WorkerSwitchPusher {
   readonly #held = new Map<string, Held>();
   /** One counter per worker: a push that finds it moved on while it waited was superseded and takes nothing. */
   readonly #turn = new Map<string, number>();
+  #generation = 0;
 
   constructor(private readonly ports: WorkerSwitchPorts) {}
 
   /** Every linked worker that offers `proxy` is brought in line; one that no longer links or offers it is forgotten. */
   async syncAll(): Promise<void> {
+    this.#generation += 1;
     const linked = this.ports.remotes()?.linked() ?? [];
     const live = new Set(linked.map(worker => worker.id));
     for (const id of [...this.#held.keys()]) if (!live.has(id)) this.#drop(id);
     await Promise.all(linked.map(async worker => await this.sync(worker)));
   }
 
-  async sync(worker: { readonly id: string; readonly capabilities: readonly string[] }): Promise<void> {
+  async sync(worker: {
+    readonly id: string;
+    readonly name?: string;
+    readonly capabilities: readonly string[];
+  }): Promise<void> {
     if (!worker.capabilities.includes('proxy')) return;
     const turn = (this.#turn.get(worker.id) ?? 0) + 1;
     this.#turn.set(worker.id, turn);
+    const generation = this.#generation;
+    const machine = JSON.stringify(this.ports.machine());
+    const current = () =>
+      generation === this.#generation &&
+      this.#turn.get(worker.id) === turn &&
+      JSON.stringify(this.ports.machine()) === machine;
+    if (!(this.ports.machine().approvedWorkers ?? []).includes(worker.id)) this.#drop(worker.id);
     try {
-      const wanted = await this.#switch();
+      const wanted = await this.#switch(worker);
       if (this.#turn.get(worker.id) !== turn) return;
       if (wanted === undefined) return this.#drop(worker.id);
       const { text, signsIn } = wanted;
@@ -67,15 +80,21 @@ export class WorkerSwitchPusher {
       if (remotes === undefined) return;
       const opened: RemoteOpen = await remotes.open(worker.id, 'proxy', text, {
         byId: true,
+        current,
         ...(signsIn && audit !== undefined
           ? {
-              before: async (id: string) =>
+              before: async (id: string) => {
+                if (!current() || !(this.ports.machine().approvedWorkers ?? []).includes(id))
+                  throw new Error('approval changed');
                 await audit({
                   event: WORKER_SWITCH_SENT,
                   actor: { kind: 'host' },
                   outcome: 'succeeded',
-                  detail: WorkerSwitchSentDetailSchema.parse({ worker: id }),
-                }),
+                  detail: WorkerSwitchSentDetailSchema.parse({ worker: id, proxy: this.ports.machine().via }),
+                });
+                if (!current() || !(this.ports.machine().approvedWorkers ?? []).includes(id))
+                  throw new Error('approval changed');
+              },
             }
           : {}),
       });
@@ -115,9 +134,22 @@ export class WorkerSwitchPusher {
   }
 
   /** The switch to push now, or `undefined` for none (the machine switch is off, or the owner chose direct and the proxy cannot be given). */
-  async #switch(): Promise<{ readonly text: string; readonly signsIn: boolean } | undefined> {
+  async #switch(worker: {
+    readonly id: string;
+    readonly name?: string;
+  }): Promise<{ readonly text: string; readonly signsIn: boolean } | undefined> {
     const machine = this.ports.machine();
     if (machine.via === 'off') return undefined;
+    if (!(machine.approvedWorkers ?? []).includes(worker.id))
+      return {
+        signsIn: false,
+        text: JSON.stringify({
+          v: WORKER_SWITCH_VERSION,
+          name: machine.via,
+          scope,
+          blocked: `${worker.name ?? worker.id} is not approved to use the machine proxy. Approve this worker in Settings › Proxies, then confirm with your passkey.`,
+        } satisfies WorkerSwitch),
+      };
     const unavailable = (sentence: string) =>
       machine.onDown === 'direct'
         ? undefined

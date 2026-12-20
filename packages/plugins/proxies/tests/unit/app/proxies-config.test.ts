@@ -91,6 +91,16 @@ describe('editedProxiesText', () => {
 });
 
 describe('writeProxies', () => {
+  test('removal uses the tightening patch route so another held edit cannot delay it', async () => {
+    const { client, calls } = recordingClient(() => ({ outcome: 'applied' }));
+    const current = { status: STATUS, text: YAML, etag: 'e1', waiting: [SENTENCE] } as unknown as Parameters<
+      typeof writeProxies
+    >[1];
+    expect(await writeProxies(client, current, { removeWorker: 'fy_device_id_worker' })).toBe('applied');
+    expect(calls).toMatchObject([
+      { route: 'DELETE /v1/proxies/workers/:worker', params: { worker: 'fy_device_id_worker' } },
+    ]);
+  });
   test('writes the edited text against the etag read, and answers what the daemon decided', async () => {
     const { client, calls } = recordingClient(() => ({ outcome: 'pending' }));
     const current = { status: STATUS, text: YAML, etag: 'e1', waiting: [] } as unknown as Parameters<
