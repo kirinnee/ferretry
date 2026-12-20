@@ -18,7 +18,9 @@ const SECOND_LOOK_KINDS: ReadonlySet<WardenAnomalyKind> = new Set<WardenAnomalyK
   'sus_thinking',
 ]);
 
-const keyOf = (anomaly: Pick<WardenAnomaly, 'sessionId' | 'kind'>): string => `${anomaly.sessionId}|${anomaly.kind}`;
+/** One episode: the ferret, the kind, and what the detector says the episode is about (the stuck command, the stalled turn). */
+const keyOf = (anomaly: Pick<WardenAnomaly, 'sessionId' | 'kind' | 'subject'>): string =>
+  `${anomaly.sessionId}|${anomaly.kind}|${anomaly.subject ?? ''}`;
 
 /** What one sweep's second look decided. */
 export interface SecondLook {

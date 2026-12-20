@@ -3518,6 +3518,9 @@ export class WardenSweepService {
     const looked = secondLook(flagged, sweep.state.susSeen);
     const anomalies = looked.confirmed;
     const verdicts = await this.ports.verdicts.recent();
+    // What this sweep saw is remembered whether or not the reports could be read: a sighting stands on its own.
+    if (JSON.stringify(looked.seen) !== JSON.stringify(sweep.state.susSeen ?? []))
+      await this.ports.state.write({ ...sweep.state, susSeen: looked.seen });
     if (verdicts === undefined) {
       // Blind, and said out loud. Reconciling from a partial verdict list would
       // clear live escalations on the strength of reports nobody could read.

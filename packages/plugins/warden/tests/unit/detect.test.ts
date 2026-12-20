@@ -502,10 +502,11 @@ describe('fleet anomaly detection', () => {
       subprocessSince: ago(30),
       lastTranscriptAt: ago(40),
     };
+    const fifteenMinutes = { ...wedged, subprocessSince: ago(15), lastTranscriptAt: ago(25) };
 
     // Act
     const stuck = detectAnomalies([view('s1', wedged)], NOW, options);
-    const working = detectAnomalies([view('s1', { ...wedged, lastActiveWorkAt: ago(0.1) })], NOW, options);
+    const working = detectAnomalies([view('s1', { ...fifteenMinutes, lastActiveWorkAt: ago(0.1) })], NOW, options);
     const loaded = detectAnomalies([view('s1', wedged)], NOW, { ...options, loadFactor: 3 });
 
     // Assert

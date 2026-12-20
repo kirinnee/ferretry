@@ -384,6 +384,7 @@ export const LivenessLedgerSchema = z.strictObject({
   lastPaneChangeAt: InstantSchema.optional(),
   lastMeaningfulPaneAt: InstantSchema.optional(),
   lastActiveWorkAt: InstantSchema.optional(),
+  lastBackgroundFooterAt: InstantSchema.optional(),
   subprocessSince: InstantSchema.optional(),
   subprocessKey: z.string().min(1).optional(),
 });

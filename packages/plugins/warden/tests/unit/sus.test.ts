@@ -359,7 +359,70 @@ describe('a ferret that is plainly working is not stuck in a command', () => {
 
   it('should not flag it while its pane shows the working indicator now ("esc to interrupt")', () => {
     // Act / Assert
-    should(susFindings({ ...wedged, lastActiveWorkAt: ago(20) }, NOW, stuck)).be.empty();
+    const fifteenMinutes: WardenLivenessLedger = { ...wedged, subprocessSince: ago(900), lastTranscriptAt: ago(1_000) };
+    should(susFindings({ ...fifteenMinutes, lastActiveWorkAt: ago(20) }, NOW, stuck)).be.empty();
+  });
+
+  it('should flag a command under an unchanged working screen once the extended quiet limit passes — never for ever', () => {
+    // Arrange: the same screen over the same live child, its indicator repainted on every tick
+    const frozenSpinner = (quietSeconds: number): WardenLivenessLedger => ({
+      lastSubprocessAt: ago(5),
+      lastActiveWorkAt: ago(5),
+      subprocessSince: ago(quietSeconds),
+      lastTranscriptAt: ago(quietSeconds + 100),
+      lastMeaningfulPaneAt: ago(quietSeconds + 50),
+    });
+
+    // Act / Assert: waited out past the usual ten minutes, flagged at twice that
+    should(susFindings(frozenSpinner(1_000), NOW, stuck)).be.empty();
+    should(susFindings(frozenSpinner(1_250), NOW, stuck).map(finding => finding.kind)).eql(['sus_subprocess']);
+    // The wait is capped at an hour, however long the usual threshold is
+    should(susFindings(frozenSpinner(3_700), NOW, { ...stuck, susSubprocessSeconds: 3_000 }).map(f => f.kind)).eql([
+      'sus_subprocess',
+    ]);
+    should(susFindings(frozenSpinner(3_500), NOW, { ...stuck, susSubprocessSeconds: 3_000 })).be.empty();
+    // A limit longer than the cap is never shortened
+    should(susFindings(frozenSpinner(4_000), NOW, { ...stuck, susSubprocessSeconds: 5_000 })).be.empty();
+  });
+
+  it('should not flag idle background terminals in the Codex footer after the turn ended, however long they run', () => {
+    // Arrange
+    const idle: WardenLivenessLedger = {
+      lastSubprocessAt: ago(5),
+      lastBackgroundFooterAt: ago(5),
+      subprocessSince: ago(7_200),
+      lastTranscriptAt: ago(7_300),
+      lastMeaningfulPaneAt: ago(7_300),
+    };
+
+    // Act / Assert
+    should(susFindings(idle, NOW, { ...stuck, turnState: 'your-turn' })).be.empty();
+    // Mid-turn the footer is no proof the command is at rest: it can be the one awaited
+    should(susFindings(idle, NOW, { ...stuck, turnState: 'working' }).map(finding => finding.kind)).eql([
+      'sus_subprocess',
+    ]);
+    // A footer last seen long ago says nothing about now
+    should(
+      susFindings({ ...idle, lastBackgroundFooterAt: ago(500) }, NOW, { ...stuck, turnState: 'your-turn' }).map(
+        finding => finding.kind,
+      ),
+    ).eql(['sus_subprocess']);
+  });
+
+  it('should wait longer on a command left running after the turn ended than on one the turn awaits', () => {
+    // Arrange: ten and a half minutes of quiet
+    const left: WardenLivenessLedger = {
+      lastSubprocessAt: ago(5),
+      subprocessSince: ago(660),
+      lastTranscriptAt: ago(700),
+      lastMeaningfulPaneAt: ago(650),
+    };
+
+    // Act / Assert
+    should(susFindings(left, NOW, { ...stuck, turnState: 'working' }).map(finding => finding.kind)).eql([
+      'sus_subprocess',
+    ]);
+    should(susFindings(left, NOW, { ...stuck, turnState: 'your-turn' })).be.empty();
   });
 
   it('should flag it once the indicator has been gone for more than two ticks, or was never seen', () => {

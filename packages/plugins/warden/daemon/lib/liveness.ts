@@ -21,7 +21,7 @@
  */
 
 import type { LivenessSample as PaneLivenessSample } from '@ferretry/plugin-terminals/contract';
-import { paneShowsActiveWork } from './pane-text.ts';
+import { paneShowsActiveWork, paneShowsBackgroundTerminals } from './pane-text.ts';
 import { ledgerAges } from './sus.ts';
 import { instantMs, isoFromMs } from './time.ts';
 import type { WardenLivenessLedger, WardenSessionState } from './types.ts';
@@ -200,6 +200,7 @@ export function foldLivenessSample(
     ...(changed(base.paneHash, sample.paneHash) ? { lastPaneChangeAt: at } : {}),
     ...(changed(base.meaningfulPaneKey, meaningfulPaneKey) ? { lastMeaningfulPaneAt: at } : {}),
     ...(sample.pane !== undefined && paneShowsActiveWork(sample.pane) ? { lastActiveWorkAt: at } : {}),
+    ...(sample.pane !== undefined && paneShowsBackgroundTerminals(sample.pane) ? { lastBackgroundFooterAt: at } : {}),
     ...(elapsedAdvanced || tokensAdvanced ? { lastCounterAdvanceAt: at } : {}),
     ...(tokensAdvanced ? { lastTokenAdvanceAt: at } : {}),
     ...(sample.subprocessAlive === true
@@ -384,6 +385,7 @@ export function withLivenessLedger(
     lastPaneAt: later(state.lastPaneAt, ledger.lastPaneChangeAt),
     lastMeaningfulPaneAt: ledger.lastMeaningfulPaneAt,
     lastActiveWorkAt: later(state.lastActiveWorkAt, ledger.lastActiveWorkAt),
+    lastBackgroundFooterAt: later(state.lastBackgroundFooterAt, ledger.lastBackgroundFooterAt),
     frameQuietSince: ledger.lastMeaningfulPaneAt,
     subprocessSince: ledger.subprocessSince,
     subprocessKey: ledger.subprocessKey,

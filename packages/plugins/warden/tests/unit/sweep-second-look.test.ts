@@ -13,7 +13,14 @@ const iso = (ms: number): string => new Date(ms).toISOString();
 const layers = enabled({ layers: { jev: true, llm: false } });
 
 /** A ferret whose one command has run 20 minutes with nothing moving. */
-const stuck = (extra: { readonly lastActiveWorkAt?: string } = {}) =>
+const stuck = (
+  extra: {
+    readonly lastActiveWorkAt?: string;
+    readonly lastBackgroundFooterAt?: string;
+    readonly turnState?: 'working' | 'your-turn';
+  } = {},
+  minutes = 20,
+) =>
   session({
     id: 's1',
     status: 'running',
@@ -22,7 +29,7 @@ const stuck = (extra: { readonly lastActiveWorkAt?: string } = {}) =>
       turnState: 'working',
       startedAt: iso(NOW - 86_400_000),
       lastSubprocessAt: iso(NOW - 5_000),
-      subprocessSince: iso(NOW - 20 * MINUTE),
+      subprocessSince: iso(NOW - minutes * MINUTE),
       subprocessKey: 'pid:40',
       ...extra,
     },
@@ -43,9 +50,9 @@ describe('a stuck-command flag and the owner’s agenda', () => {
 
     // Assert
     should(afterFirst).equal(0);
-    should(seenFirst).eql(['s1|sus_subprocess']);
+    should(seenFirst).eql(['s1|sus_subprocess|cmd:pid:40']);
     should(subject.raises.length).be.above(0);
-    should(subject.state().susSeen).eql(['s1|sus_subprocess']);
+    should(subject.state().susSeen).eql(['s1|sus_subprocess|cmd:pid:40']);
   });
 
   it('should never tell the owner of a flag that was gone by the next sweep, and forget it', async () => {
@@ -61,14 +68,14 @@ describe('a stuck-command flag and the owner’s agenda', () => {
 
     // Assert: seen once again, not yet twice in a row
     should(subject.raises).be.empty();
-    should(subject.state().susSeen).eql(['s1|sus_subprocess']);
+    should(subject.state().susSeen).eql(['s1|sus_subprocess|cmd:pid:40']);
   });
 
   it('should not flag a ferret whose pane shows the working indicator, and so tell nobody', async () => {
     // Arrange
     const subject = harness({
       config: layers,
-      fleet: [stuck({ lastActiveWorkAt: iso(NOW - 5_000) })],
+      fleet: [stuck({ lastActiveWorkAt: iso(NOW - 5_000) }, 15)],
       guard: unsure,
     });
 
@@ -94,5 +101,110 @@ describe('a stuck-command flag and the owner’s agenda', () => {
 
     // Assert
     should(subject.raises).have.length(1);
+  });
+
+  it('should remember a sighting even when the reports cannot be read, so the next sweep confirms it', async () => {
+    // Arrange: A sees it, B cannot read the reports, C sees it again
+    let readable = true;
+    const subject = harness({
+      config: layers,
+      fleet: [stuck()],
+      guard: unsure,
+      verdicts: async () => (readable ? [] : undefined),
+    });
+    await subject.service.run({ force: false });
+    readable = false;
+
+    // Act
+    await subject.service.run({ force: false });
+    const afterBlind = subject.state().susSeen;
+    readable = true;
+    await subject.service.run({ force: false });
+
+    // Assert: it stood on A and on B, so C tells the owner
+    should(afterBlind).eql(['s1|sus_subprocess|cmd:pid:40']);
+    should(subject.raises.length).be.above(0);
+  });
+
+  it('should not let a blind sweep confirm a flag that was gone before it', async () => {
+    // Arrange: A sees it, B (blind) does not see it any more, C sees it again
+    const subject = harness({ config: layers, fleet: [stuck()], guard: unsure, verdicts: async () => undefined });
+    await subject.service.run({ force: false });
+    subject.setFleet([session({ id: 's1', status: 'running', state: { turn: 4, turnState: 'working' } })]);
+    await subject.service.run({ force: false });
+    subject.setFleet([stuck()]);
+
+    // Act
+    await subject.service.run({ force: false });
+
+    // Assert
+    should(subject.state().susSeen).eql(['s1|sus_subprocess|cmd:pid:40']);
+    should(subject.raises).be.empty();
+  });
+
+  it('should keep the first sighting across a daemon restart: a fresh service over the stored state confirms it', async () => {
+    // Arrange
+    const first = harness({ config: layers, fleet: [stuck()], guard: unsure });
+    await first.service.run({ force: false });
+    const restarted = harness({ config: layers, fleet: [stuck()], guard: unsure, state: first.state() });
+
+    // Act
+    await restarted.service.run({ force: false });
+
+    // Assert
+    should(first.raises).be.empty();
+    should(restarted.raises.length).be.above(0);
+  });
+
+  it('should treat a different command of the same ferret as a new episode that needs its own second look', async () => {
+    // Arrange: the sweep before saw another command stuck
+    const subject = harness({
+      config: layers,
+      fleet: [stuck()],
+      guard: unsure,
+      state: { susSeen: ['s1|sus_subprocess|cmd:pid:99'] },
+    });
+
+    // Act
+    await subject.service.run({ force: false });
+
+    // Assert
+    should(subject.raises).be.empty();
+    should(subject.state().susSeen).eql(['s1|sus_subprocess|cmd:pid:40']);
+  });
+
+  it('should flag a command under an unchanged working screen after the extended limit, and tell the owner on the sweep after', async () => {
+    // Arrange: 25 minutes of the same screen over the same child, the indicator still painted
+    const subject = harness({
+      config: layers,
+      fleet: [stuck({ lastActiveWorkAt: iso(NOW - 5_000) }, 25)],
+      guard: unsure,
+    });
+
+    // Act
+    await subject.service.run({ force: false });
+    const first = subject.raises.length;
+    await subject.service.run({ force: false });
+
+    // Assert
+    should(first).equal(0);
+    should(subject.raises.length).be.above(0);
+  });
+
+  it('should tell nobody of idle background terminals in the Codex footer after the turn, hours long', async () => {
+    // Arrange
+    const subject = harness({
+      config: layers,
+      fleet: [stuck({ lastBackgroundFooterAt: iso(NOW - 5_000), turnState: 'your-turn' }, 240)],
+      guard: unsure,
+    });
+
+    // Act
+    await subject.service.run({ force: false });
+    await subject.service.run({ force: false });
+
+    // Assert
+    should(subject.raises).be.empty();
+    should(subject.state().susSeen ?? []).eql([]);
   });
 });

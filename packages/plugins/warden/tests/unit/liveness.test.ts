@@ -284,6 +284,28 @@ describe('laying the ledger over a ferret’s state', () => {
   });
 });
 
+describe('the pane footer naming background terminals', () => {
+  it('should stamp a look whose footer says background terminals run, and carry the later stamp over the state', () => {
+    // Arrange
+    const footer = '❯ \n  gpt-5 · 2 background terminals running';
+
+    // Act
+    const seen = foldLivenessSample(undefined, { pane: footer }, 1, NOW);
+    const none = foldLivenessSample(seen, { pane: 'Done.\n❯ ' }, 1, NOW + 30_000);
+
+    // Assert
+    should(seen.ledger.lastBackgroundFooterAt).equal(at(0));
+    should(none.ledger.lastBackgroundFooterAt).equal(at(0));
+    should(withLivenessLedger({ status: 'running' }, { lastBackgroundFooterAt: at(-1) }).lastBackgroundFooterAt).equal(
+      at(-1),
+    );
+    should(
+      withLivenessLedger({ status: 'running', lastBackgroundFooterAt: at(-1) }, { lastBackgroundFooterAt: at(-9) })
+        .lastBackgroundFooterAt,
+    ).equal(at(-1));
+  });
+});
+
 describe('the pane showing the harness at work', () => {
   it('should stamp every look at a pane that shows "esc to interrupt", and no look at one that does not', () => {
     // Arrange

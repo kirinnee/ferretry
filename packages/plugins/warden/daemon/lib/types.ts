@@ -64,6 +64,8 @@ export interface WardenLivenessLedger {
   readonly lastMeaningfulPaneAt?: string;
   /** The pane showed the harness's working indicator ("esc to interrupt", a spinner clock): it was working when last looked at. */
   readonly lastActiveWorkAt?: string;
+  /** The pane footer said background terminals run (Codex): shells kept for the session, not a command awaited. */
+  readonly lastBackgroundFooterAt?: string;
   /** Start of the current continuous subprocess episode. */
   readonly subprocessSince?: string;
   /** Which tool command the current episode is — a different one is a different episode. */
@@ -133,6 +135,8 @@ export interface WardenSessionState {
   readonly lastMeaningfulPaneAt?: string;
   /** The pane showed the harness's working indicator when the monitor last looked. */
   readonly lastActiveWorkAt?: string;
+  /** The pane footer said background terminals run when the monitor last looked. */
+  readonly lastBackgroundFooterAt?: string;
   /**
    * Since when the pane's frame has not changed (B187): the monitor's last meaningful screen change. Read with
    * `turnState: 'working'` it says a turn that never ends; absent when no monitor has looked.
@@ -164,6 +168,7 @@ export function livenessLedgerOf(state: WardenSessionState): WardenLivenessLedge
     lastPaneChangeAt: state.lastPaneAt,
     lastMeaningfulPaneAt: state.lastMeaningfulPaneAt,
     lastActiveWorkAt: state.lastActiveWorkAt,
+    lastBackgroundFooterAt: state.lastBackgroundFooterAt,
     subprocessSince: state.subprocessSince,
     subprocessKey: state.subprocessKey,
   };

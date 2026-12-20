@@ -35,6 +35,11 @@ export interface HostLoad {
   readonly cores: number;
 }
 
+/** A command under a visibly working pane, or left running after the turn ended, is waited out this many times longer ... */
+const EXTENDED_QUIET_FACTOR = 2;
+/** ... but never past this: a command that quiet for an hour with the same screen is hung, whatever the pane still says. */
+const EXTENDED_QUIET_CAP_SECONDS = 3_600;
+
 /** The most a loaded host stretches a threshold: past four times, a wedge is waited out by the other checks. */
 export const MAX_LOAD_FACTOR = 4;
 
@@ -145,6 +150,16 @@ export function susFindings(ledger: WardenLivenessLedger, nowMs: number, options
   // The harness says it is working right now ("esc to interrupt", its clock): a command it is waiting on is not a wedge to flag.
   const workedAt = instantMs(ledger.lastActiveWorkAt);
   const showsWork = workedAt !== undefined && nowMs - workedAt <= activeWithin * 1_000;
+  // Codex's footer: background terminals it keeps for the session. After the turn ended they are shells at rest, not a command awaited.
+  const footerAt = instantMs(ledger.lastBackgroundFooterAt);
+  const backgroundAtRest =
+    options.turnState === 'your-turn' && footerAt !== undefined && nowMs - footerAt <= activeWithin * 1_000;
+  // BOUNDED, NEVER FOR EVER: a visibly working command, or one left running after the turn, is waited out longer, up to a cap. The same
+  // screen over the same live child for that long is a hung tool, whatever indicator the pane still paints.
+  const patient = showsWork || options.turnState === 'your-turn';
+  const quietLimit = patient
+    ? Math.max(subprocessSeconds, Math.min(EXTENDED_QUIET_FACTOR * subprocessSeconds, EXTENDED_QUIET_CAP_SECONDS))
+    : subprocessSeconds;
 
   const thinkingNow = ages.counterAdvance <= activeWithin;
   const tokensClimbing = ages.tokenAdvance <= activeWithin;
@@ -160,13 +175,13 @@ export function susFindings(ledger: WardenLivenessLedger, nowMs: number, options
     });
   }
 
-  if (commandRunningNow && !showsWork) {
+  if (commandRunningNow && !backgroundAtRest) {
     const forSeconds = Math.floor(Math.max(0, nowMs - episodeStart) / 1_000);
     // Quiet is measured from the episode's start at the earliest: what moved before the command began
     // says nothing about whether the command is stuck.
     const episodeAge = forSeconds;
     const quietSeconds = Math.min(ages.transcript, ages.tokenAdvance, ages.meaningfulPane, episodeAge);
-    if (forSeconds >= subprocessSeconds && quietSeconds >= subprocessSeconds) {
+    if (forSeconds >= quietLimit && quietSeconds >= quietLimit) {
       const background = options.turnState === 'your-turn' ? ' after its turn ended' : '';
       findings.push({
         kind: 'sus_subprocess',
