@@ -4,14 +4,16 @@
    Phone: an overlay over the page, opened by the menu button. Token-driven; sizes multiply by `--fy-text-scale`.
    ============================================================================ */
 .fy-drawer {
+  /* The side margin the list, Find and the dock share: one small step, not a gutter (owner, 19 Dec: "I don't like that they use so much space"). */
+  --drawer-pad-x: var(--gap-xs);
   display: flex;
   flex: none;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--gap-sm);
   box-sizing: border-box;
   width: var(--fy-w-drawer, calc(var(--fy-text-scale, 1) * 280px));
   min-height: 0;
-  padding: 8px;
+  padding: var(--gap-sm) var(--drawer-pad-x);
   overflow-y: auto;
   background: var(--bar-bg);
   color: var(--chrome-fg);
@@ -33,8 +35,8 @@
   /* Opaque: the bar colour is translucent, and the page must not show through the overlay. */
   background: var(--surface);
   /* The test-instance banner is fixed at the very top and paints above the drawer, so the drawer starts below it (the search bar was under it). */
-  padding-top: calc(var(--inset-top, 0px) + var(--try-banner-h, 0px) + 8px);
-  padding-bottom: calc(var(--safe-bottom, 0px) + 8px);
+  padding-top: calc(var(--inset-top, 0px) + var(--try-banner-h, 0px) + var(--gap-sm));
+  padding-bottom: calc(var(--safe-bottom, 0px) + var(--gap-sm));
   border-right: var(--border-width) solid var(--border-strong, var(--border));
 }
 .fy-drawer-scrim {
@@ -65,10 +67,14 @@
   flex-direction: column;
   gap: 8px;
 }
+/* Find is one slim field: the control height of the style, not the phone's 44px floor (the bar is the width of the drawer, a
+   finger cannot miss it). */
 .fy-drawer .fy-search {
   flex: 1;
   min-width: 0;
   max-width: none;
+  min-height: var(--control-h-desktop);
+  padding-inline: var(--gap-md);
 }
 .fy-drawer__find--rail {
   flex: none;
@@ -80,8 +86,8 @@
   display: grid;
   flex: none;
   place-items: center;
-  width: 36px;
-  min-height: var(--control-h);
+  width: var(--control-h-desktop);
+  min-height: var(--control-h-desktop);
   padding: 0;
   border: 0;
   border-radius: var(--radius-input);
@@ -91,12 +97,6 @@
 .fy-drawer__toggle:hover {
   background: var(--nav-hover, var(--surface-2));
   color: var(--fg);
-}
-@media (max-width: 767.98px) {
-  .fy-drawer__toggle {
-    width: 44px;
-    min-height: 44px;
-  }
 }
 
 /* The machine item: a quiet name with a status dot (the rail keeps the dot alone). */
@@ -194,9 +194,18 @@
   flex: 1;
   flex-direction: column;
   min-height: 0;
-  padding-top: 8px;
+  padding-top: var(--gap-xs);
   border-top: var(--border-width) solid var(--border);
+  /* Any other left-side view (a screen, a panel stack) scrolls in its own slot, as it always did. */
   overflow-y: auto;
+}
+/* ONLY the ferret list pins its footer: it scrolls inside its own column (ferret-list.css) so "New ferret" stays under the rows.
+   The slot keeps the room that column needs (Mine / All / Agents, a row or two, the footer), so a short drawer (a landscape
+   phone, a bottom inset, four places in the dock) is taller than its window and the DRAWER scrolls to the whole footer, never
+   clips it. */
+.fy-drawer__list[data-holds='ferret-list'] {
+  overflow: hidden;
+  min-height: calc(var(--fy-text-scale, 1) * 11rem);
 }
 
 /* The shortcut hint has a box of its own size, so the mono font arriving a moment later never moves it (no layout shift). */
@@ -287,12 +296,12 @@
   margin-left: 0;
 }
 /* A finger needs a 44px cell (design-system.css floors every link under a coarse pointer). The icons STAY ONE ROW: a fifth place
-   wrapped onto a second row at 390px when this was a grid of four. The row runs to the drawer's edges (its 8px side padding is
+   wrapped onto a second row at 390px when this was a grid of four. The row runs to the drawer's edges (its side padding is
    given back, and there is no gap), so five places are 56px cells and even seven stay 44px or more in a 320px drawer. */
 @media (max-width: 767.98px), (pointer: coarse) {
   .fy-nav--dock-icons {
     gap: 0;
-    margin-inline: -8px;
+    margin-inline: calc(-1 * var(--drawer-pad-x));
   }
   .fy-nav--dock-icons .fy-nav__item {
     min-height: 44px;

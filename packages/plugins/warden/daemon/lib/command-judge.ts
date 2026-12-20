@@ -1,7 +1,7 @@
 /**
  * COMMAND JUDGE: the fixed rules that decide whether a command prompt is SAFE to answer Yes, and, when it is not, why
- * and what the ferret is told. The first of three deciders (fixed rules, then a decision API, then the smart model;
- * design: how-it-works "Who decides"); this slice is the rules only.
+ * and what the ferret is told. The first decider (fixed rules, then a decision API that can only refuse;
+ * design: how-it-works "Who decides"); this file is the rules only.
  *
  * ═══ THE RULE ═══
  *
@@ -132,7 +132,3 @@ export function judgeCommand(
   if (detail !== undefined) return refused(allowed ? 'described' : refusalKindOf(text));
   return allowed ? { safe: true } : refused(refusalKindOf(text));
 }
-
-/** A verdict from any decider, held to the same rule: no Yes without a transcript command. */
-export const requireTrusted = (judgement: CommandJudgement, provenance: CommandProvenance): CommandJudgement =>
-  judgement.safe && provenance !== 'transcript' ? refused('untrusted') : judgement;

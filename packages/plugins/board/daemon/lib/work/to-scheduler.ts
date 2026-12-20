@@ -36,6 +36,7 @@ import {
 } from '../../../contract/index.ts';
 import { dependencyStatus, type BoardIndex, type LaneSets } from '../board/graph.ts';
 import { isFinished } from './finished.ts';
+import { isOrderedKind } from './holder-action.ts';
 import type { Holding } from './occupancy.ts';
 import { freedEventOf } from './open.ts';
 import { effectiveTopicOf } from './view-facts.ts';
@@ -70,6 +71,17 @@ export interface PlanFacts {
    * they were not there: they neither reserve a slot nor name a victim. Absent is none.
    */
   readonly keep?: ReadonlySet<string>;
+  /**
+   * How many ferrets a task's ACTIVE run holds or will launch in all (its helper, its builder or fixer and its reviewers), for the
+   * tasks a taker knows a run of. The plan keeps every one of them that is not live yet reserved until the run ends, by RUN: whoever holds
+   * the task and whether it has children. Absent: no run.
+   */
+  readonly startFerrets?: ReadonlyMap<string, number>;
+  /**
+   * Whether a dispatcher acts on this plan (see the planner's `dispatching`): the plan then pauses nothing and a make or watch task
+   * nobody holds waits, taking no place. Absent: a plain reading.
+   */
+  readonly dispatching?: boolean;
   /** The open ask of a task, by task id: what a decision block waits on. */
   readonly asks: ReadonlyMap<string, string>;
   readonly work: WorkConfig;
@@ -193,8 +205,28 @@ const blocksOf = (
   return [...dependencies, ...world];
 };
 
+/**
+ * What the ferrets running NOW are held at against a spend limit. Usage prices a session only once it has stopped (one row per
+ * stopped ferret), so what a running ferret has spent today is in nobody's figure: each distinct live ferret of the scope is
+ * counted at `minCostUsd` until it stops and Usage prices it. It is the safe direction (a limit stops starting sooner, never later)
+ * and it is read only where a limit applies. The sum stays within the one bound every money figure keeps.
+ */
+const liveMicros = (rows: readonly Holding[], work: WorkConfig): number =>
+  Math.min(new Set(rows.map(row => row.ferret)).size * toMicros(work.minCostUsd), MAX_MICROS);
+
+/**
+ * What the live ferrets of a scope add to the spend figure: held at `minCostUsd` each, but ONLY in a plan a dispatcher acts on. A plan with
+ * dispatch off is the plain reading of before dispatch existed: the recorded spend alone.
+ */
+const liveCost = (facts: PlanFacts, rows: readonly Holding[]): number =>
+  facts.dispatching === true ? liveMicros(rows, facts.work) : 0;
+
 const hasLimit = (work: WorkConfig, project: string): boolean =>
   projectUsdPerDay(work, project) !== undefined || work.capacity.machine.usdPerDay !== undefined;
+
+/** The words a make or watch task nobody holds waits with: nothing here can start its rounds or timer yet. */
+const WAITS_ON_LEAD =
+  'its rounds or timer are the lead’s own: nothing starts it here yet, so it takes no place and the tasks behind it go on';
 
 /**
  * The scheduler's input for these tasks, parsed once here. A refusal names what is wrong (a duplicate id, a running id
@@ -209,6 +241,8 @@ export const toScheduleInput = (tasks: readonly Task[], facts: PlanFacts): Resul
     workTasks.flatMap(task => (task.parent !== null && index.isLocal(task.parent) ? [task.parent.id] : [])),
   );
   const running: { card: TaskId; as: 'helper' | 'lead'; ferret: string }[] = [];
+  // The ACTIVE make runs, by RUN: the ferrets a run has not launched yet are its weight less its ferrets that are live.
+  const rounds: { card: TaskId; pending: number }[] = [];
   // A holding is placed in the project it works in (the round runner's, else its task's). Its task is a card when the board shows
   // that task in that project; otherwise (closed, archived, unmarked) the ferret still holds its slot there, as a stand-in card.
   const projectOf = new Map(workTasks.map(task => [task.id, task.projectId]));
@@ -228,6 +262,9 @@ export const toScheduleInput = (tasks: readonly Task[], facts: PlanFacts): Resul
     // worker (a helper, weight one) on a leaf or a parent alike; only an assignee of a parent is a lead that may lend its slot.
     for (const holder of holders)
       running.push({ card: task.id, as: leaf || holder.round ? 'helper' : 'lead', ferret: holder.ferret });
+    // A run's reservation is keyed by the RUN: what it has not launched yet, whoever holds its task and whatever its shape.
+    const weight = facts.startFerrets?.get(task.id);
+    if (weight !== undefined) rounds.push({ card: task.id, pending: Math.max(0, weight - holders.length) });
     const topic = effectiveTopicOf(task, index);
     return {
       id: task.id,
@@ -243,6 +280,10 @@ export const toScheduleInput = (tasks: readonly Task[], facts: PlanFacts): Resul
       deadline: deadlineOf(task),
       blocks: blocksOf(task, facts, closed),
       createdAt: task.createdAt,
+      // A make or watch task nobody holds that is to be started by a helper: nothing here can act on that until the wave starter.
+      ...(facts.dispatching === true && leaf && holders.length === 0 && isOrderedKind(task.work.kind)
+        ? { waits: WAITS_ON_LEAD }
+        : {}),
       ...(hasLimit(work, task.projectId) && !closed.has(task.projectId)
         ? { costMicros: toMicros(work.minCostUsd) }
         : {}),
@@ -277,7 +318,15 @@ export const toScheduleInput = (tasks: readonly Task[], facts: PlanFacts): Resul
             maxRunning: projectMaxRunning(work, project),
             ...(limit === undefined
               ? {}
-              : { usdPerDayMicros: toMicros(limit), spentMicrosToday: facts.spent.byProjectMicros.get(project) ?? 0 }),
+              : {
+                  usdPerDayMicros: toMicros(limit),
+                  spentMicrosToday:
+                    (facts.spent.byProjectMicros.get(project) ?? 0) +
+                    liveCost(
+                      facts,
+                      facts.holdings.filter(row => row.project === project),
+                    ),
+                }),
           },
         ];
       }),
@@ -288,10 +337,13 @@ export const toScheduleInput = (tasks: readonly Task[], facts: PlanFacts): Resul
         ? {}
         : {
             usdPerDayMicros: toMicros(work.capacity.machine.usdPerDay),
-            spentMicrosToday: facts.spent.machineMicros ?? 0,
+            spentMicrosToday: (facts.spent.machineMicros ?? 0) + liveCost(facts, facts.holdings),
           }),
     },
     running,
+    rounds,
+    // Emergency preemption is the follow-up E6p: the plan the board applies pauses nothing, so no start counts on a place a pause would free.
+    ...(facts.dispatching === true ? { preemption: false } : {}),
     notPreemptible: [...cards, ...standIns].filter(card => closed.has(card.project)).map(card => card.id),
   });
 };

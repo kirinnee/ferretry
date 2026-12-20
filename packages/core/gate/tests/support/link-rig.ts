@@ -46,6 +46,8 @@ export interface Rig {
 export async function makeRig(
   mode: SessionMode,
   admit: (open: import('@ferretry/kernel/contract').LinkOpen) => Promise<boolean>,
+  /** The dispatch under test, when it is not the library's plain `createLinkDispatch` (the kernel's per-link bus). */
+  dispatch?: LinkDispatch,
 ): Promise<Rig> {
   const pair = (await crypto.subtle.generateKey({ name: 'Ed25519' }, true, [
     'sign',
@@ -54,7 +56,7 @@ export async function makeRig(
   const identity = await crypto_.importDaemonIdentity(pem(await crypto.subtle.exportKey('pkcs8', pair.privateKey)));
   const clock = fixedClock();
   const accepted: link.AcceptedLink[] = [];
-  const links: LinkDispatch = link.createLinkDispatch({ admit, attach: next => accepted.push(next) });
+  const links: LinkDispatch = dispatch ?? link.createLinkDispatch({ admit, attach: next => accepted.push(next) });
   const layer = session.createSessionLayer({
     crypto: crypto_,
     identity: { ...identity, sign: session.signingKey(crypto_, identity).sign },
