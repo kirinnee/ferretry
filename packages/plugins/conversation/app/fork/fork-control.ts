@@ -28,15 +28,15 @@ export const prefetchForkDialog = (): void => {
 };
 
 /**
- * The fork dialog, fetched on first use. A failed fetch draws a small "could not load" line with Reload and Dismiss where the
+ * The fork dialog, fetched on first use. A failed fetch draws a small "could not load" row with Reload and Dismiss in that ferret's chat (above the composer) where the
  * form would have been, so the chat it was opened over stays.
  */
 export const LazyForkDialog = lazyPiece<ForkDialogProps>(
   () => loadForkDialog().then(module => ({ default: module.ForkDialog })),
   {
     dismiss: props => props.onClose,
-    // A dialog: its failure is a card on the screen, wherever the dialog was mounted (the Actions row draws it on the page).
-    dock: 'screen',
+    // A dialog: wherever it was opened from, its failure is a row in that ferret's chat above the composer (`LazyNoticeHost`).
+    notice: props => props.ferret,
     what: 'the fork form',
   },
 );

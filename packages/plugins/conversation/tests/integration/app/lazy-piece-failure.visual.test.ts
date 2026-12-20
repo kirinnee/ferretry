@@ -1,11 +1,14 @@
 /**
- * A FAILED LAZY PIECE NEVER COSTS THE READER THE COMPOSER, in a real browser (`fixtures/lazy-piece-failure-scene.tsx`): the
- * REAL `Composer` beside a screen-docked piece whose chunk fails to load.
+ * A FORK FORM THAT FAILS TO LOAD COSTS THE READER NO CONTROL, in a real browser (`fixtures/lazy-piece-failure-scene.tsx`): a
+ * chat page's header (Back, Search, Options), its log, and the REAL `Composer` under the REAL notice row, with the real
+ * `LazyForkDialog` whose chunk always fails. The row is opened the way a person does: Options → Actions → Fork.
  *
- *  - the failure card clears the composer: at a phone (390) and a desktop (1280) the editor and Send are what a pointer reaches
- *    at their centres (`elementFromPoint`), and the card does not overlap the composer at all;
- *  - Reload keeps what was typed: words typed and Reload clicked inside the 400 ms before the local draft save come back
- *    whole after the real page reload, even though the shared draft has no stream to keep them;
+ *  - the failure line stands in the chat's flow above the composer and shares no pixel with ANY interactive control on the
+ *    page (every button, field and link is measured against it), at a phone (390 × 844) and a desktop (1280 × 713);
+ *  - `elementFromPoint` at the centre of Options, every header control, the log's control, the editor and Send reaches that
+ *    very control, with the line up, and the line's own Reload and Dismiss are reachable too;
+ *  - Dismiss takes the line away and the composer keeps its place; Reload keeps what was typed: words typed and Reload
+ *    clicked inside the 400 ms before the local draft save come back whole after the real page reload;
  *  - so does an ordinary reload of the page (pagehide).
  */
 import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
@@ -64,7 +67,16 @@ const WINDOWS = [
 const FIELD = '.fy-composer-input-layer textarea, .fy-composer-input-layer [contenteditable="true"]';
 const CARD = '[data-lazy-piece-failed]';
 
-const open = async (size: (typeof WINDOWS)[number]) => {
+const CONTROLS = {
+  options: '[data-header-control="options"]',
+  back: '[data-header-control="back"]',
+  search: '[data-header-control="search"]',
+  log: '[data-log-control]',
+  editor: FIELD,
+  send: '[data-composer-send]',
+} as const;
+
+const open = async (size: (typeof WINDOWS)[number], failed = true) => {
   const context = await browser.newContext({
     viewport: { width: size.width, height: size.height },
     deviceScaleFactor: size.phone ? 2 : 1,
@@ -78,8 +90,16 @@ const open = async (size: (typeof WINDOWS)[number]) => {
   tab.setDefaultTimeout(8_000);
   await tab.goto(`${origin}/?theme=studio-light${size.phone ? '&compact=1' : ''}`);
   await tab.waitForSelector('[data-composer-send]');
-  await tab.waitForSelector(CARD);
+  if (failed) await openFork(tab);
   return { tab, close: async () => await context.close() };
+};
+
+/** Options → Actions → Fork into a new ferret…, by pointer, as a person does. */
+const openFork = async (tab: Page): Promise<void> => {
+  await tab.locator(CONTROLS.options).click();
+  await tab.locator('[data-menu-actions]').click();
+  await tab.locator('[data-menu-row="fork"]').click();
+  await tab.waitForSelector(CARD);
 };
 
 /** What a pointer reaches at the centre of `query`: the element itself (or inside it), never something laid over it. */
@@ -92,16 +112,23 @@ const reachable = async (tab: Page, query: string): Promise<boolean> =>
     return hit !== null && node.contains(hit);
   }, query);
 
-const overlap = async (tab: Page): Promise<boolean> =>
-  await tab.evaluate(
-    ({ card, form }) => {
-      const a = document.querySelector(card)?.getBoundingClientRect();
-      const b = document.querySelector(form)?.getBoundingClientRect();
-      if (a === undefined || b === undefined) return true;
-      return a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
-    },
-    { card: CARD, form: 'form.fy-composer' },
-  );
+/** Every interactive thing on the page that is not part of the failure line, and whether any shares a pixel with the line. */
+const overlapping = async (tab: Page): Promise<string[]> =>
+  await tab.evaluate(card => {
+    const line = document.querySelector(card)?.getBoundingClientRect();
+    if (line === undefined) return ['no failure line'];
+    const found: string[] = [];
+    const interactive =
+      'button, a[href], input, select, textarea, [contenteditable="true"], [role="button"], [tabindex]';
+    for (const node of document.querySelectorAll(interactive)) {
+      if (node.closest(card) !== null) continue;
+      const box = node.getBoundingClientRect();
+      if (box.width === 0 || box.height === 0) continue;
+      if (line.left < box.right && line.right > box.left && line.top < box.bottom && line.bottom > box.top)
+        found.push(`${node.tagName.toLowerCase()} "${(node.textContent ?? '').trim().slice(0, 30)}"`);
+    }
+    return found;
+  }, CARD);
 
 const fieldText = async (tab: Page): Promise<string> =>
   await tab.evaluate(query => {
@@ -109,35 +136,54 @@ const fieldText = async (tab: Page): Promise<string> =>
     return node instanceof HTMLTextAreaElement ? node.value : (node?.textContent ?? '');
   }, FIELD);
 
-describe('a failed lazy piece beside the real composer', () => {
+describe('a fork form that fails to load, beside the real chat controls', () => {
   for (const size of WINDOWS) {
-    it(`at ${size.name}: the failure card never covers the editor or Send`, async () => {
+    it(`at ${size.name}: the failure line stands in the chat's flow and shares no pixel with any control`, async () => {
       const { tab, close } = await open(size);
       try {
-        expect(await overlap(tab), 'the card and the composer share no pixel').toBe(false);
-        expect(await reachable(tab, FIELD), 'the editor is what a pointer reaches').toBe(true);
-        expect(await reachable(tab, '[data-composer-send]'), 'Send is what a pointer reaches').toBe(true);
+        expect(await overlapping(tab), 'interactive things under the line').toEqual([]);
+        expect(
+          await tab.evaluate(card => document.querySelector(card)?.closest('.fy-chat-input__column') !== null, CARD),
+          'the line is a row in the chat input column',
+        ).toBe(true);
+        for (const [name, query] of Object.entries(CONTROLS))
+          expect(await reachable(tab, query), `${name} is what a pointer reaches`).toBe(true);
         expect(await reachable(tab, `${CARD} button`), 'Reload is what a pointer reaches').toBe(true);
-        const card = await tab.evaluate(
+        const box = await tab.evaluate(
           query => document.querySelector(query)?.getBoundingClientRect().toJSON() as DOMRect,
           CARD,
         );
-        expect(card.top).toBeGreaterThanOrEqual(0);
-        expect(card.left).toBeGreaterThanOrEqual(0);
-        expect(card.right).toBeLessThanOrEqual(size.width);
+        expect(box.top).toBeGreaterThanOrEqual(0);
+        expect(box.left).toBeGreaterThanOrEqual(0);
+        expect(box.right).toBeLessThanOrEqual(size.width);
+        expect(box.bottom).toBeLessThanOrEqual(size.height);
+      } finally {
+        await close();
+      }
+    });
+
+    it(`at ${size.name}: Dismiss takes the line away and every control is still where it was`, async () => {
+      const { tab, close } = await open(size);
+      try {
+        await tab.locator(`${CARD} button`, { hasText: 'Dismiss' }).click();
+        await tab.waitForSelector(CARD, { state: 'detached' });
+        for (const [name, query] of Object.entries(CONTROLS))
+          expect(await reachable(tab, query), `${name} is what a pointer reaches`).toBe(true);
       } finally {
         await close();
       }
     });
 
     it(`at ${size.name}: Reload clicked inside the 400 ms save window brings back every typed word`, async () => {
-      const { tab, close } = await open(size);
+      const { tab, close } = await open(size, false);
       try {
         await tab.locator(FIELD).first().click();
         await tab.keyboard.type('first part saved. ');
         await tab.waitForTimeout(700);
+        await openFork(tab);
+        await tab.locator(FIELD).first().click();
         await tab.keyboard.type('and the newer suffix');
-        // Inside the same 400 ms: the click that reloads the page, from the card's own button.
+        // Inside the same 400 ms: the click that reloads the page, from the line's own button.
         const navigation = tab.waitForNavigation({ waitUntil: 'load' });
         await tab.evaluate(query => document.querySelector<HTMLButtonElement>(query)?.click(), `${CARD} button`);
         await navigation;
@@ -154,7 +200,7 @@ describe('a failed lazy piece beside the real composer', () => {
   }
 
   it('an ordinary reload of the page inside the 400 ms also keeps every typed word', async () => {
-    const { tab, close } = await open(WINDOWS[0]);
+    const { tab, close } = await open(WINDOWS[0], false);
     try {
       await tab.locator(FIELD).first().click();
       await tab.keyboard.type('typed and reloaded at once');
@@ -164,6 +210,46 @@ describe('a failed lazy piece beside the real composer', () => {
         return ((node instanceof HTMLTextAreaElement ? node.value : node?.textContent) ?? '').length > 0;
       }, FIELD);
       expect(await fieldText(tab)).toBe('typed and reloaded at once');
+    } finally {
+      await close();
+    }
+  });
+
+  it('a reload of a box that changed nothing leaves another tab\u2019s newer draft alone', async () => {
+    const { tab, close } = await open(WINDOWS[0], false);
+    try {
+      await tab.locator(FIELD).first().click();
+      await tab.keyboard.type('older words');
+      await tab.waitForTimeout(700);
+      // A second tab of the same ferret saves newer words under the same key, after this box loaded and saved.
+      const newer = 'newer words from the other tab';
+      await tab.evaluate(words => {
+        for (const name of Object.keys(localStorage)) {
+          const store = JSON.parse(localStorage.getItem(name) ?? 'null') as {
+            drafts?: Record<string, { text: string }>;
+          } | null;
+          if (store?.drafts === undefined) continue;
+          for (const entry of Object.values(store.drafts)) entry.text = words;
+          localStorage.setItem(name, JSON.stringify(store));
+        }
+      }, newer);
+      await tab.reload({ waitUntil: 'load' });
+      await tab.waitForSelector('[data-composer-send]');
+      await tab.waitForFunction(query => {
+        const node = document.querySelector<HTMLElement>(query);
+        return ((node instanceof HTMLTextAreaElement ? node.value : node?.textContent) ?? '').length > 0;
+      }, FIELD);
+      await tab.waitForTimeout(700);
+      expect(await fieldText(tab)).toBe(newer);
+      const saved = await tab.evaluate(() =>
+        Object.keys(localStorage).flatMap(name =>
+          Object.values(
+            (JSON.parse(localStorage.getItem(name) ?? 'null') as { drafts?: Record<string, { text: string }> } | null)
+              ?.drafts ?? {},
+          ).map(entry => entry.text),
+        ),
+      );
+      expect(saved).toEqual([newer]);
     } finally {
       await close();
     }

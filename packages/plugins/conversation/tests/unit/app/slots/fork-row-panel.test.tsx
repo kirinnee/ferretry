@@ -36,6 +36,17 @@ const settle = async (): Promise<void> => {
   });
 };
 
+/**
+ * Settles, then keeps waiting (up to 5 s) until `ready` holds: the dialog is a REAL lazy chunk, and how long its first import
+ * takes depends on the rig (a cold module cache under coverage is slower than a fixed number of turns).
+ */
+const settleUntil = async (ready: () => boolean): Promise<void> => {
+  await settle();
+  for (let waited = 0; waited < 5_000 && !ready(); waited += 20) {
+    await interact(() => new Promise<void>(resolve => setTimeout(resolve, 20)));
+  }
+};
+
 const mounted: Mounted[] = [];
 afterEach(async () => {
   for (const view of mounted.splice(0)) await view.unmount();
@@ -90,7 +101,7 @@ describe('Fork into a new ferret… in the Actions menu', () => {
     const view = await mountRow(client, held);
 
     await interact(async () => await held.current()?.run());
-    await settle();
+    await settleUntil(() => view.container.querySelector('.fy-fork-pick__text') !== null);
     expect(client.callsTo(MESSAGES)[0]?.query).toEqual({ tail: '1', limit: '200' });
     const dialog = view.container.querySelector('[data-fork-dialog]');
     expect(dialog).not.toBeNull();
@@ -176,7 +187,7 @@ describe('Fork into a new ferret… in the Actions menu', () => {
       const { view, surface, floating } = await mountInShutMenu(client, held);
 
       await interact(async () => await held.current()?.run());
-      await settle();
+      await settleUntil(() => floating.querySelector('[data-fork-dialog]') !== null);
 
       expect(view.container.querySelector('[data-fork-dialog]')).toBeNull();
       expect(surface.querySelector('[data-fork-dialog]')).toBeNull();

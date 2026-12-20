@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { ensureDom, interact, type Mounted, mount, must } from '@ferretry/app/testing';
 import { useSavedDraft } from '../../../app/composer/use-saved-draft.ts';
 import { daemonConnection, daemonFerretScope } from '../../../app/composer/seam.ts';
+import { LazyNoticeHost } from '../../../app/lazy-notice-host.tsx';
 import { type LazyPiece, lazyPiece, reloadPage } from '../../../app/lazy-piece.tsx';
 
 ensureDom();
@@ -128,35 +129,73 @@ describe('lazyPiece', () => {
     expect(view.container.querySelector('[data-chat]')).not.toBeNull();
   });
 
-  test('docks its line to the screen for a piece that is a dialog, and inline otherwise', async () => {
-    const inline = make();
-    failing(inline, { n: 0 });
-    const docked = make({ dock: 'screen' });
-    failing(docked, { n: 0 });
-    const View = inline;
-    const Dock = docked;
+  test('a piece that names a chat draws its failure in that chat\u2019s notice row, not where it stands', async () => {
+    const piece = make({ notice: () => 'zoe' });
+    failing(piece, { n: 0 });
+    const Piece = piece;
     const view = await mount(
-      <>
-        <View word="a" />
-        <Dock word="b" />
-      </>,
+      <main>
+        <section data-where="piece">
+          <Piece word="a" />
+        </section>
+        <LazyNoticeHost ferret="zoe" />
+        <LazyNoticeHost ferret="someone-else" />
+      </main>,
     );
     mounted.push(view);
     await settle();
 
-    const lines = [...view.container.querySelectorAll<HTMLElement>('[data-lazy-piece-failed]')];
-    expect(lines.map(line => line.dataset.lazyPieceDock)).toEqual(['inline', 'screen']);
-    expect(lines[0]?.className).not.toContain('fixed');
-    expect(lines[1]?.className).toContain('fixed');
+    const row = must(view.container.querySelector('[data-lazy-notices]'), 'the zoe row');
+    const line = must(row.querySelector<HTMLElement>('[data-lazy-piece-failed]'), 'the line in the row');
+    expect(line.dataset.lazyPiecePlace).toBe('notices');
+    expect(line.textContent).toContain('Could not load the word.');
+    expect(view.container.querySelector('[data-where="piece"] [data-lazy-piece-failed]')).toBeNull();
+    expect(view.container.querySelectorAll('[data-lazy-piece-failed]')).toHaveLength(1);
   });
 
-  test('a screen-docked line stands at the TOP of the screen, never on the bottom edge where the composer is', async () => {
-    const docked = make({ dock: 'screen' });
-    failing(docked, { n: 0 });
-    const view = await draw(docked);
-    const line = must(view.container.querySelector<HTMLElement>('[data-lazy-piece-dock="screen"]'), 'the card');
-    expect(line.className).toContain('top-');
-    expect(line.className).not.toContain('bottom-');
+  test('with no chat row for the ferret, the line stands where the piece would have; a row that goes takes it back', async () => {
+    const piece = make({ notice: () => 'zoe' });
+    failing(piece, { n: 0 });
+    const Piece = piece;
+    const view = await mount(
+      <main>
+        <Piece word="a" />
+        <LazyNoticeHost ferret="other" />
+      </main>,
+    );
+    mounted.push(view);
+    await settle();
+    expect(view.container.querySelector<HTMLElement>('[data-lazy-piece-failed]')?.dataset.lazyPiecePlace).toBe(
+      'inline',
+    );
+
+    await view.render(
+      <main>
+        <Piece word="a" />
+        <LazyNoticeHost ferret="zoe" />
+      </main>,
+    );
+    await settle();
+    expect(view.container.querySelector('[data-lazy-notices] [data-lazy-piece-failed]')).not.toBeNull();
+
+    await view.render(
+      <main>
+        <Piece word="a" />
+      </main>,
+    );
+    await settle();
+    expect(view.container.querySelector<HTMLElement>('[data-lazy-piece-failed]')?.dataset.lazyPiecePlace).toBe(
+      'inline',
+    );
+  });
+
+  test('a piece that names no ferret never looks for a row', async () => {
+    const piece = make({ notice: () => undefined as unknown as string });
+    failing(piece, { n: 0 });
+    const view = await draw(piece);
+    expect(view.container.querySelector<HTMLElement>('[data-lazy-piece-failed]')?.dataset.lazyPiecePlace).toBe(
+      'inline',
+    );
   });
 
   test('Reload writes the words still waiting for their 400 ms save before it reloads the page', async () => {
@@ -171,8 +210,8 @@ describe('lazyPiece', () => {
         order.push('save');
       },
     };
-    const Box = () => {
-      useSavedDraft(store, scope, 'the whole sentence, typed a moment ago');
+    const Box = ({ text }: { readonly text: string }) => {
+      useSavedDraft(store, scope, text);
       return <textarea />;
     };
     const piece = make();
@@ -180,12 +219,18 @@ describe('lazyPiece', () => {
     const Piece = piece;
     const view = await mount(
       <>
-        <Box />
+        <Box text="" />
         <Piece word="x" />
       </>,
     );
     mounted.push(view);
     await settle();
+    await view.render(
+      <>
+        <Box text="the whole sentence, typed a moment ago" />
+        <Piece word="x" />
+      </>,
+    );
     expect(saves).toEqual([]);
 
     await reload(view);

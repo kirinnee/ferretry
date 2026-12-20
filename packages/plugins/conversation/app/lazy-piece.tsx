@@ -19,8 +19,10 @@
  * It catches every render error of the piece, not only a chunk error (the same choice as the shell's boundary): a piece
  * that throws while drawing is also better as one honest line than as a blank chat. The error is reported, never hidden.
  */
-import { flushPendingDrafts } from './composer/use-saved-draft.ts';
 import { Component, type ComponentType, createElement, type ErrorInfo, lazy, type ReactNode, Suspense } from 'react';
+import { createPortal } from 'react-dom';
+import { flushPendingDrafts } from './composer/use-saved-draft.ts';
+import { useNoticeHost } from './lazy-notice-host.tsx';
 
 type LoadPiece<Props> = () => Promise<{ readonly default: ComponentType<Props> }>;
 
@@ -30,11 +32,12 @@ export interface LazyPieceOptions<Props> {
   /** Drawn while the chunk is fetched. */
   readonly fallback?: ReactNode;
   /**
-   * Where the "could not load" line stands. `inline` (the default) is in the row the piece would have drawn in. `screen` is a
-   * card fixed to the TOP of the screen (the composer owns the bottom edge; a card there covered its editor and Send), for a piece that is a screen-level dialog and may be mounted anywhere (the Actions
-   * row's fork form is drawn on the page's floating surface, where an inline line would sit below the app's non-scrolling frame).
+   * The ferret whose chat the "could not load" line is drawn in, for a piece that is a DIALOG (the fork form, drawn on the
+   * page's floating surface wherever it was opened from). Its failure is a row in that chat's flow above the composer
+   * (`LazyNoticeHost`), where it covers no control, instead of a card laid over the page. Absent, or with no chat for it,
+   * the line stands where the piece would have drawn (the default, and what an MCP App row does).
    */
-  readonly dock?: 'inline' | 'screen';
+  readonly notice?: (props: Props) => string;
   /** Offers a Dismiss beside Reload when the piece is something the reader opened and can close (the fork form). */
   readonly dismiss?: (props: Props) => () => void;
 }
@@ -57,7 +60,7 @@ export const reloadPage = (): void => {
 
 interface BoundaryProps {
   readonly what: string;
-  readonly dock: 'inline' | 'screen';
+  readonly notice: string | undefined;
   readonly onDismiss: (() => void) | undefined;
   readonly children: ReactNode;
 }
@@ -75,29 +78,42 @@ class PieceBoundary extends Component<BoundaryProps, { readonly failed: boolean 
 
   override render(): ReactNode {
     if (!this.state.failed) return this.props.children;
-    return (
-      <div
-        className={
-          this.props.dock === 'screen'
-            ? 'fy-lazy-piece kt-chrome fixed inset-x-2 top-2 z-[60] mx-auto flex max-w-md flex-wrap items-center gap-sm rounded-panel border border-border bg-surface p-3'
-            : 'fy-lazy-piece kt-chrome'
-        }
-        data-lazy-piece-dock={this.props.dock}
-        data-lazy-piece-failed=""
-        role="alert"
-      >
-        <p>{`Could not load ${this.props.what}. Reloading brings this chat back.`}</p>
-        <button className="kt-badge" data-tone="warn" onClick={reloadPage} type="button">
-          Reload
-        </button>
-        {this.props.onDismiss === undefined ? null : (
-          <button className="kt-badge" onClick={this.props.onDismiss} type="button">
-            Dismiss
-          </button>
-        )}
-      </div>
-    );
+    return <FailureLine notice={this.props.notice} onDismiss={this.props.onDismiss} what={this.props.what} />;
   }
+}
+
+/** The line itself: in the chat's notice row when the piece names a chat that has one, else where the piece stands. */
+function FailureLine({
+  notice,
+  onDismiss,
+  what,
+}: {
+  readonly notice: string | undefined;
+  readonly onDismiss: (() => void) | undefined;
+  readonly what: string;
+}): ReactNode {
+  const host = useNoticeHost(notice);
+  const line = (
+    <div
+      className={
+        host === null ? 'fy-lazy-piece kt-chrome' : 'fy-lazy-piece kt-chrome flex flex-wrap items-center gap-sm py-2'
+      }
+      data-lazy-piece-failed=""
+      data-lazy-piece-place={host === null ? 'inline' : 'notices'}
+      role="alert"
+    >
+      <p>{`Could not load ${what}. Reloading brings this chat back.`}</p>
+      <button className="kt-badge" data-tone="warn" onClick={reloadPage} type="button">
+        Reload
+      </button>
+      {onDismiss === undefined ? null : (
+        <button className="kt-badge" onClick={onDismiss} type="button">
+          Dismiss
+        </button>
+      )}
+    </div>
+  );
+  return host === null ? line : createPortal(line, host);
 }
 
 export function lazyPiece<Props extends object>(
@@ -111,7 +127,7 @@ export function lazyPiece<Props extends object>(
 
   function Piece(props: Props): ReactNode {
     return (
-      <PieceBoundary dock={options.dock ?? 'inline'} onDismiss={options.dismiss?.(props)} what={options.what}>
+      <PieceBoundary notice={options.notice?.(props)} onDismiss={options.dismiss?.(props)} what={options.what}>
         <Suspense fallback={options.fallback ?? null}>{createElement(shared.current, props)}</Suspense>
       </PieceBoundary>
     );
