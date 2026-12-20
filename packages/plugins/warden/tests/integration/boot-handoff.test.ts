@@ -39,7 +39,7 @@ async function runPass(h: TestHost) {
 
 for (const enabled of [true, false])
   test(`real core boot pass hands one recovery to ${enabled ? 'Warden' : 'core when Warden is off'}`, async () => {
-    let subsystem: WardenSubsystem;
+    let subsystem: WardenSubsystem | undefined;
     const runtimes = implementDaemon(
       definePlugin({
         id: 'runtimes',
@@ -69,12 +69,13 @@ for (const enabled of [true, false])
         kinds: [],
         needs: { ferrets: FerretsPort },
         data: { state: manifest.data.state },
+        privacy: manifest.privacy,
         hooks: { takes: [{ hook: AutoResumeDecide, priority: 100 }] },
       }),
       {
         build: ctx => {
           const fake = fakeKernel({ config: wardenConfig({ enabled }), start: ctx.kernel.clock.now() });
-          subsystem = createWardenSubsystem({
+          const mounted = createWardenSubsystem({
             kernel: { ...fake.kernel, state: ctx.kernel.state, clock: ctx.kernel.clock },
             ferrets: ctx.needs.ferrets,
             conversation: fakeConversation(),
@@ -91,7 +92,8 @@ for (const enabled of [true, false])
               }) as unknown as RuntimesApi,
             logins: () => ({ list: async () => ({ logins: [credential('fake-login')] }) }),
           });
-          return { hooks: { 'auto-resume.decide': input => subsystem.takeBootRecovery(input) } };
+          subsystem = mounted;
+          return { hooks: { 'auto-resume.decide': input => mounted.takeBootRecovery(input) } };
         },
       },
     );
