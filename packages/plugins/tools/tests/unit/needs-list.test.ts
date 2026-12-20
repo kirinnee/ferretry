@@ -1,7 +1,5 @@
 import { describe, expect, test } from 'bun:test';
 import type { AskFindQuery, AskFull, AskRow, AsksApiV2 } from '@ferretry/core-asks/contract/v2';
-import type { ApiRequest } from '@ferretry/kernel/contract';
-import { headersFrom, queryFrom } from '@ferretry/kernel/contract';
 import { AsksOpenNeeds } from '../../daemon/adapters/asks-needs.ts';
 import { openNeeds } from '../../daemon/lib/need-list.ts';
 import { needKey } from '../../daemon/lib/need-key.ts';
@@ -89,14 +87,7 @@ describe('the tool requests still open', () => {
   test('the route answers them in the wire shape', async () => {
     const row = { ask: 'A1', tool: 'jq', project: { id: ID_A, name: 'ferretry' }, ferret: 'mira', at: AT };
     const routes = toolRoutes({} as never, {} as never, {} as never, {} as never, async () => [row]);
-    const answer = await routes['GET /v1/tools/needs']!({
-      request: {
-        method: 'GET',
-        path: '/v1/tools/needs',
-        query: queryFrom([]),
-        headers: headersFrom({}),
-      } as unknown as ApiRequest,
-    } as never);
+    const answer = await routes['GET /v1/tools/needs']();
     expect(answer.status).toBe(200);
     expect(JSON.parse(String(answer.body))).toEqual({ needs: [row] });
   });

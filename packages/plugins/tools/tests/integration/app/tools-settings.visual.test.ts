@@ -96,10 +96,12 @@ describe('Settings › Project tools', () => {
           await page.waitForSelector('text=mira has your message');
           expect(await sideways(page), 'nothing scrolls sideways').toBeLessThanOrEqual(0);
           if (variant.phone) {
-            const heights = await page.$$eval('[data-tools-tab] button, [data-tools-tab] a.kt-btn', nodes =>
-              nodes.map(node => node.getBoundingClientRect().height),
+            const small = await page.$$eval('[data-tools-tab] button, [data-tools-tab] a.kt-btn', nodes =>
+              nodes
+                .map(node => ({ words: node.textContent, height: Math.round(node.getBoundingClientRect().height) }))
+                .filter(found => found.height < 44),
             );
-            for (const height of heights) expect(height, 'a touch target').toBeGreaterThanOrEqual(40);
+            expect(small, 'every button is a full touch target').toEqual([]);
           }
           await shot('asked');
 
