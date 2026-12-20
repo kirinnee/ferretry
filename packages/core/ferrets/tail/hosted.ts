@@ -64,6 +64,11 @@ const program: HostedProgramFactory = {
       masker: masks,
       emit: event => context.announce('tails.registers', event as unknown as BusPayload),
       send: {
+        // `context.announce` drops an event while the bus is not up and cannot say so: such an attempt waits out its deadline as unknown, never refused.
+        deliver: event => {
+          context.announce('tails.deliver', event as unknown as BusPayload);
+          return true;
+        },
         settled: event => context.announce('tails.settled', event as unknown as BusPayload),
         proof: event => context.announce('tails.proof', event as unknown as BusPayload),
       },

@@ -11,6 +11,7 @@ import {
   Credentials,
   GateConfigFile,
   GatePolicyChanged,
+  HostRevoked,
   GatePort,
   GrantAuditEntryViewSchema,
   HostLinkPort,
@@ -239,7 +240,7 @@ export default definePlugin({
     // Cast: the leaf's `DataSection.config` is `ConfigDef<unknown>[]`, contravariant in `loosens`, so no typed config
     // fits it. Reported to the lead (a leaf change: `ConfigDef<any>`); drop the cast when it lands.
     config: [GateConfigFile as ConfigDef<any>],
-    publishes: [GatePolicyChanged],
+    publishes: [GatePolicyChanged, HostRevoked],
   },
   hooks: {
     offers: [{ hook: Credentials }, { hook: StepUp }, { hook: Bearers }],

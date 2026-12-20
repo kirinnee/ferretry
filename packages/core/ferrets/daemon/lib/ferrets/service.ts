@@ -38,6 +38,7 @@ import type { FerretLaunchLeases } from './launch-leases.ts';
 import { beforePane, type LaunchGuard, type LaunchSteps, paneOpened, paneVariables, released } from './launch-steps.ts';
 import { paneEnvironment } from './pane-env.ts';
 import type { SessionCutOffMark } from '../tokens/cut-off-mark.ts';
+import { REMOTE_START_REFUSAL, restartOnMachine, stopOnMachine, type RemoteFerrets } from '../remote/index.ts';
 import { ambiguousAgentAddressMessage, resolveAgentAddress } from '../../../contract/agent-address.ts';
 import { withEffectiveSecureBrowser } from './secure-browser.ts';
 import { relocatedRefusal, unpackRelocated, conversationForLaunch } from './start-conversation.ts';
@@ -128,7 +129,7 @@ import { chooseRunner, noteRunnerFallback } from './runner-choice.ts';
 import { runnerRefusal } from './runner-refusal.ts';
 import { resumeUnderCutOff } from '../session/resume/cut-off.ts';
 import { resumeTurnAuthor } from '../session/resume/policy.ts';
-import type { LaunchGate, ResumeActor } from '../session/resume/types.ts';
+import type { LaunchGate } from '../session/resume/types.ts';
 import type { SessionId } from '../session-id.ts';
 import type { SessionEffectAdmission } from '../session/effects/types.ts';
 import type { StartAdmission } from './start-admission.ts';
@@ -636,75 +637,8 @@ function withLogin(record: FerretRecord, login: string | undefined): FerretRecor
 /** A valid ferret id that is never minted (minted ids are `<base36>-<8 hex>`): the harness is asked for its home. */
 const PROBE_FERRET = 'home-probe' as FerretId;
 
-/**
- * Where a move relaunches a ferret: everything the move restamps — the runtime it moved onto, the harness that runtime
- * is, the conversation it resumes and the model it runs. The previous login never carries over (a runtime is one
- * credential, and the moves module records none): the target runtime is resolved by the SAME `resolveRuntime` a start
- * uses, which gives it its own login (or refuses before the live pane is released).
- */
-export interface ResumeTarget {
-  readonly runtime: string;
-  readonly harness: HarnessKey;
-  /**
-   * The harness conversation the relaunch resumes. Absent means a fresh start: the previous conversation belongs to the
-   * runtime moved off and is never resumed by the target.
-   */
-  readonly conversation?: string;
-  /** The model the relaunch runs; absent leaves the start options' model as it is. */
-  readonly model?: string;
-  /**
-   * The effort the relaunch runs on, as the move recorded it. Absent means none: the target starts on its own login's
-   * setting (effort vocabularies differ between harnesses), never the previous runtime's effort.
-   */
-  readonly effort?: string;
-}
-
-/**
- * The port's resume options plus what only this service's callers set (never on the port): the owner's confirmation a
- * route supplies for a cut-off ferret, and what a MOVE sets — replacing a live pane, and the {@link ResumeTarget} the
- * relaunch is on.
- */
-export interface ServiceResumeOptions extends Omit<ResumeOptions, 'actor' | 'queued'> {
-  readonly confirmRestore?: () => void;
-  /**
-   * Who the revive's cause names, decided by the consumer's PORT from who the consumer is (never from the origin a plugin
-   * states). Absent: the service decides from the admitted origin, for its own routes.
-   */
-  readonly causeActor?: CauseActor;
-  /**
-   * Replace a LIVE pane instead of keeping the ferret running as it is: the pane is stopped and the ferret relaunched
-   * through the ordinary launch (new token, harness home, environment). A move sets it, and so does the Warden's own
-   * resume (`ResumeOptions.replaceLiveTerminal`, checked at the port).
-   */
-  readonly replaceLiveTerminal?: boolean;
-  /**
-   * The caller delivers the ferret's turn itself (the lifecycle's first turn): the relaunch invents none, writes no
-   * revive document and records no `session.resumed` (the lifecycle journals its own events).
-   */
-  readonly noTurn?: true;
-  /**
-   * The runtime, login and harness the relaunch is on, written onto the ferret's record before it launches (the record is
-   * their one owner), so the start gate and the launch both see the target and never the previous runtime.
-   */
-  readonly target?: ResumeTarget;
-  /**
-   * Who asked, for the author recorded beside the revive's turn document (today's `resumeTurnAuthor`): ATTRIBUTION only,
-   * never authority. Absent: `unknown`, so the turn names no author.
-   */
-  readonly actor?: ResumeActor;
-  /**
-   * The state the ferret must STILL be in, judged under its own queue before anything is decided (today's auto-resume
-   * `expectedStatus: 'failed'`): false refuses the resume with nothing written or launched. The auto-resume sets it, so
-   * a person who stopped, resumed or archived the ferret in the meantime wins (W2-a).
-   */
-  readonly expect?: (record: FerretRecord) => boolean;
-  /**
-   * Called once everything that can refuse WITHOUT launching has passed (the target, the start gate, the launch's own
-   * preconditions) and BEFORE the live pane is released or anything is written to the record: a move writes its own
-   * documents here, so a refusal leaves them as they were, byte for byte. A throw refuses the resume with the pane unchanged.
-   */
-  readonly committed?: () => Promise<void>;
-}
+export type { ResumeTarget, ServiceResumeOptions } from './resume-options.ts';
+import type { ResumeTarget, ServiceResumeOptions } from './resume-options.ts';
 
 /** Why a resume that found the ferret no longer in the state its caller expected was refused (W2-a). */
 const NO_LONGER_OWED = 'it is no longer owed this resume: it was stopped, resumed or ended by something else first';
@@ -774,6 +708,8 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve' | 's
 
   /** The guards the service owns (the conversation lease): never registered by a feature, so they run innermost. */
   private readonly builtInGuards: readonly LaunchGuard[];
+  /** Where a ferret that lives on another machine is stopped and restarted (FT-24); bound by its feature, never by a port. */
+  private remote: RemoteFerrets | undefined;
 
   constructor(
     private readonly registry: FerretRegistry,
@@ -828,6 +764,10 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve' | 's
    */
   async rosterComplete(): Promise<boolean> {
     return this.ports.wholeRoster?.() ?? true;
+  }
+
+  bindRemote(remote: RemoteFerrets): void {
+    this.remote = remote;
   }
 
   async list(filter?: FerretFilter): Promise<readonly FerretSummary[]> {
@@ -984,6 +924,7 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve' | 's
     // `by` is closed by the port's type only, and a plugin's cast is not checked by it. A start that reached
     // `start.decide` as `by: 'resume'` would be answered without Packs' limits, so any other `by` is refused here.
     if (!Object.hasOwn(START_ASKERS, request.by)) return failed('refused', START_ASKER_REFUSAL);
+    if (request.machine !== undefined) return failed('refused', REMOTE_START_REFUSAL);
     if (!FerretRecordSchema.shape.harnessConversation.safeParse(request.harnessConversation).success)
       return failed('refused', 'the harness conversation id must contain between 1 and 256 characters');
     if (request.parent !== undefined && this.registry.get(request.parent) === undefined)
@@ -1364,6 +1305,13 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve' | 's
     if ((await this.ports.causes?.stopped(ferret, by, said, record.state === 'stopped')) === false)
       await this.ports.history?.(ferret, 'session.cause_unrecorded', { act: 'stop' }).catch(() => undefined);
     if (record.state === 'stopped') return await this.restateStop(record, reason, cause);
+    if (record.machine !== undefined) {
+      // Asked first: the neighbours hear `ferret.stopping` only once the machine agreed, so a refused stop leaves nothing undone.
+      await stopOnMachine(this.remote, record.id, how);
+      this.ports.stopping?.(ferret);
+      await this.settle(record, 'stopped', 'stopped', cause);
+      return await this.ports.history?.(ferret, 'session.stopped', { reason: said });
+    }
     this.ports.stopping?.(ferret);
     this.stopListeners.tell(ferret, 'stop', record.handle);
     const harness = this.ports.harness(record.harness);
@@ -1626,6 +1574,12 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve' | 's
     const found = this.registry.get(ferret);
     if (found === undefined) return failed('refused', `no ferret ${ferret}`);
     if (options.expect !== undefined && !options.expect(found)) return failed('refused', NO_LONGER_OWED);
+    if (found.machine !== undefined) {
+      const asked = await restartOnMachine(this.remote, found.id);
+      if (!asked.ok) return asked;
+      await this.write({ ...found, state: 'starting', stateAt: this.ports.now() }, found.state, 'started');
+      return ok(ferret);
+    }
     const unconfirmed = await this.stopUnconfirmedRefusal(ferret);
     if (unconfirmed !== undefined) return failed('refused', unconfirmed);
     // A plain resume of a running ferret is the send shortcut: nothing to relaunch. Only a move gives it up, and then
