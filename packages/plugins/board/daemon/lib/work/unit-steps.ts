@@ -53,6 +53,26 @@ const working = (task: WorkTask, live: ReadonlySet<string>, parents: ReadonlySet
 export const isReadyStep = (task: WorkTask, live: ReadonlySet<string>, parents: ReadonlySet<TaskId>): boolean =>
   stageOf(task) === 'work' && !parents.has(task.id) && !heldBy(task, live) && !isOrderedKind(task.work.kind);
 
+/** Helpers that cannot take another step: all unfinished holdings and live round roles share this rule. */
+export function busyFerretsOf(
+  tasks: readonly Task[],
+  roles: readonly RoundRole[],
+  live: ReadonlySet<string>,
+): ReadonlySet<string> {
+  return new Set([
+    ...tasks
+      .filter(isWorkTask)
+      .filter(
+        task =>
+          task.dropped === null &&
+          task.assignee !== null &&
+          (!['built', 'proven', 'done', 'superseded'].includes(stageOf(task)) || task.work.proof !== undefined),
+      )
+      .flatMap(task => (task.assignee === null ? [] : [task.assignee])),
+    ...roles.map(role => role.ferret).filter(ferret => live.has(ferret)),
+  ]);
+}
+
 export function unitStepsOf(
   eligible: readonly Task[],
   live: ReadonlySet<string>,
@@ -65,17 +85,7 @@ export function unitStepsOf(
   const all = [...new Map([...eligible, ...(context.all ?? [])].map(task => [task.id, task])).values()].filter(
     isWorkTask,
   );
-  const busy = new Set([
-    ...all
-      .filter(
-        task =>
-          task.dropped === null &&
-          task.assignee !== null &&
-          (!['built', 'proven', 'done', 'superseded'].includes(stageOf(task)) || task.work.proof !== undefined),
-      )
-      .flatMap(task => (task.assignee === null ? [] : [task.assignee])),
-    ...(context.roles ?? []).map(role => role.ferret).filter(ferret => live.has(ferret)),
-  ]);
+  const busy = busyFerretsOf(all, context.roles ?? [], live);
   // Finished holdings keep their former file/wait relationship through W2's own rule. They never widen the eligible units.
   const completed = all.filter(task => task.work.stage === 'done' && task.dropped === null);
   const continuity = new Map<TaskId, readonly WorkTask[]>();

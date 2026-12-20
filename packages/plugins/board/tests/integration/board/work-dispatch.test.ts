@@ -8,6 +8,7 @@ import { afterEach, describe, it } from 'bun:test';
 import should from 'should';
 import type { Task, TaskId, WorkBlock } from '../../../contract/index.ts';
 import { NOW } from '../../support/board.ts';
+import { HandOverSender } from '../../../daemon/adapters/hand-over-send.ts';
 import { workPlanner } from '../../../daemon/work-wiring.ts';
 import { child, clock, disposeRigs, roster, stored, top, world } from '../../support/work-dispatch-world.ts';
 
@@ -551,4 +552,33 @@ it('should reconcile a failed make task with live round roles even when another 
 
   // Assert
   should(orders).equal(1);
+});
+
+it('should replace an unreachable idle carrier after four durable retries even with one project slot', async () => {
+  // Arrange: Conversation stays off; the pending intent must survive ticks and release the old helper's slot.
+  const ferrets = roster(['lead', 'h-9']);
+  const { rig, needs, dispatch } = await world(
+    [top(), child('F2', { stage: 'done' }, { assignee: 'h-9', files: ['a.ts'] }), child('F3', {}, { files: ['a.ts'] })],
+    { capacity: { defaultProject: { maxRunning: 1 }, machine: { maxRunning: 12 } } },
+    ferrets,
+  );
+  const sender = new HandOverSender(
+    () => undefined,
+    () => Date.parse(clock.now),
+    { warn: () => undefined },
+  );
+  const job = workPlanner(needs(), { ...dispatch, handOver: sender });
+  await job.tick();
+
+  // Act: retry at one, two, four and eight minutes; the next tick reconciles exhaustion.
+  for (const minutes of [1, 2, 4, 8]) {
+    clock.now = new Date(Date.parse(clock.now) + minutes * 60_000).toISOString();
+    await job.tick();
+  }
+  const replaced = await job.tick();
+
+  // Assert: one real launch replaces the unreachable carrier through the ordinary planner and its caps.
+  should(ferrets.calls.stops).deepEqual(['h-9']);
+  should(replaced.dispatch?.started).deepEqual([{ task: 'F3', ferret: 'h-1' }]);
+  should((await stored(rig, 'F3'))?.work?.launches).equal(1);
 });

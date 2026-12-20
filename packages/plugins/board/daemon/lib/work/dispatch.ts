@@ -63,6 +63,7 @@ import {
   unitNextStep,
 } from './start-scheduled.ts';
 import { ACT_REVISION, ActGate, sameDispatchTask, type WorkSnapshot } from './act-gate.ts';
+import { busyFerretsOf } from './unit-steps.ts';
 import { startAuthorityRefusal } from './start-authority.ts';
 import { isWorkTask, type WorkTask } from './to-scheduler.ts';
 
@@ -456,6 +457,26 @@ export class WorkDispatcher {
 
   /** An unreachable carrier is released durably; the next plan starts a helper through the ordinary replacement rule. */
   private async releaseDelivery(task: WorkTask, tally: Tally): Promise<void> {
+    const carrier = task.assignee;
+    if (
+      carrier !== null &&
+      carrier !== (await this.ports.leadOf(task)) &&
+      (await this.ports.ferrets.isHelper(carrier))
+    ) {
+      // An unreachable idle carrier must release its slot too, or a one-slot unit could never start the replacement.
+      const stopped = await tally.gate.act(task, async snapshot => {
+        const busy = busyFerretsOf(
+          snapshot.tasks.filter(each => each.id !== task.id),
+          (snapshot.roles ?? []).filter(each => each.task !== task.id),
+          snapshot.live ?? new Set(),
+        );
+        if (busy.has(carrier)) return false;
+        await this.ports.ferrets.stop(carrier, 'polite', 'the unit hand-over could not be delivered after retries');
+        return true;
+      });
+      if (stopped === undefined) return;
+      if (stopped) tally.stopped.push({ task: task.id, ferret: carrier });
+    }
     if (
       await this.write(
         task,

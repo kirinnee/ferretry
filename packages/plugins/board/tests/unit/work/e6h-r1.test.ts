@@ -293,3 +293,20 @@ test('a failed helper is not stopped when dispatch switches off during its linea
   expect(result.held).toBe('dispatch off');
   expect(r.stops).toEqual([]);
 });
+
+test('exhaustion never stops a carrier that currently holds another open step', async () => {
+  const pending = { ...intent(), retries: 4 };
+  const r = dispatchRig(
+    [
+      source(),
+      step('F2', { starts: 1, delivery: pending }, { assignee: 'helper-1' }),
+      step('F9', {}, { assignee: 'helper-1', files: ['z.ts'] }),
+    ],
+    { delivery: { send: async () => 'failed', fateOf: async () => 'failed', retry: async () => 'gone' } },
+  );
+  r.live.add('helper-1');
+  await r.dispatcher.run(held(), []);
+  expect(r.stops).toEqual([]);
+  expect(r.tasks.get('F2')?.assignee).toBeNull();
+  expect(r.tasks.get('F9')?.assignee).toBe('helper-1');
+});

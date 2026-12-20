@@ -66,7 +66,12 @@ export class ActGate {
     };
   }
 
-  async act<T>(task: Task, effect: () => Promise<T>, carrier?: string, starting = false): Promise<T | undefined> {
+  async act<T>(
+    task: Task,
+    effect: (snapshot: WorkSnapshot) => Promise<T>,
+    carrier?: string,
+    starting = false,
+  ): Promise<T | undefined> {
     let snapshot: WorkSnapshot;
     try {
       snapshot = await this.ports.snapshot(task.id);
@@ -106,6 +111,6 @@ export class ActGate {
     }
     this.revision = snapshot.revision;
     // No asynchronous preparation belongs inside effect: it invokes the actual port immediately.
-    return await effect();
+    return await effect(snapshot);
   }
 }
