@@ -1,15 +1,16 @@
 /**
- * The units read (Work wiring W2): the open board, handed through the pure rule, as the route answers it.
- * A read: it writes nothing, so looking at the units never changes them. The board is read the way every whole-board derivation reads
- * it (`openWorking`: the open tasks and what they name), so a wait on a task that closed a moment ago still resolves.
+ * The units read (Work wiring W2): the tasks that can be in a unit, handed through the pure rule, as the route answers it.
+ * A read: it writes nothing, so looking at the units never changes them.
+ *
+ * It asks the store for the ELIGIBLE set by stage ({@link UNIT_READ_STAGES}), the same way for every task: a `proven` task (stored
+ * in the closed lane) is found like a `work` one, and a task a wait names that is not at those stages is simply not there.
  */
-import type { Task } from '../../../contract/index.ts';
 import type { WorkUnitsReport } from '../../../contract/work-units.ts';
-import { deriveUnits, unitTasksOf } from './units.ts';
+import type { BoardStore } from '../board/ports.ts';
+import { deriveUnits, UNIT_READ_STAGES, unitTasksOf } from './units.ts';
 
 export interface WorkUnitsPorts {
-  /** Every task the open board shows, with the tasks they name. */
-  readonly tasks: () => Promise<readonly Task[]>;
+  readonly store: Pick<BoardStore, 'workAt'>;
   /** The injected clock's instant. */
   readonly now: () => string;
 }
@@ -18,7 +19,7 @@ export class WorkUnitsRead {
   constructor(private readonly ports: WorkUnitsPorts) {}
 
   async read(): Promise<WorkUnitsReport> {
-    const tasks = await this.ports.tasks();
+    const tasks = await this.ports.store.workAt(UNIT_READ_STAGES);
     return { at: this.ports.now(), units: [...deriveUnits(unitTasksOf(tasks))] };
   }
 }

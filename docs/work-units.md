@@ -27,10 +27,21 @@ wait on a task of another machine is no edge.
 
 ## Which tasks are in a unit
 
-Only **live** tasks: stage `plans`, `work`, `built`, `proven` or `stalled` (shaped, ready or running, or still shipping).
-A task still in triage, discovery or spec, a parked task and every finished one (`done`, `dropped`, `superseded`, `failed`) is in
-**no unit** and joins nothing. This is the owner's rule (!A952): shaping an intent is the triage, and only a shaped intent
-joins the work graph. A wait on a task outside the live set joins nothing.
+ONE rule, judged on the task's **effective stage**: `plans`, `work`, `built` or `proven` (shaped, ready or running, or still
+shipping). A **stalled** task counts as the stage it resumes to (`resumeTo`), so a spec that stalled for want of a slot is still
+an unshaped spec, and an old stalled row with no `resumeTo` is not eligible. A task still in triage, discovery or spec, a parked
+task and every finished one (`done`, `dropped`, `superseded`, `failed`) is in **no unit** and joins nothing. This is the
+owner's rule (!A952): shaping an intent is the triage, and only a shaped intent joins the work graph. A wait on a task that is not
+eligible joins nothing.
+
+The read asks the store for exactly these stages (`workAt`: the eligible ones plus `stalled`, dropped and archived tasks left out),
+the same way for every task. A `proven` task is stored in the closed lane, which an open-board read leaves out, so it is never found
+"because something waits on it": a file-only proven task and a referenced one give the same unit.
+
+**Claims are indexed, not compared pair by pair.** Each claim is normalised once and added to its project's tree by path segment;
+equal claims are joined there, and every claim is joined with the owner of each folder above it (the repository root included).
+That is the clash queue's meaning (`claimsClash`: the same path, or one a folder of the other), found in steps that grow with the
+claims and their depth rather than with the pairs: a board of 64 tasks with 32 files each answers in a few milliseconds.
 
 ## What a unit says
 
@@ -40,7 +51,7 @@ joins the work graph. A wait on a task outside the live set joins nothing.
 | `id`      | `unit-<id>` of the member with the lowest number. It holds while that task stays in the unit.                                                                                                                                                                                |
 | `tasks`   | build order: every task after the tasks it waits for, ties by task number                                                                                                                                                                                                    |
 | `files`   | every claimed file once, normalised (`./a/../b` reads `b`; the repository root reads `.`), in path order                                                                                                                                                                     |
-| `links`   | what joined the unit, ONE link per union (a spanning tree, not every pair that clashes): a `file` link names the first clashing path; a `wait` link names the waiter and the task it waits for                                                                               |
+| `links`   | what joined the unit, ONE link per union (a spanning tree, not every pair that clashes): a `file` link names the deeper of the two claims that met; a `wait` link names the waiter and the task it waits for                                                                 |
 | `cycle`   | tasks on or behind a loop of waits: they can never be placed in order. They are still listed in `tasks`, last, and named here                                                                                                                                                |
 
 Units are listed in the order of their first task. The same board always gives the same answer.
@@ -53,7 +64,7 @@ Units are listed in the order of their first task. The same board always gives t
 
 ## Declared gaps
 
-- **A lead cannot split or join units by hand yet.** Units are only derived (`fy task unit split|join` is not built).
+- **A lead cannot split or join units by hand yet** (`fy task unit split|join`): that is the follow-up **W2b**. Units are derived, and the derived grouping is the shipped behaviour.
 - **The plan job does not read units yet.** Starting one agent per unit belongs to the dispatch piece; this page covers the
   grouping and the read.
 - **Trains and the join of a shaped intent** (W3, W4) build on this contract and have their own sections once they land.

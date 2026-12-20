@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import { type CardStage, factsOf } from '../../../contract/index.ts';
-import { deriveUnits, type UnitTask, unitTasksOf } from '../../../daemon/lib/work/units.ts';
+import { claimsClash } from '../../../daemon/lib/board/clash-queue.ts';
+import { deriveUnits, UNIT_READ_STAGES, type UnitTask, unitTasksOf } from '../../../daemon/lib/work/units.ts';
 import { boardTask, MACHINE, PROJECT } from '../../support/board.ts';
 import { workTask } from '../../support/work.ts';
 
@@ -90,12 +91,22 @@ describe('deriveUnits: which tasks one agent builds', () => {
   });
 
   it('puts only live tasks in a unit: an unshaped, parked or finished task is in none and joins nothing', () => {
-    const outside: CardStage[] = ['triage', 'discovery', 'spec', 'parked', 'done', 'dropped', 'superseded', 'failed'];
+    const outside: CardStage[] = [
+      'triage',
+      'discovery',
+      'spec',
+      'parked',
+      'stalled',
+      'done',
+      'dropped',
+      'superseded',
+      'failed',
+    ];
     for (const stage of outside) {
       expect(deriveUnits([unitTask('F1', { stage, files: ['a'] })])).toEqual([]);
       expect(shape([unitTask('F1', { files: ['a'] }), unitTask('F2', { stage, files: ['a'] })])).toEqual([['F1']]);
     }
-    for (const stage of ['plans', 'work', 'built', 'proven', 'stalled'] as const)
+    for (const stage of ['plans', 'work', 'built', 'proven'] as const)
       expect(shape([unitTask('F1', { stage, files: ['a'] })])).toEqual([['F1']]);
   });
 
@@ -130,6 +141,68 @@ describe('deriveUnits: which tasks one agent builds', () => {
   });
 });
 
+describe('deriveUnits: claims are indexed, with the clash queue meaning', () => {
+  it('joins a folder claim, a file inside it and the repository root; two folders side by side stay apart', () => {
+    expect(shape([unitTask('F1', { files: ['a/b'] }), unitTask('F2', { files: ['a/c'] })])).toEqual([['F1'], ['F2']]);
+    expect(
+      shape([unitTask('F1', { files: ['a/b'] }), unitTask('F2', { files: ['a'] }), unitTask('F3', { files: ['a/c'] })]),
+    ).toEqual([['F1', 'F2', 'F3']]);
+    expect(
+      shape([unitTask('F1', { files: ['a/b'] }), unitTask('F2', { files: ['./'] }), unitTask('F3', { files: ['z'] })]),
+    ).toEqual([['F1', 'F2', 'F3']]);
+    expect(shape([unitTask('F1', { files: ['.'] }), unitTask('F2', { files: [''] })])).toEqual([['F1', 'F2']]);
+    // A path that climbs out of the repository matches only itself and what sits under it.
+    expect(shape([unitTask('F1', { files: ['../x'] }), unitTask('F2', { files: ['x'] })])).toEqual([['F1'], ['F2']]);
+    expect(shape([unitTask('F1', { files: ['../x'] }), unitTask('F2', { files: ['../x/y'] })])).toEqual([['F1', 'F2']]);
+  });
+
+  it('names the deeper claim as the file that joined two tasks, each pair in task order', () => {
+    const [unit] = deriveUnits([unitTask('F2', { files: ['a/b.ts'] }), unitTask('F1', { files: ['a'] })]);
+    expect(unit?.links).toEqual([{ kind: 'file', tasks: ['F1', 'F2'], path: 'a/b.ts' }]);
+  });
+
+  it('groups exactly as claimsClash does, for every small board of claims', () => {
+    const spellings = ['', 'a', 'a/b', 'a/b/c', 'b', 'b/a', 'a/./b', '../a', '../a/b', './'];
+    let seed = 7;
+    const next = (n: number): number => {
+      seed = (seed * 1103515245 + 12345) % 2147483648;
+      return seed % n;
+    };
+    for (let round = 0; round < 60; round++) {
+      const tasks = Array.from({ length: 2 + next(6) }, (_, at) =>
+        unitTask(`F${String(at + 1)}`, {
+          files: Array.from({ length: next(3) }, () => spellings[next(spellings.length)] as string),
+        }),
+      );
+      const parent = new Map(tasks.map(task => [task.id, task.id]));
+      const find = (id: string): string => (parent.get(id) === id ? id : find(parent.get(id) as string));
+      for (const left of tasks)
+        for (const right of tasks)
+          if (left.id < right.id && left.files.some(a => right.files.some(b => claimsClash(a, b))))
+            parent.set(find(left.id), find(right.id));
+      const naive = new Map<string, string[]>();
+      for (const task of tasks.filter(each => each.files.length > 0))
+        naive.set(find(task.id), [...(naive.get(find(task.id)) ?? []), task.id]);
+      const expected = [...naive.values()].map(group => [...group].sort()).sort();
+      const got = deriveUnits(tasks)
+        .map(unit => [...unit.tasks].sort())
+        .sort();
+      // A task with no claim is a unit of its own in both readings.
+      const alone = tasks.filter(each => each.files.length === 0).map(each => [each.id]);
+      expect(got).toEqual([...expected, ...alone].sort());
+    }
+  });
+
+  it('keeps a board of many tasks with many disjoint files apart, one unit each (the speed bound is in the perf tier)', () => {
+    const tasks = Array.from({ length: 8 }, (_, at) =>
+      unitTask(`F${String(at + 1)}`, {
+        files: Array.from({ length: 4 }, (_, file) => `packages/component-${String(at)}/file-${String(file)}.ts`),
+      }),
+    );
+    expect(deriveUnits(tasks)).toHaveLength(8);
+  });
+});
+
 describe('unitTasksOf: the stored tasks as the rule reads them', () => {
   const dependsOn = (id: string, machineId?: string) => ({
     task: machineId === undefined ? { id } : { id, machineId },
@@ -141,6 +214,31 @@ describe('unitTasksOf: the stored tasks as the rule reads them', () => {
       workTask({ stage: 'plans' }, { id: 'F1', files: ['a'], dependsOn: [dependsOn('F2'), dependsOn('F2', MACHINE)] }),
     ];
     expect(unitTasksOf(tasks)).toEqual([{ id: 'F1', project: PROJECT, stage: 'plans', files: ['a'], waitsOn: ['F2'] }]);
+  });
+
+  it('reads a stalled task at the stage it resumes to: a stalled spec is still an unshaped spec', () => {
+    const stalled = (id: string, resumeTo?: CardStage) =>
+      workTask({ stage: 'stalled', ...(resumeTo === undefined ? {} : { resumeTo }) }, { id, files: ['a'] });
+    const tasks = [
+      workTask({ stage: 'work' }, { id: 'F1', files: ['a'] }),
+      stalled('F2', 'spec'),
+      stalled('F3', 'plans'),
+      stalled('F4', 'work'),
+      stalled('F5'),
+    ];
+    expect(unitTasksOf(tasks).map(task => [task.id, task.stage])).toEqual([
+      ['F1', 'work'],
+      ['F2', 'spec'],
+      ['F3', 'plans'],
+      ['F4', 'work'],
+      ['F5', 'stalled'],
+    ]);
+    // Only the shaped ones join: the spec-bound stall and the old row with no resume stage are in no unit.
+    expect(shape(unitTasksOf(tasks))).toEqual([['F1', 'F3', 'F4']]);
+  });
+
+  it('asks the store for every eligible stage, proven included, and the stalled tasks whose resume stage decides', () => {
+    expect([...UNIT_READ_STAGES].sort()).toEqual(['built', 'plans', 'proven', 'stalled', 'work']);
   });
 
   it('leaves out a task with no work block, a wait on another machine, and the waits the daemon wrote for a claim', () => {
