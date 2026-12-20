@@ -307,6 +307,7 @@ class SealedSession implements CarrierLink {
   #sealing: PendingRecord | undefined;
   /** At most one record sealed ahead of the pull. Its sequence is spent only when `next()` hands it over. */
   #sealed: SealedAhead | undefined;
+  readonly #drainWaiters = new Set<() => void>();
   /** Unsealed session frames (the handshake answer, credit), handed over before anything sealed. */
   readonly #plain: SealedFrame[] = [];
   #stream: SocketHandler | undefined;
@@ -434,10 +435,20 @@ class SealedSession implements CarrierLink {
     // A final check can revoke the holder synchronously. Its old ciphertext must never leave after that end.
     if (!this.#live()) return this.#next();
     if (!permitted) {
-      this.#endSession(SESSION_CLOSE_CODES.protocolError, 'what it was about to send changed before it left');
+      const onDenied = sealed.pending.onDenied;
+      if (onDenied === undefined) {
+        this.#endSession(SESSION_CLOSE_CODES.protocolError, 'what it was about to send changed before it left');
+        return this.#next();
+      }
+      // Only this record is dropped, its bytes unsent and its sequence unspent; what the stream shows goes on.
+      if (this.#waiting[0] === sealed.pending) this.#waiting.shift();
+      this.#flush();
+      onDenied();
+      this.#fireDrained();
       return this.#next();
     }
     if (this.#waiting[0] === sealed.pending) this.#waiting.shift();
+    this.#fireDrained();
     this.#hostLink.handedOff();
     this.#channel =
       this.#channel === undefined ? undefined : { ...this.#channel, sendSequence: sealed.state.sendSequence };
@@ -445,6 +456,13 @@ class SealedSession implements CarrierLink {
     this.#meter.sent(this.deps.clock.nowMs(), sealed.frame.bytes.byteLength, this.#waiting.length > 0);
     this.#flush();
     return sealed.frame;
+  }
+
+  /** One-shot listeners of {@link SocketDownstream.drained}: told when a record has left the queue. */
+  #fireDrained(): void {
+    const listeners = [...this.#drainWaiters];
+    this.#drainWaiters.clear();
+    for (const listener of listeners) listener();
   }
 
   #ready(): void {
@@ -1240,9 +1258,17 @@ class SealedSession implements CarrierLink {
   /** The live socket as a stream handler understands one. `bufferedBytes` is HONEST (R551). */
   #downstream(): SocketDownstream {
     return {
-      send: (frame, permit) => this.#sendStream(frame, permit),
+      send: (frame, permit, onDenied) => this.#sendStream(frame, permit, onDenied),
       close: (code, reason) => this.#closeStream(code, reason),
       bufferedBytes: () => this.#buffered(),
+      drained: listener => {
+        if (this.#waiting.length === 0) {
+          queueMicrotask(listener);
+          return () => {};
+        }
+        this.#drainWaiters.add(listener);
+        return () => this.#drainWaiters.delete(listener);
+      },
     };
   }
 
@@ -1257,7 +1283,7 @@ class SealedSession implements CarrierLink {
    * budget or backed up, answering `0`; text (an event) may be neither dropped nor split, so the stream closes
    * `1009` (too large for a record, R550) or `1013` (the viewer fell behind, R554).
    */
-  #sendStream(frame: string | Uint8Array, permit?: () => boolean): number | undefined {
+  #sendStream(frame: string | Uint8Array, permit?: () => boolean, onDenied?: () => void): number | undefined {
     if (this.#phase !== 'streaming') return -1;
     const droppable = typeof frame !== 'string';
     const size = droppable ? frame.byteLength : frame.length;
@@ -1272,7 +1298,7 @@ class SealedSession implements CarrierLink {
       this.#closeStream(SESSION_STREAM_CLOSES.oversize.code, SESSION_STREAM_CLOSES.oversize.reason);
       return -1;
     }
-    this.#queue(message, true, permit);
+    this.#queue(message, true, permit, onDenied);
     return size;
   }
 
@@ -1332,6 +1358,7 @@ class SealedSession implements CarrierLink {
     this.#backlog.length = 0;
     this.#owesConclusion = false;
     this.#waiting.length = 0;
+    this.#drainWaiters.clear();
     this.#sealed = undefined;
     this.#plain.length = 0;
     this.#releaseStream();
@@ -1430,13 +1457,14 @@ class SealedSession implements CarrierLink {
   }
 
   /** Queue a record whose backlog its caller has already decided about (a stream's own policy). */
-  #queue(message: DaemonRecord, payload = false, permit?: () => boolean): void {
+  #queue(message: DaemonRecord, payload = false, permit?: () => boolean, onDenied?: () => void): void {
     if (!this.#live()) return;
     this.#waiting.push({
       plaintext: encodeDaemonRecord(message),
       payload,
       ...(message.t === 'res-more' ? { part: true as const } : {}),
       ...(permit === undefined ? {} : { permit }),
+      ...(onDenied === undefined ? {} : { onDenied }),
     });
     this.#flush();
   }

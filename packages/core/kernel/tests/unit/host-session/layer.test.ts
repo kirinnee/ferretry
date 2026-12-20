@@ -1001,6 +1001,69 @@ describe('the session layer: streams', () => {
     expect(client.end?.code).toBe(4400);
   });
 
+  test('a frame denied with a handler of its own is dropped unsent, its sequence unspent, and the stream goes on', async () => {
+    const fx = await fixture();
+    const { handler } = streamFixture(fx);
+    const client = await streaming(fx);
+    let denied = 0;
+    let kept = true;
+    handler.downstream?.send(
+      '{"n":1}',
+      () => false,
+      () => {
+        denied += 1;
+      },
+    );
+    handler.downstream?.send('{"n":2}', () => kept);
+    await client.pump();
+    expect(denied).toBe(1);
+    expect(client.records.filter(record => record['t'] === 'data').map(record => record['text'])).toEqual(['{"n":2}']);
+    expect(client.end).toBeUndefined();
+    const sequences = client.sequences.slice();
+    kept = false;
+    handler.downstream?.send('{"n":3}', () => kept);
+    await client.pump();
+    expect(client.end?.code).toBe(4400);
+    expect(sequences.at(-1)).toBeDefined();
+  });
+
+  test('a denied record frees the queue: a listener waiting for the drain is told, and one told to stop is not', async () => {
+    const fx = await fixture();
+    const { handler } = streamFixture(fx);
+    const client = await streaming(fx);
+    const told: string[] = [];
+    handler.downstream?.send(
+      '{"n":1}',
+      () => false,
+      () => void told.push('denied'),
+    );
+    handler.downstream?.drained?.(() => void told.push('drained'));
+    const cancel = handler.downstream?.drained?.(() => void told.push('cancelled'));
+    cancel?.();
+    await client.pump();
+    expect(told).toEqual(['denied', 'drained']);
+  });
+
+  test('drained: at once when nothing waits, after the next record leaves when something does, never after the session ends', async () => {
+    const fx = await fixture();
+    const { handler } = streamFixture(fx);
+    const client = await streaming(fx);
+    const told: string[] = [];
+    handler.downstream?.drained?.(() => void told.push('idle'));
+    await settle(2);
+    expect(told).toEqual(['idle']);
+    handler.downstream?.send('{"n":1}');
+    handler.downstream?.drained?.(() => void told.push('left'));
+    expect(told).toEqual(['idle']);
+    await client.pump();
+    expect(told).toEqual(['idle', 'left']);
+    handler.downstream?.send('{"n":2}');
+    handler.downstream?.drained?.(() => void told.push('late'));
+    fx.layer.close();
+    await client.pump();
+    expect(told).toEqual(['idle', 'left']);
+  });
+
   test('a narrowed grant ends an open stream with a sealed 1008, never 4403', async () => {
     const fx = await fixture();
     streamFixture(fx);

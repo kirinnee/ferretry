@@ -80,9 +80,10 @@ export class FakeDownstream implements SocketDownstream {
   buffered = 0;
   refused = 0;
 
-  send(frame: string | Uint8Array, permit?: () => boolean): number | undefined {
+  send(frame: string | Uint8Array, permit?: () => boolean, onDenied?: () => void): number | undefined {
     if (permit !== undefined && !permit()) {
       this.refused += 1;
+      onDenied?.();
       return 0;
     }
     this.frames.push(JSON.parse(typeof frame === 'string' ? frame : new TextDecoder().decode(frame)));
@@ -100,5 +101,35 @@ export class FakeDownstream implements SocketDownstream {
   /** The frames of one `t`, for brevity. */
   of(kind: string): unknown[] {
     return this.frames.filter(frame => (frame as { t: string }).t === kind);
+  }
+}
+
+/** A downstream that says when it drains: it buffers what is sent until `release`, which tells every waiter. */
+export class PacedDownstream extends FakeDownstream {
+  waiters: (() => void)[] = [];
+  cancelled = 0;
+
+  override send(frame: string | Uint8Array, permit?: () => boolean, onDenied?: () => void): number | undefined {
+    const sent = this.frames.length;
+    const answer = super.send(frame, permit, onDenied);
+    if (this.frames.length > sent)
+      this.buffered += (typeof frame === 'string' ? frame : new TextDecoder().decode(frame)).length;
+    return answer;
+  }
+
+  drained(listener: () => void): () => void {
+    this.waiters.push(listener);
+    return () => {
+      this.cancelled += 1;
+      this.waiters = this.waiters.filter(waiter => waiter !== listener);
+    };
+  }
+
+  /** The socket took everything it held: every waiter hears it. */
+  release(): void {
+    this.buffered = 0;
+    const waiters = this.waiters;
+    this.waiters = [];
+    for (const waiter of waiters) waiter();
   }
 }
