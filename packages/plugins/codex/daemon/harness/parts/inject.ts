@@ -15,7 +15,7 @@ import { CODEX_LAUNCH_SETTINGS } from '../../../contract/index.ts';
 import { stopProtocol } from './stop.ts';
 
 const deletedProof = z.object({ deleted: z.literal(true) });
-const queueProof = z.object({ data: z.array(z.object({ id: z.string() })), nextCursor: z.null() });
+const queueProof = z.object({ data: z.array(z.object({ id: z.string().min(1) })), nextCursor: z.string().nullable() });
 const historyProof = z.object({
   thread: z.object({
     id: z.string(),
@@ -39,16 +39,25 @@ async function resolveSubmission(
   clientUserMessageId: string,
 ): Promise<CodexProtocolSendResult> {
   const uncertain = { kind: 'unavailable', reason: 'unconfirmed' } as const;
-  const listed = await thread.link.request(
-    'thread/queue/list',
-    { threadId: thread.threadId },
-    { timeoutMs: INJECT_TIMEOUT },
-  );
-  if (!listed.ok) return uncertain;
-  const queue = queueProof.safeParse(listed.result);
-  if (!queue.success) return uncertain;
-  // Keep a surviving submission for the TUI to drain, even if the start/delete reply was lost. Never re-add it.
-  if (queue.data.data.some(item => item.id === submissionId)) return { kind: 'queued', submissionId };
+  let cursor: string | undefined;
+  const seen = new Set<string>();
+  for (;;) {
+    const listed = await thread.link.request(
+      'thread/queue/list',
+      { threadId: thread.threadId, ...(cursor === undefined ? {} : { cursor }) },
+      { timeoutMs: INJECT_TIMEOUT },
+    );
+    if (!listed.ok) return uncertain;
+    const queue = queueProof.safeParse(listed.result);
+    if (!queue.success) return uncertain;
+    // Keep a surviving submission for the TUI to drain, even if the start/delete reply was lost. Never re-add it.
+    if (queue.data.data.some(item => item.id === submissionId)) return { kind: 'queued', submissionId };
+    if (queue.data.nextCursor === null) break;
+    // A broken/changing pagination chain cannot prove absence, and must not hold a send forever.
+    if (seen.has(queue.data.nextCursor) || seen.size >= 100) return uncertain;
+    cursor = queue.data.nextCursor;
+    seen.add(cursor);
+  }
   // Queue first, history second: a TUI draining the item between reads must appear in the later history.
   const read = await thread.link.request(
     'thread/read',

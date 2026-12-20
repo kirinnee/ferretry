@@ -147,10 +147,15 @@ trust_level = "trusted"
       return result.stdout.toString();
     };
     const tmux = (...args: string[]) => run(['tmux', '-L', socket, ...args]);
-    const until = async (what: string, condition: () => boolean, timeout = 20_000) => {
+    const until = async (what: string, condition: () => boolean | Promise<boolean>, timeout = 20_000) => {
       const deadline = Date.now() + timeout;
-      while (!condition()) {
-        if (Date.now() >= deadline) throw new Error(`timed out: ${what}; prompts=${prompts.length}`);
+      while (!(await condition())) {
+        if (Date.now() >= deadline)
+          throw new Error(
+            `timed out: ${what}; markers=${JSON.stringify(
+              prompts.map(prompt => prompt.match(/[A-Z_]+P7_SYNTHETIC/g)),
+            )}`,
+          );
         await Bun.sleep(10);
       }
     };
@@ -410,7 +415,11 @@ trust_level = "trusted"
         result: { data: [], nextCursor: null },
       });
       // The harness permits exactly one typed fallback only after that proof of absence.
-      tmux('send-keys', '-t', 'p7:tui', '-l', 'LOST_DELETE_P7_SYNTHETIC');
+      tmux('set-buffer', '-b', 'p7-fallback', 'LOST_DELETE_P7_SYNTHETIC');
+      tmux('paste-buffer', '-p', '-b', 'p7-fallback', '-t', 'p7:tui');
+      await until('fallback rendered in the TUI', () =>
+        tmux('capture-pane', '-p', '-t', 'p7:tui').includes('LOST_DELETE_P7_SYNTHETIC'),
+      );
       tmux('send-keys', '-t', 'p7:tui', 'Enter');
 
       let retainedId: string | undefined;

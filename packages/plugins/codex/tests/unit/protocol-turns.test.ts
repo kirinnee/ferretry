@@ -21,7 +21,7 @@ function world(status: 'idle' | 'active' | 'unknown' = 'idle', turnId?: string) 
         });
   if (turnId !== undefined) view = reduce(view, { type: 'turn-started', threadId: 'thread-main', turnId });
   const calls: { method: string; params: unknown }[] = [];
-  const answers = new Map<string, CodexRequestResult>([
+  const answers = new Map<string, CodexRequestResult | CodexRequestResult[]>([
     [
       'thread/queue/add',
       { ok: true, result: { queuedSubmission: { id: 'queued-1', clientUserMessageId: 'user-msg-1' } } },
@@ -49,7 +49,15 @@ function world(status: 'idle' | 'active' | 'unknown' = 'idle', turnId?: string) 
       },
       request: async (method, params) => {
         calls.push({ method, params });
-        return answers.get(method) ?? { ok: false, reason: 'refused', method, message: 'unexpected method' };
+        const answer = answers.get(method);
+        return (
+          (Array.isArray(answer) ? answer.shift() : answer) ?? {
+            ok: false,
+            reason: 'refused',
+            method,
+            message: 'unexpected method',
+          }
+        );
       },
       events: async function* () {},
       stop: async () => {},
@@ -61,6 +69,7 @@ function world(status: 'idle' | 'active' | 'unknown' = 'idle', turnId?: string) 
     answer: (value: CodexRequestResult, method = value.ok ? 'thread/queue/add' : value.method) => {
       answers.set(method, value);
     },
+    sequence: (method: string, ...values: CodexRequestResult[]) => answers.set(method, values),
     down: () => {
       ready = false;
     },
@@ -172,6 +181,54 @@ describe('Codex protocol turns', () => {
       { method: 'thread/queue/list', params: { threadId: 'thread-main' } },
       { method: 'thread/read', params: { threadId: 'thread-main', includeTurns: true } },
     ]);
+  });
+
+  test('reconciliation follows queue pages before deciding that a deleted item is absent', async () => {
+    const w = world();
+    w.answer({ ok: false, reason: 'refused', method: 'thread/queue/start', message: 'not supported' });
+    w.answer({ ok: false, reason: 'timeout', method: 'thread/queue/delete' });
+    w.sequence(
+      'thread/queue/list',
+      { ok: true, result: { data: [{ id: 'unrelated' }], nextCursor: 'page-2' } },
+      { ok: true, result: { data: [], nextCursor: null } },
+    );
+    w.answer({ ok: true, result: { thread: { id: 'thread-main', turns: [] } } }, 'thread/read');
+    expect(await sendProtocol(w.thread, { text: 'next' })).toEqual({
+      kind: 'unavailable',
+      reason: 'queue-not-started',
+    });
+    expect(w.calls.filter(call => call.method === 'thread/queue/list').map(call => call.params)).toEqual([
+      { threadId: 'thread-main' },
+      { threadId: 'thread-main', cursor: 'page-2' },
+    ]);
+  });
+
+  for (const page of [1, 2])
+    test(`the exact item on queue page ${page} stays queued even when more pages follow`, async () => {
+      const w = world();
+      w.answer({ ok: false, reason: 'timeout', method: 'thread/queue/start' });
+      w.sequence(
+        'thread/queue/list',
+        ...(page === 1 ? [] : [{ ok: true as const, result: { data: [], nextCursor: 'page-2' } }]),
+        { ok: true, result: { data: [{ id: 'queued-1' }], nextCursor: 'page-3' } },
+      );
+      expect(await sendProtocol(w.thread, { text: 'next' })).toEqual({ kind: 'queued', submissionId: 'queued-1' });
+      expect(w.calls.at(-1)?.method).toBe('thread/queue/list');
+    });
+
+  test('unbounded queue pagination remains uncertain without deleting or sending again', async () => {
+    const w = world();
+    w.answer({ ok: false, reason: 'timeout', method: 'thread/queue/start' });
+    w.sequence(
+      'thread/queue/list',
+      ...Array.from({ length: 101 }, (_, n) => ({
+        ok: true as const,
+        result: { data: [], nextCursor: `page-${n}` },
+      })),
+    );
+    expect(await sendProtocol(w.thread, { text: 'next' })).toEqual({ kind: 'unavailable', reason: 'unconfirmed' });
+    expect(w.calls.filter(call => call.method === 'thread/queue/list')).toHaveLength(101);
+    expect(w.calls.some(call => call.method === 'thread/read' || call.method === 'thread/queue/delete')).toBe(false);
   });
 
   for (const operation of ['start', 'delete']) {
