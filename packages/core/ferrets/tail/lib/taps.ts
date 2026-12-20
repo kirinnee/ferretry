@@ -30,7 +30,7 @@ export interface Tap {
 export interface TapDeps {
   readonly file: string;
   readonly files: TranscriptFiles;
-  readonly runtime: Pick<TailRuntime<never>, 'ingest' | 'position'>;
+  readonly runtime: Pick<TailRuntime<never>, 'ingest' | 'position' | 'skipping'>;
   readonly clock: Pick<Clock, 'after' | 'sleep' | 'nowMs'>;
   readonly onIngest: () => void;
 }
@@ -45,6 +45,7 @@ export function createTap(deps: TapDeps): Tap {
   let stopped = false;
   let fromHere: number | undefined;
   let seen: string | undefined;
+  let skipping = false;
   let bound: { ready: Promise<void>; end?: number } | undefined;
   let expiresAt: number | undefined;
   const pending = new Set<{ file: string; cancel(failure: 'missing' | 'unreadable'): void }>();
@@ -56,12 +57,12 @@ export function createTap(deps: TapDeps): Tap {
     if (wait <= 0) return Promise.resolve(err('unreadable'));
     return new Promise(resolve => {
       let done = false;
-      let cancelTimer: Cancel = () => undefined;
+      let cancelTimer: Cancel | undefined;
       const operation = { file: target, cancel: (failure: 'missing' | 'unreadable') => finish(err(failure)) };
       const finish = (result: Awaited<ReturnType<TranscriptFiles['read']>>): void => {
         if (done) return;
         done = true;
-        cancelTimer();
+        cancelTimer?.();
         pending.delete(operation);
         resolve(result);
       };
@@ -95,23 +96,30 @@ export function createTap(deps: TapDeps): Tap {
       const position = deps.runtime.position(target, identity);
       if ((seen !== undefined && seen !== identity) || (fromHere === undefined && position !== from)) {
         fromHere = seen !== undefined && seen !== identity ? 0 : position;
+        skipping = false;
         seen = identity;
         continue;
       }
       seen = identity;
       if (resultRead.value.size < from) {
         fromHere = 0;
+        skipping = false;
         continue;
       }
       // A read already in flight when follow began is still the old file's read. Cap it to that switch's EOF.
       const ceiling = bound?.end;
-      const bytes =
+      let bytes =
         ceiling === undefined
           ? resultRead.value.bytes
           : resultRead.value.bytes.subarray(0, Math.max(0, ceiling - from));
       if (bytes.length === 0) {
         state = 'idle';
         return;
+      }
+      const discard = skipping || (fromHere === undefined && deps.runtime.skipping(target, identity));
+      if (discard) {
+        const newline = bytes.indexOf(10);
+        if (newline >= 0) bytes = bytes.subarray(0, newline + 1);
       }
       const before = deps.runtime.position(target);
       const result = await deps.runtime.ingest({
@@ -121,6 +129,7 @@ export function createTap(deps: TapDeps): Tap {
           from,
           file: target,
           identity,
+          ...(discard ? { lost: { why: 'line-too-large' as const, bytes: bytes.length } } : {}),
         },
       });
       deps.onIngest();
@@ -129,14 +138,24 @@ export function createTap(deps: TapDeps): Tap {
         state = failed(result.error);
         return;
       }
+      if (discard) {
+        if (result.value.offset <= from) {
+          state = 'stuck';
+          return;
+        }
+        skipping = bytes.at(-1) !== 10;
+        chunk = READ_CHUNK_BYTES;
+        continue;
+      }
       if (result.value.offset === from) {
         if (bytes.length < chunk || (ceiling !== undefined && from + bytes.length >= ceiling)) {
           state = 'idle';
           return;
         }
         if (chunk >= MAX_LINE_BYTES) {
-          state = 'stuck';
-          return;
+          skipping = true;
+          chunk = READ_CHUNK_BYTES;
+          continue;
         }
         chunk *= 2;
       }
@@ -213,6 +232,7 @@ export function createTap(deps: TapDeps): Tap {
       file = next;
       fromHere = undefined;
       seen = undefined;
+      skipping = false;
       state = 'idle';
       bound = undefined;
       expiresAt = undefined;

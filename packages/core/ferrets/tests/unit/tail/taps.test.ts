@@ -25,7 +25,8 @@ function fakeRuntime(script: (Result<Ingested, IngestFailure> | 'whole-lines' | 
     calls: [] as { from: number; length: number; file: string }[],
     gate: undefined as Promise<void> | undefined,
   };
-  const runtime: Pick<TailRuntime<never>, 'ingest' | 'position'> = {
+  const runtime: Pick<TailRuntime<never>, 'ingest' | 'position' | 'skipping'> = {
+    skipping: () => false,
     // Progress is kept per file, as the real runtime keeps it: a file it never read starts at 0.
     position: file => (file === state.at ? state.position : 0),
     ingest: async (input: TranslatorInput<never>) => {

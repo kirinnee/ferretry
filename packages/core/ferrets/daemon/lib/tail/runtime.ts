@@ -39,7 +39,12 @@ const checkpointSchema = z.object({
   transcriptOffset: offsetSchema,
   sources: z.record(
     z.string().regex(/^(protocol|pane|transcript:[a-f0-9]{64})$/),
-    z.object({ offset: offsetSchema, cursor: cursorSchema, identity: z.string().max(128).optional() }),
+    z.object({
+      offset: offsetSchema,
+      cursor: cursorSchema,
+      identity: z.string().max(128).optional(),
+      discarding: z.boolean().optional(),
+    }),
   ),
 });
 type Checkpoint = z.infer<typeof checkpointSchema>;
@@ -143,6 +148,8 @@ export interface TailRuntime<E> extends SendPort {
    * `source-rotated`); only a checkpoint that knows no transcript file at all answers its bare offset, the log's resume point.
    */
   position(file: string, identity?: string): number;
+  /** The saved offset is inside a line over the cap: continue bounded discard until its newline. */
+  skipping(file: string, identity?: string): boolean;
   /** Saves progress an ingest left waiting (see {@link CHECKPOINT_COALESCE_MS}); answers when the log has it or refused it. */
   flush(): Promise<void>;
   run<T>(lane: EffectLane, task: (signal: AbortSignal) => Promise<T>): Promise<Result<T, LaneFailure>>;
@@ -314,16 +321,28 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
     if (cursor !== undefined && !safeCursor(deps.masker, cursor))
       return err({ kind: 'translator', message: 'the translator cursor is unsafe' });
     let out: TranslatorOutput;
+    const lost = source.source === 'transcript' ? source.lost : undefined;
+    if (
+      source.source === 'transcript' &&
+      lost?.why === 'line-too-large' &&
+      (!offsetSchema.safeParse(lost.bytes).success || lost.bytes === 0 || lost.bytes !== source.bytes.length)
+    )
+      return err({ kind: 'translator', message: 'the skipped transcript progress is invalid' });
     try {
       out =
-        source.source === 'transcript' && source.lost?.why === 'source-unreadable'
+        lost !== undefined
           ? {
               records: [],
               registers: [],
               proofs: [],
-              gaps: [{ reason: 'source-rotated' }],
-              cursor: held?.cursor ?? '',
-              consumed: 0,
+              gaps:
+                lost.why === 'source-unreadable' || held?.identity !== identity || held?.discarding !== true
+                  ? [{ reason: lost.why === 'source-unreadable' ? 'source-rotated' : 'too-large' }]
+                  : [],
+              // Discarded bytes may have changed the harness's turn context. The explicit gap replaces it;
+              // a fresh translator cursor avoids reporting the same omission again on the next complete line.
+              cursor: lost.why === 'line-too-large' ? '' : (held?.cursor ?? ''),
+              consumed: lost.why === 'source-unreadable' ? 0 : lost.bytes,
             }
           : deps.translator.translate({ ...input, cursor });
     } catch {
@@ -343,6 +362,9 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
           offset: end,
           cursor: out.cursor,
           ...(identity === undefined ? {} : { identity }),
+          ...(source.source === 'transcript' && lost?.why === 'line-too-large' && source.bytes.at(-1) !== 10
+            ? { discarding: true }
+            : {}),
         }),
       },
       key,
@@ -465,6 +487,10 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
       return ran.ok ? ran.value : err(ran.error);
     },
     registers: () => table.snapshot(),
+    skipping: (file, identity) => {
+      const held = checkpoint.sources[transcriptKey(file)];
+      return held?.discarding === true && (identity === undefined || held.identity === identity);
+    },
     position: (file, identity) => {
       const held = checkpoint.sources[transcriptKey(file)];
       if (identity !== undefined && held?.identity !== identity) return 0;
