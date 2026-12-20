@@ -987,12 +987,15 @@ async function startScreencast(page: Page, viewport: Viewport): Promise<void> {
   const epoch = castEpochs.get(id) ?? 0;
   const listener = (event: CaptureFrameEvent) => {
     if (castEpochs.get(id) !== epoch) return;
-    if (framesInFlight.has(id)) {
+    // One frame at a time PER CAST: a slow frame of a cast that was just replaced (a sharp one is a screenshot) must not swallow the
+    // only frame a still page sends to its successor. The old one is dropped by the epoch check when it finishes.
+    const flight = `${id}:${String(epoch)}`;
+    if (framesInFlight.has(flight)) {
       if (typeof event.sessionId === 'number')
         void session.send('Page.screencastFrameAck', { sessionId: event.sessionId }).catch(() => undefined);
       return;
     }
-    framesInFlight.add(id);
+    framesInFlight.add(flight);
     void frame(event, session, page, epoch)
       .catch(() => {
         // A failed inspection/paint drops the pixels. Acknowledge so a later safe frame can still arrive.
@@ -1000,7 +1003,7 @@ async function startScreencast(page: Page, viewport: Viewport): Promise<void> {
           void session.send('Page.screencastFrameAck', { sessionId: event.sessionId }).catch(() => undefined);
         rearm.withheld(page, id, epoch);
       })
-      .finally(() => framesInFlight.delete(id));
+      .finally(() => framesInFlight.delete(flight));
   };
   castListeners.set(id, listener);
   session.on('Page.screencastFrame', listener);

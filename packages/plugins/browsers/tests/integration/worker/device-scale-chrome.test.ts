@@ -64,7 +64,9 @@ function viewer() {
       from = frames.length,
     ): Promise<BrowserScreencastFrame> {
       const late = Bun.sleep(WAIT_MS).then(() => {
-        throw new Error(`no ${what} in ${String(WAIT_MS)} ms`);
+        throw new Error(
+          `no ${what} in ${String(WAIT_MS)} ms; frames since: ${JSON.stringify(frames.slice(from).map(each => [each.width, each.height, each.scale, each.dataBase64.length]))}`,
+        );
       });
       const found = (async () => {
         for (let seen = from; ; ) {
