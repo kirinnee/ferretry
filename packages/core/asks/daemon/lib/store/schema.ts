@@ -76,8 +76,6 @@ export const ASKS_SCHEMA: readonly string[] = [
   // The topics, by state: what the pruning job and a topic list walk (never the whole of `asks`).
   "CREATE INDEX asks_topics ON asks (state, id) WHERE kind = 'topic'",
   'CREATE INDEX ask_objects_verify ON ask_objects (ask_id) WHERE verify_pending IS NOT NULL',
-  // Work wiring E22b (appended): a write of an object's document marks its ask for the search index (a topic's tabs, an agenda's round).
-  ...ASK_OBJECT_SEARCH_SCHEMA,
   // Work wiring E24 (appended): the REQUEST fields of an agenda, in a TABLE OF THEIR OWN (`ask_objects` is released: an existing file only ever gets
   // CREATE statements appended, never an ALTER). One row per agenda that carries them, none for any other. `request_json` is the document (place, expiry,
   // default, yes, problem key, who waits…); the columns beside it are what the sweeps and the one-per-problem join read WITHOUT parsing it.
@@ -90,4 +88,6 @@ export const ASKS_SCHEMA: readonly string[] = [
   "CREATE INDEX ask_requests_stack ON ask_requests (expires_at, ask_id) WHERE place = 'request'",
   // One per problem: the agendas that carry a key, by key.
   'CREATE INDEX ask_requests_problem ON ask_requests (problem_key, ask_id)',
+  // Work wiring E22b (appended AFTER E24: train 13 merges E24 first): a write of an object's document marks its ask for the search index (a topic's tabs, an agenda's round).
+  ...ASK_OBJECT_SEARCH_SCHEMA,
 ];

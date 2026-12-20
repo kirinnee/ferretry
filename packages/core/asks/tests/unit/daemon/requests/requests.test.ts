@@ -552,6 +552,67 @@ describe('what a race or a retry leaves alone', () => {
     );
   });
 
+  describe('an end that races the owner answer never says ended while a yes still covers the next raise', () => {
+    /** An end whose close finds the owner's answer already in: the answer lands after the end read the Request open, before its close decides. */
+    const endRacingAnAnswer = (id: string, etag: string) => {
+      const real = r.rig.service();
+      let answered: Promise<unknown> | undefined;
+      const service = new RequestsService({
+        store: r.rig.store(),
+        topics: r.topics,
+        asks: {
+          exclusive: (ref, run) => real.exclusive(ref, run),
+          settleOverdue: ref => real.settleOverdue(ref),
+          close: async (caller, ref, input, meta) => {
+            answered ??= r.send('POST', `/v1/agendas/${id}/answer`, human, {
+              etag,
+              reply: { type: 'choice', choice: 'allow' },
+            });
+            await answered;
+            return await real.close(caller, ref, input, meta);
+          },
+        },
+        lineage: { isLeadOf: async (lead, ferret) => r.rig.leads.get(ferret) === lead },
+        clock: { now: () => r.iso() },
+        publish: { changed: () => undefined, answered: () => undefined },
+      });
+      return service;
+    };
+
+    test('one end: the answer wins the race, and the end then ends its cover', async () => {
+      const first = await raise({ key: 'k-race-end-open', request: { expiresAt: 'never', default: 'wait-for-reset' } });
+      const service = endRacingAnAnswer(first.id, first.etag);
+      expect(await service.end('warden', first.id, 'reset', { requestId: rid() })).toEqual({ ended: true });
+      expect((await agenda(first.id)).state).toBe('answered');
+      // the yes no longer covers, nor does the next raise join it
+      expect(
+        await raise({ key: 'k-race-end-open', request: { expiresAt: 'never', default: 'wait-for-reset' } }),
+      ).toMatchObject({
+        joined: false,
+        covered: false,
+      });
+      expect(await service.end('warden', first.id, 'reset', { requestId: rid() })).toMatchObject({ ended: false });
+    });
+
+    test('two ends and the answer: exactly one ends it, the other says it already was', async () => {
+      const first = await raise({ key: 'k-race-end-two', request: { expiresAt: 'never', default: 'wait-for-reset' } });
+      const a = endRacingAnAnswer(first.id, first.etag);
+      const b = endRacingAnAnswer(first.id, first.etag);
+      const both = await Promise.all([
+        a.end('warden', first.id, 'reset', { requestId: rid() }),
+        b.end('warden', first.id, 'reset', { requestId: rid() }),
+      ]);
+      expect(both.filter(done => done.ended)).toHaveLength(1);
+      expect(both.find(done => !done.ended)).toMatchObject({ reason: expect.stringContaining('already') });
+      expect(
+        await raise({ key: 'k-race-end-two', request: { expiresAt: 'never', default: 'wait-for-reset' } }),
+      ).toMatchObject({
+        joined: false,
+        covered: false,
+      });
+    });
+  });
+
   test('a promotion that somebody else moved first is refused; a retry of the one that landed is the same promotion', async () => {
     r.rig.leads.set('f-sub-2', 'f-lead-2');
     const topic = bodyOf(
@@ -638,6 +699,69 @@ describe('a Request that never expires', () => {
     expect(await sentence(raise({ key: 'k-never-inbox', request: { ...never, place: 'inbox' } }))).toContain(
       'place: request',
     );
+  });
+
+  test('a fixed part may leave the expiry out: the daemon stores never; any other Request must name an instant', async () => {
+    const quiet = { default: 'wait-for-reset' as const, cause: 'disk-full' as const };
+    const made = await raise({ key: 'k-never-omit', request: { ...quiet, expiresAt: undefined } });
+    expect((await agenda(made.id)).request).toMatchObject({ expiresAt: 'never', pushUntil: 'never' });
+    expect(await raise({ key: 'k-never-omit', request: { ...quiet, expiresAt: undefined } })).toMatchObject({
+      joined: true,
+      id: made.id,
+    });
+    expect(await sentence(raise({ key: 'k-omit-deny', request: { default: 'deny', expiresAt: undefined } }))).toContain(
+      'expiresAt',
+    );
+    expect(
+      await sentence(raise({ key: 'k-omit-inbox', request: { ...quiet, place: 'inbox', expiresAt: undefined } })),
+    ).toContain('expiresAt');
+  });
+
+  test('a raise that would be refused as a new Request never joins one', async () => {
+    const first = await raise({ key: 'k-never-join', request: never });
+    const stack = async () => (await r.requests.list()).find(row => row.id === first.id)?.waiting;
+    expect(await stack()).toBe(1);
+    for (const request of [
+      { expiresAt: 'never', default: 'deny' },
+      { ...never, place: 'inbox' },
+    ] as const)
+      expect(await sentence(raise({ key: 'k-never-join', request, waiting: 'f-other' }))).toMatch(
+        /wait-for-reset|place: request/u,
+      );
+    expect(await stack()).toBe(1);
+  });
+
+  test('a ferret raise or a lead promotion may not say never, nor leave the expiry out', async () => {
+    const topic = bodyOf(
+      await r.send('POST', '/v1/topics', agentIn('f-nv'), { topic: { title: 'T', premise: 'P', tabs: [] } }),
+    ) as { id: string };
+    const make = async (request?: object) =>
+      await r.send('POST', '/v1/agendas', agentIn('f-nv'), {
+        agenda: { title: 'Ferret', topic: topic.id, premise: 'P', whereWeAre: 'W', rounds: [GOT_IT] },
+        ...(request === undefined ? {} : { request }),
+      });
+    for (const request of [
+      { expiresAt: 'never', default: 'wait-for-reset', problemKey: 'k-f-never', place: 'inbox' },
+      { default: 'wait-for-reset', problemKey: 'k-f-omit', place: 'inbox' },
+    ]) {
+      const refused = await make(request);
+      expect([refused.status, refused.body]).toEqual([400, expect.stringContaining('a ferret names when')]);
+    }
+    // and a day is still what a ferret's own raise may be kept at
+    const kept = bodyOf(
+      await make({ expiresAt: r.iso(400 * DAY), default: 'park', problemKey: 'k-f-day', place: 'inbox' }),
+    ) as { id: string };
+    expect((await agenda(kept.id)).request.expiresAt).toBe(r.iso(24 * minutes(60)));
+    // a lead's promotion
+    r.rig.leads.set('f-nv', 'f-nv-lead');
+    const bare = bodyOf(await make()) as { id: string };
+    for (const request of [
+      { expiresAt: 'never', default: 'wait-for-reset', problemKey: 'k-p-never' },
+      { default: 'wait-for-reset', problemKey: 'k-p-omit' },
+    ]) {
+      const refused = await r.send('POST', `/v1/agendas/${bare.id}/promote`, agentIn('f-nv-lead'), { request });
+      expect([refused.status, refused.body]).toEqual([400, expect.stringContaining('a ferret names when')]);
+    }
   });
 
   test('ends with its cause like any Request, by its raiser or the owner', async () => {

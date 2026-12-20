@@ -9,6 +9,8 @@ import {
   RequestInputSchema,
   type StoredRequest,
   FERRET_EXPIRY_MS,
+  type RequestFields,
+  expiryOf,
   LEAD_CANNOT_ANSWER,
   LEAD_CANNOT_CLOSE,
   daemonMayJoin,
@@ -42,12 +44,19 @@ const choice: AgendaAction = {
   why: 'Safer.',
 };
 const fields = (over: object = {}) =>
-  RequestInputSchema.parse({ expiresAt: LATER, default: 'deny', problemKey: 'k', yes: ['allow'], ...over });
+  RequestInputSchema.parse({
+    expiresAt: LATER,
+    default: 'deny',
+    problemKey: 'k',
+    yes: ['allow'],
+    ...over,
+  }) as RequestFields;
 
 describe('the request fields', () => {
   test('need an expiry, a default and a problem key; the place is the Inbox unless said, the cause is "other"', () => {
     expect(fields()).toMatchObject({ place: 'inbox', cause: 'other' });
-    expect(RequestInputSchema.safeParse({ default: 'deny', problemKey: 'k' }).success).toBe(false);
+    // An omitted expiry reads (a fixed part may leave it out for a Request that never expires); `expiryOf` decides whether it may.
+    expect(RequestInputSchema.safeParse({ default: 'deny', problemKey: 'k' }).success).toBe(true);
     expect(RequestInputSchema.safeParse({ expiresAt: LATER, problemKey: 'k' }).success).toBe(false);
     expect(RequestInputSchema.safeParse({ expiresAt: LATER, default: 'deny' }).success).toBe(false);
   });
@@ -253,6 +262,25 @@ describe('a Request that never expires', () => {
     expect(
       neverProblem({ place: 'inbox', default: 'deny', expiresAt: '2030-01-01T00:00:00.000Z' } as never),
     ).toBeUndefined();
+  });
+  test('a fixed part may leave the expiry out (it is stored as never); nobody else, and no other Request, may', () => {
+    const quiet = { place: 'request', default: 'wait-for-reset' } as const;
+    expect(expiryOf(quiet, 'part')).toEqual({ expiresAt: NEVER_EXPIRES });
+    expect(expiryOf({ ...quiet, expiresAt: NEVER_EXPIRES }, 'part')).toEqual({ expiresAt: NEVER_EXPIRES });
+    expect(expiryOf({ ...quiet, expiresAt: LATER }, 'part')).toEqual({ expiresAt: LATER as Instant });
+    expect(expiryOf({ ...quiet, default: 'deny' }, 'part')).toMatchObject({
+      problem: expect.stringContaining('expiresAt'),
+    });
+    expect(expiryOf({ ...quiet, place: 'inbox' }, 'part')).toMatchObject({
+      problem: expect.stringContaining('place: request'),
+    });
+    expect(expiryOf({ ...quiet, expiresAt: NEVER_EXPIRES, default: 'deny' }, 'part')).toMatchObject({
+      problem: expect.stringContaining('wait-for-reset'),
+    });
+    expect(expiryOf({ default: 'deny' }, 'part')).toMatchObject({ problem: expect.stringContaining('expiresAt') });
+    for (const expiresAt of [undefined, NEVER_EXPIRES])
+      expect(expiryOf({ ...quiet, expiresAt }, 'ferret')).toMatchObject({ problem: expect.stringContaining('ferret') });
+    expect(expiryOf({ ...quiet, expiresAt: LATER }, 'ferret')).toEqual({ expiresAt: LATER as Instant });
   });
   test('a ferret raise or lead promotion is kept at a day, never forever', () => {
     expect(String(ferretExpiry(NEVER_EXPIRES, '2026-12-18T12:00:00.000Z'))).toBe('2026-12-19T12:00:00.000Z');

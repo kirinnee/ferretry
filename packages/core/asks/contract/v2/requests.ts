@@ -81,8 +81,11 @@ export type RequestExpiry = z.infer<typeof RequestExpirySchema>;
 /** The request fields a writer states. `topic` is the agenda's own topic; `pushUntil` is the expiry, so neither is written twice. */
 export const RequestInputSchema = z.strictObject({
   place: RequestPlaceSchema.default('inbox'),
-  /** When it ends: an instant, or {@link NEVER_EXPIRES} (the owner's Request modal only, with the default `wait-for-reset`). */
-  expiresAt: RequestExpirySchema,
+  /**
+   * When it ends: an instant, or {@link NEVER_EXPIRES}. A fixed daemon part may OMIT it for a Request in the Requests whose default is
+   * `wait-for-reset` (the daemon stores the word `never`); every other Request names an instant (see {@link expiryOf}).
+   */
+  expiresAt: RequestExpirySchema.optional(),
   default: RequestDefaultSchema,
   problemKey: ProblemKeySchema,
   /** The login the Request is about (a harness, tool, site or command-line login), when it is about one. */
@@ -101,10 +104,14 @@ export const RequestInputSchema = z.strictObject({
   undo: line(MAX_TITLE).optional(),
 });
 export type RequestInput = z.input<typeof RequestInputSchema>;
-export type RequestFields = z.output<typeof RequestInputSchema>;
+/** The fields as stored and judged: the expiry is always there (an instant or `never`, see {@link expiryOf}). */
+export type RequestFields = Omit<z.output<typeof RequestInputSchema>, 'expiresAt'> & {
+  readonly expiresAt: RequestExpiry;
+};
 
 /** What is stored in `ask_requests.request_json` (the fields, plus what the daemon adds). */
 export const StoredRequestSchema = RequestInputSchema.extend({
+  expiresAt: RequestExpirySchema,
   /** The ferrets (or daemon parts) waiting on this problem, the first being the one that raised it. */
   waiting: z.array(z.string().min(1).max(256)).min(1).max(MAX_WAITING),
   /** The lead that promoted a ferret's raise (once). */
@@ -226,6 +233,35 @@ export function neverProblem(request: Pick<RequestFields, 'expiresAt' | 'place' 
   return request.default === 'wait-for-reset'
     ? undefined
     : 'a Request that never expires has nothing to default to: its default is wait-for-reset (it stays until its cause ends)';
+}
+
+/**
+ * The expiry a Request is written with, or why it may not be: the ONE rule of the expiry's spelling, called before a raise joins or makes
+ * anything. A ferret's raise and a lead's promotion (`ferret`) name an instant, and it is kept at 24 hours; `never` and an omitted expiry
+ * are refused. A fixed daemon part (`part`) may omit it, which is `never`, only where `never` is allowed ({@link neverProblem}); any other
+ * Request names an instant.
+ */
+export function expiryOf(
+  request: { readonly expiresAt?: string | undefined; readonly place?: RequestPlace; readonly default: string },
+  by: 'part' | 'ferret',
+): { readonly expiresAt: RequestExpiry } | { readonly problem: string } {
+  const given = request.expiresAt;
+  if (by === 'ferret' && (given === undefined || given === NEVER_EXPIRES))
+    return {
+      problem:
+        'a ferret names when its Request ends (expiresAt, an instant: it is kept at 24 hours); only a fixed daemon part may omit it or say never',
+    };
+  const expiresAt = (given ?? NEVER_EXPIRES) as RequestExpiry;
+  const place = request.place ?? 'inbox';
+  const problem = neverProblem({ expiresAt, place, default: request.default });
+  if (problem !== undefined)
+    return {
+      problem:
+        given === undefined
+          ? `a Request names when it ends (expiresAt); it may be left out only in the Requests with the default wait-for-reset (${problem})`
+          : problem,
+    };
+  return { expiresAt };
 }
 
 /**

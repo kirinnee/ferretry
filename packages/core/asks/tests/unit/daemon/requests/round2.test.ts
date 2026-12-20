@@ -212,6 +212,27 @@ describe('an answer left out never freezes the default (class: a round answering
     r.at -= minutes(11);
   });
 
+  test('a Request that never expires is settled the same way (no default to apply, but its answering round is not left for ever)', async () => {
+    calls = 0;
+    const made = await stuckAnswer('k-ov-never', { expiresAt: 'never', default: 'wait-for-reset' });
+    expect(calls).toBe(1);
+    // young: left to its raiser
+    r.at += 6_000;
+    await r.requests.expireDue();
+    expect(calls).toBe(1);
+    r.at += minutes(11);
+    // overdue, the raiser still silent: tried once, the round stays answering
+    await r.requests.expireDue();
+    expect(calls).toBe(2);
+    expect((await read(made.id)).answering).toBe(true);
+    apply = async () => 'applied';
+    await r.requests.expireDue();
+    expect((await read(made.id)).state).toBe('answered');
+    expect(calls).toBe(3);
+    expect(JSON.stringify(await feed(made.id))).not.toContain('expired:');
+    r.at -= minutes(11) + 6_000;
+  });
+
   test('… or the raiser refuses it, the round is open again and the default applies, once', async () => {
     const made = await stuckAnswer('k-ov-2');
     r.at += minutes(11);
