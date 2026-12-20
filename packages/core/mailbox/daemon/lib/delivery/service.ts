@@ -403,12 +403,8 @@ export class SessionSendService {
     return await this.ports.serial.run(id, async () => {
       const current = (await this.ports.ledger.list(id)).find(entry => entry.sendId === sendId);
       if (current === undefined) throw new SendRefused(`session ${id} has no send ${sendId}`);
-      if (
-        options.by === 'daemon' &&
-        options.expected !== undefined &&
-        (current.attempt !== options.expected.attempt || current.attemptAt !== options.expected.attemptAt)
-      )
-        return current;
+      const judged = options.by === 'daemon' ? options.expected : undefined;
+      if (judged && (current.attempt !== judged.attempt || current.attemptAt !== judged.attemptAt)) return current;
       if (current.passive === true) throw new SendRefused('a passive notice can never be submitted');
       if (current.fate === 'delivered') throw new SendRefused(`send ${sendId} is already delivered`);
       // A PERSON may only retry what the daemon proved absent (or force an unconfirmed one); an open

@@ -122,6 +122,7 @@ export default implementDaemon(manifest, {
         },
       },
       hooks: {
+        'auto-resume.decide': input => subsystem.takeBootRecovery(input),
         // A stop of a ferret was attempted (anyone's, a whole tree's one by one): the stop check looks again after its grace. It reads
         // the intent, so a move's or a restart's release (which can fail with the old ferret still live) is never taken for a stop.
         'ferret.stop_intent': payload => subsystem.stopping(payload.ferret, payload.intent, payload.launch),

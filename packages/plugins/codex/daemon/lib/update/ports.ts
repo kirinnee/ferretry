@@ -1,3 +1,4 @@
+import type { Clock } from '@ferretry/kernel/contract';
 import type { HarnessInstalledVersion } from './types.ts';
 import type { InstallFacts } from './install-method.ts';
 
@@ -23,11 +24,13 @@ export type HarnessStartupCheck = { readonly ok: true } | { readonly ok: false; 
  * ASKING THE CODEX BINARY ABOUT ITSELF — the one place this daemon runs `codex` outside a session.
  *
  * Only when somebody looks (Settings, `fy harness codex status`) or after an update, never at boot and never on a
- * timer. Each run has a throwaway `HOME` and a proxy that goes nowhere, so neither question can read a login or reach
+ * timer. A launch's optional capability read is background-only. Each run has a throwaway `HOME` and a proxy that goes nowhere, so neither question can read a login or reach
  * the network.
  */
 export interface HarnessProbe {
   version(path: string): Promise<HarnessInstalledVersion>;
+  /** Launch capability: remembers this executable identity; an unknown version is read in the background. */
+  launchVersion?(path: string, clock: Pick<Clock, 'nowMs' | 'after'>): Promise<string | undefined>;
   startup(path: string): Promise<HarnessStartupCheck>;
 }
 
