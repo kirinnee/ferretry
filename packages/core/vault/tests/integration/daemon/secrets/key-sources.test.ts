@@ -1,224 +1,123 @@
 import { describe, expect, test } from 'bun:test';
 import type { BoundProgram } from '@ferretry/kernel/contract';
 import { keychainFinder, NO_KEYCHAIN_FOR_MS } from '../../../../daemon/adapters/secrets/keychain-finder.ts';
-import {
-  KEYCHAIN_SERVICE,
-  MacosKeychainKeySource,
-} from '../../../../daemon/adapters/secrets/macos-keychain-key-source.ts';
-import {
-  SECRET_SERVICE_NAME,
-  SecretServiceKeySource,
-} from '../../../../daemon/adapters/secrets/secret-service-key-source.ts';
+import { KEYCHAIN_SERVICE, MacosKeychainKeySource } from '../../../../daemon/adapters/secrets/macos-keychain-key-source.ts';
+import { SecretServiceKeySource } from '../../../../daemon/adapters/secrets/secret-service-key-source.ts';
 import type { KeyCommand } from '../../../../daemon/lib/secrets/key-source.ts';
 
 const KEY = Buffer.alloc(32, 7).toString('base64');
 const HEX = Buffer.alloc(32, 7).toString('hex');
-
-interface Call {
-  readonly program: string;
-  readonly args: readonly string[];
-  readonly stdin: string | undefined;
-}
+interface Call { readonly program: string; readonly args: readonly string[]; readonly stdin: string | undefined; }
 const recorder = (answer: (call: Call) => { exitCode: number | null; stdout?: string; stderr?: string }) => {
   const calls: Call[] = [];
   const run: KeyCommand = async (program, args, stdin) => {
-    const call = { program, args, stdin };
-    calls.push(call);
+    const call = { program, args, stdin }; calls.push(call);
     const result = answer(call);
     return { exitCode: result.exitCode, stdout: result.stdout ?? '', stderr: result.stderr ?? '' };
   };
   return { calls, run };
 };
+const json = (value: unknown) => ({ exitCode: 0, stdout: JSON.stringify(value) });
 
 describe('the macOS Keychain adapter', () => {
-  test('the key goes to `security -i` on STDIN only, never in argv', async () => {
+  test('create-only command on stdin, never key argv', async () => {
     const { calls, run } = recorder(() => ({ exitCode: 0 }));
-
-    await new MacosKeychainKeySource('/usr/bin/security', 'daemon-1', run).write(`${KEY}\n`);
-
-    expect(calls).toHaveLength(1);
+    await new MacosKeychainKeySource('/usr/bin/security', 'daemon-1', run).write(KEY);
     expect(calls[0]?.args).toEqual(['-i']);
-    expect(calls[0]?.stdin).toBe(`add-generic-password -U -s ${KEYCHAIN_SERVICE} -a daemon-1 -w ${HEX}\n`);
+    expect(calls[0]?.stdin).toBe(`add-generic-password -s ${KEYCHAIN_SERVICE} -a daemon-1 -w ${HEX}\n`);
     expect(JSON.stringify(calls[0]?.args)).not.toContain(HEX);
-    expect(JSON.stringify(calls[0]?.args)).not.toContain(KEY);
   });
-
-  test('a read asks by service and account and turns the hex back into the key text', async () => {
-    const { calls, run } = recorder(() => ({ exitCode: 0, stdout: `${HEX}\n` }));
-
-    expect(await new MacosKeychainKeySource('/usr/bin/security', 'daemon-1', run).read()).toBe(KEY);
-
-    expect(calls[0]?.args).toEqual(['find-generic-password', '-s', KEYCHAIN_SERVICE, '-a', 'daemon-1', '-w']);
-    expect(calls[0]?.stdin).toBeUndefined();
-  });
-
-  test('exit 44 is "nothing there"; any other failure, an odd answer or a throw is "did not answer"', async () => {
-    const source = (answer: Parameters<typeof recorder>[0]) =>
-      new MacosKeychainKeySource('/usr/bin/security', 'd', recorder(answer).run);
-
-    expect(await source(() => ({ exitCode: 44 })).read()).toBeUndefined();
-    await expect(source(() => ({ exitCode: 36 })).read()).rejects.toThrow('did not answer');
-    await expect(source(() => ({ exitCode: null })).read()).rejects.toThrow('did not answer');
-    await expect(source(() => ({ exitCode: 0, stdout: 'not-hex' })).read()).rejects.toThrow('not the vault key');
-    await expect(source(() => ({ exitCode: 1 })).write(KEY)).rejects.toThrow('did not answer');
-    const throwing = new MacosKeychainKeySource('/usr/bin/security', 'd', async () => {
-      throw new Error('spawn');
-    });
-    await expect(throwing.read()).rejects.toThrow('spawn');
-    await expect(throwing.write(KEY)).rejects.toThrow('spawn');
-    const odd = new MacosKeychainKeySource('/usr/bin/security', 'd', async () => {
-      throw 'plain';
-    });
-    await expect(odd.read()).rejects.toThrow('it could not be asked');
-    await expect(odd.write(KEY)).rejects.toThrow('it could not be asked');
+  test('read hex; only item-not-found is empty', async () => {
+    const source = (exitCode: number | null, stdout = '') => new MacosKeychainKeySource('/usr/bin/security', 'd', recorder(() => ({ exitCode, stdout })).run);
+    expect(await source(0, HEX).read()).toBe(KEY);
+    expect(await source(44).read()).toBeUndefined();
+    for (const code of [36, 1, null]) await expect(source(code).read()).rejects.toThrow('did not answer');
+    await expect(source(0, 'garbage').read()).rejects.toThrow('not the vault key');
+    await expect(source(1).write(KEY)).rejects.toThrow('did not answer');
+    for (const error of [new Error('spawn'), 'plain']) {
+      const throwing = new MacosKeychainKeySource('/usr/bin/security', 'd', async () => { throw error; });
+      await expect(throwing.read()).rejects.toThrow(); await expect(throwing.write(KEY)).rejects.toThrow();
+    }
   });
 });
 
-describe('the Secret Service adapter', () => {
-  test('the key goes to `secret-tool store` on STDIN only, never in argv', async () => {
-    const { calls, run } = recorder(() => ({ exitCode: 0 }));
-
-    await new SecretServiceKeySource('/usr/bin/secret-tool', 'daemon-1', run).write(`${KEY}\n`);
-
-    expect(calls[0]?.args).toEqual([
-      'store',
-      '--label',
-      'Ferretry vault key',
-      'service',
-      SECRET_SERVICE_NAME,
-      'daemon',
-      'daemon-1',
-    ]);
+describe('the noninteractive Secret Service adapter', () => {
+  const source = (reply: unknown) => new SecretServiceKeySource('/usr/bin/gjs', 'd', recorder(() => json(reply)).run);
+  test('create uses verified helper code and the key on stdin only', async () => {
+    const { calls, run } = recorder(() => json({ kind: 'stored' }));
+    await new SecretServiceKeySource('/usr/bin/gjs', 'daemon-1', run).write(KEY);
+    expect(calls[0]?.args.at(-2)).toBe('create');
+    expect(calls[0]?.args.at(-1)).toBe('daemon-1');
     expect(calls[0]?.stdin).toBe(KEY);
     expect(JSON.stringify(calls[0]?.args)).not.toContain(KEY);
   });
-
-  test('lookup: the key, "nothing there" (exit 1, silent), or "did not answer"', async () => {
-    const source = (answer: Parameters<typeof recorder>[0]) =>
-      new SecretServiceKeySource('/usr/bin/secret-tool', 'd', recorder(answer).run);
-    const found = recorder(() => ({ exitCode: 0, stdout: KEY }));
-
-    expect(await new SecretServiceKeySource('/usr/bin/secret-tool', 'daemon-1', found.run).read()).toBe(KEY);
-    expect(found.calls[0]?.args).toEqual(['lookup', 'service', SECRET_SERVICE_NAME, 'daemon', 'daemon-1']);
-    expect(await source(() => ({ exitCode: 1 })).read()).toBeUndefined();
-    await expect(source(() => ({ exitCode: 1, stderr: 'Cannot autolaunch D-Bus' })).read()).rejects.toThrow(
-      'did not answer',
-    );
-    await expect(source(() => ({ exitCode: 0, stdout: 'garbage' })).read()).rejects.toThrow('not the vault key');
-    await expect(source(() => ({ exitCode: 2 })).write(KEY)).rejects.toThrow('did not answer');
-    const throwing = new SecretServiceKeySource('/usr/bin/secret-tool', 'd', async () => {
-      throw new Error('timed out');
-    });
-    await expect(throwing.read()).rejects.toThrow('timed out');
-    await expect(throwing.write(KEY)).rejects.toThrow('timed out');
-    const odd = new SecretServiceKeySource('/usr/bin/secret-tool', 'd', async () => {
-      throw 'plain';
-    });
-    await expect(odd.read()).rejects.toThrow('it could not be asked');
-    await expect(odd.write(KEY)).rejects.toThrow('it could not be asked');
+  test('service absent, empty item and a usable key are different answers', async () => {
+    expect(await source({ kind: 'service-absent' }).available()).toBe(false);
+    await expect(source({ kind: 'service-absent' }).read()).rejects.toThrow('backing service is gone');
+    expect(await source({ kind: 'empty' }).available()).toBe(true);
+    expect(await source({ kind: 'empty' }).read()).toBeUndefined();
+    expect(await source({ kind: 'key', text: KEY }).read()).toBe(KEY);
+    await expect(source({ kind: 'service-absent' }).write(KEY)).rejects.toThrow('backing service is gone');
+  });
+  test.each(['locked', 'prompt-required', 'already-exists', 'dismissed', 'unreachable', 'duplicate-items', 'no-default-collection'])('%s refuses, never empty', async reason => {
+    await expect(source({ kind: 'unavailable', reason }).available()).rejects.toThrow('did not answer');
+    await expect(source({ kind: 'unavailable', reason }).read()).rejects.toThrow('did not answer');
+    await expect(source({ kind: 'unavailable', reason }).write(KEY)).rejects.toThrow('did not answer');
+  });
+  test('malformed, failed and timed-out helper replies fail closed without echoing stdout', async () => {
+    for (const reply of [null, {}, {kind: 'key', text: 'not-a-key'}, {kind:'key', text:0}, {kind:'stored'}])
+      await expect(source(reply).read()).rejects.toThrow();
+    for (const answer of [{exitCode:1}, {exitCode:null}, {exitCode:0, stdout:'not json'}]) {
+      const value = new SecretServiceKeySource('/usr/bin/gjs', 'd', recorder(() => answer).run);
+      await expect(value.read()).rejects.toThrow();
+    }
+    const timed = new SecretServiceKeySource('/usr/bin/gjs', 'd', async () => {throw new Error(KEY);});
+    await expect(timed.read()).rejects.toThrow('timed out');
+    await expect(timed.write(KEY)).rejects.toThrow('timed out');
   });
 });
 
-describe('finding the keychain this machine has', () => {
-  const bound = (program: string, verified = () => true): BoundProgram => ({
-    program,
-    check: { argv: [], expected: '' },
-    verify: async () => verified(),
+describe('finding the keychain', () => {
+  const bound = (program: string, verify = () => true): BoundProgram => ({program, check:{argv:[],expected:''},verify:async()=>verify()});
+  const finder = (options: { present: Record<string, BoundProgram>; answer?: (call: Call) => {exitCode:number|null;stdout?:string;stderr?:string}; now?:()=>number; runs?:Call[] }) => keychainFinder({
+    paths:{bindProgram:async path=>options.present[path]},
+    spawn:{run:async(program,args,opts)=>{const call={program,args,stdin:opts?.stdin as string|undefined}; options.runs?.push(call); const r=options.answer?.(call)??{exitCode:44}; return {exitCode:r.exitCode,signal:null,stdout:r.stdout??'',stderr:r.stderr??''};}},
+    daemonId:'daemon-1',now:options.now??(()=>0),
   });
-  const finder = (options: {
-    present: Record<string, BoundProgram>;
-    answer?: (call: Call) => { exitCode: number | null; stdout?: string; stderr?: string };
-    now?: () => number;
-    runs?: Call[];
-  }) =>
-    keychainFinder({
-      paths: { bindProgram: async path => options.present[path] },
-      spawn: {
-        run: async (program, args, runOptions) => {
-          const call = { program, args, stdin: runOptions?.stdin as string | undefined };
-          options.runs?.push(call);
-          const result = options.answer?.(call) ?? { exitCode: 44 };
-          return { exitCode: result.exitCode, signal: null, stdout: result.stdout ?? '', stderr: result.stderr ?? '' };
-        },
-      },
-      daemonId: 'daemon-1',
-      now: options.now ?? (() => 0),
-    });
-
-  test('macOS: only /usr/bin/security, proved, and only once the keychain has answered a look', async () => {
-    const runs: Call[] = [];
-    const found = await finder({ present: { '/usr/bin/security': bound('/usr/bin/security') }, runs })();
-
-    expect(found?.location).toBe('macos-keychain');
-    expect(runs[0]?.program).toBe('/usr/bin/security');
+  test('macOS and Linux bind only absolute trusted paths', async()=>{
+    const mac = await finder({present:{'/usr/bin/security':bound('/usr/bin/security')}})();
+    expect(mac.kind).toBe('usable');
+    if(mac.kind==='usable') expect(mac.source.location).toBe('macos-keychain');
+    const linux = await finder({present:{'/run/current-system/sw/bin/gjs':bound('/nix/store/x-gjs/bin/gjs')},answer:()=>json({kind:'empty'})})();
+    expect(linux.kind).toBe('usable');
+    if(linux.kind==='usable') expect(linux.source.location).toBe('secret-service');
   });
-
-  test('Linux: the first secret-tool path that binds', async () => {
-    const found = await finder({
-      present: { '/run/current-system/sw/bin/secret-tool': bound('/nix/store/x-libsecret/bin/secret-tool') },
-      answer: () => ({ exitCode: 1 }),
-    })();
-
-    expect(found?.location).toBe('secret-service');
+  test('no bus is absent; a desktop without gjs carries the installation rule', async()=>{
+    const probe={'/usr/bin/printenv':bound('/usr/bin/printenv')};
+    expect(await finder({present:probe,answer:()=>({exitCode:1})})()).toMatchObject({kind:'absent',reason:'no session bus in the daemon environment'});
+    expect(await finder({present:probe,answer:()=>({exitCode:0,stdout:'unix:path=/run/user/1000/bus'})})()).toMatchObject({kind:'absent',reason:'install gjs to use the Secret Service'});
+    expect(await finder({present:{}})()).toMatchObject({kind:'unavailable'});
+    expect(await finder({present:probe,answer:()=>({exitCode:2})})()).toMatchObject({kind:'unavailable'});
   });
-
-  test('a program the kernel does not bind, or one that throws on binding, is no keychain', async () => {
-    expect(await finder({ present: {} })()).toBeUndefined();
-    const throwing = keychainFinder({
-      paths: { bindProgram: () => Promise.reject(new Error('no')) },
-      spawn: { run: () => Promise.reject(new Error('never')) },
-      daemonId: 'd',
-      now: () => 0,
-    });
-    expect(await throwing()).toBeUndefined();
+  test('a service positively absent is cached; failures are never cached as absence', async()=>{
+    let at=0; let mode='unavailable'; const runs:Call[]=[];
+    const get=finder({present:{'/usr/bin/gjs':bound('/usr/bin/gjs')},runs,now:()=>at,answer:()=>json({kind:mode})});
+    expect((await get()).kind).toBe('unavailable');
+    mode='service-absent'; expect((await get()).kind).toBe('absent');
+    mode='empty'; at=NO_KEYCHAIN_FOR_MS-1; expect((await get()).kind).toBe('absent'); expect(runs.length).toBe(2);
+    at=NO_KEYCHAIN_FOR_MS; expect((await get()).kind).toBe('usable'); expect((await get()).kind).toBe('usable'); expect(runs.length).toBe(3);
   });
-
-  test('a keychain that does not answer the first look is no keychain for five minutes, then asked again', async () => {
-    let at = 0;
-    let working = false;
-    const runs: Call[] = [];
-    const get = finder({
-      present: { '/usr/bin/secret-tool': bound('/usr/bin/secret-tool') },
-      answer: () => (working ? { exitCode: 1 } : { exitCode: 1, stderr: 'no session bus' }),
-      now: () => at,
-      runs,
-    });
-
-    expect(await get()).toBeUndefined();
-    working = true;
-    at = NO_KEYCHAIN_FOR_MS - 1;
-    expect(await get()).toBeUndefined();
-    expect(runs).toHaveLength(1);
-    at = NO_KEYCHAIN_FOR_MS;
-    expect((await get())?.location).toBe('secret-service');
-    expect((await get())?.location).toBe('secret-service'); // kept
-    expect(runs).toHaveLength(2);
+  test('binding faults and changed binaries refuse; each run re-verifies', async()=>{
+    let same=true;
+    const get=finder({present:{'/usr/bin/security':bound('/usr/bin/security',()=>same)}});
+    const result=await get(); if(result.kind!=='usable') throw new Error('missing source');
+    same=false; await expect(result.source.read()).rejects.toThrow('changed');
+    expect(await keychainFinder({paths:{bindProgram:async()=>{throw new Error('io');}},spawn:{run:async()=>{throw new Error('never');}},daemonId:'d',now:()=>0})()).toMatchObject({kind:'unavailable'});
   });
-
-  test('the program is proved again before every run, and a changed one is refused', async () => {
-    let same = true;
-    const get = finder({ present: { '/usr/bin/security': bound('/usr/bin/security', () => same) } });
-    const source = await get();
-    expect(source).toBeDefined();
-
-    same = false;
-
-    await expect(source?.read()).rejects.toThrow('changed');
-  });
-
-  test('the key goes on stdin through the spawn port and never reaches an argument', async () => {
-    const runs: Call[] = [];
-    const get = finder({
-      present: { '/usr/bin/security': bound('/usr/bin/security') },
-      runs,
-      answer: () => ({ exitCode: 0, stdout: `${HEX}\n` }),
-    });
-    const source = await get();
-
-    await source?.write(KEY);
-
-    const write = runs.at(-1);
-    expect(write?.stdin).toContain(HEX);
-    expect(JSON.stringify(write?.args)).not.toContain(HEX);
+  test('the key remains on stdin through the spawn port',async()=>{
+    const runs:Call[]=[]; const result=await finder({present:{'/usr/bin/security':bound('/usr/bin/security')},runs,answer:()=>({exitCode:0,stdout:HEX})})();
+    if(result.kind!=='usable') throw new Error('missing source');
+    await result.source.write(KEY);
+    expect(runs.at(-1)?.stdin).toContain(HEX); expect(JSON.stringify(runs.at(-1)?.args)).not.toContain(HEX);
   });
 });

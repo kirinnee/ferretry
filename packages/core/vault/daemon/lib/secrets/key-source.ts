@@ -20,6 +20,12 @@ export interface VaultKeySource {
   describe(): string;
 }
 
+/** Discovery keeps absence separate from every failed answer. */
+export type KeychainLookup =
+  | { readonly kind: 'absent'; readonly reason: string }
+  | { readonly kind: 'unavailable'; readonly sentence: string }
+  | { readonly kind: 'usable'; readonly source: VaultKeySource };
+
 /** What a keychain adapter needs from the kernel's spawn port: one program run with the secret on STDIN only. */
 export type KeyCommand = (
   program: string,

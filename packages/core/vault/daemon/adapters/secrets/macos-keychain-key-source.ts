@@ -16,9 +16,9 @@ const toBase64 = (hex: string): string => Buffer.from(hex, 'hex').toString('base
 /**
  * The key in the macOS login keychain (`/usr/bin/security`).
  *
- * WRITE: `security -i` reads its commands from STDIN, so `add-generic-password -U … -w <hex>` is a line we write to the
- * child's standard input and the key is never in argv (`ps`), never in the environment, never in a log. `-U` updates an
- * item that is already there, so a retried migration overwrites rather than failing on a duplicate.
+ * WRITE: `security -i` reads its commands from STDIN, so `add-generic-password … -w <hex>` is a line we write to the
+ * child's standard input and the key is never in argv (`ps`), never in the environment, never in a log.
+ * No -U: a duplicate item is refused, never replaced.
  *
  * READ: `find-generic-password -s … -a … -w` prints the hex on stdout. The service and account carry no secret. A
  * locked keychain or a refused prompt exits non-zero with something other than 44: that is "did not answer", never
@@ -54,7 +54,7 @@ export class MacosKeychainKeySource implements VaultKeySource {
   }
 
   async write(text: string): Promise<void> {
-    const command = `add-generic-password -U -s ${KEYCHAIN_SERVICE} -a ${this.account} -w ${toHex(text.trim())}\n`;
+    const command = `add-generic-password -s ${KEYCHAIN_SERVICE} -a ${this.account} -w ${toHex(text.trim())}\n`;
     const result = await this.run(this.program, ['-i'], command).catch((error: unknown) => {
       throw keychainDidNotAnswer(this, error instanceof Error ? error.message : 'it could not be asked');
     });

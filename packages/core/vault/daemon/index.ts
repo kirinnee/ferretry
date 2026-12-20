@@ -112,6 +112,7 @@ export default implementDaemon(manifest, {
     // document read "the key file" through this and follow the key with no change of their own.
     const placement = new KeyPlacement({
       files: sealedFiles,
+      hasSealedDocuments: () => key.hasSealedDocuments(),
       keychain: keychainFinder({
         paths: kernel.paths,
         spawn: kernel.spawn,

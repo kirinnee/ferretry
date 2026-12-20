@@ -1,92 +1,72 @@
 import type { BoundProgram, PathsPort, SpawnPort } from '@ferretry/kernel/contract';
 import { seconds } from '@ferretry/std';
-import type { KeyCommand, VaultKeySource } from '../../lib/secrets/key-source.ts';
+import type { KeychainLookup, KeyCommand, VaultKeySource } from '../../lib/secrets/key-source.ts';
 import { MacosKeychainKeySource } from './macos-keychain-key-source.ts';
 import { SecretServiceKeySource } from './secret-service-key-source.ts';
 
-/** The only places a keychain program is looked for, by ABSOLUTE path: never the inherited `PATH`, never a name. */
 const MACOS_PROGRAMS = ['/usr/bin/security'] as const;
-const LINUX_PROGRAMS = [
-  '/usr/bin/secret-tool',
-  '/run/current-system/sw/bin/secret-tool',
-  '/usr/local/bin/secret-tool',
-  '/opt/homebrew/bin/secret-tool',
-] as const;
-
-/** A locked keyring can raise a prompt and wait for ever; no answer inside this is "did not answer". */
+const LINUX_PROGRAMS = ['/usr/bin/gjs', '/run/current-system/sw/bin/gjs', '/usr/local/bin/gjs'] as const;
+const ENV_PROGRAMS = ['/usr/bin/printenv', '/run/current-system/sw/bin/printenv'] as const;
 const ASK_TIMEOUT = seconds(10);
-/** How long "no keychain here" is believed before the machine is asked again (a keyring unlocked since). */
 export const NO_KEYCHAIN_FOR_MS = 5 * 60_000;
 
-/** The kernel proved this file: root-owned, not writable by this account, named as asked. A program that fails it is no keychain. */
-const bound = async (
-  paths: Pick<PathsPort, 'bindProgram'>,
-  candidates: readonly string[],
-): Promise<BoundProgram | undefined> => {
+const bound = async (paths: Pick<PathsPort, 'bindProgram'>, candidates: readonly string[]): Promise<BoundProgram | undefined> => {
   for (const candidate of candidates) {
-    const found = await paths.bindProgram(candidate).catch(() => undefined);
+    const found = await paths.bindProgram(candidate);
     if (found !== undefined) return found;
   }
   return undefined;
 };
 
-/**
- * The one keychain adapter this machine has, or `undefined`, so the key stays in its file.
- *
- * A candidate is used only when the kernel binds it ({@link PathsPort.bindProgram}) and it is proved again before EVERY
- * run (`verify`), and only once the keychain has ANSWERED a look for the item (found or not): a Linux box with
- * `secret-tool` and no session bus, or a locked macOS keychain, is "no keychain" for now and the file keeps the key. The
- * secret goes to the child on stdin only. A positive answer is kept; a negative one is believed for five minutes.
- */
+/** A failed lookup is unavailable, NEVER absence. Only confirmed absence is negatively cached. */
 export function keychainFinder(deps: {
   readonly paths: Pick<PathsPort, 'bindProgram'>;
   readonly spawn: Pick<SpawnPort, 'run'>;
   readonly daemonId: string;
   readonly now: () => number;
-}): () => Promise<VaultKeySource | undefined> {
-  let found: VaultKeySource | undefined;
+}): () => Promise<KeychainLookup> {
+  let kept: KeychainLookup | undefined;
   let askAgainAt = 0;
-  let asking: Promise<VaultKeySource | undefined> | undefined;
-
-  const commandOver =
-    (program: BoundProgram): KeyCommand =>
-    async (_name, args, stdin) => {
-      if (!(await program.verify())) throw new Error('the program changed since it was proved');
-      const result = await deps.spawn.run(program.program, args, {
-        ...(stdin === undefined ? {} : { stdin }),
-        timeout: ASK_TIMEOUT,
-        maxBytes: 4096,
-      });
-      return { exitCode: result.exitCode, stdout: result.stdout, stderr: result.stderr };
-    };
-
-  const look = async (): Promise<VaultKeySource | undefined> => {
-    const mac = await bound(deps.paths, MACOS_PROGRAMS);
-    const linux = mac === undefined ? await bound(deps.paths, LINUX_PROGRAMS) : undefined;
-    const source: VaultKeySource | undefined =
-      mac !== undefined
-        ? new MacosKeychainKeySource(mac.program, deps.daemonId, commandOver(mac))
-        : linux !== undefined
-          ? new SecretServiceKeySource(linux.program, deps.daemonId, commandOver(linux))
-          : undefined;
-    if (source === undefined) return undefined;
+  let asking: Promise<KeychainLookup> | undefined;
+  const commandOver = (program: BoundProgram): KeyCommand => async (_name, args, stdin) => {
+    if (!(await program.verify())) throw new Error('the program changed since it was proved');
+    const result = await deps.spawn.run(program.program, args, {
+      ...(stdin === undefined ? {} : { stdin }), timeout: ASK_TIMEOUT, maxBytes: 4096,
+    });
+    return { exitCode: result.exitCode, stdout: result.stdout, stderr: result.stderr };
+  };
+  const look = async (): Promise<KeychainLookup> => {
     try {
-      await source.read();
-      return source;
+      const mac = await bound(deps.paths, MACOS_PROGRAMS);
+      let source: VaultKeySource;
+      if (mac !== undefined) {
+        source = new MacosKeychainKeySource(mac.program, deps.daemonId, commandOver(mac));
+        await source.read();
+      } else {
+        const linux = await bound(deps.paths, LINUX_PROGRAMS);
+        if (linux === undefined) {
+          const probe = await bound(deps.paths, ENV_PROGRAMS);
+          if (probe === undefined) return { kind: 'unavailable', sentence: "can't open: the session bus could not be checked. Nothing was changed" };
+          const env = await commandOver(probe)(probe.program, ['DBUS_SESSION_BUS_ADDRESS', 'XDG_RUNTIME_DIR'], undefined);
+          if (env.stderr !== '' || (env.exitCode !== 0 && env.exitCode !== 1)) throw new Error('bus probe refused');
+          return env.stdout.trim() === ''
+            ? { kind: 'absent', reason: 'no session bus in the daemon environment' }
+            : { kind: 'absent', reason: 'install gjs to use the Secret Service' };
+        }
+        const secretService = new SecretServiceKeySource(linux.program, deps.daemonId, commandOver(linux));
+        if (!(await secretService.available())) return { kind: 'absent', reason: 'no Secret Service on this session bus' };
+        source = secretService;
+      }
+      return { kind: 'usable', source };
     } catch {
-      return undefined;
+      return { kind: 'unavailable', sentence: "can't open: the system keychain is locked, unreachable, changed, or did not answer. Nothing was changed" };
     }
   };
-
   return async () => {
-    if (found !== undefined) return found;
-    if (deps.now() < askAgainAt) return undefined;
-    asking ??= look().finally(() => {
-      asking = undefined;
-    });
-    const answer = await asking;
-    if (answer === undefined) askAgainAt = deps.now() + NO_KEYCHAIN_FOR_MS;
-    else found = answer;
-    return answer;
+    if (kept?.kind === 'usable' || (kept?.kind === 'absent' && deps.now() < askAgainAt)) return kept;
+    asking ??= look().finally(() => { asking = undefined; });
+    const result = await asking;
+    if (result.kind !== 'unavailable') { kept = result; askAgainAt = deps.now() + NO_KEYCHAIN_FOR_MS; }
+    return result;
   };
 }

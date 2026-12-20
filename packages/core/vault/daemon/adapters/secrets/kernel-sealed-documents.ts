@@ -61,6 +61,11 @@ export class KernelSealedDocuments implements SealedDocumentsApi {
     if (document.kind !== 'sealed-document' || document.state.store !== 'secret')
       throw new TypeError(`sealed document ${document.state.name} is not declared with store: 'secret'`);
     const label = document.state.path;
+    this.keys.guardDocument(async () => {
+      const result = await own.read(document.state);
+      if (!result.ok) throw new SecretStoreError('unreadable', label + ' could not be read before key birth');
+      return result.value !== undefined;
+    });
     const aad = (name: SealedName): CryptoBytes => utf8(`${document.additionalData}${name}`);
     const named = (name: SealedName): SealedName => {
       if (!SealedNameSchema.safeParse(name).success)

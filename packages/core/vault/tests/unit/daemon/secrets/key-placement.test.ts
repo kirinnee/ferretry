@@ -42,7 +42,7 @@ function keychain(location: KeyLocation = 'secret-service') {
 }
 
 const placement = (files: ReturnType<typeof folder>, source?: VaultKeySource) =>
-  new KeyPlacement({ files: files.files, keychain: async () => source });
+  new KeyPlacement({ files: files.files, keychain: async () => source === undefined ? { kind: 'absent', reason: 'no service' } : { kind: 'usable', source } });
 
 describe('a new store’s key is born where the machine keeps keys', () => {
   test('born in the keychain when there is one: nothing in the key file', async () => {
@@ -133,5 +133,33 @@ describe('a store whose key is not where it was put fails closed', () => {
       );
     expect(failure).not.toContain(KEY);
     expect(failure).not.toContain(OTHER);
+  });
+});
+
+describe('discovery cannot erase a keychain placement', () => {
+  test('unavailable on first use fails closed for reads, writes and doctor', async () => {
+    const files=folder();
+    const value=new KeyPlacement({files:files.files,keychain:async()=>({kind:'unavailable',sentence:"can't open: keychain unavailable"})});
+    await expect(value.readKey()).rejects.toThrow("can't open");
+    await expect(value.writeKey(KEY)).rejects.toThrow("can't open");
+    await expect(value.report()).rejects.toThrow("can't open");
+    expect(files.text.size).toBe(0);
+  });
+  test('missing gjs is named for a pristine desktop and for its existing file key',async()=>{
+    const files=folder();
+    const value=new KeyPlacement({files:files.files,keychain:async()=>({kind:'absent',reason:'install gjs to use the Secret Service'})});
+    expect((await value.report()).protects).toContain('key: file beside the store - install gjs to use the Secret Service');
+    await value.writeKey(KEY);
+    expect((await value.report()).protects).toContain('install gjs');
+    await expect(value.writeKey(OTHER)).rejects.toThrow('already exists');
+    expect(files.text.get('key')).toBe(KEY);
+  });
+  test('an Accounts-only document prevents file birth even when the helper is absent',async()=>{
+    const files=folder();
+    const value=new KeyPlacement({files:files.files,keychain:async()=>({kind:'absent',reason:'install gjs to use the Secret Service'}),hasSealedDocuments:async()=>true});
+    await expect(value.readKey()).rejects.toThrow('set this machine up again');
+    await expect(value.writeKey(KEY)).rejects.toThrow('set this machine up again');
+    await expect(value.report()).rejects.toThrow('set this machine up again');
+    expect(files.text.size).toBe(0);
   });
 });
