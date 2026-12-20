@@ -122,15 +122,17 @@ describe('identity signer: the rendezvous claim', () => {
 
   it('offers no way to read the key: the signer has exactly its fixed-label methods', async () => {
     const signer = createIdentitySigner(await newDaemonIdentity());
-    expect(Object.keys(signer).sort()).toEqual([
-      'sign',
-      'signRegistry',
-      'signLinkStoreRequest',
-      'signRelocateBundle',
-      'signRelocateOffer',
-      'signSecretOffer',
-      'signTunnel',
-    ]);
+    expect(Object.keys(signer).sort()).toEqual(
+      [
+        'sign',
+        'signRegistry',
+        'signLinkStoreRequest',
+        'signRelocateBundle',
+        'signRelocateOffer',
+        'signSecretOffer',
+        'signTunnel',
+      ].sort(),
+    );
     expect(Object.isFrozen(signer)).toBe(true);
   });
 });
@@ -267,15 +269,17 @@ describe('kernel.signer: each signature is offered only to the plugin that needs
   it('Connections may sign claims and tunnel requests; Registry may sign catalogs; nobody else signs anything', async () => {
     const signer = createIdentitySigner(await newDaemonIdentity());
     const nonce = nonceText();
-    expect(Object.keys(SIGNER_USERS).sort()).toEqual([
-      'sign',
-      'signRegistry',
-      'signLinkStoreRequest',
-      'signRelocateBundle',
-      'signRelocateOffer',
-      'signSecretOffer',
-      'signTunnel',
-    ]);
+    expect(Object.keys(SIGNER_USERS).sort()).toEqual(
+      [
+        'sign',
+        'signRegistry',
+        'signLinkStoreRequest',
+        'signRelocateBundle',
+        'signRelocateOffer',
+        'signSecretOffer',
+        'signTunnel',
+      ].sort(),
+    );
     const connections = signerFor('connections', signer);
     expect((await connections.sign({ host, nonce })).signature.length).toBeGreaterThan(0);
     await expect(connections.signRegistry({ kind: 'manifest', canonical: utf8Bytes('{}') })).rejects.toThrow(TypeError);
