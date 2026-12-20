@@ -147,9 +147,15 @@ export const draftCovers = (
 ): TranscriptEntry | undefined => {
   const prefix = normalizeForCover(draft.text).slice(0, COVER_PREFIX_CHARS);
   if (prefix === '') return undefined;
-  const lastOpening = entries.findLastIndex(entry => opensTurn(entry, before));
+  const lastOpening = entries.findLastIndex(
+    entry => opensTurn(entry, before) && (draft.after === undefined || before.has(entry.id)),
+  );
+  const nextOpening =
+    draft.after === undefined
+      ? -1
+      : entries.findIndex((entry, index) => index > lastOpening && opensTurn(entry, before));
   return entries
-    .slice(lastOpening + 1)
+    .slice(lastOpening + 1, nextOpening < 0 ? undefined : nextOpening)
     .find(
       entry =>
         entry.kind === 'assistant' &&

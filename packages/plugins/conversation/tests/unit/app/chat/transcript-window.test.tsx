@@ -47,3 +47,22 @@ test('far pieces use placeholders, exact search mounts its piece, and an open ca
   expect(toggle.getAttribute('aria-expanded')).toBe('true');
   expect(view.container.querySelectorAll('[data-transcript-kind]').length).toBeLessThan(240);
 });
+
+test('X12 a completed phone gesture releases its distant piece', async () => {
+  view = await mount(<Transcript daemonId="d" sessionId="s" entries={rows()} />);
+  await reveal(300);
+  const row = must(
+    view.container.querySelector('[data-log-offset="300"]') ??
+      [...view.container.querySelectorAll('[data-transcript-piece]')].find(e =>
+        e.textContent?.includes('Invented 300'),
+      ),
+    'touched piece',
+  );
+  await interact(() => row.dispatchEvent(new Event('pointerdown', { bubbles: true })));
+  await reveal(5);
+  expect(row.isConnected).toBe(true);
+  await interact(() => document.dispatchEvent(new Event('pointerup', { bubbles: true })));
+  await reveal(600);
+  expect(row.isConnected).toBe(false);
+  expect(view.container.querySelectorAll('[data-transcript-kind]').length).toBeLessThan(240);
+});

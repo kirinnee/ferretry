@@ -34,10 +34,6 @@ interface ChunkProps extends SharedProps {
   readonly measure: (id: string, height: number) => void;
 }
 
-/** Never discard a piece that owns an interaction, even if the reader scrolls it far away. */
-const keep = (element: HTMLElement): void => {
-  element.dataset.transcriptHeld = 'true';
-};
 const Chunk = memo(function Chunk({ piece, last, lastAssistant, stripAt, compaction, measure, ...shared }: ChunkProps) {
   const box = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -51,13 +47,7 @@ const Chunk = memo(function Chunk({ piece, last, lastAssistant, stripAt, compact
     return () => observer.disconnect();
   }, [piece.id, measure]);
   return (
-    <div
-      className="fy-transcript-piece"
-      data-transcript-piece={piece.id}
-      ref={box}
-      onPointerDownCapture={event => keep(event.currentTarget)}
-      onKeyDownCapture={event => keep(event.currentTarget)}
-    >
+    <div className="fy-transcript-piece" data-transcript-piece={piece.id} ref={box}>
       {piece.items.map((item, index) => (
         <Fragment key={item.entry.id}>
           {stripAt === index && compaction !== undefined ? <CompactionStrip compaction={compaction} /> : null}
@@ -115,8 +105,10 @@ export function TranscriptWindow({
     const viewport = anchor.current?.closest<HTMLElement>('.fy-transcript');
     if (viewport === undefined || viewport === null) return;
     let frame: number | undefined;
+    const gestures = new Map<number, string>();
     const protect = () => {
       const selection = window.getSelection();
+      const next = new Set<string>();
       for (const element of viewport.querySelectorAll<HTMLElement>('[data-transcript-piece]')) {
         const active = document.activeElement;
         const selected =
@@ -125,12 +117,16 @@ export function TranscriptWindow({
           selection.rangeCount > 0 &&
           selection.getRangeAt(0).intersectsNode(element);
         if (
-          element.dataset.transcriptHeld === 'true' ||
+          [...gestures.values()].includes(element.dataset.transcriptPiece!) ||
           element.querySelector('iframe,details[open],[aria-expanded="true"],[data-state="open"]') !== null ||
           (active !== null && active !== document.body && element.contains(active)) ||
           selected
         )
-          held.current.add(element.dataset.transcriptPiece!);
+          next.add(element.dataset.transcriptPiece!);
+      }
+      if (next.size !== held.current.size || [...next].some(id => !held.current.has(id))) {
+        held.current = next;
+        resize(value => value + 1);
       }
     };
     const update = () => {
@@ -155,6 +151,20 @@ export function TranscriptWindow({
     const scroll = () => {
       if (frame === undefined) frame = requestAnimationFrame(update);
     };
+    const startGesture = (event: PointerEvent) => {
+      const piece =
+        event.target instanceof Element ? event.target.closest<HTMLElement>('[data-transcript-piece]') : null;
+      if (piece?.dataset.transcriptPiece !== undefined) gestures.set(event.pointerId, piece.dataset.transcriptPiece);
+      protect();
+    };
+    const endGesture = (event: PointerEvent) => {
+      gestures.delete(event.pointerId);
+      scroll();
+    };
+    const blur = () => {
+      gestures.clear();
+      scroll();
+    };
     const reveal = (event: Event) => {
       if (!(event instanceof CustomEvent)) return;
       protect();
@@ -172,11 +182,33 @@ export function TranscriptWindow({
     };
     viewport.addEventListener('scroll', scroll, { passive: true });
     viewport.addEventListener('conversation-reveal', reveal);
-    document.addEventListener('selectionchange', protect);
+    viewport.addEventListener('pointerdown', startGesture, true);
+    document.addEventListener('pointerup', endGesture, true);
+    document.addEventListener('pointercancel', endGesture, true);
+    document.addEventListener('lostpointercapture', endGesture, true);
+    document.addEventListener('selectionchange', scroll);
+    viewport.addEventListener('focusin', scroll);
+    viewport.addEventListener('focusout', scroll);
+    window.addEventListener('blur', blur);
+    const mutations = new MutationObserver(scroll);
+    mutations.observe(viewport, {
+      subtree: true,
+      childList: true,
+      attributes: true,
+      attributeFilter: ['open', 'aria-expanded', 'data-state'],
+    });
     return () => {
       viewport.removeEventListener('scroll', scroll);
       viewport.removeEventListener('conversation-reveal', reveal);
-      document.removeEventListener('selectionchange', protect);
+      viewport.removeEventListener('pointerdown', startGesture, true);
+      document.removeEventListener('pointerup', endGesture, true);
+      document.removeEventListener('pointercancel', endGesture, true);
+      document.removeEventListener('lostpointercapture', endGesture, true);
+      document.removeEventListener('selectionchange', scroll);
+      viewport.removeEventListener('focusin', scroll);
+      viewport.removeEventListener('focusout', scroll);
+      window.removeEventListener('blur', blur);
+      mutations.disconnect();
       if (frame !== undefined) cancelAnimationFrame(frame);
     };
   }, []);

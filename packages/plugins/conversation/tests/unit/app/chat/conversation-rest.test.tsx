@@ -70,3 +70,40 @@ test('a failed hole keeps its words and retries at its own position', async () =
     await view.unmount();
   }
 });
+
+test('X7 a search hole fills on approach without a button press', async () => {
+  const original = globalThis.IntersectionObserver;
+  let notify!: (entries: readonly { isIntersecting: boolean }[]) => void;
+  class Observer {
+    constructor(next: typeof notify) {
+      notify = next;
+    }
+    observe() {}
+    disconnect() {}
+  }
+  globalThis.IntersectionObserver = Observer as unknown as typeof IntersectionObserver;
+  const filled: string[] = [];
+  const view = await mount(
+    <ConversationBodyContext.Provider
+      value={{
+        states: new Map(),
+        load: async () => {},
+        holes: new Map([['search-hole', { loading: false }]]),
+        fillGap: async id => {
+          filled.push(id);
+        },
+      }}
+    >
+      <ConversationGap id="search-hole" />
+    </ConversationBodyContext.Provider>,
+  );
+  try {
+    expect(filled).toEqual([]);
+    expect(typeof notify).toBe('function');
+    await interact(() => notify([{ isIntersecting: true }]));
+    expect(filled).toEqual(['search-hole']);
+  } finally {
+    await view.unmount();
+    globalThis.IntersectionObserver = original;
+  }
+});

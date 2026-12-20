@@ -28,7 +28,7 @@ const BIG = pngBase64(100_000);
 describe('TranscriptImageReader', () => {
   it('refuses an earlier file before reading the same coordinates of the current file', async () => {
     const transcript = new MemoryTranscript([claudeUserImage(1, [pngBase64()])]);
-    const handle = `0123456789abcdef@${transcript.handle(0)}`;
+    const handle = transcript.handle(0);
     const error = await transcript
       .reader()
       .lookupAt('s1', handle, { file: 'fedcba9876543210', harness: 'claude' })
@@ -59,7 +59,7 @@ describe('TranscriptImageReader', () => {
     it('should prove an image of a transcript the caller already located, asking no locator', async () => {
       // Arrange: a transcript the locator knows nothing of
       const transcript = new MemoryTranscript([claudeText(1), claudeUserImage(2, [pngBase64()])], 'claude', false);
-      const target = { file: '/transcripts/one.jsonl', harness: 'claude' } as const;
+      const target = { file: '0123456789abcdef', harness: 'claude' } as const;
 
       // Act
       const found = await transcript.reader().lookupAt('s1', transcript.handle(1), target);
@@ -76,7 +76,7 @@ describe('TranscriptImageReader', () => {
 
       // Act
       const actual = await refusal(
-        transcript.reader().lookupAt('s1', 'nonsense', { file: '/transcripts/one.jsonl', harness: 'claude' }),
+        transcript.reader().lookupAt('s1', 'nonsense', { file: '0123456789abcdef', harness: 'claude' }),
       );
 
       // Assert
@@ -264,7 +264,7 @@ describe('TranscriptImageReader', () => {
       ['a range that begins past the end of the file', `${String(transcript.bytes.byteLength + 1000)}.10.0`],
     ])('should refuse %s as no such image', async (_name, handle) => {
       // Act
-      const actual = await refusal(transcript.reader().lookup('s1', handle));
+      const actual = await refusal(transcript.reader().lookup('s1', `0123456789abcdef@${handle}`));
 
       // Assert
       should(actual).equal('image_not_found');

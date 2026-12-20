@@ -47,9 +47,14 @@ export function readConversationRows(value: unknown): readonly ChatLogRow[] | un
       provedRows.set(raw as object, parsed.data);
       return parsed.data;
     }
-    const place = z.object({ id: z.string().min(1), version: ChatLogRowSchema.shape.version }).safeParse(raw);
+    const identity = z.object({ id: z.string().min(1) }).safeParse(raw);
+    const place = z.object({ version: ChatLogRowSchema.shape.version }).safeParse(raw);
     return {
-      id: place.success ? place.data.id : `gap:unreadable:${index}`,
+      id: identity.success
+        ? identity.data.id
+        : place.success
+          ? `gap:unreadable:${place.data.version.epoch}.${place.data.version.seq}`
+          : `gap:unreadable:unknown:${index}`,
       version: place.success ? place.data.version : { epoch: 0, seq: index },
       kind: 'gap',
       reason: 'unreadable',

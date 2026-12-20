@@ -60,9 +60,24 @@ export function RecordRest({ id }: { readonly id: string | undefined }) {
 export function ConversationGap({ id }: { readonly id: string }) {
   const control = useContext(ConversationBodyContext);
   const hole = control?.holes?.get(id);
+  const host = useRef<HTMLDivElement>(null);
+  const fill = control?.fillGap;
+  const available = hole !== undefined;
+  useEffect(() => {
+    const element = host.current;
+    if (!available || element === null || fill === undefined || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(
+      entries => {
+        if (entries.some(entry => entry.isIntersecting)) void fill(id);
+      },
+      { rootMargin: '320px' },
+    );
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [id, fill, available]);
   if (hole === undefined) return null;
   return (
-    <div className="px-3 py-1 text-meta text-muted" data-conversation-gap={id} role="status">
+    <div ref={host} className="px-3 py-1 text-meta text-muted" data-conversation-gap={id} role="status">
       {hole.error === undefined ? null : <span>Couldn’t fill this gap: {hole.error} </span>}
       <button type="button" className="underline" disabled={hole.loading} onClick={() => void control?.fillGap?.(id)}>
         {hole.loading ? 'Loading missing rows…' : 'Load missing rows'}
