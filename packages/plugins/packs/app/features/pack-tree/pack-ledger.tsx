@@ -223,10 +223,14 @@ export function PackLedger({
       </table>
       {totalIsFloor(totals) || totals.unmeasured > 0 || totals.running > 0 ? (
         <div className="fy-pk-note" data-pack-ledger-note="">
-          {totalIsFloor(totals)
-            ? `${formatTotalCost(totals)} is a floor: ${totals.unpriced + totals.floors} of ${totals.members} ferrets have no complete price. `
-            : ''}
-          {totals.unmeasured > 0 ? `${totals.unmeasured} have no token reading. ` : ''}
+          {totalIsFloor(totals) || totals.unmeasured > 0 ? (
+            <span>
+              {totalIsFloor(totals)
+                ? `${formatTotalCost(totals)} is a floor: ${totals.unpriced + totals.floors} of ${totals.members} ferrets have no complete price. `
+                : ''}
+              {totals.unmeasured > 0 ? `${totals.unmeasured} have no token reading.` : ''}
+            </span>
+          ) : null}
           {explained || costLegend(totals) === '' ? null : <CostNote members={members} totals={totals} />}
         </div>
       ) : null}

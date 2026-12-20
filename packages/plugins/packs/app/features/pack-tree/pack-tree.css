@@ -313,8 +313,14 @@
 }
 /* On a card the model gives way first and the name last: a short name is never cut because a long model sits beside it. */
 .fy-pk-l1 b {
-  flex: 0 1 auto;
-  min-width: 3ch;
+  flex: 0 0 auto;
+  max-width: 16ch;
+}
+.fy-pk-l1 .fy-pk-word {
+  flex: 0 2 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .fy-pk-l1 .fy-pk-model {
   flex: 0 4 auto;
@@ -323,6 +329,10 @@
   text-overflow: ellipsis;
 }
 /* The reasons under a cost: one line per sentence, the ferrets it is about named first. */
+/* The ledger's note reads as lines: the verdict, then the marks, then one line per reason. */
+.fy-pk-note > span {
+  display: block;
+}
 .fy-pk-reasons {
   list-style: none;
   margin: 2px 0 0;
@@ -492,14 +502,14 @@
   font-size: var(--text-xs);
   font-weight: 500;
   height: 24px;
-  padding: 0 6px;
+  padding: 0 4px;
   text-align: left;
   white-space: nowrap;
 }
 .fy-pk-ledger td {
   border-bottom: 1px solid var(--border-soft);
   height: var(--pk-line);
-  padding: 0 6px;
+  padding: 0 4px;
   white-space: nowrap;
 }
 .fy-pk-ledger th:first-child,

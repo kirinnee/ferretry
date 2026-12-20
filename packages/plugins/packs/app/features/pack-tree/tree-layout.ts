@@ -5,7 +5,7 @@
  */
 import type { PackNode } from '../../lib/pack-model.ts';
 
-export const NODE_W = 208;
+export const NODE_W = 224;
 export const NODE_H = 56;
 export const COL_GAP = 48;
 const ROW_GAP = 10;

@@ -153,6 +153,22 @@ const expectReadableOpening = async (tab: Awaited<ReturnType<typeof open>>['tab'
   expect(opening.inside, 'the lead is in view').toBe(true);
 };
 
+/** The ledger needs no sideways scroll (every column, the cost last, is whole), and no short name on a card ends in an ellipsis. */
+const expectLedgerAndCardsWhole = async (tab: Awaited<ReturnType<typeof open>>['tab']): Promise<void> => {
+  const fit = await tab.evaluate(() => {
+    const ledger = document.querySelector('[data-pack-ledger]') as HTMLElement;
+    const names = [...document.querySelectorAll<HTMLElement>('[data-pack-node] .fy-pk-l1 b')].filter(
+      name => (name.textContent ?? '').length <= 8,
+    );
+    return {
+      overflow: ledger.scrollWidth - ledger.clientWidth,
+      cut: names.filter(name => name.scrollWidth > name.clientWidth).map(name => name.textContent),
+    };
+  });
+  expect(fit.overflow, 'the ledger fits its column').toBeLessThanOrEqual(0);
+  expect(fit.cut, 'a short name is never cut on a card').toEqual([]);
+};
+
 const sideways = async (tab: Awaited<ReturnType<typeof open>>['tab']): Promise<number> =>
   await tab.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
 
@@ -327,6 +343,7 @@ describe('the Pack view', () => {
         .evaluateAll(nodes => nodes.map(node => `${(node as HTMLElement).dataset.cost}:${node.textContent}`));
       expect(marks).toContain('running:~$5.98');
       expect(marks).toContain('final:$0.70');
+      await expectLedgerAndCardsWhole(tab);
       await shoot(tab, '1280-light-priced.png', VIEWPORTS[0]);
     } finally {
       await context.close();
@@ -349,6 +366,7 @@ describe('the Pack view', () => {
         ])
           expect(note).toContain(sentence);
         expect(await tab.locator('[data-pack-summary]').innerText()).toContain('≥');
+        if (!viewport.phone) await expectLedgerAndCardsWhole(tab);
         await shoot(tab, `${viewport.name}-light-reading.png`, viewport);
       } finally {
         await context.close();
