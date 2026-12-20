@@ -217,20 +217,21 @@ describe('a held add (REG-W4a-2)', () => {
     installs.heldProjects.clear();
     await expect(service.show('aws')).rejects.toBeInstanceOf(ToolsRefused);
     expect(packages.stored.size).toBe(0);
-    // An add in flight holds its tool: a sweep asked meanwhile waits for it, then finds the install in effect.
+    // An add in flight holds its package: a sweep asked meanwhile takes nothing, and the list says it is not in effect yet.
     let release = (): void => undefined;
     installs.pause = new Promise<void>(resolve => (release = resolve));
     const adding = service.add(addRequest());
     await Bun.sleep(5);
     const listing = service.list();
     await Bun.sleep(5);
+    expect((await listing).packages).toMatchObject([{ name: 'aws', installs: 0, pending: true }]);
     release();
     await adding;
-    expect((await listing).packages).toMatchObject([{ name: 'aws', installs: 1 }]);
+    expect((await service.list()).packages).toMatchObject([{ name: 'aws', installs: 1, pending: false }]);
     expect(packages.stored.has('aws')).toBe(true);
   });
 
-  test('a sweep asked while a HELD add is in flight waits for it, then keeps the package the held edit needs', async () => {
+  test('a sweep asked while a HELD add is in flight keeps the package the held edit needs', async () => {
     const { service, installs, packages } = world();
     installs.holdNext.add(ID_A);
     let release = (): void => undefined;
@@ -531,6 +532,21 @@ describe('the ferret’s project', () => {
     expect((await projectOfFolder(directory, '/w/a/sub/x'))?.id).toBe(ID_B);
     expect((await projectOfFolder(directory, '/w/a/other'))?.id).toBe(ID_A);
     expect(await projectOfFolder(async () => undefined, '/w/a')).toBeUndefined();
+  });
+
+  test('a folder in a repository from elsewhere belongs to the project that holds that repository', async () => {
+    const holding = [
+      {
+        id: ID_A,
+        name: 'a',
+        path: '/w/a',
+        extraRepos: [{ path: '/srv/tool', commonDirectory: '/srv/tool/.git', addedAt: '2026-12-19T00:00:00.000Z' }],
+      },
+      { id: ID_B, name: 'b', path: '/w/b' },
+    ];
+    const directory = async () => holding as never;
+    expect((await projectOfFolder(directory, '/srv/tool/src'))?.id).toBe(ID_A);
+    expect(await projectOfFolder(directory, '/srv/other')).toBeUndefined();
   });
 
   test('a project is found by id, folder or name, and an ambiguous or unknown name is refused', async () => {

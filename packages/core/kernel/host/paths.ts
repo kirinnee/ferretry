@@ -145,7 +145,11 @@ export async function checkDirectory(
   const real = await fs.realpath(requested).catch(() => undefined);
   const found = real === undefined ? undefined : await fs.identity(real).catch(() => undefined);
   if (real === undefined || found?.kind !== 'directory')
-    return err({ reason: 'not_a_directory', message: `session working directory is not a directory: ${requested}` });
+    return err({
+      reason: 'not_a_directory',
+      message: `session working directory is not a directory: ${requested}`,
+      ...(found === undefined ? {} : { present: true as const }),
+    });
   return ok({ realPath: real });
 }
 

@@ -74,7 +74,9 @@ describe('PalettePicker', () => {
   it('should bring the VISIBLE chip into view after a keyboard move, not only focus its hidden radio', async () => {
     mounted = await mount(<Palettes log={[]} />);
     const revealed: (string | null)[] = [];
-    const original = HTMLElement.prototype.scrollIntoView;
+    // Put back exactly what was there: happy-dom keeps scrollIntoView on Element.prototype, so assigning the inherited
+    // method back would leave an own HTMLElement copy that hides every later file's Element.prototype stub.
+    const original = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView');
     HTMLElement.prototype.scrollIntoView = function (this: HTMLElement, arg?: boolean | ScrollIntoViewOptions) {
       revealed.push(`${this.getAttribute('data-palette-chip')}:${typeof arg === 'object' ? arg.block : ''}`);
     };
@@ -82,7 +84,8 @@ describe('PalettePicker', () => {
       const group = must(mounted.container.querySelector('[role="radiogroup"][aria-label="Palette"]'), 'the group');
       await key('End')(group);
     } finally {
-      HTMLElement.prototype.scrollIntoView = original;
+      if (original) Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', original);
+      else delete (HTMLElement.prototype as { scrollIntoView?: unknown }).scrollIntoView;
     }
     expect(revealed[0]).toBe(`${visualOrder.at(-1)?.id}:nearest`);
   });

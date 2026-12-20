@@ -369,7 +369,7 @@ export function unwiredFindings(
   if (base !== undefined) {
     for (const entry of entries)
       if (
-        !base.some(b => b.seam === entry.seam) &&
+        !base.some(b => b.seam.replace(/^hook:catalog\./u, 'hook:registry.') === entry.seam) &&
         !ONE_TIME_UNWIRED_ALLOWANCE.some(allowed => allowed.seam === entry.seam)
       )
         at(PORTS_PENDING, `unwired "${entry.seam}" was added; the list may only shrink`);

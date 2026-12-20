@@ -7,7 +7,7 @@ import {
   pairingMintOutcome,
 } from '../../../contract/index.ts';
 import { localOnlyNotice, refusalNotice } from '../../shell.ts';
-import { renderHostInvitation } from './host-invitation.ts';
+import { hostCanRedeem, renderHostInvitation } from './host-invitation.ts';
 import { checkedPairUrl, pairingDaemonHost } from './link.ts';
 import type {
   IBrowserOpener,
@@ -158,9 +158,13 @@ export class PairController {
     );
   }
 
-  /** A host code: the code and the command to type on the other machine, no QR and no link. */
+  /** A host code: the code and the command to type on the other machine, no QR and no link; a sentence alone when no other machine could. */
   async #pairHost(mint: PairingCodeMintResponse, remainingMs: number, options: PairOptions): Promise<void> {
-    this.deps.screen.write(renderHostInvitation(mint, remainingMs));
+    // The hosted relay is read by the host itself; only a relay the owner wrote down has to be named in the command.
+    const ownRelay = mint.discoveredRelayUrl === undefined ? await this.deps.gateway.ownRelay() : undefined;
+    this.deps.screen.write(renderHostInvitation(mint, remainingMs, ownRelay));
+    // Pairing was asked for and cannot happen, so this ends here with a failure and waits for nobody.
+    if (!hostCanRedeem(mint, ownRelay)) return this.deps.exit.setExitCode(1);
     if (options.wait === false) return;
     await this.#watch(mint, 'local-only', undefined);
   }

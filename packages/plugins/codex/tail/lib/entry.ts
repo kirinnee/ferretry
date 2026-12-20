@@ -8,9 +8,9 @@ import { usableTurnId } from './cursor.ts';
  * saw and said, plus bookkeeping (`session_meta`, `turn_context`, `compacted`, …). A line that is not part of the
  * conversation is `undefined` here: the harness writes many other kinds, and none of them is an error.
  *
- * The person's words come from the `user_message` event and the model's from the `response_item` message, because
- * Codex writes each of them twice (an event and an item) and the item side carries the harness's own id. The turn
- * boundaries (`task_started`, `task_complete`, `turn_aborted`) carry the turn id every proof is keyed by.
+ * The person's words come from a completed `UserMessage` item (older rollouts use `user_message`), and the model's
+ * from the `response_item` message. Completed user items also carry the client's own send id. The turn
+ * boundaries (`task_started`, `task_complete`, `turn_aborted`) carry the fallback proof key for a message without a client id.
  *
  * Pure: the time of everything comes from the line itself.
  */
@@ -20,8 +20,15 @@ type Json = Record<string, unknown>;
 /** The turn the reader is inside, carried from one line to the next (and one call to the next, in the cursor). */
 export interface TurnContext {
   readonly turn?: string;
-  /** Whether this turn's first user message has been given its send proof. */
+  /** Whether this turn has already given a proof, so a later bare message cannot prove the turn again. */
   readonly proved: boolean;
+  /** Ids only: the other rollout form may describe this same message in the next read. */
+  readonly user?: {
+    readonly source: 'event' | 'item';
+    readonly recordId: string;
+    readonly itemId?: string;
+    readonly paired: boolean;
+  };
 }
 
 /** Whether a line says the turn is at work or ended, and when. */
@@ -42,6 +49,7 @@ export interface Interpreted {
 
 /** One line, read once: what every kind of line needs to know about where it is. */
 interface Frame {
+  readonly source: string;
   readonly payload: Json;
   readonly at: Instant | undefined;
   readonly offset: number;
@@ -65,7 +73,7 @@ const asCount = (value: unknown): number | undefined =>
 const stamp = (at: Instant | undefined): { readonly at?: Instant } => (at === undefined ? {} : { at });
 
 /** The record id of a line that carries no id of its own: where it begins in the file, so a re-read gives the same id. */
-const positional = (offset: number): string => `codex:${offset}`;
+const positional = (frame: Frame): string => `codex:${frame.source}:${frame.offset}`;
 
 /** The text blocks of a content list, joined; `undefined` when there is none. */
 function textOf(content: unknown, types: readonly string[]): string | undefined {
@@ -87,7 +95,7 @@ function boundary(label: 'start' | 'end' | 'aborted', frame: Frame): Interpreted
   const named = usableTurnId(frame.payload.turn_id);
   const turnId = label === 'start' ? named : (named ?? frame.context.turn);
   const record: UnifiedRecord = {
-    recordId: turnId === undefined ? positional(frame.offset) : `${turnId}:${label}`,
+    recordId: turnId === undefined ? positional(frame) : `${turnId}:${label}`,
     kind: 'turn',
     text: label,
     ...(turnId === undefined ? {} : { turnId }),
@@ -107,18 +115,51 @@ function boundary(label: 'start' | 'end' | 'aborted', frame: Frame): Interpreted
   };
 }
 
-/** The person's message: a record, and the one proof of the turn it opened (keyed by Codex's turn id). */
+/** An older user message: a record, and the turn-id proof when no earlier message of the turn supplied one. */
 function userMessage(frame: Frame): Interpreted | undefined {
   const text = asString(frame.payload.message);
   if (text === undefined) return undefined;
-  const recordId = positional(frame.offset);
-  const { turn, proved } = frame.context;
-  const proves = turn !== undefined && !proved;
+  return userRecord(frame, text, positional(frame), 'event');
+}
+
+/** The completed UserMessage is the authoritative user record in newer rollouts; response_item is its copy. */
+function completedUser(frame: Frame): Interpreted | undefined {
+  const item = asObject(frame.payload.item);
+  if (item?.type !== 'UserMessage') return undefined;
+  const recordId = usableTurnId(item.id);
+  const text = textOf(item.content, ['text']);
+  if (recordId === undefined || text === undefined) return undefined;
+  const turn = usableTurnId(frame.payload.turn_id);
+  const context = turn === undefined || turn === frame.context.turn ? frame.context : { turn, proved: false };
+  return userRecord({ ...frame, context }, text, recordId, 'item', usableTurnId(item.client_id));
+}
+
+function userRecord(frame: Frame, text: string, id: string, source: 'event' | 'item', clientId?: string): Interpreted {
+  const { turn, proved, user } = frame.context;
+  // A repeated completed item adds neither a record nor a proof, even after a checkpoint.
+  if (source === 'item' && user?.itemId === id) return { records: [], proofs: [], context: frame.context };
+  // Mixed forms have not been observed. Within one turn, the next opposite form is treated as the copy. The
+  // bounded pair state keeps only ids; it deliberately keeps no text or text fingerprint in the cursor.
+  const copy = user !== undefined && !user.paired && user.source !== source;
+  const recordId = copy ? user.recordId : id;
+  // One record has one proof: a client id wins, and its opposite-form copy never supplies a second key.
+  const key = copy ? undefined : (clientId ?? (proved ? undefined : turn));
   return {
-    records: [{ recordId, kind: 'user', text, ...(turn === undefined ? {} : { turnId: turn }), ...stamp(frame.at) }],
-    proofs: proves ? [{ key: turn, recordId, via: 'transcript' }] : [],
+    records: copy
+      ? []
+      : [{ recordId, kind: 'user', text, ...(turn === undefined ? {} : { turnId: turn }), ...stamp(frame.at) }],
+    proofs: key === undefined ? [] : [{ key, recordId, via: 'transcript' }],
     ...stamp(frame.at),
-    context: proves ? { turn, proved: true } : frame.context,
+    context: {
+      ...frame.context,
+      proved: proved || key !== undefined,
+      user: {
+        source: copy ? user.source : source,
+        recordId,
+        ...(source === 'item' ? { itemId: id } : copy && user.itemId !== undefined ? { itemId: user.itemId } : {}),
+        paired: copy,
+      },
+    },
   };
 }
 
@@ -158,12 +199,12 @@ function message(frame: Frame): Interpreted | undefined {
   const text = textOf(frame.payload.content, ['input_text', 'output_text', 'text']);
   // A message with no words (an image alone, an empty block) is neither work nor a record.
   if (text === undefined) return undefined;
-  // The person's words are the `user_message` event; this item is its copy (and Codex's own context notes).
+  // The person's words come from the completed UserMessage (or older user_message); this is its response-item copy.
   if (role === 'user') return working(frame, []);
   if (role !== 'assistant') return undefined;
   return working(frame, [
     {
-      recordId: asString(frame.payload.id) ?? positional(frame.offset),
+      recordId: asString(frame.payload.id) ?? positional(frame),
       kind: 'assistant-text',
       text,
       ...stamp(frame.at),
@@ -247,6 +288,7 @@ function eventMessage(kind: string | undefined, frame: Frame): Interpreted | und
   if (kind === 'task_complete') return boundary('end', frame);
   if (kind === 'turn_aborted') return boundary('aborted', frame);
   if (kind === 'user_message') return userMessage(frame);
+  if (kind === 'item_completed') return completedUser(frame);
   // Older Codex writes its thinking as an event as well as an item: work, never a record.
   if (kind === 'agent_reasoning') return working(frame, []);
   if (kind === 'token_count') return tokenCount(frame);
@@ -257,11 +299,16 @@ function eventMessage(kind: string | undefined, frame: Frame): Interpreted | und
  * The line as records, send proofs, and what it says of the turn. `offset` is where the line begins in the file: the
  * id of a line that carries no id of its own. `context` is the turn the reader is inside; the answer carries the next.
  */
-export function interpretLine(record: Json, offset: number, context: TurnContext): Interpreted | undefined {
+export function interpretLine(
+  record: Json,
+  offset: number,
+  context: TurnContext,
+  source: string,
+): Interpreted | undefined {
   const type = record.type;
   const payload = asObject(record.payload) ?? {};
   const kind = asString(payload.type);
-  const frame: Frame = { payload, at: asInstant(record.timestamp), offset, context };
+  const frame: Frame = { payload, at: asInstant(record.timestamp), offset, context, source };
 
   if (type === 'event_msg') return eventMessage(kind, frame);
   if (type === 'response_item') return responseItem(kind, frame);
@@ -280,7 +327,7 @@ export function interpretLine(record: Json, offset: number, context: TurnContext
     return {
       records: [
         {
-          recordId: window === undefined ? positional(offset) : `compacted:${window}`,
+          recordId: window === undefined ? positional(frame) : `compacted:${window}`,
           kind: 'turn',
           text: 'compaction',
           ...(context.turn === undefined ? {} : { turnId: context.turn }),

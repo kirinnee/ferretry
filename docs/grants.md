@@ -356,7 +356,7 @@ MCP request at a public door never grants access to `/v1/*`.
 | `warden`     | supervision status, sweeps and the warden configuration                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `pairing`    | pairing codes, the paired devices and their grants, and other devices' push enrolments                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | `secrets`    | running a command with a stored secret in its environment, listing, setting and deleting secrets                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| `sharing`    | making catalogs of skills and MCP setups, freezing items into them, listing one item in many catalogs, choosing the default catalog, one-tap Add into it and its Undo, seeing what changed between versions, publishing a new version of an item, making a kept version current and retiring one, and exporting a signed file ([catalogs.md](catalogs.md#the-publisher-side)); a ferret reads only the current version of an item, older versions and their changes are the owner's; no new passkey act                                            |
+| `sharing`    | making catalogs of skills and MCP setups, freezing items into them, listing one item in many catalogs, choosing the default catalog, one-tap Add into it and its Undo, seeing what changed between versions, publishing a new version of an item, making a kept version current and retiring one, and exporting a signed file ([registry.md](registry.md#the-publisher-side)); a ferret reads only the current version of an item, older versions and their changes are the owner's; no new passkey act                                            |
 | `voice`      | the machine speech engine: reading what is installed (**use**), and installing or removing it, a download of about 700 MB onto this machine's disk (**configure**) — `GET`/`POST`/`DELETE /v1/voice/engine`, and the same three acts for the reply voice (Kokoro, about 164 MB) on `/v1/voice/reply-voice`; and streaming the microphone to it (**use**) — `GET /v1/voice/stream`, person-only like the rest (owner decision O3; [voice.md](voice.md))                                                                                             |
 | `device`     | a worker's phone screens (a phone a worker machine offers, [design](https://ferretry-surfaces.pages.dev/devices/)): seeing a phone screen and driving it with touch and keys (**use**), and managing the phones a worker offers (**configure**). A phone holds whatever apps are signed in on it, so **use** asks the unlock like `terminal` and `browser`. **Off for a `fy pair --limited` device** (it keeps `fleet.use` only); on for a full device. The routes are `/v1/devices/*` ([remotes.md](remotes.md#phone-screens-the-devices-plugin)) |
 
@@ -580,6 +580,9 @@ restart ferrets, and a device narrowed off fleet use could still send to one. Th
   relayed request is **remote** whatever address it appears to carry: the carrier decides, never the address.
 - **What it does not change.** `POST /v1/ferrets` still asks `terminal.use` itself for a start with flags or outside every
   project (`consultsGrants`); the new `fleet.configure` is asked first, and both must hold.
+- **A board read that writes, accepted.** `GET /v1/board/merge-gate?pr=` reconciles the stacked tasks' `stack-after` rows of the PR's merge
+  unit before it answers (docs/board.md, stacked work): the same idempotent writes the sweep makes within a minute, made by the daemon for the
+  caller. A device that may read the board can therefore cause them; it can write nothing else and no row the sweep would not write.
 - **Two known consequences, accepted.** (1) **An agenda answer puts words into a ferret by who acts, not by capability.**
   The agenda writes are gated by the human-or-ferret rule (a person's answer is delivered to the ferret as an owner
   message), so a device holding no `fleet.use` at all that the agenda lets answer can still cause a message to reach a
@@ -855,12 +858,12 @@ The questions above, answered for it ([design/catalogs.md](design/catalogs.md) �
    (it may list); that is not a grant, it is the route.
 2. **Does switching it off also stop the thing that undoes it?** Not yet. With catalogs as files there is
    nothing a remote device has to undo: what was exported stays exported, a leaked device is revoked
-   through `pairing`, and the host's own `fy catalog` commands are ungoverned. Members (phase 2b-1) are
-   `sharing.use` too: minting a share needs a fresh `share-catalog` passkey from a governed caller, and a
+   through `pairing`, and the host's own `fy registry` commands are ungoverned. Members (phase 2b-1) are
+   `sharing.use` too: minting a share needs a fresh `share-registry` passkey from a governed caller, and a
    ferret may list shares and members but never mint, end or revoke. The same holds for the owner's mark
-   "They need a new passkey" on an invite ([catalogs.md](catalogs.md#lost-devices-they-need-a-new-passkey)):
-   `PUT /v1/catalog-shares/:shareId/new-passkey` is `sharing.use` for a person caller only (a ferret is refused) and,
-   because it widens who a code can add, takes a fresh `share-catalog` passkey from a governed caller, claimed like
+   "They need a new passkey" on an invite ([registry.md](registry.md#lost-devices-they-need-a-new-passkey)):
+   `PUT /v1/registry-shares/:shareId/new-passkey` is `sharing.use` for a person caller only (a ferret is refused) and,
+   because it widens who a code can add, takes a fresh `share-registry` passkey from a governed caller, claimed like
    a mint's. `DELETE` on the same path only narrows, so it takes no step-up. The mint accepts an optional
    `newPasskey` under the same step-up it already needs, and its answer carries an optional `noPasskeyLeft` that
    only pre-ticks the app's box; no route sets the mark by itself. A later join of an existing person proves one of
@@ -870,16 +873,16 @@ The questions above, answered for it ([design/catalogs.md](design/catalogs.md) �
    can hold live sessions (built in 2b-2; revoking a member closes them). A share link a relay carries
    changes none of this: it is minted under the same `sharing.use` and step-up, and the relay adds a
    carrier for the sealed `join` and `member` records, never a route or a grant
-   ([catalogs.md](catalogs.md) "A link works on the carriers pairing uses").
-   Download links ([catalogs.md](catalogs.md#the-daemon-3f-4)) are `sharing.use` as well: making one, moving one to
+   ([registry.md](registry.md) "A link works on the carriers pairing uses").
+   Download links ([registry.md](registry.md#the-daemon-3f-4)) are `sharing.use` as well: making one, moving one to
    another version, and widening one (a later end, a higher or no cap) want a fresh `share-link` passkey from a
-   governed caller (the act `share-catalog` does not buy, and the reverse), Copy and a narrowing change need
+   governed caller (the act `share-registry` does not buy, and the reverse), Copy and a narrowing change need
    only the unlock, and turning one off asks for nothing. A ferret may list and read links but never preview, make,
    copy, move, change or turn one off (403 `forbidden`). A link's URL and key leave the machine in the make and Copy answers only.
 3. **So the way back on the control** is the same sentence every capability's remote turn-off carries:
    the host command `fy daemon config set sharing --use`. `sharing` has no "it also stops" note in the
    switch: in phase 1 turning it off stops nothing beyond the catalog routes.
-4. **`terminal` is a superset of `sharing`.** A device that holds `terminal` can run `fy catalog export`
+4. **`terminal` is a superset of `sharing`.** A device that holds `terminal` can run `fy registry export`
    at the host, which is ungoverned, so switching `sharing` off does not keep catalogs from a device that
    still holds `terminal`. The switch governs the daemon's own catalog routes, not what a shell can do.
 
@@ -1007,7 +1010,7 @@ clean-up) ask the `fleet.configure` grant but a passkey only as a `use` would (`
 widening another device, and turning "what agents may control" (terminals/browsers/files, T) back ON
 want a passkey proved for that one act, from any device, unlocked or not
 ([design/zero-trust.md](design/zero-trust.md) B6) — turning one of those three OFF never does. So does
-**installing from a catalog** (act `catalog-install`, [catalogs.md](catalogs.md)). **An unlock is never a
+**installing from a catalog** (act `registry-install`, [registry.md](registry.md)). **An unlock is never a
 fresh proof for any act**: it opens the machine and holds the step-up for ordinary acts, but minting a
 pairing code, widening a device, agent control, a daemon update and an install each ask for a passkey even
 right after an unlock. **A fresh proof is stamped with the act it was proved for** (the app names the act when
@@ -1038,14 +1041,15 @@ needs `secrets.use`, as `GET /v1/accounts` does, because a plan names the owner'
 **The lasting acts always ask a passkey** (owner ruling 2026-12-17, "Always a passkey",
 [ferretry-secrets.pages.dev/grant](https://ferretry-secrets.pages.dev/grant/)): the unlock and the strength setting
 never stand in for it, because each one outlives the moment it is done in. They are: **choosing "Use automatically"
-for an account** (`approve-account-default`, bound to that one line — or, for the account switch, to that one account:
-`PUT /v1/accounts/:id/switch` to `auto` claims the SAME act, never a second gate, and turning an account down asks nothing; see
+for an account** (`approve-account-default`, bound to that one line; **the account switch's Use automatically is no such write since W1-12**:
+it is the account's rule and its ONE `approve-sign-in-rule` passkey bound to the staged bytes, `PUT /v1/accounts/:id/switch` to `auto` is
+refused, and turning an account down asks nothing; see
 [input-requests.md](input-requests.md#the-account-switch); `PUT /v1/accounts/defaults` claims it before it
 writes, so an ADDED or CHANGED default asks a fresh passkey of EVERY caller, the admin token at the machine included —
 which holds none, so `fy` is refused in words that say to do it from the app. `PUT /v1/config/file` writes a bare
 `accounts.yaml` line HELD from the host, and `confirm` of it is refused from the host and asks a fresh `loosen-config`
 passkey from a device; removing a line never asks), **saving a code seed** (`add-2fa-key`), **installing or updating
-from a catalog** (`catalog-install`), **approving a plugin** (`approve-plugin`, the plugin-host's approve route), **moving a ferret to
+from a catalog** (`registry-install`), **approving a plugin** (`approve-plugin`, the plugin-host's approve route), **moving a ferret to
 another machine** (`relocate-ferret`, lead ruling 2026-12-18 on #3667: a cross-machine act whose own contract wants a
 passkey on each machine; Relocate's target `POST /v1/relocate/offers` and source `POST /v1/relocate/:ferretId/preflight`
 claim it before the move opens on that machine, so a governed device proves it once per machine, whatever the unlock and
@@ -1056,7 +1060,7 @@ the two not built yet — marking a secret **In every terminal** and **revealing
 list when they land. All five are claimed at the route, never read off the unlock, so none of them follows
 `asksStepUpPerAction`. **Two caveats on "every caller":** the rule for EVERY caller (admin token included) is
 `approve-plugin` and `approve-account-default`, besides the older `add-2fa-key`. **A catalog install and a ferret move still exempt the
-local caller**: the `catalog-install` and `relocate-ferret` proofs are asked of a governed device only, and the admin token at
+local caller**: the `registry-install` and `relocate-ferret` proofs are asked of a governed device only, and the admin token at
 the machine installs from a file, or moves a ferret, without one.
 
 **Input requests** (`/v1/input-requests`, [input-requests.md](input-requests.md#saved-logins)) are `terminal.use`
@@ -1698,11 +1702,11 @@ command says so at the moment somebody might be tempted to do that instead.
 
 Catalog installs use the same split as the session MCP add below: `filesystem` governs a write into a
 project folder and `fleet` governs a runtime write, each with a preview (`use`) and an apply
-(`configure`). The nine routes are listed in [catalogs.md](catalogs.md#installing-from-a-file). An
-apply from a governed caller demands a fresh step-up proved for the act `catalog-install`
-(`STEP_UP_ACTS.catalogInstall`), claimed at admission and not given back, for every install and every update,
+(`configure`). The nine routes are listed in [registry.md](registry.md#installing-from-a-file). An
+apply from a governed caller demands a fresh step-up proved for the act `registry-install`
+(`STEP_UP_ACTS.registryInstall`), claimed at admission and not given back, for every install and every update,
 **Replace** (overwriting your own edits) included: a preview with `replaceEdited` is a read and needs none, its apply
-needs the passkey. Removing needs only the capability. Stay / Skip (`PATCH /v1/catalog-installs/project/:installId`
+needs the passkey. Removing needs only the capability. Stay / Skip (`PATCH /v1/registry-installs/project/:installId`
 under `filesystem.use`, `…/runtime/:installId` under `fleet.use`) records a choice about future versions and touches no
 file, so it needs the capability only, no passkey. A ferret may preview and list but is refused an install or a remove, whatever its
 grants say.

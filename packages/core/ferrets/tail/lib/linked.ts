@@ -1,0 +1,82 @@
+/**
+ * WHAT A TAIL HOST SERVES ONLY ON A LINKED MACHINE (FT-24 part b): `tails.start` and `tails.stop`, what it holds added to
+ * `tails.resume`, and a look each second at what its owner asked to stop. The daemon's own Tail host has no consent to read,
+ * so it serves none of this and answers the bus's `unknown-method`.
+ */
+import type { Cancel, Clock } from '@ferretry/kernel/contract';
+import type { BusPayload, LinkConsent } from '@ferretry/kernel/contract/bus';
+import { milliseconds } from '@ferretry/std';
+import type { TailHost } from './host.ts';
+import type { Starts } from './starts.ts';
+
+/** How often what is to be stopped is looked at. */
+const STOPS_MS = 1_000;
+
+type Served = Pick<TailHost, 'methods' | 'handlers'>;
+
+export interface LinkedStarts extends Served {
+  start(): void;
+  stop(): void;
+}
+
+export interface LinkedDeps {
+  readonly starts: Starts;
+  readonly stops: LinkConsent['stops'];
+  readonly clock: Pick<Clock, 'every'>;
+  readonly say: (line: string) => void;
+}
+
+export function withStarts(host: Served, deps: LinkedDeps): LinkedStarts {
+  let cancel: Cancel | undefined;
+  let looking = false;
+  const look = async (): Promise<void> => {
+    if (looking) return;
+    looking = true;
+    try {
+      const orders = await deps.stops();
+      if (orders.revoked) await deps.starts.stopAll(undefined, 'the daemon revoked this machine');
+      else if (orders.folders.length > 0)
+        await deps.starts.stopAll(orders.folders, 'its folder was taken back with --stop');
+    } catch {
+      deps.say('what is to be stopped could not be read; looking again');
+    } finally {
+      looking = false;
+    }
+  };
+  const answer = async (work: () => Promise<unknown>) => {
+    try {
+      return { ok: true as const, value: (await work()) as BusPayload };
+    } catch {
+      // The ledger could not be read or written: said, and never read as "nothing ran".
+      deps.say('the launch ledger could not be used');
+      return { ok: true as const, value: { answer: 'refused', reason: 'that machine cannot read its own records' } };
+    }
+  };
+  return {
+    methods: { ...host.methods, 'tails.start': { effect: 'none' }, 'tails.stop': { effect: 'none' } },
+    handlers: {
+      ...host.handlers,
+      'tails.start': async body => await answer(async () => await deps.starts.start(body)),
+      'tails.stop': async body => await answer(async () => await deps.starts.stop(body)),
+      'tails.resume': async body => {
+        const held = await (host.handlers['tails.resume'] as NonNullable<(typeof host.handlers)[string]>)(body);
+        if (!held.ok) return held;
+        // `null`: the ledger could not be read, which is not the same as nothing running here.
+        const launches = await deps.starts.launches().catch(() => null);
+        return { ok: true, value: { ...(held.value as Record<string, unknown>), launches } as unknown as BusPayload };
+      },
+    },
+    start: () => {
+      // What the last run left half done is settled first, then what is to be stopped.
+      void deps.starts
+        .reconcile()
+        .catch(() => deps.say('the launch ledger could not be used'))
+        .then(look);
+      cancel = deps.clock.every(milliseconds(STOPS_MS), () => void look());
+    },
+    stop: () => {
+      cancel?.();
+      cancel = undefined;
+    },
+  };
+}

@@ -1,7 +1,7 @@
 /**
  * T6: THE SHELL'S INSTANCE TABS in a real browser over fake data (`fixtures/instance-tabs-scene.tsx`), 390 and 1280, light and
  * dark: running, in-use and ended tabs share one thin row that scrolls inside itself (the page never scrolls sideways); ✕ is
- * a 44 px target on a phone; a click on ✕ removes the tab; the phone's grid shows two cards to a row inside the screen, each
+ * a 24 px box on a phone (owner, 19 Dec: small tabs, never under WCAG 2.5.8); a click on ✕ removes the tab; the phone's grid shows two cards to a row inside the screen, each
  * with its own ✕, and it closes a tab without leaving the grid.
  *
  * Set `FY_INSTANCE_TABS_SHOTS_DIR` to keep `<variant>-<case>.png` (fake data only).
@@ -69,7 +69,7 @@ const VARIANTS = [
 ] as const;
 type Variant = (typeof VARIANTS)[number];
 
-const open = async (variant: Variant) => {
+const open = async (variant: Variant, scene = 'row') => {
   const context = await browser.newContext({
     viewport: { width: variant.width, height: variant.height },
     colorScheme: variant.scheme,
@@ -78,7 +78,7 @@ const open = async (variant: Variant) => {
     deviceScaleFactor: variant.phone ? 2 : 1,
   });
   const tab = await context.newPage();
-  await tab.goto(`${server?.url.origin ?? ''}/?theme=studio-${variant.scheme}&scene=row`);
+  await tab.goto(`${server?.url.origin ?? ''}/?theme=studio-${variant.scheme}&scene=${scene}`);
   await tab.waitForSelector('[data-case]');
   await tab.evaluate(async () => await document.fonts.ready);
   return { tab, close: async () => await context.close() };
@@ -100,7 +100,7 @@ describe('T6 instance tabs', () => {
           pills: document.querySelectorAll('[data-instance-pill]').length,
         }));
         expect(facts.pageOverflow, 'no sideways page scroll').toBeLessThanOrEqual(0);
-        expect(facts.rowHeight, 'a thin row').toBeLessThanOrEqual(variant.phone ? 56 : 40);
+        expect(facts.rowHeight, 'a thin row').toBeLessThanOrEqual(40);
         expect(facts.ended).toBe('ended');
         expect(facts.inUse).toBe(1);
         expect(facts.pills).toBe(6);
@@ -109,14 +109,14 @@ describe('T6 instance tabs', () => {
         await close();
       }
     });
-    it(`${variant.name}: ✕ ${variant.phone ? 'is a 44 px target and ' : ''}removes the tab`, async () => {
+    it(`${variant.name}: ✕ ${variant.phone ? 'keeps a 24 px box and ' : ''}removes the tab`, async () => {
       const { tab, close } = await open(variant);
       try {
         const x = tab.locator('[data-close-instance="terminals.processes:a"]');
         await x.scrollIntoViewIfNeeded();
         const box = await x.boundingBox();
         expect(box).not.toBeNull();
-        if (variant.phone) expect(Math.min(box?.width ?? 0, box?.height ?? 0)).toBeGreaterThanOrEqual(43.5);
+        if (variant.phone) expect(Math.min(box?.width ?? 0, box?.height ?? 0)).toBeGreaterThanOrEqual(23.5);
         await x.click();
         await tab.waitForFunction(
           () => document.querySelector('[data-instance-pill="terminals.processes:a"]') === null,
@@ -127,6 +127,32 @@ describe('T6 instance tabs', () => {
       }
     });
   }
+  for (const variant of VARIANTS)
+    it(`${variant.name}: T8 pages and files: who opened a page and "in use" show, same-named files say their folder, nothing overflows`, async () => {
+      const { tab, close } = await open(variant, 'pages-files');
+      try {
+        const facts = await tab.evaluate(() => ({
+          pageOverflow: document.documentElement.scrollWidth - window.innerWidth,
+          labels: Array.from(document.querySelectorAll('[data-instance-pill]')).map(pill => ({
+            key: pill.getAttribute('data-instance-pill'),
+            text: pill.textContent ?? '',
+          })),
+          inUse: Array.from(document.querySelectorAll('[data-instance-in-use]')).map(mark =>
+            mark.closest('[data-instance-pill]')?.getAttribute('data-instance-pill'),
+          ),
+        }));
+        expect(facts.pageOverflow, 'no sideways page scroll').toBeLessThanOrEqual(0);
+        expect(facts.labels).toHaveLength(6);
+        const text = (key: string) => facts.labels.find(label => label.key === key)?.text ?? '';
+        expect(text('ferrets.files:src/index.ts')).toContain('src/index.ts');
+        expect(text('ferrets.files:test/index.ts')).toContain('test/index.ts');
+        expect(facts.inUse).toEqual(['browsers.browser:a']);
+        await shot(tab, variant, 'pages-files');
+      } finally {
+        await close();
+      }
+    });
+
   for (const variant of VARIANTS.filter(candidate => candidate.phone)) {
     it(`${variant.name}: the grid is two cards to a row inside the screen and ✕ closes a card`, async () => {
       const { tab, close } = await open(variant);

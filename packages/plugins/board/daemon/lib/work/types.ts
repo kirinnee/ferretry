@@ -10,6 +10,7 @@
  */
 import { err, InstantSchema, ok, type Result } from '@ferretry/std';
 import { z } from 'zod';
+import { StalledCodeSchema } from '../../../contract/work-plan.ts';
 
 const CardIdSchema = z.string().min(1);
 export type CardId = z.infer<typeof CardIdSchema>;
@@ -73,6 +74,14 @@ const SchedulerCardSchema = z.object({
   deadline: InstantSchema.nullable(),
   blocks: z.array(SchedulerBlockSchema),
   createdAt: InstantSchema,
+  /**
+   * Why nothing in this scheduler's caller can start this card yet (a make or watch task nobody holds: its rounds or timer are the
+   * lead's own until the wave starter lands). The card stays in the plan, stalled with this reason, and takes NO capacity: work that
+   * can start behind it starts. Its deadline and any run reservation are unchanged.
+   */
+  waits: z.string().min(1).optional(),
+  /** The code the wait is reported by: `lead` (the default) or `unit` (an earlier step of its unit runs first). */
+  waitsCode: StalledCodeSchema.optional(),
   /** What starting it is expected to spend today, in whole USD MICROS (1 USD = 1_000_000). Optional: absent means free for the budget check. */
   costMicros: z.number().int().nonnegative().optional(),
 });
@@ -123,6 +132,19 @@ const ScheduleInputSchema = z
      * one as the victim of an emergency. The caller names the cards of a project it leaves alone this pass; absent is none.
      */
     notPreemptible: z.array(CardIdSchema).optional(),
+    /**
+     * The ACTIVE make runs, keyed by RUN and never by who holds the task or whether it has children: `card` is the run's task and
+     * `pending` the ferrets the run has not launched yet (its start weight less the ferrets of the run that are live: the holder and
+     * the roles already running). Every pending ferret takes a place in the project and on the machine until the run ends, so a role
+     * Loops has not launched yet (between two ticks, or two rounds) is never handed to another task. A lead that holds a run's task is
+     * WORKING (it runs the rounds): it lends nothing. Absent: no run.
+     */
+    rounds: z.array(z.strictObject({ card: CardIdSchema, pending: z.number().int().nonnegative() })).optional(),
+    /**
+     * Whether an emergency may pause a running card for its slot (default: yes). The caller says no while it cannot act on a pause, so
+     * no card is assigned a place a pause that never happens would free.
+     */
+    preemption: z.boolean().optional(),
   })
   .superRefine((input, ctx) => {
     const ids = new Set<string>();

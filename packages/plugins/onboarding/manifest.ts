@@ -9,6 +9,7 @@ import {
 } from './contract/index.ts';
 import { FerretsPort } from '@ferretry/core-ferrets/contract';
 import { LoginsPort } from '@ferretry/plugin-logins/contract';
+import { McpPort } from '@ferretry/plugin-mcp/contract';
 import { RuntimesPort } from '@ferretry/plugin-runtimes/contract';
 import { audit, cap } from '@ferretry/core-gate/contract';
 
@@ -31,7 +32,8 @@ export default definePlugin({
   // Runtimes is optional: it says whether the machine is set up (it has a runtime). Off, the answer is "not set up".
   // Logins offers the provider catalog the "Which AI do you want to use?" page lists under Others; Ferrets says which harnesses are
   // installed (the page lists those, never a list of its own).
-  uses: { runtimes: RuntimesPort, logins: LoginsPort, ferrets: FerretsPort },
+  // MCP is optional: it lists the servers the first run's MCP steps offer. Off, that list says MCP is off.
+  uses: { runtimes: RuntimesPort, logins: LoginsPort, ferrets: FerretsPort, mcp: McpPort },
   provides: { onboarding: OnboardingPort },
 
   actions: {
@@ -52,6 +54,17 @@ export default definePlugin({
         audit: { skip: 'a read' },
         guard: {
           none: 'tool names, whether each is on this machine and the command that gets it; no path outside the tool locations',
+        },
+      }),
+      // The MCP first run (registry design, MCP › First run): the deduped list of every server this machine's harnesses and repos declare.
+      route('GET /v1/onboarding/mcp/scan', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: cap('fleet', 'use'),
+        noStore: true,
+        audit: { skip: 'a read; names, addresses and key NAMES only, never a value' },
+        guard: {
+          none: 'server names, programs or web origins without arguments or URL paths, and the names of variables that hold a key',
         },
       }),
       route('POST /v1/onboarding/steps/:plugin/:stepId', {
@@ -96,6 +109,31 @@ export default definePlugin({
         args: [],
         options: [{ flag: '--json', help: 'print the answer as JSON' }],
       }),
+      verb('onboard mcp scan', {
+        summary: 'list the MCP servers this machine declares, one entry each, and where each was found',
+        args: [],
+        options: [{ flag: '--json', help: 'print the answer as JSON' }],
+      }),
+      verb('onboard mcp import', {
+        summary: 'pick which MCP servers to add, for every ferret or some profiles; keys become secrets',
+        args: [],
+        options: [],
+      }),
+      verb('onboard mcp status', {
+        summary: 'the MCP servers added, and which still need a sign-in',
+        args: [],
+        options: [],
+      }),
+      verb('onboard mcp signin', {
+        summary: 'sign in to one MCP server',
+        args: [{ name: 'server', help: 'the MCP server to sign in to' }],
+        options: [],
+      }),
+      verb('onboard mcp test', {
+        summary: 'list each added MCP server’s tools, or say why it does not work',
+        args: [{ name: 'server', help: 'one server; every added one when left out' }],
+        options: [],
+      }),
       verb('onboard reset', { summary: 'forget which steps were answered and start the first run again', args: [] }),
     ],
     // The Home stepper's buttons. Each sends the person to the place that does the job; the acts below are what those
@@ -132,6 +170,8 @@ export default definePlugin({
       // The tools this machine lacks (tmux, git, Chrome, ...): shown only when one is missing.
       panel('onboarding.step', { id: 'host-tools-step', order: 7 }),
       panel('onboarding.step', { id: 'appearance-step', order: 1 }),
+      // The MCP servers this machine already declares: pick, add, sign in and test (the page skips itself when none).
+      panel('onboarding.step', { id: 'mcp-step', order: 55 }),
     ],
   },
 
@@ -149,6 +189,8 @@ export default definePlugin({
       stepHost: true,
       informational: true,
     },
+    // After "Bring your setup over?": it holds nothing back, so a finished setup is never reopened by it.
+    { id: 'mcp', title: 'Your MCP servers', order: 55, group: 'Your setup', stepHost: true, informational: true },
     {
       id: 'appearance',
       title: 'Appearance',

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import { interact, type Mounted, mount, must, RouterProvider, settleUntil } from '@ferretry/app/testing';
 import { type ProjectInfo, ProjectInfoSchema } from '../../../contract/index.ts';
 import { ProjectDetailPage } from '../../../app/views/project-detail.tsx';
+import { AtTab } from './support/at-tab.tsx';
 import { type Call, clickEvent, PROJECT, refusal, SWITCH_OFF, scripted, typeInto } from './support/client.ts';
 import { answerFor, FILES, summaryOf } from './support/finder-fixtures.ts';
 
@@ -27,9 +28,11 @@ const page = (extra: Record<string, unknown>, calls: Call[], registry: () => Pro
 
 const open = async (client: ReturnType<typeof scripted>): Promise<Mounted> => {
   const mounted = await mount(
-    <RouterProvider>
-      <ProjectDetailPage client={client} daemon="workstation" projectId={PROJECT.id} />
-    </RouterProvider>,
+    <AtTab project={PROJECT.id} tab="more">
+      <RouterProvider>
+        <ProjectDetailPage client={client} daemon="workstation" projectId={PROJECT.id} />
+      </RouterProvider>
+    </AtTab>,
   );
   await settleUntil(
     () => mounted.container.querySelector('[data-project-repos]') !== null,

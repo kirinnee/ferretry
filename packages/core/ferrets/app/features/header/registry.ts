@@ -22,13 +22,15 @@ import type { LucideIcon } from 'lucide-react';
 import type { ReactNode } from 'react';
 
 /** The menu's sections, in the order they are drawn. */
-export type FerretActionGroup = 'ferret' | 'move' | 'danger';
+export type FerretActionGroup = 'ferret' | 'move' | 'plugins' | 'danger';
 
-export const FERRET_ACTION_GROUPS: readonly FerretActionGroup[] = ['ferret', 'move', 'danger'];
+export const FERRET_ACTION_GROUPS: readonly FerretActionGroup[] = ['ferret', 'move', 'plugins', 'danger'];
 
 export const FERRET_ACTION_GROUP_LABEL: Readonly<Record<FerretActionGroup, string>> = {
   ferret: 'Ferret',
   move: 'Move',
+  // Rows the plugins of this machine add (the app names each one's plugin on its row), kept apart from the app's own acts.
+  plugins: 'From plugins',
   danger: 'Danger',
 };
 

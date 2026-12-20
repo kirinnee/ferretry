@@ -211,7 +211,7 @@ function routed(options: { tty: boolean; probeUp?: boolean; installCode?: number
       },
     },
     io: { ...made.io, isTty: options.tty },
-    daemon: (_reads: DaemonControlReads) => ({ controller, exitCode: () => options.installCode ?? 0 }),
+    daemon: async (_reads: DaemonControlReads) => ({ controller, exitCode: () => options.installCode ?? 0 }),
   };
   return { world, io: made.io, log, looks };
 }

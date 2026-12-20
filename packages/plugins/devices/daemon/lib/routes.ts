@@ -35,6 +35,12 @@ export function actorOf(call: CallContext): AuditActor {
   return credential === undefined ? { kind: 'anonymous' } : { kind: 'host' };
 }
 
+/** Which screen is acting: a device is its own id, the host and a call with no credential are one viewer each. */
+export function viewerOf(call: CallContext): string {
+  const actor = actorOf(call);
+  return actor.kind === 'device' ? `device:${actor.deviceId}` : actor.kind;
+}
+
 /** A refused act is one fixed sentence (and the worker's own one-line reason, already bounded), as an error response. */
 async function refusing<T>(act: () => Promise<T> | T): Promise<T> {
   try {
@@ -54,10 +60,11 @@ export function deviceRoutes(service: PhoneService, redaction: Redaction, audit:
   ) =>
     audit({ event, actor: actorOf(call), subject, outcome: 'succeeded', ...(detail === undefined ? {} : { detail }) });
   return {
-    'GET /v1/devices': async () => jsonResponse(PhonesAnswerSchema.parse({ phones: service.list() })),
+    'GET /v1/devices': async (call: CallContext) =>
+      jsonResponse(PhonesAnswerSchema.parse({ phones: service.list(viewerOf(call)) })),
     'POST /v1/devices/:worker/:phone/open': async (call: CallContext) => {
       const { worker, phone } = target(call);
-      const view = await refusing(() => service.open(worker, phone));
+      const view = await refusing(() => service.open(worker, phone, viewerOf(call)));
       await record(call, PHONE_AUDIT.opened, `${worker}/${phone}`, { kind: view.kind });
       return jsonResponse(view);
     },
@@ -70,7 +77,7 @@ export function deviceRoutes(service: PhoneService, redaction: Redaction, audit:
     'POST /v1/devices/:worker/:phone/control': async (call: CallContext) => {
       const { worker, phone } = target(call);
       const { act } = await parseBody(call.request, ControlBodySchema, { maxBytes: 256 });
-      const holder = await refusing(() => service.control(worker, phone, act));
+      const holder = await refusing(() => service.control(worker, phone, act, viewerOf(call)));
       await record(call, PHONE_AUDIT.control, `${worker}/${phone}`, { act });
       return jsonResponse({ holder });
     },
@@ -92,6 +99,7 @@ export function viewerSocket(service: PhoneService): SocketAccept {
     const view = service.list().find(candidate => candidate.worker === worker && candidate.id === phone);
     if (view === undefined) throw new ApiError(404, 'That worker does not list that phone.', 'no_phone');
     if (!view.open) throw new ApiError(409, 'Open the phone first.', 'not_open');
-    return async downstream => new PhoneViewer(service, worker, phone, downstream);
+    const viewer = viewerOf(call);
+    return async downstream => new PhoneViewer(service, worker, phone, downstream, viewer);
   };
 }

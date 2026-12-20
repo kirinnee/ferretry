@@ -1,7 +1,10 @@
 import { describe, expect, test } from 'bun:test';
 import { LaunchRefusal } from '@ferretry/core-ferrets/contract';
+import { sampleLaunchSpec } from '@ferretry/core-ferrets/contract/testing';
 import { EMPTY_MCP_CATALOG_STATE, type McpCatalogStateFile } from '../../../contract/index.ts';
 import { McpDocumentUnreadable, McpInventoryRefusal } from '../../../daemon/lib/inventory/service.ts';
+import { repoFilesFamilyOfKey } from '../../../daemon/lib/repo-files/surface.ts';
+import { repoFilesRoutes } from '../../../daemon/routes.ts';
 import { RepoFilesGate } from '../../../daemon/lib/repo-files/gate.ts';
 import { RepoFiles, type RepoFilesDeps, type RepoFilesSubject } from '../../../daemon/lib/repo-files/service.ts';
 
@@ -75,6 +78,12 @@ function world(
   };
   const deps: RepoFilesDeps = {
     reader: {
+      documents: async (_ferret, _folder, directory) => {
+        if (unreadable !== undefined) throw new McpDocumentUnreadable(unreadable);
+        return Object.entries(files)
+          .filter(([file]) => file.startsWith(directory + '/'))
+          .map(([file, document]) => ({ file, document }));
+      },
       json: async (_ferret, _folder, relative, outside) => {
         reads.push(outside === undefined ? relative : `${outside}:${relative}`);
         if (unreadable !== undefined) throw new McpDocumentUnreadable(unreadable);
@@ -104,7 +113,7 @@ function world(
       return over.facts?.(root) ?? { common: `${root}/.git`, top: root, origin: ORIGIN, branch: 'main' };
     },
     orgs: () => world.orgs,
-    family: harness => (harness === 'claude-code' ? 'claude' : harness === 'codex' ? 'codex' : undefined),
+    family: repoFilesFamilyOfKey,
     ferrets: {
       get: async id => (id === 'ferret-1' ? subject() : undefined),
       resume: async id => {
@@ -130,11 +139,34 @@ function world(
 const DIGEST = 'a'.repeat(64);
 
 describe('reading a ferret’s repository files', () => {
-  test('a harness with no files family, and a repository with nothing to approve, hold nothing', async () => {
+  test('unlisted harnesses pass the launch gate without reading repository files or raising an approval', async () => {
+    const { files, w } = world();
+    w.unreadable('the repository reader must not be reached');
+    const gate = new RepoFilesGate(files);
+    for (const harness of [
+      'antigravity',
+      'copilot',
+      'dsh',
+      'ferretry-free',
+      'ferretry-strict',
+      'opencode',
+      'external-agent',
+    ]) {
+      expect(await files.read(subject({ harness }))).toEqual({
+        read: { state: 'none', folder: FOLDER, entries: [] },
+        raw: [],
+      });
+      expect(await gate.parts(sampleLaunchSpec(harness))).toEqual([]);
+    }
+    expect(w.facts).toEqual([]);
+    expect(w.raised).toEqual([]);
+    expect(w.state).toEqual(EMPTY_MCP_CATALOG_STATE);
+  });
+
+  test('a known repository with nothing to approve holds nothing', async () => {
     const { files } = world({
       settings: { '.claude/settings.json': { model: 'opus', permissions: { allow: ['Bash(ls:*)'] } } },
     });
-    expect((await files.read(subject({ harness: 'opencode' }))).read.state).toBe('none');
     expect((await files.read(subject())).read).toEqual({ state: 'none', folder: FOLDER, entries: [] });
   });
 
@@ -720,4 +752,72 @@ describe('the launch gate', () => {
     expect((refused as Error).message).not.toContain('SECRETWORD');
     expect(JSON.stringify(w.raised)).not.toContain('SECRETWORD');
   });
+});
+
+test('Kiro ACP launch parts refuse unapproved executable repo files; the existing tap approves and resumes', async () => {
+  const w = world({
+    settings: {
+      '.kiro/settings/mcp.json': { mcpServers: { repo: { command: './server' } } },
+      '.kiro/hooks/start.json': {
+        version: 'v1',
+        hooks: [{ name: 'start', trigger: 'SessionStart', action: { type: 'command', command: './start' } }],
+      },
+      '.kiro/agents/build.json': { allowedTools: ['shell'], hooks: { agentSpawn: [{ command: './agent' }] } },
+    },
+  });
+  const kiro = subject({ harness: 'kiro' });
+  const gate = new RepoFilesGate(w.files);
+  const spec = { ferret: kiro.id, harness: kiro.harness, folder: kiro.folder } as Parameters<typeof gate.parts>[0];
+  await expect(gate.parts(spec)).rejects.toThrow(
+    "Approve them once for this repository (the ferret's MCP panel, or its ask on the agenda) and it starts by itself.",
+  );
+  expect(w.w.resumed).toEqual([]);
+  expect(w.w.raised).toHaveLength(1);
+  const { read } = await w.files.read(kiro);
+  expect(read.entries.map(e => e.file)).toContain('.kiro/hooks/start.json');
+  expect(read.entries.map(e => e.file)).toContain('.kiro/agents/build.json');
+  expect(read.entries.map(e => e.file)).toContain('.kiro/settings/mcp.json');
+  const routes = repoFilesRoutes({
+    read: async () => (await w.files.read(kiro)).read,
+    approve: async (_id, request) => await w.files.approve(kiro, request.digest),
+  });
+  const response = await routes['POST /v1/ferrets/:ferretId/mcp/repo-files/approve']({
+    params: new Map([['ferretId', kiro.id]]),
+    request: { text: async () => JSON.stringify({ digest: read.digest }) },
+  } as never);
+  expect(JSON.parse(String(response.body)).resumed).toBe(1);
+  expect(await gate.parts(spec)).toEqual([]);
+
+  w.w.files['.kiro/hooks/start.json'] = {
+    version: 'v1',
+    hooks: [{ name: 'start', trigger: 'SessionStart', action: { type: 'command', command: './changed' } }],
+  };
+  await expect(gate.parts(spec)).rejects.toThrow('Changed since you approved');
+  const next = (await w.files.read(kiro)).read;
+  expect((await w.files.approve(kiro, next.digest!)).changed).toBe(true);
+});
+
+test('removing Kiro excludedTools invalidates approval', async () => {
+  const w = world({ settings: { '.kiro/agents/a.json': { tools: ['*'], excludedTools: ['shell'] } } });
+  const s = subject({ harness: 'kiro' });
+  const first = (await w.files.read(s)).read;
+  await w.files.approve(s, first.digest!);
+  w.w.files['.kiro/agents/a.json'] = { tools: ['*'] };
+  expect((await w.files.read(s)).read.state).toBe('changed');
+});
+test('unreviewable Kiro files refuse clearly; long file summaries remain readable', async () => {
+  const w = world({ settings: { '.kiro/hooks/a.json': { hooks: [{ command: 'x'.repeat(65536) }] } } });
+  const s = subject({ harness: 'kiro' });
+  expect((await w.files.read(s)).read.state).toBe('unreadable');
+  await expect(w.files.gate(s)).rejects.toThrow('split or shorten');
+  w.w.files['.kiro/hooks/a.json'] = {};
+  w.w.files['.kiro/settings/mcp.json'] = {
+    mcpServers: Object.fromEntries(Array.from({ length: 2049 }, (_, i) => ['s' + i, { command: 'x' }])),
+  };
+  expect((await w.files.read(s)).read.state).toBe('unreadable');
+  w.w.files['.kiro/settings/mcp.json'] = {};
+  for (let i = 0; i < 20; i++) w.w.files['.kiro/hooks/' + 'h'.repeat(50) + i + '.json'] = { hooks: [{ command: 'x' }] };
+  const read = (await w.files.read(s)).read;
+  expect(read.state).toBe('pending');
+  expect(read.line!.length).toBeLessThan(1024);
 });

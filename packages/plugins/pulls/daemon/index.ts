@@ -10,6 +10,7 @@ import { watchFeature } from './features/watch/index.ts';
 import { branchPullsPort } from './features/branches/index.ts';
 import { readMergeOrder } from './features/merge/order.ts';
 import { checksPort } from './features/ci/port.ts';
+import { ciRunsPort } from './features/ci/runs-port.ts';
 import { prFlowLaunchParts } from './features/ferret/index.ts';
 import { PullsCache } from './lib/cache/store.ts';
 import { WatchStore } from './features/watch/store.ts';
@@ -130,6 +131,8 @@ export default implementDaemon(manifest, {
           ...branchPullsPort({ github, projects: needs.projects, nowMs: () => kernel.clock.nowMs() }),
           // E8: the round judge's required checks and per-check results, read by commit.
           ...checksPort({ github, projects: needs.projects }),
+          // PJ-7: the timing of every check on a head, for Warden's CI-wait watch.
+          ...ciRunsPort({ github, projects: needs.projects, nowMs: () => kernel.clock.nowMs() }),
           poke: async request => await watch.service.poke(request),
           // The project's repo order: a ferret's `gh pr merge` asks it before any merge goes out (rejects when Board cannot be read).
           mergeOrder: async (repo, number) =>

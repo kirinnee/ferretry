@@ -265,6 +265,13 @@ test('S175 owned store metadata reaches the actual daemon list: status, email, p
       expect(JSON.stringify([entry?.signIn, entry?.checkNow])).toContain('your terminal');
     }
     expect(JSON.stringify(list.logins.find(l => l.id === 'codex-host')?.signIn)).toContain('sign in or out with codex');
+    // Said as true as each harness is: Claude's file is checked for expiry, Codex's is not read at all.
+    expect(JSON.stringify(list.logins.find(l => l.id === 'codex-host')?.signIn)).toContain(
+      'does not read or change it',
+    );
+    expect(JSON.stringify(list.logins.find(l => l.id === 'host')?.signIn)).toContain(
+      'only checks that it has not expired',
+    );
     const wire = JSON.stringify({ list, logs: host.logs, events: host.published });
     expect(wire.includes(TOKEN) || wire.includes(REFRESH)).toBe(false);
     expect(wire).not.toMatch(/fingerprint|access_token|refresh_token|accessToken|refreshToken/u);
@@ -700,7 +707,7 @@ test('an owned Codex login whose file cannot be read or has a second name is nev
       expect(status(id)?.word).toBe('needs_sign_in');
       expect(list.logins.find(login => login.id === id)?.signIn.available).toBe(true);
     }
-    const text = renderLoginList(list, 'fy');
+    const text = renderLoginList(list, 'fy', 0);
     const section = text.slice(text.indexOf('Needs sign-in:'));
     expect(section).toContain('fy login signin codex-locked');
     expect(section).toContain('fy login signin codex-linked');

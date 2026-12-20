@@ -12,12 +12,13 @@ import type {
 } from '../../../contract/index.ts';
 import { WATCH_EVENTS } from '../../../contract/index.ts';
 
-export const FILTERS = ['mine', 'review', 'all'] as const;
+export const FILTERS = ['mine', 'review', 'failing', 'all'] as const;
 export type Filter = (typeof FILTERS)[number];
 
 export const FILTER_WORDS: Readonly<Record<Filter, string>> = {
   mine: 'Mine',
   review: 'Review requested',
+  failing: 'Failing',
   all: 'All',
 };
 
@@ -46,8 +47,14 @@ export const STOP_WATCHING_TIP = 'Ferretry asks GitHub every 5 minutes with the 
 
 export const EVENT_ORDER: readonly WatchEvent[] = WATCH_EVENTS;
 
+/**
+ * A RED CHECK: one of the owner's own open PRs whose CI is failing. The one rule behind the "Failing" filter, its chip count
+ * and the project page's red count, so the number the strip says is the list its link opens.
+ */
+export const isRed = (pull: WatchedPull): boolean => pull.mine && pull.ci === 'failing';
+
 const keeps = (filter: Filter, pull: WatchedPull): boolean =>
-  filter === 'all' ? true : filter === 'mine' ? pull.mine : pull.requestedMe;
+  filter === 'all' ? true : filter === 'mine' ? pull.mine : filter === 'failing' ? isRed(pull) : pull.requestedMe;
 
 /** Newest update first; a tie breaks on the number so the order is total and never flickers between reads. */
 const newest = (a: WatchedPull, b: WatchedPull): number =>
@@ -79,7 +86,7 @@ export const groupsOf = (view: WatchProjectView, filter: Filter): readonly RepoG
 
 /** How many PRs each filter would show for the views given: the chips' counts, so a chip never lies about its list. */
 export function countsOf(views: readonly WatchProjectView[]): Readonly<Record<Filter, number>> {
-  const counts = { mine: 0, review: 0, all: 0 };
+  const counts = { mine: 0, review: 0, failing: 0, all: 0 };
   for (const view of views) {
     // A project whose watch is off shows no row, so it counts for nothing: a chip never counts what is not drawn.
     if (!view.watch) continue;
@@ -88,6 +95,7 @@ export function countsOf(views: readonly WatchProjectView[]): Readonly<Record<Fi
         counts.all += 1;
         if (pull.mine) counts.mine += 1;
         if (pull.requestedMe) counts.review += 1;
+        if (isRed(pull)) counts.failing += 1;
       }
   }
   return counts;

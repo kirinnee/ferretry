@@ -501,6 +501,22 @@ export interface RootHandle {
     beforeRename?: () => Promise<void>,
   ): Promise<void>;
   /**
+   * Work root only: move ONE entry into `.fy-trash/<13-digit-time>-<32-hex>/<original-relative-path>`.
+   * Every parent is reached from the held work root without following links; both sides must be on its device.
+   * Checks the expected device/inode before and after an atomic exclusive rename. Never overwrites or copies.
+   * An unavailable exclusive rename refuses `no_descriptor_reach`; a substituted source is preserved and refused.
+   * The caller creates the trash folder and destination parents owner-only and checks the whole entry's policy,
+   * including nested repositories and submodules, before requesting the move. Only the two immediate parents are
+   * synced, not a freshly made batch folder's ancestors: a power cut then can lose the path on a filesystem that
+   * does not preserve the order of those changes.
+   */
+  trashRename?(
+    from: FencedPath,
+    to: FencedPath,
+    expectedIdentity: RootIdentity,
+    beforeRename?: () => Promise<void>,
+  ): Promise<void>;
+  /**
    * A symlink at `at` (today's "stored once, never copied" link from a runtime home to the host's credential or
    * history) whose text is the REAL path of `target` in one of THIS plugin's own root handles — the rule `copyTree`'s
    * `link` keeps for a folder, for a file too. Only into an internal, writable root that takes links (`fleet`,
@@ -587,9 +603,11 @@ export interface RootsPort {
   ): RootHandle;
   /**
    * A read-only handle on exactly ONE file beside a harness home (`~/.claude.json`, which sits BESIDE `~/.claude`, so
-   * no `harness-home` scope reaches it): only for a plugin that may hold `harness-home` (Runtimes) and declared it in
-   * `permissions.roots`, and only for a basename listed in `permissions.harnessFiles`. The path must be absolute,
-   * normalized and outside the fence. Its folder is never listable: the handle names that one file and nothing else.
+   * no `harness-home` scope reaches it): for a plugin that may hold `harness-home` (Runtimes) and declared it in
+   * `permissions.roots`, and only for a basename listed in `permissions.harnessFiles`; and for Logins, which declares no
+   * `harness-home` root, ONLY the owner's `<home>/.claude/.credentials.json` (the kernel pins it, and judges the real
+   * folder the handle reaches, so a link there is refused; with no owner home known it opens nothing). The path must be
+   * absolute, normalized and outside the fence. Its folder is never listable: the handle names that one file and nothing else.
    * Throws `not_declared` (or `outside` / `fenced` for the path) at the call.
    */
   harnessFile(absolutePath: string): RootFileHandle;

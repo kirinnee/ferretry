@@ -1,10 +1,12 @@
 import { describe, it } from 'bun:test';
 import type { TaskEvent, PrLink } from '@ferretry/plugin-board/contract';
+import type { KeptJob } from '@ferretry/core-ferrets/contract';
 import type { Instant } from '@ferretry/std';
 import should from 'should';
 import {
   FOCUS_HISTORY_LINES,
   focusTaskBrief,
+  keptJobsSection,
   type WardenFocusTask,
   wardenResumeMessage,
 } from '../../daemon/lib/index.ts';
@@ -180,5 +182,63 @@ describe('wardenResumeMessage', () => {
 
     // Assert
     should(text).startWith("Ferretry's Warden restarted you with your conversation intact: its process is frozen.");
+  });
+});
+
+const NOW_MS = Date.parse('2026-12-19T20:10:00.000Z');
+const job = (over: Partial<KeptJob> = {}): KeptJob => ({
+  id: 'a1b2c3d4e5f6',
+  name: 'dev-server',
+  state: 'running',
+  startedAt: '2026-12-19T20:00:00.000Z',
+  unreported: false,
+  ...over,
+});
+
+describe('keptJobsSection', () => {
+  it('should name each running job with its age and the exact line to re-attach it', () => {
+    // Act
+    const text = keptJobsSection(
+      [job(), job({ id: '0f0f0f0f0f0f', name: 'tests', startedAt: '2026-12-19T20:09:40.000Z' })],
+      NOW_MS,
+    );
+
+    // Assert
+    should(text).equal(
+      [
+        'Your jobs',
+        '',
+        'Ferretry kept these background jobs running through the restart:',
+        '- `dev-server` (id a1b2c3d4e5f6, running 10 min): re-attach: run `fy job attach a1b2c3d4e5f6` as a background Bash',
+        '- `tests` (id 0f0f0f0f0f0f, running 20 s): re-attach: run `fy job attach 0f0f0f0f0f0f` as a background Bash',
+      ].join('\n'),
+    );
+  });
+
+  it('should say hours for a long job, and "for some time" when its start cannot be read', () => {
+    should(keptJobsSection([job({ startedAt: '2026-12-19T15:10:00.000Z' })], NOW_MS)).containEql('running 5 h');
+    should(keptJobsSection([job({ startedAt: 'garbled' })], NOW_MS)).containEql('running for some time');
+  });
+
+  it('should list nothing for a job that ended: the keeper’s own backstop tells the ferret once', () => {
+    should(
+      keptJobsSection([job({ state: 'exited', exitCode: 0, unreported: true }), job({ state: 'lost' })], NOW_MS),
+    ).be.undefined();
+    should(keptJobsSection([], NOW_MS)).be.undefined();
+  });
+});
+
+describe('the focus brief with jobs', () => {
+  it('should carry the jobs section just before the line that tells the ferret to carry on', () => {
+    // Act
+    const text = focusTaskBrief({ ...focus(), jobs: 'Your jobs\n\n- `x`' });
+
+    // Assert
+    should(text).containEql('\n\nYour jobs\n\n- `x`\n\nCarry on with &F1');
+    should(wardenResumeMessage('resume', 'it died.', { ...focus(), jobs: 'Your jobs' })).containEql('Your jobs');
+  });
+
+  it('should be the same brief as before when there are no jobs', () => {
+    should(focusTaskBrief(focus())).not.containEql('Your jobs');
   });
 });

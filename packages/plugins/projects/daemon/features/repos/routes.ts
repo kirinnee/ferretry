@@ -18,6 +18,8 @@ import type { ProjectRegistry } from '../../lib/registry.ts';
 import { belowHome } from '../folders/fence.ts';
 import { folderPolicy } from '../folders/policy.ts';
 import { outsideHomeGate } from '../folders/outside-gate.ts';
+import { folderClash } from './common-clash.ts';
+import { unshrunk } from './keep-rows.ts';
 import { isScannableRepoName, type ScanDeps, scanRepos } from './scan.ts';
 
 export const projectId = (raw: string | undefined) => {
@@ -108,6 +110,23 @@ export const scanJobRoute =
     return jsonResponse(started.value, 202);
   };
 
+/** The tail of each project's publication chain; a project with nothing waiting has no entry. */
+const publishing = new Map<ProjectId, Promise<unknown>>();
+
+/**
+ * Runs `step` after every earlier step for the same project has finished, so two overlapping scans never read the same saved
+ * row and write over each other. A failed step never blocks the next one, and an idle project leaves nothing behind.
+ */
+const oneAtATime = <T>(id: ProjectId, step: () => Promise<T>): Promise<T> => {
+  const run = (publishing.get(id) ?? Promise.resolve()).then(() => step());
+  const tail = run.catch(() => undefined);
+  publishing.set(id, tail);
+  void tail.then(() => {
+    if (publishing.get(id) === tail) publishing.delete(id);
+  });
+  return run;
+};
+
 /** Scans the project folder, keeps what it found on the record and answers it; the gate is the call's one outside-home decision. */
 export const keepScan = async (
   registry: ProjectRegistry,
@@ -117,6 +136,8 @@ export const keepScan = async (
   gate: () => Promise<void>,
   cloned?: string,
   discovered?: (paths: readonly string[]) => void,
+  /** Asked of what the scan found before anything is kept: true leaves the record exactly as it was (a result the caller does not trust). */
+  discard?: (result: Awaited<ReturnType<typeof scanRepos>>) => boolean,
 ): Promise<ProjectReposAnswer> => {
   const id = project.id;
   // Only the gate's own refusal means "saved results only"; a daemon that cannot decide (503) stays an error.
@@ -142,6 +163,12 @@ export const keepScan = async (
     if (cloned !== undefined) throw refusal;
     return savedOnly(refusal);
   }
+  if (discard?.(result) === true)
+    return {
+      repos: [...(project.repos ?? []), ...extraEntries(project)],
+      truncated: true,
+      truncatedBy: result.truncatedBy ?? 'time',
+    };
   discovered?.(result.checkoutPaths);
   if (cloned !== undefined && !result.checkoutPaths.includes(cloned))
     throw cloneRefused(
@@ -149,7 +176,21 @@ export const keepScan = async (
     );
   // A scan that changed the list means the folder changed under what the file index holds (plan §3.5): it is out of date.
   // The registry says so from inside its serial update: a scan that overlapped another is judged against what that one wrote.
-  const kept = await registry.recordRepos(id, result.repos, !result.truncated, () => listChanged(id));
+  // A scan that did not see everything must not shrink a saved row (a dropped clone would start with the host's identity).
+  // The fresh record's own list is the base: an empty one (a complete scan removed the last row) must not fall back to the list
+  // THIS scan started from, which would bring back a checkout it never saw. A project that is gone answers 404 below.
+  const kept = await oneAtATime(id, async () => {
+    // The caller's distrust is judged again here: what it judged may have changed while this step waited its turn.
+    if (discard?.(result) === true) return 'discarded' as const;
+    const found = result.truncated ? unshrunk((await registry.find(id))?.repos ?? [], result.repos) : result.repos;
+    return registry.recordRepos(id, found, !result.truncated, () => listChanged(id));
+  });
+  if (kept === 'discarded')
+    return {
+      repos: [...(project.repos ?? []), ...extraEntries(project)],
+      truncated: true,
+      truncatedBy: result.truncatedBy ?? 'time',
+    };
   if (!kept.ok) throw new ApiError(404, kept.error.message, 'not-found');
   return {
     repos: [...(kept.value.repos ?? []), ...extraEntries(kept.value)],
@@ -256,10 +297,17 @@ const extraRefusal = (refusal: ProjectRefusal): ApiError =>
 
 /** `POST /v1/projects/:id/repos/extra` `{path}`: adds a repository from elsewhere. Answers the project. */
 export const addExtraRoute =
-  (registry: ProjectRegistry, listChanged: (id: ProjectId) => void = () => undefined): RouteHandler =>
+  (
+    registry: ProjectRegistry,
+    listChanged: (id: ProjectId) => void = () => undefined,
+    folders?: Pick<ProjectFolders, 'canonical' | 'gitCommonDirectory' | 'home'>,
+  ): RouteHandler =>
   async call => {
     const id = projectId(call.params.get('id'));
     const body = await parseBody(call.request, ExtraRepoRequestSchema);
+    // A repository has one owner whatever its checkouts: a clone or work tree another project's scan recorded counts.
+    const clash = folders === undefined ? undefined : await folderClash(await registry.list(), id, folders, body.path);
+    if (clash !== undefined) throw extraRefusal(clash);
     const added = await registry.addExtraRepo(id, body.path);
     if (!added.ok) throw extraRefusal(added.error);
     listChanged(id);

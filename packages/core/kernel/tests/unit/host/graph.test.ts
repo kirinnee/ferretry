@@ -53,6 +53,27 @@ describe('the plugin graph (§7.6 step 1, §2.4)', () => {
     ]);
   });
 
+  test('a port that names its takers reaches nobody else, whatever token they ask with', () => {
+    const Narrow = definePort<object>('narrow', { takers: ['mcp'] });
+    const LookAlike = definePort<object>('narrow');
+    const plan = planGraph(
+      [
+        plugin('runtimes', { provides: { narrow: Narrow } }),
+        plugin('mcp', { uses: { narrow: Narrow } }),
+        plugin('other', { uses: { narrow: LookAlike } }),
+        plugin('needy', { needs: { narrow: Narrow } }),
+      ],
+      () => true,
+      none,
+    );
+
+    expect(plan.order.map(manifest => manifest.id)).toEqual(['mcp', 'runtimes']);
+    expect(plan.refused.map(refusal => [refusal.plugin, refusal.reason, refusal.sentence])).toEqual([
+      ['other', 'port-takers', 'other asks for narrow, which only mcp may hold.'],
+      ['needy', 'port-takers', 'needy asks for narrow, which only mcp may hold.'],
+    ]);
+  });
+
   test('an off plugin is not started; core cannot be turned off', () => {
     const plan = planGraph([plugin('board'), plugin('gate')], () => false, none);
     expect(plan.order.map(manifest => manifest.id)).toEqual(['gate']);

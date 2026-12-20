@@ -1,20 +1,21 @@
+import { FerretChanged } from '@ferretry/core-ferrets/contract';
+import { screenRouteDescriptors } from './manifest/screens.ts';
 import { definePlugin, panel, renderer, route, settingsTab, refusedItemOptions, verb } from '@ferretry/kernel/manifest';
 import { AsksPortV2 } from '@ferretry/core-asks/contract/v2';
 import { UsagePort } from '@ferretry/plugin-usage/contract';
 import { audit, cap } from '@ferretry/core-gate/contract';
 import { ACTIONS_ROW_SLOT, FerretsChanged, FerretsPort, LaunchParts } from '@ferretry/core-ferrets/contract';
 import { SealedDocumentsPort, VaultPort } from '@ferretry/core-vault/contract';
-import { CatalogItems } from '@ferretry/plugin-catalogs/contract';
+import { RegistryItems } from '@ferretry/plugin-registry/contract';
 import { ClaudeCodePort } from '@ferretry/plugin-claude-code/contract';
-import { ConversationPort } from '@ferretry/plugin-conversation/contract';
 import { LoginsPort } from '@ferretry/plugin-logins/contract';
-import { KiroPort } from '@ferretry/plugin-kiro/contract';
 import { ProjectsPort } from '@ferretry/plugin-projects/contract';
 import { CHANNEL_LAUNCH_ENV } from '@ferretry/plugin-runtimes/contract';
 import {
   COMPONENT_MCP_SLOT,
   PROFILE_COMPONENTS_KEY,
   ProfileMcpSource,
+  RuntimesHostMcpPort,
   RuntimesPort,
 } from '@ferretry/plugin-runtimes/contract';
 import {
@@ -30,12 +31,13 @@ import {
   MCP_READ_MODELS,
   MCP_WRAPPER_CONFIG,
   MCP_WORDS,
+  McpHarnessTrust,
   McpPort,
   McpServerAdded,
   McpSignInChanged,
+  McpScreensChanged,
   SIGN_IN_SECRET_NAME,
 } from './contract/index.ts';
-
 /**
  * MCP (§2.3): MCP servers as items. Routes are today's mounts (`mcp-inventory.ts`, `mcp-oauth.ts`, `session-mcp.ts`),
  * descriptor fields copied exactly. Paths follow §3.2/§1.4: `/v1/fleet/mcp-auth…` → `/v1/mcp/auth…`;
@@ -54,14 +56,11 @@ export default definePlugin({
   core: false,
   kinds: ['item', 'command', 'view'],
   words: MCP_WORDS,
-
   // The wrapper (`mcp-wrapper`): one child process per signed-in remote server, started as `fyd --plugin-child mcp-wrapper`.
   // `fyd --check` starts it, so a binary without it is seen at once.
   workers: ['mcp-wrapper'],
-
   // `sealed`: the sign-in's own refresh tokens and client secrets (MCP_OAUTH_SECRETS), never another plugin's.
   needs: { ferrets: FerretsPort, vault: VaultPort, sealed: SealedDocumentsPort, asks: AsksPortV2 },
-
   // Optional (lead ruling): Claude Code answers which project servers it approved for a ferret, read from its OWN
   // home (MCP has no root there); Projects answers the registered roots a launch folder belongs to. Off = fail closed
   // (no project server bound) and each folder its own project. Codex is not asked: its answer is always `not-taken`
@@ -70,22 +69,22 @@ export default definePlugin({
   // that say which items a runtime carries, a launch's runtime, and a login add's runtime and profile (it also takes
   // the one `mcp/<name>` layer). Off = no accounts and no item on any launch. Logins answers the account (email or plan)
   // that tells two look-alike runtimes apart in "Seen by" (the app half reads `GET /v1/logins`; off = the profile words).
-  // Conversation supplies the "Show MCP apps in chat" switch (the app half edits its file and key); Usage supplies the live owner zone for the evening job.
-  // Kiro answers one fact (whether its chat launch trusts the folder); it does not use MCP either. None of these uses MCP, so the graph stays acyclic. With Usage off the evening job does nothing.
+  // Usage supplies the live owner zone for the evening job. Screen approvals and switches belong to MCP's catalog state.
+  // Kiro answers one fact (whether its chat launch trusts the folder) through MCP's own `mcp.harness-trust` hook, which Kiro takes: Kiro uses MCP (the required repository-files gate), so MCP never uses Kiro. None of these uses MCP, so the graph stays acyclic. With Usage off the evening job does nothing.
   uses: {
     claudeCode: ClaudeCodePort,
-    conversation: ConversationPort,
-    kiro: KiroPort,
     logins: LoginsPort,
     projects: ProjectsPort,
     runtimes: RuntimesPort,
+    // The server tables of the host's own two setup files, for the MCP first run: the port names MCP as its only taker.
+    hostMcp: RuntimesHostMcpPort,
     usage: UsagePort,
   },
-
   provides: { mcp: McpPort },
 
   actions: {
     routes: [
+      ...screenRouteDescriptors,
       // ── inventory and check (docs/mcp-scopes.md) ────────────────────────────────────────────────────────────────
       route('GET /v1/mcp', {
         minimum: 'operator',
@@ -202,6 +201,28 @@ export default definePlugin({
         guard: { none: 'the server name, which switch and its value; no command, address or value' },
         naturallyIdempotent:
           'sets one switch to a value (or clears it); setting it again to the same value changes nothing',
+      }),
+
+      // ── adopting a server this machine declares (the MCP first run): the request names a row and a layer, never a value ──
+      route('GET /v1/mcp/servers/adopt', {
+        minimum: 'operator',
+        caller: 'person',
+        // It shows the commands and arguments written in repository files, so it is a read of files.
+        capability: cap('filesystem', 'use'),
+        noStore: true,
+        audit: { skip: 'a read; nothing is written' },
+        guard: {
+          none: 'programs, arguments and addresses with each key replaced by its name, variable names and non-secret values',
+        },
+      }),
+      route('POST /v1/mcp/servers/adopt', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: cap('fleet', 'configure'),
+        noStore: true,
+        audit: audit(MCP_AUDIT.addMachine),
+        guard: { none: 'the server name, its layer, profile names and secret NAMES; no value' },
+        naturallyIdempotent: 'adding the same server again leaves one server and one secret for each key',
       }),
 
       // ── sign-in (docs/mcp-oauth.md): fleet.configure for every act, fleet.use for the read ───────────────────────
@@ -470,18 +491,21 @@ export default definePlugin({
     ],
     config: [MCP_CONFIG, MCP_TRUST_CONFIG, MCP_WRAPPER_CONFIG],
     readModels: MCP_READ_MODELS,
-    publishes: [McpSignInChanged, McpServerAdded],
+    publishes: [McpSignInChanged, McpServerAdded, McpScreensChanged],
     // A ferret that ended no longer holds a wrapper credential.
     subscribes: [FerretsChanged],
   },
 
   hooks: {
+    // Kiro (which uses MCP for the repository-files gate) answers its own trust switch through this, so MCP never uses Kiro.
+    offers: [{ hook: McpHarnessTrust }],
     // Runtimes reads the `mcp` components a profile names through this plugin, which alone owns them (its `takers` list).
     takes: [
+      { hook: FerretChanged },
       { hook: LaunchParts },
       { hook: ProfileMcpSource, key: PROFILE_COMPONENTS_KEY },
-      // Catalogs shares this plugin's servers and installs a catalog's servers through it (the kind it owns).
-      { hook: CatalogItems, key: 'mcp' },
+      // Registry shares this plugin's servers and installs a catalog's servers through it (the kind it owns).
+      { hook: RegistryItems, key: 'mcp' },
     ],
   },
 
@@ -490,7 +514,14 @@ export default definePlugin({
   permissions: {
     // `work`: a ferret's own folder. `imports`: ONLY the `.mcp.json` of a registered project root or a live managed
     // worktree, read-only (lead ruling (B); `daemon/adapters/project-root-files.ts`).
-    roots: ['work', 'imports', 'project-files'],
+    roots: ['work', 'imports', 'project-files', 'downloads'],
+    // `downloads`: the neutral folders a riding server is started in (`daemon/adapters/neutral-folder.ts`), emptied and narrowed to `0500`.
+    setMode: true,
+    // The daemon's own PATH, which a riding server is given (without an entry in a repository), the absolute `env` and the daemon's
+    // ordinary variables (user, locale and certificates, never proxies) the neutral launch passes (`hostFacts.neutralLaunch()`), and nothing else of it.
+    hostFacts: true,
+    // The MCP first run asks whether an absolute path in a variable is really there: such a value stays plain.
+    checkDirectory: true,
     // A catalog install adds a server to a project's `.mcp.json` (the root of a project or worktree the daemon knows) and nothing else there.
     projectFiles: ['.mcp.json'],
     // `fy mcp serve` reads whether the launch gave Claude the channel flag (the Claude channel, docs/claude-channel.md).
@@ -506,6 +537,9 @@ export default definePlugin({
     secrets: [],
     // The OAuth access tokens a sign-in files in the Vault (`mcpOAuthSecretNames`): today's exact names, and no others.
     mintedSecrets: [SIGN_IN_SECRET_NAME],
+    // Create-only: an adopt never replaces a secret that is held, and takes back its own creates by name. The keys it
+    // files (`MCPKEY_*`) are not minted names, so this plugin can never read one.
+    createSecrets: true,
     // Reads back ONLY a sign-in's access token this plugin itself minted, for the one route above (the Vault's `mintedValueOf` reader).
     revealMinted: true,
   },

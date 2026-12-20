@@ -7,6 +7,7 @@ import { useOptionalShell } from '../shell/context.tsx';
 import { Badge, type BadgeTone } from '../ui/primitives.tsx';
 import type { LoadedPlugin } from './daemon-loader.ts';
 import { sourceOf } from './resolver.ts';
+import { unshownHooks } from '../hooks/wired.ts';
 
 /**
  * SETTINGS › PLUGINS: what this machine says it runs, and where this app got each client half. One row per plugin of the
@@ -48,6 +49,9 @@ export function sourceLine(plugin: LoadedPlugin): string {
       return 'Nothing of it runs in this app right now.';
   }
 }
+
+const hooksOf = (plugin: LoadedPlugin) =>
+  plugin.described === undefined || 'failed' in plugin.described ? undefined : plugin.described.hooks;
 
 /** `GET /v1/plugins/added`: only what this page reads — which plugin waits, and the ask it waits on. */
 const AddedListSchema = z.object({
@@ -134,6 +138,11 @@ export function PluginsSettings({ daemon, client }: { readonly daemon: string; r
                     <span className="break-words text-meta leading-tight text-muted">{plugin.entry.reason}</span>
                   )}
                   <span className="break-words text-meta leading-tight text-muted">{sourceLine(plugin)}</span>
+                  {unshownHooks(hooksOf(plugin)).length === 0 ? null : (
+                    <span className="break-words text-meta leading-tight text-muted" data-plugin-hooks-unshown="">
+                      It also asks for {unshownHooks(hooksOf(plugin)).join(' and ')}: not shown anywhere yet.
+                    </span>
+                  )}
                   {plugin.entry.state === 'pending-approval' ? (
                     <div
                       className="flex flex-wrap items-baseline gap-x-xs text-meta leading-tight text-fg"

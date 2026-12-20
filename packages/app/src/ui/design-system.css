@@ -1063,6 +1063,31 @@ body {
     min-height: 0;
     min-width: 0;
   }
+  /* THE SIDE BAR'S DENSE CONTROLS (owner, 19 Dec: "I don't like that they use so much space"): the Mine / All / Agents
+     segments, their ⋯ button and the drawer's collapse toggle keep their style's own control height (28px, 24px for a
+     segment) but are clamped to `--target-min` (24px) in both dimensions in EVERY style (Retro's small control is 22px) instead of the 44px floor, so the filter row is one slim line. The ferret rows
+     under them keep the full floor. */
+  :root .fy-sbar__seg,
+  :root .fy-sbar__focus {
+    min-height: max(var(--control-h-sm-desktop), var(--target-min));
+    min-width: var(--target-min);
+  }
+  :root .fy-sbar__options,
+  :root .fy-drawer__toggle {
+    min-height: max(var(--control-h-desktop), var(--target-min));
+    min-width: max(var(--control-h-desktop), var(--target-min));
+  }
+  /* THE CHAT'S ONE SLIM HEADER ROW (owner, 19 Dec): its menu button and Options button are ghost squares of the row's own
+     height, and Stop / Resume beside the status keep their 24px (never under WCAG 2.5.8), so the row is not 44px tall. */
+  :root .fy-chat-menu,
+  :root .fy-modes [data-modes-trigger] {
+    min-height: 0;
+    min-width: 0;
+  }
+  :root .fy-ferret-lifecycle__btn {
+    min-height: 0;
+    min-width: 0;
+  }
   /* The same trade for the Console's Fit / Scroll toggle (terminal-snapshot.tsx): a 24px chip in a
      header row that exists to stay one line. */
   :root button[data-terminal-fit] {
