@@ -750,6 +750,24 @@ describe('round 2: recovery does not give up (item 4)', () => {
   });
 });
 
+describe("round 2: one ferret's requests", () => {
+  test("a request that throws is that caller's failure only: the next request about the ferret still goes out", async () => {
+    const { mirror } = make();
+    let throwing = true;
+    const host = fakePeer({
+      'tails.resume': resumed([]),
+      'tails.attach': () => {
+        if (throwing) throw new Error('the bus is gone');
+        return okay(null);
+      },
+    });
+    await mirror.link(host.peer);
+    await expect(mirror.attach('oak', 'h', '/f')).rejects.toThrow('the bus is gone');
+    throwing = false;
+    expect(await mirror.attach('oak', 'h', '/f')).toBeNull();
+  });
+});
+
 describe('round 2: a snapshot that is stale is not applied (item 5)', () => {
   const saved = (state: string, n: number, boot = 'b'): string =>
     JSON.stringify({ turn: { version: { boot, n }, value: { state, since: '2026-12-19T00:00:00.000Z' } } });
