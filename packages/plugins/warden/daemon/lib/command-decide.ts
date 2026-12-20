@@ -38,8 +38,8 @@ const WORD_CAP = 24;
  * THE FIXED LOCAL VOCABULARY: the only words that ever leave the machine, each in ONE position only.
  *
  * - the PROGRAM (word 0) is sent when it is a known program name;
- * - a SUBCOMMAND is sent only as the first word after a program that has subcommands, with nothing but known boolean flags between;
- * - a known BOOLEAN FLAG (one that takes no value) is sent while nothing but these three came before it.
+ * - a SUBCOMMAND is sent only as the word right after a program that has subcommands: a flag between could be one that takes a value there (`npm --workspace test`);
+ * - a known BOOLEAN FLAG (one that takes no value) is sent while nothing but these three came before it, the program first.
  *
  * THE FIRST WORD WHOSE ROLE IS NOT PROVEN ENDS IT: an operand, an unknown flag (its value may be next), `--`, or any word with a character
  * the shell reads specially (a quote, an escape, an expansion, a separator: splitting on spaces no longer finds the real words). From there
@@ -71,7 +71,7 @@ const BOOLEAN_FLAGS = new Set(
 );
 
 /** A character the shell reads specially: from a word that holds one, words split on spaces are not the command's words. */
-const SHELL_SPECIAL = /["'`\\$;|&<>(){}[\]*?!#^]/u;
+const SHELL_SPECIAL = /[\s"'`\\$;|&<>(){}[\]*?!#^]/u;
 
 /** The placeholder a word that is not in its position's vocabulary becomes, by KIND. Total. */
 function placeholder(word: string): string {
@@ -86,7 +86,10 @@ function placeholder(word: string): string {
  * placeholder of its kind (`<flag>`, `<number>`, `<path>`, `<value>`, `<assign>`), joined by a single space. Built locally and total.
  */
 export function commandForm(command: string): string {
-  const words = command.trim().split(/\s+/u).slice(0, WORD_CAP);
+  const words = command
+    .trim()
+    .split(/[ \t]+/u)
+    .slice(0, WORD_CAP);
   // 'program': the next word may be a program; 'sub': a subcommand may come; 'flags': only boolean flags; 'closed': nothing is sent any more.
   let at: 'program' | 'sub' | 'flags' | 'closed' = 'program';
   return words
@@ -94,7 +97,10 @@ export function commandForm(command: string): string {
       const eq = token.indexOf('=');
       if (SHELL_SPECIAL.test(token)) at = 'closed';
       if (token.startsWith('-')) {
-        if (at !== 'closed' && BOOLEAN_FLAGS.has(token)) return token;
+        if ((at === 'sub' || at === 'flags') && BOOLEAN_FLAGS.has(token)) {
+          at = 'flags';
+          return token;
+        }
         at = 'closed';
         return eq > 0 ? '<flag>=<value>' : '<flag>';
       }

@@ -69,13 +69,19 @@ describe('what leaves the machine: only words of a fixed local vocabulary', () =
     // After the end of the options, and as the value of a flag that may take one
     expect(outbound('cargo test -- --release --json')).toBe('Command: cargo test <flag> <flag> <flag>');
     expect(outbound('cargo --password --help')).toBe('Command: cargo <flag> <flag>');
+    // A flag where the program should be, a new line and a space the shell does not split on
+    expect(outbound('--release cargo test')).toBe('Command: <flag> <value> <value>');
+    expect(outbound('cargo test\nstatus --json')).toBe('Command: cargo <value> <flag>');
+    expect(outbound('cargo\u00a0test build')).toBe('Command: <value> <value>');
     // After an operand, and after a separator
     expect(outbound('cargo test mine --release')).toBe('Command: cargo test <value> <flag>');
     expect(outbound('git status; cargo test')).toBe('Command: git <value> <value> <value>');
   });
 
-  test('a subcommand is sent only right after the program, with only boolean flags between', () => {
-    expect(commandForm('cargo --release test')).toBe('cargo --release test');
+  test('a subcommand is sent only right after the program: after any flag it may be that flag’s value', () => {
+    expect(commandForm('cargo --release test')).toBe('cargo --release <value>');
+    expect(commandForm('npm --workspace test run')).toBe('npm --workspace <value> <value>');
+    expect(commandForm('kubectl -l build get')).toBe('kubectl -l <value> <value>');
     expect(commandForm('cargo test run')).toBe('cargo test <value>');
     expect(commandForm('status cargo')).toBe('<value> <value>');
   });

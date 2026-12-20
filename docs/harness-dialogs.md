@@ -281,7 +281,7 @@ makes, so it is a separate, narrowly typed path and not a dialog rule: the three
   API plugs in through `CommandPromptPorts.later`, asked only where the rules refuse as "other", and it can only REFUSE: its "safe" is
   no opinion, so **no model ever presses Yes**. What it is shown is a bounded form built locally (`command-decide.ts`): only words of a
   fixed local vocabulary, each word in ONE position only (a known program as word 0, a subcommand right after a program that has them, a known
-  boolean flag anywhere), every other word a placeholder of its kind (`<flag>`, `<number>`, `<path>`, `<value>`, `<assign>`) even when it spells a
+  boolean flag before the first word whose role is not proven), every other word a placeholder of its kind (`<flag>`, `<number>`, `<path>`, `<value>`, `<assign>`) even when it spells a
   vocabulary word (the value of `--password`, an operand); the ferret's own task text is never sent.
 - **Provenance: Yes only on a transcript command.** The command carries where it came from (`pane` or `transcript`). A Yes is pressed
   only for `transcript`: the exact input of Claude's own `tool_use`. A command read off the pane can forge itself, so even one that
