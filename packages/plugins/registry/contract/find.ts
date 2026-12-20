@@ -1,7 +1,7 @@
 /**
  * FIND (https://ferretry-registry.pages.dev/add-and-find/): one search over many lists, one page at a time.
  *
- * Two shapes, two owners:
+ * Two shapes, two owners (and, for one row, where it opens: `GET /v1/registry-find/:id`):
  * - what a LIST hands the index (`RegistryFindSources`: a public list is its own small plugin), and
  * - what a SEARCH answers (`RegistryFindAnswerSchema`: `GET /v1/registry-find`).
  *
@@ -15,8 +15,8 @@
 import { defineHook } from '@ferretry/kernel/contract';
 import { z } from 'zod';
 import { RegistryPublishedKindSchema } from './items/package.ts';
-import { InstantSchema } from './wire/foreign.ts';
-import { HIDDEN_IN_LINE } from './wire/shared-registry.ts';
+import { DaemonIdSchema, InstantSchema } from './wire/foreign.ts';
+import { HIDDEN_IN_LINE, SharedRegistryIdSchema, SharedRegistryItemIdSchema } from './wire/shared-registry.ts';
 
 export const REGISTRY_FIND_DEFAULT_LIMIT = 50;
 export const REGISTRY_FIND_MAX_LIMIT = 200;
@@ -113,6 +113,36 @@ export const RegistryFindAnswerSchema = z.strictObject({
   indexing: z.boolean(),
 });
 export type RegistryFindAnswer = z.infer<typeof RegistryFindAnswerSchema>;
+
+// ── one row, and where it opens ──────────────────────────────────────────────────────────────────
+
+/**
+ * Which sheet shows a row, and what that sheet needs. A closed set. A row of a registry (yours, or one you downloaded
+ * from) names the item by the same reference an install is made from. A public list's row names its list and the list's
+ * own key: the key is an opaque name for whoever reads that list, never an address, never something to fetch or show.
+ */
+export const RegistryFindOpenSchema = z.discriminatedUnion('sheet', [
+  z.strictObject({
+    sheet: z.literal('shared-item'),
+    publisher: DaemonIdSchema,
+    registryId: SharedRegistryIdSchema,
+    itemId: SharedRegistryItemIdSchema,
+    version: z.number().int().positive().optional(),
+  }),
+  z.strictObject({
+    sheet: z.literal('public-item'),
+    list: RegistryFindListIdSchema,
+    key: line(REGISTRY_FIND_KEY_MAX_LENGTH),
+  }),
+]);
+export type RegistryFindOpen = z.infer<typeof RegistryFindOpenSchema>;
+
+/** `GET /v1/registry-find/:id`. `open` absent: there is nothing to open yet. 404: the index no longer has the row. */
+export const RegistryFindOpenedSchema = z.strictObject({
+  item: RegistryFindItemSchema,
+  open: RegistryFindOpenSchema.optional(),
+});
+export type RegistryFindOpened = z.infer<typeof RegistryFindOpenedSchema>;
 
 // ── what a list hands the index ──────────────────────────────────────────────────────────────────
 
