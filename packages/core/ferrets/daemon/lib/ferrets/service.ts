@@ -1,3 +1,4 @@
+import { reserveForLogin } from './login-owned-env.ts';
 import { posix } from 'node:path';
 import { canonicalFolder, canonicalHome } from './folder-spelling.ts';
 import { FerretFolderGuard } from '../worktrees/ferret-folders.ts';
@@ -2389,6 +2390,7 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve' | 's
       login.value,
       signedIn.value,
       harness.subscriptionRefusal,
+      harness.loginOwnedEnv,
     );
     if (!env.ok)
       return typeof env.error === 'string'
@@ -2916,6 +2918,7 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve' | 's
     login: Readonly<Record<string, string>>,
     signedIn: Readonly<Record<string, string>>,
     subscriptionRefusal: string | undefined,
+    loginOwnedEnv?: (name: string) => boolean,
   ): Promise<Result<ChildEnvironment, string | { readonly kind: 'subscription_login'; readonly sentence: string }>> {
     const env: Record<string, string> = { ...login, ...modeSwitchDefaults(mode) };
     for (const part of parts) if (part.kind === 'env' || part.kind === 'shell') Object.assign(env, part.env);
@@ -2948,6 +2951,7 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve' | 's
     const steps = this.ports.launchSteps;
     if (steps !== undefined && !steps.sealed()) return err(LAUNCH_STEPS_UNSEALED);
     Object.assign(env, await paneVariables(steps?.stores() ?? [], ferret));
+    reserveForLogin(env, login, loginOwnedEnv); // the login's value or none, whoever wrote it above
     await this.ports.recordLaunchSecrets?.(ferret, secretReferencesIn(JSON.stringify([parts, env])));
     const resolved = await this.ports.vault.childEnvironment(ferret, env, subscriptionRefusal !== undefined);
     if (!resolved.ok)
