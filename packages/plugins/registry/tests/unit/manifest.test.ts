@@ -7,7 +7,8 @@ const members = manifest.actions.memberRoutes;
 describe('registries manifest', () => {
   test('declares the registry, share, member, link and install routes and the eleven member routes (the new GET /v1/shared/contract is one; GET /v1/registry-installs/targets is the 48th route)', () => {
     // 4735673c16 (B16) added GET /v1/registry-installs/targets.
-    expect(routes).toHaveLength(52);
+    // Find added GET /v1/registry-find and GET /v1/registry-find/:id.
+    expect(routes).toHaveLength(54);
     expect(members).toHaveLength(11);
   });
   test("Projects' and Skills' routes, mounted from registries.ts today, are not declared here", () => {

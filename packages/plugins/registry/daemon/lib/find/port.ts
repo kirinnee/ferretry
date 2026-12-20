@@ -72,7 +72,7 @@ export interface FindRowFound {
   readonly publisher?: string;
 }
 
-export type FindResult =
+type FindResult =
   /** The cursor was issued by an index that has since been rebuilt. */
   | { readonly stale: true }
   | {
