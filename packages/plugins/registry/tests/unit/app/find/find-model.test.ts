@@ -60,14 +60,14 @@ describe('pages', () => {
 describe('a row', () => {
   it('says signed or not, screens, downloaded and update, and offers Download, Update or nothing', () => {
     const fresh = findRow(item(1, { signed: false, screens: true, kind: 'mcp' }));
-    expect(fresh.badges).toEqual(['Not signed by a person', 'Has screens']);
+    expect(fresh.badges).toEqual(['Not signed', 'Has screens']);
     expect(fresh.action).toBe('Download');
     expect(fresh.kind).toBe('MCP server');
     const have = findRow(item(2, { installed: true }));
     expect(have.badges).toEqual(['Signed', 'Downloaded']);
     expect(have.action).toBeUndefined();
     const newer = findRow(item(3, { installed: true, update: true, version: '2.0.0' }));
-    expect(newer.badges).toEqual(['Signed', 'Downloaded', 'Update available']);
+    expect(newer.badges).toEqual(['Signed', 'Downloaded', 'Update']);
     expect(newer.action).toBe('Update');
     expect(newer.listType).toBe('your registry');
   });

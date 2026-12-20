@@ -63,7 +63,7 @@ describe('the rows', () => {
     expect(rows[0]?.textContent).toContain('from Mine (your registry)');
     expect(rows[0]?.textContent).toContain('Downloaded');
     expect(rows[0]?.querySelector('[data-find-download]')).toBeNull();
-    expect(rows[1]?.textContent).toContain('Not signed by a person');
+    expect(rows[1]?.textContent).toContain('Not signed');
     expect(rows[1]?.textContent).toContain('from MCP Registry (public list)');
     expect(rows[2]?.querySelector('[data-find-download]')?.textContent).toContain('Update');
     expect(q('[data-find-status]')?.textContent).toBe('3 results');
@@ -165,6 +165,7 @@ describe('with nothing to show', () => {
   it('first run: one sentence, and Add a registry', async () => {
     const view = await open(() => page([], { lists: [] }));
     expect(q('[data-find-empty]')?.dataset.findEmpty).toBe('first-run');
+    expect(q('[data-find-status]')?.textContent).toBe('');
     await click(q('[data-find-next]'));
     expect(view.adds).toEqual(['add']);
   });

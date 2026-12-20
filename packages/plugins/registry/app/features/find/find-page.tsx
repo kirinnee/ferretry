@@ -159,7 +159,12 @@ export function FindPage({
     else buttons[at - 1]?.focus();
   };
 
-  const status = find.loading ? LOADING_RESULTS : resultsSummary(rows.length, find.next !== undefined);
+  // A screen that says why it is empty does not also say "0 results".
+  const status = find.loading
+    ? LOADING_RESULTS
+    : empty !== null
+      ? ''
+      : resultsSummary(rows.length, find.next !== undefined);
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-find="">
@@ -385,7 +390,7 @@ export function FindPage({
 /** Update and Downloaded read green and amber; unsigned reads amber; the rest stay neutral. Words carry the meaning, never the colour. */
 function tone(badge: string): 'ok' | 'warn' | undefined {
   if (badge === 'Signed' || badge === 'Downloaded') return 'ok';
-  if (badge === 'Update available' || badge === 'Not signed by a person') return 'warn';
+  if (badge === 'Update' || badge === 'Not signed') return 'warn';
   return undefined;
 }
 
