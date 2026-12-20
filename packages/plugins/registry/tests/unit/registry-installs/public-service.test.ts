@@ -260,6 +260,12 @@ test('a stored signed MCP setup can be reviewed and updated from a new signed fi
   expect(next.replaces?.version).toBe(1);
   expect(next.destination).toBe('the MCP setup acme-mcp on this machine');
   expect(next.target).toEqual(machine);
+  const updated = await r.service.apply(
+    'machine',
+    { previewId: next.previewId, secretBindings: { ACME_TOKEN: null } },
+    GOVERNANCE,
+  );
+  expect(updated.notes).toContain('Updated. Your runtime choices for this server are unchanged.');
 });
 
 test('a public machine setup cannot silently drop a manually registered OAuth client', async () => {
