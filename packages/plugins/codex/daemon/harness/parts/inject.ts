@@ -139,7 +139,7 @@ const MAX_INJECT_BYTES = 64 * 1024;
 const PLAIN_THREAD = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/u;
 
 /** The recorded launch selects the shared protocol link or the typed TUI's existing queue. */
-export const injectPart: HarnessPart<'inject' | 'sendProtocol'> = ({
+export const injectPart: HarnessPart<'inject' | 'sendProtocol' | 'deliveryChannel'> = ({
   options,
   kernel,
   locate,
@@ -223,6 +223,15 @@ export const injectPart: HarnessPart<'inject' | 'sendProtocol'> = ({
   };
 
   return {
+    deliveryChannel: async ferret => {
+      try {
+        const recorded = await kernel.state.read(CODEX_LAUNCH_SETTINGS, ferret);
+        if (!recorded.ok || recorded.value === undefined) return undefined;
+        return recorded.value.channel === 'protocol' ? 'app-server' : 'typed';
+      } catch {
+        return undefined;
+      }
+    },
     sendProtocol: (ferret, text) => handoff(ferret, text, true),
     /**
      * A protocol launch queues and starts the exact item; a server-side busy refusal keeps it for the next turn.

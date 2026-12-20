@@ -7,12 +7,13 @@ import { codexHarness } from '../../daemon/adapters/codex-harness.ts';
 import { harnessContext, type CodexHarnessOptions } from '../../daemon/harness/parts/context.ts';
 import { CODEX_HARNESS_PARTS } from '../../daemon/harness/parts/list.ts';
 
-/** Every member the harness has, from before it was split into parts: composing the parts must give exactly these. */
+/** The harness's declared members, including the admission read: composing the parts must give exactly these. */
 const BASE_MEMBERS = [
   'accepts',
   'conversations',
   'credentials',
   'deliver',
+  'deliveryChannel',
   'discover',
   'fork',
   'facts',
@@ -53,7 +54,7 @@ const OWNERS: Record<string, string[]> = {
   historyPart: ['historySources'],
   homePart: ['homeFor', 'prepareHome'],
   identityPart: ['accepts', 'facts', 'key', 'turnStop'],
-  injectPart: ['inject', 'sendProtocol'],
+  injectPart: ['deliveryChannel', 'inject', 'sendProtocol'],
   launchSettingsPart: ['launchSettings'],
   lifecyclePart: ['resume', 'start', 'stop'],
   relocatePart: ['packConversation', 'unpackConversation'],
@@ -88,7 +89,7 @@ describe('the Codex harness parts', () => {
     expect(names).toEqual([...names].sort());
   });
 
-  test('the composed harness has exactly the members it had before the split', () => {
+  test('the composed harness has exactly the declared members', () => {
     expect(Object.keys(codexHarness(withoutSwitch)).sort()).toEqual(BASE_MEMBERS);
     expect(Object.keys(codexHarness(withSwitch)).sort()).toEqual([...BASE_MEMBERS, 'runtimeSwitch'].sort());
   });
