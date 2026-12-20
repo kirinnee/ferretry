@@ -188,9 +188,9 @@ describe('secrets are enumerated per half, never by name', () => {
 
   test('one name set to two secrets in two halves counts both, and a tool half counts too', () => {
     const named = credentialEnvironments(credentialOf(split)).flatMap(env => Object.values(env));
-    expect(named.sort()).toEqual([OTHER_KEY, ZAI_KEY, secretReference('THIRD')].sort());
+    expect([...named].sort()).toEqual([OTHER_KEY, ZAI_KEY, secretReference('THIRD')].sort());
     const view = credentialEnvironmentView(credentialOf(split), presets, new Set(['ZAI_API_KEY']));
-    expect(view.missingSecrets.sort()).toEqual(['OTHER_KEY', 'THIRD']);
+    expect([...view.missingSecrets].sort()).toEqual(['OTHER_KEY', 'THIRD']);
   });
 
   test('removing the login leaves in the store exactly the secrets nothing else names, from every half', () => {

@@ -577,7 +577,9 @@ describe('the owner’s own provider key on the ACP route', () => {
       const original = runner.start.bind(runner);
       runner.start = async spec => (seen.push(spec), original(spec));
       const resume = runner.resume.bind(runner);
-      runner.resume = async (spec, session) => (seen.push(spec), resume(spec, session));
+      runner.resume = (async (spec: RunSpec, session: string) => (
+        seen.push(spec), resume(spec, session)
+      )) as typeof runner.resume;
       const answer =
         how === 'start'
           ? await f.harness.start(f.spec, runner, provided)

@@ -385,7 +385,9 @@ function changeEnvironment(
     if (given === undefined) continue;
     const held = toolHalfEnv(credential, tool);
     if (held === undefined)
-      refuse(`${owner} has no ${tool} half to change; add the ${tool} half by making a login for it`);
+      throw new LoginChangeRefusal(
+        `${owner} has no ${tool} half to change; add the ${tool} half by making a login for it`,
+      );
     patch[tool] = { ...credential[tool], env: resolvedEnv(given, held, `${owner} (${tool})`) };
   }
   const users = facts.usedBy(change.id);
