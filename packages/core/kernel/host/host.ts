@@ -119,6 +119,7 @@ import {
 } from './kernel-half.ts';
 import { JobRunner } from './jobs.ts';
 import { claimedSegmentsOf } from './router.ts';
+import { inventoryEntry } from './plugin-inventory.ts';
 import { createPacer, createSliceLog } from './pacer.ts';
 import type { ResponseCompressor } from './compression.ts';
 import { pluginsYamlLine, readAcceptedPlugins, writeAcceptedPlugins } from './accepted-plugins.ts';
@@ -351,6 +352,8 @@ export interface HostOptions {
   readonly contractHash?: (id: string, surface?: ContractSurface) => string;
   /** The hash of a plugin's client half as this release compiled it (the generated registry), for the plugins port. */
   readonly clientHash?: (id: string) => string | undefined;
+  /** The packages a package consumes (the generated registry), for the bridges the plugins port describes. */
+  readonly clientConsumes?: (id: string) => readonly string[] | undefined;
   readonly instructionText?: (plugin: string, path: string) => string | undefined;
   /** The local listener (Unix socket + loopback port); started at step 7. */
   readonly listen?: (host: RunningHost) => Promise<Listening>;
@@ -1175,18 +1178,7 @@ async function bootLocked(
         // the first segment a built-in plugin owns, because turning that plugin on later would put two owners on one name.
         claimedSegments: () =>
           claimedSegmentsOf([...routes, ...manifests.flatMap(entry => entry.actions?.routes ?? [])]),
-        inventory: () =>
-          manifests.map(entry => {
-            const status = records.get(entry.id)?.status;
-            const clientHash = options.clientHash?.(entry.id);
-            return {
-              id: entry.id,
-              version: entry.version,
-              core: entry.core,
-              on: status === 'serving' || status === 'skeleton' || status === 'damaged',
-              ...(clientHash === undefined ? {} : { clientHash }),
-            };
-          }),
+        inventory: () => manifests.map(entry => inventoryEntry(entry, records.get(entry.id)?.status, options)),
       },
       lifecycle,
       contract: {
@@ -1452,9 +1444,8 @@ async function bootLocked(
     bus: {
       subscribe: listener => events.onAny(listener),
       publisher: name => eventPublishers.get(name),
-      // The projection `GET /v1/plugins` answers with: what the caller may discover. With no Gate bound that is the core
-      // pieces only; when Gate IS bound and its projection throws (an undetermined device, a provider error) the answer
-      // is no frame at all: a live feed fails closed, where the plugin list falls back to core.
+      // What `GET /v1/plugins` shows this caller. No Gate: the core pieces only; a Gate projection that throws (undetermined
+      // device, provider error) is no frame at all: a live feed fails closed, where the plugin list falls back to core.
       admits: (request, plugin) => {
         const admission = bound.admission;
         if (admission === undefined) return isCore(plugin);
@@ -1468,6 +1459,7 @@ async function bootLocked(
       frame: (request, name, payload) =>
         name !== ConfigChanged.name || configFrameShown(bound.admission, request, payload, CONFIG_FILE_READ),
     },
+    sync: { hooks },
     snapshot: () => frozen as PostBuildSnapshot,
     switching: {
       manifests: () => manifests,

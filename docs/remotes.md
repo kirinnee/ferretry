@@ -15,9 +15,13 @@ again that the session proved a device; the worker's id is **the device id the s
 | Frame                          | Meaning                                                                                                                          |
 | ------------------------------ | -------------------------------------------------------------------------------------------------------------------------------- |
 | worker → daemon, text, first   | `{"t":"hello","protocol":"ferretry-remotes/1","name":"…","capabilities":[…]}`; within 10 s of the stream opening                 |
-| daemon → worker, text          | `{"t":"welcome","protocol":"ferretry-remotes/1","worker":"<device id>"}`                                                         |
+| daemon → worker, text          | `{"t":"welcome","protocol":"ferretry-remotes/1","worker":"<device id>"}` (plus `"notes":[…]` when it changed the hello)          |
 | either way, binary, after it   | the [worker capability channel](#the-worker-capability-channel): length-prefixed frames, in `data` frames, read once and bounded |
 | a text frame after the welcome | a protocol error: the link closes                                                                                                |
+
+**Counts** (`counts`, e.g. `android` × 3) are listed at most `MAX_COUNT` (64). A hello that says more is **capped, never refused**: the daemon lists 64,
+logs it and sends the worker one sentence in the welcome `notes`, which the worker prints (a worker also says so when it clips its own advertisement). Only a count past
+1,000,000, or one for a capability the hello did not offer, is refused.
 
 **Capabilities** are `android`, `ios`, `ipados`, `watchos`, `browser` and `proxy` (`REMOTE_CAPABILITIES`). A hello that offers any other
 name, repeats one, is malformed, names another protocol or carries a field it does not know is refused **with one sentence**:
@@ -63,8 +67,71 @@ stdio, socket and message-port links implement) over the stream's `data` frames;
 transport on top of it, so the length prefix, the size cap (`too-large`) and the `malformed` close stay the bus's own. A plugin
 does not import the kernel's engine, which is why the link is handed over as bytes. A bus byte is **never dropped**: a session
 drops a binary frame it is backed up on, so the link takes no more while more than 256 KiB wait in the session, answers `0`, and
-says `onWritable` when there is room. The registry hands each new worker's `bytes` to its listeners synchronously, before the link
-reads another frame, so a listener sees the worker's first bytes.
+says `onWritable` when there is room. The registry hands each new worker to its listeners synchronously, before the link
+reads another frame, so a listener sees the worker's first bytes. What a listener holds is a **lane** of that byte link (next section),
+never the whole of it.
+
+## Lanes: one link, more than one wire
+
+Two kinds of thing ride a worker's link after the welcome, and each has a framing of its own: a phone's screen ([the capability
+channel](#the-worker-capability-channel)) and a process the daemon asked the worker to run ([channels](#channels-what-runs-over-a-link)).
+Two readers on one byte stream would each take the other's frames for garbage, so the link is cut into **lanes** (`contract/lanes.ts`,
+one class that runs at both ends, so the daemon's reader and the worker's writer cannot drift):
+
+```
+u32 big-endian N (2 ≤ N ≤ 1 + 32 KiB), u8 lane id, then N - 1 bytes of that lane's stream
+lane 1  phones      the capability channel's own frames
+lane 2  processes   the channels' own frames
+```
+
+- **A lane is a byte stream, not messages.** A lane frame is a slice of it, cut anywhere; the reader on the lane (the capability
+  channel's, or the channels') puts it back together. A reader sees only its lane's bytes and nothing else can reach it.
+- **Fair by construction.** A lane frame is at most 32 KiB, a lane has one frame waiting at a time, and lanes take turns, so a megabyte
+  picture cannot hold the link while a browser's keystroke waits behind it.
+- **Fails closed.** A frame with no body or over the cap, or a lane id this contract does not name, ends the link (`4400`, `badChannel`).
+  A lane nobody reads (the plugin for it is off) drops its bytes, which is not a fault.
+- **A lane's `close` ends that lane's use only**; the link is Remotes'.
+- Remotes lends other plugins the links through `RemotesPort` two ways: `linked()` / `onLinked()` give each worker and its `lane(name)`
+  (Devices reads `phones`); `state()` and `open()` run a process on a named machine (Browsers).
+
+## Channels: what runs over a link
+
+A **channel** is one process the daemon asked a worker machine to run, carried as two streams of text, so the daemon drives it the way
+it drives a child it started itself. Today the one kind is `browser` (a remote identity's browser: [browser-mode.md](browser-mode.md#an-identity-on-a-worker-machine)).
+The `processes` lane carries **length-prefixed JSON frames** the plugin owns (`contract/process-channel.ts`, `contract/frame-link.ts`), not
+the kernel's framed transport: a plugin does not import the kernel's engine.
+
+- Daemon → worker: `open` (channel number, kind, one `launch` text of at most 16 KiB), `data` (a chunk of at most 32 KiB), `close`.
+- Worker → daemon: `opened`, `refused` (one sentence), `data`, `ended` (exit code and, when there is one, why).
+- **Nothing the daemon can name runs a command.** An `open` names a kind the worker offered in its hello; the worker's own program
+  for that kind decides what to run. No path, command or environment is on the wire.
+- **Bounded at the edge.** A frame over 193 KiB, an empty or unreadable one, or a frame of the wrong direction ends the link with a
+  sentence (the worker's session is ended too); a reader that stops reading ends it at 8 MiB of unsent bytes; a worker carries at most 8
+  channels; an `open` not answered in 10 s is a refusal.
+- **The owner names the worker; the daemon resolves it once and sends only to that worker's PROVED device id.** A name or an id the owner gives is
+  looked up one time, at the moment of the send, among the live links, and the secret rides to the device id that link's session proved, never to anything a worker said.
+- **A machine is named by what its worker calls itself, or by its device id.** A reference shaped like a device id (`fy_device_id_…`) is
+  read as an id and **never as a name**, and a hello whose name is shaped like one (or equals another live worker's id) is refused, so a
+  worker cannot take another's launches by saying its id. The name is display text, not an identity: two live
+  links with one name are refused ("Two workers call themselves …"), never guessed between, and an open that carries a secret
+  (`byId`) reaches only the worker whose **device id** it names, after its `before` step (the audit record) has succeeded. The other plugins reach the machines through the `remotes` port
+  (`state` and `open`), which is optional for them: with Remotes off, every named machine is unknown.
+- **A drop ends every channel**, each with a sentence naming the machine ("The link to … ended: …"). Nothing is reopened or run elsewhere.
+
+## The browser driver (the worker's half)
+
+`agent/drivers/browser/` reads the link's `processes` lane and answers an `open` for a `browser` channel by running **one fixed program**, `fyd-browser-worker --host`, and
+carrying its lines. The daemon chooses nothing about the command: the `launch` text goes to the program's **stdin** (never an argument or
+an environment, where other users could read a proxy's sign-in), the program gets only an allowlist of this machine's environment, at most
+8 run at once, and a link that ends stops every one (SIGTERM, SIGKILL after 10 s).
+
+The program (`packages/plugins/browsers/daemon/worker/host.ts`) does what the daemon's own launcher does for a local browser, on this machine:
+it takes the identity's profile under the worker's own state (`$FYW_STATE`, else `~/.local/state/fyw` or `~/Library/Application Support/fyw`, `0700`,
+one running per identity), starts Chrome with DevTools on a loopback port, accepts the endpoint only when Chrome's own stderr announces it AND
+`/json/version` agrees, runs the proxy sign-in relay in its own memory, then runs itself as the browser worker against that Chrome.
+When the worker or the link ends, Chrome is reaped (SIGTERM, then SIGKILL, confirmed) before the profile is freed. The stop handling is installed before Chrome is started, Chrome runs as its own process group (a signal reaches every process it started), and a stop during the up-to-20 s startup cuts the wait short and reaps Chrome first, so a `close` or a link drop at that moment leaves no browser behind.
+
+**Declared gap: loopback on a worker.** On a worker the DevTools port and the proxy sign-in relay are random loopback ports, as in the daemon's own default, with no per-user firewall (`browserPorts` has no worker equivalent). Any process of the same user on that worker can reach them, and on a worker other people log in to, they can drive the identity's browser (CDP has no authentication) and send traffic through the proxy as the owner's sign-in; they still cannot read the credential. This is the same caveat as the proxy-credential GAP in [secrets.md](secrets.md) and the "Declared limits" of [multi-user-host.md](multi-user-host.md). The worker also has no orphan-Chrome sweep: a host killed with SIGKILL leaves its Chrome running.
 
 ## The worker program: registering
 
@@ -137,7 +204,7 @@ Remotes package's `bin`, like `fyd-browser-worker`).
 
 ## The worker capability channel
 
-After the welcome, the link's binary frames are **the capability channel** (`contract/channel.ts` is the one place that cuts it into frames and
+After the welcome, the `phones` lane carries **the capability channel** (`contract/channel.ts` is the one place that cuts it into frames and
 says what a frame may mean, so the daemon's reader and the worker's writer cannot drift):
 
 ```
@@ -148,8 +215,8 @@ kind 2  picture  worker → daemon only: u8 idLength, the phone id, u32 serial, 
 
 **A reader fails closed.** A length that is zero or over the cap, an unknown kind, JSON that does not parse against its table, a picture that
 is not a JPEG: the channel ends and the link closes `4400` (`badChannel`). It holds at most one frame's bytes while one arrives, and joins a
-frame once, when whole. Remotes lends other plugins the links' bytes through `RemotesPort` (who is linked, each link's `bytes`, what it
-offered); **one plugin reads a link's channel** (Devices today).
+frame once, when whole. Remotes lends other plugins the links' lanes through `RemotesPort` (who is linked, each link's `lane('phones')`, what it
+offered); **one plugin reads the lane** (Devices today).
 
 ## Phone screens: the Devices plugin
 
@@ -178,7 +245,19 @@ offered); **one plugin reads a link's channel** (Devices today).
   stream (the app tab is its own piece) or answers the worker's side (the Android and Apple drivers are theirs): the contract and a fake worker
   over a real link are what is proved.
 
-## Key rotation (the worker's half)
+## Key rotation
+
+### The route (Access's half)
+
+`POST /v1/workers/key` is the one route a worker can replace its key on (a browser rotates inside a passkey ceremony, which a worker holds none of). **Access owns it**; **Gate's own admission decides who may call it**: the route declares `principal: 'worker'`, so a registered worker is admitted with no unlock, and a browser device (however granted or unlocked), the admin token and a ferret are refused before Access runs (`worker_only`, `owner_only`); a worker is refused on every other route (`worker_not_admitted`). Access asks the worker rule a second time (`not-a-worker`) because a wrong answer on a key swap is a stolen machine.
+
+- **Proof of the current key.** The request is carried by a session the CURRENT key opened, so a caller without it has no session to send on. The NEW key signs `deviceRotateMessage(transcriptHash, deviceId, newKey)` over that same session, so the proof names one session, one worker and one key.
+- **Refusals, in order, with nothing changed:** `not-a-worker` 403, `no-session` 400, `gone` 404, `bad-proof` 403, `same-key` 409 (`worker_key_<reason>`). A proof replayed in another session or for another worker is `bad-proof`; the same proof sent again in its own session is `same-key`.
+- **The old key is dead at once.** The new key is written first and adopted once written; the old key opens no session from then on and every OTHER session the worker holds lapses and reopens on the new key. The carrying session is spared so the answer reaches the worker; its next lease renewal is checked against the new key.
+- **Audit: ids only.** The `device.key-rotated` lines name the worker's id; no key, proof or transcript is written anywhere, and the answer carries only the instant.
+- The contract is `packages/plugins/access/contract/worker-rotation.ts`.
+
+### The worker's half
 
 A key a daemon wants replaced is replaced without a moment where the worker has no key or two. The replacement is **kept beside** the
 identity (`identity.pending.json`, `0600`, written under a temporary name and renamed) until the daemon's answer settles it:
@@ -206,7 +285,7 @@ emulator (a size-capped file the daemon sent, written to a private temporary fil
   the hello also offered, and is listed by `GET /v1/remotes`.
 - **Where the tools are:** `ANDROID_HOME` (or `ANDROID_SDK_ROOT`) when set, otherwise `adb` and `emulator` on PATH.
 
-Not yet: nothing asks the driver to do anything, because nothing runs over the bus yet (see the gaps). The phone-screen surface that
+Not yet: nothing asks the Android driver to do anything (see the gaps). The phone-screen surface that
 calls it, and the VM runbook, are their own pieces. **Not exercised against a real adb**: the unit tests use a fake that records argv;
 a check on the EC2 Android VM is still to do.
 
@@ -233,15 +312,16 @@ fakes that record argv, so the real `simctl` JSON, `idb` flags and `describe-all
 
 ## Declared gaps
 
-- **Nothing asks a worker to rotate yet.** Rotation rides a passkey ceremony (`POST /v1/unlock`, `/v1/step-up`) and Gate refuses a worker
-  on every route but its link, so there is no route a worker could carry a rotation on. The worker's half above is built and tested
-  (`agent/rotate.ts`); the worker-principal route that accepts a rotation (an Access change) is its own security-reviewed piece. Until
-  then the daemon never forces a worker to rotate, so a worker's key lives until it is removed.
 - **A standalone `fy` update does not replace `fyw`.** The updater swaps `fy` and `fyd` today; a worker is updated by installing the new
   release (its service picks up the new binary on its next start).
 - **Only the hosted relay.** A daemon that dials a relay of its own cannot be reached by a worker: the link names no rendezvous
   (the same declared gap as [relay-protocol.md](relay-protocol.md) §13 for a fresh browser).
-- **The bus engine is not on the link yet.** The link's binary frames carry the worker capability channel below (phone screens), which is deliberately small and stands where the bus will be; `fyw run` still ignores binary frames until the worker's own driver pieces read them. When FT-4 puts the bus on the link, this channel becomes one of its methods rather than a second reader of the same bytes.
+- **`fyw run` reads the `processes` lane only.** The worker's browser driver serves the `processes` lane; the `phones` lane's bytes are dropped by the worker until its android and Apple drivers read them (a lane nobody listens on drops its bytes, which is not a fault). When FT-4 puts the bus on the link, a lane becomes one of its methods rather than a second reader of the same bytes.
+- **The browser program must be installed on the worker.** `fyw` runs `fyd-browser-worker --host` (found by `FYW_BROWSER_PROGRAM`, beside
+  `fyw`, or on the PATH); a machine without it does not offer `browser` and says why in the log. The release channels that ship `fyw` do not
+  yet put the browser program beside it. In a source checkout the program is Node over the source entry (a wrapper named by `FYW_BROWSER_PROGRAM`).
+- **A real window on Linux needs the user's own display.** The worker has no private X server: a `window` or stealth launch on a Linux
+  worker with no `DISPLAY` refuses in a sentence, and headless works anywhere.
 - **Link activity is not an audit line.** A worker has `worker.registered` and `worker.revoked`; a reconnect is not an event, and a
   flapping worker would flood the bounded log.
 - **Not exercised on a real service manager.** The unit and the LaunchAgent are rendered and driven through ports in tests; `systemctl --user`

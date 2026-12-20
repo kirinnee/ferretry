@@ -1,5 +1,5 @@
 import { GatePort } from '@ferretry/core-gate/contract';
-import { definePlugin, route, socket } from '@ferretry/kernel/manifest';
+import { definePlugin, panel, route, socket } from '@ferretry/kernel/manifest';
 import { RemotesPort } from '@ferretry/plugin-remotes/contract';
 import { CONFIGURE_DEVICE, PHONE_AUDIT, USE_DEVICE } from './contract/index.ts';
 
@@ -25,6 +25,11 @@ export default definePlugin({
   // Remotes lends who is linked and each link's bytes; with it off there are no workers and so no phones.
   uses: { remotes: RemotesPort },
   needs: { gate: GatePort },
+
+  ui: {
+    // The phone screen tab beside a ferret: the list of phones, and one tab per open phone (app/features/phones-panel.tsx).
+    panels: [panel('ferret.side', { id: 'phones', order: 35 })],
+  },
 
   actions: {
     routes: [
