@@ -2304,3 +2304,45 @@ describe('live model checks for an approved move', () => {
     should(it_.recorded.moves).have.length(1);
   });
 });
+
+describe('no login offers the recorded model', () => {
+  it('should move nothing and propose nothing when every other login lacks the model', async () => {
+    const other = {
+      modelSet: { source: 'model-set', models: [{ id: 'other-model', available: true }] },
+    } as const;
+    const it_ = subject({
+      facts: async () =>
+        facts({
+          ...fleetFacts,
+          runtimes: [runtime('claude-a'), runtime('claude-b', other), runtime('claude-c', other)],
+          credentials: fleetFacts.credentials.map(row => ({ ...row, allowAutoMove: true })),
+        }),
+    });
+    const view = limited();
+    const result = await it_.service.run({
+      fleet: [{ ...view, config: { ...view.config, model: 'exact-model' } }],
+      config: config(),
+      nowMs: NOW,
+    });
+    should(it_.recorded.moves).be.empty();
+    should(it_.recorded.proposed).be.empty();
+    should([...result.moved]).deepEqual([]);
+  });
+
+  it('should refuse an approved move whose model could not be read, even with the hold clear', async () => {
+    const it_ = subject({
+      facts: async () => fleetFacts,
+      modelOf: async () => {
+        throw new Error('ferret unreadable');
+      },
+    });
+    const answer = await it_.service.approve(
+      { sessionId: 's1', from: 'claude-a-wrapper', to: 'claude-b-wrapper', trigger: 'rate_limited', episode: 'h1' },
+      config(),
+      NOW,
+      'A1',
+    );
+    should(answer).have.property('refused');
+    should(it_.recorded.moves).be.empty();
+  });
+});
