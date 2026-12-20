@@ -22,10 +22,13 @@ import { z } from 'zod';
  * `device.key-rotated` with the worker's id and never a key.
  *
  * REFUSED, in this order, with nothing changed:
+ *   `not-a-worker` the session's device is not a registered worker. Gate has already refused every such caller; this is the same
+ *                 rule asked a second time by the route that is about to replace a key, because a wrong answer here is a stolen machine;
  *   `no-session`  the request was not carried by a session (no transcript to sign over);
+ *   `gone`        the worker's current key is not held (revoked or idle-expired);
  *   `bad-proof`   the proof is not the new key's signature over this session's rotation message;
  *   `same-key`    the new key IS the current key, so a replay of an accepted rotation in its own session changes nothing;
- *   `gone`        the worker was revoked while the request was in flight.
+ *   `gone` again  if the worker was revoked while the swap was being written.
  */
 export const WORKER_KEY_ROTATION_ROUTE = 'POST /v1/workers/key' as const;
 
@@ -59,7 +62,7 @@ export const WorkerKeyRotatedSchema = z.strictObject({ rotated: z.literal(true),
 export type WorkerKeyRotated = z.infer<typeof WorkerKeyRotatedSchema>;
 
 /** Why a rotation was refused. */
-export const WORKER_KEY_ROTATION_REFUSALS = ['no-session', 'bad-proof', 'same-key', 'gone'] as const;
+export const WORKER_KEY_ROTATION_REFUSALS = ['not-a-worker', 'no-session', 'bad-proof', 'same-key', 'gone'] as const;
 export type WorkerKeyRotationRefusal = (typeof WORKER_KEY_ROTATION_REFUSALS)[number];
 
 /** The error `code` a refusal answers with: `worker_key_<reason>` (`worker_key_bad_proof`). */
@@ -68,6 +71,7 @@ export const workerKeyRotationRefusalCode = (refusal: WorkerKeyRotationRefusal):
 
 /** The status each refusal answers with. */
 export const WORKER_KEY_ROTATION_STATUS: Readonly<Record<WorkerKeyRotationRefusal, 400 | 403 | 404 | 409>> = {
+  'not-a-worker': 403,
   'no-session': 400,
   'bad-proof': 403,
   'same-key': 409,
