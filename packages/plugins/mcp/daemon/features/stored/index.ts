@@ -8,14 +8,8 @@ import {
   type RouteHandler,
 } from '@ferretry/kernel/contract';
 import type { RuntimesApi } from '@ferretry/plugin-runtimes/contract';
-import {
-  MCP_CONFIG,
-  McpServerAdded,
-  McpStoredListSchema,
-  McpStoredUsedSchema,
-  McpStoredUseRequestSchema,
-  type McpItem,
-} from '../../../contract/index.ts';
+import { MCP_CONFIG, McpServerAdded, type McpItem } from '../../../contract/index.ts';
+import { McpStoredListSchema, McpStoredUsedSchema, McpStoredUseRequestSchema } from '../../../contract/stored.ts';
 import { shownCandidate } from '../../lib/adopt/service.ts';
 import { plainVariables } from '../../lib/adopt/env-forms.ts';
 import { parseBody } from '../../lib/body.ts';

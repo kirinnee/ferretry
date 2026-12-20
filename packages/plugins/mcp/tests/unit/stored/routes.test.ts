@@ -1,7 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 import type { ApiError, CallContext, RouteHandler } from '@ferretry/kernel/contract';
 import { fakeRuntimes } from '@ferretry/plugin-runtimes/contract/testing';
-import { McpServerAdded, type McpStoredList } from '../../../contract/index.ts';
+import { McpServerAdded } from '../../../contract/index.ts';
+import type { McpStoredList } from '../../../contract/stored.ts';
 import { type StoredFeatureDeps, storedRoutes } from '../../../daemon/features/stored/index.ts';
 import manifest from '../../../manifest.ts';
 import { OWNER } from '../adopt/support.ts';

@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from 'bun:test';
 import { type Mounted, must } from '@ferretry/app/testing';
 import { McpSettings } from '../../../app/views/servers-settings.tsx';
 import { linkSentence, storedRuns, storedVariables, turnedOnSentence } from '../../../app/lib/stored-model.ts';
-import type { McpStoredServer } from '../../../contract/index.ts';
+import type { McpStoredServer } from '../../../contract/stored.ts';
 import { type Answers, type Call, MCP, NOW, RUNTIMES, scriptedClient } from './mcp-fixtures.ts';
 import { click, mountSettled, text } from './mcp-view-support.tsx';
 

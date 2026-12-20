@@ -1,5 +1,5 @@
 /** The words and rules of the stored-server section. */
-import type { McpStoredServer, McpStoredUsed } from '../../contract/index.ts';
+import type { McpStoredServer, McpStoredUsed } from '../../contract/stored.ts';
 
 export const isOn = (server: McpStoredServer): boolean => server.everywhere || server.profiles.length > 0;
 

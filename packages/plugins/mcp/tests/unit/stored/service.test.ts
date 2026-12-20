@@ -1,7 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 import type { ConfigWriteOutcome } from '@ferretry/kernel/contract';
 import type { ProfileLayerOutcome } from '@ferretry/plugin-runtimes/contract';
-import { type McpItem, McpStoredListSchema } from '../../../contract/index.ts';
+import type { McpItem } from '../../../contract/index.ts';
+import { McpStoredListSchema } from '../../../contract/stored.ts';
 import { itemDigest, shownCandidate } from '../../../daemon/lib/adopt/service.ts';
 import { type McpLoginProfile, SessionMcpRefusal } from '../../../daemon/lib/session/service.ts';
 import { McpStoredService } from '../../../daemon/lib/stored/service.ts';

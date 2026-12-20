@@ -4,13 +4,8 @@
  */
 import type { RuntimesApi } from '@ferretry/plugin-runtimes/contract';
 import type { ConfigWriteOutcome } from '@ferretry/kernel/contract';
-import type {
-  McpItem,
-  McpStoredList,
-  McpStoredServer,
-  McpStoredUsed,
-  McpStoredUseRequest,
-} from '../../../contract/index.ts';
+import type { McpItem } from '../../../contract/index.ts';
+import type { McpStoredList, McpStoredServer, McpStoredUsed, McpStoredUseRequest } from '../../../contract/stored.ts';
 import { declarationOfItem, itemDigest, type ShownCandidate } from '../adopt/service.ts';
 import type { McpDeclaration } from '../inventory/declarations.ts';
 import { type McpLoginProfile, SessionMcpRefusal } from '../session/service.ts';

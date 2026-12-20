@@ -51,12 +51,6 @@ import {
   McpOAuthSignedOutSchema,
   type McpOAuthStartRequest,
   McpOAuthStartRequestSchema,
-  type McpStoredList,
-  McpStoredListSchema,
-  type McpStoredUsed,
-  McpStoredUsedSchema,
-  type McpStoredUseRequest,
-  McpStoredUseRequestSchema,
   McpSwitchRequestSchema,
   type McpSwitched,
   McpSwitchedSchema,
@@ -83,6 +77,14 @@ import {
   SessionMcpPreviewRequestSchema,
   type SessionMcpScope,
 } from '../../contract/index.ts';
+import {
+  type McpStoredList,
+  McpStoredListSchema,
+  type McpStoredUsed,
+  McpStoredUsedSchema,
+  type McpStoredUseRequest,
+  McpStoredUseRequestSchema,
+} from '../../contract/stored.ts';
 
 /** The slice of the per-daemon client this half uses; a test hands a scripted one. */
 export type McpClient = Pick<PluginClient, 'call'>;

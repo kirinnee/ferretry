@@ -6,7 +6,7 @@
  */
 import { createRoot } from 'react-dom/client';
 import { McpSettings } from '../../../../app/views/servers-settings.tsx';
-import type { McpStoredServer } from '../../../../contract/index.ts';
+import type { McpStoredServer } from '../../../../contract/stored.ts';
 import { MCP, mcpConnection, NOW, RUNTIMES, scriptedClient } from '../../../unit/app/mcp-fixtures.ts';
 
 const params = new URLSearchParams(window.location.search);

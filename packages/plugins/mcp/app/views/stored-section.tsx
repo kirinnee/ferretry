@@ -5,7 +5,7 @@
  */
 import { Button } from '@ferretry/app/ui';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
-import type { McpStoredList, McpStoredServer } from '../../contract/index.ts';
+import type { McpStoredList, McpStoredServer } from '../../contract/stored.ts';
 import { type McpClient, setStoredMcpServer } from '../lib/client.ts';
 import { isOn, linkSentence, storedRuns, storedVariables, turnedOnSentence } from '../lib/stored-model.ts';
 import { EVERY_FERRET, type Who, WhoChoice } from './who-choice.tsx';
