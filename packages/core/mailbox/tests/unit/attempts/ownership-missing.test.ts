@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { instantFromEpochMs } from '@ferretry/std';
 import { KeyedSerialExecutor, parseSessionId, type LedgerRecord, type SendLedger } from '../../../contract/index.ts';
 import { SendOwnership } from '../../../daemon/lib/attempts/ownership.ts';
 import { MemoryStore } from './support.ts';
@@ -20,7 +21,7 @@ function world(remote = false, handed = false) {
     store.entries.set('invented-older', {
       sendId: 'invented-older',
       order: ['app-server'],
-      attempts: [{ n: 1, channel: 'app-server', phase: 'handed', at: '2026-12-20T00:00:00.000Z' }],
+      attempts: [{ n: 1, channel: 'app-server', phase: 'handed', at: instantFromEpochMs(1_000) }],
     });
   const delivered: string[] = [];
   const ledger = {

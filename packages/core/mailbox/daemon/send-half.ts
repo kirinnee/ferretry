@@ -194,7 +194,14 @@ export function buildSendHalf(deps: SendHalfDeps) {
    * message while its typing is still between paste and Enter, and a stop never lands between two keys of a send.
    */
   const lane = new KeyedSerialExecutor();
-  const resumes = new MailboxResumes({ ledger, clock });
+  const resumes = new MailboxResumes({
+    ledger,
+    clock,
+    local: async id => {
+      const current = await ferrets.get(id);
+      return current !== undefined && current.machine === undefined;
+    },
+  });
   /** Log-only laps of a slow send (see send-timing.ts): the lane is entered through it, so what held the lane is named. */
   const timing = sendTiming(kernel.clock, lane);
   /**

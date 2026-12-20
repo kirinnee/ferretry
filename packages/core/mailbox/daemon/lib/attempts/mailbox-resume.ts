@@ -22,7 +22,13 @@ export interface MailboxResume {
 /** Reuses today's transport for exactly one never-typed public row; it grants no force or new acceptance. */
 export class MailboxResumes {
   private readonly active = new Set<string>();
-  constructor(private readonly deps: { readonly ledger: SendLedger; readonly clock: { now(): string } }) {}
+  constructor(
+    private readonly deps: {
+      readonly ledger: SendLedger;
+      readonly clock: { now(): string };
+      readonly local?: (ferret: SessionId) => Promise<boolean>;
+    },
+  ) {}
 
   /** The caller holds the SAME send lane as today's typing and acts for this whole call. */
   async insideLane<T>(
@@ -33,6 +39,7 @@ export class MailboxResumes {
     const read = async () => (await this.deps.ledger.list(ferret)).find(row => row.sendId === sendId);
     const row = await read();
     if (!eligible(row)) return undefined;
+    if (this.deps.local !== undefined && !(await this.deps.local(ferret))) return undefined;
     const { sender } = senderContext(row);
     const request: TypedSend = {
       sendId,
@@ -57,6 +64,8 @@ export class MailboxResumes {
         carry: { block: row.passiveBlock ?? '', notices: row.passiveNotices ?? [] },
         beforeBytes: async shape => {
           if (claimed) return;
+          if (this.deps.local !== undefined && !(await this.deps.local(ferret)))
+            throw new Error('this ferret no longer grants a local first delivery');
           if (!eligible(await read())) throw new Error('this Mailbox row no longer grants a first delivery');
           const marked = await this.deps.ledger.settle(ferret, sendId, {
             ...shape,

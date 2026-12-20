@@ -31,7 +31,11 @@ export class SendOwnership {
       const prior = rows.find(item => item.sendId === row.sendId);
       const owner =
         wantsTail && (prior === undefined || prior.owner === 'tail') && !olderMailboxSend(rows) ? 'tail' : 'mailbox';
-      return await this.deps.ledger.accept(this.deps.ferret, { ...row, owner });
+      return await this.deps.ledger.accept(this.deps.ferret, {
+        ...row,
+        owner,
+        ...(wantsTail && owner === 'mailbox' ? { untyped: true } : {}),
+      });
     });
   }
 
@@ -94,6 +98,22 @@ export class SendOwnership {
       const entry = await this.deps.attempts.get(sendId);
       const attempt = entry === undefined ? undefined : lastAttempt(entry);
       if (attempt?.phase !== 'refused' || (await this.olderHanded(rows, sendId))) return undefined;
+      return await this.transfer(current);
+    });
+    if (row === undefined) return false;
+    await this.deps.dispatchMailbox(row);
+    return true;
+  }
+
+  /** Only the owner of a successfully checked, durable store may treat a missing entry as never handed. */
+  async returnMissing(sendId: string): Promise<boolean> {
+    const row = await this.deps.serial.runExclusive(async () => {
+      if (!(await this.deps.local())) return undefined;
+      const rows = await this.deps.ledger.list(this.deps.ferret);
+      const current = rows.find(row => row.sendId === sendId);
+      if (current?.owner !== 'tail' || !open(current)) return undefined;
+      if ((await this.deps.attempts.get(sendId)) !== undefined || (await this.olderHanded(rows, sendId)))
+        return undefined;
       return await this.transfer(current);
     });
     if (row === undefined) return false;
