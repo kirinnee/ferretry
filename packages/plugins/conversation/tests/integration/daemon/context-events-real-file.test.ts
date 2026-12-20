@@ -65,6 +65,7 @@ type Mode =
   | 'append-after-parse'
   | 'finish-record-after-parse'
   | 'rewritten-during-tail-read'
+  | 'appended-during-tail-read'
   | 'broken-read'
   | 'short-read';
 
@@ -132,6 +133,15 @@ async function world(mode: Mode = 'real', spendFromOffset?: number) {
             const { utimes } = await import('node:fs/promises');
             await writeFile(path, lines().replace('40000', '50000'));
             await utimes(path, 2, 2);
+          }
+          return bytes;
+        }
+        if (mode === 'appended-during-tail-read') {
+          const bytes = await trusted.read(offset, length);
+          if (state.armed && !appended) {
+            appended = true;
+            const { appendFile } = await import('node:fs/promises');
+            await appendFile(path, lines().replaceAll('m-1', 'm-2'));
           }
           return bytes;
         }
@@ -262,6 +272,27 @@ describe('the context events of a real transcript file', () => {
         subject.contextEvents.page('lead', { from: first.end, file: first.file, checkpoint: first.checkpoint }),
       ),
     ).toMatchObject({ failure: 'log_cursor_stale' });
+  });
+  test('a validation-only read keeps the newest size and mtime it saw when the file grows during its tail read', async () => {
+    // Arrange: a clean first page, then the file grows (real append) while the validation reads its own tail.
+    const { stat } = await import('node:fs/promises');
+    const subject = await world('appended-during-tail-read');
+    await subject.put(lines());
+    const first = await subject.contextEvents.page('lead');
+    subject.state.armed = true;
+    // Act
+    const probe = await subject.contextEvents.page('lead', {
+      from: first.end,
+      file: first.file,
+      checkpoint: first.checkpoint,
+      validateOnly: true,
+    });
+    // Assert: the answer names the grown size and its checkpoint carries the SAME final stat, never the older pair.
+    const final = await stat(subject.path);
+    expect(final.size).toBeGreaterThan(first.size);
+    const observed = JSON.parse(probe.checkpoint as string) as number[];
+    expect(probe).toMatchObject({ end: first.end, size: final.size });
+    expect(observed.slice(4)).toEqual([final.size, final.mtimeMs]);
   });
   test('a warm read that moved nothing answers the size it validated while its unfinished record is completed', async () => {
     // Arrange: the file ends inside a record. A dry warm page counts its stats; the record is then finished just before the last.

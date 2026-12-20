@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { appendFile, mkdtemp, open, rm } from 'node:fs/promises';
+import { appendFile, mkdtemp, open, readFile, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { type Instant, instantFromEpochMs } from '@ferretry/std';
@@ -15,6 +15,9 @@ import { fakeLogins, sampleLogin } from '@ferretry/plugin-logins/contract/testin
 import type { ModelPriceCatalog } from '@ferretry/plugin-logins/contract';
 import { type ContextAnalysis, UsagePort } from '../../contract/index.ts';
 import usage from '../../daemon/index.ts';
+import { MemoryFoldCache } from '../../daemon/lib/context/fold-cache.ts';
+import { FoldReads } from '../../daemon/lib/context/fold-reads.ts';
+import { CATALOG } from '../support/context-fixtures.ts';
 
 // Invented records with the keys observed in local rollouts. No real text, paths or identifiers are fixtures.
 // Prices are deliberately invented too: they make every token category independently checkable.
@@ -752,6 +755,66 @@ test('a real transcript growing during every page reaches its end through FoldRe
   } finally {
     await h.stop();
     await close();
+    await rm(folder, { recursive: true, force: true });
+  }
+});
+
+test('a validation-only read that saw an append keeps it, so a later same-size edit discards the old accounting', async () => {
+  // Arrange: a real file whose early counter sits outside the 4 KiB tail checkpoint; one full read folds it (S0).
+  const encode = (records: readonly object[]) => records.map(record => JSON.stringify(record)).join('\n') + '\n';
+  const padding = { ...human(3), message: { role: 'user', content: 'invented padding '.repeat(600) } };
+  const source = [human(0), reply(1, 'edited', 100, 900, 0, 20), human(2), padding];
+  const folder = await mkdtemp(join(tmpdir(), 'context-validate-only-'));
+  const path = join(folder, 'session.jsonl');
+  const fd = await open(path, 'w+');
+  await fd.write(encode(source));
+  await utimes(path, 1, 1);
+  const { h, id, handles } = await boot(source, 'claude', 0);
+  handles.set(id, {
+    ...handles.get(id)!,
+    read: async (offset, length) => {
+      const bytes = new Uint8Array(length);
+      const read = await fd.read(bytes, 0, length, offset);
+      return bytes.subarray(0, read.bytesRead);
+    },
+    stat: async () => {
+      const stat = await fd.stat();
+      return { size: stat.size, mtimeMs: stat.mtimeMs };
+    },
+    close: async () => undefined,
+  });
+  const conversationPort = h.provided(ConversationPort);
+  let now = 0;
+  const reads = new FoldReads({
+    events: async (ferret, options) => await conversationPort.events!(ferret, options),
+    store: new MemoryFoldCache(),
+    nowMs: () => now,
+    yieldToLoop: async () => undefined,
+    pageBytes: 1 << 20,
+  });
+  const read = async (bytes: number) =>
+    await reads.read(id, CATALOG, false, { bytes, deadline: Number.MAX_SAFE_INTEGER });
+  try {
+    expect((await read(1 << 30)).fold.totals).toMatchObject({ calls: 1, out: 20 });
+    // Act 1: the file grows to S1, then an exhausted budget makes the next read validation-only: it sees S1.
+    await appendFile(path, encode([reply(4, 'later', 10, 0, 0, 5)]));
+    const probe = await read(0);
+    expect(probe).toMatchObject({ status: 'partial', limited: true });
+    expect(probe.fold.totals.out).toBe(20);
+    // Act 2: later, ONLY the early counter changes (same width, so the size stays S1) and the mtime moves.
+    const grown = await readFile(path, 'utf8');
+    const edited = grown.replace('"output_tokens":20', '"output_tokens":10');
+    expect(Buffer.byteLength(edited)).toBe(Buffer.byteLength(grown));
+    await writeFile(path, edited);
+    await utimes(path, 9, 9);
+    now += 61_000;
+    // Assert: the stale prefix is discarded and rebuilt: 10 + 5, never the old 20 plus the suffix.
+    const next = await read(1 << 30);
+    expect(next.status).toBe('read');
+    expect(next.fold.totals).toMatchObject({ calls: 2, out: 15 });
+  } finally {
+    await h.stop();
+    await fd.close();
     await rm(folder, { recursive: true, force: true });
   }
 });
