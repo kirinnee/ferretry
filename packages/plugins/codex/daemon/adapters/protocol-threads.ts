@@ -23,6 +23,7 @@ type Thread = CodexProtocolThread<CodexEvent, CodexView>;
 interface Entry {
   active: boolean;
   pending: Promise<Thread | undefined>;
+  link: CodexLink<CodexEvent> | undefined;
   readonly fence: Promise<string | undefined | null> | undefined;
 }
 
@@ -48,6 +49,7 @@ export class CodexProtocolConnections implements CodexProtocolThreads<CodexEvent
       const fresh: Entry = {
         active: true,
         pending: Promise.resolve(undefined),
+        link: undefined,
         fence: this.#released.get(ferret),
       };
       this.#entries.set(ferret, fresh);
@@ -71,7 +73,9 @@ export class CodexProtocolConnections implements CodexProtocolThreads<CodexEvent
       if ((await this.#options.generation(ferret)) !== generation || !entry.active) return undefined;
       const link = this.#options.open(binding, ferret);
       opened = link;
+      entry.link = link;
       let view = emptyView;
+      const initialized = Promise.withResolvers<boolean>();
       const gap = (): void => {
         view = reduce(view, { type: 'reconnected', threadId: binding.threadId });
       };
@@ -81,10 +85,12 @@ export class CodexProtocolConnections implements CodexProtocolThreads<CodexEvent
         try {
           for await (const event of events) {
             if (event.threadId === null || event.threadId === binding.threadId) view = reduce(view, event);
+            if (event.type === 'thread-snapshot' && event.threadId === binding.threadId) initialized.resolve(true);
           }
         } catch {
           // A failed event source is a gap too, never an eternally working turn.
         } finally {
+          initialized.resolve(false);
           gap();
           entry.active = false;
           if (this.#entries.get(ferret) === entry) this.#entries.delete(ferret);
@@ -92,6 +98,7 @@ export class CodexProtocolConnections implements CodexProtocolThreads<CodexEvent
         }
       })();
       link.start();
+      if (!(await initialized.promise) || !entry.active) return undefined;
       return { threadId: binding.threadId, link, view: () => view };
     } catch {
       await opened?.stop();
@@ -111,6 +118,8 @@ export class CodexProtocolConnections implements CodexProtocolThreads<CodexEvent
     }
     entry.active = false;
     this.#entries.delete(ferret);
+    // A connect waiting for its initial snapshot must be stopped before awaiting its promise.
+    await entry.link?.stop();
     const thread = await entry.pending;
     await thread?.link.stop();
     await fence;

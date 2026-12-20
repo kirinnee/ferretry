@@ -16,10 +16,13 @@ class Link implements CodexLink<CodexEvent> {
   starts = 0;
   stops = 0;
   fail = false;
+  snapshot = true;
   #queue: { event: CodexEvent; done: () => void }[] = [];
   #wake: (() => void) | undefined;
   start() {
     this.starts += 1;
+    if (this.snapshot)
+      void this.emit({ type: 'thread-snapshot', threadId: binding.threadId, status: 'idle', flags: [] });
   }
   async request() {
     return { ok: true as const, result: {} };
@@ -98,12 +101,13 @@ describe('shared Codex protocol threads', () => {
     expect(links).toHaveLength(1);
     expect(links[0]?.starts).toBe(1);
     const before = first!.view();
-    await links[0]!.emit({ type: 'thread-status', threadId: binding.threadId, status: 'idle', flags: [] });
+    expect(before.threads.get(binding.threadId)?.status).toBe('idle');
+    await links[0]!.emit({ type: 'thread-status', threadId: binding.threadId, status: 'active', flags: [] });
     await links[0]!.emit({ type: 'thread-status', threadId: 'side-thread', status: 'active', flags: [] });
     await links[0]!.emit({ type: 'rate-limits', threadId: null, rateLimits: {} });
-    expect(first!.view().threads.get(binding.threadId)?.status).toBe('idle');
+    expect(first!.view().threads.get(binding.threadId)?.status).toBe('active');
     expect(first!.view().threads.has('side-thread')).toBe(false);
-    expect(before.threads.size).toBe(0);
+    expect(before.threads.get(binding.threadId)?.status).toBe('idle');
   });
 
   test('typed/unproved bindings, failed resolution, and aborted readers open no link and can retry', async () => {
@@ -254,6 +258,29 @@ describe('shared Codex protocol threads', () => {
     cleanups.push(() => manager.close());
     expect(await manager.thread(F, new AbortController().signal)).toBeUndefined();
     expect(link.state).toBe('stopped');
+  });
+
+  test('release stops a link still waiting for its first snapshot, without waiting for a reconnect', async () => {
+    const started = Promise.withResolvers<void>();
+    const link = new Link();
+    link.snapshot = false;
+    const manager = new CodexProtocolConnections({
+      generation: async () => 'launch-1',
+      resolve: async () => binding,
+      open: () =>
+        Object.assign(link, {
+          start() {
+            started.resolve();
+          },
+        }),
+    });
+    cleanups.push(() => manager.close());
+    const reading = manager.thread(F, new AbortController().signal);
+    await started.promise;
+    await manager.release(F);
+    expect(await reading).toBeUndefined();
+    expect(link.state).toBe('stopped');
+    expect(await manager.thread(F, new AbortController().signal)).toBeUndefined();
   });
 
   test('an ended or failed stream cannot keep an old working view alive', async () => {

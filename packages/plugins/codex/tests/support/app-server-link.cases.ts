@@ -1149,6 +1149,57 @@ describe('the app-server link: defaults', () => {
 });
 
 describe('the app-server link: ordering at the start', () => {
+  it('should let the authoritative resume snapshot replace older status and turn notifications', async () => {
+    const w = await world({ start: false });
+    w.server.beforeReplies.set('thread/resume', () => {
+      w.server.notify('thread/status/changed', {
+        threadId: FERRET_THREAD,
+        status: { type: 'active', activeFlags: [] },
+      });
+      w.server.notify('turn/started', {
+        threadId: FERRET_THREAD,
+        turn: { id: 'old-turn', status: 'inProgress', items: [], error: null },
+      });
+    });
+    w.link.start();
+    await until(() => w.seen.some(event => event.type === 'thread-snapshot'), 'the authoritative snapshot');
+    should(w.seen.map(event => event.type)).deepEqual(['thread-status', 'turn-started', 'thread-snapshot']);
+    const thread = threadView(reduceAll(emptyView, w.seen), FERRET_THREAD);
+    should(thread?.status).equal('idle');
+    should(thread?.activeTurnId).equal(undefined);
+  });
+
+  it('should keep notifications newer than the snapshot after it, even in the same socket read', async () => {
+    const w = await world({ start: false });
+    w.server.beforeReplies.set('thread/resume', () =>
+      w.server.notify('thread/status/changed', {
+        threadId: FERRET_THREAD,
+        status: { type: 'active', activeFlags: [] },
+      }),
+    );
+    w.server.followUps.set('thread/resume', () => {
+      w.server.notify('turn/started', {
+        threadId: FERRET_THREAD,
+        turn: { id: 'new-turn', status: 'inProgress', items: [], error: null },
+      });
+      w.server.notify('thread/status/changed', {
+        threadId: FERRET_THREAD,
+        status: { type: 'active', activeFlags: [] },
+      });
+    });
+    w.link.start();
+    await until(() => w.seen.length === 4, 'both sides of the snapshot boundary');
+    should(w.seen.map(event => event.type)).deepEqual([
+      'thread-status',
+      'thread-snapshot',
+      'turn-started',
+      'thread-status',
+    ]);
+    const thread = threadView(reduceAll(emptyView, w.seen), FERRET_THREAD);
+    should(thread?.status).equal('active');
+    should(thread?.activeTurnId).equal('new-turn');
+  });
+
   it('should put the snapshot before an event that arrived in the same read as the resume reply', async () => {
     // Arrange: the server writes the resume reply and the first delta in ONE socket write.
     const w = await world({ start: false });
