@@ -16,7 +16,8 @@ export const PackageEntrySchema = z.strictObject({
   license: z.string().max(200).optional(),
   homepage: z.string().max(500).optional(),
   /** The Nix systems it builds on (`x86_64-linux`); empty or absent when the list names none. */
-  platforms: z.array(z.string().max(40)).max(40).optional(),
+  // The live channel already lists 45 platforms for ordinary packages such as jq.
+  platforms: z.array(z.string().max(40)).max(256).optional(),
 });
 export type PackageEntry = z.infer<typeof PackageEntrySchema>;
 

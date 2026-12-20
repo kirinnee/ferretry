@@ -61,7 +61,12 @@ export class ChannelPackageList implements PackageListSource {
     }
   }
 
-  async #get(url: URL, timeoutMs: number, maxBytes: number): Promise<Uint8Array> {
+  async #get(
+    url: URL,
+    timeoutMs: number,
+    maxBytes: number,
+    maxDecodedBytes = maxBytes,
+  ): Promise<{ readonly bytes: Uint8Array; readonly decodedBrotli: boolean }> {
     const aborter = new AbortController();
     const cancel = this.clock.after(milliseconds(timeoutMs), () => aborter.abort());
     try {
@@ -72,6 +77,10 @@ export class ChannelPackageList implements PackageListSource {
       });
       if (!response.ok) throw new Error(`the channel answered ${String(response.status)}`);
       if (response.body === null) throw new Error('the channel’s file has no body');
+      // Fetch has already decoded HTTP Content-Encoding, even though its headers still name it. The live channel serves
+      // packages.json.br with Content-Encoding: br; its visible stream must use the UNPACKED cap and must not be decoded twice.
+      const decodedBrotli = response.headers.get('content-encoding')?.toLowerCase() === 'br';
+      const limit = decodedBrotli ? maxDecodedBytes : maxBytes;
       const reader = response.body.getReader();
       const chunks: Uint8Array[] = [];
       let total = 0;
@@ -80,10 +89,10 @@ export class ChannelPackageList implements PackageListSource {
           const { done, value } = await reader.read();
           if (done) break;
           total += value.byteLength;
-          if (total > maxBytes) throw new Error('the channel’s file is larger than expected');
+          if (total > limit) throw new Error('the channel’s file is larger than expected');
           chunks.push(value);
         }
-        return Buffer.concat(chunks, total);
+        return { bytes: Buffer.concat(chunks, total), decodedBrotli };
       } finally {
         void reader.cancel().catch(() => undefined);
       }
@@ -96,9 +105,8 @@ export class ChannelPackageList implements PackageListSource {
   async pin(): Promise<string> {
     this.#release = undefined;
     const release = await this.#resolve();
-    const text = new TextDecoder()
-      .decode(await this.#get(new URL('git-revision', release), PIN_TIMEOUT_MS, 1024))
-      .trim();
+    const { bytes } = await this.#get(new URL('git-revision', release), PIN_TIMEOUT_MS, 1024);
+    const text = new TextDecoder().decode(bytes).trim();
     if (!/^[0-9a-f]{40}$/u.test(text)) throw new Error('the channel’s revision is not a git revision');
     this.#release = release;
     return text;
@@ -106,8 +114,13 @@ export class ChannelPackageList implements PackageListSource {
 
   async list(): Promise<unknown> {
     if (this.#release === undefined) throw new Error('read the channel revision before its package list');
-    const packed = await this.#get(new URL('packages.json.br', this.#release), LIST_TIMEOUT_MS, MAX_PACKED_BYTES);
-    const unpacked = await decompress(packed, { maxOutputLength: MAX_UNPACKED_BYTES });
+    const { bytes, decodedBrotli } = await this.#get(
+      new URL('packages.json.br', this.#release),
+      LIST_TIMEOUT_MS,
+      MAX_PACKED_BYTES,
+      MAX_UNPACKED_BYTES,
+    );
+    const unpacked = decodedBrotli ? bytes : await decompress(bytes, { maxOutputLength: MAX_UNPACKED_BYTES });
     return JSON.parse(new TextDecoder().decode(unpacked)) as unknown;
   }
 }

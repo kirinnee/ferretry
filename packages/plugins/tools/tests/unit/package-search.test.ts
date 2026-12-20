@@ -34,6 +34,17 @@ const RAW = {
 };
 
 describe('parsePackageList', () => {
+  test('keeps the live channel shape: jq has more than forty platforms', () => {
+    // Arrange
+    const platforms = [...Array.from({ length: 44 }, (_, index) => `arch${String(index)}-linux`), 'x86_64-linux'];
+    const input = { packages: { jq: { version: '1.8.2', meta: { platforms } } } };
+    // Act
+    const actual = parsePackageList(input);
+    // Assert: rejecting or truncating the systems would hide a real package or a real system match.
+    expect(actual).toEqual([{ attr: 'jq', version: '1.8.2', platforms }]);
+    expect(searchEntries(actual as PackageEntry[], { q: 'jq', system: 'x86_64-linux' }).total).toBe(1);
+  });
+
   test('keeps the fields a person reads and drops what does not check', () => {
     const entries = parsePackageList(RAW);
     expect(entries?.map(entry => entry.attr)).toEqual(['jq', 'jql', 'gojq', 'python3Packages.requests']);

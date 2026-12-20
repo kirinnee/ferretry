@@ -61,6 +61,18 @@ describe('the channel', () => {
     await expect(channel({ 'git-revision': new Error('offline') }).port.pin()).rejects.toThrow('offline');
   });
 
+  test('Fetch already decoded the live channel HTTP Content-Encoding: br; the body is JSON, not brotli again', async () => {
+    // Arrange: Fetch retains the encoding header after decoding the transport body.
+    const list = { packages: { jq: { version: '1' } } };
+    const { port } = channel({
+      'git-revision': new Response(PIN),
+      'packages.json.br': new Response(JSON.stringify(list), { headers: { 'content-encoding': 'br' } }),
+    });
+    // Act / Assert
+    await port.pin();
+    expect(await port.list()).toEqual(list);
+  });
+
   test('the channel must redirect to an official versioned release, with no credentials, query or fragment', async () => {
     for (const response of [
       new Response(PIN),
