@@ -1684,9 +1684,21 @@ Three writes give a task its spec and say yes to it (`daemon/lib/work/spec-servi
   discovery's and the automatic route included, whether or not that spec needs a yes), ONE agenda (`board.autonomy:<topic id>`) with
   words that name no task, so a second task on the same unanswered topic finds the same agenda: "keep going on its own" (`own`) or "ask me every time" (`ask`).
   The committed answer is the proof Asks needs to write the word on the topic (`autonomy`); it is read back through `topicFields`.
-- **A PR speaks for the spec that stands.** One selection (`currentPrs`: a PR linked under the version that stands, a link made
-  before versions were kept reading as version 1) feeds the dependency facts (built, merged, released, `shippedIn`) and the
-  watcher's build-by-merge alike; an older version's PR stays on the task as history and is read nowhere as current evidence.
+- **A PR speaks for the spec that stands.** ONE module (`contract/pr-selection.ts`) chooses a task's PRs: `livePrs` (a PR linked
+  under the version that stands, a link made before versions were kept reading as version 1) feeds every live decision (the dependency
+  facts built, merged, released and `shippedIn`, the watcher's build-by-merge and its nudges and lane moves, the merge gate, the shipping
+  unit, the stack, the sub-task close, the task on the board, the app's live-update filter and the loops round's pass message);
+  `prHistory` is every link, for the record only (polling, dedupe across tasks, storage, the detail page's list). `matchesPrState`
+  is the one PR-state filter the daemon's query and the app's live update both ask, over `livePrs`. A unit test fails when a board
+  daemon, app, cli or contract file reads the raw `links.prs`. An older version's PR stays on the task as history and is read nowhere as
+  current evidence.
+- **A revised spec keeps its branch's open PR (re-association).** Linking a PR that is in the history under an older version (the board
+  action, or the watcher finding it on the task's kept branch) adds a NEW row under the version that stands, beside the old one
+  (`links.prs` allows one row per PR per spec version). Only an OPEN (or not yet polled) PR of the SAME kept branch moves (the PR's
+  `headRefName`, when GitHub has said it, must be the task's branch); a merged or closed one, another branch's, and a task with no
+  branch are refused with the reason, and the watcher only takes up a PR no other task holds. Nothing is carried over: a merge or a green
+  is evidence of the version only when it happens after the row is under it, and a poll refreshes both rows but only the live row
+  nudges or moves the task.
 - **The yes is the gate out of spec**: a stage move to `plans` or `work` is refused (`blocked-by`) until the spec holds a yes. A
   spec that needs none is approved inside its own write and the task moves on at once, with a note that says which rule let it.
   A change of mind whose replacement needs none is approved inside its own write too, never left at spec for nobody.

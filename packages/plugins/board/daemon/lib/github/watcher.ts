@@ -77,7 +77,7 @@ import {
 import { compareArguments, MAX_COMPARES_PER_PR, releaseCandidates, releasedIn, tagContains } from './releases.ts';
 import { createdPrUrls, TRANSCRIPT_EVENTS_SCANNED } from './transcript.ts';
 import { type ProjectRemote, readProjectRemotes, type UnfiledRefiler } from './unfiled.ts';
-import { prHistory } from '../../../contract/pr-selection.ts';
+import { prHistory, reassociation } from '../../../contract/pr-selection.ts';
 
 /** Waits `ms` on the kernel clock; rejects once `signal` aborts. */
 export type WatchSleep = (ms: number, signal: AbortSignal) => Promise<void>;
@@ -217,13 +217,26 @@ export class GitHubWatcher {
     const polls = this.polls(watched, candidates);
     const fresh = this.freshRepositories(watched);
     const { answers, reachable, polled } = await this.poll(polls, nowMs, fresh);
-    const claimed = new Set(tasks.flatMap(task => prHistory(task).map(pr => prKey(pr.repo, pr.number))));
+    // How many tasks hold each PR: one that only THIS task holds, under an older spec version, may be linked again for the spec that stands.
+    const holders = new Map<string, number>();
+    tasks.forEach(task => {
+      for (const key of new Set(prHistory(task).map(pr => prKey(pr.repo, pr.number))))
+        holders.set(key, (holders.get(key) ?? 0) + 1);
+    });
+    const claimed = new Set(holders.keys());
     const budget = { compares: MAX_COMPARES_PER_TICK };
     const written: string[] = [];
     const index = new BoardIndex(tasks, '');
     for (const task of watched) {
       if (this.stopped) break;
-      const update = await this.updateFor(task, candidates.get(task.id) ?? NO_CANDIDATES, answers, claimed, budget);
+      const update = await this.updateFor(
+        task,
+        candidates.get(task.id) ?? NO_CANDIDATES,
+        answers,
+        claimed,
+        holders,
+        budget,
+      );
       if (!this.wouldChange(task, update, index, laneSets)) continue;
       if (await this.record(task, update)) written.push(task.id);
     }
@@ -485,6 +498,7 @@ export class GitHubWatcher {
     candidates: TaskCandidates,
     answers: ReadonlyMap<string, RepositoryAnswer>,
     claimed: Set<string>,
+    holders: ReadonlyMap<string, number>,
     budget: { compares: number },
   ): Promise<PrUpdate> {
     const observed: PrObservation[] = [];
@@ -500,7 +514,12 @@ export class GitHubWatcher {
           pr.observation.state === 'open' ||
           (pr.observation.state === 'merged' &&
             Date.parse(pr.observation.mergedAt ?? '') >= Date.parse(task.createdAt));
-        if (!fresh || claimed.has(key)) continue;
+        // A PR only this task holds, linked under an older spec version, is its own to take up again (the branch is the kept one).
+        const taking =
+          pr.observation.state === 'open' &&
+          holders.get(key) === 1 &&
+          reassociation(task, link => prKey(link.repo, link.number) === key).kind === 'move';
+        if (!fresh || (claimed.has(key) && !taking)) continue;
         claimed.add(key);
         link.push({ url: pr.observation.url, because: candidate.because });
         observed.push(pr.observation);

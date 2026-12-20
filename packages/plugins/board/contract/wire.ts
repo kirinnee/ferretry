@@ -315,7 +315,11 @@ export const CardLinksSchema = z.object({
   prs: z
     .array(PrLinkSchema)
     .max(MAX_BOARD_LINKS_PER_FIELD)
-    .refine(prs => new Set(prs.map(pr => pr.url)).size === prs.length, 'each PR is linked once'),
+    // Once per spec version: a revised spec keeps its branch's open PR, so the history row of the older version stays beside the new one.
+    .refine(
+      prs => new Set(prs.map(pr => `${pr.url}\n${String(pr.specVersion ?? 1)}`)).size === prs.length,
+      'each PR is linked once per spec version',
+    ),
   branch: linkValue.nullable(),
   commits: z.array(linkValue).max(MAX_BOARD_LINKS_PER_FIELD),
   docs: z.array(linkValue).max(MAX_BOARD_LINKS_PER_FIELD),

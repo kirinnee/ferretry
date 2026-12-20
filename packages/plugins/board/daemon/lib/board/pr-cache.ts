@@ -32,11 +32,12 @@ import {
   prUrlParts,
   type ReleasedIn,
   linkedUnder,
+  prCoversSpec,
 } from '../../../contract/index.ts';
 import { lastSentBackMs, mergedBefore } from './lane-facts.ts';
 import { type TaskContext, reconcileFacts, requireStanding, triggerMove, withEvent } from './task-actions.ts';
 import type { PrAlertReason } from './notice-route.ts';
-import { prHistory } from '../../../contract/pr-selection.ts';
+import { prHistory, reassociation } from '../../../contract/pr-selection.ts';
 
 /**
  * How often an unchanged OPEN PR's `polledAt` is rewritten. A poll that learns nothing new does not write the
@@ -257,7 +258,23 @@ export const applyPrUpdate = (task: Task, update: PrUpdate, context: TaskContext
   const ref = formatTaskRef(task);
   let next = task;
   for (const candidate of update.link) {
-    if (prHistory(next).some(pr => samePr(pr.url, candidate.url))) continue;
+    const again = reassociation(next, pr => samePr(pr.url, candidate.url));
+    if (again.kind === 'live') continue;
+    if (again.kind === 'refused') continue;
+    if (again.kind === 'move') {
+      // The kept branch's open PR is linked again for the spec that stands; the older version's row stays as history.
+      next = withEvent(next, { type: 'linked', field: 'pr', value: candidate.url }, context);
+      next = withEvent(
+        next,
+        {
+          type: 'note',
+          text: `PR #${String(again.row.number)} linked again automatically for spec version ${String(next.work?.spec?.version ?? 1)}: ${candidate.because}`,
+        },
+        context,
+      );
+      next = { ...next, links: { ...next.links, prs: [...prHistory(next), again.row] } };
+      continue;
+    }
     const link = unpolled(candidate.url);
     if (link === null) continue;
     next = withEvent(next, { type: 'linked', field: 'pr', value: candidate.url }, context);
@@ -268,8 +285,10 @@ export const applyPrUpdate = (task: Task, update: PrUpdate, context: TaskContext
     );
     next = { ...next, links: { ...next.links, prs: [...prHistory(next), { ...link, ...linkedUnder(next.work) }] } };
   }
-  const changes = prHistory(next).map(pr => nextLink(pr, update, context.now));
-  const prs = changes.map(change => change.link);
+  const allChanges = prHistory(next).map(pr => nextLink(pr, update, context.now));
+  const prs = allChanges.map(change => change.link);
+  // Every row is kept fresh (it is the record), but only the PRs of the spec that stands nudge, trigger and move the task.
+  const changes = allChanges.filter(change => prCoversSpec(change.link, next.work));
   const linksChanged = prs.some((pr, index) => pr !== prHistory(next)[index]);
   if (linksChanged) next = { ...next, links: { ...next.links, prs } };
   const nudges: PrNudge[] = [];

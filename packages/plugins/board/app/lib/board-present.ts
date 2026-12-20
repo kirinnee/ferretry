@@ -11,6 +11,7 @@
  * stale or idle, whatever the daemon derived.
  */
 
+import { livePrs } from '../../contract/pr-selection.ts';
 import { type TaskView, formatTaskRef, type LaneCategory, type PrLink, type WorkBadge } from '../../contract/index.ts';
 import { displayCallsign } from './callsign.ts';
 import { BADGE_TEXT, STAGE_LABEL, WORK_KIND_HINT, WORK_KIND_LABEL } from './board-work-lanes.ts';
@@ -252,7 +253,7 @@ export const taskSegments = (task: TaskView, context: SegmentContext): readonly 
   const test = testSegment(task, context.category);
   if (test !== null) segments.splice(context.category === 'verify' ? 1 : 2, 0, test);
   segments.splice(1, 0, ...worn);
-  const pr = prSegment(task.links.prs);
+  const pr = prSegment(livePrs(task));
   if (pr !== null) segments.push(pr);
   if (task.blockedBy.length > 0) {
     segments.push({

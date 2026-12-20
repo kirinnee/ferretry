@@ -89,7 +89,7 @@ import { holdersOf } from '../work/holds.ts';
 import { laneFromFacts } from './lane-facts.ts';
 import { closedLaneOf, shippedCloseReason, SUB_TASK_SHIPPED_REASON } from './sub-task-close.ts';
 import { taskVisibility, visibilityChosen, visibilityVerdict, withDefaultVisibility } from './visibility.ts';
-import { livePrs, prHistory } from '../../../contract/pr-selection.ts';
+import { livePrs, prHistory, reassociation } from '../../../contract/pr-selection.ts';
 
 /** The facts every rule may consult, gathered by the service before it calls one. */
 export interface TaskContext {
@@ -827,13 +827,30 @@ const link = (
   };
   const { links } = task;
   if (action.pr !== undefined) {
-    if (prHistory(task).some(pr => pr.url === action.pr)) already(action.pr);
+    const same = (pr: PrLink): boolean => pr.url === action.pr;
+    const again = reassociation(task, same);
+    if (again.kind === 'live') already(action.pr);
+    if (again.kind === 'refused')
+      throw new BoardError(
+        'invalid',
+        `${ref} links ${action.pr} under an older spec version and cannot keep it: ${again.reason}`,
+      );
+    // An older version's PR on the kept branch is linked again for the version that stands; the old row stays as history.
+    const row =
+      again.kind === 'move' ? again.row : { ...unpolledPr(action.pr, context.index), ...linkedUnder(task.work) };
+    const logged = withEvent(task, { type: 'linked', field: 'pr', value: action.pr }, context);
     const linked: Task = {
-      ...withEvent(task, { type: 'linked', field: 'pr', value: action.pr }, context),
-      links: {
-        ...links,
-        prs: [...prHistory(task), { ...unpolledPr(action.pr, context.index), ...linkedUnder(task.work) }],
-      },
+      ...(again.kind === 'move'
+        ? withEvent(
+            logged,
+            {
+              type: 'note',
+              text: `PR #${String(row.number)} is linked again for spec version ${String(task.work?.spec?.version ?? 1)}: its kept branch carries the revised spec`,
+            },
+            context,
+          )
+        : logged),
+      links: { ...links, prs: [...prHistory(task), row] },
     };
     return { task: reconcileFacts(linked, context) ?? linked };
   }

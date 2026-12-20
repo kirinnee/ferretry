@@ -19,6 +19,10 @@ import {
 import { BoardIndex } from '../../../daemon/lib/board/index.ts';
 import { mergeGateOf } from '../../../daemon/lib/board/merge-gate.ts';
 import { workTask } from '../../support/work.ts';
+import { BoardQuerySchema, type BoardPrStateFilter } from '../../../contract/index.ts';
+import { passesFilters } from '../../../daemon/lib/board/index.ts';
+import { NO_BOARD_FILTERS, taskMatchesQuery, toServerQuery } from '../../../app/lib/board-model.ts';
+import { boardTask as appTask } from '../app/board-support.ts';
 import { boardTask, lanes, MACHINE, NOW, PROJECT } from './support.ts';
 
 const laneSets: ReadonlyMap<BoardProjectId, LaneSet> = new Map([[PROJECT as BoardProjectId, lanes()]]);
@@ -122,8 +126,57 @@ describe('the merge gate reads only live PRs', () => {
   });
 });
 
-describe('guard: no board daemon file reads the raw link list', () => {
-  const root = join(import.meta.dir, '../../../daemon');
+describe('the daemon and the client read a superseded task’s PRs the same way', () => {
+  const merged = { state: 'merged', mergedAt: NOW, mergeSha: 'a'.repeat(40), specVersion: 1 };
+  const openLink = { state: 'open', specVersion: 2 };
+  const view = (links: Record<string, unknown>[]) =>
+    appTask('F1', {
+      work: { kind: 'make', stage: 'work', spec: { version: 2, bytes: 0 } },
+      links: {
+        prs: links.map((over, index) => ({
+          url: `https://github.com/o/r/pull/${String(index + 1)}`,
+          number: index + 1,
+          repo: 'o/r',
+          state: 'open',
+          draft: false,
+          checks: 'passing',
+          mergedAt: null,
+          mergeSha: null,
+          releasedIn: null,
+          polledAt: NOW,
+          ...over,
+        })),
+        branch: null,
+        commits: [],
+        docs: [],
+      },
+    });
+  const both = (task: ReturnType<typeof view>, filter: BoardPrStateFilter) => ({
+    daemon: passesFilters(BoardQuerySchema.parse({ state: 'all', prState: filter }), {
+      view: task,
+      category: undefined,
+    }),
+    client: taskMatchesQuery(task, null, { ...toServerQuery(NO_BOARD_FILTERS), state: 'all', pr: filter }),
+  });
+
+  it.each(['none', 'draft', 'open', 'ci_red', 'merged', 'released'] as const)(
+    'should agree on %s for a v2 task with only a merged v1 PR, and for one with a live open PR',
+    filter => {
+      const onlyOld = view([merged]);
+      const live = view([merged, openLink]);
+      const a = both(onlyOld, filter);
+      const b = both(live, filter);
+      expect(a.client).toBe(a.daemon);
+      expect(b.client).toBe(b.daemon);
+      // The old PR is history: v2 has none of its own, and nothing merged for it.
+      expect(a.daemon).toBe(filter === 'none');
+      expect(b.daemon).toBe(filter === 'open');
+    },
+  );
+});
+
+describe('guard: no board file reads the raw link list', () => {
+  const root = join(import.meta.dir, '../../..');
   const sources = (dir: string): string[] =>
     readdirSync(dir).flatMap(name => {
       const path = join(dir, name);
@@ -135,9 +188,17 @@ describe('guard: no board daemon file reads the raw link list', () => {
       .filter(line => !/^\s*(\/\/|\*|\/\*)/u.test(line))
       .join('\n');
 
-  it('should find every PR read in a board daemon file going through livePrs or prHistory', () => {
+  const extra = ['plugins/loops/daemon/lib/rounds/adapters.ts', 'plugins/warden/daemon/lib/focus-task.ts'].map(path =>
+    join(root, '../..', path),
+  );
+
+  it('should find every PR read in a board daemon, app, cli or contract file, and the loops and warden readers, going through livePrs or prHistory', () => {
     const raw = /\blinks\??\.prs\b|\{[^}]*\bprs\b[^}]*\}\s*=\s*[\w.]*\blinks\b/u;
-    const offenders = sources(root).filter(path => raw.test(code(readFileSync(path, 'utf8'))));
+    const files = [...['daemon', 'app', 'cli', 'contract'].flatMap(dir => sources(join(root, dir))), ...extra].filter(
+      path => !path.endsWith('contract/pr-selection.ts'),
+    );
+    expect(files.length).toBeGreaterThan(100);
+    const offenders = files.filter(path => raw.test(code(readFileSync(path, 'utf8'))));
     expect(offenders.map(path => path.slice(root.length + 1))).toEqual([]);
   });
 });

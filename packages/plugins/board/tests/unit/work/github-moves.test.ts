@@ -661,3 +661,59 @@ describe('a PR covers the spec version it was linked under', () => {
     });
   });
 });
+
+describe('a revised spec is built by the kept branch’s PR, linked again for it', () => {
+  const URL1 = 'https://github.com/o/r/pull/1';
+  const revised = (): Task => {
+    const base = makeTask({ spec: workSpecOf({ version: 2, markdown: SPEC }) }, [
+      pr({ specVersion: 1, state: 'open', checks: 'pending', mergedAt: null, mergeSha: null }),
+    ]);
+    return { ...base, links: { ...base.links, branch: 'feat/x' } };
+  };
+  const mergedGreen = (link: readonly { url: string; because: string }[]) => ({
+    link,
+    observed: [
+      {
+        url: URL1,
+        state: 'merged' as const,
+        draft: false,
+        checks: 'passing' as const,
+        checksSha: HEAD,
+        mergedAt: NOW,
+        mergeSha: 'a'.repeat(40),
+      },
+    ],
+    releases: [],
+    runningVersion: null,
+  });
+
+  it('should not build v2 from the merge of a PR that was never linked again for it', async () => {
+    const world = workWorld([revised()]);
+
+    await world.board.recordPullRequests('F1' as TaskId, mergedGreen([]));
+
+    const task = world.store.cards.get('F1' as TaskId);
+    should(task?.work?.stage).equal('work');
+    should(task?.links.prs[0]?.state).equal('merged');
+  });
+
+  it('should build v2 once the PR is linked again for it and then merges green (only what happens after counts)', async () => {
+    const world = workWorld([revised()]);
+    const linking = { ...mergedGreen([{ url: URL1, because: "its head branch feat/x is the task's branch" }]) };
+
+    // Linked again while still open: nothing is built yet and the older row's merge is not carried.
+    await world.board.recordPullRequests('F1' as TaskId, {
+      ...linking,
+      observed: [
+        { ...linking.observed[0], state: 'open' as const, checks: 'pending' as const, mergedAt: null, mergeSha: null },
+      ] as never,
+    });
+    const linked = world.store.cards.get('F1' as TaskId);
+    should(linked?.work?.stage).equal('work');
+    should(linked?.links.prs.map(each => each.specVersion)).deepEqual([1, 2]);
+
+    await world.board.recordPullRequests('F1' as TaskId, mergedGreen([]));
+
+    should(world.store.cards.get('F1' as TaskId)?.work?.stage).equal('built');
+  });
+});

@@ -6,6 +6,7 @@ import {
   type TriageRecord,
   type WorkApproval,
   type WorkBlock,
+  livePrs,
   requiredSections,
   triageDepth,
   workSpecOf,
@@ -862,5 +863,64 @@ describe('SpecService: a retried mutation follows up for the version it was made
     should(world.raised.withdrawn.slice(withdrawn.length)).deepEqual([specEntry(F1, 1)]);
     should(paused).deepEqual([]);
     should(stored(world, F1).work?.spec?.version).equal(3);
+  });
+});
+
+describe('a revised spec keeps its branch, so it keeps that branch’s open PR (re-association)', () => {
+  const URL7 = 'https://github.com/o/r/pull/7';
+  const v1Pr = (over: Record<string, unknown> = {}) =>
+    ({
+      url: URL7,
+      number: 7,
+      repo: 'o/r',
+      state: 'open',
+      draft: false,
+      checks: 'passing',
+      mergedAt: null,
+      mergeSha: null,
+      releasedIn: null,
+      polledAt: NOW,
+      specVersion: 1,
+      ...over,
+    }) as never;
+  const kept = (record: TriageRecord, pr: unknown, branch: string | null = 'feature/a') =>
+    atSpec(
+      record,
+      { links: { prs: [pr as never], branch, commits: [], docs: [] } },
+      { stage: 'work', spec: stored1(spec(record), 1, { via: 'owner', at: NOW, by: 'owner' }) },
+    );
+
+  it('should link the open PR of the kept branch again for v2, keep the v1 row as history, and refuse a second link', async () => {
+    const record = triage();
+    const world = workWorld([kept(record, v1Pr())]);
+    await world.spec.supersede(F1, { words: 'bigger' }, OWNER);
+    should(livePrs(stored(world, F1))).have.length(0);
+
+    const answer = await world.board.act(F1, { action: 'link', pr: URL7 }, OWNER);
+
+    const task = stored(world, F1);
+    should(task.links.prs.map(pr => pr.specVersion)).deepEqual([1, 2]);
+    should(livePrs(task).map(pr => pr.number)).deepEqual([7]);
+    should(answer.card.links.prs).have.length(2);
+    should(task.history.filter(event => event.type === 'linked').length).equal(1);
+    should(task.history.at(-1)).containEql({ type: 'note' });
+    should((await refusal(world.board.act(F1, { action: 'link', pr: URL7 }, OWNER))).message).match(/already links/u);
+  });
+
+  it('should refuse a PR that merged, one opened from another branch, and a task with no kept branch, saying why', async () => {
+    const record = triage();
+    const supersede = async (task: Task) => {
+      const world = workWorld([task]);
+      await world.spec.supersede(F1, { words: 'bigger' }, OWNER);
+      return world;
+    };
+    const merged = await supersede(kept(record, v1Pr({ state: 'merged', mergedAt: NOW, mergeSha: 'a'.repeat(40) })));
+    const other = await supersede(kept(record, v1Pr({ headRefName: 'feature/other' })));
+    const none = await supersede(kept(record, v1Pr(), null));
+
+    should((await refusal(merged.board.act(F1, { action: 'link', pr: URL7 }, OWNER))).message).match(/is merged/u);
+    should((await refusal(other.board.act(F1, { action: 'link', pr: URL7 }, OWNER))).message).match(/feature\/other/u);
+    should((await refusal(none.board.act(F1, { action: 'link', pr: URL7 }, OWNER))).message).match(/no branch/u);
+    for (const world of [merged, other, none]) should(livePrs(stored(world, F1))).have.length(0);
   });
 });
