@@ -271,7 +271,8 @@ import {
 } from './state.ts';
 import { scannedAfter, sweptField } from './scanned.ts';
 import { changedFields, type WardenSaveOptions } from './save-options.ts';
-import { DEFAULT_TICK_SECONDS } from './sus.ts';
+import { secondLook } from './second-look.ts';
+import { DEFAULT_TICK_SECONDS, type HostLoad, loadFactor } from './sus.ts';
 import { instantMs } from './time.ts';
 import {
   effectiveLayers,
@@ -325,6 +326,8 @@ interface WardenFleetReader {
   monitorStalled?(): boolean;
   /** Where the reflex stands with one ferret (`WardenLivenessMonitor.ladderStep`), for the status route. Absent: no step is said. */
   ladderStep?(sessionId: string): LadderLook | undefined;
+  /** The host's load now, for the load-aware sus thresholds. Absent: the host is not loaded. */
+  hostLoad?(): HostLoad | undefined;
 }
 
 export interface WardenSpawnRequest {
@@ -1271,7 +1274,12 @@ export class WardenSweepService {
     const at = new Date(nowMs).toISOString();
 
     const scannable = fleet.filter(session => isWardenScannableStatus(session.state.status));
-    const raw = detectAnomalies(scannable, nowMs, wardenDetectOptions(config), fleet);
+    const raw = detectAnomalies(
+      scannable,
+      nowMs,
+      { ...wardenDetectOptions(config), loadFactor: loadFactor(this.ports.fleet.hostLoad?.()) },
+      fleet,
+    );
     const unwatched = !this.settings.supervisesMonitors
       ? 'unsupervised'
       : this.ports.fleet.monitorStalled?.() === true
@@ -3516,7 +3524,7 @@ export class WardenSweepService {
    * first, outside; retire second.
    */
   private async reconcileEscalations(
-    anomalies: readonly WardenAnomaly[],
+    flagged: readonly WardenAnomaly[],
     fleet: readonly WardenFleetSession[],
     sweep: {
       readonly config: WardenConfig;
@@ -3528,7 +3536,13 @@ export class WardenSweepService {
       readonly spawned: readonly string[];
     },
   ): Promise<void> {
+    // THE SECOND LOOK: a stuck flag is told to the owner only when the sweep before saw it too (`second-look.ts`).
+    const looked = secondLook(flagged, sweep.state.susSeen);
+    const anomalies = looked.confirmed;
     const verdicts = await this.ports.verdicts.recent();
+    // What this sweep saw is remembered whether or not the reports could be read: a sighting stands on its own.
+    if (JSON.stringify(looked.seen) !== JSON.stringify(sweep.state.susSeen ?? []))
+      await this.ports.state.write({ ...sweep.state, susSeen: looked.seen });
     if (verdicts === undefined) {
       // Blind, and said out loud. Reconciling from a partial verdict list would
       // clear live escalations on the strength of reports nobody could read.
@@ -3660,8 +3674,9 @@ export class WardenSweepService {
         change: write,
       });
     }
-    if (state !== sweep.state || JSON.stringify(notified) !== JSON.stringify(sweep.state.notified ?? {}))
-      await this.ports.state.write({ ...state, notified });
+    const seenChanged = JSON.stringify(looked.seen) !== JSON.stringify(sweep.state.susSeen ?? []);
+    if (state !== sweep.state || seenChanged || JSON.stringify(notified) !== JSON.stringify(sweep.state.notified ?? {}))
+      await this.ports.state.write({ ...state, notified, susSeen: looked.seen });
   }
 
   // ─── accounts ───────────────────────────────────────────────────────────────
