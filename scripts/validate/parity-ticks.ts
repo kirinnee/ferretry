@@ -436,7 +436,10 @@ export function statusProofFindings(
 }
 
 const trackedTests = (root: string): string[] =>
-  execFileSync('git', ['-C', root, 'ls-files', '--', '*.test.ts', '*.test.tsx'], { encoding: 'utf8' })
+  execFileSync('git', ['-C', root, 'ls-files', '--', '*.test.ts', '*.test.tsx'], {
+    encoding: 'utf8',
+    maxBuffer: 256 * 1024 * 1024,
+  })
     .split('\n')
     .filter(file => file !== '');
 

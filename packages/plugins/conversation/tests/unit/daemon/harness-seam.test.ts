@@ -1112,16 +1112,17 @@ describe('a send has no target rule: no caller reaches Ferrets, and a ferret is 
     },
   );
 
-  test('D2 #19 a Warden send to a stopped ferret revives it rather than typing at a pane; a relaunch that carries nothing types nothing and its record is taken back', async () => {
+  test('D2 #19 a Warden send to a stopped ferret is refused and never revives it, and never types at a pane (a stop stays stopped)', async () => {
     const ferrets = new HarnessFerrets();
     const { host, api } = await conversation(ferrets, OPEN, { state: 'stopped' });
 
     const sent = await api().send(F1, { kind: 'warden' }, { message: 'are you stuck?', sendId: 's-w' });
 
-    // The fake Ferrets relaunches without typing a pointer, so nothing was carried: refused, nothing typed.
-    expect(sent.ok).toBe(false);
+    // Only the owner's own new send (or `fy resume`) starts a stopped ferret: the Warden's is returned, nothing is typed.
+    expect(sent).toMatchObject({ ok: false, error: { code: 'send_refused' } });
+    expect(JSON.stringify(sent)).toContain('never revives it');
+    expect(ferrets.resumes).toEqual([]);
     expect(deliveredWithHold(ferrets)).toEqual([]);
-    expect(ferrets.resumes).toEqual([{ ferret: F1, message: 'are you stuck?' }]);
     expect(await live(api)).toEqual([]);
     await host.stop();
   });
@@ -1169,7 +1170,9 @@ describe('a send has no target rule: no caller reaches Ferrets, and a ferret is 
       expect(before.unaccountedReason).toBeUndefined();
       expect(sendBadge(before as never).label).toBe('held');
 
-      const revived = await api().send(F1, { kind: 'warden' }, { message: 'new revive message', sendId: 'new-revive' });
+      // The revive comes from the one allowed path: the owner's own new send to the stopped ferret. (A Warden send
+      // never starts a stopped ferret.)
+      const revived = await api().send(F1, { kind: 'owner' }, { message: 'new revive message', sendId: 'new-revive' });
 
       // The revive really happened and carried only the NEW message...
       expect(revived.ok).toBe(true);
