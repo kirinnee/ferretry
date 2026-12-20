@@ -67,7 +67,7 @@ test.skipIf(process.platform !== 'linux')(
       if (launch === 'login-move') break;
       await runner.stop(handle, 'now', ferret);
       runner = adopted;
-      const next = launch === 'initial' ? await runner.resume(spec) : await runner.start(spec);
+      const next = launch === 'initial' ? await runner.resume(spec, 'invented-conversation') : await runner.start(spec);
       if (!next.ok) throw new Error('the replacement process did not start');
       handle = next.value.handle;
     }
