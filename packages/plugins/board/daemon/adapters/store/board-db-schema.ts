@@ -38,6 +38,13 @@ export const SNOOZED_FILTER_SQL = `${SNOOZED_UNTIL_SQL} IS NOT NULL AND visibili
 /** The cards `tasks_dropped` holds: public, live, dropped. A dropped card reads as Done wherever it is stored (written once; the read repeats it). */
 export const DROPPED_FILTER_SQL = "visibility = 'public' AND archived_at IS NULL AND dropped = 1";
 
+/**
+ * The ask id inside a task's `topic` key (`<ferret>/<ask id>`): the text after the LAST `/`. Ask ids are unique on a machine, so the
+ * id alone names the topic whichever ferret wrote it. Frozen text like any statement of the schema; the read in `topic-activity.ts`
+ * repeats it so SQLite can prove the index serves it.
+ */
+export const TOPIC_ASK_SQL = "replace(topic, rtrim(topic, replace(topic, '/', '')), '')";
+
 export const BOARD_DB_SCHEMA: readonly string[] = [
   `CREATE TABLE tasks (
      id TEXT PRIMARY KEY, idk TEXT NOT NULL, project TEXT NOT NULL, category TEXT, lane TEXT NOT NULL,
@@ -113,4 +120,11 @@ export const BOARD_DB_SCHEMA: readonly string[] = [
   // tasks, with every column `closedCount` filters on, so no row is fetched (measured at 1.1M rows: 650 ms without it).
   `CREATE INDEX tasks_closed_count ON tasks (project, visibility, owner, assignee, category, dropped, archived_at)
      WHERE category = 'closed' AND dropped = 0 AND archived_at IS NULL`,
+  // Asks' topic pruning (appended): the tasks that name a topic, found by the ask id alone (the ferret in the key is whoever wrote it).
+  `CREATE INDEX tasks_topic_ask ON tasks (${TOPIC_ASK_SQL}) WHERE topic IS NOT NULL`,
+  // The project-wide history (E20b, appended): the STRUCTURAL events of every task, newest first by (at, task, seq), so a page is one
+  // index walk from the cursor and never a sort. The bulk pile of notes is not in it.
+  'CREATE INDEX card_events_at ON card_events (at DESC, card_id DESC, seq DESC) WHERE bulk = 0',
+  // Work wiring E3' (appended): every spec VERSION, kept as written (one row per task and version, never updated): `work_specs` holds only the version that stands, and a change of mind needs the old ones.
+  'CREATE TABLE work_spec_versions (task_id TEXT NOT NULL, version INTEGER NOT NULL, markdown TEXT NOT NULL, at TEXT NOT NULL, PRIMARY KEY (task_id, version)) WITHOUT ROWID',
 ];

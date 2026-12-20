@@ -6,6 +6,7 @@
 import type { AppComponent, PanelProps, PluginClient, ScreenProps, SettingsProps } from '@ferretry/kernel/manifest';
 import { AgendaFleet, fleetIn } from '../lib/agenda-fleet.ts';
 import { createAgendaAskScreen } from './agenda-ask-screen.tsx';
+import { createAgendaTopicScreen } from './agenda-topic-screen.tsx';
 import { createAgendaLinePanel } from './agenda-line-panel.tsx';
 import { createAgendaModePanel } from './agenda-mode-panel.tsx';
 import { createAgendaPanel } from './agenda-panel.tsx';
@@ -14,7 +15,11 @@ import { createAgendaSettings } from './agenda-settings.tsx';
 import { NotificationMutePanel } from './notification-mute-panel.tsx';
 
 export interface AgendaSurfaces {
-  readonly screens: { readonly agenda: AppComponent<ScreenProps>; readonly 'agenda-ask': AppComponent<ScreenProps> };
+  readonly screens: {
+    readonly agenda: AppComponent<ScreenProps>;
+    readonly 'agenda-ask': AppComponent<ScreenProps>;
+    readonly 'agenda-topic': AppComponent<ScreenProps>;
+  };
   readonly panels: {
     readonly 'ferret-agenda': AppComponent<PanelProps>;
     readonly 'ferret-agenda-line': AppComponent<PanelProps>;
@@ -31,7 +36,11 @@ export const createSurfaces = (client: PluginClient, holder?: object): AgendaSur
   const fleet = holder === undefined ? new AgendaFleet() : fleetIn(holder);
   const runtime = fleet.runtimeOf(client);
   return {
-    screens: { agenda: createAgendaScreen(runtime, fleet), 'agenda-ask': createAgendaAskScreen(runtime, fleet) },
+    screens: {
+      agenda: createAgendaScreen(runtime, fleet),
+      'agenda-ask': createAgendaAskScreen(runtime, fleet),
+      'agenda-topic': createAgendaTopicScreen(runtime),
+    },
     panels: {
       'ferret-agenda': createAgendaPanel(runtime),
       'ferret-agenda-line': createAgendaLinePanel(runtime),

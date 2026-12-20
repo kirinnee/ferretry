@@ -18,7 +18,7 @@ import {
   type TriageFacts,
 } from '../../../daemon/lib/work/stage-rules.ts';
 import { boardTask } from '../../support/board.ts';
-import { workTask } from '../../support/work.ts';
+import { APPROVED_SPEC, workTask } from '../../support/work.ts';
 import { clarity, triage } from './fixtures.ts';
 
 const NOW = '2026-12-16T12:00:00.000Z';
@@ -37,7 +37,9 @@ const partly = (overrides: Partial<TriageRecord> = {}): TriageRecord =>
 const triaged = (record: TriageRecord, stage: CardStage, work: Partial<WorkBlock> = {}): Task => {
   const decided = triagedWork(boardTask(), record, FREE);
   if (!decided.ok) throw new Error(decided.error.message);
-  return boardTask({ work: { ...decided.value.work, stage, ...work } });
+  return boardTask({
+    work: { ...decided.value.work, stage, ...(stage === 'spec' ? { spec: APPROVED_SPEC } : {}), ...work },
+  });
 };
 
 const staged = (
@@ -816,5 +818,58 @@ describe('triageChildOf', () => {
     should(triageChildOf(task, 'scoping-with-owner')?.brief).containEql('Inquiry: scoping');
     should(triageChildOf(task, 'spec')).equal(null);
     should(triageChildOf(task, 'discovery')).equal(null);
+  });
+});
+
+describe('stagedWork: the yes is the gate out of spec (E3p)', () => {
+  it('should refuse to leave spec for work or plans without an approved spec, and say what to do', () => {
+    // Arrange
+    const unapproved = triaged(triage(), 'spec', { spec: undefined });
+    const waiting = triaged(triage(), 'spec', { spec: { version: 1, bytes: 0 } });
+
+    // Act
+    const none = staged(unapproved, 'work');
+    const summary = staged(waiting, 'work');
+
+    // Assert
+    should(!none.ok && none.error.code).equal('blocked-by');
+    should(!none.ok && none.error.message).containEql('fy task approve');
+    should(!summary.ok && summary.error.message).containEql('no approved spec');
+  });
+
+  it('should leave spec once the spec holds a yes, and go to plans when its text splits', () => {
+    // Arrange
+    const approved = triaged(triage(), 'spec');
+    const splitting = triaged(triage(), 'spec', {
+      spec: { ...APPROVED_SPEC, markdown: '## Plans\n\n- a\n- b\n', bytes: 17 },
+    });
+
+    // Act
+    const work = staged(approved, 'work');
+    const wrong = staged(splitting, 'work');
+    const plans = staged(splitting, 'plans');
+
+    // Assert
+    should(work.ok && work.value.to).equal('work');
+    should(!wrong.ok && wrong.error.message).containEql('plans-required');
+    should(plans.ok && plans.value.to).equal('plans');
+  });
+
+  it('should read a proof check from the stored spec text: a built make task then goes to proven', () => {
+    // Arrange
+    const proving = triaged(triage(), 'built', {
+      spec: { ...APPROVED_SPEC, markdown: '## Proven check\n\nrun the chaos suite\n', bytes: 38 },
+    });
+    const plain = triaged(triage(), 'built', { spec: APPROVED_SPEC });
+
+    // Act
+    const direct = staged(proving, 'done');
+    const proven = staged(proving, 'proven');
+    const none = staged(plain, 'proven');
+
+    // Assert
+    should(!direct.ok && direct.error.message).containEql('proof-required');
+    should(proven.ok && proven.value.to).equal('proven');
+    should(!none.ok && none.error.message).containEql('no-proof-check');
   });
 });

@@ -134,7 +134,7 @@ describe('what is watched', () => {
 
   it('should key repositories and PRs without case', () => {
     should(repoKey('KirinNee/Ferretry')).equal('kirinnee/ferretry');
-    should(prKey('KirinNee/Ferretry', 7)).equal('kirinnee/ferretry#7');
+    should(prKey('KirinNee/Ferretry', 7)).equal('github.com/kirinnee/ferretry#7');
   });
 });
 
@@ -191,5 +191,28 @@ describe('refileTargets', () => {
     should(unfiledOnPurpose(refiledToUnfiled({ kind: 'daemon' }))).be.false();
     should(refileTargets([refiledToUnfiled({ kind: 'daemon' })], laneSets, owners)).have.length(1);
     should(isRefilable(unfiled(), laneSets)).be.true();
+  });
+});
+
+describe('refileTargets: the PRs of the spec that stands decide the project', () => {
+  const owners = new Map([
+    ['kirinnee/ferretry', { id: PROJECT, name: 'Ferretry' }],
+    ['o/old', { id: 'old-project' as typeof PROJECT, name: 'Old' }],
+  ]);
+  const revised = (prs: PrLink[]) =>
+    boardTask({
+      projectId: UNFILED_PROJECT_ID,
+      laneId: 'doing',
+      createdAt: NOW,
+      work: { kind: 'make', stage: 'work', spec: { version: 2, bytes: 0 } },
+      links: { prs, branch: null, commits: [], docs: [] },
+    });
+
+  it('should choose the current PR’s project over an older version’s, and none when only older PRs are linked', () => {
+    const older = pr({ repo: 'o/old', number: 7, url: 'https://github.com/o/old/pull/7', specVersion: 1 });
+    const current = pr({ specVersion: 2 });
+
+    should(refileTargets([revised([older, current])], laneSets, owners)[0]?.projectId).equal(PROJECT);
+    should(refileTargets([revised([older])], laneSets, owners)).deepEqual([]);
   });
 });

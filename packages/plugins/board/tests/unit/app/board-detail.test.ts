@@ -242,6 +242,25 @@ describe('history', () => {
     });
   });
 
+  it('says a spec written, a spec approved (by whom) and a change of mind', () => {
+    expect(rowOf('spec-written', { version: 2, bytes: 10, approver: 'owner' })).toMatchObject({
+      text: 'wrote spec version 2',
+      detail: 'owner approves',
+    });
+    expect(rowOf('spec-written', { version: 1, bytes: 10, approver: 'none' })).toMatchObject({
+      detail: 'needs no yes',
+    });
+    expect(rowOf('spec-approved', { version: 2, via: 'owner' })).toMatchObject({
+      text: 'approved spec version 2',
+      detail: 'by the owner',
+    });
+    expect(rowOf('spec-approved', { version: 1, via: 'none' })).toMatchObject({ detail: 'needed no yes' });
+    expect(rowOf('superseded', { fromVersion: 2, toVersion: 3, words: 'sqlite' })).toMatchObject({
+      text: 'replaced spec version 2 with version 3',
+      detail: 'sqlite',
+    });
+  });
+
   it('says a re-parent, from top level, between cards and back to top level', () => {
     const a = { id: 'F1' };
     const b = { id: 'F2' };

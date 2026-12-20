@@ -11,6 +11,10 @@
 export const SESSION_AGENDA_ACT = 'POST /v1/ferrets/:ferretId/agenda';
 /** `POST` one owner act on the machine's own ask. */
 export const MACHINE_AGENDA_ACT = 'POST /v1/machine/agenda';
+/** One E7a agenda object (Asks' own route): its words, its rounds and the current action. */
+export const AGENDA_ONE = 'GET /v1/agendas/:id';
+/** The owner's reply to the current round of an E7a agenda, under the etag its read returned. */
+export const AGENDA_ANSWER = 'POST /v1/agendas/:id/answer';
 /** Dismiss the agent ferrets' backlog. */
 export const AGENDA_CLEAR_AGENTS = 'POST /v1/agenda/clear-agents';
 /** One ferret's Agenda mode switch. */
@@ -19,3 +23,18 @@ export const AGENDA_MODE = 'PATCH /v1/ferrets/:ferretId/agenda-mode';
 export const PUSH_SEEN = 'POST /v1/push/seen';
 /** The ferrets of this machine (Ferrets', a need of Agenda). */
 export const FERRETS_LIST = 'GET /v1/ferrets';
+
+/** One topic with the agendas on it, open ones first (Asks'). */
+export const TOPIC_ONE = 'GET /v1/topics/:id';
+/** The machine's security log (Gate's): the Log place shows its latest records. */
+export const AUDIT_LIST = 'GET /v1/audit';
+/** One search over every task and agenda item (Conversation's; the index is Asks' and Board's own). */
+export const WORK_SEARCH = 'GET /v1/search';
+
+/** The version a topic's last whole write replaced (Asks'): what the "What changed" control compares the topic with. */
+export const TOPIC_PREVIOUS = 'GET /v1/topics/:id/previous';
+/** The version an agenda's last whole write replaced (Asks'). */
+export const AGENDA_PREVIOUS = 'GET /v1/agendas/:id/previous';
+
+/** What happened to tasks across a project, or one topic's tasks, newest first (Board's): the Log's task history. */
+export const BOARD_HISTORY = 'GET /v1/board/history';
