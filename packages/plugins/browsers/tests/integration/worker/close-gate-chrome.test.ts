@@ -388,7 +388,7 @@ test('after a worker restart withholds capture, Chrome’s own blank startup tab
       }),
   });
   try {
-    await withBrowser(async ({ service, crashWorker, workersStarted, chromeAlive, driver, expireIdle }) => {
+    await withBrowser(async ({ service, crashWorker, workersStarted, chromeAlive, driver }) => {
       const app = await service.openPage('agent', 'app', { url: site.url.href });
       const startup = (await driver().location()).pages.filter(page => page.id !== app.id);
       expect(startup.map(page => page.url)).toEqual(['about:blank']);
@@ -412,7 +412,6 @@ test('after a worker restart withholds capture, Chrome’s own blank startup tab
 
       screen.detach();
       await service.endSession('agent');
-      await expireIdle();
 
       await waitFor(() => service.overview().state === 'stopped', 'the browser only a ferret used to be reclaimed');
       expect(chromeAlive()).toBe(false);
