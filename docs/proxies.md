@@ -180,29 +180,40 @@ ignores the variables still exits through the proxy.
 
 ## Worker machines
 
-A worker (a home machine that dialled in, [remotes.md](remotes.md)) that **offers `proxy`** (`fyw run --offer browser,proxy`) follows the machine switch too:
-while `machine.via` names a proxy, the daemon holds one `proxy` channel open to it, and the worker sends the **browser profiles it runs** through that
-proxy. It covers browser profiles only, on Linux and on a Mac alike: **no network-level rule is installed there** (that is the parked step above, and
-it stays the owner's to agree). A worker that does not offer `proxy` is not touched.
+A worker (a home machine that dialled in, [remotes.md](remotes.md)) that **offers `proxy`** (`fyw run --offer browser,proxy`) receives an explicit
+policy on its current link. It covers browser profiles only, on Linux and Mac alike: **no network-level rule is installed there**.
+The machine switch alone sends a sign-in to **nobody**. `machine.approvedWorkers` in `proxies.yaml` is an explicit list of worker **device ids**;
+an absent or empty list approves nobody, and a worker registered later is never approved automatically.
 
-| What happens                                    | On the worker                                                                                          |
-| ----------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| switch on, an identity with no proxy of its own | its browser starts with the machine's proxy (and its sign-in, answered by the browser program's relay) |
-| an identity with its own proxy                  | left as it is: the identity's own choice is the more specific one                                      |
-| the proxy does not answer, `onDown: stop`       | the launch is refused with a sentence naming the proxy; nothing starts and nothing goes direct         |
-| the proxy does not answer, `onDown: direct`     | the browser starts direct (a loosening, so held for the owner as above)                                |
-| the daemon cannot hand the proxy over           | pushed as `blocked`: every such launch is refused with the reason (a missing secret, no audit record)  |
-| switch off, or the link drops                   | the channel closes and the worker holds nothing                                                        |
+**Settings › Proxies › Machine proxy › Approved workers** lists workers by name and device id. Approving one permits a copy of the machine proxy's
+sign-in in that worker's memory for its browsers. Adding an id is a loosening, held for the owner's existing config-confirmation passkey act, exactly
+as placing a browser identity on a worker is. Removing approval applies at once, including beside another held edit: the removal route patches both
+the accepted and held versions without approving the held loosening.
 
-The daemon pushes when a worker links and when `proxies.yaml` moves, a new switch **before** the old channel is closed. It does not watch the
-secret store: a secret set after a `blocked` push is picked up at the next edit of the file or the worker's next link. A worker that refuses the
-channel is logged and keeps the switch it had.
+| What happens                                                       | On the worker                                                                                              |
+| ------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------- |
+| no policy on this link, failed audit or failed push                | an inherited browser is refused, with instructions to reconnect or retry the proxy settings                |
+| explicit `off` policy                                              | an inherited browser may start direct                                                                      |
+| `configured`, approved worker                                      | the browser uses a generation-bound loopback relay; it never starts permanently direct because of a probe  |
+| switch on, worker not approved                                     | `not-approved`: refused with the worker's name and instructions to approve it                              |
+| missing proxy, missing secret or missing audit                     | `blocked`, under either `onDown` setting; failure to deliver a policy never permits direct traffic         |
+| an identity's own proxy or explicit `direct`                       | independent of machine-policy inheritance                                                                  |
+| proxy connection or authentication failure, `onDown: stop`         | that connection is refused; nothing goes direct                                                            |
+| proxy connection or authentication failure, `onDown: direct`       | that connection may go direct; the next one tries the proxy again, so recovery resumes proxy use           |
+| destination refusal from a working proxy                           | passed through as a refusal, never bypassed, under either setting                                          |
+| generation replaced, approval lost, channel closed or link dropped | pending inherited launches are cancelled; dependent browser channels and relays close and drop the sign-in |
+
+The daemon pushes when a worker links and when `proxies.yaml` moves. A replacement retires the previous generation on the worker; a failed push
+closes the previous channel too. Every reconnect starts without a policy, so old state never authorizes the replacement link. The daemon does not
+watch the secret store: a newly stored secret is picked up at the next file edit or link.
 
 **The sign-in is a copy of a secret on another machine**, so it follows the browser identity's rule ([secrets.md](secrets.md)): only to a worker named by
-its **device id**, inside the end-to-end encrypted session, after `proxies.worker-switch.sent` (the worker's device id, no value) is written; if it cannot be
-written nothing is sent. The worker keeps it **in memory only** (never a file, argument, environment variable or log line) and it dies with the channel.
+its **approved device id**, inside the end-to-end encrypted session, after `proxies.worker-switch.sent` (proxy name and worker device id, no value)
+is written. Approval and switch revision are checked again after the audit and synchronously before the send. If recording or revalidation fails,
+nothing is sent. The worker keeps it **in memory only** (never a file, argument, environment variable or log line).
 
-The command is `WorkerSwitchSchema` (`contract/worker.ts`): its `scope` list holds only `browsers` in v1, so network-level enforcement, when the owner
+The command is `WorkerSwitchSchema` (`contract/worker.ts`), wire version 2, with `off | configured | blocked | not-approved` and a generation.
+The host forwarder and worker relay share `proxyFailureDecision` for connection-level fallback. The `scope` list holds only `browsers`, so network-level enforcement, when the owner
 agrees to it, is one more word and no redo. A worker's browsers use the one machine switch of `proxies.yaml`; a switch per worker is not built.
 
 ## Secret names: the prefix

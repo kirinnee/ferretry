@@ -12,9 +12,6 @@ import { type WorkerSwitch, WorkerSwitchSchema } from '@ferretry/plugin-proxies/
  * A switch the daemon sent as `blocked` (it wants the proxy used and could not hand it over) stops every such launch with its sentence.
  */
 
-/** Whether something answers on that address now. It never throws: no answer is `false`. */
-export type ProxyProbe = (host: string, port: number) => Promise<boolean>;
-
 export type SwitchAccepted =
   | { readonly ok: true; readonly release: () => void }
   | { readonly ok: false; readonly sentence: string };
@@ -34,23 +31,9 @@ export interface ProxySwitchPort {
   ): Promise<{ readonly launch: string; readonly generation?: number } | { readonly refused: string }>;
 }
 
-const DEFAULT_PORTS = { http: 80, socks5: 1080 } as const;
-
-/** Where a proxy listens, from an address the contract already accepted. */
-function endpoint(url: string): { readonly host: string; readonly port: number } {
-  const parsed = new URL(url);
-  const scheme = parsed.protocol === 'socks5:' ? 'socks5' : 'http';
-  return {
-    host: parsed.hostname.replace(/^\[(.*)\]$/u, '$1'),
-    port: parsed.port === '' ? DEFAULT_PORTS[scheme] : Number(parsed.port),
-  };
-}
-
 export class ProxySwitch implements ProxySwitchPort {
   #held: { switch: WorkerSwitch | undefined } | undefined;
   readonly #listeners = new Set<(generation: number) => void>();
-
-  constructor(private readonly probe: ProxyProbe) {}
 
   reset(): void {
     const generation = this.#held?.switch?.generation;
@@ -93,8 +76,7 @@ export class ProxySwitch implements ProxySwitchPort {
     launch: string,
     bind?: (generation: number) => void,
   ): Promise<{ readonly launch: string; readonly generation?: number } | { readonly refused: string }> {
-    const mine = this.#held;
-    const held = mine?.switch;
+    const held = this.#held?.switch;
     let body: unknown;
     try {
       body = JSON.parse(launch);
@@ -115,19 +97,6 @@ export class ProxySwitch implements ProxySwitchPort {
     if ('blocked' in held) return { refused: held.blocked };
     bind?.(held.generation);
     if (held.state === 'off') return { launch, generation: held.generation };
-    const { host, port } = endpoint(held.url);
-    const up = await this.probe(host, port);
-    if (this.#held !== mine)
-      return {
-        refused: 'The machine proxy policy changed while this browser was starting. Retry it with the current policy.',
-      };
-    if (!up) {
-      return held.onDown === 'direct'
-        ? { launch, generation: held.generation }
-        : {
-            refused: `The proxy "${held.name}" is not answering, so this machine's browser did not start. Bring the proxy back, or set onDown: direct in proxies.yaml.`,
-          };
-    }
     const proxy = {
       url: held.url,
       bypass: [],

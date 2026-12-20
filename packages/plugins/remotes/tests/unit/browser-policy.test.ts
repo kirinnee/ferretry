@@ -18,8 +18,8 @@ const ON = {
 const flush = async () => {
   for (let n = 0; n < 15; n += 1) await Promise.resolve();
 };
-function rig(probe: () => Promise<boolean> = async () => true) {
-  const proxy = new ProxySwitch(probe);
+function rig() {
+  const proxy = new ProxySwitch();
   const [near, far] = pipePair();
   const children: { written: string[]; signals: string[] }[] = [];
   serveBrowserChannels(
@@ -92,13 +92,11 @@ for (const trigger of ['changed', 'closed', 'not-approved', 'link-dropped'] as c
     w.host.close();
   });
 
-test('retiring a generation cancels a pending launch before its probe returns', async () => {
-  const probe = Promise.withResolvers<boolean>();
-  const w = rig(async () => await probe.promise);
+test('retiring a generation cancels a pending launch before the driver starts its program', async () => {
+  const w = rig();
   w.open(1, 'proxy', JSON.stringify(ON));
   w.open(2, 'browser', LAUNCH);
   w.host.send({ t: 'close', ch: 1 });
-  probe.resolve(true);
   await flush();
   expect(w.children).toEqual([]);
   expect(w.heard).toContainEqual({ t: 'refused', ch: 2, sentence: expect.stringContaining('policy ended') });
@@ -106,7 +104,7 @@ test('retiring a generation cancels a pending launch before its probe returns', 
 });
 
 test('a newly served link cannot inherit the previous link’s explicit off state', async () => {
-  const proxy = new ProxySwitch(async () => true);
+  const proxy = new ProxySwitch();
   proxy.accept(JSON.stringify({ v: 2, state: 'off', generation: 1, scope: ['browsers'] }));
   const [near, far] = pipePair();
   serveBrowserChannels(

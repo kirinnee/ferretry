@@ -28,7 +28,7 @@ const until = async (done: () => boolean, pump: () => Promise<void>): Promise<vo
   }
 };
 
-async function world(up = true) {
+async function world() {
   const m = await machine(['browser', 'proxy']);
   const far = await m.dial();
   const launches: string[] = [];
@@ -43,7 +43,7 @@ async function world(up = true) {
       }),
       after: () => () => undefined,
       say: () => undefined,
-      proxy: new ProxySwitch(async () => up),
+      proxy: new ProxySwitch(),
     },
     far.pipe,
   );
@@ -113,14 +113,11 @@ describe('the machine proxy switch on a worker, over a real link', () => {
     w.m.layer.close();
   });
 
-  test('a proxy that is down refuses the browser in its own words and starts nothing', async () => {
-    const w = await world(false);
+  test('configured policy binds the browser to its connection-level relay without a launch-time network probe', async () => {
+    const w = await world();
     await w.open('proxy', SWITCH);
-    expect(await w.open('browser', LAUNCH)).toMatchObject({
-      ok: false,
-      sentence: expect.stringContaining('"us1" is not answering'),
-    });
-    expect(w.launches).toEqual([]);
+    expect((await w.open('browser', LAUNCH))?.ok).toBe(true);
+    expect(JSON.parse(w.launches[0]!).proxy.machine).toEqual({ generation: 1, onDown: 'stop' });
     w.m.layer.close();
   });
 

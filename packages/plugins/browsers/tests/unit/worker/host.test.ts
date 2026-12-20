@@ -178,6 +178,17 @@ describe('the browser host on a worker machine', () => {
     expect(w.workers[0]?.child.signals).toContain('SIGTERM');
   });
 
+  test('an inherited proxy without credentials still uses the policy relay, so connection-level fallback can recover', async () => {
+    const w = world();
+    const host = await startHost(
+      w.ports,
+      go({ proxy: { url: 'http://proxy.example:8080', bypass: [], machine: { generation: 9, onDown: 'direct' } } }),
+    );
+    expect(w.started[0]?.args.join(' ')).toMatch(/--proxy-server=http:\/\/127\.0\.0\.1:\d+/u);
+    host?.stop();
+    await host?.ended;
+  });
+
   test('a real window on a Linux machine with no display is refused in a sentence, before anything starts', async () => {
     const w = world();
     expect(await startHost(w.ports, go({ mode: 'window' }))).toBeUndefined();

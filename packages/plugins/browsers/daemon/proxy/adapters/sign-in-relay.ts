@@ -16,12 +16,14 @@ import {
   proxyUnreachable,
 } from '../index.ts';
 import { dial, openTunnel, type ProxyCredentials, Reader } from './tunnel.ts';
+import { proxyFailureDecision } from '@ferretry/plugin-proxies/contract';
 
 const CONNECT_TIMEOUT_MS = 15_000;
 
 /** Where the relay listens. */
 export interface SignInRelayListen {
   readonly generation?: number;
+  readonly onDown?: 'stop' | 'direct';
   /** A loopback port to take; absent (or `0`) lets the kernel pick a free one, which nobody can race. */
   readonly port?: number;
   /** Who holds a port the bind found taken, for the refusal. Required: the refusal names the holder from real evidence. */
@@ -49,17 +51,25 @@ export class ProxySignInRelay {
     private credentials: ProxyCredentials | undefined,
     private readonly connectTimeoutMs: number,
     readonly generation?: number,
+    private readonly onDown?: 'stop' | 'direct',
   ) {}
 
   static async start(
     upstream: ProxyEndpoint,
-    credentials: ProxyCredentials,
+    credentials: ProxyCredentials | undefined,
     connectTimeoutMs = CONNECT_TIMEOUT_MS,
     listen: SignInRelayListen,
   ): Promise<ProxySignInRelay> {
     const port = listen.port ?? 0;
     const server = createServer();
-    const relay = new ProxySignInRelay(server, upstream, credentials, connectTimeoutMs, listen.generation);
+    const relay = new ProxySignInRelay(
+      server,
+      upstream,
+      credentials,
+      connectTimeoutMs,
+      listen.generation,
+      listen.onDown,
+    );
     server.on('connection', socket => {
       relay.track(socket);
       void relay.serve(socket);
@@ -145,7 +155,7 @@ export class ProxySignInRelay {
     head: NonNullable<ReturnType<typeof parseRequestHead>>,
     plain: NonNullable<ReturnType<typeof parsePlainTarget>>,
   ): Promise<void> {
-    if (this.upstream.scheme === 'socks5') {
+    if (this.upstream.scheme === 'socks5' || this.onDown !== undefined) {
       const opened = await this.open(plain.destination);
       if (typeof opened === 'string') return this.refuse(client, gatewayFailure(opened));
       opened.socket.write(forwardedHead(head, plain.path));
@@ -187,6 +197,24 @@ export class ProxySignInRelay {
       tunnel.socket.destroy();
       return 'The machine proxy policy ended. Reconnect the worker and retry.';
     }
-    return tunnel.ok ? { socket: tunnel.socket, leftover: tunnel.leftover } : tunnel.sentence;
+    if (tunnel.ok) return { socket: tunnel.socket, leftover: tunnel.leftover };
+    if (this.closed) return 'The machine proxy policy ended. Reconnect the worker and retry.';
+    if (this.onDown === undefined) return tunnel.sentence;
+    const decision = proxyFailureDecision(this.onDown, { why: tunnel.sentence, refusedTarget: tunnel.refusedTarget });
+    if (decision.kind === 'refuse') return decision.why;
+    try {
+      const socket = await dial(
+        { scheme: 'http', host: destination.host, port: destination.port },
+        this.connectTimeoutMs,
+        socket => this.track(socket),
+      );
+      if (this.closed) {
+        socket.destroy();
+        return 'The machine proxy policy ended. Reconnect the worker and retry.';
+      }
+      return { socket, leftover: new Uint8Array(0) };
+    } catch {
+      return `${destination.host}:${destination.port} could not be reached`;
+    }
   }
 }

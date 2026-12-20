@@ -104,7 +104,7 @@ export class WorkerSwitchPusher {
       });
       if (!opened.ok) {
         if (this.#turn.get(worker.id) === turn) this.#drop(worker.id);
-        this.ports.log.warn('a worker would not take the proxy switch', { worker: worker.id, why: opened.sentence });
+        this.ports.log.warn('a worker would not take the proxy switch', { worker: worker.id, why: 'refused' });
         return;
       }
       const { process: channel } = opened;

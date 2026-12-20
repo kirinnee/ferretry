@@ -100,6 +100,103 @@ afterEach(async () => {
 });
 
 describe('ProxySignInRelay', () => {
+  it('uses the host policy per connection: proxy recovery, authentication failure, destination refusal and stop', async () => {
+    let mode: 'up' | 'down' | 'auth' | 'refuse' = 'down';
+    let direct = 0;
+    const originHeads: string[] = [];
+    const destination = await listen(
+      createServer(socket =>
+        socket.once('data', data => {
+          direct += 1;
+          originHeads.push(String(data));
+          socket.end('HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\ndirect');
+        }),
+      ),
+    );
+    const proxy = await listen(
+      createServer(socket =>
+        socket.once('data', () => {
+          if (mode === 'down') return socket.destroy();
+          if (mode === 'auth') return socket.end('HTTP/1.1 407 Proxy Authentication Required\r\n\r\n');
+          if (mode === 'refuse') return socket.end('HTTP/1.1 403 Forbidden\r\n\r\n');
+          socket.write('HTTP/1.1 200 Connection Established\r\n\r\n');
+          socket.once('data', () => socket.end('HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nproxy'));
+        }),
+      ),
+    );
+    const start = async (onDown: 'stop' | 'direct') => {
+      const relay = await ProxySignInRelay.start(
+        { scheme: 'http', host: '127.0.0.1', port: proxy },
+        { username: 'user', password: 'pass' },
+        undefined,
+        { holder: noHolder, generation: 7, onDown },
+      );
+      relays.push(relay);
+      return relay;
+    };
+    const running = await start('direct');
+    const request = (relay = running) =>
+      exchange(
+        relay.port,
+        `GET http://127.0.0.1:${destination}/a HTTP/1.1\r\nHost: local\r\nProxy-Authorization: Basic planted\r\n\r\n`,
+        undefined,
+      );
+    should(await request()).endWith('direct');
+    should(direct).equal(1);
+    mode = 'up';
+    should(await request()).endWith('proxy');
+    should(direct).equal(1);
+    mode = 'auth';
+    should(await request()).endWith('direct');
+    should(direct).equal(2);
+    should(originHeads.join('\n').toLowerCase()).not.containEql('proxy-authorization');
+    mode = 'refuse';
+    should(await request()).containEql('not sent around it');
+    should(direct).equal(2);
+    mode = 'down';
+    should(await request(await start('stop'))).containEql('onDown is stop');
+    should(direct).equal(2);
+  });
+
+  it('treats a SOCKS authentication refusal as proxy failure and a ruleset refusal as a destination refusal', async () => {
+    const destination = await origin();
+    const authProxy = await listen(
+      createServer(socket => {
+        let step = 0;
+        socket.on('data', () => {
+          socket.write(step++ === 0 ? Buffer.from([5, 2]) : Buffer.from([1, 1]));
+        });
+      }),
+    );
+    const auth = await ProxySignInRelay.start(
+      { scheme: 'socks5', host: '127.0.0.1', port: authProxy },
+      { username: 'user', password: 'pass' },
+      undefined,
+      { holder: noHolder, generation: 8, onDown: 'direct' },
+    );
+    relays.push(auth);
+    should(await exchange(auth.port, `CONNECT 127.0.0.1:${destination} HTTP/1.1\r\n\r\n`, 'hello')).endWith(
+      'echo:hello',
+    );
+    const refusedProxy = await listen(
+      createServer(socket => {
+        let step = 0;
+        socket.on('data', () => {
+          socket.write(step++ === 0 ? Buffer.from([5, 0]) : Buffer.from([5, 2, 0, 1, 0, 0, 0, 0, 0, 0]));
+        });
+      }),
+    );
+    const refused = await ProxySignInRelay.start(
+      { scheme: 'socks5', host: '127.0.0.1', port: refusedProxy },
+      undefined,
+      undefined,
+      { holder: noHolder, generation: 9, onDown: 'direct' },
+    );
+    relays.push(refused);
+    should(await exchange(refused.port, `CONNECT 127.0.0.1:${destination} HTTP/1.1\r\n\r\n`, undefined)).containEql(
+      'not sent around it',
+    );
+  });
   it('retiring a generation closes an in-flight handshake and drops the held sign-in immediately', async () => {
     const reached = Promise.withResolvers<void>();
     const proxy = await listen(createServer(socket => socket.once('data', () => reached.resolve())));

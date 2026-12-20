@@ -147,10 +147,12 @@ export async function startHost(
   };
   try {
     stopped();
-    if (launch.proxy?.credentials !== undefined)
+    if (launch.proxy !== undefined && (launch.proxy.credentials !== undefined || launch.proxy.machine !== undefined))
       relay = await ProxySignInRelay.start(proxyEndpoint(launch.proxy.url), launch.proxy.credentials, undefined, {
         holder: async () => undefined,
-        ...(launch.proxy.machine === undefined ? {} : { generation: launch.proxy.machine.generation }),
+        ...(launch.proxy.machine === undefined
+          ? {}
+          : { generation: launch.proxy.machine.generation, onDown: launch.proxy.machine.onDown }),
       });
     stopped();
     const port = await ports.freePort();

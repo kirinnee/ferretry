@@ -131,7 +131,14 @@ one running per identity), starts Chrome with DevTools on a loopback port, accep
 `/json/version` agrees, runs the proxy sign-in relay in its own memory, then runs itself as the browser worker against that Chrome.
 When the worker or the link ends, Chrome is reaped (SIGTERM, then SIGKILL, confirmed) before the profile is freed. The stop handling is installed before Chrome is started, Chrome runs as its own process group (a signal reaches every process it started), and a stop during the up-to-20 s startup cuts the wait short and reaps Chrome first, so a `close` or a link drop at that moment leaves no browser behind.
 
-**The proxy switch.** A worker that offers `proxy` also takes a `proxy` channel: the driver hands its `launch` text to `agent/proxy/switch.ts`, which holds it in memory until the channel closes or the link ends, and gives every `browser` launch that names no proxy of its own the machine's proxy before the program starts (one TCP connect to see it answers; nothing is sent to it). Browser profiles only, on Linux and Mac alike: the worker installs no network rule. What the daemon sends and when is [proxies.md](proxies.md#worker-machines).
+**The proxy switch.** A worker offering `proxy` takes an explicit, generation-tagged `off`, `configured`, `blocked` or `not-approved` policy on its
+current link. An inherited browser refuses to start before that policy arrives, including after reconnect, audit failure or delivery failure.
+The machine switch grants no consent by itself: the owner's passkey-confirmed `machine.approvedWorkers` list names each approved device.
+The worker gives inherited launches a generation-bound relay; fallback is decided per connection, with the host forwarder's shared policy, and
+proxy recovery resumes proxy use. A working proxy's destination refusal is never bypassed. An identity's own proxy or explicit `direct` remains
+independent. Replacing or closing the generation, losing approval or losing the link cancels pending inherited launches, ends dependent browser
+channels and closes relays while dropping their sign-in. Browser profiles only, on Linux and Mac alike: no network rule is installed.
+The consent and audit rules are [proxies.md](proxies.md#worker-machines).
 
 **Declared gap: loopback on a worker.** On a worker the DevTools port and the proxy sign-in relay are random loopback ports, as in the daemon's own default, with no per-user firewall (`browserPorts` has no worker equivalent). Any process of the same user on that worker can reach them, and on a worker other people log in to, they can drive the identity's browser (CDP has no authentication) and send traffic through the proxy as the owner's sign-in; they still cannot read the credential. This is the same caveat as the proxy-credential GAP in [secrets.md](secrets.md) and the "Declared limits" of [multi-user-host.md](multi-user-host.md). The worker also has no orphan-Chrome sweep: a host killed with SIGKILL leaves its Chrome running.
 
@@ -265,11 +272,16 @@ offered); **one plugin reads the lane** (Devices today).
 the replacement with its proof on that session (`agent/rotate-command.ts`), and prints one sentence. A worker is never left holding only a key the
 daemon has moved off:
 
-The replacement is **kept beside** the identity (`identity.pending.json`, `0600`, written under a temporary name and renamed) until the daemon's
+The replacement is **kept beside** the identity (`identity.pending.json`, `0600`, published exclusively from a private temporary file) until the daemon's
 answer settles it. `rotated` renames it over `identity.json` in one atomic step. Only a refusal made **before any swap** (`400`, `401`, `403`,
 `404`) deletes it. **Everything else keeps both keys**: no answer, a `5xx` (the swap can have happened and a later step failed), `409 same-key` (the
 daemon already holds it) and a `2xx` nobody can read. The session transport then tries the pending key once when the old one is refused (the
 browser's own recovery), promoting it when that opens.
+
+Rotations are mutually exclusive per identity under a stable `identity.rotation.lock` inode (`0600`): an overlapping command refuses with a
+sentence, and the operating system releases the lock after a process crash. A separate pending-file lock makes comparison and mutation one step.
+Promotion and deletion compare the exact public key sent or accepted, including reconnect recovery; a late answer never settles another candidate.
+The pending file is never overwritten, and staged and settled key changes are synced before they are reported.
 
 **A new rotation settles an unsettled pending key first.** If one is left over, `fyw rotate` reaches the daemon before staging anything (opening
 that session runs the recovery above, which promotes the pending key if the daemon holds it); if the daemon cannot be reached it stages nothing and

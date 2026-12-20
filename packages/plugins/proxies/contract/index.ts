@@ -5,3 +5,4 @@ export * from './port.ts';
 export * from './wire.ts';
 export * from './forwarder.ts';
 export * from './worker.ts';
+export * from './connection-policy.ts';

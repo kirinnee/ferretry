@@ -301,6 +301,12 @@ keeps a signature made for this file from meaning anything anywhere else. The up
    filesystem);
 6. restarts and health-checks; on failure renames `*.previous` back.
 
+Every required binary, including each installed worker component, must be present in the archive before staging begins. Activation records a
+durable `.update-transaction.json` undo journal before touching live paths. A rename failure restores the complete old set within that attempt;
+an interrupted activation or rollback is repaired on the next updater invocation, before version planning, even if the next build cannot verify a
+new download. Rollback itself records its intent before restoring anything. A prior successful generation's journal is removed before its backups
+are cleaned, so a failed second update cannot undo only part of an earlier generation.
+
 **No key, no self-update.** A build that carries no release key refuses the standalone update and
 prints the `install.sh` command, which verifies checksums only. Signing is set up once by the owner:
 

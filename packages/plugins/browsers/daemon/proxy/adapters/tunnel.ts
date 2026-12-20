@@ -110,9 +110,19 @@ export function dial(upstream: ProxyEndpoint, timeoutMs: number, track?: (socket
 /** A tunnel to the destination, or why there is none: the class for a test, the sentence for the browser's page. */
 export type TunnelOutcome =
   | { readonly ok: true; readonly socket: Socket; readonly leftover: Uint8Array }
-  | { readonly ok: false; readonly errorClass: ProbeFailure; readonly sentence: string };
+  | {
+      readonly ok: false;
+      readonly errorClass: ProbeFailure;
+      readonly sentence: string;
+      readonly refusedTarget: boolean;
+    };
 
-const failed = (errorClass: ProbeFailure, sentence: string): TunnelOutcome => ({ ok: false, errorClass, sentence });
+const failed = (errorClass: ProbeFailure, sentence: string, refusedTarget = false): TunnelOutcome => ({
+  ok: false,
+  errorClass,
+  sentence,
+  refusedTarget,
+});
 
 /**
  * A tunnel to `destination` through `upstream`, signing in with `credentials` when there are any. HTTP and HTTPS
@@ -171,6 +181,7 @@ async function httpConnect(
     return failed(
       'proxy',
       `the browser proxy answered ${result.code === 0 ? 'with something that is not HTTP' : result.code} to the connection`,
+      result.code !== 0,
     );
   reader.consume(result.length);
   return { leftover: reader.release() };
@@ -199,12 +210,16 @@ async function socksHandshake(
   const connect = socks5.connectRequest(destination);
   if (connect === undefined) return failed('other', 'that address cannot be sent through a SOCKS5 proxy');
   socket.write(connect);
-  const { result } = await reader.until(buffer => {
+  const { result, buffer } = await reader.until(buffer => {
     const reply = socks5.connectReply(buffer);
     return reply.state === 'incomplete' ? undefined : reply;
   });
   if (result.state === 'failed')
-    return failed('proxy', `the browser proxy could not open the connection: ${result.why}`);
+    return failed(
+      'proxy',
+      `the browser proxy could not open the connection: ${result.why}`,
+      buffer[0] === 5 && buffer[1] !== 0,
+    );
   reader.consume(result.length);
   return { leftover: reader.release() };
 }

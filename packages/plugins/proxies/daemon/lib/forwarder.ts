@@ -1,7 +1,7 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { type AddressInfo, createServer, type Server, type Socket } from 'node:net';
 import type { MachineSwitch, ProxyResolution } from '../../contract/index.ts';
-import { FORWARDER_USER } from '../../contract/index.ts';
+import { FORWARDER_USER, proxyFailureDecision } from '../../contract/index.ts';
 import { type Destination, readUntil, splice } from './stream.ts';
 import { dial, headEnd, openThrough, type Upstream } from './upstream.ts';
 
@@ -177,9 +177,8 @@ export class MachineForwarder {
       if (tunnel.ok) return { socket: tunnel.socket, rest: tunnel.rest };
       // The proxy was reached and answered for THIS target (a 403, a refused host): that is the proxy's own block, not the
       // proxy being down, so it is never a reason to go direct, whatever onDown says.
-      if (tunnel.refusedTarget) return `${tunnel.why}, so this request is not sent around it`;
-      if (this.sources.machine().onDown === 'stop')
-        return `${tunnel.why}, and onDown is stop, so nothing leaves this machine`;
+      const decision = proxyFailureDecision(this.sources.machine().onDown, tunnel);
+      if (decision.kind === 'refuse') return decision.why;
     }
     try {
       return { socket: await dial(to.host, to.port, CONNECT_MS), rest: Buffer.alloc(0) };
