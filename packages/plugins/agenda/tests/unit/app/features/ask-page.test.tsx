@@ -589,7 +589,8 @@ describe('an agenda ask (an E7a object, whoever raised it)', () => {
     table.world.daemon.agendas.A9 = { ...SPEC_ROUND, etag: 'etag-2' };
     await click(root, { text: 'Change' });
     await spin();
-    expect(root.querySelector('[data-ask-refused]')).toBeNull();
+    // The round was read again under its new etag, and the refusal's words stay so the owner can see why.
+    expect(root.querySelector('[data-ask-refused]')?.textContent).toBe('That round was rewritten.');
 
     table.world.daemon.answer = { status: 200 };
     await click(root, { text: 'Not now' });
@@ -598,6 +599,7 @@ describe('an agenda ask (an E7a object, whoever raised it)', () => {
     expect(answers(table).map(each => (each.body as { etag: string }).etag)).toEqual(['etag-1', 'etag-2']);
     expect(answers(table)[1]?.body).toEqual({ etag: 'etag-2', reply: { type: 'choice', choice: 'not-now' } });
     expect(root.querySelector('[data-ask-sent]')?.textContent).toBe('Sent');
+    expect(root.querySelector('[data-ask-refused]')).toBeNull();
   });
 
   it('draws a Later round as its own reply, and offers no generic snooze on an agenda round', async () => {

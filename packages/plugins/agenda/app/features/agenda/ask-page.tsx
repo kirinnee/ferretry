@@ -98,13 +98,14 @@ export function AskPage({ runtime, ask: id, onBack }: AskPageProps) {
   const agenda = subject?.type === 'agenda';
   const [roundTurn, setRoundTurn] = useState(0);
   const round = useAgendaRound(runtime, id, agenda, String(roundTurn));
-  // A NEW open round (rewritten since, or the next one after a reply) starts with nothing pressed, sent or refused.
+  // A NEW open round (rewritten since, or the next one after a reply) starts with nothing pressed and no "Sent" lock; a refusal's
+  // words stay until the next press, so the owner can read why the round moved on.
   const roundEtag = round.kind === 'ready' && round.round.state === 'open' ? round.round.etag : undefined;
   const lastEtag = useRef<string | undefined>(undefined);
   useEffect(() => {
     if (roundEtag === undefined) return;
     if (lastEtag.current !== undefined && lastEtag.current !== roundEtag) {
-      setPhase({ kind: 'idle' });
+      setPhase(held => (held.kind === 'sent' ? { kind: 'idle' } : held));
       setPressed(null);
     }
     lastEtag.current = roundEtag;
