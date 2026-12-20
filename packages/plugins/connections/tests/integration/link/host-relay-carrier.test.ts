@@ -282,7 +282,7 @@ describe('a host linked over the relay', () => {
 
     // Act
     const masked = await context?.host('mask-1' as never, 'redaction.mask', { ferret: 'f', texts: ['x'] } as never);
-    const other = await context?.host('log-1' as never, 'state.read' as never, {} as never);
+    const other = await context?.host('log-1' as never, 'state.read' as 'redaction.mask', {} as never);
 
     // Assert
     expect(masked?.ok).toBe(true);

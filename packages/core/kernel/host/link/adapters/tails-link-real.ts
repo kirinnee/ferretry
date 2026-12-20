@@ -52,7 +52,7 @@ export function realTailsLinkPorts(args: readonly string[], registry: GeneratedH
         ended,
         keepalive: { after: (delayMs, run) => clock.after(milliseconds(delayMs), run), pingMs: RELAY_LINK_PING_MS },
       }),
-    relayDirectory: registry.linkRelayDirectories[0]?.((address, init) => fetch(address, init)),
+    relayDirectory: registry.linkRelayDirectories?.[0]?.((address, init) => fetch(address, init)),
     crypto: new WebCryptoSessionCrypto(),
     clock,
     say: line => void process.stderr.write(`fyd tails: ${line}\n`),

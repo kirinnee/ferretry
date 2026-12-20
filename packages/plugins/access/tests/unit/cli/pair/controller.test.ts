@@ -1,6 +1,6 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
-import { PairingCodeMintResponseSchema } from '../../../../contract/index.ts';
+import { type PairingCodeMintResponse, PairingCodeMintResponseSchema } from '../../../../contract/index.ts';
 import {
   PAIR_POLL_INTERVAL_MS,
   PairController,
