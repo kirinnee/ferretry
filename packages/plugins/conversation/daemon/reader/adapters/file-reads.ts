@@ -429,6 +429,7 @@ export class FileTranscriptReads
     if (prefix === 'replaced') return { kind: 'stale' };
     if (prefix === undefined) return { kind: 'unreadable' };
     const before = prefix.value;
+    const revision = JSON.parse(before) as [number, number, number, string];
     if (query.checkpoint !== undefined && !appendRevision(query.checkpoint, before)) return { kind: 'stale' };
     if (this.runtime.released(ferret, generation)) return { kind: 'stale' };
     if (query.validateOnly)
@@ -437,7 +438,7 @@ export class FileTranscriptReads
         events: [],
         from: query.from,
         end: query.from,
-        size: where.size,
+        size: revision[1],
         file: where.token,
         checkpoint: before,
         ...(spendFromOffset === undefined ? {} : { spendFromOffset }),
@@ -480,7 +481,6 @@ export class FileTranscriptReads
     if (read === 'unreadable') return { kind: 'unreadable' };
     if (read === undefined) return { kind: 'stale' };
     const after = await where.handle.stat().catch(() => undefined);
-    const revision = JSON.parse(before) as [number, number, number, string];
     if (
       after === undefined ||
       after.size !== revision[1] ||
@@ -498,7 +498,7 @@ export class FileTranscriptReads
       kind: 'read',
       ...read,
       from: query.from,
-      size: where.size,
+      size: revision[1],
       file: where.token,
       checkpoint,
       ...(spendFromOffset === undefined ? {} : { spendFromOffset }),

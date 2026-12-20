@@ -81,7 +81,7 @@ async function world(mode: Mode = 'real', spendFromOffset?: number) {
       ...trusted,
       stat: async () => {
         const stat = await trusted.stat();
-        if (mode === 'rewritten-after-validation' && parsed && ++validations === 2) {
+        if (mode === 'rewritten-after-validation' && parsed && ++validations === 3) {
           const { utimes } = await import('node:fs/promises');
           await writeFile(path, lines().replace('40000', '50000'));
           await utimes(path, 2, 2);

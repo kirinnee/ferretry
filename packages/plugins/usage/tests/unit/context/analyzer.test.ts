@@ -134,6 +134,34 @@ test('a fold at its accounting capacity stays partial and does not invent financ
   expect(answer.kpis.calls).toBe(0);
 });
 
+for (const cachePolicy of ['write-ttl', 'read-only'] as const) {
+  test(`${cachePolicy}: a repeated incomplete named page removes its old floor and a complete page restores it`, async () => {
+    // Arrange
+    const h = new Harness();
+    h.ferrets = [summary('lead')];
+    const pages = [
+      [usage(1, { messageId: 'neighbor', cachePolicy })],
+      [usage(2, { messageId: 'replaced', cachePolicy })],
+    ];
+    h.transcripts.set('lead', { file: 'f', pages });
+    const subject = new ContextAnalyzer(h.deps);
+    const initial = await analyze(subject);
+    // Act / Assert: repeated uncertainty does not subtract twice or disturb the neighbor.
+    pages.push([usage(3, { messageId: 'replaced', cachePolicy, output: undefined })]);
+    pages.push([usage(4, { messageId: 'replaced', cachePolicy, input: -1 })]);
+    const floor = await analyze(subject);
+    expect(floor.kpis).toMatchObject({ calls: 1, tokensIn: 9100, tokensOut: 200 });
+    expect(floor.kpis.cost.usdMicros).toBe(initial.kpis.cost.usdMicros / 2);
+    expect(floor.partial).not.toBeNull();
+    pages.push([
+      usage(5, { messageId: 'replaced', cachePolicy, sessionTotal: cachePolicy === 'read-only' ? 2040 : undefined }),
+    ]);
+    const restored = await analyze(subject);
+    expect(restored.kpis).toMatchObject({ calls: 2, tokensIn: 18200, tokensOut: 400, cost: initial.kpis.cost });
+    expect(restored.partial).toBeNull();
+  });
+}
+
 describe('reading a ferret’s transcript into its numbers', () => {
   test('reads page after page to the end, yields between them and keeps the fold for the next time', async () => {
     const h = new Harness();
