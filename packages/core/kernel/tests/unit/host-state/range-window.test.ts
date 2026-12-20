@@ -221,46 +221,53 @@ const withoutFormat = ({ format: _format, ...rest }: { format: number }): unknow
 const four = '{"format":1,"n":4,"text":"héllo 🙂"}';
 
 for (const kind of ['host memory', 'host disk', 'test host'] as const) {
-  test(`U no window, however it is cut, yields a partial record or a line off its own bytes: ${kind}`, async () => {
-    const { port, seed, cleanup } = await worldOf(kind);
-    try {
-      const whole = [one, two, three];
-      const starts = [0, bytes(one) + 1, bytes(one) + 1 + bytes(two) + 1];
-      const known = new Map(
-        whole.map((text, at) => [
-          starts[at] as number,
-          { length: bytes(text), value: withoutFormat(JSON.parse(text) as { format: number }) },
-        ]),
-      );
-      // A crash cut a fourth record short at every byte of it (inside the multi-byte characters too).
-      for (let cut = 0; cut < bytes(four); cut += 1) {
-        const torn = new TextDecoder('utf-8', { fatal: false }).decode(new TextEncoder().encode(four).subarray(0, cut));
-        const text = `${whole.join('\n')}\n${cut === 0 ? '' : torn}`;
-        // The decode of a cut inside a character is not the same bytes: only whole characters are tried as text.
-        if (new TextEncoder().encode(torn).byteLength !== cut) continue;
-        await seed(text);
-        for (const offset of starts) {
-          for (let length = 1; length <= bytes(text) + 2; length += 1) {
-            const read = await port.range(Log, { offset, length: Math.min(length, MAX_STATE_RANGE_BYTES) });
-            for (const line of read?.lines ?? []) {
-              const expected = known.get(line.offset);
-              expect(expected).toBeDefined();
-              expect(line.length).toBe(expected?.length as number);
-              expect({ ...(line.value as object) }).toEqual(expected?.value as object);
+  // The disk matrix intentionally makes about 11,000 real reads; its harness deadline is not a speed assertion.
+  test(
+    `U no window, however it is cut, yields a partial record or a line off its own bytes: ${kind}`,
+    async () => {
+      const { port, seed, cleanup } = await worldOf(kind);
+      try {
+        const whole = [one, two, three];
+        const starts = [0, bytes(one) + 1, bytes(one) + 1 + bytes(two) + 1];
+        const known = new Map(
+          whole.map((text, at) => [
+            starts[at] as number,
+            { length: bytes(text), value: withoutFormat(JSON.parse(text) as { format: number }) },
+          ]),
+        );
+        // A crash cut a fourth record short at every byte of it (inside the multi-byte characters too).
+        for (let cut = 0; cut < bytes(four); cut += 1) {
+          const torn = new TextDecoder('utf-8', { fatal: false }).decode(
+            new TextEncoder().encode(four).subarray(0, cut),
+          );
+          const text = `${whole.join('\n')}\n${cut === 0 ? '' : torn}`;
+          // The decode of a cut inside a character is not the same bytes: only whole characters are tried as text.
+          if (new TextEncoder().encode(torn).byteLength !== cut) continue;
+          await seed(text);
+          for (const offset of starts) {
+            for (let length = 1; length <= bytes(text) + 2; length += 1) {
+              const read = await port.range(Log, { offset, length: Math.min(length, MAX_STATE_RANGE_BYTES) });
+              for (const line of read?.lines ?? []) {
+                const expected = known.get(line.offset);
+                expect(expected).toBeDefined();
+                expect(line.length).toBe(expected?.length as number);
+                expect({ ...(line.value as object) }).toEqual(expected?.value as object);
+              }
+              const seen = (read?.lines ?? []).length;
+              expect((read?.lines ?? []).map(line => line.offset)).toEqual(
+                starts.filter(start => start >= offset).slice(0, seen),
+              );
+              // The cursor is always where a line begins: the cut one is picked up whole by the next window.
+              expect([...starts, bytes(`${whole.join('\n')}\n`)]).toContain(read?.next as number);
             }
-            const seen = (read?.lines ?? []).length;
-            expect((read?.lines ?? []).map(line => line.offset)).toEqual(
-              starts.filter(start => start >= offset).slice(0, seen),
-            );
-            // The cursor is always where a line begins: the cut one is picked up whole by the next window.
-            expect([...starts, bytes(`${whole.join('\n')}\n`)]).toContain(read?.next as number);
           }
         }
+      } finally {
+        await cleanup();
       }
-    } finally {
-      await cleanup();
-    }
-  });
+    },
+    kind === 'host disk' ? 30_000 : undefined,
+  );
 }
 
 for (const kind of ['host memory', 'host disk'] as const) {
