@@ -178,7 +178,6 @@ export const episodeOf = async (
 ): Promise<string> =>
   await fingerprint(`${read.tool}\u0000${read.command ?? ''}\u0000${withoutCountdown(read.question)}`);
 
-/** The tool name each harness gives its shell prompt in Ferrets' record. */
 /** The tool a harness family's shell prompt is recorded under, or `undefined` for a harness this answers nothing for. */
 const shellToolOf = (family: string | undefined): string | undefined =>
   family !== undefined && isRecordedHarness(family)

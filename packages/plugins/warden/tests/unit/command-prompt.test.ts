@@ -1013,6 +1013,15 @@ describe('a Codex shell prompt is read, and only ever declined', () => {
   });
 });
 
+describe('a harness with no shell prompt', () => {
+  it('is answered nothing and handed back to the notice path', async () => {
+    const run = stand({ command: 'rm x' });
+    const other = watched({ harness: undefined, dialog: { id: ID, kind: 'permission' } });
+    should(await run.prompts.handle([other])).eql({ toTell: [other], pressed: 0 });
+    should(run.pressed).eql([]);
+  });
+});
+
 describe('the memory', () => {
   it('is written only when it changed', async () => {
     const run = stand();
