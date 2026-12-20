@@ -14,6 +14,15 @@ export const ADOPTED_SECRET_NAME = 'MCPKEY_[A-Z0-9_]+';
 
 export const MCP_ADOPT_PROFILES_MAX = 64;
 
+const ITEM_CHECK_PREFIX = 'item:';
+
+/** What `POST /v1/mcp/check` takes to test an added server, whether or not a runtime has been written with it yet. */
+export const checkIdOfItem = (name: string): string => `${ITEM_CHECK_PREFIX}${name}`;
+
+/** The added server a check id names, if it names one. */
+export const itemOfCheckId = (id: string): string | undefined =>
+  id.startsWith(ITEM_CHECK_PREFIX) ? id.slice(ITEM_CHECK_PREFIX.length) : undefined;
+
 /** Where an adopted server lands: every ferret, or the profiles the person picks. */
 export const McpAdoptLayerSchema = z.enum(['global', 'personal']);
 export type McpAdoptLayer = z.infer<typeof McpAdoptLayerSchema>;

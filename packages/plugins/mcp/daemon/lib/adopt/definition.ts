@@ -26,7 +26,7 @@ export const isKey = (name: string, value: string): boolean =>
 const isHidden = (name: string, value: string): boolean =>
   isKey(name, value) || (namesCredential(name) && value !== '' && !pointsElsewhere(value));
 
-export interface ShownEnv {
+interface ShownEnv {
   readonly name: string;
   readonly value?: string;
   readonly key: boolean;
@@ -53,7 +53,7 @@ const holdsAddressKey = (url: URL): boolean => {
 };
 
 /** The whole address, each key replaced by its name. */
-export function shownAddress(text: string): string {
+function shownAddress(text: string): string {
   const url = URL.parse(text);
   if (url === null) return '‹an address that does not parse›';
   const keys = addressKeys(url);

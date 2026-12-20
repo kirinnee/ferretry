@@ -75,7 +75,7 @@ type Row =
   | { readonly candidate: McpAdoptCandidate; readonly item: McpItem };
 
 /** An item read as a declaration, so it is shown by the same rules as a file's entry. */
-const declarationOfItem = (name: string, item: McpItem): McpDeclaration =>
+export const declarationOfItem = (name: string, item: McpItem): McpDeclaration =>
   item.url === undefined
     ? { name, transport: 'stdio', command: item.command ?? '', args: item.args ?? [], env: item.env ?? {} }
     : { name, transport: 'http', url: item.url, headers: {} };

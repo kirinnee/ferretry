@@ -3,7 +3,7 @@ import { FakeVault } from '@ferretry/core-vault/contract/testing';
 import type { ApiError, CallContext, RouteHandler } from '@ferretry/kernel/contract';
 import { fakeRuntimes } from '@ferretry/plugin-runtimes/contract/testing';
 import { type McpAdoptList, McpServerAdded } from '../../../contract/index.ts';
-import { type AdoptFeatureDeps, adoptRoutes } from '../../../daemon/features/adopt/index.ts';
+import { type AdoptFeatureDeps, adoptRoutes, withAddedServers } from '../../../daemon/features/adopt/index.ts';
 import { definitionDigest } from '../../../daemon/lib/catalog/digest.ts';
 import { approveInto } from '../../../daemon/lib/catalog/trust.ts';
 import { claudeServers } from '../../../daemon/lib/inventory/declarations.ts';
@@ -229,5 +229,29 @@ describe('POST /v1/mcp/servers/adopt', () => {
     expect(refused.code).toBe('mcp_adopt_secrets');
     expect(waiting.status).toBe(200);
     expect(held.published).toEqual([]);
+  });
+});
+
+describe('checking an added server', () => {
+  const inventory = { resolve: async (id: string) => ({ id: `inventory:${id}` }) as never };
+  const items = () =>
+    new Map([
+      ['web', { url: 'https://mcp.example.test/mcp', auth: 'oauth' as const }],
+      ['tool', { command: 'npx', harness: 'codex' as const }],
+    ]);
+  const checkable = withAddedServers(inventory, items);
+
+  test('an added server is found by its name, though no runtime holds it yet', async () => {
+    const web = await checkable.resolve('item:web');
+    const tool = await checkable.resolve('item:tool');
+
+    expect(web).toMatchObject({ scope: 'component', harness: 'claude-code', signIn: { subject: 'web' } });
+    expect(web.declaration).toMatchObject({ transport: 'http' });
+    expect(tool).toMatchObject({ harness: 'codex', declaration: { transport: 'stdio', command: 'npx' } });
+    expect(tool.signIn).toBeUndefined();
+  });
+
+  test.each(['item:gone', 'abc123'])('%s is asked of the inventory', async id => {
+    expect((await checkable.resolve(id)).id).toBe(`inventory:${id}`);
   });
 });

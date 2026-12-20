@@ -35,7 +35,7 @@ import { McpProjectApproval } from './lib/inventory/approve.ts';
 import { StateMcpCatalogStore } from './adapters/catalog-store.ts';
 import { gitRepoFacts } from './adapters/git-repo-facts.ts';
 import { repoFilesFeature } from './features/repo-files/index.ts';
-import { adoptRoutes } from './features/adopt/index.ts';
+import { adoptRoutes, withAddedServers } from './features/adopt/index.ts';
 import { harnessFacts } from './features/harness-facts/index.ts';
 import { ConfigTrustOrgs } from './adapters/trust-orgs.ts';
 import { McpCatalog } from './lib/catalog/service.ts';
@@ -355,7 +355,7 @@ export default implementDaemon(manifest, {
       return (await vault.has(names.access)) ? { secret: names.access, variable: names.variable } : undefined;
     };
     const check = new McpCheckService({
-      inventory,
+      inventory: withAddedServers(inventory, items),
       // A command's `${secret:NAME}` values are opened by the Vault into that one child's environment. The Vault reads no
       // ferret for a plugin's own handle, and a check is the machine's, not a ferret's, so none is named. A handle the
       // check already sealed (`sealEnvironment`, below) reaches the probe sealed and passes as it is.

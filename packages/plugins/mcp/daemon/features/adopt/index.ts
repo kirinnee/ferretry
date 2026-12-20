@@ -1,4 +1,5 @@
 /** The adopt feature's composition: where servers are read from, how the item and its secrets are written, its routes. */
+import { RECORDED_HARNESS_KEYS } from '@ferretry/core-ferrets/contract';
 import { randomBytes } from 'node:crypto';
 import type { SecretName, VaultApi } from '@ferretry/core-vault/contract';
 import {
@@ -15,6 +16,7 @@ import {
   MCP_CONFIG,
   McpAdoptedSchema,
   McpAdoptListSchema,
+  itemOfCheckId,
   McpAdoptRequestSchema,
   type McpItem,
   McpServerAdded,
@@ -23,7 +25,7 @@ import { StateMcpCatalogStore } from '../../adapters/catalog-store.ts';
 import { gitRepoFacts } from '../../adapters/git-repo-facts.ts';
 import { FetchMcpOAuthHttp } from '../../adapters/oauth-http.ts';
 import { ConfigTrustOrgs } from '../../adapters/trust-orgs.ts';
-import { type AdoptFound, type AdoptSecrets, McpAdoptService } from '../../lib/adopt/service.ts';
+import { type AdoptFound, type AdoptSecrets, declarationOfItem, McpAdoptService } from '../../lib/adopt/service.ts';
 import { parseBody } from '../../lib/body.ts';
 import { isPlaceOnly } from '../../lib/catalog/repo-files.ts';
 import { repoIdentity } from '../../lib/catalog/repo-identity.ts';
@@ -71,6 +73,31 @@ function secretsOf(vault: AdoptFeatureDeps['vault']): AdoptSecrets {
     filedSame: async (name, value) => (await vault.filedSame?.(name as SecretName, value)) === true,
     remove: async name => {
       await vault.remove(name as SecretName);
+    },
+  };
+}
+
+/**
+ * The inventory a check reads, plus every ADDED server by name (`checkIdOfItem`): a server on for every ferret is written
+ * into no runtime until a launch, so the machine's inventory does not list it.
+ */
+export function withAddedServers(
+  inventory: { resolve(id: string, ferretId?: string): Promise<ResolvedMcpServer> },
+  items: () => ReadonlyMap<string, McpItem>,
+): { resolve(id: string, ferretId?: string): Promise<ResolvedMcpServer> } {
+  return {
+    resolve: async (id, ferretId) => {
+      const name = itemOfCheckId(id);
+      const item = name === undefined ? undefined : items().get(name);
+      if (name === undefined || item === undefined) return await inventory.resolve(id, ferretId);
+      return {
+        id,
+        scope: 'component',
+        harness: item.harness ?? RECORDED_HARNESS_KEYS[0],
+        declaration: declarationOfItem(name, item),
+        runtimes: [],
+        ...(item.auth === 'oauth' ? { signIn: { subject: name, required: true } } : {}),
+      };
     },
   };
 }

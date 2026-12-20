@@ -114,6 +114,26 @@ export default definePlugin({
         args: [],
         options: [{ flag: '--json', help: 'print the answer as JSON' }],
       }),
+      verb('onboard mcp import', {
+        summary: 'pick which MCP servers to add, for every ferret or some profiles; keys become secrets',
+        args: [],
+        options: [],
+      }),
+      verb('onboard mcp status', {
+        summary: 'the MCP servers added, and which still need a sign-in',
+        args: [],
+        options: [],
+      }),
+      verb('onboard mcp signin', {
+        summary: 'sign in to one MCP server',
+        args: [{ name: 'server', help: 'the MCP server to sign in to' }],
+        options: [],
+      }),
+      verb('onboard mcp test', {
+        summary: 'list each added MCP server’s tools, or say why it does not work',
+        args: [{ name: 'server', help: 'one server; every added one when left out' }],
+        options: [],
+      }),
       verb('onboard reset', { summary: 'forget which steps were answered and start the first run again', args: [] }),
     ],
     // The Home stepper's buttons. Each sends the person to the place that does the job; the acts below are what those
