@@ -639,7 +639,8 @@ describe('a push to the default branch needs the owner’s yes (Q4, D18)', () =>
     await verb(invocation);
     expect(runs).toEqual([
       { createOnly: 'Refused: only new branches.' },
-      { protect: ['refs/heads/main'], createOnly: 'Refused: only new branches.' },
+      // A protected ref also carries the owner ask (D18): the helper asks before it sends a push that names it.
+      { protect: ['refs/heads/main'], createOnly: 'Refused: only new branches.', ask: expect.any(Function) },
     ]);
   });
 });
