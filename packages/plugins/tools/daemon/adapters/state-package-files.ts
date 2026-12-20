@@ -12,9 +12,9 @@ import { PackageRevisions } from './package-revisions.ts';
 
 const MANIFEST = 'package.json';
 const INDEX = 'files.json';
-// A tool name cannot start with a dot. Archives are siblings, never discoverable below a linked tool skill.
+// A tool name cannot contain an underscore. Archives are siblings, never discoverable below a linked tool skill.
 const skillLocation = (at: string): string =>
-  at.includes('/versions/') ? `.revisions/${at.replace('/versions/', '/')}` : at;
+  at.includes('/versions/') ? `_revisions/${at.replace('/versions/', '/')}` : at;
 
 const textOf = (value: unknown): string | undefined =>
   typeof value === 'string' ? value : value instanceof Uint8Array ? new TextDecoder().decode(value) : undefined;
@@ -142,7 +142,7 @@ export class StatePackageFiles implements PackageFiles {
     if (!ToolNameSchema.safeParse(tool).success) return;
     await this.#revisions.remove(tool);
     await this.state.removeEmptyDirectory(TOOLS_PACKAGES_STATE, `${tool}/versions`).catch(() => undefined);
-    await this.state.removeEmptyDirectory(TOOLS_SKILLS_STATE, `.revisions/${tool}`).catch(() => undefined);
+    await this.state.removeEmptyDirectory(TOOLS_SKILLS_STATE, `_revisions/${tool}`).catch(() => undefined);
     await this.#dropSkill(tool, await this.#paths(tool));
     await this.state.remove(TOOLS_PACKAGES_STATE, `${tool}/${MANIFEST}`);
     await this.state.remove(TOOLS_PACKAGES_STATE, `${tool}/${INDEX}`);

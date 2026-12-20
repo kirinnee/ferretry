@@ -5,6 +5,8 @@ import { join, dirname } from 'node:path';
 import { brotliCompressSync } from 'node:zlib';
 import { z } from 'zod';
 import { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
+import { LaunchParts, type LaunchPartSource } from '@ferretry/core-ferrets/contract';
+import { fenced, sampleLaunchSpec } from '@ferretry/core-ferrets/contract/testing';
 import { AdmissionPort, cap } from '@ferretry/core-gate/contract';
 import { ownerStanding, StandInAdmission } from '@ferretry/core-gate/contract/testing';
 import { FakeVault } from '@ferretry/core-vault/contract/testing';
@@ -17,7 +19,7 @@ import { RegistryParts, type RegistryPartProvider } from '@ferretry/plugin-regis
 import toolsDaemon from '../../daemon/index.ts';
 import { ID_A, PROJECTS, LOCK, manifest, skill } from '../unit/support.ts';
 import { approval, part, target } from '../unit/bundle-support.ts';
-import { asksStandIn, ferretsStandIn, vaultStandIn } from './stand-ins.ts';
+import { asksStandIn, ferretsStandIn, launchHooks, vaultStandIn } from './stand-ins.ts';
 
 export const PIN = 'c'.repeat(40);
 const NEW_LOCK = `sha256-${'B'.repeat(43)}=`;
@@ -179,6 +181,7 @@ export async function lifecycleFixture() {
     throw new Error(outcome.sentence);
   }
   const host = outcome.host;
+  const sources = (launchHooks.current?.contributions(LaunchParts) ?? []) as readonly { item: LaunchPartSource }[];
   const call = async (
     method: string,
     path: string,
@@ -216,6 +219,13 @@ export async function lifecycleFixture() {
     call,
     use,
     source,
+    pkg,
+    parts: async () =>
+      (
+        await Promise.all(
+          sources.map(({ item }) => item.parts({ ...sampleLaunchSpec('codex'), folder: fenced(PROJECTS[0]!.path) })),
+        )
+      ).flat(),
     records,
     release,
     started: () => started,

@@ -1,6 +1,7 @@
 import { afterEach, expect, test } from 'bun:test';
 import { readFile } from 'node:fs/promises';
 import { lifecycleFixture, links, PIN, until } from './build-lifecycle-support.ts';
+import { approval, part, target } from '../unit/bundle-support.ts';
 const fixtures: Awaited<ReturnType<typeof lifecycleFixture>>[] = [];
 afterEach(async () => {
   for (const fixture of fixtures.splice(0)) await fixture.dispose();
@@ -38,3 +39,23 @@ for (const bundle of [true, false])
     expect(await readFile(w.projectPath, 'utf8').catch(() => undefined)).toBe(before);
     expect((await w.records()).builds).toEqual([]);
   });
+
+test('a changed bundle skill launches through the real kernel shared-tree rule from its isolated archive', async () => {
+  const w = await lifecycleFixture();
+  fixtures.push(w);
+  const previous = await w.install(true);
+  const next = part({
+    tools: [{ manifest: w.pkg, skill: [{ path: 'SKILL.md', content: '# New AWS skill\n' }], as: 'work' }],
+  });
+  const applied = await w.use(
+    async provider =>
+      await (await provider.prepare({ part: next, target, previous: previous! })).apply({
+        ...approval,
+        provenance: { ...approval.provenance, version: 2, digest: `sha256:${'1'.repeat(64)}` },
+      }),
+  );
+  expect(applied.status, JSON.stringify(applied.json)).toBe(200);
+  const parts = await w.parts();
+  expect(parts.some(item => item.kind === 'skill' && item.name === 'aws')).toBe(true);
+  expect(JSON.stringify(parts)).toContain('_revisions/aws/');
+});

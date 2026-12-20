@@ -169,7 +169,7 @@ for (const failedAt of ['index', 'skill', 'manifest', 'head'] as const)
           ? name === 'aws/head.json' && value.includes('pending')
           : name ===
             (failedAt === 'skill'
-              ? `.revisions/aws/${hash}/SKILL.md`
+              ? `_revisions/aws/${hash}/SKILL.md`
               : `aws/versions/${hash}/${failedAt === 'index' ? 'files.json' : 'package.json'}`);
       if (fails) throw new Error('simulated storage failure');
       await write(def, value, name);
@@ -199,7 +199,7 @@ test('an explicit earlier hash selects its complete bytes and survives sweeping 
   await w.reboot().sweepRevisions('aws');
   expect((await w.reboot().read('aws', oldHash))!.package).toEqual(manifest());
   expect(await w.reboot().skill('aws', oldHash)).toEqual(skill());
-  expect(await w.reboot().tree('aws', oldHash)).toMatchObject({ name: `.revisions/aws/${oldHash}` });
+  expect(await w.reboot().tree('aws', oldHash)).toMatchObject({ name: `_revisions/aws/${oldHash}` });
   expect((await w.reboot().read('aws'))!.package).toEqual(next.manifest);
   await w.writeProject();
   await w.reboot().sweepRevisions('aws');
@@ -293,5 +293,5 @@ test('a held archive is beside the linked skill tree and cannot be discovered be
       .sort(),
   );
   expect(await readFile(join(link, 'SKILL.md'), 'utf8')).toBe(skill()[0]!.content);
-  expect(await readdir(join(w.root, 'skills/.revisions/aws'))).toHaveLength(2);
+  expect(await readdir(join(w.root, 'skills/_revisions/aws'))).toHaveLength(2);
 });
