@@ -942,7 +942,7 @@ describe('the later deciders', () => {
 
   it('keep the rules’ refusal when they have none either, and are never asked about a delete or a safe command', async () => {
     const asked: string[] = [];
-    const later = async (input: CommandPromptInput): Promise<CommandJudgement | undefined> => {
+    const later = async (input: CommandPromptInput): Promise<undefined> => {
       asked.push(input.command);
       return undefined;
     };
