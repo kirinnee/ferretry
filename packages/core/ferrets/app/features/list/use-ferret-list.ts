@@ -16,7 +16,7 @@ import { useCallback, useRef, useSyncExternalStore } from 'react';
 import type { DeviceSync } from '@ferretry/app';
 import type { LiveFerretsClient } from '../../lib/client.ts';
 import type { ListedFerret } from '../../../contract/index.ts';
-import { useFleetRows, useLinkState } from './use-fleet-rows.ts';
+import { useFleetGeneration, useFleetRows, useLinkState } from './use-fleet-rows.ts';
 import { usePolledList } from './use-polled-list.ts';
 import { useListDaemon } from './use-list-daemon.ts';
 import { type Timers, useAfter, useLatched } from './use-timed.ts';
@@ -28,6 +28,9 @@ export const OVERFLOW_CALM_MS = 60_000;
 
 /** How long the list waits for the stream with nothing to draw before it asks the old way. */
 export const SYNC_SLOW_MS = 8_000;
+
+/** How long a live link's full read may take before the list says that older or other ferrets may be missing. */
+export const PENDING_LINE_MS = 1_000;
 
 export type FerretListRead =
   | { readonly kind: 'loading' }
@@ -89,7 +92,12 @@ export function useFerretList(
   const gated = useLatched(overflow, OVERFLOW_CALM_MS, timers);
   const slow = useAfter(syncOn && fleet.kind === 'loading', SYNC_SLOW_MS, timers);
   const fromSync = syncOn && !gated;
-  const polled = usePolledList(client, !fromSync || slow);
+  const generation = useFleetGeneration(sync);
+  const polled = usePolledList(client, !fromSync || slow, generation);
+  // The full read of a window that cannot be trusted is pending: the window's rows are drawn at once, and the line that some may
+  // be missing comes with them, at once when the link is not live and after a second when it is (no flicker).
+  const pending = syncOn && gated && polled.read.kind === 'loading';
+  const pendingSlow = useAfter(pending, PENDING_LINE_MS, timers);
   // Retry goes to the source whose failure is on screen: the stream's link while the list is read from it; the old read when the
   // list is read that way (and, if the stream was only set aside for good — a refusal, a gone object — also to the stream, so a
   // restored grant or a restarted machine brings it back).
@@ -121,6 +129,7 @@ export function useFerretList(
   const shown = useRef<
     | {
         readonly daemon: string | undefined;
+        readonly client: LiveFerretsClient;
         readonly sync: object | undefined;
         readonly generation: number;
         readonly read: FerretListRead;
@@ -128,15 +137,16 @@ export function useFerretList(
     | undefined
   >(undefined);
   const answer = (read: FerretListRead): UseFerretList => {
-    if (read.kind === 'ready') shown.current = { daemon, sync, generation: fleet.generation, read };
+    if (read.kind === 'ready') shown.current = { daemon, client, sync, generation, read };
     const kept = shown.current;
     return {
       read:
         read.kind === 'loading' &&
         kept !== undefined &&
         kept.daemon === daemon &&
+        kept.client === client &&
         kept.sync === sync &&
-        kept.generation === fleet.generation
+        kept.generation === generation
           ? kept.read
           : read,
       retry,
@@ -161,7 +171,9 @@ export function useFerretList(
   const read = polled.read;
   // A saved window that cannot be completed (the machine cannot be asked for the rest) is still drawn, with its time and the
   // line that some may be missing: a failed read never replaces rows by an error.
-  if (syncOn && gated && read.kind === 'failed' && fleet.kind === 'ready')
+  if (syncOn && gated && (read.kind === 'failed' || pending) && fleet.kind === 'ready') {
+    const live = fleet.link === 'live';
+    const said = !pending || !live || pendingSlow;
     return answer({
       kind: 'ready',
       ferrets: fleet.ferrets,
@@ -169,9 +181,10 @@ export function useFerretList(
       ...(fleet.heldAt === undefined ? {} : { heldAt: fleet.heldAt }),
       via: 'sync',
       generation: fleet.generation,
-      more: true,
-      partial: true,
-      link: fleet.link === 'live' ? 'lost' : fleet.link,
+      more: said,
+      ...(said ? { partial: true } : {}),
+      link: fleet.link === 'live' && !pending ? 'lost' : fleet.link,
     });
+  }
   return answer(read.kind === 'ready' ? { ...read, via: 'polled', generation: 0, more: false, link: 'live' } : read);
 }

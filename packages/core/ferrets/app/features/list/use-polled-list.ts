@@ -3,8 +3,9 @@
  * more running ferrets than the sync window holds read through): read on mount, re-read whenever `ferrets.changed` is heard.
  * It does nothing while it is not `enabled`.
  *
- * THE ROWS BELONG TO THEIR CLIENT. What a machine answered is never drawn under another machine's name: a new client starts from
- * nothing (a wipe or a switch of machine makes one), whatever the old one last said.
+ * THE ROWS BELONG TO THEIR CLIENT AND GENERATION. What a machine answered is never drawn under another machine's name: a new
+ * client starts from nothing (a switch of machine makes one), and so does a wipe of the device's memory (a new generation of
+ * the store), whatever the old one last said.
  *
  * KEYED BY THE CLIENT, NOT THE ROUTE. The list sits in the side column, which re-renders on every navigation (the open
  * ferret is route-driven); reading in an effect keyed by the route would re-read `GET /v1/ferrets` on every click.
@@ -51,19 +52,20 @@ const LOADING: FerretListState = { kind: 'loading' };
 
 const sentenceOf = (reason: unknown): string => (reason instanceof Error ? reason.message : String(reason));
 
-export function usePolledList(client: LiveFerretsClient, enabled: boolean): UsePolledList {
-  const [owned, setOwned] = useState<{ readonly client: LiveFerretsClient; readonly read: FerretListState }>({
-    client,
-    read: LOADING,
-  });
-  const read = owned.client === client ? owned.read : LOADING;
+export function usePolledList(client: LiveFerretsClient, enabled: boolean, generation = 0): UsePolledList {
+  const [owned, setOwned] = useState<{
+    readonly client: LiveFerretsClient;
+    readonly generation: number;
+    readonly read: FerretListState;
+  }>({ client, generation, read: LOADING });
+  const read = owned.client === client && owned.generation === generation ? owned.read : LOADING;
   const setRead = useCallback(
     (next: FerretListState | ((previous: FerretListState) => FerretListState)): void =>
       setOwned(held => {
-        const previous = held.client === client ? held.read : LOADING;
-        return { client, read: typeof next === 'function' ? next(previous) : next };
+        const previous = held.client === client && held.generation === generation ? held.read : LOADING;
+        return { client, generation, read: typeof next === 'function' ? next(previous) : next };
       }),
-    [client],
+    [client, generation],
   );
   const refresh = useRef<((press: ReadPress) => void) | undefined>(undefined);
   // The event feed coming back after a drop missed whatever changed meanwhile: one read when it is back.

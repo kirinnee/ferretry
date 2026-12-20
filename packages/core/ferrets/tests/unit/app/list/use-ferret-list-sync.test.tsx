@@ -288,9 +288,10 @@ describe('a window that leaves ferrets out', () => {
     await open(fake, daemon);
     expect(rowsOf()).toHaveLength(10);
     await interact(() => fake.setFleet(live(120), { more: true }));
-    // The window no longer holds every running ferret: the full read has begun and has not answered.
+    // The window no longer holds every running ferret: the full read has begun and has not answered, and the window's own rows
+    // are drawn meanwhile (no wait, no list of ten that is older than the window).
     expect(latest?.read.kind).toBe('ready');
-    expect(rowsOf()).toHaveLength(10);
+    expect(rowsOf()).toHaveLength(120);
     release();
     await settle();
     expect(rowsOf()).toHaveLength(130);

@@ -78,6 +78,16 @@ export function useLinkState(sync: DeviceSync | undefined): LinkState {
   );
 }
 
+/** Which generation of the device's memory the fleet object is in, whatever source the list reads from (a wipe starts another). */
+export function useFleetGeneration(sync: DeviceSync | undefined): number {
+  const subscribe = useSubscribe(sync);
+  return useSyncExternalStore(
+    subscribe,
+    () => sync?.store.get(FLEET_OBJECT)?.generation ?? 0,
+    () => 0,
+  );
+}
+
 export function useFleetRows(sync: DeviceSync | undefined, enabled: boolean, wanted: readonly string[]): FleetState {
   const wantedKey = wanted.join('\n');
   const [fleet] = useViews(enabled ? sync : undefined, [FLEET_OBJECT]);

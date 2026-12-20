@@ -10,7 +10,7 @@
  *   one generation of the device's memory: another machine or a wipe takes them away.
  */
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ListedFerret } from '../../../contract/index.ts';
 import type { LiveFerretsClient } from '../../lib/client.ts';
 import type { FerretListRead } from './use-ferret-list.ts';
@@ -52,6 +52,12 @@ export function useListExtras(client: LiveFerretsClient, read: FerretListRead): 
   useEffect(() => {
     if (olderOf !== undefined && older === undefined) setOlder(undefined);
   }, [olderOf, older]);
+  // An answer to "Show all" is taken only under the window it was asked under: each time the window becomes whole (or flips back),
+  // or the client or the generation changes, the count moves and what was asked before it is thrown away.
+  const asking = useRef({ count: 0, whole, client, generation });
+  useEffect(() => {
+    asking.current = { count: asking.current.count + 1, whole, client, generation };
+  }, [whole, client, generation]);
   const marks = markOf?.client === client ? markOf.map : NO_MARKS;
   const readAll = useCallback(
     async (): Promise<readonly ListedFerret[]> => (await readFerretList(client)).map(listedOf),
@@ -71,11 +77,15 @@ export function useListExtras(client: LiveFerretsClient, read: FerretListRead): 
     );
   }, [synced, readAll, client]);
   const loadOlder = useCallback(() => {
-    if (synced)
-      void readAll().then(
-        all => setOlder({ client, generation, rows: all.filter(ferret => ferret.state === 'stopped') }),
-        () => undefined,
-      );
+    if (!synced) return;
+    const asked = asking.current.count;
+    void readAll().then(
+      all => {
+        if (asking.current.count === asked)
+          setOlder({ client, generation, rows: all.filter(ferret => ferret.state === 'stopped') });
+      },
+      () => undefined,
+    );
   }, [synced, readAll, client, generation]);
   const rows = read.kind === 'ready' ? read.ferrets : undefined;
   const ferrets = useMemo<readonly ListedFerret[]>(() => {
