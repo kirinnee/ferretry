@@ -6,6 +6,7 @@
 import { describe, expect, it } from 'bun:test';
 import { InputCard } from '../../../app/features/input/input-card.tsx';
 import {
+  editedPlaceWords,
   inputFailure,
   pasteLimitWords,
   pastePlaceOf,
@@ -506,6 +507,18 @@ describe('the save card: a suggested name and a scope the owner can change, and 
     expect(placeNameProblem('OPENAI_API_KEY')).toBeUndefined();
     expect(placeNameProblem('open ai')).toContain('capital letters');
     expect(placeNameProblem('')).toContain('capital letters');
+  });
+
+  it('should say an edited place in words for each scope, trimming the name', () => {
+    expect(editedPlaceWords({ name: ' X_KEY ', scope: 'machine' })).toBe(
+      'the secret X_KEY on this machine (new; checked when you save)',
+    );
+    expect(editedPlaceWords({ name: 'X_KEY', scope: 'project' })).toBe(
+      "the secret X_KEY in this ferret's project (new; checked when you save)",
+    );
+    expect(editedPlaceWords({ name: 'X_KEY', scope: 'ferret' })).toBe(
+      'the secret X_KEY for this ferret only (new; checked when you save)',
+    );
   });
 
   it('should carry the chosen place in the sealed body, and nothing else new', () => {
