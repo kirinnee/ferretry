@@ -112,6 +112,53 @@ describe('the Logins list: a long login name never runs under the switch', () =>
   }
 });
 
+describe('the refresher’s renewal line on a card', () => {
+  for (const viewport of [
+    { name: '1280', width: 1_280, height: 900, phone: false },
+    { name: '390', width: 390, height: 844, phone: true },
+  ] as const) {
+    for (const theme of THEMES) {
+      it(`shows the next renewal and the last result inside its card, nothing clipped or overflowing (${viewport.name}, ${theme})`, async () => {
+        const context = await browser.newContext({
+          viewport: { width: viewport.width, height: viewport.height },
+          deviceScaleFactor: viewport.phone ? 2 : 1,
+          hasTouch: viewport.phone,
+          isMobile: viewport.phone,
+        });
+        const origin = server?.url.origin ?? '';
+        await context.route('**/*', async route =>
+          new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
+        );
+        const tab = await context.newPage();
+        try {
+          await tab.goto(`${origin}/?theme=${theme}&renewal=1`);
+          await tab.locator('[data-login-renewal]').first().waitFor({ state: 'visible' });
+          const facts = await tab.evaluate(() =>
+            Array.from(document.querySelectorAll('[data-login-renewal]')).map(line => {
+              const card = (line.closest('[data-login-card-wrap]') as HTMLElement).getBoundingClientRect();
+              const box = line.getBoundingClientRect();
+              return {
+                result: line.getAttribute('data-login-renewal'),
+                text: line.textContent ?? '',
+                insideCard: box.left >= card.left - 0.5 && box.right <= card.right + 0.5,
+                clipped: line.scrollWidth > line.clientWidth + 1 && getComputedStyle(line).overflow !== 'visible',
+              };
+            }),
+          );
+          expect(facts.map(fact => fact.result).toSorted()).toEqual(['failed', 'needs_you', 'renewed']);
+          expect(facts.find(fact => fact.result === 'needs_you')?.text).toContain('Needs you to sign in again');
+          expect(facts.find(fact => fact.result === 'renewed')?.text).toContain('Next renewal in 30 min');
+          expect(facts.every(fact => fact.insideCard && !fact.clipped)).toBe(true);
+          expect(await tab.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+          if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `${viewport.name}-${theme}-renewal.png`) });
+        } finally {
+          await context.close();
+        }
+      });
+    }
+  }
+});
+
 describe('L277: a login name reads in the body font and breaks only at a word break', () => {
   for (const viewport of VIEWPORTS) {
     for (const theme of THEMES) {

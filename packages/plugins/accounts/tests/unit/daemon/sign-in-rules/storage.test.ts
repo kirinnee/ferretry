@@ -1,5 +1,9 @@
 import { describe, it } from 'bun:test';
-import type { AccountKey, SignInRuleStageId } from '../../../../contract/routes/index.ts';
+import {
+  type AccountKey,
+  SIGN_IN_SWITCH_LIFETIME_SECONDS,
+  type SignInRuleStageId,
+} from '../../../../contract/routes/index.ts';
 import should from 'should';
 import { MemoryDocument } from '../support/memory-document.ts';
 import { FileSignInRuleStore } from '../../../../daemon/adapters/sign-in-rules/index.ts';
@@ -59,7 +63,7 @@ describe('a standing rule is on disk, in one file', () => {
     await rules.load();
 
     // Act
-    const staged = await rules.stage(deviceOwner(), DRAFT);
+    const staged = await rules.stage(deviceOwner(), DRAFT, SIGN_IN_SWITCH_LIFETIME_SECONDS);
     const challenge = rules.challengeOf(staged.stage, DEVICE) ?? new Uint8Array();
     const view = await rules.commit(deviceOwner(), staged.stage, () => evidenceFor(challenge));
     const restarted = rulesOver(files);

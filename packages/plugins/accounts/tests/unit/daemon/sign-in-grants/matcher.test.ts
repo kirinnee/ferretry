@@ -347,6 +347,8 @@ describe('matchSignInGrant: every check holds or nothing is typed (one row per c
       check: '17 a form without history',
       grant: { pins: { placeKeys: ['github.com'], recipeVersion: undefined, identities: ['0000000000000000'] } },
       reason: 'form-changed',
+      // A rule asks once on the picture instead (W1-12c): it is no suspension.
+      rule: 'form-unseen',
     },
   ];
 
@@ -626,33 +628,62 @@ describe('matchSignInGrant: a standing rule’s own checks (R3c-4)', () => {
     should(reasonOf(grant(), sighting(at([['github.com', NOW - 1]])))).equal('filled');
   });
 
-  it('17: a rule never pins a new form — no history at all, or a form outside it, never fills', () => {
+  it('17: a rule never pins a new form — a page form it has not seen asks once (form-unseen), and fills nothing', () => {
     should(
       reasonOf(
         ruleGrant({ pins: { placeKeys: ['github.com'], recipeVersion: undefined, identities: undefined } }),
         sighting(),
       ),
-    ).equal('no-history');
+    ).equal('form-unseen');
     should(
       reasonOf(
         ruleGrant({ pins: { placeKeys: ['github.com'], recipeVersion: undefined, identities: [] } }),
         sighting(),
       ),
-    ).equal('no-history');
-    // The same new password form a plan line would pin on its first fill: a rule calls it a changed form.
+    ).equal('form-unseen');
+    // The same new password form a plan line would pin on its first fill: a rule asks about it on a picture.
     const renamed = page({}, [pageField('user'), pageField('pass', {}, { name: 'pwd' })]);
-    should(reasonOf(ruleGrant(), sighting({ facts: renamed }), new Map())).equal('form-changed');
+    should(reasonOf(ruleGrant(), sighting({ facts: renamed }), new Map())).equal('form-unseen');
     should(reasonOf(grant(), sighting({ facts: renamed }), new Map())).equal('filled');
   });
 
-  it('I233 17: a username-only step outside the history asks, and is no suspension; a lone code box may only join', () => {
+  it('W1-12c: a form the owner said yes to on the picture counts as seen, for a rule with no tapped history', () => {
+    const none = ruleGrant({ pins: { placeKeys: ['github.com'], recipeVersion: undefined, identities: [] } });
+    const renamed = page({}, [pageField('user'), pageField('pass', {}, { name: 'pwd' })]);
+    const identity = identityOf(renamed, 'github.com') as string;
+    const yes = (shown: string[]): Partial<GrantSighting['listing']> => ({
+      signIns: [
+        site({
+          observed: [{ at: 'github.com', surface: 'page', identity: '1111111111111111', since: AT, shown }],
+        }),
+      ],
+    });
+    should(reasonOf(none, sighting({ facts: renamed }, yes([identity])))).equal('filled');
+    // A different form than the one shown still asks, and the shown list of ANOTHER place is not read.
+    should(reasonOf(none, sighting({ facts: renamed }, yes(['2222222222222222'])))).equal('form-unseen');
+    should(
+      reasonOf(
+        none,
+        sighting(
+          { facts: renamed },
+          {
+            signIns: [
+              site({ observed: [{ at: 'gitlab.com', surface: 'page', identity, since: AT, shown: [identity] }] }),
+            ],
+          },
+        ),
+      ),
+    ).equal('form-unseen');
+  });
+
+  it('I233 17: a username-only step outside the history asks on the picture, and is no suspension; a lone code box may only join', () => {
     const userOnly = page({}, [pageField('user')]);
     should(
       reasonOf(
         ruleGrant(),
         sighting({ facts: userOnly, fields: [{ id: 'user', label: 'Username', sensitivity: 'plain' }] }),
       ),
-    ).equal('no-history');
+    ).equal('form-unseen');
     const withCode = ruleGrant({
       fields: new Set(['username', 'password', 'totp']),
       factor: 'tf_00000000000b' as SignInGrant['factor'],
@@ -684,7 +715,7 @@ describe('matchSignInGrant: a standing rule’s own checks (R3c-4)', () => {
           { accounts: [account({ factors })] },
         ),
       ),
-    ).equal('no-history');
+    ).equal('form-unseen');
     // Without the rule's code tick it never gets that far, and a page script on the place still comes first.
     should(reasonOf({ ...codeRule, fields: new Set(['username', 'password']) }, codeSeen)).equal('code-not-ticked');
     should(reasonOf(codeRule, { ...codeSeen, scriptedOrigins: { hosts: new Map([['github.com', NOW - 1]]) } })).equal(

@@ -268,7 +268,6 @@ describe('MCP launch renewal through the daemon half', () => {
         usage: { current: () => undefined },
         claudeCode: { current: () => undefined },
         conversation: { current: () => undefined },
-        kiro: { current: () => undefined },
         logins: { current: () => undefined },
         projects: { current: () => undefined },
         // The launch's runtime carries both items, so the sign-in is renewed.

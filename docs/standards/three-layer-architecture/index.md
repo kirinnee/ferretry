@@ -197,17 +197,14 @@ swappable. The `arch` contract above enforces the one direction that matters mos
 All layers are wired in the composition root, `packages/cli/bin/program.ts` — the only place that
 knows concrete types. Everything else depends on interfaces.
 
-**The entry is a router, not the root.** `packages/cli/bin/fy.ts` (the `bin` entry) imports nothing but
-the pure rule in `src/lib/entry/route.ts`, then loads either the full program or a **slice**: one command
-group on the same `createProgram()` skeleton and the same daemon wiring (`bin/wiring.ts`). Slices exist
-for the long-lived commands — `fy mcp serve` (`bin/mcp-group.ts`) and the reads, `fy wait` among them
-(`bin/reads-group.ts`) — because everything a module imports is evaluated before a command runs, and a
-process that waits for hours should not hold every command group to do it. A group a slice owns is
-registered by ONE function that the full program calls too, so a slice can only ever cost memory, never
-behave differently; `tests/unit/entry/slices.test.ts` holds both to the same commands and help, and
-any other command routes to the full program. Keep a slice's imports to leaf modules
-(`@ferretry/protocol/<module>`, `@ferretry/fleet/pane-contract`): one VALUE imported through a
-package barrel evaluates the whole barrel (docs/performance.md § A waiting fy is small).
+**The entry is a router, not the root.** `packages/cli/bin/fy.ts` (the `bin` entry) imports nothing but the pure rule in
+`src/lib/entry/route.ts`, then loads one composition root: `bin/mcp-serve.ts` for a ferret's `fy mcp serve`, `bin/acp.ts` for
+`fy acp`, `bin/version.ts` for `fy --version`, and `bin/program.ts` for everything else — because everything a module imports is
+evaluated before a command runs. The full program is lazy too: the generated registry carries each plugin manifest's facts as
+data (`src/lib/facts.ts`), so routing, help and the client's guard import no manifest, and a verb loads only its own plugin's
+manifest and `cli/` half; the shell's own verbs (`SHELL_HANDLERS` in `src/lib/run.ts`) and its heavier adapters load when used.
+The release compiles this entry split, so a call parses only the chunks it imports (docs/performance.md § Every fy call is
+small). Keep a root's imports to leaf modules: one VALUE imported through a package barrel evaluates the whole barrel.
 
 - **`createProgram()`** builds the commander skeleton (name, description, `--version`, `--help`)
   and nothing else. It is domain-free.

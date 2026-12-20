@@ -96,48 +96,60 @@ export function eventEntries(events: readonly EventLine[]): readonly TranscriptE
   });
 }
 
+/** The record of a `session.usage_record` event (the pinned 1.0.121), or `undefined` when it carries none. */
+const usageRecord = (event: EventLine): Record<string, unknown> | undefined => {
+  const usage = event.data.usage;
+  return typeof usage === 'object' && usage !== null && !Array.isArray(usage)
+    ? (usage as Record<string, unknown>)
+    : undefined;
+};
+
+/** One event as a model call's figures, or `undefined` when it is not a usage event or its figures are not well-formed. */
+const reported = (event: EventLine): Omit<TurnUsage, 'turn'> | undefined => {
+  const data =
+    event.type === 'assistant.usage'
+      ? event.data
+      : event.type === 'session.usage_record'
+        ? usageRecord(event)
+        : undefined;
+  if (data === undefined) return undefined;
+  const input = count.safeParse(data.inputTokens);
+  const output = count.safeParse(data.outputTokens);
+  if (!input.success || !output.success) return undefined;
+  const cacheRead = count.safeParse(data.cacheReadTokens);
+  const cacheWrite = count.safeParse(data.cacheWriteTokens);
+  const model = text(data.model);
+  return {
+    at: at(event),
+    ...(model === undefined ? {} : { model }),
+    inputTokens: Math.max(
+      0,
+      input.data - (cacheRead.success ? cacheRead.data : 0) - (cacheWrite.success ? cacheWrite.data : 0),
+    ),
+    outputTokens: output.data,
+    ...(cacheRead.success ? { cacheReadTokens: cacheRead.data } : {}),
+    ...(cacheWrite.success ? { cacheWriteTokens: cacheWrite.data } : {}),
+  };
+};
+
 /**
- * One turn per model call, in file order. Legacy `assistant.usage` carries its counts in `data`;
- * pinned CLI 1.0.121 `session.usage_record` carries them in `data.usage`. A resumed file may contain both.
+ * One turn per model call: the tokens the model reported for it, in file order. The pinned 1.0.121 writes each call as a
+ * `session.usage_record` event with the figures under `data.usage` (measured: `tests/fixtures/events-1.0.121-usage.jsonl`,
+ * and no `assistant.usage` event at all); an `assistant.usage` event carries them in `data` itself, and a session resumed
+ * across a CLI upgrade holds both. Every record is validated on its own, so a malformed one is skipped without hiding the
+ * others, and an older record keeps the turn number it always had (earlier turns never move when a newer record follows).
  *
- * ONE MEANING (`TurnUsage`): `inputTokens` is the UNCACHED input. Copilot's `inputTokens` counts everything sent, cache reads
- * and writes included (docs/features/usage-and-billing.md#per-call-token-counts in the Copilot SDK), so both are
- * subtracted here, never below zero, and the cache counts stand beside the result.
+ * Nothing here merges an older and a newer record: no event carries an id both formats share, and no CLI version has been
+ * seen writing both for one call, so two records are two calls, however equal their figures. A version that does write both
+ * for one call would be counted twice until the shared id is measured (declared GAP). `decodeEvents` already drops a repeated
+ * event id.
+ *
+ * ONE MEANING (`TurnUsage`): `inputTokens` is the UNCACHED input. Copilot reports everything sent, cache reads and writes
+ * included (vendor doc: copilot-sdk `docs/features/usage-and-billing.md`, "Per-call token counts"), so both are subtracted in
+ * `reported`, here and nowhere else, never below zero, and the cache counts stand beside the result.
  */
 export function eventUsage(events: readonly EventLine[]): readonly TurnUsage[] {
-  const turns: TurnUsage[] = [];
-  for (const event of events) {
-    const nested = event.data.usage;
-    const data =
-      event.type === 'assistant.usage'
-        ? event.data
-        : event.type === 'session.usage_record' &&
-            typeof nested === 'object' &&
-            nested !== null &&
-            !Array.isArray(nested)
-          ? (nested as Record<string, unknown>)
-          : undefined;
-    if (data === undefined) continue;
-    const input = count.safeParse(data.inputTokens);
-    const output = count.safeParse(data.outputTokens);
-    if (!input.success || !output.success) continue;
-    const cacheRead = count.safeParse(data.cacheReadTokens);
-    const cacheWrite = count.safeParse(data.cacheWriteTokens);
-    const model = text(data.model);
-    turns.push({
-      turn: turns.length + 1,
-      at: at(event),
-      ...(model === undefined ? {} : { model }),
-      inputTokens: Math.max(
-        0,
-        input.data - (cacheRead.success ? cacheRead.data : 0) - (cacheWrite.success ? cacheWrite.data : 0),
-      ),
-      outputTokens: output.data,
-      ...(cacheRead.success ? { cacheReadTokens: cacheRead.data } : {}),
-      ...(cacheWrite.success ? { cacheWriteTokens: cacheWrite.data } : {}),
-    });
-  }
-  return turns;
+  return events.flatMap(event => reported(event) ?? []).map((call, index) => ({ turn: index + 1, ...call }));
 }
 
 /** The folder a `session.start` event says the session ran in, for the conversation listing. */
