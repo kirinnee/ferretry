@@ -82,7 +82,7 @@ describe('the Tail host program', () => {
     };
     const built = await program.build({ ...made, halves: [half as never] });
     if ('refused' in built) throw new Error(built.refused);
-    const call = async (method: string, body: unknown) => await built.handlers[method]?.(body as never);
+    const call = async (method: string, body: unknown) => await built.handlers[method]?.(body as never, {} as never);
     expect(
       await call('tails.attach', { ferretId: 'oak', harness: 'fake', file: join(parent, 'oak.jsonl') }),
     ).toMatchObject({
