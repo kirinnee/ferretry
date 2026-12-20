@@ -170,3 +170,29 @@ test('stop drains the fresh generation waiting behind an old write and leaves no
   expect((await cache.load('machine'))[0]?.value).toBe('new-value');
   expect(timers.pending).toBe(0);
 });
+
+test('an ordinary flush finishes its batch while live changes wait for the next flush', async () => {
+  const cache = new MemorySyncCache();
+  const commit = cache.commit.bind(cache);
+  const { store, transport, timers } = rig(cache);
+  let commits = 0;
+  let streaming = true;
+  cache.commit = async (daemon, rows, drop, keep) => {
+    commits += 1;
+    await commit(daemon, rows, drop, keep);
+    // Enough further arrivals to distinguish a bounded flush from draining the live stream until quiet.
+    if (streaming && commits < 4)
+      transport.last.frame({ ...reset(`value-${commits + 1}`), version: { epoch: 1, seq: commits + 1 } });
+  };
+  await store.start();
+  store.follow('doc:a');
+  transport.last.open();
+  transport.last.frame(reset('value-1'));
+  await store.flush();
+  expect(commits).toBe(2);
+  expect(timers.pending).toBe(1);
+  streaming = false;
+  await store.stop();
+  expect((await cache.load('machine'))[0]?.value).toBe('value-3');
+  expect(timers.pending).toBe(0);
+});
