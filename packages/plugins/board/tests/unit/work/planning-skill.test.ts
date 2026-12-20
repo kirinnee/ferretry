@@ -1,10 +1,12 @@
 import { describe, expect, test } from 'bun:test';
 import type { LaunchPart } from '@ferretry/core-ferrets/contract';
 import type { SharedTree } from '@ferretry/kernel/contract';
+import { readConfigText } from '@ferretry/std/yaml';
 import {
   planningLaunchSource,
   planningParts,
   PLANNING_INSTRUCTION_ID,
+  PLANNING_SKILL_WARNING,
 } from '../../../daemon/lib/work/planning-skill/parts.ts';
 import {
   PLANNING_SKILL_INSTRUCTION,
@@ -64,18 +66,20 @@ describe('the planning skill source', () => {
     expect(await source.parts(spec('unknown-harness'))).toEqual([]);
     expect(asked).toBe(0);
   });
-  test('a folder that cannot be written starts the ferret without the skill and says so, with no path', async () => {
+  test('a folder that cannot be written starts the ferret without the skill and says so in one stable sentence', async () => {
     const warned: string[] = [];
     const source = planningLaunchSource({
       tree: async () => {
-        throw new Error('disk full');
+        throw new Error('disk full at /home/someone/state/board');
       },
       warn: sentence => warned.push(sentence),
     });
     expect(await source.parts(spec('codex'))).toEqual([]);
-    expect(warned).toEqual(['Board: ferret f1 started without the planning skill (disk full)']);
+    expect(warned).toEqual([`${PLANNING_SKILL_WARNING} (ferret f1)`]);
+    expect(warned[0]).not.toContain('disk full');
+    expect(warned[0]).not.toContain('/home');
   });
-  test('a thrown value that is not an error is still said in words', async () => {
+  test('a thrown value that is not an error is said the same way', async () => {
     const warned: string[] = [];
     const source = planningLaunchSource({
       tree: async () => {
@@ -84,35 +88,39 @@ describe('the planning skill source', () => {
       warn: sentence => warned.push(sentence),
     });
     expect(await source.parts(spec('codex'))).toEqual([]);
-    expect(warned[0]).toContain('(refused)');
+    expect(warned).toEqual([`${PLANNING_SKILL_WARNING} (ferret f1)`]);
   });
 });
 
 describe('the planning skill text', () => {
   const [, front = '', ...rest] = PLANNING_SKILL_TEXT.split('---\n');
   const body = rest.join('---\n');
-  test('its frontmatter parses: a name and a description that says when to use it', () => {
-    const fields = Object.fromEntries(
-      front
-        .trim()
-        .split('\n')
-        .map(line => [line.slice(0, line.indexOf(':')), line.slice(line.indexOf(':') + 1).trim()]),
-    );
+  test('its frontmatter parses with the repo’s YAML reader: a name and a description that says when to use it', () => {
+    const read = readConfigText(front);
+    expect(read.ok).toBe(true);
+    const fields = (read.ok ? read.read.value : {}) as { name?: string; description?: string };
     expect(fields.name).toBe(PLANNING_SKILL_NAME);
     for (const trigger of ['plan', 'split', 'helpers', 'intent', 'parallel', 'merge train', 'test strategy'])
       expect(fields.description).toContain(trigger);
+    // Folded over short lines, so the description is one sentence run together.
+    expect(fields.description).not.toContain('\n');
   });
   test('every section header is there, in order', () => {
     const at = PLANNING_SKILL_SECTIONS.map(header => body.indexOf(`\n${header}\n`));
     expect(at.every(index => index > 0)).toBe(true);
     expect(at).toEqual(at.toSorted((left, right) => left - right));
   });
-  test(`no line of the body is over ${PLANNING_SKILL_MAX_LINE_WORDS} words`, () => {
-    const long = body
-      .split('\n')
+  test(`no line of the whole file is over ${PLANNING_SKILL_MAX_LINE_WORDS} words`, () => {
+    const long = PLANNING_SKILL_TEXT.split('\n')
       .map(line => ({ line, words: line.trim().split(/\s+/u).filter(Boolean).length }))
       .filter(entry => entry.words > PLANNING_SKILL_MAX_LINE_WORDS);
     expect(long).toEqual([]);
+  });
+  test('every numbered section carries a concrete example', () => {
+    const sections = body.split(/\n(?=## )/u).filter(section => /^## [0-9]/u.test(section));
+    expect(sections).toHaveLength(PLANNING_SKILL_SECTIONS.length);
+    // Sections 2 and 6 give theirs inline; the rest open a line with "Example".
+    for (const section of sections) expect(section).toMatch(/\bExample\b/u);
   });
   test('it speaks Board’s words and names no project’s own command', () => {
     expect(PLANNING_SKILL_TEXT).not.toMatch(/\b(card|phase)s?\b/iu);

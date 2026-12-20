@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import type { KernelPorts, StateFileDef } from '@ferretry/kernel/contract';
 import { boardLaunchParts } from '../../../daemon/launch-wiring.ts';
+import { PLANNING_SKILL_WARNING } from '../../../daemon/lib/work/planning-skill/parts.ts';
 import { PLANNING_SKILL_TEXT } from '../../../daemon/lib/work/planning-skill/text.ts';
 
 const FILE = { name: 'planning-skill' } as unknown as StateFileDef;
@@ -37,5 +38,5 @@ test('a skill that cannot be shared is said through the kernel log and the launc
   });
   const parts = await boardLaunchParts(world.kernel, FILE)[1]!.item.parts({ ferret: 'f1', harness: 'codex' } as never);
   expect(parts).toEqual([]);
-  expect(warned).toEqual(['Board: ferret f1 started without the planning skill (not shared)']);
+  expect(warned).toEqual([`${PLANNING_SKILL_WARNING} (ferret f1)`]);
 });

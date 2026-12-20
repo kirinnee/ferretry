@@ -30,7 +30,11 @@ export const PLANNING_SKILL_MAX_LINE_WORDS = 28;
 
 export const PLANNING_SKILL_TEXT = `---
 name: ${PLANNING_SKILL_NAME}
-description: How to plan, split and schedule work for speed. Use it before you plan work, split a task, start helpers, take a new intent or ask, choose how much to run in parallel, build a merge train or pick a test strategy.
+description: >-
+  How to plan, split and schedule work for speed.
+  Use it before you plan work, split a task, start helpers,
+  take a new intent or ask, choose how much to run in parallel,
+  build a merge train or pick a test strategy.
 ---
 
 # Plan work for speed
@@ -89,6 +93,8 @@ Speed comes from running every ready unit at once, so do not queue what could st
 
 Check the machine's load and the project's capacity before you start the last few units. Never raise a limit to make room.
 
+Example: six units are ready and capacity is four. Start four now, and start the other two as soon as one finishes.
+
 ## 5. Keep tests cheap: the ladder
 
 Run the smallest test that proves the step. Climb only when it passes.
@@ -101,6 +107,8 @@ Run the smallest test that proves the step. Climb only when it passes.
 - Commit per finished step, not per edit. Every commit can run a full type check.
 - Run one browser test file at a time, and close any browser a run leaks.
 - Look in the project's AGENTS.md or CLAUDE.md for its own commands and servers. Use those, not a guess.
+
+Example: you changed one parser file. Run that file's test first, then the parser's package, and only then the integration tests.
 
 ## 6. Ride in trains
 
@@ -122,6 +130,8 @@ When a new intent arrives, shape it first. Then show its whole impact before any
 4. List the file clashes with units already running.
 5. Show that list to the lead or the owner. Start only after it is shown.
 
+Example: a new ask edits the parser that unit B is changing. The list says B must finish first, so the new unit waits on B.
+
 ## 8. Board commands
 
 Board keeps your task, its stage and its notes.
@@ -130,4 +140,6 @@ Board keeps your task, its stage and its notes.
 - \`fy task note\` records a unit, its waits and its files on the task, where the next reader finds them.
 - Board's own unit, train and join commands are still to come.
 - Until they ship, do sections 2, 6 and 7 by hand. Write the result in the task's notes.
+
+Example: write "unit parser: files a.ts, b.ts; waits on unit config" with \`fy task note\`, so the next reader needs no guess.
 `;

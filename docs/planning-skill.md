@@ -22,7 +22,9 @@ Both come from Board's `launch.parts` hook, so they reach every launch: a start,
   stored file is missing or differs, then shares that folder (`roots.share`, `permissions.shareTrees`). A new release
   replaces last release's text on the next launch.
 - A harness the family table does not record gets neither part. A launch that cannot write or share the folder starts
-  without the skill and says so once, with no path.
+  without the skill and logs one fixed sentence: no path and no store message.
+- The name `ferretry-planning` is reserved. A configured skill of the same name competes for the same folder in the ferret's
+  home, and a launch keeps the first skill part it receives for a name. Do not give a configured skill that name.
 
 ## The method it teaches
 
@@ -35,7 +37,8 @@ configuration), the skill tells the ferret to look in that project's `AGENTS.md`
 
 ## Rules the text keeps
 
-- No line is over 28 words. A test counts them.
+- No line of the whole file is over 28 words, frontmatter included. A test counts them.
+- Every section carries one short example. A test checks it.
 - It uses Board's words: "task" and "stage".
 - Section 8 names only commands that exist. When Board ships its unit, train and join commands, those steps add one line.
 
