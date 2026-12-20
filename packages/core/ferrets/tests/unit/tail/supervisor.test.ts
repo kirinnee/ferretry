@@ -169,6 +169,7 @@ describe('the tail supervisor wiring', () => {
   test('a step that throws is swallowed so the chain goes on', async () => {
     const { supervisor, log } = rig();
     const broken = createTailSupervisor({
+      clock: fixedClock(),
       mirror: {
         feed: undefined as never,
         view: () => undefined,
@@ -200,6 +201,7 @@ test('a ferret stopped while the host is down is removed before reconnect replay
   let wanted = [{ ferretId: 'oak', harness: 'fake', file: '/h/oak.jsonl' }];
   let changed = () => {};
   const supervisor = createTailSupervisor({
+    clock: fixedClock(),
     mirror,
     roster: {
       list: () => wanted,
@@ -235,6 +237,7 @@ test('a file changed while disconnected is applied even when the surviving host 
   let wanted = [{ ferretId: 'oak', harness: 'fake', file: '/h/oak.jsonl' }];
   let changed = () => {};
   const supervisor = createTailSupervisor({
+    clock: fixedClock(),
     mirror,
     roster: {
       list: () => wanted,
@@ -322,6 +325,7 @@ test('a healthy roster addition starts while another ferret drains its outgoing 
   let wanted = [item('oak', old, 'fake')];
   let changed = () => {};
   const supervisor = createTailSupervisor({
+    clock: fixedClock(),
     mirror,
     peer: () => conn.peer,
     roster: {
@@ -437,6 +441,7 @@ test('a rejected attachment ends only its lane and later wishes still run', asyn
 test('a synchronous control failure does not hold the next state change', async () => {
   const { mirror, log } = rig();
   const supervisor = createTailSupervisor({
+    clock: fixedClock(),
     mirror,
     peer: () => {
       throw new Error('invented missing peer');
