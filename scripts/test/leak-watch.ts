@@ -27,7 +27,7 @@
  *
  * Usage: `leak-watch.ts <owner pid> <root>`
  */
-import { spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { lstatSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { namespaceToken, ownerStatus, startOf as processStart } from './process-identity.ts';
@@ -172,11 +172,12 @@ export function startWatcher(root: string, owner: RunOwner): void {
   const record = join(recordsFolder(dirname(root)), basename(root));
   const files = owner.keep ? 'keep' : 'delete';
   const words = [process.execPath, import.meta.dir, root, String(owner.pid), owner.start, files, record, owner.space];
-  // The outer shell ends at once, so the watcher is nobody's child; `detached` gives it a session of its own.
-  spawnSync('/bin/sh', ['-c', '/bin/sh -c "$@" &', 'leak-watch', WATCH, 'leak-watch', ...words], {
+  // The outer shell ends at once, so the watcher is nobody's child; `detached` gives it a session of its own, and
+  // `unref` lets this process end without waiting for it.
+  spawn('/bin/sh', ['-c', '/bin/sh -c "$@" &', 'leak-watch', WATCH, 'leak-watch', ...words], {
     detached: true,
     stdio: 'ignore',
-  });
+  }).unref();
 }
 
 /** Records who owns `root`, watches it, and has every abandoned root beside it swept. */

@@ -233,7 +233,7 @@ describe('an owner that cannot be read', () => {
     );
     // This table, this pid, another start time: a recycled pid, gone.
     writeFileSync(join(recordsFolder(at), 'fyt.cccccc'), `${process.pid} delete 1 ${here}\n`);
-    expect(abandonedRoots(at).sort()).toEqual([join(at, 'fyt.bbbbbb'), join(at, 'fyt.cccccc')]);
+    expect([...abandonedRoots(at)].sort()).toEqual([join(at, 'fyt.bbbbbb'), join(at, 'fyt.cccccc')]);
   });
 
   test('the watcher’s own reader says running, gone or unknown, and only the same table can say gone', async () => {
