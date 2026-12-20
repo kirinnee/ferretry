@@ -23,6 +23,7 @@
     "zod": "4.4.3",
     "@ferretry/app": "workspace:*",
     "@ferretry/plugin-connections": "workspace:*",
+    "@ferretry/plugin-proxies": "workspace:*",
     "react": "^19.0.0"
   },
   "sideEffects": false,

@@ -5,6 +5,7 @@ import { proxiesRoutes } from './routes.ts';
 import { ForwarderHost } from './lib/forwarder-host.ts';
 import { machineProxyEnvironment, machineProxyLaunchPart } from './lib/launch-part.ts';
 import { ProxyResolver } from './lib/resolver.ts';
+import { WorkerSwitchPusher } from './lib/worker-switch.ts';
 
 /**
  * Proxies (daemon half): the pool and the machine switch from `proxies.yaml`, handed to other plugins through the port,
@@ -13,14 +14,34 @@ import { ProxyResolver } from './lib/resolver.ts';
  * nothing here ever acts on a file the owner has not confirmed.
  */
 export default implementDaemon(manifest, {
-  build: ({ kernel }) => {
+  build: ({ kernel, uses }) => {
     const fallback = ProxiesFileSchema.parse({});
     const file = (): ProxiesFile => (kernel.config.file(PROXIES_CONFIG) as ProxiesFile | undefined) ?? fallback;
     const proxies = new ProxyResolver(file, kernel.secrets);
     const forwarder = new ForwarderHost(proxies, kernel.state);
     kernel.lifecycle.onStop(() => forwarder.close());
+    // The machine switch also reaches the worker machines that offer `proxy` (browser profiles there; docs/proxies.md).
+    const workers = new WorkerSwitchPusher({
+      remotes: () => uses.remotes.current(),
+      machine: () => proxies.machine(),
+      resolve: name => proxies.resolve(name),
+      audit: () => {
+        const gate = uses.gate.current();
+        return gate === undefined ? undefined : async draft => await gate.audit(draft);
+      },
+      log: kernel.log.child('proxies'),
+    });
+    kernel.lifecycle.onStop(() => workers.close());
     return {
       routes: proxiesRoutes(proxies),
+      // Once every port is ready: hear workers link and the file move (the workers already linked are taken up too).
+      beforeListen: async () => {
+        kernel.lifecycle.onStop(
+          uses.remotes.current()?.onLinked(worker => void workers.sync(worker)) ?? (() => undefined),
+        );
+        kernel.lifecycle.onStop(kernel.config.watch(PROXIES_CONFIG, () => void workers.syncAll()));
+        await workers.syncAll();
+      },
       provides: {
         proxies: {
           machine: () => proxies.machine(),

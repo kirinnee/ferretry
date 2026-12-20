@@ -178,6 +178,33 @@ never run from CI or from a preview install.
 **Test plan.** Unit: the generated rule text. Integration (Linux only, skipped elsewhere): a process in the slice that
 ignores the variables still exits through the proxy.
 
+## Worker machines
+
+A worker (a home machine that dialled in, [remotes.md](remotes.md)) that **offers `proxy`** (`fyw run --offer browser,proxy`) follows the machine switch too:
+while `machine.via` names a proxy, the daemon holds one `proxy` channel open to it, and the worker sends the **browser profiles it runs** through that
+proxy. It covers browser profiles only, on Linux and on a Mac alike: **no network-level rule is installed there** (that is the parked step above, and
+it stays the owner's to agree). A worker that does not offer `proxy` is not touched.
+
+| What happens                                    | On the worker                                                                                          |
+| ----------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| switch on, an identity with no proxy of its own | its browser starts with the machine's proxy (and its sign-in, answered by the browser program's relay) |
+| an identity with its own proxy                  | left as it is: the identity's own choice is the more specific one                                      |
+| the proxy does not answer, `onDown: stop`       | the launch is refused with a sentence naming the proxy; nothing starts and nothing goes direct         |
+| the proxy does not answer, `onDown: direct`     | the browser starts direct (a loosening, so held for the owner as above)                                |
+| the daemon cannot hand the proxy over           | pushed as `blocked`: every such launch is refused with the reason (a missing secret, no audit record)  |
+| switch off, or the link drops                   | the channel closes and the worker holds nothing                                                        |
+
+The daemon pushes when a worker links and when `proxies.yaml` moves, a new switch **before** the old channel is closed. It does not watch the
+secret store: a secret set after a `blocked` push is picked up at the next edit of the file or the worker's next link. A worker that refuses the
+channel is logged and keeps the switch it had.
+
+**The sign-in is a copy of a secret on another machine**, so it follows the browser identity's rule ([secrets.md](secrets.md)): only to a worker named by
+its **device id**, inside the end-to-end encrypted session, after `proxies.worker-switch.sent` (the worker's device id, no value) is written; if it cannot be
+written nothing is sent. The worker keeps it **in memory only** (never a file, argument, environment variable or log line) and it dies with the channel.
+
+The command is `WorkerSwitchSchema` (`contract/worker.ts`): its `scope` list holds only `browsers` in v1, so network-level enforcement, when the owner
+agrees to it, is one more word and no redo. A worker's browsers use the one machine switch of `proxies.yaml`; a switch per worker is not built.
+
 ## Secret names: the prefix
 
 The manifest declares `permissions.secretPrefixes: ['PROXY_']` instead of a fixed list, because each proxy names its own

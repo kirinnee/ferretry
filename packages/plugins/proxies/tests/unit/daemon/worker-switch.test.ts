@@ -1,0 +1,217 @@
+import { describe, expect, test } from 'bun:test';
+import type { AuditDraft } from '@ferretry/core-gate/contract';
+import { OwnSecret, type Log } from '@ferretry/kernel/contract';
+import type { RemoteOpen, RemoteProcess } from '@ferretry/plugin-remotes/contract';
+import type { MachineSwitch, ProxyResolution } from '../../../contract/index.ts';
+import { WorkerSwitchPusher } from '../../../daemon/lib/worker-switch.ts';
+
+const WORKER = 'fy_device_id_mac';
+const quiet: Log = {
+  debug: () => undefined,
+  info: () => undefined,
+  warn: () => undefined,
+  error: () => undefined,
+  child: () => quiet,
+};
+
+const usable = (credentials = true): ProxyResolution => ({
+  ok: true,
+  proxy: {
+    name: 'us1',
+    scheme: 'http',
+    url: 'http://proxy.example:8080',
+    ...(credentials
+      ? {
+          credentials: {
+            username: new OwnSecret('PROXY_US1_USER', 'carol'),
+            password: new OwnSecret('PROXY_US1_PASS', 'hunter2-value'),
+          },
+        }
+      : {}),
+  },
+});
+
+function rig(
+  options: {
+    machine?: MachineSwitch;
+    resolution?: ProxyResolution | undefined;
+    audit?: boolean;
+    refuse?: boolean;
+  } = {},
+) {
+  const state = {
+    machine: options.machine ?? { via: 'us1', onDown: 'stop' as const, scope: ['ferrets' as const] },
+    resolution: 'resolution' in options ? options.resolution : usable(),
+  };
+  const opened: { text: string; byId: boolean; process: RemoteProcess; closed: boolean; end: () => void }[] = [];
+  const audits: AuditDraft[] = [];
+  const warnings: string[] = [];
+  const log: Log = { ...quiet, warn: line => void warnings.push(line) };
+  let linked: { id: string; capabilities: readonly string[] }[] = [{ id: WORKER, capabilities: ['browser', 'proxy'] }];
+  const pusher = new WorkerSwitchPusher({
+    remotes: () => ({
+      linked: () => linked as never,
+      open: async (_machine, _kind, text, openOptions): Promise<RemoteOpen> => {
+        if (options.refuse === true) return { ok: false, sentence: 'The machine did not answer in time.' };
+        await openOptions?.before?.(WORKER);
+        let end!: () => void;
+        const ended = new Promise<{ code: number | null; sentence: string }>(resolve => {
+          end = () => resolve({ code: 0, sentence: 'ended' });
+        });
+        const entry = {
+          text,
+          byId: openOptions?.byId === true,
+          closed: false,
+          end,
+          process: {
+            output: new ReadableStream<Uint8Array>(),
+            write: () => undefined,
+            close: () => {
+              entry.closed = true;
+            },
+            ended,
+          } satisfies RemoteProcess,
+        };
+        opened.push(entry);
+        return { ok: true, process: entry.process };
+      },
+    }),
+    machine: () => state.machine,
+    resolve: async () => state.resolution,
+    audit: () => (options.audit === false ? undefined : async draft => void audits.push(draft)),
+    log,
+  });
+  return { pusher, state, opened, audits, warnings, setLinked: (next: typeof linked) => (linked = next) };
+}
+
+const sent = (text: string | undefined) => JSON.parse(text ?? 'null') as Record<string, unknown>;
+
+describe('the worker proxy switch, daemon side', () => {
+  test('pushes the proxy and its sign-in to a worker that offers proxy, by device id, after recording that it was sent', async () => {
+    const r = rig();
+    await r.pusher.syncAll();
+    expect(r.opened).toHaveLength(1);
+    expect(r.opened[0]?.byId).toBe(true);
+    expect(sent(r.opened[0]?.text)).toEqual({
+      v: 1,
+      name: 'us1',
+      url: 'http://proxy.example:8080',
+      onDown: 'stop',
+      scope: ['browsers'],
+      credentials: { username: 'carol', password: 'hunter2-value' },
+    });
+    expect(r.audits).toHaveLength(1);
+    expect(JSON.stringify(r.audits[0])).toContain(WORKER);
+    expect(JSON.stringify(r.audits[0])).not.toContain('hunter2');
+  });
+
+  test('a worker that does not offer proxy is left alone; the same switch is not pushed twice', async () => {
+    const r = rig();
+    await r.pusher.sync({ id: 'fy_device_id_phone', capabilities: ['android'] });
+    expect(r.opened).toEqual([]);
+    await r.pusher.syncAll();
+    await r.pusher.syncAll();
+    expect(r.opened).toHaveLength(1);
+  });
+
+  test('a proxy with no sign-in needs no record', async () => {
+    const r = rig({ resolution: usable(false) });
+    await r.pusher.syncAll();
+    expect(r.opened).toHaveLength(1);
+    expect(r.audits).toEqual([]);
+  });
+
+  test('a changed switch is opened before the old channel is closed; off closes it', async () => {
+    const r = rig();
+    await r.pusher.syncAll();
+    r.state.machine = { via: 'us1', onDown: 'direct', scope: ['ferrets'] };
+    await r.pusher.syncAll();
+    expect(r.opened).toHaveLength(2);
+    expect(r.opened[0]?.closed).toBe(true);
+    expect(r.opened[1]?.closed).toBe(false);
+    r.state.machine = { via: 'off', onDown: 'stop', scope: ['ferrets'] };
+    await r.pusher.syncAll();
+    expect(r.opened[1]?.closed).toBe(true);
+    expect(r.opened).toHaveLength(2);
+  });
+
+  test('a proxy the daemon cannot hand over is pushed as blocked, so a worker never goes direct by accident', async () => {
+    const missing = rig({
+      resolution: {
+        ok: false,
+        unusable: { name: 'us1', scheme: 'http', url: 'http://p:1', secret: 'PROXY_US1_PASS', why: 'unknown' },
+      },
+    });
+    await missing.pusher.syncAll();
+    expect(sent(missing.opened[0]?.text)).toMatchObject({ name: 'us1', scope: ['browsers'] });
+    expect(String(sent(missing.opened[0]?.text).blocked)).toContain('PROXY_US1_PASS');
+    const gone = rig({ resolution: undefined });
+    await gone.pusher.syncAll();
+    expect(String(sent(gone.opened[0]?.text).blocked)).toContain('not in the pool');
+    const unrecorded = rig({ audit: false });
+    await unrecorded.pusher.syncAll();
+    expect(String(sent(unrecorded.opened[0]?.text).blocked)).toContain('cannot be recorded');
+    expect(unrecorded.opened[0]?.text).not.toContain('hunter2');
+  });
+
+  test('with onDown direct, a proxy that cannot be handed over means no switch at all', async () => {
+    const r = rig({ machine: { via: 'us1', onDown: 'direct', scope: ['ferrets'] }, resolution: undefined });
+    await r.pusher.syncAll();
+    expect(r.opened).toEqual([]);
+  });
+
+  test('a link that drops or a worker that closes the channel is pushed to again on the next sync', async () => {
+    const r = rig();
+    await r.pusher.syncAll();
+    r.opened[0]?.end();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    await r.pusher.sync({ id: WORKER, capabilities: ['proxy'] });
+    expect(r.opened).toHaveLength(2);
+  });
+
+  test('a worker that refuses is logged and the rest go on; a worker gone from the list lets its channel go', async () => {
+    const refused = rig({ refuse: true });
+    await refused.pusher.syncAll();
+    expect(refused.warnings).toEqual(['a worker would not take the proxy switch']);
+    const r = rig();
+    await r.pusher.syncAll();
+    r.setLinked([]);
+    await r.pusher.syncAll();
+    expect(r.opened[0]?.closed).toBe(true);
+  });
+
+  test('a push that was overtaken by a newer one takes nothing; closing lets everything go; no remotes is quiet', async () => {
+    const r = rig();
+    const first = r.pusher.sync({ id: WORKER, capabilities: ['proxy'] });
+    const second = r.pusher.sync({ id: WORKER, capabilities: ['proxy'] });
+    await Promise.all([first, second]);
+    expect(r.opened.filter(entry => !entry.closed)).toHaveLength(1);
+    r.pusher.close();
+    expect(r.opened.every(entry => entry.closed)).toBe(true);
+    const none = new WorkerSwitchPusher({
+      remotes: () => undefined,
+      machine: () => ({ via: 'us1', onDown: 'stop', scope: ['ferrets'] }),
+      resolve: async () => usable(),
+      audit: () => undefined,
+      log: quiet,
+    });
+    await none.syncAll();
+    await none.sync({ id: WORKER, capabilities: ['proxy'] });
+  });
+
+  test('a push that throws is logged by its kind, never by its message', async () => {
+    const warnings: string[] = [];
+    const pusher = new WorkerSwitchPusher({
+      remotes: () => undefined,
+      machine: () => ({ via: 'us1', onDown: 'stop', scope: ['ferrets'] }),
+      resolve: async () => {
+        throw new TypeError('hunter2-value');
+      },
+      audit: () => undefined,
+      log: { ...quiet, warn: (line, fields) => void warnings.push(`${line} ${JSON.stringify(fields)}`) },
+    });
+    await pusher.sync({ id: WORKER, capabilities: ['proxy'] });
+    expect(warnings[0]).toContain('TypeError');
+    expect(warnings[0]).not.toContain('hunter2');
+  });
+});

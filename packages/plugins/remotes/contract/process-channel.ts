@@ -2,7 +2,7 @@ import { z } from 'zod';
 
 /**
  * CHANNELS: what rides a worker link after the welcome. A channel is one process the daemon asked the worker machine to
- * run (today: one remote browser), carried as two streams of text, so the daemon drives it exactly as it drives a child it
+ * run (a remote browser, or a worker's proxy switch held until the channel closes), carried as two streams of text, so the daemon drives it exactly as it drives a child it
  * started itself. Frames are length-prefixed JSON over the link's bus bytes; the daemon numbers the channels.
  *
  * The daemon never sends a path, a command or an environment: a channel names a KIND the worker offered in its hello, and
@@ -10,7 +10,7 @@ import { z } from 'zod';
  */
 
 /** What a channel can run. A name here is a name in {@link REMOTE_CAPABILITIES} the worker offered in its hello. */
-export const CHANNEL_KINDS = ['browser'] as const;
+export const CHANNEL_KINDS = ['browser', 'proxy'] as const;
 export type ChannelKind = (typeof CHANNEL_KINDS)[number];
 
 /** One text chunk of a channel's stream: bounded, so no frame is large and no line has to fit in one. */

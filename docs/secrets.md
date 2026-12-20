@@ -1814,6 +1814,8 @@ runs there and Chrome never holds it. So this is a **copy of a secret to another
 5. **The residual, stated plainly:** on the worker the value lives in the memory of a process of the same user the worker's ferrets run as,
    so a same-user process there could read it, as with "In every terminal". The worker machine is inside this trust.
 
+The machine proxy switch (docs/proxies.md, "Worker machines") sends the same kind of copy to a worker that offers `proxy`, under the same rules: the worker's device id only, `proxies.worker-switch.sent` written first (no field for a value), memory only on the worker, gone when its channel closes.
+
 A proxy that answers with a challenge (Digest, NTLM) could be answered daemon-side and not sent at all; Basic cannot. That is not built.
 
 **What the owner types into a remote page crosses too.** A page of an identity on a worker runs on the worker, so a value the owner

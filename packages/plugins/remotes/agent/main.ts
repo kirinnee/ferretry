@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 import { execFile, spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { connect } from 'node:net';
 import { homedir, hostname } from 'node:os';
 import { basename, dirname, resolve } from 'node:path';
 import { directDial, pairOnLeg, WebCryptoRelayCrypto, type SocketLike } from '@ferretry/app/pair-client';
@@ -26,6 +27,7 @@ import {
 } from './key-file.ts';
 import { linkDialer } from './dial.ts';
 import { stayConnected } from './reconnect.ts';
+import { ProxySwitch, type ProxyProbe } from './proxy/switch.ts';
 import { register, RegisterRefusal } from './register.ts';
 
 /** The worker program. This file is the composition root: the only place that names a real socket, clock, file or network. */
@@ -118,6 +120,22 @@ function startBrowserProgram(command: readonly string[], env: Env) {
   };
 }
 
+/** How long a proxy has to accept a connection before it counts as down. */
+const PROXY_PROBE_MS = 5_000;
+
+/** Whether something accepts a connection at that address now (a plain connect: no byte is sent, so no sign-in is). */
+const tcpProbe: ProxyProbe = (host, port) =>
+  new Promise(done => {
+    const socket = connect({ host, port });
+    const finish = (up: boolean): void => {
+      socket.destroy();
+      done(up);
+    };
+    socket.setTimeout(PROXY_PROBE_MS, () => finish(false));
+    socket.once('connect', () => finish(true));
+    socket.once('error', () => finish(false));
+  });
+
 const sleep = (delayMs: number, signal: AbortSignal): Promise<void> =>
   new Promise(done => {
     const timer = setTimeout(done, delayMs);
@@ -140,6 +158,8 @@ async function runCommand(args: readonly string[], env: Env): Promise<number> {
   const offers = parseOffers(flag(args, '--offer') ?? env.FYW_OFFERS);
   const android = createAndroidDriver(androidSystem(env));
   const apple = createAppleDriver(appleSystem());
+  // The machine's proxy switch the daemon pushes over the link (browser profiles only); held in memory, never written.
+  const proxy = new ProxySwitch(tcpProbe);
   const stop = new AbortController();
   for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, () => stop.abort());
   const ended = await stayConnected({
@@ -180,6 +200,7 @@ async function runCommand(args: readonly string[], env: Env): Promise<number> {
               return () => clearTimeout(handle);
             },
             say: line => console.log(line),
+            proxy,
           },
           pipe,
         ),

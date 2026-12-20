@@ -97,7 +97,7 @@ lane 2  processes   the channels' own frames
 ## Channels: what runs over a link
 
 A **channel** is one process the daemon asked a worker machine to run, carried as two streams of text, so the daemon drives it the way
-it drives a child it started itself. Today the one kind is `browser` (a remote identity's browser: [browser-mode.md](browser-mode.md#an-identity-on-a-worker-machine)).
+it drives a child it started itself. Two kinds: `browser` (a remote identity's browser: [browser-mode.md](browser-mode.md#an-identity-on-a-worker-machine)) and `proxy` (no program runs: the worker holds the machine proxy switch for as long as the channel is open, [proxies.md](proxies.md#worker-machines)).
 The `processes` lane carries **length-prefixed JSON frames** the plugin owns (`contract/process-channel.ts`, `contract/frame-link.ts`), not
 the kernel's framed transport: a plugin does not import the kernel's engine.
 
@@ -130,6 +130,8 @@ it takes the identity's profile under the worker's own state (`$FYW_STATE`, else
 one running per identity), starts Chrome with DevTools on a loopback port, accepts the endpoint only when Chrome's own stderr announces it AND
 `/json/version` agrees, runs the proxy sign-in relay in its own memory, then runs itself as the browser worker against that Chrome.
 When the worker or the link ends, Chrome is reaped (SIGTERM, then SIGKILL, confirmed) before the profile is freed. The stop handling is installed before Chrome is started, Chrome runs as its own process group (a signal reaches every process it started), and a stop during the up-to-20 s startup cuts the wait short and reaps Chrome first, so a `close` or a link drop at that moment leaves no browser behind.
+
+**The proxy switch.** A worker that offers `proxy` also takes a `proxy` channel: the driver hands its `launch` text to `agent/proxy/switch.ts`, which holds it in memory until the channel closes or the link ends, and gives every `browser` launch that names no proxy of its own the machine's proxy before the program starts (one TCP connect to see it answers; nothing is sent to it). Browser profiles only, on Linux and Mac alike: the worker installs no network rule. What the daemon sends and when is [proxies.md](proxies.md#worker-machines).
 
 **Declared gap: loopback on a worker.** On a worker the DevTools port and the proxy sign-in relay are random loopback ports, as in the daemon's own default, with no per-user firewall (`browserPorts` has no worker equivalent). Any process of the same user on that worker can reach them, and on a worker other people log in to, they can drive the identity's browser (CDP has no authentication) and send traffic through the proxy as the owner's sign-in; they still cannot read the credential. This is the same caveat as the proxy-credential GAP in [secrets.md](secrets.md) and the "Declared limits" of [multi-user-host.md](multi-user-host.md). The worker also has no orphan-Chrome sweep: a host killed with SIGKILL leaves its Chrome running.
 

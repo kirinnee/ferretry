@@ -1,7 +1,8 @@
 import { LaunchParts } from '@ferretry/core-ferrets/contract';
-import { cap } from '@ferretry/core-gate/contract';
+import { cap, GatePort } from '@ferretry/core-gate/contract';
 import { VaultPort } from '@ferretry/core-vault/contract';
 import { definePlugin, route, settingsTab, verb } from '@ferretry/kernel/manifest';
+import { RemotesPort } from '@ferretry/plugin-remotes/contract';
 import { PROXIES_CONFIG_DEF, PROXIES_FORWARDER, PROXY_SECRET_PREFIX, ProxiesPort } from './contract/index.ts';
 
 /**
@@ -21,6 +22,11 @@ export default definePlugin({
   core: false,
   kinds: [],
   provides: { proxies: ProxiesPort },
+  /**
+   * Both optional. Remotes: the worker machines to push the machine switch to (docs/proxies.md, "Worker machines"). Gate: the audit
+   * record that a proxy's sign-in is sent to a worker, written BEFORE it goes; without it no sign-in is sent.
+   */
+  uses: { remotes: RemotesPort, gate: GatePort },
   actions: {
     routes: [
       // A person's read of what the owner configured: addresses, names and whether a secret is stored; never a value.

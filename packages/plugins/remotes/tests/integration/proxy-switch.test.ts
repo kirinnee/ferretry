@@ -1,0 +1,100 @@
+/**
+ * THE WORKER PROXY SWITCH OVER A REAL LINK: a real kernel session, the real link, registry and channel hub on the daemon's side
+ * (the daemon opens a `proxy` channel the way Proxies' pusher does), and the worker's real driver and switch on the far end. A
+ * browser launch asked of the worker comes out of its driver with the machine proxy applied while the switch is held, and without
+ * it once the channel is closed or the link is gone.
+ */
+import { describe, expect, test } from 'bun:test';
+import { serveBrowserChannels } from '../../agent/drivers/browser/driver.ts';
+import { ProxySwitch } from '../../agent/proxy/switch.ts';
+import { machine } from '../support/session-machine.ts';
+
+const LAUNCH = '{"v":1,"identity":"work"}';
+const SWITCH = JSON.stringify({
+  v: 1,
+  name: 'us1',
+  url: 'http://proxy.example:8080',
+  onDown: 'stop',
+  scope: ['browsers'],
+  credentials: { username: 'carol', password: 'hunter2-value' },
+});
+
+const until = async (done: () => boolean, pump: () => Promise<void>): Promise<void> => {
+  for (let round = 0; round < 80 && !done(); round += 1) {
+    await pump();
+    await new Promise(resolve => setTimeout(resolve, 10));
+  }
+};
+
+async function world(up = true) {
+  const m = await machine(['browser', 'proxy']);
+  const far = await m.dial();
+  const launches: string[] = [];
+  serveBrowserChannels(
+    {
+      command: () => ['fyd-browser-worker', '--host'],
+      spawn: () => ({
+        output: (async function* () {})(),
+        write: text => void launches.push(text.trim()),
+        exited: new Promise(() => undefined),
+        kill: () => undefined,
+      }),
+      after: () => () => undefined,
+      say: () => undefined,
+      proxy: new ProxySwitch(async () => up),
+    },
+    far.pipe,
+  );
+  const open = async (kind: 'browser' | 'proxy', launch: string) => {
+    const opening = m.hub.open('mac-mini', kind, launch);
+    let answer: Awaited<typeof opening> | undefined;
+    void opening.then(value => (answer = value));
+    await until(() => answer !== undefined, far.pump);
+    return answer;
+  };
+  return { m, far, launches, open };
+}
+
+describe('the machine proxy switch on a worker, over a real link', () => {
+  test('a browser goes through the machine proxy, with its sign-in, only while the proxy channel is open', async () => {
+    const w = await world();
+    const held = await w.open('proxy', SWITCH);
+    if (held?.ok !== true) throw new Error('the switch was not taken');
+    expect((await w.open('browser', LAUNCH))?.ok).toBe(true);
+    expect(JSON.parse(w.launches[0] ?? '{}')).toEqual({
+      v: 1,
+      identity: 'work',
+      proxy: {
+        url: 'http://proxy.example:8080',
+        bypass: [],
+        credentials: { username: 'carol', password: 'hunter2-value' },
+      },
+    });
+
+    held.process.close();
+    let ended = false;
+    void held.process.ended.then(() => (ended = true));
+    await until(() => ended, w.far.pump);
+    await w.open('browser', LAUNCH);
+    expect(w.launches[1]).toBe(LAUNCH);
+    w.m.layer.close();
+  });
+
+  test('a proxy that is down refuses the browser in its own words and starts nothing', async () => {
+    const w = await world(false);
+    await w.open('proxy', SWITCH);
+    expect(await w.open('browser', LAUNCH)).toMatchObject({
+      ok: false,
+      sentence: expect.stringContaining('"us1" is not answering'),
+    });
+    expect(w.launches).toEqual([]);
+    w.m.layer.close();
+  });
+
+  test('a switch the worker cannot read is refused without echoing it', async () => {
+    const w = await world();
+    const answer = await w.open('proxy', '{"v":1,"password":"hunter2-value"}');
+    expect(answer).toEqual({ ok: false, sentence: 'This machine could not read the proxy switch the daemon sent.' });
+    w.m.layer.close();
+  });
+});

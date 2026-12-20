@@ -13,7 +13,8 @@ import { daemonIdentity, enrol, FakeDeviceMode, sessionCrypto, WorkerClient } fr
  * far end is a worker's bytes as a pipe, which the test pumps; only the device records are scripted.
  */
 const LINK = '/v1/remotes/link';
-const hello = JSON.stringify({ t: 'hello', protocol: REMOTES_PROTOCOL, name: 'mac-mini', capabilities: ['browser'] });
+const helloOf = (capabilities: readonly string[]) =>
+  JSON.stringify({ t: 'hello', protocol: REMOTES_PROTOCOL, name: 'mac-mini', capabilities });
 
 /** The worker's bytes as a pipe: what it writes goes up in `data` records, what the daemon sent is read after each pump. */
 function workerPipe(client: WorkerClient): { pipe: ByteLink; pump: () => Promise<void> } {
@@ -54,7 +55,7 @@ function workerPipe(client: WorkerClient): { pipe: ByteLink; pump: () => Promise
   };
 }
 
-export async function machine() {
+export async function machine(capabilities: readonly string[] = ['browser']) {
   const identity = await daemonIdentity();
   const mode = new FakeDeviceMode();
   const clock = fixedClock('2026-12-19T09:00:00.000Z');
@@ -79,7 +80,7 @@ export async function machine() {
     const worker = await enrol(mode, 'rig');
     const client = new WorkerClient(layer.open('relay' as CarrierKey));
     await client.open(identity.daemonId, worker, LINK);
-    await client.data(hello);
+    await client.data(helloOf(capabilities));
     const far = workerPipe(client);
     // The worker's end of the link is the same lane mux the daemon runs; a process's frames ride the `processes` lane.
     const lanes = new LaneMux(far.pipe, sentence => {
