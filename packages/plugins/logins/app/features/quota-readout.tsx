@@ -57,7 +57,7 @@ function Chip({
   const to = needsSignIn(entry) && daemon !== undefined ? daemonSettingsHref(daemon, 'logins', 'logins') : undefined;
   const body = (
     <>
-      <AccountStatus word={entry.login.status.word} />
+      <AccountStatus word={entry.login.status.word} label={entry.login.status.label} />
       <span className="fy-login-chip__name">{entry.name}</span>
       <span className="fy-login-chip__text">{entry.text}</span>
     </>

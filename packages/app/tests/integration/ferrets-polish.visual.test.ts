@@ -100,7 +100,29 @@ describe('the drawer’s ferret list', () => {
             const off = getComputedStyle(
               document.querySelector('.fy-drawer [data-sbar-filter][aria-pressed="false"]') as Element,
             );
+            const rect = (selector: string): DOMRect =>
+              (document.querySelector(selector) as Element).getBoundingClientRect();
+            const slot = rect('.fy-drawer__list');
+            const dense = {
+              footGap: slot.bottom - footer.getBoundingClientRect().bottom,
+              segmentHeight: rect('.fy-drawer .fy-sbar__segment').height,
+              findHeight: rect('.fy-drawer [data-drawer-find]').height,
+              rowInset: rect('.fy-drawer .fy-sbar__session').left - rect('.fy-drawer').left,
+              // One project group: its heading, the air under it, and the step to the next group.
+              groups: [...document.querySelectorAll('.fy-drawer .fy-sbar__group')].map((group, at, all) => {
+                const heading = (group.querySelector('.fy-sbar__project') as Element).getBoundingClientRect();
+                const row = (group.querySelector('.fy-sbar__session') as Element).getBoundingClientRect();
+                const next = all[at + 1]?.getBoundingClientRect();
+                return {
+                  heading: heading.height,
+                  underHeading: row.top - heading.bottom,
+                  rowHeight: row.height,
+                  toNext: next === undefined ? 0 : next.top - group.getBoundingClientRect().bottom,
+                };
+              }),
+            };
             return {
+              dense,
               room,
               width: box.width,
               height: box.height,
@@ -128,6 +150,22 @@ describe('the drawer’s ferret list', () => {
             };
           });
           expect(read.height, 'a finger-sized target').toBeGreaterThanOrEqual(44);
+          // THE DENSITY PASS (owner, 19 Dec): New ferret is pinned at the foot of the list column, the filter row and Find are
+          // one slim line each, and a ferret row sits close to the drawer's edge.
+          expect(read.dense.footGap, 'New ferret is pinned to the bottom of the list column').toBeLessThanOrEqual(1);
+          expect(read.dense.footGap, 'and is not clipped past the slot').toBeGreaterThanOrEqual(-0.5);
+          expect(read.dense.segmentHeight, 'Mine / All / Agents is one slim line').toBeLessThanOrEqual(30);
+          expect(read.dense.findHeight, 'Find is one slim line').toBeLessThanOrEqual(32);
+          expect(read.dense.rowInset, 'a ferret row is close to the drawer edge').toBeLessThanOrEqual(8);
+          expect(read.dense.groups.length, 'the list draws project groups').toBeGreaterThan(1);
+          for (const group of read.dense.groups) {
+            expect(group.heading, 'a group heading is one slim line').toBeLessThanOrEqual(26);
+            expect(group.underHeading, 'at most 4px between a heading and its first row').toBeLessThanOrEqual(4);
+            expect(group.rowHeight, 'a ferret row keeps the finger floor on a phone').toBeGreaterThanOrEqual(
+              viewport.phone ? 44 : 30,
+            );
+            expect(group.toNext, 'at most 8px between groups').toBeLessThanOrEqual(8);
+          }
           expect(read.names.length, 'the list draws ferret names').toBeGreaterThan(0);
           for (const name of read.names) {
             expect(name.size, 'a ferret name is the small text size, not larger').toBeLessThanOrEqual(read.small + 0.5);
@@ -168,6 +206,170 @@ describe('the drawer’s ferret list', () => {
           await context.close();
         }
       });
+});
+
+// UNIT A review, blocker 2: the pinned footer belongs to the ferret list alone, and a SHORT drawer still reaches all of it.
+const DRAWER_SIZES = [
+  { name: '390x844', width: 390, height: 844, phone: true, inset: 0 },
+  // A landscape phone: four places in the dock and a bottom inset leave the list almost no room.
+  { name: '720x290', width: 720, height: 290, phone: true, inset: 21 },
+  { name: '1280x800', width: 1_280, height: 800, phone: false, inset: 0 },
+] as const;
+
+describe('the drawer’s list slot', () => {
+  const openDrawer = async (size: (typeof DRAWER_SIZES)[number]) => {
+    const context = await browser.newContext({
+      viewport: { width: size.width, height: size.height },
+      deviceScaleFactor: size.phone ? 2 : 1,
+      hasTouch: size.phone,
+      isMobile: size.phone,
+    });
+    const tab = await context.newPage();
+    tab.setDefaultTimeout(30_000);
+    await tab.goto(`${origin}${DRAWER_PAGE}`);
+    if (size.phone) {
+      await tab.click('button[aria-label="Menu"]');
+      await tab.waitForSelector('.fy-drawer--overlay');
+    }
+    await tab.waitForSelector('.fy-drawer [data-ferret-new]');
+    await tab.evaluate(inset => document.documentElement.style.setProperty('--safe-bottom', `${inset}px`), size.inset);
+    await tab.waitForTimeout(300);
+    return { tab, close: () => context.close() };
+  };
+
+  for (const size of DRAWER_SIZES)
+    it(`${size.name}: the whole New ferret footer and the last row are reachable, the footer inside its slot on both edges`, async () => {
+      const { tab, close } = await openDrawer(size);
+      try {
+        const read = await tab.evaluate(() => {
+          const drawer = document.querySelector('.fy-drawer') as HTMLElement;
+          const slot = document.querySelector('.fy-drawer__list') as HTMLElement;
+          const list = document.querySelector('.fy-drawer .fy-sbar__list') as HTMLElement;
+          const footer = document.querySelector('.fy-drawer .fy-sbar__footer') as HTMLElement;
+          // Reach the foot the way a person does: the drawer scrolls to its end, the list scrolls to its end.
+          drawer.scrollTop = drawer.scrollHeight;
+          list.scrollTop = list.scrollHeight;
+          const rows = [...list.querySelectorAll('.fy-sbar__session')];
+          const rect = (node: Element) => node.getBoundingClientRect();
+          return {
+            marker: slot.getAttribute('data-holds'),
+            drawer: rect(drawer),
+            slot: rect(slot),
+            list: rect(list),
+            footer: rect(footer),
+            lastRow: rows.length === 0 ? null : rect(rows[rows.length - 1] as Element),
+            drawerScrolls: drawer.scrollHeight > drawer.clientHeight + 1,
+            windowHeight: window.innerHeight,
+          };
+        });
+        expect(read.marker, 'the slot says it holds the ferret list').toBe('ferret-list');
+        // Both edges: an upper bound alone would also pass a footer clipped off the slot's bottom.
+        expect(read.footer.top, 'the footer starts inside its slot').toBeGreaterThanOrEqual(read.slot.top - 0.5);
+        expect(read.footer.bottom, 'the footer ends inside its slot').toBeLessThanOrEqual(read.slot.bottom + 0.5);
+        expect(read.footer.height, 'the footer is whole (a finger-height button, not a sliver)').toBeGreaterThanOrEqual(
+          44,
+        );
+        // ...and inside what the person can see of the drawer once scrolled to its end.
+        expect(read.footer.bottom, 'the footer is on screen').toBeLessThanOrEqual(read.drawer.bottom + 0.5);
+        expect(read.footer.top, 'the footer is on screen from the top').toBeGreaterThanOrEqual(read.drawer.top - 0.5);
+        expect(read.footer.bottom, 'the footer is inside the window').toBeLessThanOrEqual(read.windowHeight + 0.5);
+        expect(read.lastRow, 'the list has rows').not.toBeNull();
+        expect(read.lastRow?.bottom ?? 0, 'the last row ends inside the list').toBeLessThanOrEqual(
+          read.list.bottom + 0.5,
+        );
+        expect(read.lastRow?.top ?? 0, 'the last row starts inside the list').toBeGreaterThanOrEqual(
+          read.list.top - 0.5,
+        );
+        if (size.height <= 300) expect(read.drawerScrolls, 'a short drawer scrolls instead of clipping').toBe(true);
+      } finally {
+        await close();
+      }
+    });
+
+  for (const size of DRAWER_SIZES)
+    it(`${size.name}: any other left-side view keeps its own scrolling`, async () => {
+      const { tab, close } = await openDrawer(size);
+      try {
+        const read = await tab.evaluate(() => {
+          // A generic tall side view (a screen or a panel stack that is NOT the ferret list) drawn in the same slot.
+          const slot = document.querySelector('.fy-drawer__list') as HTMLElement;
+          slot.removeAttribute('data-holds');
+          const tall = document.createElement('div');
+          tall.style.height = '2000px';
+          tall.style.flex = 'none';
+          slot.replaceChildren(tall);
+          const before = slot.scrollTop;
+          slot.scrollTop = 300;
+          return {
+            overflowY: getComputedStyle(slot).overflowY,
+            range: slot.scrollHeight - slot.clientHeight,
+            moved: slot.scrollTop - before,
+          };
+        });
+        expect(read.overflowY, 'the slot scrolls').toBe('auto');
+        expect(read.range, 'it has a scroll range').toBeGreaterThan(300);
+        expect(read.moved, 'a scroll moves it').toBeGreaterThan(0);
+      } finally {
+        await close();
+      }
+    });
+});
+
+// UNIT A review, blocker 3: the compact filter row keeps at least a 24px target in BOTH dimensions in every style (Retro's own
+// small control is 22px), at a coarse pointer and a fine one.
+describe('the drawer’s compact targets', () => {
+  const CASES = [
+    { style: 'retro', name: '390 coarse', width: 390, height: 844, phone: true },
+    { style: 'studio', name: '390 coarse', width: 390, height: 844, phone: true },
+    { style: 'retro', name: '1280 fine', width: 1_280, height: 800, phone: false },
+  ] as const;
+  for (const kase of CASES)
+    it(`${kase.style}, ${kase.name}: Mine / All / Agents and the project-focus buttons are at least 24px each way`, async () => {
+      const context = await browser.newContext({
+        viewport: { width: kase.width, height: kase.height },
+        deviceScaleFactor: kase.phone ? 2 : 1,
+        hasTouch: kase.phone,
+        isMobile: kase.phone,
+      });
+      const tab = await context.newPage();
+      tab.setDefaultTimeout(30_000);
+      try {
+        await tab.goto(`${origin}/d/ws/projects?style=${kase.style}&palette=studio&mode=light`);
+        if (kase.phone) {
+          await tab.click('button[aria-label="Menu"]');
+          await tab.waitForSelector('.fy-drawer--overlay');
+        }
+        await tab.waitForSelector('.fy-drawer [data-sbar-filter][aria-pressed="true"]');
+        await tab.waitForSelector('.fy-drawer .fy-sbar__focus');
+        await tab.waitForTimeout(300);
+        const read = await tab.evaluate(() => {
+          const size = (node: Element) => {
+            const box = node.getBoundingClientRect();
+            return { width: box.width, height: box.height };
+          };
+          // The shortest folder name there is: the button must not shrink to the word.
+          const focus = [...document.querySelectorAll('.fy-drawer .fy-sbar__focus')];
+          const first = focus[0] as HTMLElement;
+          first.textContent = 'a';
+          return {
+            coarse: matchMedia('(pointer: coarse)').matches,
+            smallToken: getComputedStyle(document.documentElement).getPropertyValue('--control-h-sm-desktop').trim(),
+            filters: [...document.querySelectorAll('.fy-drawer [data-sbar-filter]')].map(size),
+            focus: focus.map(size),
+          };
+        });
+        expect(read.coarse, 'the case has the pointer it names').toBe(kase.phone);
+        if (kase.style === 'retro') expect(read.smallToken, 'Retro really is the 22px style').toBe('22px');
+        expect(read.filters.length, 'Mine, All and Agents').toBe(3);
+        expect(read.focus.length, 'the list draws project-focus buttons').toBeGreaterThan(0);
+        for (const target of [...read.filters, ...read.focus]) {
+          expect(target.height, 'at least 24px tall').toBeGreaterThanOrEqual(24);
+          expect(target.width, 'at least 24px wide').toBeGreaterThanOrEqual(24);
+        }
+      } finally {
+        await context.close();
+      }
+    });
 });
 
 const PROJECT_ID = '9f3c2a54-7b1e-4d6a-9c11-2f8e77d3b901';

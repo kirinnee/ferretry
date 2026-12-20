@@ -13,12 +13,24 @@ export interface GateApi {
   audit(draft: AuditDraft): Promise<void>;
   /** The `gate.yaml` in effect (its last good version), or `undefined` when undetermined: read as a refusal. */
   policy(): GateConfig | undefined;
+  /**
+   * The ids of the linked Tail hosts Gate knows now (a read: ids only, never a key or a name), or `undefined` when it cannot say.
+   * It lets a consumer that kept a host id settle what it missed while it was not listening for {@link HostRevoked}.
+   */
+  knownHosts?(): Promise<readonly string[] | undefined>;
 }
 
 export const GatePort = definePort<GateApi>('gate');
 
 /** The policy in effect changed (`gate.yaml` accepted, a held loosening confirmed). A wake-up; read `policy()`. */
 export const GatePolicyChanged = defineEvent('gate.policy-changed', z.strictObject({ generation: z.number().int() }));
+
+/**
+ * A linked Tail host was revoked: its record is gone and its links have been told. Published once per revoke, and when a
+ * new local host replaces the old one. A consumer that listens may miss it (the daemon stopped between the two), so it also
+ * reads {@link GateApi.knownHosts} at start.
+ */
+export const HostRevoked = defineEvent('gate.host-revoked', z.strictObject({ host: z.string().min(1).max(64) }));
 
 /** Today's `describeGrantRefusal`: the sentence a refused governed call carries. */
 export function describeGrantRefusal(

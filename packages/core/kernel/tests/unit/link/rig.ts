@@ -101,6 +101,8 @@ export async function makeLinkRig(
     readonly onAccept?: (link: ByteLink) => void;
     /** Called as the link is attached, before anything can arrive on it: where a bus must be built. */
     readonly onAttach?: (link: AcceptedLink) => void;
+    /** A `pair` mode: what redeems a code (the host's `tails link <code>`). */
+    readonly pair?: SessionMode;
   } = {},
 ): Promise<LinkRig> {
   const identity = await newDaemonIdentity();
@@ -123,7 +125,7 @@ export async function makeLinkRig(
   const linked = createSessionLayer({
     crypto: relayCrypto,
     identity,
-    modes: () => undefined,
+    modes: key => (key === 'pair' ? options.pair : undefined),
     linkMode: () => (state.modeOn ? mode : undefined),
     dispatch: async () => {
       throw new Error('a host link dispatches no request');
