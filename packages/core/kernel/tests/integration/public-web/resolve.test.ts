@@ -8,6 +8,7 @@ import {
 } from '../../../host/public-web/adapters/resolve.ts';
 import { fixedClock } from '../../../testing/clock.ts';
 import { systemClock } from '../../../host/adapters/clock.ts';
+import { httpsWebIO } from '../../../host/public-web/adapters/https.ts';
 
 test('keeps every returned address and tolerates AAAA failure when A answered', async () => {
   const clock = fixedClock();
@@ -50,6 +51,7 @@ test('keeps every returned address and tolerates AAAA failure when A answered', 
   const aborted = new AbortController();
   aborted.abort();
   await expect(dnsAddresses('fixture.example', aborted.signal, clock, () => resolver)).rejects.toThrow();
+  await expect(httpsWebIO(clock).resolve('never.lookup.invalid', aborted.signal)).rejects.toThrow();
   expect(clock.pending()).toBe(0);
 });
 

@@ -4,10 +4,14 @@
  * raised: the owner's answer reaches {@link import('../lib/need-apply.ts').NeedApply} before Asks marks it answered.
  */
 import { AskRefusedError, type AsksApiV2, RaiseKeySchema } from '@ferretry/core-asks/contract/v2';
-import { needKey } from '../lib/need-key.ts';
-import type { NeedAsks, NeedRaised, NeedRequest } from '../lib/ports.ts';
+import { needKey, parseNeedKey } from '../lib/need-key.ts';
+import type { NeedAsks, NeedRaised, NeedRequest, OpenNeed, OpenNeeds } from '../lib/ports.ts';
 
 const ALL_STATES = ['open', 'answered', 'dismissed', 'archived'] as const;
+
+/** The open permission asks are walked a page at a time, and the list stops at this many requests or pages: a read is bounded. */
+const MAX_PAGES = 5;
+const MAX_NEEDS = 100;
 
 export class AsksNeeds implements NeedAsks {
   constructor(private readonly asks: Pick<AsksApiV2, 'raise' | 'find'>) {}
@@ -45,5 +49,46 @@ export class AsksNeeds implements NeedAsks {
       },
       { requestId: `tools.need:${crypto.randomUUID()}`, raiseKey: key },
     );
+  }
+}
+
+/**
+ * The other direction: the tool requests still open, newest first, names only (never a ferret's reason or any other words of the ask).
+ * Only this plugin's own asks are read, and what each is about is its raise key.
+ */
+export class AsksOpenNeeds implements OpenNeeds {
+  constructor(
+    private readonly asks: Pick<AsksApiV2, 'find' | 'show'>,
+    private readonly raiser: string,
+  ) {}
+
+  async open(): Promise<readonly OpenNeed[]> {
+    const found: OpenNeed[] = [];
+    let cursor: string | undefined;
+    for (let page = 0; page < MAX_PAGES && found.length < MAX_NEEDS; page += 1) {
+      const held = await this.asks.find({
+        in: 'machine',
+        type: ['permission'],
+        state: ['open'],
+        limit: 200,
+        ...(cursor === undefined ? {} : { cursor }),
+      });
+      for (const row of held.rows) {
+        if (row.raiser !== this.raiser) continue;
+        const full = await this.asks.show(row.id);
+        const about = parseNeedKey(full?.raiseKey);
+        if (full === undefined || full.state !== 'open' || about === undefined) continue;
+        found.push({
+          ask: full.id,
+          project: about.project,
+          tool: about.tool,
+          ...(full.from === undefined ? {} : { ferret: full.from }),
+          at: full.at,
+        });
+      }
+      if (held.next === null) break;
+      cursor = held.next;
+    }
+    return found.slice(0, MAX_NEEDS);
   }
 }

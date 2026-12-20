@@ -423,7 +423,7 @@ function FetchedStand(): ReactNode {
           onFailed={() => undefined}
           onResize={setHeight}
           paint={paint}
-          panel="time"
+          view={{ section: 'panels', id: 'time', props: {} }}
           pluginId="hello-panel"
           source={source}
           title="hello-panel time"

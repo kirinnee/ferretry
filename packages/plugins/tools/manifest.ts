@@ -1,8 +1,9 @@
 import { AsksPortV2 } from '@ferretry/core-asks/contract/v2';
 import { audit, cap } from '@ferretry/core-gate/contract';
 import { FerretsPort, LaunchParts } from '@ferretry/core-ferrets/contract';
+import { MailboxPort } from '@ferretry/core-mailbox/contract';
 import { VaultPort } from '@ferretry/core-vault/contract';
-import { definePlugin, route, verb } from '@ferretry/kernel/manifest';
+import { definePlugin, route, settingsTab, verb } from '@ferretry/kernel/manifest';
 import { ProjectsPort } from '@ferretry/plugin-projects/contract';
 import {
   TOOL_INSTALLS_CONFIG,
@@ -42,8 +43,11 @@ export default definePlugin({
   /** The Vault opens an install's secret pointers for one child; Ferrets says which folder a calling ferret works in. */
   needs: { vault: VaultPort, ferrets: FerretsPort, asks: AsksPortV2 },
 
-  /** Projects: a tool installs into one. Optional, so a machine without it boots and says why an add cannot be done. */
-  uses: { projects: ProjectsPort },
+  /**
+   * Projects: a tool installs into one. Optional, so a machine without it boots and says why an add cannot be done. Mailbox:
+   * the Tools page asks for a tool by sending one message to a ferret (the app half only; the daemon sends nothing).
+   */
+  uses: { projects: ProjectsPort, mailbox: MailboxPort },
   provides: { tools: ToolsPort },
 
   actions: {
@@ -64,6 +68,17 @@ export default definePlugin({
         audit: READ,
         guard: {
           none: 'package names, versions, descriptions and licences from the public Nix channel; never a secret',
+        },
+      }),
+      // The requests the owner has not answered, for the Tools page. Answering one stays on the ask itself.
+      route('GET /v1/tools/needs', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: use,
+        noStore: true,
+        audit: READ,
+        guard: {
+          none: 'ask ids and tool, project and ferret names; never the words of the ask or a secret value',
         },
       }),
       route('GET /v1/tools/sign-ins', {
@@ -229,6 +244,10 @@ export default definePlugin({
         ],
       }),
     ],
+  },
+
+  ui: {
+    settings: [settingsTab('tools', { icon: 'wand-sparkles', group: 'tools', label: 'Project tools', order: 30 })],
   },
 
   data: {

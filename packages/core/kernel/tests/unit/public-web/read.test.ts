@@ -239,6 +239,19 @@ test('meters chunked wire bytes without trusting Content-Length and also bounds 
     );
 });
 
+test('the socket plaintext callback shares one total budget across redirect hops', async () => {
+  let requests = 0;
+  const { port } = rig({
+    exchange: async input => {
+      requests++;
+      input.chargePlaintext(1200);
+      return reply({ status: 302, headers: ['Location', '/next'] });
+    },
+  });
+  await expect(port.get('https://example.com/', limits)).rejects.toThrow(/refused/);
+  expect(requests).toBe(2); // 2400 HTTP bytes exceed the one 1024+1024 budget.
+});
+
 test('one deadline includes stalled DNS, reads and decompression and releases timers', async () => {
   for (const phase of ['dns', 'body', 'decode']) {
     const stalled = new Promise<never>(() => undefined);

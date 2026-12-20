@@ -74,12 +74,15 @@ export const QUOTAS_STATE = defineState({
   schema: QuotaFileSchema,
 });
 
-/** The insights index: one row per finished ferret session. A cache, dropped and rebuilt on any mismatch. */
+/**
+ * Stable SQLite container format 4 accepts the files production already wrote. The adapter's analytics_metadata
+ * table owns the independently changing derivation version; it never changes the kernel's PRAGMA user_version.
+ */
 export const INSIGHTS_STATE = defineState({
   name: 'analytics',
   path: 'analytics.sqlite',
   store: 'sqlite-cache',
-  format: 1,
+  format: 4,
 });
 
 /** What an owner device reports about itself: only its IANA zone, never a setting. */
