@@ -1,4 +1,4 @@
-import { type FerretId } from '@ferretry/core-ferrets/contract';
+import type { FerretId } from '@ferretry/core-ferrets/contract';
 import type { KernelPorts } from '@ferretry/kernel/contract';
 import { implementDaemon } from '@ferretry/kernel/manifest';
 import { openWorkerDb, type WorkerDb } from '@ferretry/kernel/worker-db';
@@ -26,6 +26,7 @@ import { buildRounds } from './lib/rounds/wiring.ts';
 import { roundRolesSource } from './lib/rounds/round-roles-source.ts';
 import { roundRoutes } from './routes-rounds.ts';
 import { roundRunRoutes } from './routes-round-runs.ts';
+import { detailRoutes } from './routes-detail.ts';
 import { watchRoutes } from './routes-watch.ts';
 import { buildWatches } from './lib/watch/wiring.ts';
 
@@ -93,8 +94,20 @@ export const loopsDaemon = (openDb: (kernel: KernelPorts) => Promise<WorkerDb>) 
         );
       });
 
+      const watches = buildWatches({
+        kernel,
+        db: lazyDb(opening),
+        ferrets: needs.ferrets,
+        conversation: () => uses.conversation.current(),
+        placement: () => uses.placement.current(),
+        started: task => kernel.events.publish(LoopsWatchStartedV1, { task }),
+        decisions: () => uses.decisions.current(),
+        board: () => uses.board.current(),
+      });
+
       // E10: the round runner. A plugin that is off answers its port with a throw, so a tick leaves a run where it is.
       const runner = buildRounds({
+        watch: watches.service,
         kernel,
         db,
         store,
@@ -109,17 +122,6 @@ export const loopsDaemon = (openDb: (kernel: KernelPorts) => Promise<WorkerDb>) 
         runtimes: () => uses.runtimes.current(),
       });
 
-      const watches = buildWatches({
-        kernel,
-        db: lazyDb(opening),
-        ferrets: needs.ferrets,
-        conversation: () => uses.conversation.current(),
-        placement: () => uses.placement.current(),
-        started: task => kernel.events.publish(LoopsWatchStartedV1, { task }),
-        decisions: () => uses.decisions.current(),
-        board: () => uses.board.current(),
-      });
-
       const api = createLoopsApi(service, store, nowMs);
       return {
         routes: {
@@ -131,6 +133,7 @@ export const loopsDaemon = (openDb: (kernel: KernelPorts) => Promise<WorkerDb>) 
           }),
           ...roundRoutes(roundsService),
           ...roundRunRoutes(runner.service),
+          ...detailRoutes(runner.detail),
           ...watchRoutes(watches.service),
         },
         provides: { loops: api },

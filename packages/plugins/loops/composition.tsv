@@ -1,2 +1,2 @@
 kind	path	limit	expires	reason
-oversize	daemon/index.ts	153	2027-01-15	hot (6 of the last 80 merges): the loops plugin table; E7a adds the topic.activity hook; move features to their own modules before expiry
+oversize	daemon/index.ts	156	2027-01-15	hot (6 of the last 80 merges): the loops plugin table; E7a adds the topic.activity hook; E17 adds the detail route; its read and panel stay in their own modules; move features to their own modules before expiry

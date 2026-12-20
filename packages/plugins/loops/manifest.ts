@@ -7,7 +7,7 @@ import { PullsPort } from '@ferretry/plugin-pulls/contract';
 import { RuntimesPort } from '@ferretry/plugin-runtimes/contract';
 import { PlacementPort } from '@ferretry/plugin-terminals/contract';
 import { TopicActivity } from '@ferretry/core-asks/contract/v2';
-import { definePlugin, route, verb } from '@ferretry/kernel/manifest';
+import { definePlugin, panel, route, verb } from '@ferretry/kernel/manifest';
 import {
   DecisionPort,
   LOOP_CEILING_CONFIG,
@@ -61,6 +61,7 @@ export default definePlugin({
     decisions: DecisionPort,
   },
   provides: { loops: LoopsPort },
+  ui: { panels: [panel('card.detail', { id: 'rounds', order: 20 })] },
   // The live ferrets of every round, for the board's capacity plan (Board declares `board.round-roles`; it never imports Loops).
   // The watches that still run are asked of Loops when Asks decides whether to archive a topic (`topic.activity`, key `loops`).
   hooks: { takes: [{ hook: RoundRoles }, { hook: TopicActivity, key: 'loops' }] },
@@ -173,6 +174,14 @@ export default definePlugin({
         naturallyIdempotent: STORED,
       }),
       // E9: the round store. A reviewer ferret's words arrive here (the daemon checks it was started for the round); anyone reads.
+      route('GET /v1/rounds/:task/detail', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: use,
+        noStore: true,
+        audit: READ,
+        guard: TEXT,
+      }),
       route('GET /v1/rounds/:task', {
         minimum: 'operator',
         caller: 'any',

@@ -1,0 +1,52 @@
+/** The task detail's Loops-owned read. These are current runner facts, never an app reclassification of history. */
+import { z } from 'zod';
+import { FindingSchema } from './round/finding.ts';
+import { BreakerTripSchema, OWNER_CHOICES } from './round/breaker.ts';
+import { ShaSchema } from './round/judge.ts';
+import { RoundStateSchema, RoundTaskSchema } from './rounds.ts';
+import { RoundRunStateSchema } from './round-run.ts';
+import { WatchRowSchema } from './watch-wire.ts';
+
+const JudgeSchema = z.discriminatedUnion('outcome', [
+  z.strictObject({ outcome: z.literal('pass') }),
+  z.strictObject({ outcome: z.literal('another-round'), reasons: z.array(z.string()) }),
+  z.strictObject({ outcome: z.literal('stop'), reason: BreakerTripSchema }),
+  z.strictObject({ outcome: z.literal('waiting'), reason: z.string() }),
+]);
+
+export const RoundDetailSchema = z.strictObject({
+  task: RoundTaskSchema,
+  run: z.strictObject({ state: RoundRunStateSchema, reason: z.string().nullable() }).nullable(),
+  round: z
+    .strictObject({
+      n: z.number().int().positive(),
+      state: RoundStateSchema,
+      headSha: ShaSchema.nullable(),
+      visit: z.number().int().min(0),
+      missed: z.boolean(),
+      total: z.number().int().positive(),
+    })
+    .nullable(),
+  verdicts: z.array(
+    z.strictObject({
+      reviewer: z.string(),
+      sha: ShaSchema,
+      visit: z.number().int(),
+      verdict: z.enum(['ready', 'blocked']),
+    }),
+  ),
+  needs: z.array(FindingSchema),
+  verify: z.array(FindingSchema),
+  notes: z.array(FindingSchema),
+  rulings: z.number().int().min(0),
+  judge: JudgeSchema.nullable(),
+  breaker: z
+    .strictObject({
+      choices: z.array(z.strictObject({ choice: z.enum(OWNER_CHOICES), label: z.string(), description: z.string() })),
+      askKey: z.string(),
+      askId: z.string().nullable(),
+    })
+    .nullable(),
+  watch: WatchRowSchema.nullable(),
+});
+export type RoundDetail = z.infer<typeof RoundDetailSchema>;

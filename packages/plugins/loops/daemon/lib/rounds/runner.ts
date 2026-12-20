@@ -58,17 +58,14 @@ import {
 import type { RoundMeta, RoundPatch, RoundRecord, RoundStore } from '../round-store.ts';
 import {
   type ChecksVerdict,
-  type RoundFindings,
   type NeedsLedger,
-  needsLedger,
-  gatherChecks,
   judgeRound,
   lensesFor,
   performanceOf,
   reviewPlanOf,
   unsettledChecks,
 } from './assess.ts';
-import { type Checkpoint, CheckpointSchema, localChecks, runCheckpoint } from './checkpoint.ts';
+import { type Checkpoint, CheckpointSchema, runCheckpoint } from './checkpoint.ts';
 import { stoppedWhen, tripAsk, tripOutcome } from './breaker.ts';
 import { QUICK_FIX_SLOT, quickFixDue, quickFixPrompt, quickFixTools } from './quick-fix.ts';
 import { pendingName, verifierPrompt, verifyQueue, verifySlot } from './verify.ts';
@@ -84,6 +81,7 @@ import type {
   RoundWake,
   TaskFacts,
 } from './ports.ts';
+import { currentVerdicts, currentReviewers, readRoundChecks, readRoundLedger } from './snapshot.ts';
 import { builderPrompt, fixerPrompt, headMovedLine, reviewerPrompt } from './prompts.ts';
 import type { RunStore } from './run-store.ts';
 
@@ -561,34 +559,11 @@ export class RoundRunner {
     });
   }
 
-  /**
-   * What each round's judgement is made of: EVERY finding of this run's rounds (never another generation's), whichever head or
-   * visit it was raised on. A finding is never dropped for the commit it was about: only a verdict that addresses it closes it.
-   */
-  private async findingsOf(run: RoundRunRow): Promise<readonly RoundFindings[]> {
-    const out: RoundFindings[] = [];
-    for (const round of await this.deps.rounds.roundsOf(run.task, run.generation))
-      out.push({
-        n: round.n,
-        findings: round.headSha === null ? [] : await this.deps.rounds.findings(run.task, round.n),
-        missed: round.missed,
-      });
-    return out;
-  }
-
-  /** THE NEEDS LEDGER of the run, as it stands: read for the judge, and handed in full to every fixer and reviewer. */
+  /** The read-only ledger is shared with the detail; only the runner persists its addressing view. */
   private async ledgerOf(run: RoundRunRow, facts: TaskFacts): Promise<NeedsLedger & { readonly missed: number }> {
-    const performance = performanceOf(facts);
-    const rounds = await this.findingsOf(run);
-    const ledger = needsLedger({
-      rounds,
-      rulings: await this.deps.rounds.rulings(run.task),
-      rankedParams: performance.ok ? performance.value?.ranked : undefined,
-      closed: await this.deps.rounds.closedNeeds(run.task),
-    });
-    // What the dampener's grouping says of the open needs is kept for the verdicts that address them (see `need_view`).
+    const ledger = await readRoundLedger(this.deps.rounds, run, facts);
     await this.deps.ledger.noteNeeds(run, ledger.view);
-    return { ...ledger, missed: rounds.filter(each => each.missed).length };
+    return ledger;
   }
 
   // ── the checkpoint on a head ────────────────────────────────────────────────────────────────────────────────────────────
@@ -666,8 +641,8 @@ export class RoundRunner {
     const roles = (await rounds.roles(run.task, round.n)).filter(role => role.role === 'reviewer');
     const verdicts = await rounds.verdicts(run.task, round.n);
     // A verdict counts for the VISIT it was given on: the same commit visited again is a new visit, and an old word is void.
-    const given = (ferret: string): boolean =>
-      verdicts.some(each => each.reviewer === ferret && each.sha === head && each.visit === checkpoint.visit);
+    const counting = currentVerdicts(round, verdicts);
+    const given = (ferret: string): boolean => counting.some(each => each.reviewer === ferret);
     const spoke = (ferret: string): boolean => verdicts.some(each => each.reviewer === ferret);
     const needStart: number[] = [];
     let waiting = false;
@@ -886,9 +861,7 @@ export class RoundRunner {
       ledger,
       missedRounds: ledger.missed,
       expectedReviewers: await this.currentReviewers(run, round.n),
-      verdicts: (await rounds.verdicts(run.task, round.n)).filter(
-        verdict => verdict.sha === head && verdict.visit === checkpoint.visit,
-      ),
+      verdicts: currentVerdicts(round, await rounds.verdicts(run.task, round.n)),
       deadlineMs: facts.deadlineMs,
       nowMs: this.deps.nowMs(),
       pendingReviewers: pending,
@@ -908,10 +881,7 @@ export class RoundRunner {
 
   /** The reviewer each seat has NOW (the latest started in it): the ones whose verdicts the judge waits for. */
   private async currentReviewers(run: RoundRunRow, n: number): Promise<readonly string[]> {
-    const roles = (await this.deps.rounds.roles(run.task, n)).filter(role => role.role === 'reviewer');
-    const seats = new Map<string, string>();
-    for (const role of roles) seats.set(role.slot ?? '', role.ferret);
-    return [...seats.values()];
+    return currentReviewers(await this.deps.rounds.roles(run.task, n));
   }
 
   private async readChecks(
@@ -920,12 +890,7 @@ export class RoundRunner {
     head: string,
     checkpoint: Checkpoint,
   ): Promise<ChecksVerdict> {
-    const { repo, branch } = run.config;
-    const local = localChecks(checkpoint);
-    if (repo === undefined) return gatherChecks({ spec, head, local, protection: undefined, ci: undefined });
-    const protection = branch === undefined ? undefined : await this.deps.ci.required(run.project, repo, branch);
-    const ci = await this.deps.ci.checksOn(run.project, repo, head);
-    return gatherChecks({ spec, head, local, protection, ci });
+    return await readRoundChecks(this.deps.ci, run, spec, head, checkpoint);
   }
 
   /** Records what the judgement waits on and tells the lead ONCE per distinct reason on this checkpoint. */
