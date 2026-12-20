@@ -921,6 +921,19 @@ describe('echo canceller: a follow on a steady path, the person talking over the
     expect(result.again).toBeLessThanOrEqual(ONSET + 28 + 17);
   });
 
+  test('20 ms, 40 blocks of talk (review r3a): a search that moves the read point far clears the filter as it did before, and filtering is back as soon as without follows', () => {
+    // The search finds a far delay while they talk over the reply. A filter kept across that move was discarded again three
+    // blocks later: 832 ms to filter again, 512 ms without follows.
+    const result = doubleTalk(320, 40, 4.1, 0.65, 124.2);
+    expect(result.again).toBeLessThanOrEqual(ONSET + 40 + 32);
+  });
+
+  test('20 ms, 40 blocks of talk (review r3b): the same, another phase and pitch', () => {
+    // 848 ms to filter again, 528 ms without follows.
+    const result = doubleTalk(320, 40, 5.5, 0.65, 124.5);
+    expect(result.again).toBeLessThanOrEqual(ONSET + 40 + 33);
+  });
+
   test('a follow still being scored when trust comes back is dropped', () => {
     const result = doubleTalk(320, 24, 4);
     expect(result.strayed).toBeLessThan(1);

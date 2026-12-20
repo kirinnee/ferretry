@@ -64,6 +64,8 @@ const PARTITIONS = 8;
 const MU = 0.8;
 /** The reference is read this far before the estimated delay's peak. */
 const PRE_ROLL = Math.round(0.032 * ECHO_RATE);
+/** A delay the SEARCH moves the read point by more than this (16 ms) resets the filter, as before the follows (a follow keeps it). */
+const LAG_RESET = Math.round(0.016 * ECHO_RATE);
 const DECIMATION = 8;
 const MAX_LAG = Math.round(0.5 * ECHO_RATE);
 /** Decimated window the delay is measured on: 1.5 s. */
@@ -710,9 +712,9 @@ export function createEchoCanceller(): EchoCanceller {
   /**
    * The delay is `next` from now on: the reference is read there, the block in hand included, and the filter's history read
    * again at it, so the filter itself is kept (it is the room's path, now later or earlier). Called in `block` after `written`
-   * counts the block in hand. A first delay has no history to read.
+   * counts the block in hand. A first delay has no history to read. `keepFilter` false (a search's large move) throws the path away.
    */
-  const jumpTo = (next: number): void => {
+  const jumpTo = (next: number, keepFilter = true): void => {
     const first = !lagKnown;
     setLag(next);
     // With no drift followed the read point stays on a whole sample (the filter takes the fraction): read between samples, the
@@ -728,7 +730,9 @@ export function createEchoCanceller(): EchoCanceller {
     measuring = false;
     lostBlocks = 0;
     readReference(written - BLOCK);
-    if (!first) rehistory();
+    if (first) return;
+    if (keepFilter) rehistory();
+    else clearFilter();
   };
 
   /** Starts a search for the lag over the last 1.5 s (at least 256 ms of it); false when there is not enough of it yet. */
@@ -1019,12 +1023,15 @@ export function createEchoCanceller(): EchoCanceller {
         soundSinceEstimate = 0;
         // A delay already followed stays as followed, and a trusted filter is the evidence that it is right. A first delay, or an
         // untrusted one the search finds stepped elsewhere ({@link JUMP}), is the search's reading; the filter moves WITH the read
-        // point (the room's path is the same, only later or earlier), never cleared.
+        // point (the room's path is the same, only later or earlier). A move of the read point past {@link LAG_RESET} is still the
+        // search's old reset: a search that finds a far delay (while someone talks over the reply) is not evidence that the path
+        // is the same, and a filter kept across it is discarded again later, which is slower than clearing it now.
         const moved = !lagKnown || (!trusted && Math.abs(result - lag) > JUMP);
         if (moved) {
+          const reset = lagKnown && Math.abs(Math.max(0, result - PRE_ROLL) - shift) > LAG_RESET;
           // The seed below fits the filter at the new read point: nothing of an old anchor carries over.
           anchor = 0;
-          jumpTo(result);
+          jumpTo(result, !reset);
         }
         lagKnown = true;
         // Not trusted (a fresh filter, one that never earned it, or a reply whose delay moved): it starts from the path found now.
