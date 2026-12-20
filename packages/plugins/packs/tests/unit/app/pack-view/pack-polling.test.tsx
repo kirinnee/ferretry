@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { act, type ComponentType } from 'react';
 import type { PackEvents, PackTable } from '../../../../contract/index.ts';
 import { type Mounted, mount } from '../../support/dom.ts';
-import { mockupEvents, PACK_NOW, pricedMockupPack } from '../../support/pack-fixtures.ts';
+import { mockupEvents, PACK_NOW, mockupPack } from '../../support/pack-fixtures.ts';
 import { steeredClock } from '../../support/timers.ts';
 import { mockUi, pageVisible, resetOnScreen, setOnScreen, testClock } from '../../support/ui-doubles.tsx';
 
@@ -61,7 +61,7 @@ const held = () => {
       return new Promise<PackTable | PackEvents>(done => {
         waiting.push(() => {
           inFlight -= 1;
-          done(route.endsWith('/pack/events') ? mockupEvents() : pricedMockupPack());
+          done(route.endsWith('/pack/events') ? mockupEvents() : mockupPack());
         });
       });
     },
@@ -73,7 +73,7 @@ const quick = () => {
     calls,
     call: async (route: string) => {
       calls.push(route);
-      return route.endsWith('/pack/events') ? mockupEvents() : pricedMockupPack();
+      return route.endsWith('/pack/events') ? mockupEvents() : mockupPack();
     },
   };
 };

@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'bun:test';
 import { act } from 'react';
 import { twoFingerStep } from '../../../../app/lib/touch-gesture.ts';
 import { type Mounted, mount } from '../../support/dom.ts';
-import { PACK_NOW, pricedMockupPack } from '../../support/pack-fixtures.ts';
+import { PACK_NOW, mockupPack } from '../../support/pack-fixtures.ts';
 import { mockUi } from '../../support/ui-doubles.tsx';
 
 mockUi();
@@ -15,7 +15,7 @@ afterEach(async () => {
   view = null;
 });
 
-const tree = treeOf(membersOf(pricedMockupPack()));
+const tree = treeOf(membersOf(mockupPack()));
 const draw = () => <TreeCanvas limit={150} nodes={tree.nodes} nowMs={PACK_NOW} onOpen={() => {}} root={tree.root} />;
 
 const pointer = (target: Element, type: string, id: number, x: number, y: number, pointerType = 'touch') =>
@@ -153,7 +153,7 @@ describe('a focused card and its last report', () => {
     expect(wren.getAttribute('aria-describedby')).toBeNull();
   });
   it('names nothing for a ferret that has not reported', async () => {
-    const silent = pricedMockupPack();
+    const silent = mockupPack();
     const quiet = treeOf(membersOf({ ...silent, rows: silent.rows.map(row => ({ ...row, last: undefined })) }));
     view = await mount(
       <TreeCanvas limit={150} nodes={quiet.nodes} nowMs={PACK_NOW} onOpen={() => {}} root={quiet.root} />,

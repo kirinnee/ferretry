@@ -21,17 +21,7 @@ import {
   treeOf,
   visibleMembers,
 } from '../../../../app/lib/pack-model.ts';
-import {
-  bigPack,
-  INES,
-  instantAgo,
-  MARA,
-  pricedMockupPack,
-  ODO,
-  PACK_NOW,
-  TOBI,
-  WREN,
-} from '../../support/pack-fixtures.ts';
+import { bigPack, INES, instantAgo, MARA, mockupPack, ODO, PACK_NOW, TOBI, WREN } from '../../support/pack-fixtures.ts';
 
 describe('the words and figures', () => {
   it('names each state the way Info › Sub-ferrets does', () => {
@@ -89,7 +79,7 @@ describe('the words and figures', () => {
 
 describe('totals', () => {
   it('sums what was measured and counts what it left out', () => {
-    const totals = totalsOf(membersOf(pricedMockupPack()));
+    const totals = totalsOf(membersOf(mockupPack()));
     expect(totals).toMatchObject({ members: 5, working: 2, needsYou: 1, idle: 1, done: 1, turns: 29 });
     expect(totals.costUsd).toBeCloseTo(19.53, 2);
     expect(totals.unpriced).toBe(0);
@@ -106,8 +96,8 @@ describe('totals', () => {
 
 describe('what is shown', () => {
   it('lists the asked ferret first, and tolerates a table with none', () => {
-    expect(membersOf(pricedMockupPack()).map(member => member.name)).toEqual(['mara', 'tobi', 'ines', 'wren', 'odo']);
-    expect(membersOf({ ...pricedMockupPack(), self: undefined }).map(member => member.name)).toEqual([
+    expect(membersOf(mockupPack()).map(member => member.name)).toEqual(['mara', 'tobi', 'ines', 'wren', 'odo']);
+    expect(membersOf({ ...mockupPack(), self: undefined }).map(member => member.name)).toEqual([
       'tobi',
       'ines',
       'wren',
@@ -115,7 +105,7 @@ describe('what is shown', () => {
     ]);
   });
   it('hides ended ferrets by default only in a big pack that has some', () => {
-    expect(defaultHideEnded(pricedMockupPack())).toBe(false);
+    expect(defaultHideEnded(mockupPack())).toBe(false);
     expect(defaultHideEnded(bigPack(60, 300))).toBe(true);
     expect(defaultHideEnded(bigPack(MANY_MEMBERS + 5, 0))).toBe(false);
   });
@@ -141,7 +131,7 @@ describe('what is shown', () => {
     expect(tree.root).toBe('f-mara');
     expect(tree.nodes.get('f-mara')?.children).toEqual(['f-ines', 'f-tobi']);
     expect(treeOf([]).root).toBeUndefined();
-    expect([...depthsOf(membersOf(pricedMockupPack()))]).toEqual([
+    expect([...depthsOf(membersOf(mockupPack()))]).toEqual([
       ['f-mara', 0],
       ['f-tobi', 1],
       ['f-odo', 1],
@@ -151,7 +141,7 @@ describe('what is shown', () => {
     expect(depthsOf([]).size).toBe(0);
   });
   it('lists the newest report first, a tie by name', () => {
-    expect(reportsOf(membersOf(pricedMockupPack())).map(member => member.name)).toEqual([
+    expect(reportsOf(membersOf(mockupPack())).map(member => member.name)).toEqual([
       'tobi',
       'mara',
       'wren',

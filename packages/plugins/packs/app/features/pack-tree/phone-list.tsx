@@ -4,9 +4,9 @@
  * it waits on you, Reply. A ferret that needs you shows its question under its name. Long packs are paged.
  */
 import type { PackRow, PackSelfRow } from '../../../contract/index.ts';
-import { heldBack, toneOf } from '../../lib/pack-model.ts';
+import { heldBack, toneOf, totalsOf } from '../../lib/pack-model.ts';
 import { Button } from '../../ui.ts';
-import { missingReasons } from './pack-ledger.tsx';
+import { costLegend, missingReasons } from './pack-ledger.tsx';
 import { Cost, ModelName, PrChip, StateDot, StateWord, TaskRef } from './pack-parts.tsx';
 import { useLongPress } from './use-long-press.ts';
 import { usePaged } from './use-paged.ts';
@@ -88,7 +88,9 @@ export function PhoneList({
   const { shown, more } = usePaged(members.length, `${members.length}:${members[0]?.id ?? ''}`);
   const note = heldBack(shown, members.length, 'ferrets');
   // A dash is never unexplained, and a phone has no hover: the reason a price is missing is one line under the list.
-  const why = missingReasons(members.slice(0, shown));
+  const drawn = members.slice(0, shown);
+  const why = missingReasons(drawn);
+  const legend = costLegend(totalsOf(drawn));
   return (
     <div data-pack-list="">
       <ul className="fy-pk-plist">
@@ -110,9 +112,10 @@ export function PhoneList({
           </Button>
         </p>
       )}
-      {why.length === 0 ? null : (
+      {legend === '' ? null : (
         <p className="fy-pk-note" data-pack-price-note="">
-          — means no price yet: {why.join(' ')}
+          Cost: {legend}
+          {why.length === 0 ? '' : ` — ${why.join(' ')}`}
         </p>
       )}
       <p className="fy-pk-hint">Tap → its chat · long-press → last report</p>

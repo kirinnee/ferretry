@@ -8,7 +8,7 @@ import {
   MARA,
   mockupEvents,
   mockupPack,
-  pricedMockupPack,
+  readingPack,
   ODO,
   PACK_NOW,
   TOBI,
@@ -43,7 +43,7 @@ beforeEach(() => {
 const draw = (component: unknown) => component as ComponentType<{ subject?: string }>;
 const drawRow = (component: unknown) => component as ComponentType<Record<string, unknown>>;
 
-const members = membersOf(pricedMockupPack());
+const members = membersOf(mockupPack());
 const depths = depthsOf(members);
 const totals = totalsOf(members);
 const click = async (element: Element | null): Promise<void> => {
@@ -79,7 +79,12 @@ describe('the ledger', () => {
     ])
       expect(text).toContain(word);
     expect(view.container.querySelectorAll('[data-pack-row]')).toHaveLength(5);
-    expect(view.container.querySelector('[data-pack-ledger-note]')).toBeNull();
+    // Nothing is missing or only a floor; the one note says what the ~ on a ferret still at work means.
+    expect(view.container.querySelector('[data-pack-ledger-note]')?.textContent).toBe(
+      '~ the cost so far, still at work',
+    );
+    expect(view.container.querySelector('[data-pack-row="f-tobi"] [data-cost]')?.textContent).toBe('~$5.98');
+    expect(view.container.querySelector('[data-pack-row="f-odo"] [data-cost]')?.textContent).toBe('$0.70');
   });
   it('keeps four columns and plain names when narrow, and opens a ferret’s chat from its name when wide', async () => {
     const opened: string[] = [];
@@ -132,7 +137,7 @@ describe('the ledger', () => {
       />,
     );
     const note = view.container.querySelector('[data-pack-ledger-note]')?.textContent ?? '';
-    expect(note).toContain('is a floor: 2 of 3 ferrets have no price yet');
+    expect(note).toContain('is a floor: 2 of 3 ferrets have no complete price');
     expect(note).toContain('1 have no token reading');
     expect(note).toContain('Usage is off');
     expect(view.container.querySelector('[data-pack-total]')?.textContent).toContain('3 ended not counted');
@@ -501,7 +506,7 @@ const settle = async (): Promise<void> => {
 
 describe('the Pack panel', () => {
   it('reads the table and the log once each for the whole pack, and draws every part', async () => {
-    const fake = client(pricedMockupPack());
+    const fake = client(mockupPack());
     const Panel = draw(createPanel(fake as never));
     view = await mount(<Panel subject="f-mara" />);
     await settle();
@@ -525,7 +530,7 @@ describe('the Pack panel', () => {
     expect(view.container.querySelector('[data-pack-list]')).toBeNull();
   });
   it('reads again every ten seconds, with two reads and never one per ferret', async () => {
-    const fake = client(pricedMockupPack());
+    const fake = client(mockupPack());
     const Panel = draw(createPanel(fake as never));
     view = await mount(<Panel subject="f-mara" />);
     await settle();
@@ -536,7 +541,7 @@ describe('the Pack panel', () => {
     expect(fake.calls).toHaveLength(4);
   });
   it('switches between the tree and the list', async () => {
-    const Panel = draw(createPanel(client(pricedMockupPack()) as never));
+    const Panel = draw(createPanel(client(mockupPack()) as never));
     view = await mount(<Panel subject="f-mara" />);
     await settle();
     await click(
@@ -553,7 +558,7 @@ describe('the Pack panel', () => {
   });
   it('is an indented list with a compact ledger in a narrow column, and the long-press sheet opens', async () => {
     await withWidth(390, async () => {
-      const Panel = draw(createPanel(client(pricedMockupPack()) as never));
+      const Panel = draw(createPanel(client(mockupPack()) as never));
       view = await mount(<Panel subject="f-mara" />);
       const root = view;
       await settle();
@@ -588,7 +593,7 @@ describe('the Pack panel', () => {
     );
   });
   it('says so when the lead has no sub-ferrets, and why it cannot read', async () => {
-    const Panel = draw(createPanel(client({ ...pricedMockupPack(), rows: [] }) as never));
+    const Panel = draw(createPanel(client({ ...mockupPack(), rows: [] }) as never));
     view = await mount(<Panel subject="f-mara" />);
     await settle();
     expect(view.container.querySelector('[data-pack-empty]')?.textContent).toContain('mara has no sub-ferrets yet');
@@ -604,7 +609,7 @@ describe('the Pack panel', () => {
     const flaky = {
       call: async (route: string) => {
         if (fail) throw new Error('This machine did not answer.');
-        return route.endsWith('/pack/events') ? mockupEvents() : pricedMockupPack();
+        return route.endsWith('/pack/events') ? mockupEvents() : mockupPack();
       },
     };
     const Panel = draw(createPanel(flaky as never));
@@ -618,13 +623,13 @@ describe('the Pack panel', () => {
     expect(view.container.querySelector('[role="status"]')?.textContent).toContain('Showing the last reading');
     expect(view.container.querySelectorAll('[data-pack-node]')).toHaveLength(5);
     await view.unmount();
-    const LogDown = draw(createPanel(client(pricedMockupPack(), new Error('no log')) as never));
+    const LogDown = draw(createPanel(client(mockupPack(), new Error('no log')) as never));
     view = await mount(<LogDown subject="f-mara" />);
     await settle();
     expect(view.container.textContent).toContain('State changes could not be read');
   });
   it('draws nothing without a ferret', async () => {
-    const Panel = draw(createPanel(client(pricedMockupPack()) as never));
+    const Panel = draw(createPanel(client(mockupPack()) as never));
     view = await mount(<Panel />);
     await settle();
     expect(view.container.querySelector('[data-pack-panel]')).toBeNull();
@@ -655,26 +660,30 @@ describe('Open Pack in the ferret menu', () => {
     view = await mount(<Row subject="f-mara" />);
     expect(view.container.textContent).toBe('');
   });
-  it('draws the pack as it really is: a ferret still running shows a dash, with why in one line under the list', async () => {
+  it('says why each reading state has no figure or only a floor, in one line under the phone list, and totals say floor', async () => {
     await withWidth(390, async () => {
-      const Panel = draw(createPanel(client(mockupPack()) as never));
+      const Panel = draw(createPanel(client(readingPack()) as never));
       view = await mount(<Panel subject="f-mara" />);
       await settle();
       const summary = view.container.querySelector('[data-pack-summary]')?.textContent ?? '';
-      expect(summary).toContain('$0.70 so far');
-      expect(summary).toContain('4 not priced yet');
-      const counts = [...view.container.querySelectorAll('[data-pack-counts] > span')].map(node => node.textContent);
-      expect(counts).toEqual(['1 needs you', '2 working', '1 at prompt', '1 done']);
-      expect(view.container.querySelector('[data-pack-price-note]')?.textContent).toContain(
-        'Usage prices a finished session, not a running one.',
-      );
+      expect(summary).toContain('≥$');
+      expect(summary).toContain('4 not fully priced');
+      const note = view.container.querySelector('[data-pack-price-note]')?.textContent ?? '';
+      for (const sentence of [
+        'Usage has not read this session yet',
+        'Usage has read about 40% of this transcript so far.',
+        'Its transcript could not be read',
+        'No rate for gpt-6.2-sol on 2 of its calls.',
+      ])
+        expect(note).toContain(sentence);
+      expect(view.container.textContent).not.toContain('$0.00');
     });
   });
-  it('keeps the priced scene as the second fixture, for when live cost lands', async () => {
-    const Panel = draw(createPanel(client(pricedMockupPack()) as never));
+  it('draws a ferret at work with ~ and a finished one without, and the total follows', async () => {
+    const Panel = draw(createPanel(client(mockupPack()) as never));
     view = await mount(<Panel subject="f-mara" />);
     await settle();
-    expect(view.container.querySelector('[data-pack-summary]')?.textContent).toContain('$19.53 so far');
+    expect(view.container.querySelector('[data-pack-summary]')?.textContent).toContain('~$19.53 so far');
     expect(view.container.querySelector('[data-pack-price-note]')).toBeNull();
   });
 });

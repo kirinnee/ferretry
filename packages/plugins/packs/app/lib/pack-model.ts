@@ -4,7 +4,8 @@
  * test, and the tree, the list, the ledger and the feed cannot disagree about the same ferret.
  *
  * Every figure the daemon MEASURED is shown as it is; a figure it did not measure is `undefined`, never 0, and the row's own
- * sentence (`spendWhy`, `costWhy`, `contextWhy`) says why. Nothing in the Pack view is estimated, so nothing carries a `~`.
+ * sentence (`spendWhy`, `costWhy`, `contextWhy`) says why. The one thing marked as not final is a cost: `~` for a ferret
+ * still at work (its cost so far), `≥` for a floor (some calls could not be priced, or only part of the session is read).
  */
 import type { PackRow, PackSelfRow, PackTable } from '../../contract/index.ts';
 
@@ -54,6 +55,23 @@ export function formatTokens(count: number): string {
 
 /** `$8.83`; a price under a cent is `<$0.01`, never `$0.00`. */
 export const formatCost = (usd: number): string => (usd > 0 && usd < 0.005 ? '<$0.01' : `$${usd.toFixed(2)}`);
+
+/** How far a member's cost can be trusted: `final` once it ended and every call was priced. */
+export type CostKind = 'none' | 'final' | 'running' | 'floor';
+
+export const costKindOf = (member: Member): CostKind => {
+  const spend = member.spend;
+  if (spend?.costUsd === undefined) return 'none';
+  if (spend.partial !== undefined || spend.unpricedCalls !== undefined) return 'floor';
+  return member.state === 'ended' ? 'final' : 'running';
+};
+
+/** `~$1.20` for a ferret still at work, `≥$1.20` for a floor, `$1.20` when final; a total follows the same marks. */
+export const costMark = (kind: CostKind): string => (kind === 'running' ? '~' : kind === 'floor' ? '≥' : '');
+export const formatMemberCost = (member: Member): string | undefined =>
+  member.spend?.costUsd === undefined
+    ? undefined
+    : `${costMark(costKindOf(member))}${formatCost(member.spend.costUsd)}`;
 
 /** A whole percent, or `undefined` when there is nothing to divide. */
 export const percentOf = (part: number, whole: number): number | undefined =>
@@ -107,10 +125,14 @@ export interface PackTotals {
   readonly inputTokens: number;
   readonly outputTokens: number;
   readonly cachedInputTokens: number;
-  /** Dollars over the members Usage has priced. */
+  /** Dollars over the members Usage could price (each member's own figure may itself be running or a floor). */
   readonly costUsd: number;
-  /** Members with no price yet, so the sum is a floor, not the whole. */
+  /** Members with no price at all (not read yet, unreadable, or nothing could be priced): the sum is a floor, not the whole. */
   readonly unpriced: number;
+  /** Members whose own cost is a floor (some calls unpriced, or only part of the session read). */
+  readonly floors: number;
+  /** Members still at work whose cost is the cost so far. */
+  readonly running: number;
   /** Members with no token reading at all. */
   readonly unmeasured: number;
 }
@@ -129,6 +151,8 @@ export function totalsOf(members: readonly Member[]): PackTotals {
     cachedInputTokens: 0,
     costUsd: 0,
     unpriced: 0,
+    floors: 0,
+    running: 0,
     unmeasured: 0,
   };
   for (const member of members) {
@@ -150,9 +174,19 @@ export function totalsOf(members: readonly Member[]): PackTotals {
     totals.cachedInputTokens += spend.cachedInputTokens;
     if (spend.costUsd === undefined) totals.unpriced += 1;
     else totals.costUsd += spend.costUsd;
+    const kind = costKindOf(member);
+    if (kind === 'floor') totals.floors += 1;
+    else if (kind === 'running') totals.running += 1;
   }
   return totals;
 }
+
+/** Whether a total is only a floor of what the pack spent, because some member's cost is missing or incomplete. */
+export const totalIsFloor = (totals: PackTotals): boolean => totals.unpriced > 0 || totals.floors > 0;
+
+/** The pack's total with its mark: `≥` when it is a floor, `~` while any ferret is still at work, else plain. */
+export const formatTotalCost = (totals: PackTotals): string =>
+  `${totalIsFloor(totals) ? '≥' : totals.running > 0 ? '~' : ''}${formatCost(totals.costUsd)}`;
 
 /** The pack as one table in tree order: the asked ferret first, then its rows. */
 export const membersOf = (table: PackTable): readonly Member[] =>

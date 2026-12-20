@@ -27,8 +27,11 @@ export type PackRowState = z.infer<typeof PackRowStateSchema>;
 const PackRowTaskSchema = z.strictObject({ ref: z.string().min(1), lane: z.string().min(1).optional() });
 
 /**
- * What a ferret has spent: tokens MEASURED from its turns, and the dollar cost when Usage has priced it. A cost not yet
- * priced says why in `costWhy` (a live ferret is priced after it ends); it is never a zero.
+ * What a ferret has spent, as USAGE read it (`UsageApi.sessionSpend`: the Context view's own fold, so both show one number).
+ * Counts are measured. `costUsd` is the sum of the calls Usage could price: a FLOOR when `unpricedCalls` is above zero or
+ * `partial` is set, and while the ferret still runs it is a running figure the reader marks `~`. A cost that could not be
+ * priced at all has no `costUsd` and says why in `costWhy`; it is never a zero. A session Usage has not read yet, or cannot,
+ * has no `spend` at all: the row's `spendWhy` says which.
  */
 export const PackSpendSchema = z.strictObject({
   /** Gross input tokens over every turn (cache reads and writes included). */
@@ -39,7 +42,12 @@ export const PackSpendSchema = z.strictObject({
   turns: NonNegativeIntegerSchema,
   /** Dollars at the prices in force when Usage priced the session; absent while unpriced (see `costWhy`). */
   costUsd: z.number().finite().nonnegative().optional(),
+  /** Calls whose cost is NOT in `costUsd` (no rate for their model, or none named). */
+  unpricedCalls: PositiveIntegerSchema.optional(),
+  /** Why a cost is missing, or only a floor. */
   costWhy: z.string().min(1).optional(),
+  /** Set when the session is read only so far (still being read, or cut by a limit): every figure here is a floor. */
+  partial: z.string().min(1).optional(),
 });
 export type PackSpend = z.infer<typeof PackSpendSchema>;
 

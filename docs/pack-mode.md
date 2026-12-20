@@ -28,9 +28,15 @@ machine's switch and its depth) rather than nothing; a stored value still wins.
 - `PATCH /v1/ferrets/:ferretId/pack {enabled}` (`operator`) switches one ferret. Like Hypermedia, a running
   ferret is not re-instructed — the change is in its system prompt from its next launch, and the answer's
   `note` says so — but switching it **off** makes `fy new` refuse it `pack_off` at once.
-- `GET /v1/ferrets/:ferretId/pack` rows carry `spend` (tokens measured from the ferret's own turns; `costUsd` only
-  once Usage has priced the session, else `costWhy`) and `context` (how full the window is: `now` for a live ferret,
-  `last` for an ended one; not a peak). Only the first 64 members are measured; the rest say so in `spendWhy`.
+- `GET /v1/ferrets/:ferretId/pack` rows carry `spend` and `context`. **Spend is Usage's, never Pack's own**: one
+  `UsageApi.sessionSpend` call for the whole pack answers from the folds the Context view uses (so both show one number; Pack
+  reads no transcript and sums no turn). `inputTokens` is the gross billed input, cache reads included, for Claude and Codex
+  alike. A session Usage has not read yet, cannot read or read only in part SAYS SO: `pending` and `unreadable` give no
+  `spend` and a `spendWhy` sentence; `partial` gives the counts so far with `partial` (a floor); a read session with calls no
+  rate covers gives `costUsd` as a floor with `unpricedCalls` and `costWhy`; with Usage off every row says so. The Pack view
+  marks a cost `~` while its ferret is still at work (the cost so far) and `≥` for a floor, and a total is a floor when any
+  member's cost is missing or incomplete. `context` is how full the window is: `now` for a live ferret, `last` for an ended
+  one, not a peak; only the first 64 members are read for it, the rest say so in `contextWhy`.
 - The table's `self` is the asked ferret itself (depth 0), read like a row but outside `rows` and outside their 64-row bound,
   so the Pack view can draw the tree's root and total the pack.
 - **The Pack view** (`ferret.side` panel `pack`, `packages/plugins/packs/app/views/pack-panel.tsx`) is an instance tab: it opens

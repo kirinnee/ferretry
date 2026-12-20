@@ -2,10 +2,10 @@
  * The browser entry for the Pack view over a FAKE client (no daemon, no real data): the real panel and the stylesheet that
  * ships. Every figure and name is invented (`tests/unit/support/pack-fixtures.ts`).
  *
- *   ?theme=<family>-<mode>   ?style=<style pack>   ?mode=light|dark   ?pack=mockup|priced|big|empty   ?w=<panel width in px>
+ *   ?theme=<family>-<mode>   ?style=<style pack>   ?mode=light|dark   ?pack=mockup|reading|big|empty|crowded   ?w=<panel width in px>
  *
- * `mockup` is the pack as it really is today (Usage prices a finished session only); `priced` is every ferret priced, as live
- * cost will make it.
+ * `mockup` is the five-ferret pack, every one priced (the ones at work with their cost so far); `reading` is the pack while Usage
+ * is still reading it: a pending, a partial, an unreadable and a floor, each with its sentence.
  */
 import type { PanelProps } from '@ferretry/kernel/manifest';
 import type { ComponentType } from 'react';

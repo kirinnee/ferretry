@@ -16,9 +16,10 @@ import {
   CANVAS_NODE_LIMIT,
   defaultHideEnded,
   depthsOf,
-  formatCost,
+  formatTotalCost,
   MANY_MEMBERS,
   membersOf,
+  totalIsFloor,
   totalsOf,
   treeOf,
   type ViewMode,
@@ -153,8 +154,10 @@ export const createPanel = (client: PacksClient): AppComponent<PanelProps> =>
             <div className="fy-pk-summary" data-pack-summary="">
               <b>{totals.members === 1 ? '1 ferret' : `${totals.members} ferrets`}</b>
               <span className="fy-pk-total">
-                <b>{formatCost(totals.costUsd)}</b> so far
-                {totals.unpriced > 0 ? <span className="fy-pk-floor"> · {totals.unpriced} not priced yet</span> : null}
+                <b>{formatTotalCost(totals)}</b> so far
+                {totalIsFloor(totals) ? (
+                  <span className="fy-pk-floor"> · {totals.unpriced + totals.floors} not fully priced</span>
+                ) : null}
               </span>
               <span className="fy-pk-counts" data-pack-counts="">
                 {totals.needsYou > 0 ? (

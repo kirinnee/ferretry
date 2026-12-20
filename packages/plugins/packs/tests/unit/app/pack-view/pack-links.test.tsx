@@ -4,7 +4,7 @@ import { RouterProvider } from '@ferretry/app/testing';
 import { act, type ComponentType, type ReactNode } from 'react';
 import type { PackTable } from '../../../../contract/index.ts';
 import { type Mounted, mount } from '../../support/dom.ts';
-import { mockupEvents, PACK_NOW, pricedMockupPack } from '../../support/pack-fixtures.ts';
+import { mockupEvents, PACK_NOW, mockupPack } from '../../support/pack-fixtures.ts';
 import { steeredClock } from '../../support/timers.ts';
 import { mockUi, testClock } from '../../support/ui-doubles.tsx';
 
@@ -28,7 +28,7 @@ const Shell = ({ children, screens = true }: { readonly children: ReactNode; rea
   </RouterProvider>
 );
 
-const client = (daemon: string, table: PackTable = pricedMockupPack()) => ({
+const client = (daemon: string, table: PackTable = mockupPack()) => ({
   daemon,
   call: async (route: string) => (route.endsWith('/pack/events') ? mockupEvents() : table),
 });

@@ -67,7 +67,7 @@ const VIEWPORTS = [
 const open = async (
   viewport: (typeof VIEWPORTS)[number],
   scheme: 'light' | 'dark',
-  pack: 'mockup' | 'priced' | 'big' | 'empty' | 'crowded',
+  pack: 'mockup' | 'reading' | 'big' | 'empty' | 'crowded',
   width: number = viewport.panel,
   style = '',
 ) => {
@@ -270,7 +270,7 @@ describe('the Pack view', () => {
     try {
       const counts = await tab.locator('[data-pack-counts] > span').allInnerTexts();
       expect(counts[0]).toBe('1 needs you');
-      expect(await tab.locator('[data-pack-price-note]').innerText()).toContain('Usage prices a finished session');
+      expect(await tab.locator('[data-pack-price-note]').innerText()).toContain('~ the cost so far, still at work');
       const lineCount = await tab.locator('[data-pack-counts]').evaluate(node => {
         const spans = [...node.children] as HTMLElement[];
         return new Set(spans.map(span => Math.round(span.getBoundingClientRect().top))).size;
@@ -318,17 +318,42 @@ describe('the Pack view', () => {
       }
     });
 
-  it('draws the priced scene too (every ferret priced, for when live cost lands)', async () => {
-    const { context, tab } = await open(VIEWPORTS[0], 'light', 'priced');
+  it('shows the cost of a ferret still at work with a ~, and a finished one without', async () => {
+    const { context, tab } = await open(VIEWPORTS[0], 'light', 'mockup');
     try {
-      const text = await tab.locator('[data-pack-summary]').innerText();
-      expect(text).toContain('$19.53');
-      expect(await tab.locator('[data-pack-price-note]').count()).toBe(0);
+      expect(await tab.locator('[data-pack-summary]').innerText()).toContain('~$19.53');
+      const marks = await tab
+        .locator('[data-pack-ledger] [data-cost]')
+        .evaluateAll(nodes => nodes.map(node => `${(node as HTMLElement).dataset.cost}:${node.textContent}`));
+      expect(marks).toContain('running:~$5.98');
+      expect(marks).toContain('final:$0.70');
       await shoot(tab, '1280-light-priced.png', VIEWPORTS[0]);
     } finally {
       await context.close();
     }
   });
+
+  for (const viewport of VIEWPORTS)
+    it(`says why a session is pending, part-read, unreadable or only a floor, and never draws 0 (${viewport.name})`, async () => {
+      const { context, tab } = await open(viewport, 'light', 'reading');
+      try {
+        expect(await sideways(tab)).toBeLessThanOrEqual(0);
+        const note = await tab
+          .locator(viewport.phone ? '[data-pack-price-note]' : '[data-pack-ledger-note]')
+          .innerText();
+        for (const sentence of [
+          'Usage has not read this session yet',
+          'Usage has read about 40% of this transcript so far.',
+          'Its transcript could not be read',
+          'No rate for gpt-6.2-sol on 2 of its calls.',
+        ])
+          expect(note).toContain(sentence);
+        expect(await tab.locator('[data-pack-summary]').innerText()).toContain('≥');
+        await shoot(tab, `${viewport.name}-light-reading.png`, viewport);
+      } finally {
+        await context.close();
+      }
+    });
 
   it('says plainly that a lead with no sub-ferrets has none', async () => {
     const { context, tab } = await open(VIEWPORTS[0], 'light', 'empty');

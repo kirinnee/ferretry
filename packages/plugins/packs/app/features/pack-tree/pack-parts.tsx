@@ -1,6 +1,6 @@
 /** The small parts every Pack surface draws the same way: a state dot, a PR chip, a price, a model. */
 import type { PackRow, PackSelfRow } from '../../../contract/index.ts';
-import { formatCost, prChip, shortModel, stateWord, taskRef, toneOf } from '../../lib/pack-model.ts';
+import { costKindOf, formatMemberCost, prChip, shortModel, stateWord, taskRef, toneOf } from '../../lib/pack-model.ts';
 
 type Member = PackRow | PackSelfRow;
 
@@ -52,7 +52,20 @@ export function ModelName({ model }: { readonly model: string }) {
  */
 export function Cost({ member }: { readonly member: Member }) {
   const spend = member.spend;
-  if (spend?.costUsd !== undefined) return <span className="fy-pk-num">{formatCost(spend.costUsd)}</span>;
+  const kind = costKindOf(member);
+  if (spend?.costUsd !== undefined) {
+    const title =
+      kind === 'floor'
+        ? `At least this much: ${spend.partial ?? spend.costWhy ?? 'some calls could not be priced.'}`
+        : kind === 'running'
+          ? 'The cost so far: this ferret is still at work.'
+          : 'The cost of the whole session.';
+    return (
+      <span className="fy-pk-num" data-cost={kind} title={title}>
+        {formatMemberCost(member)}
+      </span>
+    );
+  }
   const why = spend?.costWhy ?? member.spendWhy ?? 'No cost was read for this ferret.';
   return (
     <span className="fy-pk-na" title={why}>

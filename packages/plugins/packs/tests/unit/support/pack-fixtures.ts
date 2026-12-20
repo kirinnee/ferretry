@@ -5,25 +5,16 @@ import type { PackEvents, PackRow, PackSelfRow, PackTable } from '../../../contr
 export const PACK_NOW = Date.parse('2026-12-20T12:00:00.000Z');
 export const instantAgo = (minutes: number): Instant => new Date(PACK_NOW - minutes * 60_000).toISOString() as Instant;
 
-/** The daemon's own sentence for a ferret that is not ended (`daemon/lib/figures.ts`). */
-const LIVE_COST_WHY = 'Priced after the ferret ends; Usage prices a finished session, not a running one.';
-
 type Extra = Partial<Omit<PackRow, 'id' | 'name'>>;
 
-const spend = (
-  inM: number,
-  outK: number,
-  cachePct: number,
-  turns: number,
-  cost: number | undefined,
-): PackRow['spend'] => {
+const spend = (inM: number, outK: number, cachePct: number, turns: number, cost: number): PackRow['spend'] => {
   const input = Math.round(inM * 1_000_000);
   return {
     inputTokens: input,
     outputTokens: Math.round(outK * 1_000),
     cachedInputTokens: Math.round((input * cachePct) / 100),
     turns,
-    ...(cost === undefined ? { costWhy: LIVE_COST_WHY } : { costUsd: cost }),
+    costUsd: cost,
   };
 };
 
@@ -110,23 +101,43 @@ export const ODO = row('f-odo', 'odo', {
 
 const base = { root: { id: 'f-mara', name: 'mara' }, at: instantAgo(0), endedWindowMs: 7_200_000 } as const;
 
-/** The mockup's pack as it was drawn: EVERY ferret priced, running ones too. Live cost is coming (Usage will price a running session). */
-export const pricedMockupPack = (): PackTable => ({ ...base, self: MARA, rows: [TOBI, INES, WREN, ODO] });
+/** The mockup's pack: EVERY ferret priced, the ones still at work with their cost so far (the reader marks those `~`). */
+export const mockupPack = (): PackTable => ({ ...base, self: MARA, rows: [TOBI, INES, WREN, ODO] });
+
+const without = <Row extends PackRow>(member: Row): Omit<Row, 'spend'> => {
+  const { spend: _spend, ...rest } = member;
+  return rest;
+};
 
 /**
- * The same pack as it really is today: Usage prices only a FINISHED session, so a ferret that is not ended shows a dash and the
- * sentence that says why (the daemon's own); only odo, who finished, has a price.
+ * The pack while Usage is still reading it: tobi's session is queued (pending), ines's is read only so far (partial, a floor),
+ * wren's cannot be read (unreadable), and odo's has two calls no rate covers (a floor). Each says why in a sentence.
  */
-const unpricedWhileRunning = <Row extends PackRow>(member: Row): Row => {
-  const { spend: figures } = member;
-  if (member.state === 'ended' || figures === undefined) return member;
-  const { costUsd: _price, ...measured } = figures;
-  return { ...member, spend: { ...measured, costWhy: LIVE_COST_WHY } };
-};
-export const mockupPack = (): PackTable => ({
+export const readingPack = (): PackTable => ({
   ...base,
-  self: unpricedWhileRunning(MARA),
-  rows: [TOBI, INES, WREN, ODO].map(unpricedWhileRunning),
+  self: MARA,
+  rows: [
+    {
+      ...without(TOBI),
+      spendWhy: 'Usage has not read this session yet; it is queued and will show on a later refresh.',
+    },
+    {
+      ...INES,
+      spend: {
+        ...(INES.spend as NonNullable<PackRow['spend']>),
+        partial: 'Usage has read about 40% of this transcript so far.',
+      },
+    },
+    { ...without(WREN), spendWhy: 'Its transcript could not be read: the file is gone.' },
+    {
+      ...ODO,
+      spend: {
+        ...(ODO.spend as NonNullable<PackRow['spend']>),
+        unpricedCalls: 2,
+        costWhy: 'No rate for gpt-6.2-sol on 2 of its calls.',
+      },
+    },
+  ],
 });
 
 export const mockupEvents = (): PackEvents => ({
@@ -161,7 +172,7 @@ export const bigPack = (live = 60, ended = 300): PackTable => {
     rows.push(
       row(`f-lead${index}`, `lead${index}`, {
         parent: 'f-mara',
-        spend: spend(2, 30, 90, 5, undefined),
+        spend: spend(2, 30, 90, 5, 4.2),
         context: { percent: 30 + index * 10, basis: 'now' },
       }),
     );
@@ -172,7 +183,7 @@ export const bigPack = (live = 60, ended = 300): PackTable => {
         parent,
         depth: 2,
         task: { ref: `&F${12000 + index}` },
-        spend: spend(0.5 + (index % 7) / 10, 8, 80 + (index % 15), 2 + (index % 5), undefined),
+        spend: spend(0.5 + (index % 7) / 10, 8, 80 + (index % 15), 2 + (index % 5), 1.2 + (index % 7) / 10),
         context: { percent: 10 + ((index * 7) % 80), basis: 'now' },
         last: {
           at: instantAgo(1 + index),

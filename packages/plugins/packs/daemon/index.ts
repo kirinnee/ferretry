@@ -193,16 +193,13 @@ export default implementDaemon(manifest, {
      * today — its lead's (the asked ferret may touch the caller). The excerpts are masked whole inside ONE
      * `Redaction.read` before they are cut, and a redactor that fails withholds them (`readPackTable`).
      */
-    // Spend and context per member: measured from the ferret's own turns, priced by Usage once the session is priced.
-    // Remembered for half a minute, so a panel that refreshes does not re-read every transcript each time.
+    // Context fullness per member, from the ferret's own state document; remembered for half a minute and shared while a read
+    // is under way, so refreshing panels do not re-read every document.
     const figures = memoFigures(
       async (id, ended) => {
-        const usage = uses.usage.current();
         const api = ferrets();
         return await readFigures(
           {
-            turns: async ferret => await api.turnUsage(ferret as FerretId),
-            ...(usage === undefined ? {} : { cost: async ferret => await usage.sessionCostUsd(ferret) }),
             ...(api.ingestEvidence === undefined
               ? {}
               : { evidence: async ferret => await api.ingestEvidence?.(ferret as FerretId) }),
@@ -214,6 +211,11 @@ export default implementDaemon(manifest, {
       () => kernel.clock.nowMs(),
       30_000,
     );
+    // What every member spent is Usage's reading, in one call for the pack: it answers at once from cached folds.
+    const spend = async (ids: readonly string[]) => {
+      const usage = uses.usage.current();
+      return usage === undefined ? undefined : await usage.sessionSpend(ids);
+    };
     /** The asked ferret, once the caller is known to be in its lineage; `undefined` for a ferret that is not there. */
     const rootOf = async (ferret: string, caller?: string): Promise<FerretSummary | undefined> => {
       const api = ferrets();
@@ -246,6 +248,7 @@ export default implementDaemon(manifest, {
           redact: async texts => await maskedTexts(kernel.redaction, texts),
           model: async id => await api.displayModel?.(id as FerretId),
           figures,
+          spend,
           nowMs: kernel.clock.nowMs(),
         });
       });

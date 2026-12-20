@@ -14,9 +14,9 @@ import {
   panBy,
   zoomAt,
 } from '../../../../app/features/pack-tree/tree-layout.ts';
-import { bigPack, pricedMockupPack } from '../../support/pack-fixtures.ts';
+import { bigPack, mockupPack } from '../../support/pack-fixtures.ts';
 
-const layoutOf = (table = pricedMockupPack(), limit?: number) => {
+const layoutOf = (table = mockupPack(), limit?: number) => {
   const tree = treeOf(membersOf(table));
   return layoutTree(tree.root, tree.nodes, limit);
 };
@@ -52,7 +52,7 @@ describe('layoutTree', () => {
     expect(big.nodes).toHaveLength(150);
     const drawn = new Set(big.nodes.map(node => node.id));
     for (const link of big.links) expect(drawn.has(link.from) && drawn.has(link.to)).toBe(true);
-    expect(layoutOf(pricedMockupPack(), 2).nodes.map(node => node.id)).toEqual(['f-mara', 'f-tobi']);
+    expect(layoutOf(mockupPack(), 2).nodes.map(node => node.id)).toEqual(['f-mara', 'f-tobi']);
   });
   it('lays out 361 members in one pass', () => {
     expect(layoutOf(bigPack(60, 300)).nodes).toHaveLength(361);
@@ -60,12 +60,12 @@ describe('layoutTree', () => {
   it('is empty for no root, an unknown root, or a lone root', () => {
     expect(layoutTree(undefined, new Map()).nodes).toEqual([]);
     expect(layoutTree('x', new Map()).width).toBe(0);
-    const lone = layoutOf({ ...pricedMockupPack(), rows: [] });
+    const lone = layoutOf({ ...mockupPack(), rows: [] });
     expect(lone.nodes).toHaveLength(1);
     expect(lone.links).toEqual([]);
   });
   it('skips a listed child that is not a node', () => {
-    const tree = treeOf(membersOf(pricedMockupPack()));
+    const tree = treeOf(membersOf(mockupPack()));
     const nodes = new Map(tree.nodes);
     nodes.set('f-mara', { ...(nodes.get('f-mara') as PackNode), children: ['ghost', 'f-tobi'] });
     expect(layoutTree('f-mara', nodes).nodes.map(node => node.id)).toContain('f-tobi');

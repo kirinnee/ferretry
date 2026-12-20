@@ -5,6 +5,7 @@
 import { describe, expect, test } from 'bun:test';
 import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
 import { testHost } from '@ferretry/kernel/testing';
+import type { SessionSpend } from '@ferretry/plugin-usage/contract';
 import { fakeUsage } from '@ferretry/plugin-usage/contract/testing';
 import type { Instant } from '@ferretry/std';
 import { PackEventsSchema, PackTableSchema } from '../../../contract/index.ts';
@@ -51,19 +52,44 @@ function pack() {
   return ferrets;
 }
 
+const reading = (inputTokens: number, usdMicros: number): SessionSpend => ({
+  status: 'read',
+  turns: 2,
+  calls: 5,
+  inputTokens,
+  cachedInputTokens: Math.round(inputTokens * 0.86),
+  outputTokens: 500,
+  cost: { usdMicros, unpricedCalls: 0 },
+});
+
+/** Usage as the Context view's fold answers it: read, read, unreadable, and still queued. */
 const usage = () => ({
   ...fakeUsage(),
-  sessionCostUsd: async (session: string) => (session === 'odo' ? 0.7 : undefined),
+  sessionSpend: async (sessions: readonly string[]) =>
+    new Map<string, SessionSpend>(
+      sessions.map(session => [
+        session,
+        session === 'tobi'
+          ? reading(5_000, 1_500_000)
+          : session === 'odo'
+            ? reading(500, 700_000)
+            : session === 'ines'
+              ? { status: 'unreadable', note: 'Its transcript is gone.' }
+              : { status: 'pending', note: 'Queued: Usage has not read this session yet.' },
+      ]),
+    ),
 });
 
 describe('the Pack view reads', () => {
-  test('a row carries measured tokens, a priced cost only when Usage has one, and a sentence for each gap', async () => {
+  test('a row carries what Usage read for its session, and a sentence for each session it has not', async () => {
     const h = await testHost({ plugins: [daemon], fakes: { ferrets: pack() }, uses: { usage: usage() } });
     try {
       const response = await h.request('GET', '/v1/ferrets/lead/pack');
       expect(response.status).toBe(200);
       const table = PackTableSchema.parse(response.json());
       expect(table.self).toMatchObject({ name: 'lead', depth: 0, state: 'running' });
+      expect(table.self?.spend).toBeUndefined();
+      expect(table.self?.spendWhy).toContain('Queued');
       expect(table.rows.map(candidate => candidate.name)).not.toContain('lead');
       const row = (name: string) => table.rows.find(candidate => candidate.name === name);
       expect(row('tobi')?.spend).toMatchObject({
@@ -71,25 +97,32 @@ describe('the Pack view reads', () => {
         outputTokens: 500,
         cachedInputTokens: 4300,
         turns: 2,
+        costUsd: 1.5,
       });
-      expect(row('tobi')?.spend?.costUsd).toBeUndefined();
-      expect(row('tobi')?.spend?.costWhy).toContain('after the ferret ends');
       expect(row('tobi')?.context).toMatchObject({ percent: 42, basis: 'now' });
       expect(row('odo')?.spend?.costUsd).toBe(0.7);
       expect(row('odo')?.context).toMatchObject({ percent: 55, basis: 'last' });
       expect(row('ines')?.spend).toBeUndefined();
-      expect(row('ines')?.spendWhy).toContain('cannot be asked');
+      expect(row('ines')?.spendWhy).toBe('Its transcript is gone.');
       expect(row('ines')?.contextWhy).toContain('could not be read');
     } finally {
       await h.stop();
     }
   });
 
-  test('with Usage off the cost says so, and the tokens are still shown', async () => {
-    const h = await testHost({ plugins: [daemon], fakes: { ferrets: pack() }, uses: {} });
+  test('with Usage off every row says so, and nothing is read from a transcript', async () => {
+    const ferrets = pack();
+    let transcripts = 0;
+    const turnUsage = ferrets.turnUsage.bind(ferrets);
+    ferrets.turnUsage = async (...args) => {
+      transcripts += 1;
+      return await turnUsage(...args);
+    };
+    const h = await testHost({ plugins: [daemon], fakes: { ferrets }, uses: {} });
     try {
       const table = PackTableSchema.parse((await h.request('GET', '/v1/ferrets/lead/pack')).json());
-      expect(table.rows.find(row => row.name === 'tobi')?.spend?.costWhy).toContain('Usage is off');
+      expect(table.rows.every(row => row.spend === undefined && row.spendWhy?.includes('Usage is off'))).toBe(true);
+      expect(transcripts).toBe(0);
     } finally {
       await h.stop();
     }
@@ -157,6 +190,68 @@ describe('the events read is built from the minimal facts', () => {
       expect(transcripts).toBe(0);
       // lead + tobi + odo + ines, read once for both viewers.
       expect(sitreps).toBe(4);
+    } finally {
+      await h.stop();
+    }
+  });
+});
+
+describe('a pack of 60 live and 300 ended ferrets, two viewers', () => {
+  test('each daemon call answers in milliseconds, reads no transcript, asks Usage once for the pack, and shares the read', async () => {
+    const ferrets = new FakeFerrets();
+    const base = { harness: 'claude-code', runner: 'tmux', folder: '/work', createdAt: iso(500) } as const;
+    ferrets.add({ ...base, id: ferretId('lead'), name: 'lead', role: 'lead', state: 'working', stateAt: iso(1) });
+    for (let index = 0; index < 60; index += 1)
+      ferrets.add({
+        ...base,
+        id: ferretId(`w${index}`),
+        name: `w${index}`,
+        parent: ferretId('lead'),
+        state: 'working',
+        stateAt: iso(5),
+      });
+    for (let index = 0; index < 300; index += 1)
+      ferrets.add({
+        ...base,
+        id: ferretId(`d${index}`),
+        name: `d${index}`,
+        parent: ferretId('lead'),
+        state: 'stopped',
+        stateAt: iso(30 + (index % 60)),
+      });
+    let transcripts = 0;
+    const turnUsage = ferrets.turnUsage.bind(ferrets);
+    ferrets.turnUsage = async (...args) => {
+      transcripts += 1;
+      return await turnUsage(...args);
+    };
+    const asked: number[] = [];
+    const counting = usage();
+    const answer = counting.sessionSpend;
+    counting.sessionSpend = async sessions => {
+      asked.push(sessions.length);
+      return await answer(sessions);
+    };
+    const h = await testHost({ plugins: [daemon], fakes: { ferrets }, uses: { usage: counting } });
+    try {
+      const times: number[] = [];
+      // One viewer is ONE request at a time: the table, then the log.
+      const viewer = async () => {
+        for (const route of ['/v1/ferrets/lead/pack', '/v1/ferrets/lead/pack/events']) {
+          const started = performance.now();
+          const response = await h.request('GET', route);
+          times.push(performance.now() - started);
+          expect(response.status).toBe(200);
+        }
+      };
+      await Promise.all([viewer(), viewer()]);
+      expect(times).toHaveLength(4);
+      for (const ms of times) expect(ms).toBeLessThan(1_500);
+      expect(transcripts).toBe(0);
+      // The whole pack in one call (361 sessions), shared by the two viewers' table reads when they overlap.
+      expect(asked.length).toBeGreaterThanOrEqual(1);
+      expect(asked.length).toBeLessThanOrEqual(2);
+      expect(asked.every(count => count === 361)).toBe(true);
     } finally {
       await h.stop();
     }

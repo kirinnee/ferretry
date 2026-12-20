@@ -9,6 +9,7 @@
  * Lineage comes from the ferrets' `parent` links and nothing else: the request names only the root.
  */
 import type { FerretState, FerretSummary, SitrepLine } from '@ferretry/core-ferrets/contract';
+import type { SessionSpend } from '@ferretry/plugin-usage/contract';
 import { type Instant, InstantSchema, instantFromEpochMs } from '@ferretry/std';
 import {
   PACK_ENDED_WINDOW_MS,
@@ -18,7 +19,7 @@ import {
   type PackTable,
 } from '../../contract/index.ts';
 import { mapBounded } from './bounded.ts';
-import { type PackFigures, unreadWhy } from './figures.ts';
+import { type PackFigures, spendOf, unreadWhy } from './figures.ts';
 
 /** One member of the pack, in tree order. */
 export interface PackMember {
@@ -242,11 +243,17 @@ export interface PackTableReads {
    */
   model?(ferret: string): Promise<string | undefined>;
   /**
-   * One member's spend and context fullness (`readFigures`), read only for the members that get an excerpt: the same
-   * bound, so a pack of 60 live and 300 ended ferrets costs at most {@link PackTableLimits.excerptRows} reads. The rest
-   * say, in a sentence, that they were not read.
+   * One member's context fullness (`readFigures`), read only for the members that get an excerpt: the same bound, so a pack
+   * of 60 live and 300 ended ferrets costs at most {@link PackTableLimits.excerptRows} reads. The rest say, in a sentence,
+   * that they were not read.
    */
   figures?(ferret: string, ended: boolean): Promise<PackFigures>;
+  /**
+   * What every member has spent, as Usage reads it (`UsageApi.sessionSpend`), in ONE call for the whole pack: it answers at
+   * once from cached folds and never reads a transcript, so it needs no bound. `undefined` means Usage is off; a rejection
+   * means it could not be asked, and every row says so.
+   */
+  spend?(ferrets: readonly string[]): Promise<ReadonlyMap<string, SessionSpend> | undefined>;
   readonly nowMs: number;
   readonly endedWindowMs?: number;
 }
@@ -311,6 +318,7 @@ export async function readPackTable(
       return undefined;
     }
   });
+  const spends = await readSpends(reads, members);
   let remaining = limits.textBytes;
   const candidates = members.map((member, index) => {
     if (!eligible.has(index)) return undefined;
@@ -330,6 +338,7 @@ export async function readPackTable(
     const pr = prOf(lines);
     const last = lasts[index];
     const measured = figures[index];
+    const spent = spendOf(spends.found?.get(ferret.id), spends.why);
     return {
       id: ferret.id,
       name: ferret.name,
@@ -342,6 +351,7 @@ export async function readPackTable(
       ...(pr === undefined ? {} : { pr }),
       ...(last === undefined ? {} : { last }),
       ...(state === 'ended' ? { endedAt: ferret.stateAt } : {}),
+      ...(reads.spend === undefined ? {} : spent),
       ...(reads.figures === undefined ? {} : (measured ?? unreadWhy(limits.excerptRows))),
     };
   });
@@ -352,6 +362,22 @@ export async function readPackTable(
     ...(self === undefined ? {} : { self }),
     rows: rows as PackRow[],
   };
+}
+
+/** Usage's reading of every member in one call, or the sentence every row says when there is none. */
+async function readSpends(
+  reads: Pick<PackTableReads, 'spend'>,
+  members: readonly PackMember[],
+): Promise<{ readonly found?: ReadonlyMap<string, SessionSpend>; readonly why: string }> {
+  if (reads.spend === undefined) return { why: 'Usage is off, so no spend is read.' };
+  try {
+    const found = await reads.spend(members.map(({ ferret }) => ferret.id));
+    return found === undefined
+      ? { why: 'Usage is off, so no spend is read.' }
+      : { found, why: 'Usage gave no reading for this ferret.' };
+  } catch {
+    return { why: 'Usage could not be asked just now, so no spend is shown.' };
+  }
 }
 
 /** Every candidate masked whole in ONE batch, then cut to a line; a redactor that fails withholds them all. */

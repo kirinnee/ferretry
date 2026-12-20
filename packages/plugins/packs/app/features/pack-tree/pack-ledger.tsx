@@ -4,23 +4,46 @@
  * Narrow, it keeps four columns (ferret, in, cache, cost) so it never scrolls sideways.
  */
 import type { PackRow, PackSelfRow } from '../../../contract/index.ts';
-import { cachePercent, formatCost, formatTokens, heldBack, type PackTotals } from '../../lib/pack-model.ts';
+import {
+  cachePercent,
+  formatTokens,
+  formatTotalCost,
+  heldBack,
+  type PackTotals,
+  totalIsFloor,
+} from '../../lib/pack-model.ts';
 import { Button } from '../../ui.ts';
 import { Cost, ModelName, PrChip, StateDot, StateWord } from './pack-parts.tsx';
 import { usePaged } from './use-paged.ts';
 
 type Member = PackRow | PackSelfRow;
 
-const WHY_LIMIT = 3;
+const WHY_LIMIT = 5;
 
-/** The distinct reasons a price or a reading is missing, so a dash is never unexplained. */
+/**
+ * The distinct sentences that explain a price that is missing or only a floor, so a dash or a `≥` is never unexplained. A
+ * ferret that is merely still at work has nothing to explain: its `~` says it.
+ */
 export function missingReasons(members: readonly Member[]): readonly string[] {
   const reasons = new Set<string>();
   for (const member of members) {
-    if (member.spend?.costUsd !== undefined) continue;
-    reasons.add(member.spend?.costWhy ?? member.spendWhy ?? 'No cost was read for this ferret.');
+    const spend = member.spend;
+    if (spend?.costUsd === undefined)
+      reasons.add(spend?.costWhy ?? member.spendWhy ?? 'No cost was read for this ferret.');
+    else if (spend.partial !== undefined) reasons.add(spend.partial);
+    else if (spend.unpricedCalls !== undefined && spend.costWhy !== undefined) reasons.add(spend.costWhy);
   }
   return [...reasons].slice(0, WHY_LIMIT);
+}
+
+/** What the marks on a cost mean, for the marks that are on screen (nothing when every figure is final). */
+export function costLegend(totals: PackTotals): string {
+  const parts = [
+    totals.unpriced > 0 ? '— no price yet' : undefined,
+    totals.floors > 0 ? '≥ at least (part of it could not be priced or read)' : undefined,
+    totals.running > 0 ? '~ the cost so far, still at work' : undefined,
+  ].filter((part): part is string => part !== undefined);
+  return parts.join(' · ');
 }
 
 const percent = (value: number | undefined): string => (value === undefined ? '—' : `${value}%`);
@@ -166,17 +189,18 @@ export function PackLedger({
             {compact ? null : <td className="r">{formatTokens(totals.outputTokens)}</td>}
             <td className="r">{percent(cacheShare)}</td>
             {compact ? null : <td />}
-            <td className="r">{formatCost(totals.costUsd)}</td>
+            <td className="r">{formatTotalCost(totals)}</td>
           </tr>
         </tfoot>
       </table>
-      {totals.unpriced > 0 || totals.unmeasured > 0 ? (
+      {totalIsFloor(totals) || totals.unmeasured > 0 || totals.running > 0 ? (
         <p className="fy-pk-note" data-pack-ledger-note="">
-          {totals.unpriced > 0
-            ? `${formatCost(totals.costUsd)} is a floor: ${totals.unpriced} of ${totals.members} ferrets have no price yet. `
+          {totalIsFloor(totals)
+            ? `${formatTotalCost(totals)} is a floor: ${totals.unpriced + totals.floors} of ${totals.members} ferrets have no complete price. `
             : ''}
           {totals.unmeasured > 0 ? `${totals.unmeasured} have no token reading. ` : ''}
-          {reasons.map(reason => `— ${reason}`).join(' ')}
+          {costLegend(totals)}
+          {reasons.length === 0 ? '' : ` — ${reasons.join(' ')}`}
         </p>
       ) : null}
       {note === undefined ? null : (
