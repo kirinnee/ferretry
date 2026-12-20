@@ -44,6 +44,24 @@ const mount = async (element: ReactElement): Promise<ReactTestRenderer> => {
 };
 
 describe('useMcpAppScope', () => {
+  test('refreshes an open chat when its launch bindings become available', async () => {
+    let notify: () => void = () => undefined;
+    let servers: { server: string; on: boolean; approved: boolean }[] = [];
+    const client: Client = {
+      call: (async () => ({ servers })) as never,
+      subscribe: (_event, receive) => {
+        notify = () => receive({} as never);
+        return () => undefined;
+      },
+    };
+    await mount(<Probe client={client} status="running" />);
+    should(seen.scope?.enabled).be.false();
+    servers = [{ server: 'chart', on: true, approved: true }];
+    run(() => notify());
+    await settle();
+    should(seen.scope?.enabledServers.has('chart')).be.true();
+  });
+
   test('reads per-server switches, defaults off and never borrows another server’s yes', async () => {
     await mount(
       <Probe

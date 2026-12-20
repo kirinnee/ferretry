@@ -18,6 +18,7 @@ import {
   McpHarnessTrust,
   McpServerAdded,
   McpSignInChanged,
+  McpScreensChanged,
   type McpApi,
   type McpItem,
 } from '../contract/index.ts';
@@ -306,6 +307,7 @@ export default implementDaemon(manifest, {
     });
     const screenBindings = new ScreenLaunchBindings({
       state: { read: () => stateStore.read(), update: change => catalog.update(change) },
+      changed: () => kernel.events.publish(McpScreensChanged, {}),
       warn: ferret =>
         kernel.log?.warn(
           'Screens are refused until the next launch: the launch binding could not be saved or cleared.',

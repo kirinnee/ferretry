@@ -35,6 +35,7 @@ export class ScreenLaunchBindings {
     private readonly deps: {
       readonly state: { read(): Promise<McpCatalogStateFile>; update: McpCatalog['update'] };
       readonly warn: (ferret: string) => void;
+      readonly changed?: () => void;
     },
   ) {}
 
@@ -47,6 +48,7 @@ export class ScreenLaunchBindings {
       }));
       this.#refused.delete(ferret);
       this.#pending.delete(ferret);
+      this.deps.changed?.();
     } catch {
       this.deps.warn(ferret);
       await this.forget(ferret, true);

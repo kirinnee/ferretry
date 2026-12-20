@@ -18,6 +18,7 @@ function storage() {
   let file: McpCatalogStateFile = { ...EMPTY_MCP_CATALOG_STATE, screenBindings: {} };
   let broken = false;
   const warnings: string[] = [];
+  const changes: McpCatalogStateFile[] = [];
   const state = {
     read: async () => file,
     update: async <T>(
@@ -32,7 +33,12 @@ function storage() {
   return {
     state,
     warnings,
-    recorder: new ScreenLaunchBindings({ state, warn: id => warnings.push(id) }),
+    changes,
+    recorder: new ScreenLaunchBindings({
+      state,
+      warn: id => warnings.push(id),
+      changed: () => changes.push(structuredClone(file)),
+    }),
     get file() {
       return file;
     },
@@ -162,10 +168,12 @@ test('real layer merging binds the surviving same-name server and keeps reposito
 test('binding write failure lets the launch proceed, refuses screens, retries invalidation, and prune removes only deleted/archived ferrets', async () => {
   const w = storage();
   await w.recorder.record('f1', { charts: 'a'.repeat(64) });
+  expect(w.changes.map(file => file.screenBindings.f1)).toEqual([{ charts: 'a'.repeat(64) }]);
   w.broken = true;
   await w.recorder.record('f1', { charts: 'b'.repeat(64) });
   expect(await w.recorder.identity('f1', 'charts')).toBeUndefined();
   expect(w.warnings).toContain('f1');
+  expect(w.changes).toHaveLength(1);
   w.broken = false;
   await w.recorder.retry();
   expect(w.file.screenBindings.f1).toBeUndefined();
