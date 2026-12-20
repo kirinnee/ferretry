@@ -140,7 +140,8 @@ export class WrapperLane {
   async signedOut(): Promise<boolean> {
     this.generation += 1;
     const old = this.child;
-    if (old === undefined) return true;
+    // No wrapper running: nothing to end, unless an earlier sign-out is still waiting for its old one (then this one is not confirmed either).
+    if (old === undefined) return this.ending === undefined;
     this.child = undefined;
     this.ready = undefined;
     // One pending end: a ferret that asks for an address meanwhile waits for it, and starts nothing beside the old wrapper.

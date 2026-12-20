@@ -13,7 +13,7 @@ import type { WrapperLauncher, WrapperProcess } from '../wrapper/lane.ts';
 import type { WrapperClock } from '../wrapper/proxy.ts';
 
 /** The wait between two tries to end a wrapper the host would not end. */
-export const MCP_LINK_KILL_RETRY_MS = 1_000;
+const MCP_LINK_KILL_RETRY_MS = 1_000;
 
 /** How long a wrapper being ended is waited for before the lane is told, in words, that it could not be confirmed (the host is still told to end it). */
 export const MCP_LINK_END_WAIT_MS = 5_000;

@@ -117,7 +117,7 @@ describe('the wrapper launcher over the Tail host link', () => {
     t.losePeer();
     process.send(configure);
     await t.settle();
-    t.state('down');
+    t.state('stopped');
     expect(await process.exited).toBeNull();
     expect(t.said).toEqual([`the Tail host would not take a wrapper command: ${NO_TAIL_HOST}`]);
   });
@@ -311,7 +311,7 @@ describe('a wrapper’s exit is true: it settles when the host says the wrapper 
     process.kill();
     await t.settle();
     expect(exited).toBe(false);
-    t.state('down');
+    t.state('stopped');
     await t.settle();
     expect(exited).toBe(true);
   });

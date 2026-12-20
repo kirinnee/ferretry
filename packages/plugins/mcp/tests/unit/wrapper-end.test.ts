@@ -194,6 +194,27 @@ describe('a ferret that starts while the old wrapper is being ended', () => {
   });
 });
 
+describe('a second sign-out while the first still waits', () => {
+  test('is not confirmed while the old wrapper is still being ended, and is once it is gone', async () => {
+    const clock = new FakeClock();
+    const launcher = new FakeLauncher();
+    const t = laneOver(launcher, clock);
+    await t.lane.endpoint('f1');
+    const [old] = launcher.processes as [FakeWrapperProcess];
+    old.holdKill = true;
+    t.signOutInStore();
+    const first = t.lane.signedOut();
+    await settle();
+    expect(await t.lane.signedOut()).toBe(false);
+    old.crash(null);
+    expect(await first).toBe(true);
+    await settle();
+    expect(launcher.processes).toHaveLength(2);
+    // With nothing pending, a sign-out is confirmed as usual.
+    expect(await t.lane.signedOut()).toBe(true);
+  });
+});
+
 describe('the same over the Tail host, and when the host is gone', () => {
   const hostEnds = (t: ReturnType<typeof linkRig>) => t.calls.filter(call => call.method === 'mcp.wrapper.kill');
   const wrapperOf = (t: ReturnType<typeof linkRig>) =>
@@ -247,7 +268,7 @@ describe('the same over the Tail host, and when the host is gone', () => {
     void t.lane.signedOut().then(result => (done = result));
     await t.t.settle();
     expect(done).toBeUndefined();
-    t.t.state('down');
+    t.t.state('stopped');
     await t.t.settle();
     expect(done).toBe(true);
     await t.t.clock.advance(1_000);
