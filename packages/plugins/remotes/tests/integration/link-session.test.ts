@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { type ApiRequest, type CarrierKey, type Log, errorResponse } from '@ferretry/kernel/contract';
 import { session } from '@ferretry/kernel/host';
 import { fixedClock } from '@ferretry/kernel/testing';
-import { LINK_CLOSES, REMOTES_PROTOCOL } from '../../contract/index.ts';
+import { LANES, LINK_CLOSES, REMOTES_PROTOCOL } from '../../contract/index.ts';
 import { acceptLink } from '../../daemon/lib/accept.ts';
 import { WorkerRegistry } from '../../daemon/lib/registry.ts';
 import { daemonIdentity, enrol, FakeDeviceMode, sessionCrypto, WorkerClient } from '../support/session-client.ts';
@@ -73,18 +73,39 @@ describe('a worker over a real session', () => {
     m.layer.close();
   });
 
+  test('a hello that counts past the bound is capped, listed at the bound, and the welcome says so', async () => {
+    const m = await machine();
+    const { worker, client } = await m.dial('rig-big');
+    await client.data(hello({ counts: { android: 500 } }));
+    expect(client.texts()).toEqual([
+      {
+        t: 'welcome',
+        protocol: REMOTES_PROTOCOL,
+        worker: worker.deviceId,
+        notes: ['This worker said 500 for android; Ferretry lists at most 64, so it shows 64.'],
+      },
+    ]);
+    expect(m.registry.list()).toMatchObject([{ id: worker.deviceId, counts: { android: 64 } }]);
+    m.layer.close();
+  });
+
   test('the bus bytes ride the data frames both ways over the real session', async () => {
     const m = await machine();
     const heard: number[][] = [];
-    m.registry.onLinked(live => live.bytes.onData(chunk => heard.push([...chunk])));
+    m.registry.onLinked(live => live.lane('phones').onData(chunk => heard.push([...chunk])));
     const { worker, client } = await m.dial('rig2');
     await client.data(hello());
-    await client.data(new Uint8Array([0, 0, 0, 2, 123, 125]));
-    expect(heard).toEqual([[0, 0, 0, 2, 123, 125]]);
+    await client.data(new Uint8Array([0, 0, 0, 3, LANES.phones, 123, 125]));
+    expect(heard).toEqual([[123, 125]]);
 
-    expect(m.registry.get(worker.deviceId)?.bytes.write(new Uint8Array([4, 5, 6]))).toBe(3);
+    expect(
+      m.registry
+        .get(worker.deviceId)
+        ?.lane('phones')
+        .write(new Uint8Array([4, 5, 6])),
+    ).toBe(3);
     await client.pump();
-    expect(client.byteChunks()).toEqual([new Uint8Array([4, 5, 6])]);
+    expect(client.byteChunks()).toEqual([new Uint8Array([0, 0, 0, 4, LANES.phones, 4, 5, 6])]);
     m.layer.close();
   });
 

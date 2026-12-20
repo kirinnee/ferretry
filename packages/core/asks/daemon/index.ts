@@ -32,6 +32,8 @@ import { AsksService } from './lib/service.ts';
 import { AsksStore } from './adapters/store/asks-store.ts';
 import { lazyDb } from './adapters/store/lazy-db.ts';
 import { AsksRetentionDb } from './adapters/store/retention-db.ts';
+import { AsksSummaryDb } from './adapters/store/summary-db.ts';
+import { AgendaSummarySource } from './lib/sync/agenda-summary.ts';
 import { askRoutes } from './lib/routes/ask-routes.ts';
 import { isAncestorOf } from './lib/sub-ferret/index.ts';
 
@@ -41,6 +43,8 @@ const ASKS_DB_WORKER_URL = new URL('./workers/asks.worker.ts', import.meta.url);
 const OUTBOX_DRAIN_MS = 5_000;
 const SNOOZE_WAKE_MS = 30_000;
 const DB_SWEEP_MS = 24 * 60 * 60 * 1_000;
+/** A burst of changes is one reload of the agenda summary, this long after the first. */
+const SYNC_COALESCE_MS = 100;
 /** How often archives a crash left unverified are looked at again (an unreadable Board or Loops answer is retried then). */
 const TOPICS_RECONCILE_MS = 15 * 60 * 1_000;
 
@@ -63,6 +67,17 @@ export default implementDaemon(manifest, {
     const opening = openWorkerDb({ workers: kernel.workers, url: ASKS_DB_WORKER_URL, def: AsksDbFile, clock });
     opening.catch((error: unknown) => kernel.log.error('asks.sqlite could not be opened', { error: String(error) }));
     const store = new AsksStore(lazyDb(opening));
+    // The agenda summary a device follows (Device Sync): reloaded after every change the store announces.
+    const summary = new AgendaSummarySource({
+      count: async () => await new AsksSummaryDb(store).count(now()),
+      epoch: clock.nowMs(),
+      defer: run => void clock.after(milliseconds(SYNC_COALESCE_MS), run),
+      warn,
+    });
+    const announceChanged = (payload: { readonly ask?: string }): void => {
+      kernel.events.publish(AsksChangedV2, payload);
+      summary.changed();
+    };
     const v2 = new AsksService({
       store,
       redaction: kernel.redaction,
@@ -76,7 +91,7 @@ export default implementDaemon(manifest, {
       },
       publish: {
         answered: payload => kernel.events.publish(AskAnsweredV2, payload),
-        changed: payload => kernel.events.publish(AsksChangedV2, payload),
+        changed: announceChanged,
       },
       tellers: TELLING_PLUGINS,
       warn,
@@ -86,7 +101,7 @@ export default implementDaemon(manifest, {
       store,
       asks: v2,
       clock: { now },
-      publish: { changed: payload => kernel.events.publish(AsksChangedV2, payload) },
+      publish: { changed: announceChanged },
       activity: ((key: 'board' | 'loops') => hooks.provider(TopicActivity, key)) as TopicsServiceDeps['activity'],
     });
     const fields = new TopicFieldsService({
@@ -115,6 +130,11 @@ export default implementDaemon(manifest, {
     });
     kernel.lifecycle.onStop(async () => await v2.closeSearchIndex());
     kernel.jobs.add({
+      id: 'asks-sync-summary',
+      schedule: { onceAfterStart: true },
+      run: async () => await summary.load(),
+    });
+    kernel.jobs.add({
       id: 'asks-drain',
       schedule: { every: milliseconds(OUTBOX_DRAIN_MS) },
       run: async signal => void (await drainer.drain(signal)),
@@ -140,7 +160,7 @@ export default implementDaemon(manifest, {
     // Retention (CORE-20, R1) takes the ask kind from here: answered and dismissed asks leave every default list after the
     // kernel's age (7 d), keep their last version and still open by reference. The host withdraws the offer on stop.
     const retentionPublish = {
-      changed: (payload: { readonly ask: AskId }) => kernel.events.publish(AsksChangedV2, payload),
+      changed: announceChanged,
       archived: (payload: { readonly ask: AskId; readonly ferret?: string }) =>
         kernel.events.publish(AskArchivedV2, payload),
     };
@@ -155,6 +175,7 @@ export default implementDaemon(manifest, {
     );
 
     return {
+      hooks: { 'sync.objects': () => [{ id: 'agenda', item: summary }] },
       routes: {
         ...askRoutes(
           v2,
