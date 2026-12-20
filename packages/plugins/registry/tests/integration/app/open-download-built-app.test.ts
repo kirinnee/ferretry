@@ -11,7 +11,7 @@ beforeAll(async () => {
   const child = Bun.spawn([process.execPath, 'run', 'build'], {
     cwd: app,
     // Prove the DEFAULT production build even when the enclosing test runner disables directory discovery.
-    env: { ...process.env, FY_RELAY_DIRECTORY_ORIGIN: '' },
+    env: { ...process.env, NODE_ENV: 'production', FY_RELAY_DIRECTORY_ORIGIN: '' },
     stdout: 'pipe',
     stderr: 'pipe',
   });
