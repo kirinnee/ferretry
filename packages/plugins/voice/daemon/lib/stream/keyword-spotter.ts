@@ -65,6 +65,9 @@ const NEAR_LEAD_UNITS = 2;
 
 type Phase = 'loading' | 'idle' | 'hearing' | 'working';
 
+/** The most pending hits kept at once (a television's can follow the owner's, each judged by its own windows). */
+const HITS_KEPT = 4;
+
 /** What the spotter needs from the stream that owns it. */
 export interface KeywordHost {
   readonly clock: Pick<Clock, 'nowMs'>;
@@ -120,7 +123,8 @@ export class ReplyKeywords {
   private quietUntil = 0;
   /** Where the newest turn's audio ended (EXCLUSIVE, an uplink unit, as the session cut it): a keyword that began there or later is not that turn's. */
   private end: { readonly turn: number; readonly unit: number } | undefined;
-  private hit: Hit | undefined;
+  /** The current turn's hits, oldest first: EVERY one stays until its own windows judge it (a later voice's hit never replaces an earlier one). */
+  private hits: Hit[] = [];
   /** The hit the final words were taken from (a stop the recogniser wrote nothing for), whose window must vouch for it. */
   private used: Hit | undefined;
 
@@ -155,7 +159,8 @@ export class ReplyKeywords {
   turnEnded(turn: number, unit: number | undefined): void {
     this.end = { turn, unit: unit === undefined ? Number.NEGATIVE_INFINITY : Math.floor(unit) + 1 };
     // A hit recorded while the turn was open (bounded by its speech then) is dropped when it now lies past the audio the turn ended with.
-    if (this.hit?.turn === turn && this.hit.onsetUnit >= this.end.unit) this.hit = undefined;
+    const { unit: end } = this.end;
+    this.hits = this.hits.filter(hit => hit.turn !== turn || hit.onsetUnit < end);
   }
 
   /**
@@ -164,15 +169,14 @@ export class ReplyKeywords {
    * recogniser never wrote is no message, so it stays nothing (only the interim words the page cuts on may show it).
    */
   withKeyword(text: string, final = false): string {
-    const hit = this.hit;
-    return hit === undefined ||
-      hit.turn !== this.host.turn() ||
-      (!hit.vouched && !(final && this.host.vouches(hit.onsetUnit, hit.endUnit))) || // while locked a hit is words (live or final) only once a window of the caller covers it
-      hasStopWord(text) ||
-      carriesMessage(text) ||
-      (final && !isStopWordOnly(hit.words))
-      ? text
-      : this.take(hit, final);
+    // While locked a hit is words (live or final) only once a window of the caller covers it: the newest hit that one covers.
+    const hit = this.hits.findLast(
+      item =>
+        item.turn === this.host.turn() &&
+        (item.vouched || (final && this.host.vouches(item.onsetUnit, item.endUnit))) &&
+        !(final && !isStopWordOnly(item.words)),
+    );
+    return hit === undefined || hasStopWord(text) || carriesMessage(text) ? text : this.take(hit, final);
   }
 
   /** The hit's words are the turn's; a final read records it, so the gate can ask a window to vouch for it. */
@@ -194,11 +198,13 @@ export class ReplyKeywords {
 
   /** A hit kept while locked is shown once a window of the caller covers it. */
   private vouch(): void {
-    const hit = this.hit;
-    if (hit === undefined || hit.vouched || hit.turn !== this.host.turn() || this.host.phase() !== 'hearing') return;
-    if (!this.host.vouches(hit.onsetUnit, hit.endUnit)) return;
-    hit.vouched = true;
-    this.accept(hit.words, hit.onsetUnit);
+    if (this.host.phase() !== 'hearing') return;
+    const covered = this.hits.filter(
+      hit => !hit.vouched && hit.turn === this.host.turn() && this.host.vouches(hit.onsetUnit, hit.endUnit),
+    );
+    for (const hit of covered) hit.vouched = true;
+    const newest = covered.at(-1); // one word is one cut: the hits covered together are accepted once
+    if (newest !== undefined) this.accept(newest.words, newest.onsetUnit);
   }
 
   /** A hit that is accepted (the page may see its words) starts the quiet window, so one word is one cut. */
@@ -239,7 +245,10 @@ export class ReplyKeywords {
       const locked = host.speakerLocked();
       if ((locked && !isStopWordOnly(words)) || !this.inTurn(onsetUnit, unit)) return;
       // Only an accepted hit starts the quiet window: a voice no window of the caller covers must not mute the owner's own stop after it.
-      this.hit = { turn: host.turn(), words, onsetUnit, endUnit: unit + 1, vouched: !locked };
+      this.hits = [
+        ...this.hits.filter(item => item.turn === host.turn()),
+        { turn: host.turn(), words, onsetUnit, endUnit: unit + 1, vouched: !locked },
+      ].slice(-HITS_KEPT);
       if (locked) this.vouch();
       else this.accept(words, onsetUnit);
       return;

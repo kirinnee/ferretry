@@ -64,6 +64,8 @@ async function rig(setup: Setup = {}) {
     locked: false,
     /** Whether a window of the caller covers the stop heard (a locked stream shows the hit only then). */
     vouched: false,
+    /** When set, only a stop whose audio overlaps these units [from, to) is covered by a window of the caller (the owner's, not a television's). */
+    vouchRange: undefined as readonly [number, number] | undefined,
     /** The last unit of the audio that belongs to the open turn now (its speech plus the margin); far ahead unless a test says. */
     speechEnd: 1_000 as number | undefined,
   };
@@ -78,7 +80,8 @@ async function rig(setup: Setup = {}) {
     turn: () => state.turn,
     began: () => state.began,
     speakerLocked: () => state.locked,
-    vouches: () => state.vouched,
+    vouches: (onset, end) =>
+      state.vouched || (state.vouchRange !== undefined && onset < state.vouchRange[1] && end > state.vouchRange[0]),
     speechEnd: () => state.speechEnd,
     keyword: (words, onsetUnit) => void heard.push({ words, onsetUnit }),
   };
@@ -408,6 +411,23 @@ describe('the guards on a hit', () => {
     // Once a hit is accepted the quiet window starts: one word is one cut.
     await r.hear(LOUD);
     expect(r.port.fed).toHaveLength(2);
+  });
+
+  test('while locked the owner\'s pending "Stop" is kept when a television\'s "Stop" comes 1.6 s later: the owner\'s own window still vouches for it, the television\'s is dropped', async () => {
+    const r = await rig({ phase: 'hearing' });
+    r.state.locked = true;
+    r.port.next = STOP; // the owner: unit 0, no window covers it yet
+    await r.hear(LOUD);
+    for (let at = 0; at < 39; at += 1) await r.hear(LOUD);
+    r.port.next = STOP; // a television, 1.6 s later
+    await r.hear(LOUD);
+    expect(r.heard).toHaveLength(0);
+    r.state.vouchRange = [-5, 2]; // the owner's window resolves: it covers the owner's stop, not the television's
+    await r.hear(LOUD);
+    expect(r.heard).toHaveLength(1);
+    expect(r.heard[0]?.onsetUnit).toBeLessThan(2);
+    expect(r.keywords.withKeyword('S.', true)).toBe('Stop.');
+    expect(r.keywords.usedFor(3)?.onsetUnit).toBeLessThan(2);
   });
 
   test('while a turn is open a keyword must lie inside the audio that belongs to it now: its last speech plus the margin', async () => {
