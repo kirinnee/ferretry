@@ -247,8 +247,7 @@ export class ShellRuntime {
     this.#grants = new GrantsCache(
       () => {
         this.#changed();
-        for (const [daemon, sync] of this.#syncs)
-          sync.fleetUse(this.#grants.authority(daemon, 'fleet', 'use').kind === 'open');
+        for (const [daemon, sync] of this.#syncs) sync.fleetUse(this.#grants.authority(daemon, 'fleet', 'use'));
       },
       (daemon, rows) => {
         const connection = this.#connections.get(daemon);
@@ -849,8 +848,7 @@ export class ShellRuntime {
     // A read nobody caused was refused for a passkey, or the confirm cleared it: the press the shell offers moves.
     client.onUnasked(() => {
       this.#changed();
-      // The need going away is a confirmed unlock: only then does a waiting stream dial.
-      if (client.unaskedNeed() === undefined) this.#syncs.get(paired.daemon)?.unlocked();
+      this.#syncs.get(paired.daemon)?.unlocked(client.unaskedNeed() === undefined);
     });
     // Seeded from what the client draws NOW (the remembered list, or unread): the first live answer that says the same
     // keeps every half and hook the first draw built, so a reload that changed nothing remounts nothing.

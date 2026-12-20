@@ -24,6 +24,9 @@ const settle = async (): Promise<void> => {
   for (let turn = 0; turn < 5; turn += 1) await Promise.resolve();
 };
 
+const OPEN = { kind: 'open' };
+const CLOSED = { kind: 'refused' };
+
 test('made, not started: the first screen starts it, a second shares it, and the link is dialled once', async () => {
   const { sync, transport } = rig();
   expect(transport.links).toHaveLength(0);
@@ -99,13 +102,16 @@ test('a machine that wants its unlock is waited on, and dials again only once th
   const { sync, transport, timers } = rig({ unlock: true });
   sync.acquire();
   await settle();
-  sync.unlocked();
+  sync.unlocked(true);
   expect(transport.links).toHaveLength(1);
   transport.last.drop('locked', undefined, { status: 401, body: { code: 'unlock_required' } });
   expect(sync.store.link()).toBe('locked');
   timers.advance(60_000);
   expect(transport.links).toHaveLength(1);
-  sync.unlocked();
+  // The need is still there (a prompt that was cancelled): nothing dials.
+  sync.unlocked(false);
+  expect(transport.links).toHaveLength(1);
+  sync.unlocked(true);
   expect(transport.links).toHaveLength(2);
 });
 
@@ -225,16 +231,16 @@ test('a fleet.use grant that comes back is a change of standing, once, and only 
   const { sync, transport } = rig();
   sync.acquire();
   await settle();
-  sync.fleetUse(true);
+  sync.fleetUse(OPEN);
   transport.last.drop('no', undefined, { status: 403, body: {} });
   expect(sync.mode()).toBe('polled');
   // Allowed again with no change in between: not a change.
-  sync.fleetUse(true);
+  sync.fleetUse(OPEN);
   expect(sync.mode()).toBe('polled');
-  sync.fleetUse(false);
-  sync.fleetUse(false);
+  sync.fleetUse(CLOSED);
+  sync.fleetUse(CLOSED);
   expect(sync.mode()).toBe('polled');
-  sync.fleetUse(true);
+  sync.fleetUse(OPEN);
   expect(sync.mode()).toBe('sync');
   expect(transport.links).toHaveLength(2);
 });

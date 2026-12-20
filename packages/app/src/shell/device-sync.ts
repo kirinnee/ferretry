@@ -71,9 +71,9 @@ export interface DeviceSync {
   /** This device's standing on the machine changed: a refusal may no longer hold. */
   standingChanged(): void;
   /** What the machine's grants say now about `fleet.use`: a grant that comes back is a change of standing. */
-  fleetUse(open: boolean): void;
-  /** The machine's unlock was settled: a stream that waited on it dials again. */
-  unlocked(): void;
+  fleetUse(authority: { readonly kind: string }): void;
+  /** The machine's unlock need was re-read: once it is gone (a confirmed unlock) a stream that waited on it dials again. */
+  unlocked(settled: boolean): void;
   /** The machine is unpaired: stop the link and forget every copy, here and in the cache. */
   forget(): Promise<void>;
   /** The machine refused this device: stop the link (the copies were wiped with the held store). */
@@ -155,13 +155,14 @@ export function createDeviceSync(deps: DeviceSyncDeps): DeviceSync {
     standingChanged() {
       if (mode === 'polled') this.retry();
     },
-    fleetUse(open) {
+    fleetUse(authority) {
+      const open = authority.kind === 'open';
       const was = fleetUseOpen;
       fleetUseOpen = open;
       if (open && was === false) this.standingChanged();
     },
-    unlocked: () => {
-      if (store.link() === 'locked') store.retry();
+    unlocked: settled => {
+      if (settled && store.link() === 'locked') store.retry();
     },
     forget: async () => {
       cancelGrace?.();
