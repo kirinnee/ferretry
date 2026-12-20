@@ -30,7 +30,7 @@ export const OVERFLOW_CALM_MS = 60_000;
 export const SYNC_SLOW_MS = 8_000;
 
 /** How long a live link's full read may take before the list says that older or other ferrets may be missing. */
-export const PENDING_LINE_MS = 1_000;
+const PENDING_LINE_MS = 1_000;
 
 export type FerretListRead =
   | { readonly kind: 'loading' }

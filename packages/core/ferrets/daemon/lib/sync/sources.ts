@@ -12,7 +12,7 @@ export interface FerretSyncDeps {
   readonly summary: (ferret: string) => FerretSummary | undefined;
   /** The epoch of every version: the data's, new each time the daemon rebuilds its history from the records. */
   readonly epoch: number;
-  /** Runs a function after `ms` (a timer; {@link FERRET_BATCH_MS} when none is said); refreshes ride it. */
+  /** Runs a function after `ms` (a timer; the ferret batch when none is said); refreshes ride it. */
   readonly defer: (run: () => void, ms?: number) => void;
   /** The clock the fleet object's rate is kept by (epoch ms). */
   readonly now: () => number;
@@ -21,13 +21,13 @@ export interface FerretSyncDeps {
 }
 
 /** The changes of one moment are told together after this long. */
-export const FERRET_BATCH_MS = 25;
+const FERRET_BATCH_MS = 25;
 /**
  * The fleet object is one document for every follower, so at most four batches a second go out: the first change is told at
  * the usual moment, and the changes that follow within this long wait and go together. One ferret's own object keeps the short
  * moment. A list does not show the difference; a phone gets a tenth of the traffic of a busy fleet.
  */
-export const FLEET_BATCH_MS = 250;
+const FLEET_BATCH_MS = 250;
 
 /**
  * Fleet rows, one ferret's status, as Device Sync objects (`fleet:rows`, `ferret:<id>`): a device follows them over one

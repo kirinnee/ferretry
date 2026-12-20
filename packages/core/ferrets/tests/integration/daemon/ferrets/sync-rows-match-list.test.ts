@@ -69,7 +69,7 @@ type Json = Record<string, unknown>;
 async function settled(h: TestHost, read: () => unknown): Promise<void> {
   read();
   await h.settle();
-  await h.clock.advance?.(100);
+  await h.clock.advance?.(300);
   await h.settle();
 }
 
