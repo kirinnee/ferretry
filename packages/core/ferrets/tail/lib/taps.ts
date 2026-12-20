@@ -257,7 +257,8 @@ export function createTap(deps: TapDeps): Tap {
       }
       await idle();
       if (stopped) return 'refused';
-      if (!drained) {
+      // A whole-line reader can stop at EOF with an unfinished suffix still outside the checkpoint.
+      if (!drained || (fixed !== undefined && deps.runtime.position(target, seen) < fixed.size)) {
         const result = await deps.runtime.ingest({
           input: {
             source: 'transcript',

@@ -119,3 +119,29 @@ test('selecting a not-yet-created Codex source and learning its later identity i
   expect(rig.db.raw.query("SELECT count(*) AS n FROM tail_log WHERE kind = 'user'").get()).toEqual({ n: 2 });
   await rig.host.stop();
 });
+
+for (const partial of [false, true])
+  test(`a Codex switch reports exactly the bytes left behind: partial=${partial}`, async () => {
+    const rig = tailRig({ translators: () => createCodexTranslator() });
+    const old = '/demo/outgoing.jsonl';
+    const next = '/demo/incoming.jsonl';
+    const message = (text: string) =>
+      `${JSON.stringify({ type: 'event_msg', payload: { type: 'user_message', message: text } })}\n`;
+    rig.files.append(old, message('before') + (partial ? message('unfinished').trimEnd().slice(0, -1) : ''));
+    rig.files.append(next, message('after'));
+    await rig.host.handlers['tails.attach']?.({ ferretId: 'oak', harness: 'codex', file: old });
+    await settle();
+    expect((await rig.host.handlers['tails.attach']?.({ ferretId: 'oak', harness: 'codex', file: next }))?.ok).toBe(
+      true,
+    );
+    await settle();
+    expect((await rig.host.handlers['tails.attach']?.({ ferretId: 'oak', harness: 'codex', file: next }))?.ok).toBe(
+      true,
+    );
+    const kinds = rig.db.raw
+      .query('SELECT kind FROM tail_log ORDER BY g')
+      .all()
+      .map(row => (row as { kind: string }).kind);
+    await rig.host.stop();
+    expect(kinds).toEqual(partial ? ['user', 'turn', 'user'] : ['user', 'user']);
+  });
