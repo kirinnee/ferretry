@@ -40,7 +40,7 @@ esac
       const path = join(folder, name);
       await mkdir(path);
       const made = await daemon.call('POST', '/v1/projects', { kind: 'existing-folder', path });
-      expect(made.status, made.text).toBe(201);
+      expect(made.status, made.text).toBe(200);
       projectIds.push((JSON.parse(made.text) as { id: string }).id);
     }
     const members: { manifest: Record<string, unknown>; skill: { path: string; content: string }[]; as: string }[] = [];
