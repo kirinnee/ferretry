@@ -28,6 +28,7 @@ import {
   makersAdapter,
   wakeAdapter,
 } from './adapters.ts';
+import { judgePassedOn } from './judged.ts';
 import { Ledger } from './ledger.ts';
 import { RunStore } from './run-store.ts';
 import { RoundRunner } from './runner.ts';
@@ -40,6 +41,8 @@ const ROUNDS_JOB = 'loops-rounds';
 export interface RoundsWiring {
   readonly service: RunsService;
   readonly runner: RoundRunner;
+  /** Whether the judge passed a task on a commit, for the merge paths (`LoopsApi.judgePassed`). */
+  readonly judged: (task: string, head: string) => Promise<boolean>;
 }
 
 export function buildRounds(input: {
@@ -108,5 +111,5 @@ export function buildRounds(input: {
       await runner.tick();
     },
   });
-  return { service, runner };
+  return { service, runner, judged: judgePassedOn({ runs, rounds: input.rounds, board }) };
 }

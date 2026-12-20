@@ -1,4 +1,4 @@
-import { type FerretId } from '@ferretry/core-ferrets/contract';
+import type { FerretId } from '@ferretry/core-ferrets/contract';
 import type { KernelPorts } from '@ferretry/kernel/contract';
 import { implementDaemon } from '@ferretry/kernel/manifest';
 import { openWorkerDb, type WorkerDb } from '@ferretry/kernel/worker-db';
@@ -120,7 +120,7 @@ export const loopsDaemon = (openDb: (kernel: KernelPorts) => Promise<WorkerDb>) 
         board: () => uses.board.current(),
       });
 
-      const api = createLoopsApi(service, store, nowMs);
+      const api = createLoopsApi(service, store, nowMs, runner.judged);
       return {
         routes: {
           ...loopRoutes({

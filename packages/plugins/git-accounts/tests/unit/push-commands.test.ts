@@ -27,15 +27,15 @@ describe('what a push is about to change, read from the first thing git sends', 
       command('refs/heads/main', false, NEW, OLD),
       command('refs/heads/main', true, OLD, '0'.repeat(40)),
     ]) {
-      expect(scanPushCommands(bytes(command('refs/heads/feature'), line, FLUSH), PROTECT)).toEqual({
+      expect(scanPushCommands(bytes(command('refs/heads/feature'), line, FLUSH), PROTECT)).toMatchObject({
         kind: 'refused',
-        ref: 'refs/heads/main',
+        change: { ref: 'refs/heads/main' },
       });
     }
     // The ref is decided from its own line, before the rest of the list has arrived.
     expect(scanPushCommands(bytes(command('refs/heads/main')), PROTECT)).toEqual({
       kind: 'refused',
-      ref: 'refs/heads/main',
+      change: { ref: 'refs/heads/main', from: OLD, to: NEW },
     });
   });
 
@@ -49,7 +49,7 @@ describe('what a push is about to change, read from the first thing git sends', 
     expect(scanPushCommands(bytes(list), PROTECT)).toEqual({ kind: 'clear', bytes: list.length });
     expect(scanPushCommands(bytes(pkt(`shallow ${NEW}\n`), command('refs/heads/main'), FLUSH), PROTECT)).toMatchObject({
       kind: 'refused',
-      ref: 'refs/heads/main',
+      change: { ref: 'refs/heads/main' },
     });
   });
 

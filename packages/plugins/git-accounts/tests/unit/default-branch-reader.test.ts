@@ -156,28 +156,20 @@ describe('the default-branch read is fast, cached and shared', () => {
 });
 
 describe('defaultBranchRefs', () => {
-  const ask = (named: string | undefined | Error, granted: boolean | Error = false) =>
+  const ask = (named: string | undefined | Error) =>
     defaultBranchRefs(
       {
-        mayPushDefault: async () => {
-          if (granted instanceof Error) throw granted;
-          return granted;
-        },
         defaultBranch: async () => {
           if (named instanceof Error) throw named;
           return named;
         },
       },
-      'ferret',
-      'p' as never,
       ACCOUNT,
       'acme/app',
     );
 
-  test('a grant frees the push, the named default is protected, and anything else is unknown', async () => {
-    expect(await ask('main', true)).toEqual({ kind: 'free' });
-    expect(await ask('release', false)).toEqual({ kind: 'protect', refs: ['refs/heads/release'] });
-    expect(await ask('release', new Error('x'))).toEqual({ kind: 'protect', refs: ['refs/heads/release'] });
+  test('the named default is protected, and anything else is unknown', async () => {
+    expect(await ask('release')).toEqual({ kind: 'protect', refs: ['refs/heads/release'] });
     for (const named of [undefined, new Error('down'), 'a b', ''])
       expect(await ask(named)).toEqual({ kind: 'unknown' });
   });

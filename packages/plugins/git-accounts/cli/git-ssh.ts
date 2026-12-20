@@ -1,5 +1,5 @@
 import type { CliContext, VerbHandler } from '@ferretry/kernel/manifest';
-import { GitSshAnswerSchema, type GitSshRequest, GitSshRequestSchema } from '../contract/ssh.ts';
+import { GitSshAnswerSchema, GitSshAskAnswerSchema, type GitSshRequest, GitSshRequestSchema } from '../contract/ssh.ts';
 import type manifest from '../manifest.ts';
 import { type GitSshOptions, runGitSsh } from './adapters/ssh.ts';
 
@@ -43,7 +43,19 @@ export function gitSshVerb(
     const code = await run(
       answer.program,
       answer.argv,
-      answer.protect === undefined ? undefined : { protect: answer.protect },
+      answer.protect === undefined
+        ? undefined
+        : {
+            protect: answer.protect,
+            ask: async change => {
+              const said = GitSshAskAnswerSchema.parse(
+                await context.client.call<unknown>('POST /v1/git-accounts/ssh/ask', {
+                  body: { ...request.data, ...change },
+                }),
+              );
+              return 'refused' in said ? said.refused : undefined;
+            },
+          },
     );
     // The push already happened: a nudge to the PR look is best effort, short, and never changes the exit status.
     if (code === 0 && answer.pushed === true) await nudge(context, request.data, nudgeMs);

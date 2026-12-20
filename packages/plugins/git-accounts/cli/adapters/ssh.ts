@@ -1,9 +1,11 @@
-import { MAX_COMMAND_BYTES, scanPushCommands } from '../push-commands.ts';
+import { MAX_COMMAND_BYTES, type PushScan, type RefChange, scanPushCommands } from '../push-commands.ts';
 
 /** What the helper needs besides the program: the refs a push must not change, and where git's bytes and the refusal go. */
 export interface GitSshOptions {
   /** Full ref names (`refs/heads/main`) a push may not change. Absent: the streams go straight through, as before. */
   readonly protect?: readonly string[];
+  /** Asks whether one protected change may go now; answers the refusal sentence, or `undefined` for yes. Absent: never. */
+  readonly ask?: (change: RefChange) => Promise<string | undefined>;
   /** What git writes to the helper (its stdin). */
   readonly input?: ReadableStream<Uint8Array>;
   /** Where the refusal sentence is written. */
@@ -13,15 +15,15 @@ export interface GitSshOptions {
 const refusalOf = (ref: string | undefined): string =>
   ref === undefined
     ? 'Refused: Ferretry could not read which branches this push changes, so nothing was sent. Push a branch and open a pull request.\n'
-    : `Refused: ${ref.replace(/^refs\/heads\//u, '')} is the default branch, and a ferret never pushes to it. Push a branch and open a pull request; only a lead the owner granted merging can change it.\n`;
+    : `Refused: ${ref.replace(/^refs\/heads\//u, '')} is the default branch, and a ferret never pushes to it by itself. Push a branch and open a pull request.\n`;
 
 /**
  * Runs the pinned ssh. A plain call (a fetch, or a push the ferret may make) lets the streams go directly between git and
  * SSH; never buffer a pack in fy or the daemon.
  *
  * A push the daemon marked `protect` is held at its FIRST bytes: git sends the command list (which refs change) before
- * the pack, and those bytes are read here, checked, and only then given to ssh. A push that names a protected ref is
- * ended with nothing sent, so the remote never sees it; one that names none is replayed from the start and then streamed
+ * the pack, and those bytes are read here, checked, and only then given to ssh. A push that names a protected ref the
+ * daemon does not allow is ended with nothing sent, so the remote never sees it; one that names none is replayed from the start and then streamed
  * through unread. At most {@link MAX_COMMAND_BYTES} are held; the pack is never buffered.
  */
 export const runGitSsh = async (
@@ -32,6 +34,22 @@ export const runGitSsh = async (
   if (options.protect === undefined)
     return await Bun.spawn([program, ...argv], { stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' }).exited;
   const protect = new Set(options.protect);
+  /** The command list, once every protected change in it has been allowed; a refusal ends the scan at that change. */
+  const scanned = async (held: Uint8Array): Promise<PushScan> => {
+    let scan = scanPushCommands(held, protect);
+    while (scan.kind === 'refused' && scan.change !== undefined && options.ask !== undefined) {
+      const { change } = scan;
+      const no = await options.ask(change).catch(() => refusalOf(change.ref));
+      if (no !== undefined) {
+        said = `${no}\n`;
+        return scan;
+      }
+      protect.delete(change.ref);
+      scan = scanPushCommands(held, protect);
+    }
+    return scan;
+  };
+  let said: string | undefined;
   const say = options.err ?? ((text: string) => void process.stderr.write(text));
   const child = Bun.spawn([program, ...argv], { stdin: 'pipe', stdout: 'inherit', stderr: 'inherit' });
   const reader = (options.input ?? Bun.stdin.stream()).getReader();
@@ -51,10 +69,10 @@ export const runGitSsh = async (
       joined.set(held);
       joined.set(value, held.length);
       held = joined;
-      const scan = scanPushCommands(held, protect);
+      const scan = await scanned(held);
       if (scan.kind === 'more') continue;
       if (scan.kind === 'refused') {
-        refusal = refusalOf(scan.ref);
+        refusal = said ?? refusalOf(scan.change?.ref);
         return;
       }
       decided = true;

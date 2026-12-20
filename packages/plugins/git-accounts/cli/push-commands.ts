@@ -16,14 +16,21 @@ export type PushScan =
   | { readonly kind: 'more' }
   /** The list is complete and names none of the protected refs: send these `bytes` (the list through its flush), then the rest. */
   | { readonly kind: 'clear'; readonly bytes: number }
-  /** The list names a protected ref (`ref`), or could not be read (`ref` absent): nothing is sent. */
-  | { readonly kind: 'refused'; readonly ref?: string };
+  /** The list names a protected ref (`change`), or could not be read (`change` absent): nothing is sent. */
+  | { readonly kind: 'refused'; readonly change?: RefChange };
+
+/** One command of a push: which ref, and the commits it moves between. */
+export interface RefChange {
+  readonly ref: string;
+  readonly from: string;
+  readonly to: string;
+}
 
 const OID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u;
 const decoder = new TextDecoder('utf-8', { fatal: false });
 
-/** The ref a command line names, or `undefined` when the line is not a command (`shallow`) or cannot be read (`null`). */
-function refOf(payload: string): string | undefined | null {
+/** The change a command line makes, or `undefined` when the line is not a command (`shallow`) or cannot be read (`null`). */
+function refOf(payload: string): RefChange | undefined | null {
   if (payload.startsWith('shallow ') && OID.test(payload.slice(8).replace(/\n$/u, ''))) return undefined;
   const line = payload.split('\0', 1)[0]?.replace(/\n$/u, '') ?? '';
   const parts = line.split(' ');
@@ -31,7 +38,7 @@ function refOf(payload: string): string | undefined | null {
   if (oldOid === undefined || newOid === undefined || !OID.test(oldOid) || !OID.test(newOid) || name.length === 0)
     return null;
   // A ref name never holds a space, so more than one word is not a command this knows.
-  return name.length === 1 ? (name[0] as string) : null;
+  return name.length === 1 ? { ref: name[0] as string, from: oldOid, to: newOid } : null;
 }
 
 /** Looks at the first `bytes` git has sent. Pure: call it again with more bytes until it stops saying `more`. */
@@ -51,8 +58,8 @@ export function scanPushCommands(bytes: Uint8Array, protect: ReadonlySet<string>
     at += length;
     // A signed push carries its commands inside a certificate this does not parse: refuse it rather than pass it unread.
     if (payload.startsWith('push-cert')) return { kind: 'refused' };
-    const ref = refOf(payload);
-    if (ref === null) return { kind: 'refused' };
-    if (ref !== undefined && protect.has(ref)) return { kind: 'refused', ref };
+    const change = refOf(payload);
+    if (change === null) return { kind: 'refused' };
+    if (change !== undefined && protect.has(change.ref)) return { kind: 'refused', change };
   }
 }
