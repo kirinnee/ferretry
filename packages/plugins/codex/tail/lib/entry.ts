@@ -10,7 +10,7 @@ import { usableTurnId } from './cursor.ts';
  *
  * The person's words come from a completed `UserMessage` item (older rollouts use `user_message`), and the model's
  * from the `response_item` message. Completed user items also carry the client's own send id. The turn
- * boundaries (`task_started`, `task_complete`, `turn_aborted`) carry the turn id every proof is keyed by.
+ * boundaries (`task_started`, `task_complete`, `turn_aborted`) carry the fallback proof key for a message without a client id.
  *
  * Pure: the time of everything comes from the line itself.
  */
@@ -114,7 +114,7 @@ function boundary(label: 'start' | 'end' | 'aborted', frame: Frame): Interpreted
   };
 }
 
-/** The person's message: a record, and the one proof of the turn it opened (keyed by Codex's turn id). */
+/** An older user message: a record, and the turn-id proof when no earlier message of the turn supplied one. */
 function userMessage(frame: Frame): Interpreted | undefined {
   const text = asString(frame.payload.message);
   if (text === undefined) return undefined;

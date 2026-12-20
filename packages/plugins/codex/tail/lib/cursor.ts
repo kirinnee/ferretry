@@ -7,8 +7,8 @@ import type { TurnContext } from './entry.ts';
  *
  * `file` fingerprints the file's name (so a switch of file is seen), `offset` is the byte offset of the next unread
  * line, `skipped` counts the lines skipped as unreadable since the file was first read. `turn` is the id of the turn
- * the reader is inside (Codex's own id, a bounded token) and `proved` is whether that turn's first user message has
- * been given its send proof already; the next call needs both to key a proof by turn id.
+ * the reader is inside (Codex's own id, a bounded token) and `proved` is whether a message in that turn has supplied
+ * a proof already. The next call needs both for a message without a client id to use the turn-id fallback only once.
  */
 export interface RolloutCursor {
   readonly file: string;

@@ -110,13 +110,13 @@ function fromRollout(
 }
 
 /**
- * The translator for a Codex that runs in a terminal (`channel: typed`): its rollout (the session JSONL, read
- * incrementally) and a masked look at its pane, as unified records, `turn` and `usage` registers and one send proof
- * per turn the person opened, keyed by Codex's turn id.
+ * The translator for Codex on either launch channel: its durable rollout (the session JSONL, read incrementally)
+ * and a masked look at its pane become unified records, `turn` and `usage` registers and send proofs. A user record
+ * proves its client message id when present; otherwise the turn's first message uses Codex's turn id.
  *
  * Pure and incremental: no I/O, no clock, no masking (the runtime masks once, after this). The cursor is a position
- * and a turn id only. A line is consumed only when its newline has been written, so a partial last line is read
- * again next time. A Codex driven through its app-server has protocol events instead (a different translator).
+ * and bounded ids only. A line is consumed only when its newline has been written, so a partial last line is read
+ * again next time. Streaming drafts stay on the daemon's shared app-server connection.
  */
 export function createCodexTranslator(): Translator<never> {
   return {
@@ -128,7 +128,7 @@ export function createCodexTranslator(): Translator<never> {
         case 'pane':
           return fromPane(input.look, input.at, cursor);
         case 'protocol':
-          // A typed Codex has no protocol events. Nothing is consumed, so nothing is lost.
+          // The rollout supplies the durable record; this translator consumes no socket events.
           return { records: [], registers: [], proofs: [], gaps: [], cursor: cursor ?? '', consumed: 0 };
       }
     },
