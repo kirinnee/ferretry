@@ -37,10 +37,13 @@ function rig(
   const timers: { at: number; fn: () => void; live: boolean }[] = [];
   let now = 0;
   const warns: string[] = [];
-  const fence = new Map<string, 'missing' | 'unreadable' | 'throws' | string>();
+  const fence = new Map<string, 'missing' | 'unreadable' | 'throws' | 'hang' | string>();
+  const proofs: string[] = [];
   const files: Pick<TranscriptFiles, 'read'> = {
     read: async file => {
+      proofs.push(file);
       const verdict = fence.get(file) ?? `obj:${file}`;
+      if (verdict === 'hang') return new Promise<never>(() => undefined);
       if (verdict === 'throws') throw new Error('walk failed');
       if (verdict === 'missing' || verdict === 'unreadable') return err(verdict);
       return ok({ bytes: new Uint8Array(), size: 1, identity: verdict });
@@ -113,7 +116,7 @@ function rig(
       timer.fn();
     }
   };
-  return { client, started, warns, advance, fence };
+  return { client, started, warns, advance, fence, proofs };
 }
 const answer = (id: number, value: Extract<RowsReply, { ok: true }>['value']): RowsReply => ({ id, ok: true, value });
 const tick = () => new Promise<void>(resolve => setTimeout(resolve, 0));
@@ -383,5 +386,64 @@ describe('the thread itself', () => {
     await posted();
     await r.client.stop();
     expect(r.started[0]?.ended).toBe(1);
+  });
+});
+
+describe('the proof is inside the deadline, and is made again for a request posted again', () => {
+  test('a fence walk that never answers (a FIFO, a stuck mount) is a timeout at the deadline; the host and 10 other ferrets carry on, and the stuck one is left out', async () => {
+    const r = rig({ auto: true });
+    r.fence.set('/stuck', 'hang');
+    const stuck = r.client.source('/stuck', descriptor);
+    const healthy = Array.from({ length: 10 }, (_, index) => r.client.source(`/ok${index}`, descriptor));
+    const asked = stuck.version();
+    const others = healthy.map(source => source.version());
+    expect((await Promise.all(others)).every(answered => answered.ok)).toBe(true);
+    r.advance(ROWS_DEADLINE_MS);
+    expect(await asked).toEqual({ ok: false, error: 'timeout' });
+    // Left out like a hung read: the fence is not walked again for it until the leave is over.
+    const walks = r.proofs.length;
+    expect(await stuck.version()).toEqual({ ok: false, error: 'timeout' });
+    expect(r.proofs).toHaveLength(walks);
+    expect((await Promise.all(healthy.map(source => source.version()))).every(answered => answered.ok)).toBe(true);
+    // No thread was ended for a proof that hung: nothing was running that could be stuck.
+    expect(r.started.every(thread => thread.ended === 0)).toBe(true);
+    r.advance(HOLD_FIRST_MS);
+    void stuck.version();
+    await posted();
+    expect(r.proofs.filter(file => file === '/stuck')).toHaveLength(2);
+  });
+
+  test('a request posted again to a fresh thread proves its path again and carries the new identity', async () => {
+    const r = rig({ hangs: new Set(['1']), auto: true });
+    const bad = r.client.source('/bad', descriptor);
+    const next = r.client.source('/next', descriptor);
+    const first = bad.version();
+    await posted();
+    const second = next.version();
+    await posted();
+    expect(r.proofs.filter(file => file === '/next')).toHaveLength(1);
+    // The path is swapped for another object while the second waits behind the hung one.
+    r.fence.set('/next', 'obj:swapped');
+    r.advance(ROWS_DEADLINE_MS);
+    expect(await first).toEqual({ ok: false, error: 'timeout' });
+    await posted();
+    expect(r.proofs.filter(file => file === '/next')).toHaveLength(2);
+    expect(r.started[1]?.posted[0]).toMatchObject({ key: '2', identity: 'obj:swapped' });
+    expect((await second).ok).toBe(true);
+  });
+
+  test('a path that no longer proves when it is posted again is answered with the proof’s own failure, never posted', async () => {
+    const r = rig({ hangs: new Set(['1']), auto: true });
+    const bad = r.client.source('/bad', descriptor);
+    const next = r.client.source('/next', descriptor);
+    const first = bad.version();
+    await posted();
+    const second = next.version();
+    await posted();
+    r.fence.set('/next', 'missing');
+    r.advance(ROWS_DEADLINE_MS);
+    await first;
+    expect(await second).toEqual({ ok: false, error: 'missing' });
+    expect(r.started[1]?.posted ?? []).toHaveLength(0);
   });
 });

@@ -65,9 +65,14 @@ type Posted =
 
 interface Waiting {
   readonly key: string;
-  readonly payload: Posted;
+  /** The fence walk: the object the name means NOW. Made for every post, and again for every post again. */
+  readonly prove: (() => Promise<Result<string, RowsFailure>>) | undefined;
+  /** The request for that object. */
+  readonly build: (identity: string) => Posted;
   readonly resolve: (reply: RowsReply | undefined) => void;
   cancel: () => void;
+  /** Where it stands in the thread's order once posted; `undefined` while its proof is still being made. */
+  order: number | undefined;
 }
 
 export function createRowsClient(deps: RowsClientDeps): RowsClient {
@@ -78,6 +83,7 @@ export function createRowsClient(deps: RowsClientDeps): RowsClient {
   /** Ferrets left out until a time, and how long the next leave is. */
   const held = new Map<string, { until: number; next: number }>();
   let next = 0;
+  let posts = 0;
   let keys = 0;
   let stopped = false;
 
@@ -124,8 +130,41 @@ export function createRowsClient(deps: RowsClientDeps): RowsClient {
     return started;
   };
 
-  const post = (id: number, entry: Waiting): void => {
-    running().post({ ...entry.payload, id, key: entry.key });
+  const failed = (id: number, error: RowsFailure): void => finish(id, { id, ok: false, error });
+
+  /** Proves the path, then posts. The deadline (set by the caller) is already running, so a proof that never answers is a miss. */
+  const send = (id: number, entry: Waiting): void => {
+    entry.order = undefined;
+    const post = (identity: string): void => {
+      try {
+        posts += 1;
+        entry.order = posts;
+        running().post({ ...entry.build(identity), id, key: entry.key });
+      } catch {
+        finish(id, undefined);
+        worker = undefined;
+        unhook();
+        deps.warn?.("the Tail host's database reader could not be started");
+      }
+    };
+    // A request that names no file (close) has nothing to prove.
+    if (entry.prove === undefined) {
+      post('');
+      return;
+    }
+    void entry
+      .prove()
+      .catch((): Result<string, RowsFailure> => err('unreadable'))
+      .then(proof => {
+        if (waiting.get(id) !== entry) return;
+        if (proof.ok) post(proof.value);
+        else failed(id, proof.error);
+      });
+  };
+
+  const leave = (key: string): void => {
+    const before = held.get(key)?.next ?? HOLD_FIRST_MS;
+    held.set(key, { until: deps.clock.nowMs() + before, next: Math.min(before * 2, HOLD_MAX_MS) });
   };
 
   /** The thread is stuck inside one request: end it, and post again what waited behind it to a fresh thread. */
@@ -137,14 +176,13 @@ export function createRowsClient(deps: RowsClientDeps): RowsClient {
       `the Tail host's database reader did not answer for ${culprit}; it was ended, that ferret is left out for a while, and the others are read again`,
     );
     for (const [id, entry] of [...waiting]) {
-      // A fresh deadline on the fresh thread: the others were not slow, they waited behind one that was.
+      // Not posted yet (its proof is still being made): it never reached the thread, and its deadline stands.
+      if (entry.order === undefined) continue;
+      // A fresh deadline on the fresh thread: the others were not slow, they waited behind one that was. The path is proved
+      // again: the object it meant when the first post was made may be another one now.
       entry.cancel();
       entry.cancel = deps.clock.after(milliseconds(ROWS_DEADLINE_MS), () => missed(id));
-      try {
-        post(id, entry);
-      } catch {
-        finish(id, undefined);
-      }
+      send(id, entry);
     }
     await old?.terminate().catch(() => undefined);
   };
@@ -152,15 +190,29 @@ export function createRowsClient(deps: RowsClientDeps): RowsClient {
   function missed(id: number): void {
     const entry = waiting.get(id);
     if (entry === undefined) return;
-    // The thread answers in order and every request has the same deadline, so the one that misses is always the oldest still waiting:
-    // the thread is stuck inside it.
-    finish(id, undefined);
-    const before = held.get(entry.key)?.next ?? HOLD_FIRST_MS;
-    held.set(entry.key, { until: deps.clock.nowMs() + before, next: Math.min(before * 2, HOLD_MAX_MS) });
-    void restart(entry.key);
+    // Still proving: the proof never answered (a FIFO, a stuck mount). Nothing runs on the thread for it, so nothing is ended;
+    // the ferret is only left out, so a hung walk is not started again every second.
+    if (entry.order === undefined) {
+      finish(id, undefined);
+      leave(entry.key);
+      return;
+    }
+    // The thread answers in order: the one it is stuck inside is the OLDEST post still waiting, which is this one unless a proof
+    // made it start its deadline earlier than an older post.
+    let culprit = id;
+    let oldest = entry.order;
+    for (const [other, waited] of waiting)
+      if (waited.order !== undefined && waited.order < oldest) {
+        culprit = other;
+        oldest = waited.order;
+      }
+    const blamed = waiting.get(culprit) ?? entry;
+    finish(culprit, undefined);
+    leave(blamed.key);
+    void restart(blamed.key);
   }
 
-  const call = (key: string, payload: Posted): Promise<RowsReply | undefined> => {
+  const call = (key: string, prove: Waiting['prove'], build: Waiting['build']): Promise<RowsReply | undefined> => {
     if (stopped) return Promise.resolve(undefined);
     const hold = held.get(key);
     if (hold !== undefined && deps.clock.nowMs() < hold.until) return Promise.resolve(undefined);
@@ -170,19 +222,15 @@ export function createRowsClient(deps: RowsClientDeps): RowsClient {
     return new Promise(resolve => {
       const entry: Waiting = {
         key,
-        payload,
+        prove,
+        build,
         resolve,
+        order: undefined,
+        // The deadline starts BEFORE the proof: the walk is part of what may not take longer than ROWS_DEADLINE_MS.
         cancel: deps.clock.after(milliseconds(ROWS_DEADLINE_MS), () => missed(id)),
       };
       waiting.set(id, entry);
-      try {
-        post(id, entry);
-      } catch {
-        finish(id, undefined);
-        worker = undefined;
-        unhook();
-        deps.warn?.("the Tail host's database reader could not be started");
-      }
+      send(id, entry);
     });
   };
 
@@ -200,15 +248,11 @@ export function createRowsClient(deps: RowsClientDeps): RowsClient {
       };
       return {
         version: async (): Promise<Result<number, RowsFailure>> => {
-          const identity = await proved();
-          if (!identity.ok) return err(identity.error);
-          const reply = await call(key, { op: 'version', file, identity: identity.value });
+          const reply = await call(key, proved, identity => ({ op: 'version', file, identity }));
           return reply?.ok === true && typeof reply.value === 'number' ? ok(reply.value) : err(failure(reply));
         },
         poll: async (request: PollRequest): Promise<Result<Extract<PollRead, { ok: true }>, RowsFailure>> => {
-          const identity = await proved();
-          if (!identity.ok) return err(identity.error);
-          const reply = await call(key, { op: 'poll', file, identity: identity.value, descriptor, request });
+          const reply = await call(key, proved, identity => ({ op: 'poll', file, identity, descriptor, request }));
           return reply?.ok === true && typeof reply.value === 'object' && reply.value !== null
             ? ok(reply.value)
             : err(failure(reply));
@@ -216,7 +260,7 @@ export function createRowsClient(deps: RowsClientDeps): RowsClient {
         close: async () => {
           held.delete(key);
           if (worker === undefined) return;
-          await call(key, { op: 'close' });
+          await call(key, undefined, () => ({ op: 'close' }));
         },
       };
     },
