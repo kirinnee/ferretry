@@ -807,13 +807,20 @@ by name against the host `PATH`. Three rules now hold, and each has a mechanism 
   (`packages/cli/tests/integration/support/supervised-daemon-teardown.ts` owns that order).
 - **A killed run is swept too.** `SIGKILL` runs no teardown, so a test process that is killed used to leave its Chrome,
   tmux servers and daemons running for days. `scripts/test/leak-watch.ts` keeps a watcher outside each run: once the run's
-  owner is gone it ends every process that has the run root as its `TMPDIR` (or a browser profile or tmux socket under it).
+  owner is PROVABLY gone it ends every process that has the run root as its `TMPDIR` (or a browser whose own
+  `--user-data-dir` argument is a path inside the run root, or a tmux socket under it).
   `swept.sh` starts one for its root, and `scripts/test/run-guard.ts`, preloaded by every `bunfig*.toml`, gives a bare
   `bun test` a root and a watcher of its own. If the watcher was killed as well, the next run on that machine sweeps the root.
   So a fixture needs nothing extra to be safe from a kill; it still ends what it starts in `afterAll`/`finally`.
-  Two gaps. In a **bare** `bun test`, a child from `Bun.spawn` with no `env` gets the environment Bun started with, not the
-  run's root: pass `env: { ...process.env }`. On **macOS** only browsers, tmux, Bun, Node and daemons whose command line names
-  the root are found.
+  The rules every sweep keeps (`scripts/test/process-identity.ts`): a process is its **pid and start time**, read again
+  right before each signal (including after each wait); an owner whose status cannot be read, or that was recorded in
+  another pid namespace than the reader's, is **unknown and its root is left alone**; and the command-line fallback signals
+  only a process of the same user, by an exact path inside the exact root, and only for a root this user made with an
+  owner record of its own. A name that merely contains the root's basename never matches.
+  Gaps. In a **bare** `bun test`, a child from `Bun.spawn` with no `env` gets the environment Bun started with, not the
+  run's root: pass `env: { ...process.env }`. Without `/proc` (macOS) only a browser started with the profile flag is found
+  by the fallback (a daemon or Bun child that runs no browser is not). Between reading a start time and the `kill` there is
+  a window of microseconds that no `pidfd`-less runtime can close.
 - **A silent run is killed and described.** `scripts/ci/test.sh` runs the unit and integration
   `bun test` under `scripts/test/stall-watch.ts`. If the run prints nothing for
   `FY_TEST_STALL_SECONDS` (default 300), a test is wedged or the finished run is not exiting. A test

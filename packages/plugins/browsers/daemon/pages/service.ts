@@ -35,6 +35,7 @@ import type { SurfaceOpener } from '../../contract/wire/surface.ts';
 import type { BrowserAutomation, BrowserPageActed } from './automation.ts';
 import type { BrowserCopyPort } from './copy-contracts.ts';
 import type { BrowserInputFieldsPort } from '../target/lib/contracts.ts';
+import { OpenFence } from './open-fence.ts';
 import type { BrowserUploadMode } from './page-acts.ts';
 import type { PageScript } from '../../contract/wire/page-script.ts';
 import type { ViewerAttachment, ViewerRef, ViewerTerminalSignal } from '../stream/viewer-contracts.ts';
@@ -356,6 +357,12 @@ export interface BrowserSubsystem {
   closePage(sessionId: string, key: string, guard?: BrowserActGuard): Promise<void>;
   /** A session ended: every page it owns closes, and every incognito context it held is discarded. */
   releaseSession(sessionId: string, guard?: BrowserPageGuard): Promise<void>;
+  /**
+   * A session ended for good (its ferret stopped, was archived or removed): no page opens for it from now until it is
+   * drained, every open that was already asked for settles first, and then every page it owns closes — a page cannot
+   * register for a session that has ended after its pages were counted.
+   */
+  endSession(sessionId: string, guard?: BrowserPageGuard): Promise<void>;
   closeAll(): Promise<void>;
 }
 
@@ -370,6 +377,8 @@ export class BrowserSessionService implements BrowserSubsystem {
   private stopping: Promise<void> | undefined;
   /** Page opens (and starts) that have been asked for and have not answered yet, whoever asked. */
   private opening = 0;
+  /** Opens (and starts) in flight, per session: an end waits for them and refuses new ones (`./open-fence.ts`). */
+  private readonly fence = new OpenFence(() => new BrowserSessionError('not_running', 'this session has ended'));
   private readonly serial = new Map<string, Promise<void>>();
   /** Session id → the agent's spoken name (its first name, else its task title), as last read. */
   private readonly sessionNames = new Map<string, string>();
@@ -456,6 +465,7 @@ export class BrowserSessionService implements BrowserSubsystem {
       return { status: await this.status(sessionId) };
     }
     if (action.action === 'start' || action.action === 'open' || action.action === 'new-page') {
+      const settled = this.fence.begin(sessionId);
       this.opening += 1;
       try {
         const run = await this.ensure();
@@ -486,6 +496,7 @@ export class BrowserSessionService implements BrowserSubsystem {
           viewer,
         );
       } finally {
+        settled();
         this.opening -= 1;
         if (this.run !== undefined) await this.stopIfEmpty(this.run);
       }
@@ -531,6 +542,7 @@ export class BrowserSessionService implements BrowserSubsystem {
 
   async openPage(sessionId: string, name: string, options: BrowserOpenOptions = {}): Promise<BrowserPageSummary> {
     await this.requireSession(sessionId);
+    const settled = this.fence.begin(sessionId);
     this.opening += 1;
     try {
       const run = await this.ensure();
@@ -541,6 +553,7 @@ export class BrowserSessionService implements BrowserSubsystem {
       if (options.openedBy !== undefined) run.openers.set(opened.actedPageId, options.openedBy);
       return this.named(run, opened.actedPageId);
     } finally {
+      settled();
       this.opening -= 1;
       if (this.run !== undefined) await this.stopIfEmpty(this.run);
     }
@@ -743,6 +756,10 @@ export class BrowserSessionService implements BrowserSubsystem {
     run.viewed.delete(sessionId);
   }
 
+  async endSession(sessionId: string, guard?: BrowserPageGuard): Promise<void> {
+    await this.fence.end(sessionId, async () => await this.releaseSession(sessionId, guard));
+  }
+
   async attachViewer(
     sessionId: string,
     frame: (frame: BrowserScreencastFrame) => void,
@@ -889,6 +906,8 @@ export class BrowserSessionService implements BrowserSubsystem {
     options: BrowserOpenOptions,
   ): Promise<BrowserPageActionSnapshot> {
     return await this.exclusive('', async () => {
+      // A session whose end is being applied opens nothing more, whatever launched the browser for it.
+      this.fence.assertOpen(sessionId);
       // Read the pages fresh: a popup a click opened since the last act counts toward both caps.
       await this.refresh(run);
       if ((this.quota?.session(sessionId) ?? this.owned(run, sessionId).length) >= BROWSER_MAX_PAGES)

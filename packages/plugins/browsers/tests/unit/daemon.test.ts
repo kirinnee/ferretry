@@ -326,7 +326,7 @@ describe('the browsers daemon half', () => {
     should(drivings).deepEqual([{ ferret: 'f1', page: 'p1', change: 'driving' }]);
   });
 
-  it('should close a ferret’s pages when it stops, and leave them and everyone else’s alone on any other change', async () => {
+  it('should close a ferret’s pages when it ends, and leave them and everyone else’s alone on any other change, a live replacement included', async () => {
     const tabs = new Tabs();
     let changed: ((payload: FerretChangedPayload) => unknown) | undefined;
     const half = implementDaemon(daemon.manifest, {
@@ -352,6 +352,10 @@ describe('the browsers daemon half', () => {
         .map(change => change.ferret);
 
     await changed?.({ ferret: 'f1' as FerretId, state: 'idle', change: 'state' });
+    should(closed()).deepEqual([]);
+
+    // A live move stops the pane and relaunches the SAME ferret: that stop says so and is not an end.
+    await changed?.({ ferret: 'f1' as FerretId, state: 'stopped', change: 'stopped', replacing: true });
     should(closed()).deepEqual([]);
 
     await changed?.({ ferret: 'f1' as FerretId, state: 'stopped', change: 'stopped' });

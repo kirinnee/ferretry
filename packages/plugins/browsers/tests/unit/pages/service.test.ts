@@ -492,6 +492,80 @@ describe('the machine agent browser — one Chrome, pages by session', () => {
     else should(refused).match({ code: 'not_running' });
   });
 
+  it('should close the page an open was still making when its session ended, and refuse a new open meanwhile', async () => {
+    const { tabs, service } = harness();
+    await service.openPage('s2', 'docs');
+    const originalNewPage = tabs.automation.newPage;
+    let reply!: () => void;
+    const gate = new Promise<void>(resolve => {
+      reply = resolve;
+    });
+    let created!: () => void;
+    const entered = new Promise<void>(resolve => {
+      created = resolve;
+    });
+    Object.assign(tabs.automation, {
+      newPage: async (options: Parameters<typeof originalNewPage>[0]) => {
+        const page = await originalNewPage(options);
+        created();
+        await gate;
+        return page;
+      },
+    });
+    const opening = service.openPage('s1', 'app');
+    await entered;
+
+    let ended = false;
+    const ending = service.endSession('s1').then(() => {
+      ended = true;
+    });
+    // The end waits for the open that was already asked for, and nothing new opens for the session meanwhile.
+    await Bun.sleep(20);
+    should(ended).be.false();
+    should(await failure(service.openPage('s1', 'late'))).match({ code: 'not_running' });
+    reply();
+    await opening.catch(() => undefined);
+    await ending;
+
+    // The page that landed for the ended session is closed; another session's page is not.
+    should((await service.status('s1')).pages).deepEqual([]);
+    should((await service.status('s2')).pages.map(page => page.name)).deepEqual(['docs']);
+    // A session that comes back (a stopped ferret resumed) opens as normal once the end has been applied.
+    should((await service.openPage('s1', 'again')).name).equal('again');
+  });
+
+  it('should close the page of an open that was still launching Chrome when its session ended', async () => {
+    const tabs = new Tabs();
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    let launching!: () => void;
+    const began = new Promise<void>(resolve => {
+      launching = resolve;
+    });
+    const service = new BrowserSessionService(
+      { get: async id => (known.has(id) ? {} : undefined) },
+      {
+        launch: async () => {
+          launching();
+          await gate;
+          return tabs.automation;
+        },
+      },
+      () => Date.parse('2026-10-16T10:00:00.000Z'),
+    );
+    const opening = service.openPage('s1', 'app').catch(() => undefined);
+    await began;
+
+    const ending = service.endSession('s1');
+    release();
+    await opening;
+    await ending;
+
+    should((await service.status('s1')).pages).deepEqual([]);
+  });
+
   it('should keep Chrome running for another session when one session stops', async () => {
     const { tabs, service } = harness();
     await service.openPage('s1', 'app');

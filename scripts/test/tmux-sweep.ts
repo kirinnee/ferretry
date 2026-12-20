@@ -19,6 +19,12 @@
  * agent on the machine runs under, and a suite is often started from inside one of those agents. A
  * refused root kills nothing and exits 2; a server on a protected socket is never swept under any root.
  *
+ * A PROCESS IS A PID AND A START TIME. Each server and each descendant is bound to the start time it had when it was
+ * found, and that is read again right before EACH signal (the SIGTERM, and the SIGKILL after the wait), so a pid that was
+ * reused in between is never signalled (`process-identity.ts`). GAP (declared): the descendants are read from one process
+ * table and bound a moment later, and between the last read and the `kill` there is a window of microseconds; there is
+ * no `pidfd` in Node or Bun to close either.
+ *
  * Usage: `tmux-sweep.ts [--fail-on-leak] [--exit-status <status>] <root>...` — prints one line per server
  * it kills, exits 1 with `--fail-on-leak` when it killed any, and 0 otherwise. `--exit-status` is the
  * test command's own status: one that died on a signal is already red, and its leftovers are reported as
@@ -27,9 +33,9 @@
 import { readFileSync, realpathSync } from 'node:fs';
 import { constants, homedir, tmpdir } from 'node:os';
 import { basename, delimiter, isAbsolute, join, resolve, sep } from 'node:path';
+import { type Identified, signalIfSame, startOf, stillRuns } from './process-identity.ts';
 
-export interface LeakedTmuxServer {
-  readonly pid: number;
+export interface LeakedTmuxServer extends Identified {
   readonly socket: string;
   readonly args: string;
 }
@@ -150,9 +156,10 @@ export function tmuxServersUnder(
       const candidates = [resolve(socket), canonical(socket)];
       // Never a protected socket, whatever root it was reached under.
       if (shielded.some(path => candidates.some(candidate => inside(path, candidate)))) return [];
-      return owned.some(root => candidates.some(candidate => inside(root, candidate)))
-        ? [{ pid: row.pid, socket, args: row.args }]
-        : [];
+      if (!owned.some(root => candidates.some(candidate => inside(root, candidate)))) return [];
+      // Bound to the process it is now: a server that already ended is not one to signal later.
+      const start = startOf(row.pid);
+      return start === undefined ? [] : [{ pid: row.pid, start, socket, args: row.args }];
     });
 }
 
@@ -161,23 +168,9 @@ function descendants(table: readonly ProcessRow[], pid: number): readonly number
   return [...children, ...children.flatMap(child => descendants(table, child))];
 }
 
-function signal(pids: readonly number[], name: NodeJS.Signals): void {
-  for (const pid of pids) {
-    try {
-      process.kill(pid, name);
-    } catch {
-      // Already gone.
-    }
-  }
-}
-
-function alive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
+/** Signals each target that is still the process it was found as, read again right before its own signal. */
+function signal(targets: readonly Identified[], name: NodeJS.Signals): void {
+  for (const target of targets) signalIfSame(target, name);
 }
 
 /**
@@ -192,11 +185,23 @@ export function sweepTmuxServers(
   const servers = tmuxServersUnder(roots, guarded);
   if (servers.length === 0) return servers;
   const table = processTable();
-  const targets = [...new Set(servers.flatMap(server => [server.pid, ...descendants(table, server.pid)]))];
+  // A server keeps the identity it was found with; a descendant is bound now, and one that ended since is dropped.
+  const known = new Map<number, Identified>(
+    servers.map(server => [server.pid, { pid: server.pid, start: server.start }]),
+  );
+  for (const pid of servers.flatMap(server => descendants(table, server.pid))) {
+    if (known.has(pid)) continue;
+    const start = startOf(pid);
+    if (start !== undefined) known.set(pid, { pid, start });
+  }
+  const targets = [...known.values()];
   signal(targets, 'SIGTERM');
   const deadline = Date.now() + 2_000;
-  while (Date.now() < deadline && targets.some(alive)) Bun.sleepSync(50);
-  signal(targets.filter(alive), 'SIGKILL');
+  while (Date.now() < deadline && targets.some(target => stillRuns(target))) Bun.sleepSync(50);
+  signal(
+    targets.filter(target => stillRuns(target)),
+    'SIGKILL',
+  );
   return servers;
 }
 

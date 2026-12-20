@@ -21,8 +21,6 @@ export interface BrowserHost {
   readonly environment: Readonly<Record<string, string | undefined>>;
   readonly platform: NodeJS.Platform;
   readonly arch: string;
-  /** This daemon's own process: what every browser it starts is tied to (`../worker/tied-command.ts`). */
-  readonly pid: number;
   /** A program on this host's PATH (or on `path`) at the moment of use, or `undefined`. */
   which(name: string, path?: string): string | undefined;
   exists(path: string): boolean;
@@ -90,7 +88,6 @@ export function processHost(source: Readonly<Record<string, string | undefined>>
     environment,
     platform: process.platform,
     arch: process.arch,
-    pid: process.pid,
     which: (name, path) => Bun.which(name, { PATH: path ?? environment.PATH ?? '' }) ?? undefined,
     exists: path => existsSync(path),
     // Beside the daemon both as invoked and as resolved: a Homebrew or Nix install reaches it through a symlink whose

@@ -13,6 +13,7 @@ import type { PageScript } from '../../contract/wire/page-script.ts';
 import type { SurfaceOpener } from '../../contract/wire/surface.ts';
 import type { BrowserInputFieldsPort } from '../target/lib/contracts.ts';
 import type { BrowserCopyPort } from './copy-contracts.ts';
+import { OpenFence } from './open-fence.ts';
 import { isBrowserPageId } from './page-id.ts';
 import type { ViewerAttachment, ViewerRef, ViewerTerminalSignal } from '../stream/viewer-contracts.ts';
 import {
@@ -58,6 +59,8 @@ export class IdentityBrowsers implements BrowserSubsystem {
   private readonly services = new Map<string, BrowserSessionService>();
   private readonly naming = new Map<string, Set<string>>();
   private readonly admissions = new Set<Promise<unknown>>();
+  /** Opens still waiting to reach a service when a session ends: they are drained before its pages are closed. */
+  private readonly fence = new OpenFence(() => new BrowserSessionError('not_running', 'this session has ended'));
   private closing: Promise<void> | undefined;
   /** Identities a start has been asked for and has not answered yet: they count as running from the moment of the ask. */
   private readonly starting = new Map<string, number>();
@@ -143,18 +146,22 @@ export class IdentityBrowsers implements BrowserSubsystem {
       return { status: await this.status(sessionId) };
     }
     if (action.action === 'start' || action.action === 'open' || action.action === 'new-page') {
-      const identity = this.current(this.named(options.identity) ?? this.homeOf(sessionId, options.viewer));
-      const acted = await this.admit(identity, async () => {
-        const answered = await this.serviceOf(identity).act(
-          sessionId,
-          action,
-          this.optionsIn(identity, options),
-          content,
-        );
-        this.last.set(sessionId, identity);
-        return answered;
-      });
-      return acted;
+      const settled = this.fence.begin(sessionId);
+      try {
+        const identity = this.current(this.named(options.identity) ?? this.homeOf(sessionId, options.viewer));
+        return await this.admit(identity, async () => {
+          const answered = await this.serviceOf(identity).act(
+            sessionId,
+            action,
+            this.optionsIn(identity, options),
+            content,
+          );
+          this.last.set(sessionId, identity);
+          return answered;
+        });
+      } finally {
+        settled();
+      }
     }
     const pageId = 'pageId' in action && typeof action.pageId === 'string' ? action.pageId : undefined;
     // A page the act names is in the identity that holds it; an act on "the page this screen shows" is the screen's own identity's.
@@ -170,14 +177,19 @@ export class IdentityBrowsers implements BrowserSubsystem {
   }
 
   async openPage(sessionId: string, name: string, options: BrowserOpenOptions = {}): Promise<BrowserPageSummary> {
-    return await this.withName(sessionId, name, async () => {
-      const identity = this.current(this.named(options.identity) ?? this.homeOf(sessionId));
-      return await this.admit(identity, async () => {
-        const opened = await this.serviceOf(identity).openPage(sessionId, name, options);
-        this.last.set(sessionId, identity);
-        return opened;
+    const settled = this.fence.begin(sessionId);
+    try {
+      return await this.withName(sessionId, name, async () => {
+        const identity = this.current(this.named(options.identity) ?? this.homeOf(sessionId));
+        return await this.admit(identity, async () => {
+          const opened = await this.serviceOf(identity).openPage(sessionId, name, options);
+          this.last.set(sessionId, identity);
+          return opened;
+        });
       });
-    });
+    } finally {
+      settled();
+    }
   }
 
   pageLifetime(pageId: string): PageLifetime | undefined {
@@ -263,6 +275,13 @@ export class IdentityBrowsers implements BrowserSubsystem {
   async releaseSession(sessionId: string, guard?: BrowserPageGuard): Promise<void> {
     for (const service of [...this.services.values()]) await service.releaseSession(sessionId, guard);
     this.last.delete(sessionId);
+  }
+
+  async endSession(sessionId: string, guard?: BrowserPageGuard): Promise<void> {
+    await this.fence.end(sessionId, async () => {
+      for (const service of [...this.services.values()]) await service.endSession(sessionId, guard);
+      this.last.delete(sessionId);
+    });
   }
 
   async closeAll(): Promise<void> {

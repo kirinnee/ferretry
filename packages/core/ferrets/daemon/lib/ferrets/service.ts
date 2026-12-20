@@ -3003,6 +3003,8 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve'> {
       { ...rest, state, stateAt: this.ports.now(), ...(state === 'stopped' && cause !== undefined ? { cause } : {}) },
       record.state,
       change,
+      // The one caller that keeps the lease is the live replacement of a pane (`releaseLive`), which relaunches next.
+      keepLease,
     );
     if (state === 'stopped') {
       await this.ports.endWait?.(record.id).catch(() => undefined);
@@ -3015,6 +3017,7 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve'> {
     record: FerretRecord,
     previous: FerretState | undefined,
     change: FerretChangedPayload['change'],
+    replacing = false,
   ): Promise<void> {
     await this.ports.save(record);
     this.registry.put(record);
@@ -3023,6 +3026,7 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve'> {
       state: record.state,
       ...(previous === undefined ? {} : { previous }),
       change,
+      ...(replacing ? { replacing: true as const } : {}),
     });
   }
 }

@@ -13,6 +13,7 @@ import type { PinRegistry } from './pins.ts';
 import { type DetachedCall, detachedAsked, detachedNotOffered, detachedRefusal, plainEnvironment } from './detached.ts';
 import { PLUGIN_CHILD_FLAG } from './plugin-child.ts';
 import { gitCommandIndex, gitReadPathsAllow } from './git-read-paths.ts';
+import { startTied, tiedAsked } from './tied-start.ts';
 
 export { hostAllowed, WILDCARD };
 
@@ -345,9 +346,15 @@ export function restrictSpawn(
     program: string,
     args: readonly string[],
     options: O,
+    allowTied = false,
   ): PinnedSpawn<O> => {
     // A detached start is offered only by `allowDetachedSpawn` around this port; through this one it is refused.
     if (detachedAsked(options)) throw new PermissionError(detachedNotOffered(plugin, program));
+    // A tied start is a long-lived child: only `start` offers it (the requested program is judged below, like any other).
+    if (tiedAsked(options) && !allowTied)
+      throw new PermissionError(
+        `${plugin} may not run ${programName(program)} tied to the daemon: only a start can be.`,
+      );
     if (!spawnPermitted(declared, items, program, resolve, args))
       throw new PermissionError(`${plugin} may not run ${programName(program)}: its manifest does not declare it.`);
     return pinnedSpawn(plugin, program, args, options, pins, readOnlySpawn);
@@ -373,10 +380,19 @@ export function restrictSpawn(
     },
     start: (program, args, options) => {
       const argv = Object.freeze([...args]);
-      const { options: forwarded, readGit } = check(program, argv, options);
+      const { options: forwarded, readGit } = check(program, argv, options, true);
       // The driver preflight is asynchronous and a start cannot wait for it: a read pin starts no Git child this way.
       if (readGit) throw new PermissionError(`${plugin} may not start a long-lived git on a read-only pinned root.`);
-      return base.start(program, argv, forwarded);
+      // The REQUESTED program was judged above; a tied start then runs the kernel's own wrapper around it, which the
+      // manifest never names and the plugin cannot give arguments to.
+      if (!tiedAsked(forwarded)) return base.start(program, argv, forwarded);
+      // The daemon's own child dispatch gets a sanitized environment from the adapter by program and first argument; the
+      // wrapper would hide both from it, so that child is never started tied.
+      if (argv[0] === PLUGIN_CHILD_FLAG)
+        throw new PermissionError(
+          `${plugin} may not start ${programName(program)} tied to the daemon: it is a plugin child.`,
+        );
+      return startTied(base, program, argv, forwarded);
     },
   };
 }
@@ -419,6 +435,10 @@ export function allowDetachedSpawn(
     },
     start: (program, args, options) => {
       if (!detachedAsked(options)) return restricted.start(program, args, options);
+      if (tiedAsked(options))
+        throw new PermissionError(
+          `${plugin} may not start ${programName(program)} both detached and tied to the daemon.`,
+        );
       const argv = Object.freeze([...args]);
       judge('start', program, argv, options);
       const handle = base.start(program, argv, options);

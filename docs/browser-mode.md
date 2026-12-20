@@ -393,15 +393,18 @@ identities:
 
 No browser outlives what it was started for:
 
-| What ends                          | What happens                                                                                                                        |
-| ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| A ferret stops, or is archived     | Every page it holds is closed. Chrome itself is shared, so it goes when idle (15 minutes) or when the daemon stops.                 |
-| The daemon stops                   | It closes every Chrome, the private screens and the sign-in window.                                                                 |
-| The daemon is **killed**           | A watcher beside each of them sees within 2 seconds that the daemon is gone, asks the program to end, and kills it 5 seconds later. |
-| The daemon **and** the watcher are | The next daemon start ends a Chrome that the profile's lease proves is ours (its pid, start time and profile folder).               |
+| What ends                                        | What happens                                                                                                                                                                                                   |
+| ------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A ferret **ends** (stopped, archived or removed) | Every page it holds is closed, after any page it was still opening has finished. Chrome itself is shared, so it goes when idle (15 minutes) or when the daemon stops.                                          |
+| A ferret is **moved while it runs**              | Nothing closes. Ferrets says `stopped` in between and marks that stop `replacing`; the same ferret is back a moment later and keeps its pages.                                                                 |
+| The daemon stops                                 | It closes every Chrome, the private screens and the sign-in window.                                                                                                                                            |
+| The daemon is **killed**                         | A watcher beside each of them sees within 2 seconds that the daemon is gone, asks the program to end, and kills it 8 seconds later (the sign-in window's VNC supervisor gets that long to end the VNC itself). |
+| The daemon **and** the watcher are               | The next daemon start ends a Chrome that the profile's lease proves is ours (its pid, start time and profile folder), under the limits below.                                                                  |
 
-The watcher works the same on Linux and macOS (`packages/plugins/browsers/daemon/worker/tied-command.ts`). A browser a ferret
-starts itself, in its own shell, is ended by Terminals with the rest of that ferret's processes.
+The watcher is the kernel's, not the plugin's: Browsers asks for `tied: true` on a start and the kernel checks the program it
+named against the manifest's own `permissions.spawn` (there is no shell grant), then runs the fixed wrapper
+(`packages/core/kernel/host/tied-start.ts`). It works the same on Linux and macOS. A browser a ferret starts itself, in its own
+shell, is ended by Terminals with the rest of that ferret's processes.
 
 **Not covered:**
 
@@ -409,6 +412,14 @@ starts itself, in its own shell, is ended by Terminals with the rest of that fer
   daemon's log says so.
 - A private screen (Xvfb) or VNC left by a kill that also took its watcher is not found by the next start. The VNC ends by itself
   when its sign-in time runs out.
+- The start-up cleanup is **not a guarantee**. It decides that a daemon is dead by its pid not running, so a dead daemon whose
+  pid was **reused** by another process is missed (its Chrome stays until that identity is next opened). A Chrome whose watcher
+  was lost **before** its launch record reached the lease (the record is written just after the start) has nothing that proves
+  it is ours, and is left. It also refuses a browser folder, or an identity's folder, that is a symlink, the same fence a
+  normal open applies, and reports it.
+- The watcher and the sweeps read a process's start time and then signal: a process that ends in the few microseconds between
+  the read and the `kill`, and whose pid is reused in that window, could be signalled. Node, Bun and a shell have no
+  `pidfd`, so nothing closes it.
 
 ## Loopback ports
 

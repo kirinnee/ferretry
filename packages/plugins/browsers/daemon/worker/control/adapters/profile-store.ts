@@ -296,11 +296,26 @@ export class BrowserProfileStore implements BrowserProfilePort {
    */
   async clearDeadOwners(): Promise<readonly string[]> {
     const left: string[] = [];
+    // The same directory fence an acquire applies, before anything is listed: a symlinked browser folder is followed by
+    // `readdir`, and its target's leases would be read, guarded and removed.
+    try {
+      await this.assertNoSymlinkedDirectories('the browser folder', [this.browserDirectory]);
+    } catch (error) {
+      return [error instanceof Error ? error.message : String(error)];
+    }
     for (const name of await readdir(this.browserDirectory).catch(() => [])) {
       const stem = /^profile(?:\.(.+))?\.lock$/u.exec(name);
       if (stem === null) continue;
       try {
         const paths = this.paths(stem[1] ?? DEFAULT_BROWSER_IDENTITY);
+        // And each identity's own folders, exactly the ones an acquire would write through, plus its lease and guard files.
+        await this.assertNoSymlinkedDirectories(`browser profile "${paths.identity}"`, [
+          this.browserDirectory,
+          path.dirname(paths.profile),
+          paths.profile,
+          paths.leaseFile,
+          paths.reclaimFile,
+        ]);
         const current = await this.readLease(paths);
         if (current !== undefined && !this.isProcessAlive(current.daemonPid)) await this.clearDeadOwner(paths, current);
       } catch (error) {
@@ -395,26 +410,28 @@ export class BrowserProfileStore implements BrowserProfilePort {
     await this.writeJson(file, passwordSavingOff(existing));
   }
 
-  private async ensureProfile(paths: IdentityPaths, chromeVersion?: string): Promise<void> {
-    // The key grammar cannot prevent filesystem aliases. Check every directory we write through before creating
-    // folders, changing permissions or publishing metadata/a lease, including Chrome's own preferences directory.
-    for (const directory of [
-      this.browserDirectory,
-      path.dirname(paths.profile),
-      paths.profile,
-      path.join(paths.profile, 'Default'),
-    ]) {
+  /** Refuses (`launch_failed`) a path that is a symlink: the one fence both an acquire and the boot sweep apply. */
+  private async assertNoSymlinkedDirectories(subject: string, directories: readonly string[]): Promise<void> {
+    for (const directory of directories) {
       const info = await lstat(directory).catch((error: NodeJS.ErrnoException) => {
         if (error.code !== 'ENOENT') throw error;
         return undefined;
       });
       if (info?.isSymbolicLink()) {
-        throw new BrowserControlError(
-          'launch_failed',
-          `browser profile "${paths.identity}" contains a symlinked directory`,
-        );
+        throw new BrowserControlError('launch_failed', `${subject} contains a symlinked directory`);
       }
     }
+  }
+
+  private async ensureProfile(paths: IdentityPaths, chromeVersion?: string): Promise<void> {
+    // The key grammar cannot prevent filesystem aliases. Check every directory we write through before creating
+    // folders, changing permissions or publishing metadata/a lease, including Chrome's own preferences directory.
+    await this.assertNoSymlinkedDirectories(`browser profile "${paths.identity}"`, [
+      this.browserDirectory,
+      path.dirname(paths.profile),
+      paths.profile,
+      path.join(paths.profile, 'Default'),
+    ]);
     await mkdir(paths.profile, { recursive: true, mode: 0o700 });
     await chmod(this.browserDirectory, 0o700);
     await chmod(paths.profile, 0o700);

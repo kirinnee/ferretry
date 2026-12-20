@@ -132,7 +132,7 @@ export function buildBrowsers(
     kernel.config.file(manifest.data.config[0] as ConfigFileDef<BrowsersConfig>);
   const which = (name: string) => () => host.which(name);
   // Every long-lived child (Chrome, the private display, the VNC, the worker) ends with this daemon, however it dies.
-  const spawn = tiedSpawn(kernel.spawn, host.pid);
+  const spawn = tiedSpawn(kernel.spawn);
   // The sign-in window's and the private display's processes and time: kernel.spawn and the kernel clock.
   const processes = {
     spawn,
@@ -612,7 +612,7 @@ export function buildBrowsers(
       'reference.catalog:%browser': new BrowsersReferenceMenu(pages, kernel.redaction),
       // What a launch says about stealth: FY_BROWSER_STEALTH is 1 only while the machine switch is on in effect.
       'ferret.changed': async payload => {
-        if (keepsNoPages(payload)) await pages.releaseSession(payload.ferret);
+        if (keepsNoPages(payload)) await pages.endSession(payload.ferret);
       },
       'launch.parts': () => [{ id: 'browsers', item: browserLaunchPart(config) }],
     },

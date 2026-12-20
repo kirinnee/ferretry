@@ -16,15 +16,26 @@
  * process is reported only if it is still running after {@link GRACE_MS}; then it is sent SIGTERM, and
  * SIGKILL if it outlives that too.
  *
+ * A PROCESS IS A PID AND A START TIME. Every target is bound to the start time it had when it was found, and that is read
+ * again right before EACH signal (the SIGTERM, and the SIGKILL after the waits), so a pid that was reused while the sweep
+ * waited is never signalled (`process-identity.ts`). GAP (declared): between that read and the `kill` there is a window of
+ * microseconds; there is no `pidfd` in Node or Bun to close it.
+ *
  * AFTER A KILL (`--owner-gone`, only `leak-watch.ts` passes it) nothing is still being torn down and nobody reads a
- * verdict, so two weaker marks count too: a browser whose profile lies under the root (a daemon gives its Chrome an
- * environment of its own), and, where there is no `/proc`, a browser, tmux, Bun, Node or daemon whose command line names a file under it.
+ * verdict, so one weaker mark counts too: a process of THIS USER whose own argument is `--user-data-dir=<path>` with
+ * the path inside THIS root, compared as a whole path against the root exactly as written and as the file system
+ * resolves it (a daemon gives its Chrome an environment of its own, so `TMPDIR` is not on it). Never a name that merely
+ * contains the root's basename, never a program that was only handed a path, and only for a root that THIS user made as a
+ * real folder and still holds the owner record of (`ownedRoot`): the marker. What that cannot reach is a gap: where there is no `/proc`, a daemon or
+ * Bun child that does not run a browser is not found, and a tmux server is the tmux sweep's alone.
  *
  * Usage: `leak-sweep.ts [--fail-on-leak] [--owner-gone] [--exit-status <status>] <root>` — prints one line per process
  * it kills, exits 1 with `--fail-on-leak` when it killed any and the command itself had passed.
  */
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { basename } from 'node:path';
+import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
+import { basename, resolve, sep } from 'node:path';
+import { ownedRoot } from './leak-watch.ts';
+import { type Identified, signalIfSame, startOf, stillRuns } from './process-identity.ts';
 import { deathSignal } from './tmux-sweep.ts';
 
 /** How long a straggler may take to end on its own before it counts as leaked. */
@@ -33,8 +44,7 @@ const GRACE_MS = 5_000;
 const TERM_MS = 2_000;
 const POLL_MS = 100;
 
-export interface LeakedProcess {
-  readonly pid: number;
+export interface LeakedProcess extends Identified {
   readonly args: string;
 }
 
@@ -48,63 +58,109 @@ const read: Reader = path => {
   }
 };
 
-/** The processes whose environment names `root` as their TMPDIR, this process and its ancestors excepted. */
-export function processesUnder(root: string, ancestors: ReadonlySet<number>, readProc: Reader = read): LeakedProcess[] {
+/**
+ * The processes whose environment names `root` as their TMPDIR, this process and its ancestors excepted. Each is bound to
+ * the start time it had when its environment was read (read before and after, and a process that changed between is dropped).
+ */
+export function processesUnder(
+  root: string,
+  ancestors: ReadonlySet<number>,
+  readProc: Reader = read,
+  started: (pid: number) => string | undefined = startOf,
+): LeakedProcess[] {
   const marker = `TMPDIR=${root}`;
   const found: LeakedProcess[] = [];
   for (const entry of readdirSync('/proc')) {
     const pid = Number(entry);
     if (!Number.isInteger(pid) || ancestors.has(pid)) continue;
+    const before = started(pid);
+    if (before === undefined) continue;
     const environ = readProc(`/proc/${pid}/environ`);
     if (environ === undefined || !environ.split('\0').includes(marker)) continue;
     const args = (readProc(`/proc/${pid}/cmdline`) ?? '').split('\0').filter(Boolean).join(' ');
-    found.push({ pid, args: args === '' ? '(no command line)' : args });
+    if (started(pid) !== before) continue;
+    found.push({ pid, start: before, args: args === '' ? '(no command line)' : args });
   }
   return found;
 }
 
-/** A process as the weaker marks read it: its program's name, and its arguments. */
+/** A process as the weaker mark reads it: its owner, its program's name, and its arguments. */
 export interface CommandLine {
   readonly pid: number;
+  /** The user id it runs as, when the host says. */
+  readonly uid?: number;
   readonly program: string;
   readonly words: readonly string[];
 }
 
-/** What a run leaves behind where there is no `/proc`: never a shell, an editor or an agent that only mentions a path. */
-const LEFT_BEHIND = /chrom|^tmux|^bun$|^node$|^fyd/iu;
+const PROFILE_FLAG = '--user-data-dir=';
 
-/**
- * Whether a command line belongs to the run at `root`. `exact` words are the real argument list (Linux), where a browser
- * is known by the one argument that IS its profile: a shell whose script merely quotes such a path has it inside a
- * longer argument and is left alone. Elsewhere the words are a split line, so the program must be one a run starts.
- */
-export function namesRoot(line: CommandLine, root: string, exact: boolean): boolean {
-  // By the root's own name: macOS writes `/tmp` as `/private/tmp` in some of them.
-  const name = `/${basename(root)}/`;
-  return exact
-    ? line.words.some(word => word.startsWith('--user-data-dir=/') && !/\s/u.test(word) && word.includes(name))
-    : LEFT_BEHIND.test(line.program) && line.words.some(word => word.includes(name));
+/** `path` is `root` or inside it, as whole path segments and with `..` resolved: never a name that merely contains it. */
+const within = (path: string, root: string): boolean => {
+  const found = resolve(path);
+  return found === root || found.startsWith(root.endsWith(sep) ? root : `${root}${sep}`);
+};
+
+/** The root as written and as the file system resolves it (`/tmp` is `/private/tmp` on macOS): the only two names it has. */
+export function rootNames(root: string): readonly string[] {
+  const names = new Set([resolve(root)]);
+  try {
+    names.add(realpathSync(root));
+  } catch {
+    // Gone: the written name is all there is.
+  }
+  return [...names];
 }
 
-function commandLines(procfs: boolean): readonly CommandLine[] {
+/**
+ * Whether a command line belongs to the run at `root`: a process of `uid` (this user) with ONE argument that IS `--user-data-dir=<path>`
+ * where `path` lies inside the root, named in full as the root is written or as it resolves. A shell whose script merely
+ * quotes such a path has it inside a longer argument and is left alone, and so is a program that was only handed a path
+ * (a Node or Bun script reading a file under the run). Nothing here compares a basename.
+ */
+export function namesRoot(line: CommandLine, roots: readonly string[], uid: number | undefined): boolean {
+  if (uid !== undefined && line.uid !== uid) return false;
+  return line.words.some(word => {
+    if (!word.startsWith(PROFILE_FLAG)) return false;
+    const profile = word.slice(PROFILE_FLAG.length);
+    return profile.startsWith('/') && !/\s/u.test(profile) && roots.some(root => within(profile, root));
+  });
+}
+
+/** The user id a Linux process runs as: the first number of `Uid:` in its status. */
+const uidOf = (pid: number): number | undefined => {
+  const given = /^Uid:\s+(\d+)/mu.exec(read(`/proc/${pid}/status`) ?? '')?.[1];
+  return given === undefined ? undefined : Number(given);
+};
+
+function commandLines(procfs: boolean): readonly (CommandLine & { readonly start: string })[] {
   if (procfs)
     return readdirSync('/proc')
       .filter(entry => /^\d+$/u.test(entry))
-      .map(entry => {
+      .flatMap(entry => {
+        const pid = Number(entry);
+        const before = startOf(pid);
+        if (before === undefined) return [];
         const words = (read(`/proc/${entry}/cmdline`) ?? '').split('\0');
-        return { pid: Number(entry), program: basename(words[0] ?? ''), words };
+        const uid = uidOf(pid);
+        // The same process throughout: a pid reused between the reads is not a line of either.
+        return startOf(pid) === before
+          ? [{ pid, start: before, ...(uid === undefined ? {} : { uid }), program: basename(words[0] ?? ''), words }]
+          : [];
       });
   const ps = (...args: string[]) =>
     Bun.spawnSync(['/bin/ps', ...args], { stdout: 'pipe', stderr: 'ignore' }).stdout.toString();
-  // The names first, one per line; an argument may hold a line break, so each command line is asked for on its own.
-  return ps('-A', '-o', 'pid=,comm=')
+  // Only a command that CARRIES the flag is looked at, one at a time: an argument may hold a line break.
+  return ps('-A', '-o', 'pid=,uid=,comm=')
     .split('\n')
     .flatMap(row => {
-      const [, pid, program] = /^\s*(\d+)\s+(.*)$/u.exec(row) ?? [];
-      if (pid === undefined || program === undefined || !LEFT_BEHIND.test(basename(program))) return [];
-      return [
-        { pid: Number(pid), program: basename(program), words: ps('-ww', '-o', 'args=', '-p', pid).split(/\s+/u) },
-      ];
+      const [, pid, uid, program] = /^\s*(\d+)\s+(\d+)\s+(.*)$/u.exec(row) ?? [];
+      if (pid === undefined || uid === undefined || program === undefined) return [];
+      const words = ps('-ww', '-o', 'args=', '-p', pid).split(/\s+/u);
+      const start = words.some(word => word.startsWith(PROFILE_FLAG)) ? startOf(Number(pid)) : undefined;
+      return start === undefined
+        ? []
+        : [{ pid: Number(pid), uid: Number(uid), start, program: basename(program), words }];
     });
 }
 
@@ -122,27 +178,15 @@ function ancestorsOfSelf(readProc: Reader = read): Set<number> {
   return seen;
 }
 
-const alive = (pid: number) => {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
+/** Waits until none of `targets` runs any more AS THE PROCESS IT WAS FOUND AS, or `withinMs` passes. */
+const settle = async (targets: readonly Identified[], withinMs: number) => {
+  for (let waited = 0; waited < withinMs && targets.some(each => stillRuns(each)); waited += POLL_MS)
+    await Bun.sleep(POLL_MS);
 };
 
-const settle = async (pids: readonly number[], withinMs: number) => {
-  for (let waited = 0; waited < withinMs && pids.some(alive); waited += POLL_MS) await Bun.sleep(POLL_MS);
-};
-
-const signal = (pids: readonly number[], name: 'SIGTERM' | 'SIGKILL') => {
-  for (const pid of pids.filter(alive)) {
-    try {
-      process.kill(pid, name);
-    } catch {
-      // Gone between the check and the signal: what was wanted.
-    }
-  }
+/** Signals each target that is still the process it was found as, read again right before its own signal. */
+const signal = (targets: readonly Identified[], name: 'SIGTERM' | 'SIGKILL') => {
+  for (const target of targets) signalIfSame(target, name);
 };
 
 async function main(args: readonly string[]): Promise<number> {
@@ -172,25 +216,28 @@ async function main(args: readonly string[]): Promise<number> {
     console.error(`⏭️  process leak sweep skipped: no /proc on ${process.platform} (tmux-sweep.ts still ran)`);
     return 0;
   }
+  // The fallback signals by command line, so it needs the root to be provably this user's run root, not just a matching name.
+  if (ownerGone && !ownedRoot(root)) {
+    console.error(`❌ ${root} is not a folder this user made with an owner record of its own — nothing was killed`);
+    return 2;
+  }
   const ancestors = ancestorsOfSelf();
   const marked = procfs ? processesUnder(root, ancestors) : [];
-  const named = ownerGone
+  const names = rootNames(root);
+  const me = process.getuid?.();
+  const named: LeakedProcess[] = ownerGone
     ? commandLines(procfs)
-        .filter(line => !ancestors.has(line.pid) && namesRoot(line, root, procfs))
-        .map(line => ({ pid: line.pid, args: line.words.join(' ') }))
+        .filter(line => !ancestors.has(line.pid) && namesRoot(line, names, me))
+        .map(line => ({ pid: line.pid, start: line.start, args: line.words.join(' ') }))
     : [];
   let leaked = [...marked, ...named.filter(row => !marked.some(each => each.pid === row.pid))];
   if (leaked.length === 0) return 0;
-  await settle(
-    leaked.map(row => row.pid),
-    GRACE_MS,
-  );
-  leaked = leaked.filter(row => alive(row.pid));
+  await settle(leaked, GRACE_MS);
+  leaked = leaked.filter(row => stillRuns(row));
   if (leaked.length === 0) return 0;
-  const pids = leaked.map(row => row.pid);
-  signal(pids, 'SIGTERM');
-  await settle(pids, TERM_MS);
-  signal(pids, 'SIGKILL');
+  signal(leaked, 'SIGTERM');
+  await settle(leaked, TERM_MS);
+  signal(leaked, 'SIGKILL');
   for (const row of leaked) console.error(`🧹 killed leaked process ${String(row.pid)}: ${row.args.slice(0, 300)}`);
   const died = exitStatus === undefined ? undefined : deathSignal(exitStatus);
   if (died !== undefined) {

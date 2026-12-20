@@ -832,8 +832,6 @@ export default definePlugin({
       'fyd-browser-worker-linux-arm64',
       'fyd-browser-worker-linux-x64-baseline',
       'kill',
-      /** Starts Chrome, the private display, the VNC and the worker with the watcher that ends them when the daemon is gone (`daemon/worker/tied-command.ts`). */
-      'sh',
       /** The operating system's opener for one web address (`daemon/open-url`): one argv element, never a shell. */
       'open',
       'xdg-open',

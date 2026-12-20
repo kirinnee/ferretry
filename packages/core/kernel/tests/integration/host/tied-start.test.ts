@@ -1,15 +1,16 @@
 /**
- * The promise `tiedSpawn` makes, over REAL processes: a program it starts ends when the process that started it is
- * killed with no chance to clean up, and the watcher it needs never outlives the program. Stand-ins only, never a
+ * The promise `SpawnOptions.tied` makes, over REAL processes: a program started tied ends when the process that started
+ * it is killed with no chance to clean up, and the watcher it needs never outlives the program. Stand-ins only, never a
  * Chrome, and every process here is signalled by the pid this file was told.
  */
 import { afterEach, describe, it } from 'bun:test';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { ChildHandle, SpawnOptions } from '@ferretry/kernel/contract';
 import should from 'should';
-import { tiedSpawn } from '../../../daemon/worker/tied-command.ts';
+import { bunSpawn } from '../../../host/adapters/process.ts';
+import { restrictSpawn } from '../../../host/permissions.ts';
+import { startTied } from '../../../host/tied-start.ts';
 
 const OWNER = join(import.meta.dir, 'fixtures/tied-owner.ts');
 const roots: string[] = [];
@@ -36,55 +37,37 @@ const until = async (what: () => boolean, withinMs: number): Promise<boolean> =>
   return what();
 };
 
+/** The number a file holds, or 0 while it is not there yet. */
+const numberIn = (file: string): number => {
+  try {
+    return Number(readFileSync(file, 'utf8').trim()) || 0;
+  } catch {
+    return 0;
+  }
+};
+
 /** Whether the watcher of `pid` runs: the one shell whose arguments are `tied-watch <pid> …`. */
 const watched = (pid: number): boolean =>
   Bun.spawnSync(['ps', '-A', '-ww', '-o', 'args=']).stdout.toString().includes(`tied-watch ${pid} `);
 
-const realSpawn = {
-  run: async () => {
-    throw new Error('not used');
-  },
-  start: (program: string, args: readonly string[], options?: SpawnOptions): ChildHandle => {
-    const child = Bun.spawn([program, ...args], {
-      env: { ...process.env, ...(options?.env as Record<string, string> | undefined) },
-      stdin: 'pipe',
-      stdout: 'pipe',
-      stderr: 'pipe',
-    });
-    pids.push(child.pid);
-    return {
-      pid: child.pid,
-      pipes: [],
-      closePipes: () => undefined,
-      stdout: child.stdout,
-      stderr: child.stderr,
-      write: () => undefined,
-      kill: signal => child.kill(signal as NodeJS.Signals),
-      exited: child.exited,
-    };
-  },
-};
+const env = process.env as Record<string, string>;
 
 /** A process that starts `sh -c <program>` tied to itself, and the program's pid. */
 async function owner(program: string): Promise<{ readonly owner: number; readonly child: number }> {
   const root = mkdtempSync(join(tmpdir(), 'tied-'));
   roots.push(root);
   const file = join(root, 'pid');
-  const started = Bun.spawn([process.execPath, OWNER, file, program], { stdout: 'ignore', stderr: 'inherit' });
+  const started = Bun.spawn([process.execPath, OWNER, file, 'sh', '-c', program], {
+    stdout: 'ignore',
+    stderr: 'inherit',
+  });
   pids.push(started.pid);
-  const read = (): number => {
-    try {
-      return Number(readFileSync(file, 'utf8'));
-    } catch {
-      return 0;
-    }
-  };
-  should(await until(() => read() > 0, 10_000)).be.true();
-  pids.push(read());
-  return { owner: started.pid, child: read() };
+  should(await until(() => numberIn(file) > 0, 10_000)).be.true();
+  pids.push(numberIn(file));
+  return { owner: started.pid, child: numberIn(file) };
 }
 
-describe('a child tied to the process that started it', () => {
+describe('a child started tied to the process that started it', () => {
   afterEach(() => {
     for (const pid of pids.splice(0)) {
       try {
@@ -112,7 +95,9 @@ describe('a child tied to the process that started it', () => {
   }, 40_000);
 
   it('should keep the program’s own pid, output and exit code, and run on while its owner lives', async () => {
-    const child = tiedSpawn(realSpawn, process.pid).start('sh', ['-c', 'echo "$$ $1"; sleep 5; exit 7', 'x', 'a b']);
+    const spawn = restrictSpawn('tied-test', ['sh'], bunSpawn(env));
+    const child = spawn.start('sh', ['-c', 'echo "$$ $1"; sleep 5; exit 7', 'x', 'a b'], { tied: true });
+    pids.push(child.pid);
     const began = Date.now();
     const said = await new Response(child.stdout).text();
     should(said.trim()).equal(`${child.pid} a b`);
@@ -123,9 +108,32 @@ describe('a child tied to the process that started it', () => {
   }, 40_000);
 
   it('should not start a program for an owner that is already gone', async () => {
-    const child = tiedSpawn(realSpawn, 999_999_999).start('sh', ['-c', 'echo started']);
+    const child = startTied(bunSpawn(env), 'sh', ['-c', 'echo started'], {}, 999_999_999);
     should(await new Response(child.stdout).text()).equal('');
     should(await child.exited).equal(125);
     should(await new Response(child.stderr).text()).match(/is gone; it was not started/u);
   }, 20_000);
+
+  it('should let a supervisor finish its own escalation: the program it supervises is killed too, and nothing is left', async () => {
+    const timeout = Bun.which('timeout');
+    if (timeout === null)
+      throw new Error('❌ no `timeout` on this host; GNU coreutils are the supervisor Browsers uses');
+    const root = mkdtempSync(join(tmpdir(), 'tied-'));
+    roots.push(root);
+    const file = join(root, 'pid');
+    // The supervised program ignores TERM, as an x11vnc that has hung would: only the supervisor's KILL ends it.
+    const supervised = `trap '' TERM; echo $$ > ${file}.inner; while :; do sleep 1; done`;
+    const started = Bun.spawn(
+      [process.execPath, OWNER, file, timeout, '--signal=TERM', '--kill-after=3', '300', 'sh', '-c', supervised],
+      { stdout: 'ignore', stderr: 'inherit' },
+    );
+    pids.push(started.pid);
+    should(await until(() => numberIn(`${file}.inner`) > 0, 10_000)).be.true();
+    const inner = numberIn(`${file}.inner`);
+    pids.push(inner);
+
+    process.kill(started.pid, 'SIGKILL');
+
+    should(await until(() => !alive(inner), 20_000)).be.true();
+  }, 60_000);
 });

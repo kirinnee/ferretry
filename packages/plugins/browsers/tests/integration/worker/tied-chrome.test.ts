@@ -1,6 +1,6 @@
 /**
  * A REAL Chrome, whole tree included, ends when the process that started it is killed with SIGKILL. The stand-ins of
- * `tied-command.test.ts` cannot say that Chrome's own children (zygotes, renderers, GPU, crash handler) go with it.
+ * `tied-start.test.ts` (the kernel's) cannot say that Chrome's own children (zygotes, renderers, GPU, crash handler) go with it.
  */
 import { afterEach, describe, it } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -39,7 +39,7 @@ describe('a real Chrome tied to the process that started it', () => {
     root = mkdtempSync(join(tmpdir(), 'tc-'));
     const profile = join(root, 'chrome-data');
     const flags = `--headless=new --no-first-run --no-sandbox --remote-debugging-port=0 --user-data-dir=${profile}`;
-    const owner = Bun.spawn([process.execPath, OWNER, join(root, 'pid'), `exec ${chrome} ${flags} about:blank`], {
+    const owner = Bun.spawn([process.execPath, OWNER, join(root, 'pid'), chrome, ...flags.split(' '), 'about:blank'], {
       stdout: 'ignore',
       stderr: 'inherit',
     });
