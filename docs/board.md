@@ -1445,6 +1445,23 @@ PR, and every ten minutes otherwise, and after `gh` is missing or signed out. Ev
 and reconciles the task against it, PRs that can no longer change included, so a lane set that gains a lane (the
 boot migrations) moves its tasks on the first tick after boot, with no call to GitHub.
 
+A tick that writes many tasks costs by what it writes, not by the size of the board: each write judges its task by its neighbourhood (the
+task, its parents, children and dependencies; never the whole open board), and the clash queue is settled ONCE per tick instead of once per
+write, which read the whole open board once per task. The GitHub reads come first; the writes then run as ONE critical section
+(`BoardService.githubBatch`: the board's dependency section, which every queue-dependent write takes), so no other write can be admitted
+between the first cache write and the settle that stores its waits. A Work stage move into a stage that needs every wait cleared
+(`work`, `built`, `proven`, `done`) takes the same section and, when a write there left the queue owed (the service's `pending` flag: a cache
+write that moved what the queue judges, a settle that failed), settles FIRST and is refused `blocked-by` if the queue holds it back. The
+ORDER keeps every wait a stored row before a stage move reads it: every changed task is written CACHE-ONLY first (it caches what GitHub said
+and never moves a stage or runs a build check), the queue is settled ONCE and only when a write moved what it judges or a settle is owed (a
+tick that moved nothing there reads the open board no more, a blocked build included), and only after a settle that SUCCEEDED does the watcher
+ask the tasks that may build (a make task at work whose PRs are all merged and green), each on the live row its cache write answered. A build
+that moves the queue settles it before the next is asked. A settle that fails runs no build check that tick and is owed: the next tick settles
+again, whether or not it writes. Known cost: a build that moves the queue settles the whole board (a unit-scoped settle is a later perf item). A query asks about at most 50
+PRs of a repository and a tick polls at most 8 repositories, so a tick POLLS at most 400 PRs; that is a query window, not a write cap (several
+tasks may link one PR, and a cached lane move or a build writes without a poll). The perf rigs (`tests/perf/github`) answer only the PRs a query
+names, as GitHub does.
+
 ## The `work` block: a task's stage, and the lane that follows it
 
 A task may carry one optional `work` block (Work 5.0). It holds the facts the task model decides: `kind`

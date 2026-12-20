@@ -98,7 +98,7 @@ import type {
   FerretParents,
 } from './ports.ts';
 import { githubUpdated } from '../work/github-moves.ts';
-import type { PrUpdate, PrUpdateOutcome } from './pr-cache.ts';
+import type { PrBatch, PrUpdate, PrUpdateOutcome } from './pr-cache.ts';
 import { countsOf, inScope, pageOf, passesFilters } from './query.ts';
 import { returnTask, returnLead } from './return-to-lead.ts';
 import { doneLane, doneMove, doneNote } from './signal-done.ts';
@@ -289,6 +289,8 @@ export const requireValidTask = (task: Task): Task => {
 export class BoardService {
   private readonly outbox: BoardOutbox;
   private readonly reads: BoardReads;
+  /** A write inside the dependency section left the clash queue to a settle that has not succeeded yet: the next queue-dependent admission settles FIRST ({@link settlePending}). */
+  private pending = false;
 
   constructor(private readonly ports: BoardServiceDependencies) {
     this.outbox = new BoardOutbox(ports, projects => this.laneSetsOf(projects));
@@ -337,6 +339,7 @@ export class BoardService {
       }
     }
     // THE one place the clash queue's invariant is triggered: from what this write changed, whichever path made it.
+    if (changed && inSection) this.pending = true;
     if (changed && !inSection) await this.settleAfterWrite();
     return result;
   }
@@ -344,6 +347,11 @@ export class BoardService {
   /** Settles the whole board's clash queue, one at a time board-wide (a write that moved what the queue judges; an archive). */
   async settleAfterWrite(): Promise<void> {
     await this.ports.serial.run(DEPENDENCY_SECTION, async () => await this.settleBoard());
+  }
+
+  /** Settles the queue inside the dependency section when a write there left it owed: a queue-dependent admission asks this first and is refused if it fails. */
+  async settlePending(): Promise<void> {
+    if (this.pending) await this.settleBoard();
   }
 
   /** The clash settler (`clash-settler.ts`) on this service's ports; call it inside the dependency section. */
@@ -369,6 +377,7 @@ export class BoardService {
         ),
       written: async task => await this.afterWrite({ kind: 'daemon' }, task, [task.projectId]),
     });
+    this.pending = false;
   }
 
   // -------------------------------------------------------------------------------------------------
@@ -967,6 +976,34 @@ export class BoardService {
    * send, because who hears them is not the board's to decide.
    */
   async recordPullRequests(id: TaskId, update: PrUpdate, seen?: number): Promise<PrUpdateOutcome> {
+    return await this.recordWithin(id, update, seen, false, false);
+  }
+
+  /**
+   * The watcher's batch: its PR-cache writes, the ONE clash settle and the build checks run as ONE critical section, the dependency
+   * section every other queue-dependent write takes (a Work stage move that waits on the queue, a claim, a dependency), so nothing is
+   * admitted on waits the queue has not stored yet. The GitHub reads happen before it starts.
+   */
+  async githubBatch<T>(work: (batch: PrBatch) => Promise<T>): Promise<T> {
+    return await this.ports.serial.run(
+      DEPENDENCY_SECTION,
+      async () =>
+        await work({
+          recordPullRequests: async (id, update, seen, cacheOnly) =>
+            await this.recordWithin(id, update, seen, cacheOnly, true),
+          settle: async () => await this.settleBoard(),
+        }),
+    );
+  }
+
+  /** One task's update. `inSection`: the caller holds the dependency section and settles the queue itself. `cacheOnly`: no stage move, no build check. */
+  private async recordWithin(
+    id: TaskId,
+    update: PrUpdate,
+    seen: number | undefined,
+    cacheOnly: boolean,
+    inSection: boolean,
+  ): Promise<PrUpdateOutcome> {
     const caller: BoardCaller = { kind: 'daemon' };
     // Named by the edge: the update built from the task as read (`seen` = its revision), applied twice, is one write.
     // archived: skip — a Work task's stage change waits for the unarchive (the typed skip; a later poll tries again). A card without Work still
@@ -979,12 +1016,14 @@ export class BoardService {
       async current => {
         const boardTask = this.requireCard(current, id);
         if (boardTask.work !== undefined) await refuseArchived(this.ports.archived, boardTask.projectId);
-        const context = await this.context(boardTask, caller);
-        const applied = await githubUpdated(boardTask, update, context, this.ports);
+        const context = await this.context(boardTask, caller, undefined, [], false);
+        const applied = await githubUpdated(boardTask, update, context, this.ports, cacheOnly);
         const task = applied.task === null ? null : requireValidTask(applied.task);
-        return { task, result: { ...applied, task } };
+        const queue = task !== null && queueMoved(boardTask, task);
+        return { task, result: { ...applied, task, ...(queue ? { queueMoved: true as const } : {}) } };
       },
       'skip',
+      inSection,
     );
     if (outcome.task !== null) await this.afterWrite(caller, outcome.task, [outcome.task.projectId]);
     return outcome;
@@ -1602,14 +1641,15 @@ export class BoardService {
     ifReplayed: T,
     decide: (current: Task | undefined) => Promise<BoardWrite<T>>,
     archived: DaemonArchived,
+    inSection = false,
   ): Promise<T> {
     // 'refuse': the write is turned away. 'maintain': it lands. 'skip': it lands, but a refusal `decide` raises is the typed skip, answered `ifReplayed`.
     const options: WriteOptions = { archived: archived === 'refuse' ? 'refuse' : 'maintain' };
     const attempt = async (): Promise<T> => {
-      if (key === undefined) return await this.write(id, decide, undefined, options);
+      if (key === undefined) return await this.write(id, decide, undefined, options, inSection);
       let replayed = false;
       const stamp = daemonStamp(key, asked, () => (replayed = true));
-      const result = await this.write(id, decide, stamp, options);
+      const result = await this.write(id, decide, stamp, options, inSection);
       return replayed ? ifReplayed : result;
     };
     return archived === 'skip' ? await skipArchived(attempt, ifReplayed) : await attempt();
