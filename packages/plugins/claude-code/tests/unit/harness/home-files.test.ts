@@ -4,6 +4,7 @@ import type { RootHandle } from '@ferretry/kernel/contract';
 import { MAX_HOME_DOCUMENT_BYTES } from '../../../daemon/lib/harness/claude-json.ts';
 import { fenced, requirePrivateChain, writeHomeFiles } from '../../../daemon/lib/harness/home-files.ts';
 import { HOME_FILES } from '../../../daemon/lib/harness/launch.ts';
+import { SEND_NOW_KEYBINDINGS } from '../../../daemon/lib/harness/send-now.ts';
 
 const spec = { ferret: 'f1', folder: '/work', instructions: [], parts: [] } as unknown as LaunchSpec;
 const inputs = { permissionMode: 'auto' as const, settings: new Map(), hooks: new Map() };
@@ -26,12 +27,25 @@ const write = async (home: RootHandle) =>
   await writeHomeFiles(home, { spec, inputs, version: '2.1.300', fyCommand: 'fy' });
 
 describe("the files of a Claude ferret's home", () => {
-  test('writes the five documents into a fresh home, in order, and says which', async () => {
+  test('writes the six documents into a fresh home, in order, and says which', async () => {
     const { home, written } = homeWith();
     const files = await write(home);
-    const names = [HOME_FILES.memory, HOME_FILES.settings, HOME_FILES.overlay, HOME_FILES.claudeJson, HOME_FILES.mcp];
+    const names = [
+      HOME_FILES.memory,
+      HOME_FILES.settings,
+      HOME_FILES.overlay,
+      HOME_FILES.claudeJson,
+      HOME_FILES.mcp,
+      HOME_FILES.keybindings,
+    ];
     expect([...written.keys()]).toEqual(names);
     expect(files.map(String)).toEqual(names.map(name => `/home/f1/${name}`));
+  });
+
+  test('pins the send-now chord in keybindings.json, rewritten whole on every launch (never merged)', async () => {
+    const { home, written } = homeWith({ kind: 'file', size: 12, text: '{"bindings":[]}' });
+    await write(home);
+    expect(written.get(HOME_FILES.keybindings)).toBe(SEND_NOW_KEYBINDINGS);
   });
 
   test('something that is not a file at the name of .claude.json is treated as none', async () => {

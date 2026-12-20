@@ -319,6 +319,27 @@ describe('SendPathDeliveryView', () => {
     should(await view.view(ID)).deepEqual({ target, pane, launching: true });
   });
 
+  it('should say the pane sends now when the harness does, and never ask a terminal that cannot', async () => {
+    const sends = new SendPathDeliveryView(
+      { read: async () => target },
+      { observe: async () => pane, sendsNow: async () => true },
+      { launching: () => false },
+    );
+    const throws = new SendPathDeliveryView(
+      { read: async () => target },
+      {
+        observe: async () => pane,
+        sendsNow: async () => {
+          throw new Error('no seam');
+        },
+      },
+      { launching: () => false },
+    );
+
+    should(await sends.view(ID)).deepEqual({ target, pane, launching: false, sendsNow: true });
+    should(await throws.view(ID)).deepEqual({ target, pane, launching: false });
+  });
+
   it('should refuse a session with no record', async () => {
     const view = new SendPathDeliveryView(
       { read: async () => undefined },

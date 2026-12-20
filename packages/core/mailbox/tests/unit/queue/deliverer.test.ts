@@ -63,6 +63,8 @@ class World {
   target: SendTarget = { id: ID, status: 'running', mode: 'auto', turn: 4, harness: 'claude' };
   pane: SendPaneObservation | 'unreadable' = pane();
   launching = false;
+  /** Whether the harness takes a message with its send-now chord (Claude Code), as the view says. */
+  sendsNow = false;
   /** What each hand-over answers, in order; then `landed`. */
   readonly answers: Array<HandOver | Error> = [];
   nowMs = T0;
@@ -100,7 +102,12 @@ class World {
         scheduler: { schedule: (_id, delayMs) => void this.scheduled.push(delayMs), cancelAll: () => undefined },
         view: async (): Promise<DeliveryView> => {
           if (this.pane === 'unreadable') throw new Error('capture failed');
-          return { target: this.target, pane: this.pane, launching: this.launching };
+          return {
+            target: this.target,
+            pane: this.pane,
+            launching: this.launching,
+            ...(this.sendsNow ? { sendsNow: true } : {}),
+          };
         },
         transport: {
           handOver: async (_id: SessionId, delivery: QueueDelivery) => {
@@ -1174,5 +1181,94 @@ describe('lanes, the compacting wait and the 1 s look', () => {
     await world.deliverer.enqueued(ID);
 
     should(world.log.filter(event => event.kind === 'promoted')).be.empty();
+  });
+});
+
+describe('a flurry to a Claude pane that sends now', () => {
+  const blocker = (id: string, ms: number): QueuedMessage => {
+    const at = new Date(T0 + ms).toISOString() as Instant;
+    return { ...message(id, 'agent', 0), enqueuedAt: at, stateAt: at, label: 'blocker' };
+  };
+  const world = (...messages: QueuedMessage[]): World => {
+    const built = new World(...messages);
+    built.sendsNow = true;
+    return built;
+  };
+
+  it('holds the first message for the window and looks again exactly when it ends, typing nothing', async () => {
+    const w = world(blocker('a', 0));
+    w.nowMs = T0 + 200;
+
+    await w.deliverer.enqueued(ID);
+
+    should(w.handed).be.empty();
+    should(w.state('a')).containEql({ state: 'queued' });
+    should(w.state('a')).not.have.property('waitReason');
+    should(w.scheduled.at(-1)).equal(1_300);
+  });
+
+  it('hands a five-message burst over as ONE turn, and every message gets its own delivered tick', async () => {
+    const w = world(...['a', 'b', 'c', 'd', 'e'].map((id, index) => blocker(id, index * 200)));
+    w.nowMs = T0 + 900;
+    await w.deliverer.look(ID);
+    should(w.handed).be.empty();
+
+    w.nowMs = T0 + 1_500;
+    await w.deliverer.look(ID);
+
+    should(w.handed).eql(['a']);
+    should(w.deliveries[0]?.delivery.members.map(entry => entry.id)).eql(['a', 'b', 'c', 'd', 'e']);
+    should(w.queue.map(entry => [entry.id, entry.state, entry.deliveredAs])).eql([
+      ['a', 'delivered', 'a'],
+      ['b', 'delivered', 'a'],
+      ['c', 'delivered', 'a'],
+      ['d', 'delivered', 'a'],
+      ['e', 'delivered', 'a'],
+    ]);
+  });
+
+  it('takes a message that arrives while one is typing into the NEXT turn, never a second send of the first', async () => {
+    const w = world(blocker('a', 0));
+    w.nowMs = T0 + 1_500;
+    w.answers.push({ kind: 'unproven' });
+    await w.deliverer.look(ID);
+    should(w.handed).eql(['a']);
+
+    const late = blocker('late', 1_600);
+    w.log.push({ v: 1, kind: 'enqueued', at: late.enqueuedAt, message: late });
+    w.nowMs = T0 + 1_700;
+    await w.deliverer.enqueued(ID);
+    should(w.handed).eql(['a']);
+
+    w.fates.set('a', 'delivered');
+    w.nowMs = T0 + 1_800;
+    await w.deliverer.look(ID);
+    should(w.handed).eql(['a']);
+    should(w.state('late')?.state).equal('queued');
+
+    w.nowMs = T0 + 1_600 + 1_500;
+    await w.deliverer.look(ID);
+    should(w.handed).eql(['a', 'late']);
+    should(w.deliveries[1]?.delivery.members.map(entry => entry.id)).eql(['late']);
+  });
+
+  it('delivers at once, with no window, to an idle prompt: the plain submit is unchanged', async () => {
+    const w = world(blocker('a', 0));
+    w.pane = pane({ promptReady: true, activeWork: false });
+    w.nowMs = T0 + 100;
+
+    await w.deliverer.enqueued(ID);
+
+    should(w.handed).eql(['a']);
+  });
+
+  it('delivers at once to a harness that cannot send now', async () => {
+    const w = world(blocker('a', 0));
+    w.sendsNow = false;
+    w.nowMs = T0 + 100;
+
+    await w.deliverer.enqueued(ID);
+
+    should(w.handed).eql(['a']);
   });
 });

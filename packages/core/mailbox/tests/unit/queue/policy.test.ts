@@ -320,3 +320,110 @@ describe('lanes decide delivery', () => {
     should(LANE_ORDER).eql(['owner', 'urgent', 'ferretry', 'action', 'fyi']);
   });
 });
+
+describe('a flurry to a pane that sends now (Claude Code: C-x C-s interrupts the running turn)', () => {
+  const TARGET: SendTarget = {
+    id: parseSessionId('session-1'),
+    status: 'running',
+    mode: 'auto',
+    turn: 1,
+    harness: 'claude',
+  };
+  const BUSY = { alive: true, dead: false, promptReady: false, activeWork: true } as const;
+  const IDLE = { alive: true, dead: false, promptReady: true, activeWork: false } as const;
+  const WINDOW = defaultQueueCoalesceSettings.sendNowWindowMs;
+  /** Milliseconds past 13:00:00, so a window of 1.5 s can be told apart from a second. */
+  const atMs = (ms: number): Instant => new Date(Date.UTC(2026, 9, 30, 13, 0, 0, ms)).toISOString() as Instant;
+  const blocker = (id: string, ms: number): QueuedMessage => ({
+    ...message(id, 'agent', 0),
+    enqueuedAt: atMs(ms),
+    stateAt: atMs(ms),
+    label: 'blocker',
+  });
+  const plan = (
+    messages: readonly QueuedMessage[],
+    nowMs: number,
+    view: { pane?: typeof BUSY | typeof IDLE; sendsNow?: boolean; target?: Partial<SendTarget> } = {},
+    settings: Partial<QueueCoalesceSettings> = {},
+  ) =>
+    planDelivery(
+      messages,
+      { target: { ...TARGET, ...view.target }, pane: view.pane ?? BUSY, sendsNow: view.sendsNow ?? true },
+      atMs(nowMs),
+      { ...defaultQueueCoalesceSettings, ...settings },
+    );
+  const ids = (result: ReturnType<typeof plan>): string[] =>
+    result?.kind === 'batch'
+      ? result.members.map(entry => entry.id)
+      : result?.kind === 'single'
+        ? [result.message.id]
+        : [];
+
+  it('names a window of 1.5 s by default', () => {
+    should(WINDOW).equal(1_500);
+  });
+
+  it('holds the first due message for the window, and names when it ends', () => {
+    const queue = [blocker('a', 1_000)];
+
+    should(plan(queue, 1_200)).eql({ kind: 'hold', until: atMs(1_000 + WINDOW) });
+    should(plan(queue, 1_000 + WINDOW - 1)).have.property('kind', 'hold');
+  });
+
+  it('sends a five-message burst as ONE combined turn, oldest first, once the window ends', () => {
+    const queue = ['a', 'b', 'c', 'd', 'e'].map((id, index) => blocker(id, 1_000 + index * 200));
+
+    should(plan(queue, 1_900)).have.property('kind', 'hold');
+    const sent = plan(queue, 1_000 + WINDOW);
+    should(sent).have.property('kind', 'batch');
+    should(ids(sent)).eql(['a', 'b', 'c', 'd', 'e']);
+  });
+
+  it('starts a new window for a message that arrives after the flush', () => {
+    should(plan([blocker('late', 5_000)], 5_100)).eql({ kind: 'hold', until: atMs(5_000 + WINDOW) });
+    should(ids(plan([blocker('late', 5_000)], 5_000 + WINDOW))).eql(['late']);
+  });
+
+  it('counts the window from the first DUE message, not from an FYI that rides along', () => {
+    const fyi: QueuedMessage = {
+      ...message('f', 'agent', 0),
+      enqueuedAt: atMs(0),
+      label: 'fyi',
+      holdUntil: atMs(600_000),
+    };
+    const queue = [fyi, blocker('b', 10_000)];
+
+    should(plan(queue, 10_100)).eql({ kind: 'hold', until: atMs(10_000 + WINDOW) });
+    should(ids(plan(queue, 10_000 + WINDOW))).eql(['f', 'b']);
+  });
+
+  it('does not hold at an idle prompt: that send is a plain submit, as before', () => {
+    should(ids(plan([blocker('a', 1_000)], 1_100, { pane: IDLE }))).eql(['a']);
+  });
+
+  it('does not hold for a harness that cannot send now', () => {
+    should(ids(plan([blocker('a', 1_000)], 1_100, { sendsNow: false }))).eql(['a']);
+  });
+
+  it('does not hold when the view says nothing about the pane or the harness', () => {
+    const queue = [blocker('a', 1_000)];
+
+    should(ids(planDelivery(queue, { target: TARGET }, atMs(1_100), defaultQueueCoalesceSettings))).eql(['a']);
+  });
+
+  it('never holds the owner’s own message, which goes alone and at once', () => {
+    const queue = [blocker('a', 1_000), { ...message('owner', 'human', 0), enqueuedAt: atMs(1_050) }];
+
+    should(plan(queue, 1_100)).eql({ kind: 'single', message: queue[1] });
+  });
+
+  it('never holds a daemon notice, nor a message to a stopped session', () => {
+    should(ids(plan([message('warden', 'daemon', 0)], 100))).eql(['warden']);
+    should(ids(plan([blocker('a', 1_000)], 1_100, { target: { status: 'stopped' } }))).eql(['a']);
+  });
+
+  it('holds nothing with the kill switch off, or a window of 0', () => {
+    should(ids(plan([blocker('a', 1_000)], 1_100, {}, { coalesce: false }))).eql(['a']);
+    should(ids(plan([blocker('a', 1_000)], 1_100, {}, { sendNowWindowMs: 0 }))).eql(['a']);
+  });
+});
