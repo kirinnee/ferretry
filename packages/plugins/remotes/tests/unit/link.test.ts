@@ -5,7 +5,14 @@ import { HELLO_DEADLINE_MS, LANES, LINK_CLOSES, REMOTES_PROTOCOL } from '../../c
 import { WorkerLink } from '../../daemon/lib/link.ts';
 import { WorkerRegistry } from '../../daemon/lib/registry.ts';
 
-const log: Log = { debug() {}, info() {}, warn() {}, error() {}, child: () => log };
+const warned: { message: string; fields: unknown }[] = [];
+const log: Log = {
+  debug() {},
+  info() {},
+  warn: (message, fields) => void warned.push({ message, fields }),
+  error() {},
+  child: () => log,
+};
 
 function world(options: { readonly max?: number; readonly sendAnswer?: () => number | undefined } = {}) {
   const sent: (string | Uint8Array)[] = [];
@@ -46,6 +53,17 @@ describe('a worker link', () => {
       { id: 'fy_device_w1', name: 'rig', capabilities: ['browser', 'proxy'], linkedAt: '2026-12-19T09:00:00.000Z' },
     ]);
     expect(w.closed).toEqual([]);
+  });
+
+  test('a count past the bound is capped, the welcome carries one sentence and the daemon logs it', async () => {
+    warned.length = 0;
+    const w = world();
+    await w.link.open();
+    w.link.fromClient(w.hello({ capabilities: ['android'], counts: { android: 100 } }));
+    const note = 'This worker said 100 for android; Ferretry lists at most 64, so it shows 64.';
+    expect(w.texts()).toEqual([{ t: 'welcome', protocol: REMOTES_PROTOCOL, worker: 'fy_device_w1', notes: [note] }]);
+    expect(w.registry.list()[0]?.counts).toEqual({ android: 64 });
+    expect(warned).toEqual([{ message: 'a worker hello was clipped', fields: { worker: 'fy_device_w1', note } }]);
   });
 
   test('an unknown capability is refused with its sentence, the link closes 4400 and nothing is listed', async () => {

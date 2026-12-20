@@ -19,6 +19,7 @@
  * the shell's heartbeat. None is a CPU or memory quota.
  */
 import { useEffect, useRef } from 'react';
+import type { FrameView } from '../plugin-kit/frame-view.ts';
 import type { DaemonWall, FrameHandlers } from './wall.ts';
 import {
   type Described,
@@ -38,8 +39,7 @@ export interface PluginFrameProps {
   /** The half's code: one built file, fetched by the app and checked against the daemon's signed hash. */
   readonly source: string;
   readonly mode: 'describe' | 'mount';
-  readonly panel?: string;
-  readonly subject?: string;
+  readonly view?: FrameView;
   readonly paint: FramePaint;
   readonly title: string;
   /** The content height the half last reported, clamped by the owner of the frame. */
@@ -75,14 +75,18 @@ export function PluginFrame(props: PluginFrameProps) {
     painted.current = paintKey;
     portRef.current?.postMessage({ kind: 'paint', paint: latest.current.paint } satisfies ToFrame);
   }, [paintKey]);
-  const subjectSent = useRef(props.subject);
+  const viewKey = props.view === undefined ? '' : JSON.stringify(props.view);
+  const sentView = useRef(viewKey);
   useEffect(() => {
-    if (subjectSent.current === props.subject) return;
-    subjectSent.current = props.subject;
-    portRef.current?.postMessage({ kind: 'subject', subject: props.subject } satisfies ToFrame);
-  }, [props.subject]);
+    if (sentView.current === viewKey) return;
+    sentView.current = viewKey;
+    if (latest.current.view !== undefined)
+      portRef.current?.postMessage({ kind: 'view', view: latest.current.view } satisfies ToFrame);
+  }, [viewKey]);
 
-  const { wall, pluginId, source, mode, panel } = props;
+  const { wall, pluginId, source, mode } = props;
+  const section = props.view?.section;
+  const id = props.view?.id;
   // biome-ignore lint/correctness/useExhaustiveDependencies: a frame is one half running once; the values read through `latest` repaint over the port.
   useEffect(() => {
     const frame = frameRef.current;
@@ -165,8 +169,8 @@ export function PluginFrame(props: PluginFrameProps) {
         source,
         paint: now.paint,
         mode,
-        ...(panel === undefined ? {} : { panel }),
-        ...(now.subject === undefined ? {} : { subject: now.subject }),
+        compiled: wall.compiled(pluginId),
+        ...(now.view === undefined ? {} : { view: now.view }),
       } satisfies ToFrame);
     };
     window.addEventListener('message', onGlobalMessage);
@@ -194,7 +198,7 @@ export function PluginFrame(props: PluginFrameProps) {
       portRef.current = null;
       window.setTimeout(() => closing?.close(), 0);
     };
-  }, [wall, pluginId, source, mode, panel]);
+  }, [wall, pluginId, source, mode, section, id]);
 
   return (
     <iframe

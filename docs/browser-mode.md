@@ -324,6 +324,14 @@ then refuses, in the recovery itself, a step that would raise any sign-in not on
 window; a second `sign_in` for the same ferret while its window is open finds the name taken and stops; the window is a page of the
 ferret's session (so it counts against its page cap and the machine's), not a separate browser. **sign_in on a secure ferret:** the machine still signs the shared home profile in for a ferret that works only in incognito or secure pages; it should stop for a secure ferret once W1-5 (the ferret secure-browser flag) lands. A first-ever sign-in of an account the graph has no edge for in the profile is `stopped` (nothing to run), never a guess.
 
+**A stop in this window is one request with a picture (W1-17).** When the recovery in the machine's window stops (a screen it cannot read, a
+step the account holds nothing for, a consent screen asking for more, a host the recipe is not bound to) and the guide can raise it
+(`BrowserIdentityGuide.stopped`), Browsers takes the window's picture through the ordinary picture act (masked by the capture; refused while a
+value is held), hands Accounts the step, the fixed sentence and the picture, and the answer to `sign_in` is `waiting` with the one request's id. The
+window stays open until the owner chooses: **I'll finish it** hands the window over and, when it is handed back, the recovery reads the page
+again and logs only on the observer's fresh proof; **Stop** closes it and Accounts tells the ferret. Contract and declared gaps:
+[A stopped sign-in shows a picture](input-requests.md#a-stopped-sign-in-shows-a-picture). A page a ferret holds keeps the old hand-over.
+
 ## Stealth
 
 `config/browsers.yaml` has **one** stealth switch:

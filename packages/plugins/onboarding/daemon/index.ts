@@ -1,6 +1,8 @@
 import { implementDaemon } from '@ferretry/kernel/manifest';
 import manifest from '../manifest.ts';
 import { onboardingRoutes } from './routes/onboarding.ts';
+import { mcpFirstRunRoutes } from './routes/mcp-first-run.ts';
+import { scanFromInventory } from './lib/mcp-sources.ts';
 import { OnboardingService } from './lib/service.ts';
 import { installedHarnesses } from './lib/harnesses.ts';
 import { machineIsSetUp } from './lib/set-up.ts';
@@ -25,7 +27,10 @@ export default implementDaemon(manifest, {
     });
     const probe = kernelProbe({ paths: kernel.paths, spawn: kernel.spawn, counters: kernel.selfCounters });
     return {
-      routes: onboardingRoutes(onboarding, () => readHostTools(probe)),
+      routes: {
+        ...onboardingRoutes(onboarding, () => readHostTools(probe)),
+        ...mcpFirstRunRoutes(async () => scanFromInventory(await uses.mcp.current()?.inventory())),
+      },
       // Terminals owns the tmux row; the other host tools are read here from the same rows the setup card shows.
       doctor: Object.fromEntries(HOST_DOCTOR_IDS.map(id => [id, hostDoctor(probe, id)])),
       provides: { onboarding },
