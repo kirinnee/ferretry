@@ -1,5 +1,5 @@
 import type { OverlayDecl } from '@ferretry/kernel/manifest';
-import { useSyncExternalStore } from 'react';
+import { type ReactNode, useSyncExternalStore } from 'react';
 import { FetchedView } from '../loading/panels.tsx';
 import type { LoadedPlugin } from '../loading/daemon-loader.ts';
 import { useRuntimeVersion, useShell } from '../shell/context.tsx';
@@ -36,6 +36,17 @@ export function overlaysOf(
     .slice(0, MAX_OVERLAYS);
 }
 
+/** How an overlay's box is filled: by default the plugin's own sealed frame; a render check stands in plain content. */
+type DrawOverlay = (overlay: PlacedOverlay, home: string) => ReactNode;
+const drawFrame: DrawOverlay = (overlay, home) => (
+  <FetchedView
+    daemon={home}
+    fixedHeight={overlay.height}
+    plugin={overlay.plugin}
+    view={{ section: 'overlays', id: overlay.decl.id, props: {} }}
+  />
+);
+
 const place = (corner: OverlayDecl['corner']): Record<string, string> => ({
   ...(corner.startsWith('top')
     ? { top: 'calc(env(safe-area-inset-top, 0px) + 0.5rem)' }
@@ -51,7 +62,7 @@ const place = (corner: OverlayDecl['corner']): Record<string, string> => ({
  * dialog, and it follows the home machine, not the one on screen, so switching machines changes nothing here. A machine
  * that is not home draws none. Nothing here can draw outside its box: the frame is sealed and the box clips it.
  */
-export function OverlayLayer() {
+export function OverlayLayer({ draw = drawFrame }: { readonly draw?: DrawOverlay } = {}) {
   const { runtime } = useShell();
   useRuntimeVersion(runtime);
   useSyncExternalStore(runtime.home.subscribe, runtime.home.version);
@@ -74,12 +85,7 @@ export function OverlayLayer() {
             ...place(overlay.decl.corner),
           }}
         >
-          <FetchedView
-            daemon={home}
-            fixedHeight={overlay.height}
-            plugin={overlay.plugin}
-            view={{ section: 'overlays', id: overlay.decl.id, props: {} }}
-          />
+          {draw(overlay, home)}
         </div>
       ))}
     </div>
