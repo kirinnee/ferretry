@@ -14,7 +14,7 @@ export default {
     f.late.health = registerHealth(f.daemon, {
       catalog: built(f.late.catalog, 'logins catalog'),
       status: built(f.late.status, 'status service'),
-      renew: id => credentials.checkForLaunch(id),
+      renew: id => credentials.renewAhead(id),
       forgetLists: () => credentials.forgetKeptLists(),
       store: new StateLoginHealth(f.kernel.state),
     });

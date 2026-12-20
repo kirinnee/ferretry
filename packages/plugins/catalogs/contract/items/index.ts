@@ -15,6 +15,8 @@ import type { McpProjectFiles } from './mcp-files.ts';
 export * from './sources.ts';
 export * from './skill-files.ts';
 export * from './mcp-files.ts';
+export * from './package.ts';
+export * from './parts.ts';
 
 /**
  * Today's apply witness, tightened to a CLAIM: a provider must enforce it, never infer it from an actor label.
@@ -93,7 +95,8 @@ export type CatalogItemProvider = CatalogSkillProvider | CatalogMcpProvider;
 /** Catalogs consumes providers; each owning plugin takes its key in this hook. */
 export const CatalogItems = defineHook('catalog.items', {
   mode: 'provide',
-  key: CatalogItemKindSchema,
+  // Package installs use CatalogParts; this provider protocol still owns the original item forms.
+  key: CatalogItemKindSchema.exclude(['tool', 'plugin']),
   value: z.custom<CatalogItemProvider>(),
 });
 

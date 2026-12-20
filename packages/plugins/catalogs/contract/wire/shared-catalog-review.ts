@@ -60,6 +60,8 @@ export const CATALOG_INSTALL_WARNING_CODES = [
   'hidden-characters',
   /** A skill file holds what looks like a raw key. It may be an example, but it is a credential if it is not. */
   'possible-secret',
+  'code-plugin',
+  'unsigned-public-source',
 ] as const;
 export const CatalogInstallWarningCodeSchema = z.enum(CATALOG_INSTALL_WARNING_CODES);
 export type CatalogInstallWarningCode = z.infer<typeof CatalogInstallWarningCodeSchema>;
@@ -119,6 +121,18 @@ export function catalogItemReview(item: SharedCatalogItem): readonly CatalogRevi
     case 'artifact':
       return [
         { label: 'Opens', text: `A ${item.artifact.mediaType} file of ${item.artifact.size} bytes`, document: false },
+      ];
+    case 'tool':
+    case 'plugin':
+      return [
+        { label: 'Licence', text: item.package.license, document: false },
+        { label: 'Source', text: JSON.stringify(item.package.source), document: true },
+        { label: 'Pinned content', text: JSON.stringify(item.package.pin), document: true },
+        ...item.package.parts.map(part => ({
+          label: `Part ${part.id}: ${part.kind} · ${revealHidden(part.name)}`,
+          text: revealHidden(JSON.stringify(part.payload, null, 2)),
+          document: true,
+        })),
       ];
   }
 }
@@ -519,6 +533,25 @@ const filesWithHidden = (files: readonly { readonly path: string; readonly conte
  * warnings only it can know (`first-publisher`, `older-version`, `edited-locally`).
  */
 export function catalogItemWarnings(item: SharedCatalogItem): readonly CatalogInstallWarning[] {
+  if (item.kind === 'tool' || item.kind === 'plugin')
+    return [
+      ...(item.kind === 'plugin'
+        ? [
+            {
+              code: 'code-plugin' as const,
+              text: 'This code plugin runs with full machine rights. It is not jailed. Every version needs your passkey.',
+            },
+          ]
+        : []),
+      ...(item.package.source.type === 'public'
+        ? [
+            {
+              code: 'unsigned-public-source' as const,
+              text: 'Public source: not signed by a person. The exact revision and content are pinned.',
+            },
+          ]
+        : []),
+    ];
   if (item.kind === 'skill') {
     const files = item.skill.files;
     const scripts = files.filter(isScriptFile).map(file => file.path);
