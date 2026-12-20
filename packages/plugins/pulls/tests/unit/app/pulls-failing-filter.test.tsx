@@ -38,8 +38,12 @@ const crowded = (): WatchOverview =>
 
 /** What the daemon serves: the crowded project, until a test serves its own. */
 let served: () => WatchOverview = crowded;
+// Every unit file shares one process and one page address: put back the address this file found, or the next file
+// that reads the filter from it (the PRs screen) opens on this file's last `?filter=failing`.
+const startAddress = window.location.href;
 afterEach(() => {
   served = crowded;
+  window.history.replaceState(null, '', startAddress);
 });
 
 const client = (): ListClient => ({
