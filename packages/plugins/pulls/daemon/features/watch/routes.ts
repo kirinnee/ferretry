@@ -14,7 +14,6 @@ import {
   PULLS_CODES,
   PokeAnswerSchema,
   PokeRequestSchema,
-  PullsConfigDef,
   settingsOf,
   WatchOverviewSchema,
   WatchPatchSchema,
