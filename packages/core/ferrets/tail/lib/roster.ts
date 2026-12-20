@@ -93,11 +93,11 @@ export function createTailRoster(source: RosterSource): TailRoster {
     const done = new Promise<void>(finished => {
       resolve = finished;
     });
-    let cancel: Cancel = () => {};
+    let cancel: Cancel | undefined;
     const mine = {
       done,
       retire: () => {
-        cancel();
+        cancel?.();
         if (pending.get(id) === mine) pending.delete(id);
         resolve();
       },
