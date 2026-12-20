@@ -309,6 +309,13 @@ export default definePlugin({
         audit: { skip: 'a live feed of wake-ups records nothing' },
         guard: 'secrets',
       }),
+      // Device Sync (CORE-44): the objects a device keeps a copy of, resumed by version. Each object is guarded by its source.
+      socket('GET /v1/sync', {
+        minimum: 'authenticated',
+        caller: 'any',
+        audit: { skip: 'a live feed of changes records nothing' },
+        guard: 'secrets',
+      }),
     ],
   },
   /** Never reached by a ferret, through any root: the daemon's signing key (`PrivacyDecl`). */

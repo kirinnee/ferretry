@@ -2734,6 +2734,62 @@ structure that unpairing and carrier-set replacement tear down.** A stream sessi
 structure is a live socket presenting a device grant that revoking the pairing can no longer reach
 from the device's side.
 
+### Device Sync
+
+`GET /v1/sync` is the kernel's own stream route (a stream session whose `path` is `/v1/sync`, admitted like any
+other: `authenticated`, no ticket, no `authorization`). It carries **one complete JSON text frame per `data` record**,
+both ways; there is no `bytes` use. A device keeps a copy of **objects** (a ferret row, a status, an agenda summary,
+later a ferret's tail), each named `<kind>:<rest>`. The kind picks the **source** that owns the object: a plugin or
+core piece contributes it through the kernel's `sync.objects` hook, and the kernel keeps no copy of any object.
+
+**Versions.** Every change carries `(epoch, seq)`. Inside an epoch `seq` rises by exactly one; the epoch belongs to the
+data (a rebuilt log gets a new one), never to a process, so a restart over durable data resumes in the same epoch. A
+device keeps the last version it applied and resumes from it.
+
+| Frame                                            | Direction       | Meaning                                                                                                                                                                                                                                                                                                                                      |
+| ------------------------------------------------ | --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `sync-subscribe` `{objects: [{id, from}]}`       | device → daemon | follow these objects; `from` is the last version held, or `"none"`. Subscribing to an object already followed resumes it again from the new `from`. At most 64 at once, ids at most 128 bytes.                                                                                                                                               |
+| `sync-unsubscribe` `{objects}`                   | device → daemon | stop following; the daemon says nothing back.                                                                                                                                                                                                                                                                                                |
+| `sync-change` `{object, version, change}`        | daemon → device | one change, in version order per object. `change.op` is `patch` (RFC 6902 operations `add`, `replace` and `remove` on the object's JSON value), `append` (items added to the end of its array), `text` (replaces the whole value with the text) or `gap` (the source says records are missing, with a reason; it never says what they were). |
+| `sync-reset` `{object, version, snapshot, more}` | daemon → device | the resume cannot be honoured; `snapshot` is the object's state at `version` in one page, and changes continue after it.                                                                                                                                                                                                                     |
+| `sync-idle` `{object, version}`                  | daemon → device | the device is caught up to `version`. It is the "as of" anchor of a resume.                                                                                                                                                                                                                                                                  |
+| `sync-gone` `{object}`                           | daemon → device | the object is not followed any more: it does not exist or this caller may not see it. The two are never told apart. A new `sync-subscribe` asks again.                                                                                                                                                                                       |
+
+**Resume, in order.** The daemon follows the object first (changes that arrive while it catches up are held), then:
+
+1. `from` is `none`, another epoch, or ahead of the head → one `sync-reset`.
+2. `from` equals the head → one `sync-idle`.
+3. Otherwise the source is asked for the changes after `from`. If it cannot honour that (the version is older than it keeps),
+   or more than **128** changes lie between, or their frames would pass **1 MiB**, or they do not form an unbroken run, or one
+   does not fit a frame → one `sync-reset`. Never a replay of thousands and never a silent hole.
+4. Else the changes are sent in order, **skipping the stale**: of a run of consecutive `text` changes only the last is sent (a
+   `text` replaces the whole text), and the versions of the skipped ones are never sent. Then one `sync-idle` at the last
+   version sent. A held change is delivered after, once, in order; one at or under what was sent is dropped.
+
+A live change that does not follow the last one sent (a hole, another epoch) or does not fit one frame becomes a
+`sync-reset`: a device is never left to guess.
+
+**A reset page is cut to one frame.** The process bus's reset page is 256 KiB; a socket frame is 64 KiB, so a reset
+page here is at most **48 KiB** of JSON and `more: true` says older state exists. It is read by a request and never
+pushed.
+
+**The per-object guard.** The owning source answers whether THIS caller may see THIS object, asked at `sync-subscribe`,
+**immediately before every frame is written**, and whenever Gate says a grant changed (`gate.policy-changed`). A lease renewal re-asks the route as a whole, as for every stream; an object that is idle when a person loses it is told `sync-gone` on that grant change, not by the clock (a declared gap: a change Gate does not announce is caught at the object's next frame). A "no" ends the object
+with `sync-gone`; a source that throws is a "no". An object that does not exist answers as one the caller may not see.
+A source that fails while serving (a throw, a snapshot that does not fit) ends that object with `sync-gone` and takes
+nothing else down.
+
+**Flow control.** The stream's own credit window carries it. A reader whose un-credited backlog passes 1 MiB is closed
+with `1013 sync reader fell behind`, like the event stream; a frame that is not understood is `1008 sync frame not
+understood`, a binary one `1003`, and a sixty-fifth object `1008 too many sync objects followed at once`.
+
+**No compression.** A frame is sealed as plain JSON. The relay sees every record's size, and compressing before
+sealing would make those sizes depend on what is in the object (the length side channel §14 names for terminal output).
+
+**What plugs in later.** The Tail's per-ferret log (`TailVersion` is a `(epoch, v)` pair of the same shape) is one more
+source, kind `tail`: its `since` is the log's indexed read, its `snapshot` the page the log keeps. Nothing in this
+section changes when it does.
+
 ### Pairing sessions
 
 First contact through the tunnel. This document used to forbid it, and the old reasoning is retired
