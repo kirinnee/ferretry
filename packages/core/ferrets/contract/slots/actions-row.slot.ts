@@ -45,6 +45,12 @@ export interface ActionsRowSlotProps {
   readonly canControl: boolean;
   /** Offers (or, with `null`, withdraws) the row `id`. */
   readonly offer: (id: string, row: ActionsRowOffer | null) => void;
+  /**
+   * Says one short sentence in the menu's own toast: on screen on every phone tab, over no panel control, gone by itself.
+   * For a row whose act ends out of sight (a form that could not be fetched), where a row of its own might sit in a panel
+   * that is behind another tab. A host without a toast leaves it out.
+   */
+  readonly notify?: (sentence: string) => void;
 }
 
 export function isActionsRowSlotProps(props: unknown): props is ActionsRowSlotProps {

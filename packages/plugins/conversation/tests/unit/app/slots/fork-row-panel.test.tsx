@@ -1,8 +1,10 @@
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 import type { PanelProps } from '@ferretry/kernel/manifest';
-import { ensureDom, interact, type Mounted, mount } from '@ferretry/app/testing';
+import { FloatingHost } from '@ferretry/app/ui';
+import { ensureDom, interact, type Mounted, mount, must } from '@ferretry/app/testing';
 import type { ActionsRowOffer } from '@ferretry/core-ferrets/contract';
-import { ForkRowPanel, FORK_ROW_ID } from '../../../../app/slots/fork-row-panel.tsx';
+import { LazyForkDialog } from '../../../../app/fork/fork-control.ts';
+import { FORK_CHUNK_FAILED, ForkRowPanel, FORK_ROW_ID } from '../../../../app/slots/fork-row-panel.tsx';
 import { type FakeClient, fakeClient, refusal } from '../../../support/app/fake-client.ts';
 import { withClient } from '../../../support/app/client.tsx';
 
@@ -32,6 +34,17 @@ const settle = async (): Promise<void> => {
     for (let turn = 0; turn < 8; turn += 1) await Promise.resolve();
     await new Promise(resolve => setTimeout(resolve, 0));
   });
+};
+
+/**
+ * Settles, then keeps waiting (up to 5 s) until `ready` holds: the dialog is a REAL lazy chunk, and how long its first import
+ * takes depends on the rig (a cold module cache under coverage is slower than a fixed number of turns).
+ */
+const settleUntil = async (ready: () => boolean): Promise<void> => {
+  await settle();
+  for (let waited = 0; waited < 5_000 && !ready(); waited += 20) {
+    await interact(() => new Promise<void>(resolve => setTimeout(resolve, 20)));
+  }
 };
 
 const mounted: Mounted[] = [];
@@ -88,7 +101,7 @@ describe('Fork into a new ferret… in the Actions menu', () => {
     const view = await mountRow(client, held);
 
     await interact(async () => await held.current()?.run());
-    await settle();
+    await settleUntil(() => view.container.querySelector('.fy-fork-pick__text') !== null);
     expect(client.callsTo(MESSAGES)[0]?.query).toEqual({ tail: '1', limit: '200' });
     const dialog = view.container.querySelector('[data-fork-dialog]');
     expect(dialog).not.toBeNull();
@@ -107,6 +120,23 @@ describe('Fork into a new ferret… in the Actions menu', () => {
     expect(sent[0]?.headers['x-fy-request-id']).toBeString();
     expect(view.container.querySelector('[data-fork-done]')?.textContent).toContain('fork/olive-1');
     expect(view.container.querySelector('[data-fork-done]')?.textContent).toContain('1 attachment came with it');
+  });
+
+  test('closing the form takes the dialog away, and the row opens it again', async () => {
+    const client = fakeClient({ [MESSAGES]: () => page });
+    const held = offers();
+    const view = await mountRow(client, held);
+
+    await interact(async () => await held.current()?.run());
+    await settleUntil(() => view.container.querySelector('[data-fork-dialog]') !== null);
+    const close = view.container.querySelector<HTMLButtonElement>('[data-fork-dialog] button[aria-label="Close"]');
+    await interact(() => must(close, 'Close').click());
+    await settle();
+    expect(view.container.querySelector('[data-fork-dialog]')).toBeNull();
+
+    await interact(async () => await held.current()?.run());
+    await settleUntil(() => view.container.querySelector('[data-fork-dialog]') !== null);
+    expect(view.container.querySelector('[data-fork-dialog]')).not.toBeNull();
   });
 
   test('shows the harness’s refusal in the form as plain words, and the form stays open', async () => {
@@ -144,5 +174,118 @@ describe('Fork into a new ferret… in the Actions menu', () => {
       'the transcript could not be read completely',
     );
     expect(view.container.querySelector('[data-fork-form]')).toBeNull();
+  });
+
+  describe('when the menu that offered the row is shut', () => {
+    /** The Options menu: its panels sit in a surface that is hidden once a row has run; floating things go to the body. */
+    const mountInShutMenu = async (client: FakeClient, held: Offers, notify?: (sentence: string) => void) => {
+      const surface = document.createElement('div');
+      surface.hidden = true;
+      const floating = document.createElement('div');
+      floating.setAttribute('data-floating-host', '');
+      document.body.appendChild(surface);
+      document.body.appendChild(floating);
+      const view = await mount(
+        withClient(
+          client,
+          <FloatingHost dismiss={() => undefined} element={floating} open={false}>
+            <ForkRowPanel
+              {...slot({
+                canControl: true,
+                ferret: 'f1',
+                name: 'Ferret',
+                offer: held.offer,
+                ...(notify ? { notify } : {}),
+              })}
+            />
+          </FloatingHost>,
+        ),
+      );
+      mounted.push(view);
+      await settle();
+      return { view, surface, floating };
+    };
+
+    test('draws the dialog on the floating surface, not inside the shut menu', async () => {
+      const client = fakeClient({ [MESSAGES]: () => page });
+      const held = offers();
+      const { view, surface, floating } = await mountInShutMenu(client, held);
+
+      await interact(async () => await held.current()?.run());
+      await settleUntil(() => floating.querySelector('[data-fork-dialog]') !== null);
+
+      expect(view.container.querySelector('[data-fork-dialog]')).toBeNull();
+      expect(surface.querySelector('[data-fork-dialog]')).toBeNull();
+      expect(floating.querySelector('[data-fork-dialog]')).not.toBeNull();
+      floating.remove();
+      surface.remove();
+    });
+
+    test('a chunk that cannot be fetched is said in the menu\u2019s toast: nothing is drawn, nothing opens', async () => {
+      const quiet = [
+        spyOn(console, 'warn').mockImplementation(() => undefined),
+        spyOn(console, 'error').mockImplementation(() => undefined),
+      ];
+      const restore = LazyForkDialog.swapLoader(async () => {
+        throw new Error('Failed to fetch dynamically imported module');
+      });
+      const said: string[] = [];
+      const held = offers();
+      const { view, surface, floating } = await mountInShutMenu(
+        fakeClient({ [MESSAGES]: () => page }),
+        held,
+        sentence => void said.push(sentence),
+      );
+      try {
+        await interact(async () => await held.current()?.run());
+        await settle();
+
+        expect(said).toEqual([FORK_CHUNK_FAILED]);
+        expect(FORK_CHUNK_FAILED).toContain('Reload');
+        expect(view.container.querySelector('[data-lazy-piece-failed]')).toBeNull();
+        expect(floating.querySelector('[data-lazy-piece-failed]')).toBeNull();
+        expect(floating.querySelector('[data-fork-dialog]')).toBeNull();
+      } finally {
+        restore();
+        for (const spy of quiet) spy.mockRestore();
+        floating.remove();
+        surface.remove();
+      }
+    });
+
+    test('with no toast to say it in, the same failure is the run\u2019s own, for the menu\u2019s alert line', async () => {
+      const quiet = [
+        spyOn(console, 'warn').mockImplementation(() => undefined),
+        spyOn(console, 'error').mockImplementation(() => undefined),
+      ];
+      const restore = LazyForkDialog.swapLoader(async () => {
+        throw new Error('Failed to fetch dynamically imported module');
+      });
+      const held = offers();
+      const { view, surface, floating } = await mountInShutMenu(fakeClient({ [MESSAGES]: () => page }), held);
+      try {
+        let failure: unknown = null;
+        await interact(async () => {
+          try {
+            await held.current()?.run();
+          } catch (reason) {
+            failure = reason;
+          }
+        });
+        await settle();
+
+        expect(failure).toBeInstanceOf(Error);
+        expect((failure as Error).message).toBe(FORK_CHUNK_FAILED);
+        expect(FORK_CHUNK_FAILED).toContain('Reload');
+        expect(view.container.querySelector('[data-lazy-piece-failed]')).toBeNull();
+        expect(floating.querySelector('[data-lazy-piece-failed]')).toBeNull();
+        expect(floating.querySelector('[data-fork-dialog]')).toBeNull();
+      } finally {
+        restore();
+        for (const spy of quiet) spy.mockRestore();
+        floating.remove();
+        surface.remove();
+      }
+    });
   });
 });

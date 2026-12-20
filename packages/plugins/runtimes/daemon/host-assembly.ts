@@ -29,6 +29,8 @@ import {
   PROFILE_COMPONENTS_KEY,
   PROFILE_ITEMS,
   type RuntimeCheckEnvironment,
+  type HostMcpTable,
+  type RuntimesHarnessKit,
 } from '../contract/index.ts';
 import { applyClaimFor } from './adapters/apply-claim.ts';
 import { componentWriters } from './adapters/component-writers.ts';
@@ -38,6 +40,7 @@ import { harnessAwareWhich } from './adapters/harness-lookup.ts';
 import { statePins } from './adapters/starter-pins.ts';
 import { HostPlatform } from './adapters/host-platform.ts';
 import { toolInstaller } from './adapters/tool-installer.ts';
+import { readHostMcpTables } from './adapters/host-mcp.ts';
 import { harnessKits, PROVIDER_ANSWER_MS, withinMs } from './adapters/profile-components.ts';
 import { writeAllConfigWriter } from './adapters/config-write-all.ts';
 import { credentialMounts, FleetDisk, sourceMounts } from './adapters/fleet-disk.ts';
@@ -313,6 +316,19 @@ export function hostClaudeAccountText(
       return undefined;
     }
   };
+}
+
+/** Above the scan's 1 MiB: `~/.claude.json` keeps per-project history beside the server table. */
+const MAX_HOST_MCP_BYTES = 8 * 1024 * 1024;
+
+export function hostMcpSource(
+  kernel: Pick<KernelPorts, 'roots' | 'paths' | 'clock'>,
+): (kits: ReadonlyMap<HarnessKind, RuntimesHarnessKit>) => Promise<readonly HostMcpTable[]> {
+  return async kits =>
+    await readHostMcpTables(
+      { files: fleetHost(kernel).host.files, userHome: kernel.paths.home(), maxBytes: MAX_HOST_MCP_BYTES },
+      kits,
+    );
 }
 
 /** The disk, the claim and the host the file adapters stand on, from the kernel's roots, clock and PATH lookup. */

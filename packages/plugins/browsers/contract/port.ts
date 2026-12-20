@@ -5,6 +5,7 @@
 import { defineEvent, definePort, type FerretId } from '@ferretry/kernel/contract';
 import { z } from 'zod';
 import { BrowserPageIdSchema, type BrowserStateView, type SurfaceNameSchema } from './wire.ts';
+import type { BrowserStepField, BrowserStepKind, BrowserStepReading } from './step.ts';
 import type { BrowserElementTarget } from './wire/target.ts';
 
 export interface BrowserPageRef {
@@ -149,6 +150,8 @@ export interface BrowserLoginFacts {
   readonly verify: boolean;
   readonly login: boolean;
   readonly chooser: boolean;
+  /** What step the page is at (W1-16): read by what each box is for. Absent: not read, which a caller treats as unknown. */
+  readonly step?: BrowserStepReading;
 }
 
 /** The identity that holds a site's sign-in, several (never a silent pick) or none (the built-in `agent`). */
@@ -167,13 +170,23 @@ export type BrowserRecoveryAct =
       readonly provider: boolean;
     }
   /** Raise the Vault's input card for this sign-in on the page: a standing rule fills it, else the owner's card waits. */
-  | { readonly do: 'raise'; readonly signIn: string }
+  | {
+      readonly do: 'raise';
+      readonly signIn: string;
+      /** The boxes the step reader proved for this step (W1-16): the card asks for exactly these. Absent: the login facts' fields. */
+      readonly fields?: readonly BrowserStepField[];
+    }
   /**
    * The page needs a person (a passkey, "verify it's you"): hand it to the owner, press nothing. `because: 'authority'`:
    * the press (provider button or chooser) is one no existing approval covers for this profile and chain, so the owner
    * decides it instead.
    */
-  | { readonly do: 'hand-over'; readonly because?: 'authority' }
+  | {
+      readonly do: 'hand-over';
+      readonly because?: 'authority';
+      /** W1-16: the machine stopped at this step, and why, in a fixed sentence (never page text). Absent: a passkey or verify. */
+      readonly stop?: { readonly step: string; readonly why: string };
+    }
   | { readonly do: 'none' };
 
 /**
@@ -230,6 +243,60 @@ export interface BrowserIdentityGuide {
    * before the sign-out can never vouch for the sign-back-in. Optional: absent, nothing is forgotten (`since` still guards).
    */
   walled?(ask: { readonly page: string; readonly identity: string; readonly host: string }): Promise<void>;
+  /**
+   * The steps one recovery READ, in order (W1-16): kind and exact origin, and a consent screen's normalised lines. Never a value.
+   * Accounts turns a new order into a proposal for the owner; it never applies one. Optional: absent, nothing is kept.
+   */
+  seen?(ask: {
+    readonly ferret: string;
+    readonly identity: string;
+    readonly from: string;
+    readonly steps: readonly BrowserSeenStep[];
+  }): Promise<void>;
+  /**
+   * The machine's own window stopped (W1-17): Accounts raises ONE request for the owner (with the picture) and answers with its
+   * id and the owner's choice. Optional: absent, or `undefined` back (it could not raise one), the stop is what it was: the page
+   * is handed over and the ferret is told.
+   */
+  stopped?(ask: BrowserStopAsk): Promise<BrowserStopRaised | undefined>;
+}
+
+/**
+ * THE MACHINE STOPPED (W1-17): its own sign-in window reached a step it will not take (a screen it cannot read, a host the recipe
+ * is not bound to, a consent screen asking for more). Browsers tells Accounts WHERE and WHY, with the machine's own picture of the
+ * window (taken through the ordinary picture act, so the boxes holding a secret are painted over), and Accounts raises ONE request.
+ * Names and a fixed sentence only: never page text, never a value. The picture is a base64 PNG, held in Accounts' memory until the
+ * request settles.
+ */
+export interface BrowserStopAsk {
+  readonly ferret: string;
+  /** The browser profile the window is in. */
+  readonly identity: string;
+  /** The page's host at the stop. */
+  readonly host: string;
+  /** The step kind it stopped at, or `unknown` / `host`. */
+  readonly step: string;
+  /** The machine's own sentence for why it stopped. */
+  readonly why: string;
+  readonly picture?: string;
+  /** The sign-in the machine was running, by id. */
+  readonly signIn?: string;
+}
+
+/** The owner's answer: `finish` (they take the window, the machine re-checks), `stop` (close it), or `gone` (no answer will come). */
+export type BrowserStopChoice = 'finish' | 'stop' | 'gone';
+
+/** The one request raised for a stop: its ask id, and what the owner chose. `choice` never rejects. */
+export interface BrowserStopRaised {
+  readonly request: string;
+  readonly choice: Promise<BrowserStopChoice>;
+}
+
+/** A step a recovery read: its kind (never `unknown`), the exact origin it was on, and a consent screen's lines. */
+export interface BrowserSeenStep {
+  readonly origin: string;
+  readonly kind: BrowserStepKind;
+  readonly asks?: readonly string[];
 }
 
 /**

@@ -1,4 +1,4 @@
-import { catalogSignedBytes } from '@ferretry/kernel/wire';
+import { registrySignedBytes } from '@ferretry/kernel/wire';
 import { canonicalJson, InstantSchema } from '@ferretry/std';
 import { z } from 'zod';
 import { fromBase64UrlFixed } from '../session/wire/binary.ts';
@@ -14,7 +14,7 @@ import { publicKeyMatchesDaemonId } from '../session/wire/identity.ts';
  *
  * NEVER TRUST THE KEY THE LIST CARRIES. `publicKey` travels with the list it signs, so whoever could forge the list could
  * forge the key. A list is believed only when (1) the key hashes to the daemon id THIS DEVICE PAIRED WITH, (2) the
- * document names that same daemon, and (3) the signature verifies over `catalogSignedBytes('plugin-list', …)`: the
+ * document names that same daemon, and (3) the signature verifies over `registrySignedBytes('plugin-list', …)`: the
  * catalog signer's own label, so no other signature the daemon's identity makes can be replayed as a list.
  */
 
@@ -22,6 +22,22 @@ const ClientHashSchema = z.string().regex(/^[0-9a-f]{64}$/u);
 
 /** The plugin states the daemon lists. */
 const LIST_STATES = ['running', 'pending-approval', 'parked', 'stopped'] as const;
+
+const RouteKeySchema = z
+  .string()
+  .max(300)
+  .regex(/^(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS) \/\S*$/u);
+
+/**
+ * THE CLIENT-CAPABILITY DESCRIPTOR: what one built-in package declares at the version this daemon runs, each listing only
+ * its own keys and naming the packages it consumes. Signed with the list, so it is as true as the list is.
+ */
+const ClientBridgesSchema = z.strictObject({
+  consumes: z.array(z.string().min(1).max(40)).max(200),
+  routes: z.array(RouteKeySchema).max(1000),
+  sockets: z.array(RouteKeySchema).max(100),
+  events: z.array(z.string().min(1).max(128)).max(200),
+});
 
 export const PluginListEntrySchema = z.strictObject({
   id: z
@@ -40,6 +56,7 @@ export const PluginListEntrySchema = z.strictObject({
       url: z.string().regex(/^\/v1\/plugins\/[a-z][a-z0-9-]*\/client\/[0-9a-f]{64}\.js$/u),
     })
     .optional(),
+  bridges: ClientBridgesSchema.optional(),
 });
 
 export type PluginListEntry = z.infer<typeof PluginListEntrySchema>;
@@ -89,7 +106,7 @@ export async function verifyPluginList(body: unknown, pairedDaemon: string, cryp
   const canonical = canonicalJson(document);
   if (!canonical.ok) return refuse('the plugin list could not be written in its signed form');
   const digest = await crypto.sha256(new TextEncoder().encode(canonical.text));
-  if (!(await crypto.verifyEd25519(key, sig, catalogSignedBytes('plugin-list', digest))))
+  if (!(await crypto.verifyEd25519(key, sig, registrySignedBytes('plugin-list', digest))))
     return refuse('the plugin list signature does not verify');
   return { ok: true, list: { daemonId: document.daemonId, signedAt: document.signedAt, entries: document.entries } };
 }

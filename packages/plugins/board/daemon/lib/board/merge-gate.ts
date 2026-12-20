@@ -5,7 +5,7 @@
  * A PR ships a MERGE UNIT: every task not dropped that links it, and every task not dropped that rides one of those
  * tasks' shipping units (`ShippingUnits`: a helper of a linking task, finished or not, and an umbrella lead above one).
  *
- * The PR waits on two things, both read from the board as it is NOW:
+ * The PR waits on these, all read from the board as it is NOW:
  *
  * - **The clash order, derived live.** Shipping units change after a claim lands (a task links its PR, a helper
  *   finishes, a task is reparented), so the depends-on the daemon wrote at claim time can be stale. The gate does not
@@ -18,6 +18,10 @@
  *   `fy task undepend`.
  * - **The project's repo order**, for a card that ships PRs in several repos: a PR of a later repo waits while an EARLIER
  *   repo's PR of the same card is still open, and the answer names that PR. A merged or closed one holds nothing.
+ * - **The stack** is a STORED wait like any other: the `stack-after` row of a stacked task (`work/stack-keeper.ts`), which the keeper
+ *   writes from the spec's `Repos`. `BoardService.mergeGate` brings it in line (`StackKeeper.reconcile` of the merge unit) just
+ *   BEFORE it asks; the gate itself derives nothing of it. A stack the keeper refuses (a loop, a task that is not make work)
+ *   stores nothing and so holds nothing, and every wait the gate holds is one `blockedBy` shows and `undepend` waives.
  * - **The dependencies a person added** (not the daemon's own claim-time ones), on a task outside the unit that is not
  *   done. A task inside the unit, or one linking the same PR, ships in the same merge and never holds it.
  */
@@ -30,15 +34,20 @@ import {
   type Task,
   type PrLink,
   prUrlParts,
+  type BoardProjectId,
+  type TaskId,
   type TaskRef,
   endedUnbuilt,
   isShipWait,
 } from '../../../contract/index.ts';
 import { ClaimOrder, claimsOf } from './claim-order.ts';
 import { claimsClash } from './clash-queue.ts';
-import { type BoardIndex, blockedBy, blockerDone, type LaneSets } from './graph.ts';
+import { BoardIndex, blockedBy, blockerDone, type LaneSets } from './graph.ts';
 import { queueBoard } from './queue-view.ts';
 import { ShippingUnits } from './shipping-unit.ts';
+import { BoardError } from './errors.ts';
+import type { BoardStore } from './ports.ts';
+import { openWorking } from './working-index.ts';
 
 /** Each project's repo order (`mergeGateOf`'s `repoOrders`), read only for the projects with a card that links more than one PR. */
 export const repoOrdersOf = async (
@@ -209,4 +218,44 @@ export const mergeGateOf = (
     repoWaits: [...repoWaitsOf(url, pr, linking, board.repoOrders ?? new Map())],
     unreadable: [...board.unreadable] as BoardMergeGateResponse['unreadable'],
   };
+};
+
+/** What the board gives one merge-gate read: its store, its machine, each project's lanes and repo order. */
+export interface GateReads {
+  readonly store: Pick<BoardStore, 'read' | 'many' | 'childrenOf'>;
+  readonly machineId: string;
+  readonly laneSetsOf: (projects: readonly BoardProjectId[]) => Promise<LaneSets>;
+  readonly lanes: { repoOrder(project: BoardProjectId): Promise<readonly string[]> };
+}
+
+/** One read of the open board (a task that shipped holds nothing, a dropped one never held a merge), the gate answered on it, and the index it used. */
+export const readMergeGate = async (pr: string, reads: GateReads) => {
+  const snapshot = await openWorking(reads.store);
+  const laneSets = await reads.laneSetsOf(snapshot.cards.map(task => task.projectId));
+  const index = new BoardIndex(snapshot.cards, reads.machineId);
+  const repoOrders = await repoOrdersOf(snapshot.cards, async project => await reads.lanes.repoOrder(project));
+  const unreadable = snapshot.quarantined.map(task => task.id);
+  const answer = mergeGateOf(pr, { index, laneSets, unreadable, repoOrders });
+  if (answer === null) throw new BoardError('invalid', `not a GitHub pull request URL: ${pr}`);
+  return { answer, index };
+};
+
+/** Brings one task's stored `stack-after` rows in line with its spec (`StackKeeper.reconcile`). */
+export interface StackReconciler {
+  reconcile(id: TaskId, index: BoardIndex): Promise<unknown>;
+}
+
+/**
+ * The gate answered AFTER the merge unit's stack rows are reconciled (module doc, "The stack"): ask once to learn the unit, reconcile each of
+ * its tasks (idempotent, and the keeper's own rules: a stack it refuses is stored nowhere and so held nowhere), then read again, so the answer
+ * rests on stored rows only. A row the sweep has not written yet, or a wait just freed by hand, can never open a stacked PR early.
+ */
+export const gateAfterReconcile = async (
+  read: () => Promise<{ readonly answer: BoardMergeGateResponse; readonly index: BoardIndex }>,
+  stack: StackReconciler | undefined,
+): Promise<BoardMergeGateResponse> => {
+  const first = await read();
+  if (stack === undefined || first.answer.unit.length === 0) return first.answer;
+  for (const { id } of first.answer.unit) await stack.reconcile(id, first.index);
+  return (await read()).answer;
 };

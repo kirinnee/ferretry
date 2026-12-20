@@ -332,6 +332,19 @@ export const offerSentWords = (request: InputRequest, offer: InputSavedOffer, fa
 export const LOGIN_ONE_FACTOR_WARNING = 'Password and code both come from this machine: together they are one factor.';
 
 /**
+ * Whether the machine asks ONCE, on this card's picture, to fill a form it has never filled (W1-12c): a Use-automatically
+ * account matched this page and every other check held, and only the form was new. Read from the daemon's own note, never
+ * from the ferret.
+ */
+export const asksFormFirst = (request: InputRequest): boolean =>
+  request.state === 'pending' &&
+  request.pictured === true &&
+  request.target.kind === 'page' &&
+  request.preapproval?.by === 'rule' &&
+  request.preapproval.outcome === 'did-not-apply' &&
+  request.preapproval.reason === 'form-unseen';
+
+/**
  * Whether this card asks for a one-time code and nothing stronger. The FIELDS decide, not the offer: a field the daemon
  * upgraded to a secret or a private value is not a place a code Ferretry made may go, so such a card draws no code
  * button and offers no seed setup.

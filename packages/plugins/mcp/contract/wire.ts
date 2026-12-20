@@ -10,8 +10,9 @@
  * Inlined foreign pieces (so no contract imports another plugin's): `SecretNameSchema` (Vault), the harness key
  * (`claude` → `claude-code`, the plugin id), the env grammar and the secure-URL rule of the fleet's component schema.
  */
+import { installOrigin } from '@ferretry/std';
 import { z } from 'zod';
-import { RecordedHarnessKeySchema } from '@ferretry/core-ferrets/contract';
+import { HarnessKeySchema, RecordedHarnessKeySchema } from '@ferretry/core-ferrets/contract';
 import { looksLikeRawSecret, RAW_SECRET_FIX, RAW_SECRET_MESSAGE } from './raw-secret.ts';
 import { McpApproveTrustSchema, McpTrustScopeSchema } from './trust-wire.ts';
 import { McpWrapperStatusSchema } from './wrapper.ts';
@@ -168,12 +169,17 @@ export const McpSwitchesSchema = z.strictObject({
 });
 export type McpSwitches = z.infer<typeof McpSwitchesSchema>;
 
-/** NO SECRET VALUE CROSSES THIS CONTRACT: `target` is an address without its query, or a program without its arguments. */
+/** NO SECRET VALUE CROSSES THIS CONTRACT: `target` is a web origin, or a program without its arguments. */
 export const McpInventoryServerSchema = z.strictObject({
   id: z.string().min(1).max(128),
+  /** Keyed, opaque catalog-definition identity, stable only while this daemon process runs; absent for its synthetic row. */
+  definitionId: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/u)
+    .optional(),
   name: z.string().min(1).max(256),
   scope: McpScopeSchema,
-  harness: RecordedHarnessKeySchema,
+  harness: HarnessKeySchema,
   transport: McpTransportSchema,
   target: z.string().max(2048),
   source: z.string().max(4096).optional(),
@@ -521,8 +527,8 @@ export const McpOAuthClientSchema = z.strictObject({
 export const InstalledFromSchema = z.strictObject({
   publisher: NonEmptyString,
   publisherName: NonEmptyString,
-  catalogId: NonEmptyString,
-  catalogName: NonEmptyString,
+  registryId: NonEmptyString,
+  registryName: NonEmptyString,
   itemId: NonEmptyString,
   kind: z.enum(['skill', 'mcp']),
   name: NonEmptyString,
@@ -543,12 +549,17 @@ export const McpItemSchema = z
     auth: z.literal('oauth').optional(),
     /** On for EVERY runtime of this machine at launch, whatever its profile stack names (a profile cannot subtract it). */
     everywhere: z.literal(true).optional(),
+    /**
+     * PINNED: this server's tools are always loaded into the harness's context, never left behind its tool search (Claude's
+     * own `alwaysLoad`). A harness with no tool search reads nothing of it.
+     */
+    pinned: z.literal(true).optional(),
     oauth: McpOAuthClientSchema.optional(),
     harness: RecordedHarnessKeySchema.optional(),
     clonedFrom: NonEmptyString.optional(),
     clonedFromDaemon: NonEmptyString.optional(),
     clonedFromKey: NonEmptyString.optional(),
-    installedFrom: InstalledFromSchema.optional(),
+    installedFrom: z.preprocess(installOrigin, InstalledFromSchema).optional(),
   })
   .check(ctx => {
     const server = ctx.value;

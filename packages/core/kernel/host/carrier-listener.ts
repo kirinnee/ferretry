@@ -108,7 +108,7 @@ export function carrierListenerPort(deps: CarrierListenerDeps): CarrierListenerP
             const decision = await dispatcher.upgrade(stamped);
             if (decision.outcome === 'refused') return toResponse(decision.response, false);
             if (decision.outcome !== 'accepted') return notServed();
-            const data: SocketData = { pending: [], closed: false, attach: decision.attach };
+            const data: SocketData = { pending: [], closed: false, drained: new Set(), attach: decision.attach };
             return bound.upgrade(request, { data }) ? undefined : toResponse(NOT_SERVED, false);
           } catch {
             return toResponse(NOT_SERVED, false);

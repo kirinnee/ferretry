@@ -177,7 +177,7 @@ export interface BrowserPageClosed {
 
 /** The ferrets the browser serves: whether one exists, and the spoken name a page is grouped under (Ferrets' own). */
 export interface BrowserSessionDirectory {
-  get(sessionId: string): Promise<{ readonly name?: string } | undefined>;
+  get(sessionId: string): Promise<{ readonly name?: string; readonly secureBrowser?: boolean } | undefined>;
 }
 
 /** What can be done to ONE named page: the agent tools' browser verbs. */
@@ -356,7 +356,8 @@ export interface BrowserSubsystem {
   closePage(sessionId: string, key: string, guard?: BrowserActGuard): Promise<void>;
   /** A session ended: every page it owns closes, and every incognito context it held is discarded. */
   releaseSession(sessionId: string, guard?: BrowserPageGuard): Promise<void>;
-  closeAll(): Promise<void>;
+  /** Closes the browser. `sentence` is what the pages watching it are told (a short reason); absent, "browser stopped". */
+  closeAll(sentence?: string): Promise<void>;
 }
 
 /** One identity's Chrome, shared by sessions over a dedicated agent profile. Each session owns its pages;
@@ -373,6 +374,8 @@ export class BrowserSessionService implements BrowserSubsystem {
   private readonly serial = new Map<string, Promise<void>>();
   /** Session id → the agent's spoken name (its first name, else its task title), as last read. */
   private readonly sessionNames = new Map<string, string>();
+  /** Sessions started in secure browser mode, as Ferrets last said: every page they open is a throwaway one. */
+  private readonly secure = new Set<string>();
 
   constructor(
     private readonly sessions: BrowserSessionDirectory,
@@ -812,8 +815,8 @@ export class BrowserSessionService implements BrowserSubsystem {
     };
   }
 
-  async closeAll(): Promise<void> {
-    await this.stop();
+  async closeAll(sentence?: string): Promise<void> {
+    await this.stop(sentence);
   }
 
   async clearClipboard(): Promise<boolean> {
@@ -902,7 +905,13 @@ export class BrowserSessionService implements BrowserSubsystem {
         );
       const opened = await run.driver.newPage({
         ...(options.url === undefined ? {} : { url: options.url }),
-        ...(options.incognito === true ? { incognito: true } : {}),
+        // A secure ferret's pages share ONE throwaway context, kept until its last page closes; an explicit incognito page
+        // of an ordinary ferret still gets its own, closed with its last page.
+        ...(this.secure.has(sessionId)
+          ? { incognito: true, secureContext: sessionId }
+          : options.incognito === true
+            ? { incognito: true }
+            : {}),
       });
       run.owners.set(opened.actedPageId, sessionId);
       this.observe(run, pageOf(opened));
@@ -1146,21 +1155,21 @@ export class BrowserSessionService implements BrowserSubsystem {
     }
   }
 
-  private async stop(): Promise<void> {
-    this.stopping ??= this.teardown().finally(() => {
+  private async stop(sentence?: string): Promise<void> {
+    this.stopping ??= this.teardown(sentence).finally(() => {
       this.stopping = undefined;
     });
     await this.stopping;
   }
 
-  private async teardown(): Promise<void> {
+  private async teardown(sentence = 'browser stopped'): Promise<void> {
     await this.starting?.catch(() => undefined);
     const run = this.run;
     if (run === undefined) return;
     run.closed = true;
     this.toldAll(run);
     run.idle?.cancel();
-    for (const viewer of run.viewers) viewer.terminal({ code: 1000, reason: 'browser stopped' });
+    for (const viewer of run.viewers) viewer.terminal({ code: 1000, reason: sentence });
     run.viewers.clear();
     await run.driver.close().catch(() => undefined);
     if (this.run === run) this.run = undefined;
@@ -1434,6 +1443,8 @@ export class BrowserSessionService implements BrowserSubsystem {
     if (session === undefined) throw new BrowserSessionError('not_found', 'the session does not exist');
     const name = session.name;
     if (typeof name === 'string' && name !== '') this.sessionNames.set(sessionId, name);
+    if (session.secureBrowser === true) this.secure.add(sessionId);
+    else this.secure.delete(sessionId);
   }
 
   /** Work on one page runs in order; work on different pages runs side by side. `''` is the browser. */

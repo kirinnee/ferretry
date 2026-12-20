@@ -51,7 +51,7 @@ export class RecordingSessionLayer implements SessionLayer {
     this.signer = {
       sign: async request => await (await signer).sign(request),
       signTunnel: async request => await (await signer).signTunnel(request),
-      signCatalog: async request => await (await signer).signCatalog(request),
+      signRegistry: async request => await (await signer).signRegistry(request),
       signLinkStoreRequest: async request => await (await signer).signLinkStoreRequest(request),
       signSecretOffer: async request => await (await signer).signSecretOffer(request),
       signRelocateOffer: async request => await (await signer).signRelocateOffer(request),

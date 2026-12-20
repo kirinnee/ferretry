@@ -20,7 +20,7 @@ const settings: WardenConfig = {
 };
 const view = (agent: string, status = 'rate_limited') =>
   ({
-    config: { id: 's1', mode: 'auto', agent, harness: 'claude' },
+    config: { id: 's1', mode: 'auto', agent, harness: 'claude', model: 'exact-model' },
     state: { status },
     hasLiveMonitor: true,
   }) as WardenSessionView;
@@ -64,6 +64,7 @@ function world() {
         tools: [tool('claude', true)],
       });
     },
+    launchOf: async () => ({ model: 'exact-model' }),
     agentOf: async () => agent,
     ownerHold: async () => undefined,
     blockingJobs: async () => [],

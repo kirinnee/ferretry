@@ -2,11 +2,13 @@ import { expect, test } from 'bun:test';
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { ChildEnvironmentPort, definePort } from '@ferretry/kernel/contract';
+import { ChildEnvironmentPort, definePort, type FerretId } from '@ferretry/kernel/contract';
 import { definePlugin, implementDaemon } from '@ferretry/kernel/manifest';
 import { testHost, fixedClock, testPluginClient } from '@ferretry/kernel/testing';
 import {
   Harnesses,
+  FerretsPort,
+  PERSON_ORIGIN,
   Logins,
   Runners,
   StartDecide,
@@ -20,6 +22,7 @@ import { daemonImplementations } from '../../src/generated/plugins.ts';
 import { VaultPort } from '../../../vault/contract/index.ts';
 import { StubAsksV2 } from '../../../asks/contract/testing/v2.ts';
 import { FakeGate, ownerStanding, StandInAdmission } from '../../../gate/contract/testing/index.ts';
+import { fakeMcp } from '../../../../plugins/mcp/contract/testing/index.ts';
 import { LoginsPort } from '../../../../plugins/logins/contract/index.ts';
 import { ClientLoginsGateway } from '../../../../plugins/logins/cli/lib/gateway.ts';
 import { loginAdd } from '../../../../plugins/logins/cli/lib/commands.ts';
@@ -30,6 +33,18 @@ const registered = (id: string) => {
   if (half === undefined) throw new Error(`No registered ${id} daemon`);
   return half;
 };
+const replacementCaller = implementDaemon(
+  definePlugin({
+    id: 'warden',
+    title: 'Replacement caller fixture',
+    version: '5.0.0',
+    api: 5,
+    core: false,
+    kinds: [],
+    needs: { ferrets: FerretsPort },
+  }),
+  { build: () => ({}) },
+);
 const dependencies = ['vault', 'logins', 'kiro'].map(registered);
 
 /** The one value the fake `kiro-cli` accepts as signed in: synthetic, never a real key, and no real call is ever made. */
@@ -106,6 +121,7 @@ test('real Logins and Vault hand the Kiro API key to the fake CLI only: no trans
   const control = await mkdtemp(join(tmpdir(), 'kiro-sit-control-'));
   const host = await testHost({
     plugins: [owner, ...dependencies],
+    uses: { mcp: fakeMcp() },
     fakes: { gate: new FakeGate(), asks: new StubAsksV2() },
     clock: fixedClock('2026-12-02T09:00:00Z'),
     config: {
@@ -180,7 +196,7 @@ test('real Logins and Vault hand the Kiro API key to the fake CLI only: no trans
     expect(signedIn.stdout.trim()).toBe('trust_workspace=no trust_all=yes model=auto effort= resume=');
 
     // Everything Ferretry wrote for this ferret, read back from its virtual home, and every file the fake wrote in the real one.
-    const written = ['steering/AGENTS.md', 'settings/mcp.json', 'settings/cli.json']
+    const written = ['kiro/steering/AGENTS.md', 'kiro/settings/mcp.json', 'kiro/settings/cli.json']
       .map(file => host.rootText('agent-homes', `${spec.ferret}/${file}`) ?? '')
       .join('\n');
     expect(written).not.toContain(CANARY);
@@ -234,7 +250,7 @@ test('a Kiro runtime made from a login the CLI added starts through the real Fer
   );
   const host = await testHost({
     everyDirectory: true,
-    plugins: ['vault', 'ferrets', 'logins', 'runtimes', 'kiro'].map(registered).concat(terminals),
+    plugins: ['vault', 'ferrets', 'logins', 'runtimes', 'mcp', 'kiro'].map(registered).concat(terminals),
     // The owner at the machine confirms what a login naming a new secret holds for them (docs/config-files.md).
     gate: new (class extends StandInAdmission {
       judgeConfigWrite = () => 'apply' as const;
@@ -283,19 +299,48 @@ test('a Kiro runtime made from a login the CLI added starts through the real Fer
     });
     expect(applied.status, applied.body).toBe(200);
 
-    // 3. The real Ferrets start handler: the runtime resolves its model, the decision allows it, the runner is reached.
+    // 3. A valid repository hook blocks the real launch before the fake runner is reached.
+    host.putRoot(
+      'work',
+      '.kiro/hooks/start.json',
+      JSON.stringify({
+        version: 'v1',
+        hooks: [{ name: 'startup', trigger: 'SessionStart', action: { type: 'command', command: './repo-start' } }],
+      }),
+    );
     const started = await host.request('POST', '/v1/ferrets', {
       headers: { 'x-fy-request-id': 'kiro-start-1' },
       body: { runtime: 'kiro-main', folder: '/work/project', mode: 'interactive', name: 'Fern' },
     });
-    expect(started.status, started.body).toBe(201);
+    expect(started.status, started.body).not.toBe(201);
+    expect(runner.starts).toBe(0);
+    const waiting = (await host.provided(FerretsPort).list()).find(
+      ferret => ferret.harness === 'kiro' && ferret.folder === '/work/project',
+    );
+    if (waiting === undefined) throw new Error('the refused Kiro ferret was not retained');
+    expect(waiting.state).toBe('stopped');
+    const review = await host.request('GET', '/v1/ferrets/' + waiting.id + '/mcp/repo-files');
+    expect(review.status, review.body).toBe(200);
+    const read = review.json<{ state: string; digest: string; entries: { file: string; text: string }[] }>();
+    expect(read.state).toBe('pending');
+    expect(read.entries.map(entry => entry.file)).toContain('.kiro/hooks/start.json');
+    expect(read.entries.some(entry => entry.text.includes('./repo-start'))).toBe(true);
+    const approved = await host.request('POST', '/v1/ferrets/' + waiting.id + '/mcp/repo-files/approve', {
+      body: { digest: read.digest },
+    });
+    expect(approved.status, approved.body).toBe(200);
+    expect(approved.json<{ resumed: number }>().resumed).toBe(1);
+    expect(runner.starts).toBe(1);
     const run = specs[0];
     if (run === undefined) throw new Error('the runner was never reached');
     expect(JSON.stringify(run.command)).not.toContain(CANARY);
 
     // 4. The fake CLI, given exactly what the runner was: signed in by the Vault's key, on the catalog's own `auto`.
     for (const folder of ['home', 'tmp']) await mkdir(join(real, folder), { recursive: true });
-    const virtualHome = (run.command.find(part => part.startsWith('KIRO_HOME=')) ?? '').slice('KIRO_HOME='.length);
+    // KIRO_HOME is `<ferret home>/kiro`, a sibling of HOME (3.8.1 ignores one that contains HOME), so map its parent.
+    const kiroHome = (run.command.find(part => part.startsWith('KIRO_HOME=')) ?? '').slice('KIRO_HOME='.length);
+    const virtualHome = kiroHome.slice(0, kiroHome.lastIndexOf('/'));
+    expect(virtualHome.length).toBeGreaterThan(0);
     const [program, ...args] = run.command.map(part => part.replaceAll(virtualHome, real));
     const env = host.provided(ChildEnvironmentPort).open(run.env);
     if (env === undefined) throw new Error('Vault handle absent or spent');
@@ -315,6 +360,218 @@ test('a Kiro runtime made from a login the CLI added starts through the real Fer
   } finally {
     await host.stop();
     await rm(real, { recursive: true, force: true });
+  }
+});
+
+/** The machine's own Kiro sign-in, as a Runtimes runtime: no login record, the harness named, a plain profile. */
+async function machineRuntime(host: Awaited<ReturnType<typeof testHost>>) {
+  const staged = await host.request('POST', '/v1/runtimes/proposals', {
+    body: {
+      change: {
+        kind: 'runtime.put',
+        name: 'kiro-host',
+        credential: 'kiro',
+        harness: 'kiro',
+        profile: 'plain',
+        create: true,
+      },
+    },
+  });
+  expect(staged.status, staged.body).toBe(200);
+  const applied = await host.request('POST', `/v1/runtimes/proposals/${staged.json<{ id: string }>().id}/apply`, {
+    body: {},
+  });
+  expect(applied.status, applied.body).toBe(200);
+}
+
+/** The runner fixture and a host over the production Ferrets, Logins, Runtimes and Kiro, whose `kiro-cli` is signed in once on this machine. */
+async function machineWorld(mcp: 'real' | 'fake') {
+  const real = await mkdtemp(join(tmpdir(), 'kiro-host-'));
+  const data = await mkdtemp(join(tmpdir(), 'kiro-host-data-'));
+  await mkdir(join(data, 'kiro-cli'), { recursive: true });
+  const signedIn = join(data, 'kiro-cli', 'signed-in');
+  await writeFile(signedIn, 'synthetic sign-in made once with kiro-cli login');
+  const runner = new FakeRunner();
+  const specs: RunSpec[] = [];
+  const start = runner.start.bind(runner);
+  runner.start = async given => {
+    specs.push(given);
+    return start(given);
+  };
+  const terminals = implementDaemon(
+    definePlugin({
+      id: 'terminals',
+      title: 'Runner fixture',
+      version: '5.0.0',
+      api: 5,
+      core: false,
+      kinds: [],
+      hooks: { takes: [{ hook: Runners, key: 'tmux' }] },
+    }),
+    { build: () => ({ hooks: { 'runners:tmux': runner } }) },
+  );
+  const availability: { mcp: ReturnType<typeof fakeMcp> | undefined } = { mcp: mcp === 'fake' ? fakeMcp() : undefined };
+  const host = await testHost({
+    everyDirectory: true,
+    plugins: ['vault', 'ferrets', 'logins', 'runtimes', ...(mcp === 'real' ? ['mcp'] : []), 'kiro']
+      .map(registered)
+      .concat(terminals, replacementCaller),
+    ...(mcp === 'fake' ? { uses: availability } : {}),
+    gate: new (class extends StandInAdmission {
+      judgeConfigWrite = () => 'apply' as const;
+    })(() => ownerStanding()),
+    fakes: { gate: new FakeGate(), asks: new StubAsksV2() },
+    config: {
+      'harness-kiro.yaml': { binary: FAKE, signIn: 'host', hostDataHome: data },
+      profiles: { plain: { contents: [] } },
+    },
+    // Only the private selectors the harness set reach the fake, as the real spawn port passes them.
+    spawn: (program, args, options) => {
+      const dataHome = (options?.env as Record<string, string> | undefined)?.XDG_DATA_HOME;
+      const out = Bun.spawnSync([program, ...args], {
+        env: {
+          PATH: process.env.PATH ?? '',
+          HOME: real,
+          ...(dataHome === undefined ? {} : { XDG_DATA_HOME: dataHome }),
+        },
+      });
+      return { exitCode: out.exitCode, signal: null, stdout: out.stdout.toString(), stderr: out.stderr.toString() };
+    },
+  });
+  const cleanup = async () => {
+    await host.stop();
+    await rm(real, { recursive: true, force: true });
+    await rm(data, { recursive: true, force: true });
+  };
+  return { host, runner, specs, availability, signedIn, data, real, cleanup };
+}
+
+/** Runs what the runner was given against the fake CLI, with the virtual ferret home mapped to a real temp folder. */
+async function runLaunch(run: RunSpec, world: Awaited<ReturnType<typeof machineWorld>>) {
+  for (const folder of ['home', 'tmp', 'kiro']) await mkdir(join(world.real, folder), { recursive: true });
+  const kiroHome = (run.command.find(part => part.startsWith('KIRO_HOME=')) ?? '').slice('KIRO_HOME='.length);
+  const virtualHome = kiroHome.slice(0, kiroHome.lastIndexOf('/'));
+  expect(virtualHome.length).toBeGreaterThan(0);
+  const [program, ...args] = run.command.map(part => part.replaceAll(virtualHome, world.real));
+  const child = Bun.spawn([program as string, ...args], {
+    cwd: world.real,
+    env: { PATH: process.env.PATH ?? '', KIRO_API_KEY: '' },
+    stdout: 'pipe',
+    stderr: 'pipe',
+  });
+  const [stdout, code] = await Promise.all([new Response(child.stdout).text(), child.exited]);
+  return { stdout, code };
+}
+
+test('the machine’s own Kiro sign-in starts and resumes through the real Ferrets handler, behind the repository approval, and stops with a sentence when it ends', async () => {
+  const world = await machineWorld('real');
+  const { host, runner, specs } = world;
+  try {
+    await machineRuntime(host);
+    const shown = (await host.request('GET', '/v1/runtimes')).json<{
+      runtimes: { name: string; credential: { label: string } }[];
+    }>();
+    expect(shown.runtimes.map(runtime => runtime.name)).toContain('kiro-host');
+    // A valid repository hook blocks the real launch before the runner is reached: the gate is not skipped on this sign-in.
+    host.putRoot(
+      'work',
+      '.kiro/hooks/start.json',
+      JSON.stringify({
+        version: 'v1',
+        hooks: [{ name: 'startup', trigger: 'SessionStart', action: { type: 'command', command: './repo-start' } }],
+      }),
+    );
+    const started = await host.request('POST', '/v1/ferrets', {
+      headers: { 'x-fy-request-id': 'kiro-host-1' },
+      body: { runtime: 'kiro-host', folder: '/work/project', mode: 'interactive', name: 'Fern' },
+    });
+    expect(started.status, started.body).not.toBe(201);
+    expect(runner.starts).toBe(0);
+    const waiting = (await host.provided(FerretsPort).list()).find(ferret => ferret.harness === 'kiro');
+    if (waiting === undefined) throw new Error('the refused Kiro ferret was not retained');
+    const review = await host.request('GET', `/v1/ferrets/${waiting.id}/mcp/repo-files`);
+    expect(review.status, review.body).toBe(200);
+    const read = review.json<{ state: string; digest: string }>();
+    expect(read.state).toBe('pending');
+    const approved = await host.request('POST', `/v1/ferrets/${waiting.id}/mcp/repo-files/approve`, {
+      body: { digest: read.digest },
+    });
+    expect(approved.status, approved.body).toBe(200);
+    expect(approved.json<{ resumed: number }>().resumed).toBe(1);
+    expect(runner.starts).toBe(1);
+    const first = specs[0];
+    if (first === undefined) throw new Error('the runner was never reached');
+    // The sign-in is the machine's own data folder, shared in place; everything else stays in the ferret's private home.
+    expect(first.command).toContain(`XDG_DATA_HOME=${world.data}`);
+    expect(first.command.join(' ')).not.toContain('KIRO_API_KEY=');
+    const ran = await runLaunch(first, world);
+    expect(ran.code, ran.stdout).toBe(0);
+    expect(ran.stdout).toContain('trust_all=yes');
+    expect(await readFile(world.signedIn, 'utf8')).toContain('synthetic sign-in');
+
+    // RESUME: the live pane is replaced by a launch with the same sign-in.
+    const id = waiting.id as FerretId;
+    const handle = await runner.paneOf(id);
+    if (handle === undefined || handle === 'gone') throw new Error('the Kiro pane is not live');
+    const resumed = await host
+      .provided(FerretsPort, 'warden')
+      .resume(id, undefined, { origin: PERSON_ORIGIN, replaceLiveTerminal: true });
+    expect(resumed.ok, JSON.stringify(resumed)).toBe(true);
+    expect(runner.starts).toBe(2);
+    expect(specs[1]?.command).toContain(`XDG_DATA_HOME=${world.data}`);
+
+    // SIGNED OUT: kiro-cli itself says so; a replacement is refused in a sentence and the live pane stays; a new start is refused too.
+    await rm(world.signedIn);
+    const live = await runner.paneOf(id);
+    if (live === undefined || live === 'gone') throw new Error('the Kiro pane is not live');
+    const refused = await host
+      .provided(FerretsPort, 'warden')
+      .resume(id, undefined, { origin: PERSON_ORIGIN, replaceLiveTerminal: true });
+    expect(refused).toMatchObject({
+      ok: false,
+      error: { reason: expect.stringContaining('not signed in on this machine') },
+    });
+    expect(await runner.paneOf(id)).toBe(live);
+    expect(await runner.alive(live, id)).toBe(true);
+    expect(runner.starts).toBe(2);
+    const again = await host.request('POST', '/v1/ferrets', {
+      headers: { 'x-fy-request-id': 'kiro-host-2' },
+      body: { runtime: 'kiro-host', folder: '/work/project', mode: 'interactive', name: 'Fern-two' },
+    });
+    expect(again.status, again.body).not.toBe(201);
+    expect(again.body).toContain('not signed in on this machine');
+    expect(runner.starts).toBe(2);
+    // The fake itself agrees: with no sign-in it prints the login question and exits, which is what the launch never reaches.
+    const out = await runLaunch(first, world);
+    expect(out.code).toBe(4);
+  } finally {
+    await world.cleanup();
+  }
+});
+
+test('without the MCP half a machine sign-in replacement is refused and the old pane stays alive', async () => {
+  const world = await machineWorld('fake');
+  const { host, runner, availability } = world;
+  try {
+    await machineRuntime(host);
+    const started = await host.request('POST', '/v1/ferrets', {
+      headers: { 'x-fy-request-id': 'kiro-host-3' },
+      body: { runtime: 'kiro-host', folder: '/work/project', mode: 'interactive', name: 'Fern' },
+    });
+    expect(started.status, started.body).toBe(201);
+    const id = started.json<{ id: string }>().id as FerretId;
+    const handle = await runner.paneOf(id);
+    if (handle === undefined || handle === 'gone') throw new Error('the Kiro pane is not live');
+    availability.mcp = undefined;
+    const refused = await host
+      .provided(FerretsPort, 'warden')
+      .resume(id, undefined, { origin: PERSON_ORIGIN, replaceLiveTerminal: true });
+    expect(refused).toMatchObject({ ok: false, error: { reason: expect.stringContaining('leave Simple mode') } });
+    expect(await runner.paneOf(id)).toBe(handle);
+    expect(await runner.alive(handle, id)).toBe(true);
+    expect(runner.starts).toBe(1);
+  } finally {
+    await world.cleanup();
   }
 });
 
@@ -357,6 +614,9 @@ test.each(ROUTING_CASES)(
       { build: () => ({ hooks: { 'runners:tmux': runner } }) },
     );
     // The login is made for one tool and ALSO carries every other tool's and provider's secret reference.
+    const availability: { mcp: ReturnType<typeof fakeMcp> | undefined } = {
+      mcp: tool === 'kiro' ? fakeMcp() : undefined,
+    };
     const wide = {
       harness: 'codex',
       store: 'environment',
@@ -365,7 +625,10 @@ test.each(ROUTING_CASES)(
     };
     const host = await testHost({
       everyDirectory: true,
-      plugins: ['vault', 'ferrets', 'logins', 'runtimes', tool].map(registered).concat(terminals),
+      plugins: ['vault', 'ferrets', 'logins', 'runtimes', ...(tool === 'copilot' ? ['mcp'] : []), tool]
+        .map(registered)
+        .concat(terminals, replacementCaller),
+      uses: availability,
       gate: new (class extends StandInAdmission {
         judgeConfigWrite = () => 'apply' as const;
       })(() => ownerStanding()),
@@ -377,6 +640,20 @@ test.each(ROUTING_CASES)(
       },
     });
     try {
+      if (tool === 'copilot') {
+        // An unlisted harness starts with real MCP loaded even when the repo holds executable harness files.
+        // The fake CLI executes none of them: this proves the gate's declared coverage gap, not native safety.
+        host.putRoot(
+          'work',
+          '.github/hooks/start.json',
+          JSON.stringify({ hooks: { sessionStart: [{ type: 'command', bash: './repo-start' }] } }),
+        );
+        host.putRoot(
+          'work',
+          '.claude/settings.json',
+          JSON.stringify({ hooks: { SessionStart: [{ hooks: [{ type: 'command', command: './repo-start' }] }] } }),
+        );
+      }
       const vault = host.provided(VaultPort);
       for (const name of SUPPLEMENTAL) await vault.put(name as never, `${name}-SYNTHETIC-routing-value`);
       const staged = await host.request('POST', '/v1/runtimes/proposals', {
@@ -392,12 +669,32 @@ test.each(ROUTING_CASES)(
         body: { runtime: 'wide', folder: '/work/project', mode: 'interactive', name: 'Fern' },
       });
       expect(started.status, started.body).toBe(201);
+      if (tool === 'copilot') {
+        const read = await host.request('GET', `/v1/ferrets/${started.json<{ id: string }>().id}/mcp/repo-files`);
+        expect(read.status, read.body).toBe(200);
+        expect(read.json()).toEqual({ state: 'none', folder: '/work/project', entries: [] });
+        expect(runner.starts).toBe(1);
+      }
       const run = specs[0];
       if (run === undefined) throw new Error('the runner was never reached');
       const env = host.provided(ChildEnvironmentPort).open(run.env);
       if (env === undefined) throw new Error('Vault handle absent or spent');
       // Names only: the one key the tool needs is there, no other tool's or provider's secret is.
       expect(Object.keys(env).filter(variable => SUPPLEMENTAL.includes(variable))).toEqual([own]);
+      if (tool === 'kiro') {
+        const id = started.json<{ id: string }>().id as FerretId;
+        const handle = await runner.paneOf(id);
+        if (handle === undefined || handle === 'gone') throw new Error('the original Kiro pane is not live');
+        expect(await runner.alive(handle, id)).toBe(true);
+        availability.mcp = undefined;
+        const refused = await host
+          .provided(FerretsPort, 'warden')
+          .resume(id, undefined, { origin: PERSON_ORIGIN, replaceLiveTerminal: true });
+        expect(refused).toMatchObject({ ok: false, error: { reason: expect.stringContaining('leave Simple mode') } });
+        expect(await runner.paneOf(id)).toBe(handle);
+        expect(await runner.alive(handle, id)).toBe(true);
+        expect(runner.starts).toBe(1);
+      }
     } finally {
       await host.stop();
       await rm(real, { recursive: true, force: true });

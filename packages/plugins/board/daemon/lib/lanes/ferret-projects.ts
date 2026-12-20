@@ -26,6 +26,8 @@ export interface RepositoryProbe {
 
 /** A chain longer than this is a loop or an accident; the board then falls back to the folder alone. */
 export const MAX_PARENT_CHAIN = 16;
+/** How many ferrets are resolved side by side (each may run Git the first time its folder is seen). */
+const AT_ONCE = 8;
 
 export class FerretProjects {
   constructor(
@@ -43,6 +45,26 @@ export class FerretProjects {
   /** The board a ferret works on: the stamped one, else resolved now from its folder and parent. */
   async projectOf(ferretId: string): Promise<BoardProjectId> {
     return await this.known(ferretId, new Set());
+  }
+
+  /**
+   * The boards of many ferrets at once, by the same rule as {@link projectOf}, with the project list read ONE time. Hand it a
+   * probe that keeps its answers (`KeptRepositories`): a folder then costs Git once, not once per call.
+   */
+  async projectsOf(ferretIds: readonly string[]): Promise<ReadonlyMap<string, BoardProjectId>> {
+    const listed = await this.registry.projects();
+    const once = new FerretProjects(
+      this.ferrets,
+      { projects: async () => listed, repoOrder: async id => await this.registry.repoOrder(id) },
+      this.repositories,
+      this.scratchRoots,
+    );
+    const found = new Map<string, BoardProjectId>();
+    for (let at = 0; at < ferretIds.length; at += AT_ONCE)
+      await Promise.all(
+        ferretIds.slice(at, at + AT_ONCE).map(async id => void found.set(id, await once.projectOf(id))),
+      );
+    return found;
   }
 
   private async known(ferretId: string, seen: Set<string>): Promise<BoardProjectId> {

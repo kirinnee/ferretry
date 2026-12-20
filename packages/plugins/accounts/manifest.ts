@@ -49,7 +49,7 @@ const TOOL = { minimum: 'authenticated', caller: 'any', audit: { record: AUDIT.a
 const NO_VALUE = { none: 'ids, places and item state only; a saved value never leaves the Vault' } as const;
 
 /**
- * Accounts (§2.3): your website accounts — saved sign-ins, one-tap fill, 2FA codes, standing rules and login recipes.
+ * Accounts (§2.3): your website accounts — saved sign-ins, one-tap fill, 2FA codes, the account switch, sudo/su/doas rules and login recipes.
  * Off: every sign-in asks you to type; saved values stay sealed in the Vault and stay masked.
  *
  * Routes copied from today's `runtime/mounts/secrets.ts` (the `/v1/accounts` half; the `/v1/secrets/logins` routes
@@ -472,6 +472,15 @@ export default definePlugin({
         audit: SKIP_READ,
         guard: GUARD_NONE,
       }),
+      // DEVICE CODES (W3-2): the owner's card reads the request (the code lives nowhere else) and says "Not me".
+      route('GET /v1/device-codes', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: USE.terminal,
+        noStore: true,
+        audit: SKIP_READ,
+        guard: GUARD_NONE,
+      }),
       route('GET /v1/copy-saves', {
         minimum: 'operator',
         caller: 'person',
@@ -505,6 +514,54 @@ export default definePlugin({
         audit: SKIP_UNRECORDED,
         guard: GUARD_NONE,
         naturallyIdempotent: 'a declined save stays declined; a repeat answers the same final save',
+      }),
+      route('POST /v1/ferrets/:ferretId/device-codes/:requestId/dismiss', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: USE.terminal,
+        noStore: true,
+        audit: SKIP_UNRECORDED,
+        guard: GUARD_NONE,
+        naturallyIdempotent: 'a dismissed request stays dismissed; a repeat answers the same final request',
+      }),
+      // The just-in-time grant (W1-9): the cards the Requests modal draws, and the owner's yes or no to one. A card names
+      // accounts, so both need the secrets permission; a yes at strength `passkey` also claims a fresh `approve-sign-in-grant` proof.
+      route('GET /v1/sign-in-grants', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: USE.secrets,
+        noStore: true,
+        audit: SKIP_READ,
+        guard: GUARD_NONE,
+      }),
+      route('POST /v1/sign-in-grants/:ask/answer', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: { ...USE.secrets, act: STEP_UP_ACTS.approveSignInGrant },
+        noStore: true,
+        audit: { record: AUDIT.securityChanged },
+        guard: GUARD_NONE,
+        naturallyIdempotent:
+          'an answered request is closed: a repeat finds it gone and grants nothing; a yes never extends an earlier one',
+      }),
+      // A stopped sign-in (W1-17): the cards the Requests modal draws (each with the machine's masked picture), and the owner's choice
+      // for one. A card names an account and shows a window, so both need the secrets permission. The choice is never a value.
+      route('GET /v1/sign-in-stops', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: USE.secrets,
+        noStore: true,
+        audit: SKIP_READ,
+        guard: GUARD_NONE,
+      }),
+      route('POST /v1/sign-in-stops/:id/answer', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: USE.secrets,
+        noStore: true,
+        audit: { record: AUDIT.securityChanged },
+        guard: GUARD_NONE,
+        naturallyIdempotent: 'an answered request is closed: a repeat finds it gone and does nothing',
       }),
       route('GET /v1/ferrets/:ferretId/copies', {
         minimum: 'operator',
@@ -666,6 +723,16 @@ export default definePlugin({
         audit: SKIP_READ,
         guard: GUARD_NONE,
       }),
+      route('POST /v1/accounts/:id/switch/stage', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: CONFIGURE.secrets,
+        noStore: true,
+        audit: SKIP_BY_SERVICE,
+        guard: GUARD_NONE,
+        naturallyIdempotent:
+          'one stage per sign-in: a newer stage replaces the waiting one, so a repeat leaves one waiting stage of the same rule',
+      }),
       route('POST /v1/sign-in-rules/stages/:stage/bind', {
         minimum: 'operator',
         caller: 'person',
@@ -692,23 +759,6 @@ export default definePlugin({
         audit: SKIP_BY_SERVICE,
         guard: GUARD_NONE,
         naturallyIdempotent: 'puts the stage in the app once; a repeat keeps the first asked-at time',
-      }),
-      route('GET /v1/sign-in-rules/suggestions', {
-        minimum: 'operator',
-        caller: 'person',
-        capability: USE.secrets,
-        noStore: true,
-        audit: SKIP_READ,
-        guard: GUARD_NONE,
-      }),
-      route('DELETE /v1/sign-in-rules/suggestions/:sid', {
-        minimum: 'operator',
-        caller: 'person',
-        capability: USE.secrets,
-        noStore: true,
-        audit: SKIP_BY_SERVICE,
-        guard: GUARD_NONE,
-        naturallyIdempotent: 'dismisses a suggestion; a repeat finds it gone and changes nothing',
       }),
       route('GET /v1/accounts/plans', {
         minimum: 'operator',
@@ -763,7 +813,7 @@ export default definePlugin({
         ...TOOL,
         capability: USE.secrets,
         guard: NO_VALUE,
-        summary: "propose a sign-in's recipe and/or suggest a standing rule; the owner decides",
+        summary: "propose a sign-in's recipe and/or the browser identity it lives in; the owner decides",
       }),
       tool('signin_plan', {
         ...TOOL,
@@ -899,12 +949,13 @@ export default definePlugin({
         options: [{ flag: '--json', help: 'print the protocol payload instead of the human rendering' }],
       }),
       verb('rules ls', {
-        summary: 'list the rules and the ones waiting for a passkey',
+        summary: 'list the sudo, su and doas rules, the account switches and the ones waiting for a passkey',
         args: [],
         options: [{ flag: '--json', help: 'print the protocol payload instead of the human rendering' }],
       }),
       verb('rules add', {
-        summary: 'stage a rule for a sign-in; you approve it with your passkey in the app',
+        summary:
+          'stage a sudo, su or doas rule; you approve it with your passkey in the app (a website sign-in uses the account switch)',
         args: [{ name: 'sign-in', help: 'the sign-in, as si_… (see `fy account site ls`)' }],
         options: [
           { flag: '--username', help: 'also type the username (default: the password only)' },
@@ -916,7 +967,7 @@ export default definePlugin({
           { flag: '--scope <scope>', help: 'any ferret (default), project:<uuid> or session:<id>' },
           {
             flag: '--expires <time>',
-            help: 'how long it lasts, like 12h or 7d (default: 30 days for a page, 1 day for a terminal)',
+            help: 'how long it lasts, like 12h or 7d (default: 1 day; at most 7 days)',
           },
           { flag: '--uses <n>', help: 'at most this many fills (at least 1)' },
           { flag: '--open', help: "open the rule's page in this machine's browser to confirm with your passkey" },
@@ -947,7 +998,7 @@ export default definePlugin({
           },
           {
             flag: '--expires <time>',
-            help: 'how long it lasts, like 12h or 7d (default: 30 days for a page, 1 day for a terminal)',
+            help: 'how long it lasts, like 12h or 7d (default: 1 day; at most 7 days)',
           },
           { flag: '--uses <n>', help: 'at most this many fills (at least 1)' },
           { flag: '--open', help: "open the rule's page in this machine's browser to confirm with your passkey" },

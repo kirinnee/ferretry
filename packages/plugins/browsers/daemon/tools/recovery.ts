@@ -2,16 +2,19 @@ import type { InputRaise } from '@ferretry/core-vault/contract';
 import type { ActRunner } from '@ferretry/kernel/contract';
 import { loginAddress } from '../challenges/recognise.ts';
 import type {
+  BrowserSeenStep,
   BrowserClearedSignIn,
   BrowserIdentityGuide,
   BrowserLoginFacts,
   BrowserRecoveryAct,
   BrowserSignInLease,
+  BrowserStopChoice,
 } from '../../contract/port.ts';
 import {
   RecoveryPage,
   type RecoveryBrowser,
   type RecoveryControl,
+  type Outcome,
   type RecoverySnapshot,
   type Settled,
 } from './recovery-page.ts';
@@ -49,6 +52,13 @@ export type { Outcome } from './recovery-page.ts';
  * THE TURN MUST BE VALID FOR EVERY ACTION. The lease Accounts gives is capped, and the owner's wait starts after it was
  * issued, so before each step (and on every resume) the lease is asked whether it is still the profile's. If it ended the
  * recovery STOPS: nothing is pressed, typed or raised under a turn another recovery may now hold.
+ *
+ * EACH STEP IS READ AND ACTED ON ONLY WHEN IT IS READ (W1-16): Accounts decides from the step reader's reading (a fill only for a
+ * confident step the account holds every field of; a pick only of the cleared account's own entry; a consent press only when
+ * the screen asks nothing the recipe did not record) and anything else comes back as a hand-over that says the step and why.
+ * After EVERY step the page is read again and, once it shows the site with nothing left to do, the run ends there on the
+ * identity observer's fresh proof, whatever steps the recipe still lists. The steps read (kind, exact origin, a consent
+ * screen's lines; never a value) are told to Accounts once per stretch, which may propose the order to the owner.
  *
  * ONLY A VERIFIED SIGN-IN IS LOGGED: `signed-back-in` is emitted when the live page shows the wall gone (same site, no field,
  * no login, chooser or verification) AND the identity observer says the page is signed in there (a saved login was delivered
@@ -91,6 +101,11 @@ export interface LoginRecoveryPorts {
   readonly act: ActRunner;
   readonly raise: (ferret: string, raise: InputRaise) => Promise<RecoveryRaised>;
   readonly sleep: (ms: number) => Promise<void>;
+  /**
+   * Whether this ferret was STARTED in secure browser mode, as the daemon holds it (Ferrets' record, never the call's arguments).
+   * A secure ferret's pages have no profile to hold a sign-in: the graph is not asked and no login is recovered. Absent: none is.
+   */
+  readonly secure?: (sessionId: string) => Promise<boolean>;
   /** The daemon clock, in ms: when a recovery began, so only proof it produced counts. */
   readonly nowMs: () => number;
   /** The live shared profile of the ferret's page (`BrowserProfileScopePort.profileOf`); `undefined`: incognito, throwaway, closed or foreign. */
@@ -174,6 +189,25 @@ function unexpectedHost(
   return undefined;
 }
 
+/** The page is the site itself with no field, login, chooser or verification showing: the wall is gone. */
+const siteClear = (facts: BrowserLoginFacts, ask: LoginRecoveryAsk): boolean =>
+  facts.host === ask.from &&
+  facts.fields.length === 0 &&
+  !facts.login &&
+  !facts.chooser &&
+  !facts.passwordForm &&
+  !facts.verify;
+
+/** Adds the step the page is at to the order read (each kind once per origin); an unknown step is not one. */
+function noteStep(order: BrowserSeenStep[], reading: BrowserLoginFacts['step'], origin: string): void {
+  if (reading === undefined || reading.kind === 'unknown') return;
+  const asks = reading.kind === 'consent' ? reading.asks : undefined;
+  const at = order.findIndex(each => each.origin === origin && each.kind === reading.kind);
+  if (at === -1) order.push({ origin, kind: reading.kind, ...(asks === undefined ? {} : { asks }) });
+  else if (asks !== undefined)
+    order[at] = { origin, kind: reading.kind, asks: [...new Set([...(order[at]?.asks ?? []), ...asks])] };
+}
+
 /** What the page shows now, so a step that changed nothing can be told from one the page has not answered yet. */
 const shape = (facts: BrowserLoginFacts): string =>
   JSON.stringify([facts.host, facts.fields, facts.buttons.map(each => [each.selector, each.label])]);
@@ -198,11 +232,17 @@ interface Run {
   carded: boolean;
   /** The page was handed to the owner in this recovery. */
   handed: boolean;
+  /** The owner has this recovery's one stop request (W1-17): a second stop is never a second request. */
+  stopped: boolean;
   /** The owner answered a step: the page may now come back to the original site. */
   answered: boolean;
   readonly names: readonly string[];
   readonly seen: Set<string>;
   last?: RecoverySnapshot;
+  /** The steps read so far, in order, once each (kind + exact origin); a consent screen keeps the lines it asked for. */
+  readonly order: BrowserSeenStep[];
+  /** The order as last told to Accounts, so the same order is told once. */
+  told: string;
   destination?: Extract<BrowserRecoveryAct, { do: 'click' }>;
   did: number;
   step: number;
@@ -235,10 +275,18 @@ export class LoginRecovery {
    * is the answer when several identities hold it and none was named: nothing is opened or pressed. `undefined`: nothing
    * can say (no guide yet, no address, no site held), and `browser_open` is what it was.
    */
-  async identityFor(call: {
-    readonly url?: string | undefined;
-    readonly identity?: string | undefined;
-  }): Promise<HeldSite | undefined> {
+  async identityFor(
+    call: {
+      readonly url?: string | undefined;
+      readonly identity?: string | undefined;
+      readonly incognito?: boolean | undefined;
+    },
+    sessionId?: string,
+  ): Promise<HeldSite | undefined> {
+    // A page that keeps nothing (an explicit incognito one, or any page of a secure ferret) never consults the sign-in tree, so
+    // no identity choice is disclosed and no login is recovered. A secure setting that cannot be read counts as secure.
+    if (call.incognito === true) return undefined;
+    if (sessionId !== undefined && (await this.ports.secure?.(sessionId).catch(() => true)) === true) return undefined;
     const { identity: named } = call;
     const host = hostOf(call.url);
     const guide = this.ports.guide();
@@ -324,9 +372,12 @@ export class LoginRecovery {
         turn,
         carded: false,
         handed: false,
+        stopped: false,
         answered: false,
         names: await guide.names({ identity: ask.identity, from: ask.from }).catch(() => []),
         seen: new Set(),
+        order: [],
+        told: '',
         did: 0,
         step: 0,
         startedAt: this.ports.nowMs(),
@@ -403,7 +454,22 @@ export class LoginRecovery {
     return act.do !== 'none';
   }
 
+  /** One stretch of steps, and then the order read is told to Accounts (once; never a value, never an error). */
   private async drive(guide: BrowserIdentityGuide, ask: LoginRecoveryAsk, run: Run): Promise<Segment> {
+    try {
+      return await this.driveSteps(guide, ask, run);
+    } finally {
+      const told = JSON.stringify(run.order);
+      if (run.order.length > 0 && told !== run.told && guide.seen !== undefined) {
+        run.told = told;
+        await guide
+          .seen({ ferret: ask.sessionId, identity: ask.identity, from: ask.from, steps: run.order })
+          .catch(() => undefined);
+      }
+    }
+  }
+
+  private async driveSteps(guide: BrowserIdentityGuide, ask: LoginRecoveryAsk, run: Run): Promise<Segment> {
     const { page, names, seen } = run;
     while (run.step < MAX_STEPS) {
       if (lost(run)) return { say: TURN_ENDED };
@@ -430,13 +496,20 @@ export class LoginRecovery {
         return {
           say: 'Sign-in recovery stopped: the provider click landed outside the authorized sign-in destination. Read the page.',
         };
+      noteStep(run.order, facts.step, origin);
+      // After every step: a page that is the site again with nothing to do ends the run here, on the observer's fresh proof,
+      // whatever steps the recipe still lists (W1-16).
+      if (run.did > 0 && siteClear(facts, ask)) return await this.ended(guide, ask, facts, run);
       const act = await guide.next({ ferret: ask.sessionId, identity: ask.identity, from: ask.from, facts });
       if (act.do === 'none') return run.did === 0 ? { say: undefined } : await this.ended(guide, ask, facts, run);
       if (act.do === 'raise' && ask.cleared !== undefined && !ask.cleared.nodes.includes(act.signIn))
         return { say: UNCLEARED };
       // A step runs only on a host its recipe is bound to (W1-15): the page's origin AND the document it acts in, exactly.
       const stray = ask.cleared === undefined ? undefined : unexpectedHost(ask.cleared, act, facts, snapshot.top);
-      if (stray !== undefined) return { say: `unexpected host ${stray}` };
+      if (stray !== undefined) {
+        const say = `unexpected host ${stray}`;
+        return (await this.stopForOwner(guide, ask, run, snapshot, 'host', say)) ?? { say };
+      }
       if (lost(run)) return { say: TURN_ENDED };
       // A login wall is showing: the page is signed out, so any earlier "signed in" proof for it is void.
       await guide.walled?.({ page: ask.page, identity: ask.identity, host: ask.from }).catch(() => undefined);
@@ -446,6 +519,11 @@ export class LoginRecovery {
       seen.add(key);
       run.did += 1;
       if (act.do === 'hand-over') {
+        // The machine's own window stopped: the owner gets ONE request with a picture, in place of a hand-over nobody was told of.
+        if (act.stop !== undefined) {
+          const owner = await this.stopForOwner(guide, ask, run, snapshot, act.stop.step, act.stop.why);
+          if (owner !== undefined) return owner;
+        }
         if (run.handed)
           return {
             say: `Sign-in recovery stopped at ${facts.host}: the page was already handed to the owner once. Read the page.`,
@@ -453,9 +531,11 @@ export class LoginRecovery {
         run.handed = true;
         const handed = await page.handOver(snapshot);
         const say =
-          act.because === 'authority'
-            ? `Sign-in recovery stopped at ${facts.host}: no approval the owner already gave covers signing in through this provider, so nothing was pressed. The page was handed to the owner; wait for them.`
-            : `Sign-in recovery stopped at ${facts.host}: it asks for a passkey or to verify it is you. The page was handed to the owner; wait for them.`;
+          act.stop !== undefined
+            ? `Sign-in recovery stopped at ${facts.host}: at the ${act.stop.step} step, ${act.stop.why}. The page was handed to the owner; wait for them.`
+            : act.because === 'authority'
+              ? `Sign-in recovery stopped at ${facts.host}: no approval the owner already gave covers signing in through this provider, so nothing was pressed. The page was handed to the owner; wait for them.`
+              : `Sign-in recovery stopped at ${facts.host}: it asks for a passkey or to verify it is you. The page was handed to the owner; wait for them.`;
         return handed === undefined ? { say } : { say, until: handed.handedBack };
       }
       if (act.do === 'click') {
@@ -493,6 +573,56 @@ export class LoginRecovery {
     return { say: `Sign-in recovery stopped after ${String(MAX_STEPS)} steps. Read the page.` };
   }
 
+  /**
+   * THE MACHINE STOPPED (W1-17): in its own window, a stop is ONE request for the owner with the machine's picture of the window
+   * (Accounts raises it; the picture is held there until it settles). Settled by the owner's choice: "I'll finish it" hands the
+   * window over and, when it is handed back, the recovery reads the page again and verifies signed-in; "Stop" ends the recovery
+   * (the window closes and Accounts tells the ferret). Nothing: not the machine's window, no guide to raise it, one already
+   * raised, or it could not be raised: the stop is then what it always was (hand over, tell the ferret).
+   */
+  private async stopForOwner(
+    guide: BrowserIdentityGuide,
+    ask: LoginRecoveryAsk,
+    run: Run,
+    snapshot: RecoverySnapshot,
+    step: string,
+    why: string,
+  ): Promise<Segment | undefined> {
+    if (ask.cleared === undefined || guide.stopped === undefined || run.stopped || run.handed) return undefined;
+    const picture = await run.page.picture(snapshot);
+    const raised = await guide
+      .stopped({
+        ferret: ask.sessionId,
+        identity: ask.identity,
+        host: snapshot.facts.host,
+        step,
+        why,
+        signIn: ask.cleared.signIn,
+        ...(picture === undefined ? {} : { picture }),
+      })
+      .catch(() => undefined);
+    if (raised === undefined) return undefined;
+    run.stopped = true;
+    run.did += 1;
+    return {
+      say: `Sign-in recovery stopped at ${snapshot.facts.host}: at the ${step} step, ${why}. The owner has one request with a picture of the window; wait with input_wait. Nothing more was typed or pressed.`,
+      request: raised.request,
+      until: this.afterStop(run, snapshot, raised.choice),
+    };
+  }
+
+  /** The owner's choice for a stop, as the recovery's own wait: only a finished hand-over goes on (and is then verified). */
+  private async afterStop(run: Run, snapshot: RecoverySnapshot, choice: Promise<BrowserStopChoice>): Promise<Outcome> {
+    if ((await choice.catch(() => 'gone' as const)) !== 'finish') return 'refused';
+    try {
+      run.handed = true;
+      const handed = await run.page.handOver(snapshot);
+      return handed === undefined ? 'refused' : await handed.handedBack.catch(() => 'timeout' as const);
+    } catch {
+      return 'refused';
+    }
+  }
+
   private async ended(
     guide: BrowserIdentityGuide,
     ask: LoginRecoveryAsk,
@@ -502,13 +632,7 @@ export class LoginRecovery {
     // VERIFIED only: the live page is the site again with nothing left to do, AND the identity observer saw this page signed
     // in there. A same-site wall with no field and no recognised next action is still a wall; a page with no login control
     // is not proof either. Neither is ever logged as a success.
-    const clear =
-      facts.host === ask.from &&
-      facts.fields.length === 0 &&
-      !facts.login &&
-      !facts.chooser &&
-      !facts.passwordForm &&
-      !facts.verify;
+    const clear = siteClear(facts, ask);
     if (clear && !(await this.verified(guide, ask, run)))
       return {
         say: `Sign-in recovery stopped at ${facts.host}: no login is showing, but Ferretry could not confirm you are signed in, so nothing was logged. Read the page.`,
@@ -553,7 +677,7 @@ export class LoginRecovery {
     return {
       target: { kind: 'page', key: ask.page },
       prompt: `Sign back in to ${facts.host}`,
-      fields: facts.fields.map(field => ({
+      fields: (act.fields ?? facts.fields).map(field => ({
         id: FIELD_ID[field.role],
         sensitivity: SENSITIVITY[field.role],
         element: { kind: 'selector' as const, selector: field.selector },

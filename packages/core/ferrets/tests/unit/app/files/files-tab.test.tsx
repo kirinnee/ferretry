@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { DaemonCallError } from '@ferretry/app';
+import { WorkspaceInstances, WorkspaceInstancesProvider } from '@ferretry/app/testing';
 import { resetFsProbes } from '../../../../app/features/files/files-api.ts';
 import { readFilesTabState, resetFilesTabStates } from '../../../../app/features/files/files-tab-model.ts';
 import { FilesTab } from '../../../../app/features/files/files-tab.tsx';
@@ -84,8 +85,11 @@ const setViewport = (width: number): void => {
 const DESKTOP_WIDTH = 1_280;
 /** Below `DRAWER_MAX`, where the tree starts collapsed. */
 const PHONE_WIDTH = 390;
-/** Handed back afterwards: the DOM is shared with every other suite. */
-const ORIGINAL_WIDTH = typeof window === 'undefined' ? DESKTOP_WIDTH : window.innerWidth;
+/** Handed back afterwards: the DOM is shared with every other suite. The window's own `innerWidth` is happy-dom's
+ * viewport getter, so the descriptor is put back, not a number: a plain value left behind would hide every later file's
+ * viewport change (a later "phone" would run at this width). */
+const ORIGINAL_WIDTH =
+  typeof window === 'undefined' ? undefined : Object.getOwnPropertyDescriptor(window, 'innerWidth');
 
 beforeEach(() => {
   fixture = {};
@@ -97,7 +101,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  setViewport(ORIGINAL_WIDTH);
+  if (ORIGINAL_WIDTH !== undefined) Object.defineProperty(window, 'innerWidth', ORIGINAL_WIDTH);
 });
 
 /** Lets every queued daemon read and its follow-up render settle. */
@@ -738,6 +742,51 @@ describe('the Files tab as a picker for a host that owns the tabs', () => {
       expect(view.container.querySelector('[aria-label="Back to the file list"]')).toBeNull();
       expect(view.container.querySelector('[aria-label="Open files"]')).toBeNull();
       expect(view.container.textContent).toContain('a.ts');
+    } finally {
+      await view.unmount();
+    }
+  });
+});
+
+describe('each open file is an instance tab of the shell', () => {
+  const reference = (sequence: number, path: string) => ({ sequence, reference: { path } });
+  const mountInShell = async (store: WorkspaceInstances, sequence: number, path: string) =>
+    open(
+      <WorkspaceInstancesProvider store={store}>
+        <FilesTab
+          scope={scope}
+          requestedReference={reference(sequence, path)}
+          onRequestedReferenceHandled={() => undefined}
+        />
+      </WorkspaceInstancesProvider>,
+    );
+
+  it('registers one tab per file, tells two files of the same name apart, and closing one removes only it', async () => {
+    fixture.listings = { '': { entries: [] } };
+    const store = new WorkspaceInstances();
+    const view = await mountInShell(store, 1, 'src/index.ts');
+    try {
+      await view.render(
+        <WorkspaceInstancesProvider store={store}>
+          <FilesTab
+            scope={scope}
+            requestedReference={reference(2, 'test/index.ts')}
+            onRequestedReferenceHandled={() => undefined}
+          />
+        </WorkspaceInstancesProvider>,
+      );
+      await settle();
+      expect(store.list().map(tab => [tab.key, tab.label])).toEqual([
+        ['ferrets.files:src/index.ts', 'src/index.ts'],
+        ['ferrets.files:test/index.ts', 'test/index.ts'],
+      ]);
+      await interact(async () => {
+        await store.close('ferrets.files:src/index.ts');
+      });
+      await settle();
+      expect(store.list().map(tab => tab.key)).toEqual(['ferrets.files:test/index.ts']);
+      // The tab that is left is relabelled by its bare name: it is no longer ambiguous.
+      expect(store.list()[0]?.label).toBe('index.ts');
     } finally {
       await view.unmount();
     }

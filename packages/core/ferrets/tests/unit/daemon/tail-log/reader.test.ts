@@ -14,18 +14,19 @@ async function seeded(count: number, over: Parameters<typeof entry>[0] = {}) {
 }
 
 describe('the tail log reader', () => {
-  test('a page is by (ferret, epoch, v > n) and nothing else: the unique index answers it, in order, with no sort', async () => {
-    const { db } = await seeded(3);
-    const plan = db.raw
-      .query(
-        'EXPLAIN QUERY PLAN SELECT epoch, v, record_id, kind, CAST(body AS TEXT) AS body, at, src_offset FROM tail_log WHERE ferret = ? AND epoch = ? AND v > ? ORDER BY v LIMIT ?',
-      )
-      .all('oak', 1, 0, 50) as { detail: string }[];
-    expect(plan.map(step => step.detail)).toEqual([
+  test('the actual page query uses the ordered record index and the format head primary key, with no sort', async () => {
+    const { db, reader } = await seeded(3);
+    await reader.page(ferret('oak'), 1, 0);
+    const sql = db.asked[0];
+    if (sql === undefined) throw new Error('the reader made no page query');
+    const plan = db.raw.query(`EXPLAIN QUERY PLAN ${sql}`).all('oak', 1, 0, 50) as { detail: string }[];
+    expect(plan.map(step => step.detail)).toContainEqual(
       expect.stringMatching(
         /^SEARCH tail_log USING INDEX sqlite_autoindex_tail_log_1 \(ferret=\? AND epoch=\? AND v>\?\)$/u,
       ),
-    ]);
+    );
+    expect(plan.some(step => /SEARCH tail_view(?: EXISTS)? USING PRIMARY KEY/.test(step.detail))).toBe(true);
+    expect(plan.some(step => step.detail.includes('TEMP B-TREE'))).toBe(false);
   });
 
   test('reads at most 50 records after a version, with the body as it was written', async () => {

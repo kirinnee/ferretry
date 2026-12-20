@@ -49,6 +49,12 @@ export const PhoneApprovalIdSchema = z
 /** A secure copy saved onto an account waits for the owner under this id (`cs_` and 24 hex digits). */
 export const CopySaveIdSchema = z.string().regex(/^cs_[0-9a-f]{24}$/u, 'a copy save id is cs_ and 24 hex digits');
 export type CopySaveId = z.infer<typeof CopySaveIdSchema>;
+/** A stopped sign-in's request (W1-17): `ss_` and 24 hex digits. */
+export const SignInStopIdSchema = z
+  .string()
+  .regex(/^ss_[0-9a-f]{24}$/u, 'a stopped sign-in id is ss_ and 24 hex digits');
+/** A device-code request's id: `dc_` and 24 hex digits. */
+export const DeviceCodeIdSchema = z.string().regex(/^dc_[0-9a-f]{24}$/u, 'a device-code id is dc_ and 24 hex digits');
 export const PlanIdSchema = z.string().regex(/^[0-9a-f]{32}$/u);
 
 // ─── places ───────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -154,6 +160,8 @@ export const SignInApprovalRefSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('phone-approval'), id: PhoneApprovalIdSchema }),
   /** A secure copy a ferret asked to save onto an account (W2-4b): the owner's one Save. The id alone, never the account. */
   z.strictObject({ kind: z.literal('copy-save'), id: CopySaveIdSchema }),
+  /** A device code a terminal program printed, shown on the owner's card only (W3-2). */
+  z.strictObject({ kind: z.literal('device-code'), id: DeviceCodeIdSchema }),
   z.strictObject({ kind: z.literal('recipe-proposal'), signIn: SignInIdSchema, proposal: LoginRecipeProposalIdSchema }),
   /** A forgotten account<->identity link a fresh fill would have restored: yes links it again, no keeps it forgotten. */
   z.strictObject({
@@ -181,6 +189,8 @@ export const SignInApprovalRefSchema = z.discriminatedUnion('kind', [
     profile: z.string().regex(/^[a-z][a-z0-9-]{0,31}$/u),
     root: SignInIdSchema,
   }),
+  /** A stopped sign-in (W1-17): the machine's window stopped and the owner has one request with a picture. Names its id only. */
+  z.strictObject({ kind: z.literal('sign-in-stop'), stop: SignInStopIdSchema }),
   /** A staged 2FA seed waiting for the owner's passkey (S101): the stage alone, never the account. */
   z.strictObject({ kind: z.literal('two-factor-seed'), stage: TwoFactorStageIdSchema }),
 ]);

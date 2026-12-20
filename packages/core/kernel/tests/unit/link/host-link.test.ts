@@ -130,6 +130,31 @@ describe('HostLink', () => {
     h.link.stop();
   });
 
+  test('an opened session alone never starts the backoff over, so a hello refused each time climbs to the cap; a welcome does', async () => {
+    // Arrange
+    const h = await harness((rig, connections) => [direct(rig, connections)]);
+    const waits: number[] = [];
+    const openThenDrop = async (round: number, welcomed: boolean) => {
+      await until(() => h.connected.length === round, 'the connection');
+      if (welcomed) h.link.welcomed();
+      h.connections.at(-1)?.drop();
+      await until(() => h.link.state.state === 'waiting', 'the drop');
+      const state = h.link.state;
+      if (state.state !== 'waiting') return;
+      waits.push(state.retryInMs);
+      await h.rig.clock.advance(milliseconds(state.retryInMs));
+    };
+
+    // Act: ten hellos refused, then one welcomed.
+    h.link.start();
+    for (let round = 1; round <= 10; round += 1) await openThenDrop(round, false);
+    await openThenDrop(11, true);
+
+    // Assert
+    expect(waits).toEqual([500, 1_000, 2_000, 4_000, 8_000, 16_000, 30_000, 30_000, 30_000, 30_000, 500]);
+    h.link.stop();
+  });
+
   test('the backoff doubles up to its cap and no further', async () => {
     // Arrange
     const h = await harness(() => [nothing('direct')]);

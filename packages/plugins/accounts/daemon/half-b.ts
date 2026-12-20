@@ -11,16 +11,19 @@ import { type CopyListing, type RuleProgramHomes, secureCopyRoutes } from './lib
 import { phoneApprovalRoutes } from './lib/runtime/mounts/phone-approvals.ts';
 import { copySaveRoutes } from './lib/runtime/mounts/copy-saves.ts';
 import type { CopyAccountSaves } from './lib/secure-copy/account-saves.ts';
+import { deviceCodeRoutes } from './lib/runtime/mounts/device-codes.ts';
+import type { DeviceCodeService } from './lib/device-codes/service.ts';
 import { signInRuleRoutes } from './lib/runtime/mounts/sign-in-rules.ts';
 import { taskPlanRoutes } from './lib/runtime/mounts/task-plans.ts';
 import { PhoneApprovalHook } from './lib/phone-approval/provider.ts';
 import type { PhoneApprovalService } from './lib/phone-approval/service.ts';
 import type { PasteRuleService, PasteRuleStages, SecureCopyHook } from './lib/secure-copy/index.ts';
-import type { SignInRuleService, SignInRuleSuggestions } from './lib/sign-in-rules/index.ts';
+import type { SignInRuleService } from './lib/sign-in-rules/index.ts';
 import { type DevicesChangedPayload, onDevicesChanged } from './lib/sign-in-rules/wiring.ts';
 import type { StagedStepUp } from '@ferretry/plugin-access/contract';
 import { type AccountsStagedAct, stepUpStages } from './lib/step-up-stages.ts';
 import type { TaskPlanService } from './lib/task-plans/index.ts';
+import type { AccountId } from '../contract/routes/index.ts';
 
 /** What Ferrets says of a ferret that changed (`ferrets.changed`): only the part an approval reads. */
 interface FerretsChangedPayload {
@@ -32,10 +35,13 @@ interface FerretsChangedPayload {
 /** The services half b serves, built by the composition root. */
 export interface HalfBServices {
   readonly rules: SignInRuleService;
-  readonly suggestions: SignInRuleSuggestions;
+  /** `AccountsCore.prepareAuto`: what the switch's stage route does before it stages an account's rule. */
+  readonly prepareAuto: (account: AccountId) => Promise<void>;
   readonly plans: TaskPlanService;
   /** Approve on your phone (docs/input-requests.md): the RAM store, its watch and its owner routes. */
   readonly phone: PhoneApprovalService;
+  /** Device codes for any terminal program (W3-2): the RAM store and its owner routes. */
+  readonly deviceCodes: DeviceCodeService;
   readonly copies: CopyListing;
   /** A copy a ferret asked to save onto an account: the owner's list, Save and Decline (W2-4b). */
   readonly accountSaves: CopyAccountSaves;
@@ -87,10 +93,11 @@ export interface HalfB {
 export function halfB(services: HalfBServices): HalfB {
   return {
     routes: routeHandlers([
-      ...signInRuleRoutes(services.rules, services.suggestions),
+      ...signInRuleRoutes(services.rules, services.prepareAuto),
       ...taskPlanRoutes(services.plans),
       ...phoneApprovalRoutes(services.phone),
       ...copySaveRoutes(services.accountSaves),
+      ...deviceCodeRoutes(services.deviceCodes),
       ...secureCopyRoutes(
         services.copies,
         services.pasteRules,
@@ -112,6 +119,7 @@ export function halfB(services: HalfBServices): HalfB {
           services.sessionEnded(ferret);
           await services.phone.ferretEnded(ferret);
           await services.accountSaves.ferretEnded(ferret);
+          await services.deviceCodes.ferretEnded(ferret);
         }
       },
     },

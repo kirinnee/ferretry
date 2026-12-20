@@ -1,7 +1,7 @@
 import { SessionModes } from '@ferretry/kernel/contract';
 import { definePlugin, panel, route, screen, settingsTab, verb } from '@ferretry/kernel/manifest';
 import { AsksChangedV2, AsksPortV2 } from '@ferretry/core-asks/contract/v2';
-import { Credentials, GatePort, StepUp } from '@ferretry/core-gate/contract';
+import { Credentials, GatePort, HostsPort, StepUp } from '@ferretry/core-gate/contract';
 import { ConnectionsPort } from '@ferretry/plugin-connections/contract';
 import {
   ACCESS_WORDS,
@@ -24,6 +24,8 @@ import {
   SKIP_READ,
   SKIP_UNRECORDED,
   USE,
+  WORKER_KEY_ROTATION_PRINCIPAL,
+  WORKER_KEY_ROTATION_ROUTE,
 } from './contract/index.ts';
 
 /**
@@ -45,7 +47,8 @@ export default definePlugin({
 
   // Asks: the ask buzz (a card's ask, a buzzed notice) is Access's, so the owner's phone hears it with Agenda off.
   needs: { gate: GatePort, asks: AsksPortV2 },
-  uses: { connections: ConnectionsPort },
+  // Gate's host registry is OPTIONAL here: without it a `--host` code redeems to nothing, the refusal a wrong code gets.
+  uses: { connections: ConnectionsPort, hosts: HostsPort },
   provides: { access: AccessPort, pairingWindow: PairingWindowPort },
 
   actions: {
@@ -195,6 +198,18 @@ export default definePlugin({
         noStore: true,
         audit: { record: AUDIT.stepUpSucceeded },
         guard: GUARD_NONE,
+      }),
+      route(WORKER_KEY_ROTATION_ROUTE, {
+        // THE WORKER GATE: Gate admits a registered worker here and nobody else, with no passkey unlock (a worker holds none).
+        // No `capability`: a worker's grants are all off by construction.
+        minimum: 'authenticated',
+        caller: 'person',
+        principal: WORKER_KEY_ROTATION_PRINCIPAL,
+        noStore: true,
+        naturallyIdempotent:
+          'a repeat of an accepted rotation names the key the worker already holds, and is refused as same-key with nothing changed',
+        audit: { skip: 'the key swap writes its own device.key-rotated line (ids only, never a key)' },
+        guard: { none: 'a replacement public key and its signature; the answer is an instant' },
       }),
       route('POST /v1/step-up/options', {
         minimum: 'operator',

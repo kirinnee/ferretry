@@ -40,10 +40,17 @@ const ferrets = (projects: FerretProjects) =>
     { build: () => ({ hooks: { 'secrets.ferret-projects:ferrets': projects } }) },
   );
 
+// A synthetic installed-program binding, as the limits composition tests use: only a store path is provable.
+const PROVABLE = '/nix/store/0abc123def456ghi789jkl012mno345p-tool-1.0-bin/bin/tool';
+const REPLACED = '/nix/store/9zzz123def456ghi789jkl012mno345p-other-2.0-bin/bin/other';
+const bindProgram = async (path: string) =>
+  path.startsWith('/nix/store/') ? ({ program: path, verify: async () => true } as never) : undefined;
+
 async function world(projects?: FerretProjects) {
   const host = await testHost({
     plugins: [vault, ...(projects === undefined ? [] : [ferrets(projects)])],
     fakes: { asks: new StubAsksV2(), gate: new FakeGate() },
+    bindProgram,
   });
   hosts.push(host);
   await host.runJob('inputs-restore');
@@ -172,5 +179,110 @@ describe('a ferret secret ends with the ferret for good, unless the owner keeps 
     expect(all.find(secret => secret.kept === true)).toBeDefined();
     expect(all.some(secret => secret.scope === 'project')).toBe(true);
     expect(all.some(secret => secret.scope === undefined)).toBe(true);
+  });
+});
+
+describe('a launch asks the resolved secret’s own program limit', () => {
+  const HARNESS = '/usr/bin/claude';
+
+  async function limited() {
+    const made = await world(projects);
+    await made.owner('API_KEY', 'machine-value-0001');
+    await made.owner('API_KEY', 'shop-value-0002', { scope: 'project', id: SHOP });
+    const set = await made.host.request('PUT', `/v1/secrets/project:${SHOP}:API_KEY/limits`, {
+      body: { programs: ['curl'] },
+    });
+    expect(set.status).toBe(200);
+    return made;
+  }
+  const launch = async (made: Awaited<ReturnType<typeof world>>, ferret: string, program?: string) =>
+    await made.api.childEnvironment(ferret as never, { KEY: ref('API_KEY') }, false, program);
+
+  test('a project secret limited to another program refuses the launch of a ferret in that project, naming the secret and the limit, never the value', async () => {
+    const made = await limited();
+
+    const refused = await launch(made, 'lead', HARNESS);
+
+    expect(refused.ok).toBe(false);
+    if (refused.ok) return;
+    expect(refused.error.code).toBe('secret_limited');
+    expect(refused.error.sentence).toContain('API_KEY (project');
+    expect(refused.error.sentence).toContain('program limit');
+    expect(JSON.stringify(refused)).not.toContain('shop-value-0002');
+  });
+
+  test('a program that cannot be told fails closed on a program-limited secret', async () => {
+    const made = await limited();
+
+    expect((await launch(made, 'lead', '')).ok).toBe(false);
+  });
+
+  test('a ferret outside the project resolves the unlimited machine secret and launches; so does a launch that names no program', async () => {
+    const made = await limited();
+
+    const outside = await launch(made, 'other', HARNESS);
+    const unchecked = await launch(made, 'lead');
+
+    expect(outside.ok).toBe(true);
+    expect(unchecked.ok).toBe(true);
+    if (outside.ok)
+      expect(made.host.provided(ChildEnvironmentPort).open(outside.value as never)?.KEY).toBe('machine-value-0001');
+  });
+
+  test('an unlimited secret launches with the program named', async () => {
+    const made = await world(projects);
+    await made.owner('API_KEY', 'shop-value-0002', { scope: 'project', id: SHOP });
+
+    const launched = await launch(made, 'lead', HARNESS);
+
+    expect(launched.ok).toBe(true);
+  });
+});
+
+describe('the launch admission is asked again at the final start', () => {
+  async function admitted(program: string, listed: string) {
+    const made = await world(projects);
+    await made.owner('API_KEY', 'shop-value-0002', { scope: 'project', id: SHOP });
+    const set = await made.host.request('PUT', `/v1/secrets/project:${SHOP}:API_KEY/limits`, {
+      body: { programs: [listed] },
+    });
+    expect(set.status).toBe(200);
+    const handle = await made.api.childEnvironment('lead' as never, { KEY: ref('API_KEY') }, false, program);
+    return { made, handle };
+  }
+
+  test('the program admitted is still admitted; another program is judged against the same limits, with the handle unspent', async () => {
+    const { made, handle } = await admitted(PROVABLE, 'tool');
+
+    expect(handle.ok).toBe(true);
+    if (!handle.ok) return;
+    expect(await made.api.stillAdmitted?.(handle.value, PROVABLE)).toBeUndefined();
+    const other = await made.api.stillAdmitted?.(handle.value, REPLACED);
+    expect(other).toContain('API_KEY (project');
+    expect(other).toContain('program limit');
+    expect(await made.api.stillAdmitted?.(handle.value, '')).toContain('program limit');
+    // Asking again spends nothing: the handle still opens, once.
+    expect(made.host.provided(ChildEnvironmentPort).open(handle.value as never)?.KEY).toBe('shop-value-0002');
+  });
+
+  test('a handle minted with no program admitted, and one this Vault never minted, ask nothing', async () => {
+    const made = await world(projects);
+    await made.owner('API_KEY', 'machine-value-0001');
+    const none = await made.api.childEnvironment('lead' as never, { KEY: ref('API_KEY') });
+
+    expect(none.ok && (await made.api.stillAdmitted?.(none.value, '/anything'))).toBeUndefined();
+    expect(await made.api.stillAdmitted?.({} as never, '/anything')).toBeUndefined();
+    expect(await made.api.stillAdmitted?.(null as never, '/anything')).toBeUndefined();
+  });
+});
+
+describe('the kernel resolver’s limit check takes plain names only', () => {
+  test('a stored key is refused before any limit is read; a plain name is asked as before', async () => {
+    const { host, owner } = await world(projects);
+    await owner('API_KEY', 'machine-value-0001');
+    const resolver = host.provided(SecretResolverPort);
+
+    expect(resolver.mayGoTo(`project:${SHOP}:API_KEY`, 'api.example')).toBe('a stored key is not a secret name');
+    expect(resolver.mayGoTo('API_KEY', 'api.example')).toBeUndefined();
   });
 });

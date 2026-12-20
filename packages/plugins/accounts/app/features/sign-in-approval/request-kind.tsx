@@ -32,7 +32,6 @@ import {
   FERRETS_ROUTE,
   ferretLabel,
   ferretNames,
-  headerLine,
   phoneFacts,
   raiseKeyOf,
   REQUEST_LIST_QUERY,
@@ -50,6 +49,9 @@ import { listPhoneApprovals, readAccounts, readSeedStage } from '../accounts/acc
 import { TwoFactorSeedHost } from '../two-factor/two-factor-seed-host.tsx';
 import { CopySaveHost } from './copy-save-host.tsx';
 import { PhoneApprovalHost } from './phone-approval-host.tsx';
+import { RequestHeader } from './request-header.tsx';
+import { signInGrantKind } from './sign-in-grant-kind.tsx';
+import { signInStopKind } from './sign-in-stop-kind.tsx';
 import { RecipeProposalHost } from './recipe-proposal-host.tsx';
 
 type KindClient = AccountsClient & Partial<Pick<PluginClient, 'subscribe'>>;
@@ -65,18 +67,6 @@ interface Found {
   readonly names: ReadonlyMap<string, string>;
   readonly approvals: readonly { readonly id: string; readonly facts: RequestFacts }[];
   readonly accounts: AccountList | undefined;
-}
-
-/** The line every card opens with: which ferret wants which account, on which site and profile. */
-function RequestHeader({ facts }: { readonly facts: RequestFacts }) {
-  return (
-    <p
-      className="m-0 min-w-0 break-words rounded-panel border border-border bg-surface-2 px-3 py-2 text-cell font-medium text-fg"
-      data-request-header=""
-    >
-      {headerLine(facts)}
-    </p>
-  );
 }
 
 /** The header of one card from what the reads found; never more than the daemon said. */
@@ -191,5 +181,15 @@ export function SignInRequestSource({ daemon, client }: BackgroundViewProps) {
   const addKey = useMemo(() => (ask === undefined ? undefined : bindPasskeys(ask, daemon).addKey), [ask, daemon]);
   const kind = useMemo(() => signInRequestKind(client, addKey), [client, addKey]);
   useRegisterRequestKind(daemon, 'accounts.sign-in', kind);
+  // A ferret's request to sign in through a chain (W1-9): its own kind, listed by the daemon, with the passkey at strength `passkey`.
+  const askGrant = useMemo(
+    () => (ask === undefined ? undefined : bindPasskeys(ask, daemon).signInGrant),
+    [ask, daemon],
+  );
+  const grants = useMemo(() => signInGrantKind(client, askGrant), [client, askGrant]);
+  useRegisterRequestKind(daemon, 'accounts.sign-in-grant', grants);
+  // A sign-in the machine stopped (W1-17): its own kind, listed by the daemon with the machine's masked picture of the window.
+  const stops = useMemo(() => signInStopKind(client), [client]);
+  useRegisterRequestKind(daemon, 'accounts.sign-in-stop', stops);
   return null;
 }

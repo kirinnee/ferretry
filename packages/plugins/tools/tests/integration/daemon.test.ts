@@ -14,8 +14,11 @@ import { bootHost, realAdapters, type RunningHost } from '@ferretry/kernel/host'
 import { definePlugin, implementDaemon } from '@ferretry/kernel/manifest';
 import { owner, testArrival } from '@ferretry/kernel/testing';
 import { ProjectsPort } from '@ferretry/plugin-projects/contract';
+import { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
 import toolsDaemon from '../../daemon/index.ts';
+import { FakeVault } from '@ferretry/core-vault/contract/testing';
 import { manifest, skill } from '../unit/support.ts';
+import { asksStandIn, ferretsStandIn, vaultStandIn } from './stand-ins.ts';
 
 const PROJECT = { id: '11111111-1111-4111-8111-111111111111', name: 'ferretry', path: '/work/ferretry' };
 
@@ -66,6 +69,9 @@ async function boot(home: string): Promise<RunningHost> {
       implementDaemon(projects, {
         build: () => ({ provides: { projects: { list: async () => [PROJECT] } as never } }),
       }),
+      vaultStandIn(new FakeVault(), new Map()),
+      ferretsStandIn(PROJECT.path),
+      asksStandIn(new StubAsksV2Store()),
       toolsDaemon,
     ],
     adapters: realAdapters(home, () => {}, { binary: 'fy' }),
@@ -262,4 +268,16 @@ describe('a daemon with tools', () => {
     expect(file).not.toContain('jq:');
     expect(await readdir(join(home, 'state/tools/packages'))).toEqual(['aws']);
   }, 60_000);
+});
+
+describe('tool search on a daemon', () => {
+  test('a search that does not check is a 400 before any network is touched, and the route is not mistaken for a tool name', async () => {
+    const host = await boot(await newHome());
+    const refused = await call(host, 'GET', '/v1/tools/search', undefined, [
+      ['q', 'jq'],
+      ['limit', '500'],
+    ]);
+    expect(refused.status).toBe(400);
+    expect((await call(host, 'GET', '/v1/tools/search')).status).toBe(400);
+  });
 });

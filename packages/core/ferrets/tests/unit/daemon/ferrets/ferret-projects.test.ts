@@ -15,7 +15,9 @@ const OTHER = '22222222-2222-4222-8222-222222222222';
 const loose: FerretRecord = { ...record('loose'), projectId: 'unfiled' };
 
 test('Ferrets takes secrets.ferret-projects under its own key only', () => {
-  const keys = manifest.hooks.takes.filter(take => take.hook.name === SecretScopes.name).map(take => take.key);
+  const keys = manifest.hooks.takes.flatMap(take =>
+    take.hook.name === SecretScopes.name && 'key' in take ? [take.key] : [],
+  );
   expect(keys).toEqual(['ferrets']);
   expect(SecretScopes.takers).toContain('ferrets');
 });

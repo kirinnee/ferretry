@@ -1,21 +1,22 @@
 /**
  * Logins' wire schemas, copied from today's `@ferretry/protocol` (`fleet-credentials.ts`, `harness-login.ts`,
- * `models.ts`) field for field. Every object stays strict, and no field can carry an access token, a refresh token or
- * a digest of either (docs/secrets.md: no route returns a secret value; the types enforce it).
+ * `models.ts`) field for field. Every object stays strict, and no field can carry an access token, a refresh token or a digest of either (docs/secrets.md: no route returns a secret value; the types enforce it).
  *
  * CHANGES FROM TODAY, all renames or clean-slate cuts:
  * - the word is **login**, not credential: `FleetCredential*` is `Login*`, `credentialId` is `loginId`, the path
  *   parameter is `:loginId`;
  * - the harness key is the harness plugin's id (`claude` → `claude-code`), via `HarnessKeyOnWireSchema`, which refuses a key Logins has no behaviour for;
  * - `LoginListSchema.format` is `1` (every stored or served format starts at 1);
- * - small foreign pieces are inlined here instead of imported: `LoginIdSchema` (today `LoginIdSchema`),
- *   the secret-name reference is a plain non-empty string, `InstantSchema`/`NonEmptyStringSchema`/
- *   `NonNegativeIntegerSchema` come from `@ferretry/std`;
+ * - small foreign pieces are inlined here instead of imported: `LoginIdSchema`, the secret-name reference is a plain non-empty string,
+ *   `InstantSchema`/`NonEmptyStringSchema`/`NonNegativeIntegerSchema` come from `@ferretry/std`;
  * - the budget and disabled views are kept; the reading of them is the port's.
  */
 import { type Brand, InstantSchema, NonEmptyStringSchema, NonNegativeIntegerSchema } from '@ferretry/std';
 import { z } from 'zod';
 import { ModelDiscoverySchema } from './model-discovery.ts';
+import { copilotEnvIssues } from './copilot-provider.ts';
+import { opencodeEnvIssues } from './opencode-provider.ts';
+import { LoginRenewalSchema } from './renewal-wire.ts';
 import { AllowAutoMoveFileSchema, AllowAutoMoveViewSchema, AutoMoveChangeSchema } from './auto-move.ts';
 import { malformedSecretReference, secretReference, secretReferencesIn } from '@ferretry/core-vault/contract';
 import { HarnessKeySchema } from '@ferretry/core-ferrets/contract';
@@ -260,7 +261,11 @@ export type CloudCredentialKind = z.infer<typeof CloudCredentialKindSchema>;
  * Which half of a login that drives both CLIs a variable belongs to (docs/provider-presets.md). Absent:
  * every CLI the login drives is given it.
  */
-const HALF_SHAPE = { harness: HarnessKindSchema.optional() };
+const HALF_SHAPE = {
+  harness: HarnessKindSchema.optional(),
+  /** A variable of a TOOL half (`copilot:`, `opencode:`), not of a CLI half: the tool that is given it. */
+  tool: z.enum(['copilot', 'opencode']).optional(),
+};
 
 /** One variable of an environment login, as it may travel: a value, or a secret's NAME and whether it is set. */
 export const LoginEnvironmentVariableSchema = z.discriminatedUnion('kind', [
@@ -483,6 +488,7 @@ export const LoginViewSchema = z.strictObject({
   signInCounter: NonNegativeIntegerSchema.optional(),
   /** Set while the login is ended: which sign-in ended, why and since when. A level, re-stated on every read while it holds. */
   ended: LoginEndedSchema.optional(),
+  renewal: LoginRenewalSchema.optional(),
 });
 export type LoginView = z.infer<typeof LoginViewSchema>;
 
@@ -708,6 +714,21 @@ export const LoginChangeSchema = z.discriminatedUnion('kind', [
     kind: z.literal('login.env'),
     id: NonEmptyStringSchema,
     env: loginEnvironment(z.union([z.string().max(MAX_ENVIRONMENT_VALUE), z.strictObject({ keep: z.literal(true) })])),
+    /**
+     * A tool half's variables, each half named: `copilot` and `opencode` are edited as a half of their own, never as a name
+     * among the shared ones (two halves may set one name to two different secrets). A half left out is left exactly as it is;
+     * one named replaces that half's variables, a `{ keep: true }` keeping the reference that half already holds.
+     */
+    tools: z
+      .strictObject({
+        copilot: loginEnvironment(
+          z.union([z.string().max(MAX_ENVIRONMENT_VALUE), z.strictObject({ keep: z.literal(true) })]),
+        ).optional(),
+        opencode: loginEnvironment(
+          z.union([z.string().max(MAX_ENVIRONMENT_VALUE), z.strictObject({ keep: z.literal(true) })]),
+        ).optional(),
+      })
+      .optional(),
     cloudCredential: NonEmptyStringSchema.max(512).nullable().optional(),
   }),
   z.strictObject({ kind: z.literal('login.label'), id: NonEmptyStringSchema, label: ChangeLabelSchema.nullable() }),
@@ -1267,6 +1288,25 @@ export const LoginHalfSchema = z.strictObject({
   codexProvider: CodexProviderSchema.optional(),
 });
 
+/**
+ * GitHub Copilot's half: the one `LoginHalfSchema` shape, but its variables are judged by the rules the preset files share
+ * (`copilot-provider.ts`): the four names, the key as exactly one reference, plain selectors, an HTTPS-or-loopback address.
+ */
+export const CopilotHalfSchema = z.strictObject({
+  env: LoginEnvSchema.default({}).superRefine((env, ctx) => {
+    for (const message of copilotEnvIssues(env)) ctx.addIssue({ code: 'custom', message });
+  }),
+  codexProvider: CodexProviderSchema.optional(),
+});
+
+/** OpenCode's half: judged by the rule the preset files share (`opencode-provider.ts`): provider key variables only, each key one whole reference. */
+export const OpencodeHalfSchema = z.strictObject({
+  env: LoginEnvSchema.default({}).superRefine((env, ctx) => {
+    for (const message of opencodeEnvIssues(env)) ctx.addIssue({ code: 'custom', message });
+  }),
+  codexProvider: CodexProviderSchema.optional(),
+});
+
 /** How a login is kept: the host's own sign-in, Ferretry's own copy of a harness login, or environment variables. */
 export const LoginStoreFileSchema = z.enum(['host', 'ferretry', 'environment']);
 
@@ -1308,6 +1348,10 @@ export const LoginFileSchema = z.strictObject({
   codexProvider: CodexProviderSchema.optional(),
   claude: LoginHalfSchema.optional(),
   codex: LoginHalfSchema.optional(),
+  /** What GitHub Copilot is given on the owner's own provider: `COPILOT_PROVIDER_*` and `COPILOT_MODEL`, the key a `${secret:NAME}`. */
+  copilot: CopilotHalfSchema.optional(),
+  /** What OpenCode is given on the owner's own provider: a provider key variable (`ZHIPU_API_KEY`), the key a `${secret:NAME}`. */
+  opencode: OpencodeHalfSchema.optional(),
 });
 export type LoginFile = z.infer<typeof LoginFileSchema>;
 
@@ -1328,6 +1372,8 @@ export const EnvironmentLoginTemplateSchema = z.discriminatedUnion('kind', [
     codexProvider: CodexProviderSchema.optional(),
     claude: LoginHalfSchema.optional(),
     codex: LoginHalfSchema.optional(),
+    copilot: CopilotHalfSchema.optional(),
+    opencode: OpencodeHalfSchema.optional(),
   }),
   /**
    * A login whose file is not a clean, checked version in effect (it is invalid, a loosening edit of it is held, or a

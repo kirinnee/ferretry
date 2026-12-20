@@ -1,15 +1,25 @@
 import { useCallback, useSyncExternalStore } from 'react';
 import type { SurfaceEntry } from '../surfaces/registry.ts';
 import { useOptionalShell } from './context.tsx';
+import type { DeviceSync } from './device-sync.ts';
+import type { ShellRuntime } from './runtime.ts';
 
 export type { AppHookContext, AppHookProvider, AppHookProviders } from '../surfaces/app-hooks.ts';
 
 const noSubscription = (): (() => void) => () => undefined;
 
+/** The machine's inventory has been read and does not list `plugin` for this device. */
+const inventoryLacks = (runtime: ShellRuntime, daemon: string, plugin: string): boolean => {
+  const standing = runtime.standing(daemon, plugin);
+  return standing.state === 'blocked' && standing.reason === 'missing';
+};
+
 /**
- * Whether `plugin` is offered on `daemon`: false only once that machine's inventory says it is OFF (a positive word;
- * unread or unreachable is still offered, so nothing blinks away). True outside a shell and with no daemon. A page that
- * would draw a section only the plugin can serve (Projects' Board switch) leaves it out instead of saying "off".
+ * Whether `plugin` is offered on `daemon`: false only once that machine's inventory says it is OFF, or that this device's
+ * inventory does not hold it at all (`missing`: not built into that daemon, or none of it admitted to this device) — a
+ * positive word each; unread, unreachable or a different build is still offered, so nothing blinks away while the
+ * inventory loads. True outside a shell and with no daemon. A page that would draw a section only the plugin can serve
+ * (Projects' Board switch and its per-domain file panels) leaves it out instead of saying "off" or failing a read.
  */
 export function usePluginOffered(daemon: string | undefined, plugin: string): boolean {
   const runtime = useOptionalShell()?.runtime;
@@ -18,7 +28,7 @@ export function usePluginOffered(daemon: string | undefined, plugin: string): bo
       runtime === undefined ||
       daemon === undefined ||
       !runtime.surfaces.some(entry => entry.id === plugin) ||
-      runtime.listedSurfaces(daemon).some(entry => entry.id === plugin),
+      (runtime.listedSurfaces(daemon).some(entry => entry.id === plugin) && !inventoryLacks(runtime, daemon, plugin)),
     [runtime, daemon, plugin],
   );
   return useSyncExternalStore(runtime?.subscribe ?? noSubscription, read, read);
@@ -35,6 +45,19 @@ export function useAppHook(daemon: string | undefined, name: string, from?: stri
   const read = useCallback(
     () => (runtime === undefined || daemon === undefined ? undefined : runtime.appHook(daemon, name, from)),
     [runtime, daemon, name, from],
+  );
+  return useSyncExternalStore(runtime?.subscribe ?? noSubscription, read, read);
+}
+
+/**
+ * The machine's one Device Sync (`shell/device-sync.ts`): its sealed copy and its stream. `undefined` outside a shell, for a
+ * machine that is not connected, or where none was configured: the screen then asks the way it always did.
+ */
+export function useDeviceSync(daemon: string | undefined): DeviceSync | undefined {
+  const runtime = useOptionalShell()?.runtime;
+  const read = useCallback(
+    () => (runtime === undefined || daemon === undefined ? undefined : runtime.deviceSync(daemon)),
+    [runtime, daemon],
   );
   return useSyncExternalStore(runtime?.subscribe ?? noSubscription, read, read);
 }

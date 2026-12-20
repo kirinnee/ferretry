@@ -245,6 +245,22 @@ export const DEFAULT_BROWSER_ENGINE: BrowserEngine = 'chromium';
 export const DEFAULT_MAX_RUNNING_IDENTITIES = 4;
 export const MAX_RUNNING_IDENTITIES_CEILING = 16;
 
+/** The machine an identity's profile lives on when the file says nothing: the one the daemon runs on. */
+export const LOCAL_BROWSER_MACHINE = 'local';
+/**
+ * Where an identity's profile lives: `local`, or a worker's name as the Machines list shows it (its hello `name`: 1 to 64
+ * characters, no control characters). A profile lives on exactly ONE machine, so this is one value, never a list.
+ */
+export const BrowserMachineSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(64)
+  .regex(/^[^\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+$/u, 'a machine name has no control characters');
+export type BrowserMachine = z.infer<typeof BrowserMachineSchema>;
+/** Whether a written machine means another computer (anything but `local`, which is also what an absent field means). */
+export const isRemoteBrowserMachine = (machine: string | undefined): machine is string =>
+  machine !== undefined && machine !== LOCAL_BROWSER_MACHINE;
 export const BROWSER_PROXY_MODES = ['sticky', 'rotate'] as const;
 export const BrowserProxyModeSchema = z.enum(BROWSER_PROXY_MODES);
 export type BrowserProxyMode = z.infer<typeof BrowserProxyModeSchema>;
@@ -268,6 +284,8 @@ export const BrowserIdentitySettingSchema = z
     proxyMode: BrowserProxyModeSchema.optional(),
     /** The pool entry a sticky identity keeps (naming one turns the pool on, sticky). Absent: the one it used last. */
     pool: BrowserPoolNameSchema.optional(),
+    /** Which machine holds this identity's profile (`local` when absent). Moving it onto another machine is held for the owner. */
+    machine: BrowserMachineSchema.optional(),
   })
   .superRefine((value, context) => {
     if (value.proxy !== undefined && (value.proxyMode !== undefined || value.pool !== undefined))
@@ -388,6 +406,12 @@ export const StealthAuditDetailSchemas = {
   }),
   captchaCapReached: z.strictObject({ vendor: AuditNameSchema, capMicros: NonNegativeIntegerSchema }),
 } as const;
+
+/** The `detail` of `browser.proxy-credential.sent`: which identity's sign-in went to which worker (its device id). No value has a field. */
+export const ProxyCredentialSentDetailSchema = z.strictObject({
+  identity: AuditIdentitySchema,
+  worker: z.string().regex(/^fy_device_id_[A-Za-z0-9_-]{1,64}$/u),
+});
 
 // ─── handing a link to this computer's own browser (today's `protocol/src/lib/open-url.ts`) ─────────────────────────
 

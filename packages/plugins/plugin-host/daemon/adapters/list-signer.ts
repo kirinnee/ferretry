@@ -6,7 +6,7 @@ export class IdentityListSigner implements ListSigner {
   constructor(private readonly signer: IdentitySigner) {}
 
   async sign(canonical: Uint8Array): Promise<{ readonly publicKey: string; readonly signature: string }> {
-    const signed = await this.signer.signCatalog({ kind: 'plugin-list', canonical });
+    const signed = await this.signer.signRegistry({ kind: 'plugin-list', canonical });
     return { publicKey: signed.publicKey, signature: signed.signature };
   }
 }
