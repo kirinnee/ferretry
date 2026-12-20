@@ -2,6 +2,7 @@ import { describe, it } from 'bun:test';
 import should from 'should';
 import {
   foldLivenessSample,
+  type LivenessSample,
   type LivenessTrack,
   meaningfulPaneText,
   paneWorkCounters,
@@ -313,27 +314,51 @@ describe('what Terminals says a live child is', () => {
     should(unread.ledger.lastFooterOnlyAt).be.undefined();
   });
 
+  it('should keep a real command’s episode through a short run of footer-only looks, and resume it when the same one is seen again', () => {
+    // Arrange
+    const key = 'pid:7';
+    const fold = (from: LivenessTrack | undefined, sample: LivenessSample, seconds: number) =>
+      foldLivenessSample(from, sample, 1, NOW + seconds * 1_000);
+    const real = fold(undefined, { subprocessAlive: true, subprocessKey: key }, 0);
+
+    // Act
+    const missed = fold(real, { subprocessAlive: true }, 120);
+    const atRest = fold(missed, { subprocessAlive: true }, 150);
+    const back = fold(atRest, { subprocessAlive: true, subprocessKey: key }, 600);
+    const gone = fold(atRest, { subprocessAlive: false }, 180);
+    const afterGone = fold(gone, { subprocessAlive: true, subprocessKey: key }, 210);
+
+    // Assert
+    should(missed.ledger).match({ subprocessSince: at(0), subprocessKey: key, lastRealChildAt: at(0) });
+    should(missed.ledger.lastFooterOnlyAt).be.undefined();
+    should(atRest.ledger).match({ subprocessSince: at(150), lastFooterOnlyAt: at(150) });
+    should(atRest.ledger.subprocessKey).be.undefined();
+    should(back.ledger).match({ subprocessSince: at(0), subprocessKey: key, lastRealChildAt: at(600) });
+    should(gone.realChild).be.undefined();
+    should(afterGone.ledger.subprocessSince).equal(at(210));
+  });
+
   it('should end the episode when a real command becomes a footer, and when a footer becomes a real command', () => {
     // Arrange
     const real = foldLivenessSample(undefined, { subprocessAlive: true, subprocessKey: 'pid:7' }, 1, NOW);
     const still = foldLivenessSample(real, { subprocessAlive: true, subprocessKey: 'pid:7' }, 1, NOW + 30_000);
 
     // Act
-    const toFooter = foldLivenessSample(still, { subprocessAlive: true }, 1, NOW + 60_000);
-    const stillFooter = foldLivenessSample(toFooter, { subprocessAlive: true }, 1, NOW + 90_000);
+    const toFooter = foldLivenessSample(still, { subprocessAlive: true }, 1, NOW + 180_000);
+    const stillFooter = foldLivenessSample(toFooter, { subprocessAlive: true }, 1, NOW + 210_000);
     const backToReal = foldLivenessSample(
       stillFooter,
       { subprocessAlive: true, subprocessKey: 'pid:9' },
       1,
-      NOW + 120_000,
+      NOW + 240_000,
     );
 
     // Assert
     should(still.ledger.subprocessSince).equal(at(0));
-    should(toFooter.ledger.subprocessSince).equal(at(60));
+    should(toFooter.ledger.subprocessSince).equal(at(180));
     should(toFooter.ledger.subprocessKey).be.undefined();
-    should(stillFooter.ledger.subprocessSince).equal(at(60));
-    should(backToReal.ledger.subprocessSince).equal(at(120));
+    should(stillFooter.ledger.subprocessSince).equal(at(180));
+    should(backToReal.ledger.subprocessSince).equal(at(240));
     should(backToReal.ledger.subprocessKey).equal('pid:9');
   });
 

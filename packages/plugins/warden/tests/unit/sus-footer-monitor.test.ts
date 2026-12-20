@@ -69,6 +69,33 @@ describe('a ferret at its prompt with a live child, through a real monitor', () 
     should(await host.run(monitor, 5)).eql(['sus_subprocess']);
   });
 
+  it('should still flag a real command when some looks show only the footer', async () => {
+    // Arrange: every third look misses the command
+    let look = 0;
+    const host = ferret(() => {
+      look += 1;
+      return look % 3 === 0 ? footerOnly : real;
+    });
+    const monitor = host.build();
+
+    // Act / Assert: the same capped extended limit as with every look whole
+    should(await host.run(monitor, 38)).eql([]);
+    should(await host.run(monitor, 5)).eql(['sus_subprocess']);
+  });
+
+  it('should still flag a real command when long runs of looks show only the footer', async () => {
+    // Arrange: seen once in every ten looks
+    let look = 0;
+    const host = ferret(() => {
+      look += 1;
+      return look % 10 === 1 ? real : footerOnly;
+    });
+    const monitor = host.build();
+
+    // Act / Assert: the look that sees it again gives it its whole age
+    should(await host.run(monitor, 51)).eql(['sus_subprocess']);
+  });
+
   it('should never flag the footer alone, however long', async () => {
     // Arrange
     const host = ferret(() => footerOnly);
@@ -87,7 +114,7 @@ describe('a ferret at its prompt with a live child, through a real monitor', () 
 
     // Act
     sample = footerOnly;
-    const after = await host.run(monitor, 2);
+    const after = await host.run(monitor, 10);
 
     // Assert
     should(after).eql([]);
@@ -126,7 +153,7 @@ describe('a ferret at its prompt with a live child, through a real monitor', () 
     should(monitor.ledger('s1')?.lastFooterOnlyAt).be.undefined();
   });
 
-  it('should neither hide a real command for ever nor raise it twice across a monitor restart', async () => {
+  it('should not hide a real command for ever across a monitor restart, and confirm it again only on a second sweep', async () => {
     // Arrange: the first monitor flagged it, and the sweep that followed told the owner (the sighting is persisted)
     const host = ferret(() => real);
     const first = host.build();

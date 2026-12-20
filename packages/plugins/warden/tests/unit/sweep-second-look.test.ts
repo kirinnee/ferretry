@@ -246,7 +246,7 @@ describe('a stuck-command flag and the owner’s agenda', () => {
     should(new Set(subject.raises.map(raise => raise.request.subjectKey)).size).equal(1);
   });
 
-  it('should still raise an explicit NEEDS_HUMAN verdict for a footer-only ferret: the second look guards only the detector', async () => {
+  it('should still raise an explicit NEEDS_HUMAN verdict for a real command beside the footer, once it was seen twice', async () => {
     // Arrange
     const verdict = {
       at: iso(NOW - 60_000),
