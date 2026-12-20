@@ -44,5 +44,7 @@ export function webUrl(raw: string): URL {
   if (name === '' || !URL.canParse(`https://${name}/`)) throw new Error('Public web: unusable host name.');
   // Reparse trailing-dot numeric spellings before either the resolver or address policy sees them.
   url.hostname = new URL(`https://${name}/`).hostname;
+  if (url.hostname === 'localhost' || url.hostname.endsWith('.localhost'))
+    throw new Error(`Public web ${url.hostname}: local names are refused.`);
   return url;
 }

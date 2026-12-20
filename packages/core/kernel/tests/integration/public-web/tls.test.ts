@@ -50,7 +50,7 @@ afterAll(() => {
   if (directory !== '') rmSync(directory, { recursive: true, force: true });
 });
 
-async function localTls(response: Buffer) {
+async function localTls(response: Buffer | ((socket: TLSSocket) => void)) {
   const requests: string[] = [],
     sockets = new Set<TLSSocket>();
   const server = createServer({ key, cert }, socket => {
@@ -59,7 +59,8 @@ async function localTls(response: Buffer) {
     socket.once('close', () => sockets.delete(socket));
     socket.once('data', data => {
       requests.push(data.toString());
-      socket.end(response);
+      if (typeof response === 'function') response(socket);
+      else socket.end(response);
     });
   });
   server.on('tlsClientError', () => undefined);
@@ -125,6 +126,7 @@ test('adapter pins the numerical IP, authenticates the original DNS name, sends 
       address: '127.0.0.1',
       accept: 'text/plain',
       maxHeaderBytes: 1024,
+      chargePlaintext: () => undefined,
       signal: new AbortController().signal,
     });
     try {
@@ -138,6 +140,7 @@ test('adapter pins the numerical IP, authenticates the original DNS name, sends 
       expect(request).toContain('GET /item?q=1 HTTP/1.1');
       expect(request.toLowerCase()).toContain('host: public-web.test');
       expect(request.toLowerCase()).toContain('accept: text/plain');
+      expect(request.toLowerCase()).toContain('user-agent: publicweb/1');
       expect(request.toLowerCase()).not.toMatch(/cookie:|authorization:|proxy-authorization:/u);
     } finally {
       reply.close();
@@ -157,6 +160,7 @@ test('a different remote address is rejected after TLS but before any HTTP reque
         address: '1.1.1.1',
         accept: '*/*',
         maxHeaderBytes: 1024,
+        chargePlaintext: () => undefined,
         signal: new AbortController().signal,
       }),
     ).rejects.toThrow(/peer/);
@@ -176,6 +180,7 @@ test('certificate identity is checked for the URL hostname, rather than the chec
         address: '127.0.0.1',
         accept: '*/*',
         maxHeaderBytes: 1024,
+        chargePlaintext: () => undefined,
         signal: new AbortController().signal,
       }),
     ).rejects.toThrow();
@@ -194,6 +199,7 @@ test('the plaintext header budget applies while TLS chunks are read, and the bod
         address: '127.0.0.1',
         accept: '*/*',
         maxHeaderBytes: 1024,
+        chargePlaintext: () => undefined,
         signal: new AbortController().signal,
       }),
     ).rejects.toThrow();
@@ -228,6 +234,7 @@ test('a client implementation that ignores the checked agent cannot return an un
       address: '1.1.1.1',
       accept: '*/*',
       maxHeaderBytes: 1024,
+      chargePlaintext: () => undefined,
       signal: new AbortController().signal,
     }),
   ).rejects.toThrow(/unverified response socket/);
@@ -244,9 +251,10 @@ test('informational responses are refused within the one header budget', async (
         address: '127.0.0.1',
         accept: '*/*',
         maxHeaderBytes: 1024,
+        chargePlaintext: () => undefined,
         signal: new AbortController().signal,
       }),
-    ).rejects.toThrow(/informational/);
+    ).rejects.toThrow(/framing|informational/);
   } finally {
     await server.close();
   }
@@ -274,6 +282,109 @@ test.each([
       body: input(compress(Buffer.alloc(100_000))),
       close: () => undefined,
     }),
+  });
+
+  /** Only this adapter fixture maps an already-checked public target to the disposable local TLS listener. */
+  function boundedRead(dial: (options: ConnectionOptions) => TLSSocket) {
+    const io = httpsWebIO(clock, dial);
+    return publicWeb({
+      ...io,
+      resolve: async () => ['1.1.1.1'],
+      exchange: async input => await io.exchange({ ...input, address: '127.0.0.1' }),
+    });
+  }
+
+  test('a million one-byte chunks cannot hide transfer framing outside the shared plaintext budget', async () => {
+    let sent = 0;
+    const server = await localTls(socket => {
+      socket.write('HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n');
+      const pump = (): void => {
+        if (socket.destroyed) return;
+        sent += 1000;
+        socket.write('1\r\nx\r\n'.repeat(1000), error => {
+          if (error) return;
+          if (sent >= 1_000_000) socket.end('0\r\n\r\n');
+          else setImmediate(pump);
+        });
+      };
+      pump();
+    });
+    try {
+      await expect(boundedRead(server.dial).get('https://public-web.test/', limits)).rejects.toThrow(/refused/);
+      expect(sent).toBeLessThan(1_000_000);
+    } finally {
+      await server.close();
+    }
+  });
+
+  test.each([`1;${'x'.repeat(512)}\r\nx\r\n0\r\n\r\n`, `0\r\nX-Trailer: ${'x'.repeat(30_000)}\r\n\r\n`])(
+    'real TLS rejects oversized chunk extensions and trailers before returning an answer',
+    async body => {
+      const server = await localTls(Buffer.from(`HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n${body}`));
+      try {
+        await expect(
+          boundedRead(server.dial).get('https://public-web.test/', { ...limits, maxBytes: 64 * 1024 }),
+        ).rejects.toThrow(/refused/);
+      } finally {
+        await server.close();
+      }
+    },
+  );
+
+  test('an endless redirect body is closed immediately and every received byte still enters the one meter', async () => {
+    let bytes = 0,
+      redirectClosed = false;
+    const server = await localTls(socket => {
+      if (server.requests.length > 1) {
+        socket.end(response());
+        return;
+      }
+      socket.once('close', () => {
+        redirectClosed = true;
+      });
+      socket.write('HTTP/1.1 302 Found\r\nLocation: /next\r\n\r\n');
+      const pump = (): void => {
+        if (socket.destroyed) return;
+        bytes += 100;
+        socket.write('x'.repeat(100), error => {
+          if (!error) setImmediate(pump);
+        });
+      };
+      setImmediate(pump);
+    });
+    try {
+      const io = httpsWebIO(clock, server.dial);
+      let received = 0;
+      const port = publicWeb({
+        ...io,
+        resolve: async () => ['1.1.1.1'],
+        exchange: async input =>
+          await io.exchange({
+            ...input,
+            address: '127.0.0.1',
+            chargePlaintext: n => {
+              received += n;
+              input.chargePlaintext(n);
+            },
+          }),
+      });
+      expect((await port.get('https://public-web.test/', limits)).status).toBe(200);
+      expect(received).toBeGreaterThan(0);
+      expect(bytes).toBeLessThan(10_000);
+    } finally {
+      await server.close();
+    }
+    expect(redirectClosed).toBe(true);
+  });
+
+  test('redirect body bytes already received in the header TLS record cannot escape the total byte limit', async () => {
+    const server = await localTls(Buffer.from(`HTTP/1.1 302 Found\r\nLocation: /next\r\n\r\n${'x'.repeat(4096)}`));
+    try {
+      await expect(boundedRead(server.dial).get('https://public-web.test/', limits)).rejects.toThrow(/refused/);
+      expect(server.requests).toHaveLength(1);
+    } finally {
+      await server.close();
+    }
   });
   await expect(port.get('https://example.com/', limits)).rejects.toThrow(/refused/);
 });

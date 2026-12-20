@@ -100,7 +100,7 @@ describe('public web destinations', () => {
   });
   test('normalizes trailing dots and numeric host aliases before judging', async () => {
     expect(webUrl('https://example.com.../').hostname).toBe('example.com');
-    for (const host of ['127.1', '0x7f000001', '2130706433', '[::1]', '127.1...']) {
+    for (const host of ['127.1', '0x7f000001', '2130706433', '[::1]', '127.1...', 'localhost', 'x.localhost']) {
       const { port, calls } = rig();
       await expect(port.get(`https://${host}/`, limits)).rejects.toThrow(/refused/);
       expect(calls).toHaveLength(0);

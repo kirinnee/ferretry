@@ -88,6 +88,7 @@ export async function proveTwoListeners(directory: string): Promise<string> {
       address: '127.0.0.2',
       accept: '*/*',
       maxHeaderBytes: 1024,
+      chargePlaintext: () => undefined,
       signal: AbortSignal.timeout(3000),
     });
     try {

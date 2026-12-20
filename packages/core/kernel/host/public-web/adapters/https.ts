@@ -1,15 +1,18 @@
-import { lookup } from 'node:dns/promises';
 import { Agent, request, type RequestOptions } from 'node:https';
 import type { ClientRequest } from 'node:http';
 import { connect, checkServerIdentity, type ConnectionOptions, type TLSSocket } from 'node:tls';
 import { isIP, type TcpNetConnectOpts } from 'node:net';
 import { Readable } from 'node:stream';
+import { finished } from 'node:stream/promises';
 import { createGunzip, createInflate, createBrotliDecompress } from 'node:zlib';
 import type { Clock } from '../../../contract/ports/clock.ts';
 import type { PublicWebIO } from '../lib/ports.ts';
 import { sameAddress } from '../lib/address.ts';
+import { HttpWireMeter } from '../lib/wire-meter.ts';
+import { dnsAddresses } from './resolve.ts';
+import { socketEnded } from './closed.ts';
 
-/** No fetch, proxy, DNS lookup inside the socket factory, cookie jar, retry or connection pool. */
+/** Fresh checked socket per hop, no proxy/DNS inside the socket factory, cookies, retries or connection pool. */
 export function httpsWebIO(
   clock: Clock,
   dial: (options: ConnectionOptions & TcpNetConnectOpts) => TLSSocket = connect,
@@ -17,17 +20,25 @@ export function httpsWebIO(
 ): PublicWebIO {
   return {
     clock,
-    resolve: async name => (await lookup(name, { all: true, verbatim: true })).map(answer => answer.address),
+    resolve: async (name, signal) => await dnsAddresses(name, signal, clock),
     exchange: async input =>
       await new Promise((resolve, reject) => {
         const { url, address, signal } = input;
         const name = url.hostname.replace(/^\[|\]$/gu, '');
         const agent = new Agent({ keepAlive: false, maxSockets: 1, maxCachedSessions: 0 });
-        let headerBytes = 0;
-        let approvedSocket: TLSSocket | undefined;
-        let responseRefused = false;
-        // Hand HTTP a socket ONLY AFTER TLS and the peer address both passed. Returning it early lets
-        // an Agent send request bytes before the peer check; asynchronous completion avoids that race.
+        const meter = new HttpWireMeter(input.maxHeaderBytes, input.chargePlaintext);
+        let owned: TLSSocket | undefined;
+        let approved: TLSSocket | undefined;
+        let refused = false;
+        let req: ClientRequest | undefined;
+        const fail = (error: Error): void => {
+          refused = true;
+          const ended = Promise.all([socketEnded(owned), socketEnded(req?.socket)]);
+          owned?.destroy();
+          req?.destroy();
+          agent.destroy();
+          void ended.then(() => reject(error));
+        };
         agent.createConnection = (_options, done) => {
           const socket = dial({
             host: address,
@@ -38,30 +49,13 @@ export function httpsWebIO(
             ALPNProtocols: ['http/1.1'],
             signal,
           });
-          let tail = 0;
-          let headerComplete = false;
-          let statusPrefix = '';
+          owned = socket;
+          void socketEnded(socket);
           socket.on('data', (chunk: Buffer) => {
-            if (headerComplete) return;
-            for (const byte of chunk) {
-              headerBytes++;
-              if (headerBytes <= 12) statusPrefix += String.fromCharCode(byte);
-              if (headerBytes === 12 && /^HTTP\/1\.[01] 1\d\d$/u.test(statusPrefix)) {
-                responseRefused = true;
-                const error = new Error('Public web: informational response refused.');
-                socket.destroy(error);
-                reject(error);
-                return;
-              }
-              if (headerBytes > input.maxHeaderBytes) {
-                socket.destroy(new Error('Public web: header budget exceeded.'));
-                return;
-              }
-              tail = ((tail << 8) | byte) >>> 0;
-              if (tail === 0x0d0a0d0a) {
-                headerComplete = true;
-                return;
-              }
+            try {
+              meter.read(chunk);
+            } catch {
+              fail(new Error('Public web: response framing or byte budget refused.'));
             }
           });
           let completed = false;
@@ -69,7 +63,7 @@ export function httpsWebIO(
             if (completed) return;
             completed = true;
             if (error !== null) socket.destroy();
-            else approvedSocket = socket;
+            else approved = socket;
             done?.(error, socket);
           };
           socket.once('error', error => finish(error));
@@ -82,7 +76,7 @@ export function httpsWebIO(
           );
           return undefined;
         };
-        const req = send({
+        req = send({
           protocol: 'https:',
           hostname: name,
           port: 443,
@@ -91,36 +85,30 @@ export function httpsWebIO(
           agent,
           signal,
           maxHeaderSize: input.maxHeaderBytes,
-          headers: { Accept: input.accept, 'Accept-Encoding': 'gzip, deflate, br' },
+          headers: { Accept: input.accept, 'Accept-Encoding': 'gzip, deflate, br', 'User-Agent': 'PublicWeb/1' },
         });
-        req.once('error', error => {
-          agent.destroy();
-          reject(error);
-        });
-        req.once('information', () => {
-          responseRefused = true;
-          const error = new Error('Public web: informational response refused.');
-          req.destroy(error);
-          reject(error);
-        });
+        req.once('error', fail);
+        req.once('information', () => fail(new Error('Public web: informational response refused.')));
         req.once('response', reply => {
-          if (responseRefused || approvedSocket === undefined || reply.socket !== approvedSocket) {
+          if (refused || approved === undefined || reply.socket !== approved) {
             reply.destroy();
-            req.destroy();
-            agent.destroy();
-            reject(new Error('Public web: unverified response socket.'));
+            fail(new Error('Public web: unverified response socket.'));
             return;
           }
+          let closing: Promise<void> | undefined;
           resolve({
             status: reply.statusCode ?? 0,
             headers: reply.rawHeaders,
-            headerBytes,
+            headerBytes: meter.headerBytes,
             body: reply,
-            close: () => {
-              reply.destroy();
-              req.destroy();
-              agent.destroy();
-            },
+            close: () =>
+              (closing ??= (async () => {
+                const ended = Promise.all([socketEnded(owned), socketEnded(req?.socket)]);
+                reply.destroy();
+                req?.destroy();
+                agent.destroy();
+                await ended;
+              })()),
           });
         });
         req.end();
@@ -129,8 +117,12 @@ export function httpsWebIO(
   };
 }
 
-/** Streaming decompression: the caller meters every output chunk and stops before accumulating a bomb. */
-async function* decodeBody(encoding: string, body: AsyncIterable<Uint8Array>): AsyncIterable<Uint8Array> {
+/** Both upstream input and decompressor really end before this iterator gives its admission permit back. */
+async function* decodeBody(
+  encoding: string,
+  body: AsyncIterable<Uint8Array>,
+  stop?: () => void,
+): AsyncIterable<Uint8Array> {
   if (encoding === 'identity' || encoding === '') {
     yield* body;
     return;
@@ -145,15 +137,18 @@ async function* decodeBody(encoding: string, body: AsyncIterable<Uint8Array>): A
           : undefined;
   if (decoder === undefined) throw new Error('Public web: unsupported content encoding.');
   const source = Readable.from(body);
-  const sourceFailed = (error: Error): void => {
-    decoder.destroy(error);
-  };
-  source.on('error', sourceFailed);
+  const ended = Promise.all([
+    finished(source, { cleanup: true }).catch(() => undefined),
+    finished(decoder, { cleanup: true }).catch(() => undefined),
+  ]);
+  source.on('error', error => decoder.destroy(error));
   source.pipe(decoder);
   try {
     for await (const chunk of decoder) yield new Uint8Array(chunk as Buffer);
   } finally {
+    stop?.(); // Close HTTP before waiting for a producer that may be stalled in its next socket read.
     source.destroy();
     decoder.destroy();
+    await ended;
   }
 }
