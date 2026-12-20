@@ -24,6 +24,7 @@ function world() {
     holdAt: 0,
     gates: 0,
     throwDoor: false,
+    throwLead: false,
   };
   const ports: StuckLadderPorts = {
     remedies: {
@@ -60,6 +61,7 @@ function world() {
     ended: async () => 'live',
     present: async () => w.present,
     lead: async r => {
+      if (w.throwLead) throw Error('outbox unavailable');
       w.told.push(r.causeKey);
       return w.lead;
     },
@@ -316,17 +318,14 @@ test('a future recovery deadline is clamped and saved once rather than renewed a
   expect(w.calls).toEqual([]);
 });
 test('a throwing lead outbox keeps its word and budget until acceptance, then permits recovery cleanup', async () => {
-  const { w, ports, run } = world();
-  const lead = ports.lead;
-  ports.lead = async () => {
-    throw Error('outbox unavailable');
-  };
+  const { w, run } = world();
+  w.throwLead = true;
   w.throwDoor = true;
   await run();
   expect(w.state.recoveryEpisodes?.f?.leadOwed).toBe('restart-unknown');
   expect(w.state.recoveryEpisodes?.f?.told).toBeUndefined();
   expect(w.state.recoveryRestarts?.f).toHaveLength(1);
-  ports.lead = lead;
+  w.throwLead = false;
   w.lead = 'pending';
   await run('answered');
   await run('none');
