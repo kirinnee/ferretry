@@ -333,9 +333,8 @@ export class QueueDeliverer {
     const plan = planDelivery(messages, view, this.ports.clock.now(), this.settings);
     if (plan === undefined) return false;
     if (plan.kind === 'hold') {
-      // Held to combine, or an FYI kept from reviving a stopped ferret: the only reason on show is the
-      // second; a hold's own end time is on the message (`holdUntil`) and in the send's answer.
-      await this.waiting(id, deliveryOrder(messages, view.target.mode), plan.reason);
+      // Held to combine: no reason is on show; a hold's own end time is on the message (`holdUntil`) and in the send's answer.
+      await this.waiting(id, deliveryOrder(messages, view.target.mode), undefined);
       return false;
     }
     const planned = plan.kind === 'single' ? [plan.message] : plan.members;

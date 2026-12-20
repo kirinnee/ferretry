@@ -3,6 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { RunSpec } from '@ferretry/core-ferrets/contract';
+import type { CodexHarness } from '../../daemon/adapters/codex-harness.ts';
 import { FakeAppServer, fakeProxy } from '../support/fake-app-server.ts';
 import { registeredCodex } from '../support/registered.ts';
 
@@ -80,3 +81,109 @@ test('production wiring joins only the proved launch thread, streams drafts and 
     await rm(dir, { recursive: true, force: true });
   }
 }, 15_000);
+
+test.each(['stop', 'credential'] as const)(
+  '%s fences late draft reads, including cold recovery, and resume attaches a new launch',
+  async how => {
+    const dir = await mkdtemp(join(tmpdir(), 'codex-draft-release-'));
+    const server = await FakeAppServer.start(join(dir, 'app.sock'));
+    const proxy = fakeProxy(server);
+    const box = registeredCodex(proxy.port.start);
+    const threadId = 'resumed-native';
+    server.addThread(threadId);
+    try {
+      box.channel('protocol');
+      const harness = box.build() as CodexHarness;
+      const spec = box.spec();
+      const started = await harness.resume(spec, box.runner, {} as RunSpec['env'], threadId);
+      expect(started.ok).toBe(true);
+      box.files.set(
+        `${spec.home}/sessions/2026/10/20/rollout-native.jsonl`,
+        JSON.stringify({
+          type: 'session_meta',
+          payload: { id: threadId, cwd: spec.folder },
+        }) + '\n',
+      );
+      const signal = new AbortController().signal;
+      await harness.replyDraft!(spec.ferret, signal);
+      await until(() => server.resumed.includes(threadId));
+      if (how === 'stop') {
+        box.live(false);
+        await harness.stop(spec.ferret, '%1', box.runner, 'now');
+      } else {
+        await harness.credentials.released(spec.ferret);
+      }
+      await until(() => server.clients === 0);
+      for (let n = 0; n < 3; n++) expect(await harness.replyDraft!(spec.ferret, signal)).toBeUndefined();
+      expect(proxy.proxies).toHaveLength(1);
+
+      // A fresh daemon has no in-memory fence: persisted liveness must still reject the stopped launch.
+      box.live(false);
+      const recovered = box.build();
+      expect(await recovered.replyDraft!(spec.ferret, signal)).toBeUndefined();
+      expect(proxy.proxies).toHaveLength(1);
+      box.live(true);
+      await harness.resume(spec, box.runner, {} as RunSpec['env'], threadId);
+      await harness.replyDraft!(spec.ferret, signal);
+      await until(() => proxy.proxies.length === 2 && server.resumed.length === 2);
+      await box.stopDaemon();
+      await until(() => server.clients === 0);
+    } finally {
+      await box.stopDaemon();
+      box.cleanup();
+      await server.stop();
+      await rm(dir, { recursive: true, force: true });
+    }
+  },
+  15_000,
+);
+
+test.each(['stop', 'credential'] as const)(
+  '%s cancels a draft attachment still proving its launch and fences concurrent readers',
+  async how => {
+    const dir = await mkdtemp(join(tmpdir(), 'codex-draft-flight-'));
+    const server = await FakeAppServer.start(join(dir, 'app.sock'));
+    const proxy = fakeProxy(server);
+    const box = registeredCodex(proxy.port.start);
+    const threadId = 'native-in-flight';
+    server.addThread(threadId);
+    let held: ReturnType<typeof box.holdNextRead> | undefined;
+    try {
+      box.channel('protocol');
+      const harness = box.build() as CodexHarness;
+      const spec = box.spec();
+      await harness.resume(spec, box.runner, {} as RunSpec['env'], threadId);
+      box.files.set(
+        `${spec.home}/sessions/2026/10/20/rollout-native.jsonl`,
+        JSON.stringify({
+          type: 'session_meta',
+          payload: { id: threadId, cwd: spec.folder },
+        }) + '\n',
+      );
+      held = box.holdNextRead();
+      const signal = new AbortController().signal;
+      const reading = harness.replyDraft!(spec.ferret, signal);
+      await held.entered;
+      const ending =
+        how === 'stop' ? harness.stop(spec.ferret, '%1', box.runner, 'now') : harness.credentials.released(spec.ferret);
+      const late = harness.replyDraft!(spec.ferret, signal);
+      held.release();
+      await ending;
+      expect(await reading).toBeUndefined();
+      expect(await late).toBeUndefined();
+      expect(await harness.replyDraft!(spec.ferret, signal)).toBeUndefined();
+      expect(proxy.proxies).toHaveLength(0);
+      await harness.resume(spec, box.runner, {} as RunSpec['env'], threadId);
+      await harness.replyDraft!(spec.ferret, signal);
+      await until(() => server.resumed.includes(threadId));
+      expect(proxy.proxies).toHaveLength(1);
+    } finally {
+      held?.release();
+      await box.stopDaemon();
+      box.cleanup();
+      await server.stop();
+      await rm(dir, { recursive: true, force: true });
+    }
+  },
+  15_000,
+);

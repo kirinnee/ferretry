@@ -144,6 +144,7 @@ export function boardRoutes(board: BoardSubsystem): BoardRoutes {
     ...withFormerPaths(taskRoutes),
     'GET /v1/board': async call => await answer(async () => taskWire.board(await board.board(boardQueryOf(call)))),
     'GET /v1/board/ids': async () => await answer(async () => await board.ids()),
+    // A read that reconciles: the gate brings the merge unit's `stack-after` rows in line first (idempotent writes, the same the sweep makes).
     'GET /v1/board/merge-gate': async call => {
       const pr = queryValue(call.request, 'pr');
       if (pr === undefined) throw new ApiError(400, 'name the pull request: ?pr=<url>', 'invalid');

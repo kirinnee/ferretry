@@ -198,6 +198,16 @@ export function inputRequestRoutes(service: InputRequestService) {
       const names = refusedAccountNames(call, 'read the accounts an input names') === undefined;
       return jsonResponse(names ? request : nameless(request));
     },
+    // The owner says yes to a form's picture: a Use-automatically rule met a form it never filled (W1-12c). Records the
+    // form as seen and fills it. It types into a page, so it needs the browser permission, as the page's picture does.
+    'POST /v1/ferrets/:ferretId/input-requests/:requestId/approve-form': async call => {
+      const caller = ownerOf(call);
+      const refused = refusedPageInput(call, 'say yes to a page’s form');
+      if (refused !== undefined) return refused;
+      const request = await service.approveForm(ferretOf(call), requestOf(call), caller).catch(answered);
+      const names = refusedAccountNames(call, 'read the accounts an input names') === undefined;
+      return jsonResponse(names ? request : nameless(request));
+    },
     'POST /v1/ferrets/:ferretId/input-requests/:requestId/deliver': async call => {
       const caller = ownerOf(call);
       // A paste into the secret store changes it, so it needs what `POST /v1/secrets` needs as well.

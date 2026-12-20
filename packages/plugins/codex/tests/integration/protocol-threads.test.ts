@@ -58,7 +58,13 @@ class Link implements CodexLink<CodexEvent> {
 
 function subject(resolve: () => Promise<typeof binding | undefined> = async () => binding) {
   const links: Link[] = [];
+  let generation: string | undefined = 'launch-1';
+  let generationFails = false;
   const subject = new CodexProtocolConnections({
+    generation: async () => {
+      if (generationFails) throw new Error('launch state unavailable');
+      return generation;
+    },
     resolve,
     open: () => {
       const link = new Link();
@@ -67,7 +73,19 @@ function subject(resolve: () => Promise<typeof binding | undefined> = async () =
     },
   });
   cleanups.push(() => subject.close());
-  return { subject, links };
+  return {
+    subject,
+    links,
+    resume: () => {
+      generation = 'launch-2';
+    },
+    generation: (value: string | undefined) => {
+      generation = value;
+    },
+    failGeneration: (value: boolean) => {
+      generationFails = value;
+    },
+  };
 }
 
 describe('shared Codex protocol threads', () => {
@@ -108,16 +126,19 @@ describe('shared Codex protocol threads', () => {
 
   test('release during resolution prevents a late link; one reader aborting does not cancel another', async () => {
     let finish!: (value: typeof binding) => void;
+    const resolving = Promise.withResolvers<void>();
     const { subject: manager, links } = subject(
       () =>
         new Promise(resolve => {
           finish = resolve;
+          resolving.resolve();
         }),
     );
     const signal = new AbortController();
     const first = manager.thread(F, signal.signal);
     const second = manager.thread(F, new AbortController().signal);
     signal.abort();
+    await resolving.promise;
     finish(binding);
     expect(await first).toBeUndefined();
     expect(await second).toBeDefined();
@@ -133,10 +154,12 @@ describe('shared Codex protocol threads', () => {
   });
 
   test('release ends a proxy, a new launch gets a new view, close is final and idempotent', async () => {
-    const { subject: manager, links } = subject();
+    const { subject: manager, links, resume } = subject();
     const signal = new AbortController().signal;
     const old = await manager.thread(F, signal);
     await manager.release(F);
+    expect(await manager.thread(F, signal)).toBeUndefined();
+    resume();
     const fresh = await manager.thread(F, signal);
     expect(fresh).not.toBe(old);
     expect(links[0]?.stops).toBe(1);
@@ -145,6 +168,92 @@ describe('shared Codex protocol threads', () => {
     await manager.close();
     expect(links.map(link => link.stops)).toEqual([1, 1, 1]);
     expect(await manager.thread(F, signal)).toBeUndefined();
+  });
+
+  test('release fences a launch even before its first reader and throughout in-flight resolution', async () => {
+    let finish!: (value: typeof binding) => void;
+    let resolving = Promise.withResolvers<void>();
+    const {
+      subject: manager,
+      links,
+      resume,
+    } = subject(
+      () =>
+        new Promise(resolve => {
+          finish = resolve;
+          resolving.resolve();
+        }),
+    );
+    const signal = new AbortController().signal;
+    const reading = manager.thread(F, signal);
+    await resolving.promise;
+    const released = manager.release(F);
+    const late = manager.thread(F, signal);
+    finish(binding);
+    expect(await reading).toBeUndefined();
+    await released;
+    expect(await late).toBeUndefined();
+    expect(await manager.thread(F, signal)).toBeUndefined();
+    expect(links).toHaveLength(0);
+    resume();
+    resolving = Promise.withResolvers<void>();
+    const resumed = manager.thread(F, signal);
+    await resolving.promise;
+    finish(binding);
+    expect(await resumed).toBeDefined();
+    expect(links).toHaveLength(1);
+  });
+
+  test('release before any read leaves no eligible connection for that generation', async () => {
+    const { subject: manager, links, resume } = subject();
+    await manager.release(F);
+    expect(await manager.thread(F, new AbortController().signal)).toBeUndefined();
+    expect(links).toHaveLength(0);
+    resume();
+    expect(await manager.thread(F, new AbortController().signal)).toBeDefined();
+  });
+
+  test('unreadable launch state fails closed on release, and a next explicit launch can recover', async () => {
+    const s = subject();
+    s.generation(undefined);
+    const signal = new AbortController().signal;
+    expect(await s.subject.thread(F, signal)).toBeUndefined();
+    s.failGeneration(true);
+    expect(await s.subject.thread(F, signal)).toBeUndefined();
+    await s.subject.release(F);
+    s.failGeneration(false);
+    s.generation('launch-1');
+    expect(await s.subject.thread(F, signal)).toBeUndefined();
+    expect(s.links).toHaveLength(0);
+    await s.subject.release(F);
+    s.resume();
+    expect(await s.subject.thread(F, signal)).toBeDefined();
+  });
+
+  test('a generation changing while its thread is proved never opens a stale proxy', async () => {
+    const s = subject(async () => {
+      s.resume();
+      return binding;
+    });
+    expect(await s.subject.thread(F, new AbortController().signal)).toBeUndefined();
+    expect(s.links).toHaveLength(0);
+  });
+
+  test('a link that refuses to start is stopped and can be retried', async () => {
+    const link = new Link();
+    const manager = new CodexProtocolConnections({
+      generation: async () => 'launch-1',
+      resolve: async () => binding,
+      open: () =>
+        Object.assign(link, {
+          start() {
+            throw new Error('start failed');
+          },
+        }),
+    });
+    cleanups.push(() => manager.close());
+    expect(await manager.thread(F, new AbortController().signal)).toBeUndefined();
+    expect(link.state).toBe('stopped');
   });
 
   test('an ended or failed stream cannot keep an old working view alive', async () => {

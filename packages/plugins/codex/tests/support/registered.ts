@@ -27,6 +27,8 @@ export function registeredCodex(proxyStart?: SpawnPort['start']) {
   let permissionMode = 'auto';
   let launchChannel = 'typed';
   let streaming = true;
+  let live = true;
+  let heldRead: { entered: () => void; release: Promise<void> } | undefined;
   const stopping: (() => void | Promise<void>)[] = [];
   let redactionFails = false;
   let sleepAction: (() => void) | undefined;
@@ -91,6 +93,12 @@ export function registeredCodex(proxyStart?: SpawnPort['start']) {
         return text;
       },
       readBytes: async (path, limit) => {
+        const held = heldRead;
+        heldRead = undefined;
+        if (held !== undefined) {
+          held.entered();
+          await held.release;
+        }
         if (typeof limit !== 'object') throw new Error('discovery reads only windows');
         windows.push({ path, ...limit });
         const text = files.get(path);
@@ -228,6 +236,7 @@ export function registeredCodex(proxyStart?: SpawnPort['start']) {
       manifest,
       kernel,
       uses: {
+        ferrets: { current: () => ({ get: async () => ({ state: live ? 'working' : 'stopped' }) }) },
         runtimes: {
           current: () => ({ catalog: async () => [{ id: 'runtime', channel: { resolved: launchChannel } }] }),
         },
@@ -246,6 +255,7 @@ export function registeredCodex(proxyStart?: SpawnPort['start']) {
       commands.push(spec);
       return ok({ handle: '%1', startedAt: at });
     },
+    stop: async () => undefined,
   } as unknown as Runner;
   const spec = (ferret = 'f1'): LaunchSpec =>
     ({
@@ -259,6 +269,15 @@ export function registeredCodex(proxyStart?: SpawnPort['start']) {
       parts: [],
     }) as unknown as LaunchSpec;
   return {
+    holdNextRead: () => {
+      const entered = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      heldRead = { entered: entered.resolve, release: release.promise };
+      return { entered: entered.promise, release: release.resolve };
+    },
+    live: (value: boolean) => {
+      live = value;
+    },
     channel: (channel: 'typed' | 'protocol') => {
       launchChannel = channel;
     },

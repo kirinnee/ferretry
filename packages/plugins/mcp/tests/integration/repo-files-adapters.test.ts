@@ -192,3 +192,36 @@ describe('AsksRepoFiles', () => {
     await off.close('ask_1', 'x');
   });
 });
+
+describe('Kiro directory documents', () => {
+  test('reads JSON and agent Markdown, ignores other suffixes and missing directories', async () => {
+    const { folder, reader } = await repo();
+    expect(await reader.documents('f1', folder, '.kiro/hooks')).toEqual([]);
+    await mkdir(join(folder, '.kiro/agents'), { recursive: true });
+    await writeFile(join(folder, '.kiro/agents/build.json'), '{"allowedTools":["shell"]}');
+    await writeFile(join(folder, '.kiro/agents/prose.md'), '---\ntools: [shell]\n---\nBuild');
+    await writeFile(join(folder, '.kiro/agents/ignored.txt'), 'ignored');
+    expect(await reader.documents('f1', folder, '.kiro/agents')).toEqual([
+      { file: '.kiro/agents/build.json', document: { allowedTools: ['shell'] } },
+      { file: '.kiro/agents/prose.md', document: '---\ntools: [shell]\n---\nBuild' },
+    ]);
+    await writeFile(join(folder, '.kiro/agents/build.json'), '{broken');
+    await expect(reader.documents('f1', folder, '.kiro/agents')).rejects.toThrow('not valid JSON');
+  });
+  test('refuses linked directories, linked files, nonfolders and oversized directories', async () => {
+    const { folder, parent, reader } = await repo();
+    await mkdir(join(folder, '.kiro'));
+    await symlink(parent, join(folder, '.kiro/hooks'));
+    await expect(reader.documents('f1', folder, '.kiro/hooks')).rejects.toThrow('is a link');
+    await rm(join(folder, '.kiro/hooks'));
+    await writeFile(join(folder, '.kiro/hooks'), 'bad');
+    await expect(reader.documents('f1', folder, '.kiro/hooks')).rejects.toThrow('not a folder');
+    await rm(join(folder, '.kiro/hooks'));
+    await mkdir(join(folder, '.kiro/hooks'));
+    await symlink(join(parent, 'outside.json'), join(folder, '.kiro/hooks/link.json'));
+    await expect(reader.documents('f1', folder, '.kiro/hooks')).rejects.toThrow('is a link');
+    await rm(join(folder, '.kiro/hooks/link.json'));
+    for (let i = 0; i < 257; i++) await writeFile(join(folder, '.kiro/hooks/h' + i + '.json'), '{}');
+    await expect(reader.documents('f1', folder, '.kiro/hooks')).rejects.toThrow('too many');
+  });
+});
