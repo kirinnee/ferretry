@@ -353,6 +353,10 @@ describe('the guards on a hit', () => {
       // window of the caller covers it.
       expect(open.keywords.withKeyword('.')).toBe('.');
       expect(open.keywords.usedFor(3)).toBeUndefined();
+      // No window of the caller covers it yet: not even the final words are the hit's (a television's "stop" is never the caller's words).
+      expect(open.keywords.withKeyword('S.', true)).toBe('S.');
+      expect(open.keywords.usedFor(3)).toBeUndefined();
+      open.state.vouched = true;
       expect(open.keywords.withKeyword('S.', true)).toBe('Stop.');
       expect(open.keywords.usedFor(3)).toMatchObject({ onsetUnit: expect.any(Number), endUnit: expect.any(Number) });
       expect(open.keywords.usedFor(4)).toBeUndefined();
@@ -384,6 +388,7 @@ describe('the guards on a hit', () => {
     await r.hear(LOUD);
     r.port.next = STOP;
     await r.hear(LOUD);
+    r.state.vouched = true;
     expect(r.keywords.withKeyword('S.', true)).toBe('Stop.');
   });
 

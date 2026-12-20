@@ -167,7 +167,7 @@ export class ReplyKeywords {
     const hit = this.hit;
     return hit === undefined ||
       hit.turn !== this.host.turn() ||
-      (!final && !hit.vouched) || // while locked the hit shows as live words only once a window of the caller covers it
+      (!hit.vouched && !(final && this.host.vouches(hit.onsetUnit, hit.endUnit))) || // while locked a hit is words (live or final) only once a window of the caller covers it
       hasStopWord(text) ||
       carriesMessage(text) ||
       (final && !isStopWordOnly(hit.words))

@@ -113,3 +113,20 @@ describe('a spotter-only "stop" is vouched by the window that covers it', () => 
     expect(cut).toBe(true);
   });
 });
+
+describe("an unvouched spotter hit is never published as the caller's words", () => {
+  test("the caller opens a turn, a television says 'Stop' later: no snapshot carries those words, and the work goes on", async () => {
+    const { r, fake, said, spotter, stops } = await locked();
+    said.text = 'S.';
+    fake.voice = CALLER;
+    await r.talk(2_400, 'strong'); // the caller's own turn is open
+    fake.voice = OTHER; // then the television, and the spotter hears its "stop"
+    await r.talk(2_400, true);
+    spotter.hit = { keyword: 'STOP', agoS: 0.04 };
+    await r.talk(400, true);
+    await r.talk(6_000);
+    expect(r.logs.some(entry => entry.message === 'voice.stream.kws')).toBe(true);
+    expect(r.snapshots().filter(snapshot => /stop/iu.test(snapshot.words?.text ?? ''))).toEqual([]);
+    expect(stops()).toHaveLength(0);
+  });
+});
