@@ -179,13 +179,16 @@ describe('one cast frame state machine', () => {
       // Assert
       expect(r.natives).toHaveLength(0);
       expect(r.shots).toHaveLength(1);
+      r.fire(SHARP_CONFIRM_MS);
+      await r.shot('masked A');
+      r.fire(SHARP_ECHO_MS);
       expect(r.sends.map(each => each.pixels)).toEqual(['masked A']);
       expect(r.timers.size).toBe(0);
       // Different native bytes require a shot even if their masked output is identical
       r.subject.arrived('metadata only', 'hash B');
       await r.shot('masked A');
       r.fire(SHARP_ECHO_MS);
-      expect(r.shots).toHaveLength(2);
+      expect(r.shots).toHaveLength(3);
       expect(r.sends).toHaveLength(1);
       expect(r.timers.size).toBe(0);
     });
@@ -205,6 +208,9 @@ describe('one cast frame state machine', () => {
     // Assert
     expect(r.sends.map(each => each.pixels)).toEqual(['masked A', 'masked B']);
     expect(r.shots).toHaveLength(2);
+    r.fire(SHARP_CONFIRM_MS);
+    await r.shot('masked B');
+    r.fire(SHARP_ECHO_MS);
     expect(r.timers.size).toBe(0);
   });
 
@@ -352,5 +358,102 @@ describe('one cast frame state machine', () => {
     // Assert
     expect(r.shots).toHaveLength(2);
     expect(r.sends.at(-1)?.pixels).toBe('new');
+  });
+  for (const guarded of [false, true]) {
+    it(`discards the screenshot's two different redraws when the last one returns to the processed native event (${guarded ? 'guarded' : 'ordinary'})`, async () => {
+      // Arrange
+      const r = rig(guarded);
+      r.subject.arrived('A', 'A');
+      if (!guarded) {
+        r.natives[0]?.resolve('A');
+        await r.flush();
+        r.fire(SHARP_SETTLE_MS);
+      }
+      // Act: a temporary screenshot redraw differs, but the LAST event is the original A
+      r.subject.arrived('temporary', 'X');
+      r.subject.arrived('A', 'A');
+      await r.shot('sharp A');
+      r.fire(SHARP_ECHO_MS);
+      expect(r.shots).toHaveLength(1);
+      r.fire(SHARP_CONFIRM_MS);
+      r.subject.arrived('temporary', 'X');
+      r.subject.arrived('A', 'A');
+      await r.shot('sharp A');
+      r.fire(SHARP_ECHO_MS);
+      // Assert: a 60 ms late redraw alias cannot start a new chain
+      r.subject.arrived('late temporary', 'X');
+      r.subject.arrived('late A', 'A');
+      expect(r.shots).toHaveLength(2);
+      expect(r.timers.size).toBe(0);
+      expect(r.sends.at(-1)?.pixels).toBe('sharp A');
+    });
+  }
+
+  for (const scale of [1, 2]) {
+    it(`confirms a guarded A -> B -> A at ${String(scale)}x even if its held native hash repeats A`, async () => {
+      // Arrange
+      const r = rig(true, scale);
+      r.subject.arrived('A', 'A');
+      // Act
+      r.subject.arrived('A', 'A');
+      await r.shot('masked B');
+      r.fire(SHARP_ECHO_MS);
+      r.fire(SHARP_CONFIRM_MS);
+      await r.shot('masked A');
+      r.fire(SHARP_ECHO_MS);
+      r.fire(SHARP_CONFIRM_MS);
+      await r.shot('masked A');
+      r.fire(SHARP_ECHO_MS);
+      // Assert
+      expect(r.sends.map(each => each.pixels)).toEqual(['masked B', 'masked A']);
+      expect(r.shots).toHaveLength(3);
+      expect(r.timers.size).toBe(0);
+    });
+  }
+
+  it('does not learn a real final change arriving inside an equal confirmation as an echo', async () => {
+    // Arrange
+    const r = rig(true);
+    r.subject.arrived('A', 'A');
+    await r.shot('masked A');
+    r.fire(SHARP_ECHO_MS);
+    r.fire(SHARP_CONFIRM_MS);
+    // Act: B arrives after the exposure of A, but before its reply finishes
+    r.subject.arrived('B', 'B');
+    await r.shot('masked A');
+    r.fire(SHARP_ECHO_MS);
+    await r.shot('masked B');
+    r.fire(SHARP_ECHO_MS);
+    // Assert
+    expect(r.sends.map(each => each.pixels)).toEqual(['masked A', 'masked B']);
+    expect(r.shots).toHaveLength(3);
+  });
+
+  it('remembers at most four redraw hashes, and forgets their authority on real changes and inputs', async () => {
+    // Arrange
+    const r = rig(true);
+    r.subject.arrived('A', 'A');
+    for (const hash of ['B', 'C', 'D', 'E', 'A']) r.subject.arrived(hash, hash);
+    await r.shot('masked A');
+    r.fire(SHARP_ECHO_MS);
+    r.fire(SHARP_CONFIRM_MS);
+    await r.shot('masked A');
+    r.fire(SHARP_ECHO_MS);
+    // Act: known late aliases do nothing; the fifth hash is a real change
+    for (const hash of ['B', 'C', 'D']) r.subject.arrived(hash, hash);
+    expect(r.shots).toHaveLength(2);
+    r.subject.arrived('E', 'E');
+    await r.shot('masked E');
+    r.fire(SHARP_ECHO_MS);
+    r.subject.arrived('B', 'B');
+    await r.shot('masked B');
+    r.fire(SHARP_ECHO_MS);
+    r.fire(SHARP_CONFIRM_MS);
+    await r.shot('masked B');
+    r.fire(SHARP_ECHO_MS);
+    r.subject.touched();
+    r.subject.changed();
+    // Assert: input itself requires a shot after aliases were validated
+    expect(r.shots).toHaveLength(6);
   });
 });

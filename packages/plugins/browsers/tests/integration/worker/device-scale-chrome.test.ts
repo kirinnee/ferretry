@@ -603,6 +603,29 @@ describe('a screen that watches the page sharply', () => {
     }
   }, 30_000);
 
+  it('an ordinary page whose screenshot redraws arrive 60 ms late still takes zero shots and sends zero frames over five seconds', async () => {
+    await open('/moving');
+    const seen = timed();
+    wire.state.delayNativeMs = 60;
+    await client.startScreencast(pageId, { ...PHONE, scale: 2 }, seen.listener);
+    try {
+      await seen.base.next(each => scaleOf(each) === 2, 'initial sharp picture with delayed redraws', 0);
+      await Bun.sleep(1_600);
+      const frames = seen.arrivals.length,
+        shots = wire.state.shots;
+      await Bun.sleep(5_000);
+      expect({ frames: seen.arrivals.length - frames, shots: wire.state.shots - shots }).toEqual({
+        frames: 0,
+        shots: 0,
+      });
+    } finally {
+      wire.state.delayNativeMs = undefined;
+      await client.stopScreencast(pageId, seen.listener);
+      await client.closePage(pageId);
+      pageId = '';
+    }
+  }, 30_000);
+
   // LAST: a filled password field marks its whole browser context sensitive for good, and every page in it is then drawn from the guard's own
   // screenshots (the slow, safe path), so the tests above must not run after it.
   it('paints a filled password field over in a sharp frame, as in any other', async () => {
@@ -731,4 +754,73 @@ describe('a screen that watches the page sharply', () => {
       pageId = '';
     }
   }, 60_000);
+  for (const scale of [1, 2]) {
+    it(`a guarded A -> B -> A at ${String(scale)}x ends on A and goes quiet`, async () => {
+      await open('/guarded-moving');
+      const seen = timed();
+      await client.startScreencast(pageId, { ...PHONE, scale }, seen.listener);
+      try {
+        await seen.base.next(each => scaleOf(each) === scale, 'initial guarded picture', 0);
+        await Bun.sleep(1_600);
+        const nextShot = wire.state.shots + 1;
+        const place = async (x: number) =>
+          await raw.evaluate(at => (window as unknown as { place(x: number): void }).place(at), x);
+        wire.state.onShot = async (stage, index) => {
+          if (index === nextShot) await place(stage === 'before' ? 220 : 60);
+        };
+        await place(60);
+        await Bun.sleep(3_000);
+        wire.state.onShot = undefined;
+        const last = seen.latest.frame;
+        if (!last) throw new Error('no final guarded picture');
+        const final = await inspect(last.dataBase64, 'image/jpeg', {
+          x: 80 * scale,
+          from: 305 * scale,
+          to: 335 * scale,
+        });
+        const transient = await inspect(last.dataBase64, 'image/jpeg', {
+          x: 240 * scale,
+          from: 305 * scale,
+          to: 335 * scale,
+        });
+        expect(final.ink / (30 * scale)).toBeGreaterThan(0.8);
+        expect(transient.ink / (30 * scale)).toBeLessThan(0.2);
+        const frames = seen.arrivals.length,
+          shots = wire.state.shots;
+        await Bun.sleep(1_200);
+        expect({ frames: seen.arrivals.length - frames, shots: wire.state.shots - shots }).toEqual({
+          frames: 0,
+          shots: 0,
+        });
+      } finally {
+        wire.state.onShot = undefined;
+        await client.stopScreencast(pageId, seen.listener);
+        await client.closePage(pageId);
+        pageId = '';
+      }
+    }, 30_000);
+
+    it(`a guarded page at ${String(scale)}x with redraws delivered 60 ms late is silent over five seconds`, async () => {
+      await open('/secret');
+      const seen = timed();
+      wire.state.delayNativeMs = 60;
+      await client.startScreencast(pageId, { ...PHONE, scale }, seen.listener);
+      try {
+        await seen.base.next(each => scaleOf(each) === scale, 'initial guarded picture with delayed redraws', 0);
+        await Bun.sleep(1_600);
+        const frames = seen.arrivals.length,
+          shots = wire.state.shots;
+        await Bun.sleep(5_000);
+        expect({ frames: seen.arrivals.length - frames, shots: wire.state.shots - shots }).toEqual({
+          frames: 0,
+          shots: 0,
+        });
+      } finally {
+        wire.state.delayNativeMs = undefined;
+        await client.stopScreencast(pageId, seen.listener);
+        await client.closePage(pageId);
+        pageId = '';
+      }
+    }, 30_000);
+  }
 });

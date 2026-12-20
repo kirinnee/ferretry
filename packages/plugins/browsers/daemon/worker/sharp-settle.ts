@@ -23,31 +23,37 @@ type Phase = 'idle' | 'native' | 'shot' | 'echo' | 'stopped';
 
 /**
  * ONE cast's frame state machine. Native hashes identify actual changes, including changes held during a shot; guarded native bytes
- * never enter this machine. A busy turn keeps only the newest changed event. Identical echoes neither replace it nor schedule work.
+ * never enter this machine. A busy turn keeps only the last event. Compare it AFTER the turn/window, against the preceding processed
+ * native event: a screenshot can generate two different redraw JPEGs before returning to the preceding native bytes.
  * Ordinary pages send native motion, sharpen after quiet, then confirm every sent sharp image until one is identical to that shown.
- * Guarded pages take one guarded shot per change, deduplicate its output, and never run a periodic confirmation.
+ * Guarded pages take one guarded shot per change and deduplicate its output. EVERY sent shot is confirmed once, at either scale.
+ * An equal confirmation also validates up to four native redraw hashes as echoes of this content, including late redraws. A real
+ * change or input clears those aliases. They are hashes only; no guarded native pixels enter or leave this machine.
  * The owner stops this instance on every epoch change. No timer, event or late result can survive it.
  */
 export class SharpSettle<T> {
   private phase: Phase = 'idle';
   private previousNative: string | undefined;
-  private pending: { event?: T } | undefined;
+  private pending: { event?: T; hash?: string; forced: boolean; echo: boolean } | undefined;
   private force = false;
   private generation = 0;
   private timer: unknown;
   private window: unknown;
   private shown: { pixels: string; sharp: boolean } | undefined;
+  private redraws: string[] = [];
+  private contentRedraws: string[] = [];
+  private readonly echoes = new Set<string>();
 
   constructor(private readonly ports: SharpSettlePorts<T>) {}
 
   arrived(event: T, hash: string): void {
     if (!this.live()) return;
-    const changed = this.force || hash !== this.previousNative;
-    this.previousNative = hash;
+    const echo = this.echoes.has(hash);
+    if (this.phase === 'shot' || this.phase === 'echo') {
+      this.remember(this.redraws, hash);
+    } else if (!this.force && this.pending?.forced !== true && echo) return;
+    this.pending = { event, hash, forced: this.force || this.pending?.forced === true, echo };
     this.force = false;
-    if (!changed) return;
-    this.cancel();
-    this.pending = { event };
     this.drain();
   }
 
@@ -55,6 +61,7 @@ export class SharpSettle<T> {
   touched(): void {
     if (!this.live()) return;
     this.generation += 1;
+    this.forgetEchoes();
     this.force = true;
     this.pending = undefined;
     this.cancel();
@@ -64,7 +71,7 @@ export class SharpSettle<T> {
   changed(): void {
     if (!this.live()) return;
     this.cancel();
-    this.pending = {};
+    this.pending = { forced: true, echo: false };
     this.drain();
   }
 
@@ -76,6 +83,7 @@ export class SharpSettle<T> {
     this.pending = undefined;
     this.previousNative = undefined;
     this.shown = undefined;
+    this.forgetEchoes();
   }
 
   private live(): boolean {
@@ -101,6 +109,11 @@ export class SharpSettle<T> {
     if (!this.live() || this.phase !== 'idle' || this.pending === undefined) return;
     const next = this.pending;
     this.pending = undefined;
+    const changed = next.forced || next.hash !== this.previousNative;
+    if (next.hash !== undefined) this.previousNative = next.hash;
+    if (!changed) return;
+    // Suspend learned aliases on a real native change. Only an equal guarded picture can validate them again for this content.
+    this.echoes.clear();
     this.cancel();
     this.generation += 1;
     if (this.ports.guarded()) void this.shoot();
@@ -116,6 +129,7 @@ export class SharpSettle<T> {
       if (!this.live() || generation !== this.generation) return;
       this.ports.send(pixels, false, event);
       this.shown = { pixels, sharp: false };
+      this.contentRedraws = [];
       if (this.ports.scale() > 1) this.arm(SHARP_SETTLE_MS);
     } catch {
       if (this.live()) this.ports.withheld();
@@ -129,6 +143,7 @@ export class SharpSettle<T> {
 
   private async shoot(): Promise<void> {
     this.phase = 'shot';
+    this.redraws = this.previousNative === undefined ? [] : [this.previousNative];
     const generation = this.generation;
     try {
       const pixels = await this.ports.take();
@@ -136,7 +151,13 @@ export class SharpSettle<T> {
       if (this.shown?.sharp !== true || pixels !== this.shown.pixels) {
         this.ports.send(pixels, true);
         this.shown = { pixels, sharp: true };
-        if (!this.ports.guarded()) this.arm(SHARP_CONFIRM_MS);
+        this.contentRedraws = this.redraws;
+        this.arm(SHARP_CONFIRM_MS);
+      } else {
+        // Validate the preceding picture's redraws, not a new hash first seen during THIS confirmation: that could be a real final
+        // change after the exposure. It must still go through a guarded shot before becoming an alias.
+        for (const hash of this.contentRedraws) this.echo(hash);
+        if (this.previousNative !== undefined) this.echo(this.previousNative);
       }
     } catch {
       if (this.live() && this.ports.guarded()) this.ports.withheld();
@@ -147,9 +168,26 @@ export class SharpSettle<T> {
           this.window = undefined;
           if (!this.live()) return;
           this.phase = 'idle';
+          // Intermediate redraws are discarded. The LAST event is compared with the native event processed before this shot.
+          if (this.pending?.forced !== true && this.pending?.echo === true) this.pending = undefined;
+          for (const hash of this.redraws) this.remember(this.contentRedraws, hash);
           this.drain();
         }, SHARP_ECHO_MS);
       }
     }
+  }
+
+  private remember(hashes: string[], hash: string): void {
+    if (!hashes.includes(hash) && hashes.length < 4) hashes.push(hash);
+  }
+
+  private echo(hash: string): void {
+    if (this.echoes.size < 4) this.echoes.add(hash);
+  }
+
+  private forgetEchoes(): void {
+    this.echoes.clear();
+    this.redraws = [];
+    this.contentRedraws = [];
   }
 }

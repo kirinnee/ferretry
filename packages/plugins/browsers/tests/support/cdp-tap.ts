@@ -5,7 +5,12 @@ export async function cdpTap(port: number) {
   };
   type Peer = { send(data: string): unknown; close(): unknown };
   const peers = new Set<Peer>();
-  const state: { shots: number; onShot?: (stage: 'before' | 'after', index: number) => Promise<void> } = { shots: 0 };
+  const delays = new Set<ReturnType<typeof setTimeout>>();
+  const state: {
+    delayNativeMs?: number;
+    shots: number;
+    onShot?: (stage: 'before' | 'after', index: number) => Promise<void>;
+  } = { shots: 0 };
   const server = Bun.serve<{ upstream: WebSocket; queued: string[]; shots: Map<number, number> }>({
     hostname: '127.0.0.1',
     port: 0,
@@ -26,7 +31,15 @@ export async function cdpTap(port: number) {
         };
         socket.data.upstream.onmessage = event => {
           const text = String(event.data);
-          const response = JSON.parse(text) as { id?: number };
+          const response = JSON.parse(text) as { id?: number; method?: string };
+          if (response.method === 'Page.screencastFrame' && state.delayNativeMs) {
+            const timer = setTimeout(() => {
+              delays.delete(timer);
+              socket.send(text);
+            }, state.delayNativeMs);
+            delays.add(timer);
+            return;
+          }
           const index = response.id === undefined ? undefined : socket.data.shots.get(response.id);
           if (index === undefined) {
             socket.send(text);
@@ -70,6 +83,7 @@ export async function cdpTap(port: number) {
     state,
     endpoint: `ws://127.0.0.1:${String(server.port)}/cdp`,
     close: () => {
+      for (const timer of delays) clearTimeout(timer);
       for (const peer of peers) peer.close();
       server.stop(true);
     },
