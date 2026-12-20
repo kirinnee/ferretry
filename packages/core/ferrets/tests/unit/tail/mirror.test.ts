@@ -979,3 +979,147 @@ describe('round 3: registers across a host restart', () => {
     expect(mirror.registers('oak') as unknown).toEqual(turn('working', 4, 'c'));
   });
 });
+
+describe('the tail mirror: a stop and a revive never leave a follower without a word (FT-14 blocker 1)', () => {
+  const ids = (from: number, to: number): string[] => Array.from({ length: to - from + 1 }, (_, i) => `r${from + i}`);
+  const rig = async (ferretHead: number) => {
+    const { time, mirror } = make();
+    const log = logs({ oak: ferretHead });
+    const host = fakePeer({
+      'tails.resume': resumed([]),
+      'tails.attach': () => okay({ epoch: 1, seq: log.head.oak ?? 0 }),
+      'tails.read': log.read,
+    });
+    await mirror.link(host.peer);
+    await mirror.attach('oak', 'h', '/f');
+    return { time, mirror, log, host };
+  };
+
+  test('a follower hears the last words flushed at the stop, then the revived ferret in the SAME window, with no hole and no repeat', async () => {
+    const { mirror, log, host } = await rig(3);
+    const heard = records(mirror);
+    await turns();
+    expect(heard).toEqual(ids(1, 3));
+    const window = mirror.view('oak');
+    log.head.oak = 5; // written when the host settled the tap at the stop, after the live stream stopped carrying it
+    await mirror.detach('oak');
+    await turns();
+    expect(heard).toEqual(ids(1, 5));
+    expect(host.calls.map(call => call.method).slice(-2)).toEqual(['tails.detach', 'tails.read']);
+    expect(mirror.view('oak')).toBe(window); // parked: still answered, because somebody follows it
+    log.head.oak = 7;
+    await mirror.attach('oak', 'h', '/f');
+    await turns();
+    expect(heard).toEqual(ids(1, 7));
+    expect(mirror.view('oak')).toBe(window);
+  });
+
+  test('a revive that starts another epoch tells the follower to start over, and the old words never overwrite it', async () => {
+    const { mirror, log } = await rig(2);
+    const heard = records(mirror);
+    await turns();
+    await mirror.detach('oak');
+    await turns();
+    const reads: Answer = body => {
+      const { after, epoch } = body as { after: number; epoch: number };
+      return epoch === 2 ? okay({ records: [wire(1, 2), wire(2, 2)], gapBefore: false }) : log.read(body);
+    };
+    const host2 = fakePeer({
+      'tails.resume': resumed([]),
+      'tails.attach': () => okay({ epoch: 2, seq: 2 }),
+      'tails.read': reads,
+    });
+    await mirror.unlink();
+    await mirror.link(host2.peer);
+    await mirror.attach('oak', 'h', '/f');
+    await turns();
+    expect(heard).toEqual(['r1', 'r2', 'reset', 'r1', 'r2']);
+    expect(mirror.view('oak')?.head()).toEqual({ epoch: 2, seq: 2 });
+  });
+
+  test('nobody follows: the window is gone at the detach, and one parked is dropped when its last follower leaves', async () => {
+    const quiet = await rig(2);
+    await quiet.mirror.detach('oak');
+    expect(quiet.mirror.view('oak')).toBeUndefined();
+    expect(quiet.host.calls.at(-1)?.method).toBe('tails.detach'); // no last read: nobody is waiting for it
+    const { mirror } = await rig(2);
+    const first = mirror.view('oak')?.subscribe(() => undefined);
+    const second = mirror.view('oak')?.subscribe(() => undefined);
+    await mirror.detach('oak');
+    expect(mirror.view('oak')).toBeDefined();
+    first?.();
+    expect(mirror.view('oak')).toBeDefined();
+    second?.();
+    expect(mirror.view('oak')).toBeUndefined();
+  });
+
+  test('a parked window re-adopted by a revive is no longer dropped when its followers leave while the ferret lives again', async () => {
+    const { mirror } = await rig(2);
+    const leave = mirror.view('oak')?.subscribe(() => undefined);
+    await mirror.detach('oak');
+    await mirror.attach('oak', 'h', '/f');
+    leave?.();
+    expect(mirror.view('oak')).toBeDefined();
+  });
+
+  test('with the link down nothing is asked and the follower keeps the window; a host that does not answer the detach does not hold it, or get a read', async () => {
+    const down = await rig(2);
+    const follow = down.mirror.view('oak')?.subscribe(() => undefined);
+    down.mirror.unlink();
+    const calls = down.host.calls.length;
+    await down.mirror.detach('oak');
+    expect(down.host.calls.length).toBe(calls);
+    expect(down.mirror.view('oak')).toBeDefined();
+    follow?.();
+    expect(down.mirror.view('oak')).toBeUndefined();
+
+    const { mirror, time, host } = await (async () => {
+      const { time, mirror } = make();
+      const host = fakePeer({
+        'tails.resume': resumed([]),
+        'tails.attach': () => okay({ epoch: 1, seq: 0 }),
+        'tails.detach': bad,
+      });
+      await mirror.link(host.peer);
+      await mirror.attach('oak', 'h', '/f');
+      return { time, mirror, host };
+    })();
+    mirror.view('oak')?.subscribe(() => undefined);
+    const detaching = mirror.detach('oak');
+    for (let i = 0; i < 12; i += 1) {
+      await time.advance(1_000);
+      await turns();
+    }
+    await detaching;
+    expect(host.calls.map(call => call.method)).not.toContain('tails.read');
+    expect(mirror.view('oak')).toBeDefined();
+  });
+
+  test('a window that is empty has nothing to read from, and a read that answers nothing leaves the window as it was', async () => {
+    const { mirror, log } = await rig(0);
+    mirror.view('oak')?.subscribe(() => undefined);
+    await mirror.detach('oak');
+    expect(log.reads).toEqual([]);
+    const second = await rig(2);
+    second.mirror.view('oak')?.subscribe(() => undefined);
+    await turns();
+    second.log.head.oak = 2;
+    await second.mirror.detach('oak'); // nothing newer than held: the read answers no rows
+    expect(second.mirror.view('oak')?.head()).toEqual({ epoch: 1, seq: 2 });
+  });
+
+  test('300 ferrets stopped at once: only the followed windows stay', async () => {
+    const { mirror } = make();
+    const host = fakePeer({
+      'tails.resume': resumed([]),
+      'tails.attach': () => okay(null),
+      'tails.read': logs({}).read,
+    });
+    await mirror.link(host.peer);
+    const names = Array.from({ length: 300 }, (_, i) => `f${i}`);
+    await Promise.all(names.map(name => mirror.attach(name, 'h', `/${name}`)));
+    for (const name of names.slice(0, 3)) mirror.view(name)?.subscribe(() => undefined);
+    await Promise.all(names.map(name => mirror.detach(name)));
+    expect(names.filter(name => mirror.view(name) !== undefined)).toEqual(['f0', 'f1', 'f2']);
+  });
+});

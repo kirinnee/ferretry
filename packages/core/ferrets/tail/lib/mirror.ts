@@ -200,10 +200,22 @@ export function createTailMirror(deps: TailMirrorDeps): TailMirror {
   let free = RPC_PARALLEL;
   const waiting: (() => void)[] = [];
 
+  /**
+   * Windows of ferrets the daemon detached that somebody still follows (an open chat, a sync): kept so the follower is neither
+   * left without a word nor lost to a revive, which goes on with the SAME window. The last follower leaving drops it, so memory
+   * is bounded by what is followed.
+   */
+  const parked = new Map<string, { readonly window: TailWindow; readonly release: Cancel }>();
+  const windowOf = (ferret: string): TailWindow | undefined =>
+    ferrets.get(ferret)?.window ?? parked.get(ferret)?.window;
+
   const entryOf = (ferret: string): Followed => {
     const held = ferrets.get(ferret);
     if (held !== undefined) return held;
-    const entry: Followed = { window: createTailWindow(deps.window), failures: 0 };
+    const kept = parked.get(ferret);
+    kept?.release();
+    parked.delete(ferret);
+    const entry: Followed = { window: kept?.window ?? createTailWindow(deps.window), failures: 0 };
     ferrets.set(ferret, entry);
     return entry;
   };
@@ -307,6 +319,20 @@ export function createTailMirror(deps: TailMirrorDeps): TailMirror {
       token.told = answer.ok;
       token.sealed = ++tick;
     });
+
+  /** One last read of what a ferret said before the host let it go, into the window a follower still holds. Never throws. */
+  const lastWords = async (link: Link, ferret: string, window: TailWindow): Promise<void> => {
+    const head = window.head();
+    if (head === undefined) return;
+    const read = await rpc(link, 'tails.read', { ferretId: ferret, epoch: head.epoch, after: head.seq });
+    const parsed = read.ok ? ReadShape.safeParse(read.value) : undefined;
+    if (parsed === undefined || !parsed.success || parsed.data.records.length === 0) return;
+    // A revive that came meanwhile may have started another epoch in this window: old rows would start it over.
+    if (window.head()?.epoch !== head.epoch) return;
+    const records = parsed.data.records.map(fromWire);
+    if (parsed.data.gapBefore) window.reset(records);
+    else for (const record of records) window.push(record);
+  };
 
   /** Brings one ferret's window up to `want` from the log; `false` when a read failed or the host had nothing more to give. */
   const pull = async (link: Link, ferret: string, entry: Followed, want: HeadWire): Promise<boolean> => {
@@ -552,8 +578,8 @@ export function createTailMirror(deps: TailMirrorDeps): TailMirror {
   };
 
   return {
-    feed: createTailFeed({ get: ferret => ferrets.get(ferret)?.window }),
-    view: ferret => ferrets.get(ferret)?.window,
+    feed: createTailFeed({ get: windowOf }),
+    view: windowOf,
     link: async via => {
       quietAll();
       const link: Link = { peer: via };
@@ -597,11 +623,25 @@ export function createTailMirror(deps: TailMirrorDeps): TailMirror {
       if (entry === undefined) return;
       quiet(entry);
       ferrets.delete(ferret);
+      // A window somebody follows is parked at once (before any await), so a revive that comes meanwhile goes on with it.
+      const { window } = entry;
+      if (window.followed()) {
+        const release = window.whenUnfollowed(() => {
+          if (parked.get(ferret)?.window === window) parked.delete(ferret);
+        });
+        parked.set(ferret, { window, release });
+      }
       const token: Gone = { told: false };
       gone.set(ferret, token);
+      const link = current;
       // Without a link nobody is told: the next link says so.
-      if (current === undefined) token.sealed = ++tick;
-      else await sendDetach(current, ferret, token);
+      if (link === undefined) {
+        token.sealed = ++tick;
+        return;
+      }
+      await sendDetach(link, ferret, token);
+      // The host settled the tap and flushed before it answered: its last rows are in the log, not on the stream any more.
+      if (token.told && window.followed()) await lastWords(link, ferret, window);
     },
     registers: ferret => ferrets.get(ferret)?.registers,
     linked: () => current !== undefined,
