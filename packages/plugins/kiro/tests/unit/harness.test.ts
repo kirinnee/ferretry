@@ -24,7 +24,7 @@ import { fakeMcp } from '@ferretry/plugin-mcp/contract/testing';
 import type { RuntimesApi } from '@ferretry/plugin-runtimes/contract';
 import daemon from '../../daemon/index.ts';
 import { kiroHarness } from '../../daemon/harness.ts';
-import { HarnessConfigSchema, KIRO_CONFIG, KiroPort } from '../../contract/index.ts';
+import { HarnessConfigSchema, KIRO_CONFIG } from '../../contract/index.ts';
 
 const SESSION = 'kiro-session-0001';
 const at = (second: number) => `2026-12-17T09:00:${String(second).padStart(2, '0')}.000Z`;
@@ -147,8 +147,18 @@ async function fixture(
     ...(options.acpRuns === undefined ? {} : { runs: options.acpRuns }),
   });
   const calls: { program: string; args: readonly string[]; env: unknown }[] = [];
+  // The half is captured as it is built, so a test can call what it contributes through a hook (`mcp.harness-trust`).
+  const taken: { half?: { hooks?: Record<string, unknown> } } = {};
+  const capturing = {
+    ...daemon,
+    build: (ctx: never) => {
+      const half = (daemon.build as (ctx: never) => unknown)(ctx);
+      taken.half = half as never;
+      return half;
+    },
+  } as typeof daemon;
   const host = await testHost({
-    plugins: [harnessOwner, daemon],
+    plugins: [harnessOwner, capturing],
     clock: fixedClock('2026-12-02T08:00:00Z'),
     uses: {
       logins: { launchRefusal: async () => options.refusal },
@@ -187,7 +197,13 @@ async function fixture(
   const runner = new FakeRunner();
   // A ferret's launch follows the runner its record names, so a test names it here, apart from the live `acp` setting.
   if (options.route === 'acp') Object.defineProperty(runner, 'key', { value: 'acp' });
-  return { host, probe, harness, spec, calls, acp, runner };
+  /** What Kiro answers MCP's `mcp.harness-trust` hook, read live. */
+  const trustSources = () => {
+    type Source = { id: string; item: { trustsWorkspace(harness: string): boolean } };
+    const answer = taken.half?.hooks?.['mcp.harness-trust'] as (() => Source[]) | undefined;
+    return answer === undefined ? [] : answer();
+  };
+  return { host, probe, harness, spec, calls, acp, runner, trustSources };
 }
 
 harnessConformance('registered Kiro', async () => {
@@ -426,12 +442,14 @@ describe('Kiro on the harness kit', () => {
     expect(trusted).not.toContain('--trust-all-tools');
     await f.host.stop();
   });
-  test('it tells other plugins whether a chat launch trusts the workspace, from the live setting', async () => {
+  test('it answers MCP’s harness-trust hook with whether a chat launch trusts the workspace, from the live setting', async () => {
     const f = await fixture();
-    const port = f.host.provided(KiroPort);
-    expect(port.trustsWorkspace()).toBe(false);
+    const [source] = f.trustSources();
+    expect(source?.id).toBe('kiro');
+    expect(source?.item.trustsWorkspace('kiro')).toBe(false);
     f.host.setConfig('harness-kiro.yaml', { binary: FAKE_KIRO, trustWorkspace: true });
-    expect(port.trustsWorkspace()).toBe(true);
+    expect(source?.item.trustsWorkspace('kiro')).toBe(true);
+    expect(source?.item.trustsWorkspace('codex')).toBe(false);
     await f.host.stop();
   });
   test('a resume id that could read as a flag is refused before anything runs', async () => {

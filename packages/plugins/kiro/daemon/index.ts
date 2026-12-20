@@ -1,6 +1,6 @@
 import { implementDaemon } from '@ferretry/kernel/manifest';
 import manifest from '../manifest.ts';
-import { KIRO_CONFIG, HarnessConfigSchema } from '../contract/index.ts';
+import { KIRO, KIRO_CONFIG, HarnessConfigSchema } from '../contract/index.ts';
 import { kiroHarness, KIRO_NEEDS_REPO_GATE } from './harness.ts';
 
 /** What a start without a Kiro login answers, instead of starting a ferret that prints "Not logged in". */
@@ -11,8 +11,11 @@ export default implementDaemon(manifest, {
   build(ctx) {
     const config = () => HarnessConfigSchema.parse(ctx.kernel.config.file(KIRO_CONFIG) ?? {});
     return {
-      provides: { kiro: { trustsWorkspace: () => config().trustWorkspace } },
       hooks: {
+        // MCP's inventory words a Kiro ferret by this switch; MCP offers the hook so it never has to use Kiro.
+        'mcp.harness-trust': () => [
+          { id: 'kiro', item: { trustsWorkspace: harness => harness === KIRO && config().trustWorkspace } },
+        ],
         'harnesses:kiro': kiroHarness(
           ctx.kernel,
           config,
