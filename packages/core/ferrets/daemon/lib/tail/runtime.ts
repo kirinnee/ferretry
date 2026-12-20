@@ -60,6 +60,10 @@ const transcriptKey = (file: string): string => `transcript:${requestDigest(file
  * entries are dropped, oldest first, until the envelope fits; the file being read is never one of them.
  */
 export const ENVELOPE_BUDGET_BYTES = 60 * 1024;
+/** What the safety check lets a saved envelope weigh, in UTF-8 bytes: the unit the log stores it in (not UTF-16 units). */
+const ENVELOPE_LIMIT_BYTES = 64 * 1024;
+const utf8 = new TextEncoder();
+const byteLength = (text: string): number => utf8.encode(text).length;
 
 /** `key` moves to the newest end, and only the newest {@link MAX_TRANSCRIPT_SOURCES} transcript entries stay. */
 function withSource(
@@ -81,7 +85,7 @@ function withSource(
 /** The envelope with the oldest transcript entries (never `keep`) dropped until it weighs no more than the budget. */
 function withinBudget(envelope: Checkpoint, keep: string): Checkpoint {
   const entries = Object.entries(envelope.sources);
-  const weight = (): number => JSON.stringify({ ...envelope, sources: Object.fromEntries(entries) }).length;
+  const weight = (): number => byteLength(JSON.stringify({ ...envelope, sources: Object.fromEntries(entries) }));
   while (weight() > ENVELOPE_BUDGET_BYTES) {
     const oldest = entries.findIndex(([held]) => isTranscriptKey(held) && held !== keep);
     // Only what cannot be dropped is left (the protocol and pane entries, the file being read): the safety check then refuses it.
@@ -319,7 +323,8 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
     if (signal.aborted) return timedOut();
     if (!safeCursor(deps.masker, out.cursor))
       return err({ kind: 'translator', message: 'the translator cursor is unsafe' });
-    if (!safeCursor(deps.masker, serialized, 64 * 1024))
+    // Bytes, not units: a cursor of CJK text weighs three bytes a unit, and the budget above was met in bytes.
+    if (byteLength(serialized) > ENVELOPE_LIMIT_BYTES || !safeCursor(deps.masker, serialized, ENVELOPE_LIMIT_BYTES))
       return err({ kind: 'translator', message: 'the translator checkpoint is unsafe' });
     const finished = (): Result<Ingested, IngestFailure> => {
       for (const proof of out.proofs) notify(proofListeners, proof);
