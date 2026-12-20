@@ -14,7 +14,7 @@ import { definePort } from '@ferretry/kernel/contract';
 import { z } from 'zod';
 
 /** What the question is about. Closed: a new caller adds its word here, with the Warden's say. */
-export const DecisionCaseSchema = z.enum(['watch']);
+export const DecisionCaseSchema = z.enum(['watch', 'command']);
 export type DecisionCase = z.infer<typeof DecisionCaseSchema>;
 
 /** The longest text a decision reads (the daemon keeps the TAIL, where a log's trouble lands). */

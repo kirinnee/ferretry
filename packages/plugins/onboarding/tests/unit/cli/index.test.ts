@@ -60,6 +60,7 @@ describe('onboarding cli half', () => {
     expect(Object.keys(half({}, terminal)).sort()).toEqual([
       'daemon setup',
       'onboard',
+      'onboard mcp scan',
       'onboard reset',
       'onboard status',
     ]);

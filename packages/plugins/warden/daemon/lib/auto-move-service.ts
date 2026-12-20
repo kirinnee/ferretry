@@ -74,7 +74,7 @@ import { isoFromMs, pacificOf } from './time.ts';
 import type { WardenSessionView } from './types.ts';
 import { type AllowedMove, allowedMove } from './auto-move-allowed.ts';
 import { type MoveProposal, proposalKey, proposalOfKey, proposedLine } from './move-proposal.ts';
-import type { LeadCause } from './lead-report.ts';
+import { causeDetail, type LeadCause } from './lead-report.ts';
 import type { TellLead } from './lead-teller.ts';
 import { readMoveLaunch, retryableMoveRefusal, retryLater, retryPending } from './move-retry.ts';
 
@@ -1378,10 +1378,7 @@ export class WardenAutoMoveService {
   ): Promise<import('./lead-teller.ts').LeadOutcome | undefined> {
     return await this.ports.lead?.({
       sessionId,
-      causeKey:
-        causeKey +
-        ':' +
-        JSON.stringify(cause.kind === 'died' ? cause.outcome : cause.kind === 'unanswered' ? cause.stopped : cause.why),
+      causeKey: causeKey + ':' + JSON.stringify(causeDetail(cause)),
       cause,
       ...(ownerItem === undefined ? {} : { ownerItem }),
       ...(supersedesOwnerItem === undefined ? {} : { supersedesOwnerItem }),

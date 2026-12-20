@@ -25,6 +25,7 @@ export * from './job-keeping.ts';
 export * from './hooks.ts';
 export * from './ids.ts';
 export * from './last-words.ts';
+export * from './new-ferret-handoff.ts';
 export * from './pinned-archive.ts';
 export * from './pinned-program.ts';
 export * from './harness-fallback.ts';

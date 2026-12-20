@@ -11,7 +11,7 @@ import { lockedReference, MAX_CONCURRENT_BUILDS, NixPrograms } from '../../daemo
 import { RootShimFolders } from '../../daemon/adapters/root-shims.ts';
 import { StatePackageFiles } from '../../daemon/adapters/state-package-files.ts';
 import { StubAsksV2Store, sampleRaise } from '@ferretry/core-asks/contract/v2/testing';
-import { AsksNeeds } from '../../daemon/adapters/asks-needs.ts';
+import { AsksNeeds, AsksOpenNeeds } from '../../daemon/adapters/asks-needs.ts';
 import { ToolsRefused } from '../../daemon/lib/ports.ts';
 import { manifest, skill } from '../unit/support.ts';
 
@@ -474,6 +474,26 @@ describe('the agenda half of a tool request', () => {
     expect(next.ask).not.toBe(last);
     expect((await store.view('tools').show(next.ask as never))?.raiseKey).toBe(`tools.need:${project.id}:jq:26`);
     expect(await needs.raise(request)).toEqual({ ask: next.ask, repeat: true });
+  });
+
+  test('the open requests are read back from the agenda, a page at a time', async () => {
+    const store = new StubAsksV2Store();
+    const view = store.view('tools');
+    const raised = await new AsksNeeds(view).raise(request);
+    // An empty first page that says there is more: the walk carries its cursor on.
+    const cursors: (string | undefined)[] = [];
+    const paged = {
+      find: async (query: Parameters<typeof view.find>[0]) => {
+        cursors.push(query.cursor);
+        const { cursor, ...first } = query;
+        return cursor === undefined ? { ...(await view.find(first)), rows: [], next: 'more' } : await view.find(first);
+      },
+      show: async (ref: Parameters<typeof view.show>[0]) => await view.show(ref),
+    };
+    expect(await new AsksOpenNeeds(paged, 'tools').open()).toEqual([
+      { ask: (raised as { ask: string }).ask, project: project.id, tool: 'jq', ferret: 'f1', at: expect.any(String) },
+    ]);
+    expect(cursors).toEqual([undefined, 'more']);
   });
 
   test('a ferret with too many open asks is told in the agenda’s own sentence; a failure that is not a refusal is thrown', async () => {

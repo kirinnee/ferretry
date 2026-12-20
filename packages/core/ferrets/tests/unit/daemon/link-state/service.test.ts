@@ -278,6 +278,7 @@ describe('the return', () => {
         returned: async () => undefined,
         wanted: async () => true,
         failed: async () => undefined,
+        refused: async () => undefined,
       },
       approvals: { raiseAgain: async () => void calls.push('approvals') },
       mirror: { resume: async () => undefined },
