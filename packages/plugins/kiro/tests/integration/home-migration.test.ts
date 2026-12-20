@@ -3,7 +3,19 @@
  * a copy that died half way is redone by the next launch, and a name in the new place always means a complete session.
  */
 import { afterEach, describe, expect, test } from 'bun:test';
-import { chmod, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
+import {
+  chmod,
+  link,
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  rm,
+  stat,
+  symlink,
+  truncate,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { FerretId, KernelPorts, RootHandle } from '@ferretry/kernel/contract';
@@ -18,7 +30,10 @@ afterEach(async () => {
   for (const parent of worlds.splice(0)) await rm(parent, { recursive: true, force: true });
 });
 
-async function world(wrap: (handle: RootHandle) => RootHandle = handle => handle) {
+async function world(
+  wrap: (handle: RootHandle) => RootHandle = handle => handle,
+  limits: { maxSessionEntries?: number } = {},
+) {
   const parent = await mkdtemp(join(tmpdir(), 'ferretry-kiro-home-'));
   worlds.push(parent);
   const home = join(parent, 'fy');
@@ -45,7 +60,7 @@ async function world(wrap: (handle: RootHandle) => RootHandle = handle => handle
   await writeFile(join(old, 'messages.jsonl'), 'the whole conversation\n');
   const carry = async () => {
     const handle = roots.root('agent-homes', { ferret, subfolder: ferret });
-    await kiroHomes({ roots }).carryEarlierSessions(handle);
+    await kiroHomes({ roots }, limits).carryEarlierSessions(handle);
   };
   const placed = join(ferretHome, 'kiro/sessions', HASH, 'sess_old');
   return { carry, placed, ferretHome };
@@ -53,23 +68,17 @@ async function world(wrap: (handle: RootHandle) => RootHandle = handle => handle
 
 describe('carrying earlier sessions', () => {
   test('an interrupted copy leaves no session in the new place and the next launch carries the complete one', async () => {
-    let interrupt = true;
+    let writes = 0;
     const w = await world(
       handle =>
         new Proxy(handle, {
           get(target, property) {
             const value = Reflect.get(target, property) as unknown;
-            if (property !== 'copyTree') return typeof value === 'function' ? value.bind(target) : value;
-            return async (...args: Parameters<RootHandle['copyTree']>) => {
-              await target.copyTree(target, ...(args.slice(1) as [never, never]));
-              if (!interrupt) return;
-              interrupt = false;
+            if (property !== 'writeBytes') return typeof value === 'function' ? value.bind(target) : value;
+            return async (...args: Parameters<RootHandle['writeBytes']>) => {
               // The copy died after the folder and one file were written.
-              const partial = args[2];
-              const at = target.resolve(`${partial}/messages.jsonl`);
-              if (!at.ok) throw new Error('unplaced');
-              await target.remove(at.value);
-              throw new Error('the copy was interrupted');
+              if (++writes === 2) throw new Error('the copy was interrupted');
+              await target.writeBytes(...args);
             };
           },
         }),
@@ -93,5 +102,36 @@ describe('carrying earlier sessions', () => {
     await writeFile(join(w.placed, 'messages.jsonl'), 'newer\n');
     await w.carry();
     expect(await readFile(join(w.placed, 'messages.jsonl'), 'utf8')).toBe('newer\n');
+  });
+
+  test('only regular files and folders are carried: a link or a hard-linked file is left behind', async () => {
+    const w = await world();
+    const session = join(w.ferretHome, 'home/.kiro/sessions', HASH, 'sess_old');
+    await mkdir(join(session, 'nested/deeper'), { recursive: true });
+    await writeFile(join(session, 'nested/deeper/part.json'), 'deep');
+    await writeFile(join(w.ferretHome, 'secret.txt'), 'outside');
+    await symlink(join(w.ferretHome, 'secret.txt'), join(session, 'alias.txt'));
+    await link(join(w.ferretHome, 'secret.txt'), join(session, 'hard.txt'));
+    await w.carry();
+    expect(await readFile(join(w.placed, 'nested/deeper/part.json'), 'utf8')).toBe('deep');
+    expect((await readdir(w.placed)).sort()).toEqual(['messages.jsonl', 'nested', 'session.json']);
+    expect((await stat(join(w.placed, 'messages.jsonl'))).mode & 0o777).toBe(0o600);
+  });
+
+  test('a session too large to carry stops the carry and is never published', async () => {
+    const w = await world();
+    const session = join(w.ferretHome, 'home/.kiro/sessions', HASH, 'sess_old');
+    await writeFile(join(session, 'huge.bin'), '');
+    await truncate(join(session, 'huge.bin'), 300 * 1024 * 1024);
+    await expect(w.carry()).rejects.toThrow('too large');
+    await expect(stat(w.placed)).rejects.toThrow();
+  });
+
+  test('a session with too many files stops the carry', async () => {
+    const w = await world(undefined, { maxSessionEntries: 3 });
+    const session = join(w.ferretHome, 'home/.kiro/sessions', HASH, 'sess_old');
+    for (const name of ['a', 'b', 'c']) await writeFile(join(session, name), '');
+    await expect(w.carry()).rejects.toThrow('too many');
+    await expect(stat(w.placed)).rejects.toThrow();
   });
 });
