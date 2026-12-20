@@ -1,9 +1,9 @@
 import { afterEach, expect, test } from 'bun:test';
 import { join } from 'node:path';
-import { mkdir, readFile, writeFile, rm } from 'node:fs/promises';
+import { mkdir, open, readFile, writeFile, rm } from 'node:fs/promises';
 import { HeldWriter } from '../../../../daemon/adapters/held-pipes/writer.ts';
 import { HostProcessProof } from '../../../../daemon/adapters/held-pipes/process-proof.ts';
-import { heldWorld, type Held, Lines } from '../support/held-fixture.ts';
+import { heldWorld, hostProof, type Held, Lines, reattached } from '../support/held-fixture.ts';
 import { hostSpawn } from '../support/host-spawn.ts';
 import { waitFor } from '../support/wait-for.ts';
 import type { HeldPipe } from '../../../../contract/held-pipes.ts';
@@ -14,8 +14,8 @@ afterEach(async () => {
   for (const handle of handles.splice(0)) await handle.stop();
   for (const world of worlds.splice(0)) await world.cleanup();
 });
-async function world() {
-  const w = await heldWorld();
+async function world(...args: Parameters<typeof heldWorld>) {
+  const w = await heldWorld(...args);
   worlds.push(w);
   return w;
 }
@@ -41,6 +41,7 @@ test('an old handle cannot stop its replacement', async () => {
   const first = await launch(w);
   first.write('{"exit":0}\n');
   await first.exited;
+  await waitFor(async () => !(await w.pipes.alive(w.ferret)), 'first pane gone');
   const second = await launch(w);
   await first.stop();
   const lines = new Lines(second);
@@ -53,11 +54,12 @@ test('no reader means no consumed offset and reattachment replays every unread l
   const w = await world();
   const first = await launch(w);
   first.write('{"id":1}\n{"id":2}\n');
-  const output = join(w.root, 'held-pipes', w.ferret, 'out.jsonl');
+  const output = join(w.folder(first.generation), 'out.jsonl');
   await waitFor(async () => (await readFile(output, 'utf8')).includes('{"re":2}'), 'two lines on disk');
-  expect(first.offset()).toBe(0);
+  expect('offset' in first).toBe(false);
+  expect('stdout' in first).toBe(false);
   first.detach();
-  const resumed = await w.pipes.reattach(w.ferret, 0);
+  const resumed = await reattached(w, first.generation, 0);
   if (resumed === undefined) throw new Error('missing child');
   handles.push(resumed);
   const lines = new Lines(resumed);
@@ -67,7 +69,7 @@ test('no reader means no consumed offset and reattachment replays every unread l
 
 test('missing or malformed proc proof never falls back to an older start mark', async () => {
   const w = await world();
-  const proof = new HostProcessProof({ startOf: async () => 123 }, () => undefined, w.root);
+  const proof = new HostProcessProof(w.root);
   expect(await proof.startOf(10)).toBeUndefined();
   await mkdir(join(w.root, '10'));
   await writeFile(join(w.root, '10', 'stat'), 'damaged');
@@ -77,9 +79,9 @@ test('missing or malformed proc proof never falls back to an older start mark', 
 test('a stale exit file cannot override proof that the child is alive', async () => {
   const w = await world();
   const pipe = await launch(w);
-  await writeFile(join(w.root, 'held-pipes', w.ferret, 'exit'), '9\n');
+  await writeFile(join(w.folder(pipe.generation), 'exit'), '9\n');
   expect(await w.pipes.alive(w.ferret)).toBe(true);
-  await rm(join(w.root, 'held-pipes', w.ferret, 'exit'));
+  await rm(join(w.folder(pipe.generation), 'exit'));
   expect(pipe.pid).toBeGreaterThan(0);
 });
 
@@ -90,13 +92,70 @@ test('cancelling a blocked writer releases its lock and leaves no writer behind'
   const input = join(folder, 'in');
   const lock = join(folder, 'lock');
   await hostSpawn.run('mkfifo', ['-m', '600', input]);
-  const writer = new HeldWriter(hostSpawn, lock, input, {
-    maxBytes: 2_000_000,
-    maxMessages: 2,
-    maxMessageBytes: 1_000_000,
-  });
+  const holder = await open(input, 'r+');
+  await writeFile(lock, '', { mode: 0o600 });
+  const writer = new HeldWriter(
+    hostSpawn,
+    lock,
+    input,
+    {
+      maxBytes: 2_000_000,
+      maxMessages: 2,
+      maxMessageBytes: 1_000_000,
+    },
+    process.execPath,
+  );
+  expect(await writer.ready).toBe(true);
   writer.send('x'.repeat(1_000_000));
   await waitFor(() => Bun.spawnSync(['flock', '-n', lock, 'true']).exitCode === 1, 'writer lock held');
   writer.close();
   await waitFor(() => Bun.spawnSync(['flock', '-n', lock, 'true']).exitCode === 0, 'writer lock released');
+  await holder.close();
+});
+
+test('unrelated continuous output cannot release undrained input reservations', async () => {
+  const w = await world({ maxOutboxMessages: 2, maxOutboxBytes: 128_000, maxMessageBytes: 64_000 });
+  const result = await w.pipes.launch({
+    ferret: w.ferret,
+    cwd: w.root,
+    command: [process.execPath, '-e', 'setInterval(() => console.log("invented tick"), 5)'],
+  });
+  if (!result.ok) throw new Error(result.error);
+  const pipe = result.value;
+  handles.push(pipe);
+  const lines = new Lines(pipe);
+  pipe.write('x'.repeat(64_000));
+  pipe.write('y'.repeat(64_000));
+  await waitFor(() => lines.lines.length >= 10, 'streaming output while input is stalled');
+  expect(() => pipe.write('z')).toThrow('busy');
+});
+
+test('parent SIGKILL leaves neither a blocked writer nor its lock behind', async () => {
+  const w = await world();
+  const folder = join(w.root, 'parent-kill');
+  await mkdir(folder, { mode: 0o700 });
+  const input = join(folder, 'in');
+  const lock = join(folder, 'lock');
+  await hostSpawn.run('mkfifo', ['-m', '600', input]);
+  await writeFile(lock, '', { mode: 0o600 });
+  const holder = await open(input, 'r+');
+  const parent = Bun.spawn(
+    [process.execPath, join(import.meta.dir, '..', 'fixtures', 'held-writer-parent.ts'), lock, input],
+    { cwd: process.cwd(), stdout: 'pipe', stderr: 'ignore' },
+  );
+  try {
+    const reader = parent.stdout.getReader();
+    const started = await reader.read();
+    const writerPid = Number(new TextDecoder().decode(started.value).trim());
+    expect(writerPid).toBeGreaterThan(0);
+    expect(Bun.spawnSync(['flock', '-n', lock, 'true']).exitCode).toBe(1);
+    parent.kill('SIGKILL');
+    await parent.exited;
+    await waitFor(async () => (await hostProof.startOf(writerPid)) === undefined, 'orphaned writer exited');
+    expect(Bun.spawnSync(['flock', '-n', lock, 'true']).exitCode).toBe(0);
+  } finally {
+    parent.kill();
+    await parent.exited;
+    await holder.close();
+  }
 });

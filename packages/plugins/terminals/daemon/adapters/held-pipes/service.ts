@@ -1,3 +1,5 @@
+import { randomBytes } from 'node:crypto';
+import { isAbsolute, resolve } from 'node:path';
 import type { Clock, FerretId, SpawnPort } from '@ferretry/kernel/contract';
 import { err, milliseconds, ok, type Result } from '@ferretry/std';
 import {
@@ -9,23 +11,15 @@ import {
   type HeldPipesApi,
 } from '../../../contract/held-pipes.ts';
 import { heldSessionName, HELD_FILES, launchLine } from '../../lib/held-pipes/launch-line.ts';
-import { hasSessionArguments, killSessionArguments, newSessionArguments } from '../../lib/tmux/commands.ts';
+import { killPaneArguments, newSessionArguments } from '../../lib/tmux/commands.ts';
 import type { TmuxCommandPort } from '../../lib/tmux/contracts.ts';
 import type { HeldFiles } from './files.ts';
 import { HeldChild, type ProcessProof } from './held-child.ts';
+import { HeldWriter } from './writer.ts';
 
-/** How often the shell's pid file is looked for while a child starts. */
-const START_STEP_MS = 25;
-
-/**
- * PANE-HELD PIPES (FT-15). A child runs in a tmux pane of its own, on a named pipe it holds, so it outlives this daemon; a later
- * daemon finds it again by its folder and follows its output from the offset the caller kept. The tmux server is in a scope of its
- * own (FT-15a), so stopping the daemon's unit does not stop the pane.
- *
- * Declared gap (docs/security/held-pipes-same-user.md): the folder is the owner's alone (0700), which keeps out other users, not
- * other processes of the same user, the ferret's own tools included.
- */
+/** One lifecycle queue per ferret, covering the check, generation creation, launch and all handle signals. */
 export class HeldPipes implements HeldPipesApi {
+  readonly #queues = new Map<string, Promise<unknown>>();
   constructor(
     private readonly spawn: SpawnPort,
     private readonly clock: Clock,
@@ -34,88 +28,158 @@ export class HeldPipes implements HeldPipesApi {
     private readonly proof: ProcessProof,
     readonly supported: boolean,
     private readonly limits: HeldPipeLimits = HELD_PIPE_LIMITS,
+    private readonly executable = 'bun',
+    private readonly which: (program: string) => Promise<string | undefined> = async program => program,
   ) {}
 
-  async launch(launch: HeldPipeLaunch): Promise<Result<HeldPipe, HeldPipeRefusal>> {
-    const { ferret } = launch;
+  #serial<T>(ferret: FerretId, work: () => Promise<T>): Promise<T> {
+    const before = this.#queues.get(ferret) ?? Promise.resolve();
+    const task = before.catch(() => undefined).then(work);
+    this.#queues.set(ferret, task);
+    void task
+      .finally(() => {
+        if (this.#queues.get(ferret) === task) this.#queues.delete(ferret);
+      })
+      .catch(() => undefined);
+    return task;
+  }
+  launch(launch: HeldPipeLaunch): Promise<Result<HeldPipe, HeldPipeRefusal>> {
+    return this.#serial(launch.ferret, () => this.#launch(launch));
+  }
+  async #launch(launch: HeldPipeLaunch): Promise<Result<HeldPipe, HeldPipeRefusal>> {
     if (!this.supported) return err('unsupported');
-    if (await this.alive(ferret)) return err('already-running');
-    await this.#endPane(ferret);
-    const folder = await this.files.reset(ferret);
+    if (await this.#alive(launch.ferret)) return err('already-running');
+    const command = launch.command[0];
+    const program = command.includes('/')
+      ? isAbsolute(command)
+        ? command
+        : resolve(launch.cwd, command)
+      : await this.which(command);
+    if (program === undefined) return err('not-started');
+    const generation = randomBytes(12).toString('hex');
+    const name = `${launch.ferret}/${generation}`;
+    const folder = await this.files.create(launch.ferret, generation);
     if (!folder.ok) return err(folder.error);
-    const session = heldSessionName(ferret);
+    const session = this.#session(launch.ferret, generation);
     const started = await this.tmux
       .execute(
         newSessionArguments({
           session,
           cwd: launch.cwd,
-          command: ['sh', '-c', launchLine(folder.value, launch.command)],
+          command: ['sh', '-c', launchLine(folder.value, [program, ...launch.command.slice(1)], generation)],
         }),
       )
       .catch(() => undefined);
-    if (started === undefined || started.code !== 0) return err('no-tmux');
-    const pid = await this.#pidOf(ferret);
-    if (pid === undefined) {
-      await this.#endPane(ferret);
-      return err('not-started');
+    if (started?.code !== 0) return err('no-tmux');
+    for (let waited = 0; waited < this.limits.startDeadlineMs; waited += 25) {
+      const pid = await this.files.number(name, HELD_FILES.pid);
+      const start = await this.files.number(name, HELD_FILES.start);
+      const pane = await this.#pane(launch.ferret, generation);
+      if (pid !== undefined && start !== undefined && pane !== undefined) {
+        const child = await this.#child(launch.ferret, generation, pid, start, pane, 0);
+        return child === undefined ? err('writer-busy') : ok(child);
+      }
+      await this.clock.sleep(milliseconds(25));
     }
-    const start = await this.proof.startOf(pid);
-    if (start !== undefined) await this.files.writeNumber(ferret, HELD_FILES.start, start);
-    return ok(this.#child(ferret, pid, start, 0, true));
+    await this.#endPane(launch.ferret, generation, await this.#pane(launch.ferret, generation));
+    return err('not-started');
   }
 
-  async reattach(ferret: FerretId, offset: number): Promise<HeldPipe | undefined> {
-    const pid = await this.files.number(ferret, HELD_FILES.pid);
-    if (pid === undefined || !(await this.files.hasPipe(ferret))) return undefined;
-    const start = await this.files.number(ferret, HELD_FILES.start);
-    const exit = await this.files.number(ferret, HELD_FILES.exit);
-    const live = exit === undefined && start !== undefined && (await this.proof.startOf(pid)) === start;
-    return this.#child(ferret, pid, start, offset, live);
+  reattach(ferret: FerretId, generation: string, offset: number): Promise<Result<HeldPipe | undefined, 'writer-busy'>> {
+    return this.#serial(ferret, async () => {
+      if ((await this.files.current(ferret)) !== generation) return ok(undefined);
+      const name = `${ferret}/${generation}`;
+      const pid = await this.files.number(name, HELD_FILES.pid);
+      const start = await this.files.number(name, HELD_FILES.start);
+      const pane = await this.#pane(ferret, generation);
+      if (pid === undefined || start === undefined || !(await this.files.hasPipe(name))) return ok(undefined);
+      const child = await this.#child(ferret, generation, pid, start, pane, offset);
+      return child === undefined ? err('writer-busy') : ok(child);
+    });
   }
-
-  async alive(ferret: FerretId): Promise<boolean> {
-    const pid = await this.files.number(ferret, HELD_FILES.pid);
-    if (pid === undefined || (await this.files.number(ferret, HELD_FILES.exit)) !== undefined) return false;
-    const start = await this.files.number(ferret, HELD_FILES.start);
-    return start !== undefined && (await this.proof.startOf(pid)) === start;
+  alive(ferret: FerretId): Promise<boolean> {
+    return this.#serial(ferret, () => this.#alive(ferret));
   }
-
-  #child(ferret: FerretId, pid: number, start: number | undefined, offset: number, live: boolean): HeldChild {
+  async #alive(ferret: FerretId): Promise<boolean> {
+    const generation = await this.files.current(ferret);
+    if (generation === undefined) return false;
+    const name = `${ferret}/${generation}`;
+    const pid = await this.files.number(name, HELD_FILES.pid);
+    const start = await this.files.number(name, HELD_FILES.start);
+    if (pid !== undefined && start !== undefined && (await this.proof.startOf(pid)) === start) return true;
+    // An interrupted launch may not have written its pid yet. Its exact generation's pane prevents replacement.
+    return (await this.#pane(ferret, generation)) !== undefined;
+  }
+  async #child(
+    ferret: FerretId,
+    generation: string,
+    pid: number,
+    start: number,
+    pane: string | undefined,
+    offset: number,
+  ): Promise<HeldChild | undefined> {
+    const name = `${ferret}/${generation}`;
+    const live = (await this.proof.startOf(pid)) === start;
+    let writer: HeldWriter | undefined;
+    if (live) {
+      writer = new HeldWriter(
+        this.spawn,
+        this.files.path(name, HELD_FILES.lock),
+        this.files.path(name, HELD_FILES.input),
+        {
+          maxBytes: this.limits.maxOutboxBytes,
+          maxMessages: this.limits.maxOutboxMessages,
+          maxMessageBytes: this.limits.maxMessageBytes,
+        },
+        this.executable,
+      );
+      if (!(await writer.ready)) {
+        writer.close();
+        return undefined;
+      }
+    }
+    const output = await this.files.output(name).catch(() => undefined);
+    if (output === undefined) {
+      writer?.close();
+      return undefined;
+    }
     return new HeldChild(
       {
-        spawn: this.spawn,
         clock: this.clock,
         files: this.files,
         proof: this.proof,
         limits: this.limits,
-        paneAlive: async () => await this.#paneAlive(ferret),
-        endPane: () => this.#endPane(ferret),
+        paneAlive: async () => pane !== undefined && (await this.#owns(ferret, generation, pane)),
+        endPane: () => this.#serial(ferret, () => this.#endPane(ferret, generation, pane)),
       },
-      ferret,
+      name,
+      generation,
       pid,
       start,
       offset,
-      live,
+      output,
+      writer,
     );
   }
-
-  /** The pid the pane's shell wrote, waited for a bounded time. */
-  async #pidOf(ferret: FerretId): Promise<number | undefined> {
-    for (let waited = 0; waited < this.limits.startDeadlineMs; waited += START_STEP_MS) {
-      const pid = await this.files.number(ferret, HELD_FILES.pid);
-      if (pid !== undefined) return pid;
-      await this.clock.sleep(milliseconds(START_STEP_MS));
-    }
-    return undefined;
+  #session(ferret: FerretId, generation: string): string {
+    return `${heldSessionName(ferret)}-${generation}`;
   }
-
-  async #paneAlive(ferret: FerretId): Promise<boolean> {
-    const asked = await this.tmux.execute(hasSessionArguments(heldSessionName(ferret))).catch(() => undefined);
-    return asked?.code === 0;
+  async #pane(ferret: FerretId, generation: string): Promise<string | undefined> {
+    const recorded = await this.files.pane(`${ferret}/${generation}`, generation);
+    const target = recorded ?? `=${this.#session(ferret, generation)}`;
+    const answer = await this.tmux
+      .execute(['display-message', '-p', '-t', target, '#{pane_id} #{session_name}'])
+      .catch(() => undefined);
+    const [pane, session] = answer?.stdout.trim().split(' ') ?? [];
+    return answer?.code === 0 && /^%\d+$/u.test(pane ?? '') && session === this.#session(ferret, generation)
+      ? pane
+      : undefined;
   }
-
-  /** Ends the pane's session. Total: a tmux that cannot run has no pane to end. */
-  async #endPane(ferret: FerretId): Promise<void> {
-    await this.tmux.execute(killSessionArguments(heldSessionName(ferret))).catch(() => undefined);
+  async #owns(ferret: FerretId, generation: string, pane: string): Promise<boolean> {
+    return (await this.files.current(ferret)) === generation && (await this.#pane(ferret, generation)) === pane;
+  }
+  async #endPane(ferret: FerretId, generation: string, pane: string | undefined): Promise<void> {
+    if (pane === undefined || !(await this.#owns(ferret, generation, pane))) return;
+    await this.tmux.execute(killPaneArguments(pane)).catch(() => undefined);
   }
 }

@@ -133,6 +133,7 @@ import { harnessAncestor } from './adapters/jobs/harness-ancestry.ts';
 import type { JobKeeperSource } from '@ferretry/core-ferrets/contract';
 import { HeldFiles } from './adapters/held-pipes/files.ts';
 import { HostProcessProof } from './adapters/held-pipes/process-proof.ts';
+import { processIncarnationFor } from './adapters/session/processes/process-incarnation.ts';
 import { HeldPipes } from './adapters/held-pipes/service.ts';
 import { StateJobFiles } from './adapters/jobs/job-files.ts';
 import { JobRuntimeError, TmuxJobRuntime } from './adapters/jobs/tmux-job-runtime.ts';
@@ -140,7 +141,6 @@ import { EMPTY_ATTACHMENTS } from './lib/jobs/attachments.ts';
 import type { AttachmentStore, JobFilesPort, JobRuntimePort } from './lib/jobs/contracts.ts';
 import { buildProcesses, type ProcessHostReads, type RunnerPane } from './processes.ts';
 import { LimitsPlacement } from './adapters/cgroups/index.ts';
-import { processIncarnationFor } from './adapters/session/processes/process-incarnation.ts';
 
 /** Today's idle timeout: a terminal nobody touched for an hour is closed. */
 const TERMINAL_IDLE_TIMEOUT_MS = 60 * 60_000;
@@ -951,14 +951,16 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
   const placement = new LimitsPlacement(processes.limits);
 
   // Held pipes: a child in a pane of its own on a pipe it holds, for a plugin whose agent must outlive this daemon (the ACP runner).
-  const heldIncarnation = processIncarnationFor(hostPlatform, kernel.spawn);
   const heldPipes = new HeldPipes(
     kernel.spawn,
     kernel.clock,
     tmux,
     new HeldFiles(kernel.state, HeldPipeFolders, kernel.spawn),
-    new HostProcessProof(heldIncarnation, signalProcess),
+    new HostProcessProof(),
     hostPlatform === 'linux',
+    undefined,
+    process.execPath,
+    async name => await kernel.paths.which(name),
   );
 
   const routes = terminalRouteHandlers(subsystem);

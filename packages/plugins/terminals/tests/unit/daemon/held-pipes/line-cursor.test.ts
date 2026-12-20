@@ -6,6 +6,16 @@ const bytes = (text: string): Uint8Array => new TextEncoder().encode(text);
 const text = (data: Uint8Array): string => new TextDecoder().decode(data);
 
 describe('LineCursor', () => {
+  it('should report the entire oversize range once, then continue with the following line', () => {
+    const cursor = new LineCursor(10, 4);
+    should(cursor.push(bytes('abcde')).records).deepEqual([]);
+    should(cursor.held).equal(0);
+    should(cursor.push(bytes('fg')).records).deepEqual([]);
+    const step = cursor.push(bytes('h\nok\n'));
+    should(step.records[0]).deepEqual({ kind: 'oversize', from: 10, offset: 19 });
+    should(step.records[1]).deepEqual({ kind: 'lines', bytes: bytes('ok\n'), offset: 22 });
+    should(() => new LineCursor(0, 0)).throw(/positive/u);
+  });
   it('should reject an oversized complete line and a line whose final chunk crosses the limit', () => {
     should(new LineCursor(0, 4).push(bytes('abcde\n')).tooLong).be.true();
     const cursor = new LineCursor(0, 4);
@@ -43,7 +53,8 @@ describe('LineCursor', () => {
     const step = cursor.push(bytes('abcdef'));
 
     should(step.tooLong).be.true();
-    should(step.offset).equal(11);
+    should(step.offset).equal(5);
+    should(cursor.push(bytes('\n')).records).deepEqual([{ kind: 'oversize', from: 5, offset: 12 }]);
     should(cursor.held).equal(0);
   });
 
@@ -54,7 +65,8 @@ describe('LineCursor', () => {
 
     should(text(step.bytes)).equal('ok\n');
     should(step.tooLong).be.true();
-    should(step.offset).equal(9);
+    should(step.offset).equal(3);
+    should(cursor.push(bytes('\nok\n')).records[0]).deepEqual({ kind: 'oversize', from: 3, offset: 10 });
   });
 
   it('should refuse a negative or fractional starting offset', () => {

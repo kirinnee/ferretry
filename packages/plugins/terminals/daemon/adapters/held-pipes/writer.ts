@@ -1,73 +1,100 @@
 import type { ChildHandle, SpawnPort } from '@ferretry/kernel/contract';
 import { Outbox, type OutboxLimits } from '../../lib/held-pipes/outbox.ts';
-import { drain } from '../../lib/held-pipes/pump.ts';
-
-/** The most seconds a new writer waits for the previous one's lock (a killed daemon's writer ends the moment its stdin closes). */
-const LOCK_WAIT_SECONDS = 2;
-/** What a new writer sends first: it ends whatever half line a killed predecessor left in the pipe, so the next message starts clean. */
-const FENCE = '\n';
+import { LineCursor } from '../../lib/held-pipes/line-cursor.ts';
+import { drain, pumpLines } from '../../lib/held-pipes/pump.ts';
+import { WRITER_PROGRAM } from './writer-program.ts';
 
 export class WriterRefused extends Error {
-  constructor(readonly why: 'gone' | 'busy' | 'too-large') {
+  constructor(readonly why: 'gone' | 'busy' | 'too-large' | 'writer-busy') {
     super(`the held pipe's writer refused: ${why}`);
     this.name = 'WriterRefused';
   }
 }
 
-/**
- * THE ONE WRITER OF A HELD CHILD'S PIPE. The daemon never writes the pipe itself: a write to a full pipe blocks, and a blocking write
- * on the daemon's loop stalled it 3.7 s (spike S1). The write is a child of ours instead, `flock -x <lock> dd of=<pipe>`: it holds
- * the lock for as long as it lives (the kernel drops it when it dies), so two writers can never interleave a message above the
- * pipe's 4096-byte atomic write (418 of 16,000 messages were torn without it), and what blocks is that process, not the daemon.
- * `dd` writes each piece it reads whole and opens the pipe without creating it (`conv=nocreat`), so a pipe that went missing fails instead of becoming
- * a regular file the child would read as end-of-file at once.
- *
- * A message is handed over whole (`ChildHandle.write`), after the {@link FENCE}. `send` never waits: past the outbox bound it throws.
- */
+/** Nonblocking FIFO worker, exec'd by flock: cancellation kills the lock holder itself, never just a wrapper. */
 export class HeldWriter {
   readonly #child: ChildHandle;
   readonly #outbox: Outbox;
+  readonly ready: Promise<boolean>;
   #gone = false;
+  #ready = false;
+  #resolve!: (ready: boolean) => void;
 
-  constructor(spawn: SpawnPort, lock: string, pipe: string, limits: OutboxLimits) {
+  constructor(spawn: SpawnPort, lock: string, pipe: string, limits: OutboxLimits, executable: string) {
     this.#outbox = new Outbox(limits);
-    this.#child = spawn.start('flock', [
-      '-x',
-      '-w',
-      String(LOCK_WAIT_SECONDS),
-      lock,
-      'dd',
-      `of=${pipe}`,
-      'conv=notrunc,nocreat',
-      'bs=65536',
-      'status=none',
-    ]);
+    this.ready = new Promise(resolve => {
+      this.#resolve = resolve;
+    });
+    this.#child = spawn.start(
+      'flock',
+      [
+        '--exclusive',
+        '--nonblock',
+        '--conflict-exit-code',
+        '73',
+        '--no-fork',
+        lock,
+        executable,
+        '--config=/dev/null',
+        '--no-env-file',
+        '--cwd=/',
+        '--eval',
+        WRITER_PROGRAM,
+        pipe,
+      ],
+      { env: { BUN_BE_BUN: '1', BUN_OPTIONS: '', NODE_OPTIONS: '' } },
+    );
     void this.#child.exited.then(() => {
       this.#gone = true;
+      this.#outbox.doubt();
+      this.#resolve(false);
     });
-    void drain(this.#child.stdout);
     void drain(this.#child.stderr);
-    this.#child.write(FENCE);
+    void pumpLines(
+      this.#child.stdout,
+      new LineCursor(0, 32),
+      {
+        lines: bytes => {
+          for (const word of new TextDecoder().decode(bytes).trim().split('\n')) {
+            if (word === 'ready' && !this.#ready) {
+              this.#ready = true;
+              this.#resolve(true);
+            } else if (this.#ready && /^\d+$/u.test(word)) {
+              try {
+                this.#outbox.drain(Number(word));
+              } catch {
+                this.close();
+              }
+            } else this.close();
+          }
+        },
+        tooLong: () => this.close(),
+      },
+      () => this.#gone,
+    );
   }
 
-  /** Hands one whole message to the writer. Throws {@link WriterRefused} instead of waiting. */
   send(chunk: string | Uint8Array): void {
     if (this.#gone) throw new WriterRefused('gone');
-    const size = typeof chunk === 'string' ? new TextEncoder().encode(chunk).byteLength : chunk.byteLength;
+    if (!this.#ready) throw new WriterRefused('writer-busy');
+    const size = typeof chunk === 'string' ? new TextEncoder().encode(chunk).length : chunk.length;
+    if (size === 0) return;
     const offered = this.#outbox.offer(size);
     if (offered !== 'accepted') throw new WriterRefused(offered);
-    // A writer that died since the last look throws here (a broken pipe); the caller reads any throw as "not sent".
-    this.#child.write(chunk);
+    try {
+      this.#child.write(chunk);
+    } catch {
+      this.#outbox.doubt();
+      this.close();
+      throw new WriterRefused('gone');
+    }
   }
 
-  /** The child answered, so what was handed over before is no longer in doubt. */
-  settle(): void {
-    this.#outbox.settle();
-  }
-
-  /** Ends the writer; the lock goes with it. A message it had not finished is a torn line the next writer's fence ends. */
   close(): void {
+    if (this.#gone) return;
     this.#gone = true;
+    this.#outbox.doubt();
+    this.#resolve(false);
     this.#child.kill('SIGTERM');
   }
 }

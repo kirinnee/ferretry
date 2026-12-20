@@ -30,14 +30,18 @@ describe('launchLine', () => {
     should(line).startWith('umask 077; DIR=/state/held-pipes/f1; ');
     should(line).containEql(`[ -p "$DIR/in" ] && [ ! -L "$DIR/in" ] || exit ${PIPE_REFUSED_STATUS}`);
     should(line).containEql('exec 3<>"$DIR/in"');
-    should(line).containEql('/usr/bin/agy acp <&3 3<&- >>"$DIR/out.jsonl" 2>>"$DIR/err.log" & CHILD=$!');
+    should(line).containEql(
+      'held-child "$DIR" /usr/bin/agy acp <&3 3<&- >>"$DIR/out.jsonl" 2>>"$DIR/err.log" & CHILD=$!',
+    );
     should(line).not.containEql('exec /usr/bin');
   });
 
   it('should write the pid, wait for the child and write its status atomically', () => {
     const line = launchLine('/d', ['x']);
 
-    should(line).containEql(`echo "$CHILD" >"$DIR/${HELD_FILES.pid}"`);
+    should(line).containEql('/proc/$$/stat');
+    should(line).containEql('$DIR/start');
+    should(line).containEql(`$DIR/${HELD_FILES.pid}`);
     should(line).containEql('wait "$CHILD"');
     should(line).endWith('mv "$DIR/exit.tmp" "$DIR/exit"');
   });
@@ -60,9 +64,9 @@ describe('heldSessionName', () => {
     should(heldSessionName(`${'a'.repeat(100)}x`)).not.equal(heldSessionName(`${'a'.repeat(100)}y`));
   });
   it('should make a lowercase tmux name that a ferret session can never share', () => {
-    should(heldSessionName('Abc_9.x')).equal('held-abc_9.x');
-    should(heldSessionName('a b/c')).equal('held-a-b-c');
-    should(heldSessionName('')).equal('held-x');
-    should(heldSessionName('a'.repeat(300)).length).equal(105);
+    should(heldSessionName('Abc_9.x')).match(/^held-[a-f0-9]{64}$/u);
+    should(heldSessionName('a b/c')).not.equal(heldSessionName('a-b-c'));
+    should(heldSessionName('')).not.equal(heldSessionName('x'));
+    should(heldSessionName('a'.repeat(300)).length).equal(69);
   });
 });

@@ -9,7 +9,7 @@
 import { definePort, type ChildHandle, type FerretId } from '@ferretry/kernel/contract';
 import type { Result } from '@ferretry/std';
 
-/** What to run. The command is an argv, never a shell line. */
+/** What to run. The command is an argv, never a shell line. Arguments MUST contain no secrets: process lists expose them. */
 export interface HeldPipeLaunch {
   readonly ferret: FerretId;
   /** The child's working folder. */
@@ -17,16 +17,17 @@ export interface HeldPipeLaunch {
   readonly command: readonly [string, ...string[]];
 }
 
-/**
- * A child held in a pane, as the handle a spawned child has, so a caller that speaks over a child's streams needs no second shape:
- * `stdout` carries WHOLE lines only (a line is never split between two chunks); `stderr` is empty and ends with the child (the
- * bytes can carry a token and stay in the child's own file); `write` never waits and throws when the outbox is full or the child is
- * gone; `kill` signals the child only while it is the process that was started; `exited` is its status once, `null` when a signal
- * ended it or its pane vanished.
- */
-export interface HeldPipe extends ChildHandle {
-  /** Where the next unread byte of the child's output is: keep it beside what you derive from `stdout`. */
-  offset(): number;
+/** Whole-line output or an explicitly skipped oversize range, with the next unread byte beside it. */
+export type HeldPipeRecord =
+  | { readonly kind: 'lines'; readonly bytes: Uint8Array; readonly offset: number }
+  | { readonly kind: 'oversize'; readonly from: number; readonly offset: number };
+
+/** write never waits; only queued bytes are accepted. kill and stop end the generation-owned pane. stderr stays empty. */
+export interface HeldPipe extends Omit<ChildHandle, 'stdout'> {
+  /** Unique per launch, stable after reattachment. Include it in request ids and durable resume records. */
+  readonly generation: string;
+  /** Single reader. Persist each record AND its offset atomically. Oversize ranges include their newline; reading continues. */
+  records(): AsyncIterable<HeldPipeRecord>;
   /** Stops following and writing; the child itself is left running. A later daemon reattaches. */
   detach(): void;
   /** Ends the child and its pane. */
@@ -52,10 +53,10 @@ export interface HeldPipesApi {
   launch(launch: HeldPipeLaunch): Promise<Result<HeldPipe, HeldPipeRefusal>>;
   /**
    * Finds this ferret's held child again after the daemon (or the caller) restarted, and follows its output from `offset`.
-   * `undefined` when there is none alive. A child that exited while nobody followed answers its recorded status once its
-   * remaining output was read.
+   * A missing or different generation is ok(undefined). A live writer holding the lock is err('writer-busy').
+   * A child that exited while detached still exposes its remaining records and recorded status.
    */
-  reattach(ferret: FerretId, offset: number): Promise<HeldPipe | undefined>;
+  reattach(ferret: FerretId, generation: string, offset: number): Promise<Result<HeldPipe | undefined, 'writer-busy'>>;
   /** Whether the ferret has a held child that has not ended. Read only. */
   alive(ferret: FerretId): Promise<boolean>;
 }
@@ -70,21 +71,18 @@ export interface HeldPipeLimits {
   readonly maxLineBytes: number;
   readonly startDeadlineMs: number;
   readonly watchEveryMs: number;
-  /** How long a polite stop waits for the child to end before it is killed, in ms. */
-  readonly stopGraceMs: number;
 }
 
 export const HELD_PIPE_LIMITS: HeldPipeLimits = {
   /** The largest one message the writer takes. A message above the pipe's 4096-byte atomic write is still safe: one writer holds a lock. */
   maxMessageBytes: 1024 * 1024,
-  /** The most bytes handed to the writer that the child has not answered. */
+  /** The most queued bytes not yet drained into the FIFO. */
   maxOutboxBytes: 4 * 1024 * 1024,
   maxOutboxMessages: 64,
-  /** The longest line of output held while its end has not arrived. */
+  /** The largest output line, excluding its terminating newline. */
   maxLineBytes: 8 * 1024 * 1024,
   /** How long the shell may take to write the child's pid after the pane starts, in ms. */
   startDeadlineMs: 5_000,
   /** How often an end of the child (its exit file) is looked for, in ms. */
   watchEveryMs: 250,
-  stopGraceMs: 2_000,
 };

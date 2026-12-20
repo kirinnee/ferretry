@@ -474,13 +474,13 @@ export function createStatePort(options: StatePortOptions): HostStatePort {
   };
 
   /** Check every parent with lstat; a planted link never becomes a route into another folder. */
-  const treeParents = async (path: string, create: boolean): Promise<boolean> => {
+  const treeParents = async (path: string, create: boolean, checkHome = true): Promise<boolean> => {
     const parts = path
       .slice(home.length + 1)
       .split('/')
       .slice(0, -1);
     let parent = home;
-    for (const part of ['', ...parts]) {
+    for (const part of [...(checkHome ? [''] : []), ...parts]) {
       if (part !== '') parent += `/${part}`;
       const info = await fs.info(parent);
       if (info === undefined) {
@@ -763,6 +763,8 @@ export function createStatePort(options: StatePortOptions): HostStatePort {
 
     async remove(def: StateFileDef, name?: string): Promise<void> {
       const at = locate(def, name);
+      // Preserve a chosen link at FY_HOME itself; refuse linked parents anywhere below it.
+      if (def.store === 'opaque' && def.path.endsWith('/*') && !(await treeParents(at.path, false, false))) return;
       // A file mid-upgrade is not removed under it: the upgrade would write its new file back over the gap.
       const running = tracker.running.get(at.label);
       if (running !== undefined) throw new StoreUpgradingError(at.label, running.percent);

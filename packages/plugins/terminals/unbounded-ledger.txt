@@ -22,5 +22,4 @@
 5 packages/plugins/terminals/daemon/adapters/tmux/pane-process-host.ts::whole-read  # today: whole file read
 2 packages/plugins/terminals/manifest.ts::json-state  # today: no maxBytes declared yet (CORE-1b gives every json document a cap)
 13 packages/plugins/terminals/manifest.ts::unmarked-write  # today: write route with no repeat rule yet (idempotent or naturallyIdempotent per route)
-1 packages/plugins/terminals/daemon/adapters/held-pipes/files.ts::whole-read  # a pid, start or exit file of a held child: a number of at most 15 digits
 1 packages/plugins/terminals/daemon/adapters/held-pipes/process-proof.ts::whole-read  # one /proc/<pid>/stat line

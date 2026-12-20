@@ -721,11 +721,9 @@ export default definePlugin({
       'ps',
       'stty',
       'getent',
-      /** Held pipes: `mkfifo` makes the pipe, `flock` + `dd` are the one writer, `tail` is the reader (docs/security/held-pipes-same-user.md). */
+      /** Held pipes: `mkfifo` makes the pipe, `flock` execs the one cancellable writer (docs/security/held-pipes-same-user.md). */
       'mkfifo',
       'flock',
-      'dd',
-      'tail',
       'lsof',
       '/usr/bin/dscl',
     ],

@@ -5,11 +5,22 @@ import { Outbox } from '../../../../daemon/lib/held-pipes/outbox.ts';
 const limits = { maxBytes: 100, maxMessages: 3, maxMessageBytes: 60 };
 
 describe('Outbox', () => {
+  it('should refuse invalid acknowledgements and retain in-doubt reservations', () => {
+    const outbox = new Outbox(limits);
+    outbox.offer(20);
+    outbox.doubt();
+    should(outbox.pendingBytes).equal(20);
+    should(() => outbox.drain(21)).throw(/invalid/u);
+    should(() => outbox.drain(-1)).throw(/invalid/u);
+    outbox.drain(20);
+    outbox.drain(0);
+    should(outbox.pendingMessages).equal(0);
+  });
   it('should keep undrained bytes reserved and release only bytes the writer confirms', () => {
     const outbox = new Outbox(limits);
     outbox.offer(60);
     outbox.offer(40);
-    const draining = outbox as unknown as { drain(bytes: number): void };
+    const draining = outbox;
     draining.drain(10);
     should(outbox.pendingBytes).equal(90);
     should(outbox.offer(11)).equal('busy');
@@ -44,13 +55,13 @@ describe('Outbox', () => {
     should(outbox.pendingBytes).equal(0);
   });
 
-  it('should settle when the child answers, and take messages again', () => {
+  it('should release fully drained messages and take messages again', () => {
     const outbox = new Outbox(limits);
     outbox.offer(60);
     outbox.offer(40);
     should(outbox.offer(1)).equal('busy');
 
-    outbox.settle();
+    outbox.drain(100);
 
     should(outbox.offer(60)).equal('accepted');
     should(outbox.pendingMessages).equal(1);

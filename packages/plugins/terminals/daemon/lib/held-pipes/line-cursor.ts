@@ -1,57 +1,76 @@
-/**
- * WHERE A READER OF A GROWING FILE STANDS. A file the child appends to is read in pieces that end anywhere, so a piece is held
- * until its line is whole: only bytes up to the LAST newline are ever handed on, and the offset counts only those. A reader that
- * restarts from the offset it was last given therefore never sees half a line and never loses or repeats a whole one (spike S1,
- * strategy C: 0 lost, 0 duplicated in 50 kills; reading to the end of what arrived lost 13 and repeated 2).
- *
- * Pure: bytes in, whole lines out. It holds at most `maxPartial` bytes of an unfinished line. A longer one is DROPPED and said so
- * (`tooLong`): the child is writing something that is not a line of ours, and the caller decides what that means. The dropped bytes
- * still count in the offset, so it stays true to the file's own position.
- */
+import type { HeldPipeRecord } from '../../../contract/held-pipes.ts';
+
 export interface CursorStep {
-  /** The whole lines this piece completed (empty when none), each ending in a newline. */
+  readonly records: readonly HeldPipeRecord[];
+  /** Complete lines only; oversize records never appear here. */
   readonly bytes: Uint8Array;
-  /** The offset just after everything handed on or dropped. */
   readonly offset: number;
-  /** An unfinished line grew past the bound and was dropped. */
   readonly tooLong: boolean;
 }
 
-const NEWLINE = 0x0a;
-const NOTHING = new Uint8Array(0);
-
+/** Cuts whole records retaining at most maxLine bytes, even without a newline. The limit excludes the newline. */
 export class LineCursor {
   #offset: number;
-  #partial: Uint8Array = NOTHING;
+  #length = 0;
+  #parts: Uint8Array[] = [];
 
-  /** `offset` is the byte of the file the first piece starts at. */
   constructor(
     offset: number,
-    private readonly maxPartial: number,
+    private readonly maxLine: number,
   ) {
     if (!Number.isSafeInteger(offset) || offset < 0) throw new Error('a file offset is a whole number, never negative');
+    if (!Number.isSafeInteger(maxLine) || maxLine < 1) throw new Error('a line bound must be positive');
     this.#offset = offset;
   }
 
-  /** The offset just after the last whole line handed on: where a restarted reader must begin. */
   get offset(): number {
     return this.#offset;
   }
-
-  /** How many bytes of an unfinished line are held. */
   get held(): number {
-    return this.#partial.byteLength;
+    return this.#length <= this.maxLine ? this.#length : 0;
   }
 
   push(piece: Uint8Array): CursorStep {
-    const all = new Uint8Array(this.#partial.byteLength + piece.byteLength);
-    all.set(this.#partial, 0);
-    all.set(piece, this.#partial.byteLength);
-    const end = all.lastIndexOf(NEWLINE) + 1;
-    const rest = all.subarray(end);
-    const tooLong = rest.byteLength > this.maxPartial;
-    this.#partial = tooLong ? NOTHING : rest.slice();
-    this.#offset += end + (tooLong ? rest.byteLength : 0);
-    return { bytes: end === 0 ? NOTHING : all.slice(0, end), offset: this.#offset, tooLong };
+    const records: HeldPipeRecord[] = [];
+    let from = 0;
+    while (from < piece.length) {
+      const newline = piece.indexOf(10, from);
+      const end = newline < 0 ? piece.length : newline;
+      this.#length += end - from;
+      if (this.#length <= this.maxLine) this.#parts.push(piece.slice(from, end));
+      else this.#parts = [];
+      if (newline < 0) break;
+      const offset = this.#offset + this.#length + 1;
+      if (this.#length > this.maxLine) records.push({ kind: 'oversize', from: this.#offset, offset });
+      else {
+        const bytes = new Uint8Array(this.#length + 1);
+        let at = 0;
+        for (const part of this.#parts) {
+          bytes.set(part, at);
+          at += part.length;
+        }
+        bytes[at] = 10;
+        records.push({ kind: 'lines', bytes, offset });
+      }
+      this.#offset = offset;
+      this.#length = 0;
+      this.#parts = [];
+      from = end + 1;
+    }
+    const lines = records.filter(
+      (record): record is Extract<HeldPipeRecord, { kind: 'lines' }> => record.kind === 'lines',
+    );
+    const bytes = new Uint8Array(lines.reduce((sum, record) => sum + record.bytes.length, 0));
+    let at = 0;
+    for (const line of lines) {
+      bytes.set(line.bytes, at);
+      at += line.bytes.length;
+    }
+    return {
+      records,
+      bytes,
+      offset: this.#offset,
+      tooLong: this.#length > this.maxLine || records.some(record => record.kind === 'oversize'),
+    };
   }
 }
