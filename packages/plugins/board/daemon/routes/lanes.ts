@@ -13,6 +13,7 @@ import {
   type LaneSetChangeResponse,
   type ProjectNeeds,
 } from '../../contract/index.ts';
+import { ProjectNeedsIncomplete } from '../lib/board/index.ts';
 import { describeLaneSetFailure, type LaneActor, type LaneSetFailure } from '../lib/lanes/index.ts';
 import { answer, parseBody, pathParameter } from './http.ts';
 
@@ -141,10 +142,23 @@ export function boardProjectRoutes(
     },
     'GET /v1/board/projects/:projectId/needs': async call =>
       await answer(async () => {
-        // No `known` check: a project that does not use the board still has asks waiting on the owner.
         const id = projectId(call);
-        // A ferret reads no owner's asks: the tasks alone, said out loud.
-        return await needs.read(id, ferretOf(call) === undefined);
+        // A project the registry does not know (or has forgotten) is 404 before anything is read; a known one with no lane
+        // set answers its asks and no tasks.
+        await known(id);
+        try {
+          // A ferret reads no owner's asks: the tasks alone, said out loud.
+          return await needs.read(id, ferretOf(call) === undefined);
+        } catch (error) {
+          // A total that could not be read in full is never given: the app keeps its last count and says so.
+          if (error instanceof ProjectNeedsIncomplete)
+            throw new ApiError(
+              503,
+              `Couldn't count what waits on you: ${error.reason}. Try again in a moment.`,
+              'needs-incomplete',
+            );
+          throw error;
+        }
       }),
     'GET /v1/board/projects/:projectId/switch': async call =>
       await answer(async () => {

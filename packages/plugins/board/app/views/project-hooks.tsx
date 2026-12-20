@@ -8,7 +8,7 @@
  * or the asks change. The source says which of four it is: ready (a count, zero included), failed (beside what it last knew),
  * hidden (the daemon refused this device the read) or loading.
  */
-import { useScreenHref } from '@ferretry/app';
+import { usePluginOffered, useScreenHref } from '@ferretry/app';
 import { AsksChangedV2 } from '@ferretry/core-asks/contract/v2';
 import { useLayoutMode } from '@ferretry/app/ui';
 import { type ReactElement, useEffect, useMemo, useRef, useState } from 'react';
@@ -136,21 +136,23 @@ const needsAsks = (runtime: BoardRuntime) =>
   function NeedsAsks({ project, daemon, report }: ProjectProps & { readonly report: (reading: BoardNeed) => void }) {
     // The shell hands a NEW function on every draw: it is read through a ref and is never a dependency of what is reported.
     const hrefOf = useScreenHref();
+    // The Agenda screen is where asks open: a machine that does not offer it (off, or missing) counts the tasks alone.
+    const agendaOffered = usePluginOffered(daemon, 'agenda');
     const hrefRef = useRef(hrefOf);
     hrefRef.current = hrefOf;
     const answer = useProjectNeeds(runtime, project);
     const told = useMemo(() => {
       const href = hrefRef.current;
-      const agenda = href(daemon, 'agenda', 'agenda') ?? '';
+      const agenda = agendaOffered ? href(daemon, 'agenda', 'agenda') : undefined;
       const lane = (id: string | undefined): string =>
         `/d/${encodeURIComponent(daemon)}/board/${encodeURIComponent(project)}${id === undefined ? '' : `?lane=${encodeURIComponent(id)}`}`;
       return boardNeed(answer, {
         task: id => taskPagePath(id, daemon),
-        ask: (ferret, id) => href(daemon, 'agenda', 'agenda-ask', { ferret, ask: id }) ?? (agenda || lane(undefined)),
-        agenda: agenda || lane(undefined),
+        ask: (ferret, id) => href(daemon, 'agenda', 'agenda-ask', { ferret, ask: id }),
+        agenda,
         lane,
       });
-    }, [answer, daemon, project]);
+    }, [answer, daemon, project, agendaOffered]);
     useEffect(() => {
       report(told);
     }, [report, told]);

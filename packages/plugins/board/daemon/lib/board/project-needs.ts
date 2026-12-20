@@ -1,106 +1,136 @@
 /**
  * WHAT WAITS ON THE OWNER IN ONE PROJECT, counted here and only shown by the app (`GET /v1/board/projects/:projectId/needs`).
- * Two parts, each over EVERYTHING, never a page: the tasks in the project's to-test lanes (the lanes whose category is
- * `verify`, read lane page by lane page), and the owner's open asks of this project's ferrets that no counted task stands for
- * (a task names its open asks, so an ask counts once). An ask waits on the owner when it is open, not snoozed, not resting
- * on its ferret and not a notice: that is Asks' own `in: me` list. A ferret belongs to the project the board resolves it to.
+ * Two parts, kept apart so the app can add them up or show one alone:
  *
- * Bounded: a lane is read at most {@link MAX_LANE_PAGES} pages deep (the board's own bound of 5,000 open public tasks), and
- * a count that hit the bound says nothing it did not read.
+ *  - TASKS: the sum, over this project's lanes of category `verify` (its own lane set's and the fixed Work lanes the board
+ *    reads, `lanesOfProject`), of the board's INDEXED lane counts less the snoozed tasks that read as Parked. Public tasks
+ *    only, as the board shows them. No page of tasks is walked: the one task's id, when there is exactly one, is one page of
+ *    one task from the lane that holds it.
+ *  - ASKS: the owner's open asks (Asks' `in: me`, notices left out) on the boards of this project's ferrets, each once
+ *    (`OwnerAsksByProject`: read once per Asks change, shared by every project). An ask a counted task stands for is not counted
+ *    again: the way goes from the ask to its task (`TaskAskLinks.tasksOf`), and only those tasks are looked up.
+ *
+ * A read that cannot be complete (Asks, or the link between an ask and its task, could not be read in full) throws
+ * {@link ProjectNeedsIncomplete}: a partial total is never given.
  */
 import {
   FindQuerySchema,
+  type AskRef,
   type BoardProjectId,
   type FindPage,
   type FindQuery,
   type LaneSet,
   type ProjectNeeds,
+  type Task,
+  type TaskId,
+  lanesOfProject,
+  workLaneOfTask,
 } from '../../../contract/index.ts';
+import { isParked } from '../work/view-facts.ts';
+import { askKey } from './ask-links.ts';
+import type { OwnerAsk } from './owner-asks.ts';
+import { taskVisibility } from './visibility.ts';
 
-/** Pages of one lane read at most: 100 pages of 50 are the board's design bound of public open tasks. */
-export const MAX_LANE_PAGES = 100;
-const PAGE = 50;
-
-/** One open ask on the owner's turn: the ferret that raised it and its id. */
-export interface OwnerAskRow {
-  readonly ferret: string;
-  readonly id: string;
+/** The read could not be made in full; the app keeps the count it had and says it could not check. */
+export class ProjectNeedsIncomplete extends Error {
+  constructor(readonly reason: string) {
+    super(reason);
+    this.name = 'ProjectNeedsIncomplete';
+  }
 }
 
 export interface ProjectNeedsPorts {
   readonly laneSet: (project: BoardProjectId) => Promise<LaneSet | null>;
+  /** The board's indexed lane counts (public, not dropped), by stored lane. */
+  readonly laneCounts: (project: BoardProjectId) => Promise<Readonly<Record<string, number>>>;
+  /** Of those, how many are snoozed old tasks (read as Parked), by stored lane. */
+  readonly snoozedCounts: (project: BoardProjectId) => Promise<Readonly<Record<string, number>>>;
+  /** One page of a lane: used once, for the id of the single waiting task. */
   readonly lanePage: (query: FindQuery) => Promise<FindPage>;
-  /** Every ask waiting on the owner (Asks' `in: me`, notices left out). */
-  readonly ownerAsks: () => Promise<readonly OwnerAskRow[]>;
-  /** The board a ferret works on. */
-  readonly projectOf: (ferret: string) => Promise<string>;
+  /** The owner's open asks on this project's ferrets' boards (shared by every project). Rejects when Asks cannot be read. */
+  readonly ownerAsks: (project: BoardProjectId) => Promise<readonly OwnerAsk[]>;
+  /** The tasks that carry each ask, by `askKey`; `undefined` when that read was incomplete. */
+  readonly linkedTasks: (asks: readonly AskRef[]) => Promise<ReadonlyMap<string, readonly TaskId[]> | undefined>;
+  /** The tasks by id: only the ones an ask links to. */
+  readonly tasks: (ids: readonly TaskId[]) => Promise<readonly Task[]>;
+  readonly nowMs: () => number;
 }
-
-const keyOf = (ask: OwnerAskRow): string => `${ask.ferret}/${ask.id}`;
 
 export class ProjectNeedsReader {
   constructor(private readonly ports: ProjectNeedsPorts) {}
 
-  /** `mayReadAsks` false (the caller may not read the owner's asks): the tasks alone, and the answer says so. */
+  /** `mayReadAsks` false (the caller may not read the owner's asks): the tasks alone, and the answer says so (`asks: null`). */
   async read(project: BoardProjectId, mayReadAsks: boolean): Promise<ProjectNeeds> {
     const waiting = await this.waitingTasks(project);
-    const standing = new Set(
-      waiting.flatMap(task => task.openAsks.map(ask => keyOf({ ferret: ask.ferret, id: ask.id }))),
-    );
-    const extra = mayReadAsks ? await this.extraAsks(project, standing) : [];
-    const first = waiting[0];
-    const only = extra[0];
-    const goesTo: ProjectNeeds['goesTo'] =
-      waiting.length + extra.length === 1 && first !== undefined
-        ? { kind: 'task', id: first.id }
-        : waiting.length + extra.length === 1 && only !== undefined
-          ? { kind: 'ask', ferret: only.ferret, id: only.id }
-          : extra.length > 0
-            ? { kind: 'asks' }
-            : { kind: 'tasks', ...(first === undefined ? {} : { lane: first.laneId }) };
-    return { projectId: project, tasks: waiting.length, asks: extra.length, asksLeftOut: !mayReadAsks, goesTo };
+    const asks = mayReadAsks ? await this.waitingAsks(project, waiting.lanes) : null;
+    return { projectId: project, tasks: waiting.answer, asks };
   }
 
   private async waitingTasks(project: BoardProjectId) {
-    const set = await this.ports.laneSet(project);
-    const tasks = new Map<string, FindPage['tasks'][number]>();
-    for (const lane of set?.lanes ?? []) {
-      if (lane.category !== 'verify') continue;
-      let cursor: string | undefined;
-      for (let page = 0; page < MAX_LANE_PAGES; page += 1) {
-        const read = await this.ports.lanePage(
-          FindQuerySchema.parse({
-            project,
-            lane: lane.id,
-            state: 'open',
-            limit: PAGE,
-            ...(cursor === undefined ? {} : { cursor }),
-          }),
-        );
-        for (const task of read.tasks) tasks.set(task.id, task);
-        if (read.next === null) break;
-        cursor = read.next;
-      }
-    }
-    return [...tasks.values()];
+    const { laneSet, counts, snoozed } = {
+      laneSet: await this.ports.laneSet(project),
+      counts: await this.ports.laneCounts(project),
+      snoozed: await this.ports.snoozedCounts(project),
+    };
+    const lanes = lanesOfProject(laneSet).filter(lane => lane.category === 'verify');
+    const held = lanes.map(lane => ({
+      lane: lane.id,
+      count: Math.max(0, (counts[lane.id] ?? 0) - (snoozed[lane.id] ?? 0)),
+    }));
+    const count = held.reduce((sum, each) => sum + each.count, 0);
+    const first = held.find(each => each.count > 0)?.lane;
+    const only = count === 1 && first !== undefined ? await this.onlyTask(project, first) : undefined;
+    const answer: ProjectNeeds['tasks'] = {
+      count,
+      ...(only === undefined ? {} : { only }),
+      ...(first === undefined ? {} : { lane: first }),
+    };
+    return { answer, lanes: new Set(lanes.map(lane => lane.id as string)) };
   }
 
-  private async extraAsks(project: BoardProjectId, standing: ReadonlySet<string>): Promise<readonly OwnerAskRow[]> {
-    const all = await this.ports.ownerAsks();
-    const projects = new Map<string, Promise<string>>();
-    const belongs = async (ferret: string): Promise<boolean> => {
-      const known = projects.get(ferret) ?? this.ports.projectOf(ferret);
-      projects.set(ferret, known);
-      return (await known) === project;
-    };
-    const seen = new Set<string>();
-    const kept: OwnerAskRow[] = [];
-    for (const ask of all) {
-      const key = keyOf(ask);
-      if (ask.ferret === '' || standing.has(key) || seen.has(key)) continue;
-      seen.add(key);
-      if (await belongs(ask.ferret)) kept.push(ask);
-    }
-    return kept;
+  private async onlyTask(project: BoardProjectId, lane: string): Promise<TaskId | undefined> {
+    const page = await this.ports.lanePage(FindQuerySchema.parse({ project, lane, state: 'open', limit: 1 }));
+    return page.tasks[0]?.id;
+  }
+
+  private async waitingAsks(
+    project: BoardProjectId,
+    counted: ReadonlySet<string>,
+  ): Promise<NonNullable<ProjectNeeds['asks']>> {
+    const all = await this.ports.ownerAsks(project).catch((error: unknown) => {
+      throw new ProjectNeedsIncomplete(
+        `the owner's asks could not be read: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    });
+    // An ask that no task could carry (it was raised by no ferret) stands alone; the others are looked up by the ask.
+    const linkable = all.flatMap(ask => (ask.from === undefined ? [] : [{ ferret: ask.from, id: ask.id } as AskRef]));
+    const links = linkable.length === 0 ? new Map<string, readonly TaskId[]>() : await this.ports.linkedTasks(linkable);
+    if (links === undefined) throw new ProjectNeedsIncomplete('which tasks the asks belong to could not be read');
+    const linkedIds = [...new Set([...links.values()].flat())];
+    const standing = new Set<TaskId>(
+      linkedIds.length === 0 || counted.size === 0
+        ? []
+        : (await this.ports.tasks(linkedIds))
+            .filter(task => this.isCounted(task, project, counted))
+            .map(task => task.id),
+    );
+    const kept = all.filter(
+      ask =>
+        ask.from === undefined ||
+        !(links.get(askKey({ ferret: ask.from, id: ask.id } as AskRef)) ?? []).some(id => standing.has(id)),
+    );
+    const one = kept.length === 1 ? kept[0] : undefined;
+    return {
+      count: kept.length,
+      ...(one === undefined ? {} : { only: { ferret: one.ferret, id: one.id } }),
+    } as NonNullable<ProjectNeeds['asks']>;
+  }
+
+  /** Whether the lane counts counted this task: of this project, public, kept, in a to-test lane and not parked. */
+  private isCounted(task: Task, project: BoardProjectId, counted: ReadonlySet<string>): boolean {
+    if (task.projectId !== project || task.dropped !== null || taskVisibility(task) !== 'public') return false;
+    const lane = workLaneOfTask(task) ?? task.laneId;
+    if (!counted.has(lane)) return false;
+    return task.work !== undefined || !isParked(task, new Date(this.ports.nowMs()).toISOString());
   }
 }

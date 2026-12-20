@@ -1,7 +1,7 @@
 /**
- * What waits on the owner in one project is counted by the daemon over EVERY task and ask (review a2/a3/b2 of PJ-4): a
- * to-test lane longer than one page still counts in full, and an ask a counted task stands for counts once however deep
- * in the lane that task sits. Real store on a real worker; Asks is a fake list.
+ * What waits on the owner in one project is COUNTED by the daemon from the board's indexed lane counts and Asks' list of
+ * the owner's asks, never by walking pages (review rounds 2 and 3 of PJ-4). Real store on a real worker for the tasks and
+ * their counts; Asks, the ask-to-task links and the ferret stamps are fakes that count how often they are read.
  */
 import { afterEach, describe, it } from 'bun:test';
 import should from 'should';
@@ -10,33 +10,46 @@ import { FindReader } from '../../../daemon/find/index.ts';
 import {
   BoardService,
   FindViews,
-  MAX_LANE_PAGES,
-  type OwnerAskRow,
+  OwnerAsksByProject,
+  type OwnerAsk,
+  type OwnerAsksSource,
+  ProjectNeedsIncomplete,
   ProjectNeedsReader,
-  type TaskAskLinkSource,
+  type ProjectNeedsPorts,
+  askKey,
 } from '../../../daemon/lib/board/index.ts';
 import { SqliteTaskStore } from '../../../daemon/adapters/store/sqlite-task-store.ts';
 import { KeyedSerial } from '../../../daemon/lib/lanes/index.ts';
 import { boardTask, FakeLanes, lanes, MACHINE, OTHER_PROJECT, PROJECT, world } from '../../support/board.ts';
 import { type BoardDbRig, boardDbRig } from '../../support/board-db-rig.ts';
+import { workTask } from '../../support/work.ts';
 
 const rigs: BoardDbRig[] = [];
 afterEach(async () => {
   for (const rig of rigs.splice(0)) await rig.dispose();
 });
 
-const linked = (open: Readonly<Record<string, readonly AskRef[]>>): TaskAskLinkSource => ({
-  asksFor: async tasks =>
-    new Map(tasks.map(task => [task.id, { open: open[task.id] ?? [], asking: open[task.id] ?? [] }] as const)),
-});
+/** An ask on the owner's turn, as Asks' `in: me` gives it: raised by `from`, about `about` (a ferret), or neither. */
+interface OwnerRow {
+  readonly id: string;
+  readonly from?: string;
+  readonly about?: string;
+}
 
-const ask = (ferret: string, id: string): AskRef => ({ ferret, id }) as AskRef;
+const project = (id: string) => id as BoardProjectId;
+const ref = (ferret: string, id: string): AskRef => ({ ferret, id }) as AskRef;
 
 const open = async (options: {
-  readonly tasks: readonly Partial<Task>[];
-  readonly links?: Readonly<Record<string, readonly AskRef[]>>;
-  readonly owner?: readonly OwnerAskRow[];
-  readonly ferretProject?: Readonly<Record<string, string>>;
+  readonly tasks?: readonly Task[];
+  /** Per ask (by id): the task ids that carry it. */
+  readonly links?: Readonly<Record<string, readonly string[]>>;
+  /** `false`: the read of the asks' links was incomplete. */
+  readonly linksComplete?: boolean;
+  readonly owner?: readonly OwnerRow[];
+  /** Per ferret: the project it was stamped onto; a ferret not named is unstamped. */
+  readonly stamped?: Readonly<Record<string, string>>;
+  readonly counts?: Readonly<Record<string, number>>;
+  readonly asksFail?: boolean;
 }) => {
   const rig = await boardDbRig();
   rigs.push(rig);
@@ -49,121 +62,317 @@ const open = async (options: {
     now: () => new Date().toISOString(),
     categoryOf: async task => lanes(task.projectId).lanes.find(lane => lane.id === task.laneId)?.category,
   });
-  for (const made of options.tasks)
-    await seeding.write(made.id as TaskId, async () => ({ task: boardTask(made), result: null }));
-  const ports = world({ store: rig.store as never, lanes: new FakeLanes(), asks: linked(options.links ?? {}) });
+  for (const made of options.tasks ?? []) await seeding.write(made.id, async () => ({ task: made, result: null }));
+  const ports = world({ store: rig.store as never, lanes: new FakeLanes() });
   const service = new BoardService(ports);
   const views = new FindViews({ ...ports, store: rig.store }, async projects => await service.laneSetsFor(projects));
   const find = new FindReader({
     store: rig.store,
-    laneSetOf: async project => (await service.laneSetsFor([project])).get(project) ?? null,
+    laneSetOf: async id => (await service.laneSetsFor([id])).get(id) ?? null,
     viewsOf: async tasks => await views.viewsOf(tasks),
   });
-  return new ProjectNeedsReader({
-    laneSet: async project => (await service.laneSetsFor([project])).get(project) ?? null,
-    lanePage: async query => await find.page(query),
-    ownerAsks: async () => options.owner ?? [],
-    projectOf: async ferret => options.ferretProject?.[ferret] ?? PROJECT,
-  });
+  const reads = { asks: 0, stamps: 0, linkReads: 0, taskReads: 0, lanePages: 0, counts: 0 };
+  const source: OwnerAsksSource = {
+    rows: async () => {
+      reads.asks += 1;
+      if (options.asksFail === true) throw new Error('asks are down');
+      return (options.owner ?? []).map(row => {
+        const ferrets = [
+          ...(row.from === undefined ? [] : [row.from]),
+          ...(row.about === undefined ? [] : [row.about]),
+        ];
+        return { id: row.id, from: row.from, ferret: ferrets[0] ?? '', ferrets } satisfies OwnerAsk & {
+          readonly ferrets: readonly string[];
+        };
+      });
+    },
+    stampedProject: async ferret => {
+      reads.stamps += 1;
+      return options.stamped?.[ferret];
+    },
+  };
+  const owners = new OwnerAsksByProject(source);
+  const portsOf: ProjectNeedsPorts = {
+    laneSet: async id => (await service.laneSetsFor([id])).get(id) ?? null,
+    laneCounts: async id => {
+      reads.counts += 1;
+      return options.counts ?? (await rig.store.laneCounts(id));
+    },
+    snoozedCounts: async id => await rig.store.snoozedCounts(id, Date.now()),
+    lanePage: async query => {
+      reads.lanePages += 1;
+      return await find.page(query);
+    },
+    ownerAsks: async id => await owners.of(id),
+    linkedTasks: async asks => {
+      reads.linkReads += 1;
+      if (options.linksComplete === false) return undefined;
+      return new Map(
+        asks.flatMap(ask => {
+          const linked = options.links?.[ask.id];
+          return linked === undefined ? [] : [[askKey(ask), linked as readonly TaskId[]] as const];
+        }),
+      );
+    },
+    tasks: async ids => {
+      reads.taskReads += 1;
+      return await rig.store.many(ids);
+    },
+    nowMs: () => Date.now(),
+  };
+  return { reader: new ProjectNeedsReader(portsOf), owners, reads, rig };
 };
 
-const waiting = (count: number, extra: (n: number) => Partial<Task> = () => ({})) =>
-  Array.from({ length: count }, (_, index) => ({
-    id: `F${index + 1}` as TaskId,
-    laneId: 'tested',
-    ...extra(index + 1),
-  }));
+const waiting = (count: number, extra: (n: number) => Partial<Task> = () => ({})): Task[] =>
+  Array.from({ length: count }, (_, index) =>
+    boardTask({ id: `F${index + 1}` as TaskId, laneId: 'tested', ...extra(index + 1) }),
+  );
 
-describe('the needs of a project', () => {
-  it('should count every task of a to-test lane longer than one page, not the first page', async () => {
+describe('the tasks that wait on the owner in a project', () => {
+  it('should count the to-test lanes from the indexed counts, without reading a page of tasks', async () => {
     // Arrange: 130 tasks wait; a lane page holds at most 50
-    const reader = await open({ tasks: waiting(130) });
+    const { reader, reads } = await open({ tasks: waiting(130) });
 
     // Act
-    const needs = await reader.read(PROJECT as BoardProjectId, true);
+    const needs = await reader.read(project(PROJECT), true);
 
     // Assert
-    should(needs.tasks).equal(130);
-    should(needs.asks).equal(0);
-    // The tap opens the board on the lane that holds them.
-    should(needs.goesTo).eql({ kind: 'tasks', lane: 'tested' });
-    should(MAX_LANE_PAGES * 50).be.aboveOrEqual(5000);
+    should(needs.tasks).eql({ count: 130, lane: 'tested' });
+    should(reads.lanePages).equal(0);
   });
 
-  it('should count an ask a task deep in the lane stands for once, whether or not that task was on a first page', async () => {
-    // Arrange: the ask of F120 belongs to a task past two pages
-    const reader = await open({
-      tasks: waiting(130),
-      links: { F120: [ask('f1', 'A7')] },
-      owner: [{ ferret: 'f1', id: 'A7' }],
-    });
+  it('should count more than 5,000 waiting tasks by the counts, with no walk and no cap', async () => {
+    // Arrange: the board's own count says 6,000 (seeding that many rows is not what is proved)
+    const { reader, reads } = await open({ counts: { tested: 6000 } });
 
     // Act
-    const needs = await reader.read(PROJECT as BoardProjectId, true);
+    const needs = await reader.read(project(PROJECT), true);
 
     // Assert
-    should(needs.tasks).equal(130);
-    should(needs.asks).equal(0);
+    should(needs.tasks.count).equal(6000);
+    should(reads.lanePages).equal(0);
   });
 
-  it('should count asks no task stands for, once each, and only of this project’s ferrets', async () => {
+  it('should count a Work task in Proving, which the project’s own lane set does not name', async () => {
+    // Arrange: one Work task whose proof is live
+    const proving = workTask(
+      { stage: 'built', proof: { via: 'watch', since: '2026-10-30T09:30:00.000Z' } },
+      { id: 'F9' as TaskId, laneId: 'doing' },
+    );
+    const { reader } = await open({ tasks: [proving] });
+
+    // Act
+    const needs = await reader.read(project(PROJECT), true);
+
+    // Assert
+    should(needs.tasks).eql({ count: 1, only: 'F9', lane: 'proving' });
+  });
+
+  it('should leave out a snoozed task, which reads as Parked, and other projects’ tasks', async () => {
     // Arrange
-    const reader = await open({
-      tasks: waiting(2),
-      owner: [
-        { ferret: 'f1', id: 'A1' },
-        { ferret: 'f1', id: 'A1' },
-        { ferret: 'f2', id: 'A2' },
-        { ferret: 'elsewhere', id: 'A3' },
+    const { reader } = await open({
+      tasks: [
+        boardTask({ id: 'F1' as TaskId, laneId: 'tested' }),
+        boardTask({
+          id: 'F2' as TaskId,
+          laneId: 'tested',
+          snoozed: { laneId: 'tested', until: '2999-01-01T00:00:00.000Z' },
+        } as Partial<Task>),
+        boardTask({ id: 'F3' as TaskId, laneId: 'tested', projectId: OTHER_PROJECT as BoardProjectId }),
       ],
-      ferretProject: { elsewhere: OTHER_PROJECT },
     });
 
     // Act
-    const needs = await reader.read(PROJECT as BoardProjectId, true);
+    const needs = await reader.read(project(PROJECT), true);
 
     // Assert
-    should(needs.tasks).equal(2);
-    should(needs.asks).equal(2);
-    should(needs.goesTo).eql({ kind: 'asks' });
+    should(needs.tasks).eql({ count: 1, only: 'F1', lane: 'tested' });
   });
 
-  it('should send one tap to the single task, or to the single ask', async () => {
+  it('should give a project with no lane set no tasks, and still its asks', async () => {
+    // Arrange: a project the lane source has no set for
+    const none = '99999999-9999-4999-8999-999999999999';
+    const { reader } = await open({
+      tasks: waiting(3),
+      owner: [{ id: 'A1', from: 'f1' }],
+      stamped: { f1: none },
+    });
+
+    // Act
+    const needs = await reader.read(project(none), true);
+
+    // Assert
+    should(needs.tasks).eql({ count: 0 });
+    should(needs.asks).eql({ count: 1, only: { ferret: 'f1', id: 'A1' } });
+  });
+
+  it('should leave the asks out, and say so with null, when the caller may not read them', async () => {
     // Arrange
-    const oneTask = await open({ tasks: waiting(1) });
-    const oneAsk = await open({ tasks: [], owner: [{ ferret: 'f1', id: 'A4' }] });
+    const { reader, reads } = await open({
+      tasks: waiting(1),
+      owner: [{ id: 'A4', from: 'f1' }],
+      stamped: { f1: PROJECT },
+    });
+
+    // Act
+    const needs = await reader.read(project(PROJECT), false);
+
+    // Assert
+    should(needs.asks).equal(null);
+    should(needs.tasks.count).equal(1);
+    should(reads.asks).equal(0);
+  });
+});
+
+describe('the owner’s asks in a project', () => {
+  it('should count an ask on the board of a ferret of this project, from it or about it, once by id', async () => {
+    // Arrange: A1 raised by f1, A2 raised by nobody but about f2 (the Warden's move approval), A3 about a ferret of another project
+    const { reader } = await open({
+      owner: [
+        { id: 'A1', from: 'f1' },
+        { id: 'A2', about: 'f2' },
+        { id: 'A3', from: 'elsewhere' },
+        { id: 'A1', from: 'f1' },
+      ],
+      stamped: { f1: PROJECT, f2: PROJECT, elsewhere: OTHER_PROJECT },
+    });
+
+    // Act
+    const needs = await reader.read(project(PROJECT), true);
+
+    // Assert
+    should(needs.asks).eql({ count: 2 });
+  });
+
+  it('should count an ask raised by one ferret about another once for each project, and an unstamped ferret’s ask for none', async () => {
+    // Arrange
+    const { reader } = await open({
+      owner: [
+        { id: 'A1', from: 'f1', about: 'f2' },
+        { id: 'A2', from: 'ghost' },
+      ],
+      stamped: { f1: PROJECT, f2: OTHER_PROJECT },
+    });
 
     // Act / Assert
-    should((await oneTask.read(PROJECT as BoardProjectId, true)).goesTo).eql({ kind: 'task', id: 'F1' });
-    should((await oneAsk.read(PROJECT as BoardProjectId, true)).goesTo).eql({ kind: 'ask', ferret: 'f1', id: 'A4' });
+    should((await reader.read(project(PROJECT), true)).asks).eql({ count: 1, only: { ferret: 'f1', id: 'A1' } });
+    should((await reader.read(project(OTHER_PROJECT), true)).asks).eql({ count: 1, only: { ferret: 'f1', id: 'A1' } });
   });
 
-  it('should leave the asks out, and say so, when the caller may not read them', async () => {
-    // Arrange
-    const reader = await open({ tasks: waiting(1), owner: [{ ferret: 'f1', id: 'A4' }] });
-
-    // Act
-    const needs = await reader.read(PROJECT as BoardProjectId, false);
-
-    // Assert
-    should(needs).eql({
-      projectId: PROJECT,
-      tasks: 1,
-      asks: 0,
-      asksLeftOut: true,
-      goesTo: { kind: 'task', id: 'F1' },
+  it('should not count an ask a counted task stands for, however far down the lane that task is', async () => {
+    // Arrange: 130 tasks wait and the ask of F120 belongs to one; A2 belongs to a task of another project's lane
+    const { reader } = await open({
+      tasks: [
+        ...waiting(130),
+        boardTask({ id: 'F500' as TaskId, laneId: 'tested', projectId: OTHER_PROJECT as BoardProjectId }),
+      ],
+      links: { A1: ['F120'], A2: ['F500'] },
+      owner: [
+        { id: 'A1', from: 'f1' },
+        { id: 'A2', from: 'f1' },
+      ],
+      stamped: { f1: PROJECT },
     });
-  });
-
-  it('should count nothing for a project with no lanes of its own to test', async () => {
-    // Arrange
-    const reader = await open({ tasks: waiting(3, () => ({ projectId: OTHER_PROJECT as BoardProjectId })) });
 
     // Act
-    const needs = await reader.read('99999999-9999-4999-8999-999999999999' as BoardProjectId, true);
+    const needs = await reader.read(project(PROJECT), true);
 
     // Assert
-    should(needs.tasks).equal(0);
-    should(needs.goesTo).eql({ kind: 'tasks' });
+    should(needs.tasks.count).equal(130);
+    should(needs.asks).eql({ count: 1, only: { ferret: 'f1', id: 'A2' } });
+  });
+
+  it('should not count an ask a Work task in Proving stands for', async () => {
+    // Arrange
+    const proving = workTask(
+      { stage: 'built', proof: { via: 'watch', since: '2026-10-30T09:30:00.000Z' } },
+      { id: 'F9' as TaskId, laneId: 'doing' },
+    );
+    const { reader } = await open({
+      tasks: [proving],
+      links: { A1: ['F9'] },
+      owner: [{ id: 'A1', from: 'f1' }],
+      stamped: { f1: PROJECT },
+    });
+
+    // Act
+    const needs = await reader.read(project(PROJECT), true);
+
+    // Assert
+    should(needs.tasks.count).equal(1);
+    should(needs.asks).eql({ count: 0 });
+  });
+
+  it('should count an ask whose task is not in a counted lane', async () => {
+    // Arrange: F1 is still in Todo
+    const { reader } = await open({
+      tasks: [boardTask({ id: 'F1' as TaskId, laneId: 'todo' })],
+      links: { A1: ['F1'] },
+      owner: [{ id: 'A1', from: 'f1' }],
+      stamped: { f1: PROJECT },
+    });
+
+    // Act
+    const needs = await reader.read(project(PROJECT), true);
+
+    // Assert
+    should(needs.asks).eql({ count: 1, only: { ferret: 'f1', id: 'A1' } });
+  });
+
+  it('should fail, never give a partial total, when the link between asks and tasks was not read in full', async () => {
+    // Arrange
+    const { reader } = await open({
+      tasks: waiting(1),
+      linksComplete: false,
+      owner: [{ id: 'A1', from: 'f1' }],
+      stamped: { f1: PROJECT },
+    });
+
+    // Act / Assert
+    let failure: unknown;
+    await reader.read(project(PROJECT), true).catch((error: unknown) => (failure = error));
+    should(failure).be.instanceOf(ProjectNeedsIncomplete);
+  });
+
+  it('should fail when Asks cannot be read, and read it again for the next caller', async () => {
+    // Arrange
+    const { reader, reads } = await open({
+      asksFail: true,
+      owner: [{ id: 'A1', from: 'f1' }],
+      stamped: { f1: PROJECT },
+    });
+
+    // Act
+    const first = await reader.read(project(PROJECT), true).catch((error: unknown) => error);
+    await reader.read(project(PROJECT), true).catch(() => undefined);
+
+    // Assert: a failed read is not kept
+    should(first).be.instanceOf(ProjectNeedsIncomplete);
+    should(reads.asks).equal(2);
+  });
+
+  it('should read Asks once and each ferret once for every project and caller, and nothing per ask', async () => {
+    // Arrange: 2,000 asks over 100 ferrets in 3 projects
+    const projects = [PROJECT, OTHER_PROJECT, '33333333-3333-4333-8333-333333333333'];
+    const owner = Array.from({ length: 2000 }, (_, n) => ({ id: `A${n + 1}`, from: `f${n % 100}` }));
+    const stamped = Object.fromEntries(Array.from({ length: 100 }, (_, n) => [`f${n}`, projects[n % 3] as string]));
+    const { reader, owners, reads } = await open({ owner, stamped });
+
+    // Act: every project, twice (two callers)
+    const answers = [];
+    for (let round = 0; round < 2; round += 1)
+      for (const each of projects) answers.push(await reader.read(project(each), true));
+
+    // Assert: 100 ferrets over 3 projects, 2,000 asks: every ask is on exactly one project
+    should(answers.slice(0, 3).reduce((sum, each) => sum + (each.asks?.count ?? 0), 0)).equal(2000);
+    should(reads.asks).equal(1);
+    should(reads.stamps).equal(100);
+    // No task is looked up for asks that no task carries; each project reads its links once a call.
+    should(reads.taskReads).equal(0);
+    should(reads.linkReads).equal(6);
+    // And an Asks change reads it all again, once.
+    owners.invalidate();
+    await reader.read(project(PROJECT), true);
+    should(reads.asks).equal(2);
   });
 });

@@ -176,6 +176,9 @@ export interface BoardWorld {
   /** Stops the search index job's retry timer and waits for the job in flight, on shutdown. */
   readonly closeSearchIndex: () => Promise<void>;
   readonly lanes: LaneSetService;
+  /** Asks' link from an ask to its task, and the board's ferret facts (a ferret's stamped project): what the project-needs read shares. */
+  readonly askLinks: TaskAskLinks;
+  readonly ferretFacts: FerretsProjectFacts;
   readonly switches: BoardSwitchService;
   readonly gates: GateItems;
   readonly obligations: TaskObligations;
@@ -876,6 +879,8 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
       laneSets: async projects => await service.laneSetsFor(projects as readonly BoardProjectId[]),
     }),
     lanes,
+    askLinks,
+    ferretFacts: facts,
     switches,
     gates,
     obligations,

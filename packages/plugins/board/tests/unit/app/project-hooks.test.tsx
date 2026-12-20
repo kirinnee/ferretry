@@ -32,10 +32,8 @@ interface Daemon {
 
 const needs = (over: Partial<ProjectNeeds> = {}): ProjectNeeds => ({
   projectId: PROJECT as never,
-  tasks: 0,
-  asks: 0,
-  asksLeftOut: false,
-  goesTo: { kind: 'tasks' },
+  tasks: { count: 0 },
+  asks: { count: 0 },
   ...over,
 });
 
@@ -83,12 +81,12 @@ const pause = async (ms: number): Promise<void> => {
 };
 
 describe('what Board gives a project’s page: what waits on the owner', () => {
-  const run = async (answers: readonly unknown[]) => {
+  const run = async (answers: readonly unknown[], address: typeof href | (() => undefined) = href) => {
     const seen: unknown[] = [];
     const { runtime, daemon } = runtimeWith(answers);
     const { source: Source } = projectHooks(runtime).needsAsks;
     view = await mount(
-      <ScreenHrefProvider href={href}>
+      <ScreenHrefProvider href={address}>
         <Source daemon="box" project={PROJECT} report={need => seen.push(need)} />
       </ScreenHrefProvider>,
     );
@@ -106,23 +104,46 @@ describe('what Board gives a project’s page: what waits on the owner', () => {
   });
 
   test('shows the daemon’s count of tasks and asks together, and a tap opens the single task', async () => {
-    const task = await run([needs({ tasks: 1, goesTo: { kind: 'task', id: 'F1' as never } })]);
+    const task = await run([needs({ tasks: { count: 1, only: 'F1' as never, lane: 'tested' as never } })]);
     expect(task.seen.at(-1)).toEqual({ state: 'ready', need: { count: 1, to: '/d/box/task/F1' } });
     await view?.unmount();
-    const both = await run([needs({ tasks: 120, asks: 3, goesTo: { kind: 'asks' } })]);
+    const both = await run([needs({ tasks: { count: 120, lane: 'tested' as never }, asks: { count: 3 } })]);
     expect(both.seen.at(-1)).toEqual({ state: 'ready', need: { count: 123, to: '/d/box/agenda/agenda' } });
   });
 
   test('opens the single ask, or the project’s board at the lane that holds the waiting tasks', async () => {
-    const ask = await run([needs({ asks: 1, goesTo: { kind: 'ask', ferret: 'ferret-1', id: 'A1' as never } })]);
+    const ask = await run([needs({ asks: { count: 1, only: { ferret: 'ferret-1' as never, id: 'A1' as never } } })]);
     expect(ask.seen.at(-1)).toEqual({ state: 'ready', need: { count: 1, to: '/d/box/agenda/agenda-ask/ferret-1/A1' } });
     await view?.unmount();
-    const lane = await run([needs({ tasks: 2, goesTo: { kind: 'tasks', lane: 'tested' as never } })]);
+    const lane = await run([needs({ tasks: { count: 2, lane: 'tested' as never } })]);
     expect(lane.seen.at(-1)).toEqual({ state: 'ready', need: { count: 2, to: `/d/box/board/${PROJECT}?lane=tested` } });
   });
 
+  test('counts and links the tasks alone when the Agenda screen is not offered on this machine', async () => {
+    const noAgenda = (daemon: string, plugin: string, screen: string, params?: Readonly<Record<string, string>>) =>
+      plugin === 'agenda' ? undefined : href(daemon, plugin, screen, params);
+    const both = await run(
+      [
+        needs({
+          tasks: { count: 1, only: 'F1' as never },
+          asks: { count: 1, only: { ferret: 'ferret-1' as never, id: 'A1' as never } },
+        }),
+      ],
+      noAgenda,
+    );
+    expect(both.seen.at(-1)).toEqual({ state: 'ready', need: { count: 1, to: '/d/box/task/F1' } });
+    await view?.unmount();
+    const askOnly = await run([needs({ asks: { count: 2 } })], noAgenda);
+    expect(askOnly.seen.at(-1)).toEqual({ state: 'ready', need: { count: 0, to: `/d/box/board/${PROJECT}` } });
+  });
+
+  test('counts the tasks alone when the daemon left the asks out for this caller', async () => {
+    const left = await run([needs({ tasks: { count: 2, lane: 'tested' as never }, asks: null })]);
+    expect(left.seen.at(-1)).toEqual({ state: 'ready', need: { count: 2, to: `/d/box/board/${PROJECT}?lane=tested` } });
+  });
+
   test('says nothing new when the daemon is asked again and answers the same (plain values, no loop)', async () => {
-    const { seen, daemon } = await run([needs({ tasks: 2, goesTo: { kind: 'tasks' } })]);
+    const { seen, daemon } = await run([needs({ tasks: { count: 2 } })]);
     const before = seen.length;
     daemon.emit(BoardChanged);
     await pause(NEEDS_DEBOUNCE_MS + 150);
@@ -132,7 +153,7 @@ describe('what Board gives a project’s page: what waits on the owner', () => {
   });
 
   test('reads again once for a burst of board and ask changes, then shows the new count', async () => {
-    const { seen, daemon } = await run([needs({ tasks: 1 }), needs({ tasks: 4 })]);
+    const { seen, daemon } = await run([needs({ tasks: { count: 1 } }), needs({ tasks: { count: 4 } })]);
     daemon.emit(BoardChanged);
     daemon.emit(AsksChangedV2);
     daemon.emit(BoardChanged);
@@ -145,7 +166,7 @@ describe('what Board gives a project’s page: what waits on the owner', () => {
     const first = await run([new Error('unreachable')]);
     expect(first.seen.at(-1)).toEqual({ state: 'failed' });
     await view?.unmount();
-    const after = await run([needs({ tasks: 3 }), new Error('unreachable')]);
+    const after = await run([needs({ tasks: { count: 3 } }), new Error('unreachable')]);
     after.daemon.emit(BoardChanged);
     await pause(NEEDS_DEBOUNCE_MS + 150);
     expect(after.seen.at(-1)).toEqual({ state: 'failed', last: { count: 3, to: `/d/box/board/${PROJECT}` } });
@@ -156,7 +177,7 @@ describe('what Board gives a project’s page: what waits on the owner', () => {
     const first = await run([refusal]);
     expect(first.seen.at(-1)).toEqual({ state: 'hidden' });
     await view?.unmount();
-    const after = await run([needs({ tasks: 3 }), refusal]);
+    const after = await run([needs({ tasks: { count: 3 } }), refusal]);
     expect(after.seen.at(-1)).toMatchObject({ state: 'ready' });
     after.daemon.emit(AsksChangedV2);
     await pause(NEEDS_DEBOUNCE_MS + 150);
@@ -168,7 +189,7 @@ describe('what Board gives a project’s page: what waits on the owner', () => {
   test('settles under a real shell, whose address function is new on every draw, with a parent that keeps every report as state', async () => {
     // `WithAppHooks` is a shell: `useScreenHref` answers a NEW function on every draw there, as in the app. The strip keeps each
     // report as state, so a source that reported on every draw would draw its parent, which would draw the source, forever.
-    const { runtime } = runtimeWith([needs({ tasks: 2, goesTo: { kind: 'tasks' } })]);
+    const { runtime } = runtimeWith([needs({ tasks: { count: 2 } })]);
     const { source: Source } = projectHooks(runtime).needsAsks;
     let reports = 0;
     let draws = 0;

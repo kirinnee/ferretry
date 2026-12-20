@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'bun:test';
+import { afterEach, describe, expect, it } from 'bun:test';
 import { type ReactNode, useState } from 'react';
 import { ScreenHrefProvider, useRouter } from '@ferretry/app';
 import { interact, type Mounted, mount, must, RouterProvider, settleUntil } from '@ferretry/app/testing';
@@ -36,9 +36,15 @@ const crowded = (): WatchOverview =>
     withRepo(OTHER, pull(7, { mine: true })),
   );
 
+/** What the daemon serves: the crowded project, until a test serves its own. */
+let served: () => WatchOverview = crowded;
+afterEach(() => {
+  served = crowded;
+});
+
 const client = (): ListClient => ({
   call: (async (route: string) => {
-    if (route === 'GET /v1/pulls/watch') return crowded();
+    if (route === 'GET /v1/pulls/watch') return served();
     if (route === 'GET /v1/projects') return [];
     throw new Error(`unexpected ${route}`);
   }) as ListClient['call'],
@@ -186,6 +192,60 @@ describe('the project page’s PRs tab on the red count’s link', () => {
     await press(must(mounted.container.querySelector('[data-pulls-filter="failing"]'), 'the Failing chip'));
     expect(window.location.search).toBe('?tab=prs&filter=failing');
     expect(rowNumbers(mounted).sort()).toEqual([...OLD_RED].sort());
+    await mounted.unmount();
+  });
+});
+
+describe('the Failing filter opens every repository that has a failing PR', () => {
+  const toggle = (mounted: Mounted, repo: string): Element =>
+    must(mounted.container.querySelector(`[data-pulls-repo="${repo}"] [data-pulls-repo-toggle]`), `the ${repo} toggle`);
+  const repoRow = (name: string, pulls: ReturnType<typeof pull>[], problem?: string) => ({
+    repo: { ...REPO, name },
+    account: 'github-1',
+    login: 'me',
+    checkedAt: '2026-02-03T11:59:00Z',
+    pulls,
+    ...(problem === undefined ? {} : { problem }),
+  });
+
+  it('shows both red rows when the repository was folded on All and the red count is followed on the same tab', async () => {
+    const mounted = await mount(tab(`/d/box/projects/${PROJECT}?tab=prs`));
+    await shown(mounted, '[data-pull-row]');
+    await press(toggle(mounted, REPO.name));
+    expect(rowNumbers(mounted)).toHaveLength(0);
+    await interact(() => go(`/d/box/projects/${PROJECT}?tab=prs&filter=failing`));
+    expect(rowNumbers(mounted).sort()).toEqual([...OLD_RED].sort());
+    // The fold the person made on All is still theirs when they go back to it.
+    await interact(() => go(`/d/box/projects/${PROJECT}?tab=prs`));
+    expect(rowNumbers(mounted)).toHaveLength(0);
+    await mounted.unmount();
+  });
+
+  it('shows the red rows on a fresh visit when two repositories that only have an error come first', async () => {
+    served = () =>
+      overview(
+        view({
+          repos: [
+            repoRow('broken-a', [], 'rate limited'),
+            repoRow('broken-b', [], 'rate limited'),
+            repoRow(
+              'demo',
+              OLD_RED.map(number => pull(number, { mine: true, ci: 'failing' })),
+            ),
+          ],
+        }),
+      );
+    const mounted = await mount(tab(`/d/box/projects/${PROJECT}?tab=prs&filter=failing`));
+    await shown(mounted, '[data-pull-row]');
+    expect(rowNumbers(mounted).sort()).toEqual([...OLD_RED].sort());
+    await mounted.unmount();
+  });
+
+  it('keeps the person’s own fold on Failing once they make one', async () => {
+    const mounted = await mount(tab(`/d/box/projects/${PROJECT}?tab=prs&filter=failing`));
+    await shown(mounted, '[data-pull-row]');
+    await press(toggle(mounted, REPO.name));
+    expect(rowNumbers(mounted)).toHaveLength(0);
     await mounted.unmount();
   });
 });

@@ -1278,24 +1278,27 @@ export const BoardSwitchRequestSchema = z.strictObject({ on: z.boolean() });
 export type BoardSwitchRequest = z.infer<typeof BoardSwitchRequestSchema>;
 
 /**
- * WHAT WAITS ON THE OWNER IN ONE PROJECT (`GET /v1/board/projects/:projectId/needs`), counted by the daemon over every task
- * and every ask, never a page: the tasks in the project's to-test lanes, plus the owner's open asks of this project's ferrets
- * that no counted task already stands for (an ask counts once). `goesTo` is where one tap leads: the single task, the single
- * ask, or the kind of list that holds them. When the caller may not read the owner's asks, the count is the tasks alone and
- * `asksLeftOut` says so (it is not zero asks).
+ * WHAT WAITS ON THE OWNER IN ONE PROJECT (`GET /v1/board/projects/:projectId/needs`), counted by the daemon, never by a page.
+ * Two parts the app adds up (and may show alone: it does not offer the Agenda screen on every machine):
+ *  - `tasks`: how many tasks wait in the project's to-test lanes (the board's indexed lane counts), the one task's id when
+ *    there is exactly one, and the first lane that holds one, so a list opens on it;
+ *  - `asks`: how many of the owner's open asks of this project's ferrets no counted task stands for (an ask counts once),
+ *    and the one ask's ferret and id when there is exactly one. `null` is "left out": the caller may not read the
+ *    owner's asks, which is not zero asks.
  */
 export const ProjectNeedsSchema = z.strictObject({
   projectId: BoardProjectIdSchema,
-  tasks: NonNegativeIntegerSchema,
-  asks: NonNegativeIntegerSchema,
-  asksLeftOut: z.boolean(),
-  goesTo: z.discriminatedUnion('kind', [
-    z.strictObject({ kind: z.literal('task'), id: CardIdSchema }),
-    z.strictObject({ kind: z.literal('ask'), ferret: FerretRefSchema, id: AskIdTextSchema }),
-    /** `lane`: the to-test lane that holds the first waiting task, so the list opens on it. */
-    z.strictObject({ kind: z.literal('tasks'), lane: LaneIdSchema.optional() }),
-    z.strictObject({ kind: z.literal('asks') }),
-  ]),
+  tasks: z.strictObject({
+    count: NonNegativeIntegerSchema,
+    only: CardIdSchema.optional(),
+    lane: LaneIdSchema.optional(),
+  }),
+  asks: z
+    .strictObject({
+      count: NonNegativeIntegerSchema,
+      only: z.strictObject({ ferret: FerretRefSchema, id: AskIdTextSchema }).optional(),
+    })
+    .nullable(),
 });
 export type ProjectNeeds = z.infer<typeof ProjectNeedsSchema>;
 

@@ -47,21 +47,3 @@ describe('POST …/lanes is exactly-once per request id (CORE-8b)', () => {
     expect(refused.json<{ code: string }>().code).toBe('missing_request_id');
   });
 });
-
-describe('GET …/needs', () => {
-  test('answers the project’s needs to the owner, and the tasks alone to a ferret', async () => {
-    const { host, lanes: LANES } = await lanesOfNewProject();
-    const NEEDS = LANES.replace(/lanes$/u, 'needs');
-
-    const owner = await host.request('GET', NEEDS, { headers: as('owner') });
-    const ferret = await host.request('GET', NEEDS, { headers: as('ferret:f1') });
-
-    expect(owner.status).toBe(200);
-    expect(owner.json<{ tasks: number; asks: number; asksLeftOut: boolean }>()).toMatchObject({
-      tasks: 0,
-      asks: 0,
-      asksLeftOut: false,
-    });
-    expect(ferret.json<{ asksLeftOut: boolean }>().asksLeftOut).toBe(true);
-  });
-});
