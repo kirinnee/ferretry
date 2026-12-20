@@ -281,3 +281,54 @@ test('a changed revision during stalled backoff immediately rebuilds instead of 
   // Assert
   expect(actual).toMatchObject({ status: 'read', fold: { totals: { calls: 1 } } });
 });
+
+describe('a validation-only answer keeps the newest observed revision without moving the parsed offset', () => {
+  for (const reason of ['exhausted budget', 'stalled backoff', 'capacity overflow'] as const) {
+    test(`${reason}: the saved checkpoint and size become the observed ones`, async () => {
+      // Arrange: a warm fold parsed to 100 of 100 bytes; the file has since grown to 150 and the probe saw it.
+      const warm = emptyFold();
+      Object.assign(warm, { offset: 100, size: 100, file: 'f', checkpoint: 'saved', spendFromOffset: 0 });
+      warm.totals.calls = 2;
+      warm.accountingOverflow = reason === 'capacity overflow';
+      let stored: FerretFold | undefined = structuredClone(warm);
+      let now = 0;
+      const subject = new FoldReads({
+        events: async (_id, options) => {
+          expect(options.validateOnly).toBe(true);
+          return ok({
+            v: 1,
+            spendFromOffset: 0,
+            file: 'f',
+            from: 100,
+            end: 100,
+            size: 150,
+            checkpoint: 'observed',
+            events: [],
+          });
+        },
+        store: {
+          read: async () => stored,
+          write: async (_id, fold) => {
+            stored = structuredClone(fold);
+          },
+        },
+        nowMs: () => now,
+        yieldToLoop: async () => undefined,
+        pageBytes: 100,
+      });
+      const read = (bytes: number) =>
+        subject.read('invented' as FerretId, CATALOG, false, { bytes, deadline: Number.MAX_SAFE_INTEGER });
+      if (reason === 'stalled backoff') {
+        // A first exhausted read stalls the ferret; the next one inside the minute is the backoff read.
+        await read(0);
+        stored = structuredClone(warm);
+        now += 1;
+      }
+      // Act
+      await read(reason === 'exhausted budget' ? 0 : 1_000);
+      // Assert: the offset and totals are the parsed ones; only the observed revision moved.
+      expect(stored).toMatchObject({ offset: 100, checkpoint: 'observed', size: 150, file: 'f' });
+      expect(stored?.totals.calls).toBe(2);
+    });
+  }
+});
