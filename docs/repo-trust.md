@@ -217,6 +217,7 @@ surfaces above. The in-tree engines' instruction/skill text remains outside the 
 
 Kiro ACP trusts its workspace by default, so Ferretry applies this approval before launching it. A default runtime with
 `trustWorkspace: false` keeps the pane; an explicitly requested protocol can use ACP, behind the same required launch gate.
+The MCP panel's Kiro warning says the same thing: Kiro's workspace MCP servers start only after the owner approves these repository files, on the pane route and the ACP route alike.
 If MCP is disabled (including Simple mode), Kiro refuses in preflight before replacing a live runner; leave Simple mode and enable MCP before trying again. The MCP gate owns its own harness-to-files table; it does not widen core's recorded transcript families. A harness without
 an entry in that table passes through without repository-file reads; see the per-harness gaps above.
 
