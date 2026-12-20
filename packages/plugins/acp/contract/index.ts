@@ -418,7 +418,7 @@ export interface AcpApi {
    * Resolves when nothing more will be written to `file` (a path `recordFile` named) for this ferret: the agent that had it open
    * has ended and every record it asked for is in the file. Immediately for a file no agent is writing. The caller bounds the wait.
    */
-  settled(ferret: string, file: string): Promise<void>;
+  written(ferret: string, file: string): Promise<void>;
   /** The ferret's transcript records, oldest first, newest `limit` of them: for a harness to build its `TranscriptReader` from. */
   records(ferret: string, limit: number): Promise<readonly AcpRecord[]>;
   /**
@@ -455,7 +455,7 @@ export async function acpTailFile(
   const file = await acp?.recordFile(ferret);
   return acp === undefined || file === undefined
     ? undefined
-    : { file, format, settled: async () => await acp.settled(ferret, file).catch(() => undefined) };
+    : { file, format, settled: async () => await acp.written(ferret, file).catch(() => undefined) };
 }
 export * from './transcript-reader.ts';
 export * from './harness-entry.ts';

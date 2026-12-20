@@ -3,7 +3,7 @@ import type { RunnerHandle } from '@ferretry/core-ferrets/contract';
 import { ACP_TRANSCRIPTS } from '../../contract/index.ts';
 import { FERRET, until, type World, world } from '../support/world.ts';
 
-/** `AcpApi.settled`: the runner says when nothing more will be written to a record file, the late final reply included. */
+/** `AcpApi.written`: the runner says when nothing more will be written to a record file, the late final reply included. */
 const worlds: World[] = [];
 const handles: [World, RunnerHandle][] = [];
 afterEach(async () => {
@@ -38,7 +38,7 @@ describe('a ferret whose conversation log cannot be written', () => {
     await until(async () => (await w.runner.look(started.value.handle))?.status === undefined);
     const name = w.transcripts.nameOf(FERRET, 'sess-1');
     await w.transcripts.settled(name);
-    const records = (await w.state.records(ACP_TRANSCRIPTS, name)).records as { kind: string; text?: string }[];
+    const records = [...(await w.state.records(ACP_TRANSCRIPTS, name)).records] as { kind: string; text?: string }[];
     expect(records.map(record => record.kind)).toEqual(['user', 'turn', 'assistant', 'turn']);
     expect(records.some(record => record.kind === 'gap')).toBe(false);
   });
@@ -61,7 +61,7 @@ describe('when a record file has been written to its end', () => {
     await w.runner.deliver(started.value.handle, { text: 'go' });
     await until(async () => !(await w.runner.alive(started.value.handle)));
 
-    await w.runner.settled(FERRET, file);
+    await w.runner.written(FERRET, file);
 
     const records = await w.state.records(ACP_TRANSCRIPTS, w.transcripts.nameOf(FERRET, 'sess-1'));
     expect(records.records.some(record => (record as { text?: string }).text === 'last words')).toBe(true);
@@ -90,7 +90,7 @@ describe('when a record file has been written to its end', () => {
   test('a file nothing is writing to is settled at once, and a file of a running agent waits for it to end', async () => {
     const w = await world();
     worlds.push(w);
-    expect(await Promise.race([w.runner.settled(FERRET, '/state/acp/none'), Bun.sleep(500).then(() => 'late')])).toBe(
+    expect(await Promise.race([w.runner.written(FERRET, '/state/acp/none'), Bun.sleep(500).then(() => 'late')])).toBe(
       undefined,
     );
     const started = await w.runner.start(await w.spec({ prompts: [[]] }));
@@ -98,7 +98,7 @@ describe('when a record file has been written to its end', () => {
     handles.push([w, started.value.handle]);
     const file = w.state.pathOf(ACP_TRANSCRIPTS, w.transcripts.nameOf(FERRET, 'sess-1'));
     let done = false;
-    void w.runner.settled(FERRET, file).then(() => (done = true));
+    void w.runner.written(FERRET, file).then(() => (done = true));
     await Bun.sleep(100);
     expect(done).toBe(false);
     await w.runner.stop(started.value.handle, 'now');

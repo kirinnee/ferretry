@@ -37,6 +37,9 @@ const chunk = (
   update: { sessionUpdate: kind, content: { type: 'text', text } } as SessionUpdate,
 });
 
+/** An update the agent numbered (`_meta` seq). */
+const numbered = (text: string, seq: number): SessionEvent => ({ ...(chunk(text) as object), seq }) as SessionEvent;
+
 describe('the live readout when the conversation log cannot be written', () => {
   test('the status says so, ahead of the tool, and the look changes', () => {
     const view = { ...FRESH_VIEW, tool: 'Read soil' };
@@ -53,8 +56,8 @@ describe('the session fold', () => {
     const big = `${'a'.repeat(MAX_RECORD_TEXT - 1)}😀${'b'.repeat(MAX_RECORD_TEXT + 7)}`;
     const { records } = fold([
       { t: 'prompt-sent', at: AT, text: 'q' },
-      { ...chunk(big.slice(0, 300_000)), seq: 4 },
-      { ...chunk(big.slice(300_000)), seq: 5 },
+      numbered(big.slice(0, 300_000), 4),
+      numbered(big.slice(300_000), 5),
       { t: 'prompt-ended', at: AT, stopReason: 'end_turn' },
     ]);
     const pieces = records.filter(record => record.kind === 'assistant');
@@ -64,7 +67,12 @@ describe('the session fold', () => {
     expect(pieces.map(piece => (piece as { text: string }).text).join('')).toBe(big);
     // The agent's own number belongs to the LAST piece alone: a piece never shares an id with another.
     expect(pieces.map(piece => piece.seq)).toEqual([...pieces.slice(1).map(() => undefined), 5]);
-    expect(records.map(record => record.kind)).toEqual(['user', 'turn', ...pieces.map(() => 'assistant'), 'turn']);
+    expect(records.map(record => record.kind)).toEqual([
+      'user',
+      'turn',
+      ...pieces.map(() => 'assistant' as const),
+      'turn',
+    ]);
   });
 
   test('chunks of one message are one record, written when the message ends, and a thought is its own', () => {

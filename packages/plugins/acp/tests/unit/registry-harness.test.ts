@@ -34,7 +34,7 @@ function fixture(overrides: Partial<AcpHarnessDeps> = {}, input = entry) {
       return 'handed';
     },
     draft: () => ({ id: 'draft-1', text: 'writing' }),
-    settled: async () => undefined,
+    written: async () => undefined,
     recordFile: async (ferret: string) => `/state/acp/transcripts/${ferret}.0123456789abcdef.jsonl`,
   } as unknown as AcpApi;
   const deps: AcpHarnessDeps = {

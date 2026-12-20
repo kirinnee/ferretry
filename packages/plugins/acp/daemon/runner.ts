@@ -689,7 +689,7 @@ export class AcpRunner implements Runner, AcpApi {
    * Resolves when nothing more will be written to the record file `file` for this ferret: the agent that has it open has ended and
    * its write queue is empty (or no agent has it open). The caller bounds the wait.
    */
-  async settled(ferret: string, file: string): Promise<void> {
+  async written(ferret: string, file: string): Promise<void> {
     const mine = [...this.#owned, ...this.#finishing].filter(
       live =>
         live.ferret === ferret &&

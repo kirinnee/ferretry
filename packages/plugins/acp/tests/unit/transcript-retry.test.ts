@@ -75,7 +75,7 @@ describe('a record the runner cannot write is held and tried again, never lost w
       append: async (file: unknown, entry: AcpRecord) => {
         calls += 1;
         if ((entry as { text?: string }).text === 'poison') throw new Error('schema');
-        return await (state.append as (...args: unknown[]) => Promise<void>)(file, entry);
+        return await (state.append as unknown as (...args: unknown[]) => Promise<void>)(file, entry);
       },
     } as unknown as StatePort;
     const files = new TranscriptFiles(poisoned, plain, { delaysMs: [1], maxTries: 3 });
