@@ -1961,7 +1961,7 @@ answers a SANITIZED reply, so the plugin never holds it.
 
 ## The one exception: a running ferret gets its own renewed MCP token
 
-"No route returns a secret value" has **exactly two** exceptions, each a running ferret getting back its OWN renewed token, and each narrow in four ways at once. The first is MCP's:
+"No route returns a secret value" has **exactly two** exceptions, each a running ferret getting back its OWN renewed token, and each narrow in four ways at once (a third, of another kind, is a bus command and not a route: [below](#the-third-exception-a-different-shape-the-daemon-hands-a-servers-token-to-its-wrapper-in-this-machines-tail-host)). The first is MCP's:
 `POST /v1/ferrets/:ferretId/mcp/token` (MCP, [mcp-oauth.md](mcp-oauth.md#a-ferret-that-outlives-its-token)) hands a RUNNING
 Claude ferret the renewed access token of an MCP server its own launch already holds, so Claude's `headersHelper`
 (`fy mcp token <VARIABLE>`) can keep a ferret that outlives a twelve-hour token working.
@@ -2013,6 +2013,30 @@ document. What it does NOT protect against is the same GAP: an agent can read it
 hour and is good only for plan usage on `api.openai.com/v1`. Tests:
 `packages/plugins/chatgpt-signin/tests/unit/routes-and-kind.test.ts` and
 `packages/core/kernel/tests/integration/host/reveal-minted.test.ts`.
+
+### The third exception, a different shape: the daemon hands a server's token to its wrapper in this machine's Tail host
+
+An MCP server that needs OAuth is reached through a **wrapper** that holds the server's token in memory and adds it to every call
+([mcp-oauth.md](mcp-oauth.md)). The wrapper runs in the **Tail host** (FT-22), so the daemon's `token` command crosses the process bus
+to it: the one place a secret value travels on the bus, which otherwise carries none (bus rule 8). It is not a route and returns
+nothing to a caller; it is narrow in these ways at once:
+
+- **Only this machine's own Tail host.** A token goes only to the host the daemon itself launched (same user, same machine). A host
+  that runs on ANOTHER machine, linked to this daemon, is refused in words BEFORE anything is sent (the daemon's launcher refuses at
+  start and again where the token would leave), until the OWNER says yes; and a host that runs linked refuses `mcp.wrapper.send` of a
+  token itself. Two locks, each on its own side.
+- **Only the daemon, only the MCP plugin.** The host's `mcp.wrapper.*` methods answer the daemon of that host asking as the `mcp`
+  plugin, nobody else. The plugin reaches the host through a peer confined to names that start `mcp.` (`tail.joins`), so it cannot call
+  anything of the tails'.
+- **In memory only, for as long as its wrapper runs.** The token sits in the host's bounded queue until it is written to the wrapper's
+  stdin, and is dropped when the wrapper is killed, exits or the host stops. Never in an argument, an environment, a log, an error, an
+  event, a crash report or any saved form: an invented token is proved absent from every answer, event and line (unit tests below).
+- **A wrapper ends with its host.** Its stdin closes with the host's, and it leaves when stdin closes, however the host ended.
+
+What this does NOT protect against: a process of the same user on this machine that can read the Tail host's or the wrapper's memory
+(`/proc/<pid>/mem`, a debugger) holds the token while it lives, as it could hold the daemon's. Tests:
+`packages/plugins/mcp/tests/unit/tail-wrapper-host.test.ts`, `packages/plugins/mcp/tests/unit/tail-link-wrapper.test.ts` and
+`packages/plugins/mcp/tests/integration/tail-wrapper-child.test.ts`.
 
 ## Device-held speed-up keys
 

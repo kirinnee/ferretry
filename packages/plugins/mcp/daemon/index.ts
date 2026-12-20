@@ -56,6 +56,7 @@ import { accountsOf, componentsOf, layeredMcp } from './lib/inventory/runtime-wi
 import { mcpCatalogRuntime } from './lib/catalog-runtime.ts';
 import { McpLaunchParts } from './lib/launch-parts.ts';
 import { McpWrappers } from './lib/wrapper/directory.ts';
+import { chosenWrapperLauncher } from './adapters/link-launcher.ts';
 import { MCP_WRAPPER_URL, SpawnWrapperLauncher, wrapperCommand } from './adapters/wrapper-process.ts';
 import { FerretMcpTokens } from './features/token/service.ts';
 import { tokenRoutes } from './features/token/routes.ts';
@@ -227,8 +228,15 @@ export default implementDaemon(manifest, {
     // ── the wrappers: one child process per signed-in remote server, holding its token ──────────────────────────────
     // The daemon is the source of truth: a wrapper is handed the token the Vault holds (read back through the one getter
     // this plugin has, for a secret it minted) over its control channel, and asks here to renew it.
+    // Each start runs in this machine's Tail host while it is up and in the daemon otherwise (FT-22).
+    const tailHost = chosenWrapperLauncher({
+      hosted: kernel.hosted,
+      nowMs: () => kernel.clock.nowMs(),
+      say: line => kernel.log.warn(line),
+      fallback: new SpawnWrapperLauncher(kernel.spawn, wrapperCommand(process.execPath)),
+    });
     const wrappers = new McpWrappers({
-      launcher: new SpawnWrapperLauncher(kernel.spawn, wrapperCommand(process.execPath)),
+      launcher: tailHost.launcher,
       clock: {
         nowMs: () => kernel.clock.nowMs(),
         after: (delayMs, fn) => kernel.clock.after(milliseconds(delayMs), fn),
@@ -251,7 +259,10 @@ export default implementDaemon(manifest, {
       }),
     });
     wrappersOf = wrappers;
-    kernel.lifecycle.onStop(() => wrappers.stopAll());
+    kernel.lifecycle.onStop(() => {
+      wrappers.stopAll();
+      tailHost.close();
+    });
     const withWrapper = (connection: McpOAuthConnection): McpOAuthConnection => {
       const wrapper = wrappers.status(connection.component);
       return wrapper === undefined ? connection : { ...connection, wrapper };
