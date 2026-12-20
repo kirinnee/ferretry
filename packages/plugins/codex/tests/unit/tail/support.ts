@@ -18,10 +18,21 @@ export const translator = createCodexTranslator();
 
 export const read = (
   bytes: Uint8Array,
-  options: { readonly from?: number; readonly file?: string; readonly cursor?: string } = {},
+  options: {
+    readonly from?: number;
+    readonly file?: string;
+    readonly cursor?: string;
+    readonly identity?: string;
+  } = {},
 ): TranslatorOutput =>
   translator.translate({
-    input: { source: 'transcript', bytes, from: options.from ?? 0, file: options.file ?? '/demo/rollout-a.jsonl' },
+    input: {
+      source: 'transcript',
+      bytes,
+      from: options.from ?? 0,
+      file: options.file ?? '/demo/rollout-a.jsonl',
+      ...(options.identity === undefined ? {} : { identity: options.identity }),
+    },
     cursor: options.cursor,
   });
 

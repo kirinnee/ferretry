@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import type { TurnContext } from './entry.ts';
 
@@ -29,7 +30,7 @@ export const usableTurnId = (value: unknown): string | undefined =>
 const count = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
 const cursorSchema = z.strictObject({
   v: z.literal(1),
-  f: z.string().regex(/^[0-9a-f]{8}$/u),
+  f: z.string().regex(/^[0-9a-f]{16}$/u),
   o: count,
   k: count,
   t: z.string().regex(TURN_ID).nullable(),
@@ -44,13 +45,9 @@ const cursorSchema = z.strictObject({
     .optional(),
 });
 
-/** Eight hex characters of FNV-1a over the name: enough to tell two files of one ferret apart, and never the name itself. */
+/** An opaque rollout identity, never the file name itself. */
 export function fileFingerprint(file: string): string {
-  let hash = 0x811c9dc5;
-  for (let index = 0; index < file.length; index += 1) {
-    hash = Math.imul(hash ^ file.charCodeAt(index), 0x01000193) >>> 0;
-  }
-  return hash.toString(16).padStart(8, '0');
+  return createHash('sha256').update(file).digest('hex').slice(0, 16);
 }
 
 export const encodeCursor = (cursor: RolloutCursor): string =>
