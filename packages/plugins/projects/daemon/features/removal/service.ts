@@ -12,6 +12,8 @@ import {
   type RemovalWorktree,
   type RemoveProjectAnswer,
   type RemoveProjectRequest,
+  projectCommonDirectories,
+  repoCommonDirectories,
 } from '../../../contract/index.ts';
 import type { ProjectRegistry } from '../../lib/registry.ts';
 
@@ -46,14 +48,13 @@ const resolved = (value: string): string => path.resolve(value);
 function repositories(
   project: ProjectInfo,
 ): readonly { readonly repo: string; readonly folder: string; readonly commonDirectory: string }[] {
-  const found = (project.repos ?? []).map(repo => ({
-    repo: repo.path,
-    folder: path.join(project.path, repo.path),
-    commonDirectory:
-      repo.path === '.' && project.git !== undefined
-        ? project.git.commonDirectory
-        : path.join(project.path, repo.path, '.git'),
-  }));
+  // One entry per git directory a row really has (every clone and linked work tree it records), so a checkout of ANY of them is the row's.
+  const found = (project.repos ?? []).flatMap(repo =>
+    [
+      ...(repo.path === '.' && project.git !== undefined ? [project.git.commonDirectory] : []),
+      ...repoCommonDirectories(project.path, repo),
+    ].map(commonDirectory => ({ repo: repo.path, folder: path.join(project.path, repo.path), commonDirectory })),
+  );
   if (project.git !== undefined && !found.some(repo => repo.repo === '.'))
     found.unshift({ repo: '.', folder: project.path, commonDirectory: project.git.commonDirectory });
   return found;
@@ -224,11 +225,7 @@ export class ProjectRemoval {
     const sharedWithAnother = (repo: { folder: string; commonDirectory: string }): boolean =>
       others.some(
         other =>
-          isInside(repo.folder, other.path) ||
-          (other.git !== undefined && resolved(other.git.commonDirectory) === resolved(repo.commonDirectory)) ||
-          (other.repos ?? []).some(
-            theirs => resolved(path.join(other.path, theirs.path, '.git')) === resolved(repo.commonDirectory),
-          ),
+          isInside(repo.folder, other.path) || projectCommonDirectories(other).has(resolved(repo.commonDirectory)),
       );
     const ownRepos = repositories(project);
     const own = new Map(ownRepos.map(repo => [resolved(repo.commonDirectory), repo.repo] as const));

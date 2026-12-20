@@ -5,5 +5,5 @@ import type { CommandRegistry } from './registry.ts';
 export type { PluginGraph };
 
 export function buildPluginGraph(registry: CommandRegistry): PluginGraph {
-  return buildGraph(registry.plugins.map(plugin => ({ ...plugin.manifest, id: plugin.id })));
+  return buildGraph(registry.plugins.map(plugin => ({ ...plugin.facts, id: plugin.id })));
 }

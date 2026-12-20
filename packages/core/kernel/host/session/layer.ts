@@ -1063,7 +1063,7 @@ class SealedSession implements CarrierLink {
     const paired = redeemed !== undefined && redeemed.outcome === 'paired';
     // The name is kept only once the code was accepted, so the answer and the passkey made next already carry it.
     const response = paired
-      ? await answerWithMachineName(redeemed.fields.response, request.machineName, this.deps.nameMachine)
+      ? await answerWithMachineName(redeemed.fields, request.machineName, this.deps.nameMachine)
       : undefined;
     if (!this.#live()) return;
     this.#queue(paired ? { t: 'paired', protocol: SESSION_PROTOCOL_ID, response } : refused);
