@@ -250,7 +250,7 @@ describe('the browser host on a worker machine', () => {
     await host?.ended;
   });
 
-  test('a worker still running is ended before another starts, and a memory it cannot read makes the next one fail closed', async () => {
+  test('a worker still running is ended before another starts, and one handed a memory it cannot read refuses to start', async () => {
     const w = world();
     const host = await startHost(w.ports, go());
     host?.toWorker('{"id":0,"method":"reattach","params":{"memory":"nonsense"}}\n');
@@ -258,7 +258,10 @@ describe('the browser host on a worker machine', () => {
 
     expect(w.workers[0]?.child.signals).toEqual(['SIGKILL']);
     expect(w.said).toEqual([]);
-    expect(readWorkerMemory(w.workers[1]?.env.FY_BROWSER_WORKER_MEMORY)).toMatchObject({ pages: {}, secrets: true });
+    // It is told that there was one before it, so it can neither number its pages from the start nor show what that one hid.
+    const handed = w.workers[1]?.env.FY_BROWSER_WORKER_MEMORY;
+    expect(handed).toBeDefined();
+    expect(() => readWorkerMemory(handed)).toThrow('could not be read');
     host?.stop();
     await host?.ended;
   });

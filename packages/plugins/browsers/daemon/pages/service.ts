@@ -1095,8 +1095,10 @@ export class BrowserSessionService implements BrowserSubsystem {
           'capacity',
           `this machine's browser already has ${String(BROWSER_MAX_MACHINE_PAGES)} pages open; close one before opening another`,
         );
-      const opened = await run.driver.newPage({
-        ...(options.url === undefined ? {} : { url: options.url }),
+      // Two steps, so a worker that dies at any point leaves no tab that counts as a person's: the tab is made BLANK, its owner
+      // is written down, and only then does it go anywhere. One made and never told of is still blank (`observe`).
+      run.unplacedOpen = true;
+      const blank = await run.driver.newPage({
         // A secure ferret's pages share ONE throwaway context, kept until its last page closes; an explicit incognito page
         // of an ordinary ferret still gets its own, closed with its last page.
         ...(this.secure.has(sessionId)
@@ -1105,12 +1107,32 @@ export class BrowserSessionService implements BrowserSubsystem {
             ? { incognito: true }
             : {}),
       });
-      run.owners.set(opened.actedPageId, sessionId);
-      this.observe(run, pageOf(opened));
+      run.owners.set(blank.actedPageId, sessionId);
+      run.unplacedOpen = false;
+      this.observe(run, pageOf(blank));
+      const opened = options.url === undefined ? blank : await this.firstVisit(run, sessionId, blank, options.url);
       if (!run.viewed.has(sessionId)) run.viewed.set(sessionId, opened.actedPageId);
       this.touch(run);
       return opened;
     });
+  }
+
+  /** Sends a page just opened to its address. One that does not get there is closed: nobody is given it. */
+  private async firstVisit(
+    run: Running,
+    sessionId: string,
+    { actedPageId }: BrowserPageActionSnapshot,
+    url: string,
+  ): Promise<BrowserPageActionSnapshot> {
+    try {
+      const arrived = withoutDialog(await run.driver.navigate(actedPageId, url));
+      this.observe(run, pageOf(arrived));
+      return arrived;
+    } catch (error) {
+      // With its worker dead it cannot be closed here: it stays this ferret's, so it goes with the browser.
+      await this.closeIn(run, sessionId, actedPageId).catch(() => undefined);
+      throw error;
+    }
   }
 
   private async closeIn(run: Running, sessionId: string, pageId: string): Promise<void> {
@@ -1170,6 +1192,10 @@ export class BrowserSessionService implements BrowserSubsystem {
   private observe(run: Running, next: BrowserPageSnapshot, before?: number): void {
     if (run.closed) return;
     next = { ...next, pages: next.pages.filter(page => !run.closedPages.has(page.id)) };
+    if (run.unplacedOpen === true)
+      for (const page of next.pages)
+        if (page.url === 'about:blank' && page.openerId === undefined && !run.seen.has(page.id))
+          run.startup.set(page.id, page.url);
     const gone = run.seen.record(next.pages, before);
     for (const page of next.pages) if (!run.lifetimes.has(page.id)) run.lifetimes.set(page.id, new PageLifetime());
     // Who owned each is read before any of them is forgotten: a popup is its opener's, and the opener may be gone too.

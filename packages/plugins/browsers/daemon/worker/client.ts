@@ -318,7 +318,7 @@ export class BrowserWorkerClient implements BrowserAutomation {
   private readonly hosted: boolean;
   private readonly readyTimeoutMs: number;
   private readonly lostListeners = new Set<() => void>();
-  /** The host's worker died and no other has answered yet: nothing can be asked of the browser. */
+  /** The newest worker of the host died, or never answered: nothing can be asked of the browser. Each one's `ready` clears it. */
   private lost = false;
   private readonly ledger: WorkerMemoryLedger;
 
@@ -348,7 +348,7 @@ export class BrowserWorkerClient implements BrowserAutomation {
     this.closedListeners.add(listener);
   }
 
-  /** What a worker that takes over this one's Chrome must be told. */
+  /** What the ONE worker about to take over this one's Chrome must be told: each call is another worker's. */
   memory(): WorkerMemory {
     return this.ledger.forNext();
   }
@@ -377,7 +377,8 @@ export class BrowserWorkerClient implements BrowserAutomation {
         () => new BrowserTransportError('launch_failed', 'browser worker did not become ready', 503),
         this.clock,
       );
-      this.lost = false;
+      // It can have died already, in the very chunk that said it was ready.
+      if (this.lost) throw new BrowserTransportError('launch_failed', 'browser worker exited during launch', 503);
     } finally {
       if (this.readyState === 'pending') this.readyState = 'failed';
     }
@@ -517,13 +518,8 @@ export class BrowserWorkerClient implements BrowserAutomation {
     return unwrap(normalizeWorkerSnapshot(await this.request('location', pageId === undefined ? {} : { pageId })));
   }
 
-  newPage(options: {
-    readonly url?: string;
-    readonly incognito?: boolean;
-    readonly secureContext?: string;
-  }): Promise<BrowserPageActed> {
+  newPage(options: { readonly incognito?: boolean; readonly secureContext?: string }): Promise<BrowserPageActed> {
     return this.action('newPage', {
-      ...(options.url === undefined ? {} : { url: options.url }),
       ...(options.incognito === true ? { incognito: true } : {}),
       ...(options.secureContext === undefined ? {} : { secureContext: options.secureContext }),
     });
@@ -781,6 +777,7 @@ export class BrowserWorkerClient implements BrowserAutomation {
       case 'ready':
         if (this.readyState !== 'pending') return;
         this.readyState = 'ready';
+        this.lost = false;
         this.ready.resolve();
         return;
       case 'fatal':
@@ -797,19 +794,14 @@ export class BrowserWorkerClient implements BrowserAutomation {
         return;
       }
       case 'page-target':
-        this.ledger.page(event.targetId, event.pageId, event.serial);
+        this.ledger.page(event.targetId, event.pageId);
         return;
       case 'secret-held':
         this.ledger.secret();
         return;
       case 'worker-lost':
         if (!this.hosted || this.closing) return;
-        if (this.readyState !== 'pending') this.loseHosted();
-        else {
-          // The one that was just started: no answer is coming.
-          this.readyState = 'failed';
-          this.ready.reject(new BrowserTransportError('launch_failed', 'browser worker exited during launch', 503));
-        }
+        this.loseHosted();
         return;
       case 'page-closed':
         this.ledger.closed(event.pageId);
@@ -904,7 +896,7 @@ export class BrowserWorkerClient implements BrowserAutomation {
    */
   private failProtocol(): void {
     if (this.closed) return;
-    const launching = this.readyState === 'pending';
+    const launching = this.readyState === 'pending' && !this.lost;
     const error = new BrowserTransportError(
       launching ? 'launch_failed' : 'upstream_failed',
       'browser worker emitted an oversized protocol record',
@@ -932,6 +924,12 @@ export class BrowserWorkerClient implements BrowserAutomation {
 
   /** The host kept Chrome: what waited on the dead worker fails, and whoever drives this browser decides what becomes of it. */
   private loseHosted(): void {
+    if (this.readyState === 'pending') {
+      // The one that was just started: no answer is coming.
+      this.readyState = 'failed';
+      this.ready.reject(new BrowserTransportError('launch_failed', 'browser worker exited during launch', 503));
+      return;
+    }
     if (this.lost) return;
     this.lost = true;
     this.disposeCasts();

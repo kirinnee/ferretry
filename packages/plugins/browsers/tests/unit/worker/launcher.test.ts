@@ -12,6 +12,7 @@ import {
   PIPE_TRANSPORT_REFUSAL,
   type SessionBrowserModeOptions,
 } from '../../../daemon/worker/launcher.ts';
+import { PAGE_SERIAL_BLOCK } from '../../../daemon/worker/memory.ts';
 import { workerCommand } from '../../../daemon/worker/program.ts';
 import type { AuditDraft } from '@ferretry/core-gate/contract';
 import type { RemoteOpenOptions } from '@ferretry/plugin-remotes/contract';
@@ -218,8 +219,8 @@ describe('the agent browser launcher, with the worker as a process of its own', 
     const browser = await w.launcher.launch(VIEWPORT);
     const closed: string[] = [];
     browser.onPageClosed?.(page => void closed.push(page));
-    w.workers[0]?.say('{"type":"page-target","pageId":"pg-1","targetId":"T1","serial":4}');
-    w.workers[0]?.say('{"type":"page-target","pageId":"pg-2","targetId":"T2","serial":4}');
+    w.workers[0]?.say('{"type":"page-target","pageId":"pg-1","targetId":"T1"}');
+    w.workers[0]?.say('{"type":"page-target","pageId":"pg-2","targetId":"T2"}');
     w.workers[0]?.say('{"type":"page-closed","pageId":"pg-2"}');
     await Bun.sleep(0);
     void browser
@@ -233,7 +234,7 @@ describe('the agent browser launcher, with the worker as a process of its own', 
     expect(w.workerStarts).toHaveLength(2);
     expect(w.workerStarts[1]?.args).toEqual(w.workerStarts[0]?.args ?? []);
     const memory = w.workerStarts[1]?.env.FY_BROWSER_WORKER_MEMORY ?? '';
-    expect(JSON.parse(memory)).toEqual({ pages: { T1: 'pg-1' }, serial: 1_004, secrets: true });
+    expect(JSON.parse(memory)).toEqual({ pages: { T1: 'pg-1' }, serial: PAGE_SERIAL_BLOCK, secrets: true });
     expect(memory).not.toContain('hunter2');
     expect(w.workerStarts[0]?.env).not.toHaveProperty('FY_BROWSER_WORKER_MEMORY');
     expect(w.chrome.signals).toEqual([]);
@@ -248,6 +249,20 @@ describe('the agent browser launcher, with the worker as a process of its own', 
     await Bun.sleep(0);
     expect(closed).toEqual(['pg-2', 'pg-1']);
     expect(told).toBe(1);
+    await browser.close();
+  });
+
+  test('no two workers over one Chrome are given the same page ids, one that never started included', async () => {
+    const w = world();
+    const browser = await w.launcher.launch(VIEWPORT);
+    const serials = (): number[] =>
+      w.workerStarts.slice(1).map(({ env }) => JSON.parse(env.FY_BROWSER_WORKER_MEMORY ?? '{}').serial as number);
+    for (let worker = 0; worker < 3; worker += 1) {
+      w.workers[worker]?.exit(1);
+      await Bun.sleep(0);
+      await browser.reattach?.();
+    }
+    expect(serials()).toEqual([1, 2, 3].map(block => block * PAGE_SERIAL_BLOCK));
     await browser.close();
   });
 

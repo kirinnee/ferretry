@@ -64,7 +64,7 @@ describe('a browser on a worker machine', () => {
       mode: 'headless',
     });
 
-    const page = await browser.newPage({ url: 'https://example.test/' });
+    const page = await browser.newPage({});
     expect(page.actedPageId).toBe('p1');
     const picture = await browser.screenshot('p1');
     expect(picture.screenshotBase64).toBe('AAAA');
@@ -78,13 +78,14 @@ describe('a browser on a worker machine', () => {
   test('the far worker dying ends nothing here: its owner is told, and the same browser goes on once the machine has another', async () => {
     const asked: string[] = [];
     const encoder = new TextEncoder();
-    let say: (record: unknown) => void = () => undefined;
+    let say: (...records: readonly unknown[]) => void = () => undefined;
     let settle: (end: { code: number; sentence: string }) => void = () => undefined;
     let closes = 0;
     const process: RemoteProcess = {
       output: new ReadableStream<Uint8Array>({
         start: controller => {
-          say = record => controller.enqueue(encoder.encode(`${JSON.stringify(record)}\n`));
+          say = (...records) =>
+            controller.enqueue(encoder.encode(records.map(record => `${JSON.stringify(record)}\n`).join('')));
           say({ type: 'ready' });
         },
       }),
@@ -116,7 +117,7 @@ describe('a browser on a worker machine', () => {
     browser.onWorkerLost?.(() => {
       lost += 1;
     });
-    say({ type: 'page-target', pageId: 'work-pg-1', targetId: 'T1', serial: 1 });
+    say({ type: 'page-target', pageId: 'work-pg-1', targetId: 'T1' });
     const waiting = browser.read('work-pg-1').catch((error: unknown) => String(error));
     say({ type: 'worker-lost' });
 
@@ -129,6 +130,15 @@ describe('a browser on a worker machine', () => {
     const failed = browser.reattach?.().catch((error: unknown) => String(error));
     say({ type: 'worker-lost' });
     expect(await failed).toContain('exited during launch');
+    // One that says it is ready and dies, both in one chunk, is a loss of its own: the attempt fails, its owner is told, and
+    // nothing is sent to a host that has no worker.
+    const brief = browser.reattach?.().catch((error: unknown) => String(error));
+    say({ type: 'ready' }, { type: 'worker-lost' });
+    expect(await brief).toContain('exited during launch');
+    expect(lost).toBe(2);
+    const before = asked.length;
+    expect(await browser.location().catch((error: unknown) => String(error))).toContain('browser worker is closed');
+    expect(asked).toHaveLength(before);
     const attached = browser.reattach?.();
     say({ type: 'ready' });
     await attached;

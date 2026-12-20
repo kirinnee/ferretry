@@ -256,7 +256,7 @@ describe('browser worker client — requests', () => {
       await client.back('p1'),
       await client.forward('p1'),
       await client.reload('p1'),
-      await client.newPage({ url: 'https://example.test/tab', incognito: true }),
+      await client.newPage({ incognito: true }),
       await client.newPage({}),
       await client.closePage('p3'),
       await client.resize('p1', VIEWPORT),
@@ -287,7 +287,7 @@ describe('browser worker client — requests', () => {
       text: 'hello',
     });
     should(reportedParams(calls[3]?.url ?? '')).deepEqual({ pageId: 'p1' });
-    should(reportedParams(calls[6]?.url ?? '')).deepEqual({ url: 'https://example.test/tab', incognito: true });
+    should(reportedParams(calls[6]?.url ?? '')).deepEqual({ incognito: true });
     should(reportedParams(calls[7]?.url ?? '')).deepEqual({});
     should(reportedParams(calls[8]?.url ?? '')).deepEqual({ pageId: 'p3' });
     should(reportedParams(calls[9]?.url ?? '')).deepEqual({ pageId: 'p1', width: 800, height: 600 });

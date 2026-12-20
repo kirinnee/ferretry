@@ -207,6 +207,98 @@ describe('a browser whose worker died', () => {
     should(made.count('close')).equal(1);
   });
 
+  it('gives a tab whose open died half way to the ferret that asked, so the browser is reclaimed (J-0130)', async () => {
+    const made = world();
+    await made.service.openPage('s1', 'app');
+    const arriving = Promise.withResolvers<never>();
+    const left = Promise.withResolvers<void>();
+    const { navigate } = made.tabs.automation;
+    made.tabs.automation.navigate = async (page, url) => {
+      await navigate(page, url);
+      left.resolve();
+      return await arriving.promise;
+    };
+    const opening = made.service.openPage('s2', 'slow', { url: 'https://slow.test/' }).catch((error: unknown) => error);
+    await left.promise;
+
+    // Whose it is was written down before it went anywhere.
+    const slow = made.tabs.pages.at(-1)?.id ?? '';
+    should(made.service.ownsId('s2', slow)).be.true();
+    // The tab cannot be closed by a worker that is dead.
+    made.tabs.automation.closePage = async () => await Promise.reject(new Error('browser worker is closed'));
+    made.tabs.loseWorker();
+    arriving.reject(new Error('browser worker exited'));
+    should((await opening) as Error).match({ message: 'browser worker exited' });
+    await settled();
+    await made.idle();
+
+    should(made.count('close')).equal(1);
+    should(made.service.overview()).match({ state: 'stopped' });
+  });
+
+  for (const [what, stray, closes] of [
+    ['a blank tab an open made and never told of keeps nothing', { url: 'about:blank' }, 1],
+    ['a tab nobody knows that shows something is somebody’s, though an open died too', { url: 'https://who.test/' }, 0],
+    ['a blank popup of a page nobody owns is somebody’s too', { url: 'about:blank', openerId: 'unknown' }, 0],
+  ] as const)
+    it(`${what}`, async () => {
+      const made = world();
+      await made.service.openPage('s1', 'app');
+      made.tabs.automation.newPage = async () => {
+        made.tabs.pages.push({ id: 'stray', title: '', ...stray });
+        made.tabs.loseWorker();
+        throw new Error('browser worker exited');
+      };
+      should(await made.service.openPage('s1', 'late').catch((error: unknown) => (error as Error).message)).equal(
+        'browser worker exited',
+      );
+      await settled();
+      await made.idle();
+
+      should(made.count('close')).equal(closes);
+    });
+
+  it('a blank tab counts again once it goes somewhere', async () => {
+    const made = world();
+    const { newPage } = made.tabs.automation;
+    await made.service.openPage('s1', 'app');
+    made.tabs.automation.newPage = async () => {
+      made.tabs.pages.push({ id: 'stray', title: '', url: 'about:blank' });
+      throw new Error('browser newPage timed out');
+    };
+    await made.service.openPage('s1', 'late').catch(() => undefined);
+    made.tabs.automation.newPage = newPage;
+    await made.service.status('s1');
+    made.tabs.pages = made.tabs.pages.map(page => (page.id === 'stray' ? { ...page, url: 'https://who.test/' } : page));
+    await made.idle();
+    should(made.count('close')).equal(0);
+  });
+
+  for (const person of [false, true])
+    it(`a worker that dies as it says it is ready drives nothing, and the browser ${person ? 'a person used stays' : 'only ferrets used goes'}`, async () => {
+      const made = world();
+      await made.service.openPage('s1', 'app', { person });
+      await made.service.status('s1');
+      made.tabs.automation.reattach = async () => {
+        made.tabs.calls.push('reattach');
+        // Told before the start itself is answered: both were in one chunk.
+        made.tabs.automation.location = async () => await Promise.reject(new Error('browser worker is closed'));
+        for (const listener of made.tabs.workerLost) listener();
+      };
+      made.tabs.loseWorker();
+      await settled();
+
+      should(made.count('close')).equal(person ? 0 : 1);
+      if (!person) return;
+      // Undriven, not healthy: what needs it is refused in words at once, and no other worker is started before the pause.
+      should(await made.service.openPage('s1', 'docs').catch((error: unknown) => (error as Error).message)).match(
+        /still open/u,
+      );
+      await made.idle();
+      should(made.count('reattach')).equal(1);
+      should(made.count('close')).equal(0);
+    });
+
   it('is ended by the person’s order though nothing drives it, and by Chrome’s own end', async () => {
     const stopped = world();
     await stopped.service.openPage('s1', 'app', { person: true });

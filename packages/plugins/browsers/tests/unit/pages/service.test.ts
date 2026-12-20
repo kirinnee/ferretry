@@ -1403,7 +1403,9 @@ describe('the machine agent browser — a person and an agent at once', () => {
 
     // Assert
     should(started).match({ status: { url: 'https://one.test/' } });
-    should(tabs.calls.slice(1)).deepEqual([
+    // After the first open's own two: a blank page, and its visit.
+    should(tabs.calls.slice(0, 2)).deepEqual([`new:${viewed}`, `navigate:${viewed}`]);
+    should(tabs.calls.slice(2)).deepEqual([
       `navigate:${viewed}`,
       `navigate:${viewed}`,
       `click:${viewed}`,

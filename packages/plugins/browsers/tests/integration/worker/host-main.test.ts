@@ -38,8 +38,14 @@ const url = 'ws://127.0.0.1:' + port + '/devtools/browser/abc-123';
 // Announced first and served a moment later: the host asks the port before it answers, and must go on asking.
 process.stderr.write('DevTools listening on ' + url + '\\n');
 setTimeout(() => {
-  Bun.serve({ hostname: '127.0.0.1', port, fetch: () => Response.json({ webSocketDebuggerUrl: url }) });
-  if (mode === 'quits') setTimeout(() => process.exit(0), 300);
+  Bun.serve({
+    hostname: '127.0.0.1',
+    port,
+    fetch: request => {
+      if (new URL(request.url).pathname === '/quit') setTimeout(() => process.exit(0), 0);
+      return Response.json({ webSocketDebuggerUrl: url });
+    },
+  });
 }, 300);
 `;
 
@@ -257,11 +263,14 @@ describe('browser host — the whole program on this machine', () => {
   }, 60_000);
 
   test('Chrome ending by itself ends the browser, and the worker with it', async () => {
-    const { profile } = await world('quits');
+    const { profile } = await world();
     const run = start();
 
     stdin.write(`${LAUNCH}\n`);
     await until(() => heard('"type":"ready"'), 'the worker to say it is ready');
+    // Only now: a Chrome that quit on a clock of its own could be gone before the worker was up.
+    const port = /ws:\/\/127\.0\.0\.1:(\d+)\//u.exec(said.join(''))?.[1];
+    await fetch(`http://127.0.0.1:${port}/quit`).catch(() => undefined);
     await expectExit(run, undefined);
 
     expect(existsSync(join(profile, '.fyw-lock'))).toBe(false);

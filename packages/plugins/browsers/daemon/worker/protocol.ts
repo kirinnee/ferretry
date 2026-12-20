@@ -282,8 +282,8 @@ export type WorkerEvent =
   | { readonly kind: 'ready' }
   | { readonly kind: 'fatal'; readonly message: string }
   | { readonly kind: 'page-closed'; readonly pageId: string }
-  /** Which of Chrome's targets a page is, and its serial: what the next worker needs to know it by (`./memory.ts`). */
-  | { readonly kind: 'page-target'; readonly pageId: string; readonly targetId: string; readonly serial: number }
+  /** Which of Chrome's targets a page is: what the next worker knows it by (`./memory.ts`). */
+  | { readonly kind: 'page-target'; readonly pageId: string; readonly targetId: string }
   /** The worker holds the mask of a secret in the shared profile's pages. */
   | { readonly kind: 'secret-held' }
   /** A worker machine's host says the worker died and its Chrome runs on. */
@@ -360,11 +360,9 @@ export function parseWorkerLine(line: string): WorkerEvent {
     case 'page-target': {
       const pageId = pageIdentity(message['pageId']);
       const targetId = message['targetId'];
-      const serial = message['serial'];
       if (typeof targetId !== 'string' || targetId === '' || targetId.length > 128 || pageId === undefined)
         return IGNORED;
-      if (typeof serial !== 'number' || !Number.isSafeInteger(serial) || serial < 0) return IGNORED;
-      return { kind: 'page-target', pageId, targetId, serial };
+      return { kind: 'page-target', pageId, targetId };
     }
     case 'secret-held':
       return { kind: 'secret-held' };

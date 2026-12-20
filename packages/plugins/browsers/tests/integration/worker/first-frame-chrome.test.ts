@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { chromium, type Browser, type BrowserContext, type Page } from 'playwright-core';
 import { BrowserWorkerClient } from '../../../daemon/worker/client.ts';
+import { openAt } from '../../support/open-at.ts';
 import { REAL_WORKER } from '../../support/process-workers.ts';
 import { wallClock } from '../../support/wall-clock.ts';
 
@@ -89,7 +90,7 @@ async function fieldPaintedOver(base64: string): Promise<void> {
 }
 
 async function open(path: string): Promise<void> {
-  pageId = (await client.newPage({ url: `http://127.0.0.1:${String(site.port)}${path}` })).actedPageId;
+  pageId = (await openAt(client, `http://127.0.0.1:${String(site.port)}${path}`)).actedPageId;
   const raw = context.pages().find(each => each.url().endsWith(path));
   await raw?.bringToFront();
 }

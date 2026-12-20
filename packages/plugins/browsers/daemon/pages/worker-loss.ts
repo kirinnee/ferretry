@@ -39,6 +39,7 @@ export class WorkerLoss {
   async lost(run: Running): Promise<void> {
     if (run.closed) return;
     run.undriven = true;
+    run.lostWorkers = (run.lostWorkers ?? 0) + 1;
     this.ports.settle(run);
     // Nobody can watch one that is not driven, so a screen is no reason to keep it any more. What else protects it is.
     await this.recover(run).catch(() => undefined);
@@ -60,10 +61,13 @@ export class WorkerLoss {
     if (run.driver.reattach === undefined || (run.retryAt !== undefined && now < run.retryAt))
       throw this.ports.refused(UNDRIVEN);
     run.retryAt = now + RETRY_AFTER_MS;
+    const lost = run.lostWorkers;
     await run.driver.reattach().catch(() => {
       throw this.ports.refused(UNDRIVEN);
     });
     if (run.closed) throw this.ports.refused('the browser is not running');
+    // The one that just answered can be dead already, and its loss told before its start was: nothing drives this browser.
+    if (run.lostWorkers !== lost) throw this.ports.refused(UNDRIVEN);
     run.undriven = false;
     // Pages that went while nobody looked, a throwaway context's among them (Chrome ends those with the worker's connection).
     await this.ports.refresh(run).catch(() => undefined);

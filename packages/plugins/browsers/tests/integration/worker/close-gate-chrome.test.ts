@@ -141,7 +141,7 @@ test('a Chrome a person used outlives its worker: the same pages, under the same
       const next = await service.openPage('agent', 'next', { url });
       expect([app.id, other.id]).not.toContain(next.id);
 
-      // No end and no clock closes it, and a second death is survived like the first.
+      // The ferrets' ends and the idle clock close nothing either.
       await service.endSession('agent');
       await service.endSession('other');
       await expireIdle();
@@ -194,6 +194,98 @@ test('a Chrome only ferrets used is closed when its worker dies, and the next ne
     await waitFor(() => service.overview().state === 'stopped', 'the browser to be reclaimed');
     expect(chromeAlive()).toBe(false);
     expect((await service.openPage('agent', 'again')).name).toBe('again');
+  });
+}, 60_000);
+
+test('an open its worker died in is its ferret’s, so the browser is reclaimed; one a person used keeps it under its id', async () => {
+  for (const person of [false, true]) {
+    const asked = Promise.withResolvers<void>();
+    // Half an answer: the page has an address and has not reached DOMContentLoaded when its worker dies.
+    const site = Bun.serve({
+      hostname: '127.0.0.1',
+      port: 0,
+      idleTimeout: 0,
+      fetch: () => {
+        asked.resolve();
+        const half = new ReadableStream<Uint8Array>({
+          start: body => body.enqueue(new TextEncoder().encode('<!doctype html><title>half</title><p>half')),
+        });
+        return new Response(half, { headers: { 'content-type': 'text/html' } });
+      },
+    });
+    try {
+      await withBrowser(async ({ service, crashWorker, workersStarted, chromeAlive, driver, expireIdle }) => {
+        await service.openPage('agent', 'app', { person });
+        const opening = service.openPage('agent', 'slow', { url: site.url.href }).then(
+          () => 'opened',
+          () => 'failed',
+        );
+        await asked.promise;
+        await waitFor(
+          async () => (await driver().location()).pages.some(page => page.url === site.url.href),
+          'the page to be on its way',
+        );
+
+        crashWorker(0);
+        expect(await opening).toBe('failed');
+
+        if (!person) {
+          await waitFor(() => service.overview().state === 'stopped', 'the browser to be reclaimed');
+          expect(chromeAlive()).toBe(false);
+          return;
+        }
+        await waitFor(() => workersStarted() === 2, 'another worker to be started');
+        await service.status('agent');
+        const { pages } = await driver().location();
+        // The half-open tab is the ferret's too: every page but Chrome's own first one is.
+        expect(pages.filter(page => page.url === site.url.href)).toHaveLength(1);
+        expect(pages.filter(page => !service.ownsId('agent', page.id)).map(page => page.url)).toEqual(['about:blank']);
+        await service.endSession('agent');
+        await expireIdle();
+        expect(chromeAlive()).toBe(true);
+      });
+    } finally {
+      await site.stop(true);
+    }
+  }
+}, 90_000);
+
+test('a tab nobody knows, found after a worker died, keeps the browser', async () => {
+  await withSite(async url => {
+    await withBrowser(async ({ service, crashWorker, workersStarted, chromeAlive, driver, expireIdle }) => {
+      // Opened behind the daemon's back: neither asked for nor owned.
+      await service.openPage('agent', 'app');
+      await driver().navigate((await driver().newPage({})).actedPageId, url);
+
+      crashWorker(0);
+      await waitFor(() => workersStarted() === 2, 'another worker to be started');
+      await service.status('agent');
+      await service.endSession('agent');
+      await expireIdle();
+
+      expect(chromeAlive()).toBe(true);
+      expect(service.overview().state).toBe('running');
+    });
+  });
+}, 60_000);
+
+test('a page opened after a takeover takes no id the dead worker issued, its throwaway tabs included', async () => {
+  await withBrowser(async ({ service, driver, crashWorker, workersStarted }) => {
+    const app = await service.openPage('agent', 'app', { person: true });
+    const issued = new Set([app.id]);
+    for (let tab = 0; tab < 5; tab += 1)
+      issued.add((await service.openPage('agent', `private${tab}`, { incognito: true })).id);
+    const startup = (await driver().location()).pages.map(page => page.id);
+    for (const id of startup) issued.add(id);
+
+    crashWorker(0);
+    await waitFor(() => workersStarted() === 2, 'another worker to be started');
+
+    const after = await service.openPage('other', 'next', { incognito: true });
+    expect(issued.has(after.id)).toBe(false);
+    expect(service.ownsId('other', after.id)).toBe(true);
+    expect(service.ownsId('agent', after.id)).toBe(false);
+    expect(service.ownsId('agent', app.id)).toBe(true);
   });
 }, 60_000);
 

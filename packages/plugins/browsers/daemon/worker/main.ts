@@ -79,7 +79,7 @@ import { BrowserCapture, type CaptureFrameEvent, withheldPageStatus } from './ca
 import { CastRearm } from './cast-rearm.ts';
 import { browserPageId } from '../pages/page-id.ts';
 import { adoptedIds, wakePages } from './adopted-pages.ts';
-import { readWorkerMemory, WORKER_MEMORY_ENVIRONMENT } from './memory.ts';
+import { readWorkerMemory, WORKER_MEMORY_ENVIRONMENT, type WorkerMemory } from './memory.ts';
 import {
   isButton,
   isModifier,
@@ -96,7 +96,7 @@ const STEALTH = process.env.FY_BROWSER_WORKER_STEALTH === '1';
 /** Before every page id this worker mints: empty for the default identity (its ids are what they always were), `<identity>-` for another's. */
 const PAGE_PREFIX = process.env.FY_BROWSER_PAGE_PREFIX ?? '';
 /** What the worker that drove this Chrome before had said, when there was one (`memory.ts`). */
-const before = readWorkerMemory(process.env[WORKER_MEMORY_ENVIRONMENT]);
+let before: WorkerMemory | undefined;
 /** What a stealth page's console log says first: the page's console cannot be read without the DevTools domain a page can detect. */
 export const STEALTH_CONSOLE_NOTE =
   'the page console is not captured in a stealth browser: reading it needs the DevTools Runtime domain, which sites detect';
@@ -143,7 +143,7 @@ type Viewport = { width: number; height: number };
 let browser: Browser | undefined;
 let context: BrowserContext | undefined;
 let browserSession: CDPSession | undefined;
-let pageSerial = before?.serial ?? 0;
+let pageSerial = 0;
 let frameSerial = 0;
 const pageIds = new WeakMap<Page, string>();
 /** The ids the pages of a Chrome that had a worker before already have. */
@@ -471,7 +471,7 @@ function registerPage(page: Page): void {
   });
   if (page.context() === context)
     void targetId(page)
-      .then(target => send({ type: 'page-target', pageId: key, targetId: target, serial: pageSerial }))
+      .then(target => send({ type: 'page-target', pageId: key, targetId: target }))
       .catch(() => undefined);
   watchNavigation(page);
   watch(page, key);
@@ -1340,8 +1340,7 @@ async function act(request: Request): Promise<Record<string, unknown>> {
       );
       try {
         await applyViewport(page, DEFAULT_VIEWPORT);
-        if (typeof params.url === 'string' && params.url)
-          await page.goto(params.url, { waitUntil: 'domcontentloaded', timeout: 45_000 });
+        // Blank: the daemon writes down whose it is first, then navigates it (`../pages/service.ts`, `openIn`).
         return await acted(page);
       } catch (error) {
         // Nobody is given this page, so nobody could ever close it: an open that failed leaves no tab behind.
@@ -1428,6 +1427,8 @@ export async function startBrowserWorker(): Promise<void> {
     return;
   }
   try {
+    before = readWorkerMemory(process.env[WORKER_MEMORY_ENVIRONMENT]);
+    pageSerial = before?.serial ?? 0;
     // A stealth identity's Chrome is driven through patchright-core, the SAME Playwright release (1.62.1,
     // PLAYWRIGHT_REACHED_VERSION) with the `Runtime.enable` leak removed: it stays out of the stock path, so every other
     // launch drives exactly what it did. The two share one API and one internal layout, which `fields.ts` reaches into.

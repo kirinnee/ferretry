@@ -114,7 +114,7 @@ export class Tabs {
   readonly contexts: (string | undefined)[] = [];
   /** Appended to every id the browser mints, for a case that needs an id which echoes an address. */
   idSuffix = '';
-  private readonly workerLost = new Set<() => void>();
+  readonly workerLost = new Set<() => void>();
   /** Why the next reattach fails, when a case wants it to. */
   reattachFailure: Error | undefined;
   private exited!: (code: number) => void;
@@ -279,7 +279,7 @@ export class Tabs {
       const id = `p${String(this.minted)}${this.idSuffix}`;
       this.pages.push({
         id,
-        url: options.url ?? 'about:blank',
+        url: 'about:blank',
         title: '',
         incognito: options.incognito === true,
       });

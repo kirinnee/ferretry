@@ -104,12 +104,11 @@ export interface BrowserAutomation extends BrowserInputFieldsPort, BrowserCopyPo
   reload(pageId: string): Promise<BrowserPageActed>;
   /** Every page, described from this one (or any page, when none is named). Acts on nothing. */
   location(pageId?: string): Promise<BrowserPageSnapshot>;
-  /** A new page in its own window — in the shared agent profile, or in a throwaway incognito context. */
-  newPage(options: {
-    readonly url?: string;
-    readonly incognito?: boolean;
-    readonly secureContext?: string;
-  }): Promise<BrowserPageActed>;
+  /**
+   * A new BLANK page in its own window — in the shared agent profile, or in a throwaway incognito context. It takes no address:
+   * the daemon must know whose a page is before it goes anywhere, or a worker that dies half way leaves one nobody owns.
+   */
+  newPage(options: { readonly incognito?: boolean; readonly secureContext?: string }): Promise<BrowserPageActed>;
   closePage(pageId: string): Promise<BrowserPageActed>;
   resize(pageId: string, viewport: BrowserViewport): Promise<BrowserPageActed>;
   /**

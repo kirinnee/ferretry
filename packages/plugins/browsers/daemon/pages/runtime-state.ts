@@ -55,8 +55,13 @@ export interface Running {
   readonly viewed: Map<string, string>;
   /** Page id → viewport. */
   readonly viewports: Map<string, BrowserViewport>;
-  /** The pages Chrome itself started with, and their addresses: still as it left them, nobody opened or used them. */
-  readonly startup: ReadonlyMap<string, string>;
+  /**
+   * The pages Chrome itself started with, and their addresses: still as it left them, nobody opened or used them. A blank tab an
+   * open left behind without saying which it made (`unplacedOpen`) is the same: it counts for nothing until it goes somewhere.
+   */
+  readonly startup: Map<string, string>;
+  /** An open asked for a tab and was not told which one it is: under way, or its worker died first. */
+  unplacedOpen?: boolean;
   /**
    * Whether an authenticated PERSON has ever used or held this browser: any input in a live view, an address-bar or toolbar act,
    * a person's browser-tools call, a take-over landing, or a hold the journal showed. Never read from who a page says it was
@@ -66,6 +71,8 @@ export interface Running {
   personActed: boolean;
   /** The worker that drove this Chrome died and no other drives it yet (`./worker-loss.ts`). */
   undriven?: boolean;
+  /** How many of its workers have died: a takeover during which this moved took over nothing. */
+  lostWorkers?: number;
   /** The one try under way to start another worker over it, and when the next may start. */
   recovering?: Promise<void> | undefined;
   retryAt?: number;
