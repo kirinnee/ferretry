@@ -129,6 +129,13 @@ describe('public MCP exact-version interpretation', () => {
     { packages: [pkg({ registryType: 'nuget' })] },
     { packages: [pkg({ runtimeHint: 'custom-launcher' })] },
     { packages: [pkg({ registryBaseUrl: 'https://another.example' })] },
+    { packages: [pkg({ registryType: 'pypi', identifier: 'weather', registryBaseUrl: 'https://another.example' })] },
+    {
+      packages: [
+        pkg({ registryType: 'oci', identifier: 'example/weather', registryBaseUrl: 'https://another.example' }),
+      ],
+    },
+    { packages: [pkg({ environmentVariables: [{ name: 'TOKEN', isSecret: true, value: 'literal-secret-marker' }] })] },
     { packages: [pkg({ fileSha256: 'a'.repeat(64) })] },
     { packages: [pkg({ runtimeArguments: [{ type: 'positional', value: '--other' }] })] },
     { packages: [pkg({ packageArguments: [{ type: 'positional', default: 'suggestion' }] })] },
