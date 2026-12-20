@@ -15,6 +15,8 @@ import { COMMAND_PROMPT_REF, type CommandPromptInput, WardenCommandPrompts } fro
 import { decideCommand } from '../lib/command-decide.ts';
 import { fyRmFolder, localLiveFerrets } from '../adapters/fy-rm-folder.ts';
 import { FyRmHints } from '../lib/fy-rm-hint.ts';
+import { commandOverrules } from '../adapters/command-overrules.ts';
+import { commandOverruleRoutes } from '../adapters/command-overrule-routes.ts';
 import { ownPaneViewers, sideTerminalViewers } from '../lib/terminal-holds.ts';
 import { type WardenContext, type WardenBindings, WARDEN_DIALOG_TICK_SECONDS } from './shared.ts';
 import type { WardenFeature } from './types.ts';
@@ -76,6 +78,7 @@ function register({
     record: (type, data) => kernel.log.info(type, data),
   });
   const decisions = host.decisions;
+  const overrules = commandOverrules(kernel, ferrets, conversation);
   const fingerprint = episodeFingerprint(kernel.state);
   const trashHints = new FyRmHints({
     folder: fyRmFolder(ferrets),
@@ -83,6 +86,20 @@ function register({
     fingerprint,
   });
   const commandPrompts = new WardenCommandPrompts({
+    overrule: {
+      matching: async (id, read) =>
+        read.launch === undefined || read.command === undefined
+          ? undefined
+          : await overrules.matching(id, read.launch, read.command),
+      take: async (refusal, id, read) =>
+        read.launch !== undefined &&
+        read.command !== undefined &&
+        (await overrules.take(refusal, id, read.launch, read.command)),
+      remember: async (id, read) => {
+        if (read.launch !== undefined && read.command !== undefined)
+          await overrules.remember(id, read.launch, read.command);
+      },
+    },
     ...ferretCommandPrompt(ferrets, conversation),
     screenState: screenStateOf,
     ...ferretClearPane(ferrets),
@@ -139,6 +156,7 @@ function register({
   };
   return {
     bindings: { builtInRules },
+    routes: commandOverruleRoutes(overrules),
     port,
     lifecycleOrder: 3,
     arm: (stopped: () => boolean) => {

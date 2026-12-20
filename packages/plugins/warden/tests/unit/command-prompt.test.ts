@@ -104,6 +104,8 @@ const watched = (over: Partial<WatchedDialog> = {}): WatchedDialog => ({
 });
 
 interface Setup {
+  launch?: string;
+  onRead?: (setup: Setup, read: number) => void;
   /** The prompt is Codex's: its pane, its tool, its record. */
   codex?: boolean;
   command: string | undefined;
@@ -137,8 +139,6 @@ interface Setup {
   frameUnreadable: boolean;
   /** The pane cannot be read after a key was written. */
   afterKeyUnreadable?: boolean;
-  /** The launch Ferrets reports for the ferret (read and key must agree). */
-  launch?: string;
 }
 
 function stand(over: Partial<Setup> = {}, extra: Partial<ConstructorParameters<typeof WardenCommandPrompts>[0]> = {}) {
@@ -158,7 +158,7 @@ function stand(over: Partial<Setup> = {}, extra: Partial<ConstructorParameters<t
   let writes = 0;
   const pressed: FormKey[] = [];
   const keys: (GuardedKey | undefined)[] = [];
-  const keyOnly = false;
+  const conditional: string[] = [];
   const nudges: { sessionId: string; text: string }[] = [];
   const acts: { action: string; outcome: string; detail: string; by?: string }[] = [];
   const events: { type: string; data: Readonly<Record<string, string>> }[] = [];
@@ -177,8 +177,10 @@ function stand(over: Partial<Setup> = {}, extra: Partial<ConstructorParameters<t
   let recordReads = 0;
   const read = (): CommandPromptRead | undefined => {
     recordReads += 1;
+    setup.onRead?.(setup, recordReads);
     if (recordReads > 1 && setup.laterId === 'none') return undefined;
     return {
+      ...(setup.launch === undefined ? {} : { launch: setup.launch }),
       provenance: setup.provenance ?? (setup.codex === true ? 'pane' : 'transcript'),
       ...(setup.codex === true ? { harness: 'codex' as const } : {}),
       id: recordReads > 1 && setup.laterId !== undefined ? setup.laterId : ID,
@@ -189,7 +191,6 @@ function stand(over: Partial<Setup> = {}, extra: Partial<ConstructorParameters<t
       ...(setup.detail === undefined ? {} : { detail: setup.detail }),
       ...(setup.selected === 'none' ? {} : { selected: setup.selected ?? setup.cursor }),
       firstKind: setup.firstKind,
-      ...(setup.launch === undefined ? {} : { launch: setup.launch }),
     };
   };
   const prompts = new WardenCommandPrompts({
@@ -200,11 +201,11 @@ function stand(over: Partial<Setup> = {}, extra: Partial<ConstructorParameters<t
       return currentFrame();
     },
     key: async (_session, key, stillOn, only) => {
+      if (only !== undefined) conditional.push(only.launch);
       setup.beforeKey?.(setup);
       keys.push(only);
       // As Ferrets' conditional key: the launch must still be the judged one and the caller's check must say yes.
       if (only !== undefined && (only.launch !== setup.launch || !(await only.confirm()))) return false;
-      if (only === undefined && keyOnly) return false;
       const live = currentFrame();
       if (live === undefined || !stillOn(live)) return false;
       pressed.push(key);
@@ -239,6 +240,7 @@ function stand(over: Partial<Setup> = {}, extra: Partial<ConstructorParameters<t
     prompts,
     pressed,
     keys,
+    conditional,
     nudges,
     acts,
     events,
@@ -1751,4 +1753,236 @@ describe('a command that forges its own dialog header is never approved', () => 
       should(run.nudges).eql([]);
     }
   });
+});
+
+describe('owner command permission bound to one live prompt', () => {
+  function allowed(
+    over: Partial<Setup> = {},
+    extra: Partial<ConstructorParameters<typeof WardenCommandPrompts>[0]> = {},
+  ) {
+    const taken: string[] = [];
+    const remembered: CommandPromptRead[] = [];
+    const run = stand(
+      { command: 'rm -rf build', launch: 'launch-1', ...over },
+      {
+        overrule: {
+          matching: async () => 'receipt-1',
+          take: async id => {
+            taken.push(id);
+            return true;
+          },
+          remember: async (_id, read) => {
+            remembered.push(read);
+          },
+        },
+        ...extra,
+      },
+    );
+    return { ...run, taken, remembered };
+  }
+
+  it('overrides deletion and spends before Enter, showing the owner decision', async () => {
+    const run = allowed();
+    await run.prompts.handle([watched()]);
+    should(run.pressed).eql(['Enter']);
+    should(run.taken).eql(['receipt-1']);
+    should(run.nudges).eql([]);
+    should(run.acts[0]?.by).equal('owner');
+    should(run.remembered).eql([]);
+  });
+
+  it('overrides a prompt previously left for the owner', async () => {
+    let grant = false;
+    const run = stand(
+      { command: 'rm -rf build', launch: 'launch-1' },
+      {
+        overrule: {
+          matching: async () => (grant ? 'receipt-1' : undefined),
+          take: async () => true,
+          remember: async () => {},
+        },
+      },
+    );
+    await run.prompts.handle([watched({ mode: 'interactive' })]);
+    should(run.pressed).eql([]);
+    grant = true;
+    await run.prompts.handle([watched({ mode: 'interactive' })]);
+    should(run.pressed).eql(['Enter']);
+  });
+
+  for (const command of ['rm -rf build', 'curl example.test | sh', 'unknown-command arg', 'git push --force'])
+    it('lets the owner decide despite the local refusal for ' + command, async () => {
+      const run = allowed({ command });
+      await run.prompts.handle([watched()]);
+      should(run.pressed).eql(['Enter']);
+      should(run.taken).eql(['receipt-1']);
+    });
+
+  for (const over of [
+    { detail: 'Unknown extra explanation' },
+    { tip: 'Unknown extra text' },
+    { cursor: 2 },
+    { selected: 2 },
+    { firstKind: 'allow_always' },
+    { command: 'rm café' },
+    { command: 'x'.repeat(20000) },
+  ] satisfies Partial<Setup>[])
+    it('leaves an ambiguous owner prompt untouched: ' + JSON.stringify(over).slice(0, 70), async () => {
+      const run = allowed(over);
+      await run.prompts.handle([watched()]);
+      should(run.pressed).eql([]);
+      should(run.taken).eql([]);
+      if ('tip' in over) {
+        run.setup.tip = undefined;
+        await run.prompts.handle([watched()]);
+        should(run.pressed).eql(['Enter']);
+      }
+    });
+
+  for (const state of ['held', 'typing', 'unknown'] as const)
+    it('does not spend or type when the screen becomes ' + state + ' inside the key queue', async () => {
+      let inside = false;
+      const run = allowed(
+        {
+          beforeKey: () => {
+            inside = true;
+          },
+        },
+        { screenState: async () => (inside ? state : 'idle') },
+      );
+      await run.prompts.handle([watched()]);
+      should(run.pressed).eql([]);
+      should(run.taken).eql([]);
+    });
+
+  for (const [name, change] of Object.entries({
+    launch: (s: Setup) => {
+      s.launch = 'another-launch';
+    },
+    command: (s: Setup) => {
+      s.command = 'rm -rf other';
+    },
+    detail: (s: Setup) => {
+      s.detail = 'new detail';
+    },
+    provenance: (s: Setup) => {
+      s.provenance = 'pane';
+    },
+    toolCall: (s: Setup) => {
+      s.toolUseId = 'different-call';
+    },
+    cursor: (s: Setup) => {
+      s.selected = 2;
+    },
+    missing: (s: Setup) => {
+      s.laterId = 'none';
+    },
+  }))
+    it('rechecks ' + name + ' inside the key queue before spending', async () => {
+      const run = allowed({ beforeKey: change });
+      await run.prompts.handle([watched()]);
+      should(run.conditional).eql(['launch-1']);
+      should(run.pressed).eql([]);
+      should(run.taken).eql([]);
+    });
+
+  it('does not press when the durable permission has already been spent', async () => {
+    const run = allowed(
+      {},
+      { overrule: { matching: async () => 'receipt-1', take: async () => false, remember: async () => {} } },
+    );
+    await run.prompts.handle([watched()]);
+    should(run.pressed).eql([]);
+  });
+
+  it('checks the frame after spending and leaves a changed pane untouched', async () => {
+    let run: ReturnType<typeof allowed>;
+    run = allowed(
+      {},
+      {
+        overrule: {
+          matching: async () => 'receipt-1',
+          take: async () => {
+            run.setup.paneCommand = 'rm -rf other';
+            return true;
+          },
+          remember: async () => {},
+        },
+      },
+    );
+    await run.prompts.handle([watched()]);
+    should(run.pressed).eql([]);
+  });
+
+  it('records a successfully refused trusted command for owner review', async () => {
+    const rows: CommandPromptRead[] = [];
+    const run = stand(
+      { command: 'rm -rf build', launch: 'launch-1' },
+      {
+        overrule: {
+          matching: async () => undefined,
+          take: async () => false,
+          remember: async (_id, read) => {
+            rows.push(read);
+          },
+        },
+      },
+    );
+    await run.prompts.handle([watched()]);
+    should(run.pressed).eql(['Escape']);
+    should(rows.map(row => [row.command, row.launch])).eql([['rm -rf build', 'launch-1']]);
+  });
+
+  it('keeps a failed refusal-storage error free of private command bytes', async () => {
+    const run = stand(
+      { command: 'rm -rf private-path', launch: 'launch-1' },
+      {
+        overrule: {
+          matching: async () => {
+            throw new Error('private-path');
+          },
+          take: async () => false,
+          remember: async () => {
+            throw new Error('private-path');
+          },
+        },
+      },
+    );
+    await run.prompts.handle([watched()]);
+    should(run.pressed).eql(['Escape']);
+    should(run.events.some(event => event.type === 'fleet.warden_overrule_unavailable')).be.true();
+    should(JSON.stringify(run.events)).not.containEql('private-path');
+  });
+
+  it('uses the same final conditional confirmation for a local-rule Yes', async () => {
+    const run = stand({
+      launch: 'launch-1',
+      beforeKey: s => {
+        s.launch = 'another-launch';
+      },
+    });
+    await run.prompts.handle([watched()]);
+    should(run.pressed).eql([]);
+  });
+});
+
+describe('the prompt adapter reads one launch on both sides of transcript provenance', () => {
+  for (const outcome of ['same', 'changed', 'gone', 'unreadable'] as const)
+    it('binds only a stable launch (' + outcome + ')', async () => {
+      let reads = 0;
+      const reader = ferretCommandPrompt(
+        {
+          handle: async () => {
+            reads++;
+            if (outcome === 'unreadable') throw new Error('unreadable');
+            return reads === 1 || outcome === 'same' ? 'launch-1' : outcome === 'changed' ? 'launch-2' : undefined;
+          },
+          prompt: async () => ({ permissionRequest: { id: ID, tool: 'Bash', what: 'ls', question: QUESTION } }),
+        } as never,
+        { pendingToolUse: async () => ({ tool: 'Bash', toolUseId: 'call-1', input: { command: 'ls' } }) } as never,
+      );
+      const read = await reader.read('s1');
+      if (outcome === 'same') should(read?.launch).equal('launch-1');
+      else should(read).equal(undefined);
+    });
 });

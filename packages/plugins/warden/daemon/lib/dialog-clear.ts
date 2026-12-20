@@ -222,7 +222,17 @@ export class WardenDialogClear {
         handedOver = true;
         return false;
       }
-      return await this.ports.key(sessionId, key, stillOn);
+      return await this.ports.key(
+        sessionId,
+        key,
+        stillOn,
+        frame.launch === undefined
+          ? undefined
+          : {
+              launch: frame.launch,
+              confirm: async () => stateAllows(await this.screenStateOf(sessionId)) === 'press',
+            },
+      );
     };
     const failed = (): 'failed' | 'stale' => (handedOver ? 'stale' : 'failed');
     const frame = await this.ports.frame(sessionId);

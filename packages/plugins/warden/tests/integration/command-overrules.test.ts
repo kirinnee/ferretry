@@ -1,0 +1,159 @@
+import { expect, test } from 'bun:test';
+import type { CallContext } from '@ferretry/kernel/contract';
+import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
+import type { RunnerHandle } from '@ferretry/core-ferrets/contract';
+import { commandOverrules } from '../../daemon/adapters/command-overrules.ts';
+import { commandOverruleRoutes } from '../../daemon/adapters/command-overrule-routes.ts';
+import { StateMachineMembers } from '../../daemon/adapters/state-store.ts';
+import { fakeKernel } from '../support/kernel.ts';
+import manifest from '../../manifest.ts';
+
+function fixture() {
+  const f = fakeKernel();
+  const kernel = {
+    ...f.kernel,
+    redaction: {
+      ...f.kernel.redaction,
+      read: async (work: (scope: never) => unknown) =>
+        await work({ text: (text: string) => text.replaceAll('PRIVATE', '[masked]') } as never),
+    },
+  } as typeof f.kernel;
+  const sent: unknown[] = [];
+  const conversation: Pick<ConversationApi, 'send'> = {
+    send: async (ferret, caller, request) => {
+      sent.push({ ferret, caller, request });
+      return { ok: true, value: { ferret, disposition: 'queued' } };
+    },
+  };
+  const ferrets = { handle: async () => 'launch-1' as RunnerHandle };
+  const service = commandOverrules(kernel, ferrets, conversation);
+  return {
+    ...f,
+    kernel,
+    service,
+    ferrets,
+    conversation,
+    sent,
+    members: new StateMachineMembers(kernel.state, 'warden:command-overrules'),
+  };
+}
+
+test('masked receipts survive a daemon reload; exact digests match and the ordinary mailbox receives one stable send id', async () => {
+  const f = fixture();
+  const id = (await f.service.remember('ferret-1', 'launch-1', 'git push PRIVATE'))!;
+  expect(id).toMatch(/^[a-f0-9-]{36}$/u);
+  const raw = await f.members.read();
+  expect(JSON.stringify(raw)).not.toContain('PRIVATE');
+  expect(JSON.parse(raw[id]![0]!).digest).toMatch(/^[a-f0-9]{64}$/u);
+  const restarted = commandOverrules(f.kernel, f.ferrets, f.conversation);
+  expect((await restarted.list())[0]?.command).toBe('git push [masked]');
+  await restarted.allow(id);
+  expect(f.sent).toEqual([
+    {
+      ferret: 'ferret-1',
+      caller: { kind: 'warden' },
+      request: {
+        message: expect.stringContaining('git push [masked]'),
+        sendId: `warden-overrule-${id}`,
+        label: 'action',
+      },
+    },
+  ]);
+  expect(await restarted.matching('ferret-1', 'launch-1', 'git push PRIVATE')).toBe(id);
+  expect(await restarted.matching('ferret-1', 'launch-1', 'git  push PRIVATE')).toBeUndefined();
+  expect(await restarted.take(id, 'ferret-1', 'launch-1', 'git push PRIVATE')).toBe(true);
+  expect(
+    await commandOverrules(f.kernel, f.ferrets, f.conversation).matching('ferret-1', 'launch-1', 'git push PRIVATE'),
+  ).toBeUndefined();
+});
+
+for (const value of [['one', 'two'], ['invalid JSON'], ['{}']]) {
+  test(`a malformed saved refusal is never reconstructed as a permission (${value.length})`, async () => {
+    const f = fixture();
+    await f.members.write({ invalid: value });
+    await expect(f.service.list()).rejects.toThrow('could not be read');
+  });
+}
+
+test('a refused ordinary mailbox note leaves the single saved permission, and a retry uses the same receipt', async () => {
+  const f = fixture();
+  const id = (await f.service.remember('ferret-1', 'launch-1', 'git push PRIVATE'))!;
+  f.conversation.send = async () => ({ ok: false, error: { code: 'held', message: 'held' } });
+  await expect(f.service.allow(id)).rejects.toThrow('retry note could not be queued');
+  expect((await f.service.list())[0]?.state).toBe('allowed');
+  f.conversation.send = async (ferret, caller, request) => {
+    f.sent.push({ caller, request });
+    return { ok: true, value: { ferret, disposition: 'queued' } };
+  };
+  await f.service.allow(id);
+  expect(f.sent).toEqual([
+    { caller: { kind: 'warden' }, request: expect.objectContaining({ sendId: `warden-overrule-${id}` }) },
+  ]);
+});
+
+const call = (credential: CallContext['credential'], body: unknown = {}, actor = 'admin-ui'): CallContext => ({
+  credential,
+  actor: actor as CallContext['actor'],
+  params: {},
+  request: { text: async () => JSON.stringify(body) } as CallContext['request'],
+});
+const owner = { kind: 'authenticated', tokenClass: 'admin' } as const;
+
+test('the owner route accepts only the immutable refusal id and reads no command or launch from its request', async () => {
+  const f = fixture();
+  const id = (await f.service.remember('ferret-1', 'launch-1', 'git push PRIVATE'))!;
+  const routes = commandOverruleRoutes(f.service);
+  const post = routes['POST /v1/warden/command-overrule']!;
+  for (const injected of [
+    { refusal: id, command: 'ls' },
+    { refusal: id, ferret: 'other' },
+    { refusal: id, launch: 'other' },
+    { refusal: 'not-an-id' },
+  ])
+    await expect(post(call(owner, injected))).rejects.toMatchObject({ status: 400 });
+  expect(f.sent).toEqual([]);
+  const response = await post(call(owner, { refusal: id }));
+  expect(JSON.parse(response.body)).toEqual({ refusal: id, state: 'allowed' });
+  const listed = await routes['GET /v1/warden/command-refusals']!(call(owner));
+  expect(JSON.parse(listed.body)[0]).toMatchObject({ id, command: 'git push [masked]', state: 'allowed' });
+  expect(listed.body).not.toContain('PRIVATE');
+  expect(listed.body).not.toContain('digest');
+  expect(listed.body).not.toContain('launch');
+  await expect(post(call(owner, { refusal: crypto.randomUUID() }))).rejects.toMatchObject({
+    status: 409,
+    code: 'overrule_refused',
+  });
+});
+
+for (const [label, credential, actor] of [
+  ['anonymous', undefined, 'owner'],
+  ['ferret', { kind: 'authenticated', tokenClass: 'ferret', ferret: 'ferret-1' }, 'ferret:ferret-1'],
+  ['lead', { kind: 'authenticated', tokenClass: 'ferret', ferret: 'lead-1' }, 'ferret:lead-1'],
+  ['connector', { kind: 'authenticated', tokenClass: 'connector', grant: 'grant-1' }, 'owner'],
+  ['warden', { kind: 'authenticated', tokenClass: 'warden' }, 'warden'],
+  ['admin acting as a ferret', owner, 'session:ferret-1'],
+  ['legacy admin connector', owner, 'connector:grant-1'],
+] as const) {
+  test(`${label} can neither read refusal commands nor allow one`, async () => {
+    const f = fixture();
+    const routes = commandOverruleRoutes(f.service);
+    for (const route of Object.values(routes))
+      await expect(
+        route(call(credential as CallContext['credential'], { refusal: crypto.randomUUID() }, actor)),
+      ).rejects.toMatchObject({ status: 403, code: 'owner_only' });
+    expect(f.sent).toEqual([]);
+  });
+}
+
+test('the write uses the house person-only warden.configure step-up and an ids-only audited request', () => {
+  const post = manifest.actions.routes.find(
+    route => route.method === 'POST' && route.path === '/v1/warden/command-overrule',
+  );
+  expect(post).toMatchObject({
+    minimum: 'operator',
+    caller: 'person',
+    capability: { capability: 'warden', axis: 'configure' },
+    audit: { record: 'warden.command-overruled' },
+    noStore: true,
+  });
+});
