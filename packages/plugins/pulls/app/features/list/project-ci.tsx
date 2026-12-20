@@ -114,10 +114,8 @@ export function ProjectChecksSource({
     reading.status === 'ready' ? reading.overview.projects.find(each => each.project === project) : undefined;
   const red = view === undefined ? [] : redChecks(view);
   const only = red.length === 1 ? red[0] : undefined;
-  // One red PR opens its CI; several open this project's red PRs: the daemon's PR list scoped to the project.
-  const list = hrefOf(daemon, 'pulls', 'pulls');
-  const scoped =
-    list === undefined ? projectPagePath(daemon, project) : `${list}?project=${encodeURIComponent(project)}`;
+  // One red PR opens its CI; several open this page's PRs tab, which lists this project's PRs.
+  const scoped = `${projectPagePath(daemon, project)}?tab=prs`;
   const to =
     only === undefined
       ? scoped

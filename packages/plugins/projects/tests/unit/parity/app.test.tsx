@@ -131,7 +131,7 @@ describe('app parity', () => {
     const sections = (mounted: Mounted) =>
       [...mounted.container.querySelectorAll('section[aria-label]')].map(node => node.getAttribute('aria-label'));
     const more = await opened('more', c => c.querySelector('[data-project-tabpanel="more"]') !== null, 'the More tab');
-    expect(sections(more)).toEqual(['Provenance', 'Repositories', 'GitHub accounts', 'Merging', 'Board']);
+    expect(sections(more)).toEqual(['Provenance', 'Repositories', 'GitHub accounts', 'Merging', 'Elsewhere', 'Board']);
     await more.unmount();
     const detail = await opened(
       'ferrets',

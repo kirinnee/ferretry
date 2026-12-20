@@ -118,10 +118,9 @@ describe('the project page, what it opens and what it reads', () => {
   it('opens Files for an older "Go to file" address (a search and no tab), with the search in the box', async () => {
     const mounted = await mount(page(ALL_TABS, 'find=src%2Fentry-ts'));
     await shown(mounted);
-    expect(mounted.container.querySelector('[data-project-tabpanel="files"]')).not.toBeNull();
-    expect(
-      must(mounted.container.querySelector<HTMLInputElement>('[data-project-tabpanel="files"] input'), 'the box').value,
-    ).toBe('src/entry-ts');
+    const box = () => mounted.container.querySelector<HTMLInputElement>('[data-project-tabpanel="files"] input');
+    await settleUntil(() => box() !== null, 'the Files box', interact);
+    expect(must(box(), 'the box').value).toBe('src/entry-ts');
     await press(must(mounted.container.querySelector('[data-project-tab="board"]'), 'the Board tab'));
     expect(window.location.search).toBe('?tab=board');
     await mounted.unmount();
