@@ -15,7 +15,8 @@
  * goes to the page the person came from, Next returns), the footer buttons are auto width and 44px tall, and (daemon side)
  * the step really records on the machine, exactly once. An arrow key moves a card's selection and writes nothing.
  *
- * The GAPS the run found are one plain test each below (they were `it.failing` until the product was fixed).
+ * The GAPS the run found are one plain test each below (they were `it.failing` until the product was fixed). Also asserted: the
+ * choice-row select animation really runs on Bring your setup over (and both reduced-motion switches stop it).
  *
  *   FY_ONBOARDING_E2E_VARIANTS   comma list of `<width>-<light|dark>` (default `1280-light,390-dark`)
  *   FY_ONBOARDING_E2E_SHOTS_DIR  keep `<variant>-<nn>-<page>.png` of every page (fake data only)
@@ -499,6 +500,50 @@ const inspect = async (
     await underFooter(tab, '[data-step-footer]'),
     `${key}: nothing is under the footer at the end of the scroll`,
   ).toEqual([]);
+};
+
+/** Clicks a choice row of Claude's Bring-your-setup pick (one click, no Next) and reads what the card is doing two frames later. */
+const pick = async (tab: Page, choice: string) =>
+  await tab.evaluate(async id => {
+    const label = document.querySelector(
+      `[data-your-setup-tool="claude-code"] label[data-choice="${id}"]`,
+    ) as HTMLElement;
+    label.click();
+    await new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done())));
+    const style = getComputedStyle(label);
+    return {
+      selected: label.getAttribute('data-selected'),
+      animations: label
+        .getAnimations()
+        .map(a => (a as CSSAnimation).animationName ?? (a as CSSTransition).transitionProperty),
+      animationName: style.animationName,
+      transitionDuration: style.transitionDuration,
+    };
+  }, choice);
+
+/** The select animation REALLY runs (a pop animation on the picked card, a border/fill transition), and both the OS
+ *  reduced-motion query and Settings > Motion = reduced turn it off. Leaves the page as it found it (Everything picked). */
+const selectAnimation = async (tab: Page): Promise<void> => {
+  const on = await pick(tab, 'choose');
+  expect(on.selected, 'the card was selected').toBe('true');
+  expect(on.animationName, 'the picked card has the pop animation applied').toBe('fy-cl-pop');
+  expect(on.animations, 'the pop animation is RUNNING two frames after the pick').toContain('fy-cl-pop');
+  expect(Number.parseFloat(on.transitionDuration), 'the border/fill fade is applied').toBeGreaterThan(0);
+  await tab.emulateMedia({ reducedMotion: 'reduce' });
+  const os = await pick(tab, 'everything');
+  expect(os.animations, 'OS reduced motion: nothing runs on the picked card').toEqual([]);
+  expect(os.animationName, 'OS reduced motion: no animation applied').toBe('none');
+  expect(Number.parseFloat(os.transitionDuration), 'OS reduced motion: no transition').toBeLessThanOrEqual(0.001);
+  await tab.emulateMedia({ reducedMotion: 'no-preference' });
+  await tab.evaluate(() => document.documentElement.setAttribute('data-motion', 'reduced'));
+  const app = await pick(tab, 'choose');
+  expect(app.animations, 'Settings Motion=reduced: nothing runs on the picked card').toEqual([]);
+  expect(app.animationName, 'Settings Motion=reduced: no animation applied').toBe('none');
+  expect(Number.parseFloat(app.transitionDuration), 'Settings Motion=reduced: no transition').toBeLessThanOrEqual(
+    0.001,
+  );
+  await tab.evaluate(() => document.documentElement.removeAttribute('data-motion'));
+  await pick(tab, 'everything');
 };
 
 /** Presses Next and waits for `to` (a page key, or `end`). */
@@ -993,6 +1038,7 @@ describe('the first run, end to end', () => {
         expect(await tab.locator('[data-step-next]').count(), 'one primary: the footer Next').toBe(1);
         expect(await tab.locator('[data-your-setup] button').count(), 'the page draws no button of its own').toBe(0);
         await shot(tab, variant, 'runtimes.your-setup');
+        await selectAnimation(tab);
         // A pick writes nothing: Choose opens Claude's checklist inline, and unticking a skill sends nothing.
         const sent = (await daemonOf(tab, A)).mutations.length;
         await tab.locator('[data-your-setup-tool="claude-code"] [data-choice="choose"]').click();
@@ -1161,6 +1207,7 @@ describe('the first run, end to end', () => {
         // This machine has no passkey and its first window is open, so the pairing page offers one before it returns.
         await tab.locator('[data-first-passkey-offer]').waitFor();
         seen.pairConnectedChrome = await tab.locator(CHROME).count();
+        await tab.waitForTimeout(1_000); // the page's entrance settles before it is shot
         await shot(tab, variant, 'pair-connected-passkey-offer');
         await tab.getByRole('button', { name: 'Not now' }).click();
         // A machine that is already set up opens no setup flow by itself (it lands on its home); the Pair journey is opened for
