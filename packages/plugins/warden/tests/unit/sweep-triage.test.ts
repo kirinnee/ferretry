@@ -463,7 +463,15 @@ describe('what a verdict does', () => {
     // Arrange
     const subject = harness({
       config: enabled({
-        mayActAlone: { nudge: true, resume: true, restart: true, failover: true, stop: true, closeLeftovers: true },
+        mayActAlone: {
+          nudge: true,
+          resume: true,
+          restart: true,
+          failover: true,
+          stop: true,
+          closeLeftovers: true,
+          kill: true,
+        },
       }),
       fleet: [session({ id: 's1', status: 'running' })],
       reports: { '/r.md': report('KILL', 'STOP — looping') },
@@ -484,7 +492,15 @@ describe('what a verdict does', () => {
     // Arrange: every act, with a recommendation that names a stranger and a cost
     const prose = 'other-9 burned $0.45678 on the migration';
     const allowed = enabled({
-      mayActAlone: { nudge: true, resume: true, restart: true, failover: true, stop: true, closeLeftovers: true },
+      mayActAlone: {
+        nudge: true,
+        resume: true,
+        restart: true,
+        failover: true,
+        stop: true,
+        closeLeftovers: true,
+        kill: true,
+      },
     });
     const typed: string[] = [];
     for (const [verdict, action] of [
@@ -526,7 +542,15 @@ describe('what a verdict does', () => {
     });
     const held = harness({
       config: enabled({
-        mayActAlone: { nudge: true, resume: true, restart: false, failover: true, stop: false, closeLeftovers: true },
+        mayActAlone: {
+          nudge: true,
+          resume: true,
+          restart: false,
+          failover: true,
+          stop: false,
+          closeLeftovers: true,
+          kill: true,
+        },
       }),
       fleet: [session({ id: 's1', status: 'running' })],
       reports: { '/r.md': report('RESUME', 'RESTART — the process is frozen') },
@@ -604,7 +628,15 @@ describe('what a verdict does', () => {
     // Arrange
     const subject = harness({
       config: enabled({
-        mayActAlone: { nudge: false, resume: true, restart: true, failover: true, stop: false, closeLeftovers: true },
+        mayActAlone: {
+          nudge: false,
+          resume: true,
+          restart: true,
+          failover: true,
+          stop: false,
+          closeLeftovers: true,
+          kill: true,
+        },
       }),
       fleet: [session({ id: 's1', status: 'running' })],
       reports: { '/r.md': report('NUDGE', 'NUDGE — quiet') },
@@ -626,7 +658,15 @@ describe('what a verdict does', () => {
     // Arrange
     const subject = harness({
       config: enabled({
-        mayActAlone: { nudge: true, resume: true, restart: true, failover: true, stop: true, closeLeftovers: true },
+        mayActAlone: {
+          nudge: true,
+          resume: true,
+          restart: true,
+          failover: true,
+          stop: true,
+          closeLeftovers: true,
+          kill: true,
+        },
       }),
       fleet: [session({ id: 's1', status })],
       reports: { '/r.md': text },

@@ -19,8 +19,14 @@
 import './vault.css';
 import { ActionButton, Button, Dialog } from '@ferretry/app/ui';
 import { type FormEvent, useEffect, useId, useRef, useState } from 'react';
-import { MIN_SECRET_VALUE_LENGTH, type SecretList, SecretNameSchema } from '../../../contract/index.ts';
-import { AlertTriangle, KeyRound, Plus, RefreshCw, Trash2 } from '../../shell.tsx';
+import {
+  MIN_SECRET_VALUE_LENGTH,
+  type PutSecretLimitsBody,
+  type SecretList,
+  SecretNameSchema,
+} from '../../../contract/index.ts';
+import { AlertTriangle, KeyRound, Plus, RefreshCw, ShieldCheck, Trash2 } from '../../shell.tsx';
+import { limitsSummary, SecretLimitsDialog } from './secret-limits.tsx';
 import { SECRET_LIMIT, SECRET_MASK, SECRET_PROMISE } from './secrets-api.ts';
 
 export interface SecretsCardProps {
@@ -29,6 +35,8 @@ export interface SecretsCardProps {
   readonly error?: string | null;
   readonly onPut: (name: string, value: string) => void | Promise<void>;
   readonly onRemove: (name: string) => void | Promise<void>;
+  /** Saves one secret's limits; absent where there is nothing to edit them with. */
+  readonly onLimits?: (name: string, body: PutSecretLimitsBody) => Promise<void>;
 }
 
 /** Why a draft cannot be saved yet, or nothing. Kept beside the form so the button's disabled state and the message a
@@ -53,7 +61,7 @@ function WriteFailure({ error }: { readonly error: string | null }) {
   );
 }
 
-export function SecretsCard({ list, busy = null, error = null, onPut, onRemove }: SecretsCardProps) {
+export function SecretsCard({ list, busy = null, error = null, onPut, onRemove, onLimits }: SecretsCardProps) {
   const nameId = useId();
   const valueId = useId();
   const [name, setName] = useState('');
@@ -71,6 +79,8 @@ export function SecretsCard({ list, busy = null, error = null, onPut, onRemove }
   // Delete asks first: this is the name being asked about, never its value (there is no value here to show).
   const [asking, setAsking] = useState<string | null>(null);
   const keepButton = useRef<HTMLButtonElement>(null);
+  const [limiting, setLimiting] = useState<string | null>(null);
+  const limitsOf = (secret: string) => list.limits?.find(entry => entry.name === secret);
   const usesWords = `\${secret:${asking ?? ''}}`;
   const usedBy = asking === null ? [] : list.references.filter(reference => reference.name === asking);
   // The dialog lands on its own panel; the safe answer is the one under the cursor.
@@ -155,7 +165,24 @@ export function SecretsCard({ list, busy = null, error = null, onPut, onRemove }
               <span className="text-meta text-faint">
                 {secret.updatedAt === secret.createdAt ? 'set' : 'changed'} {secret.updatedAt.slice(0, 10)}
               </span>
+              {limitsSummary(limitsOf(secret.name)) !== undefined && (
+                <span className="basis-full text-meta text-muted" data-secret-limits-summary="">
+                  {limitsSummary(limitsOf(secret.name))}
+                  {(limitsOf(secret.name)?.held ?? []).length > 0 && ' (a widening waits for the owner)'}
+                </span>
+              )}
               <span className="ml-auto flex flex-wrap gap-2">
+                {onLimits !== undefined && (
+                  <button
+                    type="button"
+                    className="kt-btn min-h-[44px]"
+                    disabled={busy !== null}
+                    onClick={() => setLimiting(secret.name)}
+                    aria-label={`Limits for ${secret.name}`}
+                  >
+                    <ShieldCheck size={14} aria-hidden="true" /> Limits
+                  </button>
+                )}
                 <button
                   type="button"
                   className="kt-btn min-h-[44px]"
@@ -195,6 +222,15 @@ export function SecretsCard({ list, busy = null, error = null, onPut, onRemove }
             Anything that uses one of these is refused rather than run with a blank value.
           </p>
         </div>
+      )}
+
+      {onLimits !== undefined && (
+        <SecretLimitsDialog
+          name={limiting}
+          limits={limiting === null ? undefined : limitsOf(limiting)}
+          onClose={() => setLimiting(null)}
+          onSave={onLimits}
+        />
       )}
 
       <Dialog

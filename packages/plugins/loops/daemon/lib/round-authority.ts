@@ -6,6 +6,7 @@
  * (`fy round rule`), they do not add a reviewer's voice.
  */
 import type { LoopCaller } from './caller.ts';
+import { VERIFY_PREFIX, isVerifySlot } from './rounds/verify.ts';
 import type { RoleRecord } from './round-store.ts';
 import type { Verdict } from './authority.ts';
 
@@ -13,6 +14,8 @@ export interface RoundAuthorityDeps {
   roleOf(task: string, round: number, ferret: string): Promise<RoleRecord | undefined>;
   /** The ferret's lead, if it has one (`FerretsApi.get(id).parent`). */
   parentOf(ferret: string): Promise<string | undefined>;
+  /** The issue a finding of the task is about. */
+  issueOf(task: string, finding: string): Promise<string | undefined>;
 }
 
 export class RoundAuthority {
@@ -30,5 +33,22 @@ export class RoundAuthority {
     if ((await this.deps.parentOf(caller.ferret)) !== role.lead)
       return { allowed: false, reason: `you are not under the lead that started ${task} round ${String(round)}` };
     return { allowed: true };
+  }
+
+  /**
+   * A VERIFIER (E11) may send findings, and only on the issue of the finding it was started to verify (its seat is
+   * `verify:<finding id>`); never a verdict. Same lineage check as a reviewer's.
+   */
+  async mayVerify(
+    caller: LoopCaller,
+    task: string,
+    round: number,
+  ): Promise<{ readonly allowed: true; readonly issue: string } | { readonly allowed: false }> {
+    if (caller.kind !== 'ferret') return { allowed: false };
+    const role = await this.deps.roleOf(task, round, caller.ferret);
+    if (role === undefined || role.role !== 'verifier' || !isVerifySlot(role.slot ?? '')) return { allowed: false };
+    if ((await this.deps.parentOf(caller.ferret)) !== role.lead) return { allowed: false };
+    const issue = await this.deps.issueOf(task, (role.slot ?? '').slice(VERIFY_PREFIX.length));
+    return issue === undefined ? { allowed: false } : { allowed: true, issue };
   }
 }

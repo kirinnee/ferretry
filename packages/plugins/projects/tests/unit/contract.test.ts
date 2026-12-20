@@ -18,6 +18,14 @@ import {
 
 projectsConformance('fakeProjects', () => fakeProjects());
 
+describe('the fake home profile', () => {
+  test('answers what it was given and nothing for any other project', async () => {
+    const api = fakeProjects({ homeProfiles: { a: 'work' } });
+    expect(await api.homeProfileOf('a' as never)).toBe('work');
+    expect(await api.homeProfileOf('b' as never)).toBeUndefined();
+  });
+});
+
 describe('projects wire schemas', () => {
   test('an ownership warning cannot carry a runnable repair command', () => {
     const path = '/work/linked';
