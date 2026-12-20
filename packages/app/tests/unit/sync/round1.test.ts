@@ -163,7 +163,9 @@ test('b: a rollback the server made explicit is written; a smaller number alone 
   await cache.commit('d1', [held('a:1', 7)], []);
   await cache.commit('d1', [held('a:1', 3)], []);
   expect((await cache.load('d1'))[0]?.version.seq).toBe(7);
-  await cache.commit('d1', [{ ...held('a:1', 3), rollbackFrom: v(7) }], []);
+  await cache.commit('d1', [{ ...held('a:1', 3), reset: true }], []);
+  expect(await cache.load('d1')).toEqual([]);
+  await cache.commit('d1', [held('a:1', 3)], []);
   expect((await cache.load('d1'))[0]?.version.seq).toBe(3);
 });
 
@@ -178,6 +180,9 @@ test('b: a reset the daemon sends in answer to the version held (it is ahead of 
   transport.last.frame({ t: 'sync-reset', object: 'a:1', version: v(2), snapshot: 'rolled back', more: false });
   expect(store.get('a:1')).toMatchObject({ value: 'rolled back', version: v(2) });
   timers.advance(FLUSH_AFTER_MS);
+  await store.flush();
+  expect(await cache.load('d1')).toEqual([]);
+  transport.last.frame({ t: 'sync-idle', object: 'a:1', version: v(2) });
   await store.flush();
   expect((await cache.load('d1'))[0]).toMatchObject({ value: 'rolled back', version: v(2) });
 });

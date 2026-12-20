@@ -126,8 +126,7 @@ test('supersedes: the same or a later version, or an explicit rollback; never an
   expect(supersedes({ version: at(2, 0) }, at(1, 9))).toBe(true);
   expect(supersedes({ version: at(1, 1) }, at(1, 2))).toBe(false);
   expect(supersedes({ version: at(1, 9) }, at(2, 0))).toBe(false);
-  expect(supersedes({ version: at(1, 1), rollbackFrom: at(1, 2) }, at(1, 2))).toBe(true);
-  expect(supersedes({ version: at(1, 1), rollbackFrom: at(1, 2) }, at(1, 3))).toBe(false);
+  expect(supersedes({ version: at(1, 1) }, at(1, 3))).toBe(false);
 });
 
 test('evictedRows: least recently used first, never a kept one, and only as many as the bounds need', () => {

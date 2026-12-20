@@ -272,6 +272,8 @@ async function exercise(seed: number): Promise<ReadonlySet<string>> {
     }
     cache.release();
     await Promise.all(jobs);
+    const beforeIdle = await cache.backing.load('machine');
+    if (beforeIdle.length > 0) expect(beforeIdle[0]).toMatchObject({ value: daemon.value, version: daemon.version });
     // Confirm the settled source once more: an idle refreshes a cache whose prior write failed.
     for (const tab of tabs) {
       tab.wake.fire();
@@ -408,13 +410,13 @@ async function exercise(seed: number): Promise<ReadonlySet<string>> {
   return cache.seen;
 }
 
-const seeds = [17, 801, 90210, 0x12345678, 0xfedcba98];
+const seeds = [17, 100001, 90210, 0x12345678, 0xfedcba98];
 const totalSeeds = Number(process.env.FY_SYNC_RANDOM_SEEDS ?? seeds.length);
 test('two real stores converge through seeded transport and cache faults', async () => {
   const seen = new Set<string>();
   for (const seed of [
     ...seeds,
-    ...Array.from({ length: Math.max(0, totalSeeds - seeds.length) }, (_, index) => index + 100000),
+    ...Array.from({ length: Math.max(0, totalSeeds - seeds.length) }, (_, index) => index + 200000),
   ]) {
     try {
       for (const fault of await exercise(seed)) seen.add(fault);

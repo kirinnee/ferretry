@@ -75,6 +75,8 @@ export interface SyncStoreDeps {
 interface Entry {
   view: ObjectView;
   unreadable?: boolean;
+  /** A reset not yet saved successfully: preserve its contradiction through coalescing and failed writes. */
+  reset?: true;
   /** Open `follow` calls. At zero the object is unsubscribed but its copy is kept. */
   followers: number;
   /** The version this device last asked the daemon to resume from: what a reset in answer is read against. */
@@ -283,6 +285,7 @@ export class SyncStore {
         entry.view = blank(id, this.#generation);
         entry.asked = undefined;
         entry.unreadable = false;
+        entry.reset = undefined;
       }
     }
     this.echo.clear();
@@ -375,6 +378,12 @@ export class SyncStore {
         this.#dropped.clear();
         try {
           await this.deps.cache.commit(this.deps.daemonId, rows, drop, keep);
+          if (generation === this.#generation) {
+            for (const row of rows) {
+              const entry = this.#entries.get(row.id);
+              if (row.reset === true && entry !== undefined) entry.reset = undefined;
+            }
+          }
         } catch {
           // A cache that will not write is a cache: memory is the truth.
         }
@@ -476,7 +485,8 @@ export class SyncStore {
           gaps: [],
           more: frame.more,
         });
-        this.#save(entry, rollback ? held : undefined);
+        entry.reset = true;
+        this.#save(entry);
         return this.#acts(entry.view.id, frame.snapshot);
       }
       case 'sync-idle':
@@ -583,10 +593,10 @@ export class SyncStore {
     entry.view = { ...entry.view, ...change };
   }
 
-  #save(entry: Entry, rollbackFrom?: SyncVersion): void {
+  #save(entry: Entry): void {
     const view = entry.view;
     if (view.version === undefined) return;
-    const replacing = this.#dirty.get(view.id)?.rollbackFrom ?? rollbackFrom;
+    const reset = entry.reset === true || this.#dirty.get(view.id)?.reset === true;
     this.#dirty.set(view.id, {
       id: view.id,
       version: view.version,
@@ -595,7 +605,7 @@ export class SyncStore {
       more: view.more,
       gaps: view.gaps,
       usedAt: entry.usedAt,
-      ...(replacing === undefined ? {} : { rollbackFrom: replacing }),
+      ...(reset ? { reset: true as const } : {}),
     });
     this.#dropped.delete(view.id);
     this.#scheduleFlush();
