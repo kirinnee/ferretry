@@ -48,6 +48,7 @@ export const workJoinRead = (needs: WorkJoinNeeds): WorkJoinRead =>
         index: new BoardIndex(cards, needs.machineId() ?? cards[0]?.machineId ?? ''),
         laneSets,
         repoOrders: await repoOrdersOf(cards, project => needs.lanes.repoOrder(project)),
+        unitIds: new Set(eligible.map(task => task.id)),
         unreadable: open.quarantined.map(task => task.id),
       };
     },

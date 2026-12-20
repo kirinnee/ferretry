@@ -16,6 +16,15 @@ const input = (tasks: Task[], over: Partial<JoinInput> = {}): JoinInput => ({
 const mark = { task: 'F1', by: 'F3', reason: 'The new goal supersedes this work', source: 'spec' as const };
 
 describe('join simulation using the board rules', () => {
+  test('keeps referenced tasks outside the indexed W2 stage read as graph facts, without inventing planning members', async () => {
+    const tasks = [joinTask('F1'), joinTask('F3')];
+    const report = await joinIntent(
+      input(tasks, { board: joinBoard(tasks, { unitIds: new Set(['F3']) }) }),
+      noJoinTrains,
+    );
+    expect(report.units[0]?.tasks).toEqual(['F3']);
+    expect(report.waits).toEqual([{ task: 'F3', on: 'F1', reason: 'file' }]);
+  });
   test('R1: previews an approved unsplit spec before its live prerequisite permits starting work', async () => {
     const source = [
       joinTask('F1'),

@@ -3,6 +3,7 @@ import { CardSchema, workSpecOf, type Task, type WorkBlock } from '../../contrac
 import { BoardIndex } from '../../daemon/lib/board/graph.ts';
 import type { JoinBoard, JoinTrains } from '../../daemon/lib/work/join.ts';
 import { WorkJoinRead } from '../../daemon/lib/work/join-read.ts';
+import { UNIT_READ_STAGES } from '../../daemon/lib/work/units.ts';
 import { MACHINE, PROJECT, oldQuickLanes } from './board.ts';
 import { workTask } from './work.ts';
 
@@ -73,6 +74,11 @@ export const joinBoard = (tasks: readonly Task[], over: Partial<JoinBoard> = {})
   index: new BoardIndex(tasks, MACHINE),
   laneSets: new Map([[PROJECT, oldQuickLanes()]]),
   repoOrders: new Map(),
+  unitIds: new Set(
+    tasks
+      .filter(task => task.dropped === null && task.work !== undefined && UNIT_READ_STAGES.includes(task.work.stage))
+      .map(task => task.id),
+  ),
   unreadable: [],
   ...over,
 });

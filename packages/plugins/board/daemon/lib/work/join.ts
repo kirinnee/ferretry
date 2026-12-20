@@ -17,6 +17,8 @@ export interface JoinBoard {
   readonly index: BoardIndex;
   readonly laneSets: LaneSets;
   readonly repoOrders: ReadonlyMap<string, readonly string[]>;
+  /** Exact indexed W2 stage-read membership; referenced archived tasks remain graph facts, not planning members. */
+  readonly unitIds: ReadonlySet<TaskId>;
   readonly unreadable: readonly TaskId[];
 }
 export interface JoinProjection {
@@ -75,7 +77,7 @@ export async function joinIntent(input: JoinInput, trains: JoinTrains): Promise<
   if (result.refused.length > 0) return result;
   const old = board.index.cards.filter(task => !members.has(task.id));
   const before = copyBoard(board, old);
-  const units = deriveUnits(unitTasksOf(old.filter(task => task.dropped === null)));
+  const units = deriveUnits(unitTasksOf(old.filter(task => board.unitIds.has(task.id))));
   const invalidations: WorkJoinInvalidation[] = [];
   for (const mark of input.replaces) {
     const victim = before.index.get({ id: mark.task });
@@ -140,7 +142,7 @@ export async function joinIntent(input: JoinInput, trains: JoinTrains): Promise<
   if (unreadable.length > 0) return { ...result, refused: unreadable.map(task => ({ task, reason: 'unreadable' })) };
   // Prospective W2 grouping only. A blocked approved spec is never advanced in the real/counterfactual board handed to W3.
   const planned = after.index.cards
-    .filter(task => task.dropped === null)
+    .filter(task => members.has(task.id) || board.unitIds.has(task.id))
     .map(task => (placement.has(task.id) ? { ...task, work: placement.get(task.id)! } : task));
   return {
     ...result,

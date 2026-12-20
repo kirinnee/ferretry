@@ -17,7 +17,7 @@ async function stored(tasks: readonly Task[]) {
   rigs.push(rig);
   for (const task of tasks) await rig.store.write(task.id, async () => ({ task, result: null }));
   const lanes = new FakeLanes(new Map([[PROJECT, oldQuickLanes()]]));
-  const service = new BoardService(world({ store: rig.store, lanes }));
+  const service = new BoardService({ ...world({ lanes }), store: rig.store });
   const reader = workJoinRead({
     store: rig.store,
     lanes,
