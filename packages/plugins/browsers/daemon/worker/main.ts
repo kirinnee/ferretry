@@ -130,7 +130,7 @@ const downloads = new DownloadStage({
   sleep: async milliseconds => await new Promise(resolve => setTimeout(resolve, milliseconds)),
 });
 const MAX_PAGES = 200;
-const DEFAULT_VIEWPORT = { width: 1280, height: 800 } as const;
+const DEFAULT_VIEWPORT: Viewport = { width: 1280, height: 800 };
 const MAX_ERROR_CHARS = 200;
 const MAX_SCREENSHOT_CHARS = 24 * 1024 * 1024;
 const MAX_URL_CHARS = 4_096;
