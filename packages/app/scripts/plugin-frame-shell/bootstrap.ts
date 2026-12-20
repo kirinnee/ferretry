@@ -26,10 +26,12 @@ import * as React from 'react';
 import { Component, createElement, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { admittedFyRenderHtmlTokens } from '../../src/fy-render/html-kit.ts';
+import { HookDeclsSchema } from '../../src/hooks/decls.ts';
 import type { Described } from '../../src/loading/wall-wire.ts';
 import {
   buildClientHalf,
   createPortClient,
+  type HalfHooks,
   FrameViewSchema,
   frameViewElement,
   type FrameView,
@@ -51,7 +53,15 @@ type Incoming =
   | { readonly kind: 'view'; readonly view: FrameView }
   | { readonly kind: 'response'; readonly id: number; readonly status: number; readonly body: unknown }
   | { readonly kind: 'event'; readonly event: string; readonly payload: unknown }
-  | { readonly kind: 'socket' | 'feed' };
+  | { readonly kind: 'socket' | 'feed' }
+  | {
+      readonly kind: 'hook';
+      readonly id: number;
+      readonly hook: 'post-process' | 'menu-select';
+      readonly decl: string;
+      readonly text?: string;
+      readonly subject?: string;
+    };
 
 type Half = AppImplementation<Manifest>;
 
@@ -79,6 +89,7 @@ type Half = AppImplementation<Manifest>;
 
   let port: MessagePort | null = null;
   let consumed = false;
+  let hooks: HalfHooks = {};
   let viewListener: ((view: FrameView) => void) | undefined;
   let announcer: ReturnType<typeof setInterval> | null = null;
 
@@ -146,10 +157,18 @@ type Half = AppImplementation<Manifest>;
       fail(built.kind === 'failed' ? built.reason : 'The client half did not start.');
       return;
     }
+    hooks = built.hooks ?? {};
     if (load.mode === 'describe') {
+      // The hooks the manifest declares, checked here so one bad entry turns the hooks off without failing the panels.
+      const offered = HookDeclsSchema.safeParse({
+        ...(half.manifest.ui?.contextMenus === undefined ? {} : { contextMenus: half.manifest.ui.contextMenus }),
+        ...(half.manifest.ui?.postProcessing === undefined ? {} : { postProcessing: half.manifest.ui.postProcessing }),
+        ...(half.manifest.ui?.overlays === undefined ? {} : { overlays: half.manifest.ui.overlays }),
+      });
       const described: Described = {
         title: String(half.manifest.title ?? load.pluginId).slice(0, 80),
         panels: (half.manifest.ui?.panels ?? []).map(panel => ({ id: panel.id, slot: panel.slot, order: panel.order })),
+        ...(offered.success && Object.keys(offered.data).length > 0 ? { hooks: offered.data } : {}),
       };
       send({ kind: 'described', described });
       return;
@@ -206,12 +225,34 @@ type Half = AppImplementation<Manifest>;
       case 'response':
         portClient.receive(message);
         return;
+      case 'hook':
+        void answerHook(message);
+        return;
       case 'event':
       case 'socket':
       case 'feed':
         portClient.receive(message);
         return;
     }
+  };
+
+  const answerHook = async (message: Extract<Incoming, { readonly kind: 'hook' }>): Promise<void> => {
+    if (message.hook === 'menu-select') {
+      try {
+        await hooks.contextMenus?.[message.decl]?.(message.subject);
+      } catch {
+        /* A menu entry that throws did nothing; it is not told to anyone. */
+      }
+      return;
+    }
+    let result: unknown;
+    try {
+      const supply = hooks.postProcessing?.[message.decl];
+      result = supply === undefined ? undefined : await supply(message.text ?? '');
+    } catch {
+      result = undefined;
+    }
+    send({ kind: 'hook-result', id: message.id, result });
   };
 
   const onInit = (event: MessageEvent): void => {

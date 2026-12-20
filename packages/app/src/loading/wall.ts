@@ -42,6 +42,8 @@ export interface FrameHandlers {
   readonly onBeat: () => void;
   readonly onError: (message: string) => void;
   readonly onResize: (height: number) => void;
+  /** A hook host's answer to a request the app posted; the receiver checks its shape. */
+  readonly onHookResult?: (id: number, result: unknown) => void;
 }
 
 /** Requests one frame may have in flight at once, and events it may listen to. */
@@ -146,6 +148,9 @@ export class FrameGate {
         socket?.close(message.code, message.reason);
         return;
       }
+      case 'hook-result':
+        this.handlers.onHookResult?.(message.id, message.result);
+        return;
       case 'feed-listen':
         this.#feedListen();
         return;

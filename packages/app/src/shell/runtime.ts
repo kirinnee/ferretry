@@ -64,6 +64,7 @@ import type { View } from '../surfaces/halves.ts';
 import { bundledHashes, isSecurityPath, PluginListChanged, takenNames } from '../loading/claims.ts';
 import { IndexedDbHalfStore } from '../loading/half-store.ts';
 import { LoadingHub } from '../loading/hub.ts';
+import { HookBus } from '../hooks/bus.ts';
 import { compiledAccess } from '../loading/compiled-access.ts';
 import { verifyPluginList } from '../loading/plugin-list.ts';
 import type { HalfBytesCache } from '../loading/resolver.ts';
@@ -225,6 +226,8 @@ export class ShellRuntime {
   #version = 0;
   /** Every daemon's signed plugin list, what each entry resolved to, and the wall its fetched halves run behind (`loading/`). */
   readonly loading: LoadingHub;
+  /** The one place a plugin's P3 hooks (menus, post-processing, overlays) are asked, each with a time limit. */
+  readonly hooks = new HookBus();
 
   constructor(options: ShellRuntimeOptions) {
     this.#shape = options.shape ?? new ShapeMemory(options.daemons.store);

@@ -1,0 +1,114 @@
+import type { DisplaySpan, OverlayDecl, PostProcessingDecl, ContextMenuDecl } from '@ferretry/kernel/manifest';
+import { z } from 'zod';
+
+/**
+ * THE P3 HOOKS AT THE FRAME BOUNDARY. A frame reports what it offers as data and answers a request with data; this module
+ * parses both against closed schemas. Nothing here is believed past its bounds: a label is plain text, a link is an
+ * http(s) address, a size is clamped, and a list is capped. The app draws every pixel; the plugin only supplies values.
+ */
+
+const LocalId = z
+  .string()
+  .regex(/^[a-z][a-z0-9]*(?:[-.][a-z0-9]+)*$/u)
+  .max(64);
+const Order = z.number().finite().min(-1_000_000).max(1_000_000).optional();
+
+export const MAX_DECLS_PER_HOOK = 16;
+export const MAX_LABEL = 60;
+export const MAX_SPANS = 200;
+export const MAX_SPAN_TEXT = 4_000;
+export const MAX_RESULT_TEXT = 20_000;
+export const OVERLAY_LIMITS = { minWidth: 48, maxWidth: 480, minHeight: 32, maxHeight: 360 } as const;
+
+const MENU_TARGETS = ['task', 'ferret', 'ask', 'page', 'terminal', 'project', 'daemon'] as const;
+const POST_TARGETS = ['ferret-message', 'terminal-output', 'agenda-text'] as const;
+const CORNERS = ['top-left', 'top-right', 'bottom-left', 'bottom-right'] as const;
+
+/** No control character and no angle bracket: nothing that would need escaping to be safe. */
+function isPlainText(text: string): boolean {
+  for (const char of text) {
+    const code = char.codePointAt(0) as number;
+    if (code < 0x20 || code === 0x7f || char === '<' || char === '>') return false;
+  }
+  return true;
+}
+
+/** A label a person reads: one line of plain text, no markup characters that would need escaping to be safe. */
+const Label = z.string().trim().min(1).max(MAX_LABEL).refine(isPlainText, 'A label is plain text.');
+
+const ContextMenuDeclSchema: z.ZodType<ContextMenuDecl> = z.strictObject({
+  id: LocalId,
+  on: z.enum(MENU_TARGETS),
+  label: Label,
+  order: Order,
+}) as z.ZodType<ContextMenuDecl>;
+
+const PostProcessingDeclSchema: z.ZodType<PostProcessingDecl> = z.strictObject({
+  id: LocalId,
+  on: z.enum(POST_TARGETS),
+  order: Order,
+}) as z.ZodType<PostProcessingDecl>;
+
+const OverlayDeclSchema: z.ZodType<OverlayDecl> = z.strictObject({
+  id: LocalId,
+  corner: z.enum(CORNERS),
+  width: z.number().finite(),
+  height: z.number().finite(),
+  order: Order,
+}) as z.ZodType<OverlayDecl>;
+
+/** What a half's manifest offers as hooks, as a described frame reports it. A bad entry fails the whole report. */
+export const HookDeclsSchema = z.strictObject({
+  contextMenus: z.array(ContextMenuDeclSchema).max(MAX_DECLS_PER_HOOK).optional(),
+  postProcessing: z.array(PostProcessingDeclSchema).max(MAX_DECLS_PER_HOOK).optional(),
+  overlays: z.array(OverlayDeclSchema).max(MAX_DECLS_PER_HOOK).optional(),
+});
+export type HookDecls = z.infer<typeof HookDeclsSchema>;
+
+/** A link destination the app will open: an absolute http(s) address, never a script, data or relative address. */
+export function safeHref(value: string): string | undefined {
+  if (value.length > 2_000) return undefined;
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' || url.protocol === 'http:' ? url.href : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+const SpanSchema: z.ZodType<DisplaySpan> = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('text'), text: z.string().max(MAX_SPAN_TEXT) }),
+  z.strictObject({
+    kind: z.literal('link'),
+    text: z.string().min(1).max(MAX_SPAN_TEXT),
+    href: z.string().refine(href => safeHref(href) !== undefined),
+  }),
+]);
+
+/** The spans a post-processor returned, or `undefined` for anything that is not a bounded list of safe spans. */
+export function parseSpans(value: unknown): readonly DisplaySpan[] | undefined {
+  const parsed = z.array(SpanSchema).max(MAX_SPANS).safeParse(value);
+  if (!parsed.success) return undefined;
+  let total = 0;
+  for (const span of parsed.data) total += span.text.length;
+  if (total > MAX_RESULT_TEXT) return undefined;
+  return parsed.data.map(span => (span.kind === 'link' ? { ...span, href: safeHref(span.href) as string } : span));
+}
+
+/** A size inside the app's bounds, whatever a plugin asked for. */
+export function clampOverlay(decl: OverlayDecl): { readonly width: number; readonly height: number } {
+  const within = (value: number, low: number, high: number): number => Math.min(high, Math.max(low, Math.round(value)));
+  return {
+    width: within(decl.width, OVERLAY_LIMITS.minWidth, OVERLAY_LIMITS.maxWidth),
+    height: within(decl.height, OVERLAY_LIMITS.minHeight, OVERLAY_LIMITS.maxHeight),
+  };
+}
+
+export type {
+  ContextMenuDecl,
+  ContextMenuTarget,
+  DisplaySpan,
+  OverlayDecl,
+  PostProcessingDecl,
+  PostProcessingTarget,
+} from '@ferretry/kernel/manifest';

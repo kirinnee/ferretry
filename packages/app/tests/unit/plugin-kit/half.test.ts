@@ -95,3 +95,40 @@ describe('one half builder for the app and the frame', () => {
     });
   });
 });
+
+describe('the P3 hook suppliers of a half', () => {
+  const manifest = surface('notes').manifest;
+  const build = (hooks: unknown) =>
+    buildClientHalf(
+      {
+        half: 'app',
+        manifest,
+        build: () => ({ screens: {}, panels: {}, settings: {}, renderers: {}, hooks }),
+      } as never,
+      manifest,
+      { call: async () => undefined as never, subscribe: () => () => undefined },
+    );
+
+  test('only functions under the two known names are kept', () => {
+    const tidy = (text: string) => [{ kind: 'text', text }];
+    const open = () => undefined;
+    const built = build({
+      postProcessing: { tidy, bad: 'not a function' },
+      contextMenus: { open },
+      overlays: { cat: open },
+    });
+    if (built.kind !== 'built') throw new Error('half did not build');
+    expect(built.hooks).toEqual({ postProcessing: { tidy }, contextMenus: { open } });
+  });
+
+  test('a half with no hooks has none, and sections that are not objects supply none', () => {
+    for (const given of [undefined, null, 'x']) {
+      const built = build(given);
+      if (built.kind !== 'built') throw new Error('half did not build');
+      expect(built.hooks).toBeUndefined();
+    }
+    const odd = build({ postProcessing: 'x', contextMenus: null });
+    if (odd.kind !== 'built') throw new Error('half did not build');
+    expect(odd.hooks).toEqual({ postProcessing: {}, contextMenus: {} });
+  });
+});
