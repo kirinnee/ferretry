@@ -180,6 +180,7 @@ export class AttemptLedger {
   private readonly events: EventRetry;
   private insideEvent = false;
   private readonly deferredOvertaking = new Map<string, BufferedProof>();
+  private readonly lateConflicts = new Set<string>();
 
   constructor(private readonly deps: AttemptLedgerDeps) {
     this.events = new EventRetry(
@@ -500,6 +501,17 @@ export class AttemptLedger {
     return this.run(async () => {
       const entry = await this.deps.store.get(settled.sendId);
       const last = entry === undefined ? undefined : lastAttempt(entry);
+      const { result } = settled;
+      if (
+        entry !== undefined &&
+        last?.n === settled.n &&
+        last.phase === 'unconfirmed' &&
+        (result.result === 'acked' || result.result === 'unknown') &&
+        result.key !== undefined
+      ) {
+        await this.lateKey(entry, last, result.key);
+        return;
+      }
       if (retrying && entry !== undefined && last !== undefined && last.n >= settled.n && last.phase !== 'handed') {
         // A previous write may have committed before later bookkeeping failed. Resume from disk, never replay bytes.
         if (last.phase === 'acked') await this.afterAck(entry);
@@ -512,7 +524,6 @@ export class AttemptLedger {
         this.deps.onAnomaly?.(`an answer for ${settled.sendId} attempt ${settled.n} was not for a handed attempt`);
         return;
       }
-      const { result } = settled;
       if (result.result === 'acked') await this.acked(entry, result.key);
       else if (result.result === 'refused')
         await this.refused(await this.move(entry, last.n, 'refused', { reason: result.reason }));
@@ -524,6 +535,30 @@ export class AttemptLedger {
           }),
         );
     }, true);
+  }
+
+  /** A late answer adds only an exact name: uncertainty stays until the harness supplies its canonical receipt. */
+  private async lateKey(entry: SendEntry, last: StoredAttempt, key: string): Promise<void> {
+    const owner = this.keys.get(key);
+    if ((last.key !== undefined && last.key !== key) || (owner !== undefined && owner !== entry.sendId)) {
+      const id = JSON.stringify([entry.sendId, last.n]);
+      if (!this.lateConflicts.has(id)) {
+        this.lateConflicts.add(id);
+        if (this.lateConflicts.size > KEYS_LIMIT) this.lateConflicts.delete(this.lateConflicts.values().next().value!);
+        this.deps.onAnomaly?.(`a late answer for ${entry.sendId} attempt ${last.n} carried a conflicting key`);
+      }
+      return;
+    }
+    let updated = entry;
+    if (last.key === undefined) {
+      const { words: _words, ...rest } = entry;
+      updated = { ...rest, attempts: [...entry.attempts.slice(0, -1), { ...last, key }] };
+      await this.deps.store.put(updated);
+      this.dirty = true;
+    }
+    this.note(key, entry.sendId);
+    const found = await this.look(updated, lastAttempt(updated)!);
+    if (found.kind === 'found' && found.proof?.key === key) await this.cache(found.proof);
   }
 
   /** S-4: the next channel, same send. When none is left the send is refused and nothing is kept of its words. */
