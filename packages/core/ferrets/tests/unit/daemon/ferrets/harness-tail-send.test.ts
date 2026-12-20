@@ -62,6 +62,7 @@ for (const result of [
   { outcome: 'handed' },
   { outcome: 'unavailable', reason: 'schema-mismatch-before-send' },
   { outcome: 'uncertain', reason: 'answer-lost-after-dispatch' },
+  { outcome: 'uncertain', reason: 'answer-lost-after-dispatch', key: 'client-demo' },
 ] as const satisfies readonly HarnessProtocolSendResult[]) {
   test(`the facade preserves a protocol ${result.outcome} and its proof information without typing`, async () => {
     const fixture = await running();

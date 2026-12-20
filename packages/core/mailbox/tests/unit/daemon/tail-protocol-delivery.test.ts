@@ -84,11 +84,16 @@ test('unavailable before dispatch refuses this attempt and leaves fallback to th
   expect(fixture.typed).toEqual([]);
 });
 
-test('an uncertain protocol result is unknown: no second send and no typed fallback', async () => {
-  const fixture = world(async () => ({ outcome: 'uncertain', reason: 'answer-lost-after-dispatch' }));
+test('an uncertain protocol result is unknown with its key: no second send and no typed fallback', async () => {
+  const fixture = world(async () => ({
+    outcome: 'uncertain',
+    reason: 'answer-lost-after-dispatch',
+    key: 'client-demo',
+  }));
   expect(await createTailDelivery({ ferrets: fixture.ferrets, sleep: noSleep }).deliver(request())).toEqual({
     result: 'unknown',
     reason: 'answer-lost-after-dispatch',
+    key: 'client-demo',
   });
   await Promise.resolve();
   expect(fixture.sends).toHaveLength(1);

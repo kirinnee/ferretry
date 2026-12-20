@@ -35,7 +35,7 @@ export interface AttemptRecord {
 export type AttemptResult =
   | { readonly result: 'acked'; readonly key?: string }
   | { readonly result: 'refused'; readonly reason: string }
-  | { readonly result: 'unknown'; readonly reason: string };
+  | { readonly result: 'unknown'; readonly reason: string; readonly key?: string };
 
 /**
  * A send seen by the harness: the only thing that makes an attempt `proven`. `key` is the id the harness carried

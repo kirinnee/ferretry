@@ -15,7 +15,7 @@ import type { HarnessRuntimeDescriptor } from './runtime-descriptor.ts';
 export type HarnessProtocolSendResult =
   | { readonly outcome: 'handed'; readonly key?: string }
   | { readonly outcome: 'unavailable'; readonly reason: string }
-  | { readonly outcome: 'uncertain'; readonly reason: string };
+  | { readonly outcome: 'uncertain'; readonly reason: string; readonly key?: string };
 
 /** Whose copy a detected program is: the runtime's configured `binary`, the copy Ferretry itself installed and pinned, or one found on PATH. */
 export type HarnessInstallSource = 'configured' | 'pinned' | 'path' | 'builtin';

@@ -150,6 +150,7 @@ export const injectPart: HarnessPart<'inject' | 'sendProtocol'> = ({
   const unavailable = (reason: string): HarnessProtocolSendResult => ({ outcome: 'unavailable', reason });
   const handoff = async (ferret: FerretId, text: string, protocolOnly: boolean): Promise<HarnessProtocolSendResult> => {
     let dispatched = false;
+    let key: string | undefined;
     try {
       if (new TextEncoder().encode(text).length > MAX_INJECT_BYTES) return unavailable('the message is too large');
       const recorded = await kernel.state.read(CODEX_LAUNCH_SETTINGS, ferret);
@@ -166,12 +167,12 @@ export const injectPart: HarnessPart<'inject' | 'sendProtocol'> = ({
           // Read once, before dispatch: a failed view read proves no mutation was attempted. The exact-item queue
           // start still judges a stale snapshot atomically; this is the same path for inject and the Tail.
           const view = connection.view();
-          const key = crypto.randomUUID();
+          key = crypto.randomUUID();
           dispatched = true;
           const sent = await sendProtocol({ ...connection, view: () => view }, { text }, key);
           if (sent.kind !== 'unavailable') return { outcome: 'handed', key };
           return sent.reason === 'unconfirmed'
-            ? { outcome: 'uncertain', reason: 'Codex did not confirm the protocol send' }
+            ? { outcome: 'uncertain', key, reason: 'Codex did not confirm the protocol send' }
             : unavailable(sent.reason);
         } finally {
           cancel();
@@ -180,7 +181,7 @@ export const injectPart: HarnessPart<'inject' | 'sendProtocol'> = ({
       if (protocolOnly) return unavailable('this ferret was launched on the typed channel');
       return await injectTyped(ferret, text);
     } catch {
-      if (dispatched) return { outcome: 'uncertain', reason: 'the protocol send did not report what happened' };
+      if (dispatched) return { outcome: 'uncertain', key, reason: 'the protocol send did not report what happened' };
       kernel.log.warn('codex could not hand the message over; it will be typed', { ferret });
       return unavailable('Codex could not prepare the send');
     }

@@ -6,13 +6,17 @@ import type { HarnessContext } from '../../daemon/harness/parts/context.ts';
 import { injectPart, sendProtocol } from '../../daemon/harness/parts/inject.ts';
 import type { CodexEvent } from '../../daemon/lib/app-server/events.ts';
 import { emptyView, reduce, type CodexView } from '../../daemon/lib/app-server/view.ts';
+import { resolveChannel } from '../../../runtimes/contract/channel.ts';
+import { CODEX_FACTS } from '../../daemon/lib/facts.ts';
+import { createCodexTranslator } from '../../tail/lib/translator.ts';
 
 const FERRET = ferretId('tail-demo');
 
-function world(busy = false) {
+function world(busy = false, launched: 'typed' | 'protocol' = 'protocol') {
   const calls: { method: string; params: unknown }[] = [];
   const cli: string[] = [];
-  let channel = 'protocol';
+  let channel = launched;
+  let setting = launched;
   let cancelled = 0;
   let failure: 'read' | 'connect' | 'view' | 'request' | 'ack' | 'timeout' | 'refused' | undefined;
   const view = reduce(emptyView, {
@@ -61,6 +65,7 @@ function world(busy = false) {
   };
   const part = injectPart({
     options: {
+      channel: async () => setting,
       protocol: {
         threads: {
           thread: async () => {
@@ -99,6 +104,9 @@ function world(busy = false) {
     cancelled: () => cancelled,
     typed: () => {
       channel = 'typed';
+    },
+    setting: (value: 'typed' | 'protocol') => {
+      setting = value;
     },
     fail: (kind: typeof failure) => {
       failure = kind;
@@ -154,7 +162,11 @@ for (const failure of ['request', 'ack', 'timeout'] as const)
   test(`${failure} after dispatch is uncertain and never retries or enters the CLI queue`, async () => {
     const w = world();
     w.fail(failure);
-    expect(await w.part.sendProtocol!(FERRET, 'Invented note.')).toMatchObject({ outcome: 'uncertain' });
+    const result = await w.part.sendProtocol!(FERRET, 'Invented note.');
+    expect(result).toMatchObject({ outcome: 'uncertain' });
+    if (result.outcome !== 'uncertain') throw new Error('the send was not uncertain');
+    expect(result.key).toMatch(/^[0-9a-f-]{36}$/u);
+    expect(w.calls[0]?.params).toMatchObject({ clientUserMessageId: result.key });
     expect(w.calls.map(call => call.method)).toEqual(['thread/queue/add']);
     expect(w.cli).toEqual([]);
   });
@@ -180,4 +192,70 @@ test('the optional client id is retained by the existing low-level send', async 
     turnId: 'turn-demo',
   });
   expect(w.calls[0]?.params).toMatchObject({ clientUserMessageId: key });
+});
+
+const transcriptProof = (key?: string) =>
+  createCodexTranslator().translate({
+    input: {
+      source: 'transcript',
+      file: 'runtime-demo',
+      from: 0,
+      bytes: new TextEncoder().encode(
+        `${JSON.stringify({
+          type: 'event_msg',
+          payload: {
+            type: 'item_completed',
+            turn_id: 'turn-demo',
+            item: {
+              type: 'UserMessage',
+              id: 'user-demo',
+              client_id: key ?? null,
+              content: [{ type: 'text', text: 'Invented runtime note.' }],
+            },
+          },
+        })}\n`,
+      ),
+    },
+  });
+
+test('FT-20 forced typed records typed: the protocol attempt leaves nothing and one typed message gives one proof', async () => {
+  const resolved = resolveChannel('typed', CODEX_FACTS.protocol, true).channel;
+  expect(resolved).toBe('typed');
+  const w = world(false, resolved);
+  expect(await w.part.sendProtocol!(FERRET, 'Invented runtime note.')).toMatchObject({ outcome: 'unavailable' });
+  expect(w.calls).toEqual([]);
+  expect(w.cli).toEqual([]);
+  const typed = transcriptProof();
+  expect(typed.records.filter(record => record.kind === 'user')).toHaveLength(1);
+  expect(typed.proofs).toEqual([{ key: 'turn-demo', recordId: 'user-demo', via: 'transcript' }]);
+});
+
+test('FT-20 forced protocol uses app-server; only a refusal before dispatch permits the typed path', async () => {
+  const resolved = resolveChannel('protocol', CODEX_FACTS.protocol, false).channel;
+  expect(resolved).toBe('protocol');
+  const w = world(false, resolved);
+  const result = await w.part.sendProtocol!(FERRET, 'Invented runtime note.');
+  if (result.outcome !== 'handed') throw new Error('protocol send was not handed');
+  expect(w.calls.map(call => call.method)).toEqual(['thread/queue/add', 'thread/queue/start']);
+  expect(transcriptProof(result.key).proofs).toEqual([{ key: result.key, recordId: 'user-demo', via: 'transcript' }]);
+  const refused = world(false, resolved);
+  refused.fail('view');
+  expect(await refused.part.sendProtocol!(FERRET, 'Invented runtime note.')).toMatchObject({ outcome: 'unavailable' });
+  expect(refused.calls).toEqual([]);
+  const uncertain = world(false, resolved);
+  uncertain.fail('timeout');
+  expect(await uncertain.part.sendProtocol!(FERRET, 'Invented runtime note.')).toMatchObject({ outcome: 'uncertain' });
+  expect(uncertain.calls).toHaveLength(1);
+  expect(uncertain.cli).toEqual([]);
+});
+
+test('FT-20 changing the runtime setting after launch never changes the running launch channel', async () => {
+  for (const launched of ['typed', 'protocol'] as const) {
+    const w = world(false, launched);
+    w.setting(launched === 'typed' ? 'protocol' : 'typed');
+    expect(await w.part.sendProtocol!(FERRET, 'Invented runtime note.')).toMatchObject({
+      outcome: launched === 'typed' ? 'unavailable' : 'handed',
+    });
+    expect(w.calls).toHaveLength(launched === 'typed' ? 0 : 2);
+  }
 });

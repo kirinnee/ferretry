@@ -26,6 +26,7 @@ import { stopProtocol } from '../../daemon/harness/parts/stop.ts';
 import { emptyView, isIdle, reduce, threadView } from '../../daemon/lib/app-server/view.ts';
 import { parseQueueAddReply } from '../../daemon/lib/app-server/events.ts';
 import type { CodexLink } from '../../contract/link.ts';
+import type { CodexProtocolThread } from '../../contract/protocol-route.ts';
 import type { CodexEvent } from '../../daemon/lib/app-server/events.ts';
 import { realClock, realSpawn } from '../support/ports.ts';
 
@@ -375,13 +376,14 @@ trust_level = "trusted"
       const serial = new KeyedSerialExecutor();
       let lookups = 0;
       let marked = 0;
+      let routedThread: CodexProtocolThread<CodexEvent, typeof view> = thread;
       const context = {
         options: {
           protocol: {
             threads: {
               thread: async () => {
                 lookups += 1;
-                return thread;
+                return routedThread;
               },
             },
           },
@@ -624,6 +626,29 @@ trust_level = "trusted"
           ]),
         },
       });
+      // Codex commits queue/add, but its answer is lost. The executor must keep the chosen key on UNKNOWN;
+      // the queued message's later transcript record is still able to prove exactly that send.
+      routedThread = {
+        ...thread,
+        link: {
+          ...lostStart,
+          request: async (method, params, options) => {
+            const actual = await link!.request(method, params, options);
+            return method === 'thread/queue/add' ? { ok: false, reason: 'timeout', method } : actual;
+          },
+        },
+      };
+      const uncertain = await delivery.deliver({
+        ferretId: ferret,
+        sendId: 'p7-uncertain',
+        n: 1,
+        channel: 'app-server',
+        text: 'UNCERTAIN_P7_SYNTHETIC',
+      });
+      expect(uncertain.result).toBe('unknown');
+      if (uncertain.result !== 'unknown' || uncertain.key === undefined)
+        throw new Error('the uncertain send lost its key');
+      routedThread = thread;
       gates[3]!.resolve();
       await until(
         'typed fallback and retained item delivered',
@@ -631,6 +656,7 @@ trust_level = "trusted"
           prompts.some(prompt => prompt.includes('LOST_DELETE_P7_SYNTHETIC')) &&
           prompts.some(prompt => prompt.includes('READ_FAILURE_P7_SYNTHETIC')) &&
           prompts.some(prompt => prompt.includes('OFFSET_RACE_P7_SYNTHETIC')) &&
+          prompts.some(prompt => prompt.includes('UNCERTAIN_P7_SYNTHETIC')) &&
           threadView(view, threadId)?.status === 'idle',
       );
       // A later provider request may repeat earlier user input as context. Count delivered user items, not HTTP
@@ -684,6 +710,7 @@ trust_level = "trusted"
         ['QUEUED_P7_SYNTHETIC', queuedClient],
         ['IDLE_P7_SYNTHETIC', idleClient],
         ['PLAIN_IDLE_P7_SYNTHETIC', idle.key],
+        ['UNCERTAIN_P7_SYNTHETIC', uncertain.key],
       ] as const) {
         const matches = rollout
           .split('\n')

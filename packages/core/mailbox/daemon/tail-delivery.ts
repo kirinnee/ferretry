@@ -95,6 +95,7 @@ export function createTailDelivery(deps: TailDeliveryDeps): TailDelivery {
     if (taken === 'not-held')
       return {
         result: 'unknown',
+        key: sendId,
         reason: 'the channel no longer holds the message, so what became of it is not known',
       };
     return refused('the channel did not take the message in time, so it was taken back');
@@ -132,7 +133,9 @@ export function createTailDelivery(deps: TailDeliveryDeps): TailDelivery {
       const answer = await bound.sendProtocol(text);
       if (answer.outcome === 'handed')
         return { result: 'acked', ...(answer.key === undefined ? {} : { key: answer.key }) };
-      return answer.outcome === 'unavailable' ? refused(answer.reason) : { result: 'unknown', reason: answer.reason };
+      return answer.outcome === 'unavailable'
+        ? refused(answer.reason)
+        : { result: 'unknown', reason: answer.reason, ...(answer.key === undefined ? {} : { key: answer.key }) };
     };
     try {
       return await (deps.ferrets.exclusive === undefined ? send() : deps.ferrets.exclusive(id, send));
