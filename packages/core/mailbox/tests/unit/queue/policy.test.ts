@@ -437,6 +437,12 @@ describe('a flurry to a pane that sends now (Claude Code: C-x C-s interrupts the
     should(ids(sent)).eql(['o1', 'o2', 'o3']);
   });
 
+  it('keeps acceptance order for messages that arrived in the same instant', () => {
+    const queue = [owner('o2', 1_000), owner('o1', 1_000)];
+
+    should(ids(plan(queue, 1_000 + WINDOW))).eql(['o2', 'o1']);
+  });
+
   it('sends a mixed burst of the owner and ferrets as ONE turn, in the order the messages arrived', () => {
     const queue = [blocker('a', 1_000), owner('o1', 1_200), blocker('b', 1_400), owner('o2', 1_500)];
 
