@@ -1550,6 +1550,27 @@ describe('E6h-v2: the planner COMMITS what it decided, as intents, in its revers
     expect(report.intents.length).toBeLessThanOrEqual(MAX_INTENTS_PER_PASS);
   });
 
+  test('a board read made while dispatch was off, under a config that is on now, plans nothing: it is planned again next tick', async () => {
+    const tasks = [claim('F1', ['a'])];
+    const r = rig(tasks, cap(4), {
+      dispatching: true,
+      board: async () => ({ tasks, index: new BoardIndex(tasks, MACHINE), revision: 0, dispatchMode: 'off' as const }),
+    });
+    const report = await r.planner.preview();
+    expect(report.plan).toBeNull();
+    expect(report.problem).toContain('dispatch changed during the board read');
+  });
+
+  test('a task the planner cannot decide for (its holder’s end is unreadable) is said once and never stops the others', async () => {
+    const r = rig([claim('F1', ['a'], {}, { assignee: 'gone' }), claim('F2', ['b'])], cap(4), {
+      dispatching: true,
+      holderEnd: async () => Promise.reject(new Error('ferrets is down')),
+    });
+    const report = await r.planner.tick();
+    expect(r.warnings.join(' ')).toContain('could not decide what to do for &F1');
+    expect(report.intents).toEqual([{ task: 'F2', kind: 'start' }]);
+  });
+
   test('a unit’s next step goes to its agent as a continue intent naming that ferret', async () => {
     const r = rig([claim('F1', ['a'], { stage: 'built' }, { assignee: 'h1' }), claim('F2', ['a'])], cap(8), {
       dispatching: true,

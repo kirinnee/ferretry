@@ -87,6 +87,12 @@ export interface World {
     folder: boolean;
     conversation: boolean;
     takerFails: boolean;
+    /** A taker that answers "no active rounds" (not taken). */
+    takerDeclines: boolean;
+    /** The Mailbox accepts a send and keeps NO record of it (the ledger answers none). */
+    dropSends: boolean;
+    /** No Mailbox at all: the hand-over port is absent. */
+    noHandOver: boolean;
     startRefuses: string | undefined;
     /** Decides the fault of the NEXT port call: `name` is the port call, `n` the run's call counter. */
     fault: (name: string, n: number) => FaultMode;
@@ -135,6 +141,9 @@ export const buildWorld = (options: WorldOptions): World => {
       folder: true,
       conversation: true,
       takerFails: false,
+      takerDeclines: false,
+      dropSends: false,
+      noHandOver: false,
       startRefuses: undefined,
       fault: () => 'none',
     },
@@ -300,7 +309,7 @@ export const buildWorld = (options: WorldOptions): World => {
       }),
     send: async (ferret, _message, key) => {
       await port('send', { op: 'send', key, ferret }, () => {
-        if (!world.knobs.conversation) return;
+        if (!world.knobs.conversation || world.knobs.dropSends) return;
         const entry = world.ledger.get(key) ?? { ferret, delivered: 0, fate: 'pending' as const, attempts: 1 };
         // The same key twice is ONE message: the ledger keeps the first.
         world.ledger.set(key, entry);
@@ -321,6 +330,7 @@ export const buildWorld = (options: WorldOptions): World => {
     dispatch: async (order: WorkOrder) =>
       await port('order', { op: 'order', key: order.key, task: order.task }, () => {
         if (world.knobs.takerFails) throw new Fault('the taker is down');
+        if (world.knobs.takerDeclines) return { taken: false as const, why: 'no active rounds' };
         // a taker is idempotent by key (the contract of the hook): the second order of a key executes nothing
         if (!world.executed.has(order.key)) world.executed.set(order.key, 1);
         return { taken: true as const };
@@ -343,6 +353,8 @@ export const buildWorld = (options: WorldOptions): World => {
     get: (target, property, receiver) => {
       const value = Reflect.get(target, property, receiver) as unknown;
       if (typeof value !== 'function') return value;
+      if (property === 'openIntents')
+        return async () => await port('openIntents', undefined, async () => await target.openIntents());
       if (property === 'write')
         return async (id: TaskId, decide: never, ...rest: never[]) =>
           await port('write', undefined, async () => {
@@ -374,9 +386,9 @@ export const buildWorld = (options: WorldOptions): World => {
   });
   const dispatch = (): WorkDispatchNeeds => ({
     ferrets: ferrets as never,
-    focus: async () => undefined,
+    focus: async () => await port('focus', undefined, () => undefined),
     tell: async (ferret, _message, key) => await port('tell', { op: 'tell', ferret, key }, () => undefined),
-    handOver,
+    ...(world.knobs.noHandOver ? {} : { handOver }),
     takers: () => [taker],
     bin: 'fy',
   });

@@ -326,3 +326,26 @@ test('through the port, a conditional stop that names a launch is read strictly:
   await port.stop!(f.id, 'now', 'x', { launch: await f.service.handle(f.id) });
   expect(f.registry.get(f.id)?.state).toBe('stopped');
 });
+
+test('the two reservation reads are scoped to the CALLER’S principal, whatever the plugin passes, and are refused where no reservations are kept', async () => {
+  const f = additivesFixture();
+  const asked: unknown[][] = [];
+  const gate = {
+    reservationOf: async (...args: unknown[]) => (
+      asked.push(['of', ...args]), { requestId: 'r', ferret: f.id, state: 'launched' }
+    ),
+    reservationsWith: async (...args: unknown[]) => (asked.push(['with', ...args]), []),
+  };
+  const port = ferretsPort(f.service, 'board', gate as never);
+
+  expect(await port.reservationOf('work:F1:1')).toEqual({ requestId: 'r', ferret: f.id, state: 'launched' });
+  expect(await port.reservationsWith('work:')).toEqual([]);
+  expect(asked).toEqual([
+    ['of', 'plugin:board', 'work:F1:1'],
+    ['with', 'plugin:board', 'work:'],
+  ]);
+
+  const off = ferretsPort(f.service, 'board');
+  await expect(off.reservationOf('work:F1:1')).rejects.toThrow('keeps no start reservations');
+  await expect(off.reservationsWith('work:')).rejects.toThrow('keeps no start reservations');
+});

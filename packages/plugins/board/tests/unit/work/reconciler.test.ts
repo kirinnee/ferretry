@@ -4,6 +4,7 @@
  */
 import { describe, expect, test } from 'bun:test';
 import type { Task } from '../../../contract/index.ts';
+import { dispatchLine } from '../../../daemon/lib/work/reconciler.ts';
 import { advance, buildWorld, child, named, top, type World } from '../../support/intent-world.ts';
 
 const MINUTE = 60_000;
@@ -332,5 +333,101 @@ describe('a lead is resumed once and taken as the task’s holder; a launch that
     expect(callsOf(world, 'start').length).toBeLessThanOrEqual(2);
     expect(world.minted.size).toBe(1);
     expect(world.store.cards.get('F2')?.assignee).toBe('h-1');
+  });
+});
+
+describe('what the reconciler does when a port it reads fails, or answers less than it was asked', () => {
+  test('open intents that cannot be read: nothing is driven and nothing is stopped; the next tick drives them', async () => {
+    const world = buildWorld({
+      tasks: [top(), child('F2')],
+      live: { lead: undefined },
+      caps: { project: 4, machine: 8 },
+    });
+    world.knobs.fault = name => (name === 'openIntents' ? 'throw' : 'none');
+    await world.run();
+    // the planner committed the intent (it does not read the intents), but nothing could act on it
+    expect(callsOf(world, 'start')).toEqual([]);
+    expect(callsOf(world, 'stop')).toEqual([]);
+    world.knobs.fault = () => 'none';
+    await ticks(world, 1);
+    expect(world.store.cards.get('F2')?.assignee).toBe('h-1');
+  });
+
+  test('no Mailbox at all: a hand-over WAITS (unknown) and never assigns the step on a guess', async () => {
+    const world = buildWorld({ tasks: unit(), live: LIVE, caps: { project: 4, machine: 8 } });
+    world.knobs.noHandOver = true;
+    world.revive();
+    await ticks(world, 4);
+    expect(intentOf(world, 'F5')).toMatchObject({ kind: 'continue' });
+    expect(intentOf(world, 'F5')?.outcome).toBeUndefined();
+    expect(world.store.cards.get('F5')?.assignee).toBeNull();
+    expect(callsOf(world, 'send')).toEqual([]);
+  });
+
+  test('a send that left NO record is one paced attempt of the intent, and a later tick tries again', async () => {
+    const world = buildWorld({ tasks: unit(), live: LIVE, caps: { project: 4, machine: 8 } });
+    world.knobs.dropSends = true;
+    await world.run();
+    expect(intentOf(world, 'F5')?.attempt).toBe(1);
+    expect(intentOf(world, 'F5')?.nextAt).toBeDefined();
+    const sends = callsOf(world, 'send').length;
+    await ticks(world, 1, 0);
+    // still backing off: no second send inside the pause
+    expect(callsOf(world, 'send')).toHaveLength(sends);
+    await ticks(world, 1, 5);
+    expect(callsOf(world, 'send').length).toBeGreaterThan(sends);
+  });
+
+  test('a focus that fails does not undo the commit: the task is the helper’s', async () => {
+    const world = buildWorld({
+      tasks: [top(), child('F2')],
+      live: { lead: undefined },
+      caps: { project: 4, machine: 8 },
+    });
+    world.knobs.fault = name => (name === 'focus' ? 'throw' : 'none');
+    await world.run();
+    expect(world.store.cards.get('F2')?.assignee).toBe('h-1');
+    expect(intentOf(world, 'F2')?.outcome).toEqual({ kind: 'done' });
+  });
+
+  test('a start whose task a live ferret came to hold is no longer wanted: it is cancelled and launches nothing more', async () => {
+    const world = buildWorld({
+      tasks: [top(), child('F2')],
+      live: { lead: undefined, 'human-1': undefined },
+      caps: { project: 4, machine: 8 },
+    });
+    world.knobs.fault = name => (name === 'start' ? 'throw' : 'none');
+    await world.run();
+    expect(intentOf(world, 'F2')).toMatchObject({ kind: 'start' });
+    world.knobs.fault = () => 'none';
+    const row = world.store.cards.get('F2') as Task;
+    world.store.cards.set('F2', { ...row, assignee: 'human-1' });
+    await ticks(world, 2);
+    expect(intentOf(world, 'F2')?.outcome).toMatchObject({ kind: 'cancelled' });
+    expect(world.minted.size).toBe(0);
+  });
+
+  test('a failed make task that no taker takes (no active rounds) is closed: nothing was running to stop', async () => {
+    const failing = child('F2', { kind: 'make', deadline: '2026-12-20T09:00:00.000Z' }, { files: ['z.ts'] });
+    const world = buildWorld({ tasks: [top(), failing], live: LIVE, caps: { project: 4, machine: 8 } });
+    world.knobs.takerDeclines = true;
+    await ticks(world, 2, 3);
+    expect(intentOf(world, 'F2')?.outcome).toEqual({ kind: 'done' });
+    expect([...world.executed.values()]).toEqual([]);
+  });
+});
+
+describe('the dispatch line the daemon logs', () => {
+  test('is nothing for a pass that did nothing, and counts what a pass started, continued, resumed and stopped', () => {
+    const none = { started: [], continued: [], resumed: [], ordered: [], stopped: [], closed: [], freed: false };
+    expect(dispatchLine(undefined)).toBeUndefined();
+    expect(dispatchLine(none)).toBeUndefined();
+    expect(
+      dispatchLine({
+        ...none,
+        started: [{ task: 'F1', ferret: 'h' }],
+        stopped: [{ task: null, ferret: 'x', why: 'w' }],
+      }),
+    ).toBe('the work dispatch: started 1, continued 0, resumed 0, stopped 1');
   });
 });
