@@ -24,7 +24,7 @@ export function McpScreensPanel({
   const [selected, setSelected] = useState(0);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState('');
-  const [switchState, setSwitchState] = useState({ on: false, approved: false });
+  const [switchState, setSwitchState] = useState({ on: false, approved: false, changed: false });
   const status = useCallback(async () => {
     try {
       const answer = McpScreensStatusSchema.parse(
@@ -34,9 +34,9 @@ export function McpScreensPanel({
         }),
       );
       const first = answer.servers[0];
-      setSwitchState({ on: first?.on === true, approved: first?.approved === true });
+      setSwitchState({ on: first?.on === true, approved: first?.approved === true, changed: first?.changed === true });
     } catch {
-      setSwitchState({ on: false, approved: false });
+      setSwitchState({ on: false, approved: false, changed: false });
     }
   }, [client, id, ferretId]);
   useEffect(() => {
@@ -90,8 +90,8 @@ export function McpScreensPanel({
           pins: Object.fromEntries(review.screens.map(screen => [screen.uri, screen.sha256])),
         },
       });
-      setNote('Screens approved. They stay off until you switch them on for this server.');
-      setSwitchState({ on: false, approved: true });
+      setNote('Screens allowed and on for this server.');
+      setSwitchState({ on: true, approved: true, changed: false });
       setReview(undefined);
     } catch (error) {
       setNote(changeRefusalSentence(error));
@@ -110,7 +110,7 @@ export function McpScreensPanel({
         <input
           type="checkbox"
           checked={switchState.on}
-          disabled={busy || !switchState.approved}
+          disabled={busy || !switchState.approved || switchState.changed}
           onChange={event => void change(event.currentTarget.checked)}
           data-mcp-server-screens-switch=""
         />
@@ -119,6 +119,11 @@ export function McpScreensPanel({
       <p className="m-0 text-meta text-muted">
         Show this server’s approved screens in the chat. Off, only the tool’s text answer stays.
       </p>
+      {switchState.changed ? (
+        <p className="m-0 text-meta text-muted">
+          This screen changed since you approved it. Review and allow it again.
+        </p>
+      ) : null}
       <div>
         <button type="button" className="kt-btn kt-btn--quiet" disabled={busy} onClick={() => void read()}>
           {busy ? 'Reading screens…' : 'Review screens'}
@@ -176,7 +181,9 @@ export function McpScreensPanel({
               disabled={busy || review.screens.length === 0 || review.screens.some(item => item.refusal !== undefined)}
               onClick={() => void approve()}
             >
-              Allow these {review.screens.length} screens
+              {review.screens.length === 1
+                ? 'Allow this screen and turn on'
+                : `Allow these ${review.screens.length} screens and turn on`}
             </button>
             <button type="button" className="kt-btn kt-btn--quiet" onClick={() => setReview(undefined)}>
               Cancel

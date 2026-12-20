@@ -16,13 +16,14 @@ import { McpAppRuns } from '../render/mcp-app-runs.ts';
 
 /** Ferret states in which its run is over; the host also ends a run's grants on them (a second, best-effort clear). */
 const ENDED = new Set(['stopped', 'completed', 'failed']);
+const emptyScreenServers = () => ({ on: new Set<string>(), unreviewed: new Set<string>(), changed: new Set<string>() });
 
 /** The daemon’s effective per-server switches; any unreadable answer is OFF. */
 function useMcpAppServers(
   client: Pick<PluginClient, 'call'> & Partial<Pick<PluginClient, 'subscribe'>>,
   ferretId: string,
-): ReadonlySet<string> {
-  const [on, setOn] = useState<ReadonlySet<string>>(new Set());
+) {
+  const [servers, setServers] = useState(emptyScreenServers);
   useEffect(() => {
     let live = true;
     let revision = 0;
@@ -33,9 +34,13 @@ function useMcpAppServers(
           await client.call('GET /v1/mcp/screens/status', { query: { ferretId }, quiet: true }),
         );
         if (live && at === revision)
-          setOn(new Set(answer.servers.filter(server => server.on).map(server => server.server)));
+          setServers({
+            on: new Set(answer.servers.filter(server => server.on).map(server => server.server)),
+            unreviewed: new Set(answer.servers.filter(server => !server.approved).map(server => server.server)),
+            changed: new Set(answer.servers.filter(server => server.changed).map(server => server.server)),
+          });
       } catch {
-        if (live && at === revision) setOn(new Set());
+        if (live && at === revision) setServers(emptyScreenServers());
       }
     };
     void read();
@@ -45,7 +50,7 @@ function useMcpAppServers(
       cancel?.();
     };
   }, [client, ferretId]);
-  return on;
+  return servers;
 }
 
 export interface McpAppScopeInput {
@@ -58,7 +63,8 @@ export interface McpAppScopeInput {
 
 /** The scope of one chat page, or `undefined` never — a page always has one; rows decide whether anything draws. */
 export function useMcpAppScope({ daemonId, ferretId, status, client }: McpAppScopeInput): McpAppMountContext {
-  const enabledServers = useMcpAppServers(client, ferretId);
+  const screenServers = useMcpAppServers(client, ferretId);
+  const enabledServers = screenServers.on;
   const grants = useRef<McpAppGrants | null>(null);
   grants.current ??= new McpAppGrants();
   const heldGrants = grants.current;
@@ -83,7 +89,9 @@ export function useMcpAppScope({ daemonId, ferretId, status, client }: McpAppSco
   return {
     enabled: enabledServers.size > 0,
     enabledServers,
-    reviewHref: `/d/${encodeURIComponent(daemonId)}/settings/mcp`,
+    unreviewedServers: screenServers.unreviewed,
+    changedServers: screenServers.changed,
+    reviewHref: `/d/${encodeURIComponent(daemonId)}/settings/mcp?ferretId=${encodeURIComponent(ferretId)}`,
     ferretActive: !ENDED.has(status),
     ferretId,
     grants: heldGrants,

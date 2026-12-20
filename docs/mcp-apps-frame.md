@@ -91,8 +91,7 @@ works as-is.
 | the switch          | The screen approval for this server’s original launch identity in `state/mcp/catalog.json`; Settings › MCP › server › **Screens on**                      |
 
 **Screens are OFF by default, separately for each server.** There is no machine-wide `conversation.yaml` switch.
-Someone who previously had that switch on starts with screens off for every server; remove the retired `mcpApps` key from `conversation.yaml`, whose schema no longer accepts it. Off, the chat keeps only the tool’s text;
-it fetches no page and mounts no frame. A change event refreshes the effective switch values on open screens.
+Someone who previously had that switch on starts with screens off for every server. The retired `mcpApps` key is accepted and ignored, so other conversation settings stay in effect. A never-approved server gets one quiet “This tool has a screen.” line and a Review link to that server’s page. After the person switches a reviewed server off, only the tool’s text remains. Neither state fetches page bytes or mounts a frame. A change event refreshes the effective switches on open screens.
 
 ### Review, pins and the daemon gate
 
@@ -105,13 +104,12 @@ The server’s page shows each page’s source in full, with hidden characters r
 unchanged sealed shell. The preview has no conversation data, data reads, tool access, link opening or composer messages.
 It answers only SDK initialization with a static empty host, and refuses every request for effects. Its height is fixed,
 its lifetime is 20 seconds, and the app draws the approval button outside it. External script sources, import dependencies
-and declared network domains are refused at review; the refused page remains readable and cannot be approved. The frame’s
+found by Bun’s `scanImports` and declared network domains are refused at review; strings and comments containing `import` are not imports. The scan runs only at review, after a yield. Computed `import(variable)` and `importScripts()` are left to the unchanged frame’s script/worker policy, which blocks HTTPS, data and blob module loads and worker imports. The refused page remains readable and cannot be approved. The frame’s
 existing egress and resource-limit residuals below still apply to previews; “no data, no messages” is not a promise of zero egress.
 
 `POST /v1/mcp/screens/approve` requires `fleet.configure` and the same passkey step as the server’s switch. The hashes must
 match the daemon’s own unexpired read snapshot. The only approval store is the existing `state/mcp/catalog.json`:
-`screens[definitionDigest] = { on, pins: { [uri]: sha256 }, at }`. Approval leaves `on` false. The person separately switches
-that server on through `POST /v1/mcp/screens/switch`; unchanged pins can be switched off and on without another review.
+`screens[definitionDigest] = { on, pins: { [uri]: sha256 }, at, changed? }`. “Allow and turn on” pins the reviewed bytes and sets `on` true in the same write. The later `POST /v1/mcp/screens/switch` turns unchanged pins off and on without another review. A changed page sets screens off and requires fresh approval before they can turn on again.
 Audit answers contain names/counts/booleans, never source, arguments or credentials.
 
 The MCP launch source records `screenBindings[ferret][harnessVisibleServerName] = originalDefinitionDigest` in that same
@@ -121,7 +119,7 @@ removed on deletion/archive and for missing ferrets at boot; ended ferrets that 
 
 Both the HTML-serving and app-call routes ask MCP’s daemon policy before returning bytes or invoking the agent. Missing MCP,
 an unknown launch binding, a failed read, screens off, no pin, or different bytes fails closed. The gate checks the exact
-HTML it will return, with no second read; UTF-8 byte order marks are preserved. A mismatch says **“This screen changed since
+HTML it will return, with no second read or repeat script scan; UTF-8 byte order marks are preserved. A mismatch says **“This screen changed since
 you approved it.”**, with a Review screens link. The tool’s text answer remains. The two serving harnesses are
 `ferretry-free` and `ferretry-strict`; Claude Code, Codex and other harnesses have no equivalent serving route here.
 Registry items may point to this review in a later change; they cannot approve screens by themselves.

@@ -39,10 +39,11 @@ test('the preview and full text use the daemon read, and the app draws the appro
   expect(root.querySelector('pre')?.textContent).toBe(html);
   const frame = root.querySelector('iframe');
   expect(frame?.getAttribute('sandbox')).toBe('allow-scripts');
-  expect(root.querySelector('footer')?.textContent).toContain('Allow these 1 screens');
+  expect(root.querySelector('footer')?.textContent).toContain('Allow this screen and turn on');
   await click(root, 'footer button');
   expect(calls.at(-1)?.body).toMatchObject({ snapshot: review.snapshot, pins: { 'ui://chart': sha256Hex(html) } });
-  expect(root.textContent).toContain('stay off');
+  expect(root.textContent).toContain('allowed and on');
+  expect(root.querySelector<HTMLInputElement>('[data-mcp-server-screens-switch]')?.checked).toBe(true);
 });
 test('a server that loads scripts stays readable, has no preview and cannot be approved', async () => {
   const refused = {

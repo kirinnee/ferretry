@@ -103,8 +103,9 @@ describe('conversation wire schemas', () => {
     expect(ConversationConfigSchema.parse({}).keepInSync).toBe(true);
     expect(ConversationConfigSchema.safeParse({ other: 1 }).success).toBe(false);
   });
-  test('screen approval is per server, so conversation.yaml exposes no machine-wide switch', () => {
-    expect(ConversationConfigSchema.safeParse({ mcpApps: true }).success).toBe(false);
+  test('the retired screen switch is ignored and never invalidates the other conversation settings', () => {
+    expect(ConversationConfigSchema.parse({ mcpApps: true, keepInSync: false }).keepInSync).toBe(false);
+    expect(ConversationConfigSchema.parse({ mcpApps: false, keepInSync: true }).keepInSync).toBe(true);
     const loosens = CONVERSATION_CONFIG.loosens as (before: unknown, after: unknown) => readonly string[];
     expect(loosens(undefined, ConversationConfigSchema.parse({}))).toEqual([]);
     expect(CONVERSATION_CONFIG_FILE).toBe('conversation.yaml');

@@ -22,6 +22,7 @@ export function screensFeature({
 }) {
   const service = new McpScreens({
     now: () => kernel.clock.nowMs(),
+    changed: () => kernel.events.publish(McpScreensChanged, {}),
     state: {
       read: () => store.read(),
       update: async change => {

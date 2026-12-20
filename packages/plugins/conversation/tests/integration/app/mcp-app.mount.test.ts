@@ -83,7 +83,7 @@ const newPage = async (): Promise<Page> => {
 
 const show = async (
   page: Page,
-  config: { log?: string; screensOn?: boolean; unavailable?: boolean },
+  config: { log?: string; screensOn?: boolean; unavailable?: boolean; unreviewed?: boolean; changed?: boolean },
 ): Promise<void> => {
   await page.evaluate(value => window.__mount.show(value as never), {
     screensOn: false,
@@ -164,6 +164,23 @@ afterAll(async () => {
 });
 
 describe('MCP App mounted in the chat', () => {
+  test('a never-reviewed screen has one quiet, server-specific Review link without a fetch or frame', async () => {
+    const page = await newPage();
+    try {
+      await show(page, { unreviewed: true });
+      await page.locator('[data-mcp-screen-hint]').waitFor();
+      expect(await page.locator('[data-mcp-screen-hint]').count()).toBe(1);
+      expect(await page.locator('[data-mcp-screen-hint]').textContent()).toContain('This tool has a screen.');
+      expect(await page.locator('[data-mcp-screen-review-link]').getAttribute('href')).toBe(
+        '/d/daemon-1/settings/mcp?ferretId=ferret-1&server=chart',
+      );
+      expect(await page.locator('iframe').count()).toBe(0);
+      expect(await page.evaluate(() => window.__mount.calls.some(call => call.key.includes('/apps/')))).toBe(false);
+      expect(await page.locator('body').textContent()).toContain('The chart has three bars.');
+    } finally {
+      await page.close();
+    }
+  });
   test('should run the app under its tool row when the switch is on, with the call’s input and result', async () => {
     const page = await newPage();
     try {

@@ -14,7 +14,7 @@ An MCP server can answer a tool with a small web page (an "MCP App"). **That pag
 server**, and it is drawn inside your chat.
 
 - **Off for each server until you review and turn it on.** Settings › MCP › server › Screens shows a sealed preview and the full
-  source. Your yes pins the daemon-read page bytes; a separate switch enables that server. Both writes use `fleet.configure`
+  source. One yes pins the daemon-read page bytes and enables that server in the same write; its later switch turns it off and on. These writes use `fleet.configure`
   and its passkey gate. Off, only the tool's text stays. A changed page is refused by the daemon, with a review link; calls
   from an off or unpinned screen are refused too. The old machine-wide switch is gone.
 - **Where it runs.** In a frame with no origin of its own (`sandbox="allow-scripts"` only), under a policy that denies every

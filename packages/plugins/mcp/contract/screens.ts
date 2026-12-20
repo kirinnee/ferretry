@@ -16,6 +16,8 @@ export const McpScreenApprovalSchema = z.strictObject({
   on: z.boolean(),
   pins: McpScreenPinsSchema,
   at: z.iso.datetime({ offset: true }),
+  /** A served page changed: only a fresh approval can turn this definition's screens on again. */
+  changed: z.boolean().optional(),
 });
 export const McpScreenSchema = z.strictObject({
   uri: McpScreenUriSchema,
@@ -55,7 +57,14 @@ export const McpScreensStatusRequestSchema = z
   .refine(value => value.id !== undefined || value.ferretId !== undefined);
 export const McpScreensStatusSchema = z.strictObject({
   servers: z
-    .array(z.strictObject({ server: z.string().min(1).max(256), on: z.boolean(), approved: z.boolean() }))
+    .array(
+      z.strictObject({
+        server: z.string().min(1).max(256),
+        on: z.boolean(),
+        approved: z.boolean(),
+        changed: z.boolean().default(false),
+      }),
+    )
     .max(1000),
 });
 

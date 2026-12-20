@@ -5,13 +5,14 @@
  * daemon ports, the Settings › MCP switch — and lends it to the rows through one context, so no row decides when a grant
  * ends. A row with an app and no context (a page that did not lend one) draws nothing: the tool's text is already in the row.
  *
- * OFF (the default) keeps only the tool’s existing text. Nothing is fetched and no frame is made.
+ * A never-approved server gets one quiet Review link. An explicit OFF keeps only the tool’s existing text. Neither fetches a page or makes a frame.
  */
 import { createContext, lazy, Suspense, useContext, useMemo } from 'react';
 import type { ToolCall } from '../chat/transcript-entries.ts';
 import { resultText } from '../chat/tool-extract.ts';
 import type { McpAppGrants } from './mcp-app-grants.ts';
 import './mcp-app.css';
+import { MCP_SCREEN_CHANGED } from '@ferretry/plugin-mcp/contract';
 import type { McpAppPorts } from './mcp-app-ports.ts';
 
 export interface McpAppMountContext {
@@ -22,6 +23,8 @@ export interface McpAppMountContext {
   /** Whether any server is enabled, with the server-specific allowlist below. */
   readonly enabled: boolean;
   readonly enabledServers: ReadonlySet<string>;
+  readonly unreviewedServers: ReadonlySet<string>;
+  readonly changedServers: ReadonlySet<string>;
   readonly reviewHref?: string;
   /** The ferret is running (false once it stopped: its run's "Allow this tool" answers end). */
   readonly ferretActive: boolean;
@@ -68,7 +71,22 @@ export function McpAppMount({ call }: { readonly call: ToolCall }) {
   // biome-ignore lint/correctness/useExhaustiveDependencies: held by content, see above
   const toolInput = useMemo(() => inputOf(call.use.input), [inputKey]);
   if (scope === undefined || app === undefined) return null;
-  if (!scope.enabled || !scope.enabledServers.has(app.server)) return null;
+  const reviewHref =
+    scope.reviewHref === undefined
+      ? undefined
+      : `${scope.reviewHref}${scope.reviewHref.includes('?') ? '&' : '?'}server=${encodeURIComponent(app.server)}`;
+  if (!scope.enabled || !scope.enabledServers.has(app.server)) {
+    if (reviewHref === undefined || (!scope.unreviewedServers.has(app.server) && !scope.changedServers.has(app.server)))
+      return null;
+    return (
+      <p className="m-0 text-meta text-muted" data-mcp-screen-hint="">
+        {scope.changedServers.has(app.server) ? MCP_SCREEN_CHANGED : 'This tool has a screen.'}{' '}
+        <a className="text-accent underline underline-offset-2" href={reviewHref} data-mcp-screen-review-link="">
+          Review
+        </a>
+      </p>
+    );
+  }
   const text = call.result === undefined ? null : (resultText(call.result) ?? '');
   return (
     <Suspense fallback={<McpAppPlaceholder />}>
@@ -80,7 +98,7 @@ export function McpAppMount({ call }: { readonly call: ToolCall }) {
         ferretId={scope.ferretId}
         grants={scope.grants}
         ports={scope.ports}
-        reviewHref={scope.reviewHref}
+        reviewHref={reviewHref}
         resultIsError={call.result?.isError === true}
         resultText={text}
         runId={scope.runId}

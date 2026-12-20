@@ -91,7 +91,7 @@ for (const width of [390, 1280])
               ).toBe(false);
             } else {
               expect(await page.locator('iframe').count()).toBe(0);
-              expect(await page.getByRole('button', { name: 'Allow these 1 screens' }).isDisabled()).toBe(true);
+              expect(await page.getByRole('button', { name: 'Allow this screen and turn on' }).isDisabled()).toBe(true);
               expect(await page.locator('[role="alert"]').textContent()).toContain('loads scripts');
             }
           } else if (view === 'approved') {
@@ -109,8 +109,45 @@ for (const width of [390, 1280])
           expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
           if (pictures !== '')
             await page.screenshot({ path: join(pictures, `screens-${view}-${width}-${theme}.png`), fullPage: true });
+          if (view === 'review') {
+            await page.getByRole('button', { name: 'Allow these 2 screens and turn on' }).click();
+            await page.waitForFunction(
+              () => document.querySelector<HTMLInputElement>('[data-mcp-server-screens-switch]')?.checked === true,
+            );
+            expect(await page.locator('iframe').count()).toBe(0);
+            expect(
+              await page.evaluate(() =>
+                (window as unknown as { __screenReview: { calls: { route: string }[] } }).__screenReview.calls.some(
+                  call => call.route.endsWith('/switch'),
+                ),
+              ),
+            ).toBe(false);
+            if (pictures !== '')
+              await page.screenshot({ path: join(pictures, `screens-allowed-${width}-${theme}.png`), fullPage: true });
+          }
           expect(errors).toEqual([]);
         } finally {
           await context.close();
         }
       });
+
+test('the shipped sealed preview blocks computed HTTPS, data and blob imports and importScripts', async () => {
+  const context = await browser.newContext({ viewport: { width: 390, height: 900 } });
+  const page = await context.newPage();
+  const requests: string[] = [];
+  page.on('request', request => {
+    if (request.url().startsWith('https://imports.example.invalid/')) requests.push(request.url());
+  });
+  try {
+    await page.goto(`${server?.url.origin}/?view=imports&theme=studio-light`);
+    await page.getByRole('button', { name: 'Review screens', exact: true }).click();
+    const body = page.frameLocator('iframe').locator('body[data-import-probes="blocked,blocked,blocked,blocked"]');
+    await body.waitFor();
+    await page.frameLocator('iframe').locator('body[data-blocked-imports="blob,data,https"]').waitFor();
+    expect(await body.getAttribute('data-import-ran')).toBeNull();
+    expect(requests).toEqual([]);
+    expect(await page.locator('iframe').getAttribute('sandbox')).toBe('allow-scripts');
+  } finally {
+    await context.close();
+  }
+});

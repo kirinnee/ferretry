@@ -286,6 +286,8 @@ export const CONVERSATION_STATE = [
  */
 export const ConversationConfigSchema = z.strictObject({
   keepInSync: z.boolean().default(true),
+  /** Retired. Accepted so an existing file keeps its other settings; screen approval now belongs to MCP per server. */
+  mcpApps: z.boolean().optional().describe('Ignored. Screen approval is per MCP server.'),
 });
 export type ConversationConfig = z.infer<typeof ConversationConfigSchema>;
 
