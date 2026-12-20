@@ -370,3 +370,59 @@ describe('the input routes: looking at a card’s target again', () => {
     should(spent.fresh).equal(0);
   });
 });
+
+describe('the input routes: yes to a form’s picture (W1-12c)', () => {
+  const APPROVE = 'POST /v1/ferrets/:ferretId/input-requests/:requestId/approve-form';
+  const allow: CallerGovernance['decide'] = () => ({ allowed: true, refusal: 'granted' });
+
+  it('should hand the service the owner and answer the request it returns, taking no body', async () => {
+    const seen: unknown[][] = [];
+    const { service } = serviceOf({
+      approveForm: async (ferret: string, id: string, caller: unknown) => {
+        seen.push([ferret, id, caller]);
+        return { id, state: 'delivered' };
+      },
+    });
+
+    const response = await inputRequestRoutes(service)[APPROVE](callOf(ownerStanding(), {}));
+
+    should(json(response)).eql({ id: REQUEST_ID, state: 'delivered' });
+    should(seen).eql([[FERRET, REQUEST_ID, { kind: 'owner', actor: { kind: 'host' }, carrier: 'loopback' }]]);
+  });
+
+  it('should refuse a ferret before the service is asked', async () => {
+    const { service } = serviceOf({
+      approveForm: async () => {
+        throw new Error('the service must not be asked');
+      },
+    });
+
+    const error = await refusal(inputRequestRoutes(service)[APPROVE](callOf(ferretStanding('f-1' as never), {})));
+
+    should(error?.status).equal(403);
+  });
+
+  it('should carry the service’s refusal, and need the browser permission as the page picture does', async () => {
+    const deny: CallerGovernance['decide'] = demand =>
+      demand.capability === 'browser'
+        ? { allowed: false, refusal: 'step-up-required' }
+        : { allowed: true, refusal: 'granted' };
+    const asked: string[] = [];
+    const { service } = serviceOf({
+      approveForm: async (_ferret: string, id: string) => {
+        asked.push(id);
+        throw new InputRequestError('conflict', 'no form is waiting for a yes on this request');
+      },
+    });
+
+    const refused = await inputRequestRoutes(service)[APPROVE](callOf(governedDevice(deny, { fresh: 0 }), {}));
+    const conflict = await refusal(
+      inputRequestRoutes(service)[APPROVE](callOf(governedDevice(allow, { fresh: 0 }), {})),
+    );
+
+    should(refused.status).equal(403);
+    should(json(refused).demand).eql({ capability: 'browser', axis: 'use' });
+    should(asked).eql([REQUEST_ID]);
+    should([conflict?.status, conflict?.code]).eql([409, 'conflict']);
+  });
+});

@@ -14,6 +14,11 @@ export const reviewPreview = installPreview({
     { label: 'Environment ACME_TOKEN', text: '${secret:ACME_TOKEN}', document: false },
   ],
   warnings: [
+    { code: 'code-plugin', text: 'This code plugin runs with full machine rights. Every version needs your passkey.' },
+    {
+      code: 'unsigned-public-source',
+      text: 'Public source: not signed by a person. The revision and content are pinned.',
+    },
     { code: 'older-version', text: 'This is version 1. You have version 2 installed.' },
     { code: 'hidden-characters', text: 'SKILL.md holds a hidden text-direction character. It is shown marked below.' },
     { code: 'carries-scripts', text: 'This skill carries a script, scripts/split.sh. A ferret may run it.' },
