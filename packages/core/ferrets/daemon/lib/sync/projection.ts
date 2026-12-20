@@ -1,8 +1,8 @@
 import type { JsonValue } from '@ferretry/std';
-import { jsonBytes, type SyncPage } from '@ferretry/kernel/contract';
+import { jsonBytes } from '@ferretry/kernel/contract';
 import type { FerretSummary } from '../../../contract/index.ts';
 
-/** The one object that carries every live ferret's row. */
+/** The one object that carries the live ferrets' rows: a window of them ({@link fleetWindow}). */
 export const FLEET_OBJECT = 'fleet:rows';
 
 /** The object that carries one ferret's whole status: `ferret:<ferret id>`. */
@@ -67,27 +67,36 @@ export function ferretStatus(summary: FerretSummary): JsonValue {
   return status;
 }
 
-/** The fleet document: every given ferret's row, by id, in the order given. */
-export function fleetDocument(summaries: readonly FerretSummary[]): JsonValue {
-  const document: Record<string, JsonValue> = {};
-  for (const summary of summaries) document[summary.id] = fleetRow(summary);
-  return document;
+/**
+ * The most JSON the fleet document holds. It is under the kernel's reset page (about 31 KiB), so a reset always carries the
+ * whole document and every later patch speaks of rows the device holds: a patch into a row it never got could not apply.
+ */
+export const FLEET_WINDOW_MAX_BYTES = 24 * 1024;
+
+export interface FleetWindow {
+  /** The rows that fit, by ferret id. */
+  readonly document: JsonValue;
+  /** Whether rows were left out; those ferrets are read by a request. */
+  readonly more: boolean;
 }
 
 /**
- * A fleet document too large for one reset page: the newest rows (the document lists them oldest first) that fit, and
- * `more` saying older ferrets exist and are read by a request.
+ * The fleet document: a window over the given ferrets (oldest first). Every ferret that is not stopped comes before any
+ * stopped one, newest first within each, and rows are taken until the next one would pass `maxBytes`.
  */
-export function fitFleet(document: JsonValue, maxBytes: number): SyncPage | undefined {
-  if (typeof document !== 'object' || document === null || Array.isArray(document)) return undefined;
-  const entries = Object.entries(document).reverse();
-  const kept: Record<string, JsonValue> = {};
+export function fleetWindow(summaries: readonly FerretSummary[], maxBytes = FLEET_WINDOW_MAX_BYTES): FleetWindow {
+  const newest = [...summaries].reverse();
+  const ranked = [
+    ...newest.filter(summary => summary.state !== 'stopped'),
+    ...newest.filter(summary => summary.state === 'stopped'),
+  ];
+  const document: Record<string, JsonValue> = {};
   let bytes = 2;
-  for (const [id, row] of entries) {
-    const next = bytes + jsonBytes(id) + jsonBytes(row) + 2;
-    if (next > maxBytes) break;
-    kept[id] = row;
-    bytes = next;
+  for (const summary of ranked) {
+    const row = fleetRow(summary);
+    bytes += jsonBytes(summary.id) + jsonBytes(row) + 2;
+    if (bytes > maxBytes) return { document, more: true };
+    document[summary.id] = row;
   }
-  return { page: kept, more: Object.keys(kept).length < entries.length };
+  return { document, more: false };
 }

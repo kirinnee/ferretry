@@ -2,7 +2,7 @@ import type { ApiRequest, SyncRecord, SyncSource, SyncVersion } from '@ferretry/
 import { deviceAudience, VersionedObjects } from '@ferretry/kernel/contract';
 import type { JsonValue } from '@ferretry/std';
 import type { FerretSummary } from '../../../contract/index.ts';
-import { FLEET_OBJECT, ferretObject, ferretOfObject, ferretStatus, fitFleet, fleetDocument } from './projection.ts';
+import { FLEET_OBJECT, ferretObject, ferretOfObject, ferretStatus, fleetWindow } from './projection.ts';
 
 /** What the fleet sources read of the daemon: each is asked again at every use. */
 export interface FerretSyncDeps {
@@ -21,19 +21,22 @@ export interface FerretSyncDeps {
  * stream instead of re-reading lists, and a resume costs only what changed.
  *
  * The registry says WHEN a ferret changed ({@link FerretSyncSources.changed}); the summary it holds says WHAT. Changes are
- * told once per moment (`defer`), however many a burst makes, and an object nobody follows costs nothing.
+ * told once per moment (`defer`), however many a burst makes. An object nobody has read costs nothing; once read it is read
+ * again at each such moment until the engine forgets it.
  */
 export class FerretSyncSources {
   readonly #objects: VersionedObjects;
   readonly #dirty = new Set<string>();
   #queued = false;
+  /** Whether the fleet document, as last read, leaves ferrets out. */
+  #fleetMore = false;
 
   /** One source per kind; the `sync.objects` hook contributes both. */
   readonly fleet: SyncSource;
   readonly ferret: SyncSource;
 
   constructor(private readonly deps: FerretSyncDeps) {
-    this.#objects = new VersionedObjects(id => this.#read(id), { epoch: deps.epoch, fit: fitFleet });
+    this.#objects = new VersionedObjects(id => this.#read(id), { epoch: deps.epoch });
     this.fleet = this.#source('fleet');
     this.ferret = this.#source('ferret');
   }
@@ -55,7 +58,11 @@ export class FerretSyncSources {
   }
 
   #read(object: string): JsonValue | undefined {
-    if (object === FLEET_OBJECT) return fleetDocument(this.deps.live());
+    if (object === FLEET_OBJECT) {
+      const window = fleetWindow(this.deps.live());
+      this.#fleetMore = window.more;
+      return window.document;
+    }
     const ferret = ferretOfObject(object);
     const summary = ferret === undefined ? undefined : this.deps.summary(ferret);
     return summary === undefined ? undefined : ferretStatus(summary);
@@ -76,7 +83,11 @@ export class FerretSyncSources {
       head: (object: string): SyncVersion | undefined => objects.head(object),
       since: (object: string, from: SyncVersion, limit: number): readonly SyncRecord[] | undefined =>
         objects.since(object, from, limit),
-      snapshot: (object: string, maxBytes: number) => objects.snapshot(object, maxBytes),
+      snapshot: (object: string, maxBytes: number) => {
+        const snapshot = objects.snapshot(object, maxBytes);
+        // The fleet document is a window, so it fits any page whole and the engine cannot tell that ferrets were left out.
+        return snapshot !== undefined && object === FLEET_OBJECT ? { ...snapshot, more: this.#fleetMore } : snapshot;
+      },
       follow: (object: string, listener: (record: SyncRecord) => void): (() => void) =>
         objects.follow(object, listener),
     };
