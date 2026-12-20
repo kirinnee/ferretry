@@ -44,13 +44,13 @@ describe('the launch ledger', () => {
     await ledger.put('a', entry('starting'));
     await ledger.put('b', { ...entry('failed'), sentence: 'no runner' });
     await ledger.put('a', entry('running'));
-    await ledger.put('a', { ...entry('running'), unprompted: true });
+    await ledger.put('a', { ...entry('running'), prompt: 'unknown' });
     first.close();
     open = [];
     // The one written last comes last.
     expect([...(await launchLedger(database(), SELF_CALLER).all())]).toEqual([
       ['b', { ...entry('failed'), sentence: 'no runner' }],
-      ['a', { ...entry('running'), unprompted: true }],
+      ['a', { ...entry('running'), prompt: 'unknown' }],
     ]);
     expect((await stat(join(folder, LAUNCH_LEDGER_FILE))).mode & 0o777).toBe(0o600);
   });

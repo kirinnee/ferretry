@@ -49,12 +49,13 @@ export const HostStartRequestSchema = z.strictObject({
 export type HostStartRequest = z.infer<typeof HostStartRequestSchema>;
 
 /**
- * `running`: it runs (now, or from the first time this was asked); with `prompt`, its first prompt did not reach it and
- * is still to be sent. `stopped`: it ran and was stopped. `unknown`: the host
+ * `running`: it runs (now, or from the first time this was asked). Its `prompt`: `not-typed`, certain, so the first
+ * prompt may be sent; `unknown`, it may or may not be in the pane, so only a person sends it again; absent, nothing to
+ * do. `stopped`: it ran and was stopped. `unknown`: the host
  * cannot say yet; nothing may be started again on the strength of this. `not-available`: this host cannot start ferrets.
  */
 const HostStartAnswerSchema = z.discriminatedUnion('answer', [
-  z.strictObject({ answer: z.literal('running'), prompt: z.literal('not-typed').optional() }),
+  z.strictObject({ answer: z.literal('running'), prompt: z.enum(['not-typed', 'unknown']).optional() }),
   z.strictObject({ answer: z.literal('stopped') }),
   z.strictObject({ answer: z.literal('unknown') }),
   z.strictObject({ answer: z.literal('not-available') }),

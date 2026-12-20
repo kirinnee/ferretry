@@ -173,7 +173,7 @@ describe('the Tail host program', () => {
       ferrets: {
         start: async start => {
           asked.push(start);
-          return { promptNotTyped: true };
+          return { prompt: 'not-typed' as const };
         },
         stop: async () => true,
         alive: async () => true,

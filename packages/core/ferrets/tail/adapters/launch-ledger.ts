@@ -13,7 +13,7 @@ export const LAUNCH_SCHEMA: readonly string[] = [
   `CREATE TABLE launches (
      ferret TEXT PRIMARY KEY, seq INTEGER NOT NULL, launch INTEGER NOT NULL, digest TEXT NOT NULL, state TEXT NOT NULL,
      folder TEXT NOT NULL, sentence TEXT) WITHOUT ROWID`,
-  'ALTER TABLE launches ADD COLUMN unprompted INTEGER',
+  'ALTER TABLE launches ADD COLUMN prompt TEXT',
 ];
 /** The most ended launches kept. Those that run are always kept. */
 export const ENDED_KEPT = 4_096;
@@ -28,7 +28,7 @@ interface Row {
   readonly state: LaunchEntry['state'];
   readonly folder: string;
   readonly sentence: string | null;
-  readonly unprompted: number | null;
+  readonly prompt: NonNullable<LaunchEntry['prompt']> | null;
 }
 
 /** What the ledger asks of the kernel's local database, which the program opens and hands in. */
@@ -41,7 +41,7 @@ export interface LedgerDb {
 }
 
 /** `caller` is the store's name for its own writes: each has its own id, so none is read as a replay. */
-const COLUMNS = 'seq, ferret, launch, digest, state, folder, sentence, unprompted';
+const COLUMNS = 'seq, ferret, launch, digest, state, folder, sentence, prompt';
 
 export function launchLedger(db: LedgerDb, caller: string): LaunchLedger {
   const rowsOf = async (where: string, params: readonly unknown[]): Promise<readonly Row[]> => {
@@ -53,11 +53,11 @@ export function launchLedger(db: LedgerDb, caller: string): LaunchLedger {
     return read.value as readonly Row[];
   };
   const into = (all: Map<string, LaunchEntry>, rows: readonly Row[]): Map<string, LaunchEntry> => {
-    for (const { seq: _seq, ferret, sentence, unprompted, ...row } of rows)
+    for (const { seq: _seq, ferret, sentence, prompt, ...row } of rows)
       all.set(ferret, {
         ...row,
         ...(sentence === null ? {} : { sentence }),
-        ...(unprompted === 1 ? { unprompted: true as const } : {}),
+        ...(prompt === null ? {} : { prompt }),
       });
     return all;
   };
@@ -81,7 +81,7 @@ export function launchLedger(db: LedgerDb, caller: string): LaunchLedger {
         statements: [
           {
             sql:
-              'INSERT OR REPLACE INTO launches (ferret, seq, launch, digest, state, folder, sentence, unprompted) ' +
+              'INSERT OR REPLACE INTO launches (ferret, seq, launch, digest, state, folder, sentence, prompt) ' +
               'VALUES (?, (SELECT coalesce(max(seq), 0) + 1 FROM launches), ?, ?, ?, ?, ?, ?)',
             params: [
               ferret,
@@ -90,7 +90,7 @@ export function launchLedger(db: LedgerDb, caller: string): LaunchLedger {
               entry.state,
               entry.folder,
               entry.sentence ?? null,
-              entry.unprompted === true ? 1 : null,
+              entry.prompt ?? null,
             ],
           },
           {

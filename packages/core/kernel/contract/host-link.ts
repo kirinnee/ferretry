@@ -93,8 +93,11 @@ export interface LinkedPane {
 /** What a start came to when a pane runs. `failed` only when it is certain that nothing runs; anything else is thrown. */
 export interface LinkedStarted {
   readonly failed?: string;
-  /** The ferret runs, but its first prompt was not typed. */
-  readonly promptNotTyped?: true;
+  /**
+   * The ferret runs, and its first prompt is not known to have reached it. `not-typed`: certain, so it may be sent.
+   * `unknown`: it may be in the pane already, so nothing sends it again by itself. Absent: typed, or there was none.
+   */
+  readonly prompt?: 'not-typed' | 'unknown';
 }
 
 /** The tmux acts a linked machine does for its daemon, and no other. Each names a ferret, never a pane. */

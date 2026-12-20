@@ -105,7 +105,7 @@ describe('the tmux runner of a linked machine', () => {
   test('says the first prompt was not typed where no prompt ever shows', async () => {
     const { folder, panes } = await room();
 
-    expect(await panes.start(pane(folder, 'exec sleep 60', { prompt: 'hello' }))).toEqual({ promptNotTyped: true });
+    expect(await panes.start(pane(folder, 'exec sleep 60', { prompt: 'hello' }))).toEqual({ prompt: 'not-typed' });
 
     expect(await panes.alive('f1')).toBeTrue();
   });

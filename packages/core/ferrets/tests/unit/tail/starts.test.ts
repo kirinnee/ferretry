@@ -34,7 +34,7 @@ function machine(options: { runner?: boolean; folder?: () => FolderNow; signedIn
     hold: undefined as Promise<void> | undefined,
     now: 1_000_000,
     reads: 0,
-    unprompted: false,
+    prompt: undefined as LaunchEntry['prompt'],
     cannotTell: false,
     putFails: undefined as LaunchEntry['state'] | undefined,
   };
@@ -45,7 +45,7 @@ function machine(options: { runner?: boolean; folder?: () => FolderNow; signedIn
       if (state.startThrows) throw new Error('env: SECRET=1');
       if (state.startFails !== undefined) return { failed: state.startFails };
       running.add(asked.ferretId);
-      return state.unprompted ? { promptNotTyped: true } : {};
+      return state.prompt === undefined ? {} : { prompt: state.prompt };
     },
     stop: async (ferret, how) => {
       did.push(`stop ${ferret} ${how}`);
@@ -282,7 +282,7 @@ describe('a start happens once', () => {
   });
 
   test.each([
-    ['it runs after all', true, 'running', { answer: 'running', prompt: 'not-typed' }],
+    ['it runs after all', true, 'running', { answer: 'running', prompt: 'unknown' }],
     ['it never came up', false, 'failed', { answer: 'refused', reason: 'it never came up' }],
   ] as const)('settles a start that could not be told: %s', async (_name, runs, kept, answer) => {
     const { starts, held, running, state } = machine();
@@ -298,13 +298,27 @@ describe('a start happens once', () => {
     expect(await starts.start(request())).toEqual(answer);
   });
 
-  test('says when the first prompt was not typed, and says it again when asked again', async () => {
+  test('never says "not typed" of a start it only saw later: the prompt may have gone in', async () => {
+    const { starts, held, state } = machine();
+    // The runner typed the prompt, and then the record of it could not be written.
+    state.putFails = 'running';
+    expect(await starts.start(request({ prompt: 'hello' }))).toEqual({ answer: 'unknown' });
+    state.putFails = undefined;
+    await starts.settle();
+    expect(held.f1?.state).toBe('running');
+    expect(await starts.start(request({ prompt: 'hello' }))).toEqual({ answer: 'running', prompt: 'unknown' });
+  });
+
+  test.each([
+    ['not-typed', 'its first prompt NOT typed'],
+    ['unknown', 'may or may not have been typed'],
+  ] as const)('keeps a first prompt that is %s, and answers it again when asked again', async (prompt, words) => {
     const { starts, state, held, did } = machine();
-    state.unprompted = true;
-    expect(await starts.start(request())).toEqual({ answer: 'running', prompt: 'not-typed' });
-    expect(await starts.start(request())).toEqual({ answer: 'running', prompt: 'not-typed' });
-    expect(held.f1?.unprompted).toBeTrue();
-    expect(did.join('\n')).toContain('its first prompt NOT typed');
+    state.prompt = prompt;
+    expect(await starts.start(request())).toEqual({ answer: 'running', prompt });
+    expect(await starts.start(request())).toEqual({ answer: 'running', prompt });
+    expect(held.f1?.prompt).toBe(prompt);
+    expect(did.join('\n')).toContain(words);
   });
 
   test('a failed start whose pane will not end stays unknown', async () => {

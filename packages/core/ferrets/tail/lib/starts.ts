@@ -27,8 +27,8 @@ export interface LaunchEntry {
   readonly folder: string;
   /** Why a failed start failed. */
   readonly sentence?: string;
-  /** It runs, but its first prompt was not typed. */
-  readonly unprompted?: true;
+  /** It runs, and its first prompt is `not-typed` (certain) or `unknown`; absent: typed, or there was none. */
+  readonly prompt?: 'not-typed' | 'unknown';
 }
 
 /** Every ferret this machine was asked to start, kept across a restart of the host. */
@@ -54,7 +54,7 @@ export interface HostRunner {
   readonly start: (
     request: HostStartRequest,
     folder: { readonly name: string; readonly identity: string },
-  ) => Promise<{ readonly failed?: string; readonly promptNotTyped?: true }>;
+  ) => Promise<{ readonly failed?: string; readonly prompt?: 'not-typed' | 'unknown' }>;
   /** Stops that ferret's own pane and no other; true once nothing of it runs (also when nothing did). */
   readonly stop: (ferret: string, how: 'polite' | 'now') => Promise<boolean>;
   /** `false` only when proved that nothing of it runs; `undefined` when that cannot be told now. */
@@ -115,10 +115,16 @@ function queues() {
 /** The request's one spelling: the schema's own key order, whatever order it arrived in. */
 const spelled = (request: HostStartRequest): string => JSON.stringify(request);
 
-const ran = (unprompted: true | undefined): HostStartAnswerWire => ({
+const ran = (prompt: LaunchEntry['prompt']): HostStartAnswerWire => ({
   answer: 'running',
-  ...(unprompted === true ? { prompt: 'not-typed' as const } : {}),
+  ...(prompt === undefined ? {} : { prompt }),
 });
+
+/** What the owner of the machine is told of a first prompt that is not known to have arrived. */
+const PROMPT_SAID = {
+  'not-typed': ', its first prompt NOT typed',
+  unknown: ', its first prompt may or may not have been typed',
+} as const;
 
 export function createStarts(ports: StartPorts): Starts {
   const inTurn = queues();
@@ -131,7 +137,7 @@ export function createStarts(ports: StartPorts): Starts {
   let quietAt = -1;
 
   const answered = (entry: LaunchEntry): HostStartAnswerWire => {
-    if (entry.state === 'running') return ran(entry.unprompted);
+    if (entry.state === 'running') return ran(entry.prompt);
     if (entry.state === 'stopped') return { answer: 'stopped' };
     if (entry.state === 'starting') return { answer: 'unknown' };
     return refuse(entry.sentence ?? 'that start failed');
@@ -206,10 +212,10 @@ export function createStarts(ports: StartPorts): Starts {
     // A throw is "cannot tell", answered above: the entry stays `starting` until a stop or the host's next start.
     const started = await runner.start(request, { name: request.folder, identity });
     if (started.failed !== undefined) return await fail(started.failed);
-    const unprompted = started.promptNotTyped;
-    await ports.ledger.put(id, { ...entry, state: 'running', ...(unprompted === true ? { unprompted } : {}) });
-    ports.say(`started: ferret ${id} in ${request.folder}${unprompted === true ? ', its first prompt NOT typed' : ''}`);
-    return ran(unprompted);
+    const { prompt } = started;
+    await ports.ledger.put(id, { ...entry, state: 'running', ...(prompt === undefined ? {} : { prompt }) });
+    ports.say(`started: ferret ${id} in ${request.folder}${prompt === undefined ? '' : PROMPT_SAID[prompt]}`);
+    return ran(prompt);
   };
 
   /** Stops one ferret this machine holds; the caller has its turn. */
@@ -239,9 +245,9 @@ export function createStarts(ports: StartPorts): Starts {
     if (alive === undefined) return;
     if (alive) {
       if (held.state === 'running') return;
-      // It came up after all. Whether it was given its first prompt nobody knows, so that is to be sent.
-      await ports.ledger.put(ferret, { ...held, state: 'running', unprompted: true });
-      ports.say(`started: ferret ${ferret}, seen only now, its first prompt NOT known to be typed`);
+      // It came up after all. The start may have thrown after the prompt went in, so it is never sent again by itself.
+      await ports.ledger.put(ferret, { ...held, state: 'running', prompt: 'unknown' });
+      ports.say(`started: ferret ${ferret}, seen only now${PROMPT_SAID.unknown}`);
       return;
     }
     // Its corpse pane and any child it left go too; while they will not, it stays as it is and is tried again.

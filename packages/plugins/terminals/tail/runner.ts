@@ -17,6 +17,7 @@ import { instantFromEpochMs } from '@ferretry/std';
 import { KernelTmuxProcess, TMUX_PROGRAM } from '../daemon/adapters/tmux/kernel-tmux-process.ts';
 import { paneProcessHost } from '../daemon/adapters/tmux/pane-process-host.ts';
 import { TmuxRunner } from '../daemon/adapters/tmux/tmux-runner.ts';
+import { promptLeft } from '../daemon/lib/tmux/prompt-left.ts';
 
 /** A pane no server of ours ever has: a stop through it goes by the ferret's own session name. */
 const NO_PANE = '%999999999' as RunnerHandle;
@@ -82,10 +83,10 @@ export const linkedPanes: LinkedPanesFactory = ports => {
     try {
       await runner.deliver(handle, { text }, pane.ferret as FerretId);
       return {};
-    } catch {
+    } catch (error) {
       return (await paneOf(pane.ferret)) === 'gone'
         ? await failed(pane.ferret, 'the harness ended as soon as it started')
-        : { promptNotTyped: true };
+        : { prompt: promptLeft(error) };
     }
   };
 
