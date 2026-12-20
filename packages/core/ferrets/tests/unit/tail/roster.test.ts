@@ -10,6 +10,7 @@ function rig() {
   };
   const source: RosterSource = {
     nowMs: () => 0,
+    after: fixedClock().after,
     live: () => state.live,
     transcript: async ferret => {
       if (state.failing.has(ferret)) throw new Error('stat failed');
@@ -102,6 +103,7 @@ describe('the roster looks at what changed, not at everything (review of part 2)
     for (const ferret of state.live) state.files.set(ferret.ferretId, `/h/${ferret.ferretId}.jsonl`);
     const source: RosterSource = {
       nowMs: () => time.nowMs(),
+      after: time.after,
       live: () => state.live,
       transcript: async ferret => {
         state.looked.push(ferret);
@@ -192,4 +194,56 @@ describe('the roster looks at what changed, not at everything (review of part 2)
     await roster.refreshFerret('f4');
     expect(roster.list()).toEqual([]);
   });
+});
+
+test('periodic ticks coalesce to one pending pass while a stamp is slow', async () => {
+  const gate = Promise.withResolvers<string | undefined>();
+  let calls = 0;
+  const roster = createTailRoster({
+    nowMs: () => 0,
+    after: fixedClock().after,
+    live: () => [{ ferretId: 'oak', harness: 'fake' }],
+    transcript: async () => {
+      calls += 1;
+      return await gate.promise;
+    },
+  });
+  const first = roster.tick();
+  await Promise.resolve();
+  const ticks = Array.from({ length: 100 }, () => roster.tick());
+  gate.resolve('/h/oak');
+  await Promise.all([first, ...ticks]);
+  expect(calls).toBe(2);
+});
+
+test('a lost stamp times out without spawning more lookups and stops publish while it waits', async () => {
+  const time = fixedClock();
+  const gate = Promise.withResolvers<string | undefined>();
+  let live = [{ ferretId: 'oak', harness: 'fake' }];
+  let calls = 0;
+  const roster = createTailRoster({
+    nowMs: time.nowMs,
+    after: time.after,
+    live: () => live,
+    transcript: async () => {
+      calls += 1;
+      return await gate.promise;
+    },
+  });
+  for (let n = 0; n < 10; n += 1) {
+    const looking = roster.tick();
+    await Promise.resolve();
+    await time.advance(1_000);
+    await looking;
+    expect(time.pending()).toBe(0);
+  }
+  expect(calls).toBe(1);
+  gate.resolve('/h/oak');
+  await Promise.resolve();
+  await roster.refresh();
+  expect(roster.list()).toHaveLength(1);
+  live = [];
+  await roster.refreshFerret('oak');
+  expect(roster.list()).toEqual([]);
+  expect(time.pending()).toBe(0);
 });
