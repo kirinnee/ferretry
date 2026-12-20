@@ -99,9 +99,9 @@ test('the wired switch: OFF (the default, and an absent file) starts nothing and
   ];
   for (const config of [{ dispatch: 'off' }, undefined]) {
     const r = world(sweep, { config: config ?? {} });
-    if (config === undefined) r.needs.config = () => undefined;
-    // the dispatcher is built from the same needs: rebuild it with the changed config
-    const job = workPlanner({ ...r.needs, ferrets: r.dispatch.ferrets }, r.dispatch);
+    // a machine with no board file has no config at all: the switch reads off
+    const needs = config === undefined ? { ...r.needs, config: () => undefined } : r.needs;
+    const job = workPlanner({ ...needs, ferrets: r.dispatch.ferrets }, r.dispatch);
     const out = await job.tick();
     expect(out.failed).toEqual(['F2']);
     expect(out.dispatch?.held).toBe('dispatch off');

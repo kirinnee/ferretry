@@ -138,7 +138,7 @@ export interface DispatchReport {
 const wordsOf = (error: unknown): string => String(error instanceof Error ? error.message : error);
 
 /** What a tick says when the switch is off (the one line it logs, and the report's `held`). */
-export const DISPATCH_OFF = 'dispatch off';
+const DISPATCH_OFF = 'dispatch off';
 
 /** One line for the daemon's log: `dispatch off` while the switch is off, else what a pass started, resumed or stopped (`undefined` when it did none of them). */
 export const dispatchLine = (report: DispatchReport | undefined): string | undefined =>

@@ -70,8 +70,7 @@ export const WorkCapacitySchema = z.strictObject({
 });
 
 /** Whether the planning tick acts on its plan (starts, stops and orders ferrets): `off` plans and reports only. */
-export const WorkDispatchSchema = z.enum(['off', 'on']);
-export type WorkDispatch = z.infer<typeof WorkDispatchSchema>;
+export const WorkDispatchModeSchema = z.enum(['off', 'on']);
 
 export const WorkConfigSchema = z.strictObject({
   capacity: WorkCapacitySchema.default({
@@ -80,7 +79,7 @@ export const WorkConfigSchema = z.strictObject({
     projects: {},
   }),
   minCostUsd: UsdPerDaySchema.default(DEFAULT_MIN_COST_USD),
-  dispatch: WorkDispatchSchema.default('off'),
+  dispatch: WorkDispatchModeSchema.default('off'),
 });
 export type WorkConfig = z.infer<typeof WorkConfigSchema>;
 
