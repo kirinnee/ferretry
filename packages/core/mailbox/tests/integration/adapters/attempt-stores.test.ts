@@ -101,6 +101,26 @@ test('unreadable records and an unknown purge status are never treated as an emp
   expect(await unknown.inUse('a')).toBe('its attempt ledger could not be read');
 });
 
+test('a failed warning remains owned and a failed load stays unreadable without repeated warnings', async () => {
+  const state = new MemoryStateFolder().port([AttemptsFile]);
+  let warnings = 0;
+  const stores = new AttemptStores({
+    state,
+    purgeDone: async () => {
+      throw new Error('invented index failure');
+    },
+    yieldToLoop: async () => undefined,
+    warn: () => {
+      warnings += 1;
+      throw new Error('invented logger failure');
+    },
+  });
+  for (let attempt = 0; attempt < 2; attempt += 1)
+    expect(await stores.inUse('broken')).toBe('its attempt ledger could not be read');
+  await flush();
+  expect(warnings).toBe(1);
+});
+
 test('purging retires the writer before deleting it, and a late append cannot recreate the file', async () => {
   const { stores, folder, done, closed } = world();
   const store = await stores.open('a');
