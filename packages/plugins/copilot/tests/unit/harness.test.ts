@@ -502,6 +502,15 @@ describe('Copilot private launches', () => {
     expect(await f.harness.hasConversation?.(f.spec, 'not-a-session')).toBeUndefined();
   });
 
+  test('transcriptStamp names the bound session’s events file for the Tail’s roster, and nothing for a ferret that has none', async () => {
+    const f = await fixture();
+    expect(await f.harness.transcriptStamp?.(f.spec.ferret)).toBeUndefined();
+    f.seed();
+    const stamp = await f.harness.transcriptStamp?.(f.spec.ferret);
+    expect(stamp?.file).toEndWith(`/session-state/${SESSION}/events.jsonl`);
+    expect(stamp?.size).toBeGreaterThan(0);
+  });
+
   test("transcript, usage and conversations come from the bound session's events.jsonl", async () => {
     const f = await fixture();
     f.seed();

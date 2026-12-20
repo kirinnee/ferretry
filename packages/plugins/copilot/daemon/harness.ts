@@ -198,6 +198,8 @@ export function copilotHarness(
       return copilotRunnerFor(await channel.asked(runtime), channel.liveOn());
     },
     screenReader: copilotScreen,
+    // The file the Tail's roster reads for a pane ferret; an ACP ferret has no bound session and names none.
+    transcriptStamp: ferret => sessions.stamp(ferret),
     facts: COPILOT_FACTS,
     // Prepare a replacement before releasing the live pane, and refuse an Anthropic subscription.
     stagesRelaunch: true,
