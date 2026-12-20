@@ -1,8 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 import type { PluginClient, VerbInvocation } from '@ferretry/kernel/manifest';
-import { buildToolVerbs, secretMap } from '../../cli/lib/commands.ts';
+import { buildToolVerbs, runWords, secretMap } from '../../cli/lib/commands.ts';
 import { type PackageFolder, readPackageFolder } from '../../cli/lib/package-folder.ts';
-import { renderAdd, renderList, renderRemove, renderShow } from '../../cli/lib/render.ts';
+import { renderAdd, renderList, renderNeed, renderRemove, renderShow } from '../../cli/lib/render.ts';
 import type { SkillFile } from '../../contract/index.ts';
 import { addRequest, ID_A, LOCK, manifest, skill, world } from './support.ts';
 
@@ -41,8 +41,11 @@ class FakeFolder implements PackageFolder {
   }
 }
 
+const runAnswer: { current: unknown } = { current: { exitCode: 0, stdout: '', stderr: '' } };
+const needAnswer: { current: unknown } = { current: { ask: 'A1', repeat: false } };
+
 /** A client that answers each route from the daemon's real service, so the verbs are checked against real answers. */
-function harness(folder: PackageFolder = new FakeFolder()) {
+function harness(folder: PackageFolder = new FakeFolder(), pwd: string | null = '/work/ferretry') {
   const { service, installs } = world();
   const out: string[] = [];
   const err: string[] = [];
@@ -58,6 +61,10 @@ function harness(folder: PackageFolder = new FakeFolder()) {
       switch (route) {
         case 'POST /v1/tools/installs':
           return await service.add(body as never);
+        case 'POST /v1/tools/need':
+          return needAnswer.current;
+        case 'POST /v1/tools/run':
+          return runAnswer.current;
         case 'GET /v1/tools':
           return await service.list(project);
         case 'GET /v1/tools/:tool':
@@ -70,7 +77,7 @@ function harness(folder: PackageFolder = new FakeFolder()) {
     },
   } as unknown as PluginClient;
   const io = { out: (text: string) => void out.push(text), err: (text: string) => void err.push(text), isTty: false };
-  const verbs = buildToolVerbs(client, io, folder);
+  const verbs = buildToolVerbs(client, io, folder, () => pwd ?? undefined);
   const run = async (verb: keyof typeof verbs, args: string[], options: VerbInvocation['options'] = {}) =>
     await verbs[verb]({ args, options } as VerbInvocation);
   return { run, out, err, calls, installs };
@@ -269,5 +276,118 @@ describe('secretMap and the words', () => {
       }),
     ).toContain('A_B (optional)');
     expect(ID_A).toBeDefined();
+  });
+});
+
+describe('fy tool run', () => {
+  const words = (...typed: string[]) => ({ words: typed, args: typed, options: {} }) as unknown as VerbInvocation;
+
+  test('the words as typed: a tool and an install, then everything after the first -- is the tool’s, byte for byte', () => {
+    expect(runWords(['aws', '--', 's3', 'ls', '--project', 'x', '--'])).toEqual({
+      tool: 'aws',
+      argv: ['s3', 'ls', '--project', 'x', '--'],
+    });
+    expect(runWords(['aws:work', '--', 'sts'])).toEqual({ tool: 'aws', install: 'work', argv: ['sts'] });
+    expect(runWords(['aws', 's3'])).toEqual({ tool: 'aws', argv: ['s3'] });
+    expect(runWords(['aws', '--'])).toEqual({ tool: 'aws', argv: [] });
+    for (const bad of [
+      [],
+      ['--', 'x'],
+      ['AWS', '--'],
+      ['aws:', '--'],
+      ['aws:a:b', '--'],
+      ['aws:Work', '--'],
+      ['aws', 'extra', '--', 'x'],
+    ])
+      expect(runWords(bad)).toBeUndefined();
+  });
+
+  test('it sends the tool, the install, the arguments and the folder it stands in, prints what came back and exits with the tool’s own code', async () => {
+    const { calls, out, err } = harness();
+    const verbs = buildToolVerbs(
+      {
+        call: async (route: string, init: unknown) => (
+          calls.push({ route, init }), { exitCode: 3, stdout: 'hello\n', stderr: 'warn\n', truncated: true }
+        ),
+      } as unknown as PluginClient,
+      { out: (text: string) => void out.push(text), err: (text: string) => void err.push(text), isTty: false },
+      new FakeFolder(),
+      () => '/work/ferretry',
+    );
+    expect(await verbs['tool run'](words('aws:work', '--', 's3', 'ls'))).toBe(3);
+    expect(calls.at(-1)).toMatchObject({
+      route: 'POST /v1/tools/run',
+      init: {
+        body: { tool: 'aws', install: 'work', argv: ['s3', 'ls'], cwd: '/work/ferretry' },
+        headers: { 'x-fy-request-id': expect.any(String) },
+      },
+    });
+    expect(out.join('')).toBe('hello\n');
+    expect(err.join('')).toContain('warn');
+    expect(err.join('')).toContain('cut this output');
+  });
+
+  test('a refusal is the daemon’s sentence on stderr and a failure; a tool ended by a signal exits 124; empty output prints nothing', async () => {
+    const { run, out, err } = harness();
+    runAnswer.current = { refused: 'aws · work waits for sign-in' };
+    expect(await run('tool run', ['aws'])).toBe(1);
+    expect(err.join('')).toBe('aws · work waits for sign-in\n');
+    runAnswer.current = { exitCode: null, stdout: '', stderr: '' };
+    expect(await run('tool run', ['aws'])).toBe(124);
+    expect(out).toEqual([]);
+    runAnswer.current = { exitCode: 0, stdout: '', stderr: '' };
+  });
+
+  test('a name that is not a tool, or a shell with no folder, is said plainly', async () => {
+    const { run, err } = harness();
+    expect(await run('tool run', [])).toBe(2);
+    expect(err.join('')).toContain('fy tool run <tool>');
+    const lost = harness(new FakeFolder(), null);
+    expect(await lost.run('tool run', ['aws'])).toBe(1);
+    expect(lost.err.join('')).toContain('could not tell which folder you are in');
+    const relative = harness(new FakeFolder(), 'relative');
+    expect(await relative.run('tool run', ['aws'])).toBe(1);
+  });
+});
+
+describe('fy tool need', () => {
+  test('it sends the tool and the reason, and tells the ferret the owner was asked', async () => {
+    const { run, out, calls } = harness();
+    needAnswer.current = { ask: 'A7', repeat: false };
+    expect(await run('tool need', ['jq'], { why: 'parse JSON' })).toBe(0);
+    expect(calls.at(-1)).toMatchObject({
+      route: 'POST /v1/tools/need',
+      init: { body: { tool: 'jq', why: 'parse JSON' } },
+    });
+    expect(out.join('')).toContain('Asked the owner (^A7)');
+    expect(out.join('')).toContain('fy tool run');
+  });
+
+  test('a repeat says the owner is already asked, an installed tool says how to use it, --json prints the answer', async () => {
+    const { run, out } = harness();
+    needAnswer.current = { ask: 'A7', repeat: true };
+    await run('tool need', ['jq'], { why: 'x' });
+    expect(out.join('')).toContain('The owner is already asked (^A7)');
+    out.length = 0;
+    needAnswer.current = { installed: true, tool: 'jq', project: { id: ID_A, name: 'ferretry' } };
+    await run('tool need', ['jq'], { why: 'x' });
+    expect(out.join('')).toContain('jq is already installed in ferretry');
+    out.length = 0;
+    expect(renderNeed({ ask: 'A1', repeat: false })).toContain('^A1');
+    await run('tool need', ['jq'], { why: 'x', json: true });
+    expect(JSON.parse(out.join(''))).toMatchObject({ installed: true });
+  });
+
+  test('a refusal is the daemon’s sentence on stderr and a failure; a missing tool or reason is a usage error', async () => {
+    const { run, err } = harness();
+    needAnswer.current = { refused: 'no tool jq is known on this machine' };
+    expect(await run('tool need', ['jq'], { why: 'x' })).toBe(1);
+    expect(err.join('')).toBe('no tool jq is known on this machine\n');
+    err.length = 0;
+    expect(await run('tool need', [], { why: 'x' })).toBe(2);
+    expect(err.join('')).toContain('name the tool');
+    expect(await run('tool need', ['jq'], {})).toBe(2);
+    expect(await run('tool need', ['jq'], { why: '  ' })).toBe(2);
+    expect(err.join('')).toContain('say why');
   });
 });

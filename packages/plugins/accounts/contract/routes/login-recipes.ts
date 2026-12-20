@@ -209,6 +209,57 @@ export function foldObservation(
   return [...kept.filter(other => other.at !== seen.at), entry].slice(-LOGIN_OBSERVED_MAX);
 }
 
+/** Most exact origins one recipe is bound to. */
+export const RECIPE_HOSTS_MAX = 8;
+
+/** A plain web host: letters, digits, dots and hyphens, so `*`, `%`, brackets and the like are never one. */
+const PLAIN_ORIGIN = /^https?:\/\/[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?(?::[0-9]{1,5})?$/u;
+
+/** Whether `text` is exactly an origin as the URL standard writes it: scheme, a plain host, non-default port, nothing else. */
+const isOrigin = (text: string): boolean => {
+  if (!PLAIN_ORIGIN.test(text)) return false;
+  try {
+    return new URL(text).origin === text;
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * ONE EXACT HOST A RECIPE MAY RUN ON: an origin (`https://accounts.google.com`, `http://localhost:3000`), scheme and host and
+ * port, in the one spelling the URL standard gives it. No path, no wildcard, no parent domain: a step runs where the live page's
+ * origin is exactly this string (W1-15).
+ */
+export const RecipeOriginSchema = z
+  .string()
+  .max(300)
+  .refine(isOrigin, 'an exact origin like https://app.example.com: scheme, host and port, nothing else');
+
+/** The hosts a recipe is bound to: at least one, each once. */
+export const RecipeHostsSchema = z
+  .array(RecipeOriginSchema)
+  .min(1)
+  .max(RECIPE_HOSTS_MAX)
+  .refine(hosts => new Set(hosts).size === hosts.length, 'each host once');
+
+/**
+ * THE ORDER A RECIPE HAS SEEN ITS STEPS IN (W1-16, docs/input-requests.md "The recipe reads each step"): the kind of step the
+ * page was at and the exact origin it was on. No value and no page text: a kind from a closed list, an origin, and (a consent
+ * step only) the lines the owner approved the screen asking for, normalised. Only an approval writes `asks`.
+ */
+export const RECIPE_STEPS_MAX = 12;
+const RECIPE_ASKS_MAX = 20;
+const RECIPE_ASK_MAX_LENGTH = 120;
+const RecipeStepKindSchema = z.enum(['username', 'password', 'login', 'code', 'picker', 'consent']);
+export type RecipeStepKind = z.infer<typeof RecipeStepKindSchema>;
+const RecipeStepSchema = z.strictObject({
+  origin: RecipeOriginSchema,
+  kind: RecipeStepKindSchema,
+  asks: z.array(z.string().min(1).max(RECIPE_ASK_MAX_LENGTH)).max(RECIPE_ASKS_MAX).optional(),
+});
+export type RecipeStep = z.infer<typeof RecipeStepSchema>;
+export const RecipeStepsSchema = z.array(RecipeStepSchema).max(RECIPE_STEPS_MAX);
+
 /** A proposal's handle. */
 export const LoginRecipeProposalIdSchema = z.string().regex(/^rp_[0-9a-f]{16}$/u);
 
@@ -243,6 +294,10 @@ export const LoginRecipeProposalSchema = z.strictObject({
   id: LoginRecipeProposalIdSchema,
   recipe: LoginRecipeSchema,
   base: LoginRecipeSchema.optional(),
+  /** The hosts the recipe would be bound to once approved; absent: the recipe's hosts stay as they are. */
+  hosts: RecipeHostsSchema.optional(),
+  /** The order of steps the machine read while signing in, once approved (W1-16); absent: the recorded order stays. Never auto-applied. */
+  steps: RecipeStepsSchema.optional(),
   why: oneLine(LOGIN_PROPOSAL_WHY_MAX_LENGTH),
   sessionId: z.string().min(1).max(128),
   agendaItemId: z.string().min(1).max(32).optional(),
@@ -259,6 +314,7 @@ export type LoginRecipeProposal = z.infer<typeof LoginRecipeProposalSchema>;
 /** What a ferret sends to propose a recipe (`account_propose`, `POST /v1/secrets/logins/:id/recipe/proposals`). */
 export const LoginRecipeProposeRequestSchema = z.strictObject({
   recipe: LoginRecipeSchema,
+  hosts: RecipeHostsSchema.optional(),
   why: oneLine(LOGIN_PROPOSAL_WHY_MAX_LENGTH),
 });
 

@@ -20,6 +20,7 @@ export * from './performance-redaction.ts';
 export * from './performance-render.ts';
 export * from './policy.ts';
 export * from './port.ts';
+export * from './spend.ts';
 export * from './state.ts';
 export * from './wire.ts';
 export * from './words.ts';

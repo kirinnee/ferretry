@@ -635,7 +635,14 @@ const depend = (
   const existing = boardTask.dependsOn.find(
     dependency => sameRef(dependency.task, task) && dependency.freedAt === undefined,
   );
-  if (existing !== undefined) {
+  // The daemon's claim-time wait is a placeholder for the live clash order, and `unblock` cannot free it: a block of a kind
+  // (a stack wait, a person's `build-after`) written on its target REPLACES it. `depended` then takes the target out of the
+  // claim waits (`applyEvent`), and the gate derives the clash order live, so no clash is lost by the swap.
+  const replacesClaimWait =
+    existing !== undefined &&
+    !isStoredUntil(action.until) &&
+    factsOf(boardTask).claimWaits.some(wait => sameRef(wait, task));
+  if (existing !== undefined && !replacesClaimWait) {
     const sameKind = kindOfUntil(existing.until) === kindOfUntil(action.until);
     if (sameKind && override === undefined) {
       throw new BoardError('invalid', `${ref} already depends on ${formatTaskRef(task)}`);

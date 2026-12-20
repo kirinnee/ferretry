@@ -29,7 +29,7 @@ test('NN2 real host config forwards only settled secret references to the kernel
   const secrets = ownSecretsPort(
     ['TARGET', 'HELD'],
     () => config.secretReferences?.('probe') ?? new Set(),
-    () => ({ resolve: async () => 'fixture' }),
+    () => ({ resolve: async () => 'fixture', mayGoTo: () => undefined }),
   );
   expect(await secrets.resolve('TARGET')).not.toEqual({ refused: 'not_configured' });
   await config.port('probe').write(def, undefined, 'ref: ${secret:HELD}\n');
@@ -67,7 +67,7 @@ test('NN2 config readers cannot add secret authority by mutating file or collect
   const secrets = ownSecretsPort(
     ['TARGET'],
     () => files.secretReferences('probe'),
-    () => ({ resolve: async () => 'fixture' }),
+    () => ({ resolve: async () => 'fixture', mayGoTo: () => undefined }),
   );
   for (const value of [port.file(file), port.collection(collection).get('one')]) {
     if (value === undefined) throw new Error('missing fixture');

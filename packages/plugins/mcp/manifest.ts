@@ -8,6 +8,7 @@ import { CatalogItems } from '@ferretry/plugin-catalogs/contract';
 import { ClaudeCodePort } from '@ferretry/plugin-claude-code/contract';
 import { ConversationPort } from '@ferretry/plugin-conversation/contract';
 import { LoginsPort } from '@ferretry/plugin-logins/contract';
+import { KiroPort } from '@ferretry/plugin-kiro/contract';
 import { ProjectsPort } from '@ferretry/plugin-projects/contract';
 import { CHANNEL_LAUNCH_ENV } from '@ferretry/plugin-runtimes/contract';
 import {
@@ -69,11 +70,12 @@ export default definePlugin({
   // that say which items a runtime carries, a launch's runtime, and a login add's runtime and profile (it also takes
   // the one `mcp/<name>` layer). Off = no accounts and no item on any launch. Logins answers the account (email or plan)
   // that tells two look-alike runtimes apart in "Seen by" (the app half reads `GET /v1/logins`; off = the profile words).
-  // Conversation supplies the "Show MCP apps in chat" switch; Usage supplies the live owner zone for the evening job.
-  // Neither depends on MCP, so these reads keep the graph acyclic. With Usage off the evening job does nothing.
+  // Conversation supplies the "Show MCP apps in chat" switch (the app half edits its file and key); Usage supplies the live owner zone for the evening job.
+  // Kiro answers one fact (whether its chat launch trusts the folder); it does not use MCP either. None of these uses MCP, so the graph stays acyclic. With Usage off the evening job does nothing.
   uses: {
     claudeCode: ClaudeCodePort,
     conversation: ConversationPort,
+    kiro: KiroPort,
     logins: LoginsPort,
     projects: ProjectsPort,
     runtimes: RuntimesPort,

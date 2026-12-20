@@ -144,6 +144,11 @@ export function renderSignInRecipe(signIn: SignInSummary, account: AccountSummar
   return [
     `${account?.label ?? signIn.account}  [${signIn.account}]  ${signIn.id}  ${placeWords(signIn.place)}`,
     `auto-apply a ferret's proposal: ${signIn.autoApplyRecipe === true ? 'on' : 'off'}`,
+    ...(signIn.recipeNeedsApproval === true
+      ? ["runs only on: nothing (needs approval: approve a ferret's proposal that names its hosts)"]
+      : signIn.recipeHosts === undefined
+        ? []
+        : [`runs only on: ${signIn.recipeHosts.join(', ')}`]),
     '',
     signIn.recipe ?? "(no recipe yet: write one with `site recipe set`, or approve a ferret's proposal)",
     '',
@@ -152,6 +157,7 @@ export function renderSignInRecipe(signIn: SignInSummary, account: AccountSummar
       '',
       `${proposal.id}  ${proposal.proposedAt.slice(0, 10)}`,
       `The ferret says: ${proposal.why}`,
+      ...(proposal.hosts === undefined ? [] : [`Approving binds it to exactly: ${proposal.hosts.join(', ')}`]),
       recipeDiffText(proposal.base, proposal.recipe),
     ]),
   ].join('\n');
