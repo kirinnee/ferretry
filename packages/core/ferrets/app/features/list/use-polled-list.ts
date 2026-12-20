@@ -19,6 +19,7 @@
 
 import { type ReadPress, readPress } from '@ferretry/app/ui';
 import { isGrantRefusal } from '@ferretry/kernel/manifest';
+import { useViewPlace } from '@ferretry/app';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { FerretsChanged, type ListedFerret } from '../../../contract/index.ts';
 import type { LiveFerretsClient } from '../../lib/client.ts';
@@ -65,6 +66,13 @@ export function usePolledList(client: LiveFerretsClient, enabled: boolean): UseP
     [client],
   );
   const refresh = useRef<((press: ReadPress) => void) | undefined>(undefined);
+  // The event feed coming back after a drop missed whatever changed meanwhile: one read when it is back.
+  const online = useViewPlace()?.online ?? true;
+  const wasOnline = useRef(online);
+  useEffect(() => {
+    if (online && !wasOnline.current) refresh.current?.({});
+    wasOnline.current = online;
+  }, [online]);
   useEffect(() => {
     if (!enabled) return undefined;
     let alive = true;

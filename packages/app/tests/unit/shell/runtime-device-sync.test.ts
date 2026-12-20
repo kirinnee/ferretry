@@ -183,3 +183,47 @@ test('a locked machine left alone dials ONCE; cancelling the unlock dials nothin
   expect(runtime.unaskedNeed('d1')).toBeUndefined();
   expect(syncSockets(transport)).toHaveLength(2);
 });
+
+const grantsAnswer = (fleetUse: boolean) =>
+  json({
+    capabilities: [
+      {
+        capability: 'fleet',
+        use: fleetUse,
+        configure: false,
+        granted: { use: fleetUse, configure: false },
+        useRefusal: fleetUse ? 'granted' : 'not-granted',
+        configureRefusal: 'not-granted',
+        mayGrant: false,
+        origin: 'default',
+      },
+    ],
+    governed: true,
+    hostLocal: false,
+    steppedUp: false,
+  });
+
+test('a fleet.use grant that comes back asks the refused stream again, once', async () => {
+  let fleetUse = false;
+  const { runtime, transport } = rig(request =>
+    request.path === '/v1/grants' ? grantsAnswer(fleetUse) : live(request),
+  );
+  runtime.connection('d1');
+  await settle();
+  const sync = runtime.deviceSync('d1');
+  sync?.acquire();
+  await settle();
+  expect(syncSockets(transport)).toHaveLength(1);
+  syncSockets(transport)[0]?.listeners.onClose('refused', undefined, { status: 403, body: {} });
+  await settle();
+  expect(sync?.mode()).toBe('polled');
+  // The grant is still not there after another read: nothing is asked again.
+  runtime.noteConfirmed('d1');
+  await settle();
+  expect(syncSockets(transport)).toHaveLength(1);
+  fleetUse = true;
+  runtime.noteConfirmed('d1');
+  await settle();
+  expect(sync?.mode()).toBe('sync');
+  expect(syncSockets(transport)).toHaveLength(2);
+});

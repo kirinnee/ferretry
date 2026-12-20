@@ -5,6 +5,7 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { memoryHeldStore } from '@ferretry/kernel/manifest';
 import { STALE_LIST, useFerretList } from '../../../../app/features/list/use-ferret-list.ts';
+import { WithViewPlace } from '@ferretry/app/testing';
 import { usePolledList } from '../../../../app/features/list/use-polled-list.ts';
 import { UNREADABLE_LIST } from '../../../../app/features/list/list-wire.ts';
 import { interact, type Mounted, mount } from '../support/dom.ts';
@@ -304,6 +305,36 @@ describe('a grant refusal of the list', () => {
       expect(line.hasAttribute('data-stale')).toBe(true);
       await mounted?.unmount();
       mounted = undefined;
+    }
+  });
+});
+
+describe('the event feed coming back', () => {
+  function Inner({ daemon }: { readonly daemon: ListDaemon }) {
+    const { read } = usePolledList(daemon.client, true);
+    return <p>{read.kind === 'ready' ? read.ferrets.map(row => row.id).join(',') : read.kind}</p>;
+  }
+  function Probe({ daemon, online }: { readonly daemon: ListDaemon; readonly online: boolean }) {
+    return (
+      <WithViewPlace place={{ daemon: 'alpha', machine: 'Laptop', online } as never}>
+        <Inner daemon={daemon} />
+      </WithViewPlace>
+    );
+  }
+  it('is one read, for what was missed while it was down', async () => {
+    const daemon = listDaemon([ferretSummary('first', { state: 'working' })]);
+    const view = await mount(<Probe daemon={daemon} online />);
+    try {
+      await settle();
+      const reads = daemon.reads;
+      await view.render(<Probe daemon={daemon} online={false} />);
+      await settle();
+      expect(daemon.reads).toBe(reads);
+      await view.render(<Probe daemon={daemon} online />);
+      await settle();
+      expect(daemon.reads).toBe(reads + 1);
+    } finally {
+      await view.unmount();
     }
   });
 });

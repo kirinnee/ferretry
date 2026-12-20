@@ -202,6 +202,8 @@ export class ShellRuntime {
   readonly #syncPorts: SyncPorts | undefined;
   /** Each connected machine's one Device Sync (`shell/device-sync.ts`). */
   readonly #syncs = new Map<string, DeviceSync>();
+  /** Whether each machine let this device use the fleet when its grants were last read. */
+  readonly #fleetUseOpen = new Map<string, boolean>();
   /** Every route a compiled manifest declares, by key: what `authorityOf` reads a capability from. */
   readonly #routes: ReadonlyMap<string, RouteDecl>;
   readonly #places = new Map<string, { readonly version: number; readonly place: ViewPlace }>();
@@ -240,7 +242,10 @@ export class ShellRuntime {
     this.#held = options.held ?? undefined;
     this.#syncPorts = options.sync ?? undefined;
     this.#grants = new GrantsCache(
-      () => this.#changed(),
+      () => {
+        this.#changed();
+        this.#fleetUseMoved();
+      },
       (daemon, rows) => {
         const connection = this.#connections.get(daemon);
         const inventory = connection?.kind === 'connected' ? connection.client.inventory : undefined;
@@ -758,6 +763,16 @@ export class ShellRuntime {
     this.#navigatedAt = this.#now();
   }
 
+  /** A machine's `fleet.use` grant that came back is a change of standing: a stream the machine refused is asked again. */
+  #fleetUseMoved(): void {
+    for (const [daemon, sync] of this.#syncs) {
+      const open = this.#grants.authority(daemon, 'fleet', 'use').kind === 'open';
+      const was = this.#fleetUseOpen.get(daemon);
+      this.#fleetUseOpen.set(daemon, open);
+      if (open && was === false) sync.standingChanged();
+    }
+  }
+
   /** A person is pressing something, and it is not the navigation that just opened this page (A555 r7). */
   #personActing(): boolean {
     return this.#activation() && this.#now() - this.#navigatedAt > NAVIGATION_GRACE_MS;
@@ -989,6 +1004,7 @@ export class ShellRuntime {
     this.#connections.delete(daemon);
     void this.#syncs.get(daemon)?.forget();
     this.#syncs.delete(daemon);
+    this.#fleetUseOpen.delete(daemon);
     this.#shape?.clear(daemon);
     // Unpair, forget, remove, eviction by the machine limit, and a re-pair (before the new pairing is visible).
     void this.#held?.forget(daemon);
