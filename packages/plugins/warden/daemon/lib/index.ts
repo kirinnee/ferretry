@@ -76,3 +76,5 @@ export * from './dialog-learn.ts';
 export * from './dialog-teach.ts';
 export * from './dialog-words.ts';
 export * from './stuck-gate.ts';
+export * from './request-coaching.ts';
+export * from './request-coach.ts';
