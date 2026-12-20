@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import type { Harness } from '../../../../contract/index.ts';
+import type { Harness, HarnessProtocolSendResult } from '../../../../contract/index.ts';
 import { PERSON_ORIGIN } from '../../../../contract/index.ts';
 import { type ActingRunner, additivesFixture } from './additives-fixture.ts';
 
@@ -55,4 +55,59 @@ test('ordinary delivery retains the injectable harness busy shortcut', async () 
   });
   expect(fixture.injected()).toBe(0);
   expect(fixture.runner.deliveries).toEqual([]);
+});
+
+for (const result of [
+  { outcome: 'handed', key: 'client-demo' },
+  { outcome: 'handed' },
+  { outcome: 'unavailable', reason: 'schema-mismatch-before-send' },
+  { outcome: 'uncertain', reason: 'answer-lost-after-dispatch' },
+] as const satisfies readonly HarnessProtocolSendResult[]) {
+  test(`the facade preserves a protocol ${result.outcome} and its proof information without typing`, async () => {
+    const fixture = await running();
+    const harness: Harness = fixture.harness;
+    const sends: { ferret: string; text: string }[] = [];
+    const delivered: string[] = [];
+    fixture.ports.delivered = ferret => void delivered.push(ferret);
+    harness.sendProtocol = async (ferret, text) => {
+      sends.push({ ferret, text });
+      return result;
+    };
+    expect(await fixture.seam.sendProtocol?.('Invented note.')).toEqual(result);
+    expect(sends).toEqual([{ ferret: fixture.id, text: 'Invented note.' }]);
+    expect(delivered).toEqual(result.outcome === 'handed' ? [fixture.id] : []);
+    expect(fixture.runner.deliveries).toEqual([]);
+    expect(fixture.runner.queued).toEqual([]);
+    expect(fixture.injected()).toBe(0);
+  });
+}
+
+test('an unsupported protocol route refuses before sending', async () => {
+  const fixture = await running();
+  expect(await fixture.seam.sendProtocol?.('Invented note.')).toMatchObject({ outcome: 'unavailable' });
+  expect(fixture.runner.deliveries).toEqual([]);
+});
+
+test('a protocol route that throws is uncertain and never injects or types', async () => {
+  const fixture = await running();
+  const harness: Harness = fixture.harness;
+  harness.sendProtocol = async () => {
+    throw new Error('Invented dispatch failure.');
+  };
+  expect(await fixture.seam.sendProtocol?.('Invented note.')).toMatchObject({ outcome: 'uncertain' });
+  expect(fixture.injected()).toBe(0);
+  expect(fixture.runner.deliveries).toEqual([]);
+});
+
+test('a protocol route whose harness went away refuses without sending', async () => {
+  const fixture = await running();
+  fixture.ports.harness = () => undefined;
+  expect(await fixture.seam.sendProtocol?.('Invented note.')).toMatchObject({ outcome: 'unavailable' });
+  expect(fixture.runner.deliveries).toEqual([]);
+});
+
+test('a protocol route whose record went away refuses without sending', async () => {
+  const fixture = await running();
+  fixture.registry.remove(fixture.id);
+  expect(await fixture.seam.sendProtocol?.('Invented note.')).toMatchObject({ outcome: 'unavailable' });
 });

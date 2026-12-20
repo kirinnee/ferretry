@@ -1,11 +1,13 @@
-import type { FerretTailImplementation } from '@ferretry/core-ferrets/contract';
+import type { ChannelKind, FerretTailImplementation } from '@ferretry/core-ferrets/contract';
+import { codexChannels } from './channel.ts';
 import { createCodexTranslator } from './lib/translator.ts';
 
 export { createCodexTranslator } from './lib/translator.ts';
 
-/** Codex's `tail` half for a typed Codex: its rollout translator and nothing else. Not wired into the daemon yet (that is the Tail host's). */
-export const codexTailImplementation: FerretTailImplementation = {
+/** Codex's Tail half: durable rollout records and remote delivery over its existing app-server route, then typing. */
+export const codexTailImplementation: FerretTailImplementation & { readonly channels: readonly ChannelKind[] } = {
   half: 'tail',
   plugin: 'codex',
   translator: createCodexTranslator(),
+  channels: codexChannels,
 };

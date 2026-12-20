@@ -185,6 +185,20 @@ export async function openHarness(
   const openedHarness = opened === undefined ? undefined : ports.harness(opened.harness);
   const offersBytes = openedHarness === undefined || openedHarness.transcriptBytes !== undefined;
   return {
+    sendProtocol: async text => {
+      const record = registry.get(ferret);
+      const harness = record === undefined ? undefined : ports.harness(record.harness);
+      if (harness?.sendProtocol === undefined)
+        return { outcome: 'unavailable', reason: 'the harness has no protocol send route' };
+      try {
+        const result = await harness.sendProtocol(ferret, text);
+        if (result.outcome === 'handed') ports.delivered?.(ferret);
+        return result;
+      } catch {
+        // The harness may have dispatched before it threw. Never let an executor mistake that for a refusal.
+        return { outcome: 'uncertain', reason: 'the protocol send did not report what happened' };
+      }
+    },
     deliver: async (delivery: HarnessPaneDelivery): Promise<Result<DeliveryOutcome, HarnessDeliveryFailure>> => {
       const found = pane();
       if (!found.ok) return found;

@@ -17,6 +17,7 @@ import type {
   RunnerRequestOutcome,
   BoundTranscriptReader,
   HarnessTranscriptBytes,
+  HarnessProtocolSendResult,
 } from '../kinds.ts';
 
 /**
@@ -111,6 +112,8 @@ export interface HarnessForm {
  * value — only `composer_occupied` carries the person's own draft, as today's refusal does.
  */
 export interface FerretHarness {
+  /** One protocol attempt on this ferret, with its proof key. Uncertain is never a reason to type it again. */
+  sendProtocol?(text: string): Promise<HarnessProtocolSendResult>;
   /**
    * Types one message. Answers its outcome, a {@link HarnessDeliveryRefusal} (nothing typed), or
    * {@link HarnessUnconfirmed} (typed, not proven); rejects only for a failure the runner could not classify.
