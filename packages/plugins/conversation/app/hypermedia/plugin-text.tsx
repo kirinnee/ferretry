@@ -1,6 +1,7 @@
-import { ProcessedText, useViewPlace } from '@ferretry/app';
+import { ProcessedText, useHasProcessors, useSeenOnScreen, useViewPlace } from '@ferretry/app';
 import type { PostProcessingTarget } from '@ferretry/kernel/manifest';
 import type { Document } from 'durian-hypermedia';
+import { useMemo } from 'react';
 import { type Inline, mapProseRuns } from './with-references.ts';
 
 /** The inline name a run of prose is registered under while a plugin may change how it is drawn. */
@@ -38,4 +39,27 @@ export function withPluginText(doc: Document, target: PostProcessingTarget): Doc
     },
     false,
   );
+}
+
+/**
+ * A plugin changes only a FINISHED text that has been on screen (never one still arriving, never a row nobody has reached):
+ * until then the document is exactly what it was, so there is nothing to lay out twice. `ref` goes on the message's box;
+ * `state` says whether its prose is `waiting` for the row to be seen or `offered` to plugins (absent: not offered at all).
+ */
+export function usePluginProse<Read extends { readonly doc: Document }>(
+  read: Read | null,
+  target: PostProcessingTarget | undefined,
+  arriving: boolean,
+) {
+  const daemon = useViewPlace()?.daemon;
+  const offered = useHasProcessors(daemon, target ?? 'ferret-message');
+  const processed = target !== undefined && !arriving && offered;
+  const [ref, seen] = useSeenOnScreen(processed);
+  const shown = processed && seen;
+  const rich = useMemo(
+    () => (shown && target !== undefined && read !== null ? { ...read, doc: withPluginText(read.doc, target) } : read),
+    [shown, target, read],
+  );
+  const state = processed ? (shown ? ('offered' as const) : ('waiting' as const)) : undefined;
+  return { rich, ref, state };
 }

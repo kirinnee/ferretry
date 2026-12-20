@@ -1,17 +1,17 @@
-import { type ProseProps, type ProseTerm, useHasProcessors, useSeenOnScreen, useViewPlace } from '@ferretry/app';
+import type { ProseTerm } from '@ferretry/app';
 import type { PostProcessingTarget } from '@ferretry/kernel/manifest';
 import { DocumentView, type InlineDef } from 'durian-hypermedia/react/strict';
-import { memo, useId, useMemo, useSyncExternalStore } from 'react';
+import { memo, useId, useSyncExternalStore } from 'react';
 import { DrawableFyRenderBodies } from './fy-render-host.tsx';
 import { useGlossaryDocument } from './glossary-term.tsx';
 import { LITERAL_CODE_INLINES } from './literal-code.tsx';
 import { readLook, serverLook, subscribeToLook, variantOf } from './look.ts';
 import { PENDING_READING_ATTRIBUTE, PlainFallback } from './plain-fallback.tsx';
 import { HYPERMEDIA_COMPONENT_BLOCKS, HYPERMEDIA_PART_SLOTS, HYPERMEDIA_PARTS } from './parts.tsx';
-import { PLUGIN_TEXT_INLINE, PluginRun, withPluginText } from './plugin-text.tsx';
+import { PLUGIN_TEXT_INLINE, PluginRun, usePluginProse } from './plugin-text.tsx';
 import { ReferenceChip } from './reference-chip.tsx';
 import { ReferenceProofProvider } from './reference-proof.tsx';
-import { useDurianReading, useWarmedDurianReader } from './use-durian-reading.ts';
+import { useDurianReading } from './use-durian-reading.ts';
 import { hypermediaUrlPolicy } from './url-policy.ts';
 import { REFERENCE_INLINE } from './with-references.ts';
 import { VoicePieces } from './voice-pieces.tsx';
@@ -57,24 +57,6 @@ const INLINES: readonly InlineDef[] = [
   ...LITERAL_CODE_INLINES,
 ];
 
-/**
- * What Conversation hands the shell as `shell.prose`: this, for a surface that is not the chat's (the agenda). A plain
- * function, because the shell calls it as a view; `copyable` and `demoteHeadings` are Markdown's and a part has its own
- * copy, so they are not read. Headings are the surface's to restyle (`.dh-doc h1…h6`), as the agenda card does.
- */
-export function ProvidedProse({ text, className, terms, postProcessing }: ProseProps) {
-  // A Work view is entered: the worker that reads its text is started now, if it is not already (the app also does at idle).
-  useWarmedDurianReader();
-  return (
-    <HypermediaProse
-      text={text}
-      {...(className === undefined ? {} : { className })}
-      {...(terms === undefined ? {} : { terms })}
-      {...(postProcessing === undefined ? {} : { plugins: postProcessing })}
-    />
-  );
-}
-
 export interface HypermediaProseProps {
   readonly text: string;
   readonly className?: string;
@@ -111,25 +93,14 @@ const HypermediaDocument = memo(function HypermediaDocument({
   // own in place (`useId` is unique per mounted message and stable across its re-renders; keep only what an id may hold).
   const idPrefix = `dh-${useId().replace(/[^\w-]/gu, '')}-`;
   const { inlines, rich: read } = useGlossaryDocument(reading, idPrefix, terms, INLINES);
-  // A plugin changes only a FINISHED text that has been on screen (never one still arriving, never a row nobody has reached):
-  // until then the document is exactly what it was, so there is nothing to lay out twice.
-  const daemon = useViewPlace()?.daemon;
-  const offered = useHasProcessors(daemon, plugins ?? 'ferret-message');
-  const processed = plugins !== undefined && !arriving && offered;
-  const [seenRef, seen] = useSeenOnScreen(processed);
-  const shown = processed && seen;
-  const rich = useMemo(
-    () =>
-      shown && plugins !== undefined && read !== null ? { ...read, doc: withPluginText(read.doc, plugins) } : read,
-    [shown, plugins, read],
-  );
+  const { rich, ref, state } = usePluginProse(read, plugins, arriving);
   return (
     <ReferenceProofProvider text={text}>
       <div
         className={`fy-hm min-w-0 max-w-full ${className ?? ''}`}
         data-fy-hypermedia=""
-        {...(processed ? { 'data-plugin-text': shown ? 'offered' : 'waiting' } : {})}
-        ref={seenRef}
+        {...(state === undefined ? {} : { 'data-plugin-text': state })}
+        ref={ref}
         data-hm-header={header}
         {...(reading.kind === 'pending' ? { [PENDING_READING_ATTRIBUTE]: '' } : {})}
       >
