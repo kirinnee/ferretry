@@ -23,9 +23,11 @@ A Codex ferret follows its runtime's `channel` at **every** launch (a start, a r
   ends the draft; an item whose start was missed is left to the rollout. Typed launches keep the pane draft. Live replies
   off reads neither source. Relaunch, stop, credential release and daemon shutdown dispose only the daemon's proxy.
 - `CodexHarnessOptions.protocol.threads` is the shared link/view seam for drafts and protocol turn operations; the route
-  types live in `contract/protocol-route.ts`. All sends use `thread/queue/add` for a separate next turn, including while
-  idle: another client can start a turn before dispatch, and `turn/start` would merge the message into that turn on 0.170.
-  The remote TUI drains the queue while idle too. A stale expected turn is unavailable, and a lost acknowledgement is uncertain
+  types live in `contract/protocol-route.ts`. All sends use `thread/queue/add` followed by `thread/queue/start` naming
+  that exact item. Both idle and busy views can be stale: `turn/start` would merge into another client's active turn,
+  while queue/add alone leaves an idle item stuck on 0.170. Queue/start starts the exact item at idle, or atomically
+  refuses an active/pending turn so it stays queued for the next turn. Other start refusals delete the exact item before
+  allowing typed fallback; unproved deletion never resends it. A stale expected turn is unavailable, and a lost acknowledgement is uncertain
   so the message is never typed twice. Typed launches keep their existing `codex queue` hand-over.
 - The Codex-specific `protocolTurns` / `stopProtocol` port interrupts the exact active turn through `turn/interrupt`.
   It accepts a proved turn-started event before the separate active-status notification. The shared harness Stop action
@@ -36,11 +38,11 @@ A Codex ferret follows its runtime's `channel` at **every** launch (a start, a r
 
 `protocol` is declared as streaming in `daemon/lib/facts.ts` from a recorded measurement, which this file keeps:
 
-| Date       | Harness build     | Measurement                                                                                                                                                                                                                                                                                                                                   |
-| ---------- | ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 2026-12-17 | codex-cli 0.174.0 | A fake model, 3.7k characters at 25 ms: 628 `item/agentMessage/delta` over 16.6 s, the first 126 ms after `turn/start`.                                                                                                                                                                                                                       |
-| 2026-12-18 | codex-cli 0.174.0 | The protocol launch in a private tmux server: `codex queue` lands for a `--remote` TUI (160 deltas at the link, reply in the rollout); Escape interrupts the shared turn; the link reconnects on the same socket (automatic TUI recovery varied across repeats); no `app-server-daemon/` folder; no process left when the pane dies mid-turn. |
-| 2026-12-20 | codex-cli 0.170.0 | M15, fake model and private tmux: busy `thread/queue/add` waits for the first turn to finish, then starts a different turn; a stale interrupt is refused and the exact active turn interrupts. Joining mid-turn reissued the first model request before queue/add; the test gates every attempt of that turn, not a fixed HTTP request count. |
+| Date       | Harness build     | Measurement                                                                                                                                                                                                                                                                                                                                                                                                                |
+| ---------- | ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 2026-12-17 | codex-cli 0.174.0 | A fake model, 3.7k characters at 25 ms: 628 `item/agentMessage/delta` over 16.6 s, the first 126 ms after `turn/start`.                                                                                                                                                                                                                                                                                                    |
+| 2026-12-18 | codex-cli 0.174.0 | The protocol launch in a private tmux server: `codex queue` lands for a `--remote` TUI (160 deltas at the link, reply in the rollout); Escape interrupts the shared turn; the link reconnects on the same socket (automatic TUI recovery varied across repeats); no `app-server-daemon/` folder; no process left when the pane dies mid-turn.                                                                              |
+| 2026-12-20 | codex-cli 0.170.0 | M15, fake model and private tmux: a stale idle caller queues behind another client's gated turn without steering it; queue/start refuses the active turn. A stale busy caller whose turn just ended drains its exact queued item through queue/start as a different turn; an idle send also starts. Stale interrupts are refused. The test gates every attempt of the first semantic turn, not a fixed HTTP request count. |
 
 Re-run it: `CODEX_SIT_BINARY=<the pinned codex> bun test packages/plugins/codex/tests/realworld/protocol-launch.test.ts`
 (needs `tmux`; nothing but a loopback model stub is involved).

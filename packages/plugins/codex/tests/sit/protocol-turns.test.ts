@@ -16,13 +16,14 @@ import { CodexAppServerLink } from '../../daemon/adapters/app-server-link.ts';
 import { sendProtocol } from '../../daemon/harness/parts/inject.ts';
 import { stopProtocol } from '../../daemon/harness/parts/stop.ts';
 import { emptyView, isIdle, reduce, threadView } from '../../daemon/lib/app-server/view.ts';
+import { parseQueueAddReply } from '../../daemon/lib/app-server/events.ts';
 import { realClock, realSpawn } from '../support/ports.ts';
 
 const binary = process.env.CODEX_SIT_BINARY;
 const q = (text: string): string => `'${text.replaceAll("'", "'\\''")}'`;
 
 test.skipIf(binary === undefined)(
-  'M15: a stale idle send stays queued behind another client’s gated turn; idle queue drains and stop compares the exact turn',
+  'M15: stale idle never steers another client’s gated turn; stale busy drains its exact item as a new turn',
   async () => {
     if (binary === undefined) throw new Error('CODEX_SIT_BINARY must name the pinned release');
     expect(Bun.spawnSync([binary, '--version']).stdout.toString().trim()).toBe('codex-cli 0.170.0');
@@ -283,6 +284,21 @@ trust_level = "trusted"
       );
       const thread = { threadId, link, view: () => view };
       const firstTurn = threadView(view, threadId)!.activeTurnId!;
+      // Prove the cleanup endpoint too: an unstartable pending item can be removed before any typed retry.
+      const disposable = await link.request('thread/queue/add', {
+        threadId,
+        input: [{ type: 'text', text: 'DELETED_P7_SYNTHETIC', text_elements: [] }],
+        clientUserMessageId: crypto.randomUUID(),
+      });
+      if (!disposable.ok) throw new Error('cleanup probe did not queue');
+      const pending = parseQueueAddReply(disposable.result);
+      if (pending.type !== 'queued') throw new Error('cleanup probe has no queue id');
+      expect(await link.request('thread/queue/delete', { threadId, queuedSubmissionId: pending.submissionId })).toEqual(
+        {
+          ok: true,
+          result: { deleted: true },
+        },
+      );
       const preQueueModelRequests = prompts.length;
       const sent = await sendProtocol({ ...thread, view: () => staleIdle }, { text: 'QUEUED_P7_SYNTHETIC' });
       expect(sent.kind).toBe('queued');
@@ -297,7 +313,9 @@ trust_level = "trusted"
         return id !== undefined && id !== firstTurn;
       });
       const secondTurn = threadView(view, threadId)!.activeTurnId!;
+      const staleBusy = view;
       expect(prompts.at(-1)).toContain('QUEUED_P7_SYNTHETIC');
+      expect(prompts.some(prompt => prompt.includes('DELETED_P7_SYNTHETIC'))).toBe(false);
       expect(await sendProtocol(thread, { text: 'STALE_P7_SYNTHETIC', expectedTurnId: firstTurn })).toMatchObject({
         kind: 'unavailable',
         reason: 'stale-turn',
@@ -310,22 +328,39 @@ trust_level = "trusted"
         const current = threadView(view, threadId);
         return current !== undefined && isIdle(current);
       });
-      const started = await sendProtocol(thread, { text: 'IDLE_P7_SYNTHETIC' });
-      expect(started.kind).toBe('queued');
+      // Reverse race: our caller still sees the busy turn, although the server just became idle.
+      // Queue/add alone strands this item; queue/start must drain exactly it under a new turn id.
+      const started = await sendProtocol({ ...thread, view: () => staleBusy }, { text: 'IDLE_P7_SYNTHETIC' });
+      expect(started.kind).toBe('started');
+      if (started.kind !== 'started') throw new Error('stale busy item did not start');
+      expect(started.turnId).not.toBe(secondTurn);
       gates[1]!.resolve();
       gates[2]!.resolve();
       await until('idle turn reaches model', () => prompts.some(prompt => prompt.includes('IDLE_P7_SYNTHETIC')));
+      await until('idle after the drained turn', () => {
+        const current = threadView(view, threadId);
+        return current !== undefined && isIdle(current);
+      });
+      const idle = await sendProtocol(thread, { text: 'PLAIN_IDLE_P7_SYNTHETIC' });
+      expect(idle.kind).toBe('started');
+      if (idle.kind !== 'started') throw new Error('idle item did not start');
+      expect(idle.turnId).not.toBe(started.turnId);
+      await until('plain idle item reaches model', () =>
+        prompts.some(prompt => prompt.includes('PLAIN_IDLE_P7_SYNTHETIC')),
+      );
       console.log(
         'M15',
         JSON.stringify({
           version: '0.170.0',
-          choice: 'thread/queue/add',
+          choice: 'thread/queue/add + thread/queue/start',
           queued: sent,
           callerStatusAtSend: threadView(staleIdle, threadId)?.status,
           firstTurn,
           secondTurn,
           wrongInterruptRefused: !wrong.ok,
-          idle: started,
+          staleBusyStatusAtSend: threadView(staleBusy, threadId)?.status,
+          staleBusy: started,
+          idle,
           preQueueModelRequests,
           modelRequests: prompts.length,
           turnStarts: events.filter(event => event.type === 'turn-started').length,

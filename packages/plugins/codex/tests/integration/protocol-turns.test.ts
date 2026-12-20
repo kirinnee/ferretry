@@ -9,11 +9,12 @@ import { emptyView, reduce, threadView } from '../../daemon/lib/app-server/view.
 import { FakeAppServer, fakeProxy } from '../support/fake-app-server.ts';
 import { realClock } from '../support/ports.ts';
 
-test('shared protocol: idle and busy queue, stale send and compare-and-set interrupt over the real socket', async () => {
+test('shared protocol: start the queued item, preserve busy sends and interrupt the exact turn over the real socket', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'fy-p7-'));
   const server = await FakeAppServer.start(join(dir, 'app.sock'));
   server.addThread('thread-main');
   server.addThread('side-thread', { side: true });
+  server.overrides.set('thread/queue/start', { turn: { id: 'turn-1', status: 'inProgress' } });
   const link = new CodexAppServerLink({
     spawn: fakeProxy(server).port,
     clock: realClock(),
@@ -39,9 +40,13 @@ test('shared protocol: idle and busy queue, stale send and compare-and-set inter
     link.start();
     await until(() => link.state === 'ready' && threadView(view, 'thread-main')?.status === 'idle');
     const thread = { threadId: 'thread-main', link, view: () => view };
-    expect(await sendProtocol(thread, { text: 'first' })).toEqual({ kind: 'queued', submissionId: 'queued-1' });
+    expect(await sendProtocol(thread, { text: 'first' })).toEqual({ kind: 'started', turnId: 'turn-1' });
     server.notify('turn/started', { threadId: 'thread-main', turn: { id: 'turn-1', status: 'inProgress' } });
     await until(() => threadView(view, 'thread-main')?.activeTurnId === 'turn-1');
+    server.refusing.set('thread/queue/start', {
+      code: -32600,
+      message: 'thread already has an active or pending turn',
+    });
     expect(await sendProtocol(thread, { text: 'next', expectedTurnId: 'turn-1' })).toEqual({
       kind: 'queued',
       submissionId: 'queued-1',
@@ -57,17 +62,29 @@ test('shared protocol: idle and busy queue, stale send and compare-and-set inter
     server.refusing.delete('turn/interrupt');
     expect(await stopProtocol(thread, 'turn-1')).toEqual({ kind: 'interrupted', turnId: 'turn-1' });
     const requests = server.received.filter(message =>
-      ['turn/start', 'thread/queue/add', 'turn/interrupt'].includes(message.method ?? ''),
+      ['turn/start', 'thread/queue/add', 'thread/queue/start', 'turn/interrupt'].includes(message.method ?? ''),
     );
     expect(requests.map(request => request.method)).toEqual([
       'thread/queue/add',
+      'thread/queue/start',
       'thread/queue/add',
+      'thread/queue/start',
       'turn/interrupt',
       'turn/interrupt',
     ]);
     expect(requests.every(request => (request.params as { threadId: string }).threadId === 'thread-main')).toBe(true);
     expect(server.received.at(-1)?.params).toEqual({ threadId: 'thread-main', turnId: 'turn-1' });
     expect(server.handshakes[0]).toMatchObject({ capabilities: { experimentalApi: true } });
+    server.refusing.set('thread/queue/start', { code: -32601, message: 'start not supported' });
+    server.overrides.set('thread/queue/delete', { deleted: true });
+    expect(await sendProtocol(thread, { text: 'typed fallback' })).toEqual({
+      kind: 'unavailable',
+      reason: 'queue-not-started',
+    });
+    expect(server.received.at(-1)).toMatchObject({
+      method: 'thread/queue/delete',
+      params: { threadId: 'thread-main', queuedSubmissionId: 'queued-1' },
+    });
   } finally {
     await link.stop();
     await reading;

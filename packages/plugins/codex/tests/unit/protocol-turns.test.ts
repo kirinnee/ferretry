@@ -21,10 +21,24 @@ function world(status: 'idle' | 'active' | 'unknown' = 'idle', turnId?: string) 
         });
   if (turnId !== undefined) view = reduce(view, { type: 'turn-started', threadId: 'thread-main', turnId });
   const calls: { method: string; params: unknown }[] = [];
-  let answer: CodexRequestResult = {
-    ok: true,
-    result: { queuedSubmission: { id: 'queued-1', clientUserMessageId: 'user-msg-1' } },
-  };
+  const answers = new Map<string, CodexRequestResult>([
+    [
+      'thread/queue/add',
+      { ok: true, result: { queuedSubmission: { id: 'queued-1', clientUserMessageId: 'user-msg-1' } } },
+    ],
+    [
+      'thread/queue/start',
+      {
+        ok: false,
+        reason: 'refused',
+        method: 'thread/queue/start',
+        code: -32600,
+        message: 'thread already has an active or pending turn',
+      },
+    ],
+    ['thread/queue/delete', { ok: true, result: { deleted: true } }],
+    ['turn/interrupt', { ok: true, result: {} }],
+  ]);
   let ready = true;
   const thread: CodexProtocolThread<CodexEvent, CodexView> = {
     threadId: 'thread-main',
@@ -35,7 +49,7 @@ function world(status: 'idle' | 'active' | 'unknown' = 'idle', turnId?: string) 
       },
       request: async (method, params) => {
         calls.push({ method, params });
-        return answer;
+        return answers.get(method) ?? { ok: false, reason: 'refused', method, message: 'unexpected method' };
       },
       events: async function* () {},
       stop: async () => {},
@@ -44,8 +58,8 @@ function world(status: 'idle' | 'active' | 'unknown' = 'idle', turnId?: string) 
   return {
     thread,
     calls,
-    answer: (value: CodexRequestResult) => {
-      answer = value;
+    answer: (value: CodexRequestResult, method = value.ok ? 'thread/queue/add' : value.method) => {
+      answers.set(method, value);
     },
     down: () => {
       ready = false;
@@ -72,6 +86,7 @@ describe('Codex protocol turns', () => {
           clientUserMessageId: expect.any(String),
         },
       },
+      { method: 'thread/queue/start', params: { threadId: 'thread-main', queuedSubmissionId: 'queued-1' } },
     ]);
   });
 
@@ -85,16 +100,76 @@ describe('Codex protocol turns', () => {
         ...w.thread.link,
         request: async (method: string) => {
           calls.push(method);
-          return method === 'turn/start'
-            ? { ok: true as const, result: { turn: { id: 'other-writer-turn', status: 'inProgress' } } }
-            : { ok: true as const, result: { queuedSubmission: { id: 'next', clientUserMessageId: 'msg-next' } } };
+          return method === 'thread/queue/start'
+            ? {
+                ok: false as const,
+                reason: 'refused' as const,
+                method,
+                code: -32600,
+                message: 'thread already has an active or pending turn',
+              }
+            : method === 'turn/start'
+              ? { ok: true as const, result: { turn: { id: 'other-writer-turn', status: 'inProgress' } } }
+              : { ok: true as const, result: { queuedSubmission: { id: 'next', clientUserMessageId: 'msg-next' } } };
         },
       },
     };
 
     // Act + Assert: only the queue can preserve a separate turn at the server.
     expect(await sendProtocol(thread, { text: 'next turn' })).toEqual({ kind: 'queued', submissionId: 'next' });
-    expect(calls).toEqual(['thread/queue/add']);
+    expect(calls).toEqual(['thread/queue/add', 'thread/queue/start']);
+  });
+
+  for (const status of ['idle', 'active'] as const)
+    test(`${status} view starts the exact queued item when the server is idle, including a stale busy view`, async () => {
+      // Arrange: the snapshot may still name the turn that just ended.
+      const w = world(status, status === 'active' ? 'turn-ended' : undefined);
+      w.answer({ ok: true, result: { turn: { id: 'separate-turn', status: 'inProgress' } } }, 'thread/queue/start');
+      // Act + Assert
+      expect(await sendProtocol(w.thread, { text: 'next' })).toEqual({ kind: 'started', turnId: 'separate-turn' });
+      expect(w.calls.map(call => call.method)).toEqual(['thread/queue/add', 'thread/queue/start']);
+      expect(w.calls[1]?.params).toEqual({ threadId: 'thread-main', queuedSubmissionId: 'queued-1' });
+    });
+
+  test('a refused queue start removes the exact queued item before allowing typed fallback', async () => {
+    const w = world();
+    w.answer({ ok: false, reason: 'refused', method: 'thread/queue/start', code: -32601, message: 'not supported' });
+    expect(await sendProtocol(w.thread, { text: 'next' })).toEqual({
+      kind: 'unavailable',
+      reason: 'queue-not-started',
+    });
+    expect(w.calls.map(call => call.method)).toEqual(['thread/queue/add', 'thread/queue/start', 'thread/queue/delete']);
+    expect(w.calls[2]?.params).toEqual({ threadId: 'thread-main', queuedSubmissionId: 'queued-1' });
+  });
+
+  for (const result of [{ deleted: false }, {}, { deleted: 'true' }])
+    test(`without proof of deletion a refused queue start cannot be resent: ${JSON.stringify(result)}`, async () => {
+      const w = world();
+      w.answer({ ok: false, reason: 'refused', method: 'thread/queue/start', message: 'not supported' });
+      w.answer({ ok: true, result }, 'thread/queue/delete');
+      expect(await sendProtocol(w.thread, { text: 'next' })).toEqual({ kind: 'unavailable', reason: 'unconfirmed' });
+    });
+
+  test('a failed deletion is uncertain, never a second send', async () => {
+    const w = world();
+    w.answer({ ok: false, reason: 'refused', method: 'thread/queue/start', message: 'not supported' });
+    w.answer({ ok: false, reason: 'timeout', method: 'thread/queue/delete' });
+    expect(await sendProtocol(w.thread, { text: 'next' })).toEqual({ kind: 'unavailable', reason: 'unconfirmed' });
+  });
+
+  for (const result of [{}, { turn: { id: '', status: 'inProgress' } }])
+    test(`an unproved queue start is uncertain: ${JSON.stringify(result)}`, async () => {
+      const w = world();
+      w.answer({ ok: true, result }, 'thread/queue/start');
+      expect(await sendProtocol(w.thread, { text: 'next' })).toEqual({ kind: 'unavailable', reason: 'unconfirmed' });
+      expect(w.calls).toHaveLength(2);
+    });
+
+  test('a lost queue start acknowledgement is uncertain, since its item may already have started', async () => {
+    const w = world();
+    w.answer({ ok: false, reason: 'timeout', method: 'thread/queue/start' });
+    expect(await sendProtocol(w.thread, { text: 'next' })).toEqual({ kind: 'unavailable', reason: 'unconfirmed' });
+    expect(w.calls).toHaveLength(2);
   });
 
   test('busy queues for the next turn, never turn/start or steer', async () => {
@@ -104,7 +179,7 @@ describe('Codex protocol turns', () => {
       kind: 'queued',
       submissionId: 'queued-1',
     });
-    expect(w.calls).toHaveLength(1);
+    expect(w.calls).toHaveLength(2);
     expect(w.calls[0]?.method).toBe('thread/queue/add');
     expect(w.calls[0]?.params).toMatchObject({
       threadId: 'thread-main',
@@ -199,7 +274,7 @@ describe('Codex protocol turns', () => {
     expect(await turns.stop('turn-busy')).toEqual({ kind: 'interrupted', turnId: 'turn-busy' });
     w.gap();
     expect(await turns.stop('turn-busy')).toMatchObject({ kind: 'unavailable' });
-    expect(w.calls.map(call => call.method)).toEqual(['thread/queue/add', 'turn/interrupt']);
+    expect(w.calls.map(call => call.method)).toEqual(['thread/queue/add', 'thread/queue/start', 'turn/interrupt']);
   });
 
   test('an unproved queue acknowledgement is uncertain, so the busy send cannot be typed twice', async () => {
