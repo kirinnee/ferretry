@@ -769,6 +769,3 @@ export type CopySaveView = z.infer<typeof CopySaveViewSchema>;
 /** `GET /v1/copy-saves`: the saves still waiting for the owner, oldest first. Owner only. */
 export const CopySaveListSchema = z.strictObject({ saves: z.array(CopySaveViewSchema).readonly() });
 export type CopySaveList = z.infer<typeof CopySaveListSchema>;
-
-/** What Save or Decline answered: the save as it stands now (a name and a place, never a value). */
-export const CopySaveAnswerSchema = CopySaveViewSchema;

@@ -189,7 +189,7 @@ describe('Accounts’ request kind', () => {
     const world = rig([row('A1')], { A1: keys.save });
     const [card] = await signInRequestKind(world.client).list();
     expect([card?.rank, card?.title]).toEqual([1, 'Save a copy on an account']);
-    const view = await mount(<>{card?.render({ onDone: () => undefined })}</>);
+    const view = await mount(<>{card?.render({ onDone: () => undefined, onRefresh: () => undefined })}</>);
     try {
       expect(view.container.querySelector('[data-request-card="copy-save"] [data-request-header]')?.textContent).toBe(
         'Lizzette',

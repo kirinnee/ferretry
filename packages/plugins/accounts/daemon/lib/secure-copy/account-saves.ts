@@ -35,20 +35,20 @@ import type { SecureCopyService } from './service.ts';
  */
 
 /** What the daemon knows of the ferret's project: the accounts it uses and the browser profile it signs in from. */
-export interface CopySaveProject {
+interface CopySaveProject {
   readonly accounts: readonly string[];
   readonly profile: string;
 }
 
 /** The account directory's side of a save. */
-export interface CopySaveDirectory {
+interface CopySaveDirectory {
   list(): Promise<{ readonly accounts: readonly AccountSummary[] }>;
   transact<T>(work: (draft: AccountDraft) => Promise<T> | T): Promise<T>;
   applyAccount(draft: AccountDraft, id: AccountId, change: PutAccountRequest): Promise<AccountRecord>;
   freshSignInId(draft: Pick<AccountDraft, 'signIns'>): string;
 }
 
-export interface CopySaveAsks {
+interface CopySaveAsks {
   raise(
     ferret: string,
     raise: {
@@ -59,7 +59,7 @@ export interface CopySaveAsks {
       readonly howToResolve: string;
     },
   ): Promise<{ ok: true; id: string } | { ok: false; message: string }>;
-  close(id: string, reason: 'answered' | 'expired' | 'withdrawn' | 'source-gone', note?: string): Promise<void>;
+  close(id: string, reason: 'expired' | 'withdrawn' | 'source-gone', note?: string): Promise<void>;
 }
 
 export interface CopyAccountSavesDeps {
@@ -80,6 +80,14 @@ export interface CopyAccountSavesDeps {
 export const DEFAULT_FIELD_LABEL = 'API key';
 /** The profile an Unfiled ferret, or a project that names none, signs in from (adapters/pending-reads.ts). */
 const DEFAULT_SIGN_IN_PROFILE = 'agent';
+/** What the closed ask says, from the daemon's own knowledge: never the account's or the copy's facts. */
+const CLOSING_WORDS: Readonly<Record<Exclude<CopyState, 'pending'>, string>> = {
+  saved: 'The owner saved it.',
+  declined: 'The owner declined.',
+  expired: 'The save ran out of time.',
+  changed: 'The account changed, so nothing was written.',
+  gone: 'The copy did not last.',
+};
 const WAIT_MS = 15 * 60 * 1000;
 const MAX_VALUE = 1_024;
 const MAX_PENDING_PER_FERRET = 8;
@@ -374,7 +382,8 @@ export class CopyAccountSaves {
     if (save.ask !== undefined)
       await this.deps.asks.close(
         save.ask,
-        state === 'saved' || state === 'declined' ? 'answered' : state === 'expired' ? 'expired' : 'source-gone',
+        state === 'saved' || state === 'declined' ? 'withdrawn' : state === 'expired' ? 'expired' : 'source-gone',
+        CLOSING_WORDS[state],
       );
   }
 
