@@ -20,6 +20,7 @@ import {
 import { collectLaunchParts, prepareLaunchHome, type PreparedLaunch } from './launch-preparation.ts';
 import { launchCredentials } from './launch-credentials.ts';
 import type { FerretsCore } from './core.ts';
+import { readLaunchFacts, type SessionLaunchReads } from './launch-facts.ts';
 import { compactAt, setCompactAt } from './compact-at.ts';
 import { agentControl, effectiveLimits, revokeToken, turnUsage } from './insights.ts';
 import { accountOf, repointRuntime, runtimeRecords, withRuntimeModel } from './runtime-records.ts';
@@ -405,7 +406,7 @@ const loginEnvAllowed = (name: string): boolean => !LOGIN_ENV_RESERVED.has(name)
  * Both answer the label the stamp FORCED onto the ferret (the Warden's, for everything below it: today's
  * `resolveSpawnLabel`), or nothing when none was; the launch carries it to the ferret's record (`withStampedLabel`).
  */
-export interface FerretSessionPort {
+export interface FerretSessionPort extends SessionLaunchReads {
   prepare(ferret: FerretId): Promise<void>;
   stamp(request: SessionSpawnRequest): Promise<string | undefined | void>;
   carry(ferret: FerretId): Promise<string | undefined | void>;
@@ -470,19 +471,6 @@ export interface FerretSessionPort {
    */
   readable?(ferret: FerretId): Promise<readonly FencedPath[]>;
   /**
-   * The ferret's OWN compaction choice recorded in its session config (what the compact-at action edits), or `undefined`
-   * when it recorded none or the document is unreadable (the launch then follows the start options, then the login).
-   */
-  compactAt?(ferret: FerretId): Promise<'auto' | number | undefined>;
-  /**
-   * The fast mode a (re)launch of this ferret should ask for: the harness's own report when it is newer than the last
-   * decision (an owner's live `/fast`), else what the session was launched with (`currentLaunchFast`). `undefined` when
-   * neither was ever decided, or the documents are unreadable: the launch then follows the start options.
-   */
-  launchFast?(ferret: FerretId): Promise<boolean | undefined>;
-  /** Current launch facts from the same helpers as the move's keep check; unreadable or unknown means no answer. */
-  launchFacts?(ferret: FerretId): Promise<{ readonly model: string; readonly effort?: string } | undefined>;
-  /**
    * Records (or, for `undefined`, drops) the ferret's own compaction choice in its session config, keeping every other field
    * and writing atomically. The value reaching it has already been parsed by the service.
    */
@@ -497,11 +485,6 @@ export interface FerretSessionPort {
    * locked read-modify-write, changing no other field. Answers whether the document changed.
    */
   markLogin?(ferret: FerretId, mark: 'ended' | 'restored'): Promise<boolean>;
-  /**
-   * What the session config says about the runtime this ferret launched as (`agent`, `command[0]`), or `undefined` when
-   * the document is missing or is not an object. Rejects when it cannot be read.
-   */
-  runtimeFacts?(ferret: FerretId): Promise<{ readonly agent?: string; readonly executable?: string } | undefined>;
   /**
    * Re-points the session config's `agent` and `command[0]` from the old runtime to the new one under the storage's
    * locked read-modify-write, keeping every other field. Answers whether the config named the old runtime (and so moved).
@@ -829,6 +812,10 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve'> {
   async get(ferret: FerretId): Promise<FerretSummary | undefined> {
     const summary = this.registry.summary(ferret) ?? (await this.ports.archived?.(ferret));
     return summary === undefined ? undefined : this.mark(summary, await this.pins());
+  }
+
+  launchFacts(ferret: FerretId) {
+    return readLaunchFacts(this.core, ferret);
   }
 
   /** The ferret an id or a callsign addresses (the protocol's one rule: `resolveAgentAddress`). */

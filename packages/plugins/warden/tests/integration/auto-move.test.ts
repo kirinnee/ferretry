@@ -197,11 +197,32 @@ async function liveWorld() {
   launchHosts.push(h);
   const state = h.state('ferrets');
   const config = {
-    ...JSON.parse(state.raw(FerretConfigFile, 'f1')!),
+    id: 'f1',
+    incarnation: 'f1-1',
+    runtimeGeneration: 1,
+    name: 'Current launch facts',
+    agent: LIMITED,
+    harness: 'claude',
+    modelHint: 'exact-model',
     model: 'exact-model',
     launchReasoningEffort: 'low',
+    mode: 'auto',
+    remoteControl: false,
+    harnessFlags: [],
+    cwd: '/work/f1',
+    createdAt: '2026-11-07T10:00:00.000Z',
+    updatedAt: '2026-11-07T10:00:00.000Z',
+    turn: 1,
+    intervalSeconds: 30,
+    timeoutSeconds: 0,
+    nudgeAfterSeconds: 0,
+    killAfterSeconds: 0,
+    directSendMaxChars: 4096,
+    resumeMenuChoice: 'full',
+    maxSnapshots: 10,
+    retry: { transientAttempts: 0, stalledAttempts: 0, waitForQuotaReset: false, allowAccountFailover: false },
   };
-  const initial = JSON.parse(state.raw(FerretStateFile, 'f1')!);
+  const initial = { id: 'f1', status: 'running', turn: 1, lastActivityAt: config.createdAt };
   state.plant(FerretConfigFile, JSON.stringify(config), 'f1');
   state.plant(FerretStateFile, JSON.stringify(initial), 'f1');
   const port = h.provided(FerretsPort, 'warden');

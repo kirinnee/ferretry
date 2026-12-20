@@ -146,10 +146,7 @@ export function ferretsPort(service: FerretsService, consumer: string, gate?: St
   return {
     effectiveLimits: () => service.effectiveLimits(),
     get: ferret => service.get(ferret),
-    launchFacts: async ferret => {
-      await service.core.ports.ready?.();
-      return await service.core.ports.session?.launchFacts?.(ferret);
-    },
+    launchFacts: ferret => service.launchFacts(ferret),
     resolve: reference => service.resolve(reference),
     list: filter => service.list(filter),
     rosterComplete: () => service.rosterComplete(),
