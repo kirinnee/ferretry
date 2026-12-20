@@ -1,5 +1,5 @@
 import { nodeHostFacts } from '../../../../../kernel/host/adapters/host-facts.ts';
-/** Run explicitly on a test server: bun <this file> [files=20000] [archived=2000]. No timing assertion or CI budget. */
+/** Run explicitly on a test server: bun <this file> [files=20000] [recentArchived=2000]. No timing assertion or CI budget. */
 import assert from 'node:assert/strict';
 import { Database } from 'bun:sqlite';
 import { randomUUID } from 'node:crypto';
@@ -237,20 +237,26 @@ try {
   const database = path.join(sandbox, workers[0]!, 'ferrets', 'lineage.sqlite');
   const db = new Database(database);
   db.run('PRAGMA busy_timeout = 5000');
-  const ids = Array.from({ length: archived - 1 }, () => randomUUID() as FerretId);
+  // These extra archives are one hour old AT PURGE, after its seven-day retention advance below.
+  const recentAt = host.clock.nowMs() + 7 * 86_400_000 - 3_600_000;
+  const ids = Array.from({ length: archived }, () => randomUUID() as FerretId);
   db.transaction(() => {
     for (const id of ids) {
+      db.run('INSERT INTO lineage SELECT ?, parent, mode, state, created_at, ?, archived FROM lineage WHERE id = ?', [
+        id,
+        recentAt,
+        reserved.value,
+      ]);
       db.run(
-        'INSERT INTO lineage SELECT ?, parent, mode, state, created_at, ended_at, archived FROM lineage WHERE id = ?',
-        [id, reserved.value],
-      );
-      db.run(
-        'INSERT INTO archive_info SELECT ?, archived_at, name, config_created_at, config_updated_at, last_sequence, updated_at FROM archive_info WHERE id = ?',
-        [id, reserved.value],
+        'INSERT INTO archive_info SELECT ?, ?, name, config_created_at, config_updated_at, last_sequence, updated_at FROM archive_info WHERE id = ?',
+        [id, recentAt + 1, reserved.value],
       );
     }
   })();
-  assert.equal((db.query('SELECT COUNT(*) AS n FROM lineage WHERE archived = 1').get() as { n: number }).n, archived);
+  assert.equal(
+    (db.query('SELECT COUNT(*) AS n FROM lineage WHERE archived = 1').get() as { n: number }).n,
+    archived + 1,
+  );
   db.close();
   const recordTemplate = documents.value,
     detailsTemplate = details.value,
@@ -258,7 +264,16 @@ try {
   for (let at = 0; at < ids.length; at += 32)
     await Promise.all(
       ids.slice(at, at + 32).map(async id => {
-        await state!.write(FerretFiles, { ...recordTemplate, id }, id);
+        await state!.write(
+          FerretFiles,
+          {
+            ...recordTemplate,
+            id,
+            folder: world.repository.root,
+            stateAt: new Date(recentAt).toISOString() as typeof recordTemplate.stateAt,
+          },
+          id,
+        );
         if (detailsTemplate !== undefined) await state!.write(FerretDetailsFile, detailsTemplate, id);
         if (waitTemplate !== undefined) await state!.write(FerretWaitFiles, waitTemplate, id);
       }),
@@ -301,6 +316,9 @@ try {
     expectedIdentity: reviewed.reviewedIdentity,
   });
   await host.clock.advance(7 * 86_400_000);
+  // Restart immediately before the measurement; do not time a purge whose live roster was warmed by review.
+  host = await host.restart();
+  port = host.provided(FerretsPort, 'warden');
   measuring = true;
   startedAt = performance.now();
   await port.purgeTrashed!();
@@ -319,6 +337,9 @@ try {
     JSON.stringify({
       files,
       archived,
+      recentArchived: archived,
+      archivedTotal: archived + 1,
+      recentAgeMs: host.clock.nowMs() - recentAt,
       vetoes,
       purgeMs: endedAt - startedAt,
       queueWaitMs: enteredAt - queueAt,
