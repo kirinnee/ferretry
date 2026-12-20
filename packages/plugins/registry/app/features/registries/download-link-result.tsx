@@ -56,21 +56,27 @@ export function DownloadLinkResult({
       <p className="m-0 text-cell text-fg">
         {linkAudience(made.link.kind)} · {linkEnd(made.link.expiresAt)}
       </p>
-      {made.link.kind === 'one-time' ? <p className="m-0 text-cell text-warn">{SHOWN_ONCE}</p> : null}
       {live ? (
         <>
-          <label className="flex min-w-0 flex-col gap-xs text-meta text-muted">
-            Link address
-            <textarea
-              className="kt-input min-w-0 font-mono"
-              readOnly
-              rows={3}
-              value={made.url}
-              autoComplete="off"
-              spellCheck={false}
-              data-download-address=""
-            />
-          </label>
+          <div className="flex min-w-0 gap-xs">
+            <Button
+              type="button"
+              variant="primary"
+              className="min-w-0 flex-1"
+              onClick={() => void deliver('copy')}
+              data-download-copy=""
+            >
+              <Copy size={16} aria-hidden="true" />
+              Copy link
+            </Button>
+            {canShare ? (
+              <Button type="button" onClick={() => void deliver('share')} data-download-native-share="">
+                <Share2 size={16} aria-hidden="true" />
+                Share…
+              </Button>
+            ) : null}
+          </div>
+          {made.link.kind === 'one-time' ? <p className="m-0 text-meta text-warn">{SHOWN_ONCE}</p> : null}
           {matrix === null ? (
             <p className="m-0 text-meta text-muted">The QR could not be drawn. Copy the link instead.</p>
           ) : (
@@ -82,18 +88,23 @@ export function DownloadLinkResult({
               />
             </div>
           )}
-          <div className="sticky bottom-0 flex flex-wrap gap-xs bg-surface py-xs">
-            <Button type="button" onClick={() => void deliver('copy')} data-download-copy="">
-              <Copy size={16} aria-hidden="true" />
-              Copy link
-            </Button>
-            {canShare ? (
-              <Button type="button" onClick={() => void deliver('share')} data-download-native-share="">
-                <Share2 size={16} aria-hidden="true" />
-                Share…
-              </Button>
-            ) : null}
-          </div>
+          <label className="relative flex min-h-[var(--target-floor)] min-w-0 items-center font-mono text-2xs text-muted">
+            <span className="sr-only">Link address</span>
+            <input
+              type="text"
+              readOnly
+              value={made.url}
+              autoComplete="off"
+              spellCheck={false}
+              className="peer absolute inset-0 h-full w-full min-w-0 border-0 bg-surface p-0 font-mono text-2xs text-muted opacity-0 focus:opacity-100"
+              onFocus={event => event.currentTarget.select()}
+              data-download-address=""
+            />
+            <span className="flex w-full min-w-0 whitespace-nowrap peer-focus:invisible" aria-hidden="true">
+              <span className="min-w-0 truncate">{made.url.slice(0, -24)}</span>
+              <span className="shrink-0">{made.url.slice(-24)}</span>
+            </span>
+          </label>
           {canShare ? null : (
             <p className="m-0 text-meta text-muted">This browser has no share sheet. Copy the link into a message.</p>
           )}
@@ -107,7 +118,7 @@ export function DownloadLinkResult({
         </p>
       )}
       <div>
-        <Button type="button" onClick={onNew} data-download-new="">
+        <Button type="button" variant="ghost" onClick={onNew} data-download-new="">
           Make another link
         </Button>
       </div>

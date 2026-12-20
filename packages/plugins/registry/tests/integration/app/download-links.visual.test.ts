@@ -43,7 +43,50 @@ afterAll(async () => {
   if (directory !== '') await rm(directory, { force: true, recursive: true });
 });
 
-async function capture(tab: Page, name: string): Promise<void> {
+async function capture(tab: Page, name: string, main?: string): Promise<void> {
+  const sheet = tab.getByRole('dialog');
+  if ((await sheet.count()) > 0) {
+    await sheet.evaluate(async element => {
+      let previous = Number.NaN;
+      let stable = 0;
+      for (let frame = 0; frame < 120; frame++) {
+        await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+        const box = element.getBoundingClientRect();
+        const quiet = element.getAnimations().every(animation => animation.playState !== 'running');
+        stable =
+          Math.abs(box.top - previous) < 0.1 && quiet && box.top >= 0 && box.bottom <= innerHeight + 1 ? stable + 1 : 0;
+        if (stable >= 3) return;
+        previous = box.top;
+      }
+      throw new Error('The sheet did not settle inside the viewport.');
+    });
+    const title = await sheet.locator('h3').first().boundingBox();
+    expect(
+      title !== null && title.y >= 0 && title.y + title.height <= (tab.viewportSize()?.height ?? 0),
+      `${name}: sheet title visible`,
+    ).toBe(true);
+  } else if (main !== undefined) await tab.locator(main).scrollIntoViewIfNeeded();
+  if (main !== undefined) {
+    const box = await tab.locator(main).boundingBox();
+    expect(
+      box !== null && box.y >= 0 && box.y + box.height <= (tab.viewportSize()?.height ?? 0),
+      `${name}: main action visible`,
+    ).toBe(true);
+  }
+  if (tab.viewportSize()?.width === 390) {
+    for (const selector of [
+      '[data-download-make]',
+      '[data-download-copy]',
+      '[data-download-native-share]',
+      '[data-download-end]',
+      '[data-download-end-confirm]',
+    ]) {
+      for (const button of await tab.locator(selector).all())
+        expect((await button.boundingBox())?.height ?? 0, `${name}: ${selector} touch target`).toBeGreaterThanOrEqual(
+          44,
+        );
+    }
+  }
   const overflow = await tab.evaluate(() => document.documentElement.scrollWidth > innerWidth);
   expect(overflow, `${name} has no sideways document scroll`).toBe(false);
   if (shots !== '') await tab.screenshot({ path: join(shots, `${name}.png`) });
@@ -55,6 +98,8 @@ describe('download-link owner flow', () => {
         const context = await browser.newContext({
           viewport: { width, height: width === 390 ? 844 : 900 },
           colorScheme: scheme,
+          isMobile: width === 390,
+          hasTouch: width === 390,
         });
         try {
           const origin = server?.url.origin ?? '';
@@ -63,19 +108,20 @@ describe('download-link owner flow', () => {
           );
           const tab = await context.newPage();
           await tab.goto(`${origin}/?theme=studio-${scheme}`);
+          expect(await tab.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(width === 390);
           await tab.waitForSelector('[data-download-link-row]');
           expect(await tab.locator('[data-download-links]').textContent()).toContain('Opened 3 times');
           await capture(tab, `${width}-${scheme}-links`);
           await tab.locator('[data-registry-open]').click();
           await tab.locator('[data-registry-share]').click();
           expect(await tab.locator('[data-share-send-copy]').count()).toBe(0);
-          await capture(tab, `${width}-${scheme}-registry-share`);
+          await capture(tab, `${width}-${scheme}-registry-share`, '[data-share-invite-registry]');
           await tab.locator('[data-sheet-swipe][aria-label="Close sharing choices"]').click();
           await tab.locator('[data-registry-item-share]').click();
-          await capture(tab, `${width}-${scheme}-item-share`);
+          await capture(tab, `${width}-${scheme}-item-share`, '[data-share-send-copy]');
           await tab.locator('[data-share-send-copy]').click();
           await tab.waitForSelector('[data-download-preview]');
-          await capture(tab, `${width}-${scheme}-preview`);
+          await capture(tab, `${width}-${scheme}-preview`, '[data-download-make]');
           expect(
             await tab.evaluate(
               () =>
@@ -88,17 +134,25 @@ describe('download-link owner flow', () => {
           await tab.getByRole('combobox').click();
           await tab.getByRole('option', { name: 'Never ends' }).click();
           await tab.locator('[data-download-cap]').fill('50');
-          await capture(tab, `${width}-${scheme}-anyone`);
+          await capture(tab, `${width}-${scheme}-anyone`, '[data-download-make]');
           await tab.locator('[data-download-make]').click();
           await tab.waitForSelector('[data-download-result]');
-          await capture(tab, `${width}-${scheme}-result`);
+          await capture(tab, `${width}-${scheme}-result`, '[data-download-copy]');
           expect(await tab.locator('[data-download-qr] svg').count()).toBe(1);
+          await tab.locator('[data-download-address]').focus();
+          expect(
+            await tab
+              .locator('[data-download-address]')
+              .evaluate(
+                (node: HTMLInputElement) => node.selectionStart === 0 && node.selectionEnd === node.value.length,
+              ),
+          ).toBe(true);
           await tab.locator('[data-download-native-share]').click();
           expect(await tab.evaluate(() => (window as unknown as { __shares: string[] }).__shares.length)).toBe(1);
           expect(await tab.title()).not.toContain('#v1');
           await tab.locator('[data-sheet-swipe][aria-label="Close the link sheet"]').click();
           await tab.locator('[data-download-end]').click();
-          await capture(tab, `${width}-${scheme}-end`);
+          await capture(tab, `${width}-${scheme}-end`, '[data-download-end-confirm]');
           await tab.locator('[data-download-end-confirm]').click();
           await tab.waitForFunction(() =>
             document.querySelector('[data-download-links]')?.textContent?.includes('ended'),

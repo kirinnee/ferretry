@@ -88,7 +88,7 @@ describe('Your links', () => {
     await settle();
     expect(q('[data-download-list-copy]')).toBeNull();
     expect(q('[data-download-end]')).toBeNull();
-    expect(text()).toContain('expired');
+    expect(text()).toContain('Expired');
     expect(text()).toContain('These counts may be out of date');
     expect(text()).toContain('trying to restore it');
     expect(text()).toContain('One link needs attention');

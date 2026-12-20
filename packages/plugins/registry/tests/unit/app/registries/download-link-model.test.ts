@@ -11,9 +11,11 @@ import {
   linkEnd,
   linkExpiries,
   linkState,
+  linkWhenEnded,
 } from '../../../../app/features/registries/download-link-model.ts';
 import { AT, downloadLink, downloadPreview } from '../support/download-links.ts';
 import { DIGEST, ITEM } from '../support/registry-views.ts';
+import { formatWhen } from '../../../../app/features/registries/registry-sharing-model.ts';
 
 describe('download link choices and words', () => {
   it('starts with Opens once for one day; audiences have their own contract choices', () => {
@@ -59,8 +61,13 @@ describe('download link choices and words', () => {
     expect(linkState(downloadLink({ expiresAt: undefined }), at)).toBe('live');
     expect(linkState(downloadLink({ state: 'ended', expiresAt: AT }), at)).toBe('ended');
     expect(linkState(downloadLink({ state: 'pending' }), at)).toBe('pending');
-    expect(linkEnd(undefined)).toBe('No end time');
-    expect(linkEnd(AT)).toBe(`Ends ${new Date(AT).toLocaleString()}`);
+    expect(linkEnd(undefined)).toBe('No end');
+    expect(linkEnd(AT)).toBe(`Ends ${formatWhen(AT, { time: true })}`);
+    expect(linkWhenEnded(downloadLink({ state: 'used' }))).toBeNull();
+    expect(linkWhenEnded(downloadLink({ state: 'used', endedAt: AT }))).toBe(`Used ${formatWhen(AT, { time: true })}`);
+    expect(linkWhenEnded(downloadLink({ state: 'ended', endedAt: AT }))).toBe(
+      `Ended ${formatWhen(AT, { time: true })}`,
+    );
   });
   it('uses closed failure words, never transport messages or an address', () => {
     const privateMessage = madeUpAddress();

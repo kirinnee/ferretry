@@ -659,14 +659,6 @@ function ItemRow({
         <span className="text-meta text-faint">Version {latestVersion(item)}</span>
       </div>
       <p className="m-0 break-words text-meta text-muted">{item.summary}</p>
-      {withdrawn || (item.kind !== 'skill' && item.kind !== 'mcp') ? null : (
-        <div>
-          <Button type="button" size="sm" disabled={busy} onClick={onShare} data-registry-item-share={item.name}>
-            <Share2 size={16} aria-hidden="true" />
-            Share…
-          </Button>
-        </div>
-      )}
       {state === null ? null : (
         <p
           className={cn(
@@ -707,13 +699,26 @@ function ItemRow({
           </Button>
         </div>
       ) : null}
-      {onVersions === undefined || withdrawn ? null : (
-        <div>
+      <div className="flex min-w-0 flex-wrap gap-xs" data-registry-item-actions="">
+        {withdrawn || (item.kind !== 'skill' && item.kind !== 'mcp') ? null : (
+          <Button type="button" size="sm" disabled={busy} onClick={onShare} data-registry-item-share={item.name}>
+            <Share2 size={16} aria-hidden="true" />
+            Share…
+          </Button>
+        )}
+
+        {onVersions === undefined || withdrawn ? null : (
           <Button type="button" size="sm" variant="ghost" onClick={onVersions} data-registry-versions={item.name}>
             Versions…
           </Button>
-        </div>
-      )}
+        )}
+
+        {withdrawn || confirming ? null : (
+          <Button type="button" size="sm" disabled={busy} onClick={onAskWithdraw} data-registry-withdraw={item.name}>
+            Withdraw…
+          </Button>
+        )}
+      </div>
       {withdrawn ? null : confirming ? (
         <div
           className="flex min-w-0 flex-col items-start gap-xs"
@@ -732,13 +737,7 @@ function ItemRow({
             </Button>
           </div>
         </div>
-      ) : (
-        <div>
-          <Button type="button" size="sm" disabled={busy} onClick={onAskWithdraw} data-registry-withdraw={item.name}>
-            Withdraw…
-          </Button>
-        </div>
-      )}
+      ) : null}
     </li>
   );
 }

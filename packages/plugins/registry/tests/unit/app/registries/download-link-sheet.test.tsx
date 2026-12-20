@@ -56,7 +56,7 @@ describe('make a download link', () => {
     expect(text()).toContain('# pdf tools');
     expect(text()).toContain('https://links.example.test');
     expect(text()).toContain('Secret names are shared; secret values stay');
-    expect(text()).toContain('Anyone who gets the link can open it first');
+    expect(text()).toContain('The first person who opens it uses it up');
     expect((q('[data-download-kind="one-time"]') as HTMLInputElement).checked).toBe(true);
     expect(q('[role="combobox"]')?.textContent).toContain('1 day');
     expect(fake.calls.map(call => `${call.method} ${call.path}`)).toEqual([
@@ -72,7 +72,7 @@ describe('make a download link', () => {
     });
     expect(text()).toContain('Copy or share it before closing');
     expect(q('[data-download-qr] svg')).not.toBeNull();
-    expect(q('[data-download-address]')?.tagName).toBe('TEXTAREA');
+    expect(q('[data-download-address]')?.tagName).toBe('INPUT');
     expect(document.querySelector('a[href*="#"]')).toBeNull();
     expect(document.querySelector('[role="status"]')?.textContent ?? '').not.toContain(madeDownload().url);
     await click(q('[data-download-copy]'));

@@ -22,6 +22,7 @@ export function RegistrySheet({
   closeLabel,
   onClose,
   children,
+  footer,
 }: {
   readonly name: string;
   readonly title: string;
@@ -29,6 +30,7 @@ export function RegistrySheet({
   readonly closeLabel: string;
   readonly onClose: () => void;
   readonly children: ReactNode;
+  readonly footer?: ReactNode;
 }) {
   const titleId = useId();
   return (
@@ -41,14 +43,22 @@ export function RegistrySheet({
       maxHeight="min(92dvh, calc(var(--app-h, 100dvh) - var(--gap-sm)))"
       panelClassName="mx-auto max-w-[720px]"
     >
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-sm overflow-y-auto p-panel" data-registry-sheet={name}>
-        <div className="flex min-w-0 flex-col gap-0.5">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-registry-sheet={name}>
+        <div className="flex min-w-0 shrink-0 flex-col gap-0.5 px-panel pt-panel">
           <h3 id={titleId} className="m-0 break-words text-row font-semibold text-fg">
             {title}
           </h3>
           {subtitle === undefined ? null : <p className="m-0 break-words text-meta text-muted">{subtitle}</p>}
         </div>
-        {children}
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-sm overflow-y-auto p-panel">{children}</div>
+        {footer === undefined ? null : (
+          <footer
+            className="shrink-0 border-t border-border-soft bg-surface p-panel pb-[max(var(--gap-sm),var(--safe-bottom,0px))]"
+            data-registry-sheet-footer={name}
+          >
+            {footer}
+          </footer>
+        )}
       </div>
     </BottomSheet>
   );

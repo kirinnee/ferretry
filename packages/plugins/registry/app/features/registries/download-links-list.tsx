@@ -1,13 +1,20 @@
 /** The owner's link ledger carries ids and counts, never addresses. Only an explicit Copy asks for one. */
 import { useEffect, useRef, useState } from 'react';
-import { Button, Loading } from '@ferretry/app/ui';
+import { Badge, Button, Loading } from '@ferretry/app/ui';
 import type { OwnedRegistryLinkList } from '../../../contract/wire/index.ts';
 import { useDaemonClient } from '../../lib/client-context.tsx';
 import type { DaemonConnection } from '../../lib/machine.ts';
 import { secondTicker, useClock } from '../shared/use-clock.ts';
 import type { RegistryClientFactory } from './registries-api.ts';
 import { copyDownloadLink, endDownloadLink, listDownloadLinks } from './registry-links-api.ts';
-import { COPY_STAYS, downloadLinkFailure, linkAudience, linkEnd, linkState } from './download-link-model.ts';
+import {
+  COPY_STAYS,
+  downloadLinkFailure,
+  linkAudience,
+  linkEnd,
+  linkState,
+  linkWhenEnded,
+} from './download-link-model.ts';
 import { FailureLine } from './registry-parts.tsx';
 import { MarkedText } from './registry-review-view.tsx';
 import type { LinkDelivery } from './download-link-result.tsx';
@@ -123,18 +130,22 @@ export function DownloadLinksList({
                       <strong className="min-w-0 flex-1 break-words text-cell text-fg">
                         <MarkedText text={link.name} />
                       </strong>
-                      <span className="fy-info-chip" data-tone="muted">
-                        {state}
-                      </span>
+                      <Badge tone={state === 'live' ? 'ok' : 'pend'}>
+                        {state.charAt(0).toUpperCase() + state.slice(1)}
+                      </Badge>
                     </div>
                     <p className="m-0 text-meta text-muted">
                       {linkAudience(link.kind)} · Version {link.version} · Opened {link.opens}{' '}
                       {link.opens === 1 ? 'time' : 'times'}
                     </p>
-                    <p className="m-0 text-meta text-muted">
-                      {linkEnd(link.expiresAt)}
-                      {link.installCap === undefined ? '' : ` · ${link.installCap} opens maximum`}
-                    </p>
+                    {state === 'live' || state === 'pending' || state === 'ending' ? (
+                      <p className="m-0 text-meta text-muted">
+                        {linkEnd(link.expiresAt)}
+                        {link.installCap === undefined ? '' : ` · ${link.installCap} opens maximum`}
+                      </p>
+                    ) : linkWhenEnded(link) === null ? null : (
+                      <p className="m-0 text-meta text-muted">{linkWhenEnded(link)}</p>
+                    )}
                     {link.storeState === 'unreachable' ? (
                       <p className="m-0 text-meta text-warn">The store is offline. These counts may be out of date.</p>
                     ) : null}

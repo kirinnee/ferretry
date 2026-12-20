@@ -125,6 +125,23 @@ export function DownloadLinkSheet({
       title={`Send a copy of ${label}`}
       closeLabel="Close the link sheet"
       onClose={onClose}
+      footer={
+        made === null && read.kind === 'ready' ? (
+          <Button
+            type="button"
+            variant="primary"
+            className="w-full sm:w-auto"
+            disabled={blocked || problem !== null || busy}
+            busy={busy}
+            busyLabel="Making the link…"
+            onClick={() => void make()}
+            data-download-make=""
+          >
+            <Fingerprint size={16} aria-hidden="true" />
+            Confirm and make link
+          </Button>
+        ) : undefined
+      }
     >
       {made !== null ? (
         <DownloadLinkResult made={made} copyText={copyText} shareText={shareText} onNew={again} />
@@ -165,21 +182,25 @@ export function DownloadLinkSheet({
               <fieldset className="flex min-w-0 flex-col gap-xs border-0 p-0" disabled={busy}>
                 <legend className="text-meta font-semibold text-muted">Who can open it?</legend>
                 {(['one-time', 'public'] as const).map(kind => (
-                  <label key={kind} className="flex min-h-[44px] items-center gap-xs text-cell text-fg">
-                    <input
-                      type="radio"
-                      name={group}
-                      checked={draft.kind === kind}
-                      onChange={() => setDraft(changeAudience(draft, kind))}
-                      data-download-kind={kind}
-                    />
-                    {linkAudience(kind)}
-                  </label>
+                  <div key={kind} className="flex min-w-0 flex-col gap-xs">
+                    <label className="flex min-h-[44px] items-center gap-xs text-cell text-fg">
+                      <input
+                        type="radio"
+                        name={group}
+                        checked={draft.kind === kind}
+                        onChange={() => setDraft(changeAudience(draft, kind))}
+                        data-download-kind={kind}
+                      />
+                      {linkAudience(kind)}
+                    </label>
+                    {draft.kind === kind ? (
+                      <p className="m-0 text-cell text-muted" data-download-audience="">
+                        {kind === 'one-time' ? ONCE_READER : PUBLIC_READER}
+                      </p>
+                    ) : null}
+                  </div>
                 ))}
               </fieldset>
-              <p className="m-0 text-cell text-muted" data-download-audience="">
-                {draft.kind === 'one-time' ? ONCE_READER : PUBLIC_READER}
-              </p>
               <label htmlFor={expiryId} className="text-meta font-semibold text-muted">
                 The link works for
               </label>
@@ -211,20 +232,6 @@ export function DownloadLinkSheet({
                 </label>
               ) : null}
               {problem === null ? null : <FailureLine sentence={problem} />}
-              <div>
-                <Button
-                  type="button"
-                  variant="primary"
-                  disabled={blocked || problem !== null || busy}
-                  busy={busy}
-                  busyLabel="Making the link…"
-                  onClick={() => void make()}
-                  data-download-make=""
-                >
-                  <Fingerprint size={16} aria-hidden="true" />
-                  Confirm and make link
-                </Button>
-              </div>
             </>
           )}
           {failure === null ? null : <FailureLine sentence={failure} />}

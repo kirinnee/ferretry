@@ -1,5 +1,6 @@
 /** Words and choices for a frozen item shared as a link; invitations remain a separate act. */
 import { DaemonCallError } from '@ferretry/app';
+import { formatWhen } from './registry-sharing-model.ts';
 import {
   ONE_TIME_LINK_EXPIRIES,
   PUBLIC_LINK_EXPIRIES,
@@ -24,8 +25,7 @@ export const linkAudience = (kind: RegistryLinkKind): string =>
 export const COPY_STAYS = 'Ending a link stops new opens. Copies already opened stay with the people who have them.';
 export const SHOWN_ONCE =
   'This address is shown only here. Copy or share it before closing; afterwards, make a new link.';
-export const ONCE_READER =
-  'Anyone who gets the link can open it first. Opening uses it up; it does not check who they are.';
+export const ONCE_READER = 'The first person who opens it uses it up. That can be anyone who gets the link.';
 export const PUBLIC_READER = 'Anyone who gets the link can read this copy and pass the link on.';
 export const NEVER_WARNING =
   'This link has no end. Anyone who gets it can keep opening it until you end it or its cap is reached.';
@@ -75,7 +75,12 @@ export function linkState(link: OwnedRegistryLink, now: number): OwnedRegistryLi
 }
 
 export function linkEnd(expiresAt: string | undefined): string {
-  return expiresAt === undefined ? 'No end time' : `Ends ${new Date(expiresAt).toLocaleString()}`;
+  return expiresAt === undefined ? 'No end' : `Ends ${formatWhen(expiresAt, { time: true })}`;
+}
+
+export function linkWhenEnded(link: OwnedRegistryLink): string | null {
+  if (link.endedAt === undefined) return null;
+  return `${link.state === 'used' ? 'Used' : 'Ended'} ${formatWhen(link.endedAt, { time: true })}`;
 }
 
 const REFUSALS: Readonly<Record<string, string>> = {
