@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import type { Instant } from '@ferretry/std';
 import { FerretRecordSchema, FerretSummarySchema } from '../../../contract/index.ts';
 
 const record = {
@@ -36,7 +37,7 @@ describe('the machine a ferret lives on', () => {
         machine: 'h1',
         link: { show: 'unreachable', since: '2026-11-06T09:00:00.000Z', held: 3 },
       }).link,
-    ).toEqual({ show: 'unreachable', since: '2026-11-06T09:00:00.000Z', held: 3 });
+    ).toEqual({ show: 'unreachable', since: '2026-11-06T09:00:00.000Z' as Instant, held: 3 });
     expect(FerretSummarySchema.safeParse({ ...summary, link: { show: 'unreachable', held: 3 } }).success).toBe(false);
     expect(FerretRecordSchema.safeParse({ ...record, link: { show: 'none' } }).success).toBe(false);
   });
