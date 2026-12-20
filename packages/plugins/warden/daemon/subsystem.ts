@@ -830,6 +830,8 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
         conversation,
         fleet: fleetNow,
         allowed: async () => {
+          // Optional work: it waits while the machine is overloaded, and the ferret is looked at again when that is over.
+          if (investigationsHeld()) return false;
           const current = await service.currentConfig();
           return current.enabled && current.mayActAlone.nudge;
         },

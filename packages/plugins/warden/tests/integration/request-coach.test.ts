@@ -28,6 +28,8 @@ function world(
     /** The Mailbox refuses every Warden message (a stopped ferret: a stop stays stopped), counting each try. */
     readonly refuseSends?: boolean;
     readonly state?: 'idle' | 'stopped';
+    /** The Kernel says the machine is overloaded, read live. */
+    readonly overloaded?: () => boolean;
   } = {},
 ) {
   const fake = fakeKernel({
@@ -68,7 +70,16 @@ function world(
   };
   const { asks, store } = wardenAsks();
   const subsystem = createWardenSubsystem({
-    kernel: fake.kernel,
+    kernel:
+      options.overloaded === undefined
+        ? fake.kernel
+        : ({
+            ...fake.kernel,
+            loop: {
+              ...fake.kernel.loop,
+              machineHold: () => ({ shedOptional: options.overloaded?.() === true, holdStarts: false, reason: 'load' }),
+            },
+          } as never),
     accounts: () => ({ ownerHold: () => false }) as never,
     ferrets,
     conversation,
@@ -113,6 +124,18 @@ describe('request coaching, through the real Warden', () => {
     const told = await w.told();
     should(told).have.length(1);
     should(told[0]).containEql('fy agenda add');
+    w.stop();
+  });
+
+  it('should wait while the machine is overloaded, and tell the ferret once when that is over', async () => {
+    let overloaded = true;
+    const w = world({ overloaded: () => overloaded });
+    await w.look(3);
+    const during = await w.told();
+    overloaded = false;
+    await w.look(3);
+    should(during).eql([]);
+    should(await w.told()).have.length(1);
     w.stop();
   });
 
