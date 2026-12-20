@@ -19,5 +19,5 @@ export const RegistryFindIndexState = defineState({
   name: 'find-index',
   path: 'find-index.sqlite',
   store: 'sqlite-cache',
-  format: 2,
+  format: 3,
 });

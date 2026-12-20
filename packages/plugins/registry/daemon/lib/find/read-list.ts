@@ -19,6 +19,8 @@ import { cleanLine } from './text.ts';
 /** A list with its id: the key its plugin took on the sources hook, or a registry's own id. */
 export interface FindListSource extends RegistryFindSource {
   readonly id: string;
+  /** Internal identity: hook providers cannot replace a registry with the same public id. */
+  readonly source?: string;
   /** Who signed this list's items, for a registry. */
   readonly publisher?: string;
 }
@@ -93,23 +95,35 @@ export async function readFindList(
   source: FindListSource,
   ports: FindReadPorts,
   limits: FindReadLimits = FIND_READ_LIMITS,
+  signal?: AbortSignal,
 ): Promise<void> {
   const head: FindListHead = {
     id: source.id,
     name: cleanLine(source.name, LIST_NAME_MAX) ?? source.id.slice(0, LIST_NAME_MAX),
     type: source.type,
+    ...(source.source === undefined ? {} : { source: source.source }),
     ...(source.publisher === undefined ? {} : { publisher: source.publisher }),
   };
   const generation = await ports.index.begin(head);
+  if (generation === 0) return;
+  const identity = source.source ?? source.id;
   const stop = new AbortController();
+  const abort = () => stop.abort();
+  signal?.addEventListener('abort', abort, { once: true });
+  if (signal?.aborted) abort();
+  const deadline = ports.now() + limits.readMs;
+  const check = () => {
+    if (stop.signal.aborted || ports.now() >= deadline) throw new ReadTooSlow();
+  };
   const whole = ports.after(limits.readMs, () => stop.abort());
   try {
     let cursor: string | undefined;
     let rows = 0;
     let note: string | undefined;
+    const cursors = new Set<string>();
     for (let pages = 1; ; pages += 1) {
       // A list that answers at once would win the race below even after its time ran out.
-      if (stop.signal.aborted) throw new ReadTooSlow();
+      check();
       const slow = ports.after(limits.pageMs, () => stop.abort());
       let page: RegistryFindSourcePage;
       try {
@@ -117,11 +131,17 @@ export async function readFindList(
       } finally {
         slow();
       }
+      check();
+      if (page.next !== undefined) {
+        if (cursors.has(page.next)) throw new Error('repeated list cursor');
+        cursors.add(page.next);
+      }
       const room = limits.rows - rows;
       const taken = page.entries.slice(0, room);
       for (let at = 0; at < taken.length; at += limits.batch) {
         const batch = taken.slice(at, at + limits.batch).flatMap(entry => findRow(entry, head) ?? []);
-        await ports.index.add(head.id, generation, batch);
+        await ports.index.add(identity, generation, batch);
+        check();
       }
       rows += taken.length;
       cursor = page.next;
@@ -132,13 +152,16 @@ export async function readFindList(
         break;
       }
     }
-    await ports.index.commit(head.id, generation, new Date(ports.now()).toISOString(), note);
+    check();
+    await ports.index.commit(identity, generation, new Date(ports.now()).toISOString(), note);
   } catch (error) {
     await ports.index.fail(
-      head.id,
+      identity,
       error instanceof ReadTooSlow ? 'The list took too long to answer.' : 'The list could not be read.',
+      generation,
     );
   } finally {
     whole();
+    signal?.removeEventListener('abort', abort);
   }
 }

@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { RegistryInstallList } from '../../../contract/wire/registry-install.ts';
 import type { OwnedRegistryList } from '../../../contract/wire/shared-registry-owner.ts';
-import { findOwnLists } from '../../../daemon/lib/find/own-lists.ts';
+import { findInstalledFacts, findOwnLists } from '../../../daemon/lib/find/own-lists.ts';
 
 const MINE = `cat_${'M'.repeat(22)}`;
 const THEIRS = `cat_${'T'.repeat(22)}`;
@@ -85,4 +85,11 @@ describe('your own items', () => {
     expect(own.installed).toContainEqual({ match: `registry:${THEIRS}/theirs`, version: '5' });
     expect(own.installed).toContainEqual({ match: `registry:${MINE}/kept`, version: '3' });
   });
+});
+
+test('live install facts keep the newest version without reading a registry', () => {
+  const facts = findInstalledFacts({
+    installs: [install('x', 1), install('x', 3), install('x', 2)],
+  } as unknown as RegistryInstallList);
+  expect(facts).toEqual([{ match: `registry:${THEIRS}/x`, version: '3' }]);
 });

@@ -1,0 +1,51 @@
+import { definePlugin, route } from '@ferretry/kernel/manifest';
+import { AUDIT, GUARD_NONE, SKIP_READ, USE, RegistryFindSources } from '@ferretry/plugin-registry/contract';
+import {
+  MCP_REGISTRY_HOST,
+  MCP_REGISTRY_LIST_ID,
+  McpRegistryCacheFile,
+  McpRegistrySwitch,
+  REGISTRY_MCP,
+} from './contract/index.ts';
+
+/**
+ * The official MCP Registry as a public list in Find (RG-4). Off until the person adds it: the switch is this plugin's own
+ * `state/registry-mcp/switch.json`, written by `PUT /v1/registry-mcp/added` on the same grant and passkey as making any
+ * other registry (`sharing.use`, a person, recorded as `registry.changed`). Off, the list is not in Find and nothing is read.
+ */
+export default definePlugin({
+  id: REGISTRY_MCP,
+  title: 'MCP Registry',
+  version: '5.0.0',
+  api: 5,
+  core: false,
+  kinds: ['item'],
+
+  actions: {
+    routes: [
+      route('GET /v1/registry-mcp', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: USE.sharing,
+        noStore: true,
+        audit: SKIP_READ,
+        guard: GUARD_NONE,
+      }),
+      route('PUT /v1/registry-mcp/added', {
+        naturallyIdempotent: 'sets the switch to the stated value; repeating it leaves the same switch',
+        minimum: 'operator',
+        caller: 'person',
+        capability: USE.sharing,
+        noStore: true,
+        audit: { record: AUDIT.registryChanged },
+        guard: GUARD_NONE,
+      }),
+    ],
+  },
+
+  data: { state: [McpRegistrySwitch, McpRegistryCacheFile] },
+  hooks: { takes: [{ hook: RegistryFindSources, key: MCP_REGISTRY_LIST_ID }] },
+
+  // The list's one official host, and nothing else.
+  permissions: { network: [MCP_REGISTRY_HOST] },
+});

@@ -49,6 +49,7 @@ function rig() {
     ownReads: 0,
     ownWaits: Promise.resolve() as Promise<unknown>,
     ownFails: false,
+    sources: undefined as FindListSource[] | undefined,
   };
   const service = new RegistryFindService({
     index,
@@ -56,8 +57,9 @@ function rig() {
       world.ownReads += 1;
       await world.ownWaits;
       if (world.ownFails) throw new Error('damaged');
-      return { sources: [list(MINE, 'yours', () => world.mine)], installed: world.installed };
+      return { sources: world.sources ?? [list(MINE, 'yours', () => world.mine)], installed: world.installed };
     },
+    installed: async () => world.installed,
     lists: () => world.lists,
     now: () => world.clock,
     after: timers.after,
@@ -332,7 +334,7 @@ describe('your own items', () => {
 
 describe('the cursor', () => {
   const search: FindSearch = { q: 'é', installedOnly: false, includeYours: true, limit: 5 };
-  const at = { epoch: 'e', group: 1, tier: 2, sort: 'ünicode', id: 'fit_x' };
+  const at = { epoch: 'e', group: 1, tier: 2, sort: 'ünicode', id: `fit_${'x'.repeat(22)}` };
 
   test('carries the position back to the search that made it', () => {
     expect(decodeFindCursor(search, encodeFindCursor(search, at))).toEqual(at);
@@ -349,4 +351,226 @@ describe('the cursor', () => {
     ])
       expect(decodeFindCursor(search, bad)).toBeUndefined();
   });
+});
+
+describe('review regressions', () => {
+  test('fleet-only search and lookup never wait for private reads or inherit their readiness', async () => {
+    const { service, world, timers, store } = rig();
+    await service.refresh();
+    const before = await service.search(ask(), true);
+    const privateId = before.items[0]?.id as string;
+    let signal: AbortSignal | undefined;
+    world.sources = [
+      {
+        id: MINE,
+        name: 'Hidden',
+        type: 'yours',
+        page: async (_cursor, given) => {
+          signal = given;
+          return await new Promise(() => undefined);
+        },
+      },
+    ];
+    world.lists = [list('visible', 'public', () => [entry('public-one')])];
+    const refreshing = service.refresh();
+    await settled();
+    const pending = timers.pending();
+    const answer = await service.search(ask(), false);
+    expect(answer.items.map(item => item.name)).toEqual(['public-one']);
+    expect(answer.lists.map(each => each.id)).toEqual(['visible']);
+    expect(answer.indexing).toBe(false);
+    expect(await service.open(privateId, false)).toBeUndefined();
+    expect(store.row(privateId, false)).toBeUndefined();
+    expect(timers.pending()).toBe(pending);
+    await service.close();
+    await refreshing;
+    expect(signal?.aborted).toBe(true);
+    expect(timers.pending()).toBe(0);
+  });
+
+  test('a public hook identity cannot replace an own list with the same id', async () => {
+    const { service, world } = rig();
+    world.lists = [{ ...list(MINE, 'public', () => [entry('hook')]), source: `hook:${MINE}` }];
+    await service.refresh();
+    const all = await service.search(ask(), true);
+    expect(all.items.map(item => [item.name, item.signed])).toEqual([
+      ['hook', false],
+      ['notes', true],
+    ]);
+    expect((await service.search(ask(), false)).items.map(item => item.name)).toEqual(['hook']);
+    expect(new Set(all.items.map(item => item.id)).size).toBe(2);
+  });
+
+  test('one admission limit governs reads, retention and writes, with public chips independent of private ones', async () => {
+    const { service, world } = rig();
+    let read = 0;
+    world.sources = Array.from({ length: 130 }, (_, n) => ({
+      id: `private-${n}`,
+      name: `Private ${n}`,
+      type: 'yours' as const,
+      page: async () => {
+        read += 1;
+        return { entries: [entry(`private-${n}`)] };
+      },
+    }));
+    world.lists = [list('visible', 'public', () => [entry('public')])];
+    await service.refresh();
+    expect(read).toBe(127);
+    expect((await service.search(ask({ limit: '200' }), true)).items).toHaveLength(128);
+    expect((await service.search(ask(), false)).lists.map(each => each.id)).toEqual(['visible']);
+  });
+
+  test('install, update and removal are visible while a list refresh is still running', async () => {
+    const { service, world, timers } = rig();
+    let slow = false;
+    world.lists = [
+      {
+        id: 'public',
+        name: 'Public',
+        type: 'public',
+        page: async () => {
+          if (slow) return await new Promise(() => undefined);
+          return { entries: [entry('pdf', '2')] };
+        },
+      },
+    ];
+    await service.refresh();
+    slow = true;
+    const refreshing = service.refresh();
+    await settled();
+    const facts = async () => {
+      const answer = service.search(ask({ q: 'pdf' }), true);
+      await settled();
+      timers.fire(FIND_OWN_WAIT_MS);
+      return (await answer).items[0];
+    };
+    world.installed = [{ match: 'public:pdf', version: '1' }];
+    service.changed();
+    expect(await facts()).toMatchObject({ installed: true, update: true });
+    world.installed = [{ match: 'public:pdf', version: '2' }];
+    service.changed();
+    expect(await facts()).toMatchObject({ installed: true, update: false });
+    world.installed = [];
+    service.changed();
+    expect(await facts()).toMatchObject({ installed: false, update: false });
+    await service.close();
+    await refreshing;
+  });
+
+  test('rejects well-shaped but unissued cursor positions and reapplies visibility on every page', async () => {
+    const { service, world } = rig();
+    world.lists = [list('public', 'public', () => [entry('a'), entry('b')])];
+    await service.refresh();
+    const first = await service.search(ask({ limit: '1' }), true);
+    const raw = JSON.parse(atob(first.next as string)) as unknown[];
+    raw[5] = `fit_${'z'.repeat(22)}`;
+    await expect(service.search(ask({ cursor: btoa(JSON.stringify(raw)) }), true)).rejects.toThrow(FindCursorRefused);
+    await expect(service.search(ask({ cursor: first.next as string }), false)).rejects.toThrow(FindCursorRefused);
+    expect((await service.search(ask({ cursor: first.next as string }), true)).items.map(item => item.name)).toEqual([
+      'b',
+      'notes',
+    ]);
+  });
+
+  test('starts in the background and cancels ignored page signals on close', async () => {
+    const { service, world } = rig();
+    let signalled: AbortSignal | undefined;
+    world.lists = [
+      {
+        id: 'never',
+        name: 'Never',
+        type: 'public',
+        page: async (_cursor, signal) => {
+          signalled = signal;
+          return await new Promise(() => undefined);
+        },
+      },
+    ];
+    service.start();
+    await settled();
+    await service.close();
+    expect(signalled?.aborted).toBe(true);
+    const stop = new AbortController();
+    stop.abort();
+    service.start(stop.signal);
+    await service.refresh();
+  });
+});
+
+test('inactive or throwing sources disappear at query time, before cleanup, and activate on the next source tick', async () => {
+  const { index, store } = memoryIndex();
+  const timers = handTimers();
+  let active = true;
+  let throws = false;
+  let reads = 0;
+  let delayCleanup = false;
+  let release!: () => void;
+  const cleanup = new Promise<void>(resolve => {
+    release = resolve;
+  });
+  const service = new RegistryFindService({
+    index: {
+      ...index,
+      retain: async (...args) => {
+        if (delayCleanup) await cleanup;
+        await index.retain(...args);
+      },
+    },
+    own: async () => ({ sources: [], installed: [] }),
+    lists: () => [
+      {
+        id: 'optional',
+        name: 'Optional',
+        type: 'public',
+        active: () => {
+          if (throws) throw new Error('off');
+          return active;
+        },
+        page: async () => {
+          reads += 1;
+          return { entries: [entry('optional')] };
+        },
+      },
+    ],
+    now: () => 0,
+    after: timers.after,
+  });
+  await service.refresh();
+  const first = await service.search(ask(), false);
+  const id = first.items[0]?.id as string;
+  expect(first.items).toHaveLength(1);
+  delayCleanup = true;
+  active = false;
+  expect((await service.search(ask(), false)).items).toEqual([]);
+  expect((await service.search(ask(), false)).lists).toEqual([]);
+  expect(await service.open(id, false)).toBeUndefined();
+  // The complete copy is still there: hiding does not depend on deletion finishing.
+  expect(store.row(id)).toBeDefined();
+  throws = true;
+  expect((await service.search(ask(), false)).items).toEqual([]);
+  release();
+  delayCleanup = false;
+  await settled();
+  active = true;
+  throws = false;
+  service.start(undefined, true);
+  await settled();
+  expect((await service.search(ask(), false)).items).toHaveLength(1);
+  expect(reads).toBe(2);
+  service.start(undefined, true);
+  await settled();
+  expect(reads).toBe(2);
+  await service.close();
+});
+
+test('fleet readiness at boot does not wait for a private list that never answers', async () => {
+  const { service, world } = rig();
+  world.sources = [{ id: MINE, name: 'Private', type: 'yours', page: async () => await new Promise(() => undefined) }];
+  world.lists = [list('public', 'public', () => [entry('visible')])];
+  service.start();
+  await settled();
+  const answer = await service.search(ask(), false);
+  expect(answer.items.map(item => item.name)).toEqual(['visible']);
+  expect(answer.indexing).toBe(false);
+  await service.close();
 });
