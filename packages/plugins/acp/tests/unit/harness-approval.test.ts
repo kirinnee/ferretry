@@ -34,7 +34,7 @@ test('a receipt alone cannot approve itself; the committed part, target and prov
 
 test('each registry target has an explicit launch scope', () => {
   expect(harnessScope(target)).toEqual({ kind: 'machine' });
-  expect(harnessScope({ scope: 'project', projectRoot: '/project', harness: 'claude-code' })).toEqual({
+  expect(harnessScope({ scope: 'project', projectRoot: '/project', harness: 'claude' })).toEqual({
     kind: 'project',
     root: '/project',
   });

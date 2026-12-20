@@ -147,7 +147,7 @@ test('the real Ferrets daemon starts and records an ACP entry through the static
     fakes: { gate: new FakeGate(), vault: new FakeVault(), asks: new StubAsksV2() },
   });
   try {
-    expect(host.provided(FerretsPort).harnessKeys()).toEqual(['acp:example']);
+    expect(host.provided(FerretsPort).harnesses()).toEqual(['acp:example']);
     const started = await host.request('POST', '/v1/ferrets', {
       headers: { 'x-fy-request-id': randomUUID() },
       body: { name: 'example', folder: '/work/example', harness: 'acp:example' },
@@ -158,7 +158,7 @@ test('the real Ferrets daemon starts and records an ACP entry through the static
     const record = await host.request('GET', `/v1/ferrets/${id}`);
     expect(record.json<{ harness: string }>().harness).toBe('acp:example');
     approved = false;
-    expect(host.provided(FerretsPort).harnessKeys()).toEqual([]);
+    expect(host.provided(FerretsPort).harnesses()).toEqual([]);
     const refused = await host.request('POST', '/v1/ferrets', {
       headers: { 'x-fy-request-id': randomUUID() },
       body: { name: 'revoked', folder: '/work/other', harness: 'acp:example' },
