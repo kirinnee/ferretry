@@ -76,11 +76,18 @@ const RETRY_CAP_MS = 30_000;
 const RESUME_DEADLINE_MS = 15_000;
 /** How long a read of old rows waits for the host: past it the person is told, once, and may ask again. Never retried here. */
 export const OLDER_DEADLINE_MS = 5_000;
+/**
+ * How many reads of old rows are out at once. They have their OWN places, apart from {@link RPC_PARALLEL}: a live Tail call (attach,
+ * detach, a catch-up) is never queued behind a read of old rows, and 4 + 8 stays under the 16 the host answers one caller at a time.
+ */
+export const OLDER_PARALLEL = 4;
+/** How many reads of old rows may wait for one of those places; the next one is told the host is busy at once. */
+export const OLDER_QUEUE = 8;
 
 export interface TailMirrorDeps {
   /** A request id nobody has used on this bus: every call here is `none`, and a repeated id would be answered from memory. */
   readonly newId: () => BusRequestId;
-  readonly clock: Pick<Clock, 'after'>;
+  readonly clock: Pick<Clock, 'after' | 'nowMs'>;
   readonly window?: WindowLimits;
   /** Whether a ferret's log is on this machine's host (default: yes). A ferret placed on a linked machine keeps its log there. */
   readonly onThisMachine?: (ferret: string) => boolean;
@@ -202,6 +209,10 @@ const backoff = (failures: number): number =>
 const mayPass = (error: BusError): boolean =>
   error.code === 'busy' || error.code === 'timeout' || error.code === 'failed' || error.code === 'refused';
 
+const olderBusy: BusResult<never> = {
+  ok: false,
+  error: { code: 'busy', sentence: 'The host was not able to take this read of old rows in time.' },
+};
 const closedAnswer: BusResult<never> = {
   ok: false,
   error: { code: 'closed', sentence: 'The process ended before it answered; send the same request again.' },
@@ -291,6 +302,8 @@ export function createTailMirror(deps: TailMirrorDeps): TailMirror {
   let tick = 0;
   let free = RPC_PARALLEL;
   const waiting: (() => void)[] = [];
+  let olderFree = OLDER_PARALLEL;
+  const olderWaiting: (() => void)[] = [];
 
   /**
    * Windows of ferrets the daemon detached that somebody still follows (an open chat, a sync): kept so the follower is neither
@@ -377,6 +390,65 @@ export function createTailMirror(deps: TailMirrorDeps): TailMirror {
       if (attempt < tries - 1) await pause(Math.min(4_000, RPC_PAUSE_MS * 2 ** attempt));
     }
     return answer;
+  };
+
+  const olderRelease = (): void => {
+    const next = olderWaiting.shift();
+    if (next === undefined) olderFree += 1;
+    else next();
+  };
+
+  /**
+   * One read of old rows, never retried. It is admitted on its own places ({@link OLDER_PARALLEL}, a queue of {@link OLDER_QUEUE}),
+   * and the whole of it (the wait for a place AND the host's answer) is inside ONE {@link OLDER_DEADLINE_MS}: a read admitted late
+   * asks the host only for what is left, and one that is not answered in time is `busy`, whatever it was waiting for.
+   */
+  const olderRpc = async <K extends keyof TailsApi['methods'] & string>(
+    link: Link,
+    method: K,
+    body: TailsApi['methods'][K]['request'],
+  ): Promise<BusResult<TailsApi['methods'][K]['response']>> => {
+    if (current !== link) return closedAnswer;
+    const started = deps.clock.nowMs();
+    let expire: (() => void) | undefined;
+    const expired = new Promise<'expired'>(resolve => {
+      expire = () => resolve('expired');
+    });
+    const timer = deps.clock.after(milliseconds(OLDER_DEADLINE_MS), () => expire?.());
+    let admitted = false;
+    let place: (() => void) | undefined;
+    try {
+      if (olderFree > 0) {
+        olderFree -= 1;
+        admitted = true;
+      } else if (olderWaiting.length >= OLDER_QUEUE) {
+        return olderBusy;
+      } else {
+        const turn = new Promise<'admitted'>(resolve => {
+          place = () => resolve('admitted');
+          olderWaiting.push(place);
+        });
+        const first = await Promise.race([turn, expired]);
+        if (first === 'expired') {
+          const index = olderWaiting.indexOf(place as () => void);
+          // Not admitted: leave the queue. A place handed over in the same turn is passed on, never lost.
+          if (index >= 0) olderWaiting.splice(index, 1);
+          else olderRelease();
+          return olderBusy;
+        }
+        admitted = true;
+      }
+      if (current !== link) return closedAnswer;
+      const left = Math.max(1, OLDER_DEADLINE_MS - (deps.clock.nowMs() - started));
+      const call = link.peer.call(deps.newId(), method, body, { deadlineMs: left } as never);
+      const settled = call.finally(olderRelease);
+      admitted = false;
+      const answer = await Promise.race([settled, expired]);
+      return answer === 'expired' ? olderBusy : answer;
+    } finally {
+      timer();
+      if (admitted) olderRelease();
+    }
   };
 
   /** Runs `work` after every earlier request about `ferret` has finished. */
@@ -825,14 +897,7 @@ export function createTailMirror(deps: TailMirrorDeps): TailMirror {
       if (deps.onThisMachine?.(ferret) === false) return olderFailure('not-on-this-machine');
       const link = current;
       if (link === undefined) return olderFailure('host-down');
-      const answer = await rpc(
-        link,
-        'tails.page',
-        { ferretId: ferret, before: before ?? null, max },
-        OLDER_DEADLINE_MS,
-        undefined,
-        1,
-      );
+      const answer = await olderRpc(link, 'tails.page', { ferretId: ferret, before: before ?? null, max });
       if (!answer.ok) return olderOf(answer.error);
       const parsed = PageShape.safeParse(answer.value);
       if (!parsed.success) return olderFailure('host-refused');
@@ -850,7 +915,7 @@ export function createTailMirror(deps: TailMirrorDeps): TailMirror {
       if (deps.onThisMachine?.(ferret) === false) return olderFailure('not-on-this-machine');
       const link = current;
       if (link === undefined) return olderFailure('host-down');
-      const answer = await rpc(link, 'tails.after', { ferretId: ferret, after, max }, OLDER_DEADLINE_MS, undefined, 1);
+      const answer = await olderRpc(link, 'tails.after', { ferretId: ferret, after, max });
       if (!answer.ok) return olderOf(answer.error);
       const parsed = AfterShape.safeParse(answer.value);
       if (!parsed.success) return olderFailure('host-refused');
@@ -869,7 +934,7 @@ export function createTailMirror(deps: TailMirrorDeps): TailMirror {
       const link = current;
       if (link === undefined) return olderFailure('host-down');
       const body = { ferretId: ferret, identity: place.identity, offset: place.offset, before, after };
-      const answer = await rpc(link, 'tails.around', body, OLDER_DEADLINE_MS, undefined, 1);
+      const answer = await olderRpc(link, 'tails.around', body);
       if (!answer.ok) return olderOf(answer.error);
       const parsed = AroundShape.safeParse(answer.value);
       if (!parsed.success) return olderFailure('host-refused');
@@ -890,7 +955,7 @@ export function createTailMirror(deps: TailMirrorDeps): TailMirror {
       if (deps.onThisMachine?.(ferret) === false) return olderFailure('not-on-this-machine');
       const link = current;
       if (link === undefined) return olderFailure('host-down');
-      const answer = await rpc(link, 'tails.record', { ferretId: ferret, recordId }, OLDER_DEADLINE_MS, undefined, 1);
+      const answer = await olderRpc(link, 'tails.record', { ferretId: ferret, recordId });
       if (!answer.ok) return olderOf(answer.error);
       const parsed = RecordShape.safeParse(answer.value);
       if (!parsed.success) return olderFailure('host-refused');
