@@ -72,6 +72,7 @@ function handClock() {
 const storeOf = (over: Partial<FindStore> = {}): FindStore =>
   ({
     search: () => ({ stale: true }),
+    row: () => undefined,
     begin: () => 1,
     add: () => undefined,
     commit: () => undefined,
@@ -116,6 +117,7 @@ describe('the main thread’s end', () => {
     );
     expect(started).toHaveLength(0);
     expect(await client.search(SEARCH)).toEqual({ stale: true });
+    expect(await client.row('fit_x')).toBeUndefined();
     expect(await client.begin({ id: 'a', name: 'A', type: 'public' })).toBe(1);
     await client.add('a', 1, []);
     await client.commit('a', 1, 'now');

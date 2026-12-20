@@ -10,13 +10,16 @@ import type { Cancel } from '@ferretry/kernel/contract';
 import {
   REGISTRY_FIND_MAX_LISTS,
   RegistryFindItemSchema,
+  type RegistryFindOpen,
+  type RegistryFindOpened,
+  RegistryFindOpenSchema,
   type RegistryFindAnswer,
   type RegistryFindItem,
   type RegistryFindList,
   type RegistryFindQuery,
 } from '../../../contract/find.ts';
 import { decodeFindCursor, encodeFindCursor } from './cursor.ts';
-import type { FindHit, FindIndex, FindInstalledFact, FindSearch, FindStoredList } from './port.ts';
+import type { FindIndex, FindInstalledFact, FindRowFound, FindSearch, FindStoredList } from './port.ts';
 import { FIND_READ_LIMITS, type FindListSource, type FindReadLimits, readFindList } from './read-list.ts';
 import { cleanLine, fold } from './text.ts';
 
@@ -55,7 +58,7 @@ const newer = (offered: string, held: string): boolean => {
   return Number.isInteger(a) && Number.isInteger(b) ? a > b : offered !== held;
 };
 
-const itemOf = (hit: FindHit): RegistryFindItem => ({
+const itemOf = (hit: FindRowFound['hit']): RegistryFindItem => ({
   id: hit.id,
   kind: hit.kind,
   name: hit.name,
@@ -68,6 +71,22 @@ const itemOf = (hit: FindHit): RegistryFindItem => ({
   screens: hit.screens,
 });
 
+/** Where a row opens: a public list's by list and key, a registry's by the reference an install is made from. */
+const openOf = ({ hit, key, publisher }: FindRowFound): RegistryFindOpen | undefined => {
+  const sheet =
+    hit.list.type === 'public'
+      ? { sheet: 'public-item', list: hit.list.id, key }
+      : {
+          sheet: 'shared-item',
+          publisher,
+          registryId: hit.list.id,
+          itemId: key,
+          ...(hit.version === undefined ? {} : { version: Number(hit.version) }),
+        };
+  // A reference that is not whole is nothing to open, never half of one.
+  return RegistryFindOpenSchema.safeParse(sheet).data;
+};
+
 export class RegistryFindService {
   readonly #deps: FindServiceDeps;
   /** The public lists being read: a list still answering is not asked twice. */
@@ -75,8 +94,8 @@ export class RegistryFindService {
   #own: Promise<void> | undefined;
   /** This machine's own lists have changed since they were last read. */
   #stale = true;
-  /** The public lists have been asked at least once by this daemon. */
-  #asked = false;
+  /** The public lists as they were when last read, so one turned on or off is noticed by the next search. */
+  #listed: string | undefined;
 
   constructor(deps: FindServiceDeps) {
     this.#deps = deps;
@@ -95,7 +114,7 @@ export class RegistryFindService {
 
   /** Reads every list again. One list that is slow or broken holds up no other. */
   async refresh(): Promise<void> {
-    this.#asked = true;
+    this.#listed = this.#publicIds();
     this.#stale = true;
     await this.#readOwn();
     await Promise.all(this.#publicLists().map(async list => await this.#read(list)));
@@ -132,9 +151,20 @@ export class RegistryFindService {
     };
   }
 
+  /** One row and where it opens; undefined when the index does not have it, or the caller may not see it. */
+  async open(id: string, includeYours: boolean): Promise<RegistryFindOpened | undefined> {
+    await this.#catchUp();
+    const found = await this.#deps.index.row(id);
+    if (found === undefined || (!includeYours && found.hit.list.type === 'yours')) return undefined;
+    const item = RegistryFindItemSchema.safeParse(itemOf(found.hit)).data;
+    if (item === undefined) return undefined;
+    const open = openOf(found);
+    return { item, ...(open === undefined ? {} : { open }) };
+  }
+
   /** Starts what is owed behind a search: waits briefly for this machine's own lists, and never for a public one. */
   async #catchUp(): Promise<void> {
-    if (!this.#asked) void this.refresh().catch(() => undefined);
+    if (this.#listed !== this.#publicIds()) void this.refresh().catch(() => undefined);
     let cancel: Cancel = () => undefined;
     const waited = new Promise<void>(resolve => {
       cancel = this.#deps.after(FIND_OWN_WAIT_MS, resolve);
@@ -175,6 +205,12 @@ export class RegistryFindService {
       .finally(() => this.#reading.delete(list.id));
     this.#reading.set(list.id, read);
     return read;
+  }
+
+  #publicIds(): string {
+    return this.#publicLists()
+      .map(list => list.id)
+      .join(' ');
   }
 
   #publicLists(): readonly FindListSource[] {

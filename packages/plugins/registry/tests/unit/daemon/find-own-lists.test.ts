@@ -18,6 +18,7 @@ const item = (itemId: string, over: Record<string, unknown> = {}) => ({
 
 const registries = async () =>
   ({
+    publisher: 'me',
     registries: [
       {
         id: MINE,
@@ -33,7 +34,16 @@ const registries = async () =>
   }) as unknown as OwnedRegistryList;
 
 const install = (itemId: string, version: number, over: Record<string, unknown> = {}) => ({
-  provenance: { registryId: THEIRS, registryName: 'Theirs', itemId, kind: 'mcp', name: itemId, version, ...over },
+  provenance: {
+    publisher: 'them',
+    registryId: THEIRS,
+    registryName: 'Theirs',
+    itemId,
+    kind: 'mcp',
+    name: itemId,
+    version,
+    ...over,
+  },
 });
 
 describe('your own items', () => {
@@ -71,6 +81,7 @@ describe('your own items', () => {
       ],
       [THEIRS, 'Theirs', 'joined', [{ key: 'theirs', kind: 'mcp', name: 'theirs', version: '5' }]],
     ]);
+    expect(own.sources.map(source => source.publisher)).toEqual(['me', 'them']);
     expect(own.installed).toContainEqual({ match: `registry:${THEIRS}/theirs`, version: '5' });
     expect(own.installed).toContainEqual({ match: `registry:${MINE}/kept`, version: '3' });
   });

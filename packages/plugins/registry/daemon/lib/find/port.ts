@@ -8,6 +8,8 @@ export interface FindListHead {
   readonly id: string;
   readonly name: string;
   readonly type: RegistryFindListType;
+  /** The daemon that signed a registry's items. A public list has none. */
+  readonly publisher?: string;
 }
 
 export interface FindStoredList extends FindListHead {
@@ -63,6 +65,13 @@ export interface FindHit {
   readonly at: FindPosition;
 }
 
+/** One row by its id, with what says where it opens. */
+export interface FindRowFound {
+  readonly hit: Omit<FindHit, 'at'>;
+  readonly key: string;
+  readonly publisher?: string;
+}
+
 export type FindResult =
   /** The cursor was issued by an index that has since been rebuilt. */
   | { readonly stale: true }
@@ -79,6 +88,7 @@ export type FindResult =
 
 export interface FindStore {
   search(search: FindSearch): FindResult;
+  row(id: string): FindRowFound | undefined;
   /** Starts a new copy of a list beside the one being searched; answers its number. */
   begin(list: FindListHead): number;
   add(list: string, generation: number, rows: readonly FindIndexRow[]): void;

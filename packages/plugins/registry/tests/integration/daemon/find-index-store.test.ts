@@ -142,6 +142,33 @@ describe('a search', () => {
   });
 });
 
+describe('one row by its id', () => {
+  test('carries its key and its registry’s publisher, and says whether it is downloaded', () => {
+    const store = storeAt();
+    fill(store, PUBLIC, [row('pdf', { summary: 's', version: '2' })]);
+    fill(store, { ...MINE, publisher: 'me' }, [row('notes')]);
+    store.setInstalled([{ match: 'public:pdf', version: '1' }]);
+    const [pdf, notes] = ask(store).hits;
+    expect(store.row(pdf?.id as string)).toEqual({
+      key: 'pdf',
+      hit: {
+        id: pdf?.id as string,
+        kind: 'mcp',
+        name: 'pdf',
+        summary: 's',
+        version: '2',
+        screens: false,
+        list: { id: PUBLIC.id, name: PUBLIC.name, type: 'public' },
+        installed: true,
+        installedVersion: '1',
+      },
+    });
+    expect(store.row(notes?.id as string)).toMatchObject({ publisher: 'me', hit: { installed: false } });
+    store.retain([MINE.id]);
+    expect(store.row(pdf?.id as string)).toBeUndefined();
+  });
+});
+
 describe('a list being read again', () => {
   test('keeps answering from the old copy until the new one is whole', () => {
     const store = storeAt();
@@ -173,6 +200,18 @@ describe('a list being read again', () => {
     expect(names(store)).toEqual(['newest']);
   });
 
+  test('never shows rows left by a failed read, or by a list that went away, in a later copy', () => {
+    const store = storeAt();
+    fill(store, PUBLIC, [row('old')]);
+    store.add(PUBLIC.id, store.begin(PUBLIC), [row('half-read')]);
+    store.fail(PUBLIC.id, 'The list could not be read.');
+    fill(store, PUBLIC, [row('whole')]);
+    expect(names(store)).toEqual(['whole']);
+    store.retain([]);
+    fill(store, PUBLIC, [row('back')]);
+    expect(names(store)).toEqual(['back']);
+  });
+
   test('says a list never read is still being read, and drops a list that is gone', () => {
     const store = storeAt();
     store.begin(MINE);
@@ -199,7 +238,7 @@ describe('a list being read again', () => {
     expect(store.sweep()).toBe(false);
     const db = handleAt(join(home, 'find-index.sqlite'));
     expect(db.query('SELECT (SELECT count(*) FROM items) AS items, (SELECT count(*) FROM lists) AS lists')).toEqual([
-      { items: 0, lists: 0 },
+      { items: 0, lists: 1 },
     ]);
   });
 });

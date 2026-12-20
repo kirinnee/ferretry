@@ -59,6 +59,7 @@ describe('one entry from a list', () => {
       { kind: 'mcp', name: 'n' },
       { key: '', kind: 'mcp', name: 'n' },
       { key: 'k'.repeat(513), kind: 'mcp', name: 'n' },
+      { key: 'two\nlines', kind: 'mcp', name: 'n' },
       { key: 'k', kind: 'artifact', name: 'n' },
       { key: 'k', kind: 'mcp', name: '\u200B' },
     ])
@@ -82,6 +83,17 @@ describe('reading a list', () => {
       list: { ...PUBLIC, state: 'ready', readAt: '2026-12-19T20:00:00.000Z' },
     });
     expect(timers.pending()).toBe(0);
+  });
+
+  test('keeps who signed a registry’s list', async () => {
+    const { ports } = rig();
+    await readFindList(
+      { ...listOf(async () => ({ entries: [entry('a')] })), type: 'joined', publisher: 'them' },
+      ports,
+    );
+    const found = await ports.index.search({ q: '', installedOnly: false, includeYours: true, limit: 1 });
+    if (found.stale) throw new Error('stale');
+    expect((await ports.index.row(found.hits[0]?.id as string))?.publisher).toBe('them');
   });
 
   test('names a list with no readable name by its id', async () => {
