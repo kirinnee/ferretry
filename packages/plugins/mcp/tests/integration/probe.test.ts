@@ -449,6 +449,32 @@ it('stops a screen read at its raw byte budget before accumulating an unbounded 
   should(failure.message).match(/byte limit/u);
 });
 
+it('counts bounded whitespace lines against the total stdio screen-read byte budget', async () => {
+  const file = await script(`process.stdout.write((' '.repeat(64*1024)+'\\n').repeat(273)); process.stdin.resume();`);
+  const failure = await failureOf(
+    probe.probe(
+      { transport: 'stdio', command: process.execPath, args: [file], env: {}, purpose: 'screens' },
+      deadline(20_000),
+    ),
+  );
+  should(failure.kind).equal('protocol');
+  should(failure.message).equal('The screen review response exceeded its byte limit.');
+});
+
+it('counts bounded empty SSE events against the total screen-read byte budget', async () => {
+  const origin = serve(
+    () =>
+      new Response(`${' '.repeat(64 * 1024)}\n\n`.repeat(273), {
+        headers: { 'content-type': 'text/event-stream' },
+      }),
+  );
+  const failure = await failureOf(
+    probe.probe({ transport: 'sse', url: `${origin}/sse`, headers: {}, purpose: 'screens' }, deadline(20_000)),
+  );
+  should(failure.kind).equal('protocol');
+  should(failure.message).equal('The screen review response exceeded its byte limit.');
+});
+
 it('refuses a server offering 100,000 notices before retaining an unbounded review queue', async () => {
   const server = Bun.serve({
     hostname: '127.0.0.1',

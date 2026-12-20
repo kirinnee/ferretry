@@ -342,9 +342,11 @@ for (const change of ['off', 'removed pin'] as const)
       await show(page, { screensOn: true });
       await page.locator('.kt-chrome > button').first().click();
       const frame = await ready(page);
+      const detached = page.waitForEvent('framedetached', candidate => candidate === frame);
       await page.evaluate(value => window.__mount.changeScreens(value !== 'off', value === 'removed pin'), change);
       if (change === 'removed pin') await page.locator('[data-mcp-screen-review-link]').waitFor();
       else await page.waitForFunction(() => document.querySelector('iframe') === null);
+      await detached;
       expect(await page.locator('iframe').count()).toBe(0);
       expect(frame.isDetached()).toBe(true);
       expect(await page.locator('body').textContent()).toContain('The chart has three bars.');
@@ -383,7 +385,9 @@ test('a new approval reloads only this screen under its new revision', async () 
     await show(page, { screensOn: true });
     const previous = await ready(page);
     await previous.locator('#draft').fill('Old approval form');
+    const detached = page.waitForEvent('framedetached', candidate => candidate === previous);
     await page.evaluate(() => window.__mount.changeScreens(true));
+    await detached;
     await page.waitForFunction(
       () => window.__mount.calls.filter(call => call.key === 'GET /v1/ferrets/:ferretId/apps/:sha256').length === 2,
     );
