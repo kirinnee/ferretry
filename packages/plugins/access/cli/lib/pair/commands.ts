@@ -38,6 +38,7 @@ export const PAIR_OPTIONS_HELP: readonly (readonly [string, string])[] = [
   ['--large', 'draw the QR at full size, for a camera that will not focus on the compact one'],
   ['--no-wait', 'print the code and exit instead of staying to report the scan'],
   ['--limited', 'give the new device read-and-chat only, instead of full access behind its unlock'],
+  ['--host', 'pair a Tail host on another machine (it may link and nothing else) with a code to type there'],
   ['--phone', 'the device is a phone: it is asked for no machine unlock, its own screen lock is the check'],
   ['--laptop', 'the device is a laptop: it unlocks with a passkey first (the default)'],
   ['--worker', 'register a worker machine — refused here: it is done from the app, with your passkey'],
@@ -51,7 +52,7 @@ export const PAIR_OPTIONS_HELP: readonly (readonly [string, string])[] = [
 const PAIR_SHAPE: VerbShape = {
   command: 'pair',
   args: [],
-  switches: ['large', 'no-wait', 'limited', 'open', 'phone', 'laptop', 'worker'],
+  switches: ['large', 'no-wait', 'limited', 'open', 'host', 'phone', 'laptop', 'worker'],
 };
 
 /** The flags as `PairController` reads them: `wait` is `false` only for `--no-wait`. */
@@ -61,10 +62,11 @@ function pairOptions(switches: Readonly<Record<string, boolean>>): PairOptions {
     large?: boolean;
     open?: boolean;
     limited?: boolean;
+    host?: boolean;
     worker?: boolean;
     form?: DeviceForm;
   } = {};
-  for (const name of ['wait', 'large', 'open', 'limited', 'worker'] as const) {
+  for (const name of ['wait', 'large', 'open', 'limited', 'host', 'worker'] as const) {
     const value = switches[name];
     if (value !== undefined) options[name] = value;
   }
@@ -81,6 +83,13 @@ export function pairVerb(controller: () => PairController, io: Pick<TerminalIo, 
   return verbHandler(io, exit, PAIR_SHAPE, async ({ switches }) => {
     if (switches.phone === true && switches.laptop === true) {
       io.err('--phone and --laptop name different devices: pick one.\n');
+      exit.setExitCode(1);
+      return;
+    }
+    // A host code pairs a Tail host, which is not a device: it has no form and no unlock, so there is nothing for
+    // --phone or --laptop to say. (With --worker, the worker wins and the daemon refuses the form beside it.)
+    if (switches.host === true && switches.worker !== true && (switches.phone === true || switches.laptop === true)) {
+      io.err('--host pairs a Tail host, which is not a device: --phone and --laptop do not apply to it.\n');
       exit.setExitCode(1);
       return;
     }

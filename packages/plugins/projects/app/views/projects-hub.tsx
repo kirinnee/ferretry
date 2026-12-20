@@ -242,21 +242,12 @@ export function ProjectsHub({
     client,
     rows.filter(row => row.here).map(row => row.project),
   );
-  // Any machine's pin pins the grouped row; its board and main link still open their own machine.
-  const keysOf = (row: ListedProject): readonly string[] =>
-    row.group === undefined
-      ? [pinKey(daemon ?? '', row.project.id)]
-      : row.group.chips.map(chip => pinKey(chip.daemon, chip.project.id));
-  const pinPlace = (row: ListedProject): number => pins?.keys.findIndex(key => keysOf(row).includes(key)) ?? -1;
-  const toggleRow = (row: ListedProject): void => {
-    if (pins === undefined) return;
-    const pinned = pins.keys.filter(key => keysOf(row).includes(key));
-    if (pinned.length > 0) {
-      for (const key of pinned) pins.toggle(key);
-    } else {
-      pins.toggle(pinKey(row.group?.primary.daemon ?? daemon ?? '', row.project.id));
-    }
-  };
+  // A row's pin is the one key the switch sheet and the phone shortcuts read: the machine the row opens (this one's copy when it
+  // has one), never "any chip's". So a pin reads the same on the hub, the sheet and the shortcuts, and pinning adds one entry.
+  const keyOf = (row: ListedProject): string =>
+    pinKey(row.group?.primary.daemon ?? daemon ?? '', row.group?.primary.project.id ?? row.project.id);
+  const pinPlace = (row: ListedProject): number => pins?.keys.indexOf(keyOf(row)) ?? -1;
+  const toggleRow = (row: ListedProject): void => pins?.toggle(keyOf(row));
   const listed = pinnedFirst(inView(rows, showing), pinPlace);
   const loading = slice.status === 'idle' || slice.status === 'loading';
 

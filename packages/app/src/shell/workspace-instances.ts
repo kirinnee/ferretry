@@ -1,14 +1,28 @@
+import type { PanelInstanceState } from '@ferretry/kernel/manifest';
+
 /** One store belongs to one mounted ferret workspace, never to the module. */
 export interface WorkspaceInstance {
   readonly key: string;
   readonly panel: string;
   readonly label: string;
+  /** Who opened it, by name. */
+  readonly opener?: string;
+  /** Default `running`. */
+  readonly state?: PanelInstanceState;
+  /** A ferret or a job is using it. */
+  readonly inUse?: boolean;
 }
 export interface InstanceActions {
   select(): void;
-  /** Rejecting, or resolving `false` (the person declined), keeps the tab open. T3/T5 insert their close policy here. */
+  /** Rejecting, or resolving `false` (the person declined), keeps the tab open. The plugin's close owns the ask (T3/T5). */
   close(): unknown;
 }
+const sameTab = (a: WorkspaceInstance, b: WorkspaceInstance): boolean =>
+  a.label === b.label &&
+  a.panel === b.panel &&
+  a.opener === b.opener &&
+  (a.state ?? 'running') === (b.state ?? 'running') &&
+  (a.inUse ?? false) === (b.inUse ?? false);
 export class WorkspaceInstances {
   /** Panel snapshots live with this ferret and are released with its workspace. */
   readonly remembered = new Map<string, unknown>();
@@ -18,6 +32,8 @@ export class WorkspaceInstances {
   #active = '';
   #request = 0;
   #handled = new Map<string, number>();
+  /** Closes in flight: a second press (grid and row, or a double tap) joins the first, so the plugin closes once. */
+  #closing = new Map<string, Promise<void>>();
   nextRequest(): number {
     return ++this.#request;
   }
@@ -40,7 +56,7 @@ export class WorkspaceInstances {
   open(tab: WorkspaceInstance, actions?: InstanceActions): void {
     if (actions !== undefined) this.#actions.set(tab.key, actions);
     const previous = this.#tabs.find(candidate => candidate.key === tab.key);
-    if (previous?.label === tab.label && previous.panel === tab.panel) return;
+    if (previous !== undefined && sameTab(previous, tab)) return;
     this.#tabs =
       previous === undefined ? [...this.#tabs, tab] : this.#tabs.map(item => (item.key === tab.key ? tab : item));
     this.#emit();
@@ -58,8 +74,16 @@ export class WorkspaceInstances {
     if (this.#active === key) this.select(this.#tabs[Math.min(index, this.#tabs.length - 1)]?.key ?? '');
     else this.#emit();
   }
-  async close(key: string): Promise<void> {
-    if ((await this.#actions.get(key)?.close()) === false) return;
-    this.remove(key);
+  close(key: string): Promise<void> {
+    const running = this.#closing.get(key);
+    if (running !== undefined) return running;
+    const run = (async (): Promise<void> => {
+      if ((await this.#actions.get(key)?.close()) === false) return;
+      this.remove(key);
+    })().finally(() => {
+      this.#closing.delete(key);
+    });
+    this.#closing.set(key, run);
+    return run;
   }
 }

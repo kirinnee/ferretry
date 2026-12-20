@@ -49,8 +49,12 @@ function viewOf(value: unknown): { kind: BinKind; bytes: Uint8Array } | undefine
   return undefined;
 }
 
-/** One message as a frame. Throws {@link FrameError} when it would be over {@link MAX_FRAME_BYTES}. */
-export function encodeFrame(message: unknown): Uint8Array {
+/**
+ * One message as the pieces of a frame, in order: a small head (magic, length, header) and then the binary parts AS THEY ARE (views,
+ * not copies). Written one after another they are byte for byte {@link encodeFrame}'s frame, without a second copy of a large payload.
+ * Throws {@link FrameError} when it would be over {@link MAX_FRAME_BYTES}.
+ */
+export function encodeFrameParts(message: unknown): Uint8Array[] {
   const parts: Uint8Array[] = [];
   let offset = 0;
   const header = new TextEncoder().encode(
@@ -65,13 +69,21 @@ export function encodeFrame(message: unknown): Uint8Array {
   );
   const payload = 4 + header.byteLength + offset;
   if (payload > MAX_FRAME_BYTES) throw new FrameError('That is more than one message to the speech host may carry.');
-  const out = new Uint8Array(PREFIX + payload);
-  const view = new DataView(out.buffer);
-  out.set(MAGIC, 0);
+  const head = new Uint8Array(PREFIX + 4 + header.byteLength);
+  const view = new DataView(head.buffer);
+  head.set(MAGIC, 0);
   view.setUint32(MAGIC.length, payload);
   view.setUint32(PREFIX, header.byteLength);
-  out.set(header, PREFIX + 4);
-  let at = PREFIX + 4 + header.byteLength;
+  head.set(header, PREFIX + 4);
+  return [head, ...parts];
+}
+
+/** One message as a frame. Throws {@link FrameError} when it would be over {@link MAX_FRAME_BYTES}. */
+export function encodeFrame(message: unknown): Uint8Array {
+  const [head, ...parts] = encodeFrameParts(message) as [Uint8Array, ...Uint8Array[]];
+  const out = new Uint8Array(parts.reduce((sum, part) => sum + part.byteLength, head.byteLength));
+  out.set(head, 0);
+  let at = head.byteLength;
   for (const part of parts) {
     out.set(part, at);
     at += part.byteLength;

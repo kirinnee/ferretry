@@ -17,6 +17,7 @@ import { RoundsService } from './lib/rounds-service.ts';
 import { LoopsStore } from './lib/store.ts';
 import { loopRoutes } from './routes.ts';
 import { buildRounds } from './lib/rounds/wiring.ts';
+import { roundRolesSource } from './lib/rounds/round-roles-source.ts';
 import { roundRoutes } from './routes-rounds.ts';
 import { roundRunRoutes } from './routes-round-runs.ts';
 import { watchRoutes } from './routes-watch.ts';
@@ -109,6 +110,7 @@ export const loopsDaemon = (openDb: (kernel: KernelPorts) => Promise<WorkerDb>) 
         conversation: () => uses.conversation.current(),
         placement: () => uses.placement.current(),
         decisions: () => uses.decisions.current(),
+        board: () => uses.board.current(),
       });
 
       const api = createLoopsApi(service, store, nowMs);
@@ -125,6 +127,7 @@ export const loopsDaemon = (openDb: (kernel: KernelPorts) => Promise<WorkerDb>) 
           ...watchRoutes(watches.service),
         },
         provides: { loops: api },
+        hooks: { 'board.round-roles': () => [{ id: 'loops', item: roundRolesSource(rounds) }] },
         beforeListen: async () => {
           await opening;
           await reconciler.all();

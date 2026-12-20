@@ -102,9 +102,11 @@ describe('the authority matrix', () => {
   it.each<{ operation: BoardOperation; expected: BoardStanding[] }>([
     { operation: 'move', expected: ['owner-human', 'owner', 'ancestor', 'assignee'] },
     { operation: 'note', expected: ['owner-human', 'owner', 'ancestor', 'assignee', 'daemon'] },
-    { operation: 'block', expected: ['owner-human', 'owner', 'ancestor', 'assignee'] },
+    { operation: 'block', expected: ['owner-human', 'owner', 'ancestor', 'assignee', 'daemon'] },
+    { operation: 'unblock', expected: ['owner-human', 'owner', 'ancestor', 'assignee', 'daemon'] },
     { operation: 'file', expected: ['owner-human', 'owner', 'ancestor', 'assignee'] },
-    { operation: 'depend', expected: ['owner-human', 'owner', 'ancestor', 'assignee'] },
+    { operation: 'depend', expected: ['owner-human', 'owner', 'ancestor', 'assignee', 'daemon'] },
+    { operation: 'undepend', expected: ['owner-human', 'owner', 'ancestor', 'assignee'] },
     { operation: 'link', expected: ['owner-human', 'owner', 'ancestor', 'assignee', 'daemon'] },
     { operation: 'refile', expected: ['owner-human', 'owner', 'ancestor', 'assignee', 'daemon'] },
     { operation: 'drop', expected: ['owner-human', 'owner', 'ancestor'] },

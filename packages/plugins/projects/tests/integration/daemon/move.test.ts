@@ -52,8 +52,10 @@ describe('POST /v1/projects/:id/move', () => {
 
   test('Ferretry’s own worktree records follow the folder, and a failure there never undoes the move', async () => {
     const asked: string[][] = [];
-    const { register, move, listed } = await start(async (from, to) => void asked.push([from, to]));
+    const { register, move, listed, machine } = await start(async (from, to) => void asked.push([from, to]));
     const old = await register(`${HOME}/work/old`, 'Old');
+    // The old folder is gone (it was carried to the new place), so its records follow it.
+    machine.directories.delete(`${HOME}/work/old`);
     expect((await move(old.id, { folder: `${HOME}/work/new`, confirmDifferent: true })).status).toBe(200);
     expect(asked).toEqual([[`${HOME}/work/old`, `${HOME}/work/new`]]);
 
@@ -62,6 +64,14 @@ describe('POST /v1/projects/:id/move', () => {
     expect((await failing.move(other.id, { folder: `${HOME}/work/new`, confirmDifferent: true })).status).toBe(200);
     expect((await failing.listed())[0]?.path).toBe(`${HOME}/work/new`);
     expect((await listed())[0]?.path).toBe(`${HOME}/work/new`);
+  });
+
+  test('a move confirmed as a DIFFERENT repository leaves the worktree records on the old folder while it is still there', async () => {
+    const asked: string[][] = [];
+    const { register, move } = await start(async (from, to) => void asked.push([from, to]));
+    const old = await register(`${HOME}/work/old`, 'Old');
+    expect((await move(old.id, { folder: `${HOME}/work/new`, confirmDifferent: true })).status).toBe(200);
+    expect(asked).toEqual([]);
   });
 
   test('a refusal names the project involved and moves nothing', async () => {

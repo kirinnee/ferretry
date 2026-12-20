@@ -77,6 +77,7 @@ import { KernelSweepMemory } from './adapters/store/sweep-memory.ts';
 import {
   actorOf,
   BoardService,
+  type BoardCaller,
   BoardSweep,
   requireValidTask,
   TaskAskLinks,
@@ -101,6 +102,7 @@ import {
   BoardIndex,
   isOpenOnBoard,
   taskCategory,
+  storedCategory,
   stillBuilding,
   ownerDelegation,
   BoardGateCheck,
@@ -113,6 +115,8 @@ import {
 import type { ArchivedBoards } from './lib/board/archived.ts';
 import { prOf } from './lib/board/task-pr.ts';
 import { writeStamp } from './lib/board/working-index.ts';
+import { ProveService } from './lib/work/prove-service.ts';
+import { StackKeeper } from './lib/work/index.ts';
 import { WorkService } from './lib/work/stage-service.ts';
 import { githubWatchJob, type GithubWatch } from './lib/github/index.ts';
 import {
@@ -150,13 +154,18 @@ export interface BoardWiringNeeds {
   readonly product: string;
   readonly version: string;
   readonly defs: BoardDefs;
+  /** Told after every board write that published `board.changed`: the planner is kicked to look again. */
+  readonly onChanged?: () => void;
 }
 
 /** Everything the plugin assembles, so `index.ts` stays a table of what is provided. */
 export interface BoardWorld {
   readonly service: BoardService;
+  readonly store: import('./lib/board/index.ts').BoardStore;
   /** Triage and stage moves of a Work task. */
   readonly work: WorkService;
+  /** What the end of a watch window does to a task (E14). */
+  readonly prove: ProveService;
   /** The board's Find (pages, deltas, history) and its counts: what the app paints from. */
   readonly find: FindReader;
   readonly counts: CountsReader;
@@ -287,11 +296,9 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     diagnostics,
     machineId,
     now: clock.now,
-    // The lane's category is stored with the card so a lane page reads it from an index (B4 re-reads it on a lane edit).
-    categoryOf: async task => {
-      const laneSet = await lanes.laneSet(task.projectId);
-      return laneSet === null ? undefined : taskCategory(task, new Map([[task.projectId, laneSet]]));
-    },
+    // The lane's category is stored with the card so a lane page reads it from an index (B4 re-reads it on a lane edit). A Work
+    // card's comes from its stage alone: a damaged lane file never stops a write to one (a deadline fail among them).
+    categoryOf: async task => await storedCategory(task, async project => await lanes.laneSet(project)),
   });
   const proposer = new InferredLaneProposer(lanes, gitFacts);
   const adoption = new ProjectAdoption({
@@ -349,6 +356,8 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   };
   // gates are told after every committed write of a task; bound late for the same reason as the lanes.
   let gateItems: GateItems | undefined;
+  // the stack keeper writes through the service, so the service reaches it late (the merge gate asks it before it answers).
+  let stackKeeper: StackKeeper | undefined;
   const askLinks = new TaskAskLinks(new AsksTaskAskReader(obligations, asks), diagnostics);
   const activity = new LivenessActivityDeriver({ sessions: liveness, clock });
   const names = new FerretsNames(ferrets);
@@ -368,6 +377,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
         // The job is started first: a publication that fails must not leave a written task unindexed.
         indexed();
         kernel.events.publish(BoardChanged, event);
+        needs.onChanged?.();
       },
     },
     clock,
@@ -384,24 +394,25 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     moving: needs.moving,
     moved: needs.moved,
     archived,
+    stack: { reconcile: async (id, index) => await stackKeeper?.reconcile(id, index) },
   });
   board = service;
   // Work (E2): triage and stage moves, over the same ports and the board service's own task write.
-  const work = new WorkService(
-    {
-      store,
-      lanes,
-      clock,
-      names,
-      machineId,
-      helpers,
-      serial,
-      archived,
-      valid: requireValidTask,
-      actorOf: caller => actorOf(caller, names),
-    },
-    service,
-  );
+  const workPorts = {
+    store,
+    lanes,
+    clock,
+    names,
+    machineId,
+    helpers,
+    serial,
+    archived,
+    valid: requireValidTask,
+    actorOf: (caller: BoardCaller) => actorOf(caller, names),
+  };
+  const work = new WorkService(workPorts, service);
+  // E14: what a watch window's end does to a task (the loops plugin tells it through the board port).
+  const prove = new ProveService(workPorts, service);
 
   // ── gates: the card's entry into a gate lane is an obligation Asks shows; answering it moves the task ─────────
   const gateTask = async (stored: Task, view?: TaskView): Promise<GateTask> => {
@@ -473,9 +484,17 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   gateItems = gates;
 
   // ── starting a ferret on a task ───────────────────────────────────────────────────────────────────────────────
+  const stack = new StackKeeper({
+    store,
+    machineId: () => machineId() ?? '',
+    act: async (id, request, requestId) => await service.act(id, request, { kind: 'daemon' }, undefined, requestId),
+    diagnostics,
+  });
+  stackKeeper = stack;
   const startResults = new Map<string, import('../contract/index.ts').TaskStartResponse>();
   const startPorts: StartOnTaskPorts = {
     card: async id => await service.card(id),
+    mergeTargetOf: async id => await stack.mergeTarget(id),
     folderOf: async task => {
       const project = ProjectIdSchema.safeParse(task.projectId);
       return project.success ? (await needs.projects()?.find(project.data))?.path : undefined;
@@ -599,6 +618,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     board: service,
     sessions: liveness,
     guard: liveness,
+    stack,
     memory: sweepMemory,
     nudges: {
       send: async (ferret, message) => {
@@ -840,7 +860,9 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
 
   return {
     service,
+    store,
     work,
+    prove,
     find,
     counts,
     kickSearchIndex: indexed,
