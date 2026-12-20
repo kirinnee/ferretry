@@ -1115,15 +1115,35 @@ machine holds. The tap is the permission, as for a password; what follows is whe
 - **Never returned.** The code is made inside the vault (`fill(account, 'totp', now, { factor })`) and handed only to
   the write. `input.delivered` records `source: saved`, the account and the key's id (`factor`); no result, wait,
   journal event, agenda item, push or log line has a field that could hold the code.
-- **Checked by use.** After a submitted code Ferretry made, the observer looks on its own (`LoginObserver.codeTyped`):
-  a page that loads a new document within 10 s, or a terminal whose cursor line at 10 s is not the same prompt
-  again, went through; a page that stayed, or the same prompt again, did not. Either is kept on the key
-  (`verified`, "working" / "didn't work"); it orders the buttons and grants nothing. Nothing is kept when the
-  daemon cannot tell, or when the ferret acted on that kind of surface after the write (or ever ran a page script).
-- **Didn't go through: the input opens again.** The same request goes back to `pending` on a NEW input that starts
-  "The saved key's code didn't go through: type the code.", with the same title. The ferret is told the new input's
-  id, and `input_wait` on the old id still answers. Only for an input that is all codes, while nothing else waits on
-  that target and the target is still there; otherwise the ferret is told to read the target and raise again.
+- **Checked by use.** After ANY submitted code (one Ferretry made, or one the owner typed into an input that is all
+  codes), the observer looks on its own (`LoginObserver.codeTyped`): a page that loads a new document within 10 s, or a
+  terminal whose cursor line at 10 s is not the same prompt again, went through; a page that stayed, or the same prompt
+  again, did not. For a code Ferretry made it is kept on the key (`verified`, "working" / "didn't work"); it orders the
+  buttons and grants nothing. Nothing is kept when the daemon cannot tell, or when the ferret acted on that kind of
+  surface after the write (or ever ran a page script).
+- **A code the site rejects is never sent again (W1-18).** The old request stays `delivered`: it never types a second
+  time, and a repeat of its `deliveryId` answers the first outcome. The value is NOT unmasked: whatever was masked from
+  the ferret's reads stays masked for its normal window, because the page or the terminal may still show the code and a
+  "rejected" verdict is only a guess (an accepted code on a page that loads no new document reads as rejected). The owner
+  is asked for ONE fresh code on a NEW request (a new id, a new input) that starts "The last code was not accepted: send
+  a new one.", with the same title. The ferret is told the new input's id in a message of its own (a send id apart from
+  the one told when the old input ended, so neither is dropped as a repeat). Only for an input that is all codes, while
+  nothing else waits on that target and the target is still there; otherwise the ferret is told to read the target and
+  raise again. **The third rejection for one PLACE inside ten minutes asks for nothing.** The place is what the daemon
+  saw (a page's host, a terminal's `program@host`; a terminal with no proved program counts as
+  `unproved-terminal@<this machine>`, never the name the ferret gave it), and codes Ferretry made and codes the owner
+  typed count together. The owner is handed the page on the agenda ("Ferretry stopped asking for codes for <place> after
+  3 rejected codes in 10 minutes. Take the page to finish signing in."), the ferret is told to raise no more, and a new
+  code request for that place is refused with that sentence (no input is raised) until the ten minutes since its first
+  counted rejection have passed. The count holds times only, in memory (a daemon restart clears it). Not yet: the stop's
+  picture for the owner (W1-17), and reading an error message on the page (only "the page stayed" is seen). **Declared
+  limit:** a single-page sign-in that accepts a code without loading a new document within 10 s reads as "not
+  accepted": it raises one spurious fresh input and counts toward the stop. **While a place is stopped, EVERY raise at it
+  is refused** with the stop sentence, whatever sensitivity the ferret names (a code box it calls a `secret`, or a `code`
+  whose prompt says "password", is the same place), and the refusal comes straight after the look at the target: no
+  projection, no picture, no input raised. A raise at a different place still works. **Declared limit:** the place is the exact
+  host (a page) or `program@argv-host` (a terminal), so `www.example.com` and `example.com`, or `ssh alias` and
+  `ssh user@ip`, count and stop separately for the same account.
 - **Use it now.** A seed saved with a passkey from an open code input (the stage's `request`, from a paired device)
   types the new key's first code into that input at once, through the same deliver and every check above, as that
   device, against the input as it was when the seed was staged (an input redrawn since types nothing, as a tap on it

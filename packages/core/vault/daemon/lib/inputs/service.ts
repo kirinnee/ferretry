@@ -70,6 +70,7 @@ import { type GrantMatch, type GrantSighting, matchSignInGrant, type SignInGrant
 import type { ScriptedOriginsView, SignInGrantSource } from './borrowed-grants.ts';
 import { GRANT_MISS_CONTEXT_LINE, grantStops, mergeScriptedOrigins, scriptedSince } from './borrowed-grants.ts';
 import { digestFacts } from './digest.ts';
+import { CODE_REJECTION_LIMIT, CodeRejections } from './code-rejections.ts';
 import type { EphemeralValues } from './ephemeral-values.ts';
 import { InputRequestError } from './errors.ts';
 import { barredFromLoginPassword, FIELD_LABELS, pickedOnPage } from './field-kinds.ts';
@@ -102,6 +103,7 @@ import {
   type SavedListing,
   savedForFields,
   signInOfAt,
+  shortHost,
   someoneElse,
   targetMatchKey,
 } from './saved-logins.ts';
@@ -192,13 +194,8 @@ interface Held {
    * ({@link InputRequestService.pageMovedBy}): the site's own redraw or redirect, or a ferret. Once `ferret`, always.
    */
   movedBy?: PageMovedBy;
-  /** The card's title as raised, so a card opened again for a code that did not go through reads the same. */
+  /** The card's title as raised, so a fresh card for a code the site did not accept reads the same. */
   readonly title?: string;
-  /**
-   * The cards this request was shown on before its current one: a code Ferretry made that did not go through opens the
-   * request again on a new card ({@link InputRequestService.reopen}), and the ferret may still wait on the old id.
-   */
-  readonly formerCards: AgendaId[];
   /** The target's key for saved logins (`sudo@kirin-box`), from what the DAEMON saw; never from the agent. */
   matchKey?: string;
   /** The browser said this page has no shared profile (secure mode): no saved sign-in is offered, typed by name or filled on it. */
@@ -330,6 +327,8 @@ function groupBySession<T extends { readonly sessionId: string }>(events: readon
 
 export class InputRequestService {
   private readonly held = new Map<string, Held>();
+  /** Codes the sites refused, by the PLACE the daemon saw (saved or typed alike): times only, never a code. */
+  private readonly rejections = new CodeRejections();
   /**
    * What a card being raised is about, by request id, while `agenda.raise` runs: the card's push is made INSIDE that
    * raise (the deadline push, buzz.ts), before the request is held, so `pushSubjectOf` must already know it.
@@ -422,6 +421,12 @@ export class InputRequestService {
           : 'that target cannot take an input request',
       );
     }
+    // A place that took three refused codes in ten minutes is asked for NOTHING until the window ends: every raise at it
+    // is refused, whatever sensitivity the ferret names (a code box it calls a secret is still the same place), before
+    // any picture, projection or card.
+    const matchKey = this.matchKeyOf(seen);
+    const place = this.placeOf(target.kind, matchKey);
+    if (this.rejections.stopped(place, now)) throw new InputRequestError('conflict', codeStopSentence(place, false));
     const shown = await this.project(sessionId, seen.facts);
     const expiresAt = instant(now + (raise.expiresInSeconds ?? INPUT_DEFAULT_EXPIRY_SECONDS) * 1000);
     const requestId = this.deps.ids.requestId();
@@ -442,7 +447,6 @@ export class InputRequestService {
         ? await this.deps.target.shoot?.(sessionId, target, seen.facts).catch(() => undefined)
         : undefined;
     const step = raise.chain === undefined ? undefined : this.stepAfter(sessionId, raise.chain);
-    const matchKey = this.matchKeyOf(seen);
     const title =
       copy === undefined
         ? ((await this.codeTitle(sessionId, fields, matchKey, raise.secretHint, raise.factor)) ?? titleOf(fields))
@@ -562,7 +566,6 @@ export class InputRequestService {
         rebinds: 0,
         binding: bindingOf(seen.facts),
         title,
-        formerCards: [],
         ...(seen.facts.kind === 'page'
           ? { raisedOn: seen.facts.navigationId, raisedActions: actionOriginsOf(seen.facts) }
           : {}),
@@ -1447,14 +1450,15 @@ export class InputRequestService {
   }
 
   /**
-   * CHECKED BY USE: the observer watches whether a submitted code Ferretry made went through, and keeps that on the key
-   * (it orders the buttons; it grants nothing). One that did not opens the request again for a typed code. Total.
+   * CHECKED BY USE: the observer watches whether a submitted code went through. For a code Ferretry made it keeps that on
+   * the key (it orders the buttons; it grants nothing). A code the site did not accept is never sent again: it ends in
+   * {@link rejected}. Total.
    */
   private async checkCode(
     held: Held,
     typed: {
-      readonly account: AccountId;
-      readonly factor: TwoFactorId;
+      readonly account?: AccountId;
+      readonly factor?: TwoFactorId;
       readonly facts: InputTargetFacts;
       readonly deliveredAt: number;
     },
@@ -1465,33 +1469,46 @@ export class InputRequestService {
     try {
       const worked = await check.call(this.deps.observer, {
         sessionId: request.sessionId,
-        account: typed.account,
-        factor: typed.factor,
+        ...(typed.account === undefined || typed.factor === undefined
+          ? {}
+          : { account: typed.account, factor: typed.factor }),
         target: request.target,
         facts: typed.facts,
         surfaces: [...held.names],
         deliveredAt: typed.deliveredAt,
       });
-      if (worked === false) await this.reopen(held);
+      if (worked === false) await this.rejected(held);
     } catch {
       // A check not made is a check not made: the code was typed either way.
     }
   }
 
   /**
-   * A CODE FERRETRY MADE DID NOT GO THROUGH (the page stayed, the same prompt came back): the request is OPEN again, on
-   * a new card that says so, for the owner to type the code. Only a card of one-time codes, only while nothing else
-   * waits on that target and the target is still there; otherwise the ferret is told and nothing is raised.
+   * THE SITE REJECTED A CODE (the page stayed, the same prompt came back). The code is never sent again (nothing types
+   * from what is held; its redaction mask stays for its normal window, since the page or the screen may still show it),
+   * and the owner is asked for a new one on a NEW request (a new id, a new card that says the last code was not
+   * accepted). The third rejection for one PLACE (the daemon-seen host or program@host, saved and typed codes alike)
+   * inside ten minutes asks for nothing: the account would lock, so the owner is handed the page and the ferret is
+   * told to stop, and a new code request for that place is refused until the window ends. Only a card of one-time codes, only while nothing else waits on that target and the target is
+   * still there; otherwise the ferret is told and nothing is raised.
    */
-  private async reopen(held: Held): Promise<void> {
+  private async rejected(held: Held): Promise<void> {
     const { sessionId } = held.request;
     await this.lock.run(sessionId, async () => {
       const { request } = held;
       if (request.state !== 'delivered' || (await this.deps.sessions.ended(sessionId))) return;
       const before = request.agendaItemId;
-      const tell = async (message: string): Promise<void> => await this.deps.notifier.tell(sessionId, before, message);
+      // Each of these is its OWN message: the card was already told of when it was delivered (finish), under the same send id.
+      const tell = async (message: string, followUp: string): Promise<void> =>
+        await this.deps.notifier.tell(sessionId, before, message, followUp);
       const where = `%${toolWord(request.target.kind)}:${request.target.key}`;
-      const cannot = `${before}: the code Ferretry made did not go through on ${where}. Read it, and if it still asks for a code, raise a fresh ${toolWord(request.target.kind)}_request_input.`;
+      const now = this.deps.clock.now();
+      const place = this.placeOf(request.target.kind, held.matchKey);
+      if (this.rejections.record(place, now) === 'stop') {
+        await this.deps.agenda.handOver?.(sessionId, `${request.id}:stopped`, codeStopSentence(place, true));
+        return await tell(`${before}: ${codeStopSentence(place, false)} (${where}).`, 'stopped');
+      }
+      const cannot = `${before}: the code was not accepted on ${where}. Read it, and if it still asks for a code, raise a fresh ${toolWord(request.target.kind)}_request_input.`;
       const busy = [...this.held.values()].some(
         other =>
           other !== held &&
@@ -1500,16 +1517,17 @@ export class InputRequestService {
           other.request.target.kind === request.target.kind &&
           other.request.target.key === request.target.key,
       );
-      if (busy || !request.fields.every(field => fillRoleFor(field.sensitivity) === 'totp')) return await tell(cannot);
+      if (busy || !request.fields.every(field => fillRoleFor(field.sensitivity) === 'totp'))
+        return await tell(cannot, 'rejected');
       const seen = await this.deps.target.observe(sessionId, request.target, request.fields.map(pointerOf));
-      if (!seen.ok) return await tell(cannot);
-      const now = this.deps.clock.now();
+      if (!seen.ok) return await tell(cannot, 'rejected');
       const expiresAt = instant(now + INPUT_DEFAULT_EXPIRY_SECONDS * 1000);
       const names = [...new Set([...held.names, request.target.key, ...(seen.names ?? [])])];
+      const upgraded = new Set(held.upgraded);
       const fields = observedAs(
         request.fields,
         seen.facts,
-        held.upgraded,
+        upgraded,
         request.prompt,
         seen.codeProgram === true,
         this.pageSteered(request.sessionId, seen.facts, request.raisedAt),
@@ -1519,50 +1537,60 @@ export class InputRequestService {
         seen.facts.kind === 'page'
           ? await this.deps.target.shoot?.(sessionId, request.target, seen.facts).catch(() => undefined)
           : undefined;
-      this.raising.set(request.id, { sessionId, subject: 'one-time-code' });
+      const id = this.deps.ids.requestId();
+      this.raising.set(id, { sessionId, subject: 'one-time-code' });
       const card = await this.deps.agenda
         .raise(sessionId, {
-          requestId: request.id,
+          requestId: id,
           title: held.title ?? titleOf(fields),
-          ask: `${CODE_DID_NOT_GO_THROUGH} ${askOf(shown, fields)}`,
+          ask: `${CODE_NOT_ACCEPTED} ${askOf(shown, fields)}`,
           prompt: request.prompt,
           blocking: true,
           expiresAt,
           ...(request.chain === undefined ? {} : { chain: request.chain }),
-          generation: held.formerCards.length + 1,
         })
-        .finally(() => this.raising.delete(request.id));
-      if (!card.ok) return await tell(cannot);
+        .finally(() => this.raising.delete(id));
+      if (!card.ok) return await tell(cannot, 'rejected');
       const { outcome: _outcome, ...rest } = request;
-      held.formerCards.push(before);
-      held.names = names;
-      held.checkFailures = 0;
-      held.rebinds = 0;
-      held.binding = bindingOf(seen.facts);
-      rekey(held, this.matchKeyOf(seen), seen.noSavedSignIns === true);
-      if (seen.facts.kind === 'page') {
-        held.raisedOn = seen.facts.navigationId;
-        held.raisedActions = actionOriginsOf(seen.facts);
-      }
-      if (shot === undefined) delete held.shot;
-      else held.shot = shot;
-      held.request = {
-        ...rest,
-        agendaItemId: card.id,
-        state: 'pending',
-        raisedAt: instant(now),
-        expiresAt,
-        fields,
-        sensitivity: strongestSensitivity(fields),
-        observed: shown,
-        risk: worstRisk(fields.map(field => field.risk)),
-        observedDigest: digestFacts(seen.facts),
-        ...(shot === undefined ? {} : { pictured: true as const }),
+      const matchKey = this.matchKeyOf(seen);
+      const fresh: Held = {
+        request: {
+          ...rest,
+          id,
+          agendaItemId: card.id,
+          state: 'pending',
+          raisedAt: instant(now),
+          expiresAt,
+          fields,
+          sensitivity: strongestSensitivity(fields),
+          observed: shown,
+          risk: worstRisk(fields.map(field => field.risk)),
+          observedDigest: digestFacts(seen.facts),
+          ...(shot === undefined ? {} : { pictured: true as const }),
+        },
+        names,
+        checkFailures: 0,
+        rebinds: 0,
+        binding: bindingOf(seen.facts),
+        ...(held.title === undefined ? {} : { title: held.title }),
+        ...(seen.facts.kind === 'page'
+          ? { raisedOn: seen.facts.navigationId, raisedActions: actionOriginsOf(seen.facts) }
+          : {}),
+        ...(matchKey === undefined ? {} : { matchKey }),
+        ...(seen.noSavedSignIns === true ? { noSavedSignIns: true as const } : {}),
+        ...(held.hint === undefined ? {} : { hint: held.hint }),
+        ...(held.typedUsername === undefined ? {} : { typedUsername: held.typedUsername }),
+        deliveries: new Map(),
+        waiters: new Set(),
+        ...(shot === undefined ? {} : { shot }),
+        upgraded,
       };
-      await this.journalQuietly(held.request, 'requested');
-      await this.record(held.request, 'input.requested', { kind: 'daemon' }, this.auditOf(held.request));
+      this.held.set(id, fresh);
+      await this.journalQuietly(fresh.request, 'requested');
+      await this.record(fresh.request, 'input.requested', { kind: 'daemon' }, this.auditOf(fresh.request));
       await tell(
-        `${before}: the code Ferretry made did not go through on ${where}, so the owner is asked to type it on ${card.id}. Wait on ${card.id}.`,
+        `${before}: the code was not accepted on ${where} and is not sent again, so the owner is asked for a new one on ${card.id}. Wait on ${card.id}.`,
+        `rejected:${card.id}`,
       );
     });
   }
@@ -1702,7 +1730,6 @@ export class InputRequestService {
       names: [target.key],
       checkFailures: 0,
       rebinds: 0,
-      formerCards: [],
       deliveries: new Map(),
       waiters: new Set(),
       upgraded: new Set(),
@@ -1768,7 +1795,6 @@ export class InputRequestService {
       names: [request.target.key],
       checkFailures: 0,
       rebinds: 0,
-      formerCards: [],
       deliveries: new Map(),
       waiters: new Set(),
       upgraded: new Set(),
@@ -1808,12 +1834,20 @@ export class InputRequestService {
       names: [request.target.key],
       checkFailures: 0,
       rebinds: 0,
-      formerCards: [],
       deliveries: new Map(),
       waiters: new Set(),
       upgraded: new Set(),
       ...(event.reason === 'outcome_unknown' ? { reason: event.reason } : {}),
     });
+  }
+
+  /**
+   * WHERE a refused code was typed, as the DAEMON saw it: the page's host or the terminal's `program@host` (the same key
+   * the saved logins use). A target with no proved place (a terminal whose program the daemon could not prove) counts under
+   * this machine's own identity for that kind of surface, never the name the ferret gave it, so a new name starts no new count.
+   */
+  private placeOf(kind: InputTarget['kind'], matchKey: string | undefined): string {
+    return matchKey ?? `unproved-${kind}@${shortHost(this.deps.hostName ?? '') ?? 'this-machine'}`;
   }
 
   private guardRate(sessionId: string, target: InputTarget, now: number): void {
@@ -2129,6 +2163,8 @@ export class InputRequestService {
         observerByOf(by),
       );
       const made = codeFields.length > 0 && factor !== undefined ? factor : undefined;
+      // A code card is one whose every field is a one-time code, made by Ferretry or typed by the owner.
+      const codeCard = request.fields.every(field => fillRoleFor(field.sensitivity) === 'totp');
       await this.finish(held, 'delivered', undefined, by, {
         closeCard: true,
         tellAgent: true,
@@ -2141,11 +2177,10 @@ export class InputRequestService {
           ? { signIn: body.signIn }
           : {}),
       });
-      // Not awaited either: whether a code Ferretry made went through is seen after the submit, by the observer.
-      if (made !== undefined && submitted)
+      // Not awaited either: whether a submitted code went through is seen after the submit, by the observer.
+      if (codeCard && submitted)
         void this.checkCode(held, {
-          account: body.entry as AccountId,
-          factor: made,
+          ...(made === undefined ? {} : { account: body.entry as AccountId, factor: made }),
           facts: seen.facts,
           deliveredAt,
         });
@@ -2858,10 +2893,6 @@ export class InputRequestService {
     for (const held of this.held.values()) {
       if (held.request.sessionId === sessionId && held.request.agendaItemId === id) return held;
     }
-    // A request opened again on a new card is still the one its first card asked about.
-    for (const held of this.held.values()) {
-      if (held.request.sessionId === sessionId && held.formerCards.includes(id)) return held;
-    }
     return undefined;
   }
 
@@ -3317,8 +3348,19 @@ function pageRiskOf(
   return { level: 'green', reason: 'A password field on a secure page, as the browser reported it.' };
 }
 
-/** What a card opened again says first: the code Ferretry made from a saved key did not go through. */
-const CODE_DID_NOT_GO_THROUGH = "The saved key's code didn't go through: type the code.";
+/** What a fresh code request says first: the site did not accept the last code. */
+const CODE_NOT_ACCEPTED = 'The last code was not accepted: send a new one.';
+
+/**
+ * What is said when a third code for one place in ten minutes was refused: nothing more is asked, so the account is not
+ * locked. The owner's line (`forOwner`) says what to do; the ferret's says to raise no more.
+ */
+function codeStopSentence(place: string, forOwner: boolean): string {
+  const said = `Ferretry stopped asking for codes for ${place} after ${String(CODE_REJECTION_LIMIT)} rejected codes in 10 minutes.`;
+  return forOwner
+    ? `${said} Take the page to finish signing in.`
+    : `${said} Do not raise another code request for it; the owner takes the page to finish signing in.`;
+}
 
 /** A title cut to what an agenda card holds, on a word where it can be. */
 function clipped(title: string): string {

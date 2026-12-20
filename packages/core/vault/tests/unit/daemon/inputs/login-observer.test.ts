@@ -646,6 +646,14 @@ describe('checked by use: did a code Ferretry made go through?', () => {
     should(w.verdicts).deepEqual([['GITHUB', FACTOR, true]]);
   });
 
+  it('W1-18 should judge a code the owner typed (no account, no key) and keep nothing on any key', async () => {
+    const w = checking({ where: () => ({ navigationId: 'doc-1', host: 'github.com' }) });
+    const { account: _account, factor: _factor, ...typedByOwner } = onPage;
+
+    should(await w.observer.codeTyped(typedByOwner)).be.false();
+    should(w.verdicts).deepEqual([]);
+  });
+
   it('should call a page that stayed for the whole window a code that did not', async () => {
     const w = checking({ where: () => ({ navigationId: 'doc-1', host: 'github.com' }) });
     should(await w.observer.codeTyped(onPage)).be.false();
