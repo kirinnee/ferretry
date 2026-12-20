@@ -48,6 +48,7 @@ import {
   X25519_PUBLIC_KEY_BYTES,
 } from '@ferretry/std/sealing';
 import { UnknownSecretError } from './types.ts';
+import { lookupFor } from './resolve.ts';
 import type { SecretDirectory, SecretVault } from './vault.ts';
 import {
   type CloneableSecretName,
@@ -350,7 +351,8 @@ export class SecretExportService {
     if (offer.daemonId === identity.daemonId)
       throw new SecretCloneError('same_machine', 'a machine cannot copy secrets to itself');
     const offerKey = await this.#verifiedOfferKey(offer);
-    const values = await this.deps.vault.values();
+    // The machine's secrets only: a project's or a ferret's value is never one that is copied to another machine.
+    const values = lookupFor(await this.deps.vault.values(), {});
     const missing = names.filter(name => !values.has(name));
     if (missing.length > 0) throw new UnknownSecretError(missing);
     const ephemeral = await this.deps.crypto.generateEphemeralKeyPair();

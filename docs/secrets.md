@@ -38,6 +38,65 @@ fy secret rm ANTHROPIC_API_KEY
 The same store is managed from the PWA under **Settings → this daemon → Secrets**: create, replace,
 delete, and see _that_ a secret exists with its name and when it last changed.
 
+## Scopes: machine, project, ferret
+
+A secret applies at one of three scopes, and **the narrower one wins**: ferret, then project, then machine. The same name
+in two scopes is two secrets; the Secrets screen says "Project value hides the machine value" on the row that stands in
+front of another.
+
+```bash
+printf %s "$KEY" | fy secret set STRIPE_KEY --project <project-id>   # ferrets started in that project
+printf %s "$KEY" | fy secret set STAGING_KEY --ferret <ferret-id>     # that one ferret; it ends with the ferret
+fy secret keep STAGING_KEY --ferret <ferret-id>                       # …unless you keep it
+fy secret rm STRIPE_KEY --project <project-id>
+```
+
+- **One store, one resolver.** A project's or a ferret's value rests in the SAME sealed document under a scoped key
+  (`project:<id>:NAME`, `ferret:<id>:NAME`); a machine name is `^[A-Z][A-Z0-9_]*$`, so a scoped key can never be taken for one,
+  and no plugin's `names()`, `has()` or minted-secret pattern reaches a scoped key (a name with a colon is never a machine
+  name). Every lookup by name — a `use` child's environment, the `${secret:NAME}` expansion of a ferret's launch
+  environment, the kernel's own-secret resolver and the outbound send — is `resolveSecret` (`core/vault/daemon/lib/secrets/resolve.ts`),
+  and a grep test (`scopes.test.ts`) fails when a path reads the vault without it.
+- **Which project: Ferrets' word, fixed at start.** The Vault asks Ferrets through the `secrets.ferret-projects` hook; Ferrets
+  answers from the ferret's record, whose `projectId` is stamped once when the ferret is born from who started it. A
+  sub-ferret answers its ROOT lead's project, never its own folder's: Ferrets walks the parent chain to the root and answers
+  nothing (the machine only) when the helper's own stamp differs from the root's or the chain cannot be read. A later folder
+  change rewrites nothing. A terminal does not yet launch with its ferret named, so a `${secret:NAME}` in a terminal's environment reaches
+  the machine's secrets only (it fails closed; GAP).
+  The caller never supplies its own project. A ferret outside any project (`unfiled`), one Ferrets does not hold (an
+  archived record has left memory), an unreadable answer or no Ferrets at all reaches **the machine's secrets only** —
+  never another project's.
+- **Who may write: the owner.** `POST /v1/secrets` (with a `target`), `DELETE /v1/secrets/:name` (the scoped key) and
+  `POST /v1/secrets/:name/keep` are `secrets.configure` and refuse a ferret at every scope (`ownerOnly`); a ferret can only ask
+  (an input request). A ferret uses a secret by name in its OWN scopes only: its own, its project's and the machine's.
+- **A ferret secret ends with the ferret** — when it ENDS FOR GOOD (the change that says it is `gone`: archived or purged,
+  once), not when it stops: a stopped ferret can resume, and a daemon restart stops every ferret before it revives, so a
+  stop or a restart keeps its secrets. The owner can tap **Keep** to survive even that end (`kept: true` on the entry
+  beside its seal; nothing is opened to keep one, and replacing a kept value keeps it kept).
+  GAP: a ferret secret set for a ferret that has already ended stays until it is deleted; an end the Vault did not see (a
+  daemon down at the time) is not swept until the ferret's next change.
+- **Running programs keep the value they started with**: a child gets its environment once, at exec; a rotation reaches the
+  next program only.
+- **What is masked.** Every scoped value is masked wherever any secret is, as `[redacted:NAME]` (the plain name: a mask never
+  says which project or ferret a value belonged to).
+- **Not scoped (declared).** The machine copy (`Copying secrets to another machine`) and a plugin's `VaultApi.names/has` see
+  the machine's secrets only; `authorizeFetch` and the kernel's resolver serve plugins, not ferrets, so they resolve the
+  machine's. Per-secret hosts and programs (`Per-secret limits`, below) attach to the `Resolution` `resolveSecret` returns for each
+  resolved secret: a use asks the limits of the secret the name RESOLVED to for that caller, never of one it hides.
+- **Plugin ports take plain names only.** A stored key (`project:<id>:NAME`, a name with a colon) is refused before the
+  store is opened or anything is created on every machine-name port: the minted-secret reads (`filedSame`, `mintedValue`,
+  `fetchMinted`), the create-only `putNew` and a core caller's `putNew` (`isPlainName`, the resolver's own check).
+- **The listing shows a ferret only what it reaches.** `GET /v1/secrets` answers a FERRET caller the machine's rows, its
+  own project's (Ferrets' answer, as the resolver asks it) and its own ferret's, with their limits; another project's or
+  another ferret's names and limits are not sent. The owner and devices are shown every scope. The reach is the
+  resolver's own (`reachesScope` over the list `resolveSecret` walks), applied before the "hides" notes and limits are
+  worked out: a ferret with no project, an unfiled one, a malformed project id or a project Ferrets cannot name reaches its
+  own ferret scope and the machine's, in the listing exactly as in a lookup. A stored key is also refused before a limit is
+  read on every by-name door (the kernel resolver's `mayGoTo`, the minted exchange).
+- **Audit.** A value that applied from a narrower scope than the machine is written to the security log by name and scope
+  (`secrets.used` with `detail.scope`; `secrets.changed` for a scoped put and Keep, `detail.action` `put` / `keep`); a scoped
+  delete's subject is the scoped key. Never a value.
+
 ## Why `use` instead of injecting into the agent
 
 The obvious design puts the secret in the agent's own environment. That is honest but weak: a
@@ -1571,6 +1630,19 @@ programs: [curl]
   it runs. The canonical path is what is compared (`curl` matches a proven file named `curl`; `/usr/bin/curl` matches
   that path exactly) and it is that path, not the argv word, which is run. A program that cannot be proven — a
   user-writable file, one in a worktree or `/tmp`, one not found — is refused.
+- **Limits belong to the resolved (scoped) secret.** A name resolves to ONE secret for a caller (ferret, then project, then
+  machine, [Scopes](#scopes-machine-project-ferret)), and that secret's own limits are the ones that hold: a project secret
+  limited to `api.groq.com` refuses any other host for a ferret in that project, while the same-named machine secret it
+  hides keeps its own (or none), and a caller outside the project reaches that one. Every use goes through `resolveSecret`
+  first and the limits check runs on the `Resolution`'s stored key. A machine secret's file is
+  `config/vault-limits/<NAME>.yaml` as before; a project's or a ferret's is `config/vault-limits/project.<id>.<NAME>.yaml` /
+  `ferret.<id>.<NAME>.yaml` (the stored key with colons as dots; an id has none, so the spelling is one-to-one). The
+  limits routes take the stored key as `:name`, as delete does (`PUT /v1/secrets/project:<id>:NAME/limits`), and only the
+  owner writes them; `fy secret limits NAME --project <id> | --ferret <id>` and the Limits button on a scoped row do the same.
+  The listing carries a row per scoped secret, so the screen and `fy secret limits` show the layer ("hides") and the limits
+  together. A refusal names the scope (`NAME (project <id>)`) and the security log's subject is the scoped key. The store is
+  now read (in the daemon, no value leaves it) BEFORE the host check on the outbound path, because the check needs to know
+  which secret the name resolved to; a name that resolves to nothing is `secret_missing`, with no limit to ask.
 - **Where it lives.** `config/vault-limits/<NAME>.yaml`, a config collection beside the store and **never inside the
   sealed vault**: the sealed file's format is unchanged and the limits file holds host and program names only (a raw
   secret in it is refused like in any config file). A broken edit keeps the last good version.
@@ -1612,12 +1684,28 @@ programs: [curl]
   program can send it anywhere".
 - A limits file that cannot be read refuses its secret (fail closed), so a ferret that writes a broken file for a
   secret can stop that secret from being used until the file is fixed. It cannot widen one.
-- **GAP:** a ferret's launch environment and an MCP server's variables (`childEnvironment`) are not program-checked: the
-  program there is the harness the machine launches under the owner's own configuration, not a command an agent named.
-  A secret limited to programs is still handed to such a launch if the owner's configuration names it.
-- **GAP:** a secret's limits file stays when the secret is deleted (a later secret with the same name is then limited
-  the same way: fail-safe, and visible as a file).
-- Out of scope here: a secure copy's key starting with its source host as its only host, and scopes.
+- **A ferret's launch asks the same program limit.** Ferrets tells the Vault the program the launch runs (the harness's
+  binary, `discover()`; `''` when it cannot say) when the launch references any secret, and the Vault asks each secret a
+  reference RESOLVED to for that ferret (its own, its project's or the machine's) as a use does: a secret limited to other
+  programs, or to programs that cannot be proven for this harness's binary, refuses the launch with a plain sentence naming
+  the secret and its limit (never a value). The launch's environment is the machine's own composition, so the use's
+  environment allowlist does not apply to it. **The admission is bound to what runs:** the Vault remembers the stored keys
+  it admitted for the handle, and Ferrets reads the harness's program AGAIN right before the runner is handed the sealed
+  environment (`VaultApi.stillAdmitted`); the same decision is taken for that program, so a program that changed since
+  (a new path, another install, a binary that no longer proves) is refused by name before the handle is opened, and a
+  program that is still permitted launches. The remaining window is the one between that check and the harness's own exec.
+- **GAP — the harness picks its executable again.** The Claude Code and Codex harnesses choose the executable inside their
+  own launch method, so the file that runs is not bound to the one the recheck admitted: a harness path changed in the
+  instant between the recheck and that launch (an owner edit of `config/harness-claude-code.yaml` or `harness-codex.yaml`, or a reinstall) can
+  start a program the limit never saw. Binding it means handing the admitted path into each harness's launch; until
+  then, a program limit on a launch secret is a check, not a lock.
+- **GAP:** a plugin's own `childEnvironment` (an MCP server's variables, a check) names no program and resolves machine
+  scope only, so it is not program-checked; a program-limited secret there is handed over if that plugin's manifest names it.
+- **GAP:** a secret's limits file stays when the secret is deleted, and a ferret secret's stays after the ferret ends (a
+  later secret with the same scope and name is then limited the same way: fail-safe, and visible as a file).
+- **GAP:** `kernel.secrets.resolve`, a plugin's minted exchange and `authorizeFetch` serve plugins and are machine-scope
+  only, so they ask the machine secret's limits.
+- Out of scope here: a secure copy's key starting with its source host as its only host.
 
 ## Copying secrets to another machine
 

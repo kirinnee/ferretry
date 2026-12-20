@@ -34,6 +34,7 @@ import {
   optionalSecretReferenceOf,
   secretReferencePattern,
   secretReferencesIn,
+  type SecretScope,
   type SecretName,
   type SecretUseCommand,
   type SecretUseResult,
@@ -44,6 +45,7 @@ import { earnedRecipes, resolveChildEnvironment } from './policy.ts';
 import type { SecretChildRunner } from './types.ts';
 import { MaskSourceUnavailableError } from './mask-source.ts';
 import { namedMasks, NO_REDACTION, type Scrub, type TextRedactor } from './redaction.ts';
+import { lookupFor, resolveSecret, type SecretCaller } from './resolve.ts';
 import type { SecretVault } from './vault.ts';
 import {
   admitUse,
@@ -158,25 +160,38 @@ export class SecretUseService {
     }
   }
 
-  async run(request: SecretUseCommand): Promise<SecretUseResult> {
+  /** `caller` is who asked (a ferret and its project), so a name resolves in that caller's own scopes only. */
+  async run(
+    request: SecretUseCommand,
+    caller: SecretCaller = {},
+    noted?: (name: string, scope: SecretScope) => void,
+  ): Promise<SecretUseResult> {
     // A relative directory would run the child wherever this daemon happens to be, which is its own
     // state home. Refused rather than resolved: guessing here means running the caller's command
     // somewhere they did not name.
     if (!isAbsolute(request.cwd)) throw new SecretUseError('invalid_cwd', 'cwd must be an absolute path');
-    // EACH SECRET'S OWN LIMIT, before the vault is opened or anything spawns: every secret the run names (listed, or
-    // referenced in its env) is asked, and one that names programs makes the command PROVEN (the canonical file it will
-    // run, never the argv string), which is then what runs. A refusal names the secret, the program and the rule.
+    const values = await this.vault.values();
+    // EACH RESOLVED SECRET'S OWN LIMIT, before anything spawns. Every name the run asks for (listed, or referenced in its
+    // env) is resolved for THIS caller first, by the one resolver, and it is the secret that won (a ferret's, a project's
+    // or the machine's) whose limits are asked: a narrower same-named secret never borrows the wider one's limits, and
+    // one that names programs makes the command PROVEN (the canonical file it will run, never the argv string), which is
+    // then what runs. A name that resolves to nothing has no limits to ask, and fails as unknown further on. A refusal
+    // names the secret, the program and the rule.
+    const resolved: string[] = [];
+    for (const name of secretsNamedBy(request)) {
+      const found = resolveSecret(name, caller, values);
+      if (found.kind === 'resolved') resolved.push(found.key);
+    }
     const admission = await admitUse(
       this.limited.limits,
       this.limited.proof,
       this.limited.refusals,
-      secretsNamedBy(request),
+      resolved,
       request.command[0] ?? '',
     );
     if (admission.kind === 'refused') throw new SecretUseError('secret_limited', admission.why);
     const command =
       admission.proven === undefined ? request.command : [admission.proven.path, ...request.command.slice(1)];
-    const values = await this.vault.values();
     const named: readonly SecretName[] = request.secrets;
     const asked = { ...earnedRecipes(await this.recipes.read(), named), ...request.env };
     // A PROVEN program is only the program the owner listed while the caller cannot make it run other code: the run's
@@ -189,7 +204,7 @@ export class SecretUseService {
         this.limited.refusals.refused({ secret, kind: 'program', target: unsafe[0] ?? '', why });
       throw new SecretUseError('secret_limited', why);
     }
-    const environment = resolveChildEnvironment(named, asked, values);
+    const environment = resolveChildEnvironment(named, asked, lookupFor(values, caller, noted));
     // Keep the injected snapshot even if the vault rotates during the child. It joins current,
     // contributed and typed values BEFORE any of them can rewrite the original output.
     const injected = namedMasks(values);
