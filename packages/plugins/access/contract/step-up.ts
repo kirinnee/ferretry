@@ -11,7 +11,6 @@ import {
   STEP_UP_SUBJECTS,
   StepUpActSchema,
   stepUpSkippableAtMachine,
-  TaskPlanStageIdSchema,
   TwoFactorStageIdSchema,
 } from '@ferretry/core-gate/contract';
 import { PairedDeviceIdSchema } from './pairing.ts';
@@ -71,8 +70,7 @@ export type PasskeyOptionsRequest = z.infer<typeof PasskeyOptionsRequestSchema>;
  * proof with it, and an act that asks for its own proof (a catalog install) takes only a proof stamped
  * for it. Absent, the proof is unstamped and no such act takes it.
  *
- * `subject` is the one thing a {@link STEP_UP_ACTS_EVERY_CALLER} act is for (the staged seed, `st_…`; the staged task-plan
- * selection, `tps_…`; the staged standing rule, `srs_…`; the staged paste rule, `prs_…`): the daemon binds the
+ * `subject` is the one thing a {@link STEP_UP_ACTS_EVERY_CALLER} act is for (the staged seed, `st_…`; the staged standing rule, `srs_…`; the staged paste rule, `prs_…`): the daemon binds the
  * challenge, and so the proof, to it, and the commit takes only a proof for that act AND that subject. Sent exactly with
  * such an act, of that act's own kind ({@link STEP_UP_SUBJECTS}). `loosen-config` may also name an immutable staged
  * login change; other machine-skippable acts cannot carry a subject. Imports and clones still omit it.
@@ -80,13 +78,7 @@ export type PasskeyOptionsRequest = z.infer<typeof PasskeyOptionsRequestSchema>;
 export const StepUpOptionsRequestSchema = PasskeyOptionsRequestSchema.extend({
   act: StepUpActSchema.optional(),
   subject: z
-    .union([
-      TwoFactorStageIdSchema,
-      TaskPlanStageIdSchema,
-      SignInRuleStageIdSchema,
-      PasteRuleStageIdSchema,
-      z.string().min(1).max(256),
-    ])
+    .union([TwoFactorStageIdSchema, SignInRuleStageIdSchema, PasteRuleStageIdSchema, z.string().min(1).max(256)])
     .optional(),
 }).refine(
   request =>

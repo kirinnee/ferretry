@@ -11,16 +11,7 @@ import {
   type SignInGrantSource,
 } from '../../../../daemon/lib/inputs/borrowed-grants.ts';
 import { MachineScripts } from '../../../../daemon/lib/inputs/machine-scripts.ts';
-import {
-  account,
-  grant,
-  KEY,
-  NOW,
-  page,
-  ruleGrant,
-  SESSION,
-  site,
-} from '../../../unit/daemon/inputs/grant-fixtures.ts';
+import { account, grant, KEY, NOW, page, SESSION, site } from '../../../unit/daemon/inputs/grant-fixtures.ts';
 import { PAGE_LOGIN, PASSWORD, USERNAME, world } from '../../../unit/daemon/inputs/world.ts';
 
 /**
@@ -244,16 +235,16 @@ describe('the hook as the Vault’s grant source, member by member', () => {
   });
 
   it('should have nothing to stop when the source has no standing rule or Accounts is off', async () => {
-    const { running: _running, scriptedOn: _scriptedOn, ...planOnly } = source(offering());
-    const plans = new SignInGrantsThroughHook(() => provider(() => planOnly));
+    const { running: _running, scriptedOn: _scriptedOn, ...ruleOnly } = source(offering());
+    const rules = new SignInGrantsThroughHook(() => provider(() => ruleOnly));
     const off = new SignInGrantsThroughHook(() => undefined);
 
-    for (const hook of [plans, off]) {
+    for (const hook of [rules, off]) {
       hook.running()();
       hook.scriptedOn('github.com');
     }
 
-    should(plans.ledger).equal(planOnly.ledger);
+    should(rules.ledger).equal(ruleOnly.ledger);
   });
 });
 
@@ -263,7 +254,7 @@ describe('the hook as the Vault’s grant source, member by member', () => {
  * on the one source it started with.
  */
 describe('a standing rule and the page scripts the Vault saw while Accounts was away', () => {
-  const rule = (over: Partial<SignInGrant> = {}) => ruleGrant(over);
+  const rule = (over: Partial<SignInGrant> = {}) => grant(over);
 
   it('should fill under the rule when no page script ran (the control for the cases below)', async () => {
     const offered = offering({ grants: [rule()] });

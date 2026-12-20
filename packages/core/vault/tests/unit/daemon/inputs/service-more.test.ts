@@ -3,8 +3,8 @@ import should from 'should';
 import { LOGIN_PASSWORD_MIN_LENGTH, LoginEntryError } from '../../../../daemon/lib/inputs/borrowed.ts';
 import { identityOf } from '../../../../daemon/lib/inputs/login-observer.ts';
 import { padInputValue } from '../../../../daemon/lib/inputs/wire.ts';
-import { account, page, pageField, ruleGrant, SESSION, SIGN_IN, site, terminal } from './grant-fixtures.ts';
-import { AGENT, OWNER, PAGE_LOGIN, PASSWORD, planLine, refusal, SUDO_RAISE, USERNAME, world } from './world.ts';
+import { account, page, pageField, grant, SESSION, SIGN_IN, site, terminal } from './grant-fixtures.ts';
+import { AGENT, OWNER, PAGE_LOGIN, PASSWORD, ruleLine, refusal, SUDO_RAISE, USERNAME, world } from './world.ts';
 
 /**
  * The corners of the input service that the big flows do not reach: a sign-in on a terminal, a write that may be partial
@@ -17,13 +17,11 @@ const SUDO_ACCOUNT = account({ id: 'SUDO' as never, label: 'sudo', username: und
 const sudoSignIn = () =>
   site({ account: 'SUDO' as never, place: { kind: 'terminal', tool: 'sudo', host: 'kirin-box' } });
 const sudo = () => ({ accounts: [SUDO_ACCOUNT], signIns: [sudoSignIn()] });
-const SUDO_PINS = { placeKeys: ['sudo@kirin-box'], recipeVersion: undefined, identities: undefined };
-const sudoLine = () => planLine({ surface: 'terminal', pins: SUDO_PINS, fields: new Set(['password']) });
 const sudoRule = () =>
-  ruleGrant({
+  grant({
     surface: 'terminal',
     fields: new Set(['password']),
-    accountPins: { id: 'SUDO' as never, username: undefined, factors: ruleGrant().accountPins?.factors ?? '' },
+    accountPins: { id: 'SUDO' as never, username: undefined, factors: grant().accountPins?.factors ?? '' },
     pins: {
       placeKeys: ['sudo@kirin-box'],
       recipeVersion: undefined,
@@ -33,17 +31,6 @@ const sudoRule = () =>
 const tick = async () => await new Promise(resolve => setTimeout(resolve, 0));
 
 describe('a sign-in on a terminal under a grant', () => {
-  it('should fill a sudo prompt under a task-plan line without clearing anything: only a page is cleared', async () => {
-    const w = world({ facts: terminal(), grants: [sudoLine()], accounts: sudo() });
-
-    const view = await w.service.raise(SESSION, SUDO_RAISE);
-
-    should(view.state).equal('delivered');
-    should(w.writes.map(write => write.values)).eql([[PASSWORD]]);
-    should(w.writes[0]?.options?.reprove).be.undefined();
-    should(w.timers).eql([]);
-  });
-
   it('should prove the reader again before Enter for a standing rule, and fill', async () => {
     const w = world({ facts: terminal(), grants: [sudoRule()], accounts: sudo() });
 
@@ -82,8 +69,8 @@ describe('a sign-in on a terminal under a grant', () => {
     );
   });
 
-  it('should leave a plan line’s card to the owner when the line ended while the write waited its turn', async () => {
-    const w = world({ facts: terminal(), grants: [sudoLine()], accounts: sudo() });
+  it('should leave a rule’s card to the owner when the rule ended while the write waited its turn', async () => {
+    const w = world({ facts: terminal(), grants: [sudoRule()], accounts: sudo() });
     w.state.typed = 'target_changed';
     w.state.onType = () => {
       w.state.holds = false;
@@ -92,13 +79,13 @@ describe('a sign-in on a terminal under a grant', () => {
     const view = await w.service.raise(SESSION, SUDO_RAISE);
 
     should(view.state).equal('pending');
-    should(w.ledger.pinned(sudoLine().id).size).equal(0);
+    should(w.ledger.pinned(sudoRule().id).size).equal(0);
   });
 });
 
 describe('a write under a grant that may be partial', () => {
-  it('should end the request, clear the password later and stop the line, keeping the use spent', async () => {
-    const line = planLine();
+  it('should end the request, clear the password later and suspend the rule, keeping the use spent', async () => {
+    const line = ruleLine();
     const w = world({ facts: page(), grants: [line], accounts: github() });
     w.state.typed = 'uncertain';
 
@@ -114,7 +101,7 @@ describe('a write under a grant that may be partial', () => {
   });
 
   it('should not fill a card whose accounts a rule cannot read, and not suspend the rule for it', async () => {
-    const rule = ruleGrant();
+    const rule = grant();
     const w = world({ facts: page(), grants: [rule], accounts: github() });
     w.state.listingFails = true;
 
@@ -124,23 +111,18 @@ describe('a write under a grant that may be partial', () => {
     should(w.grantLog.stopped).eql([]);
   });
 
-  it('should treat a grant that names neither a plan nor a rule as one that fills nothing', async () => {
-    const nameless = planLine({ plan: undefined });
-    const ruleless = ruleGrant({ rule: undefined });
-    const a = world({ facts: page(), grants: [nameless], accounts: github() });
+  it('should treat a grant that names no rule as one that fills nothing', async () => {
+    const ruleless = grant({ rule: undefined });
     const b = world({ facts: page(), grants: [ruleless], accounts: github() });
 
-    await a.service.raise(SESSION, PAGE_LOGIN);
     await b.service.raise(SESSION, PAGE_LOGIN);
 
-    should(a.writes).eql([]);
     should(b.writes).eql([]);
-    should((await a.pending()).preapproval).match({ by: 'plan', plan: '', line: 0 });
     should((await b.pending()).preapproval).be.undefined();
   });
 
   it('should say a card is quiet only while it is being raised, and only to the session it belongs to', async () => {
-    const w = world({ facts: page(), grants: [planLine()], accounts: github() });
+    const w = world({ facts: page(), grants: [ruleLine()], accounts: github() });
     const during: boolean[] = [];
     w.state.onAgendaRaise = card => {
       during.push(w.service.quietCard(SESSION, card.requestId), w.service.quietCard('someone-else', card.requestId));
@@ -492,8 +474,8 @@ describe('a saved value that is typed or kept', () => {
 });
 
 describe('a grant that is revoked, a store that fails, and a card that is kept', () => {
-  it('should type nothing when the line ends between the last look and the write, leaving the card the owner’s', async () => {
-    const w = world({ facts: page(), grants: [planLine()], accounts: github() });
+  it('should type nothing when the rule ends between the last look and the write, leaving the card the owner’s', async () => {
+    const w = world({ facts: page(), grants: [ruleLine()], accounts: github() });
     w.state.holdsSeq = [false];
 
     const view = await w.service.raise(SESSION, PAGE_LOGIN);
@@ -504,25 +486,22 @@ describe('a grant that is revoked, a store that fails, and a card that is kept',
   });
 
   it('should leave the owner’s card as it is when a fill could not even be tried', async () => {
-    const plan = world({ facts: page(), grants: [planLine()], accounts: github() });
-    plan.state.keyOfFails = true;
-    const rule = world({ facts: page(), grants: [ruleGrant()], accounts: github() });
+    const rule = world({ facts: page(), grants: [grant()], accounts: github() });
     rule.state.keyOfFails = true;
-    const broken = world({ facts: page(), grants: [planLine({ plan: undefined })], accounts: github() });
+    const broken = world({ facts: page(), grants: [grant({ rule: undefined })], accounts: github() });
     Object.assign(broken.ledger, {
       release: () => {
         throw new Error('the ledger fell over');
       },
     });
 
-    const planView = await plan.service.raise(SESSION, PAGE_LOGIN);
     const ruleView = await rule.service.raise(SESSION, PAGE_LOGIN);
     const brokenView = await broken.service.raise(SESSION, PAGE_LOGIN);
 
-    should([planView.state, ruleView.state, brokenView.state]).eql(['pending', 'pending', 'pending']);
-    should(plan.notes).eql(["A task plan line didn't apply here, so you're asked as usual."]);
+    should([ruleView.state, brokenView.state]).eql(['pending', 'pending']);
+    should(rule.notes).eql([]);
     should(rule.rebuzzed).eql([SESSION]);
-    should([plan.writes, rule.writes, broken.writes]).eql([[], [], []]);
+    should([rule.writes, broken.writes]).eql([[], []]);
   });
 
   it('should refuse a card with no picture, a card that is not pending, and a card that is not there', async () => {

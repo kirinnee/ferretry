@@ -96,7 +96,7 @@ describe('policy vocabulary', () => {
     expect(stepUpSkippableAtMachine(STEP_UP_ACTS.addDevice)).toBe(true);
     expect(stepUpSkippableAtMachine(STEP_UP_ACTS.addTwoFactorKey)).toBe(false);
     expect(stepUpKeepsProof(STEP_UP_ACTS.approveSignInRule)).toBe(true);
-    expect(stepUpKeepsProof(STEP_UP_ACTS.approveTaskPlan)).toBe(false);
+    expect(stepUpKeepsProof(STEP_UP_ACTS.addTwoFactorKey)).toBe(false);
     expect(StepUpActSchema.parse('share-link')).toBe(STEP_UP_ACTS.shareLink);
     expect(STEP_UP_SUBJECTS['add-2fa-key'].safeParse('st_0123456789abcdef01234567').success).toBe(true);
     expect(STEP_UP_SUBJECTS['add-2fa-key'].safeParse('tps_0123456789abcdef01234567').success).toBe(false);

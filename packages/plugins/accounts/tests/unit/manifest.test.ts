@@ -8,8 +8,8 @@ const oneOf = (given: unknown, allowed: readonly unknown[]): boolean =>
   allowed.some(each => JSON.stringify(each) === JSON.stringify(given));
 
 describe('accounts manifest', () => {
-  test("declares today's account, rule, secure-copy, task-plan and phone-approval routes, the two just-in-time grant routes the two stopped-sign-in routes and the archive and unarchive routes", () => {
-    expect(routes).toHaveLength(75);
+  test("declares today's account, rule, secure-copy and phone-approval routes, the two just-in-time grant routes, the two stopped-sign-in routes and the archive and unarchive routes", () => {
+    expect(routes).toHaveLength(65);
   });
   test('no route suggests a standing rule (W1-12b)', () => {
     expect(routes.some(entry => entry.key.includes('suggestion'))).toBe(false);
@@ -35,7 +35,6 @@ describe('accounts manifest', () => {
     const login = routes.filter(
       entry =>
         entry.key.includes(' /v1/accounts') &&
-        !entry.key.includes('/v1/accounts/plans') &&
         !entry.key.includes('/sign-in-rules/') &&
         !entry.key.includes('/switch/stage'),
     );
@@ -54,7 +53,7 @@ describe('accounts manifest', () => {
       }
     }
   });
-  test('lists the agent tools (account_hint, sign_in, the four secure-copy tools and the asking tools, signin_plan with its old name task_plan), none showing a value', () => {
+  test('lists the agent tools (account_hint, sign_in, the four secure-copy tools and the asking tool), none showing a value', () => {
     expect(manifest.actions.agentTools.map(entry => entry.name)).toEqual([
       'account_hint',
       'sign_in',
@@ -63,12 +62,10 @@ describe('accounts manifest', () => {
       'secure_discard',
       'secure_paste',
       'account_propose',
-      'signin_plan',
-      'task_plan',
     ]);
     for (const entry of manifest.actions.agentTools) expect(entry.guard).not.toBe('secrets');
   });
-  test('needs the Vault, its sealed documents and Asks, and takes the phone-approval, secure-copy, saved-login and four step-up stage hooks (no ask source: v2 asks have none)', () => {
+  test('needs the Vault, its sealed documents and Asks, and takes the phone-approval, secure-copy, saved-login and three step-up stage hooks (no ask source: v2 asks have none)', () => {
     expect(Object.keys(manifest.needs ?? {}).sort()).toEqual(['asks', 'gate', 'sealed', 'vault']);
     expect(manifest.hooks.takes.map(take => `${take.hook.name}:${take.key}`)).toEqual([
       'redaction.sources:source',
@@ -76,14 +73,9 @@ describe('accounts manifest', () => {
       'input.secure-copy:copy',
       'input.saved:saved',
       'step-up.stages:add-2fa-key',
-      'step-up.stages:approve-task-plan',
       'step-up.stages:approve-sign-in-rule',
       'step-up.stages:approve-paste-rule',
     ]);
-  });
-  test('viewing sign-in plans asks to show them, never to open a terminal', () => {
-    const claim = routes.find(route => route.key === 'GET /v1/accounts/plans')?.capability;
-    expect(claim?.act).toBe(STEP_UP_ACTS.showSignInPlans);
   });
 });
 

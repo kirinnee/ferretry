@@ -1,6 +1,6 @@
 /**
  * Accounts' policy entries (§7.1), copied from today's `runtime/mounts/{secrets (the /v1/accounts half),
- * sign-in-rules,secure-copy,task-plans,input-requests (phone approvals)}.ts` and their audit rules. Gate owns the
+ * sign-in-rules,secure-copy,input-requests (phone approvals)}.ts` and their audit rules. Gate owns the
  * vocabulary; these are references into it.
  */
 import { auditKind, CAPABILITIES } from '@ferretry/core-gate/contract';
@@ -41,9 +41,9 @@ export const AUDIT = {
 
 export const SKIP_READ = { skip: 'a read: it changes nothing' } as const satisfies AuditDeclaration;
 export const SKIP_UNRECORDED = { skip: 'not kept in the audit log today' } as const satisfies AuditDeclaration;
-/** Today the sign-in-rule and task-plan services write `security.changed` themselves, only when a rule really moves. */
+/** Today the sign-in-rule service writes `security.changed` themselves, only when a rule really moves. */
 export const SKIP_BY_SERVICE = {
-  skip: 'the service records security.changed itself when a rule or plan really changes',
+  skip: 'the service records security.changed itself when a rule really changes',
 } as const satisfies AuditDeclaration;
 export const GUARD_NONE = {
   none: 'account names, places, ids and rule state only; every saved value stays sealed in the Vault',

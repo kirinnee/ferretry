@@ -67,12 +67,10 @@ describe('an input event in Gate’s audit', () => {
     await as({ kind: 'device', deviceId: 'd1' });
     await as({ kind: 'agent' });
     await as({ kind: 'rule', ruleId: 'b'.repeat(32) });
-    await as({ kind: 'plan', planId: 'plan1', line: 4 } as never);
     await as({ kind: 'sign-in-rule', rule: 'rule1', revision: 2 } as never);
     await as({ kind: 'daemon' });
     expect(drafts.map(draft => draft.actor)).toEqual([
       { kind: 'device', deviceId: 'd1' },
-      { kind: 'host' },
       { kind: 'host' },
       { kind: 'host' },
       { kind: 'host' },
@@ -82,7 +80,6 @@ describe('an input event in Gate’s audit', () => {
       { targetKind: 'terminal', requestId: REQUEST },
       { targetKind: 'terminal', requestId: REQUEST, by: 'agent' },
       { targetKind: 'terminal', requestId: REQUEST, by: 'rule', rule: 'b'.repeat(32) },
-      { targetKind: 'terminal', requestId: REQUEST, by: 'plan', plan: 'plan1', line: 4 },
       { targetKind: 'terminal', requestId: REQUEST, by: 'rule', signInRule: 'rule1', revision: 2 },
       { targetKind: 'terminal', requestId: REQUEST, cause: 'daemon' },
     ]);

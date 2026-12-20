@@ -1,5 +1,5 @@
 /**
- * HALF B of Accounts' daemon (standing sign-in rules, task plans, recipes, secure copy), BUILT here from the context
+ * HALF B of Accounts' daemon (standing sign-in rules, recipes, secure copy), BUILT here from the context
  * and half a's store, then handed to `halfB()` (accounts-b's `./half-b.ts`), which turns the services into the keyed
  * routes, the ask source, the device subscriber and the step-up stage providers. Today's `bin/fyd.ts` composition,
  * copied, with each port bound to what 5.0 offers.
@@ -39,9 +39,8 @@ import { PhoneApprovalService } from './lib/phone-approval/service.ts';
 import { proposalTools } from './lib/proposal-tools.ts';
 import { LoginRecipeService } from './lib/secrets/login-recipes.ts';
 import { SignInGrantLedger } from './lib/sign-in-grants/ledger.ts';
-import { PlanSignInGrants, type SignInGrantSource } from './lib/sign-in-grants/plans.ts';
 import { RuleSignInGrants } from './lib/sign-in-grants/rules.ts';
-import { CombinedSignInGrants } from './lib/sign-in-grants/sources.ts';
+import type { SignInGrantSource } from './lib/sign-in-grants/source.ts';
 import {
   PageCopyRecords,
   PasteRuleService,
@@ -75,20 +74,18 @@ import {
   SignInStopAsksAdapter,
   RecipeAsksAdapter,
   SignInApprovalAsks,
-  TaskPlanAsksAdapter,
 } from './lib/sign-in-approval/asks.ts';
 import { CallCap } from './lib/sign-in-tool/cap.ts';
 import { SignInTool } from './lib/sign-in-tool/service.ts';
 import { signInToolHandler } from './lib/sign-in-tool/tool.ts';
 import { SignInRuleService } from './lib/sign-in-rules/index.ts';
 import { connectSignInRules, SignInRuleDevicePurge, TERMINAL_RULES_OFFERED } from './lib/sign-in-rules/wiring.ts';
-import { TaskPlanService } from './lib/task-plans/index.ts';
 import { maskedText } from './lib/masked-text.ts';
 import type { RecipeMasking } from './routes/accounts.ts';
 
 type AccountsContext = DaemonContext<typeof manifest>;
 
-/** How often RAM-only stages and plans are swept (today's `INPUT_REQUEST_SWEEP_MS`). */
+/** How often RAM-only stages are swept (today's `INPUT_REQUEST_SWEEP_MS`). */
 const SWEEP_EVERY = seconds(15);
 
 export interface RulesHalf extends HalfB {
@@ -96,7 +93,7 @@ export interface RulesHalf extends HalfB {
   readonly ownerHold: (ferret: string) => boolean;
   /** The recipe masking half a's routes and `account_hint` serve through (I133). */
   readonly recipes: RecipeMasking;
-  /** What the owner approved in advance (plan lines and standing rules), provided to the Vault as `input.saved`'s `grants`. */
+  /** What the owner approved in advance (standing rules), provided to the Vault as `input.saved`'s `grants`. */
   readonly grants: SignInGrantSource;
   /** The just-in-time grant: one yes per ferret, profile and chain root (W1-8). Its owner route and the `sign_in` tool are W1-9 / W1-13. */
   readonly justInTime: JustInTimeGrants;
@@ -163,18 +160,6 @@ export function buildRules(ctx: AccountsContext, core: AccountsCore): RulesHalf 
     const key = AccountKeySchema.safeParse((await accounts.seedTarget(account).catch(() => undefined))?.key);
     return key.success ? key.data : undefined;
   };
-  const plans = new TaskPlanService({
-    agenda: new TaskPlanAsksAdapter(asks),
-    rules: pasteRules,
-    accounts: { listing: async () => await accounts.list(), keyOf },
-    passkeys: security.passkeys,
-    redact,
-    // Asks takes no reply note on a raised ask yet: the plan's own words stay in its context.
-    tell: async () => undefined,
-    audit,
-    clock,
-    ids: { planId: id },
-  });
   const rules = new SignInRuleService({
     store: new FileSignInRuleStore(kernelStateDocument(kernel.state, stateFile(ctx, 'sign-in-rules'))),
     accounts: { listing: async () => await accounts.keyedList() },
@@ -191,27 +176,22 @@ export function buildRules(ctx: AccountsContext, core: AccountsCore): RulesHalf 
     passkeys: { subscribe: () => () => undefined },
     devices: new SignInRuleDevicePurge(),
   });
-  // WHAT THE OWNER APPROVED IN ADVANCE, as the Vault's fill path reads it (docs/input-requests.md): the ticked plan lines and
-  // the standing rules through ONE matcher and ONE ledger (so the hourly rate counts both). The Vault gets it only through
-  // `input.saved`; no route or tool holds it. The project a rule scoped to a project covers is the session's STAMPED
+  // WHAT THE OWNER APPROVED IN ADVANCE, as the Vault's fill path reads it (docs/input-requests.md): the standing rules through ONE
+  // matcher and ONE ledger. The Vault gets it only through `input.saved`; no route or tool holds it. The project a rule scoped to a project covers is the session's STAMPED
   // board: the one on the ferret's record from its start (Ferrets' `get`), never one resolved from the folder by the
   // Board, which a rule must never read. Unfiled, unknown or unreadable is no project, so such a rule does not fill.
   const ledger = new SignInGrantLedger();
-  const grants = new CombinedSignInGrants(
-    new PlanSignInGrants(plans, keyOf, ledger),
-    new RuleSignInGrants({
-      rules,
-      ledger,
-      keys: keyOf,
-      // A page rule fills only while its account's switch reads Use automatically (W1-12).
-      switchAuto: account => core.ruleInForce(account),
-      terminal: terminalRules,
-      stampedProject: async sessionId => await stampedProjectOfFerret(ctx.uses.ferrets, sessionId),
-      clock,
-      warn: message => kernel.log.warn(`sign-in rules: ${message}`),
-    }),
+  const grants = new RuleSignInGrants({
+    rules,
     ledger,
-  );
+    keys: keyOf,
+    // A page rule fills only while its account's switch reads Use automatically (W1-12).
+    switchAuto: account => core.ruleInForce(account),
+    terminal: terminalRules,
+    stampedProject: async sessionId => await stampedProjectOfFerret(ctx.uses.ferrets, sessionId),
+    clock,
+    warn: message => kernel.log.warn(`sign-in rules: ${message}`),
+  });
   // The account switch reads an account's page rule and ends it when the owner turns the switch down (W1-12).
   core.bindSwitchRules({
     state: account => rules.switchState(account),
@@ -290,7 +270,6 @@ export function buildRules(ctx: AccountsContext, core: AccountsCore): RulesHalf 
     id: 'accounts.sweep-stages',
     schedule: { every: SWEEP_EVERY },
     run: async () => {
-      plans.sweep();
       copies.purge();
       rules.sweep();
       justInTime.sweep();
@@ -371,13 +350,12 @@ export function buildRules(ctx: AccountsContext, core: AccountsCore): RulesHalf 
   const half = halfB({
     rules,
     prepareAuto: core.prepareAuto,
-    plans,
     phone,
     deviceCodes,
     copies,
     secureCopyHook,
     secureCopyTools: tools,
-    proposalTools: proposalTools({ recipes, plans, redact, links: core.links }),
+    proposalTools: proposalTools({ recipes, redact, links: core.links }),
     signInTools: { sign_in: signInToolHandler(signIn, redact) },
     sessionEnded: ferret => {
       signInCap.drop(ferret);
@@ -408,7 +386,6 @@ export function buildRules(ctx: AccountsContext, core: AccountsCore): RulesHalf 
         {
           inputCardOpen: id => ctx.needs.vault.inputOpen?.(id as FerretId),
           phoneApprovalOpen: id => phone.hasOpen(id),
-          planAwaitingOwner: id => plans.awaitingOwner(id),
           signInStopOpen: id => stops.hasOpen(id),
           heldSecrets: id => copies.heldCount(id),
         },

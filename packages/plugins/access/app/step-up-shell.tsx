@@ -31,7 +31,6 @@ import {
   STEP_UP_ACTS,
   StepUpActSchema,
   StepUpRequiredBodySchema,
-  TaskPlanStageIdSchema,
   TwoFactorStageIdSchema,
   UNLOCK_REQUIRED_CODE,
 } from '@ferretry/core-gate/contract';
@@ -67,12 +66,7 @@ export const PASSKEY_UNREACHABLE =
   'This device cannot reach this machine right now, so it cannot confirm with a passkey.';
 
 /** The staged thing a bound passkey is for, re-read from the shell's plain string (today's stage id schemas). */
-const SubjectSchema = z.union([
-  TwoFactorStageIdSchema,
-  TaskPlanStageIdSchema,
-  SignInRuleStageIdSchema,
-  PasteRuleStageIdSchema,
-]);
+const SubjectSchema = z.union([TwoFactorStageIdSchema, SignInRuleStageIdSchema, PasteRuleStageIdSchema]);
 const subjectFor = (act: unknown, subject: unknown) =>
   (act === STEP_UP_ACTS.loosenConfig ? z.string().min(1).max(256) : SubjectSchema).safeParse(subject);
 

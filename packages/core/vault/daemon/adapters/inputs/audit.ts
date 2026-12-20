@@ -31,7 +31,6 @@ export class InputGateAudit implements InputAudit {
       ...(entry.requestId === undefined ? {} : { requestId: entry.requestId }),
       ...(entry.actor.kind === 'agent' ? { by: 'agent' } : {}),
       ...(entry.actor.kind === 'rule' ? { by: 'rule', rule: entry.actor.ruleId } : {}),
-      ...(entry.actor.kind === 'plan' ? { by: 'plan', plan: entry.actor.planId, line: entry.actor.line } : {}),
       ...(entry.actor.kind === 'sign-in-rule'
         ? { by: 'rule', signInRule: entry.actor.rule, revision: entry.actor.revision }
         : {}),
