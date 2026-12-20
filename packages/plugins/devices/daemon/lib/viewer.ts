@@ -1,6 +1,6 @@
 import type { SocketDownstream, SocketFrame, SocketHandler } from '@ferretry/kernel/contract';
 import { PhoneRefused, PHONE_REFUSALS, VIEWER_INPUT_MAX_BYTES, ViewerInputSchema } from '../../contract/index.ts';
-import type { PhoneService, ViewerHandle } from './phones.ts';
+import { HOST_VIEWER, type PhoneService, type ViewerHandle, type ViewerId } from './phones.ts';
 
 /** The closes a viewer's stream can end with. */
 const VIEWER_CLOSES = {
@@ -23,6 +23,7 @@ export class PhoneViewer implements SocketHandler {
     private readonly worker: string,
     private readonly phone: string,
     private readonly downstream: SocketDownstream,
+    private readonly viewer: ViewerId = HOST_VIEWER,
   ) {}
 
   async open(): Promise<void> {
@@ -53,7 +54,7 @@ export class PhoneViewer implements SocketHandler {
       return;
     }
     try {
-      this.service.input(this.worker, this.phone, 'person', parsed.data);
+      this.service.input(this.worker, this.phone, 'person', parsed.data, this.viewer);
     } catch (error) {
       // A worker that is behind drops this one input (the next touch is newer); anything else ends the stream with its sentence.
       if (error instanceof PhoneRefused && error.refusal === PHONE_REFUSALS.busy) return;

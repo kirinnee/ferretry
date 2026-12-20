@@ -77,10 +77,13 @@ const overlaps = (a: string, b: string): boolean => isAtOrUnder(a, b) || isAtOrU
  * The Git common directories a project is known to hold: its folder's, the repositories its scan found (a main checkout keeps
  * its own `.git`), and the ones it was given from elsewhere. A repository has ONE owner however many checkouts it has (a main
  * checkout and its linked work trees share one common directory), so a clash is judged on these, not on checkout paths alone.
+ * A project that is the home folder or above lists whatever its scan reaches, which owns nothing: its scan rows are left out.
  */
-const commonDirectoriesOf = (project: ProjectInfo): string[] => [
+const commonDirectoriesOf = (project: ProjectInfo, home: string): string[] => [
   ...(project.git === undefined ? [] : [project.git.commonDirectory]),
-  ...(project.repos ?? []).map(repo => join(project.path, repo.path, '.git')),
+  ...(isHomeOrAbove(project.path, home) ? [] : (project.repos ?? [])).map(repo =>
+    join(project.path, repo.path, '.git'),
+  ),
   ...(project.extraRepos ?? []).map(extra => extra.commonDirectory),
 ];
 
@@ -124,7 +127,7 @@ const moveClash = (
   const shares = others.find(
     other =>
       (other.extraRepos ?? []).some(extra => overlaps(extra.path, root)) ||
-      (git !== undefined && commonDirectoriesOf(other).includes(git.commonDirectory)),
+      (git !== undefined && commonDirectoriesOf(other, home).includes(git.commonDirectory)),
   );
   if (same !== undefined) return clashRefusal(`${name} is already the folder of the project ${same.name}.`, same);
   if (holder !== undefined) return insideRefusal(root, holder);
@@ -151,7 +154,12 @@ export interface MoveOptions extends RegisterOptions {
    * it is now, the folder's resolved root and the Git attachment that will be written. A refusal it answers is the move's
    * answer; it may throw (the route's own errors).
    */
-  readonly vet?: (project: ProjectInfo, root: string, git: ProjectInfo['git']) => Promise<ProjectRefusal | undefined>;
+  readonly vet?: (
+    project: ProjectInfo,
+    root: string,
+    git: ProjectInfo['git'],
+    home: string,
+  ) => Promise<ProjectRefusal | undefined>;
 }
 
 export interface RegistryDeps {
@@ -430,7 +438,7 @@ export class ProjectRegistry {
       }
       refused = moveClash(current.projects, project, root, git, home);
       if (refused !== undefined) return current;
-      refused = await options.vet?.(project, root, git);
+      refused = await options.vet?.(project, root, git, home);
       if (refused !== undefined) return current;
       const { git: _before, ...rest } = project;
       const next: ProjectInfo = { ...rest, path: root, ...(git === undefined ? {} : { git }) };
@@ -568,7 +576,7 @@ export class ProjectRegistry {
         const holds =
           (!isHomeOrAbove(other.path, home) && overlaps(root, other.path)) ||
           (other.extraRepos ?? []).some(extra => overlaps(root, extra.path)) ||
-          commonDirectoriesOf(other).includes(common);
+          commonDirectoriesOf(other, home).includes(common);
         if (holds)
           refused = clashRefusal(`${name} already belongs to the project ${other.name}. Remove it there first.`, other);
       }
