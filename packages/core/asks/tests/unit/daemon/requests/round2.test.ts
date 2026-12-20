@@ -176,7 +176,7 @@ describe('only the owner closes a Request the owner is asked (class: a lead acts
 });
 
 describe('an answer left out never freezes the default (class: a round answering for too long is settled in-process, as at a restart)', () => {
-  type Apply = () => Promise<'applied' | { readonly refused: string }>;
+  type Apply = (applying: { readonly ask: string }) => Promise<'applied' | { readonly refused: string }>;
   let apply: Apply = async () => 'applied';
   let calls = 0;
   const source = () =>
@@ -184,9 +184,9 @@ describe('an answer left out never freezes the default (class: a round answering
       .service()
       .view('warden')
       .registerSource({
-        apply: async () => {
+        apply: async (applying: { readonly ask: string }) => {
           calls += 1;
-          return await apply();
+          return await apply(applying);
         },
       } as never);
   const stuckAnswer = async (key: string, request: Partial<RequestInput> = {}) => {
@@ -214,7 +214,7 @@ describe('an answer left out never freezes the default (class: a round answering
 
   test('a Request that never expires is settled the same way (no default to apply, but its answering round is not left for ever)', async () => {
     calls = 0;
-    const made = await stuckAnswer('k-ov-never', { expiresAt: 'never', default: 'wait-for-reset' });
+    const made = await stuckAnswer('k-ov-never', { expiresAt: 'never', default: 'wait-for-reset', cause: 'disk-full' });
     expect(calls).toBe(1);
     // young: left to its raiser
     r.at += 6_000;
@@ -231,6 +231,25 @@ describe('an answer left out never freezes the default (class: a round answering
     expect(calls).toBe(3);
     expect(JSON.stringify(await feed(made.id))).not.toContain('expired:');
     r.at -= minutes(11) + 6_000;
+  });
+
+  test('one silent application does not starve the others: every overdue round of a Request that never expires is tried on its own', async () => {
+    const never = { expiresAt: 'never', default: 'wait-for-reset', cause: 'disk-full' } as const;
+    const first = await stuckAnswer('k-ov-never-a', never);
+    const second = await stuckAnswer('k-ov-never-b', never);
+    r.at += minutes(11);
+    // the raiser can now apply the SECOND answer, and stays silent on the first
+    apply = async applying => (applying.ask === second.id ? 'applied' : await new Promise<never>(() => undefined));
+    calls = 0;
+    await r.requests.expireDue();
+    expect((await read(second.id)).state).toBe('answered');
+    expect((await read(first.id)).answering).toBe(true);
+    // the first is still retried, sweep after sweep
+    const tried = calls;
+    await r.requests.expireDue();
+    expect(calls).toBeGreaterThan(tried);
+    expect((await read(first.id)).answering).toBe(true);
+    r.at -= minutes(11);
   });
 
   test('… or the raiser refuses it, the round is open again and the default applies, once', async () => {

@@ -77,13 +77,14 @@ export const planStuckRequests = (now: string, limit: number): Plan => ({
 
 /**
  * The same recovery for a Request that NEVER expires: its default is never applied (neither this plan nor {@link planDueRequests} lists it
- * for that), but a round of it left ANSWERING must still be settled with its raiser, or the owner's yes covers it for ever. The OLDEST
- * answer of each raiser (by when it was given), one try per raiser per sweep; `settleOverdue` itself leaves a young one alone.
+ * for that), but a round of it left ANSWERING must still be settled with its raiser, or the owner's yes covers it for ever. EVERY such round
+ * (oldest answer first, one chunk per sweep) is tried on its own, never one per raiser: one silent application must not hide the answers
+ * behind it. `settleOverdue` itself leaves a young one alone.
  */
 export const planStuckNeverRequests = (now: string, limit: number): Plan => ({
-  sql: `SELECT r.ask_id AS ask_id, min(json_extract(o.answering, '$.at')) AS given FROM ask_requests r INDEXED BY ask_requests_expiry JOIN asks a ON a.id = r.ask_id JOIN ask_objects o ON o.ask_id = r.ask_id
+  sql: `SELECT r.ask_id AS ask_id FROM ask_requests r INDEXED BY ask_requests_expiry JOIN asks a ON a.id = r.ask_id JOIN ask_objects o ON o.ask_id = r.ask_id
         WHERE r.expires_at = ? AND r.expired_at IS NULL AND a.state = 'open' AND o.answering IS NOT NULL AND json_extract(o.answering, '$.at') <= ?
-        GROUP BY a.raiser ORDER BY given, r.ask_id LIMIT ?`,
+        ORDER BY json_extract(o.answering, '$.at'), r.ask_id LIMIT ?`,
   params: [NEVER_EXPIRES, now, limit],
 });
 
