@@ -20,6 +20,12 @@ export interface StandaloneReleaseOptions {
   readonly arch: string;
   /** Every binary a release archive carries and a swap replaces: client, daemon, browser worker. */
   readonly binaries: readonly string[];
+  /**
+   * Binaries the archive carries that belong to a machine only some installs have (the worker `fyw` and its browser program):
+   * each is swapped, verified and rolled back exactly like the others, but only where one is ALREADY installed beside `fy`.
+   * An update never puts a worker on a machine that did not have one.
+   */
+  readonly alongside?: readonly string[];
   /** Trusted Ed25519 keys, base64url SPKI DER. Empty refuses every standalone update. */
   readonly keys: readonly string[];
   readonly fetcher?: ReleaseFetch;
@@ -100,10 +106,19 @@ export class StandaloneRelease implements IStandaloneReleasePort {
   }
 
   async rollback(directory: string): Promise<void> {
-    for (const name of this.options.binaries) {
+    for (const name of this.#names()) {
       const current = join(directory, name);
       if (await exists(`${current}${PREVIOUS}`)) await rename(`${current}${PREVIOUS}`, current);
     }
+  }
+
+  /** Every binary a release swap may replace: the ones every install has, then the ones only some do. */
+  #names(): readonly string[] {
+    return [...this.options.binaries, ...(this.options.alongside ?? [])];
+  }
+
+  get #alongside(): ReadonlySet<string> {
+    return new Set(this.options.alongside ?? []);
   }
 
   async #download(
@@ -151,9 +166,10 @@ export class StandaloneRelease implements IStandaloneReleasePort {
       const unpacked = await this.options.run(['tar', '-xzf', archive, '-C', scratch]);
       if (unpacked.code !== 0) return { refused: `could not unpack the release: ${unpacked.stderr.trim()}` };
       const names: string[] = [];
-      for (const name of this.options.binaries) {
+      for (const name of this.#names()) {
         const source = join(scratch, name);
         if (!(await exists(source))) continue;
+        if (this.#alongside.has(name) && !(await exists(join(directory, name)))) continue;
         await chmod(source, 0o755);
         await rename(source, join(directory, `${name}${NEW}`));
         names.push(name);

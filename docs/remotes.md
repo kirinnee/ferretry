@@ -306,8 +306,6 @@ fakes that record argv, so the real `simctl` JSON, `idb` flags and `describe-all
   on every route but its link, so there is no route a worker could carry a rotation on. The worker's half above is built and tested
   (`agent/rotate.ts`); the worker-principal route that accepts a rotation (an Access change) is its own security-reviewed piece. Until
   then the daemon never forces a worker to rotate, so a worker's key lives until it is removed.
-- **A standalone `fy` update does not replace `fyw`.** The updater swaps `fy` and `fyd` today; a worker is updated by installing the new
-  release (its service picks up the new binary on its next start).
 - **Only the hosted relay.** A daemon that dials a relay of its own cannot be reached by a worker: the link names no rendezvous
   (the same declared gap as [relay-protocol.md](relay-protocol.md) §13 for a fresh browser).
 - **`fyw run` reads the `processes` lane only.** The worker's browser driver serves the `processes` lane; the `phones` lane's bytes are dropped by the worker until its android and Apple drivers read them (a lane nobody listens on drops its bytes, which is not a fault). When FT-4 puts the bus on the link, a lane becomes one of its methods rather than a second reader of the same bytes.

@@ -295,7 +295,8 @@ keeps a signature made for this file from meaning anything anywhere else. The up
 1. downloads `fy_<os>_<arch>.tar.gz`, `checksums.txt` and `checksums.txt.sig`;
 2. verifies the signature against a key compiled into `fy` (`packages/plugins/updates/contract/keys.ts`);
 3. verifies the archive's SHA-256 against its line in `checksums.txt`;
-4. unpacks `fy`, `fyd` and `fyd-browser-worker` next to the current ones as `*.new`;
+4. unpacks `fy` and `fyd` next to the current ones as `*.new`, and `fyw` and `fyd-browser-worker` too **when they are already installed beside `fy`**
+   (a worker machine; an update never puts a worker where there was none), each verified by the same signature and checksum;
 5. renames each current binary to `*.previous` and each `*.new` into place (a rename is atomic on one
    filesystem);
 6. restarts and health-checks; on failure renames `*.previous` back.

@@ -27,12 +27,13 @@ async function fixture() {
     ['fy_linux_amd64.tar.gz', archive],
   ]);
   const ran: string[][] = [];
-  const subject = (keys = [b64(publicKey)]) =>
+  const subject = (keys = [b64(publicKey)], alongside: readonly string[] = []) =>
     new StandaloneRelease({
       clientName: 'fy',
       platform: 'linux',
       arch: 'x64',
       binaries: ['fy', 'fyd'],
+      alongside,
       keys,
       fetcher: async url => new Response(files.get(url.split('/').at(-1) ?? '') as BodyInit),
       run: async argv => {
@@ -41,6 +42,8 @@ async function fixture() {
         const scratch = argv.at(-1) as string;
         await writeFile(join(scratch, 'fy'), 'new shell');
         await writeFile(join(scratch, 'fyd'), 'new daemon');
+        await writeFile(join(scratch, 'fyw'), 'new worker');
+        await writeFile(join(scratch, 'fyd-browser-worker'), 'new browser program');
         return { code: 0, stdout: '', stderr: '' };
       },
     });
@@ -87,4 +90,31 @@ test('no trusted signing keys refuses before downloading or changing the install
   });
   expect(f.ran).toEqual([]);
   expect((await readdir(f.dir)).sort()).toEqual(['fy', 'fyd']);
+});
+
+test('a worker installed beside fy is swapped and rolled back with it, and an update never puts one where there was none', async () => {
+  const f = await fixture();
+  await writeFile(join(f.dir, 'fyw'), 'old worker');
+  const adapter = f.subject(undefined, ['fyw', 'fyd-browser-worker']);
+  const staged = await adapter.stage('5.0.1', f.dir);
+  if ('refused' in staged) throw new Error(staged.refused);
+  expect([...staged.names].sort()).toEqual(['fy', 'fyd', 'fyw']);
+  expect(await readFile(join(f.dir, 'fyw'), 'utf8')).toBe('old worker');
+  await adapter.swap(staged);
+  expect(await readFile(join(f.dir, 'fyw'), 'utf8')).toBe('new worker');
+  expect(await readFile(join(f.dir, 'fyw.previous'), 'utf8')).toBe('old worker');
+  expect((await readdir(f.dir)).includes('fyd-browser-worker')).toBe(false);
+  await adapter.rollback(f.dir);
+  expect(await readFile(join(f.dir, 'fyw'), 'utf8')).toBe('old worker');
+  expect((await readdir(f.dir)).sort()).toEqual(['fy', 'fyd', 'fyw']);
+});
+
+test('the signature and checksum are checked before a worker is staged', async () => {
+  const f = await fixture();
+  await writeFile(join(f.dir, 'fyw'), 'old worker');
+  f.files.set('fy_linux_amd64.tar.gz', 'changed archive');
+  expect(await f.subject(undefined, ['fyw']).stage('5.0.1', f.dir)).toMatchObject({
+    refused: expect.stringContaining('signed checksum'),
+  });
+  expect((await readdir(f.dir)).sort()).toEqual(['fy', 'fyd', 'fyw']);
 });
