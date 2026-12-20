@@ -54,10 +54,9 @@ export class StopNote {
     return { now: true };
   }
 
-  /** The options of the waiting note's send: a send-now when it waits (a stop and wait) and its stop goes as one ({@link claimNow}). */
+  /** The options of the waiting note's send: a send-now when it waits (a stop and wait) and its stop goes as one ({@link claimNow}, taken only by a note that WAITS: a plain note must not use up the turn's one claim). */
   noteNow(): SendOptions | undefined {
-    const now = this.claimNow();
-    return this.waits && now ? { now: true } : undefined;
+    return this.waits && this.claimNow() ? { now: true } : undefined;
   }
 
   /** Whether the stop owed or waiting is vouched by a speaker reading: the ONE predicate a work-stop send asks before it picks `now`. */

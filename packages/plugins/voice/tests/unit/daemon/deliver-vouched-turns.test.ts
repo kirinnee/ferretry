@@ -113,7 +113,7 @@ describe('a turn that carries its owed stop owns it while it sends (review 3919 
     expect(sends).toHaveLength(1);
   });
 
-  test('the send fails: the stop is owed again and goes at the bound as the same claim’s send-now', async () => {
+  test('the send fails: the stop is owed again and goes at the bound PLAIN, never a second send-now (round 3)', async () => {
     const { d, sends, timers, gate } = slow();
     const delivered = d.deliver('use main Stop.', 7);
     gate.resolve(false);
@@ -122,6 +122,6 @@ describe('a turn that carries its owed stop owns it while it sends (review 3919 
     for (const fire of timers) fire();
     await Promise.resolve();
     expect(sends.map(each => each.id)).toEqual(['s:7', 's:stop:7']);
-    expect(sends[1]?.options).toEqual({ now: true });
+    expect(sends[1]?.options).toBeUndefined(); // the Mailbox may have pressed stop already
   });
 });

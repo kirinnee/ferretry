@@ -13,7 +13,7 @@ describe('StopNote.owedNow', () => {
     const { stop, interrupts } = note();
     stop.stopped(3, true, false, false, true);
     expect(stop.owedNow(3)).toEqual({ now: true });
-    expect(interrupts.claimNow(3)).toBe(true); // recorded as stopped now
+    expect(interrupts.claimNow(3)).toBe(false); // recorded as stopped now: the claim is taken once
   });
 
   test('an UNVOUCHED stop owed for the turn: a plain send', () => {
@@ -49,14 +49,23 @@ describe('StopNote.owedNow takes the stop at once (review 3919 round 2)', () => 
     expect(stop.owes(3)).toBe(false);
   });
 
-  test('a send that fails gives it back: owed again, through the same claim', () => {
+  test('a send that fails gives it back: owed again, and its retry is PLAIN (the Mailbox may have pressed stop already: round 3)', () => {
     const { stop, interrupts } = note();
     stop.stopped(3, true, false, false, true);
-    stop.owedNow(3);
+    expect(stop.owedNow(3)).toEqual({ now: true });
     stop.giveBack();
     expect(stop.owes(3)).toBe(true);
-    expect(stop.owedNow(3)).toEqual({ now: true });
-    expect(interrupts.claimNow(3)).toBe(true);
+    expect(stop.owedNow(3)).toBeUndefined();
+    expect(stop.claimNow(3)).toBe(false);
+    expect(interrupts.claimNow(3)).toBe(false);
+  });
+
+  test('a note that does not wait never uses up the turn’s one claim', () => {
+    const { stop } = note();
+    stop.stopped(3, true, false, false, true);
+    expect(stop.noteNow()).toBeUndefined(); // a plain note
+    expect(stop.claimNow(3)).toBe(true); // the stop itself still goes as the send-now
+    expect(stop.claimNow(3)).toBe(false); // once
   });
 
   test('a plain send takes nothing', () => {

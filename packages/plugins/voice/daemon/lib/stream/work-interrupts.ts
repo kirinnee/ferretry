@@ -28,11 +28,12 @@ export class WorkInterrupts {
 
   /**
    * The machine wants to send turn `turn`'s work stop as a send-now: `true` (and the turn is recorded as stopped, the page is told) unless
-   * the page interrupted it first. A repeat for a turn it already sent is still `true`: a retry of the same send.
+   * the page interrupted it first. ONCE per turn: a repeat is `false`, so the retry of a send-now that failed goes PLAIN. The Mailbox presses
+   * stop BEFORE it delivers (and before it looks at the send id), so a send-now refused after that has already ended the work: a retry that
+   * pressed stop again, under the same id or another, would end the replacement work the ferret started since (two interrupts for one turn).
    */
   claimNow(turn: number): boolean {
-    if (this.now.includes(turn)) return true;
-    if (this.page.includes(turn)) return false;
+    if (this.now.includes(turn) || this.page.includes(turn)) return false;
     this.keep(this.now, turn);
     return true;
   }
