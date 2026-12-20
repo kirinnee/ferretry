@@ -104,3 +104,17 @@ export interface NeedAsks {
   /** Raises the ask for this project and tool, or answers the one that is open. Never a second open one. */
   raise(request: NeedRequest): Promise<NeedRaised>;
 }
+
+/** A tool request the owner has not answered yet. */
+export interface OpenNeed {
+  readonly ask: string;
+  /** The project's id. */
+  readonly project: string;
+  readonly tool: string;
+  readonly ferret?: string;
+  readonly at: string;
+}
+
+export interface OpenNeeds {
+  open(): Promise<readonly OpenNeed[]>;
+}
