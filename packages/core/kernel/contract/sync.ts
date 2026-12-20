@@ -73,7 +73,7 @@ export interface SyncSource {
 
 /**
  * Plugins and core pieces that own live state contribute their source here; the kernel serves them on `GET /v1/sync`.
- * NOT YET OFFERED in the kernel manifest: a hook nothing takes is an unwired seam (§7.9), so the offer lands in the
- * same change as its first taker (Ferrets' fleet rows). Until then the kernel reads an empty list and every object is gone.
+ * The kernel offers it and Ferrets (fleet rows, one ferret's status) and Asks (the agenda summary) take it. With no taker
+ * the kernel reads an empty list and every object is gone.
  */
 export const SyncObjects = defineHook('sync.objects', { mode: 'contribute', item: z.custom<SyncSource>() });
