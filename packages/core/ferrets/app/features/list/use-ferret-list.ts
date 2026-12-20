@@ -39,6 +39,10 @@ export type FerretListRead =
       /** The rows are a copy the machine has not confirmed since: when this device last saw it say they were current. */
       readonly heldAt?: number;
       readonly via: 'sync' | 'polled';
+      /** Which generation of the device's memory the rows are (a wipe starts another); 0 for rows that were asked for. */
+      readonly generation: number;
+      /** The rows are a saved window the machine could not be asked to complete: older or other ferrets may be missing. */
+      readonly partial?: boolean;
       /** The window left ferrets out (sync only): the stopped ones it ranks last. */
       readonly more: boolean;
       readonly link: 'live' | 'lost' | 'locked';
@@ -149,10 +153,11 @@ export function useFerretList(
       stale: false,
       ...(fleet.heldAt === undefined ? {} : { heldAt: fleet.heldAt }),
       via: 'sync',
+      generation: fleet.generation,
       more: fleet.more,
       link: fleet.link,
     });
   if (fromSync && !slow) return answer({ kind: 'loading' });
   const read = polled.read;
-  return answer(read.kind === 'ready' ? { ...read, via: 'polled', more: false, link: 'live' } : read);
+  return answer(read.kind === 'ready' ? { ...read, via: 'polled', generation: 0, more: false, link: 'live' } : read);
 }

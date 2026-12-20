@@ -5,10 +5,12 @@
  *   list is READ (`GET /v1/ferrets`); no synced object has it. So the marks are read once when the ⋯ menu opens, and the rows and
  *   the menu's count say so from then on. (Gap: until the menu is opened once, no row wears the mark.)
  * - THE OLDER STOPPED FERRETS. The window leaves the oldest stopped ferrets out when it is full (`more`). "Show all" reads the
- *   whole list once and adds the stopped ferrets the window lacks. They are a read, not followed: they do not change under you.
+ *   whole list once and adds the stopped ferrets the window lacks. They are a read, not followed: they do not change under you,
+ *   so they end the moment the window is whole again (nothing is left out to add), and they belong to one machine's client and
+ *   one generation of the device's memory: another machine or a wipe takes them away.
  */
 
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { ListedFerret } from '../../../contract/index.ts';
 import type { LiveFerretsClient } from '../../lib/client.ts';
 import type { FerretListRead } from './use-ferret-list.ts';
@@ -28,11 +30,29 @@ export interface ListExtras {
 }
 
 type Outdated = NonNullable<ListedFerret['outdated']>;
+const NO_MARKS: ReadonlyMap<string, Outdated> = new Map();
 
 export function useListExtras(client: LiveFerretsClient, read: FerretListRead): ListExtras {
   const synced = read.kind === 'ready' && read.via === 'sync';
-  const [marks, setMarks] = useState<ReadonlyMap<string, Outdated>>(new Map());
-  const [older, setOlder] = useState<readonly ListedFerret[] | undefined>(undefined);
+  const [markOf, setMarks] = useState<{
+    readonly client: LiveFerretsClient;
+    readonly map: ReadonlyMap<string, Outdated>;
+  }>();
+  const [olderOf, setOlder] = useState<
+    | { readonly client: LiveFerretsClient; readonly generation: number; readonly rows: readonly ListedFerret[] }
+    | undefined
+  >(undefined);
+  const generation = read.kind === 'ready' ? read.generation : 0;
+  const whole = read.kind === 'ready' && !read.more;
+  const older =
+    olderOf !== undefined && olderOf.client === client && olderOf.generation === generation && !whole
+      ? olderOf.rows
+      : undefined;
+  // Rows that ended with their window are forgotten, so a window that fills again does not bring them back.
+  useEffect(() => {
+    if (olderOf !== undefined && older === undefined) setOlder(undefined);
+  }, [olderOf, older]);
+  const marks = markOf?.client === client ? markOf.map : NO_MARKS;
   const readAll = useCallback(
     async (): Promise<readonly ListedFerret[]> => (await readFerretList(client)).map(listedOf),
     [client],
@@ -41,21 +61,22 @@ export function useListExtras(client: LiveFerretsClient, read: FerretListRead): 
     if (!synced) return;
     void readAll().then(
       all =>
-        setMarks(
-          new Map(
+        setMarks({
+          client,
+          map: new Map(
             all.flatMap(ferret => (ferret.outdated === undefined ? [] : [[ferret.id, ferret.outdated] as const])),
           ),
-        ),
+        }),
       () => undefined,
     );
-  }, [synced, readAll]);
+  }, [synced, readAll, client]);
   const loadOlder = useCallback(() => {
     if (synced)
       void readAll().then(
-        all => setOlder(all.filter(ferret => ferret.state === 'stopped')),
+        all => setOlder({ client, generation, rows: all.filter(ferret => ferret.state === 'stopped') }),
         () => undefined,
       );
-  }, [synced, readAll]);
+  }, [synced, readAll, client, generation]);
   const rows = read.kind === 'ready' ? read.ferrets : undefined;
   const ferrets = useMemo<readonly ListedFerret[]>(() => {
     if (rows === undefined) return [];

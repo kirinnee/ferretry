@@ -154,6 +154,24 @@ describe('the list over a copy', () => {
     expect(root.querySelector('[data-sbar-older]')).toBeNull();
   });
 
+  it('Show all fills in the older ferrets, and they end the moment the window is whole: a removed ferret does not stay', async () => {
+    const fake = fakeSync();
+    const running = F('running');
+    const all = [running, ...Array.from({ length: 299 }, (_, n) => F(`stopped-${n}`, { state: 'stopped' }))];
+    fake.setFleet(all.slice(0, 50), { more: true });
+    deviceControls().setDeviceControls({ showStopped: true });
+    const root = await draw(fake, listDaemon(all));
+    await click(root.querySelector('[data-sbar-load-older]'), 'Show all');
+    expect(ids(root)).toHaveLength(300);
+    await interact(() => fake.setFleet(all.slice(0, -1), { more: false }));
+    expect(ids(root)).toHaveLength(299);
+    expect(ids(root)).not.toContain('stopped-298');
+    // The window filling again does not bring the old read back.
+    await interact(() => fake.setFleet(all.slice(0, 50), { more: true }));
+    expect(ids(root)).toHaveLength(50);
+    expect(root.querySelector('[data-sbar-load-older]')).not.toBeNull();
+  });
+
   it('offers nothing about older ferrets while stopped ones are hidden', async () => {
     const fake = fakeSync();
     fake.setFleet([F('a-1'), F('s-1', { state: 'stopped' })], { more: true });
