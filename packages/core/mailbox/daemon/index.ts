@@ -88,16 +88,26 @@ export default implementDaemon(manifest, {
     let made:
       | (MailboxParts & { readonly api: MailboxApi; readonly routes: Readonly<Record<string, RouteHandler>> })
       | undefined;
+    const tailOwns = async (ferret: string, sendId: string): Promise<boolean> => {
+      const row = (await requireMailboxHost(source).ledger.list(ferret as never)).find(row => row.sendId === sendId);
+      return row?.owner === 'tail' && (row.fate === 'accepted' || row.fate === 'queued');
+    };
     const attempts = new AttemptStores({
       state: kernel.state,
       purgeDone: async ferret => await needs.ferrets.purgeDone?.(ferret as never),
       yieldToLoop: async () => await kernel.clock.sleep(milliseconds(0)),
       closed: ferret => made?.send.turnForgotten(ferret),
+      owns: tailOwns,
       warn: message => kernel.log.warn(message),
     });
     kernel.jobs.add({
       id: 'attempt-purge-reconcile',
       schedule: { onceAfterStart: true },
+      run: async signal => await attempts.reconcile(signal),
+    });
+    kernel.jobs.add({
+      id: 'attempt-purge-maintain',
+      schedule: { every: milliseconds(10 * 60 * 1_000) },
       run: async signal => await attempts.reconcile(signal),
     });
     const parts = () => {
@@ -220,12 +230,7 @@ export default implementDaemon(manifest, {
         const registered = needs.ferrets.registerTailDelivery?.(
           ledgerDelivery({
             open: async ferret => await attempts.open(ferret),
-            owns: async request => {
-              const row = (await slot.ledger.list(request.ferretId as never)).find(
-                row => row.sendId === request.sendId,
-              );
-              return row?.owner === 'tail' && row.fate !== 'cancelled' && row.fate !== 'withdrawn';
-            },
+            owns: async request => await tailOwns(request.ferretId, request.sendId),
             delivery: beforePhysical =>
               createTailDelivery({
                 ferrets: needs.ferrets,

@@ -18,6 +18,7 @@ const live = (handle: Handle): void => {
 export class AttemptStores {
   private readonly handles = new Map<string, Handle>();
   private readonly warned = new Set<string>();
+  private cleanup: Promise<void> | undefined;
 
   constructor(
     private readonly deps: {
@@ -25,6 +26,9 @@ export class AttemptStores {
       readonly purgeDone: (ferret: string) => Promise<boolean | undefined>;
       readonly yieldToLoop: () => Promise<void>;
       readonly closed?: (ferret: string) => void;
+      readonly projectionChanged?: (ferret: string) => void;
+      /** Prepared or handed work blocks purge only while the public row still grants Tail ownership. */
+      readonly owns?: (ferret: string, sendId: string) => Promise<boolean>;
       readonly warn: (message: string) => void;
     },
   ) {}
@@ -59,8 +63,12 @@ export class AttemptStores {
     try {
       const store = await this.open(ferret);
       const entries = (await store.snapshot()).entries;
-      if (entries.some(entry => lastAttempt(entry)?.phase === 'prepared')) return 'a send is prepared';
-      if (entries.some(entry => lastAttempt(entry)?.phase === 'handed')) return 'a handed send has not answered';
+      for (const entry of entries) {
+        const phase = lastAttempt(entry)?.phase;
+        if (phase !== 'prepared' && phase !== 'handed') continue;
+        if (this.deps.owns !== undefined && !(await this.deps.owns(ferret, entry.sendId))) continue;
+        return phase === 'prepared' ? 'a send is prepared' : 'a handed send has not answered';
+      }
       return undefined;
     } catch {
       return 'its attempt ledger could not be read';
@@ -84,8 +92,15 @@ export class AttemptStores {
     }
   }
 
-  /** A one-shot job AFTER listen. Unknown answers wait until the next boot; no retry loop. */
-  async reconcile(signal: AbortSignal): Promise<void> {
+  /** Boot and ten-minute jobs share one pass. Unknown answers wait for the next bounded pass. */
+  reconcile(signal: AbortSignal): Promise<void> {
+    this.cleanup ??= this.reconcileOnce(signal).finally(() => {
+      this.cleanup = undefined;
+    });
+    return this.cleanup;
+  }
+
+  private async reconcileOnce(signal: AbortSignal): Promise<void> {
     let names: readonly string[];
     try {
       names = await this.deps.state.list(AttemptsFile);
@@ -128,7 +143,17 @@ export class AttemptStores {
           return await this.deps.state.write(file, value, name);
         }),
     };
-    const store = await AttemptStateStore.open(state, ferret, {}, read.value?.records ?? []);
+    const store = await AttemptStateStore.open(
+      state,
+      ferret,
+      this.deps.projectionChanged === undefined
+        ? {}
+        : {
+            trackProjection: true,
+            changed: () => this.deps.projectionChanged?.(ferret),
+          },
+      read.value?.records ?? [],
+    );
     live(handle);
     return store;
   }
