@@ -1,9 +1,9 @@
 import { describe, expect, test } from 'bun:test';
 import { decodeCursor, MAX_DONE, MAX_SEEN } from '../../../tail/lib/cursor.ts';
+import type { OpenCodeRow } from '../../../tail/lib/rows.ts';
 import { capture, message, part, replay, translate, translator } from './support.ts';
 
 const T = 1_797_000_000_000;
-const created = (offset: number, extra: Record<string, unknown> = {}) => ({ time: { created: T + offset }, ...extra });
 const user = (id: string, at: number, text: string) => message(id, 'user', T + at, { time: { created: T + at }, text });
 const assistant = (id: string, at: number, row: number, extra: Record<string, unknown> = {}) =>
   message(id, 'assistant', T + row, { time: { created: T + at }, content: [], ...extra });
@@ -105,7 +105,13 @@ describe('a part that becomes final through its ROW, without its own time moving
       ...base,
       text('a', 0, 3, 'The whole reply.'),
       // The session row moves on (it does at every change), so the time read from is past the part's own.
-      { table: 'session', timeBusy: T + 2, timeIdle: null, idleOutcome: null, timeUpdated: T + 4 },
+      {
+        table: 'session',
+        timeBusy: T + 2,
+        timeIdle: null,
+        idleOutcome: null,
+        timeUpdated: T + 4,
+      } satisfies OpenCodeRow,
       // The row ends later; the part keeps its older time. A read from the newest time alone never sees the part again.
       assistant('a', 2, 5, ended),
     ];

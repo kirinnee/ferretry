@@ -23,7 +23,7 @@ interface Capture {
 }
 
 /** A captured change as the row the Tail host's reader hands over (`messageId` and `ordinal` are the part's own key). */
-export function rowOf(capture: Capture): OpenCodeRow {
+function rowOf(capture: Capture): OpenCodeRow {
   if (capture.table === 'msg')
     return {
       table: 'message',
@@ -59,11 +59,11 @@ export const capture = (name: string): readonly OpenCodeRow[] =>
     .filter(line => line !== '')
     .map(line => rowOf(JSON.parse(line) as Capture));
 
-export const keyOf = (row: OpenCodeRow): string =>
+const keyOf = (row: OpenCodeRow): string =>
   row.table === 'message' ? `m|${row.id}` : row.table === 'part' ? `p|${row.messageId}|${row.ordinal}` : 's';
 
 /** The select the Tail host runs: every row at or after `mark`, and every row of an open message (read by key). Latest version of each. */
-export function select(db: ReadonlyMap<string, OpenCodeRow>, plan: ReadPlan): readonly OpenCodeRow[] {
+function select(db: ReadonlyMap<string, OpenCodeRow>, plan: ReadPlan): readonly OpenCodeRow[] {
   const open = new Set(plan.openMessages);
   return [...db.values()]
     .filter(row => {
@@ -112,7 +112,7 @@ export function replay(rows: readonly OpenCodeRow[], every = 1): Replay {
 }
 
 /** A hand-built message row. */
-export const message = (id: string, type: string, timeUpdated: number, data: Record<string, unknown>): OpenCodeRow => ({
+export const message = (id: string, type: string, timeUpdated: number, data: unknown): OpenCodeRow => ({
   table: 'message',
   id,
   type,
@@ -126,6 +126,6 @@ export const part = (
   ordinal: number,
   type: string,
   timeUpdated: number,
-  data: Record<string, unknown>,
+  data: unknown,
   callId: string | null = null,
 ): OpenCodeRow => ({ table: 'part', messageId, ordinal, type, callId, timeUpdated, data });
