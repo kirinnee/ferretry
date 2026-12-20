@@ -81,6 +81,11 @@ export const SpeakerSnapshotSchema = z.strictObject({
   ask: z.number().int().nonnegative().max(SPEAKER_ASK_MAX).optional(),
   /** How the person's "That was me" taps ended, newest last; absent until the first tap. */
   claims: z.array(ClaimOutcomeSchema).min(1).max(SPEAKER_CLAIMS_MAX).optional(),
+  /**
+   * The spoken turn whose WORK stop the machine sent as a send-now (it ended the ferret's active turn): the page then never interrupts
+   * the work for that turn (one turn, one interrupt). Present only while that turn is the snapshot's `turn`.
+   */
+  stoppedNow: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional(),
 });
 export type SpeakerSnapshot = z.infer<typeof SpeakerSnapshotSchema>;
 
@@ -127,6 +132,17 @@ export const ClaimFrameSchema = z.strictObject({
   turn: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
 });
 export type ClaimFrame = z.infer<typeof ClaimFrameSchema>;
+
+/**
+ * "I INTERRUPTED THE WORK" (voice mode, one turn = at most one work interrupt): the page interrupted the ferret's work for the words of
+ * spoken turn `turn` (speech wins, a stop sentence), so the machine sends that turn's work stop as an ordinary message and never as a
+ * send-now. It carries no words. A text frame of the stream's one fixed size; the machine's half of the same rule is the snapshot's `stoppedNow`.
+ */
+export const InterruptedFrameSchema = z.strictObject({
+  t: z.literal('interrupted'),
+  turn: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+});
+export type InterruptedFrame = z.infer<typeof InterruptedFrameSchema>;
 
 /** Whether this machine can make voiceprints, and if not, the one sentence voice mode says about it. */
 export type SpeakerAvailability = { readonly ok: true } | { readonly ok: false; readonly sentence: string };

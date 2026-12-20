@@ -9,6 +9,7 @@ import { SessionStateSchema } from '../lib/protocol/session.ts';
 import type { SessionId } from '../lib/session-id.ts';
 import { SubtreeService } from '../lib/session/pack/subtree.ts';
 import { hiddenFromLiveList } from '../modules/archive.ts';
+import { chainMarks } from '../lib/remote/index.ts';
 import type { FeatureContribution, FerretsContext, FerretsFeature } from './types.ts';
 
 /** The longest the live list waits for the records and the archive to load: well inside Bun's socket idle timeout. */
@@ -19,7 +20,7 @@ const STILL_STARTING = 'the daemon is still starting; try again in a moment';
 function register(f: FerretsContext): FeatureContribution | undefined {
   const { kernel, registry, service, ready, storeLoaded, pathFerret, mayAct, isArchived, sessionStore } = f;
   const { outdated, displayModelOf, ingestEvidenceOf } = f;
-  const outdatedMarks = outdated.marks;
+  const outdatedMarks = chainMarks(outdated.marks, () => f.late.linkMarks);
   const fleetList = new ConditionalFleetList();
   // G24: the same bounded read as today's subtree API, masked whole before excerpts are cut.
   const subtree = new SubtreeService(registry, {

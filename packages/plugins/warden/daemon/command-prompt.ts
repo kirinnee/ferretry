@@ -1,6 +1,11 @@
 import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
-import type { FerretId, FerretsApi } from '@ferretry/core-ferrets/contract';
-import { COMMAND_SHOWN_LIMIT, type CommandPromptPorts, type CommandPromptRead } from './lib/index.ts';
+import { type FerretId, type FerretsApi, recordedFamilyOfKey } from '@ferretry/core-ferrets/contract';
+import {
+  COMMAND_SHOWN_LIMIT,
+  type CommandPromptPorts,
+  type CommandPromptRead,
+  hasTranscriptSource,
+} from './lib/index.ts';
 
 /** The kind Ferrets gave option 1 of the recorded prompt, when it recorded options. */
 function first(options: unknown): string | undefined {
@@ -23,8 +28,10 @@ export async function recordedCommandPrompt(
   const prompt = await ferrets.prompt?.(sessionId as FerretId).catch(() => undefined);
   const request = prompt?.permissionRequest;
   if (typeof request !== 'object' || request === null || Array.isArray(request)) return undefined;
-  const { id, tool, what, detail, question, selected, options } = request as Readonly<Record<string, unknown>>;
+  const { id, tool, what, detail, question, selected, options, harness } = request as Readonly<Record<string, unknown>>;
   if (typeof id !== 'string' || typeof tool !== 'string' || typeof question !== 'string') return undefined;
+  // The family of the harness key the record names: a request that names none has none.
+  const family = typeof harness === 'string' ? recordedFamilyOfKey(harness) : undefined;
   const firstKind = first(options);
   const cut = typeof what === 'string' && (what.length >= COMMAND_SHOWN_LIMIT || what.endsWith('…'));
   return {
@@ -33,6 +40,7 @@ export async function recordedCommandPrompt(
     provenance: 'pane',
     tool,
     question,
+    ...(family === undefined ? {} : { harness: family }),
     ...(typeof what === 'string' && !cut ? { command: what } : {}),
     ...(typeof detail === 'string' ? { detail } : {}),
     ...(typeof selected === 'number' ? { selected } : {}),
@@ -51,7 +59,7 @@ export async function recordedCommandPrompt(
  * engine can see it change between judging and pressing. The command is the raw tool input, never anything derived from the
  * screen: it is compared with the screen by the engine (`showsPrompt`), so a prompt that is not for this call is never answered.
  *
- * Codex has no command prompt path yet, so there is no Codex source: its prompts are not read here.
+ * Codex has no trusted source yet (its rollout names no message), so a Codex shell prompt is read as `pane` and only ever declined.
  */
 export async function transcriptCommandPrompt(
   ferrets: Pick<FerretsApi, 'prompt'>,
@@ -59,7 +67,7 @@ export async function transcriptCommandPrompt(
   sessionId: string,
 ): Promise<CommandPromptRead | undefined> {
   const recorded = await recordedCommandPrompt(ferrets, sessionId);
-  if (recorded === undefined || recorded.tool !== 'Bash') return recorded;
+  if (recorded === undefined || !hasTranscriptSource(recorded) || recorded.tool !== 'Bash') return recorded;
   const pending = await conversation.pendingToolUse?.(sessionId as FerretId).catch(() => undefined);
   if (pending === undefined || pending.tool !== 'Bash') return recorded;
   const { command: _pane, ...dialog } = recorded;

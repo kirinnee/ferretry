@@ -216,3 +216,57 @@ describe('envChange', () => {
     expect(edit).toMatchObject({ kind: 'change', change: { env: { BASE_URL: 'https://other.test' } } });
   });
 });
+
+describe('a tool half is edited as a half of its own', () => {
+  const TOOLS: LoginEnvironment = {
+    ...ENVIRONMENT,
+    variables: [
+      { name: 'AUTH_TOKEN', kind: 'secret', secrets: ['ZAI_API_KEY'], set: true },
+      { name: 'SAME_KEY', kind: 'secret', secrets: ['ZAI_API_KEY'], set: true, tool: 'opencode' },
+      { name: 'SAME_KEY', kind: 'secret', secrets: ['OTHER'], set: true, tool: 'copilot' },
+      { name: 'COPILOT_MODEL', kind: 'plain', value: 'glm-5.4', tool: 'copilot' },
+    ],
+  };
+  const start = (): EditRow[] => [...editRows(TOOLS)];
+
+  it('keeps one name in two halves as two rows, each tagged with its tool', () => {
+    expect(start().map(row => [row.key, row.tool])).toEqual([
+      ['variable:AUTH_TOKEN', undefined],
+      ['variable:opencode:SAME_KEY', 'opencode'],
+      ['variable:copilot:SAME_KEY', 'copilot'],
+      ['variable:copilot:COPILOT_MODEL', 'copilot'],
+    ]);
+  });
+
+  it('sends each tool half under its own name, keeps its references and never merges it with the shared variables', () => {
+    const edit = envChange('zai', start());
+    expect(edit).toEqual({
+      kind: 'change',
+      change: {
+        kind: 'login.env',
+        id: 'zai',
+        env: { AUTH_TOKEN: { keep: true } },
+        tools: {
+          copilot: { SAME_KEY: { keep: true }, COPILOT_MODEL: 'glm-5.4' },
+          opencode: { SAME_KEY: { keep: true } },
+        },
+      },
+    });
+  });
+
+  it('a change that touches no tool half names none, and a name listed twice is judged per half', () => {
+    const plain = envChange('zai', [...editRows(ENVIRONMENT)]);
+    expect(plain.kind === 'change' && 'tools' in plain.change).toBe(false);
+    const twice = [...start(), { ...newRow('COPILOT_MODEL', 'x'), tool: 'copilot' as const }];
+    expect(envChange('zai', twice)).toEqual({ kind: 'refused', sentence: 'COPILOT_MODEL is listed twice.' });
+  });
+
+  it('a changed tool row marks the rows as changed', () => {
+    const before = start();
+    const after = before.map(row =>
+      row.tool === 'copilot' && row.name === 'COPILOT_MODEL' ? { ...row, value: 'm' } : row,
+    );
+    expect(rowsChanged(before, after)).toBe(true);
+    expect(rowsChanged(before, [...before])).toBe(false);
+  });
+});

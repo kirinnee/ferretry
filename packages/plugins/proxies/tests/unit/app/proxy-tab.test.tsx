@@ -200,7 +200,7 @@ describe('Settings › Proxy', () => {
     await view.unmount();
   });
 
-  it('a refused write takes the filed secrets back and says why', async () => {
+  it('a refused add files nothing, so it can never delete a secret that was already there', async () => {
     const { calls, view } = await tab({ put: new Error('the proxy file is held by another edit') as never });
     await typeInto(q(view.container, '[data-proxy-name]'), 'us1');
     await typeInto(q(view.container, '[data-proxy-url]'), 'http://proxy.example:8080');
@@ -208,8 +208,43 @@ describe('Settings › Proxy', () => {
     await typeInto(q(view.container, '[data-proxy-pass]'), PLANTED);
     await click(q(view.container, '[data-proxy-add-save]'), 'Add proxy');
     expect(q(view.container, '[data-setup-note="proxy-add-refusal"]')?.textContent).toContain('held by another edit');
-    expect(calls.filter(call => call.route === 'DELETE /v1/secrets/:name').length).toBe(2);
+    expect(calls.filter(call => call.route.includes('/v1/secrets')).length).toBe(0);
     expect(view.container.innerHTML).not.toContain(PLANTED);
+    await view.unmount();
+  });
+
+  it('a held add writes the file first, then files the sign-in as before (the owner confirms the entry, not the secret)', async () => {
+    const { calls, view } = await tab({ put: { path: 'proxies.yaml', etag: 'e2', outcome: 'pending' } });
+    await typeInto(q(view.container, '[data-proxy-name]'), 'us1');
+    await typeInto(q(view.container, '[data-proxy-url]'), 'http://proxy.example:8080');
+    await typeInto(q(view.container, '[data-proxy-user]'), 'planted-user-name-value');
+    await typeInto(q(view.container, '[data-proxy-pass]'), PLANTED);
+    await click(q(view.container, '[data-proxy-add-save]'), 'Add proxy');
+    const order = calls
+      .filter(call => call.route === 'PUT /v1/config/file' || call.route === 'POST /v1/secrets')
+      .map(call => call.route);
+    expect(order).toEqual(['PUT /v1/config/file', 'POST /v1/secrets', 'POST /v1/secrets']);
+    expect(view.container.innerHTML).not.toContain(PLANTED);
+    await view.unmount();
+  });
+
+  it('says so when the proxy was added but its sign-in did not save', async () => {
+    const { view } = await tab({ secretFails: true });
+    await typeInto(q(view.container, '[data-proxy-name]'), 'us1');
+    await typeInto(q(view.container, '[data-proxy-url]'), 'http://proxy.example:8080');
+    await typeInto(q(view.container, '[data-proxy-user]'), 'planted-user-name-value');
+    await typeInto(q(view.container, '[data-proxy-pass]'), PLANTED);
+    await click(q(view.container, '[data-proxy-add-save]'), 'Add proxy');
+    expect(q(view.container, '[data-setup-note="proxy-add-refusal"]')?.textContent).toContain(
+      'did not save: The secret store is locked.',
+    );
+    await view.unmount();
+  });
+
+  it('draws the Proxy down status in the warn colour, and the Stop | Direct choice hugs its labels', async () => {
+    const { view } = await tab({ via: 'ghost' });
+    expect(q(view.container, '[data-proxy-status]')?.className).toContain('text-warn');
+    expect(q(view.container, '[data-proxy-on-down]')?.className).toContain('self-start');
     await view.unmount();
   });
 

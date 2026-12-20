@@ -22,6 +22,7 @@ export function planLines(report: WorkPlanReport): readonly string[] {
   const { plan } = report;
   const lines = [
     ...(plan === null ? [] : planOnly(plan)),
+    ...report.continues.map(each => `would continue ${ref(each.task)} with ${each.ferret} (its unit's agent)`),
     ...report.failed.map(id => `would fail ${ref(id)}: deadline passed`),
     ...report.stalled.map(id => `would stall ${ref(id)}`),
     ...report.resumed.map(id => `would resume ${ref(id)}`),
@@ -29,6 +30,7 @@ export function planLines(report: WorkPlanReport): readonly string[] {
     ...report.kept.map(id => `${ref(id)} stays stalled: spend unknown`),
   ];
   return [
+    `dispatch: ${report.dispatchMode}${report.dispatchMode === 'off' ? ' (set work.dispatch: on in board.yaml to start, stop and order ferrets; this is what the scheduler would do)' : ''}`,
     ...(plan === null
       ? [`no plan: ${report.problem ?? 'the board could not be read'}`]
       : report.problem === undefined

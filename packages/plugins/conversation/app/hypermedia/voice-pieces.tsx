@@ -1,4 +1,5 @@
 import type { ProseTerm } from '@ferretry/app';
+import type { PostProcessingTarget } from '@ferretry/kernel/manifest';
 import { type ComponentType, useMemo } from 'react';
 import { splitVoice } from '../../contract/voice-tag.ts';
 import { useReadingMark } from './use-reading-mark.ts';
@@ -9,6 +10,8 @@ interface PieceProps {
   readonly className?: string;
   readonly arriving?: boolean;
   readonly terms?: readonly ProseTerm[];
+  /** Plugins of this machine may change how the prose is drawn (a finished message; see `HypermediaProseProps`). */
+  readonly plugins?: PostProcessingTarget;
 }
 
 /**
@@ -29,6 +32,7 @@ export function VoicePieces({
   className,
   arriving = false,
   terms,
+  plugins,
   Document,
 }: PieceProps & { readonly Document: ComponentType<PieceProps> }) {
   const pieces = useMemo(
@@ -39,6 +43,7 @@ export function VoicePieces({
   const own = {
     ...(className === undefined ? {} : { className }),
     ...(terms === undefined ? {} : { terms }),
+    ...(plugins === undefined ? {} : { plugins }),
   };
   // A message with no `<voice>` is ONE Document. One that has the tag is drawn from its parsed pieces even when none holds a
   // spoken word yet (an opener alone, an empty block): the tag itself is never drawn, not even for the moment before words arrive.

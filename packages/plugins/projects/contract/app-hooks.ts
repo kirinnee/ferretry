@@ -71,8 +71,63 @@ export const isProjectsInsights = (value: unknown): value is ProjectsInsights =>
   typeof (value as { title?: unknown }).title === 'string' &&
   typeof (value as { panel?: unknown }).panel === 'function';
 
+/**
+ * `projects.board` and `projects.runs`: the Board and Runs tabs of a project's page. Each has the shape of the insights
+ * hook (a title and a panel given the project's id and daemon): Board draws the project's cards, PRs & CI its runs.
+ * With no provider the page has no such tab.
+ */
+export const PROJECTS_BOARD_HOOK = 'projects.board' as const;
+export const PROJECTS_RUNS_HOOK = 'projects.runs' as const;
+
+/** One kind of thing that needs the owner in a project, as its source counts it: how many, and where a tap goes. */
+export interface ProjectNeed {
+  readonly count: number;
+  /** An address in the app (the item itself when there is one, else the list that holds them). */
+  readonly to: string;
+}
+
+/**
+ * What one source knows right now, and it is always one of four (a failed read never looks like "nothing"):
+ *  - `ready`: it read, and `need.count` is how many (zero included: a zero is a real answer);
+ *  - `failed`: it could not read; `last` is what it knew before, when it knew anything;
+ *  - `hidden`: it has nothing to say on this machine for this device (its plugin is off, or this device lacks the grant);
+ *  - `loading`: it has not answered yet.
+ */
+export type ProjectNeedReading =
+  | { readonly state: 'loading' }
+  | { readonly state: 'ready'; readonly need: ProjectNeed }
+  | { readonly state: 'failed'; readonly last?: ProjectNeed }
+  | { readonly state: 'hidden' };
+
+/** What the page gives a source: the project, its daemon, and where to say what it knows (whenever that changes). */
+export interface ProjectsNeedsSourceProps {
+  readonly project: string;
+  readonly daemon: string;
+  readonly report: (reading: ProjectNeedReading) => void;
+}
+
+/**
+ * `projects.needs-asks` (the Board's asks for the owner) and `projects.needs-checks` (red checks on this project's
+ * PRs): the two things the "needs you" strip counts. A source is a component that draws nothing and calls `report`
+ * whenever what it knows moves, so it can stay live from its own plugin's store. With no provider the strip leaves that
+ * kind out. The strip hides only when every source it has is `ready` and zero.
+ */
+export const PROJECTS_NEEDS_ASKS_HOOK = 'projects.needs-asks' as const;
+export const PROJECTS_NEEDS_CHECKS_HOOK = 'projects.needs-checks' as const;
+
+export interface ProjectsNeedsSource {
+  readonly source: (props: ProjectsNeedsSourceProps) => unknown;
+}
+
+export const isProjectsNeedsSource = (value: unknown): value is ProjectsNeedsSource =>
+  typeof value === 'object' && value !== null && typeof (value as { source?: unknown }).source === 'function';
+
 /** THE DECLARATION: every app hook Projects offers, with the narrowing that says a provided value has its shape. */
 export const PROJECTS_APP_HOOKS = {
   [PROJECTS_CONNECT_ACCOUNT_HOOK]: isProjectsConnectAccount,
   [PROJECTS_INSIGHTS_HOOK]: isProjectsInsights,
+  [PROJECTS_BOARD_HOOK]: isProjectsInsights,
+  [PROJECTS_RUNS_HOOK]: isProjectsInsights,
+  [PROJECTS_NEEDS_ASKS_HOOK]: isProjectsNeedsSource,
+  [PROJECTS_NEEDS_CHECKS_HOOK]: isProjectsNeedsSource,
 } as const;

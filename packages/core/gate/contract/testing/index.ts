@@ -1,5 +1,5 @@
 /**
- * `@ferretry/core-gate/contract/testing` (§7.8): Gate's fakes and conformance suites. Access and Catalogs run their
+ * `@ferretry/core-gate/contract/testing` (§7.8): Gate's fakes and conformance suites. Access and Registry run their
  * `credentials` and `step-up` values through the suites below; the fakes pass the same suites (tests/unit).
  */
 import { describe, expect, test } from 'bun:test';
@@ -159,6 +159,11 @@ export class FakeGate implements GateApi {
   setPolicy(policy: GateConfig | undefined): void {
     this.#policy = policy;
   }
+  /** The host ids `knownHosts` answers (`undefined`: Gate cannot say). Empty by default. */
+  hostIds: readonly string[] | undefined = [];
+  async knownHosts(): Promise<readonly string[] | undefined> {
+    return this.hostIds;
+  }
 }
 
 // ─── standings for handler tests ──────────────────────────────────────────────────────────────────────────────────
@@ -243,7 +248,7 @@ export interface CredentialProviderSubject<S extends HolderStanding = HolderStan
   /** Enrols a fresh holder the provider will answer for; returns its id. */
   enrol(): HolderId | Promise<HolderId>;
   revoke(id: HolderId): void | Promise<void>;
-  /** Narrows the holder's grants (devices) or catalogs (members). */
+  /** Narrows the holder's grants (devices) or registries (members). */
   narrow?(id: HolderId): void | Promise<void>;
 }
 

@@ -17,6 +17,7 @@ describe('the Work settings', () => {
     expect(DEFAULT_WORK_CONFIG).toEqual({
       capacity: { machine: { maxRunning: 12 }, defaultProject: { maxRunning: 6 }, projects: {} },
       minCostUsd: 0.5,
+      dispatch: 'off',
     });
     expect(BoardConfigSchema.parse({}).work).toEqual(DEFAULT_WORK_CONFIG);
   });
@@ -83,6 +84,18 @@ describe('what an edit of the Work settings loosens (held for the owner)', () =>
   test('nothing changed, or the defaults written out, loosens nothing', () => {
     expect(loose({}, {})).toEqual([]);
     expect(loose(undefined, {})).toEqual([]);
+  });
+
+  test('turning dispatch ON loosens (it starts and stops real ferrets): held for the owner; turning it off, or leaving it off, applies at once', () => {
+    expect(loose({}, { dispatch: 'on' })).toEqual([
+      'work.dispatch goes from off to on: the board will start and stop ferrets on its own',
+    ]);
+    expect(loose(undefined, { dispatch: 'on' })).toHaveLength(1);
+    expect(loose({ dispatch: 'off' }, { dispatch: 'on' })).toHaveLength(1);
+    expect(loose({ dispatch: 'on' }, { dispatch: 'on' })).toEqual([]);
+    expect(loose({ dispatch: 'on' }, { dispatch: 'off' })).toEqual([]);
+    expect(loose({}, { dispatch: 'off' })).toEqual([]);
+    expect(WorkConfigSchema.safeParse({ dispatch: 'maybe' }).success).toBe(false);
   });
 
   test('raising a cap loosens; lowering one tightens', () => {

@@ -260,7 +260,7 @@ describe('the other Warden reads are deny by default too', () => {
           at: AT,
           target: MINE,
           name: 'Victim Vera',
-          label: 'billing for ' + STRANGER,
+          label: `billing for ${STRANGER}`,
           anomalyKind: 'sus_thinking',
           verdict: 'needs_human',
           explicitNeedsHuman: true,
@@ -504,6 +504,7 @@ describe('POST /v1/warden/run answers a ferret through the projection', () => {
     leave: unreached,
     nudgeSweep: unreached,
     launched: unreached,
+    stopping: unreached,
     arm: unreached,
   };
   const routes = wardenRoutes(subsystem, { mayTouch: (_caller, target) => target === MINE || target === HELPER });

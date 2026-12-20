@@ -64,19 +64,23 @@ import { JustInTimeGrants } from './lib/just-in-time/service.ts';
 import { signInGrantRoutes } from './lib/runtime/mounts/sign-in-grants.ts';
 import { routeHandlers } from './lib/http/routes.ts';
 import { JustInTimeLedger } from './lib/just-in-time/ledger.ts';
+import { AsksSignInStopNotifier } from './adapters/sign-in-stop/notifier.ts';
+import { signInStopRoutes } from './lib/runtime/mounts/sign-in-stops.ts';
+import { SignInStops } from './lib/sign-in-stop/service.ts';
+import type { SignInStopId } from '../contract/routes/index.ts';
 import {
   DeviceCodeAsksAdapter,
   JustInTimeGrantAsksAdapter,
   PhoneApprovalAsksAdapter,
+  SignInStopAsksAdapter,
   RecipeAsksAdapter,
   SignInApprovalAsks,
-  SignInRuleSuggestionAsksAdapter,
   TaskPlanAsksAdapter,
 } from './lib/sign-in-approval/asks.ts';
 import { CallCap } from './lib/sign-in-tool/cap.ts';
 import { SignInTool } from './lib/sign-in-tool/service.ts';
 import { signInToolHandler } from './lib/sign-in-tool/tool.ts';
-import { SignInRuleService, SignInRuleSuggestions } from './lib/sign-in-rules/index.ts';
+import { SignInRuleService } from './lib/sign-in-rules/index.ts';
 import { connectSignInRules, SignInRuleDevicePurge, TERMINAL_RULES_OFFERED } from './lib/sign-in-rules/wiring.ts';
 import { TaskPlanService } from './lib/task-plans/index.ts';
 import { maskedText } from './lib/masked-text.ts';
@@ -84,7 +88,7 @@ import type { RecipeMasking } from './routes/accounts.ts';
 
 type AccountsContext = DaemonContext<typeof manifest>;
 
-/** How often RAM-only stages, suggestions and plans are swept (today's `INPUT_REQUEST_SWEEP_MS`). */
+/** How often RAM-only stages and plans are swept (today's `INPUT_REQUEST_SWEEP_MS`). */
 const SWEEP_EVERY = seconds(15);
 
 export interface RulesHalf extends HalfB {
@@ -180,14 +184,7 @@ export function buildRules(ctx: AccountsContext, core: AccountsCore): RulesHalf 
     clock,
     warn: message => kernel.log.warn(`sign-in rules: ${message}`),
     terminalRules,
-  });
-  const suggestions = new SignInRuleSuggestions({
-    accounts: { listing: async () => await accounts.keyedList() },
-    agenda: new SignInRuleSuggestionAsksAdapter(asks),
-    redact,
-    audit,
-    clock,
-    terminalRules,
+    switchProven: core.settleAuto,
   });
   connectSignInRules(rules, {
     accounts,
@@ -206,6 +203,8 @@ export function buildRules(ctx: AccountsContext, core: AccountsCore): RulesHalf 
       rules,
       ledger,
       keys: keyOf,
+      // A page rule fills only while its account's switch reads Use automatically (W1-12).
+      switchAuto: account => core.switchOf(account) === 'auto',
       terminal: terminalRules,
       stampedProject: async sessionId => await stampedProjectOfFerret(ctx.uses.ferrets, sessionId),
       clock,
@@ -213,6 +212,11 @@ export function buildRules(ctx: AccountsContext, core: AccountsCore): RulesHalf 
     }),
     ledger,
   );
+  // The account switch reads an account's page rule and ends it when the owner turns the switch down (W1-12).
+  core.bindSwitchRules({
+    state: account => rules.switchState(account),
+    retire: async account => rules.retireSwitch(account),
+  });
   // An orderly stop writes a suspension or a use whose write failed earlier (S118, S123); what a crash before any
   // write lands still loses is declared (docs/secrets.md).
   kernel.lifecycle.onStop(async () => await rules.flush());
@@ -251,7 +255,19 @@ export function buildRules(ctx: AccountsContext, core: AccountsCore): RulesHalf 
     schedule: { onceAfterStart: true },
     run: async () => pasteRules.load(),
   });
-  kernel.jobs.add({ id: 'accounts.sign-in-rules', schedule: { onceAfterStart: true }, run: async () => rules.load() });
+  kernel.jobs.add({
+    id: 'accounts.sign-in-rules',
+    schedule: { onceAfterStart: true },
+    run: async () => {
+      await rules.load();
+      // A rule left under an account the file already turns down ends now (an edit made while the daemon was off).
+      await core.retireTurnedDown().catch((error: unknown) => {
+        kernel.log.warn('accounts: a turned-down account switch could not end its rule', {
+          why: error instanceof Error ? error.message : String(error),
+        });
+      });
+    },
+  });
   // No approval survives a restart (I205): any card still presenting one is closed.
   kernel.jobs.add({
     id: 'accounts.phone-approvals-restore',
@@ -264,19 +280,40 @@ export function buildRules(ctx: AccountsContext, core: AccountsCore): RulesHalf 
     schedule: { onceAfterStart: true },
     run: async () => justInTime.closeOrphans(),
   });
+  // A stopped sign-in's request left open before a restart can never be answered (its window died with it): close it as source-gone.
+  kernel.jobs.add({
+    id: 'accounts.sign-in-stop-orphans',
+    schedule: { onceAfterStart: true },
+    run: async () => stops.closeOrphans(),
+  });
   kernel.jobs.add({
     id: 'accounts.sweep-stages',
     schedule: { every: SWEEP_EVERY },
     run: async () => {
       plans.sweep();
       copies.purge();
-      suggestions.sweep();
       rules.sweep();
       justInTime.sweep();
+      await stops.sweep().catch(() => undefined);
       await rules.sweepRules().catch(() => undefined);
     },
   });
 
+  // A STOPPED SIGN-IN (W1-17): one request with the machine's picture; the picture lives in this memory until the request settles.
+  const stops = new SignInStops({
+    asks: new SignInStopAsksAdapter(asks, ctx.needs.asks),
+    notifier: new AsksSignInStopNotifier(ctx.needs.asks),
+    accountOf: async signIn => {
+      const listing = await accounts.list();
+      const account = listing.accounts.find(
+        each => each.id === listing.signIns.find(item => item.id === signIn)?.account,
+      );
+      return account === undefined ? undefined : { id: account.id, label: account.label };
+    },
+    nowMs: () => kernel.clock.nowMs(),
+    ids: () => `ss_${randomUUID().replaceAll('-', '').slice(0, 24)}` as SignInStopId,
+  });
+  core.stops.current = stops;
   const justInTime = new JustInTimeGrants({
     ledger: new JustInTimeLedger(),
     asks: new JustInTimeGrantAsksAdapter(asks, ctx.needs.asks),
@@ -333,14 +370,14 @@ export function buildRules(ctx: AccountsContext, core: AccountsCore): RulesHalf 
   });
   const half = halfB({
     rules,
-    suggestions,
+    prepareAuto: core.prepareAuto,
     plans,
     phone,
     deviceCodes,
     copies,
     secureCopyHook,
     secureCopyTools: tools,
-    proposalTools: proposalTools({ recipes, suggestions, plans, redact, links: core.links }),
+    proposalTools: proposalTools({ recipes, plans, redact, links: core.links }),
     signInTools: { sign_in: signInToolHandler(signIn, redact) },
     sessionEnded: ferret => {
       signInCap.drop(ferret);
@@ -348,6 +385,7 @@ export function buildRules(ctx: AccountsContext, core: AccountsCore): RulesHalf 
       pageRecords.drop(ferret);
       // Its just-in-time grants end with it (W1-8); a card that cannot be closed now is swept as source-gone later.
       void justInTime.ferretEnded(ferret).catch(() => undefined);
+      void stops.ferretEnded(ferret).catch(() => undefined);
     },
     pasteRules,
     pasteRuleStages,
@@ -358,7 +396,10 @@ export function buildRules(ctx: AccountsContext, core: AccountsCore): RulesHalf 
   });
   return {
     ...half,
-    routes: { ...half.routes, ...routeHandlers(signInGrantRoutes(justInTime, core.signInApproval)) },
+    routes: {
+      ...half.routes,
+      ...routeHandlers([...signInGrantRoutes(justInTime, core.signInApproval), ...signInStopRoutes(stops)]),
+    },
     recipes,
     grants,
     justInTime,
@@ -368,6 +409,7 @@ export function buildRules(ctx: AccountsContext, core: AccountsCore): RulesHalf 
           inputCardOpen: id => ctx.needs.vault.inputOpen?.(id as FerretId),
           phoneApprovalOpen: id => phone.hasOpen(id),
           planAwaitingOwner: id => plans.awaitingOwner(id),
+          signInStopOpen: id => stops.hasOpen(id),
           heldSecrets: id => copies.heldCount(id),
         },
         ferret,

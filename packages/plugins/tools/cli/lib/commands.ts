@@ -1,6 +1,11 @@
 import { z } from 'zod';
 import type { PluginClient, TerminalIo, VerbHandler, VerbInvocation } from '@ferretry/kernel/manifest';
 import {
+  approvalMark,
+  CHANGED_SINCE,
+  revisionOf,
+  type ToolApproval,
+  ToolApprovalSchema,
   SECRET_NAME,
   SecretNameSchema,
   isToolHeld,
@@ -14,11 +19,28 @@ import {
   ToolNameSchema,
   ToolRemoveAnswerSchema,
   ToolRunAnswerSchema,
+  ToolSearchAnswerSchema,
+  SEARCH_LIMIT_MAX,
   ToolShowAnswerSchema,
+  ToolPackageFilesSchema,
   ToolUseAnswerSchema,
+  ToolMovedAnswerSchema,
+  ToolUpdatesAnswerSchema,
 } from '../../contract/index.ts';
 import { type PackageFolder, readPackageFolder } from './package-folder.ts';
-import { renderAdd, renderHeld, renderNeed, renderList, renderRemove, renderShow, renderUse } from './render.ts';
+import {
+  renderAdd,
+  renderHeld,
+  renderNeed,
+  renderList,
+  renderRemove,
+  renderSearch,
+  renderShow,
+  renderUndo,
+  renderUpdated,
+  renderUpdates,
+  renderUse,
+} from './render.ts';
 
 /** An answer that may be the writer's "held for the owner" instead of the act's own. */
 const orHeld = <T extends z.ZodType>(schema: T) => z.union([ToolHeldAnswerSchema, schema]);
@@ -28,9 +50,21 @@ const FAILED = 1;
 const USAGE = 2;
 /** The tool was ended by a signal (its time ran out): the code a shell reports for a timeout. */
 const TIMED_OUT = 124;
+/** An update or a request for one fetches a revision of nixpkgs first: under the listener's 255 s idle limit. */
+const FETCH_REQUEST_MS = 240_000;
 /** How long `fy tool run` waits: a run never builds (that is done ahead, in the background) and lasts at most {@link MAX_RUN_MS}; the daemon's listener resets a request idle for 255 s. */
 const RUN_REQUEST_MS = MAX_RUN_MS + 10_000;
-type ToolVerb = 'tool need' | 'tool add' | 'tool ls' | 'tool show' | 'tool rm' | 'tool use' | 'tool run';
+type ToolVerb =
+  | 'tool search'
+  | 'tool need'
+  | 'tool add'
+  | 'tool ls'
+  | 'tool show'
+  | 'tool rm'
+  | 'tool use'
+  | 'tool update'
+  | 'tool undo'
+  | 'tool run';
 
 /**
  * `<tool>[:<install>] -- <args>`: the words as typed. Everything after the first `--` is the tool's, byte for byte (a word that
@@ -170,12 +204,42 @@ export function buildToolVerbs(
       const why = textOf(invocation, 'why');
       if (tool === undefined || tool === '') return usage('name the tool: fy tool need <tool> --why "<reason>"');
       if (why === undefined || why.trim() === '') return usage('say why in one line: --why "<reason>"');
-      const answer = ToolNeedAnswerSchema.parse(await client.call('POST /v1/tools/need', { body: { tool, why } }));
+      const answer = ToolNeedAnswerSchema.parse(
+        await client.call(
+          'POST /v1/tools/need',
+          has(invocation, 'update')
+            ? { body: { tool, why, update: true }, timeoutMs: FETCH_REQUEST_MS }
+            : { body: { tool, why } },
+        ),
+      );
       if ('refused' in answer) {
         io.err(`${answer.refused}\n`);
         return FAILED;
       }
       return print(invocation, answer, renderNeed(answer));
+    },
+    'tool search': async invocation => {
+      const q = invocation.args.join(' ').trim();
+      if (q === '') return usage('say what to look for: fy tool search <words>');
+      const limitText = textOf(invocation, 'limit');
+      const limit = limitText === undefined ? undefined : Number(limitText);
+      if (limit !== undefined && (!Number.isInteger(limit) || limit < 1 || limit > SEARCH_LIMIT_MAX))
+        return usage(`--limit is a whole number from 1 to ${String(SEARCH_LIMIT_MAX)}`);
+      const system = textOf(invocation, 'system');
+      const answer = ToolSearchAnswerSchema.parse(
+        await client.call('GET /v1/tools/search', {
+          query: {
+            q,
+            ...(limit === undefined ? {} : { limit: String(limit) }),
+            ...(system === undefined ? {} : { system }),
+          },
+        }),
+      );
+      if ('unavailable' in answer) {
+        io.err(`${answer.unavailable}\n`);
+        return FAILED;
+      }
+      return print(invocation, answer, renderSearch(answer));
     },
     'tool ls': async invocation => {
       const answer = ToolListAnswerSchema.parse(await client.call('GET /v1/tools', asks(invocation)));
@@ -184,6 +248,13 @@ export function buildToolVerbs(
     'tool show': async invocation => {
       const tool = invocation.args[0];
       if (tool === undefined || tool === '') return usage('name the tool: fy tool show <tool>');
+      if (invocation.options['files'] === true || invocation.options['files'] === 'true') {
+        const files = ToolPackageFilesSchema.parse(
+          await client.call('GET /v1/tools/:tool/package', { params: { tool }, ...asks(invocation) }),
+        );
+        io.out(`${JSON.stringify(files, null, 2)}\n`);
+        return OK;
+      }
       const answer = ToolShowAnswerSchema.parse(
         await client.call('GET /v1/tools/:tool', { params: { tool }, ...asks(invocation) }),
       );
@@ -200,6 +271,69 @@ export function buildToolVerbs(
         }),
       );
       return print(invocation, answer, isToolHeld(answer) ? renderHeld(answer) : renderRemove(answer));
+    },
+    'tool update': async invocation => {
+      const tool = invocation.args[0];
+      if (tool === undefined || tool === '') return usage('name the tool: fy tool update <tool>');
+      const to = textOf(invocation, 'to');
+      const named = textOf(invocation, 'project');
+      const offer = async (project: string) =>
+        ToolApprovalSchema.parse(
+          await client.call('GET /v1/tools/update-offer', {
+            query: { tool, project },
+            timeoutMs: FETCH_REQUEST_MS,
+          }),
+        );
+      const rows = async () =>
+        ToolUpdatesAnswerSchema.parse(
+          await client.call('GET /v1/tools/updates', {
+            query: { tool, ...(named === undefined ? {} : { project: named }) },
+            timeoutMs: FETCH_REQUEST_MS,
+          }),
+        );
+      if (to === undefined) {
+        const answer = await rows();
+        // Each update is resolved to its exact program before it is shown; one that cannot be says why.
+        const offers = new Map<string, ToolApproval | string>();
+        for (const row of answer.rows)
+          if (row.next !== undefined)
+            offers.set(
+              row.project.id,
+              await offer(row.project.id).catch((error: unknown) =>
+                error instanceof Error ? error.message : String(error),
+              ),
+            );
+        return print(invocation, answer, renderUpdates(tool, answer, offers));
+      }
+      const seen = textOf(invocation, 'seen');
+      const found = (await rows()).rows;
+      const only = found.length === 1 ? found[0] : undefined;
+      let approve: ToolApproval;
+      // The revision it already asks for: only its build is started again, and nothing needs to be seen.
+      if (only !== undefined && seen === undefined && revisionOf(only.current.ref) === to)
+        approve = { install: only.install, from: only.current, to: only.current };
+      else {
+        if (seen === undefined)
+          return usage(`copy the whole command \`fy tool update ${tool}\` prints: it ends with --seen <mark>`);
+        approve = await offer(named ?? only?.project.id ?? '');
+        if (revisionOf(approve.to.ref) !== to || approvalMark(approve) !== seen)
+          return usage(`${CHANGED_SINCE}: run \`fy tool update ${tool}\` again`);
+      }
+      const answer = orHeld(ToolMovedAnswerSchema).parse(
+        await client.call('POST /v1/tools/update', {
+          body: { tool, approve, ...(named === undefined ? {} : { project: named }) },
+          timeoutMs: FETCH_REQUEST_MS,
+        }),
+      );
+      return print(invocation, answer, isToolHeld(answer) ? renderHeld(answer) : renderUpdated(answer));
+    },
+    'tool undo': async invocation => {
+      const tool = invocation.args[0];
+      if (tool === undefined || tool === '') return usage('name the tool: fy tool undo <tool>');
+      const answer = orHeld(ToolMovedAnswerSchema).parse(
+        await client.call('POST /v1/tools/undo', { body: { tool, ...project(invocation) } }),
+      );
+      return print(invocation, answer, isToolHeld(answer) ? renderHeld(answer) : renderUndo(answer));
     },
     'tool use': async invocation => {
       const [tool, install] = invocation.args;

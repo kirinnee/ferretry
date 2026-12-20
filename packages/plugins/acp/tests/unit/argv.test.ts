@@ -149,6 +149,13 @@ describe('the flag-mode shape (`<cli> --acp` and its closed options)', () => {
     ).toBeUndefined();
   });
 
+  test('a provider-prefixed model id passes (the id Copilot lists for a bring-your-own provider), a path or a long one does not', () => {
+    expect(refusedArgv(['env', CLI, '--acp', '--model', 'zai/glm-5.2'], TRUSTED)).toBeUndefined();
+    expect(refusedArgv(['env', CLI, '--acp', '--model', `a/${'b'.repeat(99)}`], TRUSTED)).toBeUndefined();
+    expect(refusedArgv(['env', CLI, '--acp', '--model', `a/${'b'.repeat(100)}`], TRUSTED)).toBeDefined();
+    expect(refusedArgv(['env', CLI, '--acp', '--model', '/zai/glm'], TRUSTED)).toBeDefined();
+  });
+
   test.each([
     ['a listener port', ['--acp', '--port', '3000']],
     ['a listener port spelled joined', ['--acp', '--port=3000']],

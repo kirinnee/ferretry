@@ -1,12 +1,20 @@
 import { AsksPortV2 } from '@ferretry/core-asks/contract/v2';
 import { audit, cap } from '@ferretry/core-gate/contract';
 import { FerretsPort, LaunchParts } from '@ferretry/core-ferrets/contract';
+import { MailboxPort } from '@ferretry/core-mailbox/contract';
 import { VaultPort } from '@ferretry/core-vault/contract';
-import { definePlugin, route, verb } from '@ferretry/kernel/manifest';
+import { definePlugin, route, settingsTab, verb } from '@ferretry/kernel/manifest';
 import { ProjectsPort } from '@ferretry/plugin-projects/contract';
+import { RegistryParts } from '@ferretry/plugin-registry/contract';
+import { defineState } from '@ferretry/kernel/contract';
 import {
   TOOL_INSTALLS_CONFIG,
+  TOOLS_APPROVALS_STATE,
+  TOOLS_BUILDS_STATE,
   TOOLS_PACKAGES_STATE,
+  CHANNEL_HOST,
+  CHANNEL_RELEASE_HOST,
+  TOOLS_SEARCH_STATE,
   TOOLS_SKILLS_STATE,
   ToolsPort,
   TOOLS_WORDS,
@@ -20,6 +28,14 @@ const TEXT = {
   none: 'tool names, project names and secret pointers; never a secret value, pane text or page text',
 } as const;
 const STORED = 'the same install named twice is refused (409) and a repeat of a use or a removal leaves the same file';
+
+/** The compiled plain tool-making skill, kept separate from installed tool packages. */
+export const TOOL_AUTHORING_SKILLS = defineState({
+  name: 'tool-guides',
+  path: 'tool-guides/*',
+  store: 'opaque',
+  format: 1,
+});
 
 /**
  * Tools (Registry wave 4a): a tool is a package — a locked Nix flake, a skill, its sign-in, its secrets and an expiry rule —
@@ -39,8 +55,11 @@ export default definePlugin({
   /** The Vault opens an install's secret pointers for one child; Ferrets says which folder a calling ferret works in. */
   needs: { vault: VaultPort, ferrets: FerretsPort, asks: AsksPortV2 },
 
-  /** Projects: a tool installs into one. Optional, so a machine without it boots and says why an add cannot be done. */
-  uses: { projects: ProjectsPort },
+  /**
+   * Projects: a tool installs into one. Optional, so a machine without it boots and says why an add cannot be done. Mailbox:
+   * the Tools page asks for a tool by sending one message to a ferret (the app half only; the daemon sends nothing).
+   */
+  uses: { projects: ProjectsPort, mailbox: MailboxPort },
   provides: { tools: ToolsPort },
 
   actions: {
@@ -53,7 +72,73 @@ export default definePlugin({
         audit: READ,
         guard: TEXT,
       }),
+      route('GET /v1/tools/search', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: use,
+        noStore: true,
+        audit: READ,
+        guard: {
+          none: 'package names, versions, descriptions and licences from the public Nix channel; never a secret',
+        },
+      }),
+      // What can be updated or undone, per project. It reads versions with Nix and the pinned list; nothing changes.
+      route('GET /v1/tools/updates', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: use,
+        noStore: true,
+        audit: READ,
+        guard: { none: 'tool names, project names and versions; never a secret value' },
+      }),
+      // The exact program an update would move to, resolved before anyone approves it (Nix fetches the revision).
+      route('GET /v1/tools/update-offer', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: use,
+        noStore: true,
+        audit: READ,
+        guard: { none: 'a tool name, versions, flake addresses and their hashes; never a secret value' },
+      }),
+      // A person's acts, per project: which program that project runs. A ferret asks instead (`fy tool need --update`).
+      route('POST /v1/tools/update', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: configure,
+        noStore: true,
+        audit: audit('fleet.configured:tool-update'),
+        guard: TEXT,
+        naturallyIdempotent: 'the revision is named in the request, so a repeat leaves the same file',
+      }),
+      route('POST /v1/tools/undo', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: configure,
+        noStore: true,
+        audit: audit('fleet.configured:tool-undo'),
+        guard: TEXT,
+        naturallyIdempotent: 'one update is remembered, so a repeat finds nothing to undo and changes nothing',
+      }),
+      // The requests the owner has not answered, for the Tools page. Answering one stays on the ask itself.
+      route('GET /v1/tools/needs', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: use,
+        noStore: true,
+        audit: READ,
+        guard: {
+          none: 'ask ids and tool, project and ferret names; never the words of the ask or a secret value',
+        },
+      }),
       route('GET /v1/tools/sign-ins', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: use,
+        noStore: true,
+        audit: READ,
+        guard: TEXT,
+      }),
+      route('GET /v1/tools/:tool/package', {
         minimum: 'operator',
         caller: 'any',
         capability: use,
@@ -165,6 +250,34 @@ export default definePlugin({
         args: [{ name: 'tool', help: 'the name of a tool already added on this machine' }],
         options: [
           { flag: '--why <reason>', help: 'one line: why this ferret needs it', required: true },
+          { flag: '--update', help: 'ask for the newer version of a tool this project already has' },
+          { flag: '--json', help: 'print the answer as JSON' },
+        ],
+      }),
+      verb('tool update', {
+        summary: 'see what a newer version of a project’s tool would change, and update to it (a person)',
+        args: [{ name: 'tool', help: 'the tool’s name' }],
+        options: [
+          { flag: '--project <project>', help: 'the project, when more than one has this tool' },
+          { flag: '--to <revision>', help: 'update to the revision shown; without it, nothing changes' },
+          { flag: '--seen <mark>', help: 'the mark printed beside that revision: what you read is what you approve' },
+          { flag: '--json', help: 'print the answer as JSON' },
+        ],
+      }),
+      verb('tool undo', {
+        summary: 'go back to the version a project’s tool ran before its last update',
+        args: [{ name: 'tool', help: 'the tool’s name' }],
+        options: [
+          { flag: '--project <project>', help: 'the project, when more than one has this tool' },
+          { flag: '--json', help: 'print the answer as JSON' },
+        ],
+      }),
+      verb('tool search', {
+        summary: 'search the Nix package list for a tool (read once per pin, searched on this machine)',
+        args: [{ name: 'query', help: 'words in the package name or its description', variadic: true }],
+        options: [
+          { flag: '--limit <n>', help: 'how many to show (at most 50; 20 by default)' },
+          { flag: '--system <system>', help: 'only what builds on this Nix system, such as aarch64-darwin' },
           { flag: '--json', help: 'print the answer as JSON' },
         ],
       }),
@@ -180,6 +293,10 @@ export default definePlugin({
         summary: 'one tool: its flake, sign-in, secrets, expiry and installs',
         args: [{ name: 'tool', help: 'the tool’s name' }],
         options: [
+          {
+            flag: '--files',
+            help: 'print the complete portable manifest and skill files as JSON, without install mappings',
+          },
           { flag: '--project <project>', help: 'only this project’s installs' },
           { flag: '--json', help: 'print the answer as JSON' },
         ],
@@ -209,14 +326,25 @@ export default definePlugin({
     ],
   },
 
+  ui: {
+    settings: [settingsTab('tools', { icon: 'wand-sparkles', group: 'tools', label: 'Project tools', order: 30 })],
+  },
+
   data: {
-    state: [TOOLS_PACKAGES_STATE, TOOLS_SKILLS_STATE],
+    state: [
+      TOOLS_PACKAGES_STATE,
+      TOOLS_SKILLS_STATE,
+      TOOLS_SEARCH_STATE,
+      TOOLS_BUILDS_STATE,
+      TOOLS_APPROVALS_STATE,
+      TOOL_AUTHORING_SKILLS,
+    ],
     config: [TOOL_INSTALLS_CONFIG],
   },
 
   hooks: {
     /** A tool's skill goes into every ferret of a project that installed it, the way Skills' own items reach one. */
-    takes: [{ hook: LaunchParts }],
+    takes: [{ hook: LaunchParts }, { hook: RegistryParts, key: 'tool' }],
   },
 
   permissions: {
@@ -224,9 +352,11 @@ export default definePlugin({
     roots: ['work', 'agent-homes'],
     // The skill folder is what a launch shares; the manifest beside it is not.
     shareTrees: true,
-    network: [],
+    // The Nix channel: its revision and package list (TL-1), read once per pin.
+    network: [CHANNEL_HOST, CHANNEL_RELEASE_HOST],
     // `nix` builds a tool's pinned flake; the program of a run is allowed only while it runs (`tool-programs`).
-    spawn: ['nix', { resolver: 'tool-programs' }],
+    // test checks the declared executable with fixed -f/-x arguments; Nix itself registers the chosen GC root.
+    spawn: ['nix', 'test', { resolver: 'tool-programs' }],
     secrets: [],
   },
 });

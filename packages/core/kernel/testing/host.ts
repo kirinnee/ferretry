@@ -5,7 +5,7 @@ import { bunWorkers } from '../host/adapters/process.ts';
 import { workersFor } from '../host/permissions.ts';
 import { testPublicDoor } from './public-door.ts';
 import { missingFakeSentence } from './missing-fake.ts';
-import { MAX_ROOT_WINDOW_BYTES } from '../contract/ports.ts';
+import { MAX_ROOT_WINDOW_BYTES, NO_HOSTED_PORT } from '../contract/ports.ts';
 import { beforeListen } from '../host/before-listen.ts';
 import { absolute } from '../host/fence-guard.ts';
 import { insideFence } from '../contract/home.ts';
@@ -23,6 +23,7 @@ import {
   anchorWalk,
   chainFault,
   chainProblem,
+  harnessFileGrant,
   harnessFileRefusal,
   permittedMode,
   renameNamesRefusal,
@@ -144,6 +145,7 @@ import type {
   RootName,
   SpawnOptions,
   SpawnResult,
+  SpawnRunOptions,
   IdentityPort,
   WebSocketClient,
   BoundAddress,
@@ -193,6 +195,7 @@ import { KERNEL_NEEDER, neederOf, ProvidedPerNeeder } from '../host/needer.ts';
 import type { ScratchPort } from '../contract/ports.ts';
 import { testIdentity } from './identity.ts';
 import { FakeRetention } from './retention.ts';
+import { publicWebFor } from '../host/public-web/index.ts';
 import type { IdentitySigner } from '../contract/session.ts';
 import type {
   CallContext,
@@ -261,7 +264,7 @@ export interface TestHostOptions {
   readonly spawn?: (
     program: string,
     args: readonly string[],
-    options?: SpawnOptions,
+    options?: SpawnRunOptions,
   ) => SpawnResult | Promise<SpawnResult>;
   /**
    * Answers a plain (not detached) `kernel.spawn.start` for declared programs, the way the real host starts a child; the
@@ -391,6 +394,7 @@ export interface TestHostOptions {
   readonly pluginInventory?: () => readonly PluginInventoryEntry[];
   /** What `kernel.plugins.claimedSegments()` answers. Default: none. */
   readonly claimedSegments?: () => readonly string[];
+  readonly publicWeb?: import('../contract/ports/public-web.ts').PublicWebPort;
 }
 
 export interface TestResponse {
@@ -1539,7 +1543,7 @@ async function start(world: World): Promise<TestHost> {
   const testHarnessFile = (manifest: Manifest, absolutePath: string): RootFileHandle => {
     const refusal = harnessFileRefusal({
       plugin: manifest.id,
-      mayHold: mayHoldRoot(manifest.id, 'harness-home'),
+      ...harnessFileGrant(manifest.id, mayHoldRoot(manifest.id, 'harness-home'), options.ownerHome ?? '/home/owner'),
       roots: manifest.permissions?.roots ?? [],
       names: manifest.permissions?.harnessFiles,
       home: options.fenceHome ?? '/test-home',
@@ -2615,6 +2619,7 @@ async function start(world: World): Promise<TestHost> {
     return {
       clock,
       log: logFor(manifest.id),
+      hosted: NO_HOSTED_PORT,
       state: state.port(manifest.data?.state ?? []),
       config: configPort(manifest),
       roots: rootsFor(manifest),
@@ -2665,11 +2670,13 @@ async function start(world: World): Promise<TestHost> {
           )
             throw new Error(`${manifest.id}: spawn ${program} is not declared`);
           if (options.spawn === undefined) throw new Error(`${manifest.id}: spawn ${program} with no spawn fake`);
-          return options.spawn(
+          const result = await options.spawn(
             program,
             args,
             pinnedSpawnOptions(manifest.id, program, args, spawnOptions, pins, manifest.permissions?.readOnlySpawn),
           );
+          // The real host ignores the streams at spawn, so whatever a fake prints is never seen here either.
+          return spawnOptions?.discardOutput === true ? { ...result, stdout: '', stderr: '' } : result;
         },
         async runBytes(program, args, spawnOptions) {
           if (detachedAsked(spawnOptions))
@@ -2960,6 +2967,7 @@ async function start(world: World): Promise<TestHost> {
           return options.contractHash?.(manifest.id, surface) ?? 'unhashed';
         },
       },
+      publicWeb: publicWebFor(manifest, options.publicWeb),
     };
   };
 
