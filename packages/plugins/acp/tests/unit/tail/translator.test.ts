@@ -147,12 +147,9 @@ describe('the ACP record file as log rows', () => {
     expect(plain.records.some(record => record.app !== undefined)).toBe(false);
     const own = read(all, { half: ferretryAcpTailImplementation });
     const app = own.records.find(record => record.app !== undefined);
-    expect(app).toMatchObject({
-      kind: 'tool-result',
-      text: 'App from weather: forecast',
-      tool: { name: 'forecast', id: 'c1' },
-      app: APP,
-    });
+    expect(app).toMatchObject({ kind: 'tool-result', tool: { name: 'forecast', id: 'c1' }, app: APP });
+    // The chat REPLACES a call's real output with a tool-result's text: the app-only row says nothing in words.
+    expect(app?.text).toBeUndefined();
     expect(shown(own).map(record => record.text)).toContain(
       'Context compacted (auto): 90 tokens before, unknown after',
     );

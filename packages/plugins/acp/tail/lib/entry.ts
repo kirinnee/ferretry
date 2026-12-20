@@ -66,7 +66,7 @@ function meaning(record: AcpRecord, own: boolean, at: Instant): Omit<Interpreted
               kind: 'tool-result',
               // `id` is the call this app belongs to: the chat pairs the two by it, never by guessing.
               tool: { name: record.app.tool, id: record.id },
-              text: `App from ${record.app.server}: ${record.app.tool}`,
+              // No words: the chat takes a tool-result's text in place of the call's real output, so the app's row carries the app alone.
               app: record.app,
             },
           }

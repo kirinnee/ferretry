@@ -121,8 +121,17 @@ function world(format: string) {
   };
 }
 
+/** What each row says: an app-only row has no words of its own, so it is compared by the sentence the reader shows for its app. */
 const said = (rows: readonly TailRecord[]) =>
-  rows.filter(row => row.kind !== 'turn').map(row => (row.kind === 'tool-call' ? row.tool?.name : row.text));
+  rows
+    .filter(row => row.kind !== 'turn')
+    .map(row =>
+      row.kind === 'tool-call'
+        ? row.tool?.name
+        : row.app !== undefined && row.text === undefined
+          ? `App from ${row.app.server}: ${row.app.tool}`
+          : row.text,
+    );
 
 const READERS = [
   ['kiro, copilot, OpenCode, antigravity and registry agents', 'acp-v1', acpTranscriptEntries],
