@@ -49,7 +49,13 @@ export class StateBootRecovery {
     const saved = await this.state.update(WARDEN_BOOT_RECOVERY, current => ({
       format: 1 as const,
       owed: (current?.owed ?? []).map(item => {
-        if (item.token !== row.token) return item;
+        if (
+          item.token !== row.token ||
+          item.phase === 'telling' ||
+          phase === 'owed' ||
+          (phase === 'starting' && item.phase !== 'owed')
+        )
+          return item;
         changed = true;
         return { ...item, phase, ...(word === undefined ? {} : { word }) };
       }),

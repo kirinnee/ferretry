@@ -426,3 +426,27 @@ test('a recovery operation with no core handoff is rejected and cannot grant a l
   await expect(boot.finish(subject, { ok: true })).rejects.toThrow('has no handoff');
   expect(w.starts).toEqual([]);
 });
+
+test('a later failed launch cause cannot erase a starting uncertainty or an already fixed telling word', async () => {
+  for (const phase of ['starting', 'telling'] as const) {
+    const w = await world();
+    const row = (await w.rows())[0]!;
+    await w.ports.recovery!.change(row, phase, {
+      key: 'launch-refused',
+      reason: 'its start was refused: missing folder',
+    });
+    Object.assign(w.ports, {
+      boot: {
+        bootId: async () => 'boot-2',
+        causes: async () => ({ kind: 'read', causes: [{ act: 'revive', bootId: 'boot-2', at: at(1000) }] }),
+      },
+    });
+    await w.run(w.remount());
+    expect(w.starts).toEqual([]);
+    expect(w.sends.size).toBe(1);
+    expect(JSON.stringify([...w.sends.values()])).toContain(
+      phase === 'starting' ? 'cannot tell whether it did' : 'missing folder',
+    );
+    expect(await w.rows()).toEqual([]);
+  }
+});

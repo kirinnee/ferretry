@@ -142,3 +142,17 @@ test('a void handoff whose transform runs late cannot replace a newer token', as
   await tick();
   expect((await newer.owed())[0]?.token).toBe(token);
 });
+
+test('a token cannot be started twice or rewrite a fixed telling outcome', async () => {
+  const state = wardenState();
+  const ledger = new StateBootRecovery(state, fixedClock(at));
+  await ledger.take(input, true, at, 'boot');
+  const row = (await ledger.owed())[0]!;
+  expect(await ledger.change(row, 'starting')).toBe(true);
+  expect(await ledger.change(row, 'starting')).toBe(false);
+  expect(await ledger.change(row, 'owed')).toBe(false);
+  expect(await ledger.change(row, 'telling', { key: 'first', reason: 'fixed word' })).toBe(true);
+  expect(await ledger.change(row, 'telling', { key: 'second', reason: 'stale decision' })).toBe(false);
+  expect(await ledger.change(row, 'starting')).toBe(false);
+  expect((await ledger.owed())[0]?.word).toEqual({ key: 'first', reason: 'fixed word' });
+});

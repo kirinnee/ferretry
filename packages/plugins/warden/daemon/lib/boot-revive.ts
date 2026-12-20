@@ -54,7 +54,10 @@ export class BootRevive {
   private async evidence(row: BootRecoveryRow): Promise<string | false | undefined> {
     const read = await this.ports.boot?.causes(row.ferret).catch((): RebootRead => ({ kind: 'unavailable' }));
     const last = read?.kind === 'read' ? read.causes.at(-1) : undefined;
-    if (last?.act === 'stop' || (last?.at !== undefined && Date.parse(last.at) > Date.parse(row.askedAt))) {
+    if (
+      last?.act === 'stop' ||
+      (row.phase === 'owed' && last?.at !== undefined && Date.parse(last.at) > Date.parse(row.askedAt))
+    ) {
       await this.close(row);
       return false;
     }
