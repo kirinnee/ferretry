@@ -395,9 +395,12 @@ A host that ran `fyd tails link <code> --url <daemon address> --fingerprint <dae
   every other host method `not-granted` (its handler never runs) and any other name `unknown-method`.
 - **Who it is.** Gate's verdict names the principal `{ kind: 'host', hostId }` from the host KEY. The kernel refuses a verdict that names anything else, a
   hello of another kind or owner, and a build that is not this daemon's (`host-build-mismatch`: "update that machine").
-- **A peer per host.** Each linked host is registered in the hosted registry as `tails@<hostId>`, under the owner of the local `tails`; a peer made from it is
-  always stamped with that host principal. A link that ends, a revoke (Gate's `watch.revoked()`) and a daemon stop drop it, and a listener hears
-  `stopped`. A host that links again replaces its own earlier link.
+- **A peer per host, one for the daemon's life.** Each linked host is registered in the hosted registry as `tails@<hostId>`, under the owner of the local
+  `tails`, the first time it is admitted, and stays. A plugin keeps ONE peer for it: while the host is away, or not yet welcomed, every call is refused
+  `closed` at once and never queued; the link's streams end with it and the caller opens them again when it hears `up`; event listeners move to the
+  next link by themselves. A peer is always stamped with that host principal. `up` is said after the welcome is sent; a link that ends, a revoke (Gate's
+  `watch.revoked()`) and a daemon stop say `stopped`. A host that links again replaces its own earlier link. GAP: a plugin can subscribe only once a host
+  has linked at least once since the daemon started.
 - **Declared GAP.** The ferrets mirror follows the LOCAL `tails` only. No ferret is placed on a linked host until FT-24, so a linked host's tails are
   reachable through its peer and read by nobody yet.
 - **The host's end.** `fyd tails link` makes the host key (a `0600` file in a `0700` folder under `$FY_HOME/state/tails-link`), redeems the code, keeps the id

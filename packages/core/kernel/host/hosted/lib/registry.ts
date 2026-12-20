@@ -33,16 +33,6 @@ export class HostedRegistry {
     return this.entries.get(kind)?.owner;
   }
 
-  /**
-   * Drops `supervisor`'s entry, and tells its listeners it is `stopped` first. Only that process's own entry goes: a newer one registered
-   * under the same kind (a host that linked again) stays.
-   */
-  unregister(kind: ProcessKind, supervisor: RegisteredSupervisor): void {
-    if (this.entries.get(kind)?.supervisor !== supervisor) return;
-    this.notify(kind, 'stopped');
-    this.entries.delete(kind);
-  }
-
   /** The state of `kind` moved: tells whoever listens. A listener that throws never stops the others. */
   notify(kind: ProcessKind, state: ProcessState): void {
     for (const listener of [...(this.entries.get(kind)?.listeners ?? [])]) {

@@ -112,6 +112,13 @@ function recordingProgram(
   return { factory, built, events, context: () => holder.value };
 }
 
+/** Whether the daemon hears `host-1` as up right now. */
+function isUp(registry: HostedRegistry): boolean {
+  let up = false;
+  registry.portFor(OWNER).onState(linkedKind('host-1'), state => (up = state === 'up'))();
+  return up;
+}
+
 async function world(
   options: { readonly program?: ReturnType<typeof recordingProgram>; readonly owned?: boolean } = {},
 ) {
@@ -254,7 +261,7 @@ describe('`fyd tails link`', () => {
 
     // Act
     const running = runTailsLink(ports(['GOOD', '--url', URL, '--fingerprint', rig.daemonId, '--name', 'build box']));
-    await until(() => registry.ownerOf(linkedKind('host-1')) !== undefined, 'the host linked');
+    await until(() => isUp(registry), 'the host linked');
     stop();
     const code = await running;
 
@@ -281,16 +288,16 @@ describe('`fyd tails link`', () => {
     // Arrange
     const { ports, rig, registry, stop, machine, program } = await world();
     const pair = runTailsLink(ports(['GOOD', '--url', URL, '--fingerprint', rig.daemonId]));
-    await until(() => registry.ownerOf(linkedKind('host-1')) !== undefined, 'the first link');
+    await until(() => isUp(registry), 'the first link');
     stop();
     await pair;
-    await until(() => registry.ownerOf(linkedKind('host-1')) === undefined, 'the first link ending');
+    await until(() => !isUp(registry), 'the first link ending');
     let stopAgain: () => void = () => undefined;
     const again = new Promise<void>(resolve => (stopAgain = resolve));
 
     // Act
     const running = runTailsLink(ports([], { stopped: () => again }));
-    await until(() => registry.ownerOf(linkedKind('host-1')) !== undefined, 'the second link');
+    await until(() => isUp(registry), 'the second link');
     stopAgain();
 
     // Assert
@@ -319,13 +326,13 @@ describe('`fyd tails link`', () => {
 
     // Act
     const running = runTailsLink(ports(['GOOD', '--url', URL, '--fingerprint', rig.daemonId]));
-    await until(() => registry.ownerOf(linkedKind('host-1')) !== undefined, 'the host linked');
+    await until(() => isUp(registry), 'the host linked');
     const context = program.context();
     const masked = await context?.host('mask-1' as never, 'redaction.mask', { ferret: 'f', texts: ['x'] } as never);
     context?.announce('tails.registers', {});
     stop();
     const code = await running;
-    await until(() => registry.ownerOf(linkedKind('host-1')) === undefined, 'the link ending');
+    await until(() => !isUp(registry), 'the link ending');
     const closed = await context?.host('mask-2' as never, 'redaction.mask', { ferret: 'f', texts: ['x'] } as never);
     context?.announce('tails.registers', {});
 

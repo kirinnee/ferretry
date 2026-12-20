@@ -335,4 +335,39 @@ describe('the session client, frames', () => {
     });
     expect(credits.length).toBeGreaterThan(0);
   });
+
+  test('a record that arrived before the close is read before the end is told', async () => {
+    // Arrange: a daemon that says its last word and closes in the same turn
+    const rig = await makeLinkRig({ raw: true });
+    const key = await hostKey();
+    rig.mode.keys.set(key.linkId, key.spki);
+    const conn = rig.connect();
+    let closing = false;
+    const client = new SessionClient({
+      crypto: relayCrypto,
+      daemonId: rig.daemonId,
+      carrier: {
+        ...conn.carrier,
+        onFrame: listener =>
+          conn.carrier.onFrame(bytes => {
+            listener(bytes);
+            if (closing) conn.drop();
+          }),
+      },
+    });
+    await client.handshake();
+    const opened = await openHostLink(client, key, toBase64Url(relayCrypto.randomBytes(16)));
+    if (!opened.ok) throw new Error('the link did not open');
+    const told: string[] = [];
+    client.onRecord(() => told.push('record'));
+    client.onEnd(() => told.push('end'));
+
+    // Act
+    closing = true;
+    rig.rawLinks[0]?.link.write(new Uint8Array(10));
+    await until(() => told.includes('end'), 'the end');
+
+    // Assert
+    expect(told).toEqual(['record', 'end']);
+  });
 });

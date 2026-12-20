@@ -418,17 +418,19 @@ export class SpeakerGate {
       if (code === undefined) return undefined;
     }
     if (code === undefined && joined !== undefined) this.short.clear(); // the held words were judged with this turn and go with it
-    if (code === SPEAKER_DROP_CODES.unsure && holdable && strong && !stop) {
+    // The caller's stop word inside this turn (`stopInOtherTurn`) is asked BEFORE the hold: the word list can lack it (its middle fell in
+    // another voice's stretch) while her window still holds it whole, and a held turn never stops the work, so the stop would be lost.
+    const callerStop =
+      code !== undefined &&
+      wasLocked &&
+      stopInOtherTurn(this.windows, this.timedStops, this.overReply, this.nearReply, words);
+    if (code === SPEAKER_DROP_CODES.unsure && holdable && strong && !stop && !callerStop) {
       this.short.hold(seconds, best, this.embeds);
       this.parts.log.info('voice.stream.speaker', { stream: this.parts.streamId, turn: this.turn, held: 'short' });
       return SHORT_HOLD;
     }
-    // A turn dropped (not held) as another voice's that holds the caller's stop word stops the ferret once (`stopInOtherTurn`).
-    if (
-      code !== undefined &&
-      wasLocked &&
-      stopInOtherTurn(this.windows, this.timedStops, this.overReply, this.nearReply, words)
-    ) {
+    // A turn dropped (not held) as another voice's that holds the caller's stop word stops the ferret once.
+    if (callerStop) {
       this.logStop('in_other_turn', best, true);
       callerStopped();
     }

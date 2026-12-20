@@ -54,6 +54,8 @@ export async function timerRig(
     leadExists?: boolean;
     /** What the decision API and the cheap model say (E13); a function so a test can hold or fail it. */
     filters?: (input: FilterInput) => Promise<Verdicts>;
+    /** What the timer's delivery of ended windows does on each fire (E14); the real one is tested on its own. */
+    deliver?: () => Promise<void>;
   } = {},
 ) {
   const time = virtualClock();
@@ -94,6 +96,7 @@ export async function timerRig(
     runner,
     clock: time.clock,
     wake,
+    ends: { deliver: async () => await options.deliver?.() },
     filters: {
       ask: async input => {
         asked.push(input);

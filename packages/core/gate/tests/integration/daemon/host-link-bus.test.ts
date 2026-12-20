@@ -124,11 +124,16 @@ describe("a linked host under Gate's registry and the kernel's per-link bus", ()
 
     // Act
     const outcome = await w.registry.revoke(w.hostId, { kind: 'host' });
-    await until(() => w.peers.ownerOf(link.linkedKind(w.hostId)) === undefined, 'the peer dropping');
+    await until(() => heard.includes('stopped'), 'the host being heard as stopped');
+    const late = await w.peers
+      .portFor('ferrets' as never)
+      .peer<never>(link.linkedKind(w.hostId))
+      ?.call('late' as BusRequestId, 'tails.ping' as never, {} as never);
 
     // Assert
     expect(outcome).toBe('revoked');
     expect(heard).toEqual(['up', 'stopped']);
+    expect(late).toMatchObject({ ok: false, error: { code: 'closed' } });
     await until(() => engine.state === 'closed', 'the host side of the link closing');
     expect(w.audit.map(row => String(row.event))).toEqual(['host.paired', 'host.linked', 'host.revoked']);
   });

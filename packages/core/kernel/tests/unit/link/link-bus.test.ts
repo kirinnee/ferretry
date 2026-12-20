@@ -14,6 +14,7 @@ import {
 import type { Redaction } from '../../../contract/bound.ts';
 import type { HostLinkAdmitter, HostLinkHello } from '../../../contract/host-link.ts';
 import type { PluginId } from '../../../contract/ids.ts';
+import type { PortToken } from '../../../contract/define.ts';
 import { BusEngine, FramedTransport, type RawHandler } from '../../../bus/index.ts';
 import { HostedRegistry } from '../../../host/hosted/lib/registry.ts';
 import { hostLinksAtBoot } from '../../../host/link/lib/boot.ts';
@@ -141,6 +142,24 @@ async function connectHost(
   return { engine, welcomed: () => welcomed, seen };
 }
 
+interface KeptPeer {
+  call(id: BusRequestId, method: string, body: BusPayload): Promise<unknown>;
+  cancel(id: BusRequestId): void;
+  onEvent(topic: string, listener: (body: BusPayload) => void): () => void;
+  open(topic: string, from: unknown, listener: (event: unknown) => void): () => void;
+}
+
+/** What a plugin's `kernel.hosted.peer` answers for a linked host. */
+const keptPeer = (registry: HostedRegistry, hostId: string): KeptPeer =>
+  registry.portFor(OWNER).peer(linkedKind(hostId)) as never;
+
+/** The host's process end says one event. */
+const emitOn = (host: Host | undefined, at: number): void => {
+  if (host === undefined) throw new Error('no host');
+  const emitter = host.engine.emitter() as never as { emit(topic: string, body: BusPayload): void };
+  emitter.emit('tails.registers', { at });
+};
+
 const callFromHost = (host: Host, id: string, method: string, body: BusPayload) =>
   host.engine.peer({ caller: OWNER }).call(request(id), method as never, body as never);
 
@@ -265,7 +284,7 @@ describe('the per-link host bus', () => {
       expect(registry.ownerOf(linkedKind('host-a'))).toBeUndefined();
     });
 
-  test('a link that ends drops its peer and says the process stopped; revoking the host does the same', async () => {
+  test('a link that ends says the process stopped, and the peer a plugin kept refuses closed at once', async () => {
     // Arrange
     const { verdicts, registry, rig } = await world();
     verdicts.live.add('host-a');
@@ -273,14 +292,77 @@ describe('the per-link host bus', () => {
     await until(() => host?.welcomed() === true, 'the welcome');
     const heard: ProcessState[] = [];
     registry.portFor(OWNER).onState(linkedKind('host-a'), state => heard.push(state));
+    const peer = keptPeer(registry, 'host-a');
+    const ends: unknown[] = [];
 
     // Act: the registry's revoke is Gate's `watch.revoked()`, which ends every open link of that host at once.
     rig.mode.watches[0]?.revoked();
-    await until(() => registry.ownerOf(linkedKind('host-a')) === undefined, 'the peer dropping');
+    await until(() => heard.includes('stopped'), 'the host being heard as stopped');
+    const refused = await peer.call(request('late'), 'tails.ping', {});
+    peer.cancel(request('late'));
+    peer.open('tails.log', { kind: 'now' }, event => ends.push(event))();
 
     // Assert
     expect(heard).toEqual(['up', 'stopped']);
-    expect(registry.portFor(OWNER).peer(linkedKind('host-a'))).toBeUndefined();
+    expect(refused).toMatchObject({ ok: false, error: { code: 'closed' } });
+    expect(ends).toMatchObject([{ kind: 'end', error: { code: 'closed' } }]);
+    expect(host?.seen).toHaveLength(0);
+  });
+
+  test("one peer for the daemon's life: after the host links again it speaks to the new link, and so do its listeners", async () => {
+    // Arrange
+    const { verdicts, registry, rig } = await world();
+    verdicts.live.add('host-a');
+    const first = await connectHost(rig, 'host-a');
+    await until(() => first?.welcomed() === true, 'the first welcome');
+    const heard: ProcessState[] = [];
+    registry.portFor(OWNER).onState(linkedKind('host-a'), state => heard.push(state));
+    const peer = keptPeer(registry, 'host-a');
+    const events: BusPayload[] = [];
+    const dropped: BusPayload[] = [];
+    peer.onEvent('tails.registers', body => events.push(body));
+    peer.onEvent('tails.registers', body => dropped.push(body))();
+    emitOn(first, 1);
+    await until(() => events.length === 1, 'the first event');
+
+    // Act
+    first?.engine.close('ended');
+    await until(() => heard.includes('stopped'), 'the drop');
+    const second = await connectHost(rig, 'host-a');
+    await until(() => heard.length === 3, 'the host being up again');
+    emitOn(second, 2);
+    await until(() => events.length === 2, 'the second event');
+    const answer = await peer.call(request('again'), 'tails.ping', {});
+
+    // Assert
+    expect(heard).toEqual(['up', 'stopped', 'up']);
+    expect(keptPeer(registry, 'host-a')).toBe(peer);
+    expect(answer).toEqual({ ok: true, value: { pong: true } });
+    expect(events).toEqual([{ at: 1 }, { at: 2 }]);
+    expect(dropped).toEqual([]);
+    expect(second?.seen).toHaveLength(1);
+  });
+
+  test('a peer listener added while the host is away hears the next link', async () => {
+    // Arrange
+    const { verdicts, registry, rig } = await world();
+    verdicts.live.add('host-a');
+    const first = await connectHost(rig, 'host-a');
+    await until(() => first?.welcomed() === true, 'the welcome');
+    const heard: ProcessState[] = [];
+    registry.portFor(OWNER).onState(linkedKind('host-a'), state => heard.push(state));
+    first?.engine.close('ended');
+    await until(() => heard.includes('stopped'), 'the drop');
+    const events: BusPayload[] = [];
+    keptPeer(registry, 'host-a').onEvent('tails.registers', body => events.push(body));
+
+    // Act
+    const second = await connectHost(rig, 'host-a');
+    await until(() => heard.length === 3, 'the host being up again');
+    emitOn(second, 3);
+
+    // Assert
+    await until(() => events.length === 1, 'the event');
   });
 
   test('a host that links again replaces the link a drop left behind, and the old end cannot drop the new peer', async () => {
@@ -294,6 +376,7 @@ describe('the per-link host bus', () => {
     const second = await connectHost(rig, 'host-a');
     await until(() => second?.welcomed() === true, 'the second welcome');
     await until(() => first?.engine.state === 'closed', 'the first link ending');
+    await new Promise(resolve => setTimeout(resolve, 0));
 
     // Assert
     expect(registry.ownerOf(linkedKind('host-a'))).toBe(OWNER);
@@ -337,25 +420,48 @@ describe('the per-link host bus', () => {
     const b = await connectHost(rig, 'host-b');
     await until(() => a?.welcomed() === true && b?.welcomed() === true, 'both welcomes');
 
+    const heard: string[] = [];
+    for (const id of ['host-a', 'host-b'])
+      registry.portFor(OWNER).onState(linkedKind(id), state => heard.push(`${id} ${state}`));
+
     // Act
     links.stop();
-    await until(
-      () =>
-        registry.ownerOf(linkedKind('host-a')) === undefined && registry.ownerOf(linkedKind('host-b')) === undefined,
-      'peers dropping',
-    );
+    await until(() => heard.length === 4, 'both hosts stopping');
 
     // Assert
-    expect(registry.ownerOf('tails' as ProcessKind)).toBe(OWNER);
+    expect(heard.slice(2).sort()).toEqual(['host-a stopped', 'host-b stopped']);
+    expect(await keptPeer(registry, 'host-a').call(request('after'), 'tails.ping', {})).toMatchObject({
+      ok: false,
+      error: { code: 'closed' },
+    });
+    expect(a?.seen).toHaveLength(0);
+    expect(b?.seen).toHaveLength(0);
   });
 });
 
 describe('the host links at boot', () => {
-  test('there are none without hosted adapters, and a dispatch with them', () => {
+  test('there are none without hosted adapters; with them a dispatch that reads Gate live and is stopped with the daemon', () => {
+    // Arrange
     const redaction = masking({ count: 0 });
     const registry = new HostedRegistry();
     const adapters = { build: BUILD } as never;
-    expect(hostLinksAtBoot(undefined, registry, fixedClock(), redaction, () => undefined)).toBeUndefined();
-    expect(hostLinksAtBoot(adapters, registry, fixedClock(), redaction, () => undefined)?.dispatch).toBeDefined();
+    const owned: (() => void)[] = [];
+    const asked: string[] = [];
+    const bound = <T>(token: PortToken<T>): T | undefined => {
+      asked.push(token.name);
+      return undefined;
+    };
+    const own = (release: () => void): void => void owned.push(release);
+
+    // Act
+    const without = hostLinksAtBoot(undefined, registry, fixedClock(), redaction, bound, own);
+    const withThem = hostLinksAtBoot(adapters, registry, fixedClock(), redaction, bound, own);
+    for (const release of owned) release();
+
+    // Assert
+    expect(without).toEqual({});
+    expect(withThem.links).toBeDefined();
+    expect(owned).toHaveLength(1);
+    expect(asked).toEqual([]);
   });
 });
