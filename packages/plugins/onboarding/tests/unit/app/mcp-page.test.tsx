@@ -162,6 +162,21 @@ describe('Your MCP servers: picking', () => {
     expect(harness.calls.at(-1)).toMatchObject({ kind: 'next' });
   });
 
+  it('lists by name, with what cannot be added last', async () => {
+    await open({
+      [LIST]: list([
+        server({ id: ID('b'), name: 'alpha', blocked: 'Trust it first.' }),
+        server({ id: ID('c'), name: 'zulu' }),
+        server({ id: ID('d'), name: 'mike' }),
+      ]),
+      [RUNTIMES]: runtimes('claude-code'),
+    });
+
+    expect(
+      [...(view?.container.querySelectorAll('[data-choice]') ?? [])].map(row => row.getAttribute('data-choice')),
+    ).toEqual([ID('d'), ID('c'), ID('b')]);
+  });
+
   it('adds for every ferret, says where the key still is, and moves to the check', async () => {
     const { daemon, harness } = await open({
       [LIST]: [list([server()]), list([added('acme')])],

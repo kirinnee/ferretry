@@ -82,7 +82,11 @@ export async function readPage(call: McpCall): Promise<McpPageData> {
     call('GET /v1/runtimes').then(answer => RuntimeCatalogSchema.parse(answer)),
   ]);
   const view = mcpChoices(list);
-  return { ...view, choices: [...view.choices].sort(byName), hasRuntime: catalog.runtimes.length > 0 };
+  // What cannot be added goes last, so the rows that can be ticked come first.
+  const choices = [...view.choices].sort(
+    (left, right) => Number(left.blocked !== undefined) - Number(right.blocked !== undefined) || byName(left, right),
+  );
+  return { ...view, choices, hasRuntime: catalog.runtimes.length > 0 };
 }
 
 async function adopt(call: McpCall, picked: McpPicked): Promise<string> {
