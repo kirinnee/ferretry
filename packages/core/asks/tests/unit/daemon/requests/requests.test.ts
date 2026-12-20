@@ -594,6 +594,33 @@ describe('what a race or a retry leaves alone', () => {
       expect(await service.end('warden', first.id, 'reset', { requestId: rid() })).toMatchObject({ ended: false });
     });
 
+    test('somebody else closing it first is said, not claimed', async () => {
+      const first = await raise({
+        key: 'k-race-end-closed',
+        request: { expiresAt: 'never', default: 'wait-for-reset' },
+      });
+      const real = r.rig.service();
+      const service = new RequestsService({
+        store: r.rig.store(),
+        topics: r.topics,
+        asks: {
+          exclusive: (ref, run) => real.exclusive(ref, run),
+          settleOverdue: ref => real.settleOverdue(ref),
+          close: async (caller, ref, input, meta) => {
+            await real.close(caller, ref, { reason: 'withdrawn' }, { requestId: rid() });
+            return await real.close(caller, ref, input, meta);
+          },
+        },
+        lineage: { isLeadOf: async () => false },
+        clock: { now: () => r.iso() },
+        publish: { changed: () => undefined, answered: () => undefined },
+      });
+      expect(await service.end('warden', first.id, 'reset', { requestId: rid() })).toEqual({
+        ended: false,
+        reason: expect.stringContaining('already dismissed'),
+      });
+    });
+
     test('two ends and the answer: exactly one ends it, the other says it already was', async () => {
       const first = await raise({ key: 'k-race-end-two', request: { expiresAt: 'never', default: 'wait-for-reset' } });
       const a = endRacingAnAnswer(first.id, first.etag);

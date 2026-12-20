@@ -78,8 +78,6 @@ export interface RequestsServiceDeps {
 const SWEEP_CHUNK = 200;
 /** The most raisers whose stuck rounds one sweep tries to free (one row each). */
 const STUCK_CHUNK = 10;
-/** How often an end retries when an owner's answer keeps landing between its read and its write (it never loops for ever). */
-const END_ATTEMPTS = 3;
 /** The most Requests one list reads. */
 const LISTED = 200;
 /** The caller the daemon's own acts are recorded under (never the owner's). */
@@ -360,21 +358,18 @@ export class RequestsService {
     if (first?.request_json == null) throw new AskRefusedError(`${ref} is not a Request`, 'invalid');
     const owned = (await this.deps.store.ask(id)) as NonNullable<Awaited<ReturnType<AsksStorePort['ask']>>>;
     requireOwnerOrRaiser(actorOf(caller, meta.by, 'close'), owned.raiser);
-    for (let attempt = 0; attempt < END_ATTEMPTS; attempt += 1) {
-      const row = await this.deps.store.ask(id);
-      if (row === undefined) throw new AskNotFoundError(ref);
-      // An ANSWERED one is not open, but its yes still covers a late joiner until it expires: its cause ended, so it stops covering (and joining).
-      if (row.state === 'answered') return await this.deps.asks.exclusive(ref, () => this.#endCover(ref, why));
-      // A closed or archived Request has nothing to end: say so, never a silent success.
-      if (row.state !== 'open') return { ended: false, reason: `${ref} is already ${row.state}: nothing was ended` };
+    let row = await this.deps.store.ask(id);
+    if (row === undefined) throw new AskNotFoundError(ref);
+    if (row.state === 'open') {
       await this.deps.asks.close(caller, ref, { reason: 'source-gone', note: `ended: ${why}` }, meta);
-      const after = await this.deps.store.ask(id);
-      // An owner's answer landed between the read and the close: the close changed nothing, so end the answered one's cover.
-      if (after?.state === 'answered') continue;
-      if (after?.state === 'dismissed' && after.close_reason === 'source-gone') return { ended: true };
-      return { ended: false, reason: `${ref} is already ${after?.state ?? 'gone'}: nothing was ended` };
+      row = await this.deps.store.ask(id);
+      if (row?.state === 'dismissed' && row.close_reason === 'source-gone') return { ended: true };
     }
-    throw new AskRefusedError(`${ref} changed while it was ended: try again`, 'stale');
+    // An ANSWERED one is not open, but its yes still covers a late joiner until it expires: its cause ended, so it stops covering (and joining).
+    // This is also the one an owner's answer made of an open Request between the read and the close: the close changed nothing.
+    if (row?.state === 'answered') return await this.deps.asks.exclusive(ref, () => this.#endCover(ref, why));
+    // A closed or archived Request has nothing to end: say so, never a silent success.
+    return { ended: false, reason: `${ref} is already ${row?.state ?? 'gone'}: nothing was ended` };
   }
 
   /** Marks an answered Request ended: no raise joins it from now on, so a new cause with the same key makes its own and is never `covered` by the old yes. */
