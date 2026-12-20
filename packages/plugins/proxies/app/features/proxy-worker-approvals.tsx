@@ -86,9 +86,9 @@ export function ProxyWorkerApprovals({
                 data-proxy-worker={worker.id}
               >
                 <div className="flex min-w-0 flex-col gap-1">
-                  <strong className="text-cell text-fg">{worker.name}</strong>
+                  <strong className="break-all text-cell text-fg">{worker.name}</strong>
                   <span className="break-all text-meta text-muted">{worker.id}</span>
-                  <span className="text-meta text-muted">
+                  <span className="break-all text-meta text-muted">
                     {allowed
                       ? `Approved for ${proxy}`
                       : proxy === ''
@@ -126,7 +126,7 @@ export function ProxyWorkerApprovals({
                           : `Let ${worker.name} use the sign-in of ${proxy || 'a chosen proxy'}`
                       }
                     >
-                      {allowed ? 'Remove approval' : `Let ${worker.name} use ${proxy || 'a chosen proxy'}`}
+                      {allowed ? 'Remove approval' : 'Approve sign-in'}
                     </Button>
                   }
                 />
