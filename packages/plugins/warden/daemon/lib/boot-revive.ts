@@ -1,0 +1,198 @@
+import type { BootRecoveryRow } from '../../contract/boot-recovery.ts';
+import type { WardenRevivePorts, WardenResumeOutcome } from './revive-service.ts';
+import { classifyEnd, type ReviveSubject } from './revive.ts';
+import { judgeCauses, type RebootRead } from './reboot.ts';
+import { WARDEN_LABEL, type WardenSessionView } from './types.ts';
+
+export interface BootRecovery {
+  owed(): Promise<readonly BootRecoveryRow[]>;
+  close(row: BootRecoveryRow): Promise<void>;
+  change(row: BootRecoveryRow, phase: BootRecoveryRow['phase'], word?: BootRecoveryRow['word']): Promise<boolean>;
+}
+
+interface BootHold {
+  readonly reason: string;
+  readonly settled?: true;
+}
+
+const DAY_MS = 24 * 60 * 60_000;
+const UNCERTAIN = 'Warden was starting it when the daemon stopped, and cannot tell whether it did';
+
+/** Owed -> starting -> settled, or owed/starting -> telling -> settled. Never erase an unsettled outcome. */
+export class BootRevive {
+  private faultSaid = false;
+
+  constructor(private readonly ports: WardenRevivePorts) {}
+
+  async rows(): Promise<readonly BootRecoveryRow[]> {
+    try {
+      return (await this.ports.recovery?.owed()) ?? [];
+    } catch {
+      if (!this.faultSaid) {
+        this.faultSaid = true;
+        this.ports.journal.record('fleet.warden_boot_recovery_unreadable', {});
+        await this.ports.recoveryFault?.().catch(() => undefined);
+      }
+      return [];
+    }
+  }
+
+  async close(row: BootRecoveryRow): Promise<void> {
+    await this.ports.recovery?.close(row);
+  }
+
+  /** The sweep snapshot cannot judge rows that arrived after it. Always ask Ferrets itself. */
+  private async current(row: BootRecoveryRow): Promise<WardenSessionView | undefined> {
+    const view = await this.ports.current?.(row.ferret);
+    if (view === undefined || view.state.status !== 'failed') {
+      await this.close(row);
+      return undefined;
+    }
+    return view;
+  }
+
+  private async evidence(row: BootRecoveryRow): Promise<string | false | undefined> {
+    const read = await this.ports.boot?.causes(row.ferret).catch((): RebootRead => ({ kind: 'unavailable' }));
+    const last = read?.kind === 'read' ? read.causes.at(-1) : undefined;
+    if (last?.act === 'stop' || (last?.at !== undefined && Date.parse(last.at) > Date.parse(row.askedAt))) {
+      await this.close(row);
+      return false;
+    }
+    const verdict = judgeCauses(
+      read ?? { kind: 'unavailable' },
+      await this.ports.boot?.bootId().catch(() => undefined),
+    );
+    return verdict.kind === 'held' ? verdict.why : undefined;
+  }
+
+  /** The fixed notice is on disk before the teller/outbox is touched. Its key is independent of any earlier hold. */
+  private async tell(row: BootRecoveryRow): Promise<void> {
+    if (row.word === undefined) throw new Error('boot recovery telling row has no word');
+    if (this.ports.lead === undefined) return;
+    const outcome = await this.ports.lead({
+      sessionId: row.ferret,
+      causeKey: `${row.ferret}@${row.token}@${row.word.key}`,
+      cause: {
+        kind: 'died',
+        dying: 'was running when the machine restarted',
+        diedAt: row.askedAt,
+        outcome: { status: 'left', why: { code: 'refused', reason: row.word.reason } },
+      },
+    });
+    if (outcome !== 'unsent') await this.close(row);
+  }
+
+  async end(row: BootRecoveryRow, key: string, reason: string): Promise<void> {
+    const word = { key, reason };
+    if (await this.ports.recovery?.change(row, 'telling', word)) await this.tell({ ...row, phase: 'telling', word });
+  }
+
+  async subjects(rows: readonly BootRecoveryRow[], nowMs: number): Promise<readonly ReviveSubject[]> {
+    const subjects: ReviveSubject[] = [];
+    for (const row of rows) {
+      const view = await this.current(row);
+      if (view === undefined) continue;
+      if (row.phase === 'telling') {
+        if ((await this.evidence(row)) === false) continue;
+        await this.tell(row);
+        continue;
+      }
+      if (row.phase === 'starting') {
+        if ((await this.evidence(row)) !== false) await this.end(row, 'uncertain', UNCERTAIN);
+        continue;
+      }
+      if (
+        view.config.label?.trim() === WARDEN_LABEL ||
+        view.config.wardenLineage === true ||
+        view.config.credentialRevoked === true
+      ) {
+        await this.close(row);
+        continue;
+      }
+      const end = classifyEnd(view.state.status, await this.ports.events.read(row.ferret));
+      if (end.kind !== 'revive' || Date.parse(end.diedAt) > Date.parse(row.askedAt)) {
+        await this.close(row);
+        continue;
+      }
+      if (nowMs - Date.parse(row.askedAt) >= DAY_MS) {
+        if ((await this.evidence(row)) === false) continue;
+        await this.end(row, 'expired', 'its boot recovery waited 24 hours');
+        continue;
+      }
+      subjects.push({
+        id: row.ferret,
+        mode: view.config.mode,
+        cause: { kind: 'reboot' },
+        diedAt: end.diedAt,
+        recovery: row,
+        ...(view.config.agent === undefined ? {} : { login: view.config.agent }),
+        ...(view.config.parent === undefined ? {} : { parent: view.config.parent }),
+      });
+    }
+    return subjects;
+  }
+
+  async guard(subject: ReviveSubject, spend: () => Promise<string | undefined>): Promise<BootHold | undefined> {
+    const row = handoff(subject);
+    const switched = await this.ports.autoResume().catch(() => undefined);
+    if (switched !== true) {
+      if (switched === false) await this.close(row);
+      return { reason: 'Auto-resume is off or unreadable', settled: true };
+    }
+    const held = await spend();
+    if (held !== undefined) return { reason: held };
+    return await this.check(subject);
+  }
+
+  /** Check again after focus/task reads. The switch is the last read before saving starting. */
+  async start(subject: ReviveSubject, beforeStarting: () => Promise<void>): Promise<BootHold | undefined> {
+    const row = handoff(subject);
+    const held = await this.check(subject);
+    if (held !== undefined) return held;
+    if (this.ports.startsHeld?.()) return { reason: 'machine load holds starts' };
+    await beforeStarting();
+    const switched = await this.ports.autoResume().catch(() => undefined);
+    if (switched !== true) {
+      if (switched === false) await this.close(row);
+      return { reason: 'Auto-resume is off or unreadable', settled: true };
+    }
+    return (await this.ports.recovery?.change(row, 'starting'))
+      ? undefined
+      : { reason: 'its boot handoff changed', settled: true };
+  }
+
+  private async check(subject: ReviveSubject): Promise<BootHold | undefined> {
+    const row = handoff(subject);
+    if ((await this.current(row)) === undefined)
+      return { reason: 'its end changed after the revive was planned', settled: true };
+    const evidence = await this.evidence(row);
+    if (evidence === false) return { reason: 'somebody started or stopped it after the boot handoff', settled: true };
+    if (evidence !== undefined) {
+      await this.end(row, 'cause', evidence);
+      return { reason: evidence, settled: true };
+    }
+    const end = classifyEnd('failed', await this.ports.events.read(row.ferret));
+    if (end.kind !== 'revive' || end.diedAt !== subject.diedAt) {
+      await this.close(row);
+      return { reason: 'its end changed after the revive was planned', settled: true };
+    }
+    const held =
+      this.ports.ownerHold === undefined
+        ? 'whether a person or question holds it could not be checked'
+        : await this.ports
+            .ownerHold(row.ferret)
+            .catch(() => 'whether a person or question holds it could not be checked');
+    return held === undefined ? undefined : { reason: held };
+  }
+
+  async finish(subject: ReviveSubject, outcome: WardenResumeOutcome): Promise<void> {
+    const row = handoff(subject);
+    if (outcome.ok) await this.close(row);
+    else await this.end(row, 'launch-refused', `its start was refused: ${outcome.reason}`);
+  }
+}
+
+function handoff(subject: ReviveSubject): BootRecoveryRow {
+  if (subject.recovery === undefined) throw new Error('boot recovery has no handoff');
+  return subject.recovery;
+}

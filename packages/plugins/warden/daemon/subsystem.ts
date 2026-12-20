@@ -46,6 +46,7 @@ import {
   modelEvidence,
   readFleet,
   reviveEventsOf,
+  wardenFleetSession,
   statusOf,
   TurnOrdinals,
   transcriptDigest,
@@ -231,7 +232,7 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & {
     return await maskedSummary(kernel.redaction, summary);
   });
   const configStore = new ConfigWardenConfigStore(kernel.config);
-  const bootRecovery = new StateBootRecovery(kernel.state);
+  const bootRecovery = new StateBootRecovery(kernel.state, kernel.clock);
   let bootId: string | undefined;
   void Promise.resolve(ferrets.bootId?.())
     .then(id => {
@@ -387,6 +388,20 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & {
       causes: async id => (await ferrets.causes?.(id as FerretId)) ?? { kind: 'unavailable' },
     },
     recovery: bootRecovery,
+    current: async id => {
+      const ferret = await ferrets.get(id as FerretId);
+      return ferret === undefined ? undefined : wardenFleetSession(ferret, 0, undefined, '');
+    },
+    recoveryFault: async () =>
+      await machineNotices.raiseOrUpdate(
+        'warden-boot-recovery-unreadable',
+        {
+          subject: 'Warden cannot read its boot recovery ledger',
+          why: 'Boot recovery is paused. Core retains new restart recoveries; ordinary crash revival continues.',
+          howToResolve: 'Check boot-recovery.json in Warden state and repair the unreadable file.',
+        },
+        ['boot-recovery'],
+      ),
     startsHeld: () => kernel.loop?.machineHold?.().holdStarts === true,
     // Spend cap first: a login past its budget starts nothing new, said before anything is started.
     spendHeld: async login => spendHeldReason(await facts.facts(), login),

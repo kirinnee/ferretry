@@ -31,7 +31,7 @@ function world(options: { held?: boolean; budget?: 'over' | 'unreadable'; eviden
   ferrets.setCauses(ferretId('dead'), options.evidence ?? { kind: 'read', causes: [launch] });
   const conversation = fakeConversation();
   const { store, asks } = wardenAsks();
-  const seed = new StateBootRecovery(fake.kernel.state).take(
+  const seed = new StateBootRecovery(fake.kernel.state, fake.kernel.clock).take(
     { ask: 'runtime', ferret: ferretId('dead'), harness: 'claude-code', runtime: 'work-wrapper' },
     true,
     new Date(NOW).toISOString(),
@@ -70,7 +70,6 @@ describe('reboot revival through the Warden subsystem', () => {
     const w = world();
     await w.seed;
     await w.mount().run(false);
-    await w.seed;
     await w.mount().run(false);
     expect(w.ferrets.resumes.map(row => row.ferret)).toEqual([ferretId('dead')]);
     expect(w.ferrets.resumes[0]?.message).toContain('the machine restarted');
@@ -239,4 +238,19 @@ test('a prior budget-hold notice never silences a later definite launch refusal'
   expect(sent.filter(row => row.message.includes('its start was refused'))).toHaveLength(1);
   expect(sent.at(-1)?.message).toContain('was running when the machine restarted');
   expect(sent.at(-1)?.message).toContain('fy resume dead');
+});
+
+test('a damaged boot ledger lists one quiet fault while an ordinary same-boot crash still revives', async () => {
+  const w = world({ evidence: { kind: 'read', causes: [{ ...launch, bootId: 'boot-2' }] } });
+  await w.seed;
+  const state = w.kernel.state as ReturnType<typeof import('../support/kernel.ts').wardenState>;
+  const { WARDEN_BOOT_RECOVERY } = await import('../../contract/boot-recovery.ts');
+  state.folder.plant(WARDEN_BOOT_RECOVERY, '{damaged');
+  const subsystem = w.mount();
+  await subsystem.run(false);
+  await subsystem.run(false);
+  expect(w.ferrets.resumes).toHaveLength(1);
+  const notices = (await w.asks.find({ state: ['open'] })).rows;
+  expect(notices.filter(row => JSON.stringify(row).includes('cannot read its boot recovery ledger'))).toHaveLength(1);
+  expect(w.logged.filter(row => row.includes('fleet.warden_boot_recovery_unreadable'))).toHaveLength(1);
 });

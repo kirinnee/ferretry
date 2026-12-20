@@ -1,4 +1,4 @@
-import type { HostFactsPort } from '@ferretry/kernel/contract';
+import type { HostFactsPort, StatePort } from '@ferretry/kernel/contract';
 import { expect, test } from 'bun:test';
 import {
   type FerretId,
@@ -38,8 +38,10 @@ async function runPass(h: TestHost) {
   await pass;
 }
 
-for (const enabled of [true, false])
-  test(`real core boot pass hands one recovery to ${enabled ? 'Warden' : 'core when Warden is off'}`, async () => {
+for (const mode of ['enabled', 'off', 'not-allowed', 'failed-write', 'never-settling', 'late-write'] as const)
+  test(`real core boot pass has exactly one owner: ${mode}`, async () => {
+    const byWarden = mode === 'enabled';
+    let releaseLate: (() => void) | undefined;
     let subsystem: WardenSubsystem | undefined;
     let machineBoot = 'boot-1';
     const hostFacts = {
@@ -85,9 +87,31 @@ for (const enabled of [true, false])
       }),
       {
         build: ctx => {
-          const fake = fakeKernel({ config: wardenConfig({ enabled }), start: ctx.kernel.clock.now() });
+          const fake = fakeKernel({
+            config: wardenConfig({ enabled: mode !== 'off', mayActAlone: { resume: mode !== 'not-allowed' } }),
+            start: ctx.kernel.clock.now(),
+          });
+          let intercepted = false;
+          const state = {
+            ...ctx.kernel.state,
+            update: async (...args: Parameters<StatePort['update']>) => {
+              if (args[0].name === 'boot-recovery' && !intercepted) {
+                intercepted = true;
+                if (mode === 'failed-write') throw new Error('disk unavailable');
+                if (mode === 'never-settling') return await new Promise<never>(() => {});
+                if (mode === 'late-write') {
+                  const saved = await ctx.kernel.state.update(...args);
+                  await new Promise<void>(resolve => {
+                    releaseLate = resolve;
+                  });
+                  return saved;
+                }
+              }
+              return await ctx.kernel.state.update(...args);
+            },
+          } as StatePort;
           const mounted = createWardenSubsystem({
-            kernel: { ...fake.kernel, state: ctx.kernel.state, clock: ctx.kernel.clock },
+            kernel: { ...fake.kernel, state, clock: ctx.kernel.clock },
             ferrets: ctx.needs.ferrets,
             conversation: fakeConversation(),
             asks: wardenAsks().asks,
@@ -129,17 +153,21 @@ for (const enabled of [true, false])
       h = await h.restart();
       expect(await h.provided(FerretsPort, 'warden').bootId?.()).toBe('boot-2');
       await runPass(h);
-      expect(runner.starts).toBe(launches + (enabled ? 0 : 1));
+      expect(runner.starts).toBe(launches + (byWarden ? 0 : 1));
       await h.clock.advance(20_000);
       if (subsystem === undefined) throw new Error('Warden was not built');
       await subsystem.run(false);
       expect(runner.starts).toBe(launches + 1);
       const history = h.state('ferrets').raw(FerretHistoryFiles, id) ?? '';
       expect(history.split('\n').filter(line => line.includes('"type":"session.resumed"'))).toHaveLength(1);
-      expect(history.includes('Ferretry started your terminal again')).toBe(enabled);
+      expect(history.includes('Ferretry started your terminal again')).toBe(byWarden);
       const causes = await h.provided(FerretsPort, 'warden').causes?.(id);
       expect(causes?.kind).toBe('read');
-      if (causes?.kind === 'read') expect(causes.causes.at(-1)?.actor.kind).toBe(enabled ? 'warden' : 'daemon');
+      if (causes?.kind === 'read') expect(causes.causes.at(-1)?.actor.kind).toBe(byWarden ? 'warden' : 'daemon');
+      releaseLate?.();
+      await h.settle();
+      await subsystem.run(false);
+      expect(runner.starts).toBe(launches + 1);
       h = await h.restart();
       await runPass(h);
       await h.clock.advance(20_000);

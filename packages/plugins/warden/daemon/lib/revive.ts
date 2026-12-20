@@ -1,3 +1,4 @@
+import type { BootRecoveryRow } from '../../contract/boot-recovery.ts';
 /**
  * Auto-revive: which dead sessions the Warden starts again, and in what order.
  *
@@ -218,7 +219,7 @@ export function reviveMessage(
 /** One session that died abnormally and is a candidate. */
 export interface ReviveSubject {
   /** The core pass's durable handoff; time can cancel it, never create it. */
-  readonly recoveryAskedAt?: string;
+  readonly recovery?: BootRecoveryRow;
   readonly id: string;
   readonly mode: 'auto' | 'interactive';
   readonly parent?: string;

@@ -6,6 +6,9 @@ export const BootRecoveryRow = z.strictObject({
   ferret: z.string().min(1),
   askedAt: z.string().datetime(),
   bootId: z.string().min(1),
+  token: z.string().min(1),
+  phase: z.enum(['owed', 'starting', 'telling']),
+  word: z.strictObject({ key: z.string().min(1), reason: z.string().min(1) }).optional(),
 });
 export type BootRecoveryRow = z.infer<typeof BootRecoveryRow>;
 

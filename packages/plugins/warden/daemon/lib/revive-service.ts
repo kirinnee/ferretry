@@ -18,7 +18,7 @@
  * - Right before a ferret is started, its end is read again: a stop, a completion or another death that landed after the plan
  *   leaves it alone. (A stop between that read and Ferrets' own launch is the one race left: it is closed only by Ferrets
  *   refusing a resume whose death identity has changed, a read core/ferrets does not offer yet.)
- * - A death the machine's restart caused (the ferret's own cause record shows an earlier boot, `reboot.ts`) is a `reboot` cause and
+ * - A durable handoff from the core boot pass is a `reboot` cause (`boot-revive.ts`) and
  *   goes through the same plan: waves, leads first, the cap, the breaker. The owner's stop is never a reboot.
  * - The login's spend cap is asked FIRST (`spendHeld`): a login past its budget starts nothing, and the lead is told why.
  * - After a fleet-wide death it waits for the tmux server to answer before the first wave. If it never does
@@ -32,7 +32,7 @@
  * already recorded the revives it made and will not make them twice.
  */
 
-import type { BootRecoveryRow } from '../../contract/boot-recovery.ts';
+import { BootRevive, type BootRecovery } from './boot-revive.ts';
 import type { LaunchOrigin } from '@ferretry/core-ferrets/contract';
 import type { WardenAction, WardenConfig } from './protocol.ts';
 import { judgeCauses, type CauseJudgement, type RebootRead } from './reboot.ts';
@@ -121,10 +121,10 @@ export interface WardenRevivePorts {
    * Why a ferret may not start on its login now: a budget over its trigger (`revive-spend.ts`), in words; `undefined` when it
    * may. Asked before anything is started or proposed. A throw holds the ferret, never guesses permission to spend.
    */
-  readonly recovery?: {
-    owed(): Promise<readonly BootRecoveryRow[]>;
-    close(ferret: string): Promise<void>;
-  };
+  readonly recovery?: BootRecovery;
+  /** Fresh authoritative Ferrets read, independent of the sweep snapshot. */
+  current?(ferret: string): Promise<WardenSessionView | undefined>;
+  recoveryFault?(): Promise<void>;
   /** Machine load, read before every wave and launch. */
   startsHeld?(): boolean;
   spendHeld?(login: string): Promise<string | undefined>;
@@ -200,13 +200,16 @@ export type WardenRevivePersist = (revive: ReviveState, actions: readonly Warden
 
 export class WardenReviveService {
   private leftScanAt: number | undefined;
+  private readonly bootRecovery: BootRevive;
 
-  constructor(private readonly ports: WardenRevivePorts) {}
+  constructor(private readonly ports: WardenRevivePorts) {
+    this.bootRecovery = new BootRevive(ports);
+  }
 
   async run(input: WardenReviveInput, persist: WardenRevivePersist): Promise<WardenReviveResult> {
     const { config, nowMs } = input;
     const at = isoFromMs(nowMs);
-    const owed = (await this.ports.recovery?.owed()) ?? [];
+    const owed = await this.bootRecovery.rows();
     const none: WardenReviveResult = {
       revive: input.revive ?? EMPTY_REVIVE_STATE,
       actions: [],
@@ -222,7 +225,7 @@ export class WardenReviveService {
     // resume never comes through here.
     const switched = await this.ports.autoResume().catch((): undefined => undefined);
     if (switched !== true) {
-      if (switched === false) for (const row of owed) await this.ports.recovery?.close(row.ferret);
+      if (switched === false) for (const row of owed) await this.bootRecovery.close(row);
       // Switched off (not merely unreadable): remember it, so a death that happens while it is off is not brought back
       // by switching it on. Written once; the next sweeps find it already there.
       const before = input.revive ?? EMPTY_REVIVE_STATE;
@@ -245,15 +248,33 @@ export class WardenReviveService {
     state = found.state;
     await this.tellEnded(found.ended);
     // Every death seen (handled or not) is remembered on its wave, so a wave whose members die across several sweeps still counts whole.
-    state = noteDiedAgain(state, found.subjects);
+    const breakerDeaths = found.subjects.filter(subject => state.refused[`breaker:${deathKey(subject)}`] === undefined);
+    state = noteDiedAgain(state, breakerDeaths);
     const fresh = found.subjects.filter(
       subject => subject.cause.kind === 'reboot' || state.refused[deathKey(subject)] === undefined,
     );
 
-    const tripped = state.breaker === undefined ? breakerVerdict(state, fresh, nowMs, config.revive) : undefined;
+    const tripped =
+      state.breaker === undefined
+        ? breakerVerdict(
+            state,
+            breakerDeaths.filter(subject => fresh.includes(subject)),
+            nowMs,
+            config.revive,
+          )
+        : undefined;
     if (tripped !== undefined) {
       // The waves are spent once the breaker opens: what it counted must not reopen it the moment it closes.
-      state = { ...state, breaker: tripped, batches: [] };
+      state = {
+        ...state,
+        breaker: tripped,
+        batches: [],
+        refused: {
+          ...state.refused,
+          ...Object.fromEntries(breakerDeaths.map(subject => [`breaker:${deathKey(subject)}`, at])),
+        },
+      };
+      await persist(state, []);
       this.ports.journal.record('fleet.warden_revive_breaker_opened', { why: tripped.why, until: tripped.until });
       const subject = fresh[0];
       if (subject !== undefined)
@@ -281,11 +302,12 @@ export class WardenReviveService {
     );
 
     for (const { subject, why } of plan.refused) {
-      if (subject.cause.kind === 'reboot' && why !== 'breaker_open' && why !== 'hourly_cap')
-        await this.ports.recovery?.close(subject.id);
+      const bootEnd = subject.recovery !== undefined && why !== 'breaker_open' && why !== 'hourly_cap';
+      if (bootEnd && subject.recovery !== undefined)
+        await this.bootRecovery.end(subject.recovery, 'plan', `it cannot be revived: ${why}`);
       if (state.refused[deathKey(subject)] === undefined) {
         await this.refuse(subject.id, why);
-        await this.tellDied(subject, { status: 'left', why: leftWhy(why, state, subject.id, nowMs) });
+        if (!bootEnd) await this.tellDied(subject, { status: 'left', why: leftWhy(why, state, subject.id, nowMs) });
       }
       state = { ...state, refused: { ...state.refused, [deathKey(subject)]: at } };
       if (why === 'hourly_cap') state = await this.tellCapped(subject, state, nowMs);
@@ -368,14 +390,10 @@ export class WardenReviveService {
     return none;
   }
 
-  private async tellDied(
-    subject: Pick<ReviveSubject, 'id' | 'cause' | 'diedAt'>,
-    outcome: DiedOutcome,
-    phase?: string,
-  ): Promise<void> {
+  private async tellDied(subject: Pick<ReviveSubject, 'id' | 'cause' | 'diedAt'>, outcome: DiedOutcome): Promise<void> {
     await this.ports.lead?.({
       sessionId: subject.id,
-      causeKey: deathKey(subject) + (phase === undefined ? '' : `@${phase}`),
+      causeKey: deathKey(subject),
       cause: {
         kind: 'died',
         dying:
@@ -421,39 +439,24 @@ export class WardenReviveService {
     // Read once per run, and only if a death needs it.
     const bootNow = (async () => await this.ports.boot?.bootId().catch((): undefined => undefined))();
     const at = isoFromMs(input.nowMs);
-    const owed = (await this.ports.recovery?.owed()) ?? [];
-    const pending = new Map(owed.map(row => [row.ferret, row]));
-    for (const row of owed)
-      if (!input.fleet.some(view => view.config.id === row.ferret)) await this.ports.recovery?.close(row.ferret);
-    const subjects: ReviveSubject[] = [];
+    const owed = await this.bootRecovery.rows();
+    const pending = new Set(owed.map(row => row.ferret));
+    const subjects: ReviveSubject[] = record ? [...(await this.bootRecovery.subjects(owed, input.nowMs))] : [];
     const ended: EndedDeath[] = [];
     let next = state;
     for (const view of input.fleet) {
-      const row = pending.get(view.config.id);
-      if (row !== undefined) {
-        const expired = input.nowMs - Date.parse(row.askedAt) >= DAY_MS;
-        if (view.state.status !== 'failed' || expired) {
-          await this.ports.recovery?.close(row.ferret);
-          if (expired)
-            await this.tellDied(
-              { id: row.ferret, diedAt: row.askedAt, cause: { kind: 'reboot' } },
-              { status: 'left', why: { code: 'refused', reason: 'its boot recovery waited 24 hours' } },
-            );
-          continue;
-        }
-      }
+      if (pending.has(view.config.id)) continue;
       if (view.state.status !== 'failed') continue;
       if (view.config.label?.trim() === WARDEN_LABEL || view.config.wardenLineage === true) continue;
       // A person cut it off: only a person brings it back. Its own crash must not undo the revoke.
       if (view.config.credentialRevoked === true) continue;
       const finished = instantMs(view.state.finishedAt);
-      if (row === undefined && (finished === undefined || input.nowMs - finished > horizon)) continue;
+      if (finished === undefined || input.nowMs - finished > horizon) continue;
       // It died while auto-resume was off: switching it on is not a request to bring this one back.
       const armed = state.armedAt === undefined ? undefined : instantMs(state.armedAt);
-      if (row === undefined && armed !== undefined && finished !== undefined && finished < armed) continue;
+      if (armed !== undefined && finished !== undefined && finished < armed) continue;
       const verdict = classifyEnd(view.state.status, await this.ports.events.read(view.config.id));
       if (verdict.kind === 'leave') {
-        if (row !== undefined) await this.ports.recovery?.close(row.ferret);
         if (verdict.why === 'lease_held' || verdict.why === 'stopped')
           ended.push({
             id: view.config.id,
@@ -478,14 +481,6 @@ export class WardenReviveService {
         cause: verdict.cause,
         diedAt: verdict.diedAt,
       };
-      if (row !== undefined) {
-        if (Date.parse(verdict.diedAt) > Date.parse(row.askedAt)) {
-          await this.ports.recovery?.close(row.ferret);
-          continue;
-        }
-        subjects.push({ ...subject, cause: { kind: 'reboot' }, recoveryAskedAt: row.askedAt });
-        continue;
-      }
       const evidence = await this.rebootOf(subject.id, bootNow);
       if (evidence.kind === 'held') {
         const key = deathKey(subject);
@@ -502,21 +497,9 @@ export class WardenReviveService {
   }
 
   /** A reboot needs a checked launch on another known boot AND a terminal death compatible with being live at reboot. */
-  private async rebootOf(
-    sessionId: string,
-    bootNow: Promise<string | undefined>,
-    askedAt?: string,
-  ): Promise<CauseJudgement> {
+  private async rebootOf(sessionId: string, bootNow: Promise<string | undefined>): Promise<CauseJudgement> {
     if (this.ports.boot === undefined) return { kind: 'ordinary' };
     const read = await this.ports.boot.causes(sessionId).catch((): RebootRead => ({ kind: 'unavailable' }));
-    const last = read.kind === 'read' ? read.causes.at(-1) : undefined;
-    if (
-      askedAt !== undefined &&
-      last?.act !== 'stop' &&
-      last?.at !== undefined &&
-      Date.parse(last.at) > Date.parse(askedAt)
-    )
-      return { kind: 'held', why: 'somebody launched it after the boot handoff, so that obligation is closed' };
     return judgeCauses(read, await bootNow);
   }
 
@@ -535,11 +518,6 @@ export class WardenReviveService {
     })();
     asked.set(login, reason);
     return reason;
-  }
-
-  private async heldReason(id: string): Promise<string | undefined> {
-    if (this.ports.ownerHold === undefined) return 'whether a person or question holds it could not be checked';
-    return await this.ports.ownerHold(id).catch(() => 'whether a person or question holds it could not be checked');
   }
 
   private async untilTmuxReady(): Promise<boolean> {
@@ -643,16 +621,9 @@ export class WardenReviveService {
     // instant is another death). A terminal that vanished in a fleet-wide death was planned as the tmux server's end.
     if (verdict.kind === 'revive' && verdict.diedAt === planned.diedAt) {
       const bootNow = (async () => await this.ports.boot?.bootId().catch(() => undefined))();
-      const evidence = await this.rebootOf(planned.id, bootNow, planned.recoveryAskedAt);
-      if (evidence.kind === 'held') {
-        if (planned.cause.kind === 'reboot') {
-          await this.ports.recovery?.close(planned.id);
-        }
-        return evidence.why;
-      }
-      const cause: ReviveCause = planned.cause.kind === 'reboot' ? { kind: 'reboot' } : verdict.cause;
-      if (sameEnd(planned.cause, cause))
-        return planned.cause.kind === 'reboot' ? await this.heldReason(planned.id) : undefined;
+      const evidence = await this.rebootOf(planned.id, bootNow);
+      if (evidence.kind === 'held') return evidence.why;
+      if (sameEnd(planned.cause, verdict.cause)) return undefined;
     }
     return 'its end changed after the revive was planned (stopped, finished, started or ended again), so it was not started';
   }
@@ -679,46 +650,23 @@ export class WardenReviveService {
       by: 'warden' as const,
       actor: 'auto' as const,
     };
-    if (planned.cause.kind === 'reboot') {
-      const switched = await this.ports.autoResume().catch(() => undefined);
-      if (switched !== true) {
-        if (switched === false) await this.ports.recovery?.close(planned.id);
-        return {
-          state,
-          action: { ...base, outcome: 'held', detail: 'Auto-resume is off or unreadable' },
-          revived: false,
-        };
-      }
-    }
     await this.ports.events.emit(planned.id, 'warden.revive_planned', {
       cause,
       wave: planned.wave,
       crash: planned.crash,
     });
-    // The spend cap comes first: a login past its budget starts nothing new, so nothing here would take (nor is a move asked of it).
-    const spendHeld =
-      planned.cause.kind !== 'reboot'
-        ? undefined
-        : planned.login === undefined
-          ? 'its login is unknown, so its spend cap could not be checked'
-          : await this.spendReason(planned.login, spend);
-    const evidence =
-      spendHeld === undefined && planned.cause.kind === 'reboot'
-        ? await this.rebootOf(planned.id, (async () => await this.ports.boot?.bootId())(), planned.recoveryAskedAt)
+    const bootHeld =
+      planned.cause.kind === 'reboot'
+        ? await this.bootRecovery.guard(planned, async () =>
+            planned.login === undefined
+              ? 'its login is unknown, so its spend cap could not be checked'
+              : await this.spendReason(planned.login, spend),
+          )
         : undefined;
-    if (evidence?.kind === 'held') {
-      await this.ports.recovery?.close(planned.id);
-      await this.tellDied(planned, { status: 'left', why: { code: 'refused', reason: evidence.why } });
-      return {
-        state: { ...state, refused: { ...state.refused, [deathKey(planned)]: at } },
-        action: { ...base, outcome: 'held', detail: evidence.why },
-        revived: false,
-      };
-    }
-    const held = spendHeld ?? (planned.cause.kind === 'reboot' ? await this.heldReason(planned.id) : undefined);
+    const held = bootHeld?.reason;
     if (held !== undefined) {
       const why: ReviveRefusal = `refused:${held}`;
-      if (state.refused[deathKey(planned)] === undefined) {
+      if (bootHeld?.settled !== true && state.refused[deathKey(planned)] === undefined) {
         await this.refuse(planned.id, why);
         await this.tellDied(planned, { status: 'left', why: { code: 'refused', reason: held } });
       }
@@ -743,18 +691,13 @@ export class WardenReviveService {
     }
     // Only an auto ferret is told what to carry on with: an interactive one gets the notice alone.
     const task = planned.mode === 'auto' ? await this.ports.focusCard?.(planned.id).catch(() => undefined) : undefined;
-    const changed = await this.changedSincePlan(planned);
+    const changed = planned.cause.kind === 'reboot' ? undefined : await this.changedSincePlan(planned);
     if (changed !== undefined) {
-      if (planned.cause.kind === 'reboot' && state.refused[deathKey(planned)] === undefined)
-        await this.tellDied(planned, { status: 'left', why: { code: 'refused', reason: changed } });
       const why: ReviveRefusal = `refused:${changed}`;
       await this.refuse(planned.id, why);
       return {
         // Ordinary changed deaths remain eligible for their own judgement.
-        state:
-          planned.cause.kind === 'reboot'
-            ? { ...state, refused: { ...state.refused, [deathKey(planned)]: at } }
-            : state,
+        state,
         action: {
           ...base,
           outcome: 'held',
@@ -767,8 +710,8 @@ export class WardenReviveService {
       return { state, action: { ...base, outcome: 'held', detail: 'machine load holds starts' }, revived: false };
     const previous = state.sessions[planned.id];
     if (planned.cause.kind === 'reboot') {
-      // Persist the attempt BEFORE closing the obligation and entering a launch of uncertain outcome.
-      state = {
+      // Persist accounting before entering a launch of uncertain outcome. The boot row remains durable.
+      const attempted: ReviveState = {
         ...state,
         refused: { ...state.refused, [deathKey(planned)]: at },
         sessions: {
@@ -783,8 +726,17 @@ export class WardenReviveService {
           },
         },
       };
-      await persist(state, []);
-      await this.ports.recovery?.close(planned.id);
+      const held = await this.bootRecovery.start(planned, async () => await persist(attempted, []));
+      if (held !== undefined) {
+        if (held.settled !== true && state.refused[deathKey(planned)] === undefined)
+          await this.tellDied(planned, { status: 'left', why: { code: 'refused', reason: held.reason } });
+        return {
+          state: { ...state, refused: { ...state.refused, [deathKey(planned)]: at } },
+          action: { ...base, outcome: 'held', detail: held.reason },
+          revived: false,
+        };
+      }
+      state = attempted;
     }
     const outcome = await this.ports.resume(
       planned.id,
@@ -792,21 +744,19 @@ export class WardenReviveService {
       // Nobody asked for this revive: the Warden did, unattended, so it is an agent's launch.
       WARDEN_SWEEP_ORIGIN,
     );
+    if (planned.cause.kind === 'reboot') await this.bootRecovery.finish(planned, outcome);
     const key = deathKey(planned);
     if (!outcome.ok) {
       const why: ReviveRefusal = `refused:${outcome.reason}`;
       await this.refuse(planned.id, why);
-      await this.tellDied(
-        planned,
-        {
+      if (planned.cause.kind !== 'reboot')
+        await this.tellDied(planned, {
           status: 'left',
           why: {
             code: 'refused',
-            reason: planned.cause.kind === 'reboot' ? `its start was refused: ${outcome.reason}` : outcome.reason,
+            reason: outcome.reason,
           },
-        },
-        planned.cause.kind === 'reboot' ? 'launch-refused' : undefined,
-      );
+        });
       return {
         state: { ...state, refused: { ...state.refused, [key]: at } },
         action: {
