@@ -94,7 +94,7 @@ const fake = findClient(
     return page(slice, { lists, ...(at + SIZE < matches.length ? { next: String(at + SIZE) } : {}) });
   },
   // A row of this machine's own registry opens through the owner's own export: the engine names the registry and the item.
-  id => ({
+  () => ({
     item: everything[0],
     open: {
       sheet: 'shared-item',
@@ -102,7 +102,6 @@ const fake = findClient(
       registryId: shared.view.registryId,
       itemId: skillEntry?.itemId,
     },
-    id,
   }),
 );
 
