@@ -208,8 +208,7 @@ describe('ProxySignInRelay', () => {
           if (mode === 'down') return socket.destroy();
           if (mode === 'auth') return socket.end('HTTP/1.1 407 Proxy Authentication Required\r\n\r\n');
           if (mode === 'refuse') return socket.end('HTTP/1.1 403 Forbidden\r\n\r\n');
-          socket.write('HTTP/1.1 200 Connection Established\r\n\r\n');
-          socket.once('data', () => socket.end('HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nproxy'));
+          socket.end('HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nproxy');
         }),
       ),
     );
@@ -240,7 +239,7 @@ describe('ProxySignInRelay', () => {
     should(direct).equal(2);
     should(originHeads.join('\n').toLowerCase()).not.containEql('proxy-authorization');
     mode = 'refuse';
-    should(await request()).containEql('not sent around it');
+    should(await request()).containEql('403 Forbidden');
     should(direct).equal(2);
     mode = 'down';
     should(await request(await start('stop'))).containEql('onDown is stop');
@@ -476,4 +475,149 @@ describe('ProxySignInRelay', () => {
       should(failure).be.instanceOf(RangeError);
     });
   });
+});
+
+/** Forward-only fixture: accepts ordinary HTTP and explicitly refuses CONNECT to that destination. */
+async function forwardOnlyProxy(requests: string[]): Promise<number> {
+  return await listen(
+    createServer(socket =>
+      socket.once('data', data => {
+        const text = String(data);
+        requests.push(text);
+        if (text.startsWith('CONNECT ')) return socket.end('HTTP/1.1 405 Method Not Allowed\r\n\r\n');
+        if (!text.startsWith('GET http://') || !text.includes(AUTH))
+          return socket.end('HTTP/1.1 407 Proxy Authentication Required\r\n\r\n');
+        socket.end('HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\nforwarded');
+      }),
+    ),
+  );
+}
+
+for (const onDown of ['stop', 'direct'] as const)
+  it(`inherited HTTP retains absolute form through a proxy that forbids CONNECT (${onDown})`, async () => {
+    const requests: string[] = [];
+    const port = await forwardOnlyProxy(requests);
+    const running = await ProxySignInRelay.start(
+      { scheme: 'http', host: '127.0.0.1', port },
+      { username: 'user', password: 'pass' },
+      undefined,
+      { holder: noHolder, generation: 12, onDown },
+    );
+    relays.push(running);
+    should(
+      await exchange(
+        running.port,
+        'GET http://example.test/a?q=1 HTTP/1.1\r\nHost: example.test\r\nProxy-Authorization: Basic planted\r\n\r\n',
+        undefined,
+      ),
+    ).endWith('forwarded');
+    should(requests).have.length(1);
+    should(requests[0]).startWith('GET http://example.test/a?q=1 HTTP/1.1');
+    should(requests[0]).containEql(AUTH);
+    should(requests[0]).not.containEql('planted');
+  });
+
+it('an inherited anonymous HTTP proxy receives absolute form without a sign-in', async () => {
+  const requests: string[] = [];
+  const port = await listen(
+    createServer(socket =>
+      socket.once('data', data => {
+        requests.push(String(data));
+        socket.end('HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok');
+      }),
+    ),
+  );
+  const running = await ProxySignInRelay.start({ scheme: 'http', host: '127.0.0.1', port }, undefined, undefined, {
+    holder: noHolder,
+    generation: 13,
+    onDown: 'stop',
+  });
+  relays.push(running);
+  should(
+    await exchange(running.port, 'GET http://example.test/ HTTP/1.1\r\nHost: example.test\r\n\r\n', undefined),
+  ).endWith('ok');
+  should(requests[0]).startWith('GET http://example.test/');
+  should(requests[0]?.toLowerCase()).not.containEql('proxy-authorization');
+});
+
+for (const size of [5, 32 * 1024])
+  it(`an authentication failure ${size <= 16384 ? 'replays a complete small' : 'refuses an incomplete large'} streaming HTTP request`, async () => {
+    const reached = Promise.withResolvers<void>();
+    let body = '';
+    let originRequests = 0;
+    const destination = await listen(
+      createServer(socket =>
+        socket.on('data', data => {
+          originRequests += 1;
+          body += String(data);
+          if (body.endsWith('hello')) socket.end('HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok');
+        }),
+      ),
+    );
+    const port = await listen(
+      createServer(socket => {
+        let first = true;
+        socket.on('data', () => {
+          if (first) {
+            first = false;
+            reached.resolve();
+          } else socket.end('HTTP/1.1 407 Proxy Authentication Required\r\n\r\n');
+        });
+      }),
+    );
+    const running = await ProxySignInRelay.start(
+      { scheme: 'http', host: '127.0.0.1', port },
+      { username: 'user', password: 'pass' },
+      undefined,
+      { holder: noHolder, generation: 14, onDown: 'direct' },
+    );
+    relays.push(running);
+    const client = connect(running.port, '127.0.0.1', () =>
+      client.write(`POST http://127.0.0.1:${destination}/ HTTP/1.1\r\nHost: local\r\nContent-Length: ${size}\r\n\r\n`),
+    );
+    let reply = '';
+    const done = new Promise<void>(resolve => {
+      client.on('data', data => {
+        reply += String(data);
+      });
+      client.on('close', () => resolve());
+      client.on('error', () => undefined);
+    });
+    await reached.promise;
+    client.write(size === 5 ? 'hello' : 'x'.repeat(size));
+    await done;
+    if (size === 5) {
+      should(reply).endWith('ok');
+      should(body).endWith('hello');
+      should(body.toLowerCase()).not.containEql('proxy-authorization');
+    } else {
+      should(reply).containEql('no partial request was sent directly');
+      should(originRequests).equal(0);
+    }
+  });
+
+it('an ambiguous plain HTTP POST failure never repeats an application request directly', async () => {
+  let direct = 0;
+  const destination = await listen(
+    createServer(socket => {
+      direct += 1;
+      socket.end('HTTP/1.1 200 OK\r\n\r\n');
+    }),
+  );
+  const port = await listen(createServer(socket => socket.once('data', () => socket.destroy())));
+  const running = await ProxySignInRelay.start(
+    { scheme: 'http', host: '127.0.0.1', port },
+    { username: 'user', password: 'pass' },
+    undefined,
+    { holder: noHolder, generation: 15, onDown: 'direct' },
+  );
+  relays.push(running);
+  should(
+    await exchange(
+      running.port,
+      `POST http://127.0.0.1:${destination}/ HTTP/1.1\r\nHost: local\r\nContent-Length: 0\r\n\r\n`,
+      undefined,
+    ),
+  ).containEql('it was not repeated directly');
+  should(direct).equal(0);
 });

@@ -14,6 +14,7 @@ import {
   parsePlainTarget,
   parseRequestHead,
   proxyUnreachable,
+  responseStatus,
 } from '../index.ts';
 import { dial, openTunnel, type ProxyCredentials, Reader } from './tunnel.ts';
 import { proxyFailureDecision } from '@ferretry/plugin-proxies/contract';
@@ -155,22 +156,119 @@ export class ProxySignInRelay {
     head: NonNullable<ReturnType<typeof parseRequestHead>>,
     plain: NonNullable<ReturnType<typeof parsePlainTarget>>,
   ): Promise<void> {
-    if (this.upstream.scheme === 'socks5' || this.onDown !== undefined) {
+    if (this.upstream.scheme === 'socks5') {
       const opened = await this.open(plain.destination);
       if (typeof opened === 'string') return this.refuse(client, gatewayFailure(opened));
       opened.socket.write(forwardedHead(head, plain.path));
       this.splice(client, reader, opened);
       return;
     }
+    if (this.onDown !== undefined) return await this.forwardInheritedHttp(client, reader, head, plain, this.onDown);
     const socket = await dial(this.upstream, this.connectTimeoutMs, socket => this.track(socket));
     const credentials = this.credentials;
-    if (this.closed || credentials === undefined) {
+    if (this.closed) {
       socket.destroy();
       return;
     }
-    const auth = basicProxyAuthorization(credentials.username, credentials.password);
+    const auth =
+      credentials === undefined ? undefined : basicProxyAuthorization(credentials.username, credentials.password);
     socket.write(forwardedHead(head, head.target, auth));
     this.splice(client, reader, { socket, leftover: new Uint8Array(0) });
+  }
+
+  /** Plain HTTP retains absolute-form proxy requests. Only a failed connection or sign-in can choose direct. */
+  private async forwardInheritedHttp(
+    client: Socket,
+    reader: Reader,
+    head: NonNullable<ReturnType<typeof parseRequestHead>>,
+    plain: NonNullable<ReturnType<typeof parsePlainTarget>>,
+    onDown: 'stop' | 'direct',
+  ): Promise<void> {
+    const early = reader.release();
+    client.pause();
+    // A request may stream before the proxy replies. Keep only a bounded replay prefix; never silently lose its tail.
+    let replay: Uint8Array[] | undefined = early.length <= MAX_HEAD_BYTES ? [early] : undefined;
+    let bytes = early.length;
+    const remember = (chunk: Buffer): void => {
+      bytes += chunk.length;
+      if (bytes > MAX_HEAD_BYTES) replay = undefined;
+      else replay?.push(Buffer.from(chunk));
+    };
+    let socket: Socket | undefined;
+    let written = false;
+    let declined = false;
+    let why = proxyUnreachable(this.upstream);
+    try {
+      socket = await dial(this.upstream, this.connectTimeoutMs, socket => this.track(socket));
+      if (this.closed || client.destroyed) {
+        socket.destroy();
+        return;
+      }
+      const response = new Reader(socket);
+      socket.setTimeout(this.connectTimeoutMs, () => socket?.destroy());
+      const credentials = this.credentials;
+      const auth =
+        credentials === undefined ? undefined : basicProxyAuthorization(credentials.username, credentials.password);
+      written = true;
+      socket.write(forwardedHead(head, head.target, auth));
+      socket.write(early);
+      client.on('data', remember);
+      client.pipe(socket);
+      const { result } = await response.until(
+        buffer => responseStatus(buffer) ?? (buffer.length > MAX_HEAD_BYTES ? { code: 0, length: 0 } : undefined),
+      );
+      socket.setTimeout(0);
+      if (this.closed || client.destroyed) {
+        socket.destroy();
+        return;
+      }
+      if (result.code !== 407 && result.code !== 0) {
+        // An HTTP response, including a target refusal, is never a reason to bypass the proxy.
+        client.off('data', remember);
+        replay = undefined;
+        client.write(response.release());
+        socket.on('error', () => client.destroy());
+        client.on('error', () => socket?.destroy());
+        socket.pipe(client);
+        return;
+      }
+      why =
+        result.code === 407
+          ? 'the browser proxy refused the username and password'
+          : 'the browser proxy did not answer with HTTP';
+      declined = result.code === 407;
+    } catch {
+      // A connection that cannot be established or read is a proxy failure, with no value echoed.
+    }
+    client.pause();
+    client.off('data', remember);
+    if (socket !== undefined) {
+      client.unpipe(socket);
+      socket.destroy();
+    }
+    if (this.closed || client.destroyed) return;
+    const decision = proxyFailureDecision(onDown, { why, refusedTarget: false });
+    if (decision.kind === 'refuse') return this.refuse(client, gatewayFailure(decision.why));
+    if (written && !declined && !['GET', 'HEAD', 'OPTIONS'].includes(head.method))
+      return this.refuse(
+        client,
+        gatewayFailure(
+          'The proxy connection ended after this request was sent. Check whether it completed before retrying; it was not repeated directly.',
+        ),
+      );
+    if (replay === undefined)
+      return this.refuse(
+        client,
+        gatewayFailure(
+          'The proxy failed after a streaming request exceeded its replay prefix. Retry this request; no partial request was sent directly.',
+        ),
+      );
+    const opened = await this.direct(plain.destination);
+    if (typeof opened === 'string') return this.refuse(client, gatewayFailure(opened));
+    opened.socket.write(forwardedHead(head, plain.path));
+    for (const chunk of replay) opened.socket.write(chunk);
+    replay = undefined;
+    this.splice(client, reader, opened);
   }
 
   private splice(client: Socket, reader: Reader, upstream: { socket: Socket; leftover: Uint8Array }): void {
@@ -202,6 +300,10 @@ export class ProxySignInRelay {
     if (this.onDown === undefined) return tunnel.sentence;
     const decision = proxyFailureDecision(this.onDown, { why: tunnel.sentence, refusedTarget: tunnel.refusedTarget });
     if (decision.kind === 'refuse') return decision.why;
+    return await this.direct(destination);
+  }
+
+  private async direct(destination: Destination): Promise<{ socket: Socket; leftover: Uint8Array } | string> {
     try {
       const socket = await dial(
         { scheme: 'http', host: destination.host, port: destination.port },
