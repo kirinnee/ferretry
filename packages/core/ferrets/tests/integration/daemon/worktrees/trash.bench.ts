@@ -1,3 +1,4 @@
+import { nodeHostFacts } from '../../../../../kernel/host/adapters/host-facts.ts';
 /** Run explicitly on a test server: bun <this file> [files=20000] [archived=2000]. No timing assertion or CI budget. */
 import assert from 'node:assert/strict';
 import { Database } from 'bun:sqlite';
@@ -81,7 +82,7 @@ const native: typeof ferrets = {
         ...ctx.kernel,
         state,
         spawn: world.spawn,
-        hostFacts: { ...ctx.kernel.hostFacts, platform: 'darwin' },
+        hostFacts: nodeHostFacts({ platform: process.platform }),
         roots: {
           ...ctx.kernel.roots,
           root: (name, scope) => {
@@ -110,7 +111,11 @@ const native: typeof ferrets = {
                     if (measuring && queued === undefined && at.includes('.fy-remove-')) {
                       queueAt = performance.now();
                       tagged = true;
-                      queued = service!.create({ sourcePath: world.repository.root, branch: 'during-purge' });
+                      queued = service!.create({
+                        sourcePath: world.repository.root,
+                        branch: 'during-purge',
+                        base: { kind: 'auto' },
+                      });
                       tagged = false;
                       console.log('worktree operation queued after the first delete veto');
                     }
