@@ -17,9 +17,12 @@ const TAIL_ROSTER_SWEEP_MS = 5_000;
 export interface TailsDeps {
   readonly kernel: Pick<DaemonContext<typeof manifest>['kernel'], 'clock' | 'hosted' | 'lifecycle'>;
   readonly registry: Pick<FerretRegistry, 'list' | 'get'>;
-  readonly harnessOf: (
-    key: HarnessKey,
-  ) => { readonly transcriptStamp?: (ferret: FerretId) => Promise<{ readonly file: string } | undefined> } | undefined;
+  readonly harnessOf: (key: HarnessKey) =>
+    | {
+        readonly tailFile?: (ferret: FerretId) => Promise<{ readonly file: string } | undefined>;
+        readonly transcriptStamp?: (ferret: FerretId) => Promise<{ readonly file: string } | undefined>;
+      }
+    | undefined;
 }
 
 export interface Tails {
@@ -43,9 +46,10 @@ export function wireTails({ kernel, registry, harnessOf }: TailsDeps): Tails {
         .map(ferret => ({ ferretId: ferret.id, harness: ferret.harness })),
     transcript: async ferret => {
       const record = registry.get(ferret as FerretId);
-      const stamp =
-        record === undefined ? undefined : await harnessOf(record.harness)?.transcriptStamp?.(ferret as FerretId);
-      return stamp?.file;
+      const harness = record === undefined ? undefined : harnessOf(record.harness);
+      // A harness that names its tail file apart from the live readout is asked that first; the rest name the file they prove.
+      const named = (harness?.tailFile ?? harness?.transcriptStamp)?.call(harness, ferret as FerretId);
+      return (await named)?.file;
     },
   });
   let requests = 0;
