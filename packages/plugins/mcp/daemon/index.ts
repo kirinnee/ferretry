@@ -45,7 +45,8 @@ import {
   managedWorktreeRows,
   mcpInventoryFolders,
 } from './lib/inventory/folders.ts';
-import { McpDocumentUnreadable, type McpInventoryAccount, McpInventoryService } from './lib/inventory/service.ts';
+import { McpDocumentUnreadable, type McpInventoryAccount } from './lib/inventory/service.ts';
+import { inventoryFeature } from './features/inventory/index.ts';
 import { CheckSpawnReach, ReachedProbe } from './lib/check-reach.ts';
 import { SignInReach } from './lib/reach.ts';
 import { combinedMcpOAuthServers, ProjectMcpOAuthServers } from './lib/inventory/project-sign-in.ts';
@@ -66,9 +67,6 @@ import { runtimesLoginTarget } from './lib/session/login-target.ts';
 import { HttpChallengeProbe } from './lib/probe-challenge.ts';
 import { SessionMcpService } from './lib/session/service.ts';
 import { inventoryRoutes, oauthRoutes, repoFilesRoutes, sessionRoutes } from './routes.ts';
-
-/** One private inventory identity key per daemon process; never persisted or included in a response. */
-const INVENTORY_DEFINITION_KEY = randomBytes(32);
 
 /** Why the seams MCP may not fill itself refuse. Each says what is missing, in words. */
 const NOT_YET = (what: string): never => {
@@ -327,8 +325,7 @@ export default implementDaemon(manifest, {
     });
 
     // ── inventory and check ────────────────────────────────────────────────────────────────────────────────────────
-    const inventory = new McpInventoryService({
-      definitionKey: INVENTORY_DEFINITION_KEY,
+    const inventory = inventoryFeature({
       ...harnessFacts({ claudeCode, kiro }),
       catalog: { servers: async (ferret, harness) => await catalog.servers(ferret, harness) },
       accounts,
@@ -336,22 +333,7 @@ export default implementDaemon(manifest, {
       folders,
       connections,
       documents,
-      ferrets: {
-        get: async id => {
-          const ferret = await ferrets.get(id as FerretId);
-          // Any harness that declares an MCP document is listed (every ferret is handed the catalog); the add and approve
-          // routes below still serve only the harnesses whose own files they write.
-          return ferret === undefined || ferrets.harnessFacts(ferret.harness) === undefined
-            ? undefined
-            : {
-                id: ferret.id,
-                harness: ferret.harness,
-                runner: ferret.runner,
-                folder: ferret.folder,
-                ...(ferret.runtime === undefined ? {} : { runtime: ferret.runtime }),
-              };
-        },
-      },
+      ferrets,
     });
     /**
      * A held sign-in for a check, renewed first when it is about to expire (as a launch renews it): the NAME of the
