@@ -91,9 +91,8 @@ import { disablePasskeys } from './passkeys.ts';
 import { type PointerPosition, pointerAfter, pointerSequence } from '../pages/pointer.ts';
 import { type PointerPage, performPointerAct, pointerActParam } from '../pages/pointer-acts.ts';
 import type { PushNumberPage } from '../challenges/push-number-read.ts';
-import { BrowserCapture, type CaptureFrameEvent, withheldPageStatus } from './capture/index.ts';
-import { CastRearm } from './cast-rearm.ts';
-import { SharpSettle } from './sharp-settle.ts';
+import { BrowserCapture, withheldPageStatus } from './capture/index.ts';
+import { Screencasts } from './screencasts.ts';
 import { browserPageId } from '../pages/page-id.ts';
 
 const endpoint = process.argv[2];
@@ -142,7 +141,6 @@ const TARGET_WAIT_MS = 10_000;
 
 type Request = { readonly id: number; readonly method: string; readonly params: Readonly<Record<string, unknown>> };
 type PageState = { readonly state: 'ready' | 'loading' | 'error'; readonly error?: string };
-type HeldFrame = { readonly session: CDPSession; readonly cdpSessionId: number };
 /** The size a page is laid out at, in CSS pixels, and (when above 1) how many device pixels each of them is drawn with. */
 type Viewport = { width: number; height: number; scale?: number };
 
@@ -150,7 +148,6 @@ let browser: Browser | undefined;
 let context: BrowserContext | undefined;
 let browserSession: CDPSession | undefined;
 let pageSerial = 0;
-let frameSerial = 0;
 const pageIds = new WeakMap<Page, string>();
 const pageStates = new WeakMap<Page, PageState>();
 const openers = new WeakMap<Page, string>();
@@ -170,54 +167,6 @@ const queues = new Map<string, Promise<unknown>>();
 const viewports = new Map<string, Viewport>();
 /** Where the person's pointer last was on each page, so a bare press can be preceded by its arrival. */
 const pointers = new Map<string, PointerPosition>();
-const screencasts = new Map<string, CDPSession>();
-const heldFrames = new Map<number, HeldFrame>();
-const castEpochs = new Map<string, number>();
-const framesInFlight = new Set<string>();
-/** The newest frame each cast's one-at-a-time rule dropped (already acknowledged), looked at once the frame in flight is done. */
-const flightWaiting = new Map<
-  string,
-  { readonly event: CaptureFrameEvent; readonly session: CDPSession; readonly page: Page }
->();
-const castListeners = new Map<string, (event: CaptureFrameEvent) => void>();
-const rearm = new CastRearm({
-  restart: async (page, id) => await startScreencast(page, viewports.get(id) ?? DEFAULT_VIEWPORT),
-  epoch: id => castEpochs.get(id),
-  queue: queued,
-  timers: { set: setTimeout, clear: clearTimeout },
-});
-/** Sends the sharp picture of a page that has stopped moving (see `SharpSettle`): the 1x frames of a moving page go out as they come. */
-const sharp = new SharpSettle({
-  epoch: id => castEpochs.get(id),
-  take: async id => await capture.sharpFrame(targetPage(id)),
-  send: (id, pixels) => {
-    const viewport = viewports.get(id);
-    if (viewport === undefined || viewport.scale === undefined) return;
-    send({
-      type: 'screencast-frame',
-      dataBase64: pixels,
-      width: viewport.width,
-      height: viewport.height,
-      scale: viewport.scale,
-      pageId: id,
-    });
-  },
-  recheck: (id, epoch) => {
-    const held = echoed.get(id);
-    echoed.delete(id);
-    if (held === undefined || castEpochs.get(id) !== epoch || screencasts.get(id) !== held.session) return;
-    deliver(held.event, held.session, held.page, epoch, true);
-  },
-  now: Date.now,
-  timers: { set: setTimeout, clear: clearTimeout },
-});
-/** The last screencast frame the echo window of each page dropped (already acknowledged): looked at once when the window ends. */
-const echoed = new Map<
-  string,
-  { readonly event: CaptureFrameEvent; readonly session: CDPSession; readonly page: Page }
->();
-/** The last 1x frame each page's viewer was sent while drawn sharper than 1: a frame that repeats it changed nothing. */
-const lastSoft = new Map<string, string>();
 let global: Promise<unknown> = Promise.resolve();
 /** What each page is holding, logging and emulating — all of it forgotten with the page. */
 const dialogs = new PageDialogs();
@@ -257,6 +206,17 @@ const capture = new BrowserCapture(
   () => Date.now(),
   page => viewports.get(pageId(page))?.scale ?? 1,
 );
+
+const casts = new Screencasts({
+  timers: { set: setTimeout, clear: clearTimeout },
+  capture,
+  id: pageId,
+  session: pageSession,
+  viewport: id => viewports.get(id) ?? DEFAULT_VIEWPORT,
+  applyViewport,
+  queue: queued,
+  send,
+});
 
 /**
  * Chrome's DevTools pipe on fds 3 and 4, as the transport Playwright's `connectOverCDP` takes (today's): Node reads
@@ -581,8 +541,7 @@ function registerPage(page: Page): void {
     const id = pageId(page);
     send({ type: 'page-closed', pageId: id });
     viewports.delete(id);
-    sharp.stop(id);
-    lastSoft.delete(id);
+    void casts.stop(id);
     pointers.delete(id);
     dialogs.drop(id);
     consoles.delete(id);
@@ -592,9 +551,7 @@ function registerPage(page: Page): void {
     pairingHints.delete(id);
     inputSessions.get(id)?.release();
     inputSessions.delete(id);
-    const cast = screencasts.get(id);
-    screencasts.delete(id);
-    if (cast) void cast.detach().catch(() => undefined);
+
     throwaway.closed(page.context());
   });
 }
@@ -966,7 +923,7 @@ async function lifecycle(params: Readonly<Record<string, unknown>>): Promise<Rec
 }
 
 async function resizeTo(page: Page, viewport: Viewport): Promise<void> {
-  if (screencasts.has(pageId(page))) await startScreencast(page, viewport);
+  if (casts.has(pageId(page))) await casts.start(page, viewport);
   else await capture.write(page, async () => await applyViewport(page, viewport));
 }
 
@@ -1019,147 +976,13 @@ async function applyViewport(page: Page, viewport: Viewport): Promise<void> {
   });
 }
 
-async function startScreencast(page: Page, viewport: Viewport): Promise<void> {
-  const id = pageId(page);
-  await stopScreencast(id);
-  const session = await pageSession(page);
-  screencasts.set(id, session);
-  const epoch = castEpochs.get(id) ?? 0;
-  const listener = (event: CaptureFrameEvent) => {
-    if (castEpochs.get(id) !== epoch) return;
-    // Any event but the echo of a sharp shot means the page is moving: a sharp picture waits for quiet, and one being taken is dropped.
-    // The echo is acknowledged and kept, the last one only: one look at it is owed when the window ends (`SharpSettle`), because a
-    // change the page made by itself inside the window arrives as nothing else.
-    if (sharp.arrived(id)) {
-      acknowledge(session, event);
-      echoed.set(id, { event, session, page });
-      return;
-    }
-    echoed.delete(id);
-    deliver(event, session, page, epoch, false);
-  };
-  castListeners.set(id, listener);
-  session.on('Page.screencastFrame', listener);
-  await session.send('Page.enable');
-  await capture.write(page, async () => await applyViewport(page, viewport));
-  await capture.prepareFrames(page).catch(() => rearm.refused());
-  await session.send('Page.startScreencast', {
-    format: 'jpeg',
-    quality: 50,
-    maxWidth: viewport.width,
-    maxHeight: viewport.height,
-    everyNthFrame: 1,
-  });
-}
-
-function acknowledge(session: CDPSession, event: CaptureFrameEvent): void {
-  if (typeof event.sessionId === 'number')
-    void session.send('Page.screencastFrameAck', { sessionId: event.sessionId }).catch(() => undefined);
-}
-
-/**
- * Takes one screencast frame through the guard and sends it. `acknowledged` is a frame that was already acknowledged to Chrome (a held
- * echo looked at again): it is not acknowledged a second time and the viewer owes no acknowledgement for it.
- */
-function deliver(
-  event: CaptureFrameEvent,
-  session: CDPSession,
-  page: Page,
-  epoch: number,
-  acknowledged: boolean,
-): void {
-  const id = pageId(page);
-  // One frame at a time PER CAST: a slow frame of a cast that was just replaced (a sharp one is a screenshot) must not swallow the
-  // only frame a still page sends to its successor. The old one is dropped by the epoch check when it finishes.
-  const flight = `${id}:${String(epoch)}`;
-  if (framesInFlight.has(flight)) {
-    if (!acknowledged) acknowledge(session, event);
-    // Dropped, but not forgotten: a still page sends no later frame, so the newest one dropped here is looked at when the flight lands.
-    flightWaiting.set(flight, { event, session, page });
-    return;
-  }
-  framesInFlight.add(flight);
-  void frame(event, session, page, epoch, acknowledged)
-    .catch(() => {
-      // A failed inspection/paint drops the pixels. Acknowledge so a later safe frame can still arrive.
-      if (!acknowledged) acknowledge(session, event);
-      rearm.withheld(page, id, epoch);
-    })
-    .finally(() => {
-      framesInFlight.delete(flight);
-      const next = flightWaiting.get(flight);
-      flightWaiting.delete(flight);
-      if (next !== undefined && castEpochs.get(id) === epoch && screencasts.get(id) === next.session)
-        deliver(next.event, next.session, next.page, epoch, true);
-    });
-}
-
-async function stopScreencast(id: string): Promise<void> {
-  castEpochs.set(id, (castEpochs.get(id) ?? 0) + 1);
-  sharp.stop(id);
-  echoed.delete(id);
-  lastSoft.delete(id);
-  const session = screencasts.get(id);
-  screencasts.delete(id);
-  for (const [ackId, held] of heldFrames) if (held.session === session) heldFrames.delete(ackId);
-  if (!session) return;
-  const listener = castListeners.get(id);
-  if (listener) session.off('Page.screencastFrame', listener);
-  castListeners.delete(id);
-  await session.send('Page.stopScreencast').catch(() => undefined);
-}
-
-async function frame(
-  event: CaptureFrameEvent,
-  session: CDPSession,
-  page: Page,
-  epoch: number,
-  acknowledged: boolean,
-): Promise<void> {
-  const id = pageId(page);
-  if (screencasts.get(id) !== session || typeof event.data !== 'string' || typeof event.sessionId !== 'number') return;
-  // A page drawn sharper than 1 sends its screencast frames as they come (always CSS-sized, so 1x, the cost they always had) and, once it
-  // is quiet, one sharp screenshot (`SharpSettle`). A page the guard paints itself has no 1x frame: its picture is the real-scale one.
-  const own = (viewports.get(id)?.scale ?? 1) > 1 && capture.paintsOwnPixels(page);
-  const pixels = own
-    ? await capture.sharpFrame(page)
-    : await capture.frame(page, event.data, event.metadata?.timestamp);
-  if (screencasts.get(id) !== session || castEpochs.get(id) !== epoch) return;
-  const soft = !own && (viewports.get(id)?.scale ?? 1) > 1;
-  if (soft && lastSoft.get(id) === pixels) {
-    // The page repainted the same picture (a redraw nobody asked for): nothing to send, and a sharp picture already shown stays.
-    sharp.unchanged(id, epoch);
-    if (!acknowledged) acknowledge(session, event);
-    return;
-  }
-  if (soft) lastSoft.set(id, pixels);
-  if (!acknowledged) {
-    frameSerial += 1;
-    heldFrames.set(frameSerial, { session, cdpSessionId: event.sessionId });
-  }
-  const viewport = viewports.get(id) ?? DEFAULT_VIEWPORT;
-  const width = typeof event.metadata?.deviceWidth === 'number' ? event.metadata.deviceWidth : viewport.width;
-  const height = typeof event.metadata?.deviceHeight === 'number' ? event.metadata.deviceHeight : viewport.height;
-  send({
-    type: 'screencast-frame',
-    dataBase64: pixels,
-    width: Math.max(1, Math.round(width)),
-    height: Math.max(1, Math.round(height)),
-    ...(own && viewport.scale !== undefined ? { scale: viewport.scale } : {}),
-    pageId: id,
-    ...(acknowledged ? {} : { ackId: frameSerial }),
-  });
-  rearm.settled(id);
-  if (soft) sharp.settling(id, epoch);
-}
-
 /** One input event, to exactly the page it names — never to "whatever is active". A bare press first moves
  * the pointer to where it presses (`pointerSequence`), as a real pointer would have. */
 async function input(page: Page, value: unknown): Promise<void> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('browser input is required');
   const session = await pageSession(page);
   const id = pageId(page);
-  sharp.touched(id);
+  casts.touched(id);
   const received = value as BrowserInputEvent;
   const last = pointers.get(id);
   const next = pointerAfter(last, received);
@@ -1169,6 +992,7 @@ async function input(page: Page, value: unknown): Promise<void> {
   await capture.write(page, async () => {
     await Promise.all(pointerSequence(last, received).map(event => dispatch(session, event)));
   });
+  casts.changed(id);
 }
 
 async function dispatch(session: CDPSession, event: BrowserInputEvent): Promise<void> {
@@ -1491,29 +1315,25 @@ async function act(request: Request): Promise<Record<string, unknown>> {
       return await acted(page);
     }
     case 'startScreencast':
-      await startScreencast(targetPage(params.pageId), {
+      await casts.start(targetPage(params.pageId), {
         width: dimension(params.width, 'width'),
         height: dimension(params.height, 'height'),
         ...scaleParam(params.scale),
       });
       return {};
     case 'stopScreencast':
-      rearm.settled(text(params.pageId, 'pageId'));
-      await stopScreencast(text(params.pageId, 'pageId'));
+      await casts.stop(text(params.pageId, 'pageId'));
       return {};
     case 'ackFrame': {
       if (typeof params.ackId !== 'number') throw new Error('ackId is required');
-      const held = heldFrames.get(params.ackId);
-      if (!held) throw new Error('that screencast frame is no longer held');
-      heldFrames.delete(params.ackId);
-      await held.session.send('Page.screencastFrameAck', { sessionId: held.cdpSessionId });
+      // Cast events are acknowledged exactly once on receipt, including a held event.
       return {};
     }
     case 'dispatchInput':
       await input(targetPage(params.pageId), params.input);
       return {};
     case 'close':
-      for (const id of [...screencasts.keys()]) await stopScreencast(id);
+      await casts.close();
       await browser?.close().catch(() => undefined);
       return {};
     default:
@@ -1623,9 +1443,7 @@ export async function startBrowserWorker(): Promise<void> {
   });
   // The daemon went away (or closed our stdin): stop every screencast, close the browser connection, and exit.
   process.stdin.on('end', () => {
-    void Promise.all([...screencasts.keys()].map(id => stopScreencast(id))).finally(
-      () => void browser?.close().finally(() => process.exit(0)),
-    );
+    void casts.close().finally(() => void browser?.close().finally(() => process.exit(0)));
   });
 }
 
