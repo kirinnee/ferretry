@@ -515,6 +515,23 @@ server.
 - **Declared gaps.** A profile cannot opt out of an `everywhere` item (profile layers only add). A running ferret picks it up on
   restart. A hostname that resolves to a private address is not caught by the literal rule (as for the sign-in itself).
 
+## Adopting a server this machine declares
+
+`GET /v1/mcp/servers/adopt` lists what the machine declares (a repository's MCP file, a server written inside a runtime,
+the servers already added), each shown in full: program and arguments, or the address, with every key replaced by its
+name. `POST /v1/mcp/servers/adopt` takes `{id, layer, profiles?, name?}`: `global` (every ferret) or `personal`
+(the picked profiles). Leaving a repository server in its file is the third choice and needs no call.
+
+- The daemon reads the declaration itself. `id` is a keyed digest of the whole of it, so a file edited after the list was
+  read is refused ("This changed since you looked").
+- A repository server is added only after it was [approved](#trust-scopes) as it reads now. Its file is never touched.
+- Keys in environment variables are filed first, as `MCPKEY_<SERVER>_<VARIABLE>`, and the item names them. If the item is
+  not written, the secrets that call created are removed. A secret already held with another value is never replaced.
+- It is the same capability and audit line as adding a server for every ferret; a caller with keys to file also needs
+  `secrets.configure`. Adding the same server again changes nothing.
+- GAPs: a server that sends its own headers, or has a key in its arguments or address, cannot be added and stays where it
+  is. There is no per-project personal layer: `personal` is what a profile carries.
+
 ## Tests
 
 | Property                                                                                                                                                                                                                                                   | Test (under `packages/daemon/tests/`)                                                                   |

@@ -20,6 +20,7 @@ import {
   McpItemSchema,
 } from './wire.ts';
 
+export * from './adopt.ts';
 export * from './catalog-state.ts';
 export * from './evening.ts';
 export * from './harness-trust.ts';

@@ -35,6 +35,7 @@ import { McpProjectApproval } from './lib/inventory/approve.ts';
 import { StateMcpCatalogStore } from './adapters/catalog-store.ts';
 import { gitRepoFacts } from './adapters/git-repo-facts.ts';
 import { repoFilesFeature } from './features/repo-files/index.ts';
+import { adoptRoutes } from './features/adopt/index.ts';
 import { harnessFacts } from './features/harness-facts/index.ts';
 import { ConfigTrustOrgs } from './adapters/trust-orgs.ts';
 import { McpCatalog } from './lib/catalog/service.ts';
@@ -618,6 +619,7 @@ export default implementDaemon(manifest, {
           switchRow: (ferret, request) => catalog.switch(ferret, request.id, request.scope, request.on),
         }),
         ...repoFilesRoutes(repoFiles.subsystem),
+        ...adoptRoutes({ kernel, vault, runtimes, reach, inventory, documents, folders, realFolder }),
         ...oauthRoutes({
           connections,
           start: (component, request) => oauth.start(component, request),

@@ -34,6 +34,7 @@ import {
   McpServerAdded,
   McpSignInChanged,
   SIGN_IN_SECRET_NAME,
+  ADOPTED_SECRET_NAME,
 } from './contract/index.ts';
 
 /**
@@ -201,6 +202,28 @@ export default definePlugin({
         guard: { none: 'the server name, which switch and its value; no command, address or value' },
         naturallyIdempotent:
           'sets one switch to a value (or clears it); setting it again to the same value changes nothing',
+      }),
+
+      // ── adopting a server this machine declares (the MCP first run): the request names a row and a layer, never a value ──
+      route('GET /v1/mcp/servers/adopt', {
+        minimum: 'operator',
+        caller: 'person',
+        // It shows the commands and arguments written in repository files, so it is a read of files.
+        capability: cap('filesystem', 'use'),
+        noStore: true,
+        audit: { skip: 'a read; nothing is written' },
+        guard: {
+          none: 'programs, arguments and addresses with each key replaced by its name, variable names and non-secret values',
+        },
+      }),
+      route('POST /v1/mcp/servers/adopt', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: cap('fleet', 'configure'),
+        noStore: true,
+        audit: audit(MCP_AUDIT.addMachine),
+        guard: { none: 'the server name, its layer, profile names and secret NAMES; no value' },
+        naturallyIdempotent: 'adding the same server again leaves one server and one secret for each key',
       }),
 
       // ── sign-in (docs/mcp-oauth.md): fleet.configure for every act, fleet.use for the read ───────────────────────
@@ -506,7 +529,10 @@ export default definePlugin({
     profileSecrets: true,
     secrets: [],
     // The OAuth access tokens a sign-in files in the Vault (`mcpOAuthSecretNames`): today's exact names, and no others.
-    mintedSecrets: [SIGN_IN_SECRET_NAME],
+    // Also the keys an adopt moves out of a declaration (`MCPKEY_*`): minted so that a failed add can take them back.
+    mintedSecrets: [SIGN_IN_SECRET_NAME, ADOPTED_SECRET_NAME],
+    // Create-only: an adopt never replaces a secret that is held.
+    createSecrets: true,
     // Reads back ONLY a sign-in's access token this plugin itself minted, for the one route above (the Vault's `mintedValueOf` reader).
     revealMinted: true,
   },
