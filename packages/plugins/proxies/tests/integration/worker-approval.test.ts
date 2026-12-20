@@ -48,6 +48,12 @@ describe('the production proxy consent routes and port', () => {
       expect(demand.subject).toContain('W'.repeat(64));
       for (const as of [ferret('agent'), device('phone')])
         expect((await subject.request('POST', '/v1/proxies/workers/approve', { body: pair, as })).status).toBe(403);
+      const limited = await subject.request('POST', '/v1/proxies/workers/approve', {
+        body: pair,
+        as: device('viewer', ['fleet.use']),
+      });
+      expect(limited.status).toBe(403);
+      expect(limited.body).toContain('capability_denied');
       const wrong = await subject.request('POST', '/v1/proxies/workers/approve', {
         body: pair,
         as: ownerWithPasskey((act, bound) => act === STEP_UP_ACTS.approveWorkerProxy && bound === 'other-pair'),

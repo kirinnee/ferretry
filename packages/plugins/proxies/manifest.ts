@@ -34,7 +34,7 @@ export default definePlugin({
         naturallyIdempotent: 'one consent per exact worker and entry; repetition never creates a second record',
         minimum: 'operator',
         caller: 'person',
-        capability: cap('fleet', 'use'),
+        capability: cap('fleet', 'configure'),
         noStore: true,
         audit: { skip: 'consent binds names and references, never values' },
         guard: { none: 'the handler claims a passkey proof for this exact worker and entry, including at the host' },
