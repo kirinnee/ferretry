@@ -6,7 +6,12 @@
  * - A row says its name, one line of text, which list it is from, signed or not, and whether it is downloaded or has an
  *   update. Download opens the EXISTING review sheet (`SharedItemSheet`): nothing installs from the row itself.
  * - A late or failed list is one quiet line with its name; every other list's rows stay.
- * - First run, nothing found, still indexing and offline each have their own sentence and one next step.
+ * - First run, nothing found, still indexing and offline each have their own sentence and one next step. While any list is
+ *   still being read for the first time, that is said beside the rows too, and the count says it is a count so far.
+ * - What is typed, the kind, the list and "Downloaded" live in the address (`address`), so a refresh, Back and a shared link
+ *   land on the same search.
+ * - The registries this browser has joined are read here too (over its own membership, never through the machine), so an
+ *   item nobody downloaded to the machine is still found; the same item from both shows once.
  * - Fast with thousands of rows: the engine answers a page of 50 at a time and "Show more" adds the next, so only what was asked for
  *   is drawn, and a footer of fixed height means loading a page moves nothing. (`content-visibility` was tried and dropped: its
  *   paint containment cuts a theme's shadow off at the row's edge.)
@@ -14,25 +19,37 @@
  * Everything a list wrote is plain text here: a name, a line, a list's name and a note are only ever text nodes.
  */
 
+import { WebCryptoRelayCrypto, type RelayCrypto } from '@ferretry/app';
 import { Button } from '@ferretry/app/ui';
 import { Search } from 'lucide-react';
 import { type KeyboardEvent, type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { RegistryFindItem } from '../../../contract/index.ts';
+import type { FindAddress } from '../../lib/find-address.ts';
 import type { RegistryClient } from '../../lib/registry-client.ts';
+import { exportRegistry } from '../registries/registries-api.ts';
 import type { InstallHost } from '../registries/install-from-file-sheet.tsx';
 import { type InstallMachine, SharedItemSheet } from '../shared/shared-item-sheet.tsx';
 import { readFindOpening } from './find-api.ts';
-import { nothingToOpen, type Opening, openSharedItem, type SharedPort } from './find-open.ts';
+import { LIVE_TIMEOUT_MS, type LiveTarget, mergeFind, mergeLists } from './find-live.ts';
+import {
+  nothingToOpen,
+  type Opening,
+  openOwnItem,
+  openSharedItem,
+  type OwnRegistryExport,
+  type SharedPort,
+} from './find-open.ts';
 import {
   CANNOT_REVIEW,
   DOWNLOADED_FILTER,
   EMPTY_FILTER,
   type EmptyState,
+  FAILED_BESIDE_ROWS,
+  INDEXING_BESIDE_ROWS,
   emptyState,
   FIND_PLACEHOLDER,
   FIND_SEARCH_LABEL,
   FIND_TITLE,
-  type FindFilter,
   findRow,
   isNarrowed,
   KIND_CHIPS,
@@ -49,6 +66,7 @@ import {
   SHOW_MORE,
 } from './find-model.ts';
 import { DEFAULT_POLL_MS, useFind } from './use-find.ts';
+import { useFindLive } from './use-find-live.ts';
 
 const GUTTER_CLASS = 'px-4 sm:px-5';
 /** The width of the app's other list pages (Add skills). */
@@ -59,6 +77,8 @@ const SEARCH_DEBOUNCE_MS = 250;
 
 export interface FindPageProps {
   readonly client: RegistryClient;
+  /** The filter the address names, and how to write a new one: typing replaces the entry, picking adds one. */
+  readonly address: FindAddress;
   /** The member side of "which registries this browser joined": the review sheet reads an item through it. */
   readonly members: SharedPort;
   readonly machines: readonly InstallMachine[];
@@ -67,26 +87,37 @@ export interface FindPageProps {
   readonly onAddRegistry: () => void;
   /** Replaces how a row finds its review sheet. A test and harness seam; the default asks the engine. */
   readonly open?: (item: RegistryFindItem) => Promise<Opening>;
+  /** Replaces how an item of a registry THIS machine publishes finds its review sheet: its own signed export. */
+  readonly exportOwn?: OwnRegistryExport;
   /** Replaces the wall clock behind "last read 3 hours ago". */
   readonly now?: () => number;
+  /** How long a joined registry has to answer before the page names it as late and goes on. */
+  readonly liveTimeoutMs?: number;
   readonly debounceMs?: number;
   readonly pollMs?: number;
 }
 
 export function FindPage({
   client,
+  address,
   members,
   machines,
   installHost,
   onAddRegistry,
   open,
+  exportOwn,
   now = Date.now,
+  liveTimeoutMs = LIVE_TIMEOUT_MS,
   debounceMs = SEARCH_DEBOUNCE_MS,
   pollMs = DEFAULT_POLL_MS,
 }: FindPageProps) {
   const searchId = useId();
-  const [typed, setTyped] = useState('');
-  const [filter, setFilter] = useState<FindFilter>(EMPTY_FILTER);
+  const { filter } = address;
+  const changeRef = useRef(address.change);
+  changeRef.current = address.change;
+  const [typed, setTyped] = useState(filter.q);
+  /** The last text this page wrote to the address: an address that says something else was moved by Back or a link. */
+  const sent = useRef(filter.q);
   const [opening, setOpening] = useState<string | null>(null);
   const [sentence, setSentence] = useState<string | null>(null);
   const [shown, setShown] = useState<{
@@ -95,24 +126,81 @@ export function FindPage({
   const listRef = useRef<HTMLUListElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
 
-  // What is typed reaches the search a moment after the last key; Enter does not wait.
+  // The address moved under what is typed (Back, Forward, a shared link): the box shows what it says now.
+  useEffect(() => {
+    if (filter.q === sent.current) return;
+    sent.current = filter.q;
+    setTyped(filter.q);
+  }, [filter.q]);
+
+  // What is typed reaches the address a moment after the last key, replacing the entry it is on; Enter does not wait.
   useEffect(() => {
     if (typed === filter.q) return undefined;
-    const timer = setTimeout(() => setFilter(previous => ({ ...previous, q: typed })), debounceMs);
+    const timer = setTimeout(() => {
+      sent.current = typed;
+      changeRef.current({ ...filter, q: typed }, 'replace');
+    }, debounceMs);
     return () => clearTimeout(timer);
-  }, [typed, filter.q, debounceMs]);
+  }, [typed, filter, debounceMs]);
 
-  const find = useFind(client, filter, pollMs);
-  const rows = useMemo(() => find.rows.map(findRow), [find.rows]);
-  const chips = useMemo(() => listChips(find.lists, filter.list), [find.lists, filter.list]);
-  const lines = useMemo(() => listLines(find.lists, now()), [find.lists, now]);
+  /** Picking a filter adds an entry, so Back undoes the pick. */
+  const pick = (patch: Partial<typeof filter>): void => changeRef.current({ ...filter, ...patch }, 'push');
 
+  const live = useFindLive(members, now, liveTimeoutMs);
+  const liveFacts = useMemo(
+    () => ({
+      settled: live.settled,
+      ready: new Set(live.lists.filter(list => list.state === 'ready').map(list => list.id)),
+    }),
+    [live.settled, live.lists],
+  );
+  const find = useFind(client, filter, pollMs, liveFacts);
+  const merged = useMemo(
+    () => mergeFind(find.rows, find.next !== undefined, live.rows, filter),
+    [find.rows, find.next, live.rows, filter],
+  );
+  const rows = useMemo(() => merged.map(entry => findRow(entry.item)), [merged]);
+  const targets = useMemo(
+    () =>
+      new Map<string, LiveTarget>(
+        merged.flatMap(entry => (entry.live === undefined ? [] : [[entry.item.id, entry.live]])),
+      ),
+    [merged],
+  );
+  const lists = useMemo(() => mergeLists(find.lists, live.lists), [find.lists, live.lists]);
+  const chips = useMemo(() => listChips(lists.chips, filter.list), [lists.chips, filter.list]);
+  const lines = useMemo(() => listLines(lists.lines, now()), [lists.lines, now]);
+  /** Some list is still being read for the first time: the machine's index, or a registry this browser joined. */
+  const indexing = find.indexing || live.reading;
+
+  // A list that is no longer one (the machine refused the read, or neither it nor a joined registry has it) is dropped from
+  // the address, so the page never keeps a filter nobody can still pick.
+  useEffect(() => {
+    if (filter.list === 'all') return;
+    const unsure = !live.settled || live.lists.some(list => list.state !== 'ready');
+    const gone = find.answered && !find.loading && !unsure && !lists.chips.some(list => list.id === filter.list);
+    if (find.failure === 'failed' || gone) changeRef.current({ ...filter, list: 'all' }, 'replace');
+  }, [filter, find.answered, find.loading, find.failure, live.settled, live.lists, lists.chips]);
+
+  const crypto = useMemo<RelayCrypto>(() => installHost?.crypto ?? new WebCryptoRelayCrypto(), [installHost?.crypto]);
   const defaultOpen = useCallback(
     async (item: RegistryFindItem): Promise<Opening> => {
+      // A registry this browser joined, read over that membership: the machine is not asked about it.
+      const joined = targets.get(item.id);
+      if (joined !== undefined) return await openSharedItem(members, joined);
       const target = await readFindOpening(client, item.id);
-      return target?.sheet === 'shared-item' ? await openSharedItem(members, target) : nothingToOpen();
+      if (target?.sheet !== 'shared-item') return nothingToOpen();
+      // This machine's own registry: the owner's way in, with every gate the file path has. No membership is needed.
+      if (item.list.type === 'yours')
+        return await openOwnItem(
+          exportOwn ?? ((registryId, itemId) => exportRegistry(client, registryId, { itemIds: [itemId] })),
+          crypto,
+          target,
+          item.list.name,
+        );
+      return await openSharedItem(members, target);
     },
-    [client, members],
+    [client, members, targets, exportOwn, crypto],
   );
 
   const download = async (item: RegistryFindItem): Promise<void> => {
@@ -132,19 +220,27 @@ export function FindPage({
 
   const clearFilters = (): void => {
     setTyped('');
-    setFilter(EMPTY_FILTER);
+    sent.current = '';
+    changeRef.current(EMPTY_FILTER, 'push');
   };
 
   const failure = find.failure;
   const empty: EmptyState | null =
     find.loading || rows.length > 0
       ? null
-      : emptyState({ filter, answer: find.answered || find.indexing ? find : undefined, failure });
+      : emptyState({
+          filter,
+          answer: find.answered || indexing ? { lists: lists.lines, indexing } : undefined,
+          failure,
+        });
 
   const act = (state: EmptyState): void => {
     if (state.next.action === 'add-registry') onAddRegistry();
     else if (state.next.action === 'clear-filters') clearFilters();
-    else find.retry();
+    else {
+      find.retry();
+      live.refresh();
+    }
   };
 
   // Arrow keys walk the download buttons; ArrowUp from the first goes back to the search box.
@@ -159,12 +255,12 @@ export function FindPage({
     else buttons[at - 1]?.focus();
   };
 
-  // A screen that says why it is empty does not also say "0 results".
+  // A screen that says why it is empty does not also say "0 results"; a count taken while lists are still being read says so.
   const status = find.loading
     ? LOADING_RESULTS
     : empty !== null
       ? ''
-      : resultsSummary(rows.length, find.next !== undefined);
+      : resultsSummary(rows.length, find.next !== undefined, indexing);
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-find="">
@@ -179,7 +275,8 @@ export function FindPage({
               className="flex min-w-0 flex-col gap-xs"
               onSubmit={event => {
                 event.preventDefault();
-                setFilter(previous => ({ ...previous, q: typed }));
+                sent.current = typed;
+                changeRef.current({ ...filter, q: typed }, 'replace');
               }}
             >
               <label htmlFor={searchId} className="sr-only">
@@ -222,13 +319,13 @@ export function FindPage({
               label={KIND_FILTER_LABEL}
               chips={KIND_CHIPS}
               value={filter.kind}
-              onChange={kind => setFilter(previous => ({ ...previous, kind }))}
+              onChange={kind => pick({ kind })}
               extra={
                 <button
                   type="button"
                   className="kt-tab shrink-0 justify-center !px-xs aria-pressed:font-semibold aria-pressed:text-fg"
                   aria-pressed={filter.downloaded}
-                  onClick={() => setFilter(previous => ({ ...previous, downloaded: !previous.downloaded }))}
+                  onClick={() => pick({ downloaded: !filter.downloaded })}
                   data-find-downloaded=""
                 >
                   {DOWNLOADED_FILTER}
@@ -240,7 +337,7 @@ export function FindPage({
                 label={LIST_FILTER_LABEL}
                 chips={chips}
                 value={filter.list}
-                onChange={list => setFilter(previous => ({ ...previous, list }))}
+                onChange={list => pick({ list })}
               />
             ) : null}
           </div>
@@ -264,6 +361,18 @@ export function FindPage({
           <p className="m-0 text-meta text-muted" role="status" aria-live="polite" data-find-status="">
             {status}
           </p>
+
+          {indexing && rows.length > 0 && !find.loading ? (
+            <p className="m-0 break-words text-meta text-muted" role="status" data-find-indexing="">
+              {INDEXING_BESIDE_ROWS}
+            </p>
+          ) : null}
+
+          {failure !== undefined && rows.length > 0 ? (
+            <p className="m-0 break-words text-meta text-muted" role="status" data-find-failed-beside="">
+              {FAILED_BESIDE_ROWS}
+            </p>
+          ) : null}
 
           {empty !== null ? (
             <div

@@ -7,7 +7,11 @@
  * - "Show more" appends the next page after the rows shown; a cursor the engine no longer accepts starts over from page one.
  * - While the engine says it is indexing, the first page is asked again every `pollMs`.
  * - A failure to read is told once, as a failure for THIS filter; the other lists' rows are never hidden because one list
- *   is late (that is in the answer's `lists`, not here).
+ *   is late (that is in the answer's `lists`, not here). A read that is refused or fails also drops the list names the
+ *   older answer carried, so a chip or a line never speaks for an answer that is no longer the latest.
+ * - `ask` is whether, and how, the machine is asked: `ask` asks; `probe` asks the same question with NO list chosen, only to
+ *   learn which lists the machine has; `hold` waits; `skip` does not ask. A list chosen that only this browser has joined is
+ *   never put in a request: nothing about a membership leaves the browser.
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -30,6 +34,8 @@ interface FindState {
   readonly failure: FailureKind | undefined;
   /** At least one answer has come for the current filter. */
   readonly answered: boolean;
+  /** The machine has been asked which lists it has, whatever else it was asked. */
+  readonly probed: boolean;
   /** How many first-page reads have ended: what the index poll waits on, so two reads that end in one render still re-arm it. */
   readonly reads: number;
 }
@@ -44,26 +50,72 @@ const INITIAL: FindState = {
   moreFailed: false,
   failure: undefined,
   answered: false,
+  probed: false,
   reads: 0,
 };
 
 export const DEFAULT_POLL_MS = 3_000;
+
+/** Whether the machine is asked for the current filter. */
+type FindAsk = 'ask' | 'probe' | 'hold' | 'skip';
+
+/** What the hook needs to know of the registries this browser joined: whether they have been read, and which are ready. */
+interface FindLiveFacts {
+  readonly settled: boolean;
+  readonly ready: ReadonlySet<string>;
+}
+
+/**
+ * Whether, and how, the machine is asked. With no list chosen it is simply asked. With one chosen, the machine's own lists
+ * are learned first (a question with no list in it); a list only this browser has joined is then never put in a request.
+ */
+function askOf(filter: FindFilter, state: FindState, live: FindLiveFacts | undefined): FindAsk {
+  if (filter.list === 'all' || live === undefined || state.failure !== undefined) return 'ask';
+  if (!state.probed) return 'probe';
+  if (state.lists.some(list => list.id === filter.list)) return 'ask';
+  if (!live.settled) return 'hold';
+  return live.ready.has(filter.list) ? 'skip' : 'ask';
+}
 
 export interface FindHandle extends FindState {
   readonly loadMore: () => void;
   readonly retry: () => void;
 }
 
-export function useFind(client: RegistryClient, filter: FindFilter, pollMs: number = DEFAULT_POLL_MS): FindHandle {
+export function useFind(
+  client: RegistryClient,
+  filter: FindFilter,
+  pollMs: number = DEFAULT_POLL_MS,
+  live?: FindLiveFacts,
+): FindHandle {
   const [state, setState] = useState<FindState>(INITIAL);
+  const ask = askOf(filter, state, live);
   const generation = useRef(0);
   const filterRef = useRef(filter);
   filterRef.current = filter;
   const key = filterKey(filter);
+  const askRef = useRef(ask);
+  askRef.current = ask;
 
   const first = useCallback(
     async (keepRows: boolean): Promise<void> => {
       const mine = ++generation.current;
+      if (askRef.current === 'hold' || askRef.current === 'skip') {
+        // Not asked: no read is made, and the answer a skipped filter has is no rows, with the lists the page already knows.
+        setState(previous => ({
+          ...previous,
+          rows: [],
+          next: undefined,
+          indexing: false,
+          loading: askRef.current === 'hold',
+          loadingMore: false,
+          moreFailed: false,
+          failure: undefined,
+          answered: askRef.current === 'skip',
+          reads: previous.reads + 1,
+        }));
+        return;
+      }
       setState(previous => ({
         ...previous,
         loading: true,
@@ -72,8 +124,22 @@ export function useFind(client: RegistryClient, filter: FindFilter, pollMs: numb
         ...(keepRows ? {} : { rows: [], next: undefined }),
       }));
       try {
-        const answer = await readFindPage(client, filterRef.current);
+        const probing = askRef.current === 'probe';
+        const answer = await readFindPage(client, probing ? { ...filterRef.current, list: 'all' } : filterRef.current);
         if (mine !== generation.current) return;
+        if (probing) {
+          // Only the lists matter here; the rows of this question were asked without the list that was chosen.
+          setState(previous => ({
+            ...previous,
+            rows: [],
+            lists: answer.lists,
+            next: undefined,
+            indexing: answer.indexing,
+            probed: true,
+            reads: previous.reads + 1,
+          }));
+          return;
+        }
         setState(previous => ({
           rows: answer.items,
           lists: answer.lists,
@@ -84,6 +150,7 @@ export function useFind(client: RegistryClient, filter: FindFilter, pollMs: numb
           moreFailed: false,
           failure: undefined,
           answered: true,
+          probed: true,
           reads: previous.reads + 1,
         }));
       } catch (error) {
@@ -104,6 +171,7 @@ export function useFind(client: RegistryClient, filter: FindFilter, pollMs: numb
             : {
                 ...previous,
                 rows: [],
+                lists: [],
                 next: undefined,
                 indexing: false,
                 loading: false,
@@ -123,7 +191,7 @@ export function useFind(client: RegistryClient, filter: FindFilter, pollMs: numb
     return () => {
       generation.current += 1;
     };
-  }, [key, first]);
+  }, [key, first, ask]);
 
   // While the engine is still building the index, ask the first page again; stop the moment it says it is ready.
   // biome-ignore lint/correctness/useExhaustiveDependencies: `reads` re-arms the poll after every read, even two that end in one render.

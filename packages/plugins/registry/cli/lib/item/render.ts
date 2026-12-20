@@ -1,8 +1,9 @@
-import type {
-  RegistryFindAnswer,
-  RegistryFindItem,
-  RegistryFindList,
-  RegistryFindOpened,
+import {
+  REGISTRY_FIND_NOT_REVIEWABLE,
+  type RegistryFindAnswer,
+  type RegistryFindItem,
+  type RegistryFindList,
+  type RegistryFindOpened,
 } from '../../../contract/index.ts';
 
 const INDENT = '  ';
@@ -66,7 +67,11 @@ export function renderFindPage(answer: RegistryFindAnswer, nextCommand: (cursor:
   return [...blocks, ...(tail.length === 0 ? [] : ['', ...tail])].join('\n').trimEnd();
 }
 
-export const NOT_REVIEWABLE = 'This item can’t be reviewed from here yet.';
+export const NOT_REVIEWABLE = REGISTRY_FIND_NOT_REVIEWABLE;
+
+/** Whether the app can open this row for review today: a registry's item can; a public list's cannot until RG-5. */
+export const isReviewable = (opened: RegistryFindOpened): boolean =>
+  opened.open !== undefined && opened.open.sheet !== 'public-item';
 
 /** An item's page: what it is, who made it, where it is from, and whether it can be opened for review. */
 export function renderFindItem(opened: RegistryFindOpened): string {
@@ -77,7 +82,7 @@ export function renderFindItem(opened: RegistryFindOpened): string {
     `${INDENT}id: ${item.id}`,
     `${INDENT}from: ${item.list.name} (${LIST_WORD[item.list.type]})`,
     `${INDENT}${status(item)}`,
-    `${INDENT}${opened.open === undefined ? NOT_REVIEWABLE : 'can be reviewed and downloaded in the app'}`,
+    `${INDENT}${isReviewable(opened) ? 'can be reviewed and downloaded in the app' : NOT_REVIEWABLE}`,
   ];
   return lines.join('\n');
 }

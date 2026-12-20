@@ -88,6 +88,23 @@ no longer has is 404, and so is one of yours for a caller who may not read them.
 - **Guard.** It is a read under `fleet.use`. Your own registries are in the answer only for a caller who may also read
   them (`sharing.use`).
 
+**The Find screen** (`app/features/find/`) adds four rules on top of the index:
+
+- **The address is the filter.** The search (`q`), `kind`, `list` and `downloaded=true` ride in the address through the
+  shell's router, and nothing else does; an unknown value is ignored. Typing replaces the entry it is on, picking a
+  filter adds one, so Back undoes the pick, and a refresh or a shared link lands on the same search.
+- **Registries this browser joined are found too.** The browser reads each one over its own membership (as Add skills
+  does), all at once, each bounded in time (8 s), rows and bytes. It searches and filters them with the index's rules (exact
+  name, then starts-with, then text) and shows an item the machine also has once (the row id is the index's own:
+  `fit_` and the first 22 characters of the SHA-256 of the registry id, a NUL byte and the item id). A slow or unreachable one
+  is named in the quiet line and never holds the page. Nothing is stored (offline copies are RG-9), and nothing read over
+  a membership is sent to the machine: a `list` chosen that only this browser has joined is not put in a request.
+- **An item of this machine's own registry opens through the owner's way in**: the machine's signed export of that one
+  item, checked as any file is, in the same review sheet with every gate. A public list's item has no review until
+  RG-5: its row, `fy item show` and `fy item get` say the same sentence, and `get` exits 1.
+- **Still reading is said beside the rows.** While the index, or any list, is read for the first time, a line says so
+  and the count reads "found so far". A refused read drops the list names it held and a list that is no longer allowed.
+
 ### The MCP Registry list (RG-4)
 
 The official MCP Registry is the first public list: its own small plugin (`packages/plugins/registry-mcp`) on the
