@@ -105,11 +105,11 @@ describe('the turn a Codex record belongs to (codexTurnTags)', () => {
     ]);
   });
 
-  test('a checkpoint before any turn marker names no turn, and a later unproved context still ends the turn', () => {
+  test('a checkpoint before any turn marker names no turn, and a checkpoint straight after a start (no context) proves nothing and ends the turn', () => {
     expect(tags([checkpoint(), started('t1'), checkpoint(), context(), call('c1')])).toEqual([
       {},
       { turnId: 't1', turnEnded: true },
-      { turnId: 't1', turnEnded: true },
+      {},
       {},
       {},
     ]);
