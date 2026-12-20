@@ -54,6 +54,8 @@ export interface HostLinkOptions {
   readonly signer: HostKeySigner;
   readonly dials: readonly LinkDial[];
   readonly backoff?: Backoff;
+  /** The daemon said this host is revoked (`4406`). */
+  readonly onRevoked?: () => void;
   /** A new bus transport rode a new connection: build a fresh engine on it, with the SAME hello. */
   readonly onConnected: (transport: FramedTransport<unknown>, carrier: LinkCarrierName) => void;
   /** The state moved (for a status chip and a log line). */
@@ -185,7 +187,7 @@ export class HostLink {
     const client = new SessionClient({ crypto: this.options.crypto, daemonId: this.options.daemonId, carrier });
     if (!(await client.handshake()).ok || signal.aborted) return undefined;
     const appSession = toBase64Url(this.options.crypto.randomBytes(APP_SESSION_BYTES));
-    const link = await openHostLink(client, this.options.signer, appSession);
+    const link = await openHostLink(client, this.options.signer, appSession, this.options.onRevoked);
     return link.ok && !signal.aborted ? { client, link: link.link } : undefined;
   }
 

@@ -1,5 +1,5 @@
 import type { Clock, Cancel } from '../ports/clock.ts';
-import type { LinkHostOffer } from '../host-link.ts';
+import type { LinkAllowedFolder, LinkHostOffer } from '../host-link.ts';
 import type { TailImplementation } from '../kernel.ts';
 import type { BusEffect, BusPayload, BusPeer, BusRequestContext, LedgeredAnswer } from './api.ts';
 import type { BusResult } from './errors.ts';
@@ -85,6 +85,15 @@ export interface HostedProgramContext {
    * the Tail host the daemon launched, which therefore serves no offer.
    */
   readonly offer?: () => Promise<LinkHostOffer>;
+  /** With `offer`, only on a linked machine: what its owner allowed and asked to stop, read fresh at each call. */
+  readonly consent?: LinkConsent;
+}
+
+export interface LinkConsent {
+  /** The folder allowed by this name as it is now, or why nothing may start in it. */
+  readonly folder: (name: string) => Promise<LinkAllowedFolder | { readonly refused: string }>;
+  /** What to stop: everything once the machine believes it was revoked, else the folders `deny --stop` named. */
+  readonly stops: () => Promise<{ readonly revoked: boolean; readonly folders: readonly string[] }>;
 }
 
 /**

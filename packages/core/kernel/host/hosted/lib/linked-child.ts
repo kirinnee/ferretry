@@ -35,6 +35,8 @@ export interface LinkedChildPorts {
   readonly environment: Readonly<Record<string, string>>;
   /** What this machine offers, handed to the program as its context's `offer`. */
   readonly offer?: NonNullable<HostedProgramContext['offer']>;
+  /** What its owner allowed and asked to stop, handed to the program as its context's `consent`. */
+  readonly consent?: NonNullable<HostedProgramContext['consent']>;
   readonly clock: Clock;
   readonly say: (line: string) => void;
   /** Builds the runner for this host; `onConnected` is where each connection's bus is made. */
@@ -95,6 +97,7 @@ export async function runLinkedChild(ports: LinkedChildPorts): Promise<number> {
     environment: ports.environment,
     linked: true,
     ...(ports.offer === undefined ? {} : { offer: ports.offer }),
+    ...(ports.consent === undefined ? {} : { consent: ports.consent }),
   });
   if ('refused' in built) {
     ports.say(built.refused);
