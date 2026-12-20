@@ -306,28 +306,8 @@ export const STOP_DECLINED = 'stop_declined';
  * A refused conditional stop writes no cause line and says no `ferret.stopping` or `ferret.stop_intent`.
  */
 export interface StopOnly {
-  /** The runner handle returned by FerretsApi.handle: the same launch value keyOnly and restartOnly accept. */
   readonly launch: string;
   readonly confirm?: () => Promise<boolean>;
-}
-
-/** Warden's conditional replacement of a live pane. An absent restartOnly method means no restart. */
-export interface RestartOnlyOptions extends Omit<ResumeOptions, 'replaceLiveTerminal' | 'queued'> {
-  /** The runner handle returned by FerretsApi.handle, exactly as StopOnly.launch and FormKeyOnly.launch. */
-  readonly launch: string;
-  /** Checked inside the ferret's lifecycle queue, bounded to two seconds, just before stopping its old pane. */
-  readonly confirm: () => Promise<boolean>;
-}
-export type RestartOnlyFailure =
-  | StartFailure
-  | {
-      readonly code: 'restart_launch_moved' | 'restart_declined' | 'stopped_not_restarted' | 'restart_uncertain';
-      readonly reason: string;
-    };
-export interface RestartedLaunch {
-  readonly ferret: FerretId;
-  /** The new runner handle, captured only once it was recorded, before releasing the lifecycle queue. */
-  readonly launch: RunnerHandle;
 }
 
 /** Starting, stopping, resuming, adopting and moving a ferret: the lifecycle the Ferrets service owns. */
@@ -361,18 +341,6 @@ export interface LifecycleApi {
     message: string | undefined,
     options: ResumeOptions,
   ): Promise<Result<FerretId, StartFailure>>;
-  /**
-   * Warden only: ordinary replaceLiveTerminal preflight, then launch/confirm under the queue before the old pane stops.
-   * A moved launch or declined/failed/late confirmation stops and starts nothing. The callback cannot re-enter the
-   * same queue, including asynchronous work it schedules after its deadline. Only a recorded new launch is ok.
-   * stopped_not_restarted means the old pane was stopped but no new launch was recorded; restart_uncertain means an
-   * effect could have begun and its outcome could not be proved. Neither may be treated as 'nothing happened'.
-   */
-  restartOnly?(
-    ferret: FerretId,
-    message: string | undefined,
-    options: RestartOnlyOptions,
-  ): Promise<Result<RestartedLaunch, RestartOnlyFailure>>;
   /**
    * Adopts a live process by its runner handle without restarting it (spine D15). It launches nothing; `origin` (required,
    * no default) is the admitted caller. An attach may only TIGHTEN the birth, never loosen it: a record that has a birth

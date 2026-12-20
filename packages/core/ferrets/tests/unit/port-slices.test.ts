@@ -142,7 +142,7 @@ interface FerretsApiAtBase {
 type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
 
 /** Fails the typecheck, not the run, if the composed interface is not exactly the one it replaced. */
-const composedIsTheBaseInterface: Equal<FerretsApiAtBase, Omit<FerretsApi, 'restartOnly'>> = true;
+const composedIsTheBaseInterface: Equal<FerretsApiAtBase, FerretsApi> = true;
 
 test('FerretsApi is the interface it was before it was split into slices', () => {
   expect(composedIsTheBaseInterface).toBe(true);

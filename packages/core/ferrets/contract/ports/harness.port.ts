@@ -95,12 +95,13 @@ export interface AskedQuestionFile {
 
 /** The form seam of {@link FerretHarness}: capture the pane, press one closed key, paste text. */
 export interface FormKeyOnly {
-  /** FerretsApi.handle's runner handle, exactly as StopOnly.launch and RestartOnlyOptions.launch; changed or ended receives no key. */
+  /** FerretsApi.handle's runner handle, exactly as StopOnly.launch; changed or ended receives no key. */
   readonly launch: string;
   /**
    * Recapture and compare the exact request, including the person's hold, inside the ferret's mutation queue.
-   * Anything but true, an exception, or no answer within two seconds refuses. Mutating this same ferret from this
-   * callback rejects at once (including work it schedules after the deadline), so it cannot lock its own queue.
+   * Anything but true, an exception, or an answer at or after two seconds on the monotonic clock refuses.
+   * This callback only reads: it must never wait for this ferret’s own lifecycle queue, as with StopOnly.confirm.
+   * If a caller breaks that rule, the deadline releases the lane; its late answer never presses a key.
    */
   readonly confirm: () => Promise<boolean>;
 }

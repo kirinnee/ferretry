@@ -1,7 +1,6 @@
 import type { HarnessKey, ResumeOptions, FerretRecord } from '../../../contract/index.ts';
 import type { CauseActor } from '../../../contract/causes.ts';
 import type { ResumeActor } from '../session/resume/types.ts';
-import type { RestartAttempt } from './restart-only.ts';
 
 /**
  * Where a move relaunches a ferret: everything the move restamps — the runtime it moved onto, the harness that runtime
@@ -32,8 +31,6 @@ export interface ResumeTarget {
  * relaunch is on.
  */
 export interface ServiceResumeOptions extends Omit<ResumeOptions, 'actor' | 'queued'> {
-  /** The conditional replacement door's private receipt; never read from a plugin's ordinary resume options. */
-  readonly restart?: RestartAttempt;
   readonly confirmRestore?: () => void;
   /**
    * Who the revive's cause names, decided by the consumer's PORT from who the consumer is (never from the origin a plugin

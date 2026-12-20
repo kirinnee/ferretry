@@ -2,8 +2,6 @@ import { expect, test } from 'bun:test';
 import { PERSON_ORIGIN, type FormKey, type Runner } from '../../../../contract/index.ts';
 import { FakeRunnerFailure } from '../../../../contract/testing/index.ts';
 import { additivesFixture } from './additives-fixture.ts';
-import { ConfirmationQueue } from '../../../../daemon/lib/ferrets/confirmation-queue.ts';
-import { KeyedSerialExecutor } from '../../../../daemon/lib/ferrets/serial.ts';
 import { openHarness } from '../../../../daemon/lib/ferrets/harness-facade.ts';
 
 async function fixture() {
@@ -203,83 +201,125 @@ test('a runner hold stays a refusal and no key is retried', async () => {
   expect(f.runner.formKeys).toEqual([]);
 });
 
-for (const method of ['exclusive', 'stop'] as const) {
-  test(`a confirm cannot re-enter this ferret's ${method} queue or lock later work`, async () => {
-    const f = await fixture();
-    const result = await f.call(async () => {
-      if (method === 'stop') await f.service.stop(f.id, 'now');
-      else
-        await f.service.exclusive(f.id, async () => {
-          throw new Error('must not run');
-        });
-      return true;
-    });
-    expect(!result.ok && 'refused' in result.error && result.error.refused).toBe('confirmation_declined');
-    expect(f.runner.formKeys).toEqual([]);
-    expect(await f.service.exclusive(f.id, async () => 'free')).toBe('free');
-  });
-}
-
-test('async descendants of a timed-out confirmation still cannot mutate the held ferret', async () => {
-  const f = await fixture();
-  let resume!: () => void;
-  let entered!: () => void;
-  let refusal!: Promise<unknown>;
-  const started = new Promise<void>(resolve => {
-    entered = resolve;
-  });
-  const result = f.call(async () => {
-    entered();
-    await new Promise<void>(resolve => {
-      resume = resolve;
-    });
-    refusal = f.service.exclusive(f.id, async () => 'must not run').catch(error => error.code);
-    await refusal;
-    return true;
-  });
-  await started;
-  for (const fire of f.deadlines) fire();
-  expect((await result).ok).toBe(false);
-  resume();
-  await Promise.resolve();
-  await Promise.resolve();
-  expect(await refusal).toBe('form_key_reentry');
-  expect(f.runner.formKeys).toEqual([]);
-});
-
-test('nested checks for different ferrets retain all held queue guards and do not block unrelated work', async () => {
-  const queue = new ConfirmationQueue(new KeyedSerialExecutor());
-  const refusal = async (key: string) => {
-    let timer!: ReturnType<typeof setTimeout>;
-    try {
-      const answer = await Promise.race([
-        queue.run(key, async () => 'unexpected mutation').catch(error => error.message),
-        new Promise<string>(resolve => {
-          timer = setTimeout(() => resolve('queue locked'), 500);
-        }),
-      ]);
-      expect(answer).toContain('cannot mutate');
-    } finally {
-      clearTimeout(timer);
-    }
-  };
-  await queue.run('a', () =>
-    queue.confirm('a', async () => {
-      expect(await queue.run('b', async () => 'read b')).toBe('read b');
-      await queue.confirm('b', async () => {
-        await refusal('a');
-        await refusal('b');
-      });
-    }),
-  );
-  expect(await queue.run('a', async () => 'free')).toBe('free');
-});
-
-test('a host without the conditional lifecycle queue exposes no keyOnly capability', async () => {
+test('a host without the conditional lifecycle guard exposes no keyOnly capability', async () => {
   const f = await fixture();
   expect(f.form.keyOnly).toBeFunction();
   const old = await openHarness({ registry: f.registry, ports: f.ports, requireMayTouch: () => {} }, f.id);
   expect(old?.form?.keyOnly).toBeUndefined();
   expect(await old?.form?.key('Escape')).toEqual({ ok: true, value: undefined });
   expect(f.runner.formKeys).toEqual([{ handle: f.launch, key: 'Escape' }]);
+});
+
+test('launch and confirm are copied before waiting for the lifecycle lane', async () => {
+  const f = await fixture();
+  let release!: () => void;
+  let entered!: () => void;
+  const began = new Promise<void>(resolve => {
+    entered = resolve;
+  });
+  const earlier = f.service.exclusive(f.id, async () => {
+    entered();
+    await new Promise<void>(resolve => {
+      release = resolve;
+    });
+    f.registry.put({ ...f.registry.get(f.id)!, handle: 'new-launch' });
+  });
+  await began;
+  let forged = 0;
+  const only = { launch: f.launch as string, confirm: async () => true };
+  const key = f.form.keyOnly!('Enter', only);
+  only.launch = 'new-launch';
+  only.confirm = async () => {
+    forged++;
+    return true;
+  };
+  release();
+  await earlier;
+  expect(await key).toMatchObject({ ok: false, error: { refused: 'launch_changed' } });
+  expect(forged).toBe(0);
+  expect(f.runner.formKeys).toEqual([]);
+});
+
+test('a caller cannot replace the captured confirmation while it waits for the lane', async () => {
+  const f = await fixture();
+  let release!: () => void;
+  let entered!: () => void;
+  const began = new Promise<void>(resolve => {
+    entered = resolve;
+  });
+  const earlier = f.service.exclusive(f.id, async () => {
+    entered();
+    await new Promise<void>(resolve => {
+      release = resolve;
+    });
+  });
+  await began;
+  const only = { launch: f.launch as string, confirm: async () => false };
+  const key = f.form.keyOnly!('Enter', only);
+  only.confirm = async () => true;
+  release();
+  await earlier;
+  expect(await key).toMatchObject({ ok: false, error: { refused: 'confirmation_declined' } });
+  expect(f.runner.formKeys).toEqual([]);
+});
+
+for (const elapsed of [2_000, 2_001, -1, Number.NaN])
+  test(
+    'a confirmation at an invalid monotonic elapsed time refuses even if its timer was not delivered: ' + elapsed,
+    async () => {
+      const f = await fixture();
+      let now = 100;
+      const harness = await openHarness(
+        {
+          registry: f.registry,
+          ports: f.ports,
+          requireMayTouch: () => {},
+          keyGuard: {
+            exclusive: (id, work) => f.service.exclusive(id, work),
+            withinDeadline: (answer, late) => f.service.withinDeadline(answer, late, 2_000),
+            monotonicMs: () => now,
+          },
+        },
+        f.id,
+      );
+      const result = await harness!.form!.keyOnly!('Enter', {
+        launch: f.launch,
+        confirm: async () => {
+          now = 100 + elapsed;
+          return true;
+        },
+      });
+      expect(result).toMatchObject({ ok: false, error: { refused: 'confirmation_declined' } });
+      expect(f.runner.formKeys).toEqual([]);
+      expect(f.deadlines.size).toBe(0);
+    },
+  );
+
+test('a confirm that wrongly waits for the same queue times out and frees that lane', async () => {
+  const f = await fixture();
+  let entered!: () => void;
+  const began = new Promise<void>(resolve => {
+    entered = resolve;
+  });
+  let read: Promise<string> | undefined;
+  const key = f.call(async () => {
+    entered();
+    read = f.service.exclusive(f.id, async () => 'released');
+    await read;
+    return true;
+  });
+  await began;
+  for (const fire of f.deadlines) fire();
+  expect(await key).toMatchObject({ ok: false, error: { refused: 'confirmation_declined' } });
+  expect(await read).toBe('released');
+  expect(f.runner.formKeys).toEqual([]);
+});
+
+test('a malformed confirmation is refused without invoking it', async () => {
+  const f = await fixture();
+  expect(await f.form.keyOnly!('Enter', { launch: f.launch, confirm: undefined as never })).toMatchObject({
+    ok: false,
+    error: { refused: 'confirmation_declined' },
+  });
+  expect(f.runner.formKeys).toEqual([]);
 });

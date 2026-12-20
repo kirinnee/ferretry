@@ -1,39 +1,66 @@
 import { err, type Result } from '@ferretry/std';
-import type { FerretId, FormKey, FormKeyOnly, HarnessKeyOnlyFailure, RunnerHandle } from '../../../contract/index.ts';
+import {
+  FORM_KEYS,
+  type FerretId,
+  type FormKey,
+  type FormKeyOnly,
+  type HarnessKeyOnlyFailure,
+  type RunnerHandle,
+} from '../../../contract/index.ts';
 import type { HarnessFacadeDeps } from './harness-facade.ts';
-import { FORM_KEYS } from '../../../contract/index.ts';
-import type { ConfirmationQueue } from './confirmation-queue.ts';
+
+/** One key uses the same exclusive lane and bounded confirmation pattern as conditional stop. */
+export interface FormKeyGuard {
+  exclusive<T>(ferret: FerretId, work: () => Promise<T>): Promise<T>;
+  withinDeadline<T>(answer: Promise<T>, late: T): Promise<T>;
+  monotonicMs(): number;
+}
+
+async function confirmed(confirm: () => Promise<boolean>): Promise<boolean> {
+  try {
+    return (await confirm()) === true;
+  } catch {
+    return false;
+  }
+}
 
 export async function formKeyOnly(
-  { registry, ports, serial }: HarnessFacadeDeps & { readonly serial: ConfirmationQueue },
+  { registry, ports }: HarnessFacadeDeps,
+  guard: FormKeyGuard,
   ferret: FerretId,
   key: FormKey,
   only: FormKeyOnly,
   written: (write: () => Promise<void>) => Promise<Result<void, HarnessKeyOnlyFailure>>,
 ): Promise<Result<void, HarnessKeyOnlyFailure>> {
-  return await serial.run(ferret, async () => {
-    if (!FORM_KEYS.includes(key))
-      return err({ refused: 'confirmation_declined', reason: 'this call needs one supported form key' });
+  // The caller may retain and mutate its object while this request waits for the lane.
+  const { launch, confirm } = only;
+  return await guard.exclusive(ferret, async () => {
+    if (!FORM_KEYS.includes(key) || typeof confirm !== 'function')
+      return err({
+        refused: 'confirmation_declined',
+        reason: 'this call needs one supported form key and confirmation',
+      });
     const live = () => {
-      const record = registry.get(ferret);
+      const row = registry.get(ferret);
       return (
-        typeof only.launch === 'string' &&
-        only.launch !== '' &&
-        record !== undefined &&
-        record.state !== 'stopped' &&
-        record.handle === only.launch
+        typeof launch === 'string' &&
+        launch !== '' &&
+        row !== undefined &&
+        row.state !== 'stopped' &&
+        row.handle === launch
       );
     };
     if (!live()) return err({ refused: 'launch_changed', reason: 'this ferret is no longer in that live launch' });
     const runner = ports.runner(ferret);
     const press = runner?.formKey?.bind(runner);
-    const after = ports.after;
-    if (press === undefined || after === undefined) return err({ refused: 'plugin_unavailable' });
-    const confirmed = await serial.checked(ferret, only.confirm, after);
-    if (!confirmed)
+    if (press === undefined || ports.after === undefined) return err({ refused: 'plugin_unavailable' });
+    const began = guard.monotonicMs();
+    const answer = await guard.withinDeadline(confirmed(confirm), false);
+    const elapsed = guard.monotonicMs() - began;
+    // Timer delivery itself can be late. A yes is valid only before the monotonic deadline too.
+    if (!answer || !Number.isFinite(began) || !Number.isFinite(elapsed) || elapsed < 0 || elapsed >= 2_000)
       return err({ refused: 'confirmation_declined', reason: 'the key was called off when it was checked again' });
     if (!live()) return err({ refused: 'launch_changed', reason: 'this ferret is no longer in that live launch' });
-    // No await between the caller's final confirmation and invoking this ONE guarded runner key.
-    return await written(() => press(only.launch as RunnerHandle, key, ferret));
+    return await written(() => press(launch as RunnerHandle, key, ferret));
   });
 }
