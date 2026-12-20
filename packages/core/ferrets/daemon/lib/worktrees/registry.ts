@@ -196,6 +196,12 @@ export function withFolderMoved(
   to: string,
 ): ManagedWorktreeRegistryState {
   const at = (target: string): string => carried(target, from, to);
+  if (
+    state.worktrees.some(
+      row => row.trash !== undefined && (isWithinDirectory(from, row.path) || isWithinDirectory(from, row.commonDir)),
+    )
+  )
+    throw new WorktreeError('unsafe_move', 'restore or purge retained trash before moving its project');
   return {
     worktrees: state.worktrees.map(entry => ({
       ...entry,

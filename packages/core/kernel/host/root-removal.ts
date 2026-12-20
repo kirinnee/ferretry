@@ -252,10 +252,15 @@ export function rootQuarantine<S extends RemovalScope>(checks: {
   readonly openCheckedFolder: (scope: S, real: string) => Promise<OpenedDirectory>;
   readonly heldMember: (scope: S, identity: FileIdentity) => Promise<boolean>;
   readonly refuse: (reason: RootRefusal) => never;
+  readonly restore?: boolean;
 }): (scope: S, from: string, to: string, expected: RootIdentity, beforeRename?: () => Promise<void>) => Promise<void> {
   const { openCheckedFolder, heldMember, refuse } = checks;
   return async (scope, from, to, expected, beforeRename) => {
-    if (dirname(from) !== dirname(to) || !/^\.fy-remove-[a-zA-Z0-9_-]+$/.test(basename(to)) || from === to)
+    if (
+      dirname(from) !== dirname(to) ||
+      !/^\.fy-remove-[a-zA-Z0-9_-]+$/.test(basename(checks.restore ? from : to)) ||
+      from === to
+    )
       refuse('outside');
     const parent = await openCheckedFolder(scope, dirname(from));
     try {
@@ -282,6 +287,7 @@ export function rootQuarantine<S extends RemovalScope>(checks: {
         }
       }
       if (exclusive === undefined) {
+        if (checks.restore) return refuse('no_descriptor_reach');
         process.emitWarning(
           'Worktree quarantine: exclusive rename unavailable; using descriptor-relative rename with destination precheck. A concurrent empty destination can be replaced.',
         );

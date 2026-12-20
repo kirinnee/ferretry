@@ -500,6 +500,13 @@ export interface RootHandle {
     expectedIdentity: RootIdentity,
     beforeRename?: () => Promise<void>,
   ): Promise<void>;
+  /** Undo a quarantine into its original sibling, identity bound, exclusively (never overwrites). No copy fallback. */
+  quarantineRestore?(
+    from: FencedPath,
+    to: FencedPath,
+    expectedIdentity: RootIdentity,
+    beforeRename?: () => Promise<void>,
+  ): Promise<void>;
   /**
    * A symlink at `at` (today's "stored once, never copied" link from a runtime home to the host's credential or
    * history) whose text is the REAL path of `target` in one of THIS plugin's own root handles — the rule `copyTree`'s

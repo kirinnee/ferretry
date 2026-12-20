@@ -68,6 +68,7 @@ const worktreeQueries: readonly (readonly Arg[])[] = [
   ['check-ref-format', '--branch', null],
   ['show-ref', '--verify', '--quiet', null],
   ['for-each-ref', '--format=%(refname)', 'refs/remotes'],
+  ['for-each-ref', '--format=%(refname)', 'refs/stash'],
   ['rev-parse', '--verify', '--end-of-options', null],
   ['config', '--list', '--includes', '--name-only', '-z'],
   ['ls-files', '--stage', '-z'],

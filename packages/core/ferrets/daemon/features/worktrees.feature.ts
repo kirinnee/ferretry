@@ -4,6 +4,8 @@ import { createKernelWorktreeHostIo } from '../adapters/worktrees/kernel-host-io
 import { liveTerminalRoots, withTerminalRemoval } from '../lib/worktrees/terminal-roots.ts';
 import { refuse } from '../lib/runtime/mounts/worktrees.ts';
 import { buildWorktrees } from '../modules/worktrees.ts';
+import { worktreeProcessInUse } from '../adapters/worktrees/process-use.ts';
+import { TrashWorktreeRequestSchema } from '../../contract/worktree-trash.ts';
 import {
   GuardedWorktreeRemovalRequestSchema,
   ProjectWorktreeRemovalRequestSchema,
@@ -53,6 +55,7 @@ function register(f: FerretsContext): FeatureContribution | undefined {
       },
     },
     state: kernel.state,
+    processInUse: folder => worktreeProcessInUse(kernel.hostFacts, folder),
     clock: kernel.clock,
     stateHomeHolding: async folder => await kernel.paths.stateHomeHolding(folder),
     sessions: async () => {
@@ -87,6 +90,16 @@ function register(f: FerretsContext): FeatureContribution | undefined {
   return {
     routes: worktrees.routes,
     port: {
+      checkWorktreeTrash: async path => await worktrees.service.checkRemoval(path, undefined, true, true).catch(refuse),
+      ...(worktrees.trash === undefined
+        ? {}
+        : {
+            trashWorktree: async request =>
+              await worktrees.trash!.trash(TrashWorktreeRequestSchema.parse(request)).catch(refuse),
+            listTrashed: async () => await worktrees.trash!.list().catch(refuse),
+            restoreWorktree: async path => await worktrees.trash!.restore(path).catch(refuse),
+            purgeTrashed: async () => await worktrees.trash!.purge().catch(refuse),
+          }),
       repoWorktrees: async commonDir => await worktrees.listRepo(commonDir).catch(refuse),
       checkWorktreeRemoval: async (path, cwd) => await worktrees.service.checkRemoval(path, cwd, true).catch(refuse),
       removeWorktree: async request =>
@@ -113,10 +126,13 @@ function register(f: FerretsContext): FeatureContribution | undefined {
 
 /** Only Tidy may apply its configure-gated, exact-head merged-worktree decision; only Projects may remove a deleted project's worktrees. */
 export function worktreePortFor(needer: string, port: Partial<FerretsApi>): Partial<FerretsApi> {
-  const { removeWorktree, removeProjectWorktree, ...reads } = port;
+  const { removeWorktree, removeProjectWorktree, trashWorktree, listTrashed, restoreWorktree, purgeTrashed, ...reads } =
+    port;
   return {
     ...reads,
     ...(needer === 'tidy' && removeWorktree !== undefined ? { removeWorktree } : {}),
+    ...(needer === 'tidy' && trashWorktree !== undefined ? { trashWorktree } : {}),
+    ...(needer === 'warden' && purgeTrashed !== undefined ? { purgeTrashed } : {}),
     ...(needer === 'projects' && removeProjectWorktree !== undefined ? { removeProjectWorktree } : {}),
   };
 }

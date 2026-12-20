@@ -1,0 +1,258 @@
+import { afterAll, expect, test } from 'bun:test';
+import { mkdir, readFile, rename, rm, symlink, unlink } from 'node:fs/promises';
+import path from 'node:path';
+import { WorktreesFile } from '../../../../contract/index.ts';
+import { buildWorktrees } from '../../../../daemon/modules/worktrees.ts';
+import { quarantinePath } from '../../../../daemon/adapters/worktrees/quarantine.ts';
+import { worktreeRouteWorld } from '../../../support/daemon/worktree-world.ts';
+import { cleanupTempDirectories, setupGit, tempRemote } from '../support/repository.ts';
+import type { WorktreeSessionFact } from '../../../../daemon/lib/worktrees/service.ts';
+import type { ManagedWorktree } from '../../../../daemon/lib/worktrees/types.ts';
+
+afterAll(cleanupTempDirectories);
+async function fixture() {
+  const w = await worktreeRouteWorld('retained-trash');
+  await Bun.write(
+    path.join(w.repository.root, '.gitignore'),
+    'node_modules/\n.direnv/\ncoverage/\ndist/\n.env\nnotes/\n',
+  );
+  await setupGit(w.repository.root, 'add', '.gitignore');
+  await setupGit(w.repository.root, 'commit', '-qm', 'ignore generated directories');
+  await tempRemote(w.repository.root, 'origin', 'main');
+  await setupGit(w.repository.root, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main');
+  const made = await w.call('POST /v1/worktrees', {
+    body: { sourcePath: w.repository.root, branch: 'finished', sessionId: 'ended' },
+  });
+  expect(made.status).toBe(200);
+  const row = (): ManagedWorktree => JSON.parse(w.state.raw(WorktreesFile)!).worktrees[0];
+  const target = row().path;
+  await setupGit(target, 'branch', '--set-upstream-to=origin/main');
+  let sessions: readonly WorktreeSessionFact[] | undefined = [
+    { id: 'ended', cwd: target, status: 'stopped', finishedAt: '2026-11-13T00:00:00.000Z' },
+  ];
+  let processUse: boolean | undefined = false;
+  const build = () =>
+    buildWorktrees({
+      state: w.state.port([WorktreesFile]),
+      clock: w.clock,
+      io: w.io,
+      sessions: async () => sessions,
+      terminalRoots: async () => [],
+      stateHomeHolding: async () => undefined,
+      processInUse: async () => processUse,
+      newId: () => 'unused-token',
+    });
+  const built = build();
+  const request = async () => {
+    const verdict = await built.service.checkRemoval(target, undefined, true, true);
+    expect(verdict.reviewedIdentity).toBeDefined();
+    return { path: target, expectedHead: verdict.head!, expectedIdentity: verdict.reviewedIdentity! };
+  };
+  const trash = async () => await built.trash!.trash(await request());
+  return {
+    ...w,
+    row,
+    target,
+    built,
+    build,
+    request,
+    trash,
+    setSessions: (value: typeof sessions) => {
+      sessions = value;
+    },
+    setProcess: (value: typeof processUse) => {
+      processUse = value;
+    },
+  };
+}
+
+test('trash locks registration, retains ignored bytes, survives prune, and one command restores everything', async () => {
+  const f = await fixture();
+  await mkdir(path.join(f.target, 'node_modules'));
+  await Bun.write(path.join(f.target, 'node_modules', 'retained'), 'all bytes');
+  const before = f.row();
+  expect((await f.trash()).phase).toBe('held');
+  const held = quarantinePath(before);
+  expect(await readFile(path.join(held, 'node_modules', 'retained'), 'utf8')).toBe('all bytes');
+  expect(await f.io.fileSystem.type(f.target)).toBe('missing');
+  await setupGit(f.repository.root, 'worktree', 'prune', '--expire=now');
+  expect(await f.io.fileSystem.type(before.gitDir)).toBe('directory');
+  const restart = f.build();
+  expect((await restart.trash!.list())[0]!.phase).toBe('held');
+  expect((await restart.service.list()).worktrees).toHaveLength(1);
+  await expect(
+    restart.service.remove({ path: f.target, overrides: [], deleteBranch: false, confirmations: [] }),
+  ).rejects.toThrow();
+  expect(
+    (
+      await f.built.routes['POST /v1/worktrees/restore']({
+        request: { text: async () => JSON.stringify({ path: f.target }) },
+      } as never)
+    ).status,
+  ).toBe(200);
+  expect(await readFile(path.join(f.target, 'node_modules', 'retained'), 'utf8')).toBe('all bytes');
+  expect((await setupGit(f.target, 'symbolic-ref', '--short', 'HEAD')).trim()).toBe('finished');
+  expect(await f.io.fileSystem.type(path.join(before.gitDir, 'locked'))).toBe('missing');
+  expect(await restart.trash!.list()).toEqual([]);
+  await expect(restart.trash!.restore(f.target)).rejects.toThrow();
+});
+
+test.each(['.env', 'notes/private'])('valuable ignored %s and its name are preserved', async name => {
+  const f = await fixture();
+  await mkdir(path.dirname(path.join(f.target, name)), { recursive: true });
+  await Bun.write(path.join(f.target, name), 'valuable');
+  const verdict = await f.built.service.checkRemoval(f.target, undefined, true, true);
+  expect(verdict.removable).toBe(false);
+  expect(JSON.stringify(verdict)).toContain(name.split('/')[0]!);
+  expect(await f.io.fileSystem.type(f.target)).toBe('directory');
+});
+
+test.each([true, undefined])('unknown or positive process use %s refuses before intent', async use => {
+  const f = await fixture();
+  f.setProcess(use);
+  await expect(f.trash()).rejects.toThrow('process use');
+  expect(f.row().trash).toBeUndefined();
+});
+
+test.each(['live', 'shared', 'recent', 'missing', 'unknown'] as const)('keeps a %s ferret checkout', async kind => {
+  const f = await fixture();
+  const owner: WorktreeSessionFact = {
+    id: 'ended',
+    cwd: f.target,
+    status: 'stopped',
+    finishedAt: '2026-11-13T00:00:00.000Z',
+  };
+  const reviewed = await f.request();
+  f.setSessions(
+    kind === 'unknown'
+      ? undefined
+      : kind === 'missing'
+        ? []
+        : kind === 'shared'
+          ? [owner, { ...owner, id: 'second' }]
+          : [
+              {
+                ...owner,
+                ...(kind === 'live' ? { status: 'running' as const } : {}),
+                ...(kind === 'recent' ? { finishedAt: '2026-11-16T00:00:00.000Z' } : {}),
+              },
+            ],
+  );
+  await expect(f.built.trash!.trash(reviewed)).rejects.toThrow();
+  expect(f.row().trash).toBeUndefined();
+});
+
+test('stashed work prevents automatic trash, ordinary removal behavior is unchanged', async () => {
+  const f = await fixture();
+  await Bun.write(path.join(f.target, 'README.md'), 'private change');
+  await setupGit(f.target, 'stash', 'push', '-qm', 'keep me');
+  expect((await f.built.service.checkRemoval(f.target, undefined, true, true)).removable).toBe(false);
+  expect((await f.built.service.checkRemoval(f.target, undefined, true)).removable).toBe(true);
+});
+
+test('a taken original path refuses restore and purge never traverses a replaced trash link', async () => {
+  const f = await fixture();
+  await f.trash();
+  await mkdir(f.target);
+  await expect(f.built.trash!.restore(f.target)).rejects.toThrow();
+  await rm(f.target, { recursive: true });
+  const held = quarantinePath(f.row());
+  const preserved = `${held}-preserved`;
+  await rename(held, preserved);
+  await symlink(f.repository.root, held);
+  await expect(f.built.trash!.restore(f.target)).rejects.toThrow();
+  expect(await readFile(path.join(f.repository.root, 'README.md'), 'utf8')).toBe('# fixture\n');
+  await unlink(held);
+  await rename(preserved, held);
+  await f.built.trash!.restore(f.target);
+});
+
+test('seven-day purge is identity bound, removes only its quarantine and metadata, and retains branch', async () => {
+  const f = await fixture();
+  await f.trash();
+  await f.built.trash!.purge();
+  expect(await f.io.fileSystem.type(quarantinePath(f.row()))).toBe('directory');
+  f.clock.advance(7 * 24 * 60 * 60_000);
+  await f.built.trash!.purge();
+  expect(f.row().removedAt).toBeString();
+  expect(await f.io.fileSystem.type(quarantinePath(f.row()))).toBe('missing');
+  expect(await f.io.fileSystem.type(f.row().gitDir)).toBe('missing');
+  expect((await setupGit(f.repository.root, 'show-ref', '--verify', 'refs/heads/finished')).trim()).not.toBe('');
+  expect(await f.built.trash!.list()).toEqual([]);
+  await f.built.trash!.purge();
+});
+
+test('a crash after rename settles as held; a crash before rename restores the original registration', async () => {
+  for (const after of [false, true]) {
+    const f = await fixture();
+    const move = f.io.fileSystem.quarantineRename;
+    f.io.fileSystem.quarantineRename = async (...args) => {
+      if (after) await move(...args);
+      throw new Error('crash');
+    };
+    await expect(f.trash()).rejects.toThrow();
+    expect(f.row().trash!.phase).toBe('moving');
+    f.io.fileSystem.quarantineRename = move;
+    const listed = await f.build().trash!.list();
+    expect(listed).toHaveLength(after ? 1 : 0);
+    if (after) {
+      expect(listed[0]!.phase).toBe('held');
+      await f.build().trash!.restore(f.target);
+    }
+    expect(await f.io.fileSystem.type(f.target)).toBe('directory');
+  }
+});
+
+test('readable process inside retained quarantine defers purge and keeps its journal', async () => {
+  const f = await fixture();
+  await f.trash();
+  f.clock.advance(7 * 24 * 60 * 60_000);
+  f.setProcess(true);
+  await expect(f.built.trash!.purge()).rejects.toThrow();
+  expect(f.row().trash!.phase).toBe('purging');
+  expect(await f.io.fileSystem.type(quarantinePath(f.row()))).toBe('directory');
+  f.setProcess(false);
+  await f.build().trash!.purge();
+  expect(f.row().removedAt).toBeString();
+});
+
+test('neither normal reconciliation nor a second trash call deletes a retained quarantine', async () => {
+  const f = await fixture();
+  const request = await f.request();
+  await f.built.trash!.trash(request);
+  expect((await f.build().trash!.trash(request)).phase).toBe('held');
+  await f.build().service.records();
+  expect(await f.io.fileSystem.type(quarantinePath(f.row()))).toBe('directory');
+  expect((await f.built.routes['GET /v1/worktrees/trash']({} as never)).status).toBe(200);
+});
+
+test.each(['index.lock', 'MERGE_HEAD', 'rebase-merge'])(
+  'automatic trash keeps Git operation or lock %s',
+  async name => {
+    const f = await fixture();
+    const request = await f.request();
+    if (name === 'rebase-merge') await mkdir(path.join(f.row().gitDir, name));
+    else await Bun.write(path.join(f.row().gitDir, name), 'busy');
+    await expect(f.built.trash!.trash(request)).rejects.toThrow();
+    expect(f.row().trash).toBeUndefined();
+  },
+);
+
+test.each(['staged', 'unstaged', 'untracked', 'unpushed', 'detached', 'locked', 'submodule'] as const)(
+  'automatic trash refuses %s work',
+  async kind => {
+    const f = await fixture();
+    const request = await f.request();
+    if (kind === 'untracked') await Bun.write(path.join(f.target, 'note'), 'keep');
+    else if (kind === 'staged' || kind === 'unstaged' || kind === 'unpushed') {
+      await Bun.write(path.join(f.target, 'README.md'), 'keep changes');
+      if (kind !== 'unstaged') await setupGit(f.target, 'add', 'README.md');
+      if (kind === 'unpushed') await setupGit(f.target, 'commit', '-qm', 'not published');
+    } else if (kind === 'detached') await setupGit(f.target, 'checkout', '--detach', '--quiet');
+    else if (kind === 'locked') await setupGit(f.repository.root, 'worktree', 'lock', f.target);
+    else await setupGit(f.target, 'update-index', '--add', '--cacheinfo', `160000,${request.expectedHead},submodule`);
+    await expect(f.built.trash!.trash(request)).rejects.toThrow();
+    expect(await f.io.fileSystem.type(f.target)).toBe('directory');
+    expect(f.row().trash).toBeUndefined();
+  },
+);

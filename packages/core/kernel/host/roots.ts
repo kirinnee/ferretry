@@ -2967,6 +2967,22 @@ function rootHandle(setup: HandleSetup): RootHandle {
       if (source.full !== from || target.full !== to) return refuse('link_escape');
       await quarantineChecked(source.scope, source.full, target.full, expected, beforeRename);
     },
+    quarantineRestore: async (from, to, expected, beforeRename) => {
+      writable();
+      if (name !== 'work' && name !== 'worktrees') return refuse('read_only');
+      gate(from, 'remove');
+      gate(to, 'remove');
+      const source = await realParent(from);
+      const target = await realParent(to);
+      if (source.full !== from || target.full !== to) return refuse('link_escape');
+      await rootQuarantine({ openCheckedFolder, heldMember, refuse, restore: true })(
+        source.scope,
+        source.full,
+        target.full,
+        expected,
+        beforeRename,
+      );
+    },
     linkTo: async (at: FencedPath, target: RootLinkTarget) => {
       writable();
       if (setup.poolView === true || POOL_VIEWS.has(target?.root ?? {})) refuse('link_escape');

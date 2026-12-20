@@ -9,6 +9,7 @@ import type {
 } from '../../lib/worktrees/types.ts';
 import { decodeGitOutput, requireGitExit, stripFinalLineFeed } from '../git/result.ts';
 import { WorktreeError } from '../../lib/worktrees/errors.ts';
+import { valuableIgnoredName } from '../../lib/worktrees/trash-policy.ts';
 
 async function runGit(
   runner: GitRunner,
@@ -232,7 +233,7 @@ export class GitWorktreeGateway {
     await runGit(this.runner, cwd, args, 'git worktree add', [0], { timeoutMs });
   }
 
-  async status(cwd: GitWorkingDirectory): Promise<WorktreeStatusSummary> {
+  async status(cwd: GitWorkingDirectory, automaticTrash = false): Promise<WorktreeStatusSummary> {
     await this.assertCheckoutFiltersSafe(cwd, true);
     // A populated gitlink is refused here AND status never recurses (--ignore-submodules=all): a submodule's own
     // config and metadata have not passed this repository's guard.
@@ -246,7 +247,53 @@ export class GitWorktreeGateway {
       ['status', '--porcelain=v2', '-z', '--untracked-files=all', '--ignored=matching', '--ignore-submodules=all'],
       'git status',
     );
-    return parseWorktreeStatus(decodeGitOutput(execution), execution.stdoutTruncated);
+    const raw = decodeGitOutput(execution);
+    const status = parseWorktreeStatus(raw, execution.stdoutTruncated);
+    if (!automaticTrash) return status;
+    const metadata = await runGit(
+      this.runner,
+      cwd,
+      ['rev-parse', '--path-format=absolute', '--absolute-git-dir', '--git-common-dir'],
+      'git trash metadata',
+    );
+    const directories = stripFinalLineFeed(decodeGitOutput(metadata)).split('\n');
+    if (metadata.stdoutTruncated || directories.length !== 2 || directories.some(dir => !dir.startsWith('/')))
+      throw new WorktreeError('unsafe_remove', 'Git metadata could not be read');
+    for (const dir of new Set(directories)) {
+      for (const name of [
+        'index.lock',
+        'HEAD.lock',
+        'config.lock',
+        'packed-refs.lock',
+        'shallow.lock',
+        'MERGE_HEAD',
+        'CHERRY_PICK_HEAD',
+        'REVERT_HEAD',
+        'BISECT_START',
+        'rebase-merge',
+        'rebase-apply',
+        'sequencer',
+      ]) {
+        if ((await this.fileSystem.type(`${dir}/${name}`)) !== 'missing')
+          throw new WorktreeError('unsafe_remove', `kept: Git operation or lock ${name}`);
+      }
+    }
+    if (execution.stdoutTruncated) throw new WorktreeError('unsafe_remove', 'ignored-file listing is too long');
+    const valuable = valuableIgnoredName(raw);
+    if (valuable !== undefined) throw new WorktreeError('unsafe_remove', `kept: ignored entry ${valuable}`);
+    const stash = await runGit(
+      this.runner,
+      cwd,
+      ['for-each-ref', '--format=%(refname)', 'refs/stash'],
+      'git stash check',
+    );
+    if (stash.stdoutTruncated || decodeGitOutput(stash) !== '')
+      throw new WorktreeError('unsafe_remove', 'kept: repository has stashed work');
+    return { ...status, ignored: false };
+  }
+
+  async lockForTrash(cwd: GitWorkingDirectory, target: string, reason: string): Promise<void> {
+    await runGit(this.runner, cwd, ['worktree', 'lock', '--reason', reason, '--', target], 'git worktree lock');
   }
 
   async pushState(cwd: string, branch: string): Promise<WorktreePushState> {

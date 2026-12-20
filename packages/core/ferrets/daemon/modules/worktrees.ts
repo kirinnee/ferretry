@@ -23,6 +23,8 @@ import path from 'node:path';
 import type { RepoCheckoutPin, RepoPathCheck, RepoWorktreeAccess } from '../adapters/worktrees/repo-access.ts';
 import { InPlaceWorktrees } from '../adapters/worktrees/in-place.ts';
 import { ProjectWorktreeMoves } from '../adapters/worktrees/project-move.ts';
+import { RetainedQuarantine } from '../adapters/worktrees/retained-quarantine.ts';
+import { WorktreeTrash } from '../lib/worktrees/trash.ts';
 import type { ProjectListPaths, RepoListScope } from '../lib/runtime/mounts/repo-list-gate.ts';
 
 /**
@@ -48,6 +50,7 @@ export interface WorktreeHostIo {
 
 /** What the worktrees module is built from. */
 export interface WorktreesNeeds {
+  readonly processInUse?: (folder: string) => Promise<boolean | undefined>;
   readonly stateHomeHolding?: (folder: string) => Promise<string | undefined>;
   readonly state: StatePort;
   /** The SAME clock the Git adapter stamps records with. */
@@ -84,6 +87,7 @@ export interface WorktreesNeeds {
 }
 
 export interface BuiltWorktrees {
+  readonly trash: WorktreeTrash | undefined;
   readonly service: ManagedWorktreeService;
   /** Git's read side over this daemon's host IO (a fork asks whether a folder is a checkout and where its HEAD is); `undefined` while this daemon hosts none. */
   readonly gateway: GitWorktreeGateway | undefined;
@@ -160,6 +164,23 @@ export function buildWorktrees(needs: WorktreesNeeds): BuiltWorktrees {
       ? undefined
       : async (folder, token, planned) => await inPlace.adoptExisting(folder, token, planned),
   );
+  const trash =
+    io === undefined
+      ? undefined
+      : new WorktreeTrash({
+          registry,
+          operations,
+          clock,
+          managedRoot: io.managedRoot,
+          sessions: { sessions: async () => await needs.sessions().catch(() => undefined) },
+          terminals: {
+            roots: async () => await needs.terminalRoots().catch(() => undefined),
+            ...(needs.withTerminalRemoval === undefined ? {} : { withRemoval: needs.withTerminalRemoval }),
+          },
+          processInUse: needs.processInUse ?? (async () => undefined),
+          disk: new RetainedQuarantine(io.fileSystem, needs.processInUse ?? (async () => undefined)),
+          exclusive: act => service.runExclusive(act),
+        });
   // The repository listing reads the managed list's own inspection, the registry and the fleet, and writes nothing.
   const listFrom = async (
     host: WorktreeHostIo | undefined,
@@ -313,6 +334,9 @@ export function buildWorktrees(needs: WorktreesNeeds): BuiltWorktrees {
     return scope?.full === true ? await moves.offers(project, list) : list;
   };
   const subsystem: WorktreeSubsystem = {
+    ...(trash === undefined
+      ? {}
+      : { listTrashed: () => trash.list(), restoreWorktree: (path: string) => trash.restore(path) }),
     list: async () => await service.list(),
     checkRemoval: async (path, cwd) => await service.checkRemoval(path, cwd),
     remove: async request => await service.remove(request),
@@ -325,6 +349,7 @@ export function buildWorktrees(needs: WorktreesNeeds): BuiltWorktrees {
     moveProject: async request => await service.runExclusive(async () => await moves.move(request)),
   };
   return {
+    trash,
     service,
     gateway,
     managedRoot: io?.managedRoot,

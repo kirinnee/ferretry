@@ -99,6 +99,32 @@ export function createKernelWorktreeHostIo(input: KernelWorktreeHostInputs): Ker
   };
 
   const fileSystem: WorktreeFileSystem = {
+    restoreQuarantine: async (quarantine, target, expected, beforeRename) => {
+      const { root, fenced } = route(quarantine);
+      const to = root.resolve(target);
+      if (!to.ok || root.quarantineRestore === undefined) throw new Error('exclusive restore is unavailable');
+      const [device, inode] = expected.split(':').map(BigInt);
+      await root.quarantineRestore(fenced, to.value, { device: device!, inode: inode! }, beforeRename);
+    },
+    removeFile: async (target, beforeDelete) => {
+      const { root, fenced } = route(target);
+      const stat = await root.lstat(fenced);
+      const identity = await root.fileIdentity(fenced);
+      if (stat?.kind !== 'file' || identity === undefined) throw new Error('the metadata file changed');
+      await root.remove(fenced, {
+        onlyIfEmpty: true,
+        beforeDelete: async () => {
+          const again = await root.fileIdentity(fenced);
+          if (
+            (await root.lstat(fenced))?.kind !== 'file' ||
+            again?.device !== identity.device ||
+            again.inode !== identity.inode
+          )
+            throw new Error('the metadata file changed');
+          await beforeDelete();
+        },
+      });
+    },
     directoryIdentity: async target => {
       const { root, fenced } = route(target);
       if ((await fileSystem.type(target)) !== 'directory') return undefined;
