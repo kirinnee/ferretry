@@ -61,7 +61,11 @@ export interface SyncSource {
    * epoch, or ahead of its head.
    */
   since(id: string, from: SyncVersion, limit: number): readonly SyncRecord[] | undefined;
-  /** The object's current state in a page of at most `maxBytes` of JSON. */
+  /**
+   * The object's current state in a page of at most `maxBytes` of JSON. The kernel asks for what is safe once the page is
+   * carried (its JSON is escaped again inside the stream's data record, so the worst page is doubled): a page that honours
+   * `maxBytes` always fits; a page over it is not sent, and the object ends with `sync-gone`.
+   */
   snapshot(id: string, maxBytes: number): SyncSnapshot | undefined;
   /** Follow the object live: every change after this call, in version order. Returns the cancel. */
   follow(id: string, listener: (record: SyncRecord) => void): () => void;

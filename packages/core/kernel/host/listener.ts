@@ -79,19 +79,26 @@ export interface SocketData {
   handler?: SocketHandler;
   pending: (string | Uint8Array)[];
   closed: boolean;
+  /** One-shot listeners of {@link SocketDownstream.drained}, told by Bun's `drain`. */
+  drained: Set<() => void>;
   attach: (downstream: import('../contract/socket.ts').SocketDownstream) => Promise<SocketHandler>;
 }
 
 /** The socket writes and frames every kernel listener shares: the per-frame permit, the bounds, the close codes. */
 const downstreamOf = (socket: ServerWebSocket<SocketData>): import('../contract/socket.ts').SocketDownstream => ({
   // The per-frame permit is asked synchronously, immediately before the socket write (§7.3).
-  send: (frame, permit) => {
+  send: (frame, permit, onDenied) => {
     if (socket.data.closed) return undefined;
     let showable = true;
     try {
       showable = permit === undefined ? true : permit() === true;
     } catch {
       showable = false;
+    }
+    if (!showable && onDenied !== undefined) {
+      // Only this frame is dropped; the caller says what the denial means to what the socket shows.
+      onDenied();
+      return 0;
     }
     if (!showable) {
       socket.data.closed = true;
@@ -105,6 +112,15 @@ const downstreamOf = (socket: ServerWebSocket<SocketData>): import('../contract/
     socket.close(code, reason);
   },
   bufferedBytes: () => socket.getBufferedAmount(),
+  // Bun says when a backed-up socket can take more (`drain`); one with nothing buffered has nothing to wait for.
+  drained: listener => {
+    if (socket.getBufferedAmount() === 0) {
+      queueMicrotask(listener);
+      return () => {};
+    }
+    socket.data.drained.add(listener);
+    return () => socket.data.drained.delete(listener);
+  },
 });
 export const socketBehaviour: WebSocketHandler<SocketData> = {
   maxPayloadLength: SOCKET_MAX_FRAME_BYTES,
@@ -130,7 +146,13 @@ export const socketBehaviour: WebSocketHandler<SocketData> = {
     }
     socket.data.pending.push(frame);
   },
+  drain: socket => {
+    const listeners = [...socket.data.drained];
+    socket.data.drained.clear();
+    for (const listener of listeners) listener();
+  },
   close: (socket, code, reason) => {
+    socket.data.drained.clear();
     if (socket.data.closed && socket.data.handler === undefined) return;
     socket.data.closed = true;
     socket.data.handler?.close({ code, reason });
@@ -158,7 +180,7 @@ function serve(
       const decision = await host.dispatcher.upgrade(api);
       if (decision.outcome === 'refused') return toResponse(decision.response, false);
       if (decision.outcome === 'accepted') {
-        const data: SocketData = { pending: [], closed: false, attach: decision.attach };
+        const data: SocketData = { pending: [], closed: false, drained: new Set(), attach: decision.attach };
         return server.upgrade(request, { data }) ? undefined : new Response('upgrade failed', { status: 400 });
       }
     }

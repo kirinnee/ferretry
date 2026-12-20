@@ -1,10 +1,15 @@
 import type { SyncRecord, SyncSource, SyncVersion } from '../../../contract/sync.ts';
-import type { SyncFrame } from '../../session/wire/sync-frames.ts';
-import { encodeFrame, frameBytes } from './frames.ts';
-import { SYNC_CATCH_UP_MAX_BYTES, SYNC_CATCH_UP_MAX_CHANGES, SYNC_RESET_PAGE_MAX_BYTES } from './limits.ts';
+import type { SyncGoneFrame, SyncIdleFrame } from '../../session/wire/sync-frames.ts';
+import { type EncodedFrame, encodeFrame, smallFrame } from './frames.ts';
+import {
+  SYNC_CATCH_UP_MAX_BYTES,
+  SYNC_CATCH_UP_MAX_CHANGES,
+  SYNC_MAX_PENDING_CHANGES,
+  SYNC_RESET_PAGE_MAX_BYTES,
+} from './limits.ts';
 
 /** Where a feed writes: one text record of the socket, already encoded. `guarded` frames pass the per-object guard just before the write; `sync-gone` does not (it is how the guard says no). */
-export type FeedOut = (text: string, guarded: boolean) => void;
+export type FeedOut = (frame: EncodedFrame, guarded: boolean) => void;
 
 function same(a: SyncVersion, b: SyncVersion): boolean {
   return a.epoch === b.epoch && a.seq === b.seq;
@@ -37,11 +42,16 @@ export function skipStale(records: readonly SyncRecord[]): readonly SyncRecord[]
  * state at a version, in one bounded page) rather than a silent gap.
  *
  * A source that throws, or hands back something that does not line up, ends this subscription with `sync-gone`: it
- * never takes the socket or the other objects down with it.
+ * never takes the socket or the other objects down with it. A feed that ends ITSELF says so through `onEnd`, so its owner
+ * stops counting it.
+ *
+ * Every size is the CARRIED record's (`encodeFrame`): the catch-up budget, a change's fit and a reset's fit are one rule.
  */
 export class ObjectFeed {
   #last: SyncVersion | undefined;
   #buffer: SyncRecord[] | undefined = [];
+  /** More live changes arrived during the catch-up than {@link SYNC_MAX_PENDING_CHANGES}: they are superseded by a reset. */
+  #overflowed = false;
   #cancel: (() => void) | undefined;
   #ended = false;
 
@@ -49,6 +59,7 @@ export class ObjectFeed {
     readonly id: string,
     private readonly source: SyncSource,
     private readonly out: FeedOut,
+    private readonly onEnd: () => void,
   ) {}
 
   get ended(): boolean {
@@ -78,6 +89,10 @@ export class ObjectFeed {
     if (this.#ended) return;
     const held = this.#buffer ?? [];
     this.#buffer = undefined;
+    if (this.#overflowed) {
+      this.#resetSafely();
+      return;
+    }
     for (const record of held) this.#deliver(record);
   }
 
@@ -85,7 +100,8 @@ export class ObjectFeed {
   end(): void {
     if (this.#ended) return;
     this.#stop();
-    this.#send({ t: 'sync-gone', object: this.id });
+    this.out(smallFrame({ t: 'sync-gone', object: this.id } satisfies SyncGoneFrame), false);
+    this.onEnd();
   }
 
   /** Stop without a word (the device asked, or the socket closed). */
@@ -109,7 +125,7 @@ export class ObjectFeed {
     }
     if (same(from, head)) {
       this.#last = head;
-      this.#send({ t: 'sync-idle', object: this.id, version: head });
+      this.out(smallFrame({ t: 'sync-idle', object: this.id, version: head } satisfies SyncIdleFrame), true);
       return;
     }
     if (from.epoch !== head.epoch || from.seq > head.seq) {
@@ -121,30 +137,31 @@ export class ObjectFeed {
       this.#reset();
       return;
     }
-    const texts: string[] = [];
+    const frames: EncodedFrame[] = [];
     let bytes = 0;
     for (const record of skipStale(records)) {
-      const text = encodeFrame({ t: 'sync-change', object: this.id, version: record.version, change: record.change });
-      if (text === undefined) {
+      const frame = encodeFrame({ t: 'sync-change', object: this.id, version: record.version, change: record.change });
+      if (frame === undefined) {
         this.#reset();
         return;
       }
-      bytes += frameBytes(text);
-      texts.push(text);
+      bytes += frame.bytes;
+      frames.push(frame);
     }
     if (bytes > SYNC_CATCH_UP_MAX_BYTES) {
       this.#reset();
       return;
     }
-    for (const text of texts) this.out(text, true);
+    for (const frame of frames) this.out(frame, true);
     this.#last = records[records.length - 1]!.version;
-    this.#send({ t: 'sync-idle', object: this.id, version: this.#last });
+    this.out(smallFrame({ t: 'sync-idle', object: this.id, version: this.#last }), true);
   }
 
   #onLive(record: SyncRecord): void {
     if (this.#ended) return;
-    if (this.#buffer !== undefined) this.#buffer.push(record);
-    else this.#deliver(record);
+    if (this.#buffer === undefined) this.#deliver(record);
+    else if (this.#buffer.length < SYNC_MAX_PENDING_CHANGES) this.#buffer.push(record);
+    else this.#overflowed = true;
   }
 
   #deliver(record: SyncRecord): void {
@@ -156,12 +173,12 @@ export class ObjectFeed {
       this.#resetSafely();
       return;
     }
-    const text = encodeFrame({ t: 'sync-change', object: this.id, version: record.version, change: record.change });
-    if (text === undefined) {
+    const frame = encodeFrame({ t: 'sync-change', object: this.id, version: record.version, change: record.change });
+    if (frame === undefined) {
       this.#resetSafely();
       return;
     }
-    this.out(text, true);
+    this.out(frame, true);
     this.#last = record.version;
   }
 
@@ -179,23 +196,18 @@ export class ObjectFeed {
       this.end();
       return;
     }
-    const text = encodeFrame({
+    const frame = encodeFrame({
       t: 'sync-reset',
       object: this.id,
       version: snapshot.version,
       snapshot: snapshot.page,
       more: snapshot.more,
     });
-    if (text === undefined) {
+    if (frame === undefined) {
       this.end();
       return;
     }
-    this.out(text, true);
+    this.out(frame, true);
     this.#last = snapshot.version;
-  }
-
-  #send(frame: SyncFrame): void {
-    const text = encodeFrame(frame);
-    if (text !== undefined) this.out(text, frame.t !== 'sync-gone');
   }
 }

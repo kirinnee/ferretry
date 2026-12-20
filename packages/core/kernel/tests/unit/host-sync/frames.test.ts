@@ -1,6 +1,14 @@
 import { expect, test } from 'bun:test';
-import { encodeFrame, frameBytes, parseClientFrame } from '../../../host/sync/lib/frames.ts';
-import { SYNC_FRAME_MAX_BYTES, SYNC_MAX_ID_BYTES, SYNC_MAX_OBJECTS } from '../../../host/sync/lib/limits.ts';
+import { MAX_PLAINTEXT_BYTES } from '../../../host/session/index.ts';
+import { encodeFrame, parseClientFrame, smallFrame } from '../../../host/sync/lib/frames.ts';
+import {
+  SYNC_CARRIED_MAX_BYTES,
+  SYNC_ENVELOPE_RESERVE_BYTES,
+  SYNC_FRAME_MAX_BYTES,
+  SYNC_MAX_ID_BYTES,
+  SYNC_MAX_OBJECTS,
+  SYNC_RESET_PAGE_MAX_BYTES,
+} from '../../../host/sync/lib/limits.ts';
 import { kindOf, SyncRegistry } from '../../../host/sync/lib/registry.ts';
 import { FakeSource } from './support.ts';
 
@@ -41,8 +49,8 @@ test('anything else a device sends is not understood', () => {
 
 test('a frame is plain JSON text that fits one record, and is never compressed', () => {
   const frame = { t: 'sync-idle', object: 'a:b', version: { epoch: 1, seq: 2 } } as const;
-  expect(encodeFrame(frame)).toBe(JSON.stringify(frame));
-  expect(frameBytes('é')).toBe(2);
+  const text = JSON.stringify(frame);
+  expect(encodeFrame(frame)).toEqual({ text, bytes: JSON.stringify({ t: 'data', text }).length });
   expect(
     encodeFrame({
       t: 'sync-reset',
@@ -52,6 +60,57 @@ test('a frame is plain JSON text that fits one record, and is never compressed',
       more: false,
     }),
   ).toBeUndefined();
+});
+
+const reset = (object: string, snapshot: string) =>
+  ({ t: 'sync-reset', object, version: { epoch: 1, seq: 2 }, snapshot, more: false }) as const;
+
+test('a frame is sized by the record that CARRIES it, which escapes its JSON a second time', () => {
+  // 20,000 quotes are 40,000 bytes of JSON (each is \"), well under the 64 KiB frame cap, and 80,000 once carried.
+  const quotes = reset('a:b', '"'.repeat(20_000));
+  expect(JSON.stringify(quotes).length).toBeLessThan(SYNC_FRAME_MAX_BYTES);
+  expect(encodeFrame(quotes)).toBeUndefined();
+});
+
+test('multi-byte text costs the same carried as it does framed', () => {
+  const room = SYNC_CARRIED_MAX_BYTES - JSON.stringify({ t: 'data', text: JSON.stringify(reset('a:b', '')) }).length;
+  const fits = reset('a:b', '日'.repeat(Math.floor(room / 3)));
+  const encoded = encodeFrame(fits);
+  expect(encoded?.bytes).toBeLessThanOrEqual(MAX_PLAINTEXT_BYTES);
+  expect(encodeFrame(reset('a:b', '日'.repeat(Math.floor(room / 3) + 1)))).toBeUndefined();
+});
+
+test('the fit is exact: one byte more than a record can hold is refused, the limit itself is not', () => {
+  const room = SYNC_CARRIED_MAX_BYTES - (encodeFrame(reset('a:b', ''))?.bytes ?? 0);
+  expect(encodeFrame(reset('a:b', 'x'.repeat(room)))?.bytes).toBe(SYNC_CARRIED_MAX_BYTES);
+  expect(encodeFrame(reset('a:b', 'x'.repeat(room + 1)))).toBeUndefined();
+});
+
+test('a reset page of the allowed size fits in the widest envelope whatever it is made of', () => {
+  const widest = `thing:${'"'.repeat(SYNC_MAX_ID_BYTES - 'thing:'.length)}`;
+  const envelope = {
+    t: 'sync-reset',
+    object: widest,
+    version: { epoch: Number.MAX_SAFE_INTEGER, seq: Number.MAX_SAFE_INTEGER },
+    snapshot: null,
+    more: false,
+  } as const;
+  expect(encodeFrame(envelope)?.bytes).toBeLessThanOrEqual(SYNC_ENVELOPE_RESERVE_BYTES);
+  for (const fill of ['"', '\\', '\u0001', '\n', '日', '😀', 'x']) {
+    const unit = new TextEncoder().encode(JSON.stringify(fill).slice(1, -1)).length;
+    const page = fill.repeat(Math.floor((SYNC_RESET_PAGE_MAX_BYTES - 2) / unit));
+    expect(new TextEncoder().encode(JSON.stringify(page)).length).toBeLessThanOrEqual(SYNC_RESET_PAGE_MAX_BYTES);
+    expect(encodeFrame({ ...envelope, snapshot: page })).toBeDefined();
+  }
+});
+
+test('an idle or gone frame is small by construction, even for the widest id', () => {
+  const id = `thing:${'"'.repeat(SYNC_MAX_ID_BYTES - 'thing:'.length)}`;
+  const gone = smallFrame({ t: 'sync-gone', object: id });
+  const idle = smallFrame({ t: 'sync-idle', object: id, version: { epoch: Number.MAX_SAFE_INTEGER, seq: 0 } });
+  expect(gone.bytes).toBeLessThan(SYNC_ENVELOPE_RESERVE_BYTES);
+  expect(idle.bytes).toBeLessThan(SYNC_ENVELOPE_RESERVE_BYTES);
+  expect(gone.text).toBe(JSON.stringify({ t: 'sync-gone', object: id }));
 });
 
 test('the kind of an id is the well-formed text before the first colon', () => {
