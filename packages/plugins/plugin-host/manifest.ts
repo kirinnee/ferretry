@@ -1,5 +1,6 @@
 import { GatePort } from '@ferretry/core-gate/contract';
 import { AsksPortV2 } from '@ferretry/core-asks/contract/v2';
+import { ADDED_HOOK_ROUTES, ADDED_HOOK_TOOLS } from './manifest/added-hooks.ts';
 import { definePlugin, route, settingsTab, verb } from '@ferretry/kernel/manifest';
 import {
   CONFIGURE_FLEET,
@@ -73,7 +74,9 @@ export default definePlugin({
   needs: { gate: GatePort, asks: AsksPortV2 },
 
   actions: {
+    agentTools: ADDED_HOOK_TOOLS,
     routes: [
+      ...ADDED_HOOK_ROUTES,
       route('GET /v1/plugins/list', LIST),
       // Not `noStore`: the answer is addressed by its own hash, so it never changes and the route says so (immutable).
       route('GET /v1/plugins/:id/client/:file', { ...LIST, noStore: false }),
@@ -176,8 +179,11 @@ export default definePlugin({
     roots: ['plugin-sources', 'downloads'],
     // Approved copies are made read-only (files 0400, folders 0500) and turned writable again only to be removed.
     setMode: true,
-    // The one program an added plugin needs: Bun runs its daemon half and builds its client half (in a sealed child). A plugin's own `programs` are
-    // started by its own process, not through this declaration.
-    spawn: ['bun'],
+    // Bun runs the ordinary child and builds each half; systemd-run wraps only a version that requested OS limits.
+    // A plugin's own `programs` are started by its own process, not through this declaration.
+    spawn: ['bun', 'systemd-run'],
+    hostFacts: true,
+    which: true,
+    checkDirectory: true,
   },
 });

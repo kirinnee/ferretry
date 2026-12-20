@@ -87,7 +87,15 @@ export function joinHeld(held: string, next: string): string {
  */
 export class HeldWords {
   private held:
-    | { text: string; turn: number; speechEndMs: number; heard: number; behindMs: number; short: boolean }
+    | {
+        text: string;
+        turn: number;
+        speechEndMs: number;
+        heard: number;
+        behindMs: number;
+        short: boolean;
+        began?: number;
+      }
     | undefined;
   private proving: { text: string; turn: number } | undefined;
 
@@ -124,10 +132,26 @@ export class HeldWords {
     return this.held?.short === true;
   }
 
-  /** `behindMs`: how far the phone's sound was behind the machine's clock when the words were held. `short`: held for the lock, not for the sentence. */
-  hold(text: string, turn: number, speechEndMs: number, heard: number, behindMs: number, short = false): void {
+  /** `behindMs`: how far the phone's sound was behind the machine's clock when the words were held. `short`: held for the lock, not for the sentence. `began`: where THIS turn began (stream clock), kept so a stop held here is judged there when it goes, never at a later turn's onset. */
+  hold(
+    text: string,
+    turn: number,
+    speechEndMs: number,
+    heard: number,
+    behindMs: number,
+    short = false,
+    began?: number,
+  ): void {
     const total = (this.held?.heard ?? 0) + heard;
-    this.held = { text, turn, speechEndMs, heard: total, behindMs: Math.max(0, behindMs), short };
+    this.held = {
+      text,
+      turn,
+      speechEndMs,
+      heard: total,
+      behindMs: Math.max(0, behindMs),
+      short,
+      ...(began === undefined ? {} : { began }),
+    };
   }
 
   /**
@@ -139,7 +163,9 @@ export class HeldWords {
   }
 
   /** The waiting words, still held. */
-  waiting(): { readonly text: string; readonly turn: number; readonly short: boolean } | undefined {
+  waiting():
+    | { readonly text: string; readonly turn: number; readonly short: boolean; readonly began?: number }
+    | undefined {
     return this.held;
   }
 

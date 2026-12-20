@@ -162,7 +162,7 @@ export const askEveryMachine = async (
   const answered = outcomes.flatMap(outcome => (outcome.status === 'answered' ? [outcome] : []));
   for (const outcome of mergeOrder(answered)) {
     try {
-      merged = merged === undefined ? outcome.value : mergeAnalyticsResponses([merged, outcome.value]);
+      merged = mergeAnalyticsResponses(merged === undefined ? [outcome.value] : [merged, outcome.value]);
     } catch (reason) {
       if (!(reason instanceof AnalyticsMergeError)) throw reason;
       failed.push({

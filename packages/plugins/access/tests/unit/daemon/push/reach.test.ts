@@ -44,7 +44,7 @@ describe('the port Access hands each plugin: a clear names only the plugin’s o
 
   it('should hand a plugin with no namespace no clear at all, and keep the rest of the port', () => {
     const { port } = recording();
-    const catalogs = accessPortFor(port, 'catalogs', false);
+    const catalogs = accessPortFor(port, 'registry', false);
 
     should(catalogs.clear).be.undefined();
     should(catalogs.buzz).equal(port.buzz);

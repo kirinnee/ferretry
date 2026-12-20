@@ -19,6 +19,7 @@ import type {
   BoardQuarantinedTask,
   BoardReopenAttachments,
   BoardSkip,
+  CardStage,
   Task,
   TaskActivity,
   TaskActor,
@@ -232,6 +233,11 @@ export interface BoardStore {
    * its slot until it stops, whatever became of its task). Assignee-only, one probe per ferret, and never a partial answer.
    */
   workHeldBy(ferrets: readonly string[]): Promise<readonly Task[]>;
+  /**
+   * The Work tasks (not dropped, not archived) whose stage is one of these, closed lane included: the units read's one set. Never
+   * a partial answer.
+   */
+  workAt(stages: readonly CardStage[]): Promise<readonly Task[]>;
   /** How many public, unarchived, not dropped cards each lane of the project holds, by lane id. */
   laneCounts(project: BoardProjectId): Promise<Readonly<Record<string, number>>>;
   /** How many of those cards are snoozed (and so read as Parked) as of `nowMs`, by the lane each is stored in. */

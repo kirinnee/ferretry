@@ -3,7 +3,7 @@ import { byRecordedHarnessKey, isRecordedHarnessKey, recordedFamilyOfKey } from 
 import { implementDaemon } from '@ferretry/kernel/manifest';
 import { maskedText } from './masked-text.ts';
 import { milliseconds } from '@ferretry/std';
-import type { CatalogMcpProvider, McpComponentRecord } from '@ferretry/plugin-catalogs/contract';
+import type { RegistryMcpProvider, McpComponentRecord } from '@ferretry/plugin-registry/contract';
 import { mintedValueOf, type SecretName, type SecretSummary } from '@ferretry/core-vault/contract';
 import { randomBytes } from 'node:crypto';
 import type { RuntimeId } from '@ferretry/plugin-runtimes/contract';
@@ -22,7 +22,7 @@ import {
   type McpItem,
 } from '../contract/index.ts';
 import manifest from '../manifest.ts';
-import { CatalogMcpProjectFile } from './adapters/catalog-project-file.ts';
+import { RegistryMcpProjectFile } from './adapters/registry-project-file.ts';
 import { ConfigMcpServers } from './adapters/config-servers.ts';
 import { RootMcpHarnessDocuments } from './adapters/harness-documents.ts';
 import { FetchMcpOAuthHttp } from './adapters/oauth-http.ts';
@@ -47,14 +47,15 @@ import {
   managedWorktreeRows,
   mcpInventoryFolders,
 } from './lib/inventory/folders.ts';
-import { McpDocumentUnreadable, type McpInventoryAccount, McpInventoryService } from './lib/inventory/service.ts';
+import { McpDocumentUnreadable, type McpInventoryAccount } from './lib/inventory/service.ts';
+import { inventoryFeature } from './features/inventory/index.ts';
 import { CheckSpawnReach, ReachedProbe } from './lib/check-reach.ts';
 import { SignInReach } from './lib/reach.ts';
 import { combinedMcpOAuthServers, ProjectMcpOAuthServers } from './lib/inventory/project-sign-in.ts';
 import { PublishedHomeDocuments, type PublishedHomes } from './lib/inventory/home-documents.ts';
 import { parseHarnessDocument } from './lib/inventory/parse-document.ts';
 import { accountsOf, componentsOf, layeredMcp } from './lib/inventory/runtime-wiring.ts';
-import { mcpCatalogRuntime } from './lib/catalog-runtime.ts';
+import { mcpRegistryRuntime } from './lib/registry-runtime.ts';
 import { McpLaunchParts } from './lib/launch-parts.ts';
 import { McpWrappers } from './lib/wrapper/directory.ts';
 import { MCP_WRAPPER_URL, SpawnWrapperLauncher, wrapperCommand } from './adapters/wrapper-process.ts';
@@ -84,7 +85,7 @@ const NOT_YET = (what: string): never => {
  *   carries only the items its runtime's profile names. Runtimes off: no accounts and no item on any launch, and a
  *   login add answers `mcp_runtime_unknown`. A login add reads the ferret's runtime and profile from it, writes the
  *   item to this plugin's own `config/mcp/<name>.yaml`, and Runtimes adds the one `mcp/<name>` layer under the
- *   caller's own standing; Catalogs belongs to a later unit. A project add lands only at a known root (below),
+ *   caller's own standing; Registry belongs to a later unit. A project add lands only at a known root (below),
  *   through the ferret's own `work` root, so a ferret in a SUBFOLDER of a registered project is told in words that the
  *   root's file is outside its folder (declared GAP: it needs the kernel's `project-files` root, the M5 unit).
  * - Projects (an optional `uses`) gives the registered roots and Ferrets' `managedWorktrees()` the managed worktrees
@@ -326,7 +327,7 @@ export default implementDaemon(manifest, {
     });
 
     // ── inventory and check ────────────────────────────────────────────────────────────────────────────────────────
-    const inventory = new McpInventoryService({
+    const inventory = inventoryFeature({
       ...harnessFacts({
         claudeCode,
         harnessTrust: () => ctx.hooks.contributions(McpHarnessTrust).map(contribution => contribution.item),
@@ -337,22 +338,7 @@ export default implementDaemon(manifest, {
       folders,
       connections,
       documents,
-      ferrets: {
-        get: async id => {
-          const ferret = await ferrets.get(id as FerretId);
-          // Any harness that declares an MCP document is listed (every ferret is handed the catalog); the add and approve
-          // routes below still serve only the harnesses whose own files they write.
-          return ferret === undefined || ferrets.harnessFacts(ferret.harness) === undefined
-            ? undefined
-            : {
-                id: ferret.id,
-                harness: ferret.harness,
-                runner: ferret.runner,
-                folder: ferret.folder,
-                ...(ferret.runtime === undefined ? {} : { runtime: ferret.runtime }),
-              };
-        },
-      },
+      ferrets,
     });
     /**
      * A held sign-in for a check, renewed first when it is about to expire (as a launch renews it): the NAME of the
@@ -516,7 +502,7 @@ export default implementDaemon(manifest, {
           };
     }
 
-    // ── what Catalogs asks of the MCP kind (`catalog.items:mcp`) ────────────────────────────────────────────────────
+    // ── what Registry asks of the MCP kind (`registry.items:mcp`) ────────────────────────────────────────────────────
     // A catalog reads every declaration on the machine with what a conversion needs (v4's `inventory.servers()`), writes a
     // project's `.mcp.json` through the kernel's `project-files` root, and installs into a runtime through the item
     // file and the profile layer. The component of a component-scope server is the item as this machine stores it.
@@ -526,7 +512,7 @@ export default implementDaemon(manifest, {
         ? undefined
         : { ...item, harness: item.harness === undefined ? undefined : recordedFamilyOfKey(item.harness) };
     };
-    const catalogItems: CatalogMcpProvider = {
+    const catalogItems: RegistryMcpProvider = {
       kind: 'mcp',
       sources: async () =>
         (await inventory.servers()).map(server => {
@@ -545,11 +531,11 @@ export default implementDaemon(manifest, {
           };
         }),
       projectRoots: async () => (await known()).map(folder => folder.root),
-      project: new CatalogMcpProjectFile(
+      project: new RegistryMcpProjectFile(
         async () => (await known()).map(folder => folder.root),
         root => kernel.roots.root('project-files', { subfolder: root, within: root }),
       ),
-      runtime: mcpCatalogRuntime({
+      runtime: mcpRegistryRuntime({
         runtimes: () => runtimes.current(),
         items,
         // The person's own install: the kernel decides from the ambient call (host, or a governed device holding
@@ -685,8 +671,8 @@ export default implementDaemon(manifest, {
         },
       },
       hooks: {
-        // Catalogs shares and installs MCP servers through this one provider (its `catalog.items` hook, key `mcp`).
-        'catalog.items:mcp': catalogItems,
+        // Registry shares and installs MCP servers through this one provider (its `registry.items` hook, key `mcp`).
+        'registry.items:mcp': catalogItems,
         'launch.parts': () => [
           { id: 'mcp', item: launch },
           // A source of its own and REQUIRED: a refusal from an optional one is skipped and the files would still be read.

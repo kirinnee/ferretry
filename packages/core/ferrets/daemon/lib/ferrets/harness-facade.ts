@@ -14,13 +14,13 @@ import {
   type Harness,
   type HarnessForm,
   type HarnessInterrupted,
+  type HarnessPaneDelivery,
   type HarnessQueueOptions,
   type HarnessRefusal,
   type QueueOutcome,
   type Runner,
   type RunnerComposerCleared,
   type RunnerComposerSubmitted,
-  type RunnerDelivery,
   type RunnerDeliveryFailure,
   type RunnerFormCapture,
   type RunnerHandle,
@@ -41,6 +41,8 @@ export function harnessFacts(harness: Harness | undefined): Harness['facts'] | u
   if (harness === undefined) return undefined;
   return harness.autoLaunchRefusal === undefined ? harness.facts : { ...harness.facts, checksAutoLaunch: true };
 }
+
+const nativeCommand = (text: string): boolean => text.trimStart().startsWith('/');
 
 /**
  * What the harness facade takes from Ferrets, handed in whole so it holds no state of its own and reaches no global:
@@ -155,7 +157,7 @@ export async function openHarness(
   const injects = (text: string): boolean => {
     const record = registry.get(ferret);
     const harness = record === undefined ? undefined : ports.harness(record.harness);
-    return harness?.inject !== undefined && !text.trimStart().startsWith('/');
+    return harness?.inject !== undefined && !nativeCommand(text);
   };
   /**
    * The harness's own protocol (codex-protocol-send): types nothing and reads no screen, so an unreadable frame cannot
@@ -185,14 +187,30 @@ export async function openHarness(
   const openedHarness = opened === undefined ? undefined : ports.harness(opened.harness);
   const offersBytes = openedHarness === undefined || openedHarness.transcriptBytes !== undefined;
   return {
-    deliver: async (delivery: RunnerDelivery): Promise<Result<DeliveryOutcome, HarnessDeliveryFailure>> => {
+    sendProtocol: async text => {
+      if (nativeCommand(text))
+        return { outcome: 'unavailable', reason: 'native slash commands belong to the terminal' };
+      const record = registry.get(ferret);
+      const harness = record === undefined ? undefined : ports.harness(record.harness);
+      if (harness?.sendProtocol === undefined)
+        return { outcome: 'unavailable', reason: 'the harness has no protocol send route' };
+      try {
+        const result = await harness.sendProtocol(ferret, text);
+        if (result.outcome === 'handed') ports.delivered?.(ferret);
+        return result;
+      } catch {
+        // The harness may have dispatched before it threw. Never let an executor mistake that for a refusal.
+        return { outcome: 'uncertain', reason: 'the protocol send did not report what happened' };
+      }
+    },
+    deliver: async (delivery: HarnessPaneDelivery): Promise<Result<DeliveryOutcome, HarnessDeliveryFailure>> => {
       const found = pane();
       if (!found.ok) return found;
       // A harness that takes messages through its own protocol is answered BUSY, nothing typed or handed: Conversation
       // then takes its queue path, which marks the row as a queued, busy-typed send before `queue` hands it over. A
       // hand-over looks like nothing on the pane or in the transcript until the agent's current turn ends, and a row
       // that did not say "queued" was read as absent at its deadline and handed again — a second copy (review #F4344).
-      if (injects(delivery.text)) return err({ refused: 'not_ready', why: 'busy' });
+      if (delivery.typedOnly !== true && injects(delivery.text)) return err({ refused: 'not_ready', why: 'busy' });
       // Ruling #45: one look first. A ferret visibly at work is answered busy NOW, nothing typed, rather than after
       // the delivery's readiness wait gives up on a prompt that will not come until the turn ends.
       const look = await found.value.runner.look?.(found.value.handle, ferret).catch(() => undefined);

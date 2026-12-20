@@ -20,6 +20,7 @@ interface Rig {
 /** A resolver over fakes: `served` is what the daemon answers by url, `kept` what the cache starts with. */
 function rig(init: {
   bundled?: Record<string, string>;
+  versions?: Record<string, string>;
   shipped?: string[];
   served?: Record<string, Uint8Array>;
   kept?: Record<string, Uint8Array>;
@@ -42,6 +43,7 @@ function rig(init: {
     dropped,
     ports: {
       bundled: new Map(Object.entries(init.bundled ?? {})),
+      versions: new Map(Object.entries(init.versions ?? {})),
       shipped: new Set(init.shipped ?? []),
       isSecurityPath: id => (init.securityPath ?? []).includes(id),
       cache,
@@ -57,6 +59,23 @@ function rig(init: {
 const CODE = text('export default {}');
 
 describe('resolveEntry', () => {
+  test('a built-in half with a known compiled manifest version may be fetched; unknown versions get a named update stub', async () => {
+    const hash = await hex(CODE);
+    const url = `/v1/plugins/notes/client/${hash}.js`;
+    const known = rig({ shipped: ['notes'], versions: { notes: '1.0.0' }, served: { [url]: CODE } });
+    expect(
+      await resolveEntry(entry('notes', { origin: 'in-tree', ...withClient('notes', hash) }), known.ports),
+    ).toMatchObject({ kind: 'fetched', from: 'daemon' });
+    const unknown = rig({ shipped: ['notes'], versions: { notes: '1.0.0' }, served: { [url]: CODE } });
+    expect(
+      await resolveEntry(
+        entry('notes', { version: '2.0.0', origin: 'in-tree', ...withClient('notes', hash) }),
+        unknown.ports,
+      ),
+    ).toEqual({ kind: 'update-app', why: 'This app does not know notes 2.0.0. Update the app.' });
+    expect(unknown.fetched).toEqual([]);
+  });
+
   test('1. the signed app holds that exact hash: it runs in the app and nothing is fetched', async () => {
     const hash = await hex(CODE);
     const r = rig({ bundled: { notes: hash }, shipped: ['notes'] });

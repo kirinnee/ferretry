@@ -23,6 +23,8 @@ export type LinkCarrierName = 'direct' | 'relay';
 export interface LinkDial {
   readonly carrier: LinkCarrierName;
   dial(signal?: AbortSignal): Promise<ClientCarrier | undefined>;
+  /** Why the last dial offered nothing, as a sentence for the person; absent when there is nothing more to say. */
+  why?(): string | undefined;
 }
 
 export interface Backoff {
@@ -94,6 +96,14 @@ export class HostLink {
     void this.connect(++this.generation);
   }
 
+  /**
+   * The daemon welcomed the bus on the current link: the next drop walks again after the shortest wait. An opened session
+   * alone is not enough, since a refused hello opens and closes one every time.
+   */
+  welcomed(): void {
+    this.delayMs = 0;
+  }
+
   /** End the link and stop walking. Safe to call at any time, any number of times. */
   stop(): void {
     this.running = false;
@@ -124,22 +134,30 @@ export class HostLink {
       const linked = await this.tryDial(dial, generation);
       if (linked) return;
     }
-    if (this.live(generation)) this.wait('no way to reach the daemon is open right now', generation);
+    if (this.live(generation)) this.wait(this.unreachable(), generation);
+  }
+
+  private unreachable(): string {
+    const reasons = this.options.dials.flatMap(dial => dial.why?.() ?? []);
+    const said = 'no way to reach the daemon is open right now';
+    return reasons.length === 0 ? said : `${said}: ${reasons.join('; ')}`;
   }
 
   /** One carrier: dial, handshake, prove, open. `true` once linked; a failure of any step is "try the next". */
   private async tryDial(dial: LinkDial, generation: number): Promise<boolean> {
-    const attempt: Attempt = { carrier: undefined, controller: new AbortController(), cancel: () => undefined };
     let cancelDeadline: Cancel | undefined;
-    const cancelled = new Promise<undefined>(resolve => {
-      attempt.cancel = end => {
+    const { promise: cancelled, resolve } = Promise.withResolvers<undefined>();
+    const attempt: Attempt = {
+      carrier: undefined,
+      controller: new AbortController(),
+      cancel: end => {
         if (attempt.controller.signal.aborted) return;
         attempt.controller.abort(end);
         cancelDeadline?.();
         attempt.carrier?.close(end.code, end.reason);
         resolve(undefined);
-      };
-    });
+      },
+    };
     this.active = attempt;
     cancelDeadline = this.options.clock.after(milliseconds(LINK_ATTEMPT_DEADLINE_MS), () => attempt.cancel(TIMED_OUT));
     const work = this.openOn(dial, attempt).catch((): undefined => undefined);
@@ -174,7 +192,6 @@ export class HostLink {
   private linked(opened: Opened, carrier: LinkCarrierName, generation: number): boolean {
     const transport = new FramedTransport<unknown>(opened.link, LINK_MAX_FRAME_BYTES);
     this.closeLink = () => opened.client.close(SESSION_CLOSE_CODES.protocolError, 'the host stopped its link');
-    this.delayMs = 0;
     this.set({ state: 'linked', carrier });
     transport.onClosed(closed => {
       if (!this.live(generation)) return;

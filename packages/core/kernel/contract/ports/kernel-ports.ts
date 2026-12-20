@@ -12,6 +12,7 @@ import type { EventsPort } from './events.ts';
 import type { FetchPort } from './fetch.ts';
 import type { FileEventsPort } from './file-events.ts';
 import type { HostFactsPort } from './host-facts.ts';
+import type { HostedPort } from './hosted.ts';
 import type { IdentityPort } from './identity.ts';
 import type { IdsPort } from './ids.ts';
 import type { JobsPort } from './jobs.ts';
@@ -72,6 +73,8 @@ export interface KernelPorts {
   readonly identity: IdentityPort;
   /** Read-only facts about where things are on this machine (daemon halves only; never on the app or CLI contexts). */
   readonly paths: PathsPort;
+  /** The hosted process this plugin owns (the Tail host), read-only: its bus peer and its state. Nothing starts or stops it from here. */
+  readonly hosted: HostedPort;
   /** Read-only facts about this machine from `/proc` and `/sys`; only for a manifest with `permissions.hostFacts`. */
   readonly hostFacts: HostFactsPort;
   /** THIS process's own `/proc/self/io` and `/proc/self/stat` counters and nothing else; only for a manifest with `permissions.selfCounters`. */
@@ -101,7 +104,7 @@ export interface KernelPorts {
   readonly secrets: SecretsPort;
   /**
    * The daemon identity's fixed-label signatures (claim, tunnel, catalog), each refused unless this plugin is the
-   * one allowed it (`sign`/`signTunnel`: Connections; `signCatalog`, `signLinkStoreRequest`: Catalogs). No key export, no raw signing.
+   * one allowed it (`sign`/`signTunnel`: Connections; `signRegistry`, `signLinkStoreRequest`: Registry). No key export, no raw signing.
    */
   readonly signer: IdentitySigner;
   /** The writer over every declared config file: Gate's alone, `undefined` for every other plugin. */
