@@ -12,6 +12,8 @@ import {
   CardMoved,
   CardMoving,
   RoundRoles,
+  WorkDispatch,
+  type TaskRef,
   CardProgressToolInputSchema,
   TaskProgressToolInputSchema,
   type TaskView,
@@ -30,7 +32,10 @@ import { workRoutes } from './routes/work.ts';
 import { findRoutes } from './routes/find.ts';
 import { workPlanRoutes } from './routes/work-plan.ts';
 import { WORK_PLAN_INTERVAL_MS, WORK_PLAN_JOB } from './lib/work/plan-job.ts';
-import { workPlanner } from './work-wiring.ts';
+import { ConversationMessages } from './adapters/messages.ts';
+import { boardTell, workPlanner } from './work-wiring.ts';
+import { dispatchLine } from './lib/work/dispatch.ts';
+import { KickGate } from './lib/work/kick-gate.ts';
 import { boardProjectRoutes } from './routes/lanes.ts';
 import { reraiseBoardError } from './routes/http.ts';
 
@@ -144,21 +149,44 @@ export default implementDaemon(manifest, {
     };
 
     // ── the planner: who would run, and who waits or failed (E5: it starts nothing) ─────────────────────────────
-    const planner = workPlanner({
-      kernel,
-      store: world.store,
-      service,
-      obligations: world.obligations,
-      ferrets: ctx.needs.ferrets,
-      machineId: () => machineIdOf(kernel),
-      config: () => kernel.config.file(defs.config),
-      usage: () => ctx.uses.usage.current(),
-      projects: () => ctx.uses.projects.current(),
-      // Loops (the round runner) contributes the live round ferrets through Board's own hook `board.round-roles`; Board never imports it.
-      roundRoles: () => ctx.hooks.contributions(RoundRoles).map(contribution => contribution.item),
-      zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    const planner = workPlanner(
+      {
+        kernel,
+        store: world.store,
+        service,
+        obligations: world.obligations,
+        ferrets: ctx.needs.ferrets,
+        machineId: () => machineIdOf(kernel),
+        config: () => kernel.config.file(defs.config),
+        usage: () => ctx.uses.usage.current(),
+        projects: () => ctx.uses.projects.current(),
+        // Loops (the round runner) contributes the live round ferrets through Board's own hook `board.round-roles`; Board never imports it.
+        roundRoles: () => ctx.hooks.contributions(RoundRoles).map(contribution => contribution.item),
+        zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      },
+      {
+        ferrets: ctx.needs.ferrets,
+        focus: async (ferret, task) => {
+          await world.focus.setFocus(ferret, { id: task.id } as TaskRef, task.title, { anchor: true });
+        },
+        tell: boardTell(
+          new ConversationMessages(() => ctx.uses.conversation.current(), ctx.needs.ferrets, world.helpers, {
+            warn: message => kernel.log.warn(message),
+          }),
+        ),
+        // Loops (the round runner, the watch timer) contributes the takers of the orders for work no single ferret holds.
+        takers: () => ctx.hooks.contributions(WorkDispatch).map(contribution => contribution.item),
+        bin: 'fy',
+      },
+    );
+    // A burst of board writes and ferret changes is ONE run of the job, a moment later: never one run each, back to back.
+    const gate = new KickGate({
+      kick: () => kernel.jobs.kick(WORK_PLAN_JOB),
+      sleep: async (ms, signal) => await kernel.clock.sleep(milliseconds(ms), signal),
+      onError: error => kernel.log.warn(`the planner kick failed: ${String(error)}`),
     });
-    kickPlanner = () => kernel.jobs.kick(WORK_PLAN_JOB);
+    kernel.lifecycle.onStop(() => gate.stop());
+    kickPlanner = () => gate.request();
 
     // ── jobs: the sweep, the gates' reconcile, the GitHub watch ─────────────────────────────────────────────────
     kernel.jobs.add({
@@ -181,7 +209,8 @@ export default implementDaemon(manifest, {
       id: WORK_PLAN_JOB,
       schedule: { every: milliseconds(WORK_PLAN_INTERVAL_MS) },
       run: async () => {
-        await planner.tick();
+        const line = dispatchLine((await planner.tick()).dispatch);
+        if (line !== undefined) kernel.log.info(line);
       },
     });
     kernel.jobs.add({

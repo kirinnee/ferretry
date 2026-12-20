@@ -11,16 +11,27 @@ const report = (over: Partial<WorkPlanReport> = {}): WorkPlanReport => ({
   refused: [],
   kept: [],
   closed: [],
+  dispatchMode: 'off',
   ...over,
 });
 
+/** The lines after the dispatch line (every report starts with it). */
+const body = (value: WorkPlanReport): readonly string[] => planLines(value).slice(1);
+
 describe('fy board plan', () => {
+  test('says whether dispatch is on or off, first, and what the plan is while it is off', () => {
+    expect(planLines(report())[0]).toContain('dispatch: off');
+    expect(planLines(report())[0]).toContain('work.dispatch: on');
+    expect(planLines(report())[0]).toContain('what the scheduler would do');
+    expect(planLines(report({ dispatchMode: 'on' }))[0]).toBe('dispatch: on');
+  });
+
   test('says there is nothing to do when the plan is empty', () => {
-    expect(planLines(report())).toEqual(['nothing to start, nothing waiting']);
+    expect(body(report())).toEqual(['nothing to start, nothing waiting']);
   });
 
   test('names what would start, what would pause, what waits and what failed, as references', () => {
-    const lines = planLines(
+    const lines = body(
       report({
         plan: {
           assign: [{ card: 'F1', to: 'helper' }],
@@ -40,7 +51,7 @@ describe('fy board plan', () => {
 
   test('prints a line for every list the report carries: what the next tick fails, stalls, resumes and refuses', () => {
     expect(
-      planLines(
+      body(
         report({
           failed: ['F1'],
           stalled: ['F2'],
@@ -57,33 +68,31 @@ describe('fy board plan', () => {
   });
 
   test('a kept stall is said and the plan is not called empty', () => {
-    expect(planLines(report({ kept: ['F7'] }))).toEqual(['&F7 stays stalled: spend unknown']);
+    expect(body(report({ kept: ['F7'] }))).toEqual(['&F7 stays stalled: spend unknown']);
   });
 
   test('says when today’s spend is unknown, and which stalled tasks stay stalled because of it', () => {
-    expect(planLines(report({ spendUnread: true, kept: ['F7'] }))).toEqual([
+    expect(body(report({ spendUnread: true, kept: ['F7'] }))).toEqual([
       "spend unknown: today's spend could not be read, so the plan has no spend limit applied",
       '&F7 stays stalled: spend unknown',
     ]);
   });
 
   test('names a project that was left alone, and why', () => {
-    expect(planLines(report({ closed: [{ project: 'P', why: 'its lanes could not be read (damaged)' }] }))).toEqual([
+    expect(body(report({ closed: [{ project: 'P', why: 'its lanes could not be read (damaged)' }] }))).toEqual([
       'project P was left alone: its lanes could not be read (damaged)',
       'nothing to start, nothing waiting',
     ]);
   });
 
   test('says why there is no plan', () => {
-    expect(planLines(report({ plan: null, problem: 'duplicate task id F1' }))).toEqual([
-      'no plan: duplicate task id F1',
-    ]);
-    expect(planLines(report({ plan: null }))).toEqual(['no plan: the board could not be read']);
+    expect(body(report({ plan: null, problem: 'duplicate task id F1' }))).toEqual(['no plan: duplicate task id F1']);
+    expect(body(report({ plan: null }))).toEqual(['no plan: the board could not be read']);
   });
 
   test('every list is printed whether or not the capacity plan exists: the problem is said beside them (r12 5)', () => {
     expect(
-      planLines(
+      body(
         report({
           plan: null,
           problem: 'round roles unknown, so nothing was planned: loops is busy',
@@ -109,7 +118,7 @@ describe('fy board plan', () => {
   });
 
   test('a problem that came beside a plan (a sweep that could not read) is said too, and the plan is not called empty by it', () => {
-    expect(planLines(report({ problem: 'the deadlines could not be read: rows unavailable' }))).toEqual([
+    expect(body(report({ problem: 'the deadlines could not be read: rows unavailable' }))).toEqual([
       'problem: the deadlines could not be read: rows unavailable',
       'nothing to start, nothing waiting',
     ]);
@@ -126,7 +135,7 @@ describe('fy board plan', () => {
     const out: string[] = [];
     const output = { success: (m: string) => out.push(m), diagnostic: (m: string) => out.push(`! ${m}`) };
     await boardPlan(client as never, output, { json: false });
-    expect(out).toEqual(['would start &F1 with a lead']);
+    expect(out.slice(1)).toEqual(['would start &F1 with a lead']);
     out.length = 0;
     await boardPlan(client as never, output, { json: true });
     expect(JSON.parse(out[0] ?? '')).toMatchObject({ plan: { assign: [{ card: 'F1', to: 'lead' }] } });

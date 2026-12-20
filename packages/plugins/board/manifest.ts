@@ -40,6 +40,7 @@ import {
   CardMoved,
   CardMoving,
   RoundRoles,
+  WorkDispatch,
   cap,
   formerPath,
   GithubFileSchema,
@@ -968,8 +969,9 @@ export default definePlugin({
       // What a launch's compaction texts say of a ferret's task: Board's words, added while Board is on (`compaction` part).
       { hook: LaunchParts },
     ],
-    // The live ferrets of a task's rounds, for the planner's capacity: Board DECLARES the source and Loops contributes it.
-    offers: [{ hook: CardMoving, timeoutMs: 200 }, { hook: RoundRoles }],
+    // The live ferrets of a task's rounds, for the planner's capacity, and the takers of the scheduler's orders for work no single
+    // ferret holds (a make task's rounds, a watch's timer): Board DECLARES both and Loops contributes them.
+    offers: [{ hook: CardMoving, timeoutMs: 200 }, { hook: RoundRoles }, { hook: WorkDispatch }],
   },
 
   // A lead reads the whole rule; a helper (a sub-ferret) reads only its task lines. Both are Board's words, so with
