@@ -91,7 +91,7 @@ test('cold daemon recovery attaches a live launch but refuses its stopped record
   server.addThread(threadId);
   try {
     box.channel('protocol');
-    const spec = box.spec();
+    const spec = { ...box.spec(), runtime: 'runtime' };
     await box.build().resume(spec, box.runner, {} as RunSpec['env'], threadId);
     box.files.set(
       `${spec.home}/sessions/2026/10/20/rollout-native.jsonl`,
@@ -130,7 +130,7 @@ test.each(['stop', 'credential'] as const)(
     try {
       box.channel('protocol');
       const harness = box.build() as CodexHarness;
-      const spec = box.spec();
+      const spec = { ...box.spec(), runtime: 'runtime' };
       const started = await harness.resume(spec, box.runner, {} as RunSpec['env'], threadId);
       expect(started.ok).toBe(true);
       box.files.set(
@@ -187,7 +187,7 @@ test.each(['stop', 'credential'] as const)(
     try {
       box.channel('protocol');
       const harness = box.build() as CodexHarness;
-      const spec = box.spec();
+      const spec = { ...box.spec(), runtime: 'runtime' };
       await harness.resume(spec, box.runner, {} as RunSpec['env'], threadId);
       box.files.set(
         `${spec.home}/sessions/2026/10/20/rollout-native.jsonl`,
