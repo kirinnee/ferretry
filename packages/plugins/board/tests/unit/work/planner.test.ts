@@ -202,11 +202,39 @@ describe('one capacity rule keyed by the active runs (the helper, the builder or
     expect(none.plan?.assign).toEqual([{ card: 'F1', to: 'helper' }]);
   });
 
+  test('with dispatch OFF the plan is a plain reading as before dispatch existed: no taker is asked, nothing is reserved, an unheld make is assigned, an emergency names its victim', async () => {
+    const seen: string[][] = [];
+    const base = {
+      startFerrets: async (tasks: readonly string[]) => (seen.push([...tasks]), new Map<string, number>([['F12', 3]])),
+    };
+    const off = rig(
+      [
+        named('F12', { kind: 'make', priority: 'low' }, { assignee: 'h-1' }),
+        named('F13', { kind: 'make' }),
+        named('F14', { kind: 'find-out', emergency: true }),
+      ],
+      { dispatch: 'off', capacity: { defaultProject: { maxRunning: 3 } } },
+      { ...base, dispatching: true },
+    );
+    off.set.live.add('h-1');
+    const report = await off.planner.preview();
+    expect(seen).toEqual([]);
+    expect(report.dispatchMode).toBe('off');
+    expect(report.plan?.assign.map(each => each.card)).toEqual(['F14', 'F13']);
+    expect(report.plan?.stalled).toEqual([]);
+    // with no dispatcher wired at all the mode is off even when the file says on
+    const bare = rig([named('F1')], { dispatch: 'on' });
+    expect((await bare.planner.preview()).dispatchMode).toBe('off');
+    const wired = rig([named('F1')], {}, { dispatching: true });
+    expect((await wired.planner.preview()).dispatchMode).toBe('on');
+  });
+
   test('a source that cannot answer leaves capacity unknown: nothing is planned on a guess of one ferret', async () => {
     const r = rig(
       [named('F1', { kind: 'make' })],
       {},
       {
+        dispatching: true,
         startFerrets: async () => {
           throw new Error('the runs store is down');
         },

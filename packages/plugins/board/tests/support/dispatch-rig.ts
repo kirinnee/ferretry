@@ -56,6 +56,8 @@ export interface DispatchRig {
     told: () => void;
     focus: () => void;
     liveFails: boolean;
+    /** The switch `work.dispatch`: on unless a test turns it off. */
+    enabled: boolean;
     write: (() => void) | undefined;
   };
 }
@@ -92,12 +94,14 @@ export const dispatchRig = (tasks: readonly Task[], over: Partial<DispatchPorts>
       told: () => undefined,
       focus: () => undefined,
       liveFails: false,
+      enabled: true,
       write: undefined,
     },
     dispatcher: undefined as never,
   };
   const ports: DispatchPorts = {
     now: () => LATER,
+    enabled: () => rig.set.enabled,
     task: async id => map.get(id),
     live: async () => {
       if (rig.set.liveFails) throw new Error('the roster is down');

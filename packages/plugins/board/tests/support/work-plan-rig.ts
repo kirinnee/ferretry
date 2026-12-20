@@ -49,7 +49,8 @@ export const rig = (
   const writes: string[] = [];
   const guards: WriteGuard[] = [];
   const set = {
-    work: WorkConfigSchema.parse(work),
+    // a planner a dispatcher acts through is tested with the switch on, unless the test sets it
+    work: WorkConfigSchema.parse(over.dispatching === true ? { dispatch: 'on', ...(work as object) } : work),
     live: new Set<string>(),
     roles: new Map<string, number>(),
     spend: (): Promise<never> | undefined => undefined,

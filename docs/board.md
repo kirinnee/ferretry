@@ -1742,7 +1742,7 @@ Owner decision (17 Dec): **each task merges into the branch its spec names under
 ## The scheduler: who would run, who waits (Work wiring E5)
 
 The board looks at its Work tasks every 30 seconds, and at once on any board write or ferret start or stop, and asks the
-scheduler who could run. **This build starts nothing.** The plan is written down and shown (`fy board plan`,
+scheduler who could run. **Dispatch is OFF by default** (`work.dispatch: off`, see [Dispatch](#dispatch-the-board-acts-on-its-plan-work-wiring-e6)): the tick plans, reports and sweeps and starts nothing. The plan is written down and shown (`fy board plan`,
 `GET /v1/board/work/plan`), so it can be watched on a real board before a ferret is ever started from it (that is the next Work
 piece). Two things ARE written onto the tasks, both only by this job:
 
@@ -1823,6 +1823,7 @@ work:
     projects:
       <board project id>: { maxRunning: 4, usdPerDay: 10 }
   minCostUsd: 0.5 # what a task is expected to cost, read only where a limit is set
+  dispatch: off # off (the default) | on: whether the planning tick starts, stops and orders ferrets from its plan
 ```
 
 **One bound on every money figure.** A spend limit and `minCostUsd` may be at most `MAX_USD_FIGURE` (1,000,000,000 USD; defined once in
@@ -1860,13 +1861,22 @@ and the sum stays within the one money bound. Still declared: sessions Usage cou
 second owner of "the owner's day" that is not yet reconciled (the day is read in the host's zone).
 
 **Who may loosen it** (docs/config-files.md): setting or lowering a limit, or lowering a cap, is a tightening and applies at once.
-Raising a cap, raising or removing a spend limit, or lowering `minCostUsd` is a loosening and is held until the owner confirms it; the tighter value
-stays in force meanwhile.
+Raising a cap, raising or removing a spend limit, lowering `minCostUsd`, or **turning `dispatch` on** is a loosening and is held until the owner confirms it; the tighter
+value stays in force meanwhile (so `dispatch: off` stays in force until the owner says yes). Turning dispatch off applies at once.
 
 ## Dispatch: the board acts on its plan (Work wiring E6)
 
-The planning tick PLANS, and then a tick (never a preview) ACTS on the plan (`daemon/lib/work/dispatch.ts`). It is the one place the
-scheduler starts ferrets, so every start is bounded:
+The planning tick PLANS, and then a tick (never a preview) ACTS on the plan (`daemon/lib/work/dispatch.ts`) **only while `work.dispatch` is `on`**. It is the
+one place the scheduler starts ferrets, so every start is bounded:
+
+- **THE SWITCH: `work.dispatch: off | on` in `config/board.yaml`, OFF by default** (breaker #4: eight review rounds each found new edge cases in LIVE dispatch, so
+  it ships dark and is hardened behind the switch). **Off:** the plan job plans, reports and runs the deadline sweep exactly as it did before dispatch
+  existed (a plain reading: nothing asks the takers, nothing is reserved for a run, an unheld make task is assigned in the plan, an emergency names
+  its victim), and the dispatcher starts, stops, orders and resumes NOTHING, whatever the plan says; each tick logs one line, `dispatch off`, and
+  its report says `held: dispatch off`. **On:** everything below. Turning it on starts ferrets and spends money, so it is a **loosening: held for the
+  owner's confirmation** like a higher cap (docs/config-files.md), and `off` stays in force meanwhile; turning it off applies at once. The switch is read
+  afresh every tick. `fy board plan` and `GET /v1/board/work/plan` say `dispatch: off|on` (`dispatchMode`) first, and show what the scheduler
+  would do either way.
 
 - **A start is only ever the plan's** (`plan.assign`), from a plan the board was read for. **Nothing starts** when the plan has a `problem`
   (the board or the roster could not be read), when `spendUnread` is set (a start costs money and the figure is unknown), for a task in `kept`
@@ -1938,6 +1948,24 @@ scheduler starts ferrets, so every start is bounded:
 - **A pass starts at most 8**; the rest wait for the next plan.
 - **Kicks are debounced.** A board write, a ferret start and a ferret change each ask for a run; a burst is ONE run, two seconds after the
   first (`kick-gate.ts`), so the job never reads the open board twice back to back. The 30-second beat still runs when nobody asks.
+
+### Must fix before dispatch defaults on (E6h)
+
+The review of round 8 (GPT, at 110d15900f) found four more edge cases in LIVE dispatch. None blocks while dispatch is OFF (nothing starts, stops or orders), so they are
+listed here, not fixed in E6; they are the inputs of **E6h** (the hardening that turns the default on, built with the wave starter W1, by the same author). Each has a
+named probe in the review (`reviews/3752-r8-gpt.md`):
+
+1. **Closed-round reviewers still count against the reservation (r8 2).** Live reviewers of a CLOSED round are subtracted from the run's weight as if they filled the
+   next round's places, so another task starts and the next round's roles then make more workers than the cap. Count earlier live roles toward occupancy and
+   deduct only the roles that fill the active round's reservation (Loops supplies the run and seat facts, or enforces the shared cap at role admission).
+2. **Ended helpers of make and watch tasks never reach holder recovery (r8 3).** A make or watch task whose stored assignee is not live reads as "unheld" and waits on
+   its lead, so a completed helper is never handed back and a crashed one is never replaced. The wait must apply only to genuinely unassigned ordered tasks.
+3. **Assignments that cannot start can still starve eligible work (r8 4).** A task the dispatcher refuses (no topic lead, no folder) or whose start Ferrets refuses with
+   a terminal `start_failed` reservation keeps getting the only assignment while startable work waits. Keep ineligible work visible without taking a place, let the same
+   tick consider the next eligible task, and reconcile or retire a terminal start key.
+4. **A transient stop failure drops the stop for ever (r8 5).** A deadline-failed task's stop that throws once is not retried on later ticks (and a daemon exit between
+   the failed write and the dispatch loses it). Persist the stop intent with the failure, or reconcile failed work that still needs stopping on later ticks, re-checking
+   the holder and its lineage so a retry never stops a lead.
 
 Declared gaps: a task handed back after the crash cap ("failed 4 times") that the lead moves back to `work` WITHOUT assigning a helper is parked again at once (the lead is told once per start count: assign a helper instead); an unheld make or watch task with no taker that can start it (the lead's round plan, E11) is refused in words on every tick
 until E11 lands; a failed task whose ferret could not be stopped is not retried (it still holds its slot, and the next sweep does not list it);
@@ -2155,7 +2183,7 @@ Every `fy task` verb takes `--session <id>` (act as that session instead of the 
 | `fy task skip "<why>"`                            | record that this work needs no task                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `fy task block` / `unblock`                       | mark or clear a block; `--kind`, `--on`, `--freed-by`, `--nudge` (Work block kinds)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `fy task depend` / `undepend`                     | add or remove a dependency; `--until <kind>`, `--freed-by`, `--override <why>` (owner)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
-| `fy board plan`                                   | what the scheduler would start or leave waiting now; reads only, `--json` ([The scheduler](#the-scheduler-who-would-run-who-waits-work-wiring-e5))                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| `fy board plan`                                   | what the scheduler would start or leave waiting now, and whether dispatch is on or off; reads only, `--json` ([The scheduler](#the-scheduler-who-would-run-who-waits-work-wiring-e5))                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | `fy task merge-gate <pr-url>`                     | whether a PR may merge as far as the queue goes: exit 0 free, 1 a task it ships waits on another, 2 cannot tell ([Clashing claims](#clashing-claims-queue-the-later-task))                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `fy task drop --reason`                           | drop a task                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | `fy task reopen <id> --to <lane> --ask "<words>"` | reopen a finished task with the owner's new ask                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |

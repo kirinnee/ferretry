@@ -524,6 +524,36 @@ test('a focus that cannot be set is warned of: the start still stands', async ()
   expect(r.warnings.join('\n')).toContain('focus store down');
 });
 
+test('dispatch OFF starts, stops, orders and resumes NOTHING whatever the plan says, and reads the switch afresh each pass', async () => {
+  const r = dispatchRig([
+    named('F1'),
+    running('F2', 'helper-2', { stage: 'failed' }),
+    named('F3', { kind: 'make', stage: 'failed' }),
+  ]);
+  r.live.add('helper-2');
+  r.set.takers = [{ dispatch: async order => (r.orders.push(order), { taken: true as const }) }];
+  r.set.enabled = false;
+  const off = await r.dispatcher.run(readable({ plan: assign('F1') }), ['F2', 'F3']);
+  expect(off).toEqual({
+    held: 'dispatch off',
+    started: [],
+    resumed: [],
+    ordered: [],
+    stopped: [],
+    handedBack: [],
+    refused: [],
+    freed: false,
+  });
+  expect([r.calls, r.stops, r.orders, r.told, r.focused]).toEqual([[], [], [], [], []]);
+  expect(dispatchLine(off)).toBe('dispatch off');
+  // switched on, the same plan and the same failures are acted on
+  r.set.enabled = true;
+  const on = await r.dispatcher.run(readable({ plan: assign('F1') }), ['F2', 'F3']);
+  expect(on.started).toHaveLength(1);
+  expect(on.stopped).toEqual([{ task: 'F2', ferret: 'helper-2' }]);
+  expect(r.orders).toHaveLength(1);
+});
+
 test('the log line says what a pass did, and nothing when it did none of it', async () => {
   expect(dispatchLine(undefined)).toBeUndefined();
   const r = dispatchRig([named('F1')]);

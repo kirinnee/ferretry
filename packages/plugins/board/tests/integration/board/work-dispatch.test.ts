@@ -369,4 +369,31 @@ describe('the planning tick that acts, on board.sqlite', () => {
     );
     should(ferrets.live.has('owner-lead')).equal(true);
   });
+
+  it('should do nothing but plan, report and sweep while dispatch is OFF: no ferret started, stopped or ordered, the overdue task still fails', async () => {
+    // Arrange: a ready task, an overdue task held by a live helper, a failed-make with a taker that would take an order
+    const ferrets = roster(['lead', 'h-9']);
+    const w = await world(
+      [top(), child('F2', { deadline: NOW }, { assignee: 'h-9' }), child('F3'), child('F4', { kind: 'make' })],
+      { dispatch: 'off', capacity: { defaultProject: { maxRunning: 3 }, machine: { maxRunning: 12 } } },
+      ferrets,
+    );
+    w.takers.push({ dispatch: async () => ({ taken: true as const }), startFerrets: async () => 3 });
+
+    // Act
+    const ticks = [await w.planner.tick(), await w.planner.tick()];
+
+    // Assert: the sweep failed F2 as it always does; nothing else acted
+    should(ticks[0]?.failed).deepEqual(['F2']);
+    should((await stored(w.rig, 'F2'))?.work?.stage).equal('failed');
+    for (const out of ticks) {
+      should(out.dispatch?.held).equal('dispatch off');
+      should(out.dispatchMode).equal('off');
+    }
+    should(ferrets.calls.starts).deepEqual([]);
+    should(ferrets.calls.stops).deepEqual([]);
+    should([...ferrets.live].sort()).deepEqual(['h-9', 'lead']);
+    // the plan still says what WOULD start (a plain reading, as before dispatch existed)
+    should(ticks[1]?.plan?.assign.map(each => each.card)).containEql('F3');
+  });
 });

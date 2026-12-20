@@ -191,6 +191,7 @@ export const workPlanner = (needs: WorkPlannerNeeds, dispatch?: WorkDispatchNeed
     changed: shared.changed,
     diagnostics,
     bin: dispatch.bin,
+    enabled: () => (needs.config()?.work ?? DEFAULT_WORK_CONFIG).dispatch === 'on',
   });
   return new WorkPlanJob(deadlines, planner, dispatcher);
 };

@@ -76,6 +76,8 @@ export interface Dispatchable {
 
 export interface DispatchPorts {
   readonly now: () => string;
+  /** Whether dispatch is switched on (`work.dispatch` in board.yaml), read afresh each tick. Off: nothing is started, stopped or ordered. */
+  readonly enabled: () => boolean;
   /** One task, read afresh (a point read: its spec text included). */
   readonly task: (id: TaskId) => Promise<Task | undefined>;
   /** The ferrets that are not stopped. */
@@ -135,11 +137,16 @@ export interface DispatchReport {
 
 const wordsOf = (error: unknown): string => String(error instanceof Error ? error.message : error);
 
-/** One line for the daemon's log when a pass started, resumed or stopped anything (`undefined` when it did none of them). */
+/** What a tick says when the switch is off (the one line it logs, and the report's `held`). */
+export const DISPATCH_OFF = 'dispatch off';
+
+/** One line for the daemon's log: `dispatch off` while the switch is off, else what a pass started, resumed or stopped (`undefined` when it did none of them). */
 export const dispatchLine = (report: DispatchReport | undefined): string | undefined =>
-  report === undefined || report.started.length + report.resumed.length + report.stopped.length === 0
-    ? undefined
-    : `the work dispatch: started ${String(report.started.length)}, resumed ${String(report.resumed.length)}, stopped ${String(report.stopped.length)}`;
+  report?.held === DISPATCH_OFF
+    ? DISPATCH_OFF
+    : report === undefined || report.started.length + report.resumed.length + report.stopped.length === 0
+      ? undefined
+      : `the work dispatch: started ${String(report.started.length)}, resumed ${String(report.resumed.length)}, stopped ${String(report.stopped.length)}`;
 
 /** The one place a pass collects what it did. */
 class Tally {
@@ -190,6 +197,11 @@ export class WorkDispatcher {
    */
   async run(report: Dispatchable, failed: readonly TaskId[]): Promise<DispatchReport> {
     const tally = new Tally();
+    if (!this.ports.enabled()) {
+      // The switch is off: the plan and the deadline sweep ran as they always did, and nothing here acts on either.
+      tally.held = DISPATCH_OFF;
+      return tally.report();
+    }
     try {
       const live = await this.ports.live();
       for (const id of new Set(failed)) await this.stopFailed(id, live, tally);

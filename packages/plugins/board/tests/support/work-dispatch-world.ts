@@ -101,7 +101,7 @@ export const world = async (tasks: readonly Task[], config: unknown = {}, ferret
     obligations: { openAll: async () => new Map() },
     ferrets: ferrets.ferrets as never,
     machineId: () => MACHINE,
-    config: (): BoardConfig => BoardConfigSchema.parse({ work: config }),
+    config: (): BoardConfig => BoardConfigSchema.parse({ work: { dispatch: 'on', ...(config as object) } }),
     usage: () => undefined,
     projects: () => ({ find: async () => ({ path: '/work/p' }) }) as never,
     roundRoles: () => sources,

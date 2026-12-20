@@ -66,7 +66,7 @@ export interface PlannerPorts {
    */
   readonly startFerrets?: (tasks: readonly TaskId[]) => Promise<ReadonlyMap<TaskId, number>>;
   /**
-   * Whether a dispatcher ACTS on the plan this planner makes. Then the plan is made for what the dispatcher can do: it pauses nothing
+   * Whether a dispatcher is WIRED to act on the plan this planner makes (it acts only while `work.dispatch` is on). Then the plan is made for what the dispatcher can do: it pauses nothing
    * (emergency preemption is the follow-up E6p) and a make or watch task nobody holds waits (its rounds are the lead's own until the
    * wave starter), so no start counts on a place that never frees and no task holds a place nothing will use. Absent: the plan is a
    * plain reading.
@@ -110,6 +110,8 @@ export interface WorkPlanReport {
   readonly refused: readonly PlanRefusal[];
   /** Projects this pass left alone (nothing started, stalled or resumed there) and why: one project never stops the others. */
   readonly closed: readonly { readonly project: string; readonly why: string }[];
+  /** Whether a dispatcher acts on this plan: `work.dispatch` is on AND one is wired. */
+  readonly dispatchMode: 'off' | 'on';
 }
 
 const EMPTY: Pick<WorkPlanReport, 'stalled' | 'resumed' | 'refused' | 'kept'> = {
@@ -246,6 +248,14 @@ interface Pass {
 export class WorkPlanner {
   constructor(private readonly ports: PlannerPorts) {}
 
+  /**
+   * Whether the plan is made FOR a dispatcher: one is wired AND `work.dispatch` is on. Off, the plan is a plain reading exactly as it was
+   * before dispatch existed: nothing asks the takers, nothing is reserved for a run, nothing waits on a lead, an emergency names its victim.
+   */
+  private dispatchMode(): 'off' | 'on' {
+    return this.ports.dispatching === true && this.ports.work().dispatch === 'on' ? 'on' : 'off';
+  }
+
   /** The effects of a tick: this planner's own write and wake-up. */
   get live(): Effects {
     return liveEffects(this.ports);
@@ -260,7 +270,8 @@ export class WorkPlanner {
     const at = this.ports.now();
     const wrote: Wrote = { stalled: new Set(), resumed: new Set() };
     let computed = await this.compute(at, effects);
-    if ('problem' in computed) return { at, plan: null, problem: computed.problem, closed: [], ...EMPTY };
+    if ('problem' in computed)
+      return { at, plan: null, problem: computed.problem, closed: [], dispatchMode: this.dispatchMode(), ...EMPTY };
     let pass = await this.pass(computed, wrote, effects);
     let problem: string | undefined;
     for (let again = 1; pass.moved && again < REPLANS; again += 1) {
@@ -283,6 +294,7 @@ export class WorkPlanner {
       resumed: [...wrote.resumed],
       refused: pass.refused,
       closed: closedList(computed.closed),
+      dispatchMode: this.dispatchMode(),
     };
   }
 
@@ -366,7 +378,8 @@ export class WorkPlanner {
     const targets = workTasks.flatMap(task => targetsOf(task, index).flatMap(id => index.get({ id })?.projectId ?? []));
     const roles = await this.readRoles(live, say);
     if ('problem' in roles) return roles;
-    const weights = await this.readStartFerrets(workTasks, say);
+    const dispatching = this.dispatchMode() === 'on';
+    const weights = dispatching ? await this.readStartFerrets(workTasks, say) : new Map<TaskId, number>();
     if ('problem' in weights) return weights;
     const [lanes, asks] = await Promise.all([
       this.readLanes([...new Set([...projects, ...targets])]),
@@ -381,7 +394,7 @@ export class WorkPlanner {
       laneSets: lanes.sets,
       holdings,
       startFerrets: weights,
-      ...(this.ports.dispatching === true ? { dispatching: true } : {}),
+      ...(dispatching ? { dispatching: true } : {}),
       keep: mustStayStalled(workTasks, held, work, spent.unread),
       asks,
       work,

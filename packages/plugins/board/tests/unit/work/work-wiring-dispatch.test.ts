@@ -40,7 +40,7 @@ const world = (
     obligations: { openAll: async () => new Map() },
     ferrets: { list: async () => [] },
     machineId: () => MACHINE,
-    config: () => BoardConfigSchema.parse({ work: extra.config ?? {} }),
+    config: () => BoardConfigSchema.parse({ work: { dispatch: 'on', ...(extra.config as object | undefined) } }),
     usage: () => undefined,
     projects: extra.projects ?? (() => ({ find: async () => ({ path: '/work/p' }) }) as never),
     roundRoles: () => extra.roles ?? [],
@@ -89,6 +89,30 @@ test('a helper that finished with its own signal done is read from Ferrets: the 
   expect(out.dispatch?.handedBack).toEqual([{ task: 'F2', why: 'finished' }]);
   expect(r.said.starts).toEqual([]);
   expect(r.said.told[0]?.[0]).toBe('lead');
+});
+
+test('the wired switch: OFF (the default, and an absent file) starts nothing and still runs the sweep; ON starts', async () => {
+  const sweep = [
+    named('F1', { kind: 'make', stage: 'spec', topic: TOPIC }),
+    named('F2', { deadline: '2026-10-30T10:00:00.000Z' }, { parent: { id: 'F1' } as never }),
+    named('F3', {}, { parent: { id: 'F1' } as never }),
+  ];
+  for (const config of [{ dispatch: 'off' }, undefined]) {
+    const r = world(sweep, { config: config ?? {} });
+    if (config === undefined) r.needs.config = () => undefined;
+    // the dispatcher is built from the same needs: rebuild it with the changed config
+    const job = workPlanner({ ...r.needs, ferrets: r.dispatch.ferrets }, r.dispatch);
+    const out = await job.tick();
+    expect(out.failed).toEqual(['F2']);
+    expect(out.dispatch?.held).toBe('dispatch off');
+    expect(out.dispatchMode).toBe('off');
+    expect(r.said.starts).toEqual([]);
+    expect(r.said.stops).toEqual([]);
+  }
+  const on = world(sweep, { config: { dispatch: 'on' } });
+  const started = await on.job.tick();
+  expect(started.dispatchMode).toBe('on');
+  expect(started.dispatch?.started).toEqual([{ task: 'F3', ferret: 'h-1' }]);
 });
 
 test('a preview starts nothing', async () => {

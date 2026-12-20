@@ -38,6 +38,7 @@
  *   is counted, but is never chosen as the victim.
  */
 import { epochMs, type Instant } from '@ferretry/std';
+import type { StalledCode } from '../../../contract/work-plan.ts';
 import { openBlocks } from './blocks.ts';
 import { isFinished } from './finished.ts';
 import { transitiveDependents, waitedOnBy } from './graph.ts';
@@ -49,7 +50,6 @@ export interface Assignment {
   readonly to: 'helper' | 'lead';
 }
 /** Why a card waits, as a code a caller can switch on (the sentence in `why` is for people, never matched). */
-type StalledCode = 'capacity' | 'spend' | 'no-capacity' | 'lead';
 export interface Stalled {
   readonly card: CardId;
   readonly code: StalledCode;
