@@ -1,6 +1,8 @@
 import { afterEach, expect, test } from 'bun:test';
 import {
   mkdir,
+  lstat,
+  chmod,
   mkdtemp,
   readdir,
   readFile,
@@ -126,6 +128,8 @@ test('clean tracked, untracked, ignored and linked paths retain their bytes and 
   expect(await readlink(`${f.folder}/.fy-trash/${batch}/alias`)).toBe(`${f.parent}/outside`);
   expect(await readFile(`${f.parent}/outside`, 'utf8')).toBe('outside');
   expect(await readFile(`${f.folder}/.fy-trash/.gitignore`, 'utf8')).toBe('*\n');
+  expect((await lstat(`${f.folder}/.fy-trash`)).mode & 0o7777).toBe(0o700);
+  expect((await lstat(`${f.folder}/.fy-trash/${batch}`)).mode & 0o7777).toBe(0o700);
 });
 for (const change of ['worktree', 'index'])
   test(`a tracked file with ${change} refuses`, async () => {
@@ -178,7 +182,7 @@ for (const variant of ['link', 'file', 'ignore', 'linked-ignore', 'batch'])
     if (variant === 'link') await symlink(f.source, `${f.folder}/.fy-trash`);
     else if (variant === 'file') await writeFile(`${f.folder}/.fy-trash`, 'keep');
     else {
-      await mkdir(`${f.folder}/.fy-trash`);
+      await mkdir(`${f.folder}/.fy-trash`, { mode: 0o700 });
       if (variant === 'ignore') await writeFile(`${f.folder}/.fy-trash/.gitignore`, 'not ours');
       if (variant === 'linked-ignore') await symlink(`${f.folder}/clean`, `${f.folder}/.fy-trash/.gitignore`);
       if (variant === 'batch') await mkdir(`${f.folder}/.fy-trash/${batch}`);
@@ -196,7 +200,7 @@ for (const variant of ['link', 'file', 'ignore', 'linked-ignore', 'batch'])
   });
 test('collection clears only old command batches, without following links or deleting fresh names', async () => {
   const f = await fresh();
-  await mkdir(`${f.folder}/.fy-trash/${batch}/nested`, { recursive: true });
+  await mkdir(`${f.folder}/.fy-trash/${batch}/nested`, { recursive: true, mode: 0o700 });
   await writeFile(`${f.folder}/.fy-trash/${batch}/nested/a`, 'old');
   await symlink(`${f.folder}/clean`, `${f.folder}/.fy-trash/${batch}/alias`);
   await mkdir(`${f.folder}/.fy-trash/unknown`);
@@ -345,7 +349,7 @@ test('a mount, special entry, vanished identity or unreadable folder refuses', a
 test('wide non-ignored selections refuse plainly but collection has no entry limit', async () => {
   const f = await fresh();
   await mkdir(`${f.folder}/tree`);
-  await mkdir(`${f.folder}/.fy-trash`);
+  await mkdir(`${f.folder}/.fy-trash`, { mode: 0o700 });
   const stat = (await f.root.lstat(`${f.folder}/clean` as FencedPath))!;
   const root = {
     ...f.root,
@@ -362,7 +366,7 @@ test('wide non-ignored selections refuse plainly but collection has no entry lim
 });
 test('a changed old batch is skipped at the deletion guard without failing the command', async () => {
   const f = await fresh();
-  await mkdir(`${f.folder}/.fy-trash/${batch}`, { recursive: true });
+  await mkdir(`${f.folder}/.fy-trash/${batch}`, { recursive: true, mode: 0o700 });
   await writeFile(`${f.folder}/.fy-trash/${batch}/a`, 'keep');
   let deleting = false;
   const root: RootHandle = {
@@ -398,7 +402,7 @@ test('a whole ignored folder with 20,000 files is moved without walking it; old 
       ),
     );
   const old = `${made - TRASH_MAX_AGE_MS - 1}-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa`;
-  await mkdir(`${f.folder}/.fy-trash/${old}/.git`, { recursive: true });
+  await mkdir(`${f.folder}/.fy-trash/${old}/.git`, { recursive: true, mode: 0o700 });
   await writeFile(`${f.folder}/.fy-trash/${old}/.git/marker`, 'old retained bytes');
   const root: RootHandle = {
     ...f.root,
@@ -428,7 +432,7 @@ test('one failed expired batch does not block a move or the next expired batch; 
   const f = await fresh();
   const old = `${made - TRASH_MAX_AGE_MS - 1}-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa`;
   const other = `${made - TRASH_MAX_AGE_MS - 2}-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb`;
-  await mkdir(`${f.folder}/.fy-trash/${old}`, { recursive: true });
+  await mkdir(`${f.folder}/.fy-trash/${old}`, { recursive: true, mode: 0o700 });
   await mkdir(`${f.folder}/.fy-trash/${other}`);
   await writeFile(`${f.folder}/.fy-trash/${old}/a`, 'retained');
   let skipped = 0;
@@ -565,4 +569,30 @@ test('the real route gets its work folder only from the session credential and r
   workRoot = { ...f.root, resolve: path => f.root.resolve(path === '' ? 'src' : path) };
   await expect(call({ paths: [`${f.folder}/src/other`] })).rejects.toThrow('whole work folder');
   expect(await readFile(`${f.folder}/src/other`, 'utf8')).toBe('keep');
+});
+
+test('an existing public trash directory is refused without changing its permissions or moving a file', async () => {
+  const f = await fresh();
+  await mkdir(`${f.folder}/.fy-trash`, { mode: 0o755 });
+  await chmod(`${f.folder}/.fy-trash`, 0o755);
+  await expect(withPorts(f, async ports => await trashPaths(ports, ['clean']))).rejects.toThrow('must be private');
+  expect((await lstat(`${f.folder}/.fy-trash`)).mode & 0o7777).toBe(0o755);
+  expect(await readFile(`${f.folder}/clean`, 'utf8')).toBe('committed');
+});
+
+test('a private trash folder whose batch cannot be created gives a plain refusal and leaves the source', async () => {
+  const f = await fresh();
+  await mkdir(`${f.folder}/.fy-trash`, { mode: 0o700 });
+  await expect(
+    withPorts(f, async ports => await trashPaths(ports, ['clean']), {
+      root: {
+        ...f.root,
+        makeDirectory: async (path, options) => {
+          if (path === `${f.folder}/.fy-trash/${batch}`) throw new Error('EACCES private host path');
+          await f.root.makeDirectory(path, options);
+        },
+      },
+    }),
+  ).rejects.toThrow('the private trash batch could not be made; ask your lead');
+  expect(await readFile(`${f.folder}/clean`, 'utf8')).toBe('committed');
 });

@@ -127,6 +127,7 @@ export async function kernelTrash(input: {
       if (found === undefined) return false;
       if (found.kind !== 'directory' || (await root.realPath(at(TRASH_FOLDER))) !== `${folder}/${TRASH_FOLDER}`)
         fail('the trash folder is not a plain folder');
+      if (found.mode !== 0o700) fail('the trash folder must be private (mode 0700); ask your lead');
       return true;
     };
     return {
@@ -169,6 +170,9 @@ export async function kernelTrash(input: {
         }
       },
       prepare: async batch => {
+        // RootHandle.makeDirectory creates new folders with its owner-only 0700 default.
+        // A non-root daemon able to create its batch in an existing 0700 folder is its owner;
+        // another user's folder refuses creation itself. A daemon run as root is not covered.
         if (!(await trashFolder())) await root.makeDirectory(at(TRASH_FOLDER));
         await trashFolder();
         const ignore = at(`${TRASH_FOLDER}/.gitignore`);
@@ -178,7 +182,9 @@ export async function kernelTrash(input: {
           fail('the trash .gitignore is not a plain file');
         if ((await root.readText(ignore, 10)) !== '*\n') fail('the trash .gitignore is not the command’s own');
         if ((await root.lstat(at(`${TRASH_FOLDER}/${batch}`))) !== undefined) fail('this trash batch already exists');
-        await root.makeDirectory(at(`${TRASH_FOLDER}/${batch}`));
+        await root
+          .makeDirectory(at(`${TRASH_FOLDER}/${batch}`))
+          .catch(() => fail('the private trash batch could not be made; ask your lead'));
       },
       move: async (path, batch, proof): Promise<void | 'missing' | 'uncertain'> => {
         const identity = (await root.fileIdentity(at(path))) ?? fail('the source changed');
