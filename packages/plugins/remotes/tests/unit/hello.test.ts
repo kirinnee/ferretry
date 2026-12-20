@@ -1,5 +1,12 @@
 import { describe, expect, test } from 'bun:test';
-import { HELLO_MAX_BYTES, parseHello, REMOTE_CAPABILITIES, REMOTES_PROTOCOL } from '../../contract/index.ts';
+import { PairedDeviceIdSchema } from '@ferretry/plugin-access/contract';
+import {
+  HELLO_MAX_BYTES,
+  isDeviceIdShaped,
+  parseHello,
+  REMOTE_CAPABILITIES,
+  REMOTES_PROTOCOL,
+} from '../../contract/index.ts';
 
 const hello = (over: Record<string, unknown> = {}): string =>
   JSON.stringify({ t: 'hello', protocol: REMOTES_PROTOCOL, name: 'build box', capabilities: ['android'], ...over });
@@ -54,6 +61,35 @@ describe('a worker hello', () => {
   });
 });
 
+describe('a worker hello that names itself with a device id', () => {
+  test('is refused: a worker is the device id its session proved, never a name it says', () => {
+    const parsed = parseHello(hello({ name: 'fy_device_id_AAAAAAAAAAAAAAAAAAAAAA' }));
+    expect(parsed.ok).toBe(false);
+    if (!parsed.ok) expect(parsed.sentence).toContain('device id');
+    expect(parseHello(hello({ name: '  fy_device_id_AAAAAAAAAAAAAAAAAAAAAA  ' })).ok).toBe(false);
+  });
+
+  test('a name that only looks a little like an id is an ordinary name', () => {
+    expect(parseHello(hello({ name: 'fy_device_id_short' })).ok).toBe(true);
+    expect(parseHello(hello({ name: 'my fy_device_id_AAAAAAAAAAAAAAAAAAAAAA box' })).ok).toBe(true);
+  });
+});
+
+describe('the device id shape', () => {
+  test.each([
+    'fy_device_id_AAAAAAAAAAAAAAAAAAAAAA',
+    'fy_device_id_a-_0aAAAAAAAAAAAAAAAAA',
+    'fy_device_id_short',
+    'fy_device_id_AAAAAAAAAAAAAAAAAAAAAAA',
+    'fy_device_id_AAAAAAAAAAAAAAAAAAAAA!',
+    ' fy_device_id_AAAAAAAAAAAAAAAAAAAAAA',
+    'fy_device_id_AAAAAAAAAAAAAAAAAAAAAA\n',
+    'w1',
+  ])('agrees with Access’s PairedDeviceIdSchema on %j', text => {
+    expect(isDeviceIdShaped(text)).toBe(PairedDeviceIdSchema.safeParse(text).success);
+  });
+});
+
 describe('a worker hello with counts', () => {
   test('carries how many of what it offered', () => {
     expect(parseHello(hello({ capabilities: ['android', 'browser'], counts: { android: 3 } }))).toEqual({
@@ -62,11 +98,23 @@ describe('a worker hello with counts', () => {
     });
   });
 
+  test('caps a count past the bound and says so, and a count at the bound says nothing', () => {
+    expect(parseHello(hello({ capabilities: ['android'], counts: { android: 65 } }))).toEqual({
+      ok: true,
+      hello: { name: 'build box', capabilities: ['android'], counts: { android: 64 } },
+      notes: ['This worker said 65 for android; Ferretry lists at most 64, so it shows 64.'],
+    });
+    expect(parseHello(hello({ capabilities: ['android'], counts: { android: 64 } }))).toEqual({
+      ok: true,
+      hello: { name: 'build box', capabilities: ['android'], counts: { android: 64 } },
+    });
+  });
+
   test.each([
     ['a count for something it did not offer', { counts: { ios: 1 } }],
     ['a count of nothing', { counts: { android: 0 } }],
     ['a fractional count', { counts: { android: 1.5 } }],
-    ['a count past the bound', { counts: { android: 65 } }],
+    ['a count no machine has', { counts: { android: 1_000_001 } }],
     ['a count that is not a number', { counts: { android: '3' } }],
   ])('refuses %s with one sentence', (_name, over) => {
     const parsed = parseHello(hello(over));

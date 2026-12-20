@@ -124,7 +124,7 @@ export const RULES: readonly Rule[] = [
     'daemon/.*runtime/mounts/(?:carriers|direct-carrier|surface-carrier|tunnel|webrtc)',
     'connections mounts',
   ],
-  ['catalogs', 'daemon/.*runtime/mounts/(?:catalog|shared-catalogs|local-skill-installs)', 'catalogs mounts'],
+  ['registry', 'daemon/.*runtime/mounts/(?:catalog|shared-catalogs|local-skill-installs)', 'catalogs mounts'],
   ['updates', 'daemon/.*runtime/mounts/(?:daemon-update|harness-update|update)', 'updates mounts'],
   ['usage', 'daemon/.*runtime/mounts/(?:analytics|performance)', 'usage mounts'],
   ['projects', 'daemon/.*runtime/mounts/board-projects', 'projects mount'],
@@ -304,9 +304,9 @@ export const RULES: readonly Rule[] = [
   ['lessons', `daemon.*${seg('learning')}`, 'learning'],
   ['voice', `daemon.*${seg('stt')}`, 'stt'],
   [
-    'catalogs',
-    `daemon.*${seg('shared-catalogs', 'catalog', 'catalog-installs', 'catalog-links', 'catalog-members', 'local-skill-installs')}`,
-    'catalogs',
+    'registry',
+    `daemon.*${seg('shared-catalogs', 'catalog', 'registry-installs', 'catalog-links', 'catalog-members', 'local-skill-installs')}`,
+    'registry',
   ],
   ['mcp', `daemon.*${seg('mcp-inventory', 'mcp-oauth', 'mcp')}`, 'mcp'],
   ['skills', `daemon.*${seg('skills')}`, 'skills'],
@@ -356,7 +356,7 @@ export const RULES: readonly Rule[] = [
     'usage support',
   ],
   ['tidy', 'daemon/tests/integration/support/housekeeping-', 'tidy support'],
-  ['catalogs', 'daemon/tests/support/catalog-fixtures', 'catalogs support'],
+  ['registry', 'daemon/tests/support/catalog-fixtures', 'catalogs support'],
   ['kernel', 'daemon/tests/(?:support|integration/support|contract|fixtures)/', '~ shared daemon test support'],
   ['conversation', 'daemon/tests/contract/question-hook', 'question hook contract'],
   ['kernel', 'daemon/tests/', '~ daemon tests with no domain'],
@@ -400,7 +400,7 @@ export const RULES: readonly Rule[] = [
   ['packs', 'protocol/.*/(?:lib|unit)/(?:pack[a-z-]*|speedups)[.]', 'packs wire'],
   ['warden', 'protocol/.*/(?:lib|unit)/warden[.]|protocol/.*fixtures/warden', 'warden wire'],
   [
-    'catalogs',
+    'registry',
     'protocol/.*/(?:lib|unit)/(?:catalog[a-z-]*|shared-catalog[a-z-]*|local-skill-install)[.]|protocol/.*fy-api-client-(?:catalog|local-skill)',
     'catalogs wire',
   ],
@@ -451,11 +451,11 @@ export const RULES: readonly Rule[] = [
 
   // ---------------------------------------------------------------- relay package
   [
-    'catalogs',
+    'registry',
     'relay/(?:src|tests).*(?:link-store|link-bundle|catalog-signature|catalog-versions|link-signature|member-session|links|link-store-fakes)',
     'link-store Worker (catalogs/worker)',
   ],
-  ['catalogs', 'relay/wrangler.link-store', 'link-store Worker config'],
+  ['registry', 'relay/wrangler.link-store', 'link-store Worker config'],
   [
     'connections',
     'relay/(?:src|tests).*(?:hosted|tunnel|rendezvous|tenancy|operator-auth|control|cloudflare|workers-fakes|worker|end-to-end|memory-tunnel|relay-worker|connection)',
@@ -497,9 +497,9 @@ export const RULES: readonly Rule[] = [
   ['lessons', 'cli/.*/(?:learning|lesson|instructions)[/.]', 'fy lesson'],
   ['voice', 'cli/.*/(?:stt)[/.]', 'fy voice'],
   [
-    'catalogs',
-    'cli/.*/(?:catalog|catalog-install|catalog-share|local-skill-install)[/.]|cli/tests/sit/catalog-install',
-    'fy catalog',
+    'registry',
+    'cli/.*/(?:catalog|registry-install|catalog-share|local-skill-install)[/.]|cli/tests/sit/registry-install',
+    'fy registry',
   ],
   ['mcp', 'cli/.*/(?:mcp)[/.]|cli/bin/mcp-group', 'fy mcp'],
   ['tidy', 'cli/.*/(?:tidy|scratch)[/.]', 'fy tidy'],
@@ -540,7 +540,7 @@ export const RULES: readonly Rule[] = [
     'browsers app',
   ],
   [
-    'catalogs',
+    'registry',
     'pwa/.*/(?:features/(?:catalogs|sharing)|catalog[a-z-]*|member-[a-z-]+|shared-reads|release-[a-z-]+)(?:[/.]|$)',
     'catalogs app',
   ],
@@ -643,7 +643,7 @@ export const RULES: readonly Rule[] = [
     'accounts app',
   ],
   ['vault', 'pwa/.*input-card', 'input app'],
-  ['catalogs', 'pwa/.*(?:features/shared|update-install-sheet|shared-(?:with-me|entry|screens))', 'catalogs app'],
+  ['registry', 'pwa/.*(?:features/shared|update-install-sheet|shared-(?:with-me|entry|screens))', 'catalogs app'],
   ['skills', 'pwa/.*(?:skills-|session-skills|local-skills)', 'skills app'],
   [
     'browsers',

@@ -110,7 +110,7 @@ import {
   withRestartNote,
 } from '../lib/voice-mode/turn-loss.ts';
 import { readVoiceEngine } from '../features/settings/voice-engine-api.ts';
-import { createWorkStop, useInterruptTurn } from '../lib/voice-mode/interrupt-turn.ts';
+import { afterStopped, createWorkStop, useInterruptTurn } from '../lib/voice-mode/interrupt-turn.ts';
 import { displayLevel, unitRms } from '../lib/voice-mode/mic-level.ts';
 import { useVoiceMode, type VoiceModeStore } from '../lib/voice-mode/voice-mode-store.ts';
 import { apiClientOver, Button, type VoicePluginClient } from '../shell-voice.ts';
@@ -467,7 +467,12 @@ function VoiceModeSession({
       stop: turn => (turn === undefined ? cutSpeech() : opened.voiced(turn, cutSpeech)), // a voiced stop names its turn
       // The ferret's turn is stopped as speech wins (its unsaid rest dropped, the speech stopped too): Claude Code rewinds the cancelled
       // words into the box, and only this stop's rewind is the daemon's to finish (a person's Interrupt leaves them as their draft).
-      interruptWork: () => workStop.asked(interruptNow.current?.(ferretId, 'speech-wins')),
+      interruptWork: turn => {
+        // Only once the machine ANSWERED that it stopped the turn is the daemon told (it then sends this turn's stop plain: one turn,
+        // one interrupt). No hook, a refusal or a failed request leaves its vouched stop a send-now: the owner's stop is never lost.
+        const stop = interruptNow.current?.(ferretId, 'speech-wins');
+        workStop.asked(afterStopped(stop, () => handle.current?.interruptedTurn(turn)));
+      },
       notActed: (turn, why) => console.info('[voice-mode] words not acted on', { turn, why }),
     });
     bargeRef.current = barge;

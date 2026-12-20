@@ -43,7 +43,12 @@ export function gitSshVerb(
     const code = await run(
       answer.program,
       answer.argv,
-      answer.protect === undefined ? undefined : { protect: answer.protect },
+      answer.protect === undefined && answer.createOnly === undefined
+        ? undefined
+        : {
+            ...(answer.protect === undefined ? {} : { protect: answer.protect }),
+            ...(answer.createOnly === undefined ? {} : { createOnly: answer.createOnly }),
+          },
     );
     // The push already happened: a nudge to the PR look is best effort, short, and never changes the exit status.
     if (code === 0 && answer.pushed === true) await nudge(context, request.data, nudgeMs);

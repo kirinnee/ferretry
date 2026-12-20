@@ -78,7 +78,7 @@ describe('the usage state files', () => {
     expect([INSIGHTS_STATE.path, INSIGHTS_STATE.store, INSIGHTS_STATE.format]).toEqual([
       'analytics.sqlite',
       'sqlite-cache',
-      1,
+      4,
     ]);
     const { host } = await usageHost();
 

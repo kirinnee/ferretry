@@ -281,6 +281,23 @@ interface Read {
   readonly answered?: HeldEntry;
 }
 
+/**
+ * What a store of another shape (the sync cache) takes of one daemon's seal: the SAME key, binding, generation and wipe as
+ * the held reads, so there is one crypto path and one place a wipe starts. `readKey` names the row the way a held read's key
+ * does (it is bound with the daemon id into the additional data).
+ */
+export interface HeldVault {
+  readonly daemonId: string;
+  /** Moves at every wipe: work that began under an older value began under a standing the device has since left. */
+  readonly generation: number;
+  /** One sealed row, or `undefined` when a wipe won while it was being sealed (or the key was not ours, which wipes). */
+  seal(readKey: string, plain: string): Promise<HeldRow | undefined>;
+  /** The words a stored row opens to, or `undefined` for a row that is not exactly what this vault sealed for `readKey`. */
+  open(readKey: string, row: unknown): Promise<string | undefined>;
+  /** Told when this daemon's held store is wiped (a standing moved, a refusal, an unpair): the sync cache and store go too. */
+  onWipe(listener: () => void | Promise<void>): () => void;
+}
+
 /** A wipe began while a key was being made: the write that wanted it is over. */
 class WipedError extends Error {}
 
@@ -301,7 +318,7 @@ const isOurKind = (key: unknown): key is CryptoKey =>
   key.usages.includes('decrypt');
 
 /** One daemon's {@link HeldStore}: verifies on read, seals on write, wipes whole. */
-export class DeviceHeldStore implements HeldStore {
+export class DeviceHeldStore implements HeldStore, HeldVault {
   readonly #daemonId: string;
   readonly #backing: HeldBacking;
   readonly #now: () => number;
@@ -310,6 +327,7 @@ export class DeviceHeldStore implements HeldStore {
   #generation = 0;
   #sealKey: Promise<CryptoKey> | undefined;
   readonly #reads = new Map<string, Read>();
+  readonly #wipeListeners = new Set<() => void | Promise<void>>();
 
   constructor(
     daemonId: string,
@@ -386,20 +404,8 @@ export class DeviceHeldStore implements HeldStore {
     sealKey: CryptoKey,
     binding: string,
   ): Promise<HeldEntry | undefined> {
-    const row = stored.row as Partial<HeldRow> | null;
-    if (
-      typeof row !== 'object' ||
-      row === null ||
-      row.format !== RECORD_FORMAT ||
-      row.daemonId !== this.#daemonId ||
-      !(row.iv instanceof Uint8Array) ||
-      row.iv.byteLength !== 12 ||
-      !(row.data instanceof ArrayBuffer)
-    )
-      return undefined;
-    const sealed: Sealed = { iv: row.iv, data: row.data };
-    const text = await unseal(sealKey, sealed, binding, this.#crypto);
-    if (text === null) return undefined;
+    const text = await this.#unsealRow(stored.row, sealKey, binding);
+    if (text === undefined) return undefined;
     let parsed: z.infer<typeof Held>;
     try {
       const result = Held.safeParse(JSON.parse(text));
@@ -412,6 +418,68 @@ export class DeviceHeldStore implements HeldStore {
     // A date in the future would hide how old the body is for good: it reads as "just now" at most.
     const savedAt = meta.success ? Math.min(meta.data.savedAt, this.#now()) : this.#now();
     return { etag: parsed.etag, body: parsed.body, savedAt };
+  }
+
+  /** The words a row opens to under this daemon's key and `binding`, or `undefined` for a row that is not exactly ours. */
+  async #unsealRow(rowValue: unknown, sealKey: CryptoKey, binding: string): Promise<string | undefined> {
+    const row = rowValue as Partial<HeldRow> | null;
+    if (
+      typeof row !== 'object' ||
+      row === null ||
+      row.format !== RECORD_FORMAT ||
+      row.daemonId !== this.#daemonId ||
+      !(row.iv instanceof Uint8Array) ||
+      row.iv.byteLength !== 12 ||
+      !(row.data instanceof ArrayBuffer)
+    )
+      return undefined;
+    const sealed: Sealed = { iv: row.iv, data: row.data };
+    return (await unseal(sealKey, sealed, binding, this.#crypto)) ?? undefined;
+  }
+
+  get daemonId(): string {
+    return this.#daemonId;
+  }
+
+  get generation(): number {
+    return this.#generation;
+  }
+
+  async seal(readKey: string, plain: string): Promise<HeldRow | undefined> {
+    const generation = this.#generation;
+    let sealed: Sealed;
+    try {
+      sealed = await seal(await this.#key(), plain, bindingOf(this.#daemonId, readKey), this.#crypto);
+    } catch (error) {
+      if (error instanceof WipedError) return undefined;
+      if (error instanceof UntrustedKeyError) {
+        // A page replaced the key: nothing is sealed, the daemon's rows and key go, the next save starts afresh.
+        await this.wipe();
+        return undefined;
+      }
+      throw error;
+    }
+    // The last look: a wipe that began while this was sealing has won.
+    if (generation !== this.#generation) return undefined;
+    return { format: RECORD_FORMAT, daemonId: this.#daemonId, iv: sealed.iv, data: sealed.data };
+  }
+
+  async open(readKey: string, row: unknown): Promise<string | undefined> {
+    const generation = this.#generation;
+    const sealKey = await this.#backing.key(this.#daemonId);
+    if (sealKey === undefined) return undefined;
+    if (!isOurKind(sealKey)) {
+      // A page replaced the key: nothing under it can be trusted, so the daemon's rows and key all go.
+      await this.wipe();
+      return undefined;
+    }
+    const text = await this.#unsealRow(row, sealKey, bindingOf(this.#daemonId, readKey));
+    return generation === this.#generation ? text : undefined;
+  }
+
+  onWipe(listener: () => void | Promise<void>): () => void {
+    this.#wipeListeners.add(listener);
+    return () => this.#wipeListeners.delete(listener);
   }
 
   async put(key: string, held: { readonly etag: string; readonly body: unknown }): Promise<void> {
@@ -433,23 +501,12 @@ export class DeviceHeldStore implements HeldStore {
       if (generation === this.#generation) await this.#backing.drop(this.#daemonId, id);
       return;
     }
-    let sealed: Sealed;
-    try {
-      sealed = await seal(await this.#key(), plain, binding, this.#crypto);
-    } catch (error) {
-      if (error instanceof WipedError) return;
-      if (error instanceof UntrustedKeyError) {
-        // A page replaced the key: this answer is not held, the daemon's rows and key go, the next save starts afresh.
-        await this.wipe();
-        return;
-      }
-      throw error;
-    }
+    const sealed = await this.seal(key, plain);
     // The last look before the write: a wipe that began while this was sealing has won.
-    if (generation !== this.#generation) return;
+    if (sealed === undefined || generation !== this.#generation) return;
     await this.#backing.write(
       this.#daemonId,
-      { format: RECORD_FORMAT, daemonId: this.#daemonId, iv: sealed.iv, data: sealed.data },
+      sealed,
       { id, daemonId: this.#daemonId, savedAt: this.#now(), bytes: sealed.data.byteLength },
       this.#cap,
     );
@@ -465,7 +522,10 @@ export class DeviceHeldStore implements HeldStore {
     this.#generation += 1;
     this.#sealKey = undefined;
     this.#reads.clear();
+    // Everyone who keeps this daemon's words elsewhere (the sync store and its cache) is told at once, before the rows go.
+    const told = [...this.#wipeListeners].map(async listener => listener());
     await this.#backing.wipe(this.#daemonId);
+    await Promise.allSettled(told);
   }
 }
 

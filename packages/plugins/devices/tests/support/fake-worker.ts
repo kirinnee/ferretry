@@ -1,7 +1,9 @@
 import { type TestHost, device } from '@ferretry/kernel/testing';
 import { must } from './must.ts';
 import {
+  type ByteLink,
   ChannelReader,
+  LaneMux,
   type DaemonMessage,
   DaemonMessageSchema,
   type Phone,
@@ -31,23 +33,51 @@ export async function linkWorker(host: TestHost, offers: readonly RemoteCapabili
   link.handler?.fromClient(
     JSON.stringify({ t: 'hello', protocol: REMOTES_PROTOCOL, name: 'android vm', capabilities: offers }),
   );
+  // The worker's own end of the link: the same lane mux the daemon runs, over the socket's frames, so the fake speaks the real wire.
+  const incoming = new Set<(chunk: Uint8Array) => void>();
+  const raw: ByteLink = {
+    write: bytes => {
+      link.handler?.fromClient(bytes.slice());
+      return bytes.length;
+    },
+    onData: listener => {
+      incoming.add(listener);
+      return () => incoming.delete(listener);
+    },
+    onWritable: () => () => undefined,
+    onClose: () => () => undefined,
+    close: () => undefined,
+  };
+  const phones = new LaneMux(raw, sentence => {
+    throw new Error(sentence);
+  }).lane('phones');
   const reader = new ChannelReader<DaemonMessage>(DaemonMessageSchema);
+  const said: DaemonMessage[] = [];
+  phones.onData(chunk => {
+    const step = reader.feed(chunk);
+    if (step.ok) for (const f of step.frames) if (f.kind === 'message') said.push(f.message);
+  });
+  const put = (bytes: Uint8Array): void => {
+    for (let at = 0; at < bytes.length; ) {
+      const taken = phones.write(bytes.subarray(at));
+      if (taken <= 0) throw new Error('the lane took nothing');
+      at += taken;
+    }
+  };
   let read = 0;
   const worker = {
     link,
-    send: (message: WorkerMessage) => link.handler?.fromClient(must(encodeMessage(message))),
+    send: (message: WorkerMessage) => put(must(encodeMessage(message))),
     picture: (phone: string, serial: number, mark: number) =>
-      link.handler?.fromClient(must(encodePicture({ phone, serial, width: 1080, height: 2400, jpeg: jpeg(mark) }))),
+      put(must(encodePicture({ phone, serial, width: 1080, height: 2400, jpeg: jpeg(mark) }))),
     /** Everything the daemon wrote since last time, as messages. */
     heard(): DaemonMessage[] {
-      const out: DaemonMessage[] = [];
       for (; read < link.frames.length; read += 1) {
         const frame = link.frames[read];
         if (frame === undefined || typeof frame === 'string') continue;
-        const step = reader.feed(frame);
-        if (step.ok) for (const f of step.frames) if (f.kind === 'message') out.push(f.message);
+        for (const listener of [...incoming]) listener(frame);
       }
-      return out;
+      return said.splice(0);
     },
     /** Waits (real turns) until the daemon has said something, then answers it with `answer`. */
     async answer(answer: (message: DaemonMessage) => WorkerMessage | undefined): Promise<DaemonMessage> {

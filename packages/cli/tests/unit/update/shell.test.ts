@@ -19,10 +19,10 @@ import {
 } from './fixtures.ts';
 
 /** Updates' manifest as the generated registry carries it: a test reaches another package only through generated code or a contract. */
-const updatesManifest = (() => {
+const updatesManifest = await (async () => {
   const found = generated.plugins.find(plugin => plugin.id === 'updates');
   if (found === undefined) throw new Error('the generated registry has no updates entry');
-  return found.manifest;
+  return await found.manifest();
 })();
 
 test.each([false, true])(
@@ -64,6 +64,8 @@ test.each([false, true])(
       ) => {
         flags = received;
         await new DaemonUpdater({
+          home: '/fake',
+          lifecycleForHome: () => lifecycle,
           ...options,
           latest: new FakeLatest(),
           standalone: new FakeStandalone(host, path),

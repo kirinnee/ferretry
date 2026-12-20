@@ -44,7 +44,7 @@ export interface StateVersion {
 /** A JSONL file read line by line: every record that checked, and how many lines did not (never their text). */
 export interface JsonlRecords<Shape> {
   readonly records: readonly Shape[];
-  /** Lines that were not JSON, not UTF-8, too large, or failed the format check. A torn last line is not counted. */
+  /** Lines that were not JSON, not UTF-8, too large, or failed the format check. A torn last line is counted by `checkedRecords` alone. */
   readonly unreadable: number;
 }
 
@@ -132,6 +132,16 @@ export interface StatePort {
    */
   records<Shape>(file: StateFileDef<string, Shape>, name?: string): Promise<JsonlRecords<Shape>>;
   /**
+   * A whole JSONL log for a decision: absence is `ok(undefined)`, I/O and over-limit reads are errors, and every
+   * malformed or torn record is counted. Checks the declared format without upgrading; never applies a narrower
+   * damage policy or silently drops a window prefix. Purely a look: no answer of it marks the file damaged.
+   * Reads at most `maxBytes + 1` bytes, with `maxBytes` from 1 to {@link MAX_STATE_TAIL_BYTES}.
+   */
+  checkedRecords<Shape>(
+    file: StateFileDef<string, Shape>,
+    options: { readonly maxBytes: number; readonly name?: string },
+  ): Promise<StateRead<JsonlRecords<Shape>>>;
+  /**
    * The same, over only the last `maxBytes` of the file (at most {@link MAX_STATE_TAIL_BYTES}): a line cut by the
    * window's start is dropped, not counted. Reads no more than that from disk.
    */
@@ -169,6 +179,7 @@ export interface StatePort {
   removeEmptyDirectory(file: StateFileDef, name: string): Promise<void>;
   /** Own opaque named trees only. Exclusive mkdir, mode 0700; any existing entry is refused. */
   createPrivateDirectory(file: StateFileDef, name: string): Promise<void>;
+  /** Opaque named trees refuse symlink parents below the configured home; a link at the home itself is allowed. */
   remove(file: StateFileDef, name?: string): Promise<void>;
   sqlite(file: StateFileDef, name?: string): SqliteHandle;
   /**

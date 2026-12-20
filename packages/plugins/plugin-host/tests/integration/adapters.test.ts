@@ -7,7 +7,7 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { chmod, mkdir, mkdtemp, readFile, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { ChildHandle, FencedPath, SpawnPort, SpawnResult, StatePort } from '@ferretry/kernel/contract';
+import type { ChildHandle, FencedPath, RootHandle, SpawnPort, SpawnResult, StatePort } from '@ferretry/kernel/contract';
 import { diskRoot } from '@ferretry/kernel/testing';
 import { PLUGIN_APPROVED } from '../../contract/index.ts';
 import { StateApprovalRecord } from '../../daemon/adapters/approval-record.ts';
@@ -20,7 +20,7 @@ import { fenced } from '../../daemon/adapters/roots.ts';
 import { webSha256 } from '../../daemon/adapters/sha256.ts';
 import { RootSourceFolders } from '../../daemon/adapters/source-folders.ts';
 import { StdioChannel } from '../../daemon/adapters/stdio-channel.ts';
-import { files, removeTree } from '../unit/support.ts';
+import { files, removeTree, TestClock } from '../unit/support.ts';
 
 const parents: string[] = [];
 afterEach(async () => {
@@ -275,14 +275,101 @@ describe('the approval record', () => {
 });
 
 describe('the host programs', () => {
-  test('are written once into the plugin’s own folder and named to Bun', async () => {
+  test('an unremovable leftover is retried once and logged without blocking other cleanup or fresh launches', async () => {
+    const { root } = await diskRoot(await temp(), undefined, { setMode: true });
+    const blocked = fenced(root, 'runtime/launches/blocked');
+    const other = fenced(root, 'runtime/launches/other');
+    await root.makeDirectory(blocked);
+    await root.makeDirectory(other);
+    let attempts = 0;
+    const warnings: unknown[] = [];
+    const programs = new RuntimePrograms(
+      {
+        ...root,
+        remove: async (...args: Parameters<RootHandle['remove']>) => {
+          if (args[0] === blocked) {
+            attempts += 1;
+            throw new Error('still unavailable');
+          }
+          return await root.remove(...args);
+        },
+      },
+      {
+        warn: (...args: unknown[]) => {
+          warnings.push(args);
+        },
+      },
+    );
+    await programs.prepare();
+    expect(attempts).toBe(2);
+    expect(warnings).toHaveLength(1);
+    expect(await stat(other).catch(() => undefined)).toBeUndefined();
+    expect(await root.entries((await programs.paths()).cwd)).toEqual([]);
+    expect(await root.entries((await programs.paths()).cwd)).toEqual([]);
+  });
+
+  test('a failed sweep listing is logged and never leaves preparation rejected', async () => {
+    const { root } = await diskRoot(await temp(), undefined, { setMode: true });
+    const warnings: unknown[] = [];
+    const programs = new RuntimePrograms(
+      {
+        ...root,
+        entries: async () => {
+          throw 'unavailable listing';
+        },
+      },
+      {
+        warn: (...args: unknown[]) => {
+          warnings.push(args);
+        },
+      },
+    );
+    await programs.prepare();
+    const first = await programs.paths();
+    expect((await programs.paths()).cwd).not.toBe(first.cwd);
+    expect(warnings).toHaveLength(1);
+  });
+
+  test('the cleanup retry unlinks a lease that is a symlink without changing its target mode', async () => {
+    const { root, folder } = await diskRoot(await temp(), undefined, { setMode: true });
+    const target = join(folder, 'untouched');
+    await mkdir(target);
+    await writeFile(join(target, 'kept'), 'kept');
+    await chmod(target, 0o500);
+    await root.makeDirectory(fenced(root, 'runtime/launches'));
+    const link = fenced(root, 'runtime/launches/link');
+    await symlink(target, link);
+    let attempts = 0;
+    const programs = new RuntimePrograms({
+      ...root,
+      remove: async (...args: Parameters<RootHandle['remove']>) => {
+        attempts += 1;
+        if (attempts === 1) throw new Error('first remove failed');
+        return await root.remove(...args);
+      },
+    });
+    await programs.release(link);
+    expect(attempts).toBe(2);
+    expect(await root.lstat(link)).toBeUndefined();
+    expect((await stat(target)).mode & 0o777).toBe(0o500);
+    expect(await readFile(join(target, 'kept'), 'utf8')).toBe('kept');
+  });
+
+  test('keep embedded source in memory and prepare an empty daemon-owned working folder', async () => {
     const { root } = await diskRoot(await temp(), undefined, { setMode: true });
     const programs = new RuntimePrograms(root);
     const [first, second] = [await programs.paths(), await programs.paths()];
-    expect(second).toBe(first);
-    expect(Object.keys(first)).toEqual(['child']);
-    expect(first.child.endsWith('runtime/child-main.mjs')).toBe(true);
-    expect(await Bun.file(first.child).text()).toContain("send({ t: 'ready' })");
+    expect(second.cwd).not.toBe(first.cwd);
+    expect(Object.keys(first)).toEqual(['child', 'cwd']);
+    expect(first.child).toContain("send({ t: 'ready' })");
+    expect(first.cwd).toContain('/runtime/launches/');
+    expect(await root.entries(first.cwd)).toEqual([]);
+    await writeFile(join(first.cwd, 'planted'), 'unapproved');
+    expect(await root.entries((await programs.paths()).cwd)).toEqual([]);
+    await programs.release(first.cwd);
+    expect(await stat(first.cwd).catch(() => undefined)).toBeUndefined();
+    await new RuntimePrograms(root).prepare();
+    expect(await stat(second.cwd).catch(() => undefined)).toBeUndefined();
   });
 });
 
@@ -357,7 +444,7 @@ function fakeChild() {
 describe('the process channel', () => {
   test('turns protocol lines into messages, anything else the plugin prints into log lines, and its end into one close', async () => {
     const child = fakeChild();
-    const channel = new StdioChannel(child.handle);
+    const channel = new StdioChannel(child.handle, new TestClock());
     const heard: unknown[] = [];
     const closed: string[] = [];
     channel.listen({ message: message => heard.push(message), closed: reason => closed.push(reason) });
@@ -385,7 +472,7 @@ describe('the process channel', () => {
 
   test('a process that was stopped by a signal says so', async () => {
     const child = fakeChild();
-    const channel = new StdioChannel(child.handle);
+    const channel = new StdioChannel(child.handle, new TestClock());
     const closed: string[] = [];
     channel.listen({ message: () => undefined, closed: reason => closed.push(reason) });
     child.end(null);
@@ -405,7 +492,7 @@ describe('the process channel', () => {
       stderr: new ReadableStream({ start: controller => controller.close() }),
       exited: Promise.resolve(0),
     };
-    const channel = new StdioChannel(handle);
+    const channel = new StdioChannel(handle, new TestClock());
     const closed: string[] = [];
     channel.listen({ message: () => undefined, closed: reason => closed.push(reason) });
     fail(new Error('pipe broke'));
@@ -415,7 +502,60 @@ describe('the process channel', () => {
 });
 
 describe('the launcher', () => {
-  test('starts bun on the host program and the BUILT daemon file, inside the approved copy, with no .env, no macro, in its own group and sealed environment', async () => {
+  test.each(['approval', 'spawn'] as const)('a failure at %s reclaims a folder with no child', async stage => {
+    const { root } = await diskRoot(await temp(), undefined, { setMode: true });
+    const spawn = {
+      start: () => {
+        throw new Error('spawn refused');
+      },
+    } as unknown as SpawnPort;
+    const load = async () => {
+      if (stage === 'approval') throw new Error('approval refused');
+      return new Uint8Array();
+    };
+    await expect(
+      new BunLauncher(spawn, new RuntimePrograms(root), new TestClock()).start(
+        {
+          id: 'standup',
+          version: '1',
+          hash: 'a',
+          entry: '/approved/entry.js',
+          cwd: '/approved' as FencedPath,
+          load,
+        },
+        load,
+      ),
+    ).rejects.toThrow(`${stage} refused`);
+    expect(await root.entries(fenced(root, 'runtime/launches'))).toEqual([]);
+  });
+
+  test('a failed snapshot handoff ends the owned group and refuses the launch', async () => {
+    const { root } = await diskRoot(await temp(), undefined, { setMode: true });
+    const child = fakeChild();
+    const spawn = {
+      start: () => ({
+        ...child.handle,
+        write: () => {
+          throw new Error('pipe refused snapshot');
+        },
+      }),
+    } as unknown as SpawnPort;
+    const spec = {
+      id: 'standup',
+      version: '1.0.0',
+      hash: 'a',
+      entry: '/approved/entry.js',
+      cwd: '/approved/source' as FencedPath,
+      load: async () => new Uint8Array(),
+    };
+    await expect(
+      new BunLauncher(spawn, new RuntimePrograms(root), new TestClock()).start(spec, spec.load),
+    ).rejects.toThrow('pipe refused snapshot');
+    expect(child.killed).toEqual(['SIGKILL']);
+    child.end(0);
+  });
+
+  test('starts embedded Bun code in an empty host folder with explicit null configs, no dotenv or macros, own group and sealed environment', async () => {
     const { root } = await diskRoot(await temp(), undefined, { setMode: true });
     const child = fakeChild();
     const started: { program: string; args: readonly string[]; options: unknown }[] = [];
@@ -425,27 +565,31 @@ describe('the launcher', () => {
         return child.handle;
       },
     } as unknown as SpawnPort;
-    const channel = await new BunLauncher(spawn, new RuntimePrograms(root)).start({
-      id: 'standup',
-      version: '1.0.0',
-      hash: 'a'.repeat(64),
-      entry: '/approved/standup/x.daemon.js',
-      cwd: '/approved/standup/x' as unknown as FencedPath,
-    });
+    const channel = await new BunLauncher(spawn, new RuntimePrograms(root), new TestClock()).start(
+      {
+        id: 'standup',
+        version: '1.0.0',
+        hash: 'a'.repeat(64),
+        entry: '/approved/standup/x.daemon.js',
+        cwd: '/approved/standup/x' as unknown as FencedPath,
+        load: async () => new Uint8Array(),
+      },
+      async () => new Uint8Array(),
+    );
     expect(started[0]).toMatchObject({
       program: 'bun',
       args: [
         '--no-install',
-        'run',
+        '--config=/dev/null',
+        '--tsconfig-override=/dev/null',
         '--no-env-file',
         '--no-macros',
-        expect.stringContaining('child-main.mjs'),
-        '/approved/standup/x.daemon.js',
+        '--eval',
+        expect.stringContaining("send({ t: 'ready' })"),
       ],
-      options: { cwd: '/approved/standup/x', sealed: true, ownGroup: true },
+      options: { cwd: expect.stringContaining('/runtime/launches/'), sealed: true, ownGroup: true },
     });
-    // No --preload, no --config, no --env-file: nothing names another file for Bun to run or read.
-    expect(started[0]!.args.some(arg => /preload|config|env-file=|--require|--import/u.test(arg))).toBe(false);
+    expect(started[0]!.args.some(arg => /^(?:--preload|--env-file=|--require|--import)/u.test(arg))).toBe(false);
     expect(channel).toBeInstanceOf(StdioChannel);
     child.end(0);
   });
@@ -731,7 +875,7 @@ describe('the list signer and the hash', () => {
   test('asks the kernel for a plugin-list signature and passes the key and signature on', async () => {
     const asked: unknown[] = [];
     const signer = {
-      signCatalog: async (request: unknown) => {
+      signRegistry: async (request: unknown) => {
         asked.push(request);
         return { daemonId: 'd', publicKey: 'pk', signature: 'sig' };
       },

@@ -10,7 +10,8 @@ import {
   saveIdentity,
   type WorkerIdentity,
 } from '../../agent/key-file.ts';
-import { FileKeyRotation, rotateKey } from '../../agent/rotate.ts';
+import { FileKeyRotation, rotateKey, submitOverTransport } from '../../agent/rotate.ts';
+import { WORKER_KEY_ROTATION_PATH } from '@ferretry/plugin-access/contract';
 
 const identity: WorkerIdentity = {
   version: 1,
@@ -102,8 +103,82 @@ describe('rotating the key', () => {
     await rotateKey(ports(directory, async () => Promise.reject(new Error('lost'))));
     await port.discard();
     expect(loadPendingIdentity(directory)).toBeUndefined();
-    // It amends nothing: a worker sends no unlock or step-up.
+    // It amends nothing but the rotation request: another request, or no staged key, passes as it was.
     const request = { method: 'GET', path: '/x' };
     expect(await port.amend({} as never, {} as never, request)).toEqual({ request, rotated: false });
+    const rotation = { method: 'POST', path: WORKER_KEY_ROTATION_PATH, body: {} };
+    expect(await port.amend({} as never, {} as never, rotation)).toEqual({ request: rotation, rotated: false });
+    expect(await port.amend({} as never, {} as never, { ...rotation, method: 'GET' })).toMatchObject({
+      rotated: false,
+    });
+  });
+
+  const ROTATED = { rotated: true, keyRotatedAt: '2026-12-20T10:00:00.000Z' };
+  const wired = (directory: string) => {
+    const signed: { deviceId: string; handle: unknown; publicKey: string }[] = [];
+    const port = new FileKeyRotation(directory, async privateKey => ({ algorithm: privateKey }) as never);
+    const session = {
+      rotateBy: () => undefined,
+      signRotation: async (deviceId: string, handle: unknown, publicKey: string) => {
+        signed.push({ deviceId, handle, publicKey });
+        return { deviceKey: publicKey, proof: 'PROOF' };
+      },
+    };
+    return { port, session, signed };
+  };
+
+  test('the rotation request carries the staged key and its proof signed on the session that carries it', async () => {
+    const directory = setup();
+    const { port, session, signed } = wired(directory);
+    await rotateKey(ports(directory, async () => Promise.reject(new Error('lost'))));
+    const amended = await port.amend(
+      session,
+      { daemonId: identity.daemonId, deviceId: identity.deviceId },
+      {
+        method: 'post',
+        path: WORKER_KEY_ROTATION_PATH,
+        body: {},
+      },
+    );
+    expect(amended).toEqual({
+      request: { method: 'post', path: WORKER_KEY_ROTATION_PATH, body: { deviceKey: 'bmV3', proof: 'PROOF' } },
+      rotated: true,
+    });
+    expect(signed).toEqual([{ deviceId: identity.deviceId, handle: { algorithm: 'NEW-PRIVATE' }, publicKey: 'bmV3' }]);
+  });
+
+  test('the answer settles it: rotated promotes the staged key; a refusal or a malformed answer forgets it', async () => {
+    const directory = setup();
+    const { port } = wired(directory);
+    await rotateKey(ports(directory, async () => Promise.reject(new Error('lost'))));
+    await port.settle(identity.daemonId, { status: 200, body: ROTATED });
+    expect(loadIdentity(directory)?.privateKey).toBe('NEW-PRIVATE');
+
+    for (const answer of [
+      { status: 409, body: { code: 'worker_key_same_key' } },
+      { status: 200, body: { rotated: false } },
+      { status: 200, body: {} },
+    ]) {
+      await rotateKey(ports(directory, async () => Promise.reject(new Error('lost'))));
+      await port.settle(identity.daemonId, answer);
+      expect(loadPendingIdentity(directory)).toBeUndefined();
+      expect(loadIdentity(directory)?.privateKey).toBe('NEW-PRIVATE');
+    }
+  });
+
+  test('submit over the transport asks the route with an empty body and reads only a rotated answer as rotated', async () => {
+    const sent: unknown[] = [];
+    const send = (answer: { status: number; body: unknown }) => ({
+      request: async (given: unknown) => {
+        sent.push(given);
+        return answer;
+      },
+    });
+    expect(await submitOverTransport(send({ status: 200, body: ROTATED }))()).toBe('rotated');
+    expect(sent).toEqual([{ method: 'POST', path: WORKER_KEY_ROTATION_PATH, body: {} }]);
+    expect(await submitOverTransport(send({ status: 403, body: { code: 'worker_key_bad_proof' } }))()).toBe('refused');
+    expect(await submitOverTransport(send({ status: 200, body: 'x' }))()).toBe('refused');
+    const lost = { request: async () => Promise.reject(new Error('no answer')) };
+    await expect(submitOverTransport(lost)()).rejects.toThrow('no answer');
   });
 });

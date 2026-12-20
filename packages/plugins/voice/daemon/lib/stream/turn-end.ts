@@ -1,4 +1,4 @@
-import { KEPT_WORDS_MAX_BYTES, TURN_MAX_MS, UNIT_MS, utf8Bytes } from '../../../contract/index.ts';
+import { isStopWordOnly, KEPT_WORDS_MAX_BYTES, TURN_MAX_MS, UNIT_MS, utf8Bytes } from '../../../contract/index.ts';
 import { MIN_SPEECH_MS } from '../engine/spans.ts';
 import { SECOND } from './samples.ts';
 
@@ -87,9 +87,20 @@ export function joinHeld(held: string, next: string): string {
  */
 export class HeldWords {
   private held:
-    | { text: string; turn: number; speechEndMs: number; heard: number; behindMs: number; short: boolean }
+    | {
+        text: string;
+        turn: number;
+        speechEndMs: number;
+        heard: number;
+        behindMs: number;
+        short: boolean;
+        began?: number;
+      }
     | undefined;
   private proving: { text: string; turn: number } | undefined;
+
+  /** `vouched`: the open turn's stop word is vouched for by a speaker reading (see `holds`). */
+  constructor(private readonly vouched: () => boolean = () => false) {}
 
   /** Whether unfinished words are waiting for the person to carry on. */
   get active(): boolean {
@@ -114,9 +125,9 @@ export class HeldWords {
     return (this.held === undefined || this.held.short) && this.room(words, heard, ending);
   }
 
-  /** Whether these words are to be held again because they read as unfinished. */
+  /** Whether these words are to be held again because they read as unfinished. A vouched stop word with fillers only ("Hold on.", "Stop, uh.") is a stop, never half a sentence: it acts at the turn's end. */
   holds(words: string, heard: number, ending: { readonly muted: boolean; readonly capped: boolean }): boolean {
-    return this.room(words, heard, ending) && looksUnfinished(words);
+    return this.room(words, heard, ending) && looksUnfinished(words) && !(this.vouched() && isStopWordOnly(words));
   }
 
   /** Whether the waiting words are a short turn the lock could not judge (never sent from the hold). */
@@ -124,10 +135,26 @@ export class HeldWords {
     return this.held?.short === true;
   }
 
-  /** `behindMs`: how far the phone's sound was behind the machine's clock when the words were held. `short`: held for the lock, not for the sentence. */
-  hold(text: string, turn: number, speechEndMs: number, heard: number, behindMs: number, short = false): void {
+  /** `behindMs`: how far the phone's sound was behind the machine's clock when the words were held. `short`: held for the lock, not for the sentence. `began`: where THIS turn began (stream clock), kept so a stop held here is judged there when it goes, never at a later turn's onset. */
+  hold(
+    text: string,
+    turn: number,
+    speechEndMs: number,
+    heard: number,
+    behindMs: number,
+    short = false,
+    began?: number,
+  ): void {
     const total = (this.held?.heard ?? 0) + heard;
-    this.held = { text, turn, speechEndMs, heard: total, behindMs: Math.max(0, behindMs), short };
+    this.held = {
+      text,
+      turn,
+      speechEndMs,
+      heard: total,
+      behindMs: Math.max(0, behindMs),
+      short,
+      ...(began === undefined ? {} : { began }),
+    };
   }
 
   /**
@@ -139,7 +166,9 @@ export class HeldWords {
   }
 
   /** The waiting words, still held. */
-  waiting(): { readonly text: string; readonly turn: number; readonly short: boolean } | undefined {
+  waiting():
+    | { readonly text: string; readonly turn: number; readonly short: boolean; readonly began?: number }
+    | undefined {
     return this.held;
   }
 

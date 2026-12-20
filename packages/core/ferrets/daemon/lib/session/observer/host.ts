@@ -7,16 +7,15 @@ import type { TurnWatchLoop } from '../peers/turn.ts';
 /**
  * WHERE THE SESSION OBSERVER RUNS — the port the composition root's existing timers drive.
  *
- * Stage 3a ships one host, `InlineObserverHost`: the observer on the main thread, on the timers that
- * already exist (the 2 s turn tick, the 15 s monitor question pass, the 30 s liveness tick). Stage 3b
- * adds `WorkerObserverHost`, the same fold on a per-session worker thread; it drops in here and nothing
- * that drives a host changes. Every method is total: a look that fails is reported, never thrown into a
+ * Stage 3a shipped one host, `InlineObserverHost`: the observer on the main thread, on the timers that
+ * already exist (the 2 s turn tick, the 15 s monitor question pass, the 30 s liveness tick). The per-session
+ * worker host that was to follow it (stage 3b) was never mounted and is deleted (FT-25); the Tail host carries
+ * the transcript reading instead. Every method is total: a look that fails is reported, never thrown into a
  * timer.
  */
 export interface SessionObserverHost {
   /**
-   * Starts observing: the inline host arms its 2 s tick; the worker host has none, and reconciles hosting
-   * when something changes. Stopped by {@link close}.
+   * Starts observing: the inline host arms its 2 s tick. Stopped by {@link close}.
    */
   arm(): void;
   /** The turn part, as the 2 s turn tick runs it. */

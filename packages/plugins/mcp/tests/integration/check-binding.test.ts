@@ -6,7 +6,7 @@ import path from 'node:path';
 import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
 import { FakeSealedDocuments, FakeVault, fakeChildEnvironmentValues } from '@ferretry/core-vault/contract/testing';
 import type { ChildEnvironment, ChildHandle } from '@ferretry/kernel/contract';
-import { testHost } from '@ferretry/kernel/testing';
+import { fixedClock, testHost } from '@ferretry/kernel/testing';
 import type { RuntimeHome, RuntimeId, RuntimeSummary } from '@ferretry/plugin-runtimes/contract';
 import { fakeRuntimes } from '@ferretry/plugin-runtimes/contract/testing';
 import type { McpCheckResult, McpInventory } from '../../contract/index.ts';
@@ -127,6 +127,8 @@ async function world(options: { held: Record<string, string>; secretEnv?: Record
   runtimes.setProfiles([], [{ runtime: RUNTIME, profile: 'full', mcp: ['lint'], skills: [] }]);
   const h = await testHost({
     plugins: [mcp],
+    // This fixture starts a real child; input-parser yields must run on real event-loop turns too.
+    clock: { ...fixedClock(), sleep: async delay => void (await Bun.sleep(delay)) },
     fakes: { asks: new StubAsksV2(), ferrets, vault, sealed: new FakeSealedDocuments() },
     uses: { runtimes },
     config: {

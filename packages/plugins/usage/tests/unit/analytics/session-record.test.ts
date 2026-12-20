@@ -53,7 +53,7 @@ const finished: FinishedAnalyticsSession = {
   completed: true,
   usage: {
     pricingModel: 'TRANSCRIPT-MODEL-preview-20260701',
-    inputTokens: 1_000,
+    inputTokens: 850,
     cachedInputTokens: 100,
     cacheWriteInputTokens: 50,
     outputTokens: 200,

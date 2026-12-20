@@ -8,7 +8,7 @@ import {
   type SkillFolderChange,
   type SkillFolderReading,
   SkillFolderRefused,
-} from '@ferretry/plugin-catalogs/contract';
+} from '@ferretry/plugin-registry/contract';
 import { sha256Hex } from './sha256.ts';
 import { SKILL_FILE_MAX_BYTES, SKILL_MAX_BYTES } from './skill-bounds.ts';
 

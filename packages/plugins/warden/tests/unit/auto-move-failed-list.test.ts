@@ -10,7 +10,10 @@ import { enabled, NOW, session } from './sweep-harness.ts';
 /** A ferret on `claude-a-wrapper` sitting on a limit that has not reset. */
 const limited = (id = 's1') => {
   const view = session({ id, status: 'rate_limited', state: { quota: { resetAt: Date.parse('2099-01-01') } } });
-  return { ...view, config: { ...view.config, agent: 'claude-a-wrapper', harness: 'claude' as const } };
+  return {
+    ...view,
+    config: { ...view.config, agent: 'claude-a-wrapper', harness: 'claude' as const, model: 'exact-model' },
+  };
 };
 
 const config = enabled({ autoMove: { ...DEFAULT_WARDEN_CONFIG.autoMove, enabled: true } });
@@ -74,6 +77,7 @@ function wired(options: { moveFails: boolean }) {
       return 'raised';
     },
     resume: async () => undefined,
+    launchOf: async () => ({ model: 'exact-model' }),
     agentOf: async sessionId => where.get(sessionId),
     ledger: {
       read: async () => stored.value,

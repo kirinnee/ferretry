@@ -159,9 +159,11 @@ const clippedText = async (tab: Page, scope: string): Promise<string[]> =>
     return cut;
   }, scope);
 
+// `dev` is a shell a ferret is using, so its tab carries the in-use dot (role img, "in use") and the tab's name is "dev in use".
+const DEV_TAB = 'dev in use';
 /** Shows a tab by its label: every tab is in the one row, which scrolls sideways, so a press brings it into view. */
 const instanceLabel = (label: string): string =>
-  label === 'Terminals' ? 'dev' : label === 'Browser' ? 'Invoice 88' : label;
+  label === 'Terminals' ? DEV_TAB : label === 'Browser' ? 'Invoice 88' : label;
 const pickTab = async (tab: Page, label: string): Promise<void> => {
   await tab.getByRole('tab', { name: instanceLabel(label), exact: true }).click();
 };
@@ -699,7 +701,7 @@ describe('open instances replace the kind row', () => {
               6.5,
             );
           if (viewport.phone) {
-            // The glyph is small but the hit area is a thumb: every × is at least 44 x 44, and the bar did not grow for it.
+            // The glyph is small and so is the slot (owner, 19 Dec: "the tab × much smaller"): every × keeps a box of at least 24 x 24 (WCAG 2.5.8), and the row is one slim line.
             const boxes = await tab.locator('[data-side-tab-row] [data-close-instance]').evaluateAll(nodes =>
               nodes.map(node => {
                 const box = node.getBoundingClientRect();
@@ -708,12 +710,12 @@ describe('open instances replace the kind row', () => {
             );
             expect(boxes.length).toBeGreaterThan(0);
             for (const box of boxes) {
-              expect(box.width, '× hit area width').toBeGreaterThanOrEqual(44);
-              expect(box.height, '× hit area height').toBeGreaterThanOrEqual(44);
+              expect(box.width, '× hit area width').toBeGreaterThanOrEqual(24);
+              expect(box.height, '× hit area height').toBeGreaterThanOrEqual(24);
             }
             const bar = await tab.locator('[data-side-tab-row]').boundingBox();
-            // 49px at 390 before the 44px hit area, and still 49px with it.
-            expect(bar?.height ?? 99, 'the 44px hit area does not grow the bar').toBeLessThanOrEqual(49.5);
+            // 49px at 390 before the density pass, 33px after it.
+            expect(bar?.height ?? 99, 'the slim tab row').toBeLessThanOrEqual(36);
           }
           await shot(tab, viewport, mode, 'many-instances');
           // A terminal a ferret is using asks before it closes (the shared in-app ask); keeping it leaves the tab.
@@ -725,11 +727,11 @@ describe('open instances replace the kind row', () => {
           );
           await ask.locator('[data-close-ask-keep]').click();
           await ask.waitFor({ state: 'detached' });
-          expect(await tab.getByRole('tab', { name: 'dev', exact: true }).count(), 'kept: the tab stays').toBe(1);
+          expect(await tab.getByRole('tab', { name: DEV_TAB, exact: true }).count(), 'kept: the tab stays').toBe(1);
           await tab.getByRole('button', { name: 'Close dev', exact: true }).click();
           await ask.waitFor();
           await ask.locator('[data-close-ask-close]').click();
-          await tab.getByRole('tab', { name: 'dev', exact: true }).waitFor({ state: 'detached' });
+          await tab.getByRole('tab', { name: DEV_TAB, exact: true }).waitFor({ state: 'detached' });
           // An idle shell closes at once, with no question.
           await tab.getByRole('button', { name: 'Close logs', exact: true }).click();
           await tab.getByRole('tab', { name: 'logs', exact: true }).waitFor({ state: 'detached' });

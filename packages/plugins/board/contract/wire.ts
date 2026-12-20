@@ -253,6 +253,10 @@ export const PrLinkSchema = z
     createdAt: InstantSchema.nullable().optional(),
     /** What the PR changed (docs and tests only, or code); absent when its files were not read: an older link. */
     changes: PrChangeKindSchema.optional(),
+    /** The branch the PR was opened from (the watcher reads it): how a task whose own branch nobody linked is found as the base of a stack. Absent on a link cached before it was kept. */
+    headRefName: z.string().min(1).max(MAX_BOARD_LINK_LENGTH).optional(),
+    /** The branch the PR merges into, as GitHub last said (a retarget moves it): where a stacked PR goes once the one below merged. Absent on a link cached before it was kept. */
+    baseRefName: z.string().min(1).max(MAX_BOARD_LINK_LENGTH).optional(),
     /**
      * The commit `changes` was read at: the head while the PR is open, the merge commit once merged. A kind is kept
      * across polls only for that SAME commit; absent on a link cached before it was kept, whose kind then goes unless a
@@ -1272,6 +1276,31 @@ export type BoardSwitch = z.infer<typeof BoardSwitchSchema>;
 
 export const BoardSwitchRequestSchema = z.strictObject({ on: z.boolean() });
 export type BoardSwitchRequest = z.infer<typeof BoardSwitchRequestSchema>;
+
+/**
+ * WHAT WAITS ON THE OWNER IN ONE PROJECT (`GET /v1/board/projects/:projectId/needs`), counted by the daemon, never by a page.
+ * Two parts the app adds up (and may show alone: it does not offer the Agenda screen on every machine):
+ *  - `tasks`: how many tasks wait in the project's to-test lanes (the board's indexed lane counts), the one task's id when
+ *    there is exactly one, and the first lane that holds one, so a list opens on it;
+ *  - `asks`: how many of the owner's open asks of this project's ferrets no counted task stands for (an ask counts once),
+ *    and the one ask's ferret and id when there is exactly one. `null` is "left out": the caller may not read the
+ *    owner's asks, which is not zero asks.
+ */
+export const ProjectNeedsSchema = z.strictObject({
+  projectId: BoardProjectIdSchema,
+  tasks: z.strictObject({
+    count: NonNegativeIntegerSchema,
+    only: CardIdSchema.optional(),
+    lane: LaneIdSchema.optional(),
+  }),
+  asks: z
+    .strictObject({
+      count: NonNegativeIntegerSchema,
+      only: z.strictObject({ ferret: FerretRefSchema, id: AskIdTextSchema }).optional(),
+    })
+    .nullable(),
+});
+export type ProjectNeeds = z.infer<typeof ProjectNeedsSchema>;
 
 /** The words a ferret is refused with: the owner decides whether a project uses the board. */
 export const BOARD_SWITCH_OWNER_ONLY =

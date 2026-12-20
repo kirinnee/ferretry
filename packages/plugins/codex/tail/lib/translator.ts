@@ -47,7 +47,7 @@ function fromRollout(
   input: Extract<TranslatorInput<never>['input'], { source: 'transcript' }>,
   cursor: string | undefined,
 ): TranslatorOutput {
-  const file = fileFingerprint(input.file);
+  const file = fileFingerprint(input.identity === undefined ? input.file : `${input.file}\0${input.identity}`);
   const held = decodeCursor(cursor);
   // The reader must continue exactly where it stopped, in the same file. Anything else means bytes were left out
   // (another rollout, a file written over from the start, a jump forward): said as a gap, never silently.
@@ -56,7 +56,11 @@ function fromRollout(
   const continuing = held !== undefined && !rotated;
   let skipped = continuing ? held.skipped : 0;
   let context: TurnContext = continuing
-    ? { proved: held.proved, ...(held.turn === undefined ? {} : { turn: held.turn }) }
+    ? {
+        proved: held.proved,
+        ...(held.turn === undefined ? {} : { turn: held.turn }),
+        ...(held.user === undefined ? {} : { user: held.user }),
+      }
     : { proved: false };
 
   const { lines, consumed } = splitLines(input.bytes);
@@ -71,7 +75,7 @@ function fromRollout(
       skipped += 1;
       continue;
     }
-    const read = interpretLine(parsed, input.from + line.offset, context);
+    const read = interpretLine(parsed, input.from + line.offset, context, file);
     if (read === undefined) continue;
     context = read.context;
     records.push(...read.records);
@@ -99,19 +103,20 @@ function fromRollout(
       skipped,
       proved: context.proved,
       ...(context.turn === undefined ? {} : { turn: context.turn }),
+      ...(context.user === undefined ? {} : { user: context.user }),
     }),
     consumed,
   };
 }
 
 /**
- * The translator for a Codex that runs in a terminal (`channel: typed`): its rollout (the session JSONL, read
- * incrementally) and a masked look at its pane, as unified records, `turn` and `usage` registers and one send proof
- * per turn the person opened, keyed by Codex's turn id.
+ * The translator for Codex on either launch channel: its durable rollout (the session JSONL, read incrementally)
+ * and a masked look at its pane become unified records, `turn` and `usage` registers and send proofs. A user record
+ * proves its client message id when present; otherwise the turn's first message uses Codex's turn id.
  *
  * Pure and incremental: no I/O, no clock, no masking (the runtime masks once, after this). The cursor is a position
- * and a turn id only. A line is consumed only when its newline has been written, so a partial last line is read
- * again next time. A Codex driven through its app-server has protocol events instead (a different translator).
+ * and bounded ids only. A line is consumed only when its newline has been written, so a partial last line is read
+ * again next time. Streaming drafts stay on the daemon's shared app-server connection.
  */
 export function createCodexTranslator(): Translator<never> {
   return {
@@ -123,7 +128,7 @@ export function createCodexTranslator(): Translator<never> {
         case 'pane':
           return fromPane(input.look, input.at, cursor);
         case 'protocol':
-          // A typed Codex has no protocol events. Nothing is consumed, so nothing is lost.
+          // The rollout supplies the durable record; this translator consumes no socket events.
           return { records: [], registers: [], proofs: [], gaps: [], cursor: cursor ?? '', consumed: 0 };
       }
     },

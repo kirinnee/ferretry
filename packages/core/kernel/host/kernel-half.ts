@@ -20,6 +20,9 @@ import type { Manifest } from '../manifest/types.ts';
 import type { ToolHandler, ToolResult } from '../manifest/implement.ts';
 import type { SocketAccept } from '../contract/socket.ts';
 import { busAccept, type BusSources } from './bus-socket.ts';
+import type { HookEngine } from './hooks.ts';
+import { syncSources } from './sync/lib/sources.ts';
+import { syncAccept } from './sync/lib/socket.ts';
 import type kernelManifest from '../plugin.ts';
 import { type ConfigRouteSources, configRoutes } from './config/routes.ts';
 import { pluginSwitchRoute, type SwitchableManifest } from './config/plugin-switch-route.ts';
@@ -77,6 +80,8 @@ export interface KernelHalfSources {
   };
   /** What `GET /v1/bus` reads. */
   bus: BusSources;
+  /** What `GET /v1/sync` serves (Device Sync): the hook engine its sources are contributed through. Absent: none, so every object is gone. */
+  sync?: { readonly hooks: Pick<HookEngine, 'contributions'> };
   /** A fresh diagnosis: every plugin's declared checks are run now. */
   doctor(): Promise<DoctorReport>;
   /** What `GET /healthz` answers beyond the version: public, so only phase names and numbers (never a path or value). */
@@ -151,9 +156,12 @@ export function kernelTools(sources: KernelHalfSources): Readonly<Record<KernelT
 
 type KernelSocketKey = NonNullable<(typeof kernelManifest)['actions']>['sockets'][number]['key'];
 
-/** The kernel's own sockets: the event bus. */
+/** The kernel's own sockets: the event bus and Device Sync. */
 export function kernelSockets(sources: KernelHalfSources): Readonly<Record<KernelSocketKey, SocketAccept>> {
-  return { 'GET /v1/bus': busAccept(sources.bus) };
+  return {
+    'GET /v1/bus': busAccept(sources.bus),
+    'GET /v1/sync': syncAccept(syncSources(sources.sync?.hooks, sources.bus)),
+  };
 }
 
 /** The kernel's own routes (§9.6, §1.3). Their descriptors are in `plugin.ts`. */

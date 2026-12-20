@@ -334,6 +334,42 @@ describe('checkouts of one repository are one repository', () => {
     ]);
     expect(found.checkoutPaths).toEqual(['main', 'other', 'wt-a', 'wt-b']);
   });
+  test('a work tree whose repository lives outside the project folder records the git directory it really has', async () => {
+    const tree: Record<string, readonly string[]> = {
+      [P]: ['wt', 'solo'],
+      [`${P}/wt`]: [],
+      [`${P}/solo`]: [],
+    };
+    const checkouts: Record<string, Checkout> = {
+      [`${P}/wt`]: { gitFile: 'gitdir: /home/elsewhere/app/.git/worktrees/wt\n' },
+      [`${P}/solo`]: {},
+    };
+    const found = await scanRepos(P, { browser: world(tree, checkouts) });
+    expect(found.repos).toEqual([{ path: 'solo' }, { path: 'wt', commonDirectories: ['/home/elsewhere/app/.git'] }]);
+  });
+  test('a grouped repository records every git directory its clones and work trees have, and says nothing when each is its own', async () => {
+    const origin = 'git@github.com:o/app.git';
+    const tree: Record<string, readonly string[]> = {
+      [P]: ['a', 'b', 'c', 'd'],
+      [`${P}/a`]: [],
+      [`${P}/b`]: [],
+      [`${P}/c`]: [],
+      [`${P}/d`]: [],
+    };
+    const checkouts: Record<string, Checkout> = {
+      [`${P}/a`]: { origin },
+      [`${P}/b`]: { origin, gitFile: 'gitdir: /home/elsewhere/app/.git/worktrees/b\n' },
+      // Two plain clones of one address: each is its own git directory, so there is nothing to add.
+      [`${P}/c`]: { origin: 'git@github.com:o/lib.git' },
+      [`${P}/d`]: { origin: 'git@github.com:o/lib.git' },
+    };
+    const found = await scanRepos(P, { browser: world(tree, checkouts) });
+    expect(found.repos.find(repo => repo.path === 'a')).toMatchObject({
+      checkoutPaths: ['a', 'b'],
+      commonDirectories: ['/home/elsewhere/app/.git', `${P}/a/.git`],
+    });
+    expect(found.repos.find(repo => repo.path === 'c')).not.toHaveProperty('commonDirectories');
+  });
   test('a work tree seen BEFORE its repository still joins it: the repository bridges the two groups, whatever the order', async () => {
     const origin = 'git@github.com:o/app.git';
     const tree: Record<string, readonly string[]> = {

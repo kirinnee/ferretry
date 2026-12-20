@@ -7,6 +7,7 @@ import type { McpApproveTrust } from '../../contract/index.ts';
 import {
   repoName,
   TRUST_COVERED,
+  TRUST_NEUTRAL,
   TRUST_ORG_COVERED_TITLE,
   TRUST_PLACE_ONLY,
   TRUST_SCOPE_TITLE,
@@ -33,10 +34,17 @@ export function TrustChoice({
         {TRUST_PLACE_ONLY}
       </p>
     ) : null;
+  const neutral =
+    trust.neutral === true ? (
+      <p className="m-0 text-meta text-muted" data-mcp-trust-neutral="">
+        {TRUST_NEUTRAL}
+      </p>
+    ) : null;
   if (trust.covered !== undefined && trust.covered !== 'org')
     return (
       <>
         {placeOnly}
+        {neutral}
         <p className="m-0 text-meta text-muted" data-mcp-trust-covered={trust.covered}>
           You already trust {repoName(trust, root)} for {TRUST_COVERED[trust.covered]}. This server joins that trust.
         </p>
@@ -51,6 +59,7 @@ export function TrustChoice({
           : `How far do you trust ${repoName(trust, root)}?`}
       </legend>
       {placeOnly}
+      {neutral}
       {trustChoices(trust).map(scope => (
         <label key={scope} className="flex min-w-0 items-start gap-2 text-cell">
           <input

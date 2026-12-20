@@ -22,15 +22,17 @@ afterAll(async () => {
 
 /** The inventory a daemon of this very build answers: every plugin on, with the hash this `fy` was generated with. */
 const generated = readFileSync(join(dirname(import.meta.path), '..', '..', 'src', 'generated', 'commands.ts'), 'utf8');
-const kernelContract = /^\s*kernel: \{ manifest: \w+, contract: "([0-9a-f]+)" \}/mu.exec(generated)?.[1];
+const kernelContract = /^\s*kernel: \{ contract: "([0-9a-f]+)"/mu.exec(generated)?.[1];
 if (kernelContract === undefined) throw new Error('the generated registry has no kernel line: regenerate it');
 const PLUGINS = {
   protocol: 1,
   plugins: [
     { id: 'kernel', on: true, contract: kernelContract },
-    ...[...generated.matchAll(/\{ id: "([^"]+)", manifest: \w+, contract: "([0-9a-f]+)"/gu)].map(
-      ([, id, contract]) => ({ id, on: true, contract }),
-    ),
+    ...[...generated.matchAll(/\{ id: "([^"]+)", contract: "([0-9a-f]+)"/gu)].map(([, id, contract]) => ({
+      id,
+      on: true,
+      contract,
+    })),
   ],
 };
 
@@ -138,10 +140,14 @@ describe('fy mcp serve (SIT)', () => {
     for (const name of ['signin_plan', 'task_plan', 'account_propose']) should(names).containEql(name);
     should(byId(3).result).match({ content: [{ type: 'text', text: 'Open: %terminal:dev' }] });
 
-    const call = seen.find(request => request.path === '/v1/agent/tools');
-    should(call?.method).equal('POST');
-    should(call?.headers).have.property('authorization', 'Bearer fys_pane-credential');
-    should(JSON.parse(call?.body ?? '')).eql({ tool: 'terminal_list', input: {} });
+    // The server also asks which tools the added plugins bring; every request carries this ferret's credential.
+    const calls = seen.filter(request => request.path === '/v1/agent/tools');
+    for (const call of calls) {
+      should(call.method).equal('POST');
+      should(call.headers).have.property('authorization', 'Bearer fys_pane-credential');
+    }
+    const asked = calls.map(call => JSON.parse(call.body) as { tool: string; input: unknown });
+    should(asked.filter(call => call.tool !== 'plugin_tools_list')).eql([{ tool: 'terminal_list', input: {} }]);
   });
 
   it('with the launch marker FERRETRY_CHANNEL=1 declares the claude/channel capability, says whose messages they are, and polls as a subscriber', async () => {

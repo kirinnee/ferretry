@@ -343,15 +343,54 @@ export class NodeDataChannelEngine implements WebRtcEnginePort, WebRtcPeerEngine
         closes.push(this.#counted(local));
         const remote = new module.PeerConnection('fy-self-test-answer', config);
         closes.push(this.#counted(remote));
-        local.onLocalDescription((sdp, type) => remote.setRemoteDescription(sdp, type as never));
-        remote.onLocalDescription((sdp, type) => local.setRemoteDescription(sdp, type as never));
-        local.onLocalCandidate((candidate, mid) => remote.addRemoteCandidate(candidate, mid));
-        remote.onLocalCandidate((candidate, mid) => local.addRemoteCandidate(candidate, mid));
-        remote.onDataChannel(channel => channel.onMessage(message => channel.sendMessage(String(message))));
+        // The library calls every one of these from its own threads, and a throw out of one is an uncaught
+        // native exception that aborts the whole process. So each is guarded: it does nothing once the verdict
+        // is in, and a refusal settles the self-test with a sentence instead. A candidate that arrives before
+        // its peer has the other's description (no ICE transport yet) is held and added once it does.
+        const guarded =
+          <Args extends unknown[]>(doing: string, action: (...args: Args) => void) =>
+          (...args: Args): void => {
+            if (settled) return;
+            try {
+              action(...args);
+            } catch (error) {
+              settle(`the WebRTC engine could not ${doing} (${firstLine(error)})`);
+            }
+          };
+        const link = (from: EnginePeerConnection, to: EnginePeerConnection): void => {
+          let described = false;
+          const held: Array<readonly [string, string]> = [];
+          const add = guarded('exchange candidates between two local peers', (candidate: string, mid: string) =>
+            to.addRemoteCandidate(candidate, mid),
+          );
+          from.onLocalDescription(
+            guarded('exchange descriptions between two local peers', (sdp: string, type: string) => {
+              to.setRemoteDescription(sdp, type as never);
+              described = true;
+              for (const [candidate, mid] of held.splice(0)) add(candidate, mid);
+            }),
+          );
+          from.onLocalCandidate((candidate, mid) =>
+            described ? add(candidate, mid) : void held.push([candidate, mid]),
+          );
+        };
+        link(local, remote);
+        link(remote, local);
+        remote.onDataChannel(
+          guarded('receive the channel on the answering peer', channel =>
+            channel.onMessage(
+              guarded('echo on the answering peer', message => void channel.sendMessage(String(message))),
+            ),
+          ),
+        );
         const channel = local.createDataChannel(WEBRTC_SELF_TEST_CHANNEL);
-        channel.onOpen(() => channel.sendMessage(WEBRTC_SELF_TEST_CHANNEL));
-        channel.onMessage(message =>
-          settle(String(message) === WEBRTC_SELF_TEST_CHANNEL ? true : 'the WebRTC self-test echoed the wrong message'),
+        channel.onOpen(guarded('send on the offering peer', () => void channel.sendMessage(WEBRTC_SELF_TEST_CHANNEL)));
+        channel.onMessage(
+          guarded('read the echo', message =>
+            settle(
+              String(message) === WEBRTC_SELF_TEST_CHANNEL ? true : 'the WebRTC self-test echoed the wrong message',
+            ),
+          ),
         );
       } catch (error) {
         settle(`the WebRTC engine loaded but could not open a peer (${firstLine(error)})`);

@@ -2,7 +2,7 @@
  * WHAT A PLAN OF THE WORK SAYS, as the route answers and `fy board plan` reads it (Work 5.0 wiring E5).
  *
  * The plan is a reading, never an order: `assign` and `preempt` name what the scheduler WOULD start or pause, and nothing in
- * this build acts on them (dispatch is E6). `stalled` and `failed` are also written onto the tasks by the planning tick;
+ * this build acts on them unless `work.dispatch` is on (E6; off by default). `stalled` and `failed` are also written onto the tasks by the planning tick;
  * a preview changes none and reports what the next tick WOULD change (`failed`, `stalled`, `resumed`, `kept`).
  */
 import { z } from 'zod';
@@ -10,11 +10,20 @@ import { CardIdSchema } from './refs.ts';
 
 const TaskIdList = z.array(CardIdSchema);
 
+/**
+ * WHY A TASK WAITS, as a code a reader can switch on (the sentence beside it is for people). The scheduler's own type is derived from
+ * this one, so a code the scheduler emits can never be one the route refuses.
+ *   capacity     a project or machine cap is full
+ *   spend        a spend limit would be passed
+ *   no-capacity  the project has no capacity entry
+ *   lead         nothing here can start its rounds or timer yet (a make or watch task nobody holds): it takes no place
+ */
+export const StalledCodeSchema = z.enum(['capacity', 'spend', 'no-capacity', 'lead', 'unit']);
+export type StalledCode = z.infer<typeof StalledCodeSchema>;
+
 export const WorkPlanSchema = z.strictObject({
   assign: z.array(z.strictObject({ card: CardIdSchema, to: z.enum(['helper', 'lead']) })),
-  stalled: z.array(
-    z.strictObject({ card: CardIdSchema, code: z.enum(['capacity', 'spend', 'no-capacity']), why: z.string() }),
-  ),
+  stalled: z.array(z.strictObject({ card: CardIdSchema, code: StalledCodeSchema, why: z.string() })),
   failed: z.array(z.strictObject({ card: CardIdSchema, why: z.literal('deadline passed') })),
   preempt: z.array(z.strictObject({ pause: CardIdSchema, for: CardIdSchema })),
 });
@@ -23,6 +32,8 @@ export type WorkPlanWire = z.infer<typeof WorkPlanSchema>;
 export const WorkPlanReportSchema = z.strictObject({
   /** When the plan was made (the daemon's clock). */
   at: z.string(),
+  /** Whether the planning tick acts on this plan (`work.dispatch` in board.yaml): `off` is the default, and a tick then starts, stops and orders nothing. */
+  dispatchMode: z.enum(['off', 'on']).default('off'),
   /** `null` when the board could not be read as a schedule: the sentence is in `problem`. */
   plan: WorkPlanSchema.nullable(),
   problem: z.string().optional(),
@@ -37,6 +48,8 @@ export const WorkPlanReportSchema = z.strictObject({
   /** The stalled tasks the pass sends back: written by a tick, the ones the next tick WOULD resume in a preview. */
   resumed: TaskIdList,
   refused: z.array(z.strictObject({ task: CardIdSchema, why: z.string() })),
+  /** A ready step whose unit's idle agent takes it (W1): no new ferret and no new place. */
+  continues: z.array(z.strictObject({ task: CardIdSchema, ferret: z.string().min(1) })).default([]),
   /** Projects this pass left alone (nothing started, stalled or resumed there; the sweep still fails an overdue task there), each with why: one project never stops the others. */
   closed: z.array(z.strictObject({ project: z.string(), why: z.string() })).default([]),
 });

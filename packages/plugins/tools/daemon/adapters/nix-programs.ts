@@ -1,6 +1,6 @@
 import { milliseconds } from '@ferretry/std';
 import type { SpawnPort } from '@ferretry/kernel/contract';
-import type { ProgramLocated, ToolFlake, ToolPrograms } from '../lib/ports.ts';
+import type { FlakeState, ProgramLocated, ToolFlake, ToolPrograms } from '../lib/ports.ts';
 
 /** A cold build can take a long while (the design measured 30 minutes for a tool list); it runs in the background, never inside a request. */
 const BUILD_TIMEOUT_MS = 20 * 60_000;
@@ -37,27 +37,52 @@ interface Slot {
  */
 export class NixPrograms implements ToolPrograms {
   readonly #slots = new Map<string, Slot>();
+  /** The last failure of each flake that has not built since: a rebuild started by a run must not hide that the last one failed. */
+  readonly #failed = new Map<string, string>();
   /** Builds waiting for one of the {@link MAX_CONCURRENT_BUILDS} places, oldest first. */
   readonly #waiting: (() => boolean)[] = [];
   #running = 0;
 
-  constructor(private readonly spawn: Pick<SpawnPort, 'run'>) {}
+  readonly #flakes = new Map<string, ToolFlake>();
 
-  prepare(flake: ToolFlake): void {
+  constructor(
+    private readonly spawn: Pick<SpawnPort, 'run'>,
+    /** Keeps each build: a Nix GC root and a record. Without one a build is left to the next garbage collection. */
+    private readonly kept?: {
+      link(flake: ToolFlake): Promise<string>;
+      built(flake: ToolFlake, out: string): Promise<void>;
+      forgotten(flake: ToolFlake): void;
+      settled?(flake: ToolFlake): void;
+    },
+  ) {}
+
+  restore(flake: ToolFlake, out: string): void {
+    this.#slots.set(keyOf(flake), { result: { out } });
+    this.#failed.delete(keyOf(flake));
+  }
+
+  building(): readonly ToolFlake[] {
+    return [...this.#slots].flatMap(([key, slot]) => {
+      const flake = slot.result === undefined ? this.#flakes.get(key) : undefined;
+      return flake === undefined ? [] : [flake];
+    });
+  }
+
+  prepare(flake: ToolFlake, name: string): void {
     const slot = this.#slots.get(keyOf(flake));
-    if (slot === undefined || (slot.result !== undefined && 'sentence' in slot.result)) this.#start(flake);
+    if (slot === undefined || (slot.result !== undefined && 'sentence' in slot.result)) this.#start(flake, name);
   }
 
   locate(flake: ToolFlake, name: string): ProgramLocated {
     const slot = this.#slots.get(keyOf(flake));
     if (slot === undefined) {
-      this.#start(flake);
+      this.#start(flake, name);
       return { ok: false, state: 'building' };
     }
     if (slot.result === undefined) return { ok: false, state: 'building' };
     if ('sentence' in slot.result) {
       // Told once, then tried again: the next run finds it building, then built.
-      this.#start(flake);
+      this.#start(flake, name);
       return { ok: false, state: 'failed', sentence: slot.result.sentence };
     }
     return { ok: true, path: `${slot.result.out}/bin/${name}` };
@@ -65,19 +90,32 @@ export class NixPrograms implements ToolPrograms {
 
   forget(flake: ToolFlake): void {
     this.#slots.delete(keyOf(flake));
+    this.kept?.forgotten(flake);
   }
 
-  #start(flake: ToolFlake): void {
+  state(flake: ToolFlake): FlakeState {
+    const slot = this.#slots.get(keyOf(flake));
+    if (slot?.result !== undefined && 'out' in slot.result) return { state: 'ready' };
+    const sentence = this.#failed.get(keyOf(flake));
+    if (sentence !== undefined) return { state: 'failed', sentence };
+    return { state: slot === undefined ? 'unknown' : 'building' };
+  }
+
+  #start(flake: ToolFlake, name: string): void {
     const slot: Slot = {};
     this.#slots.set(keyOf(flake), slot);
     const key = keyOf(flake);
+    this.#flakes.set(key, flake);
     this.#waiting.push(() => {
       // Forgotten or replaced while it waited: nobody holds this slot, so it is not built.
       if (this.#slots.get(key) !== slot) return false;
-      void this.#build(lockedReference(flake.ref, flake.lock)).then(built => {
+      void this.#build(flake, name).then(built => {
         slot.result = built;
+        if ('out' in built) this.#failed.delete(key);
+        else this.#failed.set(key, built.sentence);
         this.#running -= 1;
         this.#drain();
+        this.kept?.settled?.(flake);
       });
       return true;
     });
@@ -93,22 +131,89 @@ export class NixPrograms implements ToolPrograms {
     }
   }
 
-  async #build(reference: string): Promise<Built> {
+  /** A build is ready only once it is kept, so a crash never leaves a program in use that a collection may take. */
+  async #build(flake: ToolFlake, name: string): Promise<Built> {
+    let link: string | undefined;
+    try {
+      // No tick is spent when there is nothing to keep: the build starts with the call.
+      if (this.kept !== undefined) link = await this.kept.link(flake);
+    } catch {
+      return { sentence: 'its built program could not be kept: the folder of built tools cannot be used' };
+    }
+    const done = await this.#nixBuild(lockedReference(flake.ref, flake.lock), link, name);
+    if ('out' in done) {
+      try {
+        await this.kept?.built(flake, done.out);
+      } catch {
+        return { sentence: 'its built program could not be recorded; it is built again on the next run' };
+      }
+    }
+    return done;
+  }
+
+  async #executable(path: string): Promise<boolean> {
+    try {
+      const checked = await this.spawn.run('test', ['-f', path, '-a', '-x', path], {
+        sealed: true,
+        timeout: milliseconds(10_000),
+      });
+      return checked.exitCode === 0;
+    } catch {
+      return false;
+    }
+  }
+
+  async #nixBuild(reference: string, link: string | undefined, name: string): Promise<Built> {
     let built: Awaited<ReturnType<SpawnPort['run']>>;
     try {
       built = await this.spawn.run(
         'nix',
-        ['build', '--no-link', '--print-out-paths', '--extra-experimental-features', 'nix-command flakes', reference],
+        [
+          'build',
+          ...(link === undefined ? ['--no-link'] : ['--out-link', link]),
+          '--print-out-paths',
+          '--extra-experimental-features',
+          'nix-command flakes',
+          reference,
+        ],
         { sealed: true, timeout: milliseconds(BUILD_TIMEOUT_MS) },
       );
     } catch {
       return { sentence: NO_NIX };
     }
-    const out = built.stdout
+    const outputs = built.stdout
       .split('\n')
       .map(line => line.trim())
-      .find(line => OUT_PATH.test(line));
-    if (built.exitCode === 0 && out !== undefined) return { out };
+      .filter(line => OUT_PATH.test(line));
+    if (built.exitCode === 0 && outputs.length > 0) {
+      let out: string | undefined;
+      for (const output of outputs) {
+        if (await this.#executable(`${output}/bin/${name}`)) {
+          out = output;
+          break;
+        }
+      }
+      if (out === undefined) return { sentence: `its built outputs contain no executable bin/${name}` };
+      // Nix roots every output during the build. Its primary link may point at a manual, so point the same
+      // registered indirect root at the executable output before recording that path. A store path already present
+      // is only realised offline; no derivation is built again and no network is used.
+      if (link !== undefined) {
+        try {
+          const rooted = await this.spawn.run(
+            'nix',
+            ['build', '--offline', '--out-link', link, '--extra-experimental-features', 'nix-command flakes', out],
+            {
+              sealed: true,
+              timeout: milliseconds(10_000),
+            },
+          );
+          if (rooted.exitCode !== 0) throw new Error('root refused');
+        } catch {
+          return { sentence: 'its built program could not be kept: the GC root could not point to its program' };
+        }
+      }
+      return { out };
+    }
     const said = built.stderr.trim().split('\n').at(-1)?.slice(0, MAX_NIX_SAYING) ?? '';
     return { sentence: `its flake did not build${said === '' ? '' : ` (nix said: ${said})`}` };
   }

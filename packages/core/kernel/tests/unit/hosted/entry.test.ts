@@ -21,3 +21,30 @@ describe('`fyd` words that make it a program the daemon runs', () => {
     }
   });
 });
+
+describe('`fyd tails allow | deny | allowed`', () => {
+  test('are child words answered by the consent commands, not by a hosted Tail host', async () => {
+    const spy = spyOn(process.stderr, 'write').mockImplementation((() => true) as never);
+    try {
+      for (const word of ['allow', 'deny', 'allowed']) {
+        expect(isChildWord(['bun', 'fyd', 'tails', word])).toBe(true);
+        expect(await runChildWord(['bun', 'fyd', 'tails', word, '--bogus'])).toBe(64);
+      }
+      expect(spy.mock.calls.join('')).toContain('Usage: fyd tails allow');
+    } finally {
+      spy.mockRestore();
+    }
+  });
+});
+
+describe('`fyd tails link`', () => {
+  test('is the Tail host run on its own machine: still a child word, answered by the link command', async () => {
+    expect(isChildWord(['bun', 'fyd', 'tails', 'link'])).toBe(true);
+    const spy = spyOn(process.stderr, 'write').mockImplementation((() => true) as never);
+    try {
+      expect(await runChildWord(['bun', 'fyd', 'tails', 'link', '--bogus'])).toBe(64);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+});

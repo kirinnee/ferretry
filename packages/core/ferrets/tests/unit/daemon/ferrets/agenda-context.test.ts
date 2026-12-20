@@ -12,7 +12,9 @@ const context = (records: readonly FerretRecord[], gate: () => Promise<void> = a
   ferretsAgendaContext(new FerretRegistry([...records]), gate);
 
 test('M3 Ferrets takes agenda.context under its own key only (lineage is on the security path)', () => {
-  const keys = manifest.hooks.takes.filter(take => take.hook.name === 'agenda.context').map(take => take.key);
+  const keys = manifest.hooks.takes.flatMap(take =>
+    take.hook.name === 'agenda.context' && 'key' in take ? [take.key] : [],
+  );
   expect(keys).toEqual(['ferrets']);
   expect(AgendaContext.takers).toContain('ferrets');
 });

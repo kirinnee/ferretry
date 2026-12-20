@@ -288,7 +288,7 @@ describe('the start check and the fleet facts, from the Runtimes provider', () =
   const view = (id: string, agent = true) =>
     ({ id, name: id, wrapper: `${id}-wrapper`, harness: 'claude-code', agent }) as never;
   /** The catalog and tools a Runtimes provider answers, over a provider whose list and resolution are as given. */
-  const withCatalog = (api: RuntimesApi, rows: readonly unknown[]): RuntimesApi => ({
+  const withRegistry = (api: RuntimesApi, rows: readonly unknown[]): RuntimesApi => ({
     ...api,
     catalog: async () => rows as never,
     tools: async () => [{ name: 'claude', installed: true }] as never,
@@ -319,7 +319,7 @@ describe('the start check and the fleet facts, from the Runtimes provider', () =
     };
     const facts = await new FleetFacts(
       () =>
-        withCatalog(broken, [
+        withRegistry(broken, [
           view('launchable'),
           view('unbuildable'),
           view('paused'),
@@ -354,7 +354,7 @@ describe('the start check and the fleet facts, from the Runtimes provider', () =
       },
     };
     const facts = await new FleetFacts(
-      () => withCatalog(runtimes(), [view('claude-main')]),
+      () => withRegistry(runtimes(), [view('claude-main')]),
       () => failing,
       () => failing,
       () => '2026-10-18T08:00:00Z',
@@ -368,7 +368,7 @@ describe('the start check and the fleet facts, from the Runtimes provider', () =
   it('should key a limit by the login a runtime spends: the login a ferret names, else the one its runtime maps to', async () => {
     const facts = await new FleetFacts(
       () =>
-        withCatalog(runtimes(), [
+        withRegistry(runtimes(), [
           { ...(view('claude-main') as object), credential: { id: 'claude-login' } },
           { ...(view('codex-main') as object), credential: { id: 'codex-login' } },
         ]),
@@ -398,14 +398,14 @@ describe('the start check and the fleet facts, from the Runtimes provider', () =
       paneLimits: async () => [{ login: 'main', notice: 'usage limit', spend: false }] as never,
     };
     const answering = await new FleetFacts(
-      () => withCatalog(runtimes(), [view('main-runtime')]),
+      () => withRegistry(runtimes(), [view('main-runtime')]),
       () => undefined,
       () => usage,
       () => '2026-10-18T08:00:00Z',
       () => ({ paneLimits: async () => new Map([['main', { notice: 'live ferret limit', spend: true }]]) }),
     ).facts();
     const failing = await new FleetFacts(
-      () => withCatalog(runtimes(), [view('main-runtime')]),
+      () => withRegistry(runtimes(), [view('main-runtime')]),
       () => undefined,
       () => usage,
       () => '2026-10-18T08:00:00Z',

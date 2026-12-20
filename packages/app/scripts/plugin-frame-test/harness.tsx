@@ -5,6 +5,7 @@
  */
 import { useState } from 'react';
 import { createRoot } from 'react-dom/client';
+import { type HookAttachment, HookBus } from '../../src/hooks/bus.ts';
 import { useFramePaint } from '../../src/loading/panels.tsx';
 import { PluginFrame, type PluginFrameFailure } from '../../src/loading/plugin-frame.tsx';
 import { DaemonWall, type FetchedPluginPort } from '../../src/loading/wall.ts';
@@ -25,11 +26,18 @@ interface MountOptions {
   readonly source: string;
   readonly mode: 'describe' | 'mount';
   readonly panel?: string;
+  /** The view section to mount: a panel by default; `overlays` draws an overlay the half supplies. */
+  readonly section?: 'panels' | 'overlays';
   readonly subject?: string;
   readonly deadlines?: { readonly readyMs: number; readonly stallMs: number; readonly describeMs?: number };
 }
 
 const ledger: Record<Name, Seen[]> = { A: [], B: [] };
+/** Where a described frame's hooks are asked, one bus for the page: the same bus the app uses. */
+const bus = new HookBus();
+const attachments = new Map<string, HookAttachment>();
+/** What each mounted frame actually posted as the result of a hook request, in order (what crossed the port, not what the app kept). */
+const posted: { readonly mount: string; readonly id: number; readonly result: unknown }[] = [];
 const listeners: Record<Name, Map<string, (event: string, payload: unknown) => void>> = {
   A: new Map(),
   B: new Map(),
@@ -82,14 +90,36 @@ function Harness() {
             height={outcomes[mount.id]?.height ?? 120}
             mode={mount.mode}
             onDescribed={described => note(mount.id, { described })}
+            onHookResult={(id, result) => {
+              posted.push({ mount: mount.id, id, result });
+              attachments.get(mount.id)?.answer(id, result);
+            }}
+            onPost={post => {
+              attachments.get(mount.id)?.detach();
+              attachments.delete(mount.id);
+              if (post !== undefined)
+                attachments.set(
+                  mount.id,
+                  bus.attach(mount.daemon === 'A' ? 'daemon-a' : 'daemon-b', mount.pluginId, {
+                    post: request => post({ kind: 'hook', ...request } as never),
+                  }),
+                );
+            }}
             onFailed={failure => note(mount.id, { failure })}
             onRendered={() => note(mount.id, { rendered: true })}
             onResize={height => note(mount.id, { height: Math.min(600, Math.max(40, height)) })}
             paint={paint}
-            {...(mount.panel === undefined ? {} : { panel: mount.panel })}
+            view={
+              mount.section === 'overlays'
+                ? { section: 'overlays', id: mount.panel ?? '', props: {} }
+                : {
+                    section: 'panels',
+                    id: mount.panel ?? '',
+                    props: mount.subject === undefined ? {} : { subject: mount.subject },
+                  }
+            }
             pluginId={mount.pluginId}
             source={mount.source}
-            {...(mount.subject === undefined ? {} : { subject: mount.subject })}
             title={`${mount.pluginId} ${mount.id}`}
             wall={walls[mount.daemon]}
           />
@@ -109,6 +139,15 @@ Reflect.set(window, '__harness', {
   setAnswer: (name: Name, answer: (path: string) => { status: number; body: unknown }) => {
     answers[name] = answer;
   },
+  /** Asks plugin `pluginId` of daemon `name` to post-process `text`; a missing, slow or wrong answer reads as `null`. */
+  postProcess: async (name: Name, pluginId: string, decl: string, text: string, limitMs?: number) =>
+    (await bus.postProcess(name === 'A' ? 'daemon-a' : 'daemon-b', pluginId, decl, text, limitMs)) ?? null,
+  select: (name: Name, pluginId: string, decl: string, subject?: string) =>
+    bus.select(name === 'A' ? 'daemon-a' : 'daemon-b', pluginId, decl, subject),
+  hookAvailable: (name: Name, pluginId: string) => bus.available(name === 'A' ? 'daemon-a' : 'daemon-b', pluginId),
+  posted,
+  /** A frame that posts a `hook-result` for a request id it was not sent: it arrives through ITS OWN attachment only. */
+  forge: (mountId: string, id: number, result: unknown) => attachments.get(mountId)?.answer(id, result),
   mount: (options: MountOptions) => {
     current = [...current, options];
     setMounts?.(current);

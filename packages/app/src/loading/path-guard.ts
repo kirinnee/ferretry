@@ -7,11 +7,11 @@
  * Pure and total. Every refusal is a plain `undefined`: the caller says one fixed sentence, never the path back.
  */
 
-export const FETCHED_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] as const;
+const FETCHED_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] as const;
 export type FetchedMethod = (typeof FETCHED_METHODS)[number];
 
 /** The most a half may send in one request body, as JSON text. */
-export const MAX_FETCHED_BODY_CHARS = 1024 * 1024;
+export const MAX_FETCHED_BODY_BYTES = 1024 * 1024;
 /** The most query pairs and the longest value one request may carry. */
 const MAX_QUERY_PAIRS = 32;
 const MAX_QUERY_VALUE = 2048;

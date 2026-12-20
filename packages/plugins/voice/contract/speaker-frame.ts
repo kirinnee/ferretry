@@ -1,5 +1,12 @@
 import { SPEAK_FRAME_BYTES, StreamProtocolError } from './stream.ts';
-import { type ClaimFrame, ClaimFrameSchema, type SpeakerFrame, SpeakerFrameSchema } from './speaker.ts';
+import {
+  type ClaimFrame,
+  ClaimFrameSchema,
+  type InterruptedFrame,
+  InterruptedFrameSchema,
+  type SpeakerFrame,
+  SpeakerFrameSchema,
+} from './speaker.ts';
 
 /** The speaker frames as text frames (`speaker.ts` owns the schemas; this file joins them to the stream's fixed frame size). */
 const encoder = new TextEncoder();
@@ -44,5 +51,19 @@ export function decodeClaimFrame(text: string): ClaimFrame | undefined {
   if (parsed === undefined) return undefined;
   const frame = ClaimFrameSchema.safeParse(parsed);
   if (!frame.success) throw new StreamProtocolError('a claim frame is not one the stream defines');
+  return frame.data;
+}
+
+/** The "the page interrupted the work" frame, padded to the same fixed size as the others. */
+export function encodeInterruptedFrame(frame: InterruptedFrame): string {
+  return pad(JSON.stringify(InterruptedFrameSchema.parse(frame)));
+}
+
+/** An interrupted frame, or `undefined` when the text frame is another kind. A malformed one is a protocol error. */
+export function decodeInterruptedFrame(text: string): InterruptedFrame | undefined {
+  const parsed = ofKind(text, 'interrupted', 'interrupted');
+  if (parsed === undefined) return undefined;
+  const frame = InterruptedFrameSchema.safeParse(parsed);
+  if (!frame.success) throw new StreamProtocolError('an interrupted frame is not one the stream defines');
   return frame.data;
 }
