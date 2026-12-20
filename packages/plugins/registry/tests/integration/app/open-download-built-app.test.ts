@@ -97,8 +97,10 @@ test('the real built /get uses the signed app shell and reaches the default HTTP
     expect(fetches).toBe(0);
     expect(await page.title()).not.toContain('A'.repeat(43));
     expect(cspErrors).toEqual([]);
-    await page.goto(`${origin}/shared`);
+    // Leave the app for an inert document, then exercise the browser's real Back traversal.
+    await page.goto('about:blank');
     await page.goBack();
+    await page.waitForURL(`${origin}/get`);
     expect(new URL(page.url()).pathname).toBe('/get');
     expect(new URL(page.url()).hash).toBe('');
     expect(fetches).toBe(0);
