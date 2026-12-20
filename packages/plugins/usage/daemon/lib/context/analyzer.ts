@@ -23,6 +23,7 @@ export const CONTEXT_LIMITS = {
 } as const;
 
 export interface ContextAnalyzerDeps extends Omit<FoldReadsDeps, 'pageBytes'> {
+  readonly pin?: (ferrets: readonly string[]) => () => void;
   readonly get: (ferret: FerretId) => Promise<FerretSummary | undefined>;
   readonly list: () => Promise<readonly FerretSummary[]>;
   readonly rates: () => Promise<readonly AnalyticsPricingRate[]>;
@@ -100,63 +101,71 @@ export class ContextAnalyzer {
     const members = (scope === 'self' ? [summary] : packOf(summary, await this.deps.list())).filter(member =>
       options.mayRead(member.id),
     );
-    const catalog = await this.deps.rates();
-    const budget: Budget = { bytes: CONTEXT_LIMITS.readBytes, deadline: this.deps.nowMs() + CONTEXT_LIMITS.elapsedMs };
-    const reads: Read[] = new Array<Read>(members.length);
-    let next = 0;
-    const worker = async (): Promise<void> => {
-      for (let at = next++; at < members.length; at = next++) {
-        const member = members[at] as FerretSummary;
-        reads[at] = await this.#reads.read(member.id, catalog, options.fresh, budget);
-      }
-    };
-    await Promise.all(Array.from({ length: Math.min(CONTEXT_LIMITS.ferrets, members.length) }, worker));
-    const unavailable = reads.find(read => read.unavailable);
-    if (unavailable !== undefined)
-      throw new ApiError(
-        503,
-        unavailable.note ?? 'Usage figures are unknown for this transcript.',
-        'context_unavailable',
-      );
-    if (reads.length > 0 && reads.every(read => read.status === 'unreadable'))
-      throw new ApiError(503, reads[0]?.note ?? 'No transcript can supply usage figures.', 'context_unavailable');
-
-    const folded: Folded[] = members.map((member, index) => {
-      const read = reads[index] as Read;
-      return {
-        fold: read.fold,
-        member: {
-          id: member.id,
-          name: member.name,
-          harness: member.harness,
-          status: read.status,
-          ...(read.note === undefined ? {} : { note: read.note }),
-          turns: read.fold.totals.turns,
-          calls: read.fold.totals.calls,
-        },
+    const release = this.deps.pin?.(members.map(member => member.id));
+    try {
+      const catalog = await this.deps.rates();
+      const budget: Budget = {
+        bytes: CONTEXT_LIMITS.readBytes,
+        deadline: this.deps.nowMs() + CONTEXT_LIMITS.elapsedMs,
       };
-    });
-    const limited = reads.filter(read => read.limited).length;
-    const uncertain = reads.filter(read => read.status === 'unreadable').length;
-    const stalled = reads.filter(read => read.stalled).length;
-    return assembleContext({
-      ferret: root,
-      scope,
-      now: this.deps.nowMs(),
-      folded,
-      partial:
-        limited === 0 && uncertain === 0 && stalled === 0
-          ? null
-          : {
-              why:
-                uncertain > 0
-                  ? `${String(uncertain)} of ${String(members.length)} ferrets have unknown usage figures; their financial figures are omitted. Other readable ferrets are counted.${limited > 0 ? ' A read limit also left some transcripts unfinished.' : ''}${stalled > 0 ? ' Some readers are paused at an incomplete or oversized record.' : ''}`
-                  : stalled > 0
-                    ? 'Reading is paused at an incomplete or oversized record. Figures cover only the validated prefixes; a later request retries after a minute.'
-                    : `A read limit was reached (${String(CONTEXT_LIMITS.readBytes / 1024 / 1024)} MB or ${String(CONTEXT_LIMITS.elapsedMs / 1000)} seconds), so ${String(limited)} of ${String(members.length)} ferrets were not read to their end. What was read is kept: open Context again to read on.`,
-              readFerrets: reads.filter(read => read.status === 'read').length,
-              ofFerrets: members.length,
-            },
-    });
+      const reads: Read[] = new Array<Read>(members.length);
+      let next = 0;
+      const worker = async (): Promise<void> => {
+        for (let at = next++; at < members.length; at = next++) {
+          const member = members[at] as FerretSummary;
+          reads[at] = await this.#reads.read(member.id, catalog, options.fresh, budget);
+        }
+      };
+      await Promise.all(Array.from({ length: Math.min(CONTEXT_LIMITS.ferrets, members.length) }, worker));
+      const unavailable = reads.find(read => read.unavailable);
+      if (unavailable !== undefined)
+        throw new ApiError(
+          503,
+          unavailable.note ?? 'Usage figures are unknown for this transcript.',
+          'context_unavailable',
+        );
+      if (reads.length > 0 && reads.every(read => read.status === 'unreadable'))
+        throw new ApiError(503, reads[0]?.note ?? 'No transcript can supply usage figures.', 'context_unavailable');
+
+      const folded: Folded[] = members.map((member, index) => {
+        const read = reads[index] as Read;
+        return {
+          fold: read.fold,
+          member: {
+            id: member.id,
+            name: member.name,
+            harness: member.harness,
+            status: read.status,
+            ...(read.note === undefined ? {} : { note: read.note }),
+            turns: read.fold.totals.turns,
+            calls: read.fold.totals.calls,
+          },
+        };
+      });
+      const limited = reads.filter(read => read.limited).length;
+      const uncertain = reads.filter(read => read.status === 'unreadable').length;
+      const stalled = reads.filter(read => read.stalled).length;
+      return assembleContext({
+        ferret: root,
+        scope,
+        now: this.deps.nowMs(),
+        folded,
+        partial:
+          limited === 0 && uncertain === 0 && stalled === 0
+            ? null
+            : {
+                why:
+                  uncertain > 0
+                    ? `${String(uncertain)} of ${String(members.length)} ferrets have unknown usage figures; their financial figures are omitted. Other readable ferrets are counted.${limited > 0 ? ' A read limit also left some transcripts unfinished.' : ''}${stalled > 0 ? ' Some readers are paused at an incomplete or oversized record.' : ''}`
+                    : stalled > 0
+                      ? 'Reading is paused at an incomplete or oversized record. Figures cover only the validated prefixes; a later request retries after a minute.'
+                      : `A read limit was reached (${String(CONTEXT_LIMITS.readBytes / 1024 / 1024)} MB or ${String(CONTEXT_LIMITS.elapsedMs / 1000)} seconds), so ${String(limited)} of ${String(members.length)} ferrets were not read to their end. What was read is kept: open Context again to read on.`,
+                readFerrets: reads.filter(read => read.status === 'read').length,
+                ofFerrets: members.length,
+              },
+      });
+    } finally {
+      release?.();
+    }
   }
 }

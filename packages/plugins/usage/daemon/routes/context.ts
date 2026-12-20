@@ -108,6 +108,7 @@ export function buildContext(deps: {
   });
   const analyzer = new ContextAnalyzer(
     {
+      pin: ferrets => retention.hold(ferrets),
       events,
       store,
       get: async ferret => await ferrets.get(ferret),
@@ -119,6 +120,7 @@ export function buildContext(deps: {
     reads,
   );
   const spend = new SessionSpendReader({
+    pin: sessions => retention.hold(sessions),
     reads,
     list: async () => await ferrets.list(),
     rates: deps.rates,

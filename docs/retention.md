@@ -74,4 +74,4 @@ figures. If Ferrets cannot prove committed retention standing, Usage removes not
   `auto-resume.json`) are not yet removed: CORE-72 turns them into per-ferret collections.
 - A deletion **by the setting** (not `fy purge`) writes a log line, not an audit line: a job has no caller for Gate to record.
 
-Usage keeps at most 2,000 disposable context folds. A new disk write evicts first: ended ferrets before live ones, oldest first, while active reads are pinned. A failed removal skips the new disk write; the current answer still uses its in-memory fold. Startup repairs older homes above the cap in batches of 32. Evicted folds are rebuilt on demand, and missing transcripts remain explicitly unavailable.
+Usage keeps at most 2,000 disposable context folds. A new disk write evicts first: ended ferrets before live ones, oldest first, while active reads, analysis working sets and queued partial background reads are pinned. A failed removal skips the new disk write; the current answer still uses its in-memory fold. Startup repairs older homes above the cap in batches of 32. Evicted folds are rebuilt on demand, and missing transcripts remain explicitly unavailable.

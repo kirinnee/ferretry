@@ -8,13 +8,17 @@ import { SessionSpendReader } from '../../../daemon/lib/context/session-spend.ts
 import { CATALOG, usage } from '../../support/context-fixtures.ts';
 
 const name = (n: number) => `cache-${String(n).padStart(4, '0')}`;
-const world = (initial = 0) => {
-  const files = new Map<string, FerretFold>(Array.from({ length: initial }, (_, n) => [name(n), emptyFold()]));
+const world = (initial = 0, start = 0) => {
+  const files = new Map<string, FerretFold>(Array.from({ length: initial }, (_, n) => [name(n + start), emptyFold()]));
   const live = new Set<string>();
   const missing = new Set<string>();
   const removed: string[] = [];
   const bursts: number[] = [];
   const asked = new Map<string, number>();
+  const offsets = new Map<string, number[]>();
+  let now = 0;
+  let split = false;
+  let onList: (() => Promise<void>) | undefined;
   const failed = new Set<string>();
   let removalBurst = 0;
   let listings = 0;
@@ -57,19 +61,22 @@ const world = (initial = 0) => {
     events: async (id, options) => {
       await eventsGate?.();
       asked.set(id, (asked.get(id) ?? 0) + 1);
+      const from = options.from ?? 0;
+      offsets.set(id, [...(offsets.get(id) ?? []), from]);
+      if (split) now += 3_001;
       if (missing.has(id)) return err({ code: 'not_found', message: 'invented source is gone' });
       return ok({
         v: 1,
         file: `file-${id}`,
         checkpoint: 'same-prefix',
         from: options.from ?? 0,
-        end: 100,
-        size: 100,
+        end: split ? Math.min(200, from + 100) : 100,
+        size: split ? 200 : 100,
         spendFromOffset: 0,
-        events: options.from === 0 ? [usage(1, { messageId: 'original-request' })] : [],
+        events: from === 0 || split ? [usage(from + 1, { messageId: `request-${from}` })] : [],
       });
     },
-    nowMs: () => 0,
+    nowMs: () => now,
     pageBytes: 100,
     yieldToLoop,
   });
@@ -80,12 +87,13 @@ const world = (initial = 0) => {
     failed,
     bursts,
     asked,
+    offsets,
     missing,
     retention,
     reads,
     write,
     counts: () => ({ listings, peakFiles }),
-    read: async (id: string) => reads.read(id as FerretId, CATALOG, false, { bytes: 1_000, deadline: 1 }),
+    read: async (id: string) => reads.read(id as FerretId, CATALOG, false, { bytes: 1_000, deadline: now + 1 }),
     removeGate: (gate?: () => Promise<void>) => {
       removeGate = gate;
     },
@@ -96,12 +104,22 @@ const world = (initial = 0) => {
       if (removalBurst > 0) bursts.push(removalBurst);
       removalBurst = 0;
     },
+    split: () => {
+      split = true;
+    },
+    onList: (work: () => Promise<void>) => {
+      onList = work;
+    },
     spender: (ids: readonly string[]) => {
       spend = new SessionSpendReader({
+        pin: sessions => retention.hold(sessions),
         reads,
-        list: async () => ids.map(id => ({ id, state: 'stopped' }) as FerretSummary),
+        list: async () => {
+          await onList?.();
+          return ids.map(id => ({ id, state: 'stopped' }) as FerretSummary);
+        },
         rates: async () => CATALOG,
-        nowMs: () => 0,
+        nowMs: () => now,
         yieldToLoop: async () => {
           await new Promise<void>(resolve => setImmediate(resolve));
         },
@@ -197,21 +215,25 @@ test('an evicted fold is rebuilt with the same numbers; an absent transcript is 
   expect(figures).not.toHaveProperty('inputTokens');
 });
 
-test('one sessionSpend batch of 340 ferrets fits without eviction or repeated folding', async () => {
-  const w = world();
-  const ids = Array.from({ length: 340 }, (_, n) => name(n));
-  const spend = w.spender(ids);
-  expect(spend.spend(ids).size).toBe(340);
-  let result = spend.spend(ids);
-  for (let n = 0; n < 5_000 && [...result.values()].some(v => v.status !== 'read'); n += 1) {
-    await new Promise<void>(resolve => setImmediate(resolve));
-    result = spend.spend(ids);
-  }
-  expect([...result.values()].every(v => v.status === 'read')).toBe(true);
-  expect(w.files.size).toBe(340);
-  expect(w.removed).toEqual([]);
-  expect([...w.asked.values()]).toEqual(Array.from({ length: 340 }, () => 1));
-});
+test.each([0, CONTEXT_FOLD_LIMIT])(
+  'one sessionSpend batch of 340 older ferrets fits without thrashing an empty or full cache',
+  async initial => {
+    const w = world(initial, 1_000);
+    const ids = Array.from({ length: 340 }, (_, n) => name(n));
+    const spend = w.spender(ids);
+    expect(spend.spend(ids).size).toBe(340);
+    let result = spend.spend(ids);
+    for (let n = 0; n < 5_000 && [...result.values()].some(v => v.status !== 'read'); n += 1) {
+      await new Promise<void>(resolve => setImmediate(resolve));
+      result = spend.spend(ids);
+    }
+    expect([...result.values()].every(v => v.status === 'read')).toBe(true);
+    expect(w.files.size).toBe(initial === 0 ? 340 : CONTEXT_FOLD_LIMIT);
+    expect(w.removed).toEqual(Array.from({ length: initial === 0 ? 0 : 340 }, (_, n) => name(n + 1_000)));
+    expect(ids.every(id => w.files.has(id))).toBe(true);
+    expect([...w.asked.values()]).toEqual(Array.from({ length: 340 }, () => 1));
+  },
+);
 
 test('forgetting while sessionSpend awaits a fold cannot restore its old cache entry', async () => {
   const w = world();
@@ -231,4 +253,24 @@ test('forgetting while sessionSpend awaits a fold cannot restore its old cache e
   w.eventsGate();
   // Finish the newly demanded read so the test leaves no background worker behind.
   for (let n = 0; n < 20; n += 1) await new Promise<void>(resolve => setImmediate(resolve));
+});
+
+test('a queued partial session stays pinned between background passes, so another cache write cannot restart it', async () => {
+  const w = world(CONTEXT_FOLD_LIMIT, 1_000);
+  w.split();
+  let lists = 0;
+  w.onList(async () => {
+    lists += 1;
+    if (lists === 2) await w.write(name(3_000));
+  });
+  const spend = w.spender([name(0)]);
+  let result = spend.spend([name(0)]).get(name(0));
+  for (let n = 0; n < 100 && result?.status !== 'read'; n += 1) {
+    await new Promise<void>(resolve => setImmediate(resolve));
+    result = spend.spend([name(0)]).get(name(0));
+  }
+  expect(result?.status).toBe('read');
+  expect(w.offsets.get(name(0))).toEqual([0, 100]);
+  expect(w.removed).not.toContain(name(0));
+  for (let n = 0; n < 5; n += 1) await new Promise<void>(resolve => setImmediate(resolve));
 });

@@ -32,14 +32,28 @@ export class ContextRetention {
       if (evicting === undefined) break;
       await evicting;
     }
-    this.#pins.set(ferret, (this.#pins.get(ferret) ?? 0) + 1);
+    const release = this.hold([ferret]);
     try {
       return await work();
     } finally {
-      const remaining = (this.#pins.get(ferret) ?? 1) - 1;
-      if (remaining === 0) this.#pins.delete(ferret);
-      else this.#pins.set(ferret, remaining);
+      release();
     }
+  }
+
+  /** Keep an entire requested working set until its analysis/background batch is finished. */
+  hold(ferrets: readonly string[]): () => void {
+    const unique = [...new Set(ferrets)];
+    for (const ferret of unique) this.#pins.set(ferret, (this.#pins.get(ferret) ?? 0) + 1);
+    let held = true;
+    return () => {
+      if (!held) return;
+      held = false;
+      for (const ferret of unique) {
+        const remaining = (this.#pins.get(ferret) ?? 1) - 1;
+        if (remaining === 0) this.#pins.delete(ferret);
+        else this.#pins.set(ferret, remaining);
+      }
+    };
   }
 
   async check(ferret: string): Promise<RetentionStanding> {
