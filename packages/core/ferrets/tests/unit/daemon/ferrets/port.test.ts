@@ -3,6 +3,20 @@ import { expect, test } from 'bun:test';
 import type { LimitsFile } from '../../../../contract/index.ts';
 import { ferretsPort } from '../../../../daemon/lib/ferrets/port.ts';
 import { additivesFixture } from './additives-fixture.ts';
+import { createCauseLedger } from '../../../../daemon/lib/ferrets/causes.ts';
+import { memoryCauses } from '../../../support/daemon/memory-cause-store.ts';
+import { T0 } from '../../../../contract/testing/index.ts';
+
+test('launch facts are a fresh session read through the port, never the registry summary', async () => {
+  let model = 'pane-model';
+  const f = additivesFixture({ session: { launchFacts: async () => ({ model, effort: 'high' }) } as never });
+  const port = ferretsPort(f.service, 'warden');
+  expect(await port.launchFacts(f.id)).toEqual({ model: 'pane-model', effort: 'high' });
+  model = 'pane-model[1m]';
+  expect(await port.launchFacts(f.id)).toEqual({ model: 'pane-model[1m]', effort: 'high' });
+  const unbound = additivesFixture();
+  expect(await ferretsPort(unbound.service, 'warden').launchFacts(unbound.id)).toBeUndefined();
+});
 
 test('through the port, a live ferret keeps its pane and runtime even when a plugin passes the move’s options anyway', async () => {
   const f = additivesFixture();
@@ -108,6 +122,8 @@ test('through the port, the service’s own members are not there: revokeToken, 
       'adoptTitle',
       'agentControl',
       'attach',
+      'bootId',
+      'causes',
       'children',
       'compactAt',
       'effectiveLimits',
@@ -122,6 +138,7 @@ test('through the port, the service’s own members are not there: revokeToken, 
       'importConversation',
       'historySources',
       'lastSnapshot',
+      'launchFacts',
       'list',
       'managedWorktrees',
       'markLoginEnded',
@@ -269,6 +286,29 @@ test('rosterComplete never waits: false until the records have loaded whole, tru
   loaded = false;
   ports.ready = async () => Promise.reject(new Error('the records could not be listed'));
   expect(await port.rosterComplete?.()).toBe(false);
+});
+
+test('through the port, causes and bootId answer what the cause ledger holds, and nothing without one', async () => {
+  const f = additivesFixture();
+  const port = ferretsPort(f.service, 'warden');
+  // No ledger bound: it cannot be told, not "nothing was written"; and the host cannot say its boot id.
+  expect(await port.causes!(f.id)).toEqual({ kind: 'unavailable' });
+  expect(await port.bootId!()).toBeUndefined();
+
+  f.ports.causes = createCauseLedger({
+    store: memoryCauses().store,
+    boot: { read: async () => 'boot-7' },
+    now: () => T0,
+  });
+  const written = await f.ports.causes.write(f.id, 'start', { kind: 'owner' }, 'started for a test');
+
+  expect(await port.causes!(f.id)).toEqual({
+    kind: 'read',
+    causes: [{ at: written.at, act: written.act, actor: written.actor, bootId: written.bootId }],
+  });
+  expect(JSON.stringify(await port.causes!(f.id))).not.toContain('started for a test');
+  expect(written.bootId).toBe('boot-7');
+  expect(await port.bootId!()).toBe('boot-7');
 });
 
 test('through the port, a conditional stop that names a launch is read strictly: a bad launch or confirm is refused and nothing is stopped', async () => {

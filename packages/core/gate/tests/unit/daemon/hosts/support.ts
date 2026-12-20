@@ -11,6 +11,8 @@ export interface World {
   readonly registry: HostRegistry;
   /** Every audit draft, as the plain values the log would hold. */
   readonly audit: Record<string, unknown>[];
+  /** The ids the registry said were revoked, in order. */
+  readonly revoked: string[];
   readonly saved: () => readonly LinkedHost[];
   /** Make the next writes fail (`true`) or succeed (`false`). */
   failWrites: boolean;
@@ -25,6 +27,7 @@ export function world(initial: readonly LinkedHost[] = []): World {
   let ids = 0;
   const state: World = {
     audit: [],
+    revoked: [],
     failWrites: false,
     failReads: false,
     failAudit: false,
@@ -53,6 +56,7 @@ export function world(initial: readonly LinkedHost[] = []): World {
       if (state.failAudit) throw new Error('log down');
       state.audit.push(draft as unknown as Record<string, unknown>);
     },
+    revoked: host => void state.revoked.push(host),
   });
   return state;
 }

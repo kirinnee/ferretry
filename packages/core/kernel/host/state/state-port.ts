@@ -30,6 +30,7 @@ import {
 } from './readers.ts';
 import { KeyedSerialExecutor } from './serial-executor.ts';
 import { streamJsonlLines } from './stream-lines.ts';
+import { readCheckedJsonl } from './checked-records.ts';
 import { checkSqlite, nodeSqliteFiles, openSqlite, type SqliteFiles } from './sqlite-store.ts';
 import { documentStepOf, type UpgradeEvent, type UpgradePacing, Upgrader, UpgradeTracker } from './upgrade.ts';
 
@@ -738,6 +739,13 @@ export function createStatePort(options: StatePortOptions): HostStatePort {
         else unreadable += 1;
       }
       return { lines, unreadable, next: window.next, end: atEnd, version: versionOf(read.info) };
+    },
+
+    async checkedRecords(def, options) {
+      // Observational: what one caller may not read is no damage of the file's, so nothing is noted and no subsystem is ever
+      // taken out of serving by asking. The caller gets the fault; an ordinary read or write still notes a real one.
+      const at = locate(def, options.name);
+      return await readCheckedJsonl(fs, def, at.path, at.label, options.maxBytes);
     },
 
     async records<Shape>(def: StateFileDef<string, Shape>, name?: string): Promise<JsonlRecords<Shape>> {

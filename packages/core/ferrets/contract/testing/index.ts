@@ -13,6 +13,7 @@ import {
   type WorkFolders,
 } from '@ferretry/kernel/contract';
 import { err, type Instant, instantFromEpochMs, ok, type Result } from '@ferretry/std';
+import type { FerretCausesRead } from '../causes.ts';
 import type { LoginStartResolution, RuntimeStartResolution, RuntimeStartSource } from '../hooks.ts';
 import { type CompactAt, CompactAtSchema } from '../view/compact-at.ts';
 import {
@@ -978,6 +979,12 @@ export class FakeFerrets implements FerretsApi {
   async get(ferret: FerretId) {
     return this.#ferrets.get(ferret);
   }
+  async launchFacts(ferret: FerretId) {
+    const found = await this.get(ferret);
+    return found?.model === undefined
+      ? undefined
+      : { model: found.model, ...(found.effort === undefined ? {} : { effort: found.effort }) };
+  }
   /** An exact id, else the one ferret holding the name (case-insensitive, a leading `:` dropped); two holders are ambiguous. */
   async resolve(reference: string): Promise<FerretAddress> {
     const exact = reference.trim();
@@ -1141,6 +1148,26 @@ export class FakeFerrets implements FerretsApi {
   }
   async workBranch(ferret: FerretId): Promise<FerretWorkBranch | undefined> {
     return this.#ferrets.has(ferret) ? (this.#workBranches.get(ferret) ?? { state: 'not-git' }) : undefined;
+  }
+  readonly #causes = new Map<FerretId, FerretCausesRead>();
+  #bootId: string | undefined;
+  /**
+   * TEST ONLY: what `causes(ferret)` answers for a ferret: a clean read, a damaged one, no file, or no ledger. A ferret that is
+   * known and was never set reads clean and empty; an unknown one is `absent`.
+   */
+  setCauses(ferret: FerretId, causes: FerretCausesRead): void {
+    this.#causes.set(ferret, causes);
+  }
+  /** TEST ONLY: the machine boot id `bootId()` answers (unset: the host cannot say). */
+  setBootId(bootId: string | undefined): void {
+    this.#bootId = bootId;
+  }
+  async causes(ferret: FerretId): Promise<FerretCausesRead> {
+    if (!this.#ferrets.has(ferret)) return { kind: 'absent' };
+    return this.#causes.get(ferret) ?? { kind: 'read', causes: [] };
+  }
+  async bootId(): Promise<string | undefined> {
+    return this.#bootId;
   }
   #worktrees: readonly ManagedWorktreeSummary[] = [];
   /** TEST ONLY: the managed worktree registry `managedWorktrees()` answers. */

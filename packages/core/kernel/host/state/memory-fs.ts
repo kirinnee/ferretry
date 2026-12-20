@@ -51,7 +51,10 @@ export function createMemoryHostFs(clock: () => number = () => 0): MemoryHostFs 
     },
     async readTail(path, maxBytes) {
       const entry = files.get(path);
-      if (entry === undefined) return undefined;
+      if (entry === undefined) {
+        if (isDirectory(path)) throw new Error('not a regular file');
+        return undefined;
+      }
       const from = Math.max(0, entry.bytes.byteLength - maxBytes);
       return { bytes: entry.bytes.slice(from), from };
     },

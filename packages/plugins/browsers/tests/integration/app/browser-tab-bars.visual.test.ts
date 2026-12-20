@@ -1,5 +1,5 @@
 /**
- * THE BROWSER SIDE TAB SPENDS ONE BAR (TWO ROWS AT MOST, ON A NARROW FRAME) ON META-INFORMATION, in a real browser.
+ * THE BROWSER SIDE TAB SPENDS ONE SLIM BAR ON META-INFORMATION, in a real browser.
  *
  * The scene (`fixtures/browser-tab-scene.tsx`) is the real page strip, surface header and remote pane over a fake
  * transport and display, in every state a person meets: idle, an agent driving, the owner holding the page, a hand-over
@@ -105,11 +105,10 @@ describe('the browser side tab spends one bar on meta-information', () => {
             expect(measure.spilled).toEqual([]);
             expect(measure.chips).toHaveLength(1);
             expect(expectedChip[state]).toContain(measure.chips[0] as string);
-            // The bar folds by its frame's width (`browser.css`): one row on a desktop (≤ 56px), two on a phone (the address
-            // takes a row of its own, ≤ 104px). On a phone the field that types into the page sits under it.
-            const phone = viewport.name === 'phone';
-            expect(measure.barHeight).toBeLessThanOrEqual(phone ? 104 : 56);
-            expect(measure.pageTop - measure.frameTop).toBeLessThanOrEqual(phone ? 168 : 72);
+            // ONE slim row at every width (`browser.css`, owner 19 Dec): the field that types into the page is unseen and
+            // takes no row, so the page view starts right under the bar.
+            expect(measure.barHeight).toBeLessThanOrEqual(44);
+            expect(measure.pageTop - measure.frameTop).toBeLessThanOrEqual(48);
             await shot(state, tab);
             if (state === 'challenge' || state === 'ask' || state === 'error') {
               await tab.click('[data-browser-chip]');

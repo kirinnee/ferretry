@@ -7,6 +7,7 @@
 import { expect, test } from 'bun:test';
 import type { FerretId } from '@ferretry/kernel/contract';
 import type { Instant, Result } from '@ferretry/std';
+import type { FerretCausesRead } from '../../contract/causes.ts';
 import type { HarnessHistorySource } from '../../contract/history.ts';
 import type { FerretState, FerretSummary, HarnessKey, PackId } from '../../contract/ids.ts';
 import type { ConversationImport, HarnessFacts, RunnerHandle, TurnUsage } from '../../contract/kinds.ts';
@@ -37,6 +38,7 @@ import type {
   MoveOptions,
   ResumeOptions,
   ForksApi,
+  TailApi,
   RuntimeControlApi,
   Sitrep,
   StartCall,
@@ -49,6 +51,7 @@ import type { CompactAt } from '../../contract/view/compact-at.ts';
 
 interface FerretsApiAtBase {
   retentionStanding(ferret: FerretId): Promise<'present' | 'gone' | 'unavailable'>;
+  launchFacts(ferret: FerretId): Promise<{ readonly model: string; readonly effort?: string } | undefined>;
   effectiveLimits?(): Promise<LimitsFile>;
   get(ferret: FerretId): Promise<FerretSummary | undefined>;
   resolve(reference: string): Promise<FerretAddress>;
@@ -92,6 +95,8 @@ interface FerretsApiAtBase {
   managedWorktrees?(): Promise<readonly ManagedWorktreeSummary[]>;
   relocateWorktrees?(from: string, to: string): Promise<void>;
   workBranch?(ferret: FerretId): Promise<FerretWorkBranch | undefined>;
+  causes?(ferret: FerretId): Promise<FerretCausesRead>;
+  bootId?(): Promise<string | undefined>;
   repoWorktrees?(commonDir: string): Promise<RepoWorktreeListResponse>;
   checkWorktreeRemoval?(path: string, currentWorkingDirectory?: string): Promise<WorktreeRemovalDecision>;
   removeWorktree?(request: GuardedWorktreeRemovalRequest): Promise<RemovedWorktree>;
@@ -130,6 +135,9 @@ interface FerretsApiAtBase {
     to: { readonly daemonId: string; readonly ferretId: string; readonly machine: string },
   ): Promise<void>;
   forks?: ForksApi['forks'];
+  readonly tailFeed?: TailApi['tailFeed'];
+  readonly tailView?: TailApi['tailView'];
+  readonly registerTailDelivery?: TailApi['registerTailDelivery'];
 }
 
 type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;

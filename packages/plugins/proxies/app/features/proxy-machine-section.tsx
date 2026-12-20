@@ -57,6 +57,7 @@ export function ProxyMachineSection({
         <SegmentedChoice
           label="If the proxy is down"
           layout="fit"
+          className="self-start"
           value={onDown}
           onChange={next => {
             setOnDown(next);
