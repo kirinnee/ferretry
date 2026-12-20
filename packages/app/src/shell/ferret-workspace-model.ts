@@ -209,7 +209,7 @@ export const addressNamesFile = (search: string): boolean => (new URLSearchParam
  * layout's order. Console is first, so it is still the tab the column opens on.
  */
 const GROUPS: readonly { readonly label: string; readonly panels: readonly string[] }[] = [
-  { label: 'Live', panels: ['console', 'processes', 'terminals', 'browser', 'files'] },
+  { label: 'Live', panels: ['console', 'processes', 'terminals', 'browser', 'files', 'phones'] },
   { label: 'Work', panels: ['ferret-agenda', 'cards-of-ferret', 'queue', 'helpers'] },
   {
     label: 'Setup',

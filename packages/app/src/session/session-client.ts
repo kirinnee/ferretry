@@ -958,6 +958,16 @@ export class RelayClientSession {
   }
 
   /**
+   * How many bytes of records are still waiting to leave (for credit, or for their seal). A stream's writer reads it to hold its
+   * output back: this queue has no cap of its own, so a writer that ignored it would grow it as fast as it could produce.
+   */
+  queuedBytes(): number {
+    let bytes = 0;
+    for (const record of this.#waiting) bytes += record.plaintext.byteLength;
+    return bytes;
+  }
+
+  /**
    * Leave a stream deliberately, and say so on the wire.
    *
    * §14 makes cancellation an explicit sealed record rather than a dropped socket "so that the
