@@ -109,6 +109,99 @@ describe('what is indexed of the two objects', () => {
     expect(await ids('quillfield', { kind: 'agenda' })).toEqual([form.id]);
   });
 
+  test('a form round is found by its field question and short name and by the label and description of every pick-one and pick-many option; a rewritten round drops the old option text', async () => {
+    const t = await make('Deploy census', 'plain');
+    const field = (over: Record<string, unknown>) => ({ id: 'region', type: 'one', label: 'Which region?', ...over });
+    const form = await agendaOn(
+      t.id,
+      'Where to deploy',
+      {
+        type: 'form',
+        fields: [
+          field({
+            name: 'Deployment',
+            options: [{ label: 'Quokkaplatform', description: 'Independent options' }, { label: 'Zebracloud' }],
+            recommended: ['Quokkaplatform'],
+          }),
+          field({
+            id: 'extras',
+            type: 'many',
+            label: 'Which extras?',
+            options: [{ label: 'Okapimetrics', description: 'Dashboards on top' }, { label: 'Lemurlogs' }],
+          }),
+        ],
+      },
+      'after choosing',
+    );
+    for (const word of [
+      'region',
+      'deployment',
+      'quokkaplatform',
+      'independent',
+      'zebracloud',
+      'okapimetrics',
+      'dashboards',
+      'lemurlogs',
+    ])
+      expect(await ids(word, { kind: 'agenda' })).toEqual([form.id]);
+    const shown = (await rig
+      .service()
+      .view('probe')
+      .show(form.id as never)) as { version: number };
+    await topics.replaceAgenda(
+      'vault',
+      form.id as never,
+      {
+        etag: `${form.id}.v${String(shown.version)}`,
+        agenda: {
+          title: 'Where to deploy',
+          topic: t.id,
+          premise: 'why',
+          context: '',
+          whereWeAre: 'sitting at the harbourword',
+          rounds: [
+            {
+              action: {
+                type: 'form',
+                fields: [
+                  field({ options: [{ label: 'Narwhalnet', description: 'Replaced pick' }, { label: 'Zebracloud' }] }),
+                ],
+              },
+              after: 'after choosing',
+            },
+          ],
+          links: { tasks: [], artifacts: [] },
+        },
+      } as never,
+      meta(),
+    );
+    expect(await ids('narwhalnet', { kind: 'agenda' })).toEqual([form.id]);
+    expect(await ids('replaced', { kind: 'agenda' })).toEqual([form.id]);
+    for (const gone of ['quokkaplatform', 'okapimetrics', 'deployment'])
+      expect(await ids(gone, { kind: 'agenda' })).toEqual([]);
+  });
+
+  test('the vault masks a secret in a form option before it enters the index', async () => {
+    await agendaOn(
+      (await make('Option host', 'plain')).id,
+      'Pick with a secret',
+      {
+        type: 'form',
+        fields: [
+          {
+            id: 'k',
+            type: 'one',
+            label: 'Which?',
+            options: [{ label: `Key ${SECRET}`, description: `also ${SECRET}` }, { label: 'Safe pick' }],
+          },
+        ],
+      },
+      'after',
+    );
+    expect(await ids(SECRET)).toEqual([]);
+    expect(await ids('safe', { kind: 'agenda' })).toHaveLength(1);
+  });
+
   test('the vault masks a secret in a tab before it enters the index', async () => {
     await make('Secret holder', `token ${SECRET} inside`);
     expect(await ids(SECRET)).toEqual([]);

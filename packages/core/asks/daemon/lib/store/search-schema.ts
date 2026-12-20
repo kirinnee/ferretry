@@ -47,13 +47,13 @@ const MARK = (id: string): string =>
 
 /**
  * What an agenda says in its document and nowhere else: where we are (added to the body), and its CURRENT round: what happens after the
- * reply, the choice's reason, its options' labels and details, a form's field labels. Only an `agenda` row reads it: an old item's object
+ * reply, the choice's reason, its options' labels and details, and each form field's question, its short name and (pick one or many) every option's label and description. Only an `agenda` row reads it: an old item's object
  * row is a projection (tab names), never text. `#-1` is the last round, so a closed round's text leaves the index when the next is written.
  */
 const AGENDA_WHERE = `coalesce((SELECT ' ' || json_extract(o.body_json, '$.whereWeAre') FROM ask_objects o WHERE o.ask_id = a.id AND a.kind = 'agenda'), '')`;
 const AGENDA_ROUND = `coalesce((SELECT ' ' || coalesce(json_extract(o.body_json, '$.rounds[#-1].after'), '') || ' ' || coalesce(json_extract(o.body_json, '$.rounds[#-1].action.why'), '')
     || ' ' || coalesce((SELECT group_concat(json_extract(x.value, '$.label') || ' ' || coalesce(json_extract(x.value, '$.detail'), ''), ' ') FROM json_each(o.body_json, '$.rounds[#-1].action.options') x), '')
-    || ' ' || coalesce((SELECT group_concat(json_extract(x.value, '$.label'), ' ') FROM json_each(o.body_json, '$.rounds[#-1].action.fields') x), '')
+    || ' ' || coalesce((SELECT group_concat(coalesce(json_extract(x.value, '$.label'), '') || ' ' || coalesce(json_extract(x.value, '$.name'), '') || ' ' || coalesce((SELECT group_concat(coalesce(json_extract(p.value, '$.label'), '') || ' ' || coalesce(json_extract(p.value, '$.description'), ''), ' ') FROM json_each(x.value, '$.options') p), ''), ' ') FROM json_each(o.body_json, '$.rounds[#-1].action.fields') x), '')
   FROM ask_objects o WHERE o.ask_id = a.id AND a.kind = 'agenda'), '')`;
 /** A topic's tabs live in its document (`ask_objects.body_json`), not in `ask_tabs`: each one's title and body are indexed with the rest. */
 const TOPIC_TABS = `coalesce((SELECT ' ' || group_concat(json_extract(j.value, '$.title') || ' ' || json_extract(j.value, '$.body'), ' ') FROM ask_objects o, json_each(o.body_json, '$.tabs') j WHERE o.ask_id = a.id AND a.kind = 'topic'), '')`;

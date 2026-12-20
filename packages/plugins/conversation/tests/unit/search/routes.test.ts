@@ -320,7 +320,8 @@ describe('the search over an agenda with its own index', () => {
     seen.length = 0;
     await indexed.routes['GET /v1/search'](get({ q: 'backend', topic: '^A12' }));
     expect(seen[0]?.query).toMatchObject({ q: 'A12', named: 'A12', state: 'all', limit: 1 });
-    expect(seen[1]?.query).toMatchObject({ q: 'backend', topic: 'lead/A12' });
+    // The resolution only decides who may know the topic: the stores are asked the bare id, so a task naming it under another ferret's key is found.
+    expect(seen[1]?.query).toMatchObject({ q: 'backend', topic: 'A12' });
   });
 
   test('an owner-raised item (no ferret) used as a topic host resolves to its bare key, not to a missing topic', async () => {

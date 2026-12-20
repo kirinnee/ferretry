@@ -322,7 +322,11 @@ export class WorkSearchService {
     return new Map(read);
   }
 
-  /** The topic a search is filtered by, as a qualified key: a bare id is resolved against the asks store, as the caller may read it. */
+  /**
+   * The topic a search is filtered by. A qualified key (`lead/A12`) is passed as written. A bare id (`A12`) is resolved against the asks
+   * store, as the caller may read it, and that is only the VISIBILITY gate: what the stores are asked is the bare id the person typed,
+   * because an id is unique machine-wide and a task may name the topic under another ferret's key (the resolved raiser's key would lose it).
+   */
   private async topicKey(
     query: WorkSearchQuery,
     caller: WorkSearchCaller,
@@ -339,7 +343,7 @@ export class WorkSearchService {
         kind: 'late',
       });
       return found.kind === 'found'
-        ? { kind: 'key', key: found.key }
+        ? { kind: 'key', key: query.topic }
         : { kind: found.kind === 'late' ? 'late' : 'none' };
     } catch (error) {
       this.ports.warn(`work search could not resolve topic ${query.topic}: ${message(error)}`);

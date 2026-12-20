@@ -134,9 +134,10 @@ one number per task id, so no two ids ever share a row.
   (closed, dropped, addressed) or `all`; `open=true` is the older spelling of `state=open`. `project`, `topic`, `all` (the 30-day
   window) and the paging below are the other filters. `--topic A12` finds the topic itself AND every agenda written on it
   (`ask_objects.topic_id`); `lead/A12` also names the ferret whose board holds the topic.
+  A bare id also finds the topic's tasks whatever ferret's key they name it under (the board seeks them by the ask id alone, then walks their children); a qualified key finds only the tasks naming that key.
   **What is indexed of the two objects:** a topic's title, premise, context and **every tab** (title and body, from its document,
   not from `ask_tabs`); an agenda's title, premise, context, where we are, and its **current round** (what happens after the reply, the choice's
-  reason and option labels, a form's field labels; a closed round leaves the index when the next one is written). All of it is masked by the
+  reason and option labels, each form field's question and short name and every pick-one or pick-many option's label and description; a closed round leaves the index when the next one is written). All of it is masked by the
   vault like every other text. A write of an object's document marks its ask (a trigger on `ask_objects`, appended to the asks schema), and
   the topic service's own change publication starts the index job, so the first search after a write is not a firm miss.
   `fy search <words> [--kind] [--state] [--topic] [--open] [--cursor]`.
