@@ -365,3 +365,15 @@ test('list filtering preserves distinct source identities with the same outward 
   expect(names(store, { list: MINE.id, includeYours: false, sources: [] })).toEqual([]);
   expect(names(store, { list: 'missing' })).toEqual([]);
 });
+
+test('download projections disappear on install removal before their list generation is replaced', () => {
+  const store = storeAt();
+  const joined = { ...PUBLIC, type: 'joined' as const };
+  fill(store, joined, [row('download', { version: '2' })]);
+  store.setInstalled([{ match: 'public:download', version: '1' }]);
+  const id = ask(store).hits[0]?.id as string;
+  expect(store.row(id)?.hit.installed).toBe(true);
+  store.setInstalled([]);
+  expect(names(store)).toEqual([]);
+  expect(store.row(id)).toBeUndefined();
+});

@@ -150,6 +150,10 @@ describe('one row', () => {
 
   test('opens a registry’s item by its reference and a public one by list and key', async () => {
     const { service, world } = rig();
+    world.installed = [ITEM, `itm_${'E'.repeat(22)}`].map(key => ({
+      match: `registry:cat_${'T'.repeat(22)}/${key}`,
+      version: '4',
+    }));
     world.lists = [
       list('mcp-registry', 'public', () => [entry('pdf')]),
       list(
@@ -620,4 +624,27 @@ test('turning off a source aborts its in-flight read and lets a new active read 
   expect(signals[1]?.aborted).toBe(false);
   await service.close();
   expect(signals[1]?.aborted).toBe(true);
+});
+
+test('removal hides a downloaded registry row for a fleet caller while private refresh is stalled', async () => {
+  const { service, world } = rig();
+  const joined = 'downloaded';
+  world.sources = [list(joined, 'joined', () => [entry('held', '2')], PUBLISHER)];
+  world.installed = [{ match: `registry:${joined}/held`, version: '1' }];
+  await service.refresh();
+  const before = await service.search(ask(), false);
+  const id = before.items[0]?.id as string;
+  expect(before.items[0]).toMatchObject({ installed: true, update: true });
+  world.sources = [
+    { id: MINE, name: 'Private', type: 'yours', page: async () => await new Promise(() => undefined) },
+    ...world.sources,
+  ];
+  const refreshing = service.refresh();
+  await settled();
+  world.installed = [];
+  service.changed();
+  expect((await service.search(ask(), false)).items).toEqual([]);
+  expect(await service.open(id, false)).toBeUndefined();
+  await service.close();
+  await refreshing;
 });

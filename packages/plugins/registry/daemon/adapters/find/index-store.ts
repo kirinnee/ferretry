@@ -206,7 +206,9 @@ export function openFindStore(db: SqliteHandle): FindStore {
         : !search.includeYours
           ? `items i INDEXED BY ${q !== '' && tier === TIERS.exact ? 'items_public_name' : q !== '' && tier === TIERS.text ? 'items_public_text' : 'items_public_sort'}`
           : `items i${scan ? '' : ` INDEXED BY ${index}`}`;
-    if (group === 1) where.sql.push('NOT EXISTS (SELECT 1 FROM installed n WHERE n.match = i.match)');
+    // Joined rows on this machine are projections of downloads, so removal hides them immediately.
+    if (group === 1)
+      where.sql.push("l.type <> 'joined' AND NOT EXISTS (SELECT 1 FROM installed n WHERE n.match = i.match)");
     const order = group === 0 || scan ? '+i.sort, +i.item_id' : 'i.sort, i.item_id';
     return db.query<ItemRecord>(
       `SELECT i.item_id, i.kind, i.name, i.summary, i.version, i.screens, i.sort, l.display_id AS list_id,
@@ -277,6 +279,7 @@ export function openFindStore(db: SqliteHandle): FindStore {
            FROM items i INDEXED BY items_id CROSS JOIN lists l ON l.id = i.list_id AND l.live = i.generation
            LEFT JOIN installed n ON n.match = i.match
           WHERE i.item_id = ? AND l.gone = 0 AND (? OR l.type <> 'yours')
+            AND (l.type <> 'joined' OR n.match IS NOT NULL)
             AND (? IS NULL OR l.type <> 'public' OR l.id IN (SELECT value FROM json_each(?))) LIMIT 1`,
         [
           id,
