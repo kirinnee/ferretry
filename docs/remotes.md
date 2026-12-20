@@ -15,9 +15,13 @@ again that the session proved a device; the worker's id is **the device id the s
 | Frame                          | Meaning                                                                                                                          |
 | ------------------------------ | -------------------------------------------------------------------------------------------------------------------------------- |
 | worker → daemon, text, first   | `{"t":"hello","protocol":"ferretry-remotes/1","name":"…","capabilities":[…]}`; within 10 s of the stream opening                 |
-| daemon → worker, text          | `{"t":"welcome","protocol":"ferretry-remotes/1","worker":"<device id>"}`                                                         |
+| daemon → worker, text          | `{"t":"welcome","protocol":"ferretry-remotes/1","worker":"<device id>"}` (plus `"notes":[…]` when it changed the hello)          |
 | either way, binary, after it   | the [worker capability channel](#the-worker-capability-channel): length-prefixed frames, in `data` frames, read once and bounded |
 | a text frame after the welcome | a protocol error: the link closes                                                                                                |
+
+**Counts** (`counts`, e.g. `android` × 3) are listed at most `MAX_COUNT` (64). A hello that says more is **capped, never refused**: the daemon lists 64,
+logs it and sends the worker one sentence in the welcome `notes`, which the worker prints (a worker also says so when it clips its own advertisement). Only a count past
+1,000,000, or one for a capability the hello did not offer, is refused.
 
 **Capabilities** are `android`, `ios`, `ipados`, `watchos`, `browser` and `proxy` (`REMOTE_CAPABILITIES`). A hello that offers any other
 name, repeats one, is malformed, names another protocol or carries a field it does not know is refused **with one sentence**:
@@ -104,6 +108,8 @@ the kernel's framed transport: a plugin does not import the kernel's engine.
 - **Bounded at the edge.** A frame over 193 KiB, an empty or unreadable one, or a frame of the wrong direction ends the link with a
   sentence (the worker's session is ended too); a reader that stops reading ends it at 8 MiB of unsent bytes; a worker carries at most 8
   channels; an `open` not answered in 10 s is a refusal.
+- **The owner names the worker; the daemon resolves it once and sends only to that worker's PROVED device id.** A name or an id the owner gives is
+  looked up one time, at the moment of the send, among the live links, and the secret rides to the device id that link's session proved, never to anything a worker said.
 - **A machine is named by what its worker calls itself, or by its device id.** A reference shaped like a device id (`fy_device_id_…`) is
   read as an id and **never as a name**, and a hello whose name is shaped like one (or equals another live worker's id) is refused, so a
   worker cannot take another's launches by saying its id. The name is display text, not an identity: two live
