@@ -1,5 +1,6 @@
 /** M15: pinned 0.170.0, a shared --remote TUI, isolated homes and a loopback model. No login. */
 import { expect, test } from 'bun:test';
+import { z } from 'zod';
 import {
   existsSync,
   mkdtempSync,
@@ -466,18 +467,24 @@ trust_level = "trusted"
       // A later provider request may repeat earlier user input as context. Count delivered user items, not HTTP
       // requests containing a marker: two appearances in provider history do not mean two submissions.
       const delivered = await link.request('thread/read', { threadId, includeTurns: true });
-      expect(delivered).toMatchObject({ ok: true, result: { thread: { id: threadId, turns: expect.any(Array) } } });
       if (!delivered.ok) throw new Error('delivery history could not be read');
-      const history = delivered.result as {
-        thread: {
-          turns: {
-            items: {
-              type: string;
-              content?: { type: string; text?: string }[];
-            }[];
-          }[];
-        };
-      };
+      const history = z
+        .object({
+          thread: z.object({
+            id: z.literal(threadId),
+            turns: z.array(
+              z.object({
+                items: z.array(
+                  z.object({
+                    type: z.string(),
+                    content: z.array(z.object({ type: z.string(), text: z.string().optional() })).optional(),
+                  }),
+                ),
+              }),
+            ),
+          }),
+        })
+        .parse(delivered.result);
       const userItems = history.thread.turns.flatMap(turn => turn.items).filter(item => item.type === 'userMessage');
       for (const marker of ['LOST_DELETE_P7_SYNTHETIC', 'READ_FAILURE_P7_SYNTHETIC'])
         expect(
