@@ -427,7 +427,9 @@ describe('fy pair --host', () => {
     should(gateway.mintedWith).eql(['host']);
     const screen = h.screen.writes.join('\n');
     should(screen).containEql('Pair a Tail host');
-    should(screen).containEql(`fyd tails link '${HOST_MINT.pairUrl}'`);
+    should(screen).containEql(
+      `fyd tails link ${HOST_MINT.code} --url '${HOST_MINT.daemonUrl}' --fingerprint '${HOST_MINT.daemonId}'`,
+    );
     should(screen).containEql('no fleet, terminals, browsers, files or secrets');
     should(screen).not.containEql('QR');
     should(h.browser.opened).eql([]);

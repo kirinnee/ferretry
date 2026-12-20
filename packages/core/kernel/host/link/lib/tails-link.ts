@@ -8,8 +8,8 @@
  * Nothing here reaches the network, the disk or a timer: the composition (`adapters/tails-link-real.ts`) supplies them, so a suite
  * runs the whole command against a daemon built beside it.
  *
- * GAP: the address and fingerprint travel as two flags, not as the printed link: reading the link's fragment is the pairing
- * grammar's, which lives in Access (a plugin the kernel does not import). The flags carry the same two facts the link does.
+ * GAP: it takes the address and fingerprint as two flags, not a pairing link: reading a link's fragment is the pairing
+ * grammar's, which lives in Access (a plugin the kernel does not import). `fy pair --host` prints the command with both.
  */
 import { z } from 'zod';
 import type { BuildHash, HostedProgramFactory, ProcessEpoch, ProcessIdentity } from '../../../contract/bus/index.ts';

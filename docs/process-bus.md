@@ -403,7 +403,7 @@ A host that ran `fyd tails link <code> --url <daemon address> --fingerprint <dae
 - **The host's end.** `fyd tails link` makes the host key (a `0600` file in a `0700` folder under `$FY_HOME/state/tails-link`), redeems the code, keeps the id
   and the daemon's address, and runs the Tail host program under `$FY_HOME/state/tails` with its bus on the link. It builds the program once; each connection
   gets a fresh process end that says the same hello (same identity, same epoch). A drop does not end it: the link walks again with a backoff. With no code, a
-  host that paired before links again from what it kept. It reads transcripts only from the harness homes of its own machine (`~/.claude`, `~/.codex`, `$FY_HOME/fleet/homes`): the daemon names none for it. GAP: the address and fingerprint are two flags, not the printed link (its grammar is Access's).
+  host that paired before links again from what it kept. It reads transcripts only from the harness homes of its own machine (`~/.claude`, `~/.codex`, `$FY_HOME/fleet/homes`): the daemon names none for it. `fy pair --host` prints that command whole. GAP: it takes the two flags, not a pairing link (the grammar is Access's).
 
 ## What CORE-30 builds
 

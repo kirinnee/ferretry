@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
-import type { BuildHash, BusRequestId, Redaction } from '@ferretry/kernel/contract';
-import { BUS_PROTOCOL } from '@ferretry/kernel/contract/bus';
+import type { Redaction } from '@ferretry/kernel/contract';
+import { BUS_PROTOCOL, type BuildHash, type BusRequestId } from '@ferretry/kernel/contract/bus';
 import { bus, hosted, link, session } from '@ferretry/kernel/host';
 import { fixedClock } from '@ferretry/kernel/testing';
 import type { Instant } from '@ferretry/std';
@@ -99,7 +99,7 @@ describe("a linked host under Gate's registry and the kernel's per-link bus", ()
     expect(welcome?.grants).toEqual({ roots: [], masks: false, state: [] });
     expect(masked).toMatchObject({ ok: true, value: { masked: ['a ***'] } });
     expect(fetched).toMatchObject({ ok: false, error: { code: 'not-granted' } });
-    expect(w.peers.ownerOf(link.linkedKind(w.hostId))).toBe('ferrets');
+    expect(String(w.peers.ownerOf(link.linkedKind(w.hostId)))).toBe('ferrets');
   });
 
   test('a host on another build is told to update that machine, and has no peer', async () => {
@@ -130,6 +130,6 @@ describe("a linked host under Gate's registry and the kernel's per-link bus", ()
     expect(outcome).toBe('revoked');
     expect(heard).toEqual(['up', 'stopped']);
     await until(() => engine.state === 'closed', 'the host side of the link closing');
-    expect(w.audit.map(row => row.event)).toEqual(['host.paired', 'host.linked', 'host.revoked']);
+    expect(w.audit.map(row => String(row.event))).toEqual(['host.paired', 'host.linked', 'host.revoked']);
   });
 });

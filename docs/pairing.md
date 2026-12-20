@@ -672,9 +672,9 @@ A **Tail host** on another machine is paired with the same two-minute, single-us
 a code that, when redeemed, registers the redeemer's key as a **linked host** with Gate instead of adding a device. Minting needs
 what `full` needs: the machine, or a device that holds every capability (with its passkey step-up).
 
-1. **Mint.** `fy pair --host` prints a link and a code. The link carries this daemon's address, the code and its fingerprint (as the QR does), so
+1. **Mint.** `fy pair --host` prints a command and a code. The command carries this daemon's address, the code and its fingerprint (the QR's facts), so
    the host can find and PIN the daemon; there is no QR, because nobody can point a camera at a server.
-2. **Redeem.** On the other machine the host generates an Ed25519 key, then sends the ordinary `pair` record (§14) with its PUBLIC half. The
+2. **Redeem.** On the other machine that command (`fyd tails link <code> --url … --fingerprint …`) makes the host generate an Ed25519 key, then sends the ordinary `pair` record (§14) with its PUBLIC half. The
    daemon keeps only that half and answers a host id. A reserved name, a key already paired, too many hosts (16) or a failed save are the
    same refusal a wrong code gets.
 3. **Link.** The host opens a `link` session (relay-protocol §18) as that id. A hello from a host on another build is refused with a

@@ -33,7 +33,7 @@ const request = (id: string): BusRequestId => id as BusRequestId;
 const masking = (reads: { count: number }): Redaction => ({
   read: async fn => {
     reads.count += 1;
-    return await fn({ text: text => text.replaceAll('secret', '***') } as never);
+    return await fn({ text: (text: string) => text.replaceAll('secret', '***') } as never);
   },
 });
 
@@ -172,7 +172,7 @@ describe('the per-link host bus', () => {
     await until(() => host?.welcomed() === true, 'the welcome');
 
     // Act
-    const peer = registry.portFor(OWNER).peer<{ call: never }>(linkedKind('host-a'));
+    const peer = registry.portFor(OWNER).peer<never>(linkedKind('host-a'));
     const answer = await (
       peer as never as { call(id: BusRequestId, method: string, body: BusPayload): Promise<unknown> }
     ).call(request('r1'), 'tails.ping', {});
