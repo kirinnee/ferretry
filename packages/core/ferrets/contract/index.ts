@@ -28,6 +28,7 @@ export * from './last-words.ts';
 export * from './new-ferret-handoff.ts';
 export * from './pinned-archive.ts';
 export * from './pinned-program.ts';
+export * from './harness-api-host.ts';
 export * from './harness-fallback.ts';
 export * from './which-harness.ts';
 export * from './kinds.ts';

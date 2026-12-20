@@ -1,4 +1,4 @@
-import type { FerretId, HarnessKey } from '@ferretry/core-ferrets/contract';
+import { apiHostOf, type FerretId, type HarnessKey } from '@ferretry/core-ferrets/contract';
 import { milliseconds } from '@ferretry/std';
 import { PROVIDER_HOSTS } from '../../contract/outages.ts';
 import { ProviderProbe, StateOutageStore } from '../adapters/index.ts';
@@ -32,7 +32,7 @@ function register({
   let lastHosts: readonly string[] = [];
 
   const hostsOfHarness = (harness: HarnessKey): readonly string[] =>
-    providerHostsOf(ferrets.harnessFacts(harness)?.apiHost);
+    providerHostsOf(apiHostOf(ferrets.harnessFacts(harness)));
   const hostsOf = async (ferret: string): Promise<readonly string[]> => {
     const found = await ferrets.get(ferret as FerretId);
     return found === undefined ? [] : hostsOfHarness(found.harness);
