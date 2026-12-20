@@ -25,6 +25,7 @@ import { type MailboxParts, sendApi, sendRoutes } from './mailbox-api.ts';
 import { buildSendHalf } from './send-half.ts';
 import { createTailDelivery } from './tail-delivery.ts';
 import { AttemptStores } from './adapters/attempt-stores.ts';
+import { ledgerDelivery } from './lib/attempts/executor.ts';
 
 /**
  * The Mailbox's daemon half. It serves the queue (the one writer of a ferret's queue log, and the one place a change
@@ -221,10 +222,19 @@ export default implementDaemon(manifest, {
         }
         // The Tail host's sends go through the channels this daemon already has (FT-A2c); the send path above is not touched.
         const registered = needs.ferrets.registerTailDelivery?.(
-          createTailDelivery({
-            ferrets: needs.ferrets,
-            ...(slot.claudeChannel === undefined ? {} : { claude: slot.claudeChannel }),
-            sleep: async ms => await booted.clock.sleep(milliseconds(ms)),
+          ledgerDelivery({
+            open: async ferret => await attempts.open(ferret),
+            owns: async request => {
+              const row = (await slot.ledger.list(request.ferretId as never)).find(
+                row => row.sendId === request.sendId,
+              );
+              return row?.owner === 'tail' && row.fate !== 'cancelled' && row.fate !== 'withdrawn';
+            },
+            delivery: createTailDelivery({
+              ferrets: needs.ferrets,
+              ...(slot.claudeChannel === undefined ? {} : { claude: slot.claudeChannel }),
+              sleep: async ms => await booted.clock.sleep(milliseconds(ms)),
+            }),
           }),
         );
         if (registered !== undefined) booted.lifecycle.onStop(registered);

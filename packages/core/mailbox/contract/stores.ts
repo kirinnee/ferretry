@@ -78,6 +78,8 @@ export interface SendNoticeOwed {
 }
 
 export interface SendRecord {
+  /** The one transport owner. Absent means Mailbox; only Tail may hand a never-called send back to Mailbox. */
+  readonly owner?: 'mailbox' | 'tail' | undefined;
   /** Passive inbox receipt: never eligible for a harness act, queue, tracker retry or Enter. */
   readonly passive?: true | undefined;
   /** Passive inbox ids carried by this independently requested turn; acceptance consumes them atomically. */
@@ -192,6 +194,7 @@ export interface SendRecord {
 export type SendSettlement = Partial<
   Pick<
     SendRecord,
+    | 'owner'
     | 'fate'
     | 'acceptedAt'
     | 'fateAt'

@@ -63,7 +63,12 @@ describe('transcript files on disk', () => {
               ...held,
               open: async (...openArgs) => {
                 const target = await held.open(...openArgs);
-                return { ...target, identities: target.identities.map(identity => ({ ...identity, birthNs })) };
+                return {
+                  ...target,
+                  identities: target.identities.map(identity => ({ ...identity, birthNs })),
+                  read: target.read.bind(target),
+                  close: target.close.bind(target),
+                };
               },
             };
           },

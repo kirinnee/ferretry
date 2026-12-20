@@ -1,7 +1,9 @@
 import type { StatePort } from '@ferretry/kernel/contract';
+import type { AttemptResult, TailDeliveryRequest } from '@ferretry/core-ferrets/contract';
 import { AttemptsFile } from '../../contract/attempts.state.ts';
 import type { AttemptStore, BufferedProof } from '../lib/attempts/ledger.ts';
 import { type SendEntry, isFinished } from '../lib/attempts/rules.ts';
+import type { ExecutionClaim } from '../lib/attempts/executor.ts';
 
 /** What the store needs of the kernel's state: one JSONL file, appended to, read in pieces and replaced whole. */
 export type AttemptState = Pick<StatePort, 'append' | 'lines' | 'write'>;
@@ -94,14 +96,68 @@ export class AttemptStateStore implements AttemptStore {
   }
 
   put(entry: SendEntry): Promise<void> {
+    return this.serial(() => this.save(this.withExecution(entry)));
+  }
+
+  /** The executor's permission is consumed in the same write chain as every proof and settlement. */
+  claimExecution(request: TailDeliveryRequest): Promise<ExecutionClaim> {
     return this.serial(async () => {
-      await this.state.append(AttemptsFile, entry, this.ferret);
-      this.entries.delete(entry.sendId);
-      this.entries.set(entry.sendId, entry); // only what is on disk is believed
-      rememberEntry(this.consumedRecords, entry);
-      this.lines += 1;
-      await this.compact();
+      const entry = this.entries.get(request.sendId);
+      const attempt = entry?.attempts.find(item => item.n === request.n && item.channel === request.channel);
+      const unknown: ExecutionClaim = {
+        kind: 'answer',
+        result: { result: 'unknown', reason: 'the attempt is missing, already started, or not handed' },
+      };
+      if (entry === undefined || attempt === undefined) return unknown;
+      if (attempt.execution !== undefined)
+        return attempt.execution.result === undefined ? unknown : { kind: 'answer', result: attempt.execution.result };
+      if (entry.attempts.at(-1) !== attempt || attempt.phase !== 'handed' || entry.text !== request.text)
+        return unknown;
+      await this.save({
+        ...entry,
+        attempts: entry.attempts.map(item => (item === attempt ? { ...item, execution: { started: true } } : item)),
+      });
+      return { kind: 'start' };
     });
+  }
+
+  /** Save the answer on the freshest entry, keeping a proof that may have arrived during physical execution. */
+  finishExecution(request: TailDeliveryRequest, result: AttemptResult): Promise<void> {
+    return this.serial(async () => {
+      const entry = this.entries.get(request.sendId);
+      const attempt = entry?.attempts.find(item => item.n === request.n && item.channel === request.channel);
+      if (entry === undefined || attempt?.execution === undefined)
+        throw new Error('the execution claim is unavailable');
+      if (attempt.execution.result !== undefined) return;
+      await this.save({
+        ...entry,
+        attempts: entry.attempts.map(item =>
+          item === attempt ? { ...item, execution: { started: true, result } } : item,
+        ),
+      });
+    });
+  }
+
+  private withExecution(entry: SendEntry): SendEntry {
+    const current = this.entries.get(entry.sendId);
+    return {
+      ...entry,
+      attempts: entry.attempts.map(attempt => {
+        const execution = current?.attempts.find(
+          item => item.n === attempt.n && item.channel === attempt.channel,
+        )?.execution;
+        return execution === undefined ? attempt : { ...attempt, execution };
+      }),
+    };
+  }
+
+  private async save(entry: SendEntry): Promise<void> {
+    await this.state.append(AttemptsFile, entry, this.ferret);
+    this.entries.delete(entry.sendId);
+    this.entries.set(entry.sendId, entry);
+    rememberEntry(this.consumedRecords, entry);
+    this.lines += 1;
+    await this.compact();
   }
 
   get(sendId: string): Promise<SendEntry | undefined> {
@@ -140,6 +196,7 @@ export class AttemptStateStore implements AttemptStore {
 
   putGroup(entries: readonly SendEntry[], wordsUntrusted?: number | null): Promise<void> {
     return this.serial(async () => {
+      entries = entries.map(entry => this.withExecution(entry));
       await this.state.append(
         AttemptsFile,
         {

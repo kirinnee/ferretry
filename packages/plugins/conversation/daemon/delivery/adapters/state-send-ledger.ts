@@ -87,6 +87,8 @@ export class StateSendLedger implements SendLedger {
     return await this.transaction(id, async () => {
       const current = (await this.all(id)).get(sendId);
       if (current === undefined || current.fate === 'withdrawn') return undefined;
+      if ('owner' in patch && patch.owner !== current.owner && !(current.owner === 'tail' && patch.owner === 'mailbox'))
+        return undefined;
       if (current.fate === 'cancelled' && patch.fate !== 'delivered') return undefined;
       const merged: Record<string, unknown> = { ...current, ...patch };
       for (const [key, value] of Object.entries(patch)) if (value === undefined) delete merged[key];

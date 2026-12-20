@@ -133,6 +133,7 @@ interface FerretsApiAtBase {
   readonly tailFeed?: TailApi['tailFeed'];
   readonly tailView?: TailApi['tailView'];
   readonly registerTailDelivery?: TailApi['registerTailDelivery'];
+  purgeDone?(ferret: FerretId): Promise<boolean | undefined>;
 }
 
 type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;

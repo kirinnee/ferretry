@@ -1,4 +1,5 @@
 import { defineState } from '@ferretry/kernel/contract';
+import { AttemptResultSchema } from '@ferretry/core-ferrets/contract';
 import { InstantSchema } from '@ferretry/std';
 import { z } from 'zod';
 
@@ -26,6 +27,7 @@ const SendEntrySchema = z.object({
         ackedOrder: z.number().int().positive().optional(),
         processId: z.string().optional(),
         orderedTyped: z.boolean().optional(),
+        execution: z.object({ started: z.literal(true), result: AttemptResultSchema.optional() }).optional(),
       }),
     )
     .readonly(),
