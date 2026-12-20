@@ -83,7 +83,8 @@ const noVoiceEngine = {
   name: 'scene-no-voice-engine',
   enforce: 'pre' as const,
   resolveId: (source: string) => (source === 'sherpa-glue' ? '\0sherpa-glue-stub' : null),
-  load: (id: string) => (id === '\0sherpa-glue-stub' ? 'export default {};' : null),
+  load: (id: string) =>
+    id === '\0sherpa-glue-stub' || id.includes('/plugins/voice/app/worker/') ? 'export default {};' : null,
 };
 
 export interface ViteScene {
