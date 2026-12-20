@@ -118,8 +118,11 @@ const DEV_CHANNELS_OPTIONS = ['I am using this for local development', 'Exit'] a
  * between that frame and the key is answered with nothing.
  */
 export const DEV_CHANNELS_ON_SCREEN: readonly string[] = [DEV_CHANNELS_TITLE, `❯ 1. ${DEV_CHANNELS_OPTIONS[0]}`];
-/** The hint under the options. */
-const DEV_CHANNELS_FOOTER = /^Enter to confirm\s*[·•|-]\s*Esc to cancel$/u;
+/**
+ * The hint under the options. Claude Code 2.1.317 draws it `Enter to confirm · Esc to cancel`, 2.1.353 (measured on a real
+ * pane) `enter to confirm · esc to cancel`: the words are the same, so the case is not part of the proof.
+ */
+const DEV_CHANNELS_FOOTER = /^Enter to confirm\s*[·•|-]\s*Esc to cancel$/iu;
 /** A line that is only a box edge: drawing characters and spaces. */
 const BOX_EDGE = /^[\s─━│┃┌┐└┘├┤┬┴┼╭╮╰╯═║╔╗╚╝|+-]*$/u;
 /** A content line inside a box: its edge characters come off. */

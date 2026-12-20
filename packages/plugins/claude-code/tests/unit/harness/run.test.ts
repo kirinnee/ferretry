@@ -43,8 +43,11 @@ describe('what a runner is handed to start Claude', () => {
 });
 
 /** A home and a runner that write down the order things happened in. */
-function world(options: { refuse?: boolean; confirmFails?: boolean } = {}) {
+function world(
+  options: { refuse?: boolean; confirmFails?: boolean; confirm?: 'answered' | 'absent'; screen?: string } = {},
+) {
   const did: string[] = [];
+  const said: string[] = [];
   const home = {
     resolve: (name: string) => ({ ok: true, value: name }),
     writeText: async (path: string) => {
@@ -64,11 +67,20 @@ function world(options: { refuse?: boolean; confirmFails?: boolean } = {}) {
     answerDevChannels: async () => {
       did.push('confirm');
       if (options.confirmFails) throw new Error('no pane');
+      return options.confirm;
     },
+    lastScreen: async () => options.screen ?? '',
   } as unknown as Runner;
   const start = async (channels: boolean) =>
-    await startClaudeRun(home, runner, 'f1' as never, built(false, channels), handle => did.push(`started ${handle}`));
-  return { did, start };
+    await startClaudeRun(
+      home,
+      runner,
+      'f1' as never,
+      built(false, channels),
+      handle => did.push(`started ${handle}`),
+      sentence => said.push(sentence),
+    );
+  return { did, said, start };
 }
 
 describe('starting Claude', () => {
@@ -83,6 +95,32 @@ describe('starting Claude', () => {
     const { did, start } = world({ confirmFails: true });
     expect((await start(true)).ok).toBe(built(false, true).channels);
     expect(did.includes('confirm')).toBe(built(false, true).channels);
+  });
+
+  test('says so, and still reports the start, when the pane could not be read for the confirm', async () => {
+    const { said, start } = world({ confirmFails: true });
+    const started = await start(true);
+    expect(started.ok).toBe(true);
+    expect(said).toEqual([expect.stringContaining('no pane')]);
+  });
+
+  test('says so when the confirm is on screen but was not answered (a text this build does not know)', async () => {
+    const { said, start } = world({
+      confirm: 'absent',
+      screen: ' WARNING: Loading development channels\n 1. I am using this for local development\n 2. Exit',
+    });
+    expect((await start(true)).ok).toBe(true);
+    expect(said).toEqual([expect.stringContaining('development-channels')]);
+  });
+
+  test('says nothing when the confirm was answered, or the pane reached its prompt without showing it', async () => {
+    const answered = world({ confirm: 'answered' });
+    await answered.start(true);
+    const prompt = world({ confirm: 'absent', screen: '❯ ' });
+    await prompt.start(true);
+    const off = world({ confirm: 'absent', screen: 'WARNING: Loading development channels' });
+    await off.start(false);
+    expect([answered.said, prompt.said, off.said]).toEqual([[], [], []]);
   });
 
   test("passes on a runner's refusal, and remembers no pane", async () => {

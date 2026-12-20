@@ -277,8 +277,9 @@ export class TmuxPaneDelivery {
   /**
    * Claude Code's development-channels confirm, and ONLY it, answered at launch (`Runner.answerDevChannels`): the same
    * readiness backoff `waitReady` uses, pressing the one key `devChannelsAction` names when that exact dialog is on
-   * screen. Every other dialog or prompt ends the watch with nothing pressed, so this never answers a question for a
-   * person; a pane that dies first rejects.
+   * screen. The watch ends when that dialog was answered or the harness reached its idle prompt, and it is bounded by the
+   * readiness attempts. Any OTHER dialog is waited out with nothing pressed (the confirm is drawn after it is answered,
+   * later than this look), so this never answers a question for a person; a pane that dies first rejects.
    */
   // read-scoped: none — it reads the pane only to find that one dialog; no pane text leaves it or is kept
   async answerDevChannels(session: string): Promise<'answered' | 'absent'> {
@@ -292,7 +293,7 @@ export class TmuxPaneDelivery {
         await this.sleep(this.settings.dialogSettleMs);
         return 'answered';
       }
-      if (frame.promptReady || blockedByDialog(frame.visible)) return 'absent';
+      if (frame.promptReady && !blockedByDialog(frame.visible)) return 'absent';
       await this.sleep(delay);
     }
     return 'absent';
