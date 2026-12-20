@@ -75,6 +75,8 @@ export interface SupervisorOptions {
   readonly spawn: HostedSpawn;
   /** The plan for one start (the confinement is probed there, so the supervisor never knows the platform). */
   readonly planFor: (launched: Launched) => Promise<LaunchPlan>;
+  /** The state moved: the one door for "it is up" (take its peer) and "it is gone" (let go of it). Called after the change, once per change. */
+  readonly onState?: (state: ProcessState) => void;
   /** What the owner's manifest allows this process, read at each start. */
   readonly declaration: () => OwnerDeclaration;
   /** What the host answers to the process's own requests (host methods). Nothing is answered by default. */
@@ -122,7 +124,7 @@ export class HostedSupervisor {
       if (this.current === 'restarting') {
         this.timer?.();
         this.timer = undefined;
-        this.current = 'stopped';
+        this.move('stopped');
       }
     }
     if (this.current === 'parked') this.budget.reset();
@@ -149,7 +151,7 @@ export class HostedSupervisor {
       return;
     }
     run.asked = true;
-    this.current = 'draining';
+    this.move('draining');
     if (run.phase === 'ending') {
       await run.finished;
       return;
@@ -167,6 +169,16 @@ export class HostedSupervisor {
     if (this.current === 'parked') return parkedPeer<Remote>();
     if (this.current !== 'up' || this.engine === undefined) return closedPeer<Remote>();
     return this.engine.peer<Remote>(who);
+  }
+
+  private move(next: ProcessState): void {
+    if (this.current === next) return;
+    this.current = next;
+    try {
+      this.options.onState?.(next);
+    } catch {
+      // A listener that throws is its own bug: it never stops the supervisor's own bookkeeping (a start, a restart, a park).
+    }
   }
 
   status(): HostedStatus {
@@ -213,7 +225,7 @@ export class HostedSupervisor {
       build: options.build,
     };
     this.launched = launched;
-    this.current = 'starting';
+    this.move('starting');
     let child: HostedChild;
     let declaration: OwnerDeclaration;
     try {
@@ -263,10 +275,6 @@ export class HostedSupervisor {
           budget: this.budget.state,
           parked: this.budget.parked,
         });
-        if (admission.ok) {
-          run.phase = 'up';
-          this.current = 'up';
-        }
         return admission;
       },
       ...confineHostMethods(declaration, options.methods ?? {}, options.handlers ?? {}),
@@ -274,6 +282,11 @@ export class HostedSupervisor {
       hooks: {
         onUnwell: () => {
           unwell.said = true;
+        },
+        // Up is told once the welcome has been sent: a listener that calls the process at once reaches one that knows it is welcome.
+        onAdmitted: () => {
+          run.phase = 'up';
+          this.move('up');
         },
       },
     });
@@ -314,7 +327,7 @@ export class HostedSupervisor {
   private settle(end: RunEnd): void {
     const { next } = this.budget.record(end);
     this.engine = undefined;
-    this.current = next;
+    this.move(next);
     if (next !== 'restarting') return;
     const wait = backoffMs(this.budget.state.crashes);
     this.timer = this.options.clock.after(milliseconds(wait), () => {

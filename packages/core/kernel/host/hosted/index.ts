@@ -17,4 +17,13 @@ export {
   type HostedKind,
 } from './lib/kinds.ts';
 export { planLaunch, type LaunchInput, type LaunchPlan } from './lib/launch.ts';
+export { declarationOf, hostedAtBoot, type HostedAtBoot } from './lib/boot.ts';
+export {
+  type HostedAdapters,
+  mountTails,
+  type MountedTails,
+  TAILS_ROOTS_ENVIRONMENT,
+  TAILS_STATE_ENVIRONMENT,
+} from './lib/mount.ts';
+export { HostedRegistry } from './lib/registry.ts';
 export { HostedSupervisor, type HostedChild, type HostedSpawn, type SupervisorOptions } from './lib/supervisor.ts';
