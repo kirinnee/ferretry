@@ -63,6 +63,7 @@ type Mode =
   | 'rewritten-after-validation'
   | 'append-during-prefix'
   | 'append-after-parse'
+  | 'finish-record-after-parse'
   | 'broken-read'
   | 'short-read';
 
@@ -70,20 +71,34 @@ async function world(mode: Mode = 'real', spendFromOffset?: number) {
   const folder = await mkdtemp('context-events-real-');
   folders.push(folder);
   const path = join(folder, 'session.jsonl');
-  const state = { present: false };
+  // `armed` counts the stats of one page in `statCalls`; the record is finished on the call numbered `finishAt`.
+  const state = {
+    present: false,
+    armed: false,
+    statCalls: 0,
+    finishAt: 0,
+    rest: '',
+    held: undefined as HarnessTranscriptBytes | undefined,
+  };
   const open = async (): Promise<HarnessTranscriptBytes | undefined> => {
     if (!state.present) return undefined;
     const handle = handleOf(path);
     if (handle === undefined) return undefined;
     const trusted = spendFromOffset === undefined ? handle : { ...handle, spendFromOffset };
     if (mode === 'real') return trusted;
+    // One held descriptor for the whole run: a fresh object per call reads as a replaced handle and triggers a retry.
+    if (mode === 'finish-record-after-parse' && state.held !== undefined) return state.held;
     let parsed = false;
     let validations = 0;
     let stats = 0;
     let appended = false;
-    return {
+    const wrapped: HarnessTranscriptBytes = {
       ...trusted,
       stat: async () => {
+        if (mode === 'finish-record-after-parse' && state.armed && ++state.statCalls === state.finishAt) {
+          const { appendFile } = await import('node:fs/promises');
+          await appendFile(path, state.rest);
+        }
         const stat = await trusted.stat();
         stats++;
         if (
@@ -108,6 +123,7 @@ async function world(mode: Mode = 'real', spendFromOffset?: number) {
           parsed = true;
           return bytes;
         }
+        if (mode === 'finish-record-after-parse') return await trusted.read(offset, length);
         if (mode === 'rewritten-mid-read') {
           const bytes = await trusted.read(offset, length);
           const { utimes } = await import('node:fs/promises');
@@ -119,6 +135,8 @@ async function world(mode: Mode = 'real', spendFromOffset?: number) {
         throw mode === 'replaced-mid-read' ? new HarnessTranscriptReplaced() : new Error('the disk failed');
       },
     };
+    if (mode === 'finish-record-after-parse') state.held = wrapped;
+    return wrapped;
   };
   const { contextEvents } = registerReader({
     bytes: open,
@@ -137,6 +155,7 @@ async function world(mode: Mode = 'real', spendFromOffset?: number) {
   return {
     path,
     contextEvents,
+    state,
     put: async (text: string) => {
       state.present = true;
       await writeFile(path, text);
@@ -194,6 +213,64 @@ describe('the context events of a real transcript file', () => {
     expect((await subject.contextEvents.page('lead')).events.find(event => event.kind === 'usage')).toMatchObject({
       cacheRead: 50_000,
     });
+  });
+  test('an append the last answer observed cannot hide a later same-size rewrite of an earlier counter', async () => {
+    // Arrange: a page parses S0 bytes while the real file grows to S1; the counter sits outside the 4 KiB tail window.
+    const { utimes } = await import('node:fs/promises');
+    const padding = `${JSON.stringify({ type: 'user', timestamp: stamp(4), message: { role: 'user', content: 'padding'.repeat(2000) } })}\n`;
+    const subject = await world('append-after-parse');
+    await subject.put(lines() + padding);
+    await utimes(subject.path, 1, 1);
+    const first = await subject.contextEvents.page('lead');
+    expect(first.size).toBeGreaterThan(first.end);
+    const options = { from: first.end, file: first.file, checkpoint: first.checkpoint };
+    // Act: after the page returned, only the counter changes (same width); the size stays the one the page reported.
+    const { readFile } = await import('node:fs/promises');
+    const grown = await readFile(subject.path, 'utf8');
+    expect(Buffer.byteLength(grown)).toBe(first.size);
+    await writeFile(subject.path, grown.replace('40000', '50000'));
+    await utimes(subject.path, 2, 2);
+    // Assert: the checkpoint no longer validates, so the consumer must rebuild from the start.
+    expect(await refusal(subject.contextEvents.page('lead', options))).toMatchObject({ failure: 'log_cursor_stale' });
+    expect(await refusal(subject.contextEvents.page('lead', { ...options, validateOnly: true }))).toMatchObject({
+      failure: 'log_cursor_stale',
+    });
+    expect((await subject.contextEvents.page('lead')).events.find(event => event.kind === 'usage')).toMatchObject({
+      cacheRead: 50_000,
+    });
+  });
+  test('a warm read that moved nothing answers the size it validated while its unfinished record is completed', async () => {
+    // Arrange: the file ends inside a record. A dry warm page counts its stats; the record is then finished just before the last.
+    const record = `${JSON.stringify({ type: 'user', uuid: 'u-9', timestamp: stamp(9), sessionId: 's1', message: { role: 'user', content: 'later' } })}\n`;
+    const warmPage = async (finishAt: number) => {
+      const subject = await world('finish-record-after-parse');
+      subject.state.rest = record.slice(10);
+      subject.state.finishAt = finishAt;
+      await subject.put(lines() + record.slice(0, 10));
+      const first = await subject.contextEvents.page('lead');
+      subject.state.armed = true;
+      const warm = await subject.contextEvents.page('lead', {
+        from: first.end,
+        file: first.file,
+        checkpoint: first.checkpoint,
+      });
+      return { subject, first, warm };
+    };
+    const dry = await warmPage(0);
+    const last = dry.subject.state.statCalls;
+    expect(dry.warm).toMatchObject({ end: dry.first.end, size: dry.first.size });
+    // Act: the unfinished record is completed just before the very last stat of the warm page.
+    const { subject, first, warm } = await warmPage(last);
+    // Assert: nothing moved, so the answer is the size validated before the read — no false "incomplete record" pause.
+    expect(first.size).toBe(first.end + 10);
+    expect(warm).toMatchObject({ from: first.end, end: first.end, size: first.size });
+    const next = await subject.contextEvents.page('lead', {
+      from: warm.end,
+      file: warm.file,
+      checkpoint: warm.checkpoint,
+    });
+    expect(next.events).toHaveLength(1);
+    expect(next.end).toBe(first.end + record.length);
   });
   for (const boundary of [-1, 0.5, Number.MAX_SAFE_INTEGER + 1, 1_000_000]) {
     test(`refuses an invalid trusted spend boundary (${String(boundary)})`, async () => {
