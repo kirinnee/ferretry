@@ -891,12 +891,15 @@ describe('BG-052 / BG-053 what a look cannot prove, it does not claim', () => {
 
     await advance(200_000, 5_000);
 
-    expect(await stored('s-peer-lost')).toMatchObject({ fate: 'timed_out', senderKind: 'agent' });
+    expect(await stored('s-peer-lost')).toMatchObject({ fate: 'timed_out', senderKind: 'agent', attempt: 2 });
     // ONE daemon-authored notice, typed into the SENDER's pane (f2), under an id derived from the failed send.
     const noticeId = 'send-failed:f1:s-peer-lost';
-    const told = ferrets.typed.filter(text => text.startsWith('Ferretry could not deliver your message to f1'));
+    const told = ferrets.typed.filter(text => text.startsWith('Ferretry returned your message to f1'));
     expect(told).toHaveLength(1);
     expect(told[0]).toContain('send s-peer-lost');
+    expect(told[0]).toContain('not read by f1');
+    expect(told[0]).toContain('Returned message:');
+    expect(told[0]).toContain('FIXTURE peer lost');
     expect(await stored(noticeId, 'f2')).toMatchObject({
       senderKind: 'daemon',
       by: { kind: 'ferretry', feature: 'Delivery' },
