@@ -27,8 +27,12 @@
       ]
     },
     {
-      "name": "ferrets-app",
-      "prefixes": ["packages/core/ferrets/", "packages/app/"]
+      "name": "ferrets",
+      "prefixes": ["packages/core/ferrets/"]
+    },
+    {
+      "name": "app",
+      "prefixes": ["packages/app/"]
     },
     {
       "name": "everything-else",

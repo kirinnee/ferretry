@@ -292,7 +292,7 @@ Quick and label-triggered Full sets replace that shape; PR CI runs supply the ne
   260 s (its `tests/unit/host-config/` alone 147 s), runtimes 149, voice 75, conversation 58, catalogs 31, std 24,
   browsers 23, terminals 23, board 20, ferrets 20, everything else ~118. The groups balance by those seconds:
   `runtimes` (~150), `kernel-host-config` (~145), `conversation-voice` (~133), `kernel` (the rest, ~110), `plugins-a`
-  (catalogs, browsers, terminals, std: ~100) and `everything-else` (~160). **2026-12-20:** `everything-else` (then ~55,000 tests in one bun process) was OOM-killed (exit 137) on the 8x16 in train 13, so `core/ferrets` and `app` moved to their own `ferrets-app` group (seven groups). A plugin package stays whole (the ledger
+  (catalogs, browsers, terminals, std: ~100) and `everything-else` (~160). **2026-12-20:** `everything-else` (then ~55,000 tests in one bun process) was OOM-killed (exit 137) on the 8x16 in train 13, so `core/ferrets` and `app` moved to their own `ferrets-app` group; that group was OOM-killed in turn (in `parity/routes-write.test.ts`), so they are now two groups, `ferrets` and `app` (eight groups). A plugin package stays whole (the ledger
   passes a file only when ONE group covers it 100%); the kernel is split by test folder because it has a single
   `lib/` file (`app/lib/`), which its `kernel` group covers alone, so the split cannot move a judged file between
   groups. **Board stays in `everything-else`**: its watcher-stall test (no synchronous slice of 100 ms while a 3,600-task
