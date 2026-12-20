@@ -104,7 +104,7 @@ for (const viewport of VIEWPORTS)
             await page.waitForTimeout(400);
             if (shotsDir !== '')
               await page.screenshot({ path: join(shotsDir, `${viewport.name}-${scheme}-${state.name}.png`) });
-            expect(await page.locator('[data-project-facts]').innerText()).toContain(state.account);
+            expect(await page.locator('[data-project-facts]').textContent()).toContain(state.account);
             const buttons = await page.locator('[data-project-need]').allInnerTexts();
             expect(buttons).toEqual([...state.strip]);
             if (state.strip.length === 0) expect(await page.locator('[data-project-needs]').count()).toBe(0);

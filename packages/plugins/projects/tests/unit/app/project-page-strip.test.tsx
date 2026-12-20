@@ -60,7 +60,7 @@ describe('the header facts', () => {
     const mounted = await mount(page({}, withFacts));
     await shown(mounted);
     expect(mounted.container.querySelector('[data-project-header-account="@adelphi"]')?.textContent).toBe('@adelphi');
-    expect(mounted.container.querySelector('[data-project-repos]')).not.toBeNull();
+    expect(mounted.container.querySelector('[data-project-header-repos]')).not.toBeNull();
     expect(mounted.container.querySelector('[data-project-age]')?.textContent).toBe('active 3h ago');
     await mounted.unmount();
 

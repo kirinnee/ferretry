@@ -27,7 +27,7 @@ export function HeaderFacts({ project, nowMs }: { readonly project: ProjectInfo;
           </li>
         ))
       )}
-      <li className="flex min-w-0 items-center gap-xs text-meta text-muted" data-project-repos="">
+      <li className="flex min-w-0 items-center gap-xs text-meta text-muted" data-project-header-repos="">
         <GitBranch size={14} aria-hidden="true" className="shrink-0" />
         <span className="min-w-0 [overflow-wrap:anywhere]">{facts.repos}</span>
       </li>
