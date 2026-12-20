@@ -5,6 +5,7 @@ import type { CallStanding, FerretId } from '@ferretry/kernel/contract';
 import should from 'should';
 import type { SignInRuleSuggestionId } from '../../../../contract/routes/index.ts';
 import { signInRuleRoutes } from '../../../../daemon/lib/runtime/mounts/sign-in-rules.ts';
+import { AccountSwitchIsNever } from '../../../../daemon/lib/account-defaults.ts';
 import { SignInRuleSuggestionError, SignInRuleSuggestions } from '../../../../daemon/lib/sign-in-rules/index.ts';
 import {
   approved,
@@ -14,6 +15,7 @@ import {
   GITHUB,
   listing,
   NOW,
+  SUDO,
   UNTAPPED,
   world as rulesWorld,
 } from '../sign-in-rules/support.ts';
@@ -59,7 +61,7 @@ function suggestionPorts(): ConstructorParameters<typeof SignInRuleSuggestions>[
 async function mounted(options: Parameters<typeof rulesWorld>[0] = {}) {
   const w = await rulesWorld(options);
   const suggestions = new SignInRuleSuggestions(suggestionPorts());
-  return { w, suggestions, call: driverOf(signInRuleRoutes(w.service, suggestions)) };
+  return { w, suggestions, call: driverOf(signInRuleRoutes(w.service, suggestions, async () => undefined)) };
 }
 
 const stageRoute = '/v1/sign-in-rules/stages/:stage';
@@ -386,7 +388,9 @@ describe('the ferrets’ suggestions', () => {
     const statuses = { bad_request: 400, not_found: 404, capacity: 429, unavailable: 503 } as const;
     for (const [code, status] of Object.entries(statuses) as [SignInRuleSuggestionError['code'], number][]) {
       const w = await rulesWorld();
-      const call = driverOf(signInRuleRoutes(w.service, new RefusingSuggestions(suggestionPorts(), code)));
+      const call = driverOf(
+        signInRuleRoutes(w.service, new RefusingSuggestions(suggestionPorts(), code), async () => undefined),
+      );
       const refused = await call('GET', '/v1/sign-in-rules/suggestions');
       should(refused).match({ status, code, body: `the suggestions say ${code}` });
     }
@@ -414,7 +418,7 @@ describe('who may use these routes', () => {
         throw new TypeError('a bug, not a refusal');
       }
     }
-    const call = driverOf(signInRuleRoutes(w.service, new Broken(suggestionPorts())));
+    const call = driverOf(signInRuleRoutes(w.service, new Broken(suggestionPorts()), async () => undefined));
     await should(call('GET', '/v1/sign-in-rules/suggestions')).be.rejectedWith(TypeError);
   });
 
@@ -423,5 +427,60 @@ describe('who may use these routes', () => {
     const refused = await m.call('POST', '/v1/sign-in-rules/stages', { body: DRAFT, standing: phone() });
     should(refused.status).equal(409);
     should(refused.code).be.a.String();
+  });
+});
+
+describe('turning the switch on: POST /v1/accounts/:id/switch/stage (W1-12)', () => {
+  const driven = async (prepare: (account: string) => Promise<void>) => {
+    const base = listing();
+    const w = await rulesWorld({
+      listing: { ...base, signIns: base.signIns.filter(each => each.id === GITHUB || each.id === SUDO) },
+    });
+    const call = driverOf(signInRuleRoutes(w.service, new SignInRuleSuggestions(suggestionPorts()), prepare));
+    return { w, call };
+  };
+
+  it('should prepare the account, then stage its one rule from the device that will approve it, approving nothing', async () => {
+    const prepared: string[] = [];
+    const { call } = await driven(async account => void prepared.push(account));
+    const staged = await call('POST', '/v1/accounts/:id/switch/stage', {
+      params: { id: 'GITHUB_WORK' },
+      standing: phone(),
+    });
+    should(staged).match({ status: 201, body: { stage: /^srs_/u, fields: ['username', 'password'] } });
+    should(prepared).eql(['GITHUB_WORK']);
+    should((await call('GET', '/v1/sign-in-rules')).body).match({ rules: [] });
+  });
+
+  it('should answer a Never switch as a refusal that says what to change, and stage nothing', async () => {
+    const { call } = await driven(async account => Promise.reject(new AccountSwitchIsNever(account)));
+    const refused = await call('POST', '/v1/accounts/:id/switch/stage', {
+      params: { id: 'GITHUB_WORK' },
+      standing: phone(),
+    });
+    should(refused).match({ status: 409, code: 'switch_is_never' });
+    should(String(refused.body)).containEql('change it to Ask first');
+  });
+
+  it('should demand the accounts and the page permission like any staging, and refuse an account name that is not one', async () => {
+    const { call } = await driven(async () => undefined);
+    for (const denied of ['secrets', 'browser'] as const) {
+      const refused = await call('POST', '/v1/accounts/:id/switch/stage', {
+        params: { id: 'GITHUB_WORK' },
+        standing: without(denied),
+      });
+      should(refused).match({ status: 403, code: 'grant_not_granted' });
+    }
+    const bad = await call('POST', '/v1/accounts/:id/switch/stage', {
+      params: { id: 'not an account' },
+      standing: phone(),
+    });
+    should(bad).match({ status: 400, code: 'invalid_account_id' });
+  });
+
+  it('should say an account with no website sign-in has no switch to turn on', async () => {
+    const { call } = await driven(async () => undefined);
+    const refused = await call('POST', '/v1/accounts/:id/switch/stage', { params: { id: 'SUDO' }, standing: phone() });
+    should(refused.status).equal(409);
   });
 });

@@ -217,6 +217,8 @@ export function ruleFailureWords(cause: unknown): string {
       return INELIGIBLE_WORDS['tool-not-covered'];
     case SIGN_IN_RULE_ERROR_CODES.terminalOff:
       return INELIGIBLE_WORDS['terminal-off'];
+    case 'switch_is_never':
+      return 'This account is set to Never. Change it to Ask first, then to Use automatically.';
     default:
       return failureWords(cause);
   }
@@ -584,6 +586,22 @@ export async function runRuleApproval(ports: RulePorts, draft: SignInRuleDraft):
   try {
     ports.report?.('staging');
     return await confirmRuleStage(ports, await stageRule(ports.client, draft));
+  } catch (cause) {
+    return { kind: 'failed', words: ruleFailureWords(cause) };
+  }
+}
+
+/**
+ * THE SWITCH TURNED ON (W1-12): the daemon builds the account's one page rule itself (nothing is ticked here), then it is
+ * the same passkey bound to the staged bytes and the same commit as any rule: one prompt, never two.
+ */
+export async function runSwitchApproval(ports: RulePorts, account: AccountId): Promise<RuleOutcome> {
+  try {
+    ports.report?.('staging');
+    const staged = await ask(ports.client, 'POST /v1/accounts/:id/switch/stage', SignInRuleStagedSchema, {
+      params: { id: account },
+    });
+    return await confirmRuleStage(ports, staged);
   } catch (cause) {
     return { kind: 'failed', words: ruleFailureWords(cause) };
   }

@@ -211,6 +211,8 @@ describe('a suspension raises nothing in a ferret’s session (R3c §18, secrev-
       'warn',
       // A yes-or-no the build answers (`sign-in-rules-terminal.1`), never a way to reach a session.
       'terminalRules',
+      // The daemon's own settle step inside the switch rule's commit (W1-12): drops a config entry, reaches no session.
+      'switchProven',
     ];
     const every: Record<keyof SignInRulePorts, true> = {
       store: true,
@@ -223,6 +225,7 @@ describe('a suspension raises nothing in a ferret’s session (R3c §18, secrev-
       ids: true,
       warn: true,
       terminalRules: true,
+      switchProven: true,
     };
     should(Object.keys(every)).eql([...ports]);
   });
@@ -240,6 +243,7 @@ describe('a suspension raises nothing in a ferret’s session (R3c §18, secrev-
       ids: true,
       warn: true,
       terminalRules: true,
+      switchProven: true,
     };
     for (const port of Object.keys(every))
       should(port).not.match(/agenda|ask|card|notice|message|session|raise|push/iu);
