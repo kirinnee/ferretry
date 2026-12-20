@@ -20,6 +20,11 @@ import { ANSWERS, LIST, listAnswer } from '../../../unit/app/support/worktree-fi
 import { projectPageRoutes } from './project-page-routes.ts';
 
 const params = new URLSearchParams(window.location.search);
+// The page draws the tab its address names (`?tab=`); the detail view is about the more tab, so it opens there.
+if (!params.has('tab')) {
+  params.set('tab', 'more');
+  window.history.replaceState(null, '', `${window.location.pathname}?${params}`);
+}
 document.documentElement.dataset.theme = params.get('theme') ?? 'studio-light';
 const view = params.get('view') ?? 'settings';
 const done = params.get('setup') === 'done';

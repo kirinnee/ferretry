@@ -75,8 +75,17 @@ for (const viewport of VIEWPORTS)
           new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
         );
         const page = await context.newPage();
+        const problems: string[] = [];
+        page.on('pageerror', error => problems.push(`pageerror: ${error.message}`));
+        page.on('console', message => {
+          if (message.type() === 'error') problems.push(`console: ${message.text()}`);
+        });
         await page.goto(`${origin}/?theme=studio-${scheme}`);
-        await page.waitForSelector('[data-project-tabpanel="board"] [class*="fy-board"]');
+        await page
+          .waitForSelector('[data-project-tabpanel="board"] [class*="fy-board"]', { timeout: 15_000 })
+          .catch((cause: unknown) => {
+            throw new Error(`the board never drew: ${problems.join(' | ')} (${String(cause)})`);
+          });
         await page.waitForFunction(() => document.body.textContent?.includes('Release notes for 4.111') === true);
         await page.evaluate(async () => await document.fonts.ready);
         await page.waitForTimeout(400);
