@@ -179,6 +179,8 @@ provider whose scope has no `textAsync` answers `text` unbounded (the Vault alwa
 
 ### Browser captures
 
+A one-time code the owner types into an input request (`code`) is masked here and in terminal reads exactly like a `secret`: typed for the ferret, never shown to it ([input requests](input-requests.md#one-time-codes-code)).
+
 The browser worker keeps a private exact-value mask for values delivered through an input request or a vault fill,
 and for values of at least six characters observed in password inputs or fields with `current-password`, `new-password` or `one-time-code`
 autocomplete. It applies these masks to text reads, snapshots, accessibility trees, DOM/eval results, console logs,
@@ -1028,18 +1030,18 @@ All under the `secrets` capability (`use` to read, `configure` to change); every
 `secrets.changed` record, by handle or sign-in id only. **Every write is the owner's**: a ferret is refused before
 its body is read, exactly as for the vault (honest-client until a ferret has its own credential).
 
-| Route                                                     | Does                                                                   |
-| --------------------------------------------------------- | ---------------------------------------------------------------------- |
-| `GET /v1/accounts`                                        | owner only: accounts and sign-ins; recipes masked; damaged says so     |
-| `GET /v1/accounts/hint?site=`                             | one hint per sign-in for the site, and the providers it leads to       |
-| `GET /v1/accounts/look-alike`                             | owner only: groups of accounts with the same username AND password     |
-| `PUT /v1/accounts/:id`                                    | create or change an account: label, username, password                 |
-| `POST /v1/accounts/:id/rename`, `DELETE /v1/accounts/:id` | rename (`[[ID]]` in recipes follows); delete (its sign-ins go with it) |
-| `POST /v1/accounts/:id/sign-ins`                          | add a sign-in `{ place, method?, recipe?, autoApplyRecipe? }`          |
-| `PUT` / `DELETE /v1/accounts/sign-ins/:si`                | change or remove one sign-in                                           |
-| `POST /v1/accounts/sign-ins/:si/recipe/proposals/:pid`    | the owner approves or declines a ferret's recipe; `{decision, pin?}`   |
-| `POST /v1/accounts/:id/merge {from}`, `…/apart {from}`    | "these look like one account": merge, or keep apart                    |
-| `PUT /v1/accounts/defaults`                               | owner only: the default account for a place (below)                    |
+| Route                                                     | Does                                                                        |
+| --------------------------------------------------------- | --------------------------------------------------------------------------- |
+| `GET /v1/accounts`                                        | owner only: accounts and sign-ins; recipes masked; damaged says so          |
+| `GET /v1/accounts/hint?site=`                             | one hint per sign-in for the site, and the providers it leads to            |
+| `GET /v1/accounts/look-alike`                             | owner only: groups of accounts with the same username AND password          |
+| `PUT /v1/accounts/:id`                                    | create or change an account: label, username, password                      |
+| `POST /v1/accounts/:id/rename`, `DELETE /v1/accounts/:id` | rename (`[[ID]]` in recipes follows); delete (its sign-ins go with it)      |
+| `POST /v1/accounts/:id/sign-ins`                          | add a sign-in `{ place, method?, recipe?, autoApplyRecipe?, recipeHosts? }` |
+| `PUT` / `DELETE /v1/accounts/sign-ins/:si`                | change or remove one sign-in                                                |
+| `POST /v1/accounts/sign-ins/:si/recipe/proposals/:pid`    | the owner approves or declines a ferret's recipe; `{decision, pin?}`        |
+| `POST /v1/accounts/:id/merge {from}`, `…/apart {from}`    | "these look like one account": merge, or keep apart                         |
+| `PUT /v1/accounts/defaults`                               | owner only: the default account for a place (below)                         |
 
 2FA keys have routes of their own: see [2FA keys](#2fa-keys).
 
@@ -1532,6 +1534,81 @@ still there.
   token, which is every agent it runs. Scoping _which_ session may use _which_ secret is a design in
   its own right: it needs a durable grant per session, a way to issue one at start, and a surface to
   review them. Named here so its absence is a decision rather than an oversight.
+
+## Per-secret limits
+
+Each secret may name the **hosts** it may be sent to and the **programs** that may receive it
+(design: [Scopes › Per-secret limits](https://ferretry-secrets.pages.dev/scopes/)). **Empty means any**, as every
+secret was before this existed: a secret with no limits behaves exactly as it did.
+
+```yaml
+# config/vault-limits/GROQ_API_KEY.yaml
+hosts: [api.groq.com]
+programs: [curl]
+```
+
+- **Hosts — through the machine.** Three paths place a key on a web call, and each refuses a host NOT on the secret's own
+  list, on top of the hosts the caller names: the guarded outbound path (`authorizeFetch`), a plugin's minted exchange,
+  and the kernel's own `kernel.secrets.send` (Search, Warden, Create; the kernel asks the Vault's `mayGoTo` after the
+  manifest's host check and before the value is read, and answers `refused: 'destination'`). `kernel.secrets.resolve`
+  names no destination and hands the value to plugin code, so a secret WITH a host list is not resolved at all
+  (`refused: 'unknown'`): it can still be _sent_, to its listed hosts. A limit that cannot be read refuses on all of them. Plain `http:` and the other
+  destination rules are unchanged. Hosts are lowercase, with the port when written (`localhost:8080`).
+- **Programs — in one program.** `fy secret use --with NAME -- curl …` (and `POST /v1/secrets/use`) asks every secret the
+  run names, whether listed or referenced as `${secret:NAME}` in its environment. When one names programs, the command
+  is **proven first**, never decided from the argv string: a bare name is looked up on the _daemon's own_ `PATH` (never
+  the caller's), the file is bound with the kernel's program proof (`kernel.paths.bindProgram`: root-owned, not
+  writable by this account, canonical name kept; nothing is run to prove it), and it is rechecked immediately before
+  it runs. The canonical path is what is compared (`curl` matches a proven file named `curl`; `/usr/bin/curl` matches
+  that path exactly) and it is that path, not the argv word, which is run. A program that cannot be proven — a
+  user-writable file, one in a worktree or `/tmp`, one not found — is refused.
+- **Where it lives.** `config/vault-limits/<NAME>.yaml`, a config collection beside the store and **never inside the
+  sealed vault**: the sealed file's format is unchanged and the limits file holds host and program names only (a raw
+  secret in it is refused like in any config file). A broken edit keeps the last good version.
+- **Widening is held for the owner, narrowing is free** ([config files, rule 2](config-files.md)). Adding a host or a
+  program, clearing a non-empty list to "any", or deleting the file is a widening: it is written but **held**, the tighter
+  limits stay in effect, and the owner confirms it with `fy config confirm vault-limits/<NAME>.yaml`, in Settings ›
+  Secrets, or by answering Allow on the agenda item. Narrowing, and a first limit on a secret that had none, take effect at
+  once. A ferret cannot widen its own secret's limits.
+- **Fail closed.** If a limited secret's file does not check and no earlier version stands, that secret is refused and the
+  refusal says why. A program limit with no way to prove the program refuses.
+- **Every refusal names the secret, the host or program and the rule — never the value.** Each is also written to the
+  security log by name (`secrets.used`, refused: the secret, `host` / `program` / `unreadable`, and the target).
+- **Suggested, never applied.** Where the key's name says where it is used (`GROQ_…`, `OPENAI_…`, `ANTHROPIC_…`,
+  `GITHUB_…`, `CLOUDFLARE_…`), Settings › Secrets and `fy secret limits NAME` offer that host; nothing is applied until the
+  owner saves it.
+- **Set it.** `fy secret limits NAME` shows the limits; `fy secret limits NAME --host api.groq.com --program curl` sets
+  both lists (each flag replaces its list; repeat it for several); `--any-host` / `--any-program` clear a list (a
+  widening, held). In the app: Settings › Secrets › **Limits** on a secret.
+
+**What this does not do — said plainly.**
+
+- A program on the list that can reach any host can still send the value anywhere. A program limit decides who is
+  _given_ the value, not where it then goes; pair it with a host limit and a program that is itself limited.
+- A host limit covers the machine's own web calls (the three paths above), not a child program's own network use.
+- **A program limit allowlists the run's environment; it does not stop what config files can do.** Proving WHICH file
+  runs says nothing once the caller can make that file run other code (`LD_PRELOAD`, a shell's `BASH_ENV`, `NODE_OPTIONS`,
+  `PYTHONPATH`, `PERL5OPT`, `RUBYOPT`, a different `PATH` for a `#!/usr/bin/env` script: many "programs" in `/nix/store` are
+  wrapper scripts), and that list never ends. So a run of a proven program may set only: a secret it LISTED (never an
+  injection variable, even one named like a listed secret), a variable whose value is only REQUIRED `${secret:…}`
+  references (never `PATH`, `HOME`, `ENV`, `BASH_ENV`, `BASH_FUNC_*`, loader, `NODE_OPTIONS`, `NODE_PATH`, `PYTHON*`, `PERL*`
+  or `RUBY*`), and `LANG`, `LC_*`, `TZ`, `TERM`, `NO_COLOR` (letters, digits and `_ . @ : + -` only, so no path) and
+  `COLUMNS`, `LINES` (digits only). An optional `${secret?:…}` refuses the run, since a use never expands it. A recipe that
+  composes a value (`Bearer ${secret:X}`) refuses program-limited runs by design. Any other key,
+  from the caller or from an operator recipe, refuses the run with `secret_limited`, naming the variable (never a value) and
+  recording one security-log entry per limited secret. `PATH` is never the caller's: the child inherits the daemon's own,
+  the one the program was proven against. **GAP:** config files and `HOME` still reach the program (a `.curlrc`, a
+  `.npmrc`, a file in the working directory): proving WHICH file runs does not prove WHAT it reads. A listed program's
+  ARGUMENTS can also make it run other code (`git -c core.sshCommand=…`, `curl -K file`): the same class as "a listed
+  program can send it anywhere".
+- A limits file that cannot be read refuses its secret (fail closed), so a ferret that writes a broken file for a
+  secret can stop that secret from being used until the file is fixed. It cannot widen one.
+- **GAP:** a ferret's launch environment and an MCP server's variables (`childEnvironment`) are not program-checked: the
+  program there is the harness the machine launches under the owner's own configuration, not a command an agent named.
+  A secret limited to programs is still handed to such a launch if the owner's configuration names it.
+- **GAP:** a secret's limits file stays when the secret is deleted (a later secret with the same name is then limited
+  the same way: fail-safe, and visible as a file).
+- Out of scope here: a secure copy's key starting with its source host as its only host, and scopes.
 
 ## Copying secrets to another machine
 
@@ -2987,3 +3064,54 @@ the pane. It prints the variable's NAME and never a value.
 - **GAP: the harness's own shell tool.** Whether Claude Code's and Codex's shell tools keep the shim first after they
   read the person's shell rc is **not measured here** (it needs a real signed-in harness; a test daemon refuses to start
   one). `fy gh-doctor` is the pane-side check, and the first real-machine check is owner step 5/6.
+
+## A tool's own process gets an install's secrets (REG-W4b: `tools`)
+
+A **tool** is a package (a locked Nix flake and a skill) installed per project; each **install** maps the tool's secret slots to
+`${secret:NAME}` pointers in `config/tool-installs/<project-id>.yaml`. `fy tool run <tool>[:<install>] -- <args>` asks the daemon
+to run the tool, and a small wrapper named after the tool's program, first on every ferret's `PATH`, calls it. So `aws s3 ls` in
+a ferret goes through the daemon, and **the ferret's own shell never holds a value**: `env` shows no token.
+
+- **Use, never read.** The slots go to the Vault as `${secret:NAME}` references (`VaultApi.childEnvironment`). The Vault hands the
+  kernel an opaque handle, and the kernel opens it as the tool's child starts. The Tools plugin never holds a value. The Vault
+  lets a plugin use only the names its manifest or its credential records (the install files) name in effect, so a pointer
+  someone else wrote and the owner has not confirmed is a refusal that names the secret, never a value.
+- **One function.** `runToolCommand` (`packages/plugins/tools/daemon/lib/run-command.ts`, `ToolsApi.runCommand`) is the only way a
+  tool starts with secrets: argv only (no shell), one install's slots, the child's environment only, output masked by the Vault's
+  redaction (a stream cut at the byte cap loses its last 16 KiB first, so a value cut in two is never shown half), a timeout and a
+  `quiet` mode for background runs (the time-left check) that names no ferret in the daemon's log.
+- **Which program.** The daemon builds the package's pinned flake (`nix build`, the reference locked by its `narHash`, written
+  before any `#attribute`; never `nix search`) and starts `bin/<program>` from it. **The build runs AHEAD, in the background**: when
+  an install is added or changes, and at boot for the installs that exist, one build per locked flake however many installs name it.
+  A run never waits for a build: one that arrives while its tool is still building is refused at once ("… is still building: try
+  again shortly", naming the tool), a failed build is said in the same style and started again, and a built path that stops
+  working (a nix garbage collection) is forgotten so the next run builds it again. The kernel may start that one path only while the run
+  lasts (the `tool-programs` spawn resolver); the plugin can otherwise start `nix` and nothing else.
+- **A run lasts at most 240 s** (`MAX_RUN_MS`; 120 s unless the caller asks for more). A run is answered inside one HTTP request,
+  and the daemon's loopback listener resets a request idle for 255 s (its Unix socket, 10 s: `fy` does not use it) with the output
+  lost, so the cap stays under that limit.
+- **A ferret asks, the owner allows.** `fy tool need <tool> --why "<reason>"` raises ONE permission ask on the owner's agenda (about
+  that ferret; a repeat while it is open is the same ask) and installs nothing. Allowing it reaches the Tools plugin before Asks marks
+  it answered (`registerSource`): only the owner's answer counts (not a lead ferret's), and it installs the tool into the ferret's
+  project under the tool's own name through the same add as `fy tool add`. A tool that is not a package on this machine is refused at
+  `need` time, so the owner is never asked to allow what would do nothing. The ferret needs no new grant: the install is the owner's.
+- **Known print commands are refused**, best effort, in a sentence before anything starts, whether or not the install has secrets:
+  `aws configure export-credentials`, `aws sts get-session-token`, `aws ecr get-login-password`, `gcloud auth print-access-token`,
+  `gcloud auth print-identity-token`, `gh auth token`, `az account get-access-token` and `kubectl config view --raw` (a short list of
+  argv words per program, found anywhere in the arguments). The Vault masks only the values it holds, so a credential a tool
+  derives itself would reach the output unmasked.
+- **Refused before anything starts**, each in a sentence: the install's sign-in is `needed`; a slot names a code-running variable
+  (`LD_PRELOAD`, `PATH`, `NODE_OPTIONS` …); a pointer is not a pointer; a pointer names a secret the store does not hold; the
+  tool has no install in this project; **a shell or language runner** (`bash`, `python`, `node`, `bun` …) when the install has
+  secrets, because a token handed to a runner is handed to whatever it runs.
+- **Which project.** The calling ferret's own work folder decides, never the request, so a ferret cannot use a neighbouring
+  project's tools by naming its path. The tool starts in the folder the ferret stands in, held inside its own work folder.
+
+Declared gaps: output is returned whole when the tool ends, not streamed, and a run is cut at 240 s; standard input is not sent; a
+person's own run (not a ferret's) starts in the daemon's folder, not theirs; a run during a build (up to 20 minutes, the first after
+an install) is refused, not queued; a wrapper of a tool removed from a project is deleted at the project's next launch, not at once;
+the list of known print commands is best effort — another spelling, an alias or a wrapper script is not caught, and where a print
+command is not on the list the value reaches the tool's own output with only the Vault's mask (which knows only the values it holds)
+in the way; programs that run code from their arguments (`git -c alias.x='!…'`, `sed` `e`, `find -exec`, `make`) are not blocked, only
+the shell and language runners are; a run request that is resent while it is still running is refused from an in-memory guard
+(nothing about a run, its output included, is written to disk by the kernel's receipts).

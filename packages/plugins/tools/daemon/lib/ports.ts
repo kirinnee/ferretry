@@ -1,4 +1,5 @@
-import type { SharedTree } from '@ferretry/kernel/contract';
+import type { ProjectInfo } from '@ferretry/plugin-projects/contract';
+import type { ChildEnvironment, SharedTree } from '@ferretry/kernel/contract';
 import type { ProjectToolsFile, SkillFile, ToolPackage } from '../../contract/index.ts';
 
 /** Why the service said no: a status the route turns into the response, and a sentence a person reads (never a value). */
@@ -38,15 +39,68 @@ export interface InstallFiles {
    * the edit is kept and waits. Throws {@link ToolsRefused} when the writer refuses it or the file moved.
    */
   write(project: string, file: ProjectToolsFile | undefined, ifMatch: string): Promise<InstallWrite>;
+  /** Calls `listener` whenever a project's file in effect changes (an install added, removed, confirmed or edited by hand). */
+  onChange(listener: () => void): () => void;
 }
 
-export interface KnownProject {
+/** A registered project as Tools reads it: what installing needs, plus the facts the shared folder resolver matches a folder on. */
+export interface KnownProject extends Pick<ProjectInfo, 'repos' | 'git'> {
   readonly id: string;
   readonly name: string;
   readonly path: string;
+  readonly extraRepos?: ProjectInfo['extraRepos'];
 }
 /** The registered projects; empty when the Projects plugin is off. */
 export type ProjectDirectory = () => Promise<readonly KnownProject[] | undefined>;
 
 /** What a write to an install file came to: in effect, or kept for the owner to confirm (with the sentence to say so). */
 export type InstallWrite = { readonly kind: 'written' } | { readonly kind: 'held'; readonly sentence: string };
+
+/** A tool's flake, locked by the hash of its content. */
+export interface ToolFlake {
+  readonly ref: string;
+  readonly lock: string;
+}
+
+/** What a program of a flake is now: its path, still being built, or why the last build failed. */
+export type ProgramLocated =
+  | { readonly ok: true; readonly path: string }
+  | { readonly ok: false; readonly state: 'building' }
+  | { readonly ok: false; readonly state: 'failed'; readonly sentence: string };
+
+/**
+ * The tool's own program, found in its pinned flake. Never a search of any package list, and NEVER a wait: a build takes minutes and a
+ * run is one HTTP request that the listener resets when it idles too long, so builds run in the background.
+ */
+export interface ToolPrograms {
+  /** Starts building the flake unless it is built or building (one build per locked flake); a failed one is started again. Never waits. */
+  prepare(flake: ToolFlake): void;
+  /** What `bin/<name>` of the flake is now. A flake not yet asked for starts building; a failure is told once and the build is started again. */
+  locate(flake: ToolFlake, name: string): ProgramLocated;
+  /** Drops what is remembered of the flake (its built path is gone), so the next ask builds it again. */
+  forget(flake: ToolFlake): void;
+}
+
+/** What opening an install's secret pointers for one child came to: a handle the kernel opens at exec, or the names the store does not hold. */
+export type EnvironmentOpened =
+  | { readonly ok: true; readonly env: ChildEnvironment }
+  | { readonly ok: false; readonly unknown: readonly string[] };
+
+/** What a ferret's need asks the owner (REG-W4b-2). */
+export interface NeedRequest {
+  readonly project: KnownProject;
+  readonly tool: string;
+  readonly ferret: string;
+  readonly why: string;
+  /** What the owner is shown about the tool: its title, what it is for and the flake it would run. One line each. */
+  readonly about: readonly string[];
+}
+
+/** The ask that came of it (`repeat`: one was open already, so none was raised), or why none could be raised. */
+export type NeedRaised = { readonly ask: string; readonly repeat: boolean } | { readonly refused: string };
+
+/** The owner's agenda, for the one thing Tools asks it: whether a ferret may have a tool. */
+export interface NeedAsks {
+  /** Raises the ask for this project and tool, or answers the one that is open. Never a second open one. */
+  raise(request: NeedRequest): Promise<NeedRaised>;
+}

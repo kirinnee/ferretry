@@ -206,12 +206,16 @@ export class WebhookService {
   /**
    * A project's repository list changed (a scan, a move, a repository added or removed): every hook whose repository is no
    * longer one of its project's comes down, so no hook outlives the repository that asked for it. A project the list does
-   * not name is left to the removal event; an unreadable list retires nothing.
+   * not name is left to the removal event; an unreadable list retires nothing. A project that holds a repository whose remote
+   * was not read (a scan that could not read its git config records it with no `remote`) retires nothing either: that
+   * repository may be the one a hook belongs to, and a repository that is present is not gone.
    */
   async retireUnlisted(): Promise<void> {
     const [projects, accounts] = await Promise.all([this.deps.projects(), this.deps.accounts()]);
     const held = new Map(
-      projects.map(project => [project.id as string, reposOf(project, accounts).map(ref => ref.repo)] as const),
+      projects
+        .filter(project => (project.repos ?? []).every(repo => repo.remote !== undefined))
+        .map(project => [project.id as string, reposOf(project, accounts).map(ref => ref.repo)] as const),
     );
     await this.retireWhere(hook => {
       const repos = held.get(hook.project);

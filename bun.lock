@@ -305,6 +305,7 @@
         "@ferretry/plugin-conversation": "workspace:*",
         "@ferretry/plugin-loops": "workspace:*",
         "@ferretry/plugin-projects": "workspace:*",
+        "@ferretry/plugin-usage": "workspace:*",
         "@ferretry/std": "workspace:*",
         "lucide-react": "^0.468.0",
         "mdast-util-from-markdown": "2.1.0",
@@ -557,6 +558,17 @@
         "zod": "4.4.3",
       },
     },
+    "packages/plugins/devices": {
+      "name": "@ferretry/plugin-devices",
+      "version": "5.0.0",
+      "dependencies": {
+        "@ferretry/core-gate": "workspace:*",
+        "@ferretry/kernel": "workspace:*",
+        "@ferretry/plugin-remotes": "workspace:*",
+        "@ferretry/std": "workspace:*",
+        "zod": "4.4.3",
+      },
+    },
     "packages/plugins/dsh": {
       "name": "@ferretry/plugin-dsh",
       "version": "5.0.0",
@@ -745,6 +757,7 @@
         "@ferretry/plugin-catalogs": "workspace:*",
         "@ferretry/plugin-claude-code": "workspace:*",
         "@ferretry/plugin-conversation": "workspace:*",
+        "@ferretry/plugin-kiro": "workspace:*",
         "@ferretry/plugin-logins": "workspace:*",
         "@ferretry/plugin-projects": "workspace:*",
         "@ferretry/plugin-runtimes": "workspace:*",
@@ -874,10 +887,21 @@
       "name": "@ferretry/plugin-proxies",
       "version": "5.0.0",
       "dependencies": {
+        "@ferretry/app": "workspace:*",
+        "@ferretry/core-ferrets": "workspace:*",
         "@ferretry/core-gate": "workspace:*",
+        "@ferretry/core-vault": "workspace:*",
         "@ferretry/kernel": "workspace:*",
         "@ferretry/std": "workspace:*",
+        "react": "^19.0.0",
+        "react-dom": "^19.0.0",
         "zod": "4.4.3",
+      },
+      "devDependencies": {
+        "@happy-dom/global-registrator": "^20.11.1",
+        "@types/react": "^19.0.0",
+        "@types/react-dom": "^19.0.0",
+        "happy-dom": "20.14.6",
       },
     },
     "packages/plugins/pulls": {
@@ -1063,6 +1087,7 @@
         "@ferretry/core-vault": "workspace:*",
         "@ferretry/kernel": "workspace:*",
         "@ferretry/plugin-conversation": "workspace:*",
+        "@ferretry/plugin-proxies": "workspace:*",
         "@ferretry/std": "workspace:*",
         "@xterm/addon-fit": "^0.11.0",
         "@xterm/xterm": "^6.0.0",
@@ -1105,8 +1130,10 @@
       "name": "@ferretry/plugin-tools",
       "version": "5.0.0",
       "dependencies": {
+        "@ferretry/core-asks": "workspace:*",
         "@ferretry/core-ferrets": "workspace:*",
         "@ferretry/core-gate": "workspace:*",
+        "@ferretry/core-vault": "workspace:*",
         "@ferretry/kernel": "workspace:*",
         "@ferretry/plugin-projects": "workspace:*",
         "@ferretry/std": "workspace:*",
@@ -1354,6 +1381,8 @@
     "@ferretry/plugin-copilot": ["@ferretry/plugin-copilot@workspace:packages/plugins/copilot"],
 
     "@ferretry/plugin-create": ["@ferretry/plugin-create@workspace:packages/plugins/create"],
+
+    "@ferretry/plugin-devices": ["@ferretry/plugin-devices@workspace:packages/plugins/devices"],
 
     "@ferretry/plugin-dsh": ["@ferretry/plugin-dsh@workspace:packages/plugins/dsh"],
 

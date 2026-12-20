@@ -24,6 +24,7 @@ import {
 import { callerKey, type LoopCaller } from '../caller.ts';
 import { type Asker, mayApprove, specDigest } from './approval.ts';
 import type { GithubReader } from './probes.ts';
+import { endFacts } from './window-end.ts';
 import type { WatchRecord, WatchStore } from './store.ts';
 
 const RECENT = 20;
@@ -103,7 +104,12 @@ export class WatchService {
           'forbidden',
         );
       if (row.state !== 'active') return await this.read(task);
-      const done = await this.deps.store.finish(task, row, 'stopped', stopWatch(row.stats, this.deps.clock.now()));
+      const now = this.deps.clock.now();
+      const stopped = stopWatch(row.stats, now);
+      // How it ended goes with the stop (E14): the board finishes the watch task, and the lead is told unless the lead stopped it.
+      const facts = endFacts(row.spec, now, stopped);
+      const end = facts === undefined ? undefined : { facts, lead: row.lead, notify: who !== row.lead, at: now };
+      const done = await this.deps.store.finish(task, row, 'stopped', stopped, end);
       this.deps.abort(task);
       if (done === 'done') break;
     }

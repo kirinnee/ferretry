@@ -1,0 +1,6 @@
+# Descriptor-parity changes for packages/core/gate. One record per line: table<TAB>key<TAB>change<TAB>reason, or for a moved route
+# table<TAB>old key<TAB>moved<TAB>new key<TAB>reason. A record lives only in the file of the package that owns it; the rules are in
+# scripts/validate/descriptor-parity.ts.
+route	GET /v1/hosts	added	new in 5.0: lists the linked Tail hosts (id, name, paired and last-linked times; never a host key) for Settings; pairing.configure, no-store
+route	DELETE /v1/hosts/:id	added	new in 5.0: revokes a linked Tail host and ends every open link of it at once; pairing.configure, no-store; the host registry records host.revoked itself
+route	POST /v1/hosts/local	added	new in 5.0: the Tail host on this machine pairs itself with the admin token over the privileged local listener (arrivedOnHost); takes a name and a PUBLIC key, answers the host without its key

@@ -242,3 +242,10 @@ describe('the Files panel', () => {
     }
   });
 });
+
+// The width set above replaces the window's own `innerWidth` (happy-dom's viewport getter): put that getter back after each
+// test, so a later file in the same unit process that narrows the viewport to a phone is not run at 1,280.
+const viewportWidth = Object.getOwnPropertyDescriptor(window, 'innerWidth');
+afterEach(() => {
+  if (viewportWidth !== undefined) Object.defineProperty(window, 'innerWidth', viewportWidth);
+});

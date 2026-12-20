@@ -1,5 +1,7 @@
+import { AsksPortV2 } from '@ferretry/core-asks/contract/v2';
 import { audit, cap } from '@ferretry/core-gate/contract';
-import { LaunchParts } from '@ferretry/core-ferrets/contract';
+import { FerretsPort, LaunchParts } from '@ferretry/core-ferrets/contract';
+import { VaultPort } from '@ferretry/core-vault/contract';
 import { definePlugin, route, verb } from '@ferretry/kernel/manifest';
 import { ProjectsPort } from '@ferretry/plugin-projects/contract';
 import {
@@ -12,6 +14,7 @@ import {
 
 const use = cap('fleet', 'use');
 const configure = cap('fleet', 'configure');
+const spend = cap('secrets', 'use');
 const READ = { skip: 'a read of tool names, installs and secret pointers' } as const;
 const TEXT = {
   none: 'tool names, project names and secret pointers; never a secret value, pane text or page text',
@@ -32,6 +35,9 @@ export default definePlugin({
   core: false,
   kinds: ['command'],
   words: TOOLS_WORDS,
+
+  /** The Vault opens an install's secret pointers for one child; Ferrets says which folder a calling ferret works in. */
+  needs: { vault: VaultPort, ferrets: FerretsPort, asks: AsksPortV2 },
 
   /** Projects: a tool installs into one. Optional, so a machine without it boots and says why an add cannot be done. */
   uses: { projects: ProjectsPort },
@@ -73,6 +79,37 @@ export default definePlugin({
         guard: TEXT,
         naturallyIdempotent: STORED,
       }),
+      // A ferret calls it on its own credential (that is the point of the wrapper); a paired device needs secrets.use. The service
+      // takes the project from the folder the ferret works in, never from the body, and the values are opened by the kernel for the one child.
+      route('POST /v1/tools/run', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: spend,
+        consultsGrants: true,
+        // Not `idempotent`: the kernel's receipt keeps the answer (masked output) on disk for its window, which this route's audit line denies.
+        // The service keeps the ids of the runs going in memory instead and refuses a resend of one that is still running.
+        naturallyIdempotent:
+          'a request id that is still running is refused and runs nothing a second time (an in-memory guard in the run service); a finished run is never replayed, so no output is kept',
+        noStore: true,
+        audit: {
+          skip: 'the daemon logs the tool and install names and the ferret that ran it; no argument, output or value is recorded',
+        },
+        guard: {
+          none: "the tool's output with every secret the Vault holds masked, or a refusal sentence; never a value",
+        },
+      }),
+      // A ferret asks, on its own credential: it raises ONE ask for the owner and installs nothing. The owner's answer (Asks' own passkey-guarded
+      // route) is what installs, so a ferret cannot widen what it can run by asking. The project is the folder the ferret works in.
+      route('POST /v1/tools/need', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: use,
+        noStore: true,
+        audit: audit('fleet.configured:tool-need'),
+        guard: TEXT,
+        naturallyIdempotent:
+          'a repeat of a request while its ask is open answers that ask and raises no second one; nothing is installed by asking',
+      }),
       route('POST /v1/tools/use', {
         minimum: 'operator',
         caller: 'person',
@@ -108,6 +145,26 @@ export default definePlugin({
             help: 'point a secret slot at a secret of that name (repeatable); the value is never typed here',
           },
           { flag: '--skip-sign-in', help: 'do not sign in now; the install waits on the sign-in list' },
+          { flag: '--json', help: 'print the answer as JSON' },
+        ],
+      }),
+      verb('tool run', {
+        summary:
+          'run a tool with its install’s secrets in that one process (the wrapper on a ferret’s path calls this)',
+        args: [
+          {
+            name: 'tool',
+            help: 'the tool, or tool:install to pick an install; then -- and the tool’s own arguments',
+            variadic: true,
+          },
+        ],
+        options: [],
+      }),
+      verb('tool need', {
+        summary: 'ask the owner for a tool this project does not have (the owner allows it; a ferret asks)',
+        args: [{ name: 'tool', help: 'the name of a tool already added on this machine' }],
+        options: [
+          { flag: '--why <reason>', help: 'one line: why this ferret needs it', required: true },
           { flag: '--json', help: 'print the answer as JSON' },
         ],
       }),
@@ -163,11 +220,13 @@ export default definePlugin({
   },
 
   permissions: {
-    roots: [],
+    // `work`: the folder a tool starts in (a ferret's own); `agent-homes`: the wrappers on a ferret's path.
+    roots: ['work', 'agent-homes'],
     // The skill folder is what a launch shares; the manifest beside it is not.
     shareTrees: true,
     network: [],
-    spawn: [],
+    // `nix` builds a tool's pinned flake; the program of a run is allowed only while it runs (`tool-programs`).
+    spawn: ['nix', { resolver: 'tool-programs' }],
     secrets: [],
   },
 });

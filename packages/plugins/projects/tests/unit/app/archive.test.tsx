@@ -214,10 +214,10 @@ describe('the project card of an archived project', () => {
     const [muted, live] = [...mounted.container.querySelectorAll('li')];
     expect(muted?.className).toContain('fy-pc--archived');
     expect(muted?.querySelector('[data-project-archived-chip]')?.textContent).toBe('Archived');
-    expect(muted?.textContent).not.toContain('Start a ferret here');
+    expect(muted?.querySelector('[data-project-start]')).toBeNull();
     expect(live?.className).not.toContain('archived');
     expect(live?.querySelector('[data-project-archived-chip]')).toBeNull();
-    expect(live?.textContent).toContain('Start a ferret here');
+    expect(live?.querySelector('[data-project-start]')).not.toBeNull();
     await mounted.unmount();
   });
 });

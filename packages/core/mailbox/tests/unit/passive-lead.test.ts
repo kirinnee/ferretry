@@ -7,7 +7,10 @@ import {
   passiveSend,
   passiveState,
   quietCaller,
+  mayReviveFor,
   quietNoun,
+  stoppedRefusal,
+  stoppedSenders,
 } from '../../daemon/lib/passive-lead.ts';
 import type { SendRecord } from '../../contract/stores.ts';
 import { retractedText, strandablePointer, strandableText, type SendTarget } from '../../contract/index.ts';
@@ -68,6 +71,27 @@ describe('passive lead inbox', () => {
     expect(quietNoun({ monitor: true })).toBe('a wake');
     expect(quietNoun({ loops: true })).toBe('a loops message');
     expect(quietNoun({ agenda: true })).toBe('an Agenda message');
+    expect(quietNoun({ warden: true })).toBe('a Warden message');
+    expect(quietNoun({ notice: true })).toBe('a notice');
+    expect(quietNoun({})).toBe('a message');
+  });
+});
+
+describe('who may start a stopped ferret', () => {
+  const person = { origin: { kind: 'person' } };
+  const agent = { origin: { kind: 'agent' } };
+  test("only the owner's own message of the moment may", () => {
+    expect(mayReviveFor(person, false)).toBe(true);
+    expect(mayReviveFor(agent, false)).toBe(false);
+    expect(mayReviveFor({ origin: { kind: 'daemon' } }, true)).toBe(false);
+  });
+  test('a daemon flag or a quiet caller never may, whoever the origin names', () => {
+    for (const flag of ['warden', 'notice', 'agenda', 'loops', 'monitor', 'liveLead'] as const)
+      expect(mayReviveFor({ ...person, [flag]: true }, true)).toBe(false);
+  });
+  test('a message that waited in the queue may not, unless it found the ferret already stopped when it was sent', () => {
+    expect(mayReviveFor({ ...person, queued: true }, false)).toBe(false);
+    expect(mayReviveFor({ ...person, queued: true }, true)).toBe(true);
   });
 });
 
@@ -154,5 +178,49 @@ describe('the passive append', () => {
         '2026-12-18T18:00:00.000Z',
       ),
     ).rejects.toThrow('nonpassive send is uncertain');
+  });
+});
+
+describe('what a refused message says, and who is told', () => {
+  const FACT = 'the ferret is stopped and a message never revives it, so nothing was typed';
+  const parts = [
+    { senderReference: 'a', queueId: 'q1' },
+    { senderReference: 'b', queueId: 'q2' },
+    { senderReference: 'a', queueId: 'q3' },
+  ];
+  test('a ferret is told how to start it again with its message, and that an owner stop holds', () => {
+    const said = stoppedRefusal({ sendId: 's', senderSessionId: 'a' }, 'session-1', 'fy');
+    expect(said).toBe(
+      `${FACT}. To start it again with your message, run: fy resume session-1 "<message>" (your own helpers only; ` +
+        'if the owner stopped it, only the owner can start it). Otherwise ask the owner.',
+    );
+  });
+  test("a person's queued message is told to send it again or resume the ferret", () => {
+    expect(stoppedRefusal({ sendId: 's', queued: true }, 'session-1', 'fy')).toBe(
+      `${FACT}. To start it, send your message again, or run: fy resume session-1.`,
+    );
+  });
+  test('a quiet caller, the Warden and a notice get the plain fact, with no remedy to act on', () => {
+    expect(stoppedRefusal({ sendId: 's', warden: true }, 'hadi', 'fy')).toBe(
+      'the ferret is stopped and a Warden message never revives it, so nothing was typed',
+    );
+    expect(stoppedRefusal({ sendId: 's', monitor: true }, 'hadi', 'fy')).toBe(
+      'the ferret is stopped and a wake never revives it, so nothing was typed',
+    );
+    expect(stoppedRefusal({ sendId: 's', notice: true }, 'hadi', 'fy')).toContain('a notice never revives it');
+  });
+  test('only a queued message tells its sender, and a batch tells each sender once per own message', () => {
+    expect(stoppedSenders({ sendId: 's', senderSessionId: 'a' })).toEqual([]);
+    expect(stoppedSenders({ sendId: 's', queued: true })).toEqual([]);
+    expect(stoppedSenders({ sendId: 's', queued: true, senderSessionId: 'a' })).toEqual([{ sender: 'a', sendId: 's' }]);
+    expect(stoppedSenders({ sendId: 'batch', queued: true, senderSessionId: 'a', parts })).toEqual([
+      { sender: 'a', sendId: 'q1' },
+      { sender: 'b', sendId: 'q2' },
+      { sender: 'a', sendId: 'q3' },
+    ]);
+    // A one-part list is the ordinary single message.
+    expect(stoppedSenders({ sendId: 's', queued: true, senderSessionId: 'a', parts: parts.slice(0, 1) })).toEqual([
+      { sender: 'a', sendId: 's' },
+    ]);
   });
 });
