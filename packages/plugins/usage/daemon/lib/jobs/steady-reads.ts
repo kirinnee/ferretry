@@ -7,6 +7,7 @@ import {
   type UsageLoginReading,
   type UsageReadingsRequest,
 } from '../../../contract/index.ts';
+import { usageReadDue } from './read-due.ts';
 import { withProviderQuota } from '../usage/provider-quota/account.ts';
 
 /** One entry per login; a busy id outside the requested set cannot start a read. */
@@ -77,19 +78,22 @@ export class SteadyUsageReads {
 
   async #runLogin(login: string, everyMs: number): Promise<void> {
     let attempted = false;
+    let succeeded = false;
     try {
       const last = await this.deps.history.lastAttempt(login);
       const now = this.deps.clock.nowMs();
-      const retryMs = Math.min(IDLE_USAGE_READ_MS, everyMs * 2 ** this.deps.history.failures(login));
-      if (last !== undefined && last <= now && now - last < retryMs) return;
+      const failures = this.deps.history.failures(login);
+      const retryMs = Math.min(IDLE_USAGE_READ_MS, everyMs * 2 ** failures);
+      if (!usageReadDue(last, now, retryMs, failures === 0)) return;
       this.deps.history.recordAttempt(login, now);
       attempted = true;
-      this.deps.history.recordResult(login, (await this.deps.read(login, everyMs)) !== false);
+      succeeded = (await this.deps.read(login, everyMs)) !== false;
+      this.deps.history.recordResult(login, succeeded);
     } catch {
       if (attempted) this.deps.history.recordResult(login, false);
     } finally {
-      // Completion starts this login's next interval, even if a different login is still held.
-      if (attempted) this.deps.history.recordAttempt(login, this.deps.clock.nowMs());
+      // Successful cadence counts from start; failed reads back off from completion.
+      if (attempted && !succeeded) this.deps.history.recordAttempt(login, this.deps.clock.nowMs());
     }
   }
 }

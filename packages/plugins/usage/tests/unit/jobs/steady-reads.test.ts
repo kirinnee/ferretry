@@ -39,7 +39,7 @@ describe('steady Usage reads', () => {
     await job.run(policy);
     await settle();
     expect(reads).toEqual(['busy', 'idle']);
-    clock.now = BUSY - 1;
+    clock.now = BUSY - 1_001;
     await job.run(policy);
     await settle();
     expect(reads).toHaveLength(2);
@@ -91,7 +91,7 @@ describe('steady Usage reads', () => {
     await job.run(policy);
     await settle();
     expect(attempts.get('unanswered')).toBe(0);
-    clock.now = BUSY - 1;
+    clock.now = BUSY - 1_001;
     await job.run(policy);
     await settle();
     expect(reads).toEqual(['unanswered', 'ready']);

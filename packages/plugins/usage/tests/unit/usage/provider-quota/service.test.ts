@@ -1,4 +1,5 @@
 import { describe, it } from 'bun:test';
+import { SteadyUsageReads } from '../../../../daemon/lib/jobs/steady-reads.ts';
 import { ProviderQuotaReadingSchema } from '../../../../contract/index.ts';
 import { instantFromEpochMs } from '@ferretry/std';
 import should from 'should';
@@ -118,13 +119,13 @@ describe('ProviderQuotaService — when it reads', () => {
     should(service.peek('glm')).equal(reading);
   });
 
-  it('should refresh only the named steady-read login, at most once every 15 seconds', async () => {
+  it('should refresh only the named steady-read login within its 15-second cadence tolerance', async () => {
     const { service, authorizer, clock } = harness([GLM, DEEPSEEK]);
     await service.readLogin('glm');
-    clock.now += 14_999;
+    clock.now += 13_999;
     await service.readLogin('glm');
     should(authorizer.calls.map(call => call.loginId)).deepEqual(['glm']);
-    clock.now += 1;
+    clock.now += 1_001;
     await service.readLogin('glm');
     await service.readLogin('missing');
     should(authorizer.calls.map(call => call.loginId)).deepEqual(['glm', 'glm']);
@@ -445,10 +446,10 @@ describe('provider quota shared deadlines', () => {
     await Promise.all([service.lastAttempt('glm'), service.readLogin('glm')]);
     should(authorizer.calls).have.length(1);
     should(service.peek('glm')).equal(reading);
-    clock.now += 14_999;
+    clock.now += 13_999;
     await service.readLogin('glm');
     should(authorizer.calls).have.length(1);
-    clock.now += 1;
+    clock.now += 1_001;
     await service.readLogin('glm');
     should(authorizer.calls).have.length(2);
     should(writes).have.length(1);
@@ -473,5 +474,70 @@ describe('provider quota shared deadlines', () => {
       should(await service.readLogin('glm')).equal(true);
       should(service.peek('glm')?.via).equal('endpoint');
     }
+  });
+});
+
+describe('steady cadence through the shared provider floor', () => {
+  it('keeps 15-second busy reads with 300-ms latency and 50-ms timer jitter for five minutes', async () => {
+    const pending: { at: number; finish(): void }[] = [];
+    const active = new Map<string, number>();
+    let mostActive = 0;
+    const authorizer = new ScriptedAuthorizer(
+      url =>
+        new Promise(resolve => {
+          const count = (active.get(url) ?? 0) + 1;
+          active.set(url, count);
+          mostActive = Math.max(mostActive, count);
+          pending.push({
+            at: clock.now + 300,
+            finish: () => {
+              active.set(url, count - 1);
+              resolve({ kind: 'completion', payload: url.includes('deepseek') ? DEEPSEEK_BALANCE : ZAI_QUOTA });
+            },
+          });
+        }),
+    );
+    const { service, clock } = harness([GLM, DEEPSEEK], authorizer);
+    const attempts = new Map<string, number>();
+    const job = new SteadyUsageReads({
+      clock: { nowMs: () => clock.now },
+      history: {
+        lastAttempt: login => attempts.get(login),
+        recordAttempt: (login, at) => {
+          attempts.set(login, at);
+        },
+        failures: () => 0,
+        recordResult: () => {},
+      },
+      read: async (login, everyMs) => await service.readLogin(login, everyMs),
+    });
+    const settle = async () => {
+      for (let step = 0; step < 40; step++) await Promise.resolve();
+    };
+    const advanceTo = async (at: number) => {
+      for (;;) {
+        const next = pending.findIndex(read => read.at <= at);
+        if (next === -1) break;
+        const [read] = pending.splice(next, 1);
+        clock.now = read!.at;
+        read!.finish();
+        await settle();
+      }
+      clock.now = at;
+    };
+    const start = clock.now;
+    for (let tick = 0; tick < 20; tick++) {
+      await advanceTo(start + tick * 15_000 + (tick === 0 ? 0 : tick % 2 === 0 ? 50 : -50));
+      await job.run([
+        { login: 'glm', everyMs: 15_000 },
+        { login: 'ds', everyMs: 3_600_000 },
+      ]);
+      await settle();
+    }
+    await advanceTo(start + 300_000);
+    should(authorizer.calls.filter(call => call.loginId === 'glm').length).be.within(19, 21);
+    should(authorizer.calls.filter(call => call.loginId === 'ds')).have.length(1);
+    should(mostActive).equal(1);
+    should(pending).have.length(0);
   });
 });

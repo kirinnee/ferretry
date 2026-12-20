@@ -76,11 +76,11 @@ describe('Usage owns steady readings through its daemon port and kernel job', ()
     try {
       const request = { logins: ['native', 'provider'], busy: ['native', 'provider'] };
       await api.readings(request);
-      await host.clock.advance(14_999);
+      await host.clock.advance(13_999);
       await host.runJob('usage-steady-reads');
       await settle();
       expect(logins.spends).toHaveLength(1);
-      await host.clock.advance(1);
+      await host.clock.advance(1_001);
       await host.runJob('usage-steady-reads');
       await settle();
       const rows = await api.readings(request);
@@ -97,11 +97,11 @@ describe('Usage owns steady readings through its daemon port and kernel job', ()
     const { host, api, logins } = await fixture();
     try {
       await api.readings({ logins: ['provider'], busy: [] });
-      await host.clock.advance(3_599_999);
+      await host.clock.advance(3_598_999);
       await host.runJob('usage-steady-reads');
       await settle();
       expect(logins.spends).toHaveLength(1);
-      await host.clock.advance(1);
+      await host.clock.advance(1_001);
       await host.runJob('usage-steady-reads');
       await settle();
       expect(logins.spends).toHaveLength(2);
@@ -182,11 +182,11 @@ test('daemon restart restores quotas readAt before either steady or watched read
     await settle();
     expect(logins.spends).toHaveLength(1);
     expect((await restarted.readings(request))[0]?.freshAt).toBe(before[0]?.freshAt);
-    await current.clock.advance(14_999);
+    await current.clock.advance(13_999);
     await current.runJob('usage-steady-reads');
     await settle();
     expect(logins.spends).toHaveLength(1);
-    await current.clock.advance(1);
+    await current.clock.advance(1_001);
     await current.runJob('usage-steady-reads');
     await settle();
     expect(logins.spends).toHaveLength(2);

@@ -6,7 +6,7 @@
  * - **Watchers.** {@link ProviderQuotaService.watch} is called by a screen being read (the logins
  *   list, the usage feed a composer chip or Info › Usage polls) and by the Warden
  *   when they ask the usage feed. Watchers keep a one-minute floor. Usage's separate steady-read job
- *   calls {@link ProviderQuotaService.readLogin} for a due login, at most every 15 seconds. This reader
+ *   calls {@link ProviderQuotaService.readLogin} for a due login, on a 15-second cadence with one second of timer tolerance. This reader
  *   owns no timer; both callers share its cache and pending request.
  * - **Failed attempts count too**, and concurrent callers share one read.
  * - **Never inference.** A quota, balance or key-info endpoint answers about the account; nothing here
@@ -27,6 +27,7 @@ import { QUOTA_NO_NUMBERS_NOTES } from '@ferretry/plugin-logins/contract';
 import type { ProviderQuotaReading, ProviderQuotaSpend, QuotaFile } from '../../../../contract/index.ts';
 import type { ParsedProviderQuota, ProviderQuotaParse } from './parse.ts';
 import { hasQuotaEndpoint, type ProviderQuotaLogin, planProviderQuota } from './plan.ts';
+import { usageReadDue } from '../../jobs/read-due.ts';
 import { BUSY_USAGE_READ_MS, IDLE_USAGE_READ_MS } from '../../../../contract/readings.ts';
 
 /** The fewest milliseconds between watcher-driven reads of one login's quota. */
@@ -178,11 +179,11 @@ export class ProviderQuotaService {
 
   /** One login due in Usage's steady-read job; the shared cache and in-flight read still apply. */
   async readLogin(id: string, everyMs = BUSY_USAGE_READ_MS): Promise<boolean> {
-    const found = await this.#watch(id, everyMs);
+    const found = await this.#watch(id, everyMs, true);
     return found && this.#cache.get(id)?.failed === false;
   }
 
-  async #watch(id: string | undefined, minimumIntervalMs: number): Promise<boolean> {
+  async #watch(id: string | undefined, minimumIntervalMs: number, tolerateJitter = false): Promise<boolean> {
     let logins: readonly ProviderQuotaLogin[];
     try {
       logins = await this.deps.logins();
@@ -193,26 +194,26 @@ export class ProviderQuotaService {
     await Promise.allSettled(
       logins
         .filter(login => id === undefined || login.id === id)
-        .map(async login => await this.#due(login, minimumIntervalMs)),
+        .map(async login => await this.#due(login, minimumIntervalMs, tolerateJitter)),
     );
     return logins.some(login => id === undefined || login.id === id);
   }
 
-  /** One shared read per login, bounded by the caller's minimum interval since the last attempt. */
-  async #due(login: ProviderQuotaLogin, minimumIntervalMs: number): Promise<void> {
+  /** One shared read per login, using the caller's cadence and allowed timer jitter. */
+  async #due(login: ProviderQuotaLogin, minimumIntervalMs: number, tolerateJitter: boolean): Promise<void> {
     const pending = this.#pending.get(login.id);
     if (pending !== undefined) return await pending;
-    const read = this.#refresh(login, minimumIntervalMs).finally(() => this.#pending.delete(login.id));
+    const read = this.#refresh(login, minimumIntervalMs, tolerateJitter).finally(() => this.#pending.delete(login.id));
     this.#pending.set(login.id, read);
     await read;
   }
 
-  async #refresh(login: ProviderQuotaLogin, minimumIntervalMs: number): Promise<void> {
+  async #refresh(login: ProviderQuotaLogin, minimumIntervalMs: number, tolerateJitter: boolean): Promise<void> {
     await this.lastAttempt(login.id);
     const last = this.#cache.get(login.id);
     const now = this.deps.clock.nowMs();
     const floor = Math.max(minimumIntervalMs, last?.retryMs ?? 0);
-    if (last !== undefined && last.attemptedAt <= now && now - last.attemptedAt < floor) return;
+    if (!usageReadDue(last?.attemptedAt, now, floor, tolerateJitter && !last?.failed)) return;
     await this.#read(login, last, minimumIntervalMs);
   }
 
@@ -240,10 +241,9 @@ export class ProviderQuotaService {
       const completedAt = this.deps.clock.nowMs();
       const failures = failed ? (last?.failures ?? 0) + 1 : 0;
       const retryMs = failed ? Math.min(IDLE_USAGE_READ_MS, minimumIntervalMs * 2 ** failures) : 0;
-      this.#cache.set(login.id, { reading, attemptedAt: completedAt, failed, failures, retryMs });
-      await this.deps.saved
-        ?.write(login.id, { readAt: instantFromEpochMs(completedAt), reading })
-        .catch(() => undefined);
+      const readAt = failed ? completedAt : attemptedAt;
+      this.#cache.set(login.id, { reading, attemptedAt: readAt, failed, failures, retryMs });
+      await this.deps.saved?.write(login.id, { readAt: instantFromEpochMs(readAt), reading }).catch(() => undefined);
     };
 
     if (source === 'none') return settle(stamp('unknown', { note: PROVIDER_QUOTA_NOTES.local }));
