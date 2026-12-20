@@ -3,11 +3,11 @@ import { formatCutOnlyTurn, formatSpokenTurn } from '@ferretry/plugin-conversati
 import { milliseconds } from '@ferretry/std';
 import { isStopWordOnly, type KeptWords, noteText, type TurnOutcome } from '../../../contract/index.ts';
 import type { Announcer } from './announce.ts';
+import { keepTurn } from './keep-turn.ts';
 import type { ReplyOut } from './reply-out.ts';
 import { StopAlone } from './stop-alone.ts';
 import { StopNote } from './stop-note.ts';
-import { VouchedTurns } from './vouched-turns.ts';
-import { WorkInterrupts } from './work-interrupts.ts';
+import { type SendMessage, SendNow } from './send-now.ts';
 
 /** HANDING A TURN TO THE FERRET (V-0): the one send of a finished turn (a stable id) and the note that says what was heard of a cut-off reply. */
 const NOTE_RETRY_MS = 2_000; // a refused cut-off note is sent again after this, doubling each time...
@@ -15,18 +15,6 @@ const NOTE_RETRY_MAX_MS = 30_000; // ...up to this
 
 /** What a send answers: the ferret has it, or a code (never a sentence). */
 type SendResult = { readonly ok: true } | { readonly ok: false; readonly code: string };
-
-/** `now`: the message is the person's WORK STOP, so it ends the ferret's active turn at once (a send-now) instead of waiting behind it. */
-export interface SendOptions {
-  readonly now?: true;
-}
-
-export type SendMessage = (
-  ferretId: string,
-  message: string,
-  sendId: string,
-  options?: SendOptions,
-) => Promise<SendResult>;
 
 /** What the sending half of the stream needs from the rest of the daemon. */
 interface DeliverParts {
@@ -80,21 +68,14 @@ const lap = (from: number, to: number): number => Math.max(0, Math.round(to - fr
 
 export class Deliverer {
   private readonly sentTurns = new Set<number>();
-  /** The turns whose stop word a speaker reading vouches for while the lock is locked (`SpeakerGate.vouchesStop`), each its own: only such a turn's send may be a send-now. */
-  readonly vouched = new VouchedTurns();
+  readonly sendNow = new SendNow();
   private readonly stop: StopNote;
   /** The machine's own stop: owed after a bound ({@link StopAlone.arm}), or at once when the caller's vouched stop was seen mid-turn (`now`). */
   readonly alone: StopAlone;
-  readonly interrupts = new WorkInterrupts();
 
   constructor(private readonly host: DeliverHost) {
-    this.stop = new StopNote(host.out, host.idle, this.interrupts);
+    this.stop = new StopNote(host.out, host.idle, this.sendNow.interrupts);
     this.alone = new StopAlone(host, this.stop, () => this.noteSoon(0, 0, true));
-  }
-
-  /** Whether a speaker reading vouches for turn `turn`'s stop while the lock is locked (asked once, when the turn ends, before the lock judges it). */
-  vouch(turn: number, vouched: boolean): void {
-    this.vouched.set(turn, vouched);
   }
 
   async deliver(text: string, turn: number, marks?: TurnMarks): Promise<void> {
@@ -145,10 +126,7 @@ export class Deliverer {
     let result: SendResult;
     const sendStartMs = parts.clock.nowMs();
     try {
-      // THE ONE PREDICATE for a send-now (also in StopAlone, noteSoon): a stop word alone, vouched by the lock (`locked` + a speaker reading), on a turn the
-      // page did not interrupt (`WorkInterrupts`: one turn, at most one work interrupt), ends the ferret's turn NOW. Anything else goes plain.
-      const now = isStopWordOnly(text) && this.vouched.has(turn) && this.interrupts.claimNow(turn);
-      result = await parts.send(ferretId, message, sendId, now ? { now: true } : undefined);
+      result = await parts.send(ferretId, message, sendId, this.sendNow.forTurn(text, turn));
     } catch {
       result = { ok: false, code: 'send_refused' };
     }
@@ -176,22 +154,9 @@ export class Deliverer {
     return true;
   }
 
-  /**
-   * The phone stopped answering at send time, so the turn was cancelled: its words are KEPT (10 minutes, this device, this
-   * ferret) and offered back with Send / Drop; NEVER sent from here. A turn over the 4 KiB cap is not kept (half a message
-   * offered for Send would be worse than a lost one) and the phone's "not sent" sentence says so as before.
-   */
+  /** The phone stopped answering at send time: the turn's words are kept for Send / Drop, never sent from here ({@link keepTurn}). */
   keep(text: string, turn: number): void {
-    const { host } = this;
-    const ferretId = host.ferretId();
-    if (host.ended() || ferretId === undefined || host.parts.kept === undefined) return;
-    const kept = host.parts.kept.keep(ferretId, {
-      streamId: host.parts.streamId,
-      turn,
-      words: text,
-      session: host.announcer.sessionId(),
-    });
-    host.parts.log.info('voice.stream.kept', { stream: host.parts.streamId, turn, kept });
+    keepTurn(this.host, text, turn);
   }
 
   /** The turn is over (sent, dropped, cancelled or failed): a hush in it never makes a LATER turn's bare stop a stop. A held turn is not over. */
@@ -202,7 +167,7 @@ export class Deliverer {
   /** Turn `turn` was a bare stop over the reply (or `idle`: nothing playing): any stop may cut the AUDIO, only one the lock vouches for (`callers`) stops the WORK ({@link StopNote.stopped}). */
   bareStopped(turn: number, callers: boolean, idle = false, vouched = false): void {
     if (this.alone.acted(turn)) return; // its stop went when it was seen (`StopAlone.now`)
-    this.stop.stopped(turn, callers, this.host.out.said.note() !== undefined, idle, vouched || this.vouched.has(turn));
+    this.stop.stopped(turn, callers, this.host.out.said.note() !== undefined, idle, this.sendNow.held(turn, vouched));
     if (callers) this.alone.arm(turn); // the page cuts for it, or the machine sends the stop itself
   }
 
@@ -239,14 +204,8 @@ export class Deliverer {
       if (sending === undefined) return;
       const { text, n } = sending.note;
       const waits = this.stop.waitsToGo;
-      const vouchedWait = this.stop.claimNow();
       void parts
-        .send(
-          ferretId,
-          waits ? formatCutOnlyTurn(text) : text,
-          `${parts.streamId}:heard:${n}`,
-          waits && vouchedWait ? { now: true } : undefined,
-        )
+        .send(ferretId, waits ? formatCutOnlyTurn(text) : text, `${parts.streamId}:heard:${n}`, this.stop.noteNow())
         .catch(() => undefined)
         .then(sent => {
           if (sent?.ok === true) {

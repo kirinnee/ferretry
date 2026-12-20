@@ -1,5 +1,5 @@
 import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
-import type { SendMessage } from './deliver.ts';
+import type { SendMessage } from './send-now.ts';
 
 /**
  * HOW A VOICE TURN REACHES THE FERRET: Conversation's send, as the owner's own message. A turn the daemon's judge decided is the

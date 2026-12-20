@@ -7,7 +7,9 @@ import type { SpeakerGate } from '../../../daemon/lib/stream/speaker-gate.ts';
 /** Review round 5: the machine believes the page's "I interrupted turn N" only for the voice turn that is open or the one just before it. */
 function offer(turn: number, current: number): { readonly taken: boolean; readonly believed: number[] } {
   const believed: number[] = [];
-  const deliverer = { interrupts: { pageInterrupted: (n: number) => believed.push(n) } } as unknown as Deliverer;
+  const deliverer = {
+    sendNow: { interrupts: { pageInterrupted: (n: number) => believed.push(n) } },
+  } as unknown as Deliverer;
   const taken = onClaimFrame(encodeInterruptedFrame({ t: 'interrupted', turn }), {} as SpeakerGate, deliverer, current);
   return { taken, believed };
 }

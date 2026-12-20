@@ -116,7 +116,7 @@ export class VoiceStream implements SocketHandler {
   private doneSamples = 0;
   private holdSamples = 0;
   /** Words that read as unfinished, waiting for the person to carry on (chat only). */
-  private readonly held = new HeldWords(() => this.deliverer.vouched.has(this.turn));
+  private readonly held = new HeldWords(() => this.deliverer.sendNow.vouched.has(this.turn));
   private words: PendingWords | undefined;
   private last: TurnOutcome | undefined;
   /** The turn that is open began while the reply was playing: a backchannel in it ("mm-hm") is not a message. */
@@ -491,7 +491,7 @@ export class VoiceStream implements SocketHandler {
     if (this.ended) return;
     // Only the caller's words (another voice in the same turn is cut by its word times); noise written as punctuation is not words.
     const mine = this.speaker.mine(heard).trim();
-    this.deliverer.vouch(turn, this.speaker.vouchesStop()); // before `judge` clears the reading: only a vouched stop is sent as a send-now
+    this.deliverer.sendNow.vouch(turn, this.speaker.vouchesStop()); // before `judge` clears the reading: only a vouched stop is sent as a send-now
     const text = this.fixer.final(this.keywords?.withKeyword(mine, true) ?? mine, turn).slice(0, WORDS_MAX_CHARS);
     if (!/[\p{L}\p{N}]/u.test(text)) return this.settle({ turn, outcome: 'dropped', code: 'no_words' });
     // Over the reply, "mm-hm", a bare "Stop." (the cut itself) and the reply's own words coming back are no message; once it is over, sent.
@@ -683,7 +683,7 @@ export class VoiceStream implements SocketHandler {
       timeline: this.start?.timeline,
       last: this.last,
       scanned: this.unitsScanned,
-      speaker: this.deliverer.interrupts.mark(this.speaker.key(this.turn), this.turn),
+      speaker: this.deliverer.sendNow.interrupts.mark(this.speaker.key(this.turn), this.turn),
       fatal: this.fatal,
     });
     const reply = this.start?.reply === 'machine' ? { state: this.replyOut.state, sound: nextSound() } : undefined;

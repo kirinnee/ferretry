@@ -9,7 +9,7 @@ import {
   decodeDownlinkUnit,
 } from '../../../contract/index.ts';
 import { spansFromProbabilities, VAD_CHUNK } from '../../../daemon/lib/engine/spans.ts';
-import type { SendOptions } from '../../../daemon/lib/stream/deliver.ts';
+import type { SendOptions } from '../../../daemon/lib/stream/send-now.ts';
 import { StreamRegistry } from '../../../daemon/lib/stream/registry.ts';
 import { VoiceStream, type StreamParts } from '../../../daemon/lib/stream/session.ts';
 import { fakeCodecs, uplink } from './stream-codec.ts';

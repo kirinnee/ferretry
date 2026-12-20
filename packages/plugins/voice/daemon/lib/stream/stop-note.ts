@@ -1,3 +1,4 @@
+import type { SendOptions } from './send-now.ts';
 import type { ReplyOut } from './reply-out.ts';
 import type { WorkInterrupts } from './work-interrupts.ts';
 
@@ -41,6 +42,12 @@ export class StopNote {
    */
   claimNow(turn = this.turn ?? this.taken): boolean {
     return this.vouched && turn !== undefined && this.interrupts.claimNow(turn);
+  }
+
+  /** The options of the waiting note's send: a send-now when it waits (a stop and wait) and its stop goes as one ({@link claimNow}). */
+  noteNow(): SendOptions | undefined {
+    const now = this.claimNow();
+    return this.waits && now ? { now: true } : undefined;
   }
 
   /** Whether the stop owed or waiting is vouched by a speaker reading: the ONE predicate a work-stop send asks before it picks `now`. */

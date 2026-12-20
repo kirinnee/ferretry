@@ -32,6 +32,6 @@ export function onClaimFrame(text: string, speaker: SpeakerGate, deliverer: Deli
   const interrupted = decodeInterruptedFrame(text);
   if (interrupted === undefined) return false;
   if (interrupted.turn === current || interrupted.turn === current - 1)
-    deliverer.interrupts.pageInterrupted(interrupted.turn);
+    deliverer.sendNow.interrupts.pageInterrupted(interrupted.turn);
   return true;
 }
