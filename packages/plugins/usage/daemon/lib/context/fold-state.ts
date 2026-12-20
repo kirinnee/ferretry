@@ -137,7 +137,7 @@ export interface PendingCall {
 }
 
 /** One file read again and again within one stretch of context (between compactions): how often, and the size of what it returned. */
-export interface ReadRow {
+interface ReadRow {
   readonly key: string;
   readonly label: string;
   readonly epoch: number;
@@ -147,7 +147,7 @@ export interface ReadRow {
 }
 
 /** A large file read and whether any later call acted on the same file. */
-export interface BigResult {
+interface BigResult {
   readonly key: string;
   readonly label: string;
   readonly tokens: number;

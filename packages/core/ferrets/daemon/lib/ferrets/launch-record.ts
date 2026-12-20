@@ -1,3 +1,4 @@
+import type { Instant } from '@ferretry/std';
 import type { InstructionEntry } from '@ferretry/kernel/contract';
 import {
   LAUNCH_RECORD_MAX_ENTRIES,
@@ -38,7 +39,7 @@ function jsonBytes(value: unknown): number | null {
  * the harness learns; a skill carries no size because the harness materializes it from a shared folder.
  */
 export function launchRecordOf(input: {
-  readonly at: string;
+  readonly at: Instant;
   readonly instructions: readonly InstructionEntry[];
   readonly parts: readonly LaunchPart[];
   readonly files: readonly LaunchFileSize[];

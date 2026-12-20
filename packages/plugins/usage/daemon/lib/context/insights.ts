@@ -12,7 +12,7 @@ const MISS_REASON_WORDS = {
 export const MIN_REPEAT_SAVINGS = 2_000;
 export const MIN_MISS_SAVINGS = 10_000;
 /** The turns an insight names as evidence, and the servers or skills it names. */
-export const EVIDENCE_SHOWN = 8;
+const EVIDENCE_SHOWN = 8;
 const NAMES_SHOWN = 6;
 
 /** The cache-miss reasons a person can change: a first call and a compaction are the cost of working. */
