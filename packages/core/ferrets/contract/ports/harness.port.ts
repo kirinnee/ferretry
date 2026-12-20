@@ -51,6 +51,11 @@ export interface HarnessUnconfirmed {
 /** Everything a delivery or queue can answer instead of an outcome. A rejection is a failure nobody could classify. */
 export type HarnessDeliveryFailure = HarnessDeliveryRefusal | HarnessUnconfirmed;
 
+/** One facade delivery. The Tail's typed attempt bypasses protocol injection but keeps the pane's own safeguards. */
+export interface HarnessPaneDelivery extends RunnerDelivery {
+  readonly typedOnly?: true;
+}
+
 /** What a queue may carry beyond its text (additive, ruling #45). */
 export interface HarnessQueueOptions {
   /**
@@ -115,7 +120,7 @@ export interface FerretHarness {
    * so the caller can queue the message instead of waiting out the delivery's readiness wait (about 27 s). A look that
    * sees nothing (no `look`, a hold, an unreadable pane) decides nothing: the delivery goes on as before.
    */
-  deliver(delivery: RunnerDelivery): Promise<Result<DeliveryOutcome, HarnessDeliveryFailure>>;
+  deliver(delivery: HarnessPaneDelivery): Promise<Result<DeliveryOutcome, HarnessDeliveryFailure>>;
   /**
    * Additive (U3): puts `text` into the ferret's BUSY pane's own queue (the runner's `queue`). Exactly like `deliver`, it
    * is NOT wrapped in a second act here: the runner acts on the pane for each write it makes, and an outer act would
