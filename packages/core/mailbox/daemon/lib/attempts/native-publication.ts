@@ -1,0 +1,55 @@
+import type { FerretsApi, SendProof } from '@ferretry/core-ferrets/contract';
+import type { ClaudeChannel, LedgerRecord, SendLedger, SessionId } from '../../../contract/index.ts';
+import { projectAttemptFate } from './fate-projection.ts';
+import { publishNativeAlias } from './native-aliases.ts';
+import type { NativeCoordinator } from './native-coordinator.ts';
+import { lastAttempt } from './rules.ts';
+
+type Project = ConstructorParameters<typeof NativeCoordinator>[0]['project'];
+
+/** Existing public fate/effects, fed only by a committed native ledger verdict and its canonical receipt. */
+export function nativePublication(deps: {
+  readonly ferrets: Pick<FerretsApi, 'get'>;
+  readonly ledger: SendLedger;
+  readonly claude?: ClaudeChannel;
+  readonly notify: (sender: string, ferret: SessionId, row: LedgerRecord) => Promise<void>;
+}): { readonly project: Project; readonly alias: (ferret: SessionId, proof: SendProof) => Promise<void> } {
+  return {
+    project: async (ferret, entry, context) =>
+      await projectAttemptFate(entry, {
+        row: async () => (await deps.ledger.list(ferret)).find(row => row.sendId === entry.sendId),
+        settle: async patch => await deps.ledger.settle(ferret, entry.sendId, patch),
+        evidence: async (proven, row) => {
+          const last = lastAttempt(proven);
+          const metadata = await deps.ferrets.get(ferret);
+          if (
+            last?.phase !== 'proven' ||
+            last.recordId === undefined ||
+            metadata === undefined ||
+            (last.channel !== 'mcp-channel' && last.channel !== 'app-server')
+          )
+            throw new Error('the native verdict has no canonical receipt owner');
+          return {
+            key: last.recordId,
+            harness: metadata.harness,
+            kind: last.channel === 'app-server' ? 'response_item' : 'chat.user',
+            proof: 'normal-user-record',
+            observedAt: last.at,
+            shapeVersion: 1,
+            matchedTurn: row.acceptedTurn,
+            tier: 'queue-file-id',
+          };
+        },
+        aliases: async recordId => context.aliases(recordId),
+        received: () => deps.claude?.received(ferret, entry.sendId),
+        broken: () => deps.claude?.markBroken(ferret),
+        notify: async (sender, sendId, row) => await deps.notify(sender, ferret, { ...row, sendId }),
+        returnRefused: context.returnRefused,
+      }),
+    alias: async (ferret, proof) =>
+      await publishNativeAlias(proof, {
+        rows: async () => await deps.ledger.list(ferret),
+        settle: async (sendId, patch) => await deps.ledger.settle(ferret, sendId, patch),
+      }),
+  };
+}
