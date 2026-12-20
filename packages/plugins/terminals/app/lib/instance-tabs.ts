@@ -11,8 +11,8 @@ const YOU = 'You';
 /** An agent opened it and nothing in the view names which ferret (the deck knows only its own ferret's session id). */
 const A_FERRET = 'A ferret';
 
-/** One shell as a tab. A shell is `running` for as long as the daemon lists it (an exited shell leaves the listing). */
-export function terminalInstance(terminal: TerminalView): PanelInstance {
+/** One shell as a tab. `ended` is the deck's own fact: a shell whose stream closed with the ended code (it left the listing, the deck kept its last view). */
+export function terminalInstance(terminal: TerminalView, ended = false): PanelInstance {
   const opener =
     terminal.openedBy === undefined
       ? undefined
@@ -26,8 +26,8 @@ export function terminalInstance(terminal: TerminalView): PanelInstance {
     id: terminal.id,
     label: terminal.title,
     ...(opener === undefined ? {} : { opener }),
-    state: 'running',
-    inUse: terminal.inUse !== undefined,
+    state: ended ? 'ended' : 'running',
+    inUse: !ended && terminal.inUse !== undefined,
   };
 }
 
