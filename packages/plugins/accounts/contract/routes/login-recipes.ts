@@ -242,6 +242,24 @@ export const RecipeHostsSchema = z
   .max(RECIPE_HOSTS_MAX)
   .refine(hosts => new Set(hosts).size === hosts.length, 'each host once');
 
+/**
+ * THE ORDER A RECIPE HAS SEEN ITS STEPS IN (W1-16, docs/input-requests.md "The recipe reads each step"): the kind of step the
+ * page was at and the exact origin it was on. No value and no page text: a kind from a closed list, an origin, and (a consent
+ * step only) the lines the owner approved the screen asking for, normalised. Only an approval writes `asks`.
+ */
+export const RECIPE_STEPS_MAX = 12;
+const RECIPE_ASKS_MAX = 20;
+const RECIPE_ASK_MAX_LENGTH = 120;
+const RecipeStepKindSchema = z.enum(['username', 'password', 'login', 'code', 'picker', 'consent']);
+export type RecipeStepKind = z.infer<typeof RecipeStepKindSchema>;
+const RecipeStepSchema = z.strictObject({
+  origin: RecipeOriginSchema,
+  kind: RecipeStepKindSchema,
+  asks: z.array(z.string().min(1).max(RECIPE_ASK_MAX_LENGTH)).max(RECIPE_ASKS_MAX).optional(),
+});
+export type RecipeStep = z.infer<typeof RecipeStepSchema>;
+export const RecipeStepsSchema = z.array(RecipeStepSchema).max(RECIPE_STEPS_MAX);
+
 /** A proposal's handle. */
 export const LoginRecipeProposalIdSchema = z.string().regex(/^rp_[0-9a-f]{16}$/u);
 
@@ -278,6 +296,8 @@ export const LoginRecipeProposalSchema = z.strictObject({
   base: LoginRecipeSchema.optional(),
   /** The hosts the recipe would be bound to once approved; absent: the recipe's hosts stay as they are. */
   hosts: RecipeHostsSchema.optional(),
+  /** The order of steps the machine read while signing in, once approved (W1-16); absent: the recorded order stays. Never auto-applied. */
+  steps: RecipeStepsSchema.optional(),
   why: oneLine(LOGIN_PROPOSAL_WHY_MAX_LENGTH),
   sessionId: z.string().min(1).max(128),
   agendaItemId: z.string().min(1).max(32).optional(),

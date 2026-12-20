@@ -67,6 +67,67 @@ describe('scopeOfFolder: which project, repository and account a folder is', () 
     expect(scopeOfFolder('/wt/demo-x/pkg', [project], exists, [tree]).ok).toBe(true);
     expect(scopeOfFolder('/wt/demo-x', [project], exists)).toEqual({ ok: false, why: 'no-project' });
   });
+
+  describe('a folder belongs to its project the same way as on every other surface', () => {
+    const extra = {
+      path: '/srv/tool',
+      commonDirectory: '/real/tool/.git',
+      addedAt: '2026-12-19T00:00:00.000Z',
+      remote: 'https://github.com/octo/tool',
+      provider: 'github',
+    };
+    const rich = info({
+      accounts: [FAKE_ACCOUNT],
+      repos: [
+        {
+          path: 'argon',
+          remote: 'https://github.com/octo/argon',
+          provider: 'github',
+          checkouts: 2,
+          checkoutPaths: ['argon', 'argon-2'],
+        },
+        {
+          path: 'zinc',
+          remote: 'https://github.com/octo/zinc',
+          provider: 'github',
+          commonDirectories: ['/main/zinc/.git'],
+        },
+      ],
+      extraRepos: [extra],
+    } as Partial<ProjectInfo>);
+    const scope = (folder: string, trees: { path: string; commonDirectory: string }[] = []) =>
+      scopeOfFolder(folder, [rich], exists, trees);
+
+    test('a ferret in a repository from elsewhere has the project, its first account and that repository', () => {
+      const verdict = scope('/srv/tool/src');
+      expect(verdict).toEqual({
+        ok: true,
+        scope: { project: PROJECT, account: FAKE_ACCOUNT, repo: { provider: 'github', owner: 'octo', name: 'tool' } },
+      });
+    });
+
+    test('a managed work tree of a repository from elsewhere, outside every project folder, has it too', () => {
+      const tree = { path: '/wt/tool-x', commonDirectory: '/real/tool/.git' };
+      const verdict = scope('/wt/tool-x/pkg', [tree]);
+      expect(verdict.ok && verdict.scope.repo.name).toBe('tool');
+    });
+
+    test('a managed work tree of a clone, or of a nested repository whose main sits elsewhere, finds its own repository', () => {
+      const second = scope('/wt/a2', [{ path: '/wt/a2', commonDirectory: '/work/demo/argon-2/.git' }]);
+      expect(second.ok && second.scope.repo.name).toBe('argon');
+      const nested = scope('/wt/z', [{ path: '/wt/z', commonDirectory: '/main/zinc/.git' }]);
+      expect(nested.ok && nested.scope.repo.name).toBe('zinc');
+    });
+
+    test('a repository from elsewhere with no readable remote is no-repo, and a work tree of an unknown repository is no-project', () => {
+      const bare = info({ extraRepos: [{ ...extra, remote: undefined }] } as never);
+      expect(scopeOfFolder('/srv/tool', [bare], exists)).toEqual({ ok: false, why: 'no-repo' });
+      expect(scope('/wt/else', [{ path: '/wt/else', commonDirectory: '/else/.git' }])).toEqual({
+        ok: false,
+        why: 'no-project',
+      });
+    });
+  });
 });
 
 describe('tallyChecks', () => {
