@@ -1,6 +1,5 @@
 import { audit, cap } from '@ferretry/core-gate/contract';
 import { route } from '@ferretry/kernel/manifest';
-import { MCP_AUDIT } from '../contract/index.ts';
 
 /** Stored servers: what each would run, and who gets it. */
 export const storedRouteDescriptors = [
@@ -19,7 +18,8 @@ export const storedRouteDescriptors = [
     caller: 'person',
     capability: cap('fleet', 'configure'),
     noStore: true,
-    audit: audit(MCP_AUDIT.addMachine),
+    // Who gets a stored server was changed (turned off as much as on): its name only.
+    audit: audit('fleet.configured:mcp-stored-use'),
     guard: { none: 'the server name and profile names; no value' },
     naturallyIdempotent: 'sets who gets one server: asking again for the same changes nothing',
   }),

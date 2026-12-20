@@ -75,6 +75,11 @@ describe('the stored server routes', () => {
     expect(error.message).toBe('This changed since you looked. Read the list again.');
   });
 
+  test('a change is logged under its own name, never as an add', () => {
+    const use = manifest.actions.routes.find(entry => entry.key === 'POST /v1/mcp/stored/:name/use');
+    expect(use?.audit as unknown).toEqual({ record: 'fleet.configured:mcp-stored-use' });
+  });
+
   test('reading needs fleet use, changing needs fleet configure, and both are a person’s', () => {
     const route = (key: string) => manifest.actions.routes.find(entry => entry.key === key);
     expect(route('GET /v1/mcp/stored')).toMatchObject({
