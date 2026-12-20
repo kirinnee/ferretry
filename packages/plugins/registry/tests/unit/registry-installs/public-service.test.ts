@@ -51,7 +51,19 @@ test('an enabled public MCP update identifies who receives it, and refuses a cha
   );
   expect(result.notes.join(' ')).toContain('This server is on for play. New ferrets use this version.');
   expect(result.notes.join(' ')).not.toContain('switched off');
+  use.everywhere = true;
+  const global = await r.service.previewPublic('machine', { public: publicLocator, target: machine });
+  const globalResult = await r.service.apply(
+    'machine',
+    { previewId: global.previewId, secretBindings: { WEATHER_KEY: null } },
+    GOVERNANCE,
+  );
+  expect(globalResult.notes.join(' ')).toContain('This server is on for every ferret. New ferrets use this version.');
+  const beforeLost = await r.service.previewPublic('machine', { public: publicLocator, target: machine });
   Object.assign(r.fleet.api, { mcpUse: undefined });
+  await expect(
+    r.service.apply('machine', { previewId: beforeLost.previewId, secretBindings: { WEATHER_KEY: null } }, GOVERNANCE),
+  ).rejects.toThrow('cannot tell who has this server on');
   await expect(r.service.previewPublic('machine', { public: publicLocator, target: machine })).rejects.toThrow(
     'cannot tell who has this server on',
   );

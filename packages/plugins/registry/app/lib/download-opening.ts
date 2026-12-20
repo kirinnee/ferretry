@@ -16,7 +16,7 @@ import { DownloadNotSpent, type DownloadLinkNetwork, type DownloadPeek } from '.
 export const LOST_DOWNLOAD =
   'The download did not finish. A link that opens once may already be used; ask for a new one.';
 export const NO_DOWNLOAD_SCOPE = 'This device may not install here. Open the link on a device that may.';
-export interface OpeningState {
+interface OpeningState {
   readonly busy: boolean;
   readonly failure: string | null;
   readonly retry: boolean;
@@ -24,7 +24,7 @@ export interface OpeningState {
   readonly opened: RegistryLinkOpened | null;
   readonly scopes: readonly RegistryInstallScope[];
 }
-export class DownloadOpening {
+class DownloadOpening {
   #state: OpeningState = { busy: false, failure: null, retry: false, chosen: null, opened: null, scopes: [] };
   #pending: RegistryLinkOpenRequest | null = null;
   #peek: Promise<DownloadPeek> | undefined;

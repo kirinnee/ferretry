@@ -25,6 +25,7 @@ async function fixture(
     failReady?: boolean;
     scopes?: string[];
     beforeFetch?: () => Promise<void>;
+    beforeDelivery?: () => Promise<void>;
     failDelivery?: boolean;
     failFetch?: string;
     known?: string;
@@ -73,7 +74,8 @@ async function fixture(
       if (options.failReady) throw Error('locked');
       return { ready: true, scopes: options.scopes ?? ['machine', 'project', 'runtime'] };
     },
-    'POST /v1/registry/links/open': () => {
+    'POST /v1/registry/links/open': async () => {
+      await options.beforeDelivery?.();
       if (options.failDelivery && delivery++ === 0) throw Error('unreachable');
       return opened;
     },
@@ -128,39 +130,42 @@ async function fixture(
   };
 }
 
-test('leaving during a one-time fetch still delivers and saves the opened id, and remount resumes it', async () => {
-  let release = () => {};
-  const waiting = new Promise<void>(resolve => {
-    release = resolve;
-  });
-  const r = await fixture({ beforeFetch: () => waiting });
-  const guard = await mount(
-    <UnsavedChangesGuard>
-      <DownloadOpeningGuard tab={r.tab} />
-    </UnsavedChangesGuard>,
-  );
-  await click(button('Choose a machine'));
-  await settle();
-  await click(button('Open copy'));
-  await settle();
-  expect(r.fetches).toBe(1);
-  const leaving = new Event('beforeunload', { cancelable: true });
-  window.dispatchEvent(leaving);
-  expect(leaving.defaultPrevented).toBe(true);
-  await r.view.unmount();
-  release();
-  await settle();
-  expect(r.tab.read()).toMatchObject({ state: 'opened', openedId: r.opened.openedId });
-  const view = await mount(<OpenDownloadLink {...r.props} />);
-  await settle();
-  expect(text()).toContain('Review ends at');
-  expect(r.fetches).toBe(1);
-  const settled = new Event('beforeunload', { cancelable: true });
-  window.dispatchEvent(settled);
-  expect(settled.defaultPrevented).toBe(false);
-  await view.unmount();
-  await guard.unmount();
-});
+test.each(['fetch', 'delivery'])(
+  'leaving during one-time %s still saves the opened id, and remount resumes it',
+  async stage => {
+    let release = () => {};
+    const waiting = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    const r = await fixture(stage === 'fetch' ? { beforeFetch: () => waiting } : { beforeDelivery: () => waiting });
+    const guard = await mount(
+      <UnsavedChangesGuard>
+        <DownloadOpeningGuard tab={r.tab} />
+      </UnsavedChangesGuard>,
+    );
+    await click(button('Choose a machine'));
+    await settle();
+    await click(button('Open copy'));
+    await settle();
+    expect(r.fetches).toBe(1);
+    const leaving = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(leaving);
+    expect(leaving.defaultPrevented).toBe(true);
+    await r.view.unmount();
+    release();
+    await settle();
+    expect(r.tab.read()).toMatchObject({ state: 'opened', openedId: r.opened.openedId });
+    const view = await mount(<OpenDownloadLink {...r.props} />);
+    await settle();
+    expect(text()).toContain('Review ends at');
+    expect(r.fetches).toBe(1);
+    const settled = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(settled);
+    expect(settled.defaultPrevented).toBe(false);
+    await view.unmount();
+    await guard.unmount();
+  },
+);
 
 test('a 429 leaves the same seed available to retry without re-peeking', async () => {
   const r = await fixture();
@@ -200,6 +205,21 @@ test('remounting the same arrival does not make a second automatic peek', async 
   await settle();
   expect(r.peeks).toBe(1);
   await view.unmount();
+});
+
+test('a project-only device is warned before opening and never offered a runtime target', async () => {
+  const r = await fixture({ scopes: ['project'] });
+  await click(button('Choose a machine'));
+  await settle();
+  expect(text()).toContain(
+    'The kind is unknown until opening; an MCP setup needs permission to configure the machine.',
+  );
+  await click(button('Open copy'));
+  await settle();
+  await click(document.querySelector('[data-registry-scope] [role="combobox"]') as HTMLElement);
+  expect(text()).toContain('A project');
+  expect(text()).not.toContain('A runtime');
+  await r.view.unmount();
 });
 
 test('before opening only pinned fingerprint, disclosed store and peek facts show, never fetched title or files', async () => {

@@ -142,6 +142,17 @@ test('a failed review says nothing was installed and shows no switched-off claim
   await w.view.unmount();
 });
 
+test('an old machine that omits a replacement use state cannot offer Confirm as if the server were off', async () => {
+  const w = await show({
+    'POST /v1/registry-installs/machine/public-preview': () =>
+      previewOf({ replaces: { installId: INSTALL_ID, version: '1.0.0' } }),
+  });
+  expect(text()).toContain('This machine cannot tell who has this server on.');
+  expect((q('[data-registry-install]') as HTMLButtonElement).disabled).toBe(true);
+  expect(text()).not.toContain('It is installed switched off.');
+  await w.view.unmount();
+});
+
 test('a secret suggestion is not a binding: each placeholder needs an explicit choice', async () => {
   const preview = previewOf({
     secrets: [{ placeholder: 'WEATHER_KEY', held: true }],

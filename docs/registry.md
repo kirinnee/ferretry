@@ -1877,7 +1877,7 @@ The exact HTTPS store host must be the one disclosed; credentials and referrers 
 20-second deadline and 3 MiB byte cap. The browser verifies the pinned fingerprint, signature, bundle id, envelope
 sequence, signed lease and exact item. Bad bytes produce no held review or install write.
 
-The seed goes when a successful fetch answers. An explicit pre-read refusal such as 429 preserves it and names Retry-After; an unknown/lost response may be spent. A verified bundle stays only in the tab's operation owner until the chosen daemon accepts it;
+The seed goes when a successful fetch answers. A store refusal (429 or 503) preserves it and names Retry-After; only a 429 says the link is unused, because a 503 can follow a failure just after it was used; an unknown/lost response may be spent. A verified bundle stays only in the tab's operation owner until the chosen daemon accepts it;
 a delivery failure offers **Send it to the machine again**, without another fetch. A lost fetch response may already
 have spent a once-only link. The daemon receives only the signed bundle and pinned fingerprint, verifies independently,
 and returns an opaque opened id. Session storage then holds only that id, its target machine and deadline, never content

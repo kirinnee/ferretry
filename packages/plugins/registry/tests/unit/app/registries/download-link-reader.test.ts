@@ -33,6 +33,19 @@ test('a definite store refusal preserves the seed and honors Retry-After before 
   expect(consumed).toBe(0);
 });
 
+test('a 503 keeps the seed but never claims that the link is unused', async () => {
+  const { seed } = await fixture();
+  let consumed = 0;
+  const network = downloadLinkNetwork(
+    async () => new Response('', { status: 503, headers: { 'retry-after': '5' } }),
+    relayCrypto,
+  );
+  await expect(network.open(seed, 'https://links.example.test', () => consumed++)).rejects.toThrow(
+    /^The link store did not answer\. Try again in 5 seconds\.$/u,
+  );
+  expect(consumed).toBe(0);
+});
+
 test('browser opens the existing Worker envelope with exactly its derived token and pinned signer', async () => {
   const { w, seed, bytes } = await fixture();
   const token = await linkFetchToken(relayCrypto, seed.key, seed.bundleId);

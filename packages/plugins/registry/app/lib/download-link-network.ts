@@ -26,10 +26,18 @@ export interface DownloadLinkNetwork {
   peek(seed: RegistryLinkSeed, shownOrigin: string): Promise<DownloadPeek>;
   open(seed: RegistryLinkSeed, shownOrigin: string, fetched: () => void): Promise<SharedRegistryLinkBundle>;
 }
-/** An explicit store refusal before reading the copy; unlike a lost response it did not spend anything. */
+/**
+ * The store refused and gave no copy, so the link is kept for another try. Only a rate limit (429) proves it is unused: the
+ * store answers that before it looks at the link, while a 503 can also follow a failure just after the link was used.
+ */
 export class DownloadNotSpent extends Error {
-  constructor(readonly retrySeconds = 60) {
-    super(`The link has not been used. Try again in ${retrySeconds} seconds.`);
+  constructor(
+    readonly retrySeconds = 60,
+    unused = true,
+  ) {
+    super(
+      `${unused ? 'The link has not been used.' : 'The link store did not answer.'} Try again in ${retrySeconds} seconds.`,
+    );
   }
 }
 type Network = (url: string, init: RequestInit) => Promise<Response>;
@@ -97,7 +105,10 @@ export function downloadLinkNetwork(
         const after = response.headers.get('retry-after');
         const seconds =
           after === null ? 60 : /^\d+$/u.test(after) ? Number(after) : Math.ceil((Date.parse(after) - now()) / 1000);
-        throw new DownloadNotSpent(Number.isFinite(seconds) ? Math.max(1, Math.min(86400, seconds)) : 60);
+        throw new DownloadNotSpent(
+          Number.isFinite(seconds) ? Math.max(1, Math.min(86400, seconds)) : 60,
+          response.status === 429,
+        );
       }
       throw Error(response.status === 410 ? LINK_GONE_SENTENCE : LINK_OFFLINE);
     }
