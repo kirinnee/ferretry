@@ -92,6 +92,14 @@ const open = async (variant: Variant, scene: string, settle: string) => {
     deviceScaleFactor: variant.phone ? 2 : 1,
   });
   const tab = await context.newPage();
+  // From the very first paint: was a "this layout cannot be shown" notice ever drawn?
+  await tab.addInitScript(() => {
+    const seen = { notice: false };
+    Reflect.set(window, '__layoutSeen', seen);
+    new MutationObserver(() => {
+      if (document.querySelector('[data-plugin-layout-notice]') !== null) seen.notice = true;
+    }).observe(document, { childList: true, subtree: true });
+  });
   await tab.goto(`${server?.url.origin ?? ''}/?theme=studio-${variant.scheme}&scene=${scene}`);
   await tab.waitForSelector(settle, { timeout: 30_000 });
   await tab.evaluate(async () => await document.fonts.ready);
@@ -193,6 +201,9 @@ describe('P3 in the real shell: a hostile plugin cannot cover the app', () => {
       const { tab, close } = await open(variant, 'layout', '[data-plugin-layout]');
       try {
         expect(await tab.$$('[data-plugin-layout-sample]')).toHaveLength(2);
+        // A cold start (the machine had not answered when the page first drew) never showed the fallback notice.
+        const seen = await tab.evaluate(() => Reflect.get(window, '__layoutSeen') as { notice: boolean });
+        expect(seen.notice).toBe(false);
         expect(await tapLandsOn(tab, '[data-use-normal-layout]'), 'the normal-layout control is not covered').toBe(
           true,
         );
