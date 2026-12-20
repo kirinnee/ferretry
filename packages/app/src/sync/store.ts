@@ -75,6 +75,8 @@ export interface SyncStoreDeps {
 interface Entry {
   view: ObjectView;
   unreadable?: boolean;
+  /** A reset not yet saved successfully: preserve its contradiction through coalescing and failed writes. */
+  reset?: true;
   /** Open `follow` calls. At zero the object is unsubscribed but its copy is kept. */
   followers: number;
   /** The version this device last asked the daemon to resume from: what a reset in answer is read against. */
@@ -119,6 +121,7 @@ export class SyncStore {
   #cancelWiped: (() => void) | undefined;
   #inFrame = false;
   #started = false;
+  #disposed = false;
   #lifecycle = 0;
   #cancelLoad: (() => void) | undefined;
 
@@ -149,7 +152,7 @@ export class SyncStore {
 
   /** Read what the device already holds, then dial. The cached copies are on screen before the daemon says a word. */
   async start(): Promise<void> {
-    if (this.#started) return;
+    if (this.#disposed || this.#started) return;
     this.#started = true;
     this.#watchWipes();
     const lifecycle = ++this.#lifecycle;
@@ -223,6 +226,7 @@ export class SyncStore {
 
   /** Forget this machine (an unpair): the copies, here and in the cache. */
   async forget(): Promise<void> {
+    if (this.#disposed) return;
     this.#purge(false);
     await this.stop();
     this.#entries.clear();
@@ -235,12 +239,39 @@ export class SyncStore {
     this.#changed();
   }
 
+  /** Retire a replaced store: drop pending writes and memory, leave the saved copy, and release its wipe listener. */
+  dispose(): Promise<void> {
+    if (!this.#disposed) {
+      this.#disposed = true;
+      this.#started = false;
+      this.#lifecycle += 1;
+      this.#generation += 1;
+      this.#cancelLoad?.();
+      this.#cancelLoad = undefined;
+      this.#cancelFlush?.();
+      this.#cancelFlush = undefined;
+      this.#keeper.stop();
+      this.#cancelWiped?.();
+      this.#cancelWiped = undefined;
+      this.#connection = 'offline';
+      this.#dirty.clear();
+      this.#dropped.clear();
+      this.#entries.clear();
+      this.echo.clear();
+      this.#changed();
+      this.#listeners.clear();
+    }
+    // A transaction already handed to the cache can finish; no queued follow-up or new write is allowed.
+    return Promise.all([this.#job, this.#wiping]).then(() => undefined);
+  }
+
   /**
    * What this device kept of the machine must go NOW (the held store was wiped): every value and echo body leaves memory,
    * nothing unwritten is written, a write in flight is followed by a wipe of the cache, and every followed object is asked
    * for again as new, so the daemon says what is true under its present standing.
    */
   #purge(restart = true): void {
+    if (this.#disposed) return;
     this.#generation += 1;
     // Invalidate callbacks before clearing echoes: that clear can notify a reentrant observer.
     this.#keeper.stop();
@@ -254,6 +285,7 @@ export class SyncStore {
         entry.view = blank(id, this.#generation);
         entry.asked = undefined;
         entry.unreadable = false;
+        entry.reset = undefined;
       }
     }
     this.echo.clear();
@@ -268,6 +300,7 @@ export class SyncStore {
 
   /** Follow an object until the returned release is called. The first follower subscribes; the last unsubscribes. */
   follow(id: string): () => void {
+    if (this.#disposed) return () => undefined;
     this.#watchWipes();
     let entry = this.#entries.get(id);
     if (entry === undefined) {
@@ -320,6 +353,7 @@ export class SyncStore {
 
   /** A person asked to try the link again after a refusal. */
   retry(): void {
+    if (this.#disposed) return;
     if (this.#readAgain() && this.#keeper.state === 'open') this.#resubscribe();
     this.#keeper.connect();
   }
@@ -349,6 +383,12 @@ export class SyncStore {
         this.#dropped.clear();
         try {
           await this.deps.cache.commit(this.deps.daemonId, rows, drop, keep);
+          if (generation === this.#generation) {
+            for (const row of rows) {
+              const entry = this.#entries.get(row.id);
+              if (row.reset === true && entry !== undefined) entry.reset = undefined;
+            }
+          }
         } catch {
           // A cache that will not write is a cache: memory is the truth.
         }
@@ -453,7 +493,8 @@ export class SyncStore {
           gaps: [],
           more: frame.more,
         });
-        this.#save(entry, rollback ? held : undefined);
+        entry.reset = true;
+        this.#save(entry);
         return this.#acts(entry.view.id, frame.snapshot);
       }
       case 'sync-idle':
@@ -560,10 +601,10 @@ export class SyncStore {
     entry.view = { ...entry.view, ...change };
   }
 
-  #save(entry: Entry, rollbackFrom?: SyncVersion): void {
+  #save(entry: Entry): void {
     const view = entry.view;
     if (view.version === undefined) return;
-    const replacing = this.#dirty.get(view.id)?.rollbackFrom ?? rollbackFrom;
+    const reset = entry.reset === true || this.#dirty.get(view.id)?.reset === true;
     this.#dirty.set(view.id, {
       id: view.id,
       version: view.version,
@@ -572,7 +613,7 @@ export class SyncStore {
       more: view.more,
       gaps: view.gaps,
       usedAt: entry.usedAt,
-      ...(replacing === undefined ? {} : { rollbackFrom: replacing }),
+      ...(reset ? { reset: true as const } : {}),
     });
     this.#dropped.delete(view.id);
     this.#scheduleFlush();

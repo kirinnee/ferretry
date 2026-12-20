@@ -23,15 +23,59 @@ function caches(): SyncCache[] {
   return [new MemorySyncCache(), new IndexedDbSyncCache(idb.factory, daemon => stores.for(daemon))];
 }
 
-test('a delayed rollback only replaces the version the daemon answered, in both caches', async () => {
+test('a delayed rollback drops a conflicting copy and never replaces it with an older one, in both caches', async () => {
   for (const cache of caches()) {
     await cache.commit('machine', [row(10)], []);
-    const delayed = { ...row(4), rollbackFrom: version(10) };
+    const delayed = { ...row(4), reset: true as const };
     await cache.commit('machine', [row(11)], []);
     await cache.commit('machine', [delayed], []);
-    expect((await cache.load('machine'))[0]?.version).toEqual(version(11));
-    await cache.commit('machine', [{ ...row(4), rollbackFrom: version(11) }], []);
+    expect(await cache.load('machine')).toEqual([]);
+    await cache.commit('machine', [row(11)], []);
+    await cache.commit('machine', [{ ...row(4), reset: true }], []);
+    expect(await cache.load('machine')).toEqual([]);
+    await cache.commit('machine', [row(4)], []);
     expect((await cache.load('machine'))[0]?.version).toEqual(version(4));
+  }
+});
+
+test('an intermediate cached version is dropped on rollback conflict and the next idle saves the true row', async () => {
+  for (const cache of caches()) {
+    await cache.commit('machine', [row(2)], []);
+    const transport = new FakeTransport();
+    const wake = new ManualWake();
+    const store = new SyncStore({
+      daemonId: 'machine',
+      cache,
+      transport,
+      timers: new ManualTimers(),
+      wake,
+      now: () => 1,
+      random: () => 1,
+    });
+    await store.start();
+    store.follow('doc:a');
+    transport.last.open();
+    transport.last.frame({
+      t: 'sync-reset',
+      object: 'doc:a',
+      version: version(3),
+      snapshot: { count: 3 },
+      more: false,
+    });
+    wake.fire();
+    transport.last.frame({
+      t: 'sync-reset',
+      object: 'doc:a',
+      version: version(1),
+      snapshot: { count: 1 },
+      more: false,
+    });
+    await store.flush();
+    expect(await cache.load('machine')).toEqual([]);
+    transport.last.frame({ t: 'sync-idle', object: 'doc:a', version: version(1) });
+    await store.flush();
+    expect((await cache.load('machine'))[0]).toMatchObject({ value: { count: 1 }, version: version(1) });
+    await store.stop();
   }
 });
 
@@ -71,9 +115,12 @@ test.each(['patch', 'idle'] as const)(
             },
       );
       await store.flush();
+      expect(await cache.load('machine')).toEqual([]);
+      transport.last.frame({ t: 'sync-idle', object: 'doc:a', version: version(op === 'idle' ? 4 : 5) });
+      await store.flush();
       const held = (await cache.load('machine'))[0];
       expect(held?.version).toEqual(version(op === 'idle' ? 4 : 5));
-      expect(held).not.toHaveProperty('rollbackFrom');
+      expect(held).not.toHaveProperty('reset');
       await store.stop();
     }
   },
