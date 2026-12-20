@@ -30,21 +30,17 @@ export const MAX_RECORD_IMAGES = 256;
 
 const count = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
 
-export interface RecordSource {
-  readonly via: 'transcript';
-  /** The file's identity: 16 lowercase hex characters; absent = no proof. */
-  readonly identity?: string;
-  /** Where the line STARTS in its file, in bytes from the file's first byte. */
-  readonly offset: number;
-  /** The line's own bytes (its newline not counted). */
-  readonly length: number;
-}
-export const RecordSourceSchema: z.ZodType<RecordSource> = z.strictObject({
+/** Where a row's line is in the transcript it was read from. A type from the schema (not an interface), so it is plain JSON on the bus. */
+export const RecordSourceSchema = z.strictObject({
   via: z.literal('transcript'),
+  /** The file's identity: 16 lowercase hex characters; absent = no proof. */
   identity: z.string().regex(RECORD_IDENTITY).optional(),
+  /** Where the line STARTS in its file, in bytes from the file's first byte. */
   offset: count,
+  /** The line's own bytes (its newline not counted). */
   length: count,
 });
+export type RecordSource = z.infer<typeof RecordSourceSchema>;
 
 /** The most bytes (as JSON) an app's `csp` may take: the lists can name 128 domains of 300 characters, which no row has room for. */
 export const MAX_APP_CSP_BYTES = 4 * 1024;
@@ -69,11 +65,12 @@ const AppShape = z.strictObject({
  * The reference an MCP App's entry carries (the same shape the ACP runner records; the chat asks for the page by `sha256`). A `csp`
  * over {@link MAX_APP_CSP_BYTES} is left OFF, never cut: an app with no csp is one the chat refuses to draw, which is the safe side.
  */
-export const RecordAppSchema = AppShape.transform(app =>
-  app.csp !== undefined && new TextEncoder().encode(JSON.stringify(app.csp)).length > MAX_APP_CSP_BYTES
-    ? (({ csp: _cut, ...rest }) => rest)(app)
-    : app,
-);
+export const RecordAppSchema = AppShape.transform((app): z.output<typeof AppShape> => {
+  if (app.csp === undefined || new TextEncoder().encode(JSON.stringify(app.csp)).length <= MAX_APP_CSP_BYTES)
+    return app;
+  const { csp: _cut, ...rest } = app;
+  return rest;
+});
 export type RecordApp = z.infer<typeof RecordAppSchema>;
 
 /** One picture's media type, as a chat paints it (`image/png`); anything else is not named. */
