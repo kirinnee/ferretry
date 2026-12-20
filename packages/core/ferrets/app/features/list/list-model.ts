@@ -334,3 +334,21 @@ export const scopeIsStale = (ferrets: readonly FerretSummary[], scoped: FerretLi
   scoped.scope !== null &&
   scoped.groupOf(scoped.scope) === null &&
   !ferrets.some(ferret => groupOf(ferret, scoped.groupOf).key === scoped.scope);
+
+/**
+ * THE ROW'S FOLDER SUFFIX. The group heading already names the project, so a row says where it runs only when that
+ * differs: `null` when the ferret runs in the group's own folder, the path under the group when it runs inside it (a
+ * worktree: `.worktrees/list-compact`), else its `~` path. A row outside any group (Pinned, Needs you) has no project
+ * to repeat, so it names its folder's own name.
+ */
+export const folderSuffix = (ferret: FerretSummary, groupPath?: string): string | null => {
+  const folder = normalizeFolder(ferret.folder);
+  if (groupPath === undefined) return folder === '' ? null : folderBaseName(folder);
+  const group = normalizeFolder(groupPath);
+  if (folder === group) return null;
+  if (group !== '' && folder.startsWith(`${group}/`)) return folder.slice(group.length + 1);
+  return ferretDirectory(ferret);
+};
+
+/** The quota a row mentions only when it matters: percent used (5-hour or weekly) at or above this. */
+export const QUOTA_CHIP_FROM_PERCENT = 50;

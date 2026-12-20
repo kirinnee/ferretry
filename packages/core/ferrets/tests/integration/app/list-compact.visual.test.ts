@@ -1,0 +1,136 @@
+/**
+ * THE FERRET LIST IS COMPACT, in a real browser over fake data (`fixtures/compact-list-scene.tsx`) at 390 and 1280, light and
+ * dark. The owner: "vertical usage of a lot of these are too much". Each row is ONE line (the status dot, the title, then
+ * its marks); a folder suffix is drawn only for a ferret that runs somewhere else than its group; usage is a chip only from
+ * 50%; and the ⋯ button's count badge lies fully inside the panel (it was clipped by the panel's edge).
+ *
+ * Set `FY_COMPACT_LIST_SHOTS_DIR` to keep `<viewport>-<scheme>-<label>.png` (`FY_COMPACT_LIST_LABEL`, default `after`).
+ */
+import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
+import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+
+setDefaultTimeout(60_000);
+
+const packageRoot = import.meta.dir;
+const shotsDir = process.env.FY_COMPACT_LIST_SHOTS_DIR ?? '';
+const label = process.env.FY_COMPACT_LIST_LABEL ?? 'after';
+/** `before` runs this file against the old list to take its screenshots; the compact assertions are for `after` only. */
+const asserting = label === 'after';
+
+type Browser = Awaited<ReturnType<typeof sharedChromium>>;
+
+const VARIANTS = [
+  { name: '390-light', width: 390, height: 844, phone: true, scheme: 'light' },
+  { name: '390-dark', width: 390, height: 844, phone: true, scheme: 'dark' },
+  { name: '1280-light', width: 1_280, height: 800, phone: false, scheme: 'light' },
+  { name: '1280-dark', width: 1_280, height: 800, phone: false, scheme: 'dark' },
+] as const;
+
+let browser: Browser;
+let directory = '';
+let server: ReturnType<typeof Bun.serve> | undefined;
+
+beforeAll(async () => {
+  directory = await mkdtemp(join(tmpdir(), 'ferretry-compact-list-'));
+  const child = Bun.spawn(
+    [process.execPath, sceneBuilder, '--out', directory, '--entry', 'fixtures/compact-list-scene.tsx'],
+    { cwd: packageRoot, stderr: 'pipe', stdout: 'pipe' },
+  );
+  const [stdout, stderr, code] = await Promise.all([
+    new Response(child.stdout).text(),
+    new Response(child.stderr).text(),
+    child.exited,
+  ]);
+  if (code !== 0) throw new Error(`the compact list scene did not build (${code}):\n${stderr}\n${stdout}`);
+  const manifest = JSON.parse(stdout.trim().split('\n').at(-1) as string) as { css: string; js: string };
+  const css = await readFile(manifest.css, 'utf8');
+  const js = await readFile(manifest.js, 'utf8');
+  const html = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><style>${css}</style></head><body class="bg-bg text-fg"><div id="root"></div><script type="module" src="/app.js"></script></body></html>`;
+  server = Bun.serve({
+    hostname: '127.0.0.1',
+    port: 0,
+    fetch: request => {
+      const path = new URL(request.url).pathname;
+      if (path === '/app.js') return new Response(js, { headers: { 'content-type': 'text/javascript' } });
+      return new Response(html, { headers: { 'content-type': 'text/html' } });
+    },
+  });
+  browser = await sharedChromium();
+  if (shotsDir !== '') await mkdir(shotsDir, { recursive: true });
+}, 180_000);
+
+afterAll(async () => {
+  server?.stop(true);
+  if (directory !== '') await rm(directory, { force: true, recursive: true });
+});
+
+describe('the compact ferret list', () => {
+  for (const variant of VARIANTS) {
+    it(`${variant.name}: one line per ferret, a suffix only for the worktree, a chip only when high, the badge inside`, async () => {
+      const context = await browser.newContext({
+        viewport: { width: variant.width, height: variant.height },
+        deviceScaleFactor: variant.phone ? 2 : 1,
+        hasTouch: variant.phone,
+        isMobile: variant.phone,
+        colorScheme: variant.scheme,
+      });
+      try {
+        const tab = await context.newPage();
+        tab.setDefaultTimeout(8_000);
+        await tab.goto(`${server?.url.origin ?? ''}/?theme=studio-${variant.scheme}`);
+        await tab.waitForSelector('[data-sbar-session]');
+        await tab.waitForSelector('[data-sbar-options-badge]');
+        await tab.waitForTimeout(200);
+        if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `${variant.name}-${label}.png`) });
+        const read = await tab.evaluate(() => {
+          const box = (node: Element) => {
+            const at = node.getBoundingClientRect();
+            return { left: at.left, right: at.right, top: at.top, bottom: at.bottom, height: at.height };
+          };
+          const drawer = box(document.querySelector('[data-drawer-box]') as Element);
+          const rows = [...document.querySelectorAll('[data-sbar-session]')].map(row => ({
+            id: row.getAttribute('data-sbar-session'),
+            height: box(row).height,
+            hasAsk: row.querySelector('[data-sbar-ask]') !== null,
+            dir: row.querySelector('[data-sbar-dir]')?.textContent ?? null,
+            chip: row.querySelector('[data-quota-mark]')?.textContent ?? null,
+            // the vertical centre of each thing on the title line: all within a few px of one another
+            centres: [
+              ...row.querySelectorAll('.fy-sbar__name, [data-sbar-dir], [data-quota-mark], [data-sbar-unread]'),
+            ].map(node => (box(node).top + box(node).bottom) / 2),
+          }));
+          const badge = box(document.querySelector('[data-sbar-options-badge]') as Element);
+          const list = document.querySelector('.fy-sbar__ferrets') as Element;
+          return { drawer, rows, badge, listRight: box(list).right, coarse: matchMedia('(pointer: coarse)').matches };
+        });
+        if (!asserting) return;
+        expect(read.coarse, 'the variant has the pointer it names').toBe(variant.phone);
+        const ids = read.rows.map(row => row.id);
+        expect(ids).toEqual(['f-1', 'f-2', 'f-3', 'f-4', 'f-5']);
+        // ONE line: a row with no ask is no taller than a line plus its padding (the phone keeps its 44px touch floor).
+        const limit = variant.phone ? 48 : 36;
+        for (const row of read.rows.filter(candidate => !candidate.hasAsk)) {
+          expect(row.height, `${row.id} is one line`).toBeLessThanOrEqual(limit);
+          expect(row.height, `${row.id} keeps the 24px target`).toBeGreaterThanOrEqual(24);
+          const spread = Math.max(...row.centres) - Math.min(...row.centres);
+          expect(spread, `${row.id}: the title, suffix and chip share one line`).toBeLessThanOrEqual(3);
+        }
+        // The path: only the worktree differs from its group (`nitroso`).
+        expect(read.rows.map(row => row.dir)).toEqual([null, null, '.worktrees/queue-tab', null, null]);
+        // The chip: only the 72% login (f-3, f-4); the 0% ones show none.
+        expect(read.rows.map(row => row.chip !== null)).toEqual([false, false, true, true, false]);
+        expect(read.rows[2]?.chip).toContain('72%');
+        // The ⋯ badge lies fully inside the panel (it was clipped by its edge), and inside the list column.
+        expect(read.badge.right, 'badge inside the panel at the right').toBeLessThanOrEqual(read.drawer.right);
+        expect(read.badge.left).toBeGreaterThanOrEqual(read.drawer.left);
+        expect(read.badge.top, 'badge inside the panel at the top').toBeGreaterThanOrEqual(read.drawer.top);
+        expect(read.badge.right).toBeLessThanOrEqual(read.listRight + 0.5);
+      } finally {
+        await context.close();
+      }
+    });
+  }
+});

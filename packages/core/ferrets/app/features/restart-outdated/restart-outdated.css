@@ -58,8 +58,9 @@
 }
 .fy-sbar__options-badge {
   position: absolute;
-  top: -4px;
-  right: -4px;
+  /* INSIDE the button's box: a badge hanging off the corner is clipped by the panel edge (the button sits at the list's right edge). */
+  top: 0;
+  right: 0;
   min-width: 14px;
   padding: 0 3px;
   border-radius: 7px;

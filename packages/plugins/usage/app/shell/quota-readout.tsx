@@ -72,6 +72,16 @@ export function quotaResetsIn(at: number | undefined, now: number): string | nul
   return `${Math.round(hours / 24)}d`;
 }
 
+/**
+ * Whether a quota is worth a mention at `minPercent`: a window at or above it, an account at its limit, or one that
+ * needs signing in. Unknown is not high, so a record with no figures never is.
+ */
+export function quotaReaches(quota: Quota | null | undefined, minPercent: number): boolean {
+  if (!quota) return false;
+  if (quota.authOk === false || quota.atLimit === true) return true;
+  return Math.max(quota.fiveHourPercent ?? 0, quota.weeklyPercent ?? 0) >= minPercent;
+}
+
 function tone(percent: number): string {
   return percent >= 90 ? 'text-err' : percent >= 75 ? 'text-warn' : '';
 }

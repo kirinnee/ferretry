@@ -25,7 +25,7 @@ import { StatusMark } from '../../lib/status-mark.tsx';
 import { RouteLink } from '../../ui.ts';
 import { ferretChatHref } from '../new-ferret/hrefs.ts';
 import { OutdatedMark } from '../restart-outdated/outdated-mark.tsx';
-import { ferretDirectory, isPinned, isStopped } from './list-model.ts';
+import { folderSuffix, isPinned, isStopped, QUOTA_CHIP_FROM_PERCENT } from './list-model.ts';
 import { useRowContextGesture } from './row-context-gesture.ts';
 import { RowMenuContext, type RowMenuTrigger } from './row-menu-context.ts';
 
@@ -33,6 +33,8 @@ export interface FerretRowProps {
   readonly ferret: FerretSummary;
   readonly daemon: string;
   readonly active: boolean;
+  /** The folder of the group this row sits under: the row names its own folder only when it differs (`folderSuffix`). */
+  readonly groupPath?: string;
   /** Open items waiting on the owner (`ferrets.needs-you`): a bold name, a count and the ask. Absent: none. */
   readonly needsYou?: FerretNeedsYou;
   readonly onNavigate?: (to: string) => void;
@@ -53,6 +55,7 @@ export function FerretRow({
   ferret,
   daemon,
   active,
+  groupPath,
   needsYou,
   onNavigate,
   overlayKey,
@@ -85,6 +88,7 @@ export function FerretRow({
     setPressing,
   );
   const pinned = isPinned(ferret);
+  const suffix = folderSuffix(ferret, groupPath);
   return (
     <li className="fy-sbar__row" data-sbar-row={ferret.id}>
       <RouteLink
@@ -106,25 +110,21 @@ export function FerretRow({
         <StatusMark ferret={ferret} />
         <span className="fy-sbar__title">
           <span className="fy-sbar__name">{title}</span>
+          {/* Truncated from the left (`direction: rtl`), so the folder's own name survives; `bdi` keeps the path's
+              slashes reading left to right inside it. Drawn only when it is not the group's own folder. */}
+          {suffix === null ? null : (
+            <span className="fy-sbar__dir" data-sbar-dir="" title={ferret.folder}>
+              <bdi>{suffix}</bdi>
+            </span>
+          )}
           {needsYou === undefined ? null : (
             <span aria-label={waitingWords(needsYou.count)} className="fy-sbar__unread" data-sbar-unread="" role="img">
               {needsYou.count}
             </span>
           )}
           <OutdatedMark ferret={ferret} overlayKey={overlayKey} />
-        </span>
-        <span className="fy-sbar__detail" data-sbar-detail="">
-          {needsYou === undefined || needsYou.ask === '' ? null : (
-            <span className="fy-sbar__sub fy-sbar__ask" data-sbar-ask="">
-              {needsYou.ask}
-            </span>
-          )}
-          {/* Truncated from the left (`direction: rtl`), so the folder's own name survives; `bdi` keeps the path's
-              slashes reading left to right inside it. */}
-          <span className="fy-sbar__dir" data-sbar-dir="">
-            <bdi>{ferretDirectory(ferret)}</bdi>
-          </span>
-          {/* Marks other plugins own (Usage: the account's quota) are drawn through the slot Ferrets offers. */}
+          {/* Marks other plugins own are drawn through the slot Ferrets offers. Usage draws the quota only from
+              `minPercent` (a tiny chip when a window runs high); below it the number lives in the info pane. */}
           {ferret.runtime === undefined ? null : (
             <span className="fy-sbar__marks" data-sbar-marks="">
               <PanelSlot
@@ -133,12 +133,20 @@ export function FerretRow({
                   {
                     ferret: ferret.id,
                     runtime: ferret.runtime,
+                    minPercent: QUOTA_CHIP_FROM_PERCENT,
                     ...(ferret.login === undefined ? {} : { login: ferret.login }),
                   } satisfies FerretListRowMarkSlotProps
                 }
                 slot={FERRET_LIST_ROW_MARK_SLOT}
                 subject={ferret.id}
               />
+            </span>
+          )}
+        </span>
+        <span className="fy-sbar__detail" data-sbar-detail="">
+          {needsYou === undefined || needsYou.ask === '' ? null : (
+            <span className="fy-sbar__sub fy-sbar__ask" data-sbar-ask="">
+              {needsYou.ask}
             </span>
           )}
         </span>

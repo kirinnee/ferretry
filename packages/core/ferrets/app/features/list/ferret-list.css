@@ -20,6 +20,9 @@
   gap: var(--gap-xs);
   padding: 0 0 var(--gap-xs);
 }
+.fy-sbar__filters .fy-sbar__segment {
+  padding: 0;
+}
 .fy-sbar__segment {
   display: flex;
   flex: 1 1 0;
@@ -93,7 +96,7 @@
 .fy-sbar__footer .kt-btn {
   flex: 1 1 auto;
   justify-content: center;
-  min-height: 44px;
+  min-height: max(var(--control-h-desktop), var(--target-min));
 }
 .fy-sbar__empty {
   margin: 0;
@@ -129,9 +132,11 @@
   display: grid;
   grid-template-columns: 12px minmax(0, 1fr);
   align-items: center;
-  column-gap: 8px;
-  /* Two lines tall, so the corner is a real curve: the inline padding grows with the radius (ROUND-SAFE GEOMETRY, tokens/base-style.css). */
-  padding: var(--gap-sm) max(var(--gap-sm), calc(var(--radius-control-max) * 0.5));
+  column-gap: var(--gap-sm);
+  /* ONE line by default: the status dot, the title and its marks. The block padding is one small step, never a second line's worth;
+     the inline padding still grows with the radius so the corner is a real curve (ROUND-SAFE GEOMETRY, tokens/base-style.css). */
+  padding: var(--gap-xs) max(var(--gap-sm), calc(var(--radius-control-max) * 0.5));
+  min-height: max(var(--control-h-sm-desktop), var(--target-min));
   border: var(--stroke-control) solid transparent;
   border-radius: var(--radius-control);
   color: var(--fg-soft);
@@ -149,6 +154,7 @@
 }
 .fy-sbar__title {
   display: flex;
+  grid-column: 2;
   min-width: 0;
   align-items: center;
   gap: 6px;
@@ -156,6 +162,7 @@
 /* A list row's name is small and plain, like any list row (owner, 10 Dec 2026: "the name is too big"). The open row and a ferret that
    waits on you stand out by their fill and their count, not by a bigger or bolder name. */
 .fy-sbar__name {
+  flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
   font-size: var(--text-sm);
@@ -179,10 +186,12 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* The directory: mono, the quietest ink, truncated from the LEFT so a worktree's own name survives. */
+/* The folder suffix (drawn only when it is not the group's own folder): mono, the quietest ink, after the title, truncated from
+   the LEFT so a worktree's own name survives. The title keeps its room first. */
 .fy-sbar__dir {
-  grid-column: 2;
+  flex: 0 1 auto;
   min-width: 0;
+  max-width: 45%;
   overflow: hidden;
   color: var(--faint, var(--muted));
   direction: rtl;
@@ -192,10 +201,13 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* Marks other plugins draw on a row (Usage's quota): their own line, quiet, under the directory. */
+/* Marks other plugins draw on a row (Usage's quota chip, only when high): inline at the end of the title line. */
 .fy-sbar__marks {
-  grid-column: 2;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
   min-width: 0;
+  margin-left: auto;
   font-size: var(--text-2xs);
 }
 .fy-sbar__marks:empty,
@@ -293,10 +305,11 @@
 /* The ⋯ button is drawn only where the host provides a row menu; always on a coarse pointer, on hover elsewhere. */
 .fy-sbar__more {
   position: absolute;
-  top: 4px;
-  right: 4px;
-  min-width: 28px;
-  min-height: 28px;
+  top: 50%;
+  right: var(--gap-xs);
+  transform: translateY(-50%);
+  min-width: var(--target-min);
+  min-height: var(--target-min);
   border: 0;
   border-radius: var(--radius-control);
   background: transparent;
@@ -316,6 +329,7 @@
     min-height: var(--target-floor, 44px);
     top: 0;
     right: 0;
+    transform: none;
     opacity: 1;
   }
 }
@@ -324,15 +338,16 @@
 /* A ferret with sub-ferrets: its chevron and count sit at the row's right edge, always drawn; the ⋯ and pin buttons
    hover over the title to its left. The sub-ferrets are an indented list under the row. */
 .fy-sbar__session[data-sbar-branch] {
-  padding-right: 44px;
+  padding-right: calc(var(--target-min) + var(--gap-sm));
 }
 .fy-sbar__branch,
 .fy-sbar__pin {
   position: absolute;
-  top: 4px;
+  top: 50%;
   display: inline-flex;
-  min-width: 28px;
-  min-height: 28px;
+  min-width: var(--target-min);
+  min-height: var(--target-min);
+  transform: translateY(-50%);
   align-items: center;
   justify-content: center;
   gap: 2px;
@@ -343,10 +358,10 @@
   font-size: var(--text-2xs);
 }
 .fy-sbar__branch {
-  right: 4px;
+  right: var(--gap-xs);
 }
 .fy-sbar__pin {
-  right: 32px;
+  right: calc(var(--target-min) + var(--gap-sm));
   opacity: 0;
 }
 .fy-sbar__pin[aria-pressed='true'] {
@@ -372,6 +387,7 @@
     min-width: var(--target-floor, 44px);
     min-height: var(--target-floor, 44px);
     top: 0;
+    transform: none;
   }
   .fy-sbar__branch {
     right: 0;
@@ -413,7 +429,7 @@
 /* DENSITY (the device's `density`): full is the list as drawn above. Compact drops the folder and the marks (the title,
    the ferret and what it asks stay); minimal is one line, the title and its badge. */
 [data-sbar-density='compact'] .fy-sbar__session {
-  padding-block: 3px;
+  padding-block: 2px;
 }
 [data-sbar-density='compact'] .fy-sbar__dir,
 [data-sbar-density='compact'] .fy-sbar__marks {
