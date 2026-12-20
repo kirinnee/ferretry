@@ -169,9 +169,12 @@ describe('a long title', () => {
     ];
     const events = checked(foldAll(frames, freshFrames('r')).events);
     expect(events.map(event => event.t)).toEqual(['prompt-sent', 'tool', 'tool', 'asked']);
-    for (const event of events) {
-      if ('name' in event && event.name !== undefined) expect(event.name.length).toBeLessThanOrEqual(2000);
-      if ('title' in event && event.title !== undefined) expect(event.title.length).toBeLessThanOrEqual(2000);
-    }
+    const [, call, result, asked] = events;
+    expect<unknown>([call, result, asked].map(event => event && 'name' in event && event.name?.length)).toEqual([
+      2000,
+      2000,
+      false,
+    ]);
+    expect<unknown>(asked && 'title' in asked && asked.title?.length).toBe(2000);
   });
 });

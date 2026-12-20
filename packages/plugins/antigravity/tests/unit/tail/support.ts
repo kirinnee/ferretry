@@ -8,7 +8,7 @@ import { createAntigravityTranslator } from '../../../tail/lib/translator.ts';
 
 const FIXTURES = join(import.meta.dir, '../../fixtures/tail/agy-1.5.32');
 
-export const RUN = 'run-1';
+const RUN = 'run-1';
 
 export const AT = InstantSchema.parse('2026-12-20T09:00:00.000Z');
 
