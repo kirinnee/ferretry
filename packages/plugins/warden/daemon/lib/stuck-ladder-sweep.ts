@@ -48,6 +48,8 @@ export async function runReflex(
   const at = new Date(ports.nowMs()).toISOString();
   const ladderEvents: LadderEvent[] = [];
   for (const event of events) {
+    // A loop is measured and advanced by its own transcript feature, never by silence or transcript growth.
+    if (state.looping?.[event.sessionId] !== undefined) continue;
     if (isLadderEvent(event)) {
       ladderEvents.push(event);
       continue;
@@ -104,18 +106,22 @@ export async function runReflex(
 /** The ladder's episodes (id → where each stands): the monitor's next tick watches the ones that wait for an answer. */
 export const ladderWatches = (state: WardenRuntimeState): ReadonlyMap<string, InterruptWatch> =>
   new Map<string, InterruptWatch>([
-    ...Object.keys(state.ladderNudges ?? {}).map(id => [id, { phase: 'intended' as const }] as const),
-    ...Object.entries(state.interrupted ?? {}).map(
-      ([id, entry]) =>
-        [
-          id,
-          {
-            phase: entry.phase ?? 'intended',
-            ...(entry.pressedAt === undefined ? {} : { pressedAt: entry.pressedAt }),
-            ...(entry.messaged === undefined ? {} : { messaged: entry.messaged }),
-          },
-        ] as const,
-    ),
+    ...Object.entries(state.ladderNudges ?? {})
+      .filter(([, row]) => row.cause !== 'loop')
+      .map(([id]) => [id, { phase: 'intended' as const }] as const),
+    ...Object.entries(state.interrupted ?? {})
+      .filter(([, row]) => row.cause !== 'loop')
+      .map(
+        ([id, entry]) =>
+          [
+            id,
+            {
+              phase: entry.phase ?? 'intended',
+              ...(entry.pressedAt === undefined ? {} : { pressedAt: entry.pressedAt }),
+              ...(entry.messaged === undefined ? {} : { messaged: entry.messaged }),
+            },
+          ] as const,
+      ),
   ]);
 
 /** One more launch of a ferret, as this Warden heard it: an episode that began before it is for a ferret that is gone. */

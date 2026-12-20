@@ -1,0 +1,108 @@
+/** Five consecutive failing calls in ONE turn. Compare bytes as read; never normalise numbers, times, spacing or key order. */
+import type { TranscriptEvent } from '@ferretry/plugin-conversation/contract';
+
+export const LOOP_REPEATS = 5;
+export interface ToolLoop {
+  readonly tool: string;
+  /** Exact JSON of the tool name and its already-masked input, preserving object order. */
+  readonly call: string;
+  readonly error: string;
+  readonly lastCallId: string;
+  readonly atMs: number;
+  readonly repeats: number;
+  readonly calls: readonly { readonly id: string; readonly atMs: number }[];
+}
+export interface LoopReading {
+  readonly kind: 'unknown' | 'clear' | 'collecting' | 'loop';
+  readonly latest?: ToolLoop;
+  readonly trace?: readonly string[];
+}
+export interface LoopExpectation {
+  readonly call: string;
+  readonly error: string;
+  readonly sinceMs: number;
+}
+interface Call {
+  id: string;
+  tool: string;
+  call: string;
+  atMs: number;
+  result?: { error: string; isError: boolean; atMs: number };
+}
+
+/** A fresh, readable tail only. A user input, including a new queued turn, resets the run. */
+export function inspectToolLoop(
+  events: readonly TranscriptEvent[],
+  sinceMs: number,
+  nowMs: number,
+  afterMs = -Infinity,
+  expected?: LoopExpectation,
+): LoopReading {
+  if (!Number.isFinite(sinceMs) || !Number.isFinite(nowMs)) return { kind: 'unknown' };
+  let calls: Call[] = [];
+  const pending = new Map<string, Call>();
+  const trace: string[] = [];
+  for (const event of events) {
+    if (event.kind === 'message') {
+      if (event.role === 'user') {
+        calls = [];
+        pending.clear();
+      }
+      continue;
+    }
+    const stamp = event.timestamp === undefined ? NaN : Date.parse(event.timestamp);
+    if (!Number.isFinite(stamp) || stamp > nowMs) return { kind: 'unknown' };
+    if (stamp < sinceMs) continue;
+    if (event.kind === 'tool-call') {
+      if (event.role !== 'assistant' || pending.has(event.call.id)) return { kind: 'unknown' };
+      const call: Call = {
+        id: event.call.id,
+        tool: event.call.name,
+        call: JSON.stringify([event.call.name, event.call.input]),
+        atMs: stamp,
+      };
+      if (expected !== undefined && stamp > expected.sinceMs && call.call !== expected.call) return { kind: 'clear' };
+      trace.push(call.id);
+      calls.push(call);
+      pending.set(call.id, call);
+    } else {
+      const call = pending.get(event.result.callId);
+      // The tail may begin with the result of an older call. It contributes no call to the run.
+      if (call === undefined) continue;
+      if (call.result !== undefined || stamp < call.atMs) return { kind: 'unknown' };
+      if (
+        expected !== undefined &&
+        stamp > expected.sinceMs &&
+        (!event.result.isError || (event.result.text ?? JSON.stringify(event.result.content)) !== expected.error)
+      )
+        return { kind: 'clear' };
+      call.result = {
+        error: event.result.text ?? JSON.stringify(event.result.content),
+        isError: event.result.isError,
+        atMs: stamp,
+      };
+    }
+  }
+  calls = calls.filter(call => call.atMs > afterMs && (call.result === undefined || call.result.atMs > afterMs));
+  const last = calls.at(-1);
+  if (last === undefined) return { kind: 'collecting', trace };
+  if (last.result === undefined) return { kind: 'collecting', trace };
+  if (nowMs - last.result.atMs > 60000) return { kind: 'unknown' };
+  if (!last.result.isError) return { kind: 'clear' };
+  let repeats = 0;
+  for (let i = calls.length - 1; i >= 0; i--) {
+    const call = calls[i]!;
+    if (call.call !== last.call || call.result?.isError !== true || call.result.error !== last.result.error) break;
+    repeats++;
+  }
+  const latest: ToolLoop = {
+    tool: last.tool,
+    call: last.call,
+    error: last.result.error,
+    lastCallId: last.id,
+    atMs: last.result.atMs,
+    repeats,
+    calls: calls.slice(calls.length - repeats).map(call => ({ id: call.id, atMs: call.atMs })),
+  };
+  return { kind: repeats >= LOOP_REPEATS ? 'loop' : 'collecting', latest, trace };
+}

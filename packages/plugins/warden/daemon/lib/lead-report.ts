@@ -100,6 +100,7 @@ export type LeadCause =
   | {
       /** The stuck ladder's end: the ferret answered neither a nudge nor an interrupt. `stopped`: the Warden stopped it. */
       readonly kind: 'unanswered';
+      readonly loop?: true;
       readonly stopped: boolean;
       /** Escape could not be confirmed pressed (twice), so the ladder went no further: the Warden did NOT stop it. */
       readonly unconfirmed?: true;
@@ -399,6 +400,19 @@ function cannotMoveReport(ferret: LeadFerret, cause: Extract<LeadCause, { kind: 
 }
 
 function unansweredReport(ferret: LeadFerret, cause: Extract<LeadCause, { kind: 'unanswered' }>): LeadReport {
+  if (cause.loop === true)
+    return {
+      kind: 'unanswered',
+      ferret,
+      happened: `${ferret.name} kept repeating the same command and error. The Warden ${cause.stopped ? 'stopped it' : 'left it running'}.`,
+      why: 'Five consecutive tool calls in one turn repeated the exact call and error. The nudge and permitted recovery steps did not clear it.',
+      options: cause.stopped
+        ? [{ label: 'Start it again yourself', commands: [resume(ferret)] }, MOVE_TO_ANOTHER_FOR(ferret)]
+        : [
+            { label: 'Look at it, and stop it if it is stuck', commands: [stop(ferret)] },
+            { label: 'Leave it running', commands: [] },
+          ],
+    };
   const silence =
     'It showed no output, token or command progress after a nudge, and none for five minutes after an interrupt (Escape) that told it to resume or retry its last step.';
   if (cause.unconfirmed === true)

@@ -1,3 +1,4 @@
+import { LoopEpisodeSchema } from './loop-state.ts';
 import { LadderNudgeSchema, LadderRetrySchema, LadderRestartCountsSchema } from './ladder-state.ts';
 /**
  * Warden's wire schemas, copied from today's `protocol/src/lib/warden.ts` and `config-files.ts` (warden section) with the
@@ -719,6 +720,7 @@ export const WardenStateFileSchema = z.looseObject({
   ladderNudges: z.record(z.string(), LadderNudgeSchema).optional(),
   ladderRetries: z.record(z.string(), LadderRetrySchema).optional(),
   ladderRestarts: LadderRestartCountsSchema.optional(),
+  looping: z.record(z.string(), LoopEpisodeSchema).optional(),
 });
 /**
  * `state/warden/episode-key.json` (`0600`): the random secret the command prompts' episodes are keyed with (HMAC-SHA256), so

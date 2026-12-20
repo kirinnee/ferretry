@@ -86,7 +86,7 @@ export class WardenStuckLadder {
       if (!config.enabled || this.paused(id, state)) continue;
       if (event.kind === 'interrupt') {
         if (!config.mayActAlone.nudge) continue;
-        const done = await this.interrupt(state, id, write);
+        const done = await this.interrupt(state, id, write, event.cause);
         state = done.state;
         if (done.act !== undefined) acts.push(done.act);
         continue;
@@ -103,8 +103,8 @@ export class WardenStuckLadder {
     return waitLeftMs(state.ladderRetries?.[id], this.ports.nowMs()) > 0;
   }
 
-  nudge(id: string, state: WardenRuntimeState, write: Write, message?: string) {
-    return runLadderNudge(this.ports, id, state, write, message);
+  nudge(id: string, state: WardenRuntimeState, write: Write, message?: string, cause?: 'loop') {
+    return runLadderNudge(this.ports, id, state, write, message, cause);
   }
 
   private act(
@@ -166,6 +166,10 @@ export class WardenStuckLadder {
     let next = state;
     for (const [id, record] of Object.entries(state.interrupted ?? {})) {
       let current = record;
+      if (current.cause === 'loop' && current.phase === 'intended' && current.told !== true) {
+        next = await this.tell(next, id, current, 'unconfirmed', write);
+        continue;
+      }
       if (current.phase === 'stop-requested') {
         const ended = await this.ports.ended(id).catch((): 'unknown' => 'unknown');
         if (ended === 'unknown') continue;
@@ -191,13 +195,23 @@ export class WardenStuckLadder {
     state: WardenRuntimeState,
     id: string,
     write: Write,
+    cause?: 'loop',
   ): Promise<{ state: WardenRuntimeState; act?: WardenAction }> {
     const before = state.interrupted?.[id];
     if (before !== undefined && before.phase !== 'intended') return { state };
     if (before?.told === true) return { state };
     // An existing intent already spent the one resume budget, even if the daemon never confirmed its result.
     if (before !== undefined) return { state: await this.tell(state, id, before, 'unconfirmed', write) };
-    const early = await this.guard(id, 'interrupt');
+    const proof: InterruptEpisode | undefined =
+      cause === 'loop'
+        ? {
+            at: isoFromMs(this.ports.nowMs()),
+            launch: state.ladderNudges?.[id]?.launch,
+            phase: 'intended' as const,
+            cause,
+          }
+        : undefined;
+    const early = await this.guard(id, 'interrupt', proof);
     if (early !== undefined) return this.refused(state, id, 'interrupt', `Not interrupted: ${early}.`, write);
     const launch = await this.ports.launch(id).catch(() => undefined);
     if (launch === undefined)
@@ -207,6 +221,7 @@ export class WardenStuckLadder {
       launch,
       phase: 'intended',
       attempts: RESUME_BUDGET,
+      ...(cause === undefined ? {} : { cause, episode: state.looping?.[id]?.at ?? isoFromMs(this.ports.nowMs()) }),
     };
     const recorded = await this.put(state, id, intent, write);
     // The write took time: the ferret is read again, live, right before the key.
@@ -233,9 +248,17 @@ export class WardenStuckLadder {
     const confirmed: InterruptEpisode = { ...intent, phase: 'pressed', pressedAt: isoFromMs(this.ports.nowMs()) };
     const state2 = await this.put(recorded, id, confirmed, write);
     const gated = await this.guard(id, 'message', confirmed);
-    const typed = gated !== undefined ? gated : await this.words(id);
+    const receipt =
+      gated !== undefined
+        ? { why: gated }
+        : await this.words(id, cause === 'loop' ? state.looping?.[id]?.message : undefined);
+    const typed = receipt.why;
     // The receipt (or its absence) is durable: only delivered words start the quiet minutes, and the others are told, never stopped for.
-    const messaged: InterruptEpisode = { ...confirmed, messaged: typed === undefined ? 'delivered' : 'undelivered' };
+    const messaged: InterruptEpisode = {
+      ...confirmed,
+      messaged: typed === undefined ? 'delivered' : 'undelivered',
+      ...(cause === 'loop' && receipt.sendId !== undefined ? { messageSendId: receipt.sendId } : {}),
+    };
     const state3 = await this.put(state2, id, messaged, write);
     this.ports.journal.record('fleet.warden_interrupted', { sessionId: id });
     return {
@@ -244,20 +267,23 @@ export class WardenStuckLadder {
         id,
         'interrupt',
         'done',
-        `Interrupted: no answer to the nudge${typed === undefined ? '' : `; its message was not typed (${typed})`}.`,
+        `Interrupted: ${cause === 'loop' ? 'the same command kept returning the same error after the nudge' : 'no answer to the nudge'}${typed === undefined ? '' : `; its message was not typed (${typed})`}.`,
       ),
     };
   }
 
   /** Types the resume words; answers why they were not DELIVERED (a failure, or Mailbox only queued them), or nothing. */
-  private async words(id: string): Promise<string | undefined> {
+  private async words(id: string, message = INTERRUPT_MESSAGE): Promise<{ why?: string; sendId?: string }> {
     const send = this.ports.remedies.nudgeReceipt;
-    if (send === undefined) return 'delivery of the words cannot be confirmed';
+    if (send === undefined) return { why: 'delivery of the words cannot be confirmed' };
     try {
-      const receipt = await send.call(this.ports.remedies, id, INTERRUPT_MESSAGE);
-      return receipt.delivered ? undefined : 'Mailbox has not confirmed they were delivered';
+      const receipt = await send.call(this.ports.remedies, id, message);
+      return {
+        ...(receipt.delivered ? {} : { why: 'Mailbox has not confirmed they were delivered' }),
+        ...(receipt.sendId === undefined ? {} : { sendId: receipt.sendId }),
+      };
     } catch (error) {
-      return reasonOf(error);
+      return { why: reasonOf(error) };
     }
   }
 
@@ -373,6 +399,7 @@ export class WardenStuckLadder {
         causeKey: `unanswered:${record.episode ?? record.at}`,
         cause: {
           kind: 'unanswered',
+          ...(record.cause === 'loop' ? { loop: true as const } : {}),
           stopped: why === 'stopped',
           ...(why === 'unconfirmed' ? { unconfirmed: true as const } : {}),
           ...(why === 'words' ? { wordsUndelivered: true as const } : {}),

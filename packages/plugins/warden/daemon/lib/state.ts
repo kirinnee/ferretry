@@ -1,3 +1,4 @@
+import { LoopEpisodeSchema, type LoopEpisode } from '../../contract/loop-state.ts';
 /**
  * The warden's durable runtime state — everything one sweep must remember for
  * the next one.
@@ -82,6 +83,7 @@ const InterruptEpisodeSchema = z.object({
   /** Stable episode identity, kept while its own restart changes the launch. */
   episode: Instant.optional(),
   restartAt: Instant.optional(),
+  cause: z.literal('loop').optional(),
   pressedAt: Instant.optional(),
   /**
    * What became of the resume words typed after the key: `delivered` only when Mailbox's receipt says they reached the ferret. The
@@ -89,6 +91,7 @@ const InterruptEpisodeSchema = z.object({
    * before it was written) is `undelivered` or nothing, and such an episode is told to the lead and NEVER stopped.
    */
   messaged: z.enum(['delivered', 'undelivered']).optional(),
+  messageSendId: z.string().min(1).optional(),
   /** Interrupt attempts made; a second unconfirmed one is told to the lead, never a third. */
   attempts: z.number().int().nonnegative().optional(),
   /** Stops asked for that did not land. */
@@ -412,6 +415,7 @@ export interface WardenRuntimeState {
   readonly ladderNudges?: Readonly<Record<string, LadderNudge>>;
   readonly ladderRetries?: Readonly<Record<string, Tries>>;
   readonly ladderRestarts?: Readonly<Record<string, readonly string[]>>;
+  readonly looping?: Readonly<Record<string, LoopEpisode>>;
   /** How many times each ferret was launched, as this Warden heard it: an episode belongs to ONE launch (`launch` in the record). */
   readonly launches?: Readonly<Record<string, number>>;
   /** The stuck flags (`session|kind`) the last sweep saw: one must stand on two sweeps before the owner is told (`second-look.ts`). */
@@ -551,6 +555,7 @@ const RuntimeStateSchema = z.object({
   ladderNudges: z.record(z.string(), LadderNudgeSchema).optional(),
   ladderRetries: z.record(z.string(), LadderRetrySchema).optional(),
   ladderRestarts: LadderRestartCountsSchema.optional(),
+  looping: z.record(z.string(), LoopEpisodeSchema).optional(),
   launches: z.record(z.string(), z.number().int().nonnegative()).optional(),
   susSeen: z.array(z.string()).optional(),
   triageDay: TriageDaySchema.optional(),

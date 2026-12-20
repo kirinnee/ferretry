@@ -6,6 +6,7 @@ export const LadderNudgeSchema = z.object({
   launch: z.string().min(1),
   tries: z.number().int().positive(),
   phase: z.enum(['intended', 'sent', 'failed']),
+  cause: z.literal('loop').optional(),
   sendId: z.string().min(1),
   delivered: z.boolean().optional(),
   told: z.boolean().optional(),

@@ -122,6 +122,7 @@ export interface InterruptWatch {
 export interface LadderEvent {
   readonly sessionId: string;
   readonly kind: 'interrupt' | 'unanswered' | 'answered';
+  readonly cause?: 'loop';
 }
 
 /** Whether an event is the ladder's rather than the reflex's. */

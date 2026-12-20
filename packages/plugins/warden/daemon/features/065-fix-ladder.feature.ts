@@ -1,3 +1,4 @@
+import { readToolLoop } from '../adapters/loop-transcript.ts';
 import type { FerretId } from '@ferretry/core-ferrets/contract';
 import { livenessTargets } from '../fleet.ts';
 import { WardenStuckLadder, type StuckLadderPorts } from '../lib/stuck-ladder.ts';
@@ -9,7 +10,19 @@ import type { WardenFeature } from './types.ts';
 /** One gate, the existing teller and the existing conditional stop. */
 export default {
   id: 'fix-ladder-budgets',
-  register: ({ kernel, ferrets, nowMs, remedies, fleetNow, ladderHeld, boundedHold, stopIf, currentConfig, late }) => {
+  register: ({
+    kernel,
+    ferrets,
+    nowMs,
+    remedies,
+    fleetNow,
+    ladderHeld,
+    boundedHold,
+    stopIf,
+    currentConfig,
+    conversation,
+    late,
+  }) => {
     const launchKey = async (id: string): Promise<string> =>
       `L${parseWardenRuntimeState(await late.stuckPorts.state.read()).launches?.[id] ?? 0}`;
     const gate: StuckLadderPorts['gate'] = async (id, act, episode) => {
@@ -42,9 +55,35 @@ export default {
           launchedSince: (ferret, ms) => late.liveness.launchedSince(ferret, ms),
           compacting: ferret => late.liveness.isCompacting(ferret),
           fresh: async ferret => {
-            const target = livenessTargets(await fleetNow()).find(candidate => candidate.id === ferret);
+            const fleet = await fleetNow();
+            const target = livenessTargets(fleet).find(candidate => candidate.id === ferret);
             if (target === undefined) return 'it is not in the fleet';
-            return late.liveness.freshLife(target, await late.takeSample(target));
+            const sample = await late.takeSample(target);
+            if (episode?.cause === 'loop' && act !== 'message') {
+              if (late.liveness.inGrace(ferret)) return 'it is inside its start grace';
+              if (sample.paneHash === undefined || sample.model === undefined)
+                return 'its screen or transcript could not be read';
+              if (sample.subprocessAlive === true) return 'a command is running under it';
+              const context = parseWardenRuntimeState(await late.stuckPorts.state.read()).looping?.[ferret];
+              if (context === undefined) return 'its loop checkpoint could not be read';
+              const since = Date.parse(fleet.find(session => session.config.id === ferret)?.state.turnStateAt ?? '');
+              if (
+                target.turn !== context.turn ||
+                fleet.find(session => session.config.id === ferret)?.state.turnStateAt !== context.turnStartedAt
+              )
+                return 'its turn changed';
+              const reading = await readToolLoop(conversation, ferret, since, nowMs(), undefined, {
+                call: context.call,
+                error: context.error,
+                sinceMs: Date.parse(context.at),
+              });
+              return reading.kind === 'loop' &&
+                reading.latest?.call === context.call &&
+                reading.latest.error === context.error
+                ? undefined
+                : 'the same loop could not be proved now';
+            }
+            return late.liveness.freshLife(target, sample);
           },
           nowMs,
         },

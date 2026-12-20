@@ -32,7 +32,12 @@ export async function settleNudges(
       .lead({
         sessionId: id,
         causeKey: `nudge:${row.launch}:${row.at}`,
-        cause: { kind: 'unanswered', stopped: false, wordsUndelivered: true },
+        cause: {
+          kind: 'unanswered',
+          stopped: false,
+          wordsUndelivered: true,
+          ...(row.cause === 'loop' ? { loop: true as const } : {}),
+        },
       })
       .catch(() => 'unsent' as const);
     if (told !== 'unsent') next = await put(next, id, { ...row, told: true }, write);
@@ -46,6 +51,7 @@ export async function runLadderNudge(
   start: WardenRuntimeState,
   write: Write,
   message = REFLEX_NUDGE_MESSAGE,
+  cause?: 'loop',
 ): Promise<NudgePass> {
   const now = ports.nowMs(),
     at = new Date(now).toISOString();
@@ -58,7 +64,9 @@ export async function runLadderNudge(
     return { state: start, receipt: { delivered: same.delivered === true, sendId: same.sendId } };
   if (same?.told || (same?.tries ?? 0) >= NUDGE_BUDGET) return { state: await settleNudges(ports, start, write) };
   if (waitLeftMs(start.ladderRetries?.[id], now) > 0) return { state: start, receipt: { delivered: false } };
-  const early = await ports.gate(id, 'nudge').catch(() => 'the final check could not be made');
+  const early = await ports
+    .gate(id, 'nudge', cause === undefined ? undefined : { at, launch, phase: 'intended', cause })
+    .catch(() => 'the final check could not be made');
   if (early !== undefined) {
     const state = {
       ...start,
@@ -72,6 +80,7 @@ export async function runLadderNudge(
     launch,
     tries: (same?.tries ?? 0) + 1,
     phase: 'intended',
+    ...(cause === undefined ? {} : { cause }),
     sendId: same?.sendId ?? `warden-nudge:${id}:${launch}:${at}`,
   };
   const intended = {
@@ -80,7 +89,7 @@ export async function runLadderNudge(
   };
   let state = await put(intended, id, row, write);
   const late = await ports
-    .gate(id, 'nudge', { at: row.at, launch, phase: 'intended' })
+    .gate(id, 'nudge', { at: row.at, launch, phase: 'intended', ...(cause === undefined ? {} : { cause }) })
     .catch(() => 'the final check could not be made');
   if (late !== undefined) return { state, receipt: { delivered: false } };
   const base = { at, sessionId: id, action: 'nudge' as const, by: 'warden' as const, actor: 'auto' as const };
@@ -92,7 +101,14 @@ export async function runLadderNudge(
     return {
       state,
       receipt: { ...receipt, sendId: row.sendId },
-      act: { ...base, outcome: 'done', detail: 'Nudged within the episode budget.' },
+      act: {
+        ...base,
+        outcome: 'done',
+        detail:
+          cause === 'loop'
+            ? 'Nudged: five consecutive identical calls returned the same error.'
+            : 'Nudged within the episode budget.',
+      },
     };
   } catch (error) {
     // The call may have typed before it failed. Its next attempt keeps the id; Conversation owns deduplication.
