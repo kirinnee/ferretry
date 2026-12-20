@@ -8,8 +8,9 @@ const CommandRefusalViewSchema = z.strictObject({
   ferret: z.string().min(1),
   command: z.string(),
   at: z.number().finite(),
-  state: z.enum(['refused', 'allowed', 'used', 'expired']),
+  state: z.enum(['refused', 'masked', 'allowed', 'used', 'pressed', 'expired']),
   until: z.number().finite().optional(),
+  told: z.boolean().optional(),
 });
 export const CommandRefusalsViewSchema = z.array(CommandRefusalViewSchema);
 export type CommandRefusalView = z.infer<typeof CommandRefusalViewSchema>;

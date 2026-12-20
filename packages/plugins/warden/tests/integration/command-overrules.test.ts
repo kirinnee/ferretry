@@ -26,7 +26,7 @@ function fixture() {
     },
   };
   const ferrets = { handle: async () => 'launch-1' as RunnerHandle };
-  const service = commandOverrules(kernel, ferrets, conversation);
+  const service = commandOverrules(kernel, () => performance.now(), ferrets, conversation);
   return {
     ...f,
     kernel,
@@ -40,30 +40,39 @@ function fixture() {
 
 test('masked receipts survive a daemon reload; exact digests match and the ordinary mailbox receives one stable send id', async () => {
   const f = fixture();
-  const id = (await f.service.remember('ferret-1', 'launch-1', 'git push PRIVATE'))!;
+  const hidden = (await f.service.remember('ferret-1', 'launch-1', 'git push PRIVATE'))!;
+  expect(JSON.stringify(await f.members.read())).not.toContain('PRIVATE');
+  await expect(f.service.allow(hidden)).rejects.toThrow('gone');
+  const id = (await f.service.remember('ferret-1', 'launch-1', 'git push origin'))!;
   expect(id).toMatch(/^[a-f0-9-]{36}$/u);
   const raw = await f.members.read();
-  expect(JSON.stringify(raw)).not.toContain('PRIVATE');
   expect(JSON.parse(raw[id]![0]!).digest).toMatch(/^[a-f0-9]{64}$/u);
-  const restarted = commandOverrules(f.kernel, f.ferrets, f.conversation);
-  expect((await restarted.list())[0]?.command).toBe('git push [masked]');
+  const restarted = commandOverrules(f.kernel, () => performance.now(), f.ferrets, f.conversation);
+  expect((await restarted.list()).map(row => [row.command, row.state])).toEqual([
+    ['git push [masked]', 'masked'],
+    ['git push origin', 'refused'],
+  ]);
   await restarted.allow(id);
   expect(f.sent).toEqual([
     {
       ferret: 'ferret-1',
       caller: { kind: 'warden' },
       request: {
-        message: expect.stringContaining('git push [masked]'),
+        message: expect.stringContaining('git push origin'),
         sendId: `warden-overrule-${id}`,
         label: 'action',
       },
     },
   ]);
-  expect(await restarted.matching('ferret-1', 'launch-1', 'git push PRIVATE')).toBe(id);
-  expect(await restarted.matching('ferret-1', 'launch-1', 'git  push PRIVATE')).toBeUndefined();
-  expect(await restarted.take(id, 'ferret-1', 'launch-1', 'git push PRIVATE')).toBe(true);
+  expect(await restarted.matching('ferret-1', 'launch-1', 'git push origin')).toBe(id);
+  expect(await restarted.matching('ferret-1', 'launch-1', 'git  push origin')).toBeUndefined();
+  expect(await restarted.take(id, 'ferret-1', 'launch-1', 'git push origin')).toBe(true);
   expect(
-    await commandOverrules(f.kernel, f.ferrets, f.conversation).matching('ferret-1', 'launch-1', 'git push PRIVATE'),
+    await commandOverrules(f.kernel, () => performance.now(), f.ferrets, f.conversation).matching(
+      'ferret-1',
+      'launch-1',
+      'git push origin',
+    ),
   ).toBeUndefined();
 });
 
@@ -77,10 +86,10 @@ for (const value of [['one', 'two'], ['invalid JSON'], ['{}']]) {
 
 test('a refused ordinary mailbox note leaves the single saved permission, and a retry uses the same receipt', async () => {
   const f = fixture();
-  const id = (await f.service.remember('ferret-1', 'launch-1', 'git push PRIVATE'))!;
+  const id = (await f.service.remember('ferret-1', 'launch-1', 'git push origin'))!;
   f.conversation.send = async () => ({ ok: false, error: { code: 'held', message: 'held' } });
-  await expect(f.service.allow(id)).rejects.toThrow('retry note could not be queued');
-  expect((await f.service.list())[0]?.state).toBe('allowed');
+  expect(await f.service.allow(id)).toEqual({ told: false });
+  expect((await f.service.list())[0]).toMatchObject({ state: 'allowed', told: false });
   f.conversation.send = async (ferret, caller, request) => {
     f.sent.push({ caller, request });
     return { ok: true, value: { ferret, disposition: 'queued' } };
@@ -101,7 +110,7 @@ const owner = { kind: 'authenticated', tokenClass: 'admin' } as const;
 
 test('the owner route accepts only the immutable refusal id and reads no command or launch from its request', async () => {
   const f = fixture();
-  const id = (await f.service.remember('ferret-1', 'launch-1', 'git push PRIVATE'))!;
+  const id = (await f.service.remember('ferret-1', 'launch-1', 'git push origin'))!;
   const routes = commandOverruleRoutes(f.service);
   const post = routes['POST /v1/warden/command-overrule']!;
   for (const injected of [
@@ -113,10 +122,9 @@ test('the owner route accepts only the immutable refusal id and reads no command
     await expect(post(call(owner, injected))).rejects.toMatchObject({ status: 400 });
   expect(f.sent).toEqual([]);
   const response = await post(call(owner, { refusal: id }));
-  expect(JSON.parse(response.body)).toEqual({ refusal: id, state: 'allowed' });
+  expect(JSON.parse(response.body)).toEqual({ refusal: id, state: 'allowed', told: true });
   const listed = await routes['GET /v1/warden/command-refusals']!(call(owner));
-  expect(JSON.parse(listed.body)[0]).toMatchObject({ id, command: 'git push [masked]', state: 'allowed' });
-  expect(listed.body).not.toContain('PRIVATE');
+  expect(JSON.parse(listed.body)[0]).toMatchObject({ id, command: 'git push origin', state: 'allowed', told: true });
   expect(listed.body).not.toContain('digest');
   expect(listed.body).not.toContain('launch');
   await expect(post(call(owner, { refusal: crypto.randomUUID() }))).rejects.toMatchObject({
@@ -156,4 +164,13 @@ test('the write uses the house person-only warden.configure step-up and an ids-o
     audit: { record: 'warden.command-overruled' },
     noStore: true,
   });
+});
+
+test('the owner route tells the truth when the ferret could not be told, and keeps the grant', async () => {
+  const f = fixture();
+  const id = (await f.service.remember('ferret-1', 'launch-1', 'git push origin'))!;
+  f.conversation.send = async () => ({ ok: false, error: { code: 'held', message: 'held' } });
+  const post = commandOverruleRoutes(f.service)['POST /v1/warden/command-overrule']!;
+  const body = JSON.parse((await post(call(owner, { refusal: id }))).body);
+  expect(body).toMatchObject({ state: 'allowed', told: false, message: expect.stringContaining('could not be told') });
 });

@@ -28,6 +28,8 @@ import type {
 export interface WardenHost {
   /** Routes the features add while they register (`contributeRoutes`); the daemon index serves them beside its own. */
   readonly routes?: Record<string, RouteHandler>;
+  /** Called by the daemon index when a launch is announced for a ferret (`ferret.changed`); a feature adds its own. */
+  readonly launchListeners?: ((ferret: string) => void)[];
   readonly kernel: KernelPorts;
   readonly ferrets: FerretsApi;
   readonly conversation: ConversationApi;

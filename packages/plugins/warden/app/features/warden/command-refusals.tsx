@@ -52,7 +52,7 @@ export function CommandRefusals({
         {(rows ?? []).map(row => (
           <li key={row.id} className="flex min-w-0 flex-wrap items-center gap-sm py-sm">
             <span className="text-meta text-muted">{row.ferret}</span>
-            <code className="min-w-0 flex-1 break-all text-meta">{row.command}</code>
+            <code className="min-w-0 flex-1 whitespace-pre-wrap break-all text-meta">{row.command}</code>
             {row.state === 'refused' ? (
               <button
                 type="button"
@@ -62,15 +62,31 @@ export function CommandRefusals({
               >
                 Allow once
               </button>
+            ) : row.state === 'allowed' && row.told === false ? (
+              <span className="flex items-center gap-sm">
+                <span className="text-meta text-muted">Allowed · the ferret could not be told yet</span>
+                <button
+                  type="button"
+                  className="kt-btn kt-btn--sm"
+                  disabled={pending !== undefined || state.status !== 'ready'}
+                  onClick={() => void allow(row.id)}
+                >
+                  Tell the ferret again
+                </button>
+              </span>
             ) : (
               <span className="text-meta text-muted">
-                {row.state === 'allowed'
-                  ? 'Allowed once · 15 minutes'
-                  : row.state === 'used'
-                    ? 'Used'
-                    : row.until === undefined
-                      ? 'Expired'
-                      : 'Expired unused'}
+                {row.state === 'masked'
+                  ? 'Hidden text: it cannot be allowed'
+                  : row.state === 'allowed'
+                    ? 'Allowed once · 15 minutes'
+                    : row.state === 'used'
+                      ? 'Allowance spent'
+                      : row.state === 'pressed'
+                        ? 'Yes pressed'
+                        : row.until === undefined
+                          ? 'Expired'
+                          : 'Expired unused'}
               </span>
             )}
           </li>

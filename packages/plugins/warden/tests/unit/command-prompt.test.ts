@@ -62,8 +62,10 @@ function paneOf(
     '',
     ` ${QUESTION}${options.countdown === undefined ? '' : ` (auto-refuse in ${options.countdown})`}`,
     row(1, 'Yes'),
-    row(2, 'Yes, and don’t ask again for this command'),
-    row(3, 'No'),
+    // The rows Claude 2.1.281 draws (tests/fixtures/permission-prompts/claude-2.1.281-bash.txt).
+    row(2, `Yes, and don’t ask again for: ${command}`),
+    row(3, 'Yes, and switch to auto mode · auto mode handles these prompts for you'),
+    row(4, 'No'),
     '',
     ' Esc to cancel · Tab to amend',
   ].join('\n');
@@ -111,6 +113,8 @@ interface Setup {
   command: string | undefined;
   /** What the pane shows when it is not what the record says (the record is a cached observation that can lag). */
   paneCommand?: string;
+  /** The whole pane, when a test draws another layout than the default. */
+  layout?: (command: string) => string;
   tool: string;
   /** Where the command came from; the stub is the transcript source the next slice wires. */
   provenance?: CommandProvenance;
@@ -165,6 +169,8 @@ function stand(over: Partial<Setup> = {}, extra: Partial<ConstructorParameters<t
   const currentFrame = (): ClearFrame | undefined => {
     if (setup.frameUnreadable || (setup.afterKeyUnreadable === true && pressed.length > 0)) return undefined;
     if (setup.gone) return IDLE;
+    if (setup.layout !== undefined)
+      return { visible: setup.layout(setup.paneCommand ?? setup.command ?? ''), blocking: 'permission' };
     if (setup.codex === true)
       return { visible: codexPaneOf(setup.paneCommand ?? setup.command ?? '', setup.detail), blocking: 'permission' };
     return shown(setup.paneCommand ?? setup.command ?? '', {
@@ -1766,6 +1772,7 @@ describe('owner command permission bound to one live prompt', () => {
       { command: 'rm -rf build', launch: 'launch-1', ...over },
       {
         overrule: {
+          pressed: async () => undefined,
           matching: async () => 'receipt-1',
           take: async id => {
             taken.push(id);
@@ -1797,6 +1804,7 @@ describe('owner command permission bound to one live prompt', () => {
       { command: 'rm -rf build', launch: 'launch-1' },
       {
         overrule: {
+          pressed: async () => undefined,
           matching: async () => (grant ? 'receipt-1' : undefined),
           take: async () => true,
           remember: async () => {},
@@ -1889,10 +1897,94 @@ describe('owner command permission bound to one live prompt', () => {
   it('does not press when the durable permission has already been spent', async () => {
     const run = allowed(
       {},
-      { overrule: { matching: async () => 'receipt-1', take: async () => false, remember: async () => {} } },
+      {
+        overrule: {
+          pressed: async () => undefined,
+          matching: async () => 'receipt-1',
+          take: async () => false,
+          remember: async () => {},
+        },
+      },
     );
     await run.prompts.handle([watched()]);
     should(run.pressed).eql([]);
+  });
+
+  it('re-checks the hold after the durable spend, right before the key, and presses nothing when a person took the pane', async () => {
+    let held = false;
+    const run = allowed(
+      {},
+      {
+        screenState: async () => (held ? 'held' : 'idle'),
+        overrule: {
+          pressed: async () => undefined,
+          matching: async () => 'receipt-1',
+          take: async () => {
+            held = true;
+            return true;
+          },
+          remember: async () => {},
+        },
+      },
+    );
+    await run.prompts.handle([watched()]);
+    should(run.pressed).eql([]);
+  });
+
+  it('says the allowance was pressed only after the Yes was typed', async () => {
+    const order: string[] = [];
+    const run = allowed(
+      {},
+      {
+        overrule: {
+          pressed: async id => {
+            order.push(`pressed:${id}`);
+          },
+          matching: async () => 'receipt-1',
+          take: async () => {
+            order.push('take');
+            return true;
+          },
+          remember: async () => {},
+        },
+      },
+    );
+    await run.prompts.handle([watched()]);
+    should(order).eql(['take', 'pressed:receipt-1']);
+    should(run.pressed).eql(['Enter']);
+  });
+
+  it('offers Allow once on the recorded 2.1.220 layout and on none that was not recorded', async () => {
+    const offered = async (visible: (command: string) => string): Promise<number> => {
+      const rows: CommandPromptRead[] = [];
+      const run = stand(
+        { command: 'rm -rf build', launch: 'launch-1', layout: visible },
+        {
+          overrule: {
+            pressed: async () => undefined,
+            matching: async () => undefined,
+            take: async () => false,
+            remember: async (_id, read) => {
+              rows.push(read);
+            },
+          },
+        },
+      );
+      await run.prompts.handle([watched()]);
+      return rows.length;
+    };
+    const recorded220 = (command: string): string =>
+      paneOf(command)
+        .split('\n')
+        .filter(line => !/switch to auto mode/u.test(line))
+        .map(line => line.replace(/^( ❯|  ) 4\. No$/u, '$1 3. No'))
+        .map(line =>
+          line === ' Esc to cancel · Tab to amend' ? ' Esc to cancel · Tab to amend · ctrl+e to explain' : line,
+        )
+        .join('\n');
+    should(await offered(recorded220)).equal(1);
+    should(await offered(command => paneOf(command))).equal(1);
+    should(await offered(command => paneOf(command).replace('3. Yes, and switch', '3. Yes, and also switch'))).equal(0);
   });
 
   it('checks the frame after spending and leaves a changed pane untouched', async () => {
@@ -1901,6 +1993,7 @@ describe('owner command permission bound to one live prompt', () => {
       {},
       {
         overrule: {
+          pressed: async () => undefined,
           matching: async () => 'receipt-1',
           take: async () => {
             run.setup.paneCommand = 'rm -rf other';
@@ -1920,6 +2013,7 @@ describe('owner command permission bound to one live prompt', () => {
       { command: 'rm -rf build', launch: 'launch-1' },
       {
         overrule: {
+          pressed: async () => undefined,
           matching: async () => undefined,
           take: async () => false,
           remember: async (_id, read) => {
@@ -1938,6 +2032,7 @@ describe('owner command permission bound to one live prompt', () => {
       { command: 'rm -rf private-path', launch: 'launch-1' },
       {
         overrule: {
+          pressed: async () => undefined,
           matching: async () => {
             throw new Error('private-path');
           },

@@ -13,14 +13,17 @@ const ROW = z.strictObject({
   digest: z.string().regex(/^[a-f0-9]{64}$/u),
   masked: z.string(),
   at: z.number().finite(),
-  state: z.enum(['refused', 'allowed', 'used', 'expired']),
+  state: z.enum(['refused', 'masked', 'allowed', 'used', 'pressed', 'expired']),
   allowedAt: z.number().finite().optional(),
   until: z.number().finite().optional(),
+  boot: z.string().min(1).optional(),
+  told: z.boolean().optional(),
 });
 
 /** The shared state writer preserves every other feature's members; no raw command is ever handed to it. */
 export function commandOverrules(
   kernel: Pick<KernelPorts, 'state' | 'clock' | 'redaction'>,
+  monotonicMs: () => number,
   ferrets: Pick<FerretsApi, 'handle'>,
   conversation: Pick<ConversationApi, 'send'>,
 ): CommandOverrules {
@@ -43,6 +46,7 @@ export function commandOverrules(
         await members.write(Object.fromEntries(Object.entries(rows).map(([id, row]) => [id, [JSON.stringify(row)]]))),
     },
     nowMs: () => kernel.clock.nowMs(),
+    monotonicMs,
     id: randomUUID,
     launch: async id => await ferrets.handle(id as FerretId),
     digest: async command => createHash('sha256').update(command, 'utf8').digest('hex'),

@@ -31,7 +31,7 @@ test('Activity keeps the masked refusal and Allow once together, sends only its 
   const view = await mount(<CommandRefusals connection={connection} createClient={factory} />);
   try {
     expect(view.container.textContent).toContain('git push [masked]');
-    expect(view.container.textContent).toContain('Used');
+    expect(view.container.textContent).toContain('Allowance spent');
     expect(view.container.textContent).toContain('Expired unused');
     await interact(() => must(view.container.querySelector<HTMLButtonElement>('button'), 'Allow once').click());
     expect(calls).toEqual([refused.id]);
@@ -78,6 +78,30 @@ test('an unreadable refusal list shows a read failure and offers no act', async 
   try {
     expect(view.container.textContent).toContain('could not be refreshed');
     expect(view.container.querySelector('button')).toBeNull();
+  } finally {
+    await view.unmount();
+  }
+});
+
+test('hidden text offers no act, a pressed Yes is told apart from a spent allowance, a failed note offers a retry, and whitespace is kept', async () => {
+  const told = { ...row('allowed'), told: false, command: 'echo  a\n b' };
+  const calls: string[] = [];
+  const factory = (async () => ({
+    commandRefusals: async () => [row('masked'), row('pressed'), told],
+    overruleCommand: async (id: string) => {
+      calls.push(id);
+    },
+  })) as unknown as WardenClientFactory;
+  const view = await mount(<CommandRefusals connection={connection} createClient={factory} />);
+  try {
+    const text = view.container.textContent ?? '';
+    expect(text).toContain('Hidden text: it cannot be allowed');
+    expect(text).toContain('Yes pressed');
+    expect(text).toContain('could not be told yet');
+    expect(view.container.querySelectorAll('button')).toHaveLength(1);
+    expect(view.container.querySelector('code.whitespace-pre-wrap')).not.toBeNull();
+    await interact(() => must(view.container.querySelector<HTMLButtonElement>('button'), 'Tell again').click());
+    expect(calls).toEqual([told.id]);
   } finally {
     await view.unmount();
   }

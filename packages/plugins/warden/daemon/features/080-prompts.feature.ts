@@ -19,7 +19,7 @@ import { commandOverrules } from '../adapters/command-overrules.ts';
 import { contributeRoutes } from '../lib/feature-routes.ts';
 import { commandOverruleRoutes } from '../adapters/command-overrule-routes.ts';
 import { ownPaneViewers, sideTerminalViewers } from '../lib/terminal-holds.ts';
-import { type WardenContext, type WardenBindings, WARDEN_DIALOG_TICK_SECONDS } from './shared.ts';
+import { type WardenContext, type WardenBindings, WARDEN_DIALOG_TICK_SECONDS, stopwatch } from './shared.ts';
 import type { WardenFeature } from './types.ts';
 import type { WardenApi } from '../subsystem-types.ts';
 
@@ -79,7 +79,14 @@ function register({
     record: (type, data) => kernel.log.info(type, data),
   });
   const decisions = host.decisions;
-  const overrules = commandOverrules(kernel, ferrets, conversation);
+  const overrules = commandOverrules(
+    kernel,
+    () => (host.monotonicMs ?? stopwatch.monotonicMs)(),
+    ferrets,
+    conversation,
+  );
+  // A launch announced for a ferret ends every open refusal and grant of it: a launch handle can repeat across launches.
+  host.launchListeners?.push(ferret => void overrules.dropFerret(ferret).catch(() => undefined));
   const fingerprint = episodeFingerprint(kernel.state);
   const trashHints = new FyRmHints({
     folder: fyRmFolder(ferrets),
@@ -100,6 +107,7 @@ function register({
         if (read.launch !== undefined && read.command !== undefined)
           await overrules.remember(id, read.launch, read.command);
       },
+      pressed: async id => await overrules.pressed(id),
     },
     ...ferretCommandPrompt(ferrets, conversation),
     screenState: screenStateOf,
