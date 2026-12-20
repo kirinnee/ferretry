@@ -38,6 +38,7 @@ export {
   type RegistryProvenance,
   type RegistrySignedProvenance,
   type RegistryPublicProvenance,
+  type RegistryLinkProvenance,
 } from './registry-provenance.ts';
 export { RegistryInstallPreviewIdSchema, RegistryInstallIdSchema, type RegistryInstallId } from '../wire.ts';
 
@@ -137,6 +138,11 @@ export const RegistryInstallEditedSchema = z.strictObject({
 export type RegistryInstallEdited = z.infer<typeof RegistryInstallEditedSchema>;
 
 /** The review: what B verified, and everything the item brings. */
+export const RegistryMcpUseSchema = z.strictObject({
+  everywhere: z.boolean(),
+  profiles: z.array(z.string().min(1).max(128)).max(1000),
+});
+export type RegistryMcpUse = z.infer<typeof RegistryMcpUseSchema>;
 export const RegistryInstallPreviewSchema = z.strictObject({
   previewId: RegistryInstallPreviewIdSchema,
   expiresAt: InstantSchema,
@@ -158,6 +164,8 @@ export const RegistryInstallPreviewSchema = z.strictObject({
     .optional(),
   /** When it replaces: what changed, from the copy on THIS machine (as installed, local edits included) to this item. */
   changes: RegistryChangesSchema.optional(),
+  /** A public/download MCP replacement keeps these existing choices; a changed choice invalidates Confirm. */
+  mcpUse: RegistryMcpUseSchema.optional(),
   /** `replaceEdited` was asked for: what this machine's edits are that the install will overwrite. */
   edited: RegistryInstallEditedSchema.optional(),
 });

@@ -74,6 +74,23 @@ const refusal = (promise: Promise<unknown>) =>
   );
 
 describe('what the installer lists of Runtimes', () => {
+  test('reports every enabled destination, refuses unknown use, and binds a replacement to the reviewed destinations', async () => {
+    const w = world({ profileLayers: ['mcp/acme'] });
+    w.items.set('acme', { everywhere: true } as McpItem);
+    expect(await w.runtime.mcpUse?.('acme')).toEqual({ everywhere: true, profiles: ['default'] });
+    expect(await w.runtime.mcpUse?.('missing')).toEqual({ everywhere: false, profiles: [] });
+    const off = world({ noRuntimes: true });
+    off.items.set('acme', {} as McpItem);
+    await expect(off.runtime.mcpUse?.('acme')).rejects.toThrow('cannot tell who has this server on');
+    const change = { ...CHANGE, replace: true, reviewedMcpUse: { everywhere: false, profiles: [] } };
+    await expect(w.runtime.installRegistryItem(change, undefined)).rejects.toThrow('Who has this server on changed');
+    expect(w.calls).toEqual([]);
+    await w.runtime.installRegistryItem(
+      { ...change, reviewedMcpUse: { everywhere: true, profiles: ['default'] } },
+      undefined,
+    );
+    expect(w.calls).toEqual(['write acme']);
+  });
   test('names each runtime by its id and carries its harness as the plugin key, a third included', async () => {
     const w = world({
       runtimeList: [

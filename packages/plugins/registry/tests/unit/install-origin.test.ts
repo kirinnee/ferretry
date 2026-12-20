@@ -100,6 +100,16 @@ for (const [name, schema] of [
   test(`${name} reads the same two source-tagged provenance samples without changing their facts`, () => {
     expect<unknown>(schema.parse(registry)).toEqual(registry);
     expect<unknown>(schema.parse(publicItem)).toEqual(publicItem);
+    const { registryId: _registryId, registryName: _registryName, ...signed } = registry;
+    const link = { ...signed, source: 'link', linkId: `lnk_${'L'.repeat(22)}` };
+    expect<unknown>(schema.parse(link)).toEqual(link);
+    for (const extra of [
+      { key: 'A'.repeat(43) },
+      { bundleId: 'A'.repeat(22) },
+      { registryId: registry.registryId },
+      { kind: 'plugin' },
+    ])
+      expect(schema.safeParse({ ...link, ...extra }).success).toBe(false);
   });
   test(`${name} reads a stored setup without a source tag as registry`, () => {
     const { source: _source, ...legacy } = registry;

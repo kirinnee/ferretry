@@ -6,7 +6,7 @@ const members = manifest.actions.memberRoutes;
 
 describe('registries manifest', () => {
   test('declares registry and public review routes, three GitHub reads, two Find reads, and eleven member routes', () => {
-    expect(routes).toHaveLength(61);
+    expect(routes).toHaveLength(67);
     expect(routes.filter(entry => entry.key.startsWith('POST /v1/registry/github/')).map(entry => entry.key)).toEqual([
       'POST /v1/registry/github/resolve',
       'POST /v1/registry/github/list',
