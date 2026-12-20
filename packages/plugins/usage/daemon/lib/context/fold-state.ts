@@ -125,6 +125,7 @@ interface PendingCall {
 export interface FerretFold {
   /** Where the next read starts, which file those offsets name, and its size when last read. */
   offset: number;
+  checkpoint?: string;
   file: string;
   size: number;
   spendFromOffset: number | undefined;

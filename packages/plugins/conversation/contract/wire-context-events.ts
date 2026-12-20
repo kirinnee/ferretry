@@ -110,6 +110,8 @@ export interface ContextEventsOptions {
   readonly from?: number;
   /** The `file` an earlier page carried: a different file is refused, since its offsets name another conversation. */
   readonly file?: string;
+  /** Checkpoint of the folded prefix returned by the previous page; a mismatch refuses stale financial figures. */
+  readonly checkpoint?: string;
   /** The most bytes one page reads; the daemon's own bound when absent, and never more than it. */
   readonly maxBytes?: number;
 }
@@ -123,6 +125,8 @@ export interface ContextEventPage {
   readonly ownerCreatedAt?: string;
   /** An opaque token naming the transcript file (never its path). */
   readonly file: string;
+  /** Opaque hash of the bounded prefix suffix plus its reader generation, validated before resuming. */
+  readonly checkpoint?: string;
   /** The byte this page began reading at. */
   readonly from: number;
   /** The byte after the last WHOLE record this page went through: where the next page starts. */

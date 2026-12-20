@@ -9,6 +9,9 @@ const isFold = (value: unknown): value is FerretFold => {
   const fold = value as Record<string, unknown>;
   return (
     typeof fold.offset === 'number' &&
+    fold.accountingOverflow !== true &&
+    fold.accountingDoubt === undefined &&
+    (fold.offset === 0 || typeof fold.checkpoint === 'string') &&
     typeof fold.file === 'string' &&
     typeof fold.size === 'number' &&
     Array.isArray(fold.turns) &&
@@ -28,7 +31,11 @@ export class StateFoldStore implements FoldStore {
   async read(ferret: string): Promise<FerretFold | undefined> {
     const read = await this.state.read(CONTEXT_FOLD_STATE, ferret).catch(() => undefined);
     const fold = read?.ok === true ? read.value?.fold : undefined;
-    return isFold(fold) ? fold : undefined;
+    if (isFold(fold)) return fold;
+    // A disposable cache from an earlier fold version must not remain a damaged file that refuses every new write.
+    if (read !== undefined && (!read.ok || read.value !== undefined))
+      await this.state.remove?.(CONTEXT_FOLD_STATE, ferret).catch(() => undefined);
+    return undefined;
   }
 
   async write(ferret: string, fold: FerretFold): Promise<void> {

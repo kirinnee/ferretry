@@ -32,6 +32,7 @@ export type ContextStreamResult =
       readonly end: number;
       readonly size: number;
       readonly file: string;
+      readonly checkpoint?: string;
       readonly spendFromOffset?: number;
       readonly ownerCreatedAt?: string;
     };
@@ -39,7 +40,7 @@ export type ContextStreamResult =
 export interface ContextEventStream {
   events(
     ferret: string,
-    query: { readonly from: number; readonly file?: string; readonly maxBytes: number },
+    query: { readonly from: number; readonly file?: string; readonly checkpoint?: string; readonly maxBytes: number },
   ): Promise<ContextStreamResult>;
 }
 
@@ -213,6 +214,7 @@ export class ContextEventReads {
       from,
       maxBytes,
       ...(options.file === undefined ? {} : { file: options.file }),
+      ...(options.checkpoint === undefined ? {} : { checkpoint: options.checkpoint }),
     });
     if (read.kind === 'unresolved')
       throw new ContextEventsError(
@@ -255,6 +257,7 @@ export class ContextEventReads {
       end: read.end,
       size: read.size,
       events,
+      ...(read.checkpoint === undefined ? {} : { checkpoint: read.checkpoint }),
       ...(read.spendFromOffset === undefined ? {} : { spendFromOffset: read.spendFromOffset }),
       ...(read.ownerCreatedAt === undefined ? {} : { ownerCreatedAt: read.ownerCreatedAt }),
     };

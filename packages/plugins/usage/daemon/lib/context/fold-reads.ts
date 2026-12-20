@@ -124,6 +124,7 @@ export class FoldReads {
           from: fold.offset,
           maxBytes: this.deps.pageBytes,
           ...(fold.file === '' ? {} : { file: fold.file }),
+          ...(fold.checkpoint === undefined ? {} : { checkpoint: fold.checkpoint }),
         });
         if (!page.ok) {
           // Another file than the cached offsets came from: read it from the start, once.
@@ -152,6 +153,7 @@ export class FoldReads {
         budget.bytes -= moved;
         fold.offset = read.end;
         fold.file = read.file;
+        fold.checkpoint = read.checkpoint;
         fold.size = read.size;
         progressed = progressed || moved > 0;
         if (fold.accountingOverflow) return unavailable();
@@ -176,7 +178,8 @@ export class FoldReads {
         await this.deps.yieldToLoop();
       }
     } finally {
-      if (progressed) await this.deps.store.write(ferret, fold);
+      if (progressed && !fold.accountingOverflow && fold.accountingDoubt === undefined)
+        await this.deps.store.write(ferret, fold);
     }
   }
 }

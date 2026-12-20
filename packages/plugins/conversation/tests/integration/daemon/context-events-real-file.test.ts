@@ -56,7 +56,7 @@ afterEach(async () => {
   await Promise.all(folders.splice(0).map(folder => rm(folder, { recursive: true, force: true })));
 });
 
-type Mode = 'real' | 'replaced-mid-read' | 'broken-read';
+type Mode = 'real' | 'replaced-mid-read' | 'broken-read' | 'short-read';
 
 async function world(mode: Mode = 'real') {
   const folder = await mkdtemp('context-events-real-');
@@ -71,6 +71,7 @@ async function world(mode: Mode = 'real') {
     return {
       ...handle,
       read: async () => {
+        if (mode === 'short-read') return new Uint8Array();
         throw mode === 'replaced-mid-read' ? new HarnessTranscriptReplaced() : new Error('the disk failed');
       },
     };
@@ -106,6 +107,11 @@ const refusal = async (promise: Promise<unknown>) =>
   );
 
 describe('the context events of a real transcript file', () => {
+  test('a short prefix read is stale instead of a reusable checkpoint', async () => {
+    const w = await world('short-read');
+    await w.put(lines());
+    expect(await refusal(w.contextEvents.page('lead', { from: 1 }))).toMatchObject({ failure: 'log_cursor_stale' });
+  });
   test('are numbers and masked short names, and resume from the end of a page', async () => {
     const w = await world();
     await w.put(lines());
@@ -115,8 +121,30 @@ describe('the context events of a real transcript file', () => {
     expect(JSON.stringify(page)).not.toContain('run the deploy');
     expect(page.end).toBe(page.size);
 
-    const rest = await w.contextEvents.page('lead', { from: page.end, file: page.file });
+    const rest = await w.contextEvents.page('lead', { from: page.end, file: page.file, checkpoint: page.checkpoint });
     expect(rest).toMatchObject({ events: [], end: page.size });
+  });
+
+  test('refuses a same-inode rewrite with the same length and a longer replacement', async () => {
+    const w = await world();
+    const original = lines();
+    await w.put(original);
+    const first = await w.contextEvents.page('lead');
+    expect(first.checkpoint).toEqual(expect.any(String));
+    for (const suffix of ['', '\n']) {
+      await w.put(original.replace('40000', '50000') + suffix);
+      expect(
+        await refusal(
+          w.contextEvents.page('lead', {
+            from: first.end,
+            file: first.file,
+            checkpoint: first.checkpoint,
+          }),
+        ),
+      ).toMatchObject({ failure: 'log_cursor_stale' });
+    }
+    const reset = await w.contextEvents.page('lead');
+    expect(reset.events.find(event => event.kind === 'usage')).toMatchObject({ cacheRead: 50_000 });
   });
 
   test('refuse a file replaced since the offsets were taken, and an offset past the end', async () => {
