@@ -4,7 +4,7 @@ import type { CatalogPartProvider } from '../../../contract/items/parts.ts';
 import { CatalogPartInstalls } from '../../../daemon/lib/catalog-installs/parts.ts';
 import { CatalogInstallRecordSchema } from '../../../daemon/lib/catalog-installs/store.ts';
 import { catalogInstallRoutes } from '../../../daemon/lib/routes/catalog-installs.ts';
-import { CATALOG_ID, newIdentity } from '../../support/catalog-fixtures.ts';
+import { CATALOG_ID, newIdentity, skillItem } from '../../support/catalog-fixtures.ts';
 import { GOVERNANCE, projectTarget, request, rig, runtimeTarget, STEP_UP } from './service-support.ts';
 
 let identity: Awaited<ReturnType<typeof newIdentity>>;
@@ -100,6 +100,122 @@ function fixture(withParts = true) {
 }
 
 describe('signed package installs', () => {
+  test('replaces a machine package and its live approval as one install', async () => {
+    // Arrange
+    const subject = fixture();
+    const target = { scope: 'machine' } as const;
+    const first = await subject.service.preview('machine', await request(identity, item(), target));
+    await subject.service.apply(
+      'machine',
+      { previewId: first.previewId, secretBindings: { TOOL_LOGIN: null } },
+      GOVERNANCE,
+    );
+    const next = item();
+    next.itemVersion = 2;
+    const preview = await subject.service.preview('machine', await request(identity, next, target, { revision: 2 }));
+    // Act
+    await subject.service.apply(
+      'machine',
+      { previewId: preview.previewId, secretBindings: { TOOL_LOGIN: null } },
+      GOVERNANCE,
+    );
+    // Assert
+    expect(subject.store.state.installs).toHaveLength(1);
+    expect((await subject.inner.approvedParts('test.program'))[0]?.provenance.version).toBe(2);
+  });
+
+  test('refuses a skill at a machine target before writing', async () => {
+    // Arrange
+    const subject = fixture();
+    // Act
+    const actual = subject.service.preview(
+      'machine',
+      await request(identity, skillItem(identity.daemonId), { scope: 'machine' }),
+    );
+    // Assert
+    await expect(actual).rejects.toMatchObject({ code: 'catalog_not_installable' });
+    expect(subject.store.writes).toBe(0);
+    expect(subject.state.size).toBe(0);
+  });
+
+  test.each(['runtime', 'machine'] as const)(
+    'refuses an incomplete %s package preview without a legacy write',
+    async scope => {
+      // Arrange
+      const subject = fixture();
+      const caller = { id: 'owner', mayListSecrets: true };
+      const target = scope === 'machine' ? { scope } : runtimeTarget();
+      const preview = await subject.inner.preview(scope, await request(identity, item(), target), caller);
+      const held = subject.previews.get(preview.previewId, caller.id, subject.clock.now);
+      if (held.kind !== 'found') throw new Error('expected the retained review');
+      subject.previews.put({ ...held.preview, parts: undefined }, subject.clock.now);
+      // Act
+      const actual = subject.inner.apply(
+        scope,
+        { previewId: preview.previewId, secretBindings: { TOOL_LOGIN: null } },
+        caller,
+        GOVERNANCE,
+      );
+      // Assert
+      await expect(actual).rejects.toMatchObject({ code: 'catalog_not_installable' });
+      expect(subject.store.writes).toBe(0);
+      expect(subject.state.size).toBe(0);
+    },
+  );
+
+  test('still shows the full review when a prior package cannot be reconstructed for a diff', async () => {
+    // Arrange
+    const subject = fixture();
+    const target = projectTarget();
+    const first = await subject.service.preview('project', await request(identity, item(), target));
+    await subject.service.apply(
+      'project',
+      { previewId: first.previewId, secretBindings: { TOOL_LOGIN: null } },
+      GOVERNANCE,
+    );
+    const previous = subject.store.state.installs[0]!;
+    // A broken reader cannot supply the old content; changes are advisory, never an authority to write.
+    subject.store.state = { ...subject.store.state, installs: [{ ...previous, package: undefined }] };
+    const next = item();
+    next.itemVersion = 2;
+    // Act
+    const preview = await subject.service.preview('project', await request(identity, next, target, { revision: 2 }));
+    // Assert
+    expect(preview.changes).toBeUndefined();
+    expect(preview.review.some(entry => entry.text.includes('Use example-tool.'))).toBe(true);
+    expect(subject.store.writes).toBe(1);
+  });
+
+  test.each(['package', 'skill'] as const)(
+    'requires removal before a %s changes its published kind',
+    async original => {
+      // Arrange
+      const subject = fixture();
+      const packaged = item();
+      const skill = skillItem(identity.daemonId);
+      skill.itemId = packaged.itemId;
+      const firstItem = original === 'package' ? packaged : skill;
+      const next = original === 'package' ? skill : packaged;
+      const first = await subject.service.preview('project', await request(identity, firstItem, projectTarget()));
+      await subject.service.apply(
+        'project',
+        { previewId: first.previewId, secretBindings: original === 'package' ? { TOOL_LOGIN: null } : {} },
+        GOVERNANCE,
+      );
+      next.itemVersion = 2;
+      // Act
+      const actual = subject.service.preview(
+        'project',
+        await request(identity, next, projectTarget(), { revision: 2 }),
+      );
+      // Assert
+      await expect(actual).rejects.toMatchObject({ code: 'catalog_install_conflict' });
+      expect(subject.store.state.installs).toHaveLength(1);
+      expect(subject.store.state.installs[0]?.provenance.kind).toBe(firstItem.kind);
+      expect(subject.store.writes).toBe(1);
+    },
+  );
+
   test('exposes approval only after the whole package commits and ends it on removal', async () => {
     // Arrange
     const subject = fixture();

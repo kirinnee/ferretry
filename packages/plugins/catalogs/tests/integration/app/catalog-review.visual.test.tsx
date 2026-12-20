@@ -17,7 +17,7 @@ const viewports = [
   { width: 1_280, height: 900 },
 ] as const;
 const themes = ['studio-light', 'studio-dark'] as const;
-const shotsDir = process.env.FY_CATALOG_SHOTS ?? '';
+const shotsDir = process.env.FY_TEST_CATALOG_SHOTS ?? '';
 
 let browser: Browser;
 let directory = '';

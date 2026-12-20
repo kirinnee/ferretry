@@ -737,6 +737,8 @@ export class CatalogInstallService {
         install.provenance.itemId === provenance.itemId &&
         sameTarget(install.target, target),
     );
+    if (replaces !== undefined && replaces.provenance.kind !== provenance.kind)
+      refuse('catalog_install_conflict', 'An installed item cannot change its kind. Remove the earlier install first.');
     const warnings: CatalogInstallWarning[] = [];
     if (replaces !== undefined && provenance.version < replaces.provenance.version) {
       if (!allowOlder)
