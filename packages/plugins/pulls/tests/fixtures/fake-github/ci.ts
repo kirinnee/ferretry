@@ -107,7 +107,8 @@ export function seedCi(
     readonly pr?: number;
     readonly branch?: string;
     readonly runs: readonly ReturnType<typeof ghRun>[];
-    readonly jobs?: Readonly<Record<number, readonly ReturnType<typeof ghJob>[]>>;
+    /** What `filter=latest` lists; `run_attempt` is open, so a test can serve one GitHub never would. */
+    readonly jobs?: Readonly<Record<number, readonly (ReturnType<typeof ghJob> & { run_attempt?: unknown })[]>>;
     /** What `filter=all` lists for a re-run: every attempt's jobs (a job says its `run_attempt`); default, the latest jobs under the listed attempt. */
     readonly allJobs?: Readonly<Record<number, readonly (ReturnType<typeof ghJob> & { run_attempt?: number })[]>>;
     readonly checks?: readonly ReturnType<typeof ghCheck>[];
