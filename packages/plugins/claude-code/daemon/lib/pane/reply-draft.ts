@@ -20,12 +20,21 @@ const PROMPT_ROW = /^[❯>](?:\s|$)/u;
 const BLOCK_MARKER = /^[●⏺](?:\s|$)/u;
 /** A tool call's result row. */
 const RESULT_ROW = /^\s*⎿/u;
-/** A tool call's heading before its result row is drawn: `Bash(ls -la)`, `Update(src/a.ts)`, `server - tool (MCP)(x)`. */
-const TOOL_HEADING = /^(?:[A-Z][A-Za-z0-9_]*\(.*\)|.*\(MCP\)\(.*\))$/u;
-/** The first row of a call's heading that wraps over several rows: the name and its opening parenthesis. */
-const TOOL_OPENING = /^(?:[A-Z][A-Za-z0-9_]*\(|.*\(MCP\)\()/u;
+/**
+ * The name Claude shows for a tool: `Bash`, `Update`, `Fetch`, and a display name with spaces, `Web Search`, `Read Notebook`,
+ * `Kill Shell`: capitalised words, at most four, the paren right after the last (`See (1)` and `Read the docs(` are prose).
+ */
+const TOOL_NAME = '[A-Z][A-Za-z0-9_]*(?: [A-Z][A-Za-z0-9_]*){0,3}';
+/** The first row of a call's heading: the name and its opening parenthesis, `Web Search("query`, `server - tool (MCP)(x`. */
+const TOOL_OPENING = new RegExp(`^(?:${TOOL_NAME}\\(|.*\\(MCP\\)\\()`, 'u');
 /** The hint on a collapsed or live tool group (`Searched for 2 patterns, read 3 files (ctrl+o to expand)`, `Calling deploy… (ctrl+o to expand)`). */
 const EXPAND_HINT = /\(ctrl\+o to expand\)/u;
+/**
+ * A tool group Claude collapsed to one row of counted clauses (`Searched for 2 patterns, read 1 file, ran 1 shell command ·
+ * 3 failed`); a sentence has no count and ends in a stop.
+ */
+const COLLAPSED_GROUP =
+  /^[A-Z][a-z]+(?: for)? \d+ [a-z]+(?: [a-z]+)?(?:, [a-z]+(?: for)? \d+ [a-z]+(?: [a-z]+)?)*(?: · .+)?$/u;
 /** A one-row status of work in progress (`Waiting · 4s`, `Reading 2 files…`). */
 const STATUS_ROW =
   /^(?:Calling|Searching|Searched|Reading|Read|Fetching|Running|Waiting|Listing|Writing|Updating)\b.*(?:…|\.\.\.|·\s*\d+\s?(?:ms|s|m))$/u;
@@ -62,15 +71,41 @@ function paragraphsOf(rows: readonly string[]): readonly (readonly string[])[] {
 const count = (text: string, char: string): number => text.split(char).length - 1;
 
 /**
- * Whether a paragraph is a tool call's, drawn or not yet finished: it holds a result row or an expand hint, is a heading
- * (one row shaped like a call, or a call whose arguments wrapped so its parenthesis is still open on the first row), or
- * is a one-row status of work in progress.
+ * The last row of the call heading that opens at `rows[from]`, or `-1` when none does. A heading is a call-shaped first row
+ * and then, on rows that wrap (the continuation is indented under the arguments), everything up to the row that closes its
+ * parenthesis; it ends the paragraph or is followed by its `⎿` result row. A heading cut before it closes runs to the
+ * end of the paragraph. `Foo(bar) returns the value` closes but is a sentence, so it is not one.
  */
-function isToolParagraph(paragraph: readonly string[]): boolean {
-  if (paragraph.some(row => RESULT_ROW.test(row) || EXPAND_HINT.test(row))) return true;
-  const first = (paragraph[0] as string).trim();
-  if (paragraph.length === 1) return TOOL_HEADING.test(first) || STATUS_ROW.test(first);
-  return TOOL_OPENING.test(first) && count(first, '(') > count(first, ')');
+function headingEnd(rows: readonly string[], from: number): number {
+  if (!TOOL_OPENING.test(rows[from] as string)) return -1;
+  let depth = 0;
+  for (let index = from; index < rows.length; index += 1) {
+    const row = rows[index] as string;
+    depth += count(row, '(') - count(row, ')');
+    if (depth > 0) continue;
+    const next = rows[index + 1];
+    return row.endsWith(')') && (next === undefined || RESULT_ROW.test(next)) ? index : -1;
+  }
+  return rows.length - 1;
+}
+
+/**
+ * The rows of a paragraph that are the assistant's words, and whether a tool's rows follow them. Claude blinks the `●` of a
+ * running call, so a heading can be drawn as an indented row right under the words above it, in the same paragraph: the
+ * words before the first tool row are kept. A tool row is a result row, an expand hint, a status of work in progress, a
+ * collapsed group, or a call heading (one row shaped like a call, or one whose arguments wrapped or were cut).
+ */
+function splitToolRows(paragraph: readonly string[]): { readonly words: readonly string[]; readonly tool: boolean } {
+  const rows = paragraph.map(row => row.trim());
+  const at = rows.findIndex(
+    (row, index) =>
+      RESULT_ROW.test(row) ||
+      EXPAND_HINT.test(row) ||
+      STATUS_ROW.test(row) ||
+      COLLAPSED_GROUP.test(row) ||
+      headingEnd(rows, index) >= 0,
+  );
+  return at < 0 ? { words: paragraph, tool: false } : { words: paragraph.slice(0, at), tool: true };
 }
 
 /**
@@ -95,9 +130,12 @@ export function parseClaudeReply(screen: string, columns: number): string | unde
   }
   const words: string[] = [];
   for (const paragraph of paragraphsOf(block)) {
-    if (isToolParagraph(paragraph)) break;
-    if (words.length > 0) words.push('');
-    words.push(...paragraph);
+    const { words: kept, tool } = splitToolRows(paragraph);
+    if (kept.length > 0) {
+      if (words.length > 0) words.push('');
+      words.push(...kept);
+    }
+    if (tool) break;
   }
   const text = rejoinWraps(words, { columns, indent: BLOCK_INDENT });
   return normalizeForCover(text) === '' ? undefined : text;

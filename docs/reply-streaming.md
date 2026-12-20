@@ -23,8 +23,13 @@ pane, approvals and the queue.
 A pane draft is a masked capture of the ferret's pane (`Runner.replyPane`: the screen and at most 400 lines of scrollback,
 held 150 ms so any number of readers cost one capture), read by the harness's own pure parser: the last assistant block after
 the last user prompt, never a tool call, with the TUI's hard wraps re-joined where it had to wrap. Anything that is not the
-assistant's words is skipped: Claude's tool headings (also wrapped ones and a collapsed or live group's
-`(ctrl+o to expand)` row) and status rows; Codex's work cells (a `└` or `│` row, a diff row, an `(+N -M)` edit heading),
+assistant's words is skipped: Claude's tool headings and status rows. A heading is skipped in every form Claude paints it
+(measured on 2.1.353): `Name(args)` with a name of capitalised words (`Bash(…)`, `Fetch(…)`, `Web Search("…")`, `Read Notebook(…)`),
+`server - tool (MCP)(…)`, either one wrapped over rows (the continuation is indented under the arguments) or cut before its
+closing parenthesis, a heading whose `●` has blinked off (an indented row under the words above it, which keep showing), a live
+group (`Searching for 2 patterns… · 2s…`), a collapsed group (`Searched for 2 patterns, read 1 file · 3 failed`) and the
+`(ctrl+o to expand)` row. A sentence that merely holds parentheses (`See (1) below`) is words. (`4 tools · WebSearch ×4` is the
+chat's own group label, never a pane row.) Also skipped: Codex's work cells (a `└` or `│` row, a diff row, an `(+N -M)` edit heading),
 an approval overlay (`Would you like to …`, or a choice open in the composer) and the `Worked for` row that ends a turn,
 indented or ruled. It is offered only while the turn runs. It is `covered`, and so not offered, once the transcript's newest
 assistant text opens with the draft's first 60 letters and digits (a draft shorter than 60 is covered only when it equals
