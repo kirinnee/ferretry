@@ -12,6 +12,8 @@ export {
   InitialAttachmentSchema,
   MAX_HARNESS_FLAG_LENGTH,
   MAX_HARNESS_FLAGS,
+  STOP_DECLINED,
+  STOP_LAUNCH_MOVED,
   StartOptionsSchema,
 } from './ports/lifecycle.port.ts';
 

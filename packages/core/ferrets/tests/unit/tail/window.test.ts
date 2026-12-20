@@ -114,3 +114,27 @@ describe('the tail window', () => {
     expect(WINDOW_LIMITS).toEqual({ records: 200, bytes: 256 * 1024 });
   });
 });
+
+describe('a window says whether it is followed', () => {
+  test('whenUnfollowed fires once when the last subscriber leaves, never for a repeated unsubscribe, and not after it was taken back', () => {
+    const window = createTailWindow();
+    expect(window.followed()).toBe(false);
+    let idle = 0;
+    let taken = 0;
+    window.whenUnfollowed(() => (idle += 1));
+    window.whenUnfollowed(() => (taken += 1))();
+    const a = window.subscribe(() => undefined);
+    const b = window.subscribe(() => undefined);
+    expect(window.followed()).toBe(true);
+    a();
+    a();
+    expect(idle).toBe(0);
+    b();
+    b();
+    expect(window.followed()).toBe(false);
+    expect([idle, taken]).toEqual([1, 0]);
+    const c = window.subscribe(() => undefined);
+    c();
+    expect(idle).toBe(1); // one-shot
+  });
+});

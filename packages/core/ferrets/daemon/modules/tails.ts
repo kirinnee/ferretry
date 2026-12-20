@@ -1,7 +1,5 @@
 import type { BusPeer, BusRequestId } from '@ferretry/kernel/contract/bus';
 import type { DaemonContext } from '@ferretry/kernel/manifest';
-import type { Cancel } from '@ferretry/kernel/contract';
-import { milliseconds } from '@ferretry/std';
 import type { FerretId, HarnessKey } from '../../contract/index.ts';
 import type { TailApi } from '../../contract/ports/tail.port.ts';
 import type manifest from '../../manifest.ts';
@@ -10,9 +8,10 @@ import { createTailDeliveryListener } from '../../tail/lib/delivery.ts';
 import { createTailMirror } from '../../tail/lib/mirror.ts';
 import { createTailRoster } from '../../tail/lib/roster.ts';
 import { createTailSupervisor } from '../../tail/lib/supervisor.ts';
+import { sweepWhileUp } from '../../tail/lib/sweep.ts';
 import type { FerretRegistry } from '../lib/registry/registry.ts';
 
-/** How often every live ferret is asked again which transcript file it writes (a harness proves its file a moment after it starts). */
+/** How often the roster looks again while the host is up (ferrets with no file yet, ones a change touched, a slice of the rest). */
 const TAIL_ROSTER_SWEEP_MS = 5_000;
 
 export interface TailsDeps {
@@ -24,8 +23,8 @@ export interface TailsDeps {
 }
 
 export interface Tails {
-  /** A ferret started or changed state: ask again which tails there are. */
-  refresh(): void;
+  /** This ferret started, changed state or was handed a message: ask again which transcript it writes. */
+  refresh(ferret: string): void;
   /** What the ferrets port publishes of the mirror. */
   readonly port: Required<TailApi>;
 }
@@ -36,6 +35,7 @@ export interface Tails {
  */
 export function wireTails({ kernel, registry, harnessOf }: TailsDeps): Tails {
   const roster = createTailRoster({
+    nowMs: () => kernel.clock.nowMs(),
     live: () =>
       registry
         .list()
@@ -62,30 +62,21 @@ export function wireTails({ kernel, registry, harnessOf }: TailsDeps): Tails {
     roster,
     peer: () => kernel.hosted.peer<TailsApi>('tails') as BusPeer<TailsApi>,
   });
-  // The sweep runs only while there is a Tail host to tell: a timer with no host would only cost.
-  let stopSweep: Cancel | undefined;
-  const sweeping = (up: boolean): void => {
-    if (!up) {
-      stopSweep?.();
-      stopSweep = undefined;
-    } else if (stopSweep === undefined) {
-      void roster.refresh();
-      stopSweep = kernel.clock.every(milliseconds(TAIL_ROSTER_SWEEP_MS), () => void roster.refresh());
-    }
-  };
+  // The roster is looked at again every 5 s only while the host is up.
+  const sweep = sweepWhileUp({ clock: kernel.clock, everyMs: TAIL_ROSTER_SWEEP_MS, job: () => void roster.tick() });
   const stopState = kernel.hosted.onState('tails', state => {
-    sweeping(state === 'up');
     supervisor.onState(state);
+    sweep.onState(state);
     delivery.onState(state, () => kernel.hosted.peer<TailsApi>('tails') as BusPeer<TailsApi>);
   });
   kernel.lifecycle.onStop(async () => {
-    sweeping(false);
+    sweep.stop();
     stopState();
     supervisor.stop();
     delivery.stop();
   });
   return {
-    refresh: () => void roster.refresh(),
+    refresh: ferret => void roster.refreshFerret(ferret),
     port: {
       tailFeed: mirror.feed,
       tailView: ferret => mirror.view(ferret),
