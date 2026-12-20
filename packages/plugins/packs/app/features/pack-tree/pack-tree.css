@@ -308,7 +308,8 @@
   cursor: grab;
   overflow: hidden;
   position: relative;
-  touch-action: none;
+  /* One finger scrolls the page over the tree; two fingers are the tree's (a touchmove listener claims them). */
+  touch-action: pan-x pan-y;
 }
 .fy-pk-canvas:active {
   cursor: grabbing;

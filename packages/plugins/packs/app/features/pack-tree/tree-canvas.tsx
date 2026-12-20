@@ -1,12 +1,14 @@
 /**
  * THE PACK AS A TREE ON A CANVAS: node cards joined by curves, left to right. It pans (drag, or the arrow keys) and zooms
  * (Ctrl/⌘ + wheel, the buttons, or + and −) and "Fit" shows the whole tree, so a pack of sixty reads as well as one of
- * five. It draws at most `limit` nodes and says how many it left out. Hovering or focusing a card shows what that ferret
+ * five. On a touch screen ONE finger is the page's own scroll and TWO fingers pan and zoom the tree (the buttons do the same),
+ * so a 520 px canvas never traps a thumb; a mouse or pen still drags to pan. It draws at most `limit` nodes and says how many it left out. Hovering or focusing a card shows what that ferret
  * last reported; clicking opens its chat. The geometry is `tree-layout.ts`; this file only draws it.
  */
-import { type PointerEvent, type WheelEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { type PointerEvent, type WheelEvent, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { PackRow, PackSelfRow } from '../../../contract/index.ts';
 import { type PackNode, heldBack } from '../../lib/pack-model.ts';
+import { type Pair, type Point, twoFingerStep } from '../../lib/touch-gesture.ts';
 import { relativeTime, Button } from '../../ui.ts';
 import { NodeCard } from './node-card.tsx';
 import { fitView, layoutTree, NODE_H, NODE_W, openView, panBy, type View, zoomAt } from './tree-layout.ts';
@@ -37,6 +39,8 @@ export function TreeCanvas({
   const [view, setView] = useState<View>({ x: 0, y: 0, scale: 1 });
   const [tip, setTip] = useState<string | undefined>(undefined);
   const drag = useRef<{ x: number; y: number } | undefined>(undefined);
+  const touches = useRef(new Map<number, Point>());
+  const tipId = useId();
   const fitted = useRef(false);
   const size = useCallback((): { width: number; height: number } => {
     const box = frame.current?.getBoundingClientRect();
@@ -64,18 +68,51 @@ export function TreeCanvas({
     }
     setView(current => panBy(current, -event.deltaX, -event.deltaY));
   };
+  // One finger is the page's scroll and is never read; a second one starts the gesture. The browser is told to leave the
+  // gesture to us by cancelling the second finger's moves (a listener that is not passive: React's are).
+  useEffect(() => {
+    const element = frame.current;
+    if (element === null) return undefined;
+    const hold = (event: TouchEvent): void => {
+      if (event.touches.length >= 2 && event.cancelable) event.preventDefault();
+    };
+    element.addEventListener('touchmove', hold, { passive: false });
+    return () => element.removeEventListener('touchmove', hold);
+  }, []);
+  const fingers = (): Pair | undefined => {
+    const [first, second] = [...touches.current.values()];
+    return first === undefined || second === undefined || touches.current.size !== 2 ? undefined : [first, second];
+  };
   const onPointerDown = (event: PointerEvent): void => {
-    if ((event.target as HTMLElement).closest('[data-pack-node],[data-pack-control]') !== null) return;
+    const onControl = (event.target as HTMLElement).closest('[data-pack-node],[data-pack-control]') !== null;
+    if (event.pointerType === 'touch') {
+      if (!onControl) touches.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
+      return;
+    }
+    if (onControl) return;
     drag.current = { x: event.clientX, y: event.clientY };
     (event.currentTarget as HTMLElement).setPointerCapture?.(event.pointerId);
   };
   const onPointerMove = (event: PointerEvent): void => {
+    if (event.pointerType === 'touch') {
+      const before = fingers();
+      if (!touches.current.has(event.pointerId)) return;
+      touches.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
+      const after = fingers();
+      if (before === undefined || after === undefined) return;
+      const box = frame.current?.getBoundingClientRect();
+      const step = twoFingerStep(before, after);
+      const anchor = { x: step.anchor.x - (box?.left ?? 0), y: step.anchor.y - (box?.top ?? 0) };
+      setView(current => zoomAt(panBy(current, step.dx, step.dy), anchor, step.factor));
+      return;
+    }
     const from = drag.current;
     if (from === undefined) return;
     drag.current = { x: event.clientX, y: event.clientY };
     setView(current => panBy(current, event.clientX - from.x, event.clientY - from.y));
   };
-  const endDrag = (): void => {
+  const endDrag = (event: PointerEvent): void => {
+    touches.current.delete(event.pointerId);
     drag.current = undefined;
   };
   const tipped = tip === undefined ? undefined : (nodes.get(tip)?.member as Member | undefined);
@@ -93,7 +130,7 @@ export function TreeCanvas({
   return (
     <div className="fy-pk-canvas-wrap">
       <div
-        aria-label="Pack tree. Drag to pan, Ctrl or ⌘ and scroll to zoom, arrow keys to pan, plus and minus to zoom, 0 to fit."
+        aria-label="Pack tree. Drag with a mouse or use two fingers to pan, Ctrl or ⌘ and scroll or two fingers to zoom, arrow keys to pan, plus and minus to zoom, 0 to fit."
         className="fy-pk-canvas"
         data-pack-canvas=""
         data-scale={view.scale.toFixed(2)}
@@ -142,6 +179,7 @@ export function TreeCanvas({
                 key={node.id}
                 member={member}
                 onOpen={onOpen}
+                describedBy={node.id === tip && tipped?.last !== undefined ? tipId : undefined}
                 onTip={setTip}
                 root={node.id === root}
                 style={{ left: node.x, top: node.y, width: NODE_W, height: NODE_H }}
@@ -153,6 +191,7 @@ export function TreeCanvas({
           <div
             className="fy-pk-tip"
             data-pack-tip=""
+            id={tipId}
             role="tooltip"
             style={{ left, top, transform: above ? 'translateY(-100%)' : undefined }}
           >
@@ -186,7 +225,8 @@ export function TreeCanvas({
       </div>
       <p className="fy-pk-hint" data-pack-legend="">
         Underline = context used (now for a ferret at work, at the end for a finished one) · tap a ferret → its chat ·
-        hover → last report · drag to pan, Ctrl or ⌘ + scroll to zoom
+        hover → last report · mouse: drag to pan, Ctrl or ⌘ + scroll to zoom · touch: one finger scrolls the page, two
+        pan and zoom
       </p>
       {note === undefined ? null : (
         <p className="fy-pk-note" data-pack-held="canvas">

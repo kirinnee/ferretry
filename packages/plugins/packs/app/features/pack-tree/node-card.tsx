@@ -10,6 +10,7 @@ export function NodeCard({
   style,
   onOpen,
   onTip,
+  describedBy,
 }: {
   readonly member: PackRow | PackSelfRow;
   readonly root: boolean;
@@ -17,10 +18,13 @@ export function NodeCard({
   readonly onOpen: (id: string) => void;
   /** The pointer or focus is on this card (or left it: `undefined`). */
   readonly onTip: (id: string | undefined) => void;
+  /** The id of the tooltip that is showing this card's last report, so a screen reader reads it with the card. */
+  readonly describedBy?: string | undefined;
 }) {
   const context = member.context;
   return (
     <button
+      aria-describedby={describedBy}
       aria-label={`${member.name}, ${toneOf(member)}. Open its chat`}
       className="fy-pk-node"
       data-pack-node={member.id}
