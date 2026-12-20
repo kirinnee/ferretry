@@ -271,9 +271,9 @@ describe('a prompt makes no card for an autonomous ferret', () => {
     // Assert
     should(first.raise).eql([]);
     should(first.held.map(each => each.sessionId)).eql(['f1']);
-    should(first.next).eql({ f1: ['bbbbbbbbbbbbbbbb', '0', 'no-card', '1', 'bbbbbbbbbbbbbbbb'] });
+    should(first.next).eql({ f1: ['bbbbbbbbbbbbbbbb', '0', 'no-card', '1', 'bbbbbbbbbbbbbbbb', '-'] });
     should(again.held).eql([]);
-    should(again.next).eql({ f1: ['bbbbbbbbbbbbbbbb', '0', 'no-card', '2', 'bbbbbbbbbbbbbbbb'] });
+    should(again.next).eql({ f1: ['bbbbbbbbbbbbbbbb', '0', 'no-card', '2', 'bbbbbbbbbbbbbbbb', '-'] });
   });
 
   it('should still raise the notice for an interactive ferret, and for one not known to be autonomous', () => {
@@ -295,17 +295,17 @@ describe('a prompt makes no card for an autonomous ferret', () => {
 
   it('should end a held episode after the misses, with no notice to close, and keep it through one miss', () => {
     // Arrange
-    const memory = { f1: ['bbbbbbbbbbbbbbbb', '0', 'no-card', '1', 'bbbbbbbbbbbbbbbb'] };
+    const memory = { f1: ['bbbbbbbbbbbbbbbb', '0', 'no-card', '1', 'bbbbbbbbbbbbbbbb', '-'] };
 
     // Act
     const missed = planDialogNotices({ dialogs: [], memory });
     const gone = planDialogNotices({
       dialogs: [],
-      memory: { f1: ['bbbbbbbbbbbbbbbb', String(GONE_LOOKS - 1), 'no-card', '1', 'bbbbbbbbbbbbbbbb'] },
+      memory: { f1: ['bbbbbbbbbbbbbbbb', String(GONE_LOOKS - 1), 'no-card', '1', 'bbbbbbbbbbbbbbbb', '-'] },
     });
 
     // Assert
-    should(missed.next).eql({ f1: ['bbbbbbbbbbbbbbbb', '1', 'no-card', '1', 'bbbbbbbbbbbbbbbb'] });
+    should(missed.next).eql({ f1: ['bbbbbbbbbbbbbbbb', '1', 'no-card', '1', 'bbbbbbbbbbbbbbbb', '-'] });
     should(gone.clear).eql([]);
     should(gone.next).eql({});
   });
@@ -314,7 +314,7 @@ describe('a prompt makes no card for an autonomous ferret', () => {
     // Act
     const same = planDialogNotices({
       dialogs: [prompt('f1', 'auto')],
-      memory: { f1: ['bbbbbbbbbbbbbbbb', '1', 'no-card', '2', 'bbbbbbbbbbbbbbbb'] },
+      memory: { f1: ['bbbbbbbbbbbbbbbb', '1', 'no-card', '2', 'bbbbbbbbbbbbbbbb', '-'] },
     });
     const other = planDialogNotices({
       dialogs: [watched('f1', { id: 'dddddddddddddddd' })],
@@ -322,7 +322,7 @@ describe('a prompt makes no card for an autonomous ferret', () => {
     });
 
     // Assert
-    should(same.next).eql({ f1: ['bbbbbbbbbbbbbbbb', '0', 'no-card', '3', 'bbbbbbbbbbbbbbbb'] });
+    should(same.next).eql({ f1: ['bbbbbbbbbbbbbbbb', '0', 'no-card', '3', 'bbbbbbbbbbbbbbbb', '-'] });
     should(other.clear).eql([]);
     should(other.raise.map(each => each.dialog.id)).eql(['dddddddddddddddd']);
   });
@@ -350,6 +350,47 @@ describe('a prompt makes no card for an autonomous ferret', () => {
     should(standing.next.f1?.[4]).equal('ep1');
     should(minted).equal(2);
     should(again.next.f1?.[4]).equal('ep2');
+  });
+
+  it('should tell the lead of BOTH when two identical screens with different request ids replace each other between looks', async () => {
+    // Arrange: the pane digest is the same (same words); only the transcript's call id differs.
+    const told: string[] = [];
+    const { watch, state } = stand({}, async (_dialog, episode) => {
+      told.push(episode);
+      return true;
+    });
+    const first = { ...prompt('f1', 'auto'), requestId: 'toolu_1' };
+    const second = { ...prompt('f1', 'auto'), requestId: 'toolu_2' };
+
+    // Act: the first stands until the lead hears; then an identical screen of a NEW call replaces it with no miss in between.
+    state.dialogs = [first];
+    for (let look = 0; look < PROMPT_STANDING_LOOKS; look += 1) await watch.look(true);
+    state.dialogs = [second];
+    for (let look = 0; look < PROMPT_STANDING_LOOKS; look += 1) await watch.look(true);
+
+    // Assert
+    should(told).have.length(2);
+    should(told[0]).not.equal(told[1]);
+  });
+
+  it('should keep one episode while the same request stands, and when a look carries no request id at all', async () => {
+    // Arrange
+    const told: string[] = [];
+    const { watch, state } = stand({}, async (_dialog, episode) => {
+      told.push(episode);
+      return true;
+    });
+
+    // Act
+    state.dialogs = [{ ...prompt('f1', 'auto'), requestId: 'toolu_1' }];
+    await watch.look(true);
+    state.dialogs = [prompt('f1', 'auto')];
+    await watch.look(true);
+    state.dialogs = [{ ...prompt('f1', 'auto'), requestId: 'toolu_1' }];
+    for (let look = 0; look < PROMPT_STANDING_LOOKS; look += 1) await watch.look(true);
+
+    // Assert
+    should(told).have.length(1);
   });
 
   it('should pass the episode to the lead port, so a durable incident id is per episode', async () => {

@@ -124,6 +124,8 @@ interface Setup {
   /** From the second read of the record on: another id (or `none`: the record is gone). */
   laterId?: string;
   gone: boolean;
+  /** The transcript call the prompt was read for. */
+  toolUseId?: string;
   /** The key does not take: the prompt stays. */
   stuck: boolean;
   /** Runs just before the guarded key reads the pane (the prompt changing under us). */
@@ -176,6 +178,7 @@ function stand(over: Partial<Setup> = {}, extra: Partial<ConstructorParameters<t
       ...(setup.codex === true ? { harness: 'codex' as const } : {}),
       id: recordReads > 1 && setup.laterId !== undefined ? setup.laterId : ID,
       tool: setup.tool,
+      ...(setup.toolUseId === undefined ? {} : { toolUseId: setup.toolUseId }),
       question: `${QUESTION}${setup.countdown === undefined ? '' : ` (auto-refuse in ${setup.countdown})`}`,
       ...(setup.command === undefined ? {} : { command: setup.command }),
       ...(setup.detail === undefined ? {} : { detail: setup.detail }),
@@ -677,6 +680,15 @@ describe('the prompt must still be the one judged', () => {
     await run.prompts.handle([]);
     await run.prompts.handle([]);
     should(run.memory()).eql({});
+  });
+
+  it('hands a prompt back carrying the transcript call id as its request id, and none when the read has none', async () => {
+    const withId = stand({ stuck: true, toolUseId: 'toolu_9' });
+    for (let at = 0; at < MAX_KEY_TRIES + 1; at += 1) await withId.prompts.handle([watched()]);
+    const handed = await withId.prompts.handle([watched()]);
+    should(handed.toTell.map(each => each.requestId)).eql(['toolu_9']);
+    const without = stand({ frameUnreadable: true });
+    should((await without.prompts.handle([watched()])).toTell[0]?.requestId).be.undefined();
   });
 
   it('counts a key whose result cannot be read as unconfirmed: no refusal nudge, no done, and it is tried again', async () => {

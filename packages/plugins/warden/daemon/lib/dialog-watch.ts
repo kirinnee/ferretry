@@ -86,6 +86,12 @@ export interface WatchedDialog {
   /** Whether the owner drives this ferret's terminal (Ferrets' own word for the session). Absent: not known, read as interactive. */
   readonly mode?: 'auto' | 'interactive';
   readonly dialog: WatchedDialogWords;
+  /**
+   * The REQUEST this prompt is, where there is one: the transcript's own tool-use id, set by the command-prompt handler on a prompt it
+   * handed back. The dialog id is only a digest of what the pane shows, so two prompts with the same words share it; a request id does
+   * not repeat. Absent: the dialog id is the only identity there is.
+   */
+  readonly requestId?: string;
 }
 
 /** The ref a dialog's notice stands under on its ferret's board: one per dialog. */
@@ -160,16 +166,25 @@ const LEAD_TOLD = 'lead-told';
 export const PROMPT_STANDING_LOOKS = 3;
 
 /**
- * A held entry as the next look keeps it: [dialog id, misses, 'no-card', looks, episode, 'lead-told'?]. The EPISODE is a token minted
- * when the prompt first stood, so a new prompt with the very same words is a new incident, never the old one's receipt.
+ * A held entry as the next look keeps it: [dialog id, misses, 'no-card', looks, episode, 'lead-told' or '-', request id?]. The EPISODE is a
+ * token minted when the prompt first stood; a different REQUEST id under the very same dialog id (the same words, a new call) starts a new
+ * episode, so a new prompt with the same words is a new incident, never the old one's receipt.
  */
-const heldEntry = (id: string, misses: string, looks: number, episode: string, told: boolean): readonly string[] => [
+const heldEntry = (
+  id: string,
+  misses: string,
+  looks: number,
+  episode: string,
+  told: boolean,
+  requestId?: string,
+): readonly string[] => [
   id,
   misses,
   NO_CARD,
   String(looks),
   episode,
-  ...(told ? [LEAD_TOLD] : []),
+  told ? LEAD_TOLD : '-',
+  ...(requestId === undefined ? [] : [requestId]),
 ];
 
 /**
@@ -199,11 +214,15 @@ export function planDialogNotices(input: {
     const now = standing.get(sessionId);
     if (now?.dialog.id === told) {
       if (entry[2] !== NO_CARD) next[sessionId] = [told, '0'];
-      else {
+      else if (now.requestId !== undefined && entry[6] !== undefined && now.requestId !== entry[6]) {
+        // The same words, but ANOTHER request: the old prompt was replaced between looks. A new episode, not told of yet.
+        held.push(now);
+        next[sessionId] = heldEntry(told, '0', 1, input.mint?.() ?? `${told}:${now.requestId}`, false, now.requestId);
+      } else {
         const looks = Number(entry[3] ?? '1') + 1;
         const wasTold = entry[5] === LEAD_TOLD;
         const episode = entry[4] ?? told;
-        next[sessionId] = heldEntry(told, '0', looks, episode, wasTold);
+        next[sessionId] = heldEntry(told, '0', looks, episode, wasTold, now.requestId ?? entry[6]);
         if (looks >= PROMPT_STANDING_LOOKS && !wasTold) persistent.push({ watched: now, episode });
       }
       continue;
@@ -217,7 +236,7 @@ export function planDialogNotices(input: {
     if (misses < GONE_LOOKS)
       next[sessionId] =
         entry[2] === NO_CARD
-          ? heldEntry(told, String(misses), Number(entry[3] ?? '1'), entry[4] ?? told, entry[5] === LEAD_TOLD)
+          ? heldEntry(told, String(misses), Number(entry[3] ?? '1'), entry[4] ?? told, entry[5] === LEAD_TOLD, entry[6])
           : [told, String(misses)];
     else if (entry[2] !== NO_CARD) clear.push({ sessionId, dialogId: told });
   }
@@ -226,7 +245,14 @@ export function planDialogNotices(input: {
     if (told === watched.dialog.id) continue;
     if (isPromptWithoutCard(watched)) {
       held.push(watched);
-      next[sessionId] = heldEntry(watched.dialog.id, '0', 1, input.mint?.() ?? watched.dialog.id, false);
+      next[sessionId] = heldEntry(
+        watched.dialog.id,
+        '0',
+        1,
+        input.mint?.() ?? watched.dialog.id,
+        false,
+        watched.requestId,
+      );
     } else raise.push(watched);
   }
   return { raise, held, persistent, clear, next };
@@ -326,7 +352,7 @@ export class WardenDialogWatch {
         const told = await this.ports.lead?.(watched, episode).catch(() => false);
         const kept = next[watched.sessionId];
         if (told === true && kept !== undefined) {
-          next[watched.sessionId] = [...kept, LEAD_TOLD];
+          next[watched.sessionId] = kept.map((field, at) => (at === 5 ? LEAD_TOLD : field));
           this.ports.record('fleet.warden_prompt_lead_told', {
             sessionId: watched.sessionId,
             dialogId: watched.dialog.id,

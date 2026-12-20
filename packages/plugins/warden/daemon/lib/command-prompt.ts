@@ -390,10 +390,13 @@ export class WardenCommandPrompts {
       const memory = await this.ports.memory.read();
       const next: Record<string, readonly string[]> = {};
       const toTell: WatchedDialog[] = [];
+      const requests = new Map<string, string>();
       let pressed = 0;
       for (const watched of dialogs) {
-        const outcome = await this.one(watched, memory[watched.sessionId], next);
-        if (outcome.tell) toTell.push(watched);
+        const outcome = await this.one(watched, memory[watched.sessionId], next, requests);
+        // A prompt handed back carries the transcript's own call id where there is one: that, not the pane's digest, is its identity.
+        const requestId = requests.get(watched.sessionId);
+        if (outcome.tell) toTell.push(requestId === undefined ? watched : { ...watched, requestId });
         pressed += outcome.pressed;
       }
       // A ferret that showed no prompt this look keeps its saved key attempts: a prompt list that could not be read is not "no prompt",
@@ -417,6 +420,7 @@ export class WardenCommandPrompts {
     watched: WatchedDialog,
     kept: readonly string[] | undefined,
     next: Record<string, readonly string[]>,
+    requests: Map<string, string>,
   ): Promise<{ readonly tell: boolean; readonly pressed: number }> {
     const { sessionId } = watched;
     const mine = { tell: false, pressed: 0 };
@@ -439,6 +443,7 @@ export class WardenCommandPrompts {
       keepAttempts();
       return mine;
     }
+    if (read.toolUseId !== undefined) requests.set(sessionId, read.toolUseId);
     const episode = await episodeOf(read, this.ports.fingerprint);
     const toldBefore = kept?.[0] === episode && kept[1] === TOLD;
     const frame = await this.ports.frame(sessionId);
