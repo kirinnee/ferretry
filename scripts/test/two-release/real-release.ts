@@ -6,8 +6,15 @@
  * It lives here, beside the two-release rig, because a package's tests reach another package only through its contract
  * (`context-imports`) and this registry is the one place the daemon's halves meet.
  */
-import type { DaemonRegistry } from './releases.ts';
+import type { CommandsRegistry, DaemonRegistry } from './releases.ts';
 
 export async function realDaemonRegistry(): Promise<DaemonRegistry> {
   return (await import('../../../packages/core/kernel/src/generated/plugins.ts')) as unknown as DaemonRegistry;
+}
+
+/** The same generated CLI loaders the shipped binary uses, for real cross-plugin command proofs. */
+export async function realCommandsRegistry(): Promise<CommandsRegistry> {
+  // This composition loader owns the CLI graph; a consumer's tsconfig must not acquire every other CLI's asset declarations.
+  const registryModule = '../../../packages/cli/src/generated/commands.ts';
+  return (await import(registryModule)) as unknown as CommandsRegistry;
 }

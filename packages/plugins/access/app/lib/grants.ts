@@ -119,6 +119,7 @@ const ACCESS_ACTS: Readonly<Record<NonNullable<StepUpDemand['act']>, string>> = 
   'loosen-security': 'make this machine ask for your passkey less often',
   'registry-install': 'install something from a shared registry',
   'share-registry': 'share a registry with someone',
+  'publish-code': 'Publish or export plugin code from this review',
   'share-link': 'publish one item as a link anyone holding it can install',
   'add-2fa-key': 'save automatic 2FA codes for an account',
   'allow-profile-targets': 'let paste rules paste into programs in your own profile',

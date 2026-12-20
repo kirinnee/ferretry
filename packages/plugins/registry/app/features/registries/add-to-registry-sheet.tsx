@@ -308,9 +308,30 @@ export function AddToRegistrySheet({
   const state = addState(preview, busy, offerCurrent);
   const title =
     publish !== undefined ? 'Publish update' : existing !== undefined ? 'Add to another registry' : 'Add to registry';
+  const footer =
+    preview === null || landed !== null || madeCurrent !== null ? undefined : (
+      <Button
+        type="button"
+        variant="primary"
+        busy={working === 'add'}
+        busyLabel="Saving…"
+        disabled={!state.enabled}
+        onClick={() => void add()}
+        data-registry-add=""
+      >
+        {publish === undefined ? 'Add to registry' : 'Publish update'}
+      </Button>
+    );
 
   return (
-    <RegistrySheet name="add" title={title} subtitle={label} closeLabel={`Close ${title}`} onClose={onClose}>
+    <RegistrySheet
+      name="add"
+      title={title}
+      subtitle={label}
+      closeLabel={`Close ${title}`}
+      onClose={onClose}
+      footer={footer}
+    >
       {landed !== null ? (
         <section className="flex min-w-0 flex-col gap-xs" role="status" data-registry-landed="">
           <p className="m-0 break-words text-cell font-semibold text-ok">
@@ -472,17 +493,6 @@ export function AddToRegistrySheet({
                   {sameAsRetiredSentence(preview.sameAsRetiredVersion)}
                 </p>
               ) : null}
-              <Button
-                type="button"
-                variant="primary"
-                busy={working === 'add'}
-                busyLabel="Saving…"
-                disabled={!state.enabled}
-                onClick={() => void add()}
-                data-registry-add=""
-              >
-                {publish === undefined ? 'Add to registry' : 'Publish update'}
-              </Button>
             </div>
           )}
         </>

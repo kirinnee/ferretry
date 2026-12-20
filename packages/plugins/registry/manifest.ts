@@ -725,6 +725,10 @@ export default definePlugin({
             help: 'an item this machine already keeps (id or name), listed here too at its current version',
           },
           { flag: '--tool <source.json>', help: 'a portable tool bundle source file, read in full before publishing' },
+          {
+            flag: '--plugin <id>',
+            help: 'a locally added plugin, read from its approved copy; never from a downloaded plugin',
+          },
           { flag: '--skill <source>', help: 'a SKILL.md path from the skills inventory, or a skill name' },
           { flag: '--mcp <source>', help: 'an MCP inventory server id, or a server name' },
           { flag: '--summary <text>', help: "your own words for what it does, instead of the skill's description" },
@@ -863,6 +867,7 @@ export default definePlugin({
       panel(SKILLS_ROW_SLOT, { id: 'skills-row', order: 10 }),
       // The same on each MCP server's row and in the MCP tab's header ("Install from a file…"): MCP offers, Registries draws.
       panel(MCP_ROW_SLOT, { id: 'mcp-row', order: 10 }),
+      panel('plugin-host.row', { id: 'plugin-row', order: 10 }),
       panel(MCP_INSTALL_SLOT, { id: 'mcp-install', order: 10 }),
     ],
     screens: [

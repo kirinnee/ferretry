@@ -1,4 +1,4 @@
-import { RegistryItemRefusal, type RegistryReviewEntry } from '@ferretry/plugin-registry/contract';
+import { RegistryItemRefusal, holdsCredential, type RegistryReviewEntry } from '@ferretry/plugin-registry/contract';
 import { PluginPackageSchema, type PluginPackage } from '../../../contract/registry.ts';
 import { PLUGIN_TRUST_SENTENCE } from '../../../contract/index.ts';
 import { contentHash, overLimit, plainRelativePath, toHex, utf8Text, type FileSet, type Sha256 } from '../files.ts';
@@ -33,6 +33,8 @@ export async function checkedPluginPackage(value: unknown, deps: PackageChecks) 
   const files = new Map<string, Uint8Array>();
   const names = new Set<string>();
   for (const file of pkg.files) {
+    if (holdsCredential(file.path))
+      return refusePlugin('A plugin file name contains a known credential shape. Rename it before sharing.');
     if (
       !plainRelativePath(file.path) ||
       file.path.split('/').length > 16 ||
@@ -68,6 +70,8 @@ export async function checkedPluginPackage(value: unknown, deps: PackageChecks) 
         return refusePlugin(`${file.path}: text must be carried as text so every line can be reviewed.`);
     }
     if (bytes.length !== file.size) return refusePlugin(`${file.path}: its declared size does not match its bytes.`);
+    if (holdsCredential(new TextDecoder().decode(bytes)))
+      return refusePlugin(`${file.path}: a known credential shape was found. Remove it before sharing this plugin.`);
     files.set(file.path, bytes);
   }
   for (const name of names) {
@@ -95,12 +99,18 @@ export async function checkedPluginPackage(value: unknown, deps: PackageChecks) 
 }
 
 /** Text is shown in full; an opaque image or font has its exact byte count and content digest. */
+const RUNTIME_PLUGIN_REVIEW =
+  'This plugin loads code while it runs. Ferretry cannot check whether everything it needs is inside.';
+
 export async function pluginPackageReview(
   pkg: PluginPackage,
   files: FileSet,
   sha256: Sha256,
+  loadsCodeAtRunTime = false,
 ): Promise<RegistryReviewEntry[]> {
   const entries: RegistryReviewEntry[] = [{ label: 'Plugin code', text: PLUGIN_TRUST_SENTENCE, document: false }];
+  if (loadsCodeAtRunTime)
+    entries.push({ label: 'Code loaded at run time', text: RUNTIME_PLUGIN_REVIEW, document: false });
   for (const file of pkg.files)
     entries.push({
       label: file.path,

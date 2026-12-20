@@ -266,6 +266,7 @@ export const STEP_UP_ACT_NAMES = [
   'loosen-security',
   'registry-install',
   'share-registry',
+  'publish-code',
   'share-link',
   'add-2fa-key',
   'allow-profile-targets',
@@ -304,6 +305,7 @@ export const STEP_UP_ACTS = {
   loosenSecurity: act('loosen-security'),
   registryInstall: act('registry-install'),
   shareRegistry: act('share-registry'),
+  publishCode: act('publish-code'),
   shareLink: act('share-link'),
   addTwoFactorKey: act('add-2fa-key'),
   allowProfileTargets: act('allow-profile-targets'),
@@ -336,6 +338,7 @@ export const STEP_UP_ACTS_EVERY_CALLER = [
   STEP_UP_ACTS.allowProfileTargets,
   STEP_UP_ACTS.approvePlugin,
   STEP_UP_ACTS.approveAccountDefault,
+  STEP_UP_ACTS.publishCode,
 ] as const;
 export type EveryCallerStepUpAct = (typeof STEP_UP_ACTS_EVERY_CALLER)[number];
 /** An act the machine itself (its admin token, local) is never asked to prove. */
@@ -359,6 +362,8 @@ const stage = <const P extends string>(prefix: P, words: string) =>
 /** The staged subjects every-caller acts are bound to (today's stage id schemas, same prefixes). */
 export const TwoFactorStageIdSchema = stage('st', '2FA key');
 export const TaskPlanStageIdSchema = stage('tps', 'task-plan approval');
+/** A held Registry review; its id covers one publication or export and its exact reviewed digest. */
+export const CodePublicationPreviewIdSchema = stage('pcp', 'code publication preview');
 export const SignInRuleStageIdSchema = stage('srs', 'standing rule');
 export const PasteRuleStageIdSchema = stage('prs', 'paste rule');
 /**
@@ -386,6 +391,7 @@ export const STEP_UP_SUBJECTS = {
   'allow-profile-targets': PasteRuleStageIdSchema,
   'approve-plugin': PluginApprovalSubjectSchema,
   'approve-account-default': AccountDefaultSubjectSchema,
+  'publish-code': CodePublicationPreviewIdSchema,
 } as const;
 type SubjectSchemas = typeof STEP_UP_SUBJECTS;
 /** The stage id an every-caller act's proof is bound to. */
