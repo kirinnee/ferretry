@@ -1,11 +1,14 @@
-import type { BusPeer, ProcessKind, ProcessState, SendableApi } from '../../../contract/bus/index.ts';
+import type { BusPeer, ProcessKind, ProcessState, ProcessStatus, SendableApi } from '../../../contract/bus/index.ts';
 import type { PluginId } from '../../../contract/ids.ts';
 import type { Cancel } from '../../../contract/ports/clock.ts';
 import type { HostedPort } from '../../../contract/ports/hosted.ts';
 import type { HostedSupervisor } from './supervisor.ts';
 
-/** What the registry asks of a supervisor: a peer, and the state it is in. */
-export type RegisteredSupervisor = Pick<HostedSupervisor, 'peer' | 'status'>;
+/** What the registry asks of a process: a peer, and the state it is in. A supervisor is one; so is a Tail host linked from another machine. */
+export interface RegisteredSupervisor {
+  peer: HostedSupervisor['peer'];
+  status(): Pick<ProcessStatus, 'state'>;
+}
 
 interface Entry {
   readonly owner: PluginId;
@@ -23,6 +26,21 @@ export class HostedRegistry {
 
   register(kind: ProcessKind, owner: PluginId, supervisor: RegisteredSupervisor): void {
     this.entries.set(kind, { owner, supervisor, listeners: new Set() });
+  }
+
+  /** The plugin that owns `kind`, or nothing when no process of that kind is registered. */
+  ownerOf(kind: ProcessKind): PluginId | undefined {
+    return this.entries.get(kind)?.owner;
+  }
+
+  /**
+   * Drops `supervisor`'s entry, and tells its listeners it is `stopped` first. Only that process's own entry goes: a newer one registered
+   * under the same kind (a host that linked again) stays.
+   */
+  unregister(kind: ProcessKind, supervisor: RegisteredSupervisor): void {
+    if (this.entries.get(kind)?.supervisor !== supervisor) return;
+    this.notify(kind, 'stopped');
+    this.entries.delete(kind);
   }
 
   /** The state of `kind` moved: tells whoever listens. A listener that throws never stops the others. */

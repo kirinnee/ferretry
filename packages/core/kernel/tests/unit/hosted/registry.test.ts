@@ -62,3 +62,36 @@ describe('the hosted registry', () => {
     expect(heard).toEqual(['up', 'restarting']);
   });
 });
+
+describe('the hosted registry: processes that come and go', () => {
+  test('names the owner of a registered kind, and nobody for one that is not', () => {
+    const registry = new HostedRegistry();
+    registry.register(KIND, OWNER, supervisor().subject);
+    expect(registry.ownerOf(KIND)).toBe(OWNER);
+    expect(registry.ownerOf('work' as ProcessKind)).toBeUndefined();
+  });
+
+  test('unregistering tells listeners the process stopped, then forgets it', () => {
+    const registry = new HostedRegistry();
+    const { subject } = supervisor();
+    registry.register(KIND, OWNER, subject);
+    const heard: ProcessState[] = [];
+    registry.portFor(OWNER).onState('tails', state => heard.push(state));
+    registry.unregister(KIND, subject);
+    expect(heard).toEqual(['up', 'stopped']);
+    expect(registry.ownerOf(KIND)).toBeUndefined();
+    expect(registry.portFor(OWNER).peer('tails')).toBeUndefined();
+  });
+
+  test('a process that was replaced cannot unregister the one that replaced it', () => {
+    const registry = new HostedRegistry();
+    const old = supervisor().subject;
+    const current = supervisor().subject;
+    registry.register(KIND, OWNER, old);
+    registry.register(KIND, OWNER, current);
+    registry.unregister(KIND, old);
+    expect(registry.ownerOf(KIND)).toBe(OWNER);
+    registry.unregister(KIND, current);
+    expect(registry.ownerOf(KIND)).toBeUndefined();
+  });
+});

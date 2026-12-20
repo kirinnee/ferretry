@@ -37,6 +37,7 @@ import {
   ChildEnvironmentPort,
   SecretResolverPort,
   type SecretResolver,
+  HostLinkPort,
   InputHoldsPort,
   OutputGuardPort,
   RedactionPort,
@@ -46,6 +47,7 @@ import type { ConfigDef, PortToken } from '../contract/define.ts';
 import { ApiError, type ApiRequest, type ApiResponse, errorResponse } from '../contract/http.ts';
 import { BUILD_TIME } from '../contract/build-time.ts';
 import { bootBuild } from './build-identity.ts';
+import { hostLinksAtBoot } from './link/lib/boot.ts';
 import type { ConfigStatus } from './config/service.ts';
 import { type ConfigFileMove, configChangedPayload } from './config/state-change.ts';
 import { CONFIG_FILE_READ, configFrameShown } from './config/bus-frame.ts';
@@ -1692,12 +1694,15 @@ async function bootLocked(
     return result;
   };
 
+  const hostLinks = hostLinksAtBoot(adapters.hosted, hosted.registry, clock, redaction, () => boundValue(HostLinkPort));
+  own(() => hostLinks?.stop());
   // The session layer: one per daemon; every carrier opens a link per session on it (§4.8).
   const sessionLayer = createSessionLayer({
     crypto: options.sessionCrypto ?? new WebCryptoSessionCrypto(),
     identity,
     modes: mode => liveMode(hooks, mode),
     linkMode: () => liveMode(hooks, 'link'),
+    ...(hostLinks === undefined ? {} : { links: hostLinks.dispatch }),
     dispatch: request => dispatcher.dispatch(request),
     sockets: {
       upgrade: request => dispatcher.upgrade(request),

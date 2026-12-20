@@ -382,6 +382,29 @@ zod where the host receives them; an unreadable one is refused as a value.
 - **Declared gaps.** The send lane of a tail has no channel yet (a send is refused: provably nothing left, S-3); the pane and protocol taps and the
   attempt ledger come with FT-13 and the harness channels; transcript paths are fenced by the host's own guard, which the composition supplies.
 
+## A Tail host on another machine (FT-7b, part 3)
+
+A host that ran `fyd tails link <code> --url <daemon address> --fingerprint <daemon id>` on its own machine reaches the daemon over a host link
+(docs/relay-protocol.md §18), and the daemon runs the SAME bus over it. The kernel builds it (`host/link/lib/link-bus.ts`); Gate decides who may
+(`HostLinkPort`, bound by Gate: the kernel cannot import Gate's contract).
+
+- **One host-side engine per link.** Two hosts share no id space, no caps and no credit window, a stalled link overflows only its own bus, and a refused
+  hello closes only its own. The shared-outer forwarder (`host/link/lib/forward.ts`) stays in the library and is not used here: one engine for every
+  link would hold each host's requests apart only by a name rewrite. It is for the day something must share ONE bus across links.
+- **What a linked host may ask: `tails.link`, and no more.** The welcome says `hostMethods: ['redaction.mask']` and every grant empty. The engine answers
+  every other host method `not-granted` (its handler never runs) and any other name `unknown-method`.
+- **Who it is.** Gate's verdict names the principal `{ kind: 'host', hostId }` from the host KEY. The kernel refuses a verdict that names anything else, a
+  hello of another kind or owner, and a build that is not this daemon's (`host-build-mismatch`: "update that machine").
+- **A peer per host.** Each linked host is registered in the hosted registry as `tails@<hostId>`, under the owner of the local `tails`; a peer made from it is
+  always stamped with that host principal. A link that ends, a revoke (Gate's `watch.revoked()`) and a daemon stop drop it, and a listener hears
+  `stopped`. A host that links again replaces its own earlier link.
+- **Declared GAP.** The ferrets mirror follows the LOCAL `tails` only. No ferret is placed on a linked host until FT-24, so a linked host's tails are
+  reachable through its peer and read by nobody yet.
+- **The host's end.** `fyd tails link` makes the host key (a `0600` file in a `0700` folder under `$FY_HOME/state/tails-link`), redeems the code, keeps the id
+  and the daemon's address, and runs the Tail host program under `$FY_HOME/state/tails` with its bus on the link. It builds the program once; each connection
+  gets a fresh process end that says the same hello (same identity, same epoch). A drop does not end it: the link walks again with a backoff. With no code, a
+  host that paired before links again from what it kept. It reads transcripts only from the harness homes of its own machine (`~/.claude`, `~/.codex`, `$FY_HOME/fleet/homes`): the daemon names none for it. GAP: the address and fingerprint are two flags, not the printed link (its grammar is Access's).
+
 ## What CORE-30 builds
 
 - The engine: parsing every inbound frame, ids, answer memory, cancel, credit, beats, drain.

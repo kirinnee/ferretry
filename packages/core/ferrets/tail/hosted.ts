@@ -21,6 +21,7 @@ import type { TailHost } from './lib/host.ts';
 
 const program: HostedProgramFactory = {
   word: 'tails',
+  owner: 'ferrets',
   build: async context => {
     const folder = context.environment.STATE;
     if (folder === undefined || folder.length === 0)
