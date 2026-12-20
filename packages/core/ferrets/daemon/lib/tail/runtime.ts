@@ -31,6 +31,7 @@ import { createRegisterTable, savedRegisters } from './registers.ts';
 
 export const BODY_KEEP_OVER = 64 * 1024;
 const KEEP_EDGE = 4 * 1024;
+const SOURCE_UNREADABLE_TEXT = 'the end of the earlier transcript could not be read';
 const offsetSchema = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
 const cursorSchema = z.string().max(16 * 1024);
 const checkpointSchema = z.object({
@@ -38,7 +39,7 @@ const checkpointSchema = z.object({
   transcriptOffset: offsetSchema,
   sources: z.record(
     z.string().regex(/^(protocol|pane|transcript:[a-f0-9]{64})$/),
-    z.object({ offset: offsetSchema, cursor: cursorSchema }),
+    z.object({ offset: offsetSchema, cursor: cursorSchema, identity: z.string().max(128).optional() }),
   ),
 });
 type Checkpoint = z.infer<typeof checkpointSchema>;
@@ -141,7 +142,7 @@ export interface TailRuntime<E> extends SendPort {
    * have moved. A file the checkpoint never read starts at 0 (and its translator is handed the previous file's cursor, so it says
    * `source-rotated`); only a checkpoint that knows no transcript file at all answers its bare offset, the log's resume point.
    */
-  position(file: string): number;
+  position(file: string, identity?: string): number;
   /** Saves progress an ingest left waiting (see {@link CHECKPOINT_COALESCE_MS}); answers when the log has it or refused it. */
   flush(): Promise<void>;
   run<T>(lane: EffectLane, task: (signal: AbortSignal) => Promise<T>): Promise<Result<T, LaneFailure>>;
@@ -200,8 +201,9 @@ async function prepared(masker: Masker, texts: readonly string[]): Promise<boole
 }
 
 /** Every text one translator output sends through the masker: record and gap texts, approval summaries, partials, cursors. */
-function textsToMask(out: TranslatorOutput, next: string): string[] {
+function textsToMask(out: TranslatorOutput, next: string, unreadable = false): string[] {
   const texts: string[] = [];
+  if (unreadable) texts.push(SOURCE_UNREADABLE_TEXT);
   for (const record of out.records) {
     if (record.text !== undefined) texts.push(record.text);
     if (record.tool !== undefined) texts.push(record.tool.name);
@@ -297,6 +299,10 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
     const file = source.source === 'transcript' ? source.file : undefined;
     const key = source.source === 'transcript' ? transcriptKey(source.file) : via;
     const held = checkpoint.sources[key];
+    const identity =
+      source.source === 'transcript'
+        ? (source.identity ?? (source.lost?.why === 'source-unreadable' ? held?.identity : undefined))
+        : undefined;
     // A NEW transcript file has no cursor of its own: it is handed the previous file's, so its translator can see that
     // the file changed and say `source-rotated` (the entries keep insertion order, the newest file last).
     const previous = Object.entries(checkpoint.sources)
@@ -309,7 +315,17 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
       return err({ kind: 'translator', message: 'the translator cursor is unsafe' });
     let out: TranslatorOutput;
     try {
-      out = deps.translator.translate({ ...input, cursor });
+      out =
+        source.source === 'transcript' && source.lost?.why === 'source-unreadable'
+          ? {
+              records: [],
+              registers: [],
+              proofs: [],
+              gaps: [{ reason: 'source-rotated' }],
+              cursor: held?.cursor ?? '',
+              consumed: 0,
+            }
+          : deps.translator.translate({ ...input, cursor });
     } catch {
       return err({ kind: 'translator', message: 'the translator could not read this input' });
     }
@@ -323,13 +339,23 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
       {
         version: 1,
         transcriptOffset: via === 'transcript' ? end : checkpoint.transcriptOffset,
-        sources: withSource(checkpoint.sources, key, { offset: end, cursor: out.cursor }),
+        sources: withSource(checkpoint.sources, key, {
+          offset: end,
+          cursor: out.cursor,
+          ...(identity === undefined ? {} : { identity }),
+        }),
       },
       key,
     );
     const serialized = JSON.stringify(next);
     // A masker that asks elsewhere is told every text this input will mask before it masks any (fail closed when it cannot).
-    if (!(await prepared(deps.masker, textsToMask(out, serialized)))) return err({ kind: 'masks-unavailable' });
+    if (
+      !(await prepared(
+        deps.masker,
+        textsToMask(out, serialized, source.source === 'transcript' && source.lost?.why === 'source-unreadable'),
+      ))
+    )
+      return err({ kind: 'masks-unavailable' });
     if (signal.aborted) return timedOut();
     if (!safeCursor(deps.masker, out.cursor))
       return err({ kind: 'translator', message: 'the translator cursor is unsafe' });
@@ -351,8 +377,18 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
     };
     const staged = table.fork();
     const changed = staged.apply(maskOps(deps.masker, out.registers));
-    const anchor = JSON.stringify([key, source.source === 'transcript' ? start : (input.cursor ?? start)]);
-    const masked = [...out.gaps.map((gap, index) => gapRecord(gap, anchor, index)), ...out.records].map(record =>
+    const anchor = JSON.stringify(
+      source.source === 'transcript' ? [key, identity ?? null, start] : [key, input.cursor ?? start],
+    );
+    const masked = [
+      ...out.gaps.map((gap, index) => {
+        const record = gapRecord(gap, anchor, index);
+        return source.source === 'transcript' && source.lost?.why === 'source-unreadable'
+          ? { ...record, text: SOURCE_UNREADABLE_TEXT }
+          : record;
+      }),
+      ...out.records,
+    ].map(record =>
       shorten(
         maskRecord(deps.masker, record),
         via,
@@ -429,8 +465,9 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
       return ran.ok ? ran.value : err(ran.error);
     },
     registers: () => table.snapshot(),
-    position: file => {
+    position: (file, identity) => {
       const held = checkpoint.sources[transcriptKey(file)];
+      if (identity !== undefined && held?.identity !== identity) return 0;
       if (held !== undefined) return held.offset;
       return Object.keys(checkpoint.sources).some(isTranscriptKey) ? 0 : checkpoint.transcriptOffset;
     },

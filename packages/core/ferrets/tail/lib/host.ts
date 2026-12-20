@@ -123,8 +123,8 @@ export function createTailHost(deps: TailHostDeps): TailHost {
   const attach = async (ferret: string, harness: string, file: string): Promise<BusResult<HeadWire | null>> => {
     const held = tails.get(ferret);
     if (held !== undefined) {
+      if (!(await held.tap.follow(file))) return refused('transcript-unreadable');
       held.file = file;
-      held.tap.follow(file);
       // A log that did not answer is not an empty one: the daemon is told so and asks again.
       const head = await sync.head(ferret);
       return head.ok ? { ok: true, value: head.value ?? null } : refused('log-unreadable');
@@ -171,6 +171,7 @@ export function createTailHost(deps: TailHostDeps): TailHost {
         file,
         files: deps.files,
         runtime,
+        clock: deps.clock,
         onIngest: () => {
           const held = tails.get(ferret);
           if (held !== undefined) announce(ferret, held);

@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { fixedClock } from '@ferretry/kernel/testing';
 import { type Result, err, ok } from '@ferretry/std';
 import type { TranslatorInput } from '../../../contract/index.ts';
 import type { IngestFailure, Ingested, TailRuntime } from '../../../daemon/lib/tail/runtime.ts';
@@ -56,11 +57,84 @@ const rig = (script?: Parameters<typeof fakeRuntime>[0], file = '/t/a.jsonl') =>
   const files = memoryFiles();
   const { runtime, state } = fakeRuntime(script);
   let told = 0;
-  const tap = createTap({ file, files, runtime, onIngest: () => (told += 1) });
-  return { files, state, tap, told: () => told };
+  const time = fixedClock();
+  const tap = createTap({ file, files, runtime, clock: time, onIngest: () => (told += 1) });
+  return { files, state, tap, time, told: () => told };
 };
 
 describe('a tap', () => {
+  test('an unreadable drain ends by its deadline, joins retries, and ignores late reads while their cleanup finishes', async () => {
+    const { files, tap, state, time } = rig();
+    const read = files.read;
+    const gate = Promise.withResolvers<void>();
+    let closed = 0;
+    files.read = async (...args) => {
+      const result = await read(...args);
+      if (args[0] === '/t/a.jsonl' && args[2] > 0) {
+        try {
+          await gate.promise;
+        } finally {
+          closed += 1;
+        }
+      }
+      return result;
+    };
+    files.append('/t/a.jsonl', line('old'));
+    files.append('/t/b.jsonl', line('new'));
+    await new Promise<void>(resolve => setImmediate(resolve));
+    const changing = tap.follow('/t/b.jsonl');
+    const retry = tap.follow('/t/b.jsonl');
+    expect(await tap.follow('/t/c.jsonl')).toBe(false);
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      await new Promise<void>(resolve => setImmediate(resolve));
+      await time.advance(10_000);
+    }
+    expect(await changing).toBe(true);
+    expect(await retry).toBe(true);
+    await tap.settled();
+    expect(state.calls.filter(call => call.length > 0).map(call => call.file)).toEqual(['/t/b.jsonl']);
+    gate.resolve();
+    await new Promise<void>(resolve => setImmediate(resolve));
+    expect(closed).toBeGreaterThan(0);
+    expect(state.calls.filter(call => call.length > 0).map(call => call.file)).toEqual(['/t/b.jsonl']);
+    tap.stop();
+  });
+
+  test('a vanished old file cancels its pending read and switches without waiting for the late answer', async () => {
+    const { files, tap, state } = rig();
+    const read = files.read;
+    const gate = Promise.withResolvers<void>();
+    files.read = async (...args) => {
+      const result = await read(...args);
+      if (args[0] === '/t/a.jsonl' && args[2] > 0) await gate.promise;
+      return result;
+    };
+    files.append('/t/a.jsonl', line('old'));
+    files.append('/t/b.jsonl', line('new'));
+    await new Promise<void>(resolve => setImmediate(resolve));
+    files.remove('/t/a.jsonl');
+    expect(await tap.follow('/t/b.jsonl')).toBe(true);
+    gate.resolve();
+    await tap.settled();
+    expect(state.calls.map(call => call.file)).toEqual(['/t/b.jsonl']);
+    tap.stop();
+  });
+
+  test('stopping during a file switch keeps it from installing the next watch', async () => {
+    const { files, tap, time } = rig();
+    const gate = Promise.withResolvers<void>();
+    const read = files.read;
+    files.read = async (...args) => {
+      await gate.promise;
+      return read(...args);
+    };
+    const changing = tap.follow('/t/b.jsonl');
+    tap.stop();
+    await time.advance(10_000);
+    expect(await changing).toBe(false);
+    gate.resolve();
+    expect(files.watched.get('/t/b.jsonl')?.size ?? 0).toBe(0);
+  });
   test("reads what was written since the runtime's position and hands it over, then waits for more", async () => {
     const { files, tap, state, told } = rig();
     files.append('/t/a.jsonl', line('a') + line('b'));
@@ -133,7 +207,7 @@ describe('a tap', () => {
     expect(state.calls.at(-1)).toMatchObject({ from: 0, length: line('x').length * 3 });
   });
 
-  test('a read in flight when the tap is pointed at another file is thrown away: old bytes never carry the new file name', async () => {
+  test('a switch drains the read in flight under the old file name before reading the new file', async () => {
     const { files, tap, state } = rig();
     const read = files.read;
     let release!: () => void;
@@ -149,8 +223,10 @@ describe('a tap', () => {
     tap.follow('/t/b.jsonl');
     release();
     await tap.settled();
-    // a's bytes were never handed over (nobody follows a any more); b was read whole, from its first byte, under its own name.
-    expect(state.calls).toEqual([{ from: 0, length: line('b1').length * 3, file: '/t/b.jsonl' }]);
+    expect(state.calls).toEqual([
+      { from: 0, length: line('a1').length * 2, file: '/t/a.jsonl' },
+      { from: 0, length: line('b1').length * 3, file: '/t/b.jsonl' },
+    ]);
   });
 
   test('an ingest in flight when the tap is pointed at another file does not move the new file off its first byte', async () => {
