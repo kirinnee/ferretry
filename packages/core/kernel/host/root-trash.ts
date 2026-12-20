@@ -1,12 +1,32 @@
 import { basename, dirname, relative } from 'node:path';
-import type { RootIdentity } from '../contract/ports/roots.ts';
+import type { RootHandle, RootIdentity } from '../contract/ports/roots.ts';
+import type { FencedPath } from '../contract/bound.ts';
 import type { FileIdentity, HostFs, OpenedDirectory } from './adapters/node-fs.ts';
 import { same } from './fence-guard.ts';
 import type { RootRefusal } from './roots.ts';
+import { RootError } from './root-reads.ts';
 
 interface TrashScope {
   readonly fs: HostFs;
   readonly base: { readonly real: string };
+}
+
+/** The work-only handle entry point, kept beside the move so roots.ts only wires this feature. */
+export function workTrash<S extends TrashScope>(
+  name: string,
+  writable: () => void,
+  gate: (path: FencedPath, kind: 'remove') => void,
+  own: () => Promise<{ readonly scope: S }>,
+  move: ReturnType<typeof rootTrash<S>>,
+): NonNullable<RootHandle['trashRename']> {
+  return async (from, to, expected, beforeRename) => {
+    writable();
+    if (name !== 'work') throw new RootError('read_only');
+    gate(from, 'remove');
+    gate(to, 'remove');
+    const { scope } = await own();
+    await move(scope, from, to, expected, beforeRename);
+  };
 }
 
 /** A work entry moves only to its original relative name below one command-owned trash batch. */
