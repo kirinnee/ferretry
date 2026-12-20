@@ -78,6 +78,40 @@ const VARIANTS = [
   { name: '390-dark', width: 390, height: 844, phone: true, scheme: 'dark' },
 ] as const;
 
+describe("an open notice whose description a plugin changed (the agenda's agenda-text)", () => {
+  for (const variant of VARIANTS) {
+    it(`${variant.name}: the description is the plugin's, marked, with the notice's own button unchanged`, async () => {
+      const context = await browser.newContext({
+        serviceWorkers: 'block',
+        viewport: { width: variant.width, height: variant.height },
+        deviceScaleFactor: variant.phone ? 2 : 1,
+        hasTouch: variant.phone,
+        isMobile: variant.phone,
+        colorScheme: variant.scheme,
+      });
+      const tab = await context.newPage();
+      await tab.goto(`${origin}/?scene=notice&theme=studio-${variant.scheme}`);
+      await tab.waitForSelector('[data-plugin-processed]', { timeout: 30_000 });
+      await tab.waitForTimeout(500);
+      const state = await tab.evaluate(() => ({
+        mark: document.querySelector('[data-plugin-mark]')?.textContent,
+        title: document.querySelector('h1')?.textContent,
+        button: document.querySelector('button')?.textContent,
+        prose: document.querySelector('[data-plugin-processed]')?.textContent ?? '',
+        sideways: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      }));
+      expect(state.mark).toBe('(notes)');
+      expect(state.title).toBe('The build finished');
+      expect(state.button).toBe('Got it');
+      expect(state.prose).toContain('NIGHTLY');
+      expect(state.sideways).toBeLessThanOrEqual(0);
+      if (shotsDir !== '')
+        await tab.screenshot({ path: join(shotsDir, `notice-${variant.name}.jpg`), quality: 60, type: 'jpeg' });
+      await context.close();
+    }, 120_000);
+  }
+});
+
 describe('a message a plugin changed', () => {
   for (const variant of VARIANTS) {
     it(`${variant.name}: prose is the plugin's, marked with its name; code and links are as written; nothing scrolls sideways`, async () => {

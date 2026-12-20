@@ -289,7 +289,7 @@ anywhere yet"). `packages/app/src/hooks/wired.ts` is the one list.
 | menu row        | `ferret`                                               | yes         | the ferret's Actions menu and its row menu, under the app's "From plugins" heading |
 | menu row        | `task`, `ask`, `page`, `terminal`, `project`, `daemon` | no          | no menu of that kind exists yet                                                    |
 | text change     | `ferret-message`                                       | yes         | the prose of a finished assistant message that has been on screen                  |
-| text change     | `agenda-text`                                          | yes         | an agenda item's description, never its question, options or answer                |
+| text change     | `agenda-text`                                          | yes         | a notice's description (open or closed), no other kind of ask                      |
 | text change     | `terminal-output`                                      | no          | needs its own design (the terminal draws coloured runs)                            |
 | overlay, layout | home machine only                                      | yes         | see the home machine contract                                                      |
 

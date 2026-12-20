@@ -4,6 +4,8 @@
  * bus that answers after a short wait (as a plugin frame does) and counts what it was asked.
  *
  *   ?plugin=on|off     whether the plugin is registered at all (the baseline)
+ *   ?scene=notice      instead of the chat, ONE OPEN NOTICE of the agenda: a stand-in card (title, a "Got it" button) around the
+ *                      REAL `ProvidedProse` the agenda draws a description with, the plugin asking for `agenda-text`
  *   ?theme=<family>-<mode>
  *
  * `window.fyScene` reports `ready`, the bus's `asked` count and `answered` count, and `longTasks` (every task over 50 ms the
@@ -16,6 +18,7 @@ import { ShellContext, WithViewPlace } from '@ferretry/app/testing';
 import { chatReferenceSurface } from '../../../../../app/chat/reference-surface.ts';
 import type { TranscriptEntry } from '../../../../../app/chat/transcript-entries.ts';
 import { Transcript } from '../../../../../app/chat/transcript.tsx';
+import { ProvidedProse } from '../../../../../app/hypermedia/hypermedia-prose.tsx';
 
 const params = new URLSearchParams(window.location.search);
 const theme = params.get('theme') ?? 'studio-light';
@@ -24,6 +27,7 @@ document.documentElement.dataset.style = 'studio';
 document.documentElement.dataset.palette = 'studio';
 document.documentElement.dataset.mode = theme.endsWith('dark') ? 'dark' : 'light';
 const pluginOn = params.get('plugin') !== 'off';
+const notice = params.get('scene') === 'notice';
 const COUNT = Number(params.get('rows') ?? '2000');
 
 const longTasks: number[] = [];
@@ -68,7 +72,11 @@ const bus = {
 const plugin = {
   entry: { id: 'notes', state: 'running', version: '1', origin: 'built-in' },
   resolution: { kind: 'fetched', hash: 'h', code: 'x', from: 'daemon' },
-  described: { title: 'notes', panels: [], hooks: { postProcessing: [{ id: 'tidy', on: 'ferret-message' }] } },
+  described: {
+    title: 'notes',
+    panels: [],
+    hooks: { postProcessing: [{ id: 'tidy', on: notice ? 'agenda-text' : 'ferret-message' }] },
+  },
 };
 const shell = {
   runtime: {
@@ -105,13 +113,35 @@ if (root !== null) {
     <ShellContext.Provider value={shell}>
       <WithViewPlace place={place}>
         <ReferenceSurfaceProvider surface={surface}>
-          <div className="kt-chat-surface scene-chat">
-            <div className="fy-chat-log">
-              <div className="fy-chat-log__messages">
-                <Transcript agentName="Zoe" daemonId="daemon-h4" entries={entries} sessionId="mvh4scene-5e7d0b1e" />
+          {notice ? (
+            <main
+              className="fy-ask-page"
+              data-notice-scene=""
+              style={{ boxSizing: 'border-box', margin: '0 auto', maxWidth: 560, padding: 16 }}
+            >
+              <h1 className="fy-ask-page__title">The build finished</h1>
+              <p className="fy-ask-page__meta">A12 · from Zoe · 2 min ago</p>
+              <section data-ask-why="">
+                <ProvidedProse
+                  postProcessing="agenda-text"
+                  text={
+                    'The nightly build finished with **no failures**. See the [run](https://example.com/run/42) for details.\n\nNothing needs doing.'
+                  }
+                />
+              </section>
+              <button className="kt-btn" style={{ minHeight: 44 }} type="button">
+                Got it
+              </button>
+            </main>
+          ) : (
+            <div className="kt-chat-surface scene-chat">
+              <div className="fy-chat-log">
+                <div className="fy-chat-log__messages">
+                  <Transcript agentName="Zoe" daemonId="daemon-h4" entries={entries} sessionId="mvh4scene-5e7d0b1e" />
+                </div>
               </div>
             </div>
-          </div>
+          )}
         </ReferenceSurfaceProvider>
       </WithViewPlace>
     </ShellContext.Provider>,
