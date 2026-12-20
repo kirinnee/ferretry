@@ -75,6 +75,11 @@ export const ONE_TIME_UNWIRED_ALLOWANCE: readonly { readonly seam: string; reado
     reason:
       'the harness seam is open (runtimes plan U4a): the hook is how a third harness plugin declares its transcript parser, and no such plugin exists yet; Claude Code and Codex are built in',
   },
+  {
+    seam: 'hook:registry.find-sources',
+    reason:
+      'Find opens the seam a public list plugs into (RG-1a/1b); the first taker is the MCP Registry list (RG-4). Until it lands, packages/plugins/registry/ports-pending/unwired/hook-registry-find-sources.json records it.',
+  },
 ];
 
 // ─── facts ────────────────────────────────────────────────────────────────────────────────────────────────────────

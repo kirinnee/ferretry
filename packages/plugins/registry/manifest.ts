@@ -3,7 +3,7 @@ import { GITHUB_HOSTS } from './contract/github.ts';
 import { githubRoutesDeclaration } from './manifest/github.ts';
 import { Credentials, GatePort } from '@ferretry/core-gate/contract';
 import { VaultPort, SealedDocumentsPort } from '@ferretry/core-vault/contract';
-import { RegistryLinkKeys, RegistryInstallPrefs } from './contract/storage.ts';
+import { RegistryLinkKeys, RegistryInstallPrefs, RegistryFindIndexState } from './contract/storage.ts';
 import { RegistryConfigFile } from './contract/config.ts';
 import { defineState, SessionModes } from '@ferretry/kernel/contract';
 import { definePlugin, memberRoute, panel, route, screen, verb } from '@ferretry/kernel/manifest';
@@ -21,6 +21,7 @@ import {
   ShareWindowPort,
   RegistryItems,
   RegistryParts,
+  RegistryFindSources,
   CONFIGURE,
   GUARD_NONE,
   NARROW,
@@ -124,6 +125,22 @@ export default definePlugin({
         capability: USE.fleet,
         noStore: true,
         audit: SKIP_UNRECORDED,
+        guard: GUARD_NONE,
+      }),
+      route('GET /v1/registry-find', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: USE.fleet,
+        noStore: true,
+        audit: SKIP_READ,
+        guard: GUARD_NONE,
+      }),
+      route('GET /v1/registry-find/:id', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: USE.fleet,
+        noStore: true,
+        audit: SKIP_READ,
         guard: GUARD_NONE,
       }),
       route('GET /v1/registry-installs', {
@@ -833,6 +850,9 @@ export default definePlugin({
     ],
   },
 
+  // Find's search index runs on this thread, off the daemon's main one: `fyd --check` starts and stops it.
+  workers: ['find-index'],
+
   /** Never reached by a ferret, through any root: link keys, member passkeys and member unlocks (`PrivacyDecl`). */
   privacy: {
     private: ['link-keys.json', 'member-passkeys.json', 'member-unlocks.json'],
@@ -858,13 +878,14 @@ export default definePlugin({
       defineState({ name: 'member-unlocks', path: 'member-unlocks.json', store: 'json', format: 1 }),
       defineState({ name: 'installs', path: 'installs.json', store: 'json', format: 1 }),
       RegistryInstallPrefs,
+      RegistryFindIndexState,
     ],
     readModels: ['installs'],
     publishes: [RegistryChanged],
   },
 
   hooks: {
-    offers: [{ hook: RegistryItems }, { hook: RegistryParts }],
+    offers: [{ hook: RegistryItems }, { hook: RegistryParts }, { hook: RegistryFindSources }],
     takes: [
       { hook: Credentials, key: 'member' },
       { hook: SessionModes, key: 'member' },
