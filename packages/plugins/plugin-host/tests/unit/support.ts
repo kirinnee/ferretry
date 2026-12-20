@@ -115,8 +115,9 @@ export class FakeLauncher implements Launcher {
   /** Per start, in order: what the next process does. */
   readonly plan: ((channel: FakeChannel) => void)[] = [];
   failWith: string | undefined;
-  async start(spec: LaunchSpec, authorize: () => Promise<Uint8Array>): Promise<PluginChannel> {
+  async start(spec: LaunchSpec, authorize: () => Promise<Uint8Array>, current?: () => boolean): Promise<PluginChannel> {
     await authorize();
+    if (current?.() === false) throw new Error('this plugin launch was superseded');
     if (this.failWith !== undefined) throw new Error(this.failWith);
     const channel = new FakeChannel();
     this.plan.shift()?.(channel);

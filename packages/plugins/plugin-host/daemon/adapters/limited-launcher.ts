@@ -23,15 +23,15 @@ export class LimitedPluginLauncher implements Launcher {
   constructor(
     private readonly ordinary: Launcher,
     private readonly spawn: SpawnPort,
-    private readonly programs: Pick<RuntimePrograms, 'paths'>,
+    private readonly programs: Pick<RuntimePrograms, 'paths' | 'release'>,
     private readonly host: LimitsHost,
     private readonly clock: Pick<Clock, 'after'>,
     private readonly bubblewrap?: string,
   ) {}
 
-  async start(spec: LaunchSpec, authorize: () => Promise<Uint8Array>): Promise<PluginChannel> {
+  async start(spec: LaunchSpec, authorize: () => Promise<Uint8Array>, current?: () => boolean): Promise<PluginChannel> {
     const limits: PluginLimits | undefined = spec.limits;
-    if (limits === undefined) return await this.ordinary.start(spec, authorize);
+    if (limits === undefined) return await this.ordinary.start(spec, authorize, current);
     if (this.host.platform() !== 'linux')
       throw new Error('plugin OS limits require Linux cgroups and namespaces on this machine');
     const executable = await this.host.executable();
@@ -45,34 +45,39 @@ export class LimitedPluginLauncher implements Launcher {
       folderSources.set(folder.path, source);
     }
     const { child, cwd } = await this.programs.paths();
-    const unit = `fy-plugin-${randomUUID()}.scope`;
-    const args = limitedPluginArgs({
-      executable,
-      args: [...BUN_CHILD_FLAGS, child, '--', '--limits-scope'],
-      scope: unit,
-      cwd,
-      limits,
-      runtimeFolders,
-      path: this.host.path(),
-      files: [executable],
-      folderSources,
-      bubblewrap: this.bubblewrap,
-    });
-    // The kernel gives systemd-run only its base and the two user-manager address names. The scope runs env -i.
-    const handle = this.spawn.start('systemd-run', args, { cwd, ownGroup: true });
-    const channel = new StdioChannel(handle, this.clock);
+    let channel: StdioChannel | undefined;
     try {
+      const unit = `fy-plugin-${randomUUID()}.scope`;
+      const args = limitedPluginArgs({
+        executable,
+        args: [...BUN_CHILD_FLAGS, child, '--', '--limits-scope'],
+        scope: unit,
+        cwd,
+        limits,
+        runtimeFolders,
+        path: this.host.path(),
+        files: [executable],
+        folderSources,
+        bubblewrap: this.bubblewrap,
+      });
+      // The kernel gives systemd-run only its base and the two user-manager address names. The scope runs env -i.
+      const handle = this.spawn.start('systemd-run', args, { cwd, ownGroup: true });
+      channel = new StdioChannel(handle, this.clock, async () => await this.programs.release(cwd));
       const cgroup = await this.#prepared(channel);
       const target = { unit, cgroup, executable, child, memoryMiB: limits.memoryMiB };
       await this.host.verifyScope(target);
       // Re-read approval and executable bytes only after the actual waiting child has proven its effective caps.
       const bytes = await authorize();
-      // This is the final asynchronous step before release, after all durable approval and executable reads.
+      // Keep the last cap read, then read approval last and compare generation synchronously at the write.
       await this.host.verifyScope(target);
+      if (spec.approved !== undefined && !(await spec.approved()))
+        throw new Error('the executable no longer has durable approval');
+      if (current?.() === false) throw new Error('this plugin launch was superseded');
       handle.write(`${JSON.stringify({ source: Buffer.from(bytes).toString('base64') })}\n`);
       return channel;
     } catch (error) {
-      channel.close();
+      if (channel === undefined) await this.programs.release(cwd).catch(() => undefined);
+      else channel.close();
       throw error;
     }
   }

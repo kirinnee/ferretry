@@ -27,18 +27,21 @@ export class BunLauncher implements Launcher {
 
   async start(_spec: LaunchSpec, authorize: () => Promise<Uint8Array>): Promise<PluginChannel> {
     const { child, cwd } = await this.programs.paths();
-    const bytes = await authorize();
-    const handle = this.spawn.start(BUN, [...BUN_CHILD_FLAGS, child], {
-      cwd,
-      sealed: true,
-      ownGroup: true,
-    });
+    let channel: StdioChannel | undefined;
     try {
+      const bytes = await authorize();
+      const handle = this.spawn.start(BUN, [...BUN_CHILD_FLAGS, child], {
+        cwd,
+        sealed: true,
+        ownGroup: true,
+      });
+      channel = new StdioChannel(handle, this.clock, async () => await this.programs.release(cwd));
       // The host program waits for this private snapshot before importing any plugin code.
       handle.write(`${JSON.stringify({ source: Buffer.from(bytes).toString('base64') })}\n`);
-      return new StdioChannel(handle, this.clock);
+      return channel;
     } catch (error) {
-      handle.kill('SIGKILL');
+      if (channel === undefined) await this.programs.release(cwd).catch(() => undefined);
+      else channel.close();
       throw error;
     }
   }

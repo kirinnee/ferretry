@@ -98,7 +98,10 @@ function fixture() {
         },
       },
       spawn,
-      { paths: async () => ({ child: '/* embedded host */', cwd: '/runtime/empty' as never }) },
+      {
+        paths: async () => ({ child: '/* embedded host */', cwd: '/runtime/empty' as never }),
+        release: async () => {},
+      },
       facts,
       clock,
     );
@@ -148,7 +151,8 @@ describe('optional OS-limited process adapter', () => {
         f.clock,
       );
       const channel = await launcher.start({ ...spec, limits: undefined }, spec.load);
-      const { child, cwd } = await programs.paths();
+      const { child } = await programs.paths();
+      const cwd = f.started[0]!.options!.cwd;
       expect(f.started).toEqual([
         {
           program: 'bun',
@@ -311,6 +315,62 @@ describe('optional OS-limited process adapter', () => {
       expect(f.kills).toEqual(['SIGKILL']);
     },
   );
+  test.each(['approval', 'stop', 'activation'] as const)(
+    'a changed %s during the final cap read ends the candidate without sending bytes',
+    async change => {
+      const f = fixture();
+      let reads = 0;
+      let approved = true;
+      let reached!: () => void;
+      const reading = new Promise<void>(resolve => {
+        reached = resolve;
+      });
+      let release!: () => void;
+      const held = new Promise<void>(resolve => {
+        release = resolve;
+      });
+      const limited = f.build({
+        ...f.host,
+        verifyScope: async () => {
+          reads += 1;
+          if (reads === 2) {
+            reached();
+            await held;
+          }
+        },
+      });
+      const supervisor = new Supervisor({
+        launcher: {
+          start: async (candidate, authorize, current) => {
+            if (candidate.hash === spec.hash) return await limited.start(candidate, authorize, current);
+            await authorize();
+            return new FakeChannel();
+          },
+        },
+        clock: f.clock,
+        log: quietLog,
+        changed: () => {},
+        parked: () => {},
+      });
+      const activating = supervisor.activate({ ...spec, approved: async () => approved });
+      await settle();
+      f.prepared();
+      await reading;
+      let changing: Promise<void> | undefined;
+      if (change === 'approval') approved = false;
+      if (change === 'stop') changing = supervisor.stop(spec.id);
+      if (change === 'activation') changing = supervisor.activate({ ...spec, hash: 'newer' });
+      release();
+      await activating;
+      await changing;
+      expect(reads).toBe(2);
+      expect(f.written).toEqual([]);
+      expect(f.kills).toEqual(['SIGKILL']);
+      expect(supervisor.status(spec.id).running?.hash).toBe(change === 'activation' ? 'newer' : undefined);
+      await supervisor.stopAll();
+    },
+  );
+
   test('an approval withdrawn during scope preparation never reaches import', async () => {
     const f = fixture();
     const pending = f.build().start(spec, async () => {

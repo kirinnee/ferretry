@@ -109,7 +109,10 @@ export function pluginHostDaemon(options: PluginHostOptions = {}) {
       kernel.jobs.add({
         id: PLUGIN_HOST_BOOT_JOB,
         schedule: { onceAfterStart: true },
-        run: async () => await host.boot(),
+        run: async () => {
+          await programs.prepare();
+          await host.boot();
+        },
       });
       kernel.jobs.add({
         id: PLUGIN_HOST_SCAN_JOB,
