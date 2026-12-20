@@ -74,7 +74,7 @@ export type ProgramLocated =
  */
 export interface ToolPrograms {
   /** Starts building the flake unless it is built or building (one build per locked flake); a failed one is started again. Never waits. */
-  prepare(flake: ToolFlake): void;
+  prepare(flake: ToolFlake, name: string): void;
   /** What `bin/<name>` of the flake is now. A flake not yet asked for starts building; a failure is told once and the build is started again. */
   locate(flake: ToolFlake, name: string): ProgramLocated;
   /** Drops what is remembered of the flake (its built path is gone), so the next ask builds it again. */

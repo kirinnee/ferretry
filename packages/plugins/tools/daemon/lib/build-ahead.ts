@@ -1,4 +1,4 @@
-import { projectFlakes } from '../../contract/index.ts';
+import { binOf, projectFlakes } from '../../contract/index.ts';
 import type { InstallFiles, PackageFiles, ToolFlake, ToolPrograms } from './ports.ts';
 
 export interface BuildAheadDeps {
@@ -40,7 +40,7 @@ export async function buildAhead(deps: BuildAheadDeps): Promise<void> {
       // Projects that run the same flake start it once.
       for (const flake of new Map(flakes.map(one => [`${one.ref}\0${one.lock}`, one])).values()) {
         wanted.push(flake);
-        deps.programs.prepare(flake);
+        deps.programs.prepare(flake, binOf(found.package));
       }
     } catch {
       whole = false;

@@ -1,4 +1,5 @@
 import {
+  binOf,
   CHANGED_SINCE,
   nixpkgsAttribute,
   nixpkgsRef,
@@ -173,7 +174,7 @@ export class ToolUpdates {
     const entry = this.deps.installs.all().get(project.id)?.tools[request.tool];
     // "Try again": what is asked for is what the project already asks for, so only its build starts again.
     if (entry !== undefined && sameBuild(from, to) && sameBuild(to, pinnedFlake(installed.pkg, entry.pin))) {
-      this.deps.programs.prepare(pinnedFlake(installed.pkg, entry.pin));
+      this.deps.programs.prepare(pinnedFlake(installed.pkg, entry.pin), binOf(installed.pkg));
       return this.#moved(project, request.tool, await this.#version(installed.pkg, entry));
     }
     const rev = revisionOf(to.ref);
@@ -220,7 +221,7 @@ export class ToolUpdates {
       return {
         entry,
         answer: this.#moved(project, tool, pin.version, entry.previous?.pin?.version ?? entry.previous?.version),
-        written: () => this.deps.programs.prepare(current),
+        written: () => this.deps.programs.prepare(current, binOf(installed.pkg)),
       };
     // Compared here, inside the change and right before its write: what was approved is what is being changed.
     if (
@@ -241,8 +242,8 @@ export class ToolUpdates {
       entry: { ...entry, pin, previous: before },
       answer: this.#moved(project, tool, pin.version, before.pin?.version ?? before.version),
       written: () => {
-        this.deps.programs.prepare(pinnedFlake(installed.pkg, pin));
-        this.deps.programs.prepare(pinnedFlake(installed.pkg, before.pin));
+        this.deps.programs.prepare(pinnedFlake(installed.pkg, pin), binOf(installed.pkg));
+        this.deps.programs.prepare(pinnedFlake(installed.pkg, before.pin), binOf(installed.pkg));
       },
     };
   }
@@ -263,7 +264,8 @@ export class ToolUpdates {
       entry: before.pin === undefined ? rest : { ...rest, pin: before.pin },
       answer: this.#moved(project, tool, before.pin?.version ?? before.version, pin?.version),
       written: () => {
-        if (installed !== undefined) this.deps.programs.prepare(pinnedFlake(installed.pkg, before.pin));
+        if (installed !== undefined)
+          this.deps.programs.prepare(pinnedFlake(installed.pkg, before.pin), binOf(installed.pkg));
       },
     };
   }
@@ -313,7 +315,7 @@ export class ToolUpdates {
     const found = this.deps.programs.state(current);
     if (found.state === 'ready') return undefined;
     if (found.state === 'failed') return { state: 'failed', sentence: found.sentence };
-    if (found.state === 'unknown') this.deps.programs.prepare(current);
+    if (found.state === 'unknown') this.deps.programs.prepare(current, binOf(pkg));
     return { state: 'building' };
   }
 

@@ -67,21 +67,21 @@ export class NixPrograms implements ToolPrograms {
     });
   }
 
-  prepare(flake: ToolFlake): void {
+  prepare(flake: ToolFlake, name: string): void {
     const slot = this.#slots.get(keyOf(flake));
-    if (slot === undefined || (slot.result !== undefined && 'sentence' in slot.result)) this.#start(flake);
+    if (slot === undefined || (slot.result !== undefined && 'sentence' in slot.result)) this.#start(flake, name);
   }
 
   locate(flake: ToolFlake, name: string): ProgramLocated {
     const slot = this.#slots.get(keyOf(flake));
     if (slot === undefined) {
-      this.#start(flake);
+      this.#start(flake, name);
       return { ok: false, state: 'building' };
     }
     if (slot.result === undefined) return { ok: false, state: 'building' };
     if ('sentence' in slot.result) {
       // Told once, then tried again: the next run finds it building, then built.
-      this.#start(flake);
+      this.#start(flake, name);
       return { ok: false, state: 'failed', sentence: slot.result.sentence };
     }
     return { ok: true, path: `${slot.result.out}/bin/${name}` };
@@ -100,7 +100,7 @@ export class NixPrograms implements ToolPrograms {
     return { state: slot === undefined ? 'unknown' : 'building' };
   }
 
-  #start(flake: ToolFlake): void {
+  #start(flake: ToolFlake, name: string): void {
     const slot: Slot = {};
     this.#slots.set(keyOf(flake), slot);
     const key = keyOf(flake);
@@ -108,7 +108,7 @@ export class NixPrograms implements ToolPrograms {
     this.#waiting.push(() => {
       // Forgotten or replaced while it waited: nobody holds this slot, so it is not built.
       if (this.#slots.get(key) !== slot) return false;
-      void this.#build(flake).then(built => {
+      void this.#build(flake, name).then(built => {
         slot.result = built;
         if ('out' in built) this.#failed.delete(key);
         else this.#failed.set(key, built.sentence);
@@ -130,7 +130,7 @@ export class NixPrograms implements ToolPrograms {
   }
 
   /** A build is ready only once it is kept, so a crash never leaves a program in use that a collection may take. */
-  async #build(flake: ToolFlake): Promise<Built> {
+  async #build(flake: ToolFlake, name: string): Promise<Built> {
     let link: string | undefined;
     try {
       // No tick is spent when there is nothing to keep: the build starts with the call.
@@ -138,7 +138,7 @@ export class NixPrograms implements ToolPrograms {
     } catch {
       return { sentence: 'its built program could not be kept: the folder of built tools cannot be used' };
     }
-    const done = await this.#nixBuild(lockedReference(flake.ref, flake.lock), link);
+    const done = await this.#nixBuild(lockedReference(flake.ref, flake.lock), link, name);
     if ('out' in done) {
       try {
         await this.kept?.built(flake, done.out);
@@ -149,7 +149,19 @@ export class NixPrograms implements ToolPrograms {
     return done;
   }
 
-  async #nixBuild(reference: string, link: string | undefined): Promise<Built> {
+  async #executable(path: string): Promise<boolean> {
+    try {
+      const checked = await this.spawn.run('sh', ['-c', '[ -f "$1" ] && [ -x "$1" ]', 'tools-output', path], {
+        sealed: true,
+        timeout: milliseconds(10_000),
+      });
+      return checked.exitCode === 0;
+    } catch {
+      return false;
+    }
+  }
+
+  async #nixBuild(reference: string, link: string | undefined, name: string): Promise<Built> {
     let built: Awaited<ReturnType<SpawnPort['run']>>;
     try {
       built = await this.spawn.run(
@@ -167,11 +179,34 @@ export class NixPrograms implements ToolPrograms {
     } catch {
       return { sentence: NO_NIX };
     }
-    const out = built.stdout
+    const outputs = built.stdout
       .split('\n')
       .map(line => line.trim())
-      .find(line => OUT_PATH.test(line));
-    if (built.exitCode === 0 && out !== undefined) return { out };
+      .filter(line => OUT_PATH.test(line));
+    if (built.exitCode === 0 && outputs.length > 0) {
+      let out: string | undefined;
+      for (const output of outputs) {
+        if (await this.#executable(`${output}/bin/${name}`)) {
+          out = output;
+          break;
+        }
+      }
+      if (out === undefined) return { sentence: `its built outputs contain no executable bin/${name}` };
+      // Nix roots every output during the build. Its primary link may point at a manual, so point the same
+      // registered indirect root at the executable output before recording that path. This never builds again.
+      if (link !== undefined) {
+        try {
+          const rooted = await this.spawn.run('ln', ['-sfn', out, link], {
+            sealed: true,
+            timeout: milliseconds(10_000),
+          });
+          if (rooted.exitCode !== 0) throw new Error('root refused');
+        } catch {
+          return { sentence: 'its built program could not be kept: the GC root could not point to its program' };
+        }
+      }
+      return { out };
+    }
     const said = built.stderr.trim().split('\n').at(-1)?.slice(0, MAX_NIX_SAYING) ?? '';
     return { sentence: `its flake did not build${said === '' ? '' : ` (nix said: ${said})`}` };
   }
