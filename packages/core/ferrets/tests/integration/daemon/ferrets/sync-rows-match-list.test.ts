@@ -101,7 +101,8 @@ describe('the synced objects against GET /v1/ferrets', () => {
       const declared = new Set(Object.keys(FleetRowSchema.shape));
       for (const key of Object.keys(ferret)) {
         if (key in row || key === 'id') continue;
-        const usual = (key === 'mode' && ferret[key] === 'auto') || (key === 'birth' && ferret[key] === 'agent');
+        const implied = ferret.mode === 'interactive' ? 'person' : 'agent';
+        const usual = (key === 'mode' && ferret[key] === 'auto') || (key === 'birth' && ferret[key] === implied);
         expect([key, declared.has(key) && !usual]).toEqual([key, false]);
       }
       // the single-ferret object is the whole summary the single read answers, less what only a read can know
