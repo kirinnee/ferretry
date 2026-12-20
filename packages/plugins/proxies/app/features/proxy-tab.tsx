@@ -89,13 +89,7 @@ export function ProxyTab({ client }: { readonly client: CallClient }) {
         mayChange={mayChange(authority)}
         save={machine => save({ machine })}
       />
-      <ProxyPoolSection
-        client={client}
-        document={document}
-        mayChange={mayChange(authority)}
-        save={save}
-        reload={() => void load()}
-      />
+      <ProxyPoolSection client={client} document={document} mayChange={mayChange(authority)} save={save} />
     </div>
   );
 }

@@ -1,6 +1,6 @@
 import { SettingField, SettingFieldset, SettingSaveBar } from '@ferretry/app';
 import { Button, SecretInput, SetupNote, SetupSection, useSecretField } from '@ferretry/app/ui';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { PROXY_NAME, proxyUrlProblem } from '../../contract/index.ts';
 import {
   browserProxyAddress,
@@ -8,9 +8,12 @@ import {
   type ProxiesChange,
   type ProxiesDocument,
   putSecret,
+  readProxiesText,
   reasonOf,
+  referencedSecrets,
   removeSecret,
   secretNamesFor,
+  secretRefsOf,
 } from '../lib/proxies-config.ts';
 import { type Outcome, OutcomeNotes } from './outcome.tsx';
 
@@ -30,14 +33,11 @@ export function ProxyPoolSection({
   document,
   mayChange,
   save,
-  reload,
 }: {
   readonly client: CallClient;
   readonly document: ProxiesDocument;
   readonly mayChange: boolean;
   readonly save: (change: ProxiesChange) => Promise<Outcome>;
-  /** Reads the file again; used while an add waits for the owner, to notice the confirmation. */
-  readonly reload: () => void;
 }) {
   const user = useSecretField();
   const pass = useSecretField();
@@ -47,61 +47,31 @@ export function ProxyPoolSection({
   const [outcome, setOutcome] = useState<Outcome | null>(null);
   const [copyNote, setCopyNote] = useState<string | null>(null);
   const [removed, setRemoved] = useState<string | null>(null);
-  /** The name of an add the owner has not confirmed yet: its sign-in stays in the boxes, unsaved, until the proxy is in the pool. */
-  const [awaiting, setAwaiting] = useState<string | null>(null);
+  /** Stored sign-in secrets of a removed proxy that could not all be deleted, and why: the owner may try again. */
+  const [left, setLeft] = useState<{ readonly names: readonly string[]; readonly sentence: string } | null>(null);
   const taken = new Set(document.status.pool.map(one => one.name));
   const half = user.filled !== pass.filled;
   const problem = addProblem(name, url, taken, half);
   const ready = name !== '' && url.trim() !== '' && problem === undefined;
-  const dirty = name !== '' || url !== '' || user.filled || pass.filled || awaiting !== null;
+  const dirty = name !== '' || url !== '' || user.filled || pass.filled;
   const edited = (): void => setOutcome(null);
-
-  /** Files the typed sign-in under the proxy's secret names, then empties the boxes. Only ever called for a proxy that is in the pool. */
-  const fileSignIn = async (proxy: string): Promise<void> => {
-    const names = secretNamesFor(proxy);
-    await putSecret(client, names.user, user.read());
-    await putSecret(client, names.pass, pass.read());
-    user.clear();
-    pass.clear();
-  };
-
-  // The owner confirmed (the proxy is in the pool now): only now does the sign-in reach the secret store.
-  const landed = awaiting !== null && taken.has(awaiting);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: runs once when the held proxy lands; the boxes are read at that moment.
-  useEffect(() => {
-    if (awaiting === null || !landed) return;
-    setAwaiting(null);
-    fileSignIn(awaiting).then(
-      () => {
-        setName('');
-        setUrl('');
-        setOutcome({ kind: 'saved' });
-      },
-      (caught: unknown) => setOutcome({ kind: 'refused', sentence: reasonOf(caught) }),
-    );
-  }, [awaiting, landed]);
-  // Nothing else tells this page the owner confirmed elsewhere, so look again while one waits.
-  useEffect(() => {
-    if (awaiting === null) return;
-    const timer = setInterval(reload, 5000);
-    return () => clearInterval(timer);
-  }, [awaiting, reload]);
 
   const add = async (): Promise<void> => {
     setBusy(true);
+    const names = secretNamesFor(name);
     const signsIn = user.filled && pass.filled;
     try {
-      // The file goes first and names the sign-in only by reference. A secret is filed only for a proxy that is in effect:
-      // a refused add files nothing (so nothing is rolled back, and no secret of the same name is touched), and a held one waits.
-      const result = await save({
-        add: { name, url: url.trim(), ...(signsIn ? { signIn: secretNamesFor(name) } : {}) },
-      });
-      if (result.kind === 'saved') {
-        if (signsIn) await fileSignIn(name);
-        setName('');
-        setUrl('');
-      } else if (result.kind === 'pending' && signsIn) setAwaiting(name);
-      else if (result.kind === 'pending') {
+      // The file goes first and names the sign-in only by reference, so a refused add files nothing: there is nothing to
+      // take back, and a secret of the same name that was already there is never touched.
+      const result = await save({ add: { name, url: url.trim(), ...(signsIn ? { signIn: names } : {}) } });
+      if (result.kind !== 'refused') {
+        // The sign-in goes straight to the secret store and the boxes are emptied; the file only has the two references.
+        if (signsIn) {
+          await putSecret(client, names.user, user.read());
+          await putSecret(client, names.pass, pass.read());
+          user.clear();
+          pass.clear();
+        }
         setName('');
         setUrl('');
       }
@@ -109,22 +79,40 @@ export function ProxyPoolSection({
     } catch (caught) {
       setOutcome({
         kind: 'refused',
-        sentence: `The proxy was added, but its sign-in did not save: ${reasonOf(caught)}`,
+        sentence: `The proxy was added, but its sign-in did not save: ${reasonOf(caught)} Remove it and add it again.`,
       });
     } finally {
       setBusy(false);
     }
   };
 
-  /** Removing a proxy takes its stored sign-in with it, so no password outlives the entry that used it. */
-  const removeProxy = async (proxy: string, signsIn: boolean): Promise<void> => {
+  /**
+   * Deletes stored sign-in secrets a removed proxy named in its own entry, but only those no other entry names now
+   * (read again at this moment). A secret that is already gone is not a failure; any other failure is said and can be retried.
+   */
+  const cleanUp = async (names: readonly string[]): Promise<void> => {
+    try {
+      const keep = referencedSecrets(await readProxiesText(client));
+      const failed: string[] = [];
+      let why = '';
+      for (const each of names.filter(one => !keep.has(one)))
+        await removeSecret(client, each).catch((caught: unknown) => {
+          if (/no secret named|unknown_secret/iu.test(reasonOf(caught))) return;
+          failed.push(each);
+          why = reasonOf(caught);
+        });
+      setLeft(failed.length === 0 ? null : { names: failed, sentence: why });
+    } catch (caught) {
+      setLeft({ names, sentence: reasonOf(caught) });
+    }
+  };
+
+  const removeProxy = async (proxy: string): Promise<void> => {
+    const own = secretRefsOf(document.text, proxy);
     const result = await save({ remove: proxy });
     if (result.kind === 'refused') return setRemoved(result.sentence);
-    if (result.kind === 'saved' && signsIn) {
-      const names = secretNamesFor(proxy);
-      for (const each of [names.user, names.pass]) await removeSecret(client, each).catch(() => undefined);
-    }
     setRemoved(null);
+    if (result.kind === 'saved' && own.length > 0) await cleanUp(own);
   };
 
   const copyFromBrowser = (): void => {
@@ -178,7 +166,7 @@ export function ProxyPoolSection({
                 data-proxy-remove={one.name}
                 onClick={() => {
                   setRemoved(null);
-                  void removeProxy(one.name, one.signsIn);
+                  void removeProxy(one.name);
                 }}
               >
                 Remove
@@ -186,6 +174,20 @@ export function ProxyPoolSection({
             </li>
           ))}
         </ul>
+      )}
+      {left === null ? null : (
+        <SetupNote live tone="warn" name="proxy-cleanup">
+          The proxy was removed, but its stored sign-in could not all be deleted: {left.sentence}
+          <Button
+            type="button"
+            size="sm"
+            className="w-fit"
+            data-proxy-cleanup-retry=""
+            onClick={() => void cleanUp(left.names)}
+          >
+            Try again
+          </Button>
+        </SetupNote>
       )}
       {removed === null ? null : (
         <SetupNote live tone="warn" name="proxy-remove-refusal">
@@ -258,18 +260,12 @@ export function ProxyPoolSection({
           A new proxy is held for you to confirm, because it sees every site that goes through it.
         </p>
       </SettingFieldset>
-      {awaiting === null ? null : (
-        <SetupNote live tone="pend" name="proxy-add-waiting">
-          Waiting for you to confirm “{awaiting}”. Its username and password are kept in the boxes above, not saved, and
-          are filed the moment you confirm. Leave this page and they are dropped.
-        </SetupNote>
-      )}
       <OutcomeNotes outcome={outcome} name="proxy-add" />
       <SettingSaveBar
         dirty={dirty}
         saving={busy}
         saved={outcome?.kind === 'saved' && !dirty}
-        blocked={!ready || !mayChange || awaiting !== null}
+        blocked={!ready || !mayChange}
         saveLabel="Add proxy"
         saveMarks={{ 'data-proxy-add-save': '' }}
         onSave={() => void add()}
@@ -278,7 +274,6 @@ export function ProxyPoolSection({
           setUrl('');
           user.clear();
           pass.clear();
-          setAwaiting(null);
           setOutcome(null);
         }}
       />
