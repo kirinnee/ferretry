@@ -1,12 +1,12 @@
-import { route } from '@ferretry/kernel/manifest';
+import { route, type RouteDecl } from '@ferretry/kernel/manifest';
 import { cap } from '../contract/index.ts';
 import { WARDEN_OVERRULED_AUDIT } from '../contract/command-overrule.ts';
 
 const warden = cap('use');
 const wardenConfigure = cap('configure');
 
-/** Routes added beside the manifest's own list; the manifest spreads them at the end of its routes. */
-export const EXTRA_ROUTES = [
+/** Extra feature routes append here, preserving the existing route declaration order. */
+export const extraRoutes = [
   route('GET /v1/warden/command-refusals', {
     minimum: 'operator',
     caller: 'person',
@@ -24,4 +24,4 @@ export const EXTRA_ROUTES = [
     guard: { none: 'one immutable refusal id only' },
     idempotent: { via: 'kernel', reconcile: 'GET /v1/warden/command-refusals' },
   }),
-];
+] as const satisfies readonly RouteDecl[];
