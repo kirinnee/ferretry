@@ -357,11 +357,17 @@ export class SyncStore {
    * Write what is pending to the cache and say when it landed (or that it could not: it is a cache). One commit is in
    * flight at a time; changes that arrive meanwhile are the next ONE commit, however many there were.
    */
-  flush(): Promise<void> {
-    this.#cancelFlush?.();
-    this.#cancelFlush = undefined;
-    if (this.#job === undefined && (this.#dirty.size > 0 || this.#dropped.size > 0)) this.#job = this.#writes();
-    return Promise.all([this.#job, this.#wiping]).then(() => undefined);
+  async flush(): Promise<void> {
+    for (;;) {
+      this.#cancelFlush?.();
+      this.#cancelFlush = undefined;
+      if (this.#job === undefined && (this.#dirty.size > 0 || this.#dropped.size > 0)) this.#job = this.#writes();
+      const wiping = this.#wiping;
+      await Promise.all([this.#job, wiping]);
+      // A purge can leave a new generation waiting behind the job we just awaited. Drain it before leaving.
+      if (this.#job === undefined && this.#dirty.size === 0 && this.#dropped.size === 0 && wiping === this.#wiping)
+        return;
+    }
   }
 
   async #writes(): Promise<void> {

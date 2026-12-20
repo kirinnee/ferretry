@@ -139,3 +139,34 @@ test('an observer notified while echo text is purged cannot deliver an old socke
   expect(store.get('doc:a')).toMatchObject({ value: undefined, version: undefined, generation: 1 });
   await store.stop();
 });
+
+test('stop drains the fresh generation waiting behind an old write and leaves no flush timer', async () => {
+  const cache = new MemorySyncCache();
+  const commit = cache.commit.bind(cache);
+  let written!: () => void;
+  let first = true;
+  cache.commit = async (daemon, rows, drop, keep) => {
+    if (first) {
+      first = false;
+      await new Promise<void>(resolve => {
+        written = resolve;
+      });
+    }
+    await commit(daemon, rows, drop, keep);
+  };
+  const { store, transport, wipe, timers } = rig(cache);
+  await store.start();
+  store.follow('doc:a');
+  transport.last.open();
+  transport.last.frame(reset('former-value'));
+  const oldFlush = store.flush();
+  await Promise.resolve();
+  wipe();
+  transport.last.open();
+  transport.last.frame(reset('new-value'));
+  const stopping = store.stop();
+  written();
+  await Promise.all([oldFlush, stopping]);
+  expect((await cache.load('machine'))[0]?.value).toBe('new-value');
+  expect(timers.pending).toBe(0);
+});
