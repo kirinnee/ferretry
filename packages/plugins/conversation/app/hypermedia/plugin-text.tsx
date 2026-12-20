@@ -5,7 +5,7 @@ import { useMemo } from 'react';
 import { type Inline, mapProseRuns } from './with-references.ts';
 
 /** The inline name a run of prose is registered under while a plugin may change how it is drawn. */
-export const PLUGIN_TEXT_INLINE = 'fy-plugin-text';
+const PLUGIN_TEXT_INLINE = 'fy-plugin-text';
 
 /**
  * ONE RUN OF PROSE THAT A PLUGIN MAY CHANGE ON SCREEN: the words as written, until a plugin of this machine has answered, then what
@@ -60,6 +60,10 @@ export function usePluginProse<Read extends { readonly doc: Document }>(
     () => (shown && target !== undefined && read !== null ? { ...read, doc: withPluginText(read.doc, target) } : read),
     [shown, target, read],
   );
-  const state = processed ? (shown ? ('offered' as const) : ('waiting' as const)) : undefined;
-  return { rich, ref, state };
+  // `box` goes on the message's box: the ref that sees the row, and the state a test reads.
+  const box = { ref, ...(processed ? { 'data-plugin-text': shown ? 'offered' : 'waiting' } : {}) };
+  return { rich, box };
 }
+
+/** The inline definition of a plugin-changed run of prose (the document's `inlines`). */
+export const PLUGIN_TEXT_INLINE_DEF = { name: PLUGIN_TEXT_INLINE, match: /(?!)/u, Component: PluginRun };

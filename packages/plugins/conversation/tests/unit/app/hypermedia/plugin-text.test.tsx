@@ -10,7 +10,7 @@ import { parse } from 'durian-hypermedia';
 import type { ReactNode } from 'react';
 import { configureDurian } from '../../../../app/hypermedia/durian.ts';
 import { HypermediaProse } from '../../../../app/hypermedia/hypermedia-prose.tsx';
-import { PLUGIN_TEXT_INLINE, withPluginText } from '../../../../app/hypermedia/plugin-text.tsx';
+import { PLUGIN_TEXT_INLINE_DEF, withPluginText } from '../../../../app/hypermedia/plugin-text.tsx';
 import { fixture, inShell } from './surface-fixture.tsx';
 
 configureDurian();
@@ -129,7 +129,7 @@ describe('withPluginText', () => {
   it('makes each run of prose one plugin-text node, naming the kind of text', () => {
     const runs = nodes('Hello **bold** world').filter(
       (node): node is { name: string; text: string; data: { target: string } } =>
-        (node as { name?: string }).name === PLUGIN_TEXT_INLINE,
+        (node as { name?: string }).name === PLUGIN_TEXT_INLINE_DEF.name,
     );
     expect(runs.map(run => run.text)).toEqual(['Hello ', 'bold', ' world']);
     expect(runs.every(run => run.data.target === 'ferret-message')).toBe(true);
@@ -141,7 +141,7 @@ describe('withPluginText', () => {
     const after = JSON.stringify(withPluginText(doc, 'ferret-message').blocks);
     expect(JSON.stringify(doc.blocks)).toBe(before);
     for (const never of ['const secret = 1;', '"A heading"', 'inline code', 'https://example.com/page', '<svg/>'])
-      expect(after.includes(`"${PLUGIN_TEXT_INLINE}","text":"${never}`)).toBe(false);
+      expect(after.includes(`"${PLUGIN_TEXT_INLINE_DEF.name}","text":"${never}`)).toBe(false);
     expect(after).toContain(PLUGIN_TEXT_INLINE);
   });
 });

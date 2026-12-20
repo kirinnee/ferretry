@@ -1,5 +1,4 @@
-import type { ProseTerm } from '@ferretry/app';
-import type { PostProcessingTarget } from '@ferretry/kernel/manifest';
+import type { ProseProps, ProseTerm } from '@ferretry/app';
 import { DocumentView, type InlineDef } from 'durian-hypermedia/react/strict';
 import { memo, useId, useSyncExternalStore } from 'react';
 import { DrawableFyRenderBodies } from './fy-render-host.tsx';
@@ -8,10 +7,10 @@ import { LITERAL_CODE_INLINES } from './literal-code.tsx';
 import { readLook, serverLook, subscribeToLook, variantOf } from './look.ts';
 import { PENDING_READING_ATTRIBUTE, PlainFallback } from './plain-fallback.tsx';
 import { HYPERMEDIA_COMPONENT_BLOCKS, HYPERMEDIA_PART_SLOTS, HYPERMEDIA_PARTS } from './parts.tsx';
-import { PLUGIN_TEXT_INLINE, PluginRun, usePluginProse } from './plugin-text.tsx';
+import { PLUGIN_TEXT_INLINE_DEF, usePluginProse } from './plugin-text.tsx';
 import { ReferenceChip } from './reference-chip.tsx';
 import { ReferenceProofProvider } from './reference-proof.tsx';
-import { useDurianReading } from './use-durian-reading.ts';
+import { useDurianReading, useWarmedDurianReader } from './use-durian-reading.ts';
 import { hypermediaUrlPolicy } from './url-policy.ts';
 import { REFERENCE_INLINE } from './with-references.ts';
 import { VoicePieces } from './voice-pieces.tsx';
@@ -53,9 +52,20 @@ import { VoicePieces } from './voice-pieces.tsx';
  */
 const INLINES: readonly InlineDef[] = [
   { name: REFERENCE_INLINE, match: /(?!)/u, Component: ReferenceChip },
-  { name: PLUGIN_TEXT_INLINE, match: /(?!)/u, Component: PluginRun },
+  PLUGIN_TEXT_INLINE_DEF,
   ...LITERAL_CODE_INLINES,
 ];
+
+/**
+ * What Conversation hands the shell as `shell.prose`: this, for a surface that is not the chat's (the agenda). A plain
+ * function, because the shell calls it as a view; `copyable` and `demoteHeadings` are Markdown's and a part has its own
+ * copy, so they are not read. Headings are the surface's to restyle (`.dh-doc h1…h6`), as the agenda card does.
+ */
+export function ProvidedProse({ postProcessing, ...own }: ProseProps) {
+  // A Work view is entered: the worker that reads its text is started now, if it is not already (the app also does at idle).
+  useWarmedDurianReader();
+  return <HypermediaProse {...own} {...(postProcessing === undefined ? {} : { plugins: postProcessing })} />;
+}
 
 export interface HypermediaProseProps {
   readonly text: string;
@@ -70,12 +80,8 @@ export interface HypermediaProseProps {
    * (`glossary-term.tsx`). Absent: none. Equal terms are the same glossary, so a task refresh never redraws them.
    */
   readonly terms?: readonly ProseTerm[];
-  /**
-   * Plugins of this machine may change how the PROSE of this text is drawn (its words, never code, links' addresses or a part).
-   * Names the kind of text this is (`ferret-message`, `agenda-text`); set only by a surface that knows its text is a finished
-   * message or a description. Absent: never.
-   */
-  readonly plugins?: PostProcessingTarget;
+  /** The kind of text (`ferret-message`, `agenda-text`) whose PROSE plugins may change on screen (`plugin-text.tsx`). Absent: never. */
+  readonly plugins?: ProseProps['postProcessing'];
 }
 
 const HypermediaDocument = memo(function HypermediaDocument({
@@ -93,14 +99,13 @@ const HypermediaDocument = memo(function HypermediaDocument({
   // own in place (`useId` is unique per mounted message and stable across its re-renders; keep only what an id may hold).
   const idPrefix = `dh-${useId().replace(/[^\w-]/gu, '')}-`;
   const { inlines, rich: read } = useGlossaryDocument(reading, idPrefix, terms, INLINES);
-  const { rich, ref, state } = usePluginProse(read, plugins, arriving);
+  const { rich, box } = usePluginProse(read, plugins, arriving);
   return (
     <ReferenceProofProvider text={text}>
       <div
         className={`fy-hm min-w-0 max-w-full ${className ?? ''}`}
         data-fy-hypermedia=""
-        {...(state === undefined ? {} : { 'data-plugin-text': state })}
-        ref={ref}
+        {...box}
         data-hm-header={header}
         {...(reading.kind === 'pending' ? { [PENDING_READING_ATTRIBUTE]: '' } : {})}
       >
