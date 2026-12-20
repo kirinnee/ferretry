@@ -8,6 +8,7 @@ import {
 import { definePlugin, panel, route, screen, settingsTab, verb } from '@ferretry/kernel/manifest';
 import { cap } from '@ferretry/core-gate/contract';
 import { ConversationPort, TurnEnded } from '@ferretry/plugin-conversation/contract';
+import { LessonsPort } from '@ferretry/plugin-lessons/contract';
 import {
   LOGIN_METER_SLOT,
   LoginChanged,
@@ -63,6 +64,8 @@ export default definePlugin({
   words: USAGE_WORDS,
 
   needs: { ferrets: FerretsPort, conversation: ConversationPort, logins: LoginsPort },
+  // The Context view's "Suggest lesson" files a suggestion through Lessons' own route; without Lessons the call is refused.
+  uses: { lessons: LessonsPort },
   provides: { usage: UsagePort },
 
   actions: {

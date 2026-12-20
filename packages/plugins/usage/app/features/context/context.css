@@ -544,3 +544,106 @@
   gap: var(--gap-sm);
   margin-top: var(--gap-sm);
 }
+
+/* insights: a ranked list, no boxes; the figure and the button sit under the words on a phone and beside them when there is room */
+.ctx-ins {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  counter-reset: ins;
+}
+.ctx-ins li {
+  counter-increment: ins;
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-sm);
+  padding: var(--gap-md) 0;
+  border-bottom: 1px solid var(--divider-color);
+}
+.ctx-ins-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  line-height: 1.4;
+}
+.ctx-ins-main b::before {
+  content: counter(ins);
+  display: inline-block;
+  width: 16px;
+  color: var(--chrome-fg);
+  font-weight: var(--weight-medium);
+}
+.ctx-ins-main > span {
+  padding-left: 16px;
+  overflow-wrap: anywhere;
+}
+.ctx-ev {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding-left: 16px;
+  font-size: var(--text-xs);
+}
+.ctx-ev code {
+  padding: 0 4px;
+  border: 1px solid var(--divider-color);
+  border-radius: var(--radius-control);
+}
+.ctx-ins-side {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--gap-md);
+  padding-left: 16px;
+  font-variant-numeric: tabular-nums;
+}
+@container (min-width: 720px) {
+  .ctx-ins li {
+    flex-direction: row;
+    justify-content: space-between;
+    align-items: flex-start;
+  }
+  .ctx-ins-side {
+    flex-direction: column;
+    align-items: flex-end;
+    flex: 0 0 150px;
+    padding-left: 0;
+  }
+}
+.ctx-suggest {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-md);
+}
+
+/* the range bar of the comparison: the usual range (p25–p75) and where this scope sits in it */
+.ctx-range {
+  position: relative;
+  display: block;
+  width: 100%;
+  max-width: 160px;
+  height: 14px;
+}
+.ctx-range i {
+  position: absolute;
+  top: 6px;
+  left: 25%;
+  right: 25%;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--fg-soft);
+  opacity: 0.45;
+}
+.ctx-range b {
+  position: absolute;
+  top: 3px;
+  width: 8px;
+  height: 8px;
+  margin-left: -4px;
+  border-radius: var(--radius-dot);
+  background: var(--fg);
+}
+.ctx-range b.ctx-warn {
+  background: var(--warn);
+}

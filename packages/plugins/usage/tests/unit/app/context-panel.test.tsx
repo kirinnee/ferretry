@@ -464,3 +464,153 @@ describe('usage#0 Context panel · repeats, large results and sub-ferrets', () =
     }
   });
 });
+
+const LESSON_ROUTE = 'POST /v1/lessons/proposals/from-evidence';
+const typeInto = async (element: HTMLTextAreaElement, value: string): Promise<void> => {
+  await interact(() => {
+    const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set;
+    set?.call(element, value);
+    element.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+};
+const openSuggest = async (answers: Record<string, (call: RecordedCall) => unknown>) => {
+  const client = fakeClient({ [ROUTE]: () => contextAnalysis(), ...answers });
+  const view = await mount(<ContextPanel client={client} subject={IDS.mara} initialScope="pack" now={() => NOW} />);
+  const buttons = [...view.container.querySelectorAll<HTMLButtonElement>('[data-suggest-lesson]')];
+  await interact(() => buttons[0]?.click());
+  return { client, view };
+};
+const dialog = (): HTMLElement => document.body.querySelector('[role="dialog"]') as HTMLElement;
+
+describe('usage#0 Context panel · insights and comparison', () => {
+  it('ranks the insights with their savings, evidence turns and the not-known size of an idle server', async () => {
+    const { view } = await open(() => contextAnalysis());
+    try {
+      const shown = text(view.container.querySelector('[data-context-insights]') as HTMLElement);
+      for (const part of [
+        '1 file was read again in the same context',
+        '~14.8k tokens',
+        'mara #3',
+        'Cache missed 1 time',
+        '80.0k tokens',
+        'size not known',
+        'Suggestions only',
+      ])
+        expect(shown).toContain(part);
+    } finally {
+      view.unmount();
+    }
+  });
+
+  it('says nothing stands out when there are no insights', async () => {
+    const { view } = await open(() => contextAnalysis('pack', { insights: [] }));
+    try {
+      expect(text(view.container.querySelector('[data-context-insights]') as HTMLElement)).toContain(
+        'Nothing stands out',
+      );
+    } finally {
+      view.unmount();
+    }
+  });
+
+  it('draws the median and range of your packs, marking only the figure outside the usual range', async () => {
+    const { view } = await open(() => contextAnalysis());
+    try {
+      const compare = view.container.querySelector('[data-context-compare]') as HTMLElement;
+      for (const part of [
+        'Tokens in per turn',
+        '700k',
+        '520k',
+        'Cache hit',
+        '88%',
+        'Cost per turn',
+        '$0.67',
+        '$0.48',
+        '12 ended packs',
+      ])
+        expect(text(compare)).toContain(part);
+      const warned = [...compare.querySelectorAll('td.ctx-warn')].map(cell => text(cell as HTMLElement));
+      expect(warned).toEqual(['700k', '$0.67']);
+    } finally {
+      view.unmount();
+    }
+  });
+
+  it('says there are not enough packs yet instead of drawing a range', async () => {
+    const { view } = await open(() =>
+      contextAnalysis('pack', { compare: { status: 'not-enough', packs: 2, needed: 5 } }),
+    );
+    try {
+      expect(text(view.container.querySelector('[data-context-compare]') as HTMLElement)).toBe(
+        'Not enough packs yet: 2 ended packs on this machine, and a comparison needs 5.',
+      );
+    } finally {
+      view.unmount();
+    }
+  });
+});
+
+describe('usage#0 Context panel · suggest a lesson', () => {
+  it('offers the sentence for the person to edit, sends THEIR text with the cited turns, and applies nothing', async () => {
+    const { client, view } = await openSuggest({
+      [LESSON_ROUTE]: () => ({
+        outcome: 'filed',
+        proposalId: 'lesson_a',
+        count: 1,
+        summary: 'Filed a new Global lesson for the owner to review.',
+      }),
+    });
+    try {
+      const rule = dialog().querySelector('textarea') as HTMLTextAreaElement;
+      expect(rule.value).toContain('Read a file once per task');
+      await typeInto(rule, 'Read each file once per task, then work from your notes.');
+      await interact(() => (dialog().querySelector('[data-suggest-send]') as HTMLButtonElement).click());
+      const sent = client.calls.find(call => call.route === LESSON_ROUTE);
+      expect(sent?.body).toEqual({
+        ferretId: IDS.mara,
+        rule: 'Read each file once per task, then work from your notes.',
+        scope: 'global',
+        evidence: [
+          { ferretId: IDS.mara, turn: 3 },
+          { ferretId: IDS.tobi, turn: 1 },
+        ],
+      });
+      expect(text(dialog())).toContain('Filed a new Global lesson for the owner to review.');
+      expect(text(dialog())).toContain('Nothing is applied until you accept and apply it in Lessons.');
+      expect(dialog().querySelector('[data-suggest-send]')).toBeNull();
+    } finally {
+      view.unmount();
+    }
+  });
+
+  it('shows the daemon’s refusal in its own words and lets the person try again', async () => {
+    const { view } = await openSuggest({
+      [LESSON_ROUTE]: () => {
+        throw new DaemonCallError(403, 'grant_step_up_required', 'This needs a passkey confirmation.');
+      },
+    });
+    try {
+      await interact(() => (dialog().querySelector('[data-suggest-send]') as HTMLButtonElement).click());
+      expect(text(dialog())).toContain('This needs a passkey confirmation.');
+      expect(dialog().querySelector('[data-suggest-send]')).not.toBeNull();
+    } finally {
+      view.unmount();
+    }
+  });
+
+  it('will not send an empty rule, and Cancel closes without a call', async () => {
+    const { client, view } = await openSuggest({});
+    try {
+      await typeInto(dialog().querySelector('textarea') as HTMLTextAreaElement, '   ');
+      expect((dialog().querySelector('[data-suggest-send]') as HTMLButtonElement).disabled).toBe(true);
+      const cancel = [...dialog().querySelectorAll('button')].find(
+        button => text(button) === 'Cancel',
+      ) as HTMLButtonElement;
+      await interact(() => cancel.click());
+      expect(document.body.querySelector('[role="dialog"]')).toBeNull();
+      expect(client.calls.some(call => call.route === LESSON_ROUTE)).toBe(false);
+    } finally {
+      view.unmount();
+    }
+  });
+});

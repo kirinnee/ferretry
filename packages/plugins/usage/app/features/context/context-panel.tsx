@@ -10,8 +10,10 @@ import { useEffect, useState } from 'react';
 import type { ContextAnalysis, ContextMember, ContextScope } from '../../../contract/index.ts';
 import type { UsageClient } from '../../shell.ts';
 import { agoText } from './format.ts';
+import { CompareTable } from './compare-table.tsx';
 import { FixedLoadTable } from './fixed-load-table.tsx';
 import { GrowthChart } from './growth-chart.tsx';
+import { InsightList } from './insight-list.tsx';
 import { KpiStrip } from './kpi-strip.tsx';
 import { RepeatsTable } from './repeats-table.tsx';
 import { ScopeSwitch } from './scope-switch.tsx';
@@ -146,6 +148,12 @@ export function ContextPanel({
                 hint="size after each request vs the window · compactions and cache misses marked"
               >
                 <GrowthChart analysis={analysis} selected={chosen} />
+              </Section>
+              <Section title="Compared with your packs" hint="is this unusual?">
+                <CompareTable analysis={analysis} />
+              </Section>
+              <Section title="Insights" hint="ranked by savings · suggestions only">
+                <InsightList analysis={analysis} client={client} />
               </Section>
               <Section title="Where the input went" hint="billed input by source, all calls">
                 <WhereInputWent analysis={analysis} />

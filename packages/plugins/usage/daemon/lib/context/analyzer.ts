@@ -4,6 +4,7 @@ import type { AnalyticsPricingRate, ContextAnalysis, ContextScope } from '../../
 import { assembleContext, type Folded } from './assemble.ts';
 import { emptyFold } from './fold-state.ts';
 import { fixedLoadOf } from './fixed-load.ts';
+import type { PackFigures } from './median-pack.ts';
 import { SUB_FERRETS_SHOWN } from './sub-ferrets.ts';
 import { type Budget, FoldReads, type FoldReadsDeps, type Read } from './fold-reads.ts';
 
@@ -33,6 +34,8 @@ export interface ContextAnalyzerDeps extends Omit<FoldReadsDeps, 'pageBytes'> {
   readonly launchRecord?: (ferret: FerretId) => Promise<LaunchRecord | undefined>;
   /** The bytes of what a finished helper handed back (`signal done`), or none. */
   readonly resultBytes?: (ferret: FerretId) => Promise<number | undefined>;
+  /** The machine's last ended packs (the one holding `ferret` left out), as per-turn figures; none where it keeps no index. */
+  readonly packs?: (ferret: FerretId) => readonly PackFigures[];
 }
 
 /** The ferrets of a pack: the root, then everything under it, the newest first. A ferret of no list is the root alone. */
@@ -181,6 +184,7 @@ export class ContextAnalyzer {
         folded,
         fixedLoad,
         resultBytes,
+        packs: this.deps.packs?.(root) ?? [],
         partial:
           limited === 0 && uncertain === 0 && stalled === 0 && !incomplete
             ? null

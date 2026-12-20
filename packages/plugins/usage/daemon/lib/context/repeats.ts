@@ -17,6 +17,8 @@ export interface RepeatsAnswer {
   readonly repeats: readonly ContextRepeat[];
   /** Files read again, counting those the list left out. */
   readonly repeatsTotal: number;
+  /** What every repeated file's avoidable reads added, counting those the list left out (estimated tokens). */
+  readonly avoidable: number;
   /** A table filled up and dropped its smallest rows: the list is a floor. */
   readonly partial: boolean;
   readonly unreferenced: readonly ContextUnreferenced[];
@@ -86,6 +88,7 @@ export function repeatsOf(sources: readonly Source[]): RepeatsAnswer {
   return {
     repeats: repeated.slice(0, REPEATS_SHOWN),
     repeatsTotal: repeated.length,
+    avoidable: repeated.reduce((sum, file) => sum + file.avoidable.tokens, 0),
     partial,
     unreferenced: unreferenced
       .sort((a, b) => b.tokens.tokens - a.tokens.tokens || a.label.localeCompare(b.label))

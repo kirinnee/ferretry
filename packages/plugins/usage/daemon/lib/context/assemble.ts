@@ -13,6 +13,8 @@ import {
   type InputSourceRow,
 } from '../../../contract/index.ts';
 import type { FerretFold, TurnDraft } from './fold-state.ts';
+import { compareOf, type PackFigures } from './median-pack.ts';
+import { insightsOf } from './insights.ts';
 import { repeatsOf } from './repeats.ts';
 import { subFerretsOf } from './sub-ferrets.ts';
 import { estimatedTokens, serverOf } from './tool-kind.ts';
@@ -92,7 +94,10 @@ function turnRow(ferret: FerretId, turn: TurnDraft): ContextTurn {
     contextWindow: turn.window,
     added: turn.ctxAfter === null ? null : turn.ctxAfter - (turn.ctxBefore ?? 0),
     items: itemsOf(turn),
-    miss: turn.miss === null ? null : { reason: turn.miss.reason, detail: turn.miss.detail, calls: turn.miss.calls },
+    miss:
+      turn.miss === null
+        ? null
+        : { reason: turn.miss.reason, detail: turn.miss.detail, calls: turn.miss.calls, tokens: turn.miss.size },
     compacted: turn.compacted,
     toolCalls: turn.toolCalls,
   };
@@ -160,6 +165,8 @@ export function assembleContext(input: {
   readonly fixedLoad: ContextFixedLoad;
   /** The bytes of what each helper's `signal done` wrote, by ferret; a helper with none is absent. */
   readonly resultBytes: ReadonlyMap<string, number>;
+  /** The figures of the machine's last ended packs, for the comparison; none where the index cannot say. */
+  readonly packs: readonly PackFigures[];
 }): ContextAnalysis {
   const { folded } = input;
   const totals = { calls: 0, turns: 0, inCache: 0, inNew: 0, out: 0 };
@@ -205,6 +212,8 @@ export function assembleContext(input: {
   const members = folded.map(entry => entry.member);
   const repeated = repeatsOf(folded.map(({ member, fold }) => ({ id: member.id, fold })));
   const helpers = subFerretsOf(folded, input.resultBytes);
+  const shownTurns = rows.slice(-TURNS_SHOWN);
+  const cost = costOfFolds(folded.map(entry => entry.fold));
   return {
     v: 1,
     ferret: input.ferret,
@@ -216,7 +225,7 @@ export function assembleContext(input: {
       ferrets: members.length,
       turns: totals.turns,
       calls: totals.calls,
-      cost: costOfFolds(folded.map(entry => entry.fold)),
+      cost,
       tokensIn: billed,
       tokensInNew: totals.inNew,
       tokensOut: totals.out,
@@ -238,7 +247,7 @@ export function assembleContext(input: {
     },
     compactions: compactions.slice(-COMPACTIONS_SHOWN),
     compactionsTotal: compactions.length,
-    turns: rows.slice(-TURNS_SHOWN),
+    turns: shownTurns,
     turnsTotal: totals.turns,
     tools: toolsOf(folded),
     fixedLoad: input.fixedLoad,
@@ -248,6 +257,18 @@ export function assembleContext(input: {
     unreferenced: repeated.unreferenced,
     subFerrets: helpers.rows,
     subFerretsTotal: helpers.total,
+    insights: insightsOf({
+      turns: shownTurns,
+      turnsTotal: totals.turns,
+      repeats: repeated,
+      fixedLoad: input.fixedLoad,
+    }),
+    compare: compareOf(input.packs, {
+      inPerTurn: totals.turns > 0 ? Math.round(billed / totals.turns) : null,
+      cacheHitPercent: percent(totals.inCache, billed),
+      costPerTurnUsdMicros:
+        totals.turns > 0 && cost.unpricedCalls === 0 ? Math.round(cost.usdMicros / totals.turns) : null,
+    }),
     inputSources: sourcesOf(folded),
     estimatedFields: CONTEXT_ESTIMATED_FIELDS,
   };

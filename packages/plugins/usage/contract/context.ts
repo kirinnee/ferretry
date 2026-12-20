@@ -53,6 +53,8 @@ export type CacheMissReason = z.infer<typeof CacheMissReasonSchema>;
 /** A turn's cache miss: the reason (by the rules in `cache-miss.ts`), the sentence that names its evidence and how many calls missed. */
 export const CacheMissSchema = z.strictObject({
   reason: CacheMissReasonSchema,
+  /** The input of the turn's largest missed call that was written to the cache again instead of read (measured). */
+  tokens: Count,
   detail: z.string(),
   calls: Count,
 });
@@ -240,6 +242,52 @@ export const ContextSubFerretSchema = z.strictObject({
 });
 export type ContextSubFerret = z.infer<typeof ContextSubFerretSchema>;
 
+export const INSIGHT_KINDS = ['repeat-read', 'cache-miss', 'unused-mcp', 'unused-skill'] as const;
+
+/**
+ * One thing to change, from a measured count or an exact match and never from a guess about wording. `savings` is in tokens;
+ * `estimated` says whether the figure is counted from bytes (a repeated read) or measured (a rewritten cache), and `null`
+ * says the size is not known. `evidence` names the turns that show it. `rule` is the sentence a lesson could carry: the
+ * person edits it before filing, and nothing files it for them.
+ */
+export const ContextInsightSchema = z.strictObject({
+  id: z.string(),
+  kind: z.enum(INSIGHT_KINDS),
+  title: z.string(),
+  detail: z.string(),
+  savings: z.strictObject({ tokens: Count, estimated: z.boolean() }).nullable(),
+  evidence: z.array(z.strictObject({ ferret: FerretIdSchema, turn: Count })).readonly(),
+  evidenceTotal: Count,
+  rule: z.string().min(1).max(500),
+});
+export type ContextInsight = z.infer<typeof ContextInsightSchema>;
+
+/** How many ended packs the median is over, and the fewest that make one. */
+export const MEDIAN_PACKS = 30;
+export const MEDIAN_PACKS_NEEDED = 5;
+export const COMPARE_METRICS = ['inPerTurn', 'cacheHitPercent', 'costPerTurnUsdMicros'] as const;
+
+/** This scope against the middle of the machine's last ended packs (p25 · median · p75), or why there is no such middle yet. */
+export const ContextCompareSchema = z.discriminatedUnion('status', [
+  z.strictObject({ status: z.literal('not-enough'), packs: Count, needed: Count }),
+  z.strictObject({
+    status: z.literal('ok'),
+    packs: Count,
+    metrics: z
+      .array(
+        z.strictObject({
+          key: z.enum(COMPARE_METRICS),
+          thisPack: z.number().nonnegative().nullable(),
+          p25: z.number().nonnegative(),
+          median: z.number().nonnegative(),
+          p75: z.number().nonnegative(),
+        }),
+      )
+      .readonly(),
+  }),
+]);
+export type ContextCompare = z.infer<typeof ContextCompareSchema>;
+
 export const FIXED_LOAD_KINDS = ['instruction', 'mcp', 'skill', 'instruction-file', 'brief'] as const;
 /** `used`/`never-used`: the ferret's own calls say so. `not-tracked`: nothing in a transcript can say (an instruction, a file, the brief; or a harness whose calls name no server or skill). */
 export const FIXED_USES = ['used', 'never-used', 'not-tracked'] as const;
@@ -301,6 +349,9 @@ export const ContextAnalysisSchema = z.strictObject({
   unreferenced: z.array(ContextUnreferencedSchema).readonly(),
   subFerrets: z.array(ContextSubFerretSchema).readonly(),
   subFerretsTotal: Count,
+  /** What to change, largest saving first; see {@link ContextInsightSchema}. */
+  insights: z.array(ContextInsightSchema).readonly(),
+  compare: ContextCompareSchema,
   /** Where the billed input went, by source; the shares add to 100. */
   inputSources: z.array(InputSourceSchema).readonly(),
   /** The paths in this document that are estimated. Everything else is measured. */

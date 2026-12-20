@@ -15,6 +15,7 @@ import { CONTEXT_LIMITS, ContextAnalyzer } from '../lib/context/analyzer.ts';
 import { FoldReads, type FoldReadsDeps } from '../lib/context/fold-reads.ts';
 import { SessionSpendReader } from '../lib/context/session-spend.ts';
 import { MemoryFoldCache } from '../lib/context/fold-cache.ts';
+import type { PackFigures } from '../lib/context/median-pack.ts';
 
 /**
  * `GET /v1/ferrets/:ferretId/context?scope=pack|self[&fresh=1]`: the Context view's numbers (`contract/context.ts`).
@@ -51,6 +52,8 @@ export function buildContext(deps: {
   readonly ferrets: Pick<FerretsApi, 'get' | 'list' | 'mayTouch' | 'launchRecord' | 'summary'>;
   readonly conversation: Pick<ConversationApi, 'events'>;
   readonly rates: () => Promise<readonly AnalyticsPricingRate[]>;
+  /** The machine's last ended packs, the one holding the ferret left out. */
+  readonly packs?: (ferret: FerretId) => readonly PackFigures[];
 }): {
   readonly handler: RouteHandler;
   readonly sessionSpend: (sessions: readonly string[]) => Promise<ReadonlyMap<string, SessionSpend>>;
@@ -83,6 +86,7 @@ export function buildContext(deps: {
       rates: deps.rates,
       launchRecord:
         ferrets.launchRecord === undefined ? undefined : async ferret => await ferrets.launchRecord?.(ferret),
+      packs: deps.packs,
       resultBytes: async ferret => {
         const text = await ferrets.summary(ferret);
         return text === undefined ? undefined : Buffer.byteLength(text, 'utf8');

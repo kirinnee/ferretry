@@ -38,6 +38,7 @@ const assemble = (members: readonly Folded[], partial: Parameters<typeof assembl
     folded: members,
     partial,
     resultBytes: new Map(),
+    packs: [],
     fixedLoad: fixedLoadOf({
       ferret: id('lead'),
       harness: 'claude-code',

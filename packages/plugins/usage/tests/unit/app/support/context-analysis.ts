@@ -104,7 +104,12 @@ export const contextAnalysis = (
     turns: [
       turn(IDS.mara, 1, 0, {
         hitPercent: 80,
-        miss: { reason: 'first-call', detail: 'The first call of the ferret wrote the prefix to the cache.', calls: 1 },
+        miss: {
+          reason: 'first-call',
+          detail: 'The first call of the ferret wrote the prefix to the cache.',
+          calls: 1,
+          tokens: 9_000,
+        },
       }),
       turn(IDS.mara, 2, 8),
       turn(IDS.tobi, 1, 12, {
@@ -113,6 +118,7 @@ export const contextAnalysis = (
         hitPercent: 78,
         miss: {
           reason: 'ttl-gap',
+          tokens: 80_000,
           detail: 'Idle 6m 40s; the 5-minute cache expired and ~80k was written again.',
           calls: 1,
         },
@@ -195,6 +201,50 @@ export const contextAnalysis = (
       },
     ],
     subFerretsTotal: 2,
+    insights: [
+      {
+        id: 'repeat-read',
+        kind: 'repeat-read',
+        title: '1 file was read again in the same context',
+        detail: 'Read handlers.ts ×6.',
+        savings: { tokens: 14_800, estimated: true },
+        evidence: [
+          { ferret: IDS.mara, turn: 3 },
+          { ferret: IDS.tobi, turn: 1 },
+        ],
+        evidenceTotal: 2,
+        rule: 'Read a file once per task and keep what you need from it.',
+      },
+      {
+        id: 'cache-miss:ttl-gap',
+        kind: 'cache-miss',
+        title: 'Cache missed 1 time: a pause longer than the cache lives',
+        detail: '80000 tokens of input were written to the cache again instead of read from it.',
+        savings: { tokens: 80_000, estimated: false },
+        evidence: [{ ferret: IDS.tobi, turn: 1 }],
+        evidenceTotal: 1,
+        rule: 'Keep a long task moving: avoid pausing more than 5 minutes between model requests.',
+      },
+      {
+        id: 'unused-mcp',
+        kind: 'unused-mcp',
+        title: '1 MCP server loaded, never called',
+        detail: 'mobbin: loaded at launch and not called once by this ferret.',
+        savings: null,
+        evidence: [],
+        evidenceTotal: 0,
+        rule: 'Do not load the mobbin MCP server(s) for work that does not call them.',
+      },
+    ],
+    compare: {
+      status: 'ok',
+      packs: 12,
+      metrics: [
+        { key: 'inPerTurn', thisPack: 700_000, p25: 410_000, median: 520_000, p75: 640_000 },
+        { key: 'cacheHitPercent', thisPack: 91.4, p25: 84, median: 88, p75: 92 },
+        { key: 'costPerTurnUsdMicros', thisPack: 670_000, p25: 380_000, median: 480_000, p75: 590_000 },
+      ],
+    },
     inputSources: [
       { source: 'fixed', tokens: est(8_730_000), sharePercent: 43 },
       { source: 'tool-results', tokens: est(4_260_000), sharePercent: 21 },
