@@ -1436,6 +1436,25 @@ describe('Kiro’s conversation is bound to the launch that made it, and only a 
     await f.host.stop();
   });
 
+  test('a copy that died half way is discarded by the next launch and the session is carried whole', async () => {
+    const f = await fixture();
+    const ferret = f.spec.ferret;
+    const base = `${ferret}/home/.kiro/sessions/aaaaaaaaaaaaaaaa/sess_half`;
+    f.host.putRoot('agent-homes', `${base}/session.json`, info('sess_half', '2026-12-17T08:00:00.000Z'));
+    f.host.putRoot('agent-homes', `${base}/messages.jsonl`, said('whole'));
+    // What an interrupted earlier launch left: a staged copy with one file, and nothing published.
+    f.host.putRoot('agent-homes', `${ferret}/kiro/session-copies/aaaaaaaaaaaaaaaa.sess_half/session.json`, 'partial');
+    await launched(f, 'start');
+    const at = (file: string) =>
+      f.host.rootText('agent-homes', `${ferret}/kiro/sessions/aaaaaaaaaaaaaaaa/sess_half/${file}`);
+    expect(at('messages.jsonl')).toContain('whole');
+    expect(at('session.json')).not.toBe('partial');
+    expect(
+      f.host.rootText('agent-homes', `${ferret}/kiro/session-copies/aaaaaaaaaaaaaaaa.sess_half/session.json`),
+    ).toBeUndefined();
+    await f.host.stop();
+  });
+
   test('a recorded session resumes after the layout moved: it is found in the new home and no fresh chat replaces it', async () => {
     const f = await fixture({ noAcp: true });
     const ferret = f.spec.ferret;
