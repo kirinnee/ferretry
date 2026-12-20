@@ -171,6 +171,20 @@ describe('BrowserPanel instance tabs', () => {
     await page.unmount();
   });
 
+  test('keeps no page switcher of its own: the workspace tab strip is the only list, in the preview and the real browser', async () => {
+    const { store, page } = await open();
+    const inner = (): number =>
+      document.body.querySelectorAll('[data-browser-trigger="pages"], [role="tablist"][aria-label="Chrome pages"]')
+        .length;
+    expect(inner(), 'preview').toBe(0);
+    // Selecting a page takes the surface to the real browser, where the daemon's own page list used to fill the gap.
+    await interact(() => store.select(key('p2')));
+    await settle();
+    expect(browserEngineForSession(scope)).toBe('remote');
+    expect(inner(), 'real browser').toBe(0);
+    await page.unmount();
+  });
+
   describe('selecting an ended tab', () => {
     const ended = (): HTMLElement | null => document.body.querySelector('[data-browser-ended]');
     const live = (): HTMLElement | null => document.body.querySelector('[data-browser-live]');
