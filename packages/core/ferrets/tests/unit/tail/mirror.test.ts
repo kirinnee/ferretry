@@ -40,7 +40,10 @@ function fakePeer(answers: Record<string, Answer> = {}) {
       flight.most = Math.max(flight.most, flight.now);
       try {
         await Promise.resolve();
-        return await (answers[method] ?? (() => okay(null)))(body, options);
+        return await (answers[method] ?? (() => okay(method === 'tails.detach' ? { head: null } : null)))(
+          body,
+          options,
+        );
       } finally {
         flight.now -= 1;
       }
@@ -146,8 +149,8 @@ test('a reconnect catches up healthy windows while another detach is unanswered'
     }).peer,
   );
   await turns();
-  const healthy = mirror.view('elm')?.head();
-  gate.resolve(okay({ epoch: 1, seq: 1 }));
+  const healthy = mirror.view('elm')?.all().at(-1)?.version;
+  gate.resolve(okay({ head: { epoch: 1, seq: 1 } }));
   await linking;
   mirror.unlink();
   expect(healthy).toEqual({ epoch: 1, seq: 2 });
@@ -1272,4 +1275,119 @@ test('successful stops retire detached IDs without requiring another resume', as
   }
   await settle();
   expect(mirror.retained()).toEqual({ following: 0, detached: 0, parked: 0, lanes: 0 });
+});
+
+describe('the tail mirror: evidence that a detached transcript was drained', () => {
+  const rig = async (head = 1) => {
+    const drained: { ferret: string; file: string | undefined }[] = [];
+    const mirror = createTailMirror({
+      newId: nextId,
+      clock: fixedClock(),
+      onDrained: (ferret, file) => drained.push({ ferret, file }),
+    });
+    const log = logs({ oak: head }, 1);
+    const answers: Record<string, Answer> = {
+      'tails.resume': resumed([]),
+      'tails.attach': () => okay({ epoch: 1, seq: log.head.oak ?? 0 }),
+      'tails.read': log.read,
+    };
+    const host = fakePeer(answers);
+    await mirror.link(host.peer);
+    await mirror.attach('oak', 'h', '/invented-transcript');
+    const leave = mirror.view('oak')?.subscribe(() => undefined);
+    return { mirror, log, host, answers, drained, leave };
+  };
+
+  test('only a successful final empty read after detach announces the drained file', async () => {
+    const { mirror, log, drained } = await rig();
+    log.head.oak = 3;
+    await mirror.detach('oak');
+    expect(log.reads.slice(-3).map(read => read.after)).toEqual([1, 2, 3]);
+    expect(drained).toEqual([{ ferret: 'oak', file: '/invented-transcript' }]);
+  });
+
+  test('an initially disconnected detach reads and announces on reconnect, exactly once', async () => {
+    const { mirror, log, answers, drained } = await rig();
+    mirror.unlink();
+    await mirror.detach('oak');
+    expect(drained).toEqual([]);
+    log.head.oak = 2;
+    await mirror.link(fakePeer(answers).peer);
+    await turns();
+    expect(drained).toEqual([{ ferret: 'oak', file: '/invented-transcript' }]);
+    mirror.unlink();
+    await mirror.link(fakePeer(answers).peer);
+    await turns();
+    expect(drained).toHaveLength(1);
+  });
+
+  test('a later resume that still names a detached ferret never announces the same drain twice', async () => {
+    const { mirror, answers, drained } = await rig();
+    await mirror.detach('oak');
+    mirror.unlink();
+    await mirror.link(fakePeer({ ...answers, 'tails.resume': resumed(heads([['oak', 1]])) }).peer);
+    await turns();
+    expect(drained).toHaveLength(1);
+  });
+
+  test('an unacknowledged detach proves nothing; an empty followed window needs a real empty read', async () => {
+    const failed = await rig();
+    failed.answers['tails.detach'] = bad;
+    await failed.mirror.detach('oak');
+    expect(failed.drained).toEqual([]);
+    const empty = await rig(0);
+    await empty.mirror.detach('oak');
+    expect(empty.drained).toEqual([{ ferret: 'oak', file: '/invented-transcript' }]);
+    expect(empty.log.reads).toHaveLength(1);
+  });
+
+  for (const answer of [bad, () => okay({ not: 'a page' })])
+    test('a failed or malformed final read is never a drained transcript', async () => {
+      const { mirror, answers, drained } = await rig();
+      answers['tails.read'] = answer;
+      await mirror.detach('oak');
+      expect(drained).toEqual([]);
+    });
+
+  test('a bounded last burst without an empty read is not drained', async () => {
+    const { mirror, log, drained } = await rig();
+    log.head.oak = 100;
+    await mirror.detach('oak');
+    expect(log.reads.at(-1)?.after).toBe(LAST_WORDS_PAGES);
+    expect(drained).toEqual([]);
+  });
+
+  test('no follower and no readable head cannot announce a drain', async () => {
+    const { mirror, leave, drained } = await rig();
+    leave?.();
+    await mirror.detach('oak');
+    expect(drained).toEqual([]);
+  });
+
+  for (const changed of ['link', 'head', 'revive'] as const)
+    test(`an empty read after a changed ${changed} cannot close the old transcript`, async () => {
+      const { mirror, answers, drained } = await rig();
+      let finish!: (answer: BusResult<unknown>) => void;
+      answers['tails.read'] = () =>
+        new Promise(resolve => {
+          finish = resolve;
+        });
+      const detaching = mirror.detach('oak');
+      await turns();
+      let attached: Promise<unknown> | undefined;
+      if (changed === 'link') mirror.unlink();
+      else if (changed === 'head')
+        windowOf(mirror, 'oak')?.push({
+          recordId: 'invented-later',
+          version: { epoch: 1, seq: 2 },
+          kind: 'user',
+          text: 'Invented later words.',
+        });
+      else attached = mirror.attach('oak', 'h', '/invented-revival');
+      finish(okay({ records: [], gapBefore: false }));
+      answers['tails.read'] = () => okay({ records: [], gapBefore: false });
+      await detaching;
+      await attached;
+      expect(drained).toEqual([]);
+    });
 });

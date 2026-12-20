@@ -134,10 +134,13 @@ describe('the Tail host over the bus', () => {
     rig.files.append(FILE, line('a'));
     await attach(peer);
     await catchUp();
-    expect(await peer.call(nextId(), 'tails.detach', { ferretId: 'ghost' })).toEqual({ ok: true, value: null });
+    expect(await peer.call(nextId(), 'tails.detach', { ferretId: 'ghost' })).toEqual({
+      ok: true,
+      value: { head: null, unread: true },
+    });
     expect(await peer.call(nextId(), 'tails.detach', { ferretId: 'oak' })).toEqual({
       ok: true,
-      value: { epoch: 1, seq: 1 },
+      value: { head: { epoch: 1, seq: 1 } },
     });
     rig.files.append(FILE, line('b'));
     await catchUp();

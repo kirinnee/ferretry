@@ -66,7 +66,7 @@ function parkedReader(count = 1) {
     call: async (_id: unknown, method: string, body: { after?: number }) => {
       if (method === 'tails.resume') return { ok: true, value: { boot: 'b', ferrets: [] } };
       if (method === 'tails.attach') return { ok: true, value: null };
-      if (method === 'tails.detach') return { ok: true, value: { epoch: 1, seq: count } };
+      if (method === 'tails.detach') return { ok: true, value: { head: { epoch: 1, seq: count } } };
       state.reads += 1;
       if (!state.readable) return { ok: false, error: { code: 'closed', sentence: 'Synthetic unavailable read.' } };
       const after = body.after ?? 0;

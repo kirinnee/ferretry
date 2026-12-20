@@ -33,7 +33,15 @@ import type { BusError, BusPeer, BusRequestId, BusResult } from '@ferretry/kerne
 import { milliseconds } from '@ferretry/std';
 import type { FerretTailView, RegisterSnapshot, TailFeed, TailRecord, Versioned } from '../../contract/index.ts';
 import { parseSavedRegisters } from '../../daemon/lib/tail/registers.ts';
-import { type HeadWire, LIVE_TOPIC, LiveSchema, type TailsApi, WireRecordSchema, fromWire } from './api.ts';
+import {
+  DetachReplySchema,
+  type HeadWire,
+  LIVE_TOPIC,
+  LiveSchema,
+  type TailsApi,
+  WireRecordSchema,
+  fromWire,
+} from './api.ts';
 import { createTailFeed } from './feed.ts';
 import { type TailWindow, type WindowLimits, WINDOW_LIMITS, createTailWindow } from './window.ts';
 import { z } from 'zod';
@@ -61,6 +69,8 @@ export interface TailMirrorDeps {
   readonly window?: WindowLimits;
   /** A ferret's registers changed (or were first learned on a return). */
   readonly onRegisters?: (ferret: string, registers: RegisterSnapshot) => void;
+  /** The file was read through its final EOF and the followed log answered empty. The consumer also proves process exit. */
+  readonly onDrained?: (ferret: string, file: string | undefined) => void;
 }
 
 export interface TailMirror {
@@ -94,16 +104,22 @@ interface Gone {
   sealed?: number;
   told: boolean;
   head?: HeadWire | null;
+  unread?: true;
   readonly window: TailWindow;
+  readonly file?: string;
   drained?: boolean;
+  notified?: boolean;
   retry?: Cancel;
   running?: Promise<void>;
   failures: number;
 }
 
+type Attachment = { readonly harness: string; readonly file: string };
+
 interface Followed {
   readonly window: TailWindow;
-  attach?: { readonly harness: string; readonly file: string };
+  attach?: Attachment;
+  acknowledged?: Attachment;
   /** The link on which the host said it tails this ferret (an attach it answered, or its resume named it). */
   confirmed?: Link;
   registers?: RegisterSnapshot;
@@ -353,11 +369,26 @@ export function createTailMirror(deps: TailMirrorDeps): TailMirror {
       if (!wanted()) return;
       const answer = await rpc(link, 'tails.detach', { ferretId: ferret }, undefined, wanted);
       if (!wanted()) return;
-      token.told = answer.ok;
-      if (answer.ok) token.head = answer.value;
+      const parsed = answer.ok ? DetachReplySchema.safeParse(answer.value) : undefined;
+      token.told = parsed?.success === true;
+      if (parsed?.success) {
+        token.head = parsed.data.head;
+        token.unread = parsed.data.unread;
+      }
       token.sealed = ++tick;
       if (token.told && token.window.followed()) token.drained = await lastWords(link, ferret, token);
       if (!wanted()) return;
+      if (
+        token.told &&
+        token.drained === true &&
+        token.unread !== true &&
+        token.file !== undefined &&
+        token.window.followed() &&
+        !token.notified
+      ) {
+        token.notified = true;
+        deps.onDrained?.(ferret, token.file);
+      }
       if (finished(token)) {
         token.failures = 0;
         quietGone(token);
@@ -468,11 +499,13 @@ export function createTailMirror(deps: TailMirrorDeps): TailMirror {
     serial(ferret, async () => {
       // Detached, or attached again, while this waited its turn: the request is not this entry's any more.
       if (!alive(link, ferret, entry) || entry.attach === undefined) return undefined;
-      const attached = await rpc(link, 'tails.attach', { ferretId: ferret, ...entry.attach }, undefined, () =>
+      const selection = entry.attach;
+      const attached = await rpc(link, 'tails.attach', { ferretId: ferret, ...selection }, undefined, () =>
         alive(link, ferret, entry),
       );
       if (!attached.ok || !alive(link, ferret, entry)) return undefined;
       entry.confirmed = link;
+      entry.acknowledged = selection;
       return attached.value;
     });
 
@@ -710,7 +743,12 @@ export function createTailMirror(deps: TailMirrorDeps): TailMirror {
       ferrets.delete(ferret);
       // A window somebody follows is parked at once (before any await), so a revive that comes meanwhile goes on with it.
       const { window } = entry;
-      const token: Gone = { told: false, window, failures: 0 };
+      // A desired file is not a proven selection. A new link also needs its own ACK before claiming that attachment.
+      const file =
+        entry.acknowledged === entry.attach && (current === undefined || entry.confirmed === current)
+          ? entry.acknowledged?.file
+          : undefined;
+      const token: Gone = { told: false, window, file, failures: 0 };
       gone.set(ferret, token);
       if (window.followed()) {
         const release = window.whenUnfollowed(() => {

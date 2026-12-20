@@ -302,8 +302,10 @@ describe('ingest: translate → mask → log', () => {
     await runtime.ingest(transcript(7));
     const body = JSON.parse(log.entries[0]!.body);
     expect(body.text).toBe(`${'h'.repeat(4096)}\n…\n${'t'.repeat(4096)}`);
-    expect(body.source).toEqual({ via: 'transcript', file: 'a.jsonl', offset: 7, length: big.length });
-    expect(JSON.parse(log.entries[1]!.body).source).toBeUndefined();
+    // The shortening is its own mark (the original length); the line's place is the translator's, and none was given.
+    expect(body.clipped).toBe(big.length);
+    expect(body.source).toBeUndefined();
+    expect(JSON.parse(log.entries[1]!.body).clipped).toBeUndefined();
   });
 
   test('a record with no text is never shortened and the protocol source names no file', async () => {
@@ -312,11 +314,12 @@ describe('ingest: translate → mask → log', () => {
     expect(JSON.parse(log.entries[0]!.body).text).toBeUndefined();
   });
 
-  test('a protocol body over the limit names no file in its source', async () => {
+  test('a protocol body over the limit is marked clipped with its whole length and has no place', async () => {
     const big = 'x'.repeat(BODY_KEEP_OVER + 1);
     const { runtime, log } = rig(scripted(out({ records: [rec('big', { text: big })] })));
     await runtime.ingest(protocol('e'));
-    expect(JSON.parse(log.entries[0]!.body).source).toEqual({ via: 'protocol', offset: 0, length: big.length });
+    const body = JSON.parse(log.entries[0]!.body);
+    expect([body.clipped, body.source]).toEqual([big.length, undefined]);
   });
 
   test('a translate lane that is full answers busy and does not queue for ever', async () => {
@@ -638,5 +641,243 @@ describe('FT-7b carry-overs', () => {
     await time.advance(CHECKPOINT_COALESCE_MS);
     await flush();
     expect(log.checkpoints).toHaveLength(1);
+  });
+});
+
+describe('ingest: the order rule is given the arrival of each input', () => {
+  const turnOp = (state: 'working' | 'idle', since: number): RegisterOp => ({
+    register: 'turn',
+    value: { state, since: instantFromEpochMs(since) },
+  });
+  const paneAt = (at: number): TranslatorInput<string> => ({
+    input: { source: 'pane', look: 'screen', at: instantFromEpochMs(at) },
+  });
+
+  test('a file line written before a look but read after it does not take the turn back', async () => {
+    // Arrange: an idle look at 5_000, then a line stamped 2_000 read late (the clock stands at its start time)
+    const { runtime } = rig(
+      scripted(
+        out({ registers: [turnOp('idle', 5_000)] }),
+        out({ registers: [turnOp('working', 2_000)], consumed: 10 }),
+      ),
+    );
+    await runtime.ingest(paneAt(5_000));
+
+    // Act
+    const read = await runtime.ingest(transcript(0));
+
+    // Assert
+    expect(read).toMatchObject({ ok: true, value: { changed: [] } });
+    expect(runtime.registers().turn?.value).toEqual({ state: 'idle', since: instantFromEpochMs(5_000) });
+  });
+
+  test('a look is dated by its own `at`, and a file read by the clock when it is read', async () => {
+    // Arrange: a stamp far ahead of everything, from a pane look at 5_000 and then from a file read now
+    const { runtime, time } = rig(
+      scripted(
+        out({ registers: [turnOp('working', 9_000_000_000_000)] }),
+        out({ registers: [turnOp('idle', 9_000_000_000_001)], consumed: 10 }),
+      ),
+    );
+
+    // Act
+    await runtime.ingest(paneAt(5_000));
+    const first = runtime.registers().turn?.value.since;
+    await runtime.ingest(transcript(0));
+
+    // Assert
+    expect(first).toBe(instantFromEpochMs(5_000));
+    expect(runtime.registers().turn?.value).toEqual({ state: 'idle', since: instantFromEpochMs(time.nowMs()) });
+  });
+});
+
+describe('ingest: a look that changes nothing writes nothing', () => {
+  const flushTurn = () => new Promise<void>(resolve => setImmediate(resolve));
+  const pane = (at: number): TranslatorInput<string> => ({
+    input: { source: 'pane', look: 'screen', at: instantFromEpochMs(at) },
+  });
+  const idle = (since: number): RegisterOp => ({
+    register: 'turn',
+    value: { state: 'idle', since: instantFromEpochMs(since) },
+  });
+
+  test('the same look again saves no checkpoint, whatever time it carries, however many times it comes', async () => {
+    // Arrange: a first look that sets the idle turn, saved once
+    const { runtime, log, time } = rig(
+      scripted(
+        out({ registers: [idle(1_000)], cursor: 'pane', consumed: 1 }),
+        ...Array.from({ length: 5 }, () => out({ registers: [idle(1_000)], cursor: 'pane', consumed: 1 })),
+      ),
+    );
+    await runtime.ingest(pane(1_000));
+    await time.advance(CHECKPOINT_COALESCE_MS);
+    await flushTurn();
+    const saved = log.checkpoints.length;
+
+    // Act: the same screen, five more times, 30 s apart
+    for (let again = 1; again <= 5; again += 1) {
+      await runtime.ingest(pane(1_000 + again * 30_000));
+      await time.advance(30_000);
+      await flushTurn();
+    }
+    await runtime.flush();
+
+    // Assert
+    expect(log.checkpoints).toHaveLength(saved);
+    expect(runtime.registers().turn?.value.since).toBe(instantFromEpochMs(1_000));
+  });
+
+  test('a look that changes the turn is still saved', async () => {
+    const { runtime, log, time } = rig(
+      scripted(
+        out({ registers: [idle(1_000)], cursor: 'pane', consumed: 1 }),
+        out({
+          registers: [{ register: 'turn', value: { state: 'working', since: instantFromEpochMs(2_000) } }],
+          cursor: 'pane',
+          consumed: 1,
+        }),
+      ),
+    );
+    await runtime.ingest(pane(1_000));
+    await time.advance(CHECKPOINT_COALESCE_MS);
+    await flushTurn();
+    const saved = log.checkpoints.length;
+    await runtime.ingest(pane(2_000));
+    await time.advance(CHECKPOINT_COALESCE_MS);
+    await flushTurn();
+    expect(log.checkpoints).toHaveLength(saved + 1);
+  });
+
+  test('looks alternating with file reads of one file keep the order of the sources, so a look moves nothing', async () => {
+    const { runtime, log, time } = rig(
+      scripted(
+        out({ cursor: 'pane', consumed: 1 }),
+        out({ cursor: 'c1', consumed: 4 }),
+        out({ cursor: 'pane', consumed: 1 }),
+        out({ cursor: 'pane', consumed: 1 }),
+      ),
+    );
+    await runtime.ingest(pane(1_000));
+    await runtime.ingest(transcript(0));
+    await runtime.ingest(pane(2_000));
+    await time.advance(CHECKPOINT_COALESCE_MS);
+    await flushTurn();
+    const saved = log.checkpoints.length;
+    await runtime.ingest(pane(3_000));
+    await time.advance(CHECKPOINT_COALESCE_MS);
+    await flushTurn();
+    expect(log.checkpoints).toHaveLength(saved);
+  });
+});
+
+describe('the row contract: a row says where its line is and what else it holds', () => {
+  const IDENTITY = '0123456789abcdef';
+  const place = { via: 'transcript', offset: 40, length: 90 } as const;
+  const ofFile = (identity: string | undefined, file = 'a.jsonl'): TranslatorInput<string> => ({
+    input: {
+      source: 'transcript',
+      bytes: new Uint8Array(),
+      from: 0,
+      file,
+      ...(identity === undefined ? {} : { identity }),
+    },
+  });
+  const bodyOf = (log: { entries: readonly TailEntry[] }, index = 0) => JSON.parse(log.entries[index]!.body);
+
+  test('a transcript row keeps the place the translator gave it and gets the file identity beside it', async () => {
+    const { runtime, log } = rig(scripted(out({ records: [rec('u1', { kind: 'user', source: place })] })));
+    await runtime.ingest(ofFile(IDENTITY));
+    expect(bodyOf(log).source).toEqual({ via: 'transcript', identity: IDENTITY, offset: 40, length: 90 });
+  });
+
+  test('an identity that is not sixteen lowercase hex characters is no proof: the place stays, the identity does not', async () => {
+    for (const identity of [undefined, 'i:12:34', 'ABCDEF0123456789', '0123456789abcde', `${IDENTITY}0`]) {
+      const { runtime, log } = rig(scripted(out({ records: [rec('u1', { kind: 'user', source: place })] })));
+      await runtime.ingest(ofFile(identity));
+      expect(bodyOf(log).source).toEqual({ via: 'transcript', offset: 40, length: 90 });
+    }
+  });
+
+  test('a pane or protocol input has no place in a file: a source the translator gave is dropped', async () => {
+    const { runtime, log } = rig(scripted(out({ records: [rec('p', { source: place })] })));
+    await runtime.ingest(protocol('e'));
+    expect(bodyOf(log).source).toBeUndefined();
+  });
+
+  test('a place that is not a whole non-negative count is dropped, and the row is kept', async () => {
+    const odd = { via: 'transcript', offset: -1, length: 2.5 } as unknown as UnifiedRecord['source'];
+    const { runtime, log } = rig(scripted(out({ records: [rec('u1', { source: odd })] })));
+    await runtime.ingest(ofFile(IDENTITY));
+    expect([log.entries.length, bodyOf(log).source]).toEqual([1, undefined]);
+  });
+
+  test('the other fields ride along unchanged: by, images, failed and an app', async () => {
+    const app = { server: 'demo', tool: 'chart', resourceUri: 'ui://demo/chart', sha256: 'a'.repeat(64), bytes: 10 };
+    const { runtime, log } = rig(
+      scripted(
+        out({
+          records: [
+            rec('n1', { kind: 'note', by: 'command', text: '/clear' }),
+            rec('i1', { kind: 'user', text: undefined, images: ['image/png', 'image/jpeg'] }),
+            rec('r1', { kind: 'tool-result', failed: true, app }),
+          ],
+        }),
+      ),
+    );
+    await runtime.ingest(ofFile(IDENTITY));
+    expect([bodyOf(log, 0).by, bodyOf(log, 1).images, bodyOf(log, 2).failed, bodyOf(log, 2).app]).toEqual([
+      'command',
+      ['image/png', 'image/jpeg'],
+      true,
+      app,
+    ]);
+  });
+
+  test('the words of an app go through the masks like text', async () => {
+    const app = { server: 'demo', tool: 'chart', resourceUri: 'ui://demo/chart', sha256: 'a'.repeat(64), bytes: 10 };
+    const masker: Masker = { mask: text => text.replaceAll('demo', '****'), longest: 4 };
+    const { runtime, log } = rig(scripted(out({ records: [rec('r1', { kind: 'tool-result', app })] })), { masker });
+    await runtime.ingest(ofFile(IDENTITY));
+    expect(bodyOf(log).app).toMatchObject({ server: '****', resourceUri: 'ui://****/chart' });
+  });
+});
+
+describe('the row contract: what the runtime lets through', () => {
+  const app = { server: 's', tool: 't', resourceUri: 'ui://s/t', sha256: 'a'.repeat(64), bytes: 1 };
+  const ofFile = (): TranslatorInput<string> => ({
+    input: { source: 'transcript', bytes: new Uint8Array(), from: 0, file: 'a.jsonl' },
+  });
+
+  test('an app whose csp is over 4 KiB is kept WITHOUT its csp, never cut; a csp that fits is kept whole', async () => {
+    const wide = { connectDomains: Array.from({ length: 64 }, (_, n) => `${'d'.repeat(290)}${n}.test`) };
+    const fits = { connectDomains: ['api.example.test'] };
+    const { runtime, log } = rig(
+      scripted(
+        out({
+          records: [
+            rec('big', { kind: 'tool-result', app: { ...app, csp: wide } }),
+            rec('ok', { kind: 'tool-result', app: { ...app, csp: fits } }),
+          ],
+        }),
+      ),
+    );
+    await runtime.ingest(ofFile());
+    expect(JSON.parse(log.entries[0]!.body).app).toEqual(app);
+    expect(JSON.parse(log.entries[1]!.body).app).toEqual({ ...app, csp: fits });
+  });
+
+  test('a field that does not fit the contract is left out and the row is kept', async () => {
+    const { runtime, log } = rig(
+      scripted(
+        out({
+          records: [
+            rec('x', { images: ['text/plain'] as never, by: 'someone' as never, app: { server: 's' } as never }),
+          ],
+        }),
+      ),
+    );
+    await runtime.ingest(ofFile());
+    const body = JSON.parse(log.entries[0]!.body);
+    expect([body.images, body.by, body.app, body.text]).toEqual([undefined, undefined, undefined, 'text of x']);
   });
 });

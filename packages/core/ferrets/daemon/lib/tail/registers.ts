@@ -3,7 +3,7 @@
  * A version is `(boot, n)`: `n` counts that register's changes inside one Tail host start, and a different `boot` means
  * "everything you hold of this register is from a start that is over", so a client takes the new value whole.
  */
-import { InstantSchema } from '@ferretry/std';
+import { type Instant, InstantSchema, epochMs } from '@ferretry/std';
 import { z } from 'zod';
 import type {
   ApprovalAsk,
@@ -18,8 +18,13 @@ import type {
 } from '../../../contract/index.ts';
 
 export interface RegisterTable {
-  /** Applies the changes in order and names the registers whose value actually changed (a repeat of a value is no change). */
-  apply(ops: readonly RegisterOp[]): readonly RegisterName[];
+  /**
+   * Applies the changes in order and names the registers whose value actually changed (a repeat of a value is no change).
+   * `arrival` is when this evidence reached the Tail: a turn change is dated by the EARLIER of its own stamp and `arrival`
+   * (a harness clock that runs ahead must not freeze the turn), and it wins only if that date is not older than the evidence
+   * the turn already holds. Time never goes backwards.
+   */
+  apply(ops: readonly RegisterOp[], arrival: Instant): readonly RegisterName[];
   snapshot(): RegisterSnapshot;
   /** An independent staged copy, retaining versions until the log accepts it. */
   fork(): RegisterTable;
@@ -43,23 +48,35 @@ export function createRegisterTable(boot: string, restored: RegisterSnapshot = {
     ...(restored.approvals === undefined ? {} : { approvals: stamp(restored.approvals.value) }),
     ...(restored.usage === undefined ? {} : { usage: stamp(restored.usage.value) }),
   };
-  return tableFrom(boot, state);
+  return tableFrom(boot, state, restored.turn?.value.since);
 }
 
-function tableFrom(boot: string, initial: RegisterSnapshot): RegisterTable {
+/**
+ * `evidence` is the time of the newest evidence the turn has taken, kept BESIDE the value and never saved (no format change):
+ * `since` is when the state began, what a person reads, and evidence of the same state moves only `evidence`. After a restart
+ * it is the restored `since`.
+ */
+function tableFrom(boot: string, initial: RegisterSnapshot, startEvidence: Instant | undefined): RegisterTable {
   let state = initial;
+  let evidence = startEvidence;
 
   const bump = <T>(held: Versioned<T> | undefined, value: T): Versioned<T> => ({
     version: { boot, n: (held?.version.n ?? 0) + 1 },
     value,
   });
 
-  const applyOne = (op: RegisterOp): RegisterName | undefined => {
+  const applyOne = (op: RegisterOp, arrival: Instant): RegisterName | undefined => {
     switch (op.register) {
-      case 'turn':
-        if (same(state.turn?.value, op.value)) return undefined;
-        state = { ...state, turn: bump(state.turn, op.value) };
+      case 'turn': {
+        // Dated by the earlier of its own stamp and its arrival; older than what the turn already holds, it changes nothing.
+        const dated = epochMs(op.value.since) > epochMs(arrival) ? arrival : op.value.since;
+        if (evidence !== undefined && epochMs(dated) < epochMs(evidence)) return undefined;
+        evidence = dated;
+        const held = state.turn?.value;
+        if (held !== undefined && held.state === op.value.state && held.turnId === op.value.turnId) return undefined;
+        state = { ...state, turn: bump(state.turn, { ...op.value, since: dated }) };
         return 'turn';
+      }
       case 'partial':
         if (same(state.partial?.value, op.value)) return undefined;
         state = { ...state, partial: bump(state.partial, op.value) };
@@ -85,16 +102,16 @@ function tableFrom(boot: string, initial: RegisterSnapshot): RegisterTable {
   };
 
   return {
-    apply: ops => {
+    apply: (ops, arrival) => {
       const changed: RegisterName[] = [];
       for (const op of ops) {
-        const name = applyOne(op);
+        const name = applyOne(op, arrival);
         if (name !== undefined && !changed.includes(name)) changed.push(name);
       }
       return changed;
     },
     snapshot: () => state,
-    fork: () => tableFrom(boot, state),
+    fork: () => tableFrom(boot, state, evidence),
   };
 }
 

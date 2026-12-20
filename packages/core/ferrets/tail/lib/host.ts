@@ -9,7 +9,7 @@
  */
 import type { Cancel, Clock } from '@ferretry/kernel/contract';
 import type { BusPayload, BusResult } from '@ferretry/kernel/contract/bus';
-import { milliseconds } from '@ferretry/std';
+import { epochMs, milliseconds } from '@ferretry/std';
 import type { z } from 'zod';
 import {
   type ChannelKind,
@@ -31,8 +31,11 @@ import type { TailLogRetention } from '../../daemon/lib/tail-log/retention.ts';
 import type { TailLogWriter } from '../../daemon/lib/tail-log/writer.ts';
 import {
   AttachSchema,
+  type DetachWire,
   FerretOnlySchema,
   type HeadWire,
+  LOOK_MAX_AGE_MS,
+  LookSchema,
   ReadSchema,
   type RegistersWire,
   type ResumeWire,
@@ -48,6 +51,7 @@ import { type Tap, type TranscriptFiles, createTap } from './taps.ts';
 export const SWEEP_MS = 1_000;
 /** How often the log's retention runs (one row read per ferret when none is over). */
 export const RETENTION_MS = 5 * 60_000;
+const MAX_DETACH_OUTCOMES = 300;
 
 export interface TailHostDeps {
   /** Names this start of the host: a different boot than the daemon saw means every register it held is stale. */
@@ -116,10 +120,22 @@ export function createTailHost(deps: TailHostDeps): TailHost {
   });
   const delivery = createDelivery({ clock: deps.clock, announce: deps.send.deliver });
   const tails = new Map<string, Tail>();
+  // One flag per recent detach. Unknown history never proves a file was fully read, including after eviction or restart.
+  const outcomes = new Map<string, boolean>();
+  const rememberOutcome = (ferret: string, unread: boolean): void => {
+    outcomes.delete(ferret);
+    outcomes.set(ferret, unread);
+    if (outcomes.size > MAX_DETACH_OUTCOMES) {
+      for (const oldest of outcomes.keys()) {
+        outcomes.delete(oldest);
+        break;
+      }
+    }
+  };
   /** An operation owns its attachment until all reads and cleanup have settled. Retries of a pending detach join it. */
   const lanes = new Map<
     string,
-    { readonly kind: 'attach' | 'detach'; readonly done: Promise<BusResult<HeadWire | null>> }
+    { readonly kind: 'attach' | 'detach'; readonly done: Promise<BusResult<BusPayload>> }
   >();
   let stopped = false;
   let stops: Cancel[] = [];
@@ -133,6 +149,7 @@ export function createTailHost(deps: TailHostDeps): TailHost {
   };
 
   const attach = async (ferret: string, harness: string, file: string): Promise<BusResult<HeadWire | null>> => {
+    outcomes.delete(ferret);
     const held = tails.get(ferret);
     if (held !== undefined) {
       if (!(await held.tap.follow(file))) return refused('transcript-unreadable');
@@ -218,7 +235,7 @@ export function createTailHost(deps: TailHostDeps): TailHost {
     return { ok: true, value: recordHead(head.value?.version) };
   };
 
-  const detach = async (ferret: string): Promise<BusResult<HeadWire | null>> => {
+  const detach = async (ferret: string): Promise<BusResult<DetachWire>> => {
     const tail = tails.get(ferret);
     if (tail !== undefined) {
       tails.delete(ferret);
@@ -226,23 +243,31 @@ export function createTailHost(deps: TailHostDeps): TailHost {
       delivery.release(ferret);
       // One turn of the clock, so the runtime has passed those answers on before its listeners end.
       await deps.clock.sleep(milliseconds(0));
+      // Shutdown resumes from the saved cursor. An explicit detach owns the final snapshot read, including missed wakes.
+      const unread = stopped || !(await tail.tap.drain());
       tail.tap.stop();
       await tail.tap.settled();
       await tail.runtime.flush();
+      rememberOutcome(ferret, unread);
       for (const stop of tail.unhook) stop();
       sync.detach(ferret);
       deps.masker.releaseFerret?.(ferret);
     }
-    // Read after the tap settled and the runtime flushed. A retry gets the same durable head without retaining a tombstone.
+    // Read after the tap settled and the runtime flushed. A lost answer retains only its bounded read-completeness flag.
     const head = await sync.head(ferret);
-    return head.ok ? { ok: true, value: recordHead(head.value) } : refused('log-unreadable');
+    return head.ok
+      ? {
+          ok: true,
+          value: { head: recordHead(head.value), ...((outcomes.get(ferret) ?? true) ? { unread: true as const } : {}) },
+        }
+      : refused('log-unreadable');
   };
 
   const serial = (
     ferret: string,
     kind: 'attach' | 'detach',
-    work: () => Promise<BusResult<HeadWire | null>>,
-  ): Promise<BusResult<HeadWire | null>> => {
+    work: () => Promise<BusResult<BusPayload>>,
+  ): Promise<BusResult<BusPayload>> => {
     const prior = lanes.get(ferret);
     if (kind === 'detach' && prior?.kind === 'detach') return prior.done;
     const done = (prior?.done ?? Promise.resolve()).then(work, work);
@@ -302,6 +327,19 @@ export function createTailHost(deps: TailHostDeps): TailHost {
       delivery.answered(body);
       return { ok: true, value: null };
     },
+    // A pane look joins the ferret's ONE translate lane, behind or ahead of its file reads in arrival order; the lane's own deadline
+    // drops one that waited, and an old one is refused here, so a look can never hold a file read for long.
+    'tails.look': handle(LookSchema, async body => {
+      const tail = tails.get(body.ferretId);
+      if (tail === undefined) return refused('no-tail');
+      if (!masksReady()) return refused('masks-unavailable');
+      if (deps.clock.nowMs() - epochMs(body.at) > LOOK_MAX_AGE_MS) return refused('stale');
+      const taken = await tail.runtime.ingest({ input: { source: 'pane', look: body.look, at: body.at } });
+      if (!taken.ok) return refused('look-not-taken');
+      announce(body.ferretId, tail);
+      void sync.refresh(body.ferretId);
+      return { ok: true, value: null };
+    }),
     'tails.read': handle(ReadSchema, async body => {
       if (!masksReady()) return refused('masks-unavailable');
       const read = await sync.read(body.ferretId, body.epoch, body.after);
@@ -341,6 +379,7 @@ export function createTailHost(deps: TailHostDeps): TailHost {
         [...new Set([...tails.keys(), ...lanes.keys()])].map(ferret => serial(ferret, 'detach', () => detach(ferret))),
       );
       await deps.writer.flush();
+      outcomes.clear();
     },
   };
 }

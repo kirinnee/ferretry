@@ -24,6 +24,7 @@ export function tailHostPeer(head: Record<string, number>) {
   const answers: Record<string, (body: unknown) => BusResult<unknown>> = {
     'tails.resume': () => okay({ boot: 'b', ferrets: [] }),
     'tails.attach': body => okay({ epoch: 1, seq: head[(body as { ferretId: string }).ferretId] ?? 0 }),
+    'tails.detach': body => okay({ head: { epoch: 1, seq: head[(body as { ferretId: string }).ferretId] ?? 0 } }),
     'tails.read': body => {
       const { ferretId, after } = body as { ferretId: string; after: number };
       const top = head[ferretId] ?? 0;

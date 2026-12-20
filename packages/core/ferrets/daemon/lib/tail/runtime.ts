@@ -5,14 +5,13 @@
  */
 import type { Cancel, Clock } from '@ferretry/kernel/contract';
 import { type DbFailure, requestDigest } from '@ferretry/kernel/worker-db';
-import { type Result, epochMs, err, milliseconds, ok } from '@ferretry/std';
+import { type Result, epochMs, err, instantFromEpochMs, milliseconds, ok } from '@ferretry/std';
 import { z } from 'zod';
 import type {
   AttemptSettled,
   DeliverRequest,
   FerretId,
   HarnessChannel,
-  RecordSourceKind,
   RegisterName,
   RegisterSnapshot,
   SendPort,
@@ -23,6 +22,7 @@ import type {
   TranslatorOutput,
   UnifiedRecord,
 } from '../../../contract/index.ts';
+import { RECORD_IDENTITY, RecordSourceSchema, recordFieldsOf } from '../../../contract/index.ts';
 import type { TailEntry, TailLogWriter } from '../tail-log/writer.ts';
 import { MAX_BODY_BYTES, bodyBytes } from '../tail-log/schema.ts';
 import { type Masker, createConversation, gapRecord, maskOps, maskRecord } from './conversation.ts';
@@ -80,8 +80,11 @@ function withSource(
   key: string,
   value: Checkpoint['sources'][string],
 ): Checkpoint['sources'] {
-  const moved = Object.entries(sources).filter(([held]) => held !== key);
-  moved.push([key, value]);
+  // A pane or protocol source keeps its place (only the order of transcript files means anything), so a look never reorders the saved envelope.
+  const placed = !isTranscriptKey(key) && key in sources;
+  const moved: [string, Checkpoint['sources'][string]][] = placed
+    ? Object.entries({ ...sources, [key]: value })
+    : [...Object.entries(sources).filter(([held]) => held !== key), [key, value]];
   const kept = new Set(
     moved
       .map(([held]) => held)
@@ -90,6 +93,15 @@ function withSource(
   );
   return Object.fromEntries(moved.filter(([held]) => !isTranscriptKey(held) || kept.has(held)));
 }
+
+/** The envelope as text, without the pane's count of looks: a look that moves only that count has nothing worth a write. */
+const withoutLookCount = (envelope: Checkpoint): string =>
+  JSON.stringify({
+    ...envelope,
+    sources: Object.fromEntries(
+      Object.entries(envelope.sources).map(([key, entry]) => [key, key === 'pane' ? { ...entry, offset: 0 } : entry]),
+    ),
+  });
 
 /** The envelope with the oldest transcript entries (never `keep`) dropped until it weighs no more than the budget. */
 function withinBudget(envelope: Checkpoint, keep: string): Checkpoint {
@@ -287,7 +299,7 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
     flushTimer?.();
     flushTimer = undefined;
   };
-  const flush = async (): Promise<void> => {
+  const saveProgress = async (): Promise<void> => {
     cancelFlush();
     while (translations.size > 0) await Promise.all(translations);
     cancelFlush();
@@ -302,6 +314,16 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
     });
     // A refused save stays owed: the next input, or the next flush, offers it again.
     if (!saved.ok) dirty = true;
+  };
+  let saving: Promise<void> | undefined;
+  const flush = async (): Promise<void> => {
+    // Detach also joins a timer's checkpoint save, including its bounded database deadline and retry waits. What was read while
+    // that save was under way is not in it, so one more save follows: nothing is left for a timer to write after detach answers.
+    await saving;
+    saving ??= saveProgress().finally(() => {
+      saving = undefined;
+    });
+    await saving;
   };
   const waiting = (): void => {
     dirty = true;
@@ -354,13 +376,25 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
     return ok(undefined);
   };
 
-  const shorten = (
-    record: UnifiedRecord,
-    via: RecordSourceKind,
-    file: string | undefined,
-    at: number,
-    cutFrom?: number,
-  ): UnifiedRecord => {
+  /**
+   * The row contract's place: a transcript row keeps the byte `offset` and `length` of its line (the translator knows them), with the
+   * file's `identity` beside them when it is 16 lowercase hex characters (anything else, `i:<dev:ino>` included, is no proof and is
+   * left out). A row from a pane or a protocol has no file, and a place that is not whole counts is dropped: the row is still a row.
+   */
+  const withPlace = (record: UnifiedRecord, identity: string | undefined, fromFile: boolean): UnifiedRecord => {
+    // The other fields are checked as the contract spells them (an app's csp over its cap is left off): one that does not fit is left out.
+    const { source: given, by, clipped, images, failed, app, ...words } = record;
+    const rest: UnifiedRecord = { ...words, ...recordFieldsOf({ by, clipped, images, failed, app }) };
+    if (!fromFile || given === undefined) return rest;
+    const parsed = RecordSourceSchema.safeParse({
+      via: 'transcript',
+      ...(identity !== undefined && RECORD_IDENTITY.test(identity) ? { identity } : {}),
+      offset: given.offset,
+      length: given.length,
+    });
+    return parsed.success ? { ...rest, source: parsed.data } : rest;
+  };
+  const shorten = (record: UnifiedRecord, cutFrom?: number): UnifiedRecord => {
     const text = record.text;
     if (text === undefined || (cutFrom === undefined && bodyBytes(JSON.stringify(record)) <= BODY_KEEP_OVER))
       return record;
@@ -371,7 +405,8 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
         bodyBytes(JSON.stringify(record)) <= BODY_KEEP_OVER
           ? text
           : `${text.slice(0, KEEP_EDGE)}\n…\n${text.slice(-KEEP_EDGE)}`,
-      source: { via, ...(file === undefined ? {} : { file }), offset: at, length: cutFrom ?? text.length },
+      // The mark of a shortened text is its own: the whole length. Where the line sits is `source`, a different fact.
+      clipped: cutFrom ?? text.length,
     };
   };
   const entryOf = (record: UnifiedRecord): TailEntry => ({
@@ -390,7 +425,6 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
     if (signal.aborted) return timedOut();
     const source = input.input;
     const via = source.source;
-    const file = source.source === 'transcript' ? source.file : undefined;
     const key = source.source === 'transcript' ? transcriptKey(source.file) : via;
     const held = checkpoint.sources[key];
     const identity =
@@ -491,7 +525,9 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
       });
     };
     const staged = table.fork();
-    const changed = staged.apply(maskOps(deps.masker, out.registers));
+    // A look is dated by the instant it was taken; a file read by now: the order rule never lets a read-late line go back in time.
+    const arrival = source.source === 'pane' ? source.at : instantFromEpochMs(deps.clock.nowMs());
+    const changed = staged.apply(maskOps(deps.masker, out.registers), arrival);
     const anchor = JSON.stringify(
       source.source === 'transcript' ? [key, identity ?? null, start] : [key, input.cursor ?? start],
     );
@@ -505,10 +541,7 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
       ...out.records,
     ].map(record =>
       shorten(
-        maskRecord(deps.masker, record),
-        via,
-        file,
-        start,
+        maskRecord(deps.masker, withPlace(record, identity, source.source === 'transcript')),
         record.text === undefined ? undefined : deps.masker.cutLength?.(record.text),
       ),
     );
@@ -535,10 +568,12 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
     }
     // No row to anchor the progress to: remember it and let it wait for company, instead of one transaction per input.
     if (fresh.length === 0 && merged.length === 0 && (deps.checkpointEveryMs ?? CHECKPOINT_COALESCE_MS) > 0) {
+      // Nothing changed (the same look again, a repeat of the turn): there is nothing to save, so nothing is written.
+      const unchanged = changed.length === 0 && withoutLookCount(next) === withoutLookCount(checkpoint);
       table = staged;
       checkpoint = next;
       conversation.commit(masked, via);
-      waiting();
+      if (!unchanged) waiting();
       return finished();
     }
     const saved = await deps.log.checkpoint({

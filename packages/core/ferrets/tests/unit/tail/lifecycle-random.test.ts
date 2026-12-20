@@ -98,7 +98,7 @@ async function healthyBound(seed: number): Promise<void> {
   await settle();
   await time.advance(1_000);
   await settle();
-  const caught = healthy.map(id => mirror.view(id)?.head()?.seq);
+  const caught = healthy.map(id => mirror.view(id)?.all().at(-1)?.version.seq);
   gate.resolve({ ok: true, value: { epoch: 1, seq: 1 } });
   await linking;
   mirror.unlink();
@@ -254,7 +254,9 @@ test('a resume that never answers releases its detach fence when the link ends',
   const time = fixedClock();
   const via = {
     call: async (_id: unknown, method: string) =>
-      method === 'tails.resume' ? await resume.promise : { ok: true, value: null },
+      method === 'tails.resume'
+        ? await resume.promise
+        : { ok: true, value: method === 'tails.detach' ? { head: null } : null },
     onEvent: () => () => {},
     open: () => () => {},
     cancel: () => {},
