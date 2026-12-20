@@ -6,7 +6,6 @@ export type BodyReadState =
   | { readonly kind: 'shortened'; readonly length: number };
 interface WholeAnswer {
   readonly row: ChatLogRow;
-  readonly shortened?: { readonly length: number };
 }
 interface BodiesView {
   readonly records: ReadonlyMap<string, ChatLogRow>;
@@ -22,6 +21,13 @@ export class ConversationBodies {
   #view: BodiesView = { records: new Map(), states: new Map() };
   #generation = 0;
   #stopped = false;
+  #active = 0;
+  readonly #queue: {
+    readonly row: ChatLogRow;
+    readonly key: string;
+    readonly generation: number;
+    readonly done: () => void;
+  }[] = [];
   constructor(private readonly read: (id: string) => Promise<WholeAnswer>) {}
   readonly get = (): BodiesView => this.#view;
   readonly subscribe = (listener: () => void): (() => void) => {
@@ -48,7 +54,27 @@ export class ConversationBodies {
     if (held !== undefined) return held;
     const generation = this.#generation;
     this.#say(this.#view.records, new Map(this.#view.states).set(row.id, { kind: 'loading' }));
-    const pending = this.read(row.id)
+    const pending = new Promise<void>(done => {
+      this.#queue.push({ row, key, generation, done });
+    });
+    this.#pending.set(key, pending);
+    this.#drain();
+    return pending;
+  }
+  #drain(): void {
+    while (!this.#stopped && this.#active < 3 && this.#queue.length > 0) {
+      const task = this.#queue.shift()!;
+      this.#active++;
+      void this.#read(task.row, task.generation).finally(() => {
+        this.#active--;
+        if (task.generation === this.#generation) this.#pending.delete(task.key);
+        task.done();
+        this.#drain();
+      });
+    }
+  }
+  async #read(row: ChatLogRow, generation: number): Promise<void> {
+    await this.read(row.id)
       .then(answer => {
         if (this.#stopped || generation !== this.#generation) return;
         if (answer.row.id !== row.id || !sameVersion(answer.row, row))
@@ -56,7 +82,8 @@ export class ConversationBodies {
         const records = new Map(this.#view.records).set(row.id, answer.row);
         const states = new Map(this.#view.states);
         states.delete(row.id);
-        if (answer.shortened !== undefined) states.set(row.id, { kind: 'shortened', length: answer.shortened.length });
+        const length = answer.row.clippedFrom;
+        if (length !== undefined) states.set(row.id, { kind: 'shortened', length });
         this.#say(records, states);
       })
       .catch((reason: unknown) => {
@@ -68,12 +95,19 @@ export class ConversationBodies {
               reason: reason instanceof Error ? reason.message : String(reason),
             }),
           );
-      })
-      .finally(() => {
-        if (generation === this.#generation) this.#pending.delete(key);
       });
-    this.#pending.set(key, pending);
-    return pending;
+  }
+  cancel(id: string): void {
+    for (let index = this.#queue.length - 1; index >= 0; index--) {
+      const task = this.#queue[index]!;
+      if (task.row.id !== id) continue;
+      this.#queue.splice(index, 1);
+      this.#pending.delete(task.key);
+      const states = new Map(this.#view.states);
+      states.delete(id);
+      this.#say(this.#view.records, states);
+      task.done();
+    }
   }
   start(): void {
     this.#stopped = false;
@@ -82,5 +116,6 @@ export class ConversationBodies {
     this.#stopped = true;
     this.#generation += 1;
     this.#pending.clear();
+    for (const task of this.#queue.splice(0)) task.done();
   }
 }

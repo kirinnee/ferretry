@@ -1,15 +1,14 @@
 import { z } from 'zod';
 import type { ReadPress } from '@ferretry/app/ui';
 import type { PluginClient } from '@ferretry/kernel/manifest';
-import { ChatLogRowSchema, type ChatLogRow } from './conversation-rows.ts';
+import { ChatLogRowSchema, readConversationRows, type ChatLogRow } from './conversation-rows.ts';
 import type { ConversationPage, ConversationQuery } from './conversation-history.ts';
 
 const WholeSchema = z.strictObject({
   row: ChatLogRowSchema,
-  shortened: z.strictObject({ length: z.number().int().nonnegative().safe() }).optional(),
 });
 const PageSchema = z.strictObject({
-  rows: z.array(ChatLogRowSchema),
+  rows: z.array(z.unknown()).transform(rows => readConversationRows(rows)!),
   next: z
     .string()
     .regex(/^\d+\.\d+$/u)
@@ -41,7 +40,7 @@ export async function readConversationRecord(
   client: Pick<PluginClient, 'call'>,
   ferretId: string,
   recordId: string,
-): Promise<{ readonly row: ChatLogRow; readonly shortened?: { readonly length: number } }> {
+): Promise<{ readonly row: ChatLogRow }> {
   const answer = WholeSchema.parse(
     await client.call('GET /v1/ferrets/:ferretId/conversation-rows/:recordId', { params: { ferretId, recordId } }),
   );

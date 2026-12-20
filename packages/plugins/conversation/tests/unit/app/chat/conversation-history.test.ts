@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { JsonValueSchema } from '@ferretry/std';
 import type { ObjectView } from '@ferretry/app';
 import { ConversationHistory } from '../../../../app/chat/conversation-history.ts';
 import type { ChatLogRow } from '../../../../app/chat/conversation-rows.ts';
@@ -13,7 +14,7 @@ const view = (ids: string[], seq = ids.length, generation = 0): ObjectView => ({
   id: 'conversation:f',
   generation,
   status: 'live',
-  value: ids.map(row),
+  value: JsonValueSchema.parse(ids.map(row)),
   version: { epoch: 1, seq },
   asOf: 100,
   more: true,
@@ -27,6 +28,45 @@ const page = (ids: string[], next: string | null = null) => ({
 });
 
 describe('log history joined with the shared sync store', () => {
+  test('a sleeping chat loads at most ten pages and continues at its remembered hole', async () => {
+    let calls = 0;
+    const history = new ConversationHistory({
+      page: async () => {
+        calls++;
+        return page([calls > 10 ? 'a' : `bridge-${calls}`], calls < 12 ? `1.${100 - calls}` : null);
+      },
+    });
+    history.accept(view(['a']));
+    history.accept(view(['z'], 100));
+    for (let i = 0; i < 40; i++) await Promise.resolve();
+    expect(calls).toBe(10);
+    const gap = history.get().rows.find(row => row.kind === 'gap');
+    expect(gap).toBeDefined();
+    await history.fillGap(gap!.id);
+    expect(calls).toBe(11);
+    expect(history.get().rows.some(row => row.kind === 'gap')).toBe(false);
+    expect(history.get().rows.at(-1)?.id).toBe('z');
+  });
+
+  test('reconnect retries the hole after an error even when live rows now overlap', async () => {
+    let calls = 0;
+    const history = new ConversationHistory({
+      page: async () => {
+        if (++calls === 1) throw new Error('invented disconnected host');
+        return page(['a', 'b', 'z']);
+      },
+    });
+    history.accept(view(['a']));
+    history.accept(view(['z'], 100));
+    for (let i = 0; i < 10; i++) await Promise.resolve();
+    const live = view(['z'], 100);
+    history.accept({ ...live, status: 'held' });
+    history.accept(live);
+    for (let i = 0; i < 10; i++) await Promise.resolve();
+    expect(calls).toBe(2);
+    expect(history.get().rows.map(row => row.id)).toEqual(['a', 'b', 'z']);
+  });
+
   test('first page and live rows are drawn once in order', () => {
     const history = new ConversationHistory({ page: async () => page([]) });
     history.accept(view(['a', 'b']));

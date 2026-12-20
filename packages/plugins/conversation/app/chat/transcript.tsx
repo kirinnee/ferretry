@@ -16,7 +16,7 @@ import { useQuoteMenu } from '@ferretry/app';
 import type { SendDismiss, SendExpand } from './settled-send-note.tsx';
 import { type TranscriptHistoryControl, TranscriptHistoryRow, wantsOlder } from './transcript-history-row.tsx';
 import { TranscriptRow } from './transcript-row.tsx';
-import { RecordRest } from './conversation-rest.tsx';
+import { ConversationGap, RecordRest } from './conversation-rest.tsx';
 import { STAGED_MARKER_CLASS, watchStagedReadings } from './transcript-staging.ts';
 import { RowSlot } from './row-slots.tsx';
 import { CONVERSATION_ROW_SLOT } from '../../contract/index.ts';
@@ -263,6 +263,7 @@ export function Transcript({
               />
               <RowSlot entry={item.entry} slot={CONVERSATION_ROW_SLOT} />
               <RecordRest id={item.entry.rest} />
+              <ConversationGap id={item.entry.id} />
             </Fragment>
           ))}
           {compaction?.phase === 'done' && stripAt === items.length ? (

@@ -28,22 +28,44 @@ export const ChatLogRowSchema = z.strictObject({
   clippedFrom: RecordFieldsSchema.shape.clipped,
   clipped: z.literal(true).optional(),
   omitted: count.optional(),
-  reason: z.enum(['reconnect', 'too-large', 'source-rotated']).optional(),
+  reason: z.enum(['reconnect', 'too-large', 'source-rotated', 'unreadable']).optional(),
   filledBy: z.string().optional(),
 });
 export type ChatLogRow = z.infer<typeof ChatLogRowSchema>;
+// Sync documents and pages are immutable. Unchanged records need no second schema walk on each append.
+const provedRows = new WeakMap<object, ChatLogRow>();
 
-/** An unreadable row refuses the document: losing one visible record is never an empty conversation. */
+/** A bad record keeps its position as a gap; only an unreadable document refuses the whole view. */
 export function readConversationRows(value: unknown): readonly ChatLogRow[] | undefined {
-  const parsed = z.array(ChatLogRowSchema).safeParse(value);
-  return parsed.success ? parsed.data : undefined;
+  if (!Array.isArray(value)) return undefined;
+  return value.map((raw: unknown, index) => {
+    const held = raw !== null && typeof raw === 'object' ? provedRows.get(raw) : undefined;
+    if (held !== undefined) return held;
+    const parsed = ChatLogRowSchema.safeParse(raw);
+    if (parsed.success) {
+      provedRows.set(raw as object, parsed.data);
+      return parsed.data;
+    }
+    const place = z.object({ id: z.string().min(1), version: ChatLogRowSchema.shape.version }).safeParse(raw);
+    return {
+      id: place.success ? place.data.id : `gap:unreadable:${index}`,
+      version: place.success ? place.data.version : { epoch: 0, seq: index },
+      kind: 'gap',
+      reason: 'unreadable',
+    };
+  });
 }
 
 function imagesOf(row: ChatLogRow): readonly TranscriptImageMarker[] {
   const { offset, length } = row.source ?? {};
   if (offset === undefined || length === undefined || length === 0) return [];
   return (row.images ?? []).map((type, ordinal) => ({
-    handle: { recordOffset: offset, recordLength: length, ordinal },
+    handle: {
+      recordOffset: offset,
+      recordLength: length,
+      ordinal,
+      ...(row.source?.identity === undefined ? {} : { identity: row.source.identity }),
+    },
     ...(isTranscriptImageMediaType(type) ? { mediaType: type } : {}),
   }));
 }

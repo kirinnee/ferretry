@@ -121,7 +121,14 @@ function SyncedChatScreen({
         <ChatScreen params={params} />
       </WithAppHooks>
     );
-  const shell = { ...outer, runtime: { ...outer.runtime, deviceSync: () => sync } as typeof outer.runtime };
+  const runtime = new Proxy(outer.runtime, {
+    get(target, key) {
+      if (key === 'deviceSync') return () => sync;
+      const value = Reflect.get(target, key, target);
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  });
+  const shell = { ...outer, runtime };
   return (
     <ShellContext.Provider value={shell}>
       <ChatScreen params={params} />

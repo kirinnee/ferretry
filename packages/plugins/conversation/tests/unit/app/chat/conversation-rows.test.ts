@@ -90,14 +90,20 @@ describe('conversation rows as the existing chat', () => {
     expect(entries[1]).toMatchObject({ kind: 'notice', alert: true });
   });
 
-  test('rejects an unreadable document without silently dropping a row', () => {
-    for (const value of [
-      null,
-      {},
-      [{ id: 'a', kind: 'unheard-of' }],
-      [{ id: 'a', kind: 'user', source: { ...source, file: '/invented/path' } }],
-    ])
-      expect(readConversationRows(value)).toBeUndefined();
+  test('one unreadable row is a gap in its place and the rest remains readable', () => {
+    for (const value of [null, {}]) expect(readConversationRows(value)).toBeUndefined();
+    const rows = invented([
+      { id: 'a', kind: 'user', text: 'Invented before' },
+      { id: 'bad', kind: 'unheard-of' },
+      { id: 'b', kind: 'assistant-text', text: 'Invented after' },
+    ])!;
+    expect(rows.map(row => row.id)).toEqual(['a', 'bad', 'b']);
+    expect(rows[1]).toMatchObject({ kind: 'gap', reason: 'unreadable', version: { epoch: 1, seq: 2 } });
+    expect(conversationEntries(rows).map(row => row.text)).toEqual([
+      'Invented before',
+      'Some conversation records are missing (unreadable).',
+      'Invented after',
+    ]);
     expect(readConversationRows([])).toEqual([]);
   });
 });

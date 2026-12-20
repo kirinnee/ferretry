@@ -431,6 +431,7 @@ function OwnMessageRow({
           (sendRow === 'travelling' ? undefined : (
             <MessageMenu
               offsets={entry.offset === undefined ? [] : [entry.offset, ...(entry.alsoAt ?? [])]}
+              sourceIdentity={entry.sourceIdentity}
               text={stripFraming(entry.text).body}
             />
           ))
@@ -561,6 +562,7 @@ function transcriptRhythm(
     'data-transcript-turn': speakerChanged ? 'true' : undefined,
     // Where in the transcript the row begins, so a search hit can be scrolled to (`chat-search-model.ts`).
     'data-transcript-offset': entry.offset === undefined ? undefined : String(entry.offset),
+    'data-transcript-identity': entry.sourceIdentity,
     'data-transcript-also': entry.alsoAt === undefined ? undefined : entry.alsoAt.join(' '),
   };
 }

@@ -1,23 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useMemo, useSyncExternalStore } from 'react';
 import type { DeviceSync } from '@ferretry/app';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { ConversationHistory } from './conversation-history.ts';
 import { readConversationPage, readConversationRecord } from './conversation-reads.ts';
 import { ConversationBodies } from './conversation-bodies.ts';
-import { conversationEntries, readConversationRows } from './conversation-rows.ts';
-import type { TranscriptEntry } from './transcript-entries.ts';
-
-/** An unchanged row is the same object: React can keep selection, an open card, and an interactive frame. */
-function stableEntries(
-  before: readonly TranscriptEntry[],
-  after: readonly TranscriptEntry[],
-): readonly TranscriptEntry[] {
-  const old = new Map(before.map(entry => [entry.id, entry]));
-  return after.map(entry => {
-    const known = old.get(entry.id);
-    return known !== undefined && JSON.stringify(known) === JSON.stringify(entry) ? known : entry;
-  });
-}
+import { readConversationRows } from './conversation-rows.ts';
+import { ConversationProjection } from './conversation-projection.ts';
 
 /** The shell owns the connection and resume/cache. This chat owns only its separately requested older pages. */
 export function useConversationLog(sync: DeviceSync | undefined, client: PluginClient, ferretId: string) {
@@ -38,15 +26,6 @@ export function useConversationLog(sync: DeviceSync | undefined, client: PluginC
     return () => bodies.stop();
   }, [bodies]);
   useEffect(() => {
-    for (const row of view.rows)
-      if (
-        row.kind !== 'tool-result' &&
-        (row.clipped === true || row.clippedFrom !== undefined) &&
-        bodyView.states.get(row.id)?.kind !== 'failed'
-      )
-        void bodies.load(row);
-  }, [bodies, view.rows, bodyView]);
-  useEffect(() => {
     history.start();
     if (sync === undefined) return () => history.stop();
     sync.register('conversation', value => readConversationRows(value) !== undefined);
@@ -65,12 +44,12 @@ export function useConversationLog(sync: DeviceSync | undefined, client: PluginC
       history.stop();
     };
   }, [sync, history, id]);
-  const kept = useRef<readonly TranscriptEntry[]>([]);
-  const entries = useMemo(() => {
-    const next = stableEntries(kept.current, conversationEntries(bodies.overlay(view.rows, bodyView)));
-    kept.current = next;
-    return next;
-  }, [view.rows, bodies, bodyView]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a different conversation owns a new projection cache.
+  const projection = useMemo(() => new ConversationProjection(), [history]);
+  const entries = useMemo(
+    () => projection.project(bodies.overlay(view.rows, bodyView)),
+    [projection, view.rows, bodies, bodyView],
+  );
   const loadBody = useCallback(
     (id: string) => {
       const row = history.get().rows.find(row => row.id === id);
@@ -78,6 +57,16 @@ export function useConversationLog(sync: DeviceSync | undefined, client: PluginC
     },
     [bodies, history],
   );
-  const bodyControl = useMemo(() => ({ states: bodyView.states, load: loadBody }), [bodyView.states, loadBody]);
+  const cancelBody = useCallback((id: string) => bodies.cancel(id), [bodies]);
+  const bodyControl = useMemo(
+    () => ({
+      states: bodyView.states,
+      load: loadBody,
+      cancel: cancelBody,
+      holes: view.holes,
+      fillGap: history.fillGap,
+    }),
+    [bodyView.states, loadBody, cancelBody, view.holes, history],
+  );
   return { ...view, entries, control: history, bodies: bodyControl, available: sync !== undefined };
 }

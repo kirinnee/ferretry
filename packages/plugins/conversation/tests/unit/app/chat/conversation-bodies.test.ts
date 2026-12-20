@@ -10,6 +10,29 @@ const row: ChatLogRow = {
   clipped: true,
 };
 
+test('only three whole bodies run together and a row scrolled away cancels its queued read', async () => {
+  const started: string[] = [];
+  const finish = new Map<string, (answer: { row: ChatLogRow }) => void>();
+  const bodies = new ConversationBodies(async id => {
+    started.push(id);
+    return await new Promise(resolve => {
+      finish.set(id, resolve);
+    });
+  });
+  const rows = Array.from({ length: 6 }, (_, i) => ({ ...row, id: String(i) }));
+  const pending = rows.map(row => bodies.load(row));
+  expect(started).toEqual(['0', '1', '2']);
+  bodies.cancel('3');
+  finish.get('0')!({ row: rows[0]! });
+  for (let i = 0; i < 10; i++) await Promise.resolve();
+  expect(started).toEqual(['0', '1', '2', '4']);
+  bodies.stop();
+  for (const id of ['1', '2', '4']) finish.get(id)!({ row: rows[Number(id)]! });
+  await Promise.all(pending);
+  expect(started).not.toContain('3');
+  expect(started).not.toContain('5');
+});
+
 test('coalesces a whole-record read and replaces only that version', async () => {
   let calls = 0;
   const bodies = new ConversationBodies(async () => {
@@ -51,7 +74,7 @@ test('an unmounted owner never takes a late answer and a shortened stored record
   finish({ row: { ...row, text: 'Late invented words' } });
   await pending;
   expect(bodies.overlay([row])[0]?.text).toBe('Invented start');
-  const short = new ConversationBodies(async () => ({ row, shortened: { length: 200_000 } }));
+  const short = new ConversationBodies(async () => ({ row: { ...row, clippedFrom: 200_000 } }));
   await short.load(row);
   expect(short.get().states.get('a')).toEqual({ kind: 'shortened', length: 200_000 });
 });

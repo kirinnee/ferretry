@@ -23,6 +23,12 @@ export interface ConversationHistoryView {
   readonly error: string | null;
   readonly heldAt: number | undefined;
   readonly status: ObjectView['status'];
+  readonly holes: ReadonlyMap<string, { readonly loading: boolean; readonly error?: string }>;
+}
+
+interface Hole {
+  query: ConversationQuery;
+  pending?: Promise<void>;
 }
 
 /** Join only on durable record ids, keeping the first place and the latest description. */
@@ -42,13 +48,14 @@ export class ConversationHistory {
     error: null,
     heldAt: undefined,
     status: 'loading',
+    holes: new Map(),
   };
   #object: ObjectView | undefined;
   #generation = 0;
   #epoch: number | undefined;
   #cursor: ConversationQuery | undefined;
   #pending: Promise<void> | undefined;
-  #recovery: Promise<void> | undefined;
+  readonly #holes = new Map<string, Hole>();
   #stopped = false;
 
   constructor(private readonly deps: HistoryDeps) {}
@@ -65,8 +72,15 @@ export class ConversationHistory {
     this.#generation += 1;
     this.#cursor = undefined;
     this.#pending = undefined;
-    this.#recovery = undefined;
-    this.#view = { ...this.#view, generation: this.#generation, rows: [], history: 'unavailable', error: null };
+    this.#holes.clear();
+    this.#view = {
+      ...this.#view,
+      generation: this.#generation,
+      rows: [],
+      holes: new Map(),
+      history: 'unavailable',
+      error: null,
+    };
   }
 
   accept(object: ObjectView): void {
@@ -80,6 +94,8 @@ export class ConversationHistory {
     )
       this.#reset();
     this.#epoch = object.version?.epoch ?? this.#epoch;
+    const reconnected = previous?.status !== 'live' && object.status === 'live';
+    if (reconnected) for (const id of this.#holes.keys()) void this.fillGap(id);
     if (object.value === undefined || object.status === 'gone') {
       if (object.status === 'gone') this.#reset();
       this.#say({ status: object.status, heldAt: object.asOf });
@@ -103,7 +119,8 @@ export class ConversationHistory {
     const overlap = before.findIndex(row => incoming.has(row.id));
     let joined: readonly ChatLogRow[];
     if (before.length === 0 || rows.length === 0) joined = rows;
-    else if (overlap >= 0) joined = join(before.slice(0, overlap), rows);
+    // By definition no incoming id occurs before the first overlap: that settled prefix is disjoint.
+    else if (overlap >= 0) joined = overlap === 0 ? rows : [...before.slice(0, overlap), ...rows];
     else {
       const gap: ChatLogRow = {
         id: `gap:reconnect:${object.version?.epoch}:${object.version?.seq}`,
@@ -113,7 +130,7 @@ export class ConversationHistory {
       };
       joined = join(before, [gap], rows);
       const first = rows[0];
-      if (this.#recovery === undefined && first !== undefined) this.#recovery = this.#recover(before, first, gap);
+      if (first !== undefined) this.#holes.set(gap.id, { query: { beforeId: first.id } });
     }
     const history = this.#view.history === 'unavailable' ? (object.more ? 'more' : 'start') : this.#view.history;
     this.#say({
@@ -122,37 +139,58 @@ export class ConversationHistory {
       heldAt: object.status === 'live' ? undefined : object.asOf,
       history,
     });
+    for (const [id, hole] of this.#holes)
+      if (!this.#view.holes.has(id) && hole.pending === undefined) void this.fillGap(id);
   }
 
-  async #recover(before: readonly ChatLogRow[], first: ChatLogRow, gap: ChatLogRow): Promise<void> {
+  readonly fillGap = (id: string, press?: ReadPress): Promise<void> => {
+    const hole = this.#holes.get(id);
+    if (this.#stopped || hole === undefined) return Promise.resolve();
+    if (hole.pending !== undefined) return hole.pending;
+    this.#say({ holes: new Map(this.#view.holes).set(id, { loading: true }) });
+    hole.pending = this.#recover(id, hole, press).finally(() => {
+      hole.pending = undefined;
+    });
+    return hole.pending;
+  };
+
+  async #recover(id: string, hole: Hole, press?: ReadPress): Promise<void> {
     const generation = this.#generation;
-    const old = new Set(before.map(row => row.id));
-    let query: ConversationQuery = { beforeId: first.id };
-    let bridge: readonly ChatLogRow[] = [];
     try {
-      for (;;) {
-        const page = await this.deps.page(query);
+      for (let count = 0; count < 10; count++) {
+        const page = await this.deps.page(hole.query, press);
         if (this.#stopped || generation !== this.#generation) return;
-        bridge = join(page.rows, bridge);
-        if (page.rows.some(row => old.has(row.id))) {
-          this.#say({
-            rows: join(
-              before,
-              bridge,
-              this.#view.rows.filter(row => row.id !== gap.id),
-            ),
-          });
+        if (page.head !== null && this.#epoch !== undefined && page.head.epoch !== this.#epoch)
+          throw new Error('The conversation log changed while the gap was loading.');
+        const at = this.#view.rows.findIndex(row => row.id === id);
+        if (at < 0) return;
+        const left = this.#view.rows.slice(0, at);
+        const incoming = new Set(page.rows.map(row => row.id));
+        const overlap = left.findIndex(row => incoming.has(row.id));
+        const right = this.#view.rows.slice(at + 1);
+        if (overlap >= 0) {
+          this.#holes.delete(id);
+          const holes = new Map(this.#view.holes);
+          holes.delete(id);
+          this.#say({ rows: join(left.slice(0, overlap), page.rows, right), holes });
           return;
         }
+        this.#say({ rows: join(left, [this.#view.rows[at]!], page.rows, right) });
         if (page.below !== 'more' || page.next === null) return;
-        if (query.before === page.next) throw new Error('The conversation page did not advance.');
-        query = { before: page.next };
+        if (hole.query.before === page.next) throw new Error('The conversation page did not advance.');
+        hole.query = { before: page.next };
       }
     } catch (reason) {
       if (!this.#stopped && generation === this.#generation)
-        this.#say({ error: `Transcript: ${reason instanceof Error ? reason.message : String(reason)}` });
+        this.#say({
+          holes: new Map(this.#view.holes).set(id, {
+            loading: false,
+            error: reason instanceof Error ? reason.message : String(reason),
+          }),
+        });
     } finally {
-      if (generation === this.#generation) this.#recovery = undefined;
+      if (generation === this.#generation && this.#holes.has(id))
+        this.#say({ holes: new Map(this.#view.holes).set(id, { ...this.#view.holes.get(id), loading: false }) });
     }
   }
 
@@ -200,6 +238,6 @@ export class ConversationHistory {
     this.#stopped = true;
     this.#generation += 1;
     this.#pending = undefined;
-    this.#recovery = undefined;
+    for (const hole of this.#holes.values()) hole.pending = undefined;
   }
 }

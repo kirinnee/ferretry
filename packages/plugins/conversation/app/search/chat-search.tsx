@@ -48,10 +48,11 @@ const highlights = (): { set(name: string, value: unknown): void; delete(name: s
 const rowsStaged = (root: HTMLElement): boolean => root.querySelector(`.${STAGED_MARKER_CLASS}`) !== null;
 
 /** The transcript's rows that say where they begin, in order: only those on screen, never a page still held back. */
-const placedRows = (root: HTMLElement): { readonly offset: number; readonly row: HTMLElement }[] =>
+const placedRows = (root: HTMLElement, identity: string): { readonly offset: number; readonly row: HTMLElement }[] =>
   rowAnchors(
     [...root.querySelectorAll<HTMLElement>('[data-transcript-offset]')]
       .filter(row => {
+        if (row.dataset.transcriptIdentity !== identity) return false;
         const content = row.closest('.fy-transcript-content');
         return content === null || !isStaged(row, content);
       })
@@ -192,7 +193,7 @@ export function ChatSearch({ port, transcript, agentName, onClose, focusSignal =
         let frames = 0;
         const look = (): void => {
           if (!live) return;
-          const rows = placedRows(root);
+          const rows = placedRows(root, file);
           const drawn = reached && (rows[0]?.offset ?? Number.POSITIVE_INFINITY) <= match.offset;
           if (!drawn && reached && frames < ROW_WAIT_FRAMES) {
             // A page held back until its rows are read (`transcript-staging.ts`) is waited for without counting: it is shown

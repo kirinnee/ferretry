@@ -173,6 +173,29 @@ describe('the transcript routes', () => {
 });
 
 describe('the transcript image route with a real handle', () => {
+  test('an earlier-file image handle returns words and never reads the current picture', async () => {
+    const transcript = new MemoryTranscript([claudeUserImage(1, [pngBase64()])]);
+    const routes = readerRoutes({ reads: {} as never, images: transcript.reader(), exists: async () => true });
+    const rejected = await refusal(
+      Promise.resolve(
+        routes.transcriptImage(
+          call(
+            {},
+            {},
+            {
+              handle: `0123456789abcdef@${transcript.handle(0)}`,
+            },
+          ),
+        ),
+      ),
+    );
+    expect(rejected).toMatchObject({
+      status: 409,
+      code: 'image_source_changed',
+      message: 'This picture is in an earlier file of this conversation.',
+    });
+    expect(transcript.reads).toBe(0);
+  });
   test('G162 a dotted handle (offset.length.ordinal) is served and its answer passes the download schema', async () => {
     const transcript = new MemoryTranscript([claudeText(1), claudeUserImage(2, [pngBase64()])]);
     const handle = transcript.handle(1, 0);

@@ -1,0 +1,72 @@
+import { expect, test } from 'bun:test';
+import { ensureDom, interact, mount } from '@ferretry/app/testing';
+import { ConversationBodyContext, ConversationGap, RecordRest } from '../../../../app/chat/conversation-rest.tsx';
+
+ensureDom();
+test('offscreen bodies wait, visible bodies load, leaving cancels the queued read', async () => {
+  const original = globalThis.IntersectionObserver;
+  let notify!: (entries: readonly { isIntersecting: boolean }[]) => void;
+  class Observer {
+    constructor(next: typeof notify) {
+      notify = next;
+    }
+    observe() {}
+    disconnect() {}
+  }
+  globalThis.IntersectionObserver = Observer as unknown as typeof IntersectionObserver;
+  const loaded: string[] = [],
+    cancelled: string[] = [];
+  const view = await mount(
+    <ConversationBodyContext.Provider
+      value={{
+        states: new Map(),
+        load: async id => {
+          loaded.push(id);
+        },
+        cancel: id => {
+          cancelled.push(id);
+        },
+      }}
+    >
+      <RecordRest id="invented-row" />
+    </ConversationBodyContext.Provider>,
+  );
+  try {
+    expect(loaded).toEqual([]);
+    await interact(() => notify([{ isIntersecting: true }]));
+    expect(loaded).toEqual(['invented-row']);
+    await interact(() => notify([{ isIntersecting: false }]));
+    expect(cancelled).toEqual(['invented-row']);
+  } finally {
+    await view.unmount();
+    globalThis.IntersectionObserver = original;
+  }
+});
+test('a failed hole keeps its words and retries at its own position', async () => {
+  const retried: string[] = [];
+  const view = await mount(
+    <ConversationBodyContext.Provider
+      value={{
+        states: new Map(),
+        load: async () => {},
+        holes: new Map([['gap:a', { loading: false, error: 'Invented disconnected host' }]]),
+        fillGap: async id => {
+          retried.push(id);
+        },
+      }}
+    >
+      <p>Invented earlier rows</p>
+      <ConversationGap id="gap:a" />
+      <p>Invented later rows</p>
+    </ConversationBodyContext.Provider>,
+  );
+  try {
+    expect(view.container.textContent).toContain('Invented disconnected host');
+    await interact(() => view.container.querySelector('button')!.click());
+    expect(retried).toEqual(['gap:a']);
+    expect(view.container.firstElementChild?.textContent).toBe('Invented earlier rows');
+    expect(view.container.lastElementChild?.textContent).toBe('Invented later rows');
+  } finally {
+    await view.unmount();
+  }
+});

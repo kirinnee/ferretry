@@ -1,10 +1,11 @@
 import { describe, expect, test } from 'bun:test';
+import { InstantSchema } from '@ferretry/std';
 import { conversationEntries, type ChatLogRow } from '../../../../app/chat/conversation-rows.ts';
 import { drawConversation, emptyDrawMemory } from '../../../../app/chat/conversation-draw.ts';
 import type { HeldDraft } from '../../../../app/chat/reply-draft.ts';
 import type { LedgerSendRecord } from '../../../../app/chat/send-ledger.ts';
 
-const at = '2026-12-20T18:00:00.000Z';
+const at = InstantSchema.parse('2026-12-20T18:00:00.000Z');
 const now = Date.parse(at);
 const user: ChatLogRow = { id: 'u1', version: { epoch: 1, seq: 1 }, kind: 'user', text: 'Invented question', at };
 const final: ChatLogRow = {

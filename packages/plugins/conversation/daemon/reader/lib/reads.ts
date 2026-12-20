@@ -21,7 +21,7 @@
  * exactly this code path. The redactor is a port rather than the vault itself (the kernel's read-scoped `Redaction`).
  */
 
-import type { FerretId } from '@ferretry/core-ferrets/contract';
+import { type FerretId, RECORD_IDENTITY } from '@ferretry/core-ferrets/contract';
 import type { Instant, JsonValue } from '@ferretry/std';
 import {
   formatTranscriptImageMarker,
@@ -1031,9 +1031,11 @@ export class TranscriptReadService {
               served.push(servedRow(row, point, await scrub.text(row.text), selectionBinding));
             return served;
           });
+    const identity = read.context.provenance.file;
     return {
       v: 1,
       ferret: sessionId as FerretId,
+      ...(identity !== undefined && RECORD_IDENTITY.test(identity) ? { identity } : {}),
       messages,
       nextCursor,
       ...(backward === undefined ? {} : { previousCursor }),
