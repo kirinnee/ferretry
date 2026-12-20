@@ -176,8 +176,8 @@ describe('a host link session', () => {
   });
 
   test.each([
-    ['remembers revoking it', async () => true, SESSION_CLOSE_CODES.linkRevoked],
-    ['does not', async () => false, SESSION_CLOSE_CODES.authRejected],
+    ['remembers revoking it', (): Promise<boolean> => Promise.resolve(true), SESSION_CLOSE_CODES.linkRevoked],
+    ['does not', (): Promise<boolean> => Promise.resolve(false), SESSION_CLOSE_CODES.authRejected],
     [
       'fails to look',
       (): Promise<boolean> => Promise.reject(new Error('unreadable')),

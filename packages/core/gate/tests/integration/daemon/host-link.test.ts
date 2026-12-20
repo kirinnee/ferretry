@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { link, session } from '@ferretry/kernel/host';
 import type { Instant } from '@ferretry/std';
-import type { AuditDraft, LinkedHost } from '../../../contract/index.ts';
+import type { AuditDraft } from '../../../contract/index.ts';
 import { linkAdmission } from '../../../daemon/lib/hosts/admit.ts';
 import { linkMode } from '../../../daemon/lib/hosts/link-mode.ts';
 import { type HostList, HostRegistry, type HostStore } from '../../../daemon/lib/hosts/registry.ts';

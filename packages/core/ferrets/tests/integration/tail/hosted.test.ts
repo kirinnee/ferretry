@@ -120,7 +120,7 @@ describe('the Tail host program', () => {
     let ticks = 0;
     const built = await program.build({
       ...made,
-      offer: async () => ({ folders: [], logins: [{ harness: 'fake', login: 'host' as const, signedIn: true }] }),
+      offer: async () => ({ folders: [], logins: [{ harness: 'fake', name: 'host', signedIn: true }] }),
       consent: {
         folder: async name =>
           name === 'work'
