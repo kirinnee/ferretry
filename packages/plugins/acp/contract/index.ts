@@ -409,3 +409,5 @@ export interface AcpApi {
 }
 export const AcpPort = definePort<AcpApi>('acp');
 export * from './transcript-reader.ts';
+export * from './harness-entry.ts';
+export * from './harness-quirks.ts';
