@@ -46,10 +46,15 @@ export interface ToolsServiceDeps {
   readonly now: () => Instant;
   /** Update and undo inside a {@link ToolsService.change}. */
   readonly moves?: ToolMoves;
+  /** Protect kept programs throughout a pending project transaction. */
+  readonly lease?: () => Promise<() => void>;
 }
 
 /** The one copy of a project's tools that a change works on, and what it must do once it is written, or is not. */
 interface Draft {
+  readonly project: KnownProject;
+  readonly before: ProjectToolsFile | undefined;
+  readonly replacements: Map<string, { package: ToolPackage; skill: readonly SkillFile[]; revision?: string }>;
   readonly tools: Record<string, ProjectToolsFile['tools'][string]>;
   /** The packages this change names and has not written yet: held against sweeping and replacing. */
   readonly staged: string[];
@@ -69,6 +74,8 @@ export class ToolsService {
   readonly #projects = new KeyedLock();
   /** How many changes under way name each package without having written it. */
   readonly #staged = new Map<string, number>();
+  readonly #replacing = new Map<string, string>();
+  readonly #stagedProjects = new Map<string, Map<string, number>>();
 
   constructor(private readonly deps: ToolsServiceDeps) {}
 
@@ -77,7 +84,7 @@ export class ToolsService {
   async list(projectRef?: string): Promise<ToolListAnswer> {
     const project = projectRef === undefined ? undefined : await resolveProject(this.deps.projects, projectRef);
     await this.#sweep();
-    const packages = await this.#packages();
+    const packages = await this.#packages(project?.id);
     const rows = await this.#rows(packages, project?.id);
     const waiting = await this.#anyHeld();
     const counts = new Map<string, number>();
@@ -99,9 +106,12 @@ export class ToolsService {
 
   async show(tool: string, projectRef?: string): Promise<ToolShowAnswer> {
     await this.#sweep();
-    const found = await this.deps.packages.read(tool);
-    if (found === undefined) throw new ToolsRefused(404, `no tool ${tool}; \`fy tool ls\` lists the tools added`);
     const project = projectRef === undefined ? undefined : await resolveProject(this.deps.projects, projectRef);
+    const found = await this.deps.packages.read(
+      tool,
+      project === undefined ? undefined : this.deps.installs.all().get(project.id)?.tools[tool]?.packageRevision,
+    );
+    if (found === undefined) throw new ToolsRefused(404, `no tool ${tool}; \`fy tool ls\` lists the tools added`);
     const rows = (await this.#rows(new Map([[tool, found]]), project?.id)).filter(row => row.tool === tool);
     let installs = 0;
     for (const file of this.deps.installs.all().values())
@@ -144,23 +154,39 @@ export class ToolsService {
     if (project === undefined) return undefined;
     const found: ToolPackage[] = [];
     for (const tool of await this.toolsForFolder(folder)) {
-      const read = await this.deps.packages.read(tool);
+      const read = await this.deps.packages.read(
+        tool,
+        this.deps.installs.all().get(project.id)?.tools[tool]?.packageRevision,
+      );
       if (read !== undefined) found.push(read.package);
     }
     return { project: project.id, wrappers: wrappersFor(found) };
   }
 
+  async skillTree(tool: string, folder: string) {
+    const project = await projectOfFolder(this.deps.projects, folder);
+    if (project === undefined) return undefined;
+    const entry = this.deps.installs.all().get(project.id)?.tools[tool];
+    return entry === undefined ? undefined : await this.deps.packages.tree(tool, entry.packageRevision);
+  }
+
   /** Portable source bytes only: no project installs, secret references or machine storage paths. */
   async packageFiles(tool: string, projectRef?: string) {
-    const found = await this.deps.packages.read(tool);
-    if (found === undefined) throw new ToolsRefused(404, `no tool ${tool}; \`fy tool ls\` lists the tools added`);
     const project = projectRef === undefined ? undefined : await resolveProject(this.deps.projects, projectRef);
     const entry = project === undefined ? undefined : this.deps.installs.all().get(project.id)?.tools[tool];
     if (project !== undefined && entry === undefined)
       throw new ToolsRefused(404, `${tool} is not installed in ${project.name}`);
+    const found = await this.deps.packages.read(tool, entry?.packageRevision);
+    if (found === undefined) throw new ToolsRefused(404, `no tool ${tool}; \`fy tool ls\` lists the tools added`);
+    const skill = await this.deps.packages.skill(tool, entry?.packageRevision);
+    const unchanged =
+      project === undefined
+        ? isDeepStrictEqual(found.package, (await this.deps.packages.read(tool))?.package)
+        : isDeepStrictEqual(entry, this.deps.installs.all().get(project.id)?.tools[tool]);
+    if (!unchanged) throw new ToolsRefused(409, CHANGED_SINCE);
     return {
       manifest: { ...found.package, flake: pinnedFlake(found.package, entry?.pin) },
-      skill: [...(await this.deps.packages.skill(tool))],
+      skill: [...skill],
     };
   }
 
@@ -204,40 +230,60 @@ export class ToolsService {
   }
 
   async #draft<T>(project: KnownProject, work: (draft: Draft) => Promise<T>): Promise<T | ToolHeldAnswer> {
-    return await this.#projects.run(project.id, async () => {
-      // The etag is read BEFORE the file, with nothing awaited between, so a write that lands meanwhile refuses this one.
-      const etag = await this.deps.installs.etag(project.id);
-      this.#refuseIfHeld(project);
-      const before = this.deps.installs.all().get(project.id);
-      const draft: Draft = { tools: { ...before?.tools }, staged: [], brought: new Set(), written: [] };
-      let outcome: 'written' | 'held' | 'nothing' = 'nothing';
-      try {
-        const result = await work(draft);
-        const after = Object.keys(draft.tools).length === 0 ? undefined : { tools: draft.tools };
-        if (!isDeepStrictEqual(before, after)) {
-          this.#refuseIfHeld(project);
-          const write = await this.deps.installs.write(project.id, after, etag);
-          if (write.kind === 'held') {
-            outcome = 'held';
-            return held(write.sentence);
+    const release = await this.deps.lease?.();
+    try {
+      return await this.#projects.run(project.id, async () => {
+        // The etag is read BEFORE the file, with nothing awaited between, so a write that lands meanwhile refuses this one.
+        const etag = await this.deps.installs.etag(project.id);
+        this.#refuseIfHeld(project);
+        const before = this.deps.installs.all().get(project.id);
+        for (const name of Object.keys(before?.tools ?? {})) await this.deps.packages.settleReplacement?.(name);
+        const draft: Draft = {
+          project,
+          before,
+          tools: { ...before?.tools },
+          staged: [],
+          brought: new Set(),
+          written: [],
+          replacements: new Map(),
+        };
+        let outcome: 'written' | 'held' | 'nothing' = 'nothing';
+        try {
+          const result = await work(draft);
+          const after = Object.keys(draft.tools).length === 0 ? undefined : { tools: draft.tools };
+          if (!isDeepStrictEqual(before, after)) {
+            this.#refuseIfHeld(project);
+            const write = await this.deps.installs.write(project.id, after, etag);
+            if (write.kind === 'held') {
+              outcome = 'held';
+              return held(write.sentence);
+            }
           }
+          outcome = 'written';
+          for (const then of draft.written) then();
+          return result;
+        } finally {
+          for (const name of draft.replacements.keys()) {
+            if (outcome !== 'held') await this.deps.packages.settleReplacement?.(name).catch(() => undefined);
+            this.#replacing.delete(name);
+          }
+          for (const name of draft.staged) this.#release(name, project.id);
+          // A held write keeps its packages: once the owner confirms it, its installs must find their tools. Otherwise only
+          // what the file no longer names, or never came to name, goes.
+          const gone =
+            outcome === 'held'
+              ? []
+              : outcome === 'nothing'
+                ? [...draft.brought]
+                : [...Object.keys(before?.tools ?? {}), ...draft.brought].filter(
+                    name => draft.tools[name] === undefined,
+                  );
+          for (const name of new Set(gone)) await this.#drop(name).catch(() => undefined);
         }
-        outcome = 'written';
-        for (const then of draft.written) then();
-        return result;
-      } finally {
-        for (const name of draft.staged) this.#release(name);
-        // A held write keeps its packages: once the owner confirms it, its installs must find their tools. Otherwise only
-        // what the file no longer names, or never came to name, goes.
-        const gone =
-          outcome === 'held'
-            ? []
-            : outcome === 'nothing'
-              ? [...draft.brought]
-              : [...Object.keys(before?.tools ?? {}), ...draft.brought].filter(name => draft.tools[name] === undefined);
-        for (const name of new Set(gone)) await this.#drop(name).catch(() => undefined);
-      }
-    });
+      });
+    } finally {
+      release?.();
+    }
   }
 
   async add(request: ToolAddRequest, options: AddOptions = {}): Promise<ToolAddAnswer | ToolHeldAnswer> {
@@ -253,8 +299,27 @@ export class ToolsService {
   ): Promise<ToolAddAnswer> {
     const name = request.package?.manifest.name ?? (request.tool as string);
     return await this.#locks.run(name, async () => {
+      const replacing = this.#replacing.get(name);
+      if (replacing !== undefined && replacing !== project.id) {
+        const other = (await knownProjects(this.deps.projects)).find(item => item.id === replacing);
+        throw new ToolsRefused(
+          409,
+          `${name} waits for project ${other?.name ?? replacing}'s package change; try again when it ends`,
+        );
+      }
+      if (!draft.replacements.has(name)) await this.deps.packages.settleReplacement?.(name);
+      const pendingProject = await this.deps.packages.replacementProject?.(name);
+      if (pendingProject !== undefined && !draft.replacements.has(name)) {
+        const pending = (await knownProjects(this.deps.projects)).find(item => item.id === pendingProject);
+        throw new ToolsRefused(
+          409,
+          `${name} waits for the owner to confirm its package change in project ${pending?.name ?? pendingProject}`,
+        );
+      }
       const given = request.package;
-      const existing = await this.deps.packages.read(name);
+      const staged = draft.replacements.get(name);
+      const originalRevision = draft.tools[name]?.packageRevision ?? draft.before?.tools[name]?.packageRevision;
+      const existing = staged ?? (await this.deps.packages.read(name, originalRevision));
       if (given === undefined && existing === undefined)
         throw new ToolsRefused(
           404,
@@ -274,7 +339,8 @@ export class ToolsService {
           draft.tools[name]?.pin !== undefined ||
           draft.tools[name]?.previous !== undefined ||
           options.approve.packageHash !==
-            installApproval(existing.package, await this.deps.packages.skill(name)).packageHash)
+            installApproval(existing.package, staged?.skill ?? (await this.deps.packages.skill(name, originalRevision)))
+              .packageHash)
       )
         throw new ToolsRefused(409, CHANGED_SINCE);
       const pkg = given?.manifest ?? (existing as { package: ToolPackage }).package;
@@ -286,12 +352,56 @@ export class ToolsService {
       // tool already added must be the package stored (changing it is a later, owner-only act), and only a tool nothing
       // installs and no held edit or change under way waits on may be given a different one.
       const differs =
-        given !== undefined && existing !== undefined && !(await this.#samePackage(existing.package, given));
-      if (differs && ((await this.#anyHeld()) || this.#inUse(pkg.name)))
-        throw new ToolsRefused(
-          409,
-          `tool ${pkg.name} is already added with a different package; remove its installs first`,
+        given !== undefined &&
+        existing !== undefined &&
+        !(await this.#samePackage(existing.package, given, staged?.skill, originalRevision));
+      let revision = staged?.revision ?? originalRevision;
+      if (differs && ((await this.#anyHeld()) || this.#inUse(pkg.name))) {
+        if (
+          options.replace === undefined ||
+          draft.tools[name] !== undefined ||
+          this.deps.installs.all().get(project.id)?.tools[name] === undefined
+        )
+          throw new ToolsRefused(
+            409,
+            `tool ${pkg.name} is already added with a different package; remove its installs first`,
+          );
+        const others = [...this.deps.installs.all()].find(
+          ([id, file]) => id !== project.id && Object.keys(file.tools[name]?.installs ?? {}).length > 0,
         );
+        if (others !== undefined) {
+          const other = (await knownProjects(this.deps.projects)).find(item => item.id === others[0]);
+          throw new ToolsRefused(
+            409,
+            `${options.replace} wants a newer ${name}, but project ${other?.name ?? others[0]} uses ${name} too. Remove it there first, or keep this version.`,
+          );
+        }
+        if (await this.#anyHeld()) {
+          const known = await knownProjects(this.deps.projects);
+          const held = [...new Set([...known.map(item => item.id), ...this.deps.installs.all().keys()])].find(id =>
+            this.deps.installs.held(id),
+          );
+          const holder = known.find(item => item.id === held)?.name ?? held ?? 'unknown';
+          throw new ToolsRefused(
+            409,
+            `${options.replace} wants a newer ${name}, but project ${holder} has a held edit. Confirm or discard it first, or keep this version.`,
+          );
+        }
+        const waiting = [...(this.#stagedProjects.get(name)?.keys() ?? [])].find(id => id !== project.id);
+        if (waiting !== undefined) {
+          const other = (await knownProjects(this.deps.projects)).find(item => item.id === waiting);
+          throw new ToolsRefused(
+            409,
+            `${options.replace} wants a newer ${name}, but project ${other?.name ?? waiting} has a change waiting on ${name}. Try again when it ends, or keep this version.`,
+          );
+        }
+        if (this.deps.packages.stageReplacement === undefined)
+          throw new ToolsRefused(409, 'This package store cannot replace a bundle atomically');
+        const replacement = { package: pkg, skill: given!.skill, revision: undefined as string | undefined };
+        draft.replacements.set(name, replacement);
+        this.#replacing.set(name, project.id);
+        revision = replacement.revision = await this.deps.packages.stageReplacement(project.id, pkg, given!.skill);
+      }
       const install = this.#install(pkg, request, options);
       const entry: NonNullable<ProjectToolsFile['tools'][string]> = draft.tools[pkg.name] ?? { installs: {} };
       if (entry.installs[request.as] !== undefined)
@@ -301,11 +411,12 @@ export class ToolsService {
         );
       // The package lands first (its manifest last); the file that names it is written when the change ends.
       const store = given !== undefined && (existing === undefined || differs);
-      if (store) await this.deps.packages.put(pkg, given.skill);
+      if (store && revision === undefined) await this.deps.packages.put(pkg, given.skill);
       if (store && existing === undefined) draft.brought.add(pkg.name);
       this.#hold(draft, pkg.name);
       draft.tools[pkg.name] = {
         ...entry,
+        ...(revision === undefined ? {} : { packageRevision: revision }),
         default: entry.default ?? request.as,
         installs: { ...entry.installs, [request.as]: install },
       };
@@ -408,7 +519,13 @@ export class ToolsService {
    */
   async #sweep(): Promise<void> {
     if ((await this.deps.projects()) === undefined || (await this.#anyHeld())) return;
-    for (const name of await this.deps.packages.list()) await this.#drop(name);
+    for (const name of await this.deps.packages.list()) {
+      await this.#locks.run(name, async () => {
+        if (!this.#staged.has(name) && !this.#replacing.has(name) && !(await this.#anyHeld()))
+          await this.deps.packages.sweepRevisions?.(name);
+      });
+      await this.#drop(name);
+    }
   }
 
   /** Takes the package out, unless something in effect, held or under way names it. Checked under the tool's own lock. */
@@ -421,9 +538,17 @@ export class ToolsService {
   #hold(draft: Draft, name: string): void {
     draft.staged.push(name);
     this.#staged.set(name, (this.#staged.get(name) ?? 0) + 1);
+    const projects = this.#stagedProjects.get(name) ?? new Map<string, number>();
+    projects.set(draft.project.id, (projects.get(draft.project.id) ?? 0) + 1);
+    this.#stagedProjects.set(name, projects);
   }
 
-  #release(name: string): void {
+  #release(name: string, project: string): void {
+    const projects = this.#stagedProjects.get(name)!;
+    const remaining = projects.get(project)! - 1;
+    if (remaining === 0) projects.delete(project);
+    else projects.set(project, remaining);
+    if (projects.size === 0) this.#stagedProjects.delete(name);
     const left = (this.#staged.get(name) ?? 0) - 1;
     if (left > 0) this.#staged.set(name, left);
     else this.#staged.delete(name);
@@ -451,12 +576,17 @@ export class ToolsService {
   async #samePackage(
     stored: ToolPackage,
     given: { readonly manifest: ToolPackage; readonly skill: readonly SkillFile[] },
+    currentSkill?: readonly SkillFile[],
+    revision?: string,
   ): Promise<boolean> {
     const plain = (value: unknown): unknown => JSON.parse(JSON.stringify(value));
     if (!isDeepStrictEqual(plain(stored), plain(given.manifest))) return false;
     const byPath = (files: readonly SkillFile[]) =>
       files.toSorted((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
-    return isDeepStrictEqual(byPath(await this.deps.packages.skill(stored.name)), byPath(given.skill));
+    return isDeepStrictEqual(
+      byPath(currentSkill ?? (await this.deps.packages.skill(stored.name, revision))),
+      byPath(given.skill),
+    );
   }
 
   /** The one project that holds `tool`/`install`: the named one, or the only one that has it. */
@@ -522,10 +652,14 @@ export class ToolsService {
     };
   }
 
-  async #packages(): Promise<ReadonlyMap<string, { readonly package: ToolPackage; readonly skillFiles: number }>> {
+  async #packages(
+    projectId?: string,
+  ): Promise<ReadonlyMap<string, { readonly package: ToolPackage; readonly skillFiles: number }>> {
     const found = new Map<string, { readonly package: ToolPackage; readonly skillFiles: number }>();
     for (const name of await this.deps.packages.list()) {
-      const read = await this.deps.packages.read(name);
+      const revision =
+        projectId === undefined ? undefined : this.deps.installs.all().get(projectId)?.tools[name]?.packageRevision;
+      const read = await this.deps.packages.read(name, revision);
       if (read !== undefined) found.set(name, read);
     }
     return found;
@@ -541,7 +675,11 @@ export class ToolsService {
       if (projectId !== undefined && id !== projectId) continue;
       const project = projects.get(id) ?? { id, name: id, path: '' };
       for (const [tool, entry] of Object.entries(file.tools).toSorted(([a], [b]) => a.localeCompare(b))) {
-        const pkg = packages.get(tool)?.package;
+        if (!packages.has(tool)) continue;
+        const pkg =
+          entry.packageRevision === undefined
+            ? packages.get(tool)?.package
+            : (await this.deps.packages.read(tool, entry.packageRevision))?.package;
         if (pkg === undefined) continue;
         for (const [name, install] of Object.entries(entry.installs).toSorted(([a], [b]) => a.localeCompare(b)))
           rows.push(this.#row(project, pkg, name, install, entry.default === name));

@@ -13,7 +13,15 @@ function keptWorld(stored: KeptBuildsFile['builds'] = []) {
   const writes: KeptBuildsFile['builds'][] = [];
   const restored: (readonly [string, string])[] = [];
   const folders = new Set<string>();
-  const state = { building: [] as ToolFlake[], gone: new Set<string>(), broken: false, warned: [] as string[] };
+  const state = {
+    building: [] as ToolFlake[],
+    gone: new Set<string>(),
+    broken: false,
+    warned: [] as string[],
+    retained: false,
+    resweeps: 0,
+    forgotten: [] as string[],
+  };
   const kept = new KeptBuilds({
     store: {
       read: async () => file,
@@ -38,13 +46,56 @@ function keptWorld(stored: KeptBuildsFile['builds'] = []) {
     programs: () => ({
       restore: (flake, out) => void restored.push([flake.ref, out]),
       building: () => state.building,
+      forget: flake => void state.forgotten.push(flake.ref),
     }),
     warn: line => void state.warned.push(line),
+    retained: async () => state.retained,
+    resweep: () => {
+      state.resweeps += 1;
+    },
   });
   return { kept, writes, restored, folders, state, file: () => file };
 }
 
 describe('the built programs Tools keeps', () => {
+  test('a removal-protected build queues one fresh sweep when it settles, then releases its root and record', async () => {
+    const w = keptWorld();
+    await w.kept.link(gh);
+    w.state.building = [gh];
+    await w.kept.sweep([]);
+    expect(w.folders.has(buildKey(gh))).toBe(true);
+    await w.kept.built(gh, '/nix/store/gh');
+    w.state.building = [];
+    w.kept.settled(jq);
+    w.kept.settled(gh);
+    w.kept.settled(gh);
+    expect(w.state.resweeps).toBe(1);
+    await w.kept.sweep([]);
+    expect([...w.folders]).toEqual([]);
+    expect(w.file()).toEqual([]);
+    expect(w.state.forgotten).toEqual([gh.ref]);
+  });
+
+  test('a pending transaction and a held install keep roots; the fresh sweep uses the latest wants', async () => {
+    const w = keptWorld();
+    await w.kept.link(jq);
+    await w.kept.built(jq, '/nix/store/jq');
+    const release = await w.kept.lease();
+    await w.kept.sweep([]);
+    expect(w.file()).toHaveLength(1);
+    release();
+    release();
+    expect(w.state.resweeps).toBe(1);
+    w.state.retained = true;
+    await w.kept.sweep([]);
+    expect(w.folders.has(buildKey(jq))).toBe(true);
+    w.state.retained = false;
+    await w.kept.sweep([jq]);
+    expect(w.file()).toHaveLength(1);
+    await w.kept.sweep([]);
+    expect(w.file()).toEqual([]);
+  });
+
   test('each flake has a folder of its own, named for its content and what is built from it', () => {
     expect(buildKey(jq)).toBe(`${'A'.repeat(43)}.jq`);
     expect(buildKey(gh)).toBe(`${'-_'.repeat(21)}B.gh`);

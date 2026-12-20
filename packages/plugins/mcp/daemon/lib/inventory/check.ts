@@ -10,8 +10,8 @@
  * the harness asks before it runs a repository's code. A web address is reached whatever its approval
  * — reaching it runs nothing here — and the result says the approval too.
  *
- * NO SECRET LEAVES. The environment and headers are filled as the harness fills them from the runtime's launch
- * environment, handed to the probe, and dropped. A held sign-in's access token is NEVER held here: the probe is told the
+ * NO SECRET LEAVES. Riding repository commands use the catalog's neutral folder and environment. Other commands and
+ * headers use the runtime's launch environment as the harness does. A held sign-in's access token is NEVER held here: the probe is told the
  * NAME of the secret this plugin minted and the Vault places it on the request. EVERY string a server supplies (its name,
  * its tool names, its error text, a command's last stderr line) is scrubbed against the secrets this check used BEFORE it
  * is clipped, because a server's words are the one thing here nobody controls and a clipped half-token is still a token's
@@ -28,6 +28,7 @@ interface TextRedactor {
   redact(text: string): Promise<string>;
 }
 import type { ChildEnvironment } from '@ferretry/kernel/contract';
+import { LaunchPartsRefusal } from '@ferretry/core-ferrets/contract';
 import type { ScreenSource } from '../../features/screens/exchange.ts';
 import type { ScreenServer } from '../../features/screens/service.ts';
 import { definitionDigest } from '../catalog/digest.ts';
@@ -231,7 +232,7 @@ export class McpCheckService {
     const resolved = await this.#screenResolved(id, ferretId);
     const server = await this.#screenServer(resolved, id, true);
     const used = new Set<string>();
-    const spec = await this.#screenSpec(resolved, used);
+    const spec = await this.#launchSpec(resolved, new Set(), used);
     const release = spec.transport === 'stdio' ? this.deps.allowCommand?.(spec.command) : undefined;
     try {
       const answer = await this.deps.probe.probe(
@@ -263,9 +264,9 @@ export class McpCheckService {
     }
   }
 
-  async #screenSpec(server: ResolvedMcpServer, used: Set<string>): Promise<McpProbeSpec> {
+  async #launchSpec(server: ResolvedMcpServer, missing: Set<string>, used: Set<string>): Promise<McpProbeSpec> {
     const declaration = server.declaration;
-    if (server.scope !== 'project' || declaration?.transport !== 'stdio') return this.#spec(server, new Set(), used);
+    if (server.scope !== 'project' || declaration?.transport !== 'stdio') return this.#spec(server, missing, used);
     const root = server.project?.root;
     if (root === undefined)
       throw new McpInventoryRefusal(409, 'mcp_screens_untrusted', 'This repository server has no launch origin.');
@@ -282,7 +283,7 @@ export class McpCheckService {
       neutral: !isPlaceOnly(declaration, places),
       places,
     };
-    if (!entry.neutral) return this.#spec(server, new Set(), used);
+    if (!entry.neutral) return this.#spec(server, missing, used);
     const config = z
       .object({
         command: z.string(),
@@ -321,9 +322,14 @@ export class McpCheckService {
     const opaque = new Set(await this.deps.opaqueVariables?.(server.runtimes[0]?.runtime));
     let spec: McpProbeSpec;
     try {
-      spec = await this.#spec(server, missing, used);
+      spec = await this.#launchSpec(server, missing, used);
     } catch (error) {
-      if (!(error instanceof SecretsNotAvailable)) throw error;
+      if (
+        !(error instanceof SecretsNotAvailable) &&
+        !(error instanceof LaunchPartsRefusal) &&
+        !(error instanceof McpInventoryRefusal)
+      )
+        throw error;
       return finish({ outcome: 'error', message: clip(error.message) });
     }
     const deadline = AbortSignal.timeout(MCP_CHECK_TIMEOUT_MS);

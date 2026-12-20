@@ -130,7 +130,7 @@ export function McpScreensPanel({
         Show this server’s approved screens in the chat. Off, only the tool’s text answer stays.
       </p>
       <div>
-        <Button type="button" variant="quiet" disabled={busy} onClick={() => void read()}>
+        <Button type="button" variant="secondary" disabled={busy} onClick={() => void read()}>
           {busy ? 'Reading screens…' : 'Review screens'}
         </Button>
       </div>

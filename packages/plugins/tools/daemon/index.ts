@@ -1,7 +1,7 @@
 import type { FerretId } from '@ferretry/kernel/contract';
 import { implementDaemon } from '@ferretry/kernel/manifest';
 import { instantFromEpochMs } from '@ferretry/std';
-import type { ToolsApi } from '../contract/index.ts';
+import type { ToolsApi, ToolPackage } from '../contract/index.ts';
 import manifest from '../manifest.ts';
 import { AsksNeeds, AsksOpenNeeds } from './adapters/asks-needs.ts';
 import { RootBuildFolders, StateApprovals, StateKeptBuilds } from './adapters/kept-files.ts';
@@ -39,14 +39,15 @@ const PIN_TTL_MS = 60 * 60 * 1000;
 
 export default implementDaemon(manifest, {
   build({ kernel, uses, needs }) {
-    const packages = new StatePackageFiles(kernel.state, kernel.roots);
     const installs = new ConfigInstallFiles(kernel.config);
+    const packages = new StatePackageFiles(kernel.state, kernel.roots, installs);
     const projects = async () => await uses.projects.current()?.list();
     const service = new ToolsService({
       packages,
       installs,
       projects,
       now: () => instantFromEpochMs(kernel.clock.nowMs()),
+      lease: async () => await kept.lease(),
       // Late-bound: update and undo are written below, and only ever run after this build.
       moves: {
         apply: async (project, entry, step) => await updates.apply(project, entry, step),
@@ -62,6 +63,16 @@ export default implementDaemon(manifest, {
       facts,
       programs: () => programs,
       warn: line => kernel.log.warn(line),
+      resweep: () => ahead(),
+      retained: async () => {
+        const registered = await projects();
+        return (
+          registered === undefined ||
+          [...new Set([...registered.map(project => project.id), ...installs.all().keys()])].some(project =>
+            installs.held(project),
+          )
+        );
+      },
     });
     // One instance: it remembers what it built, so a tool is built once (in the background) however many runs follow.
     const programs = new NixPrograms(kernel.spawn, kept);
@@ -87,7 +98,7 @@ export default implementDaemon(manifest, {
     };
     ahead();
     kernel.lifecycle.onStop(installs.onChange(ahead));
-    const runCommand: ToolsApi['runCommand'] = async command => {
+    const runCommand = async (command: Parameters<ToolsApi['runCommand']>[0], expectedPackage?: ToolPackage) => {
       await ready;
       return await runToolCommand(
         {
@@ -110,6 +121,7 @@ export default implementDaemon(manifest, {
           log: line => kernel.log.info(line),
         },
         command,
+        expectedPackage,
       );
     };
     const search = new PackageSearch({
@@ -140,6 +152,7 @@ export default implementDaemon(manifest, {
     const runs = new ToolRunService({
       projects,
       packages,
+      installs,
       workFolder,
       fence: (ferret, folder, cwd) => {
         const at = kernel.roots
@@ -185,6 +198,7 @@ export default implementDaemon(manifest, {
       provides: { tools: api },
       hooks: {
         'registry.parts:tool': createToolBundleProvider({
+          lease: async () => await kept.lease(),
           change: async (project, work) => await service.change(project, work),
           projects,
           packages,
@@ -197,7 +211,7 @@ export default implementDaemon(manifest, {
             id: 'tools',
             item: toolLaunchSource({
               toolsFor: async folder => await service.toolsForFolder(folder),
-              tree: tool => packages.tree(tool),
+              tree: (tool, folder) => service.skillTree(tool, folder),
               wrappersFor: async folder => await service.wrappersForFolder(folder),
               publish: async (project, wrappers) => await shims.publish(project, wrappers),
               warn: sentence => kernel.log.warn(sentence),
