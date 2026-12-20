@@ -86,7 +86,7 @@ const world = (answers: Record<string, DaemonReply[]>, off: readonly string[] = 
   } as unknown as DaemonController;
   const wired = {
     ...made.world,
-    daemon: () => ({ controller, exitCode: () => after.code ?? 0 }),
+    daemon: async () => ({ controller, exitCode: () => after.code ?? 0 }),
     runningUnit: async () => after.unit,
   };
   return { ...made, world: wired, transport, restarts };

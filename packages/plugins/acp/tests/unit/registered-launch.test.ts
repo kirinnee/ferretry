@@ -1,6 +1,8 @@
 import { expect, test } from 'bun:test';
 import { emptyChildEnvironment, fenced, ferretId, sampleLaunchSpec } from '@ferretry/core-ferrets/contract/testing';
+import { ok } from '@ferretry/std';
 import { launchRegistration, refusedRegisteredLaunch } from '../../daemon/lib/registered-launch.ts';
+import { AcpRunner, type AcpDeps } from '../../daemon/runner.ts';
 
 const env = emptyChildEnvironment();
 const spec = { ...sampleLaunchSpec('acp:example'), home: fenced('/private'), folder: fenced('/work') };
@@ -45,4 +47,38 @@ test('a different working folder or even an equal-looking environment capability
   expect(refusedRegisteredLaunch({ ...launch, ferret: ferretId('other-ferret') }, descriptor)).toBeDefined();
   expect(refusedRegisteredLaunch({ ...launch, cwd: fenced('/other') }, descriptor)).toBeDefined();
   expect(refusedRegisteredLaunch({ ...launch, env: emptyChildEnvironment() }, descriptor)).toBeDefined();
+});
+
+test.each(['start', 'resume'] as const)('a mismatched placement never reaches spawn at %s', async method => {
+  for (const placed of [
+    ['sh', ...descriptor.args],
+    ['env', ...descriptor.args.slice(1)],
+    [...command.slice(0, -1)],
+    [...command, '--extra'],
+    ['env', 'HOME=/changed', ...descriptor.args.slice(1)],
+    ['env', 'EXTRA=value', ...descriptor.args],
+  ]) {
+    let spawns = 0;
+    const runner = new AcpRunner({
+      children: { reap: async () => [] },
+      pending: { take: async () => undefined },
+      mcp: async () => ok([]),
+      log: { warn() {} },
+      place: async () => ok(placed),
+      spawn: {
+        start() {
+          spawns += 1;
+          throw new Error('spawn must not be reached');
+        },
+      },
+    } as unknown as AcpDeps);
+    runner.registerLaunch(descriptor, () => true);
+    const input = {
+      ...launch,
+      acp: { mcpServers: [], resume: 'session/resume' as const, permissions: 'ask' as const },
+    };
+    const result = method === 'start' ? await runner.start(input) : await runner.resume(input, 'session-1');
+    expect(result).toEqual({ ok: false, error: 'failed' });
+    expect(spawns).toBe(0);
+  }
 });
