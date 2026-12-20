@@ -201,7 +201,7 @@ export const SESSION_CLOSE_CODES = {
   /** The daemon refused the client's credentials inside the encrypted channel. */
   authRejected: 4403,
   /**
-   * A link session only (§18): the daemon has no record of this host key's id, so it was revoked or never paired here. Said
+   * A link session only (§18): the daemon remembers revoking this host. Said
    * sealed, by a daemon that proved itself. A Tail host stops its ferrets on this code and on no other.
    */
   linkRevoked: 4406,

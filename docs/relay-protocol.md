@@ -826,7 +826,7 @@ post-handshake daemon decision.
 | `4401` | claim rejected: fingerprint mismatch or bad signature                                           |
 | `4402` | claim deadline expired                                                                          |
 | `4403` | the daemon refused the client's device proof — unknown, idle-expired, revoked or bad signature  |
-| `4406` | a link (§18) whose host the daemon knows it has no record of: revoked, or never paired here     |
+| `4406` | a link (§18) whose host this daemon remembers revoking                                          |
 | `4404` | no daemon holds this rendezvous                                                                 |
 | `4408` | heartbeat timeout                                                                               |
 | `4409` | a daemon already holds this rendezvous (and the claim did not carry its handover token)         |
@@ -4356,15 +4356,12 @@ An expired host, a mode that is off, a daemon with no link service, a link servi
 and a list of hosts that cannot be read are **one refusal**: the session ends with `4403` sealed inside the channel and the
 carrier closes `4440`, as any ended session does, so a caller cannot tell them apart.
 
-**Revoked is told apart, and only revoked.** A `linkId` the daemon has no record of, read from a list it could read, and a
-live link whose host is revoked, end with `4406`, sealed the same way. A Tail host stops its ferrets on that code and on
-no other: a setting switched off, or a daemon rolled back to a version with no link service, must not end anyone's work.
-A host that sees `4406` twice, ten minutes apart, with no accepted link between, stops them. A daemon from before this code
-says `4403` to a revoked host, and its ferrets keep running there until `fyd tails deny --stop` is typed on that machine.
-An unknown `linkId` learns from the code that there is no record of it, and nothing else; ids are random. A daemon that
-never saved a list of hosts, or lost the file, says `4403`. One put back from an older copy of its state, without the host
-in it, says `4406` truthfully, and the ferrets there end after ten minutes.
-An accepted link is answered, inside the channel:
+**Revoked is told apart, and only revoked.** A live link whose host is revoked, and a `linkId` the daemon remembers revoking
+(the newest 256, saved in the same write as the list of hosts), end with `4406`, sealed the same way. A Tail host stops its
+ferrets on that code and on no other: a setting switched off, a daemon rolled back to a version with no link service, a
+lost or older list of hosts and an id the daemon does not know all say `4403`, and must not end anyone's work. A host that
+sees `4406` twice, ten minutes apart, with no accepted link between, stops them. A daemon from before this code says `4403`
+to a revoked host, and its ferrets keep running there until `fyd tails deny --stop` is typed on that machine.
 
 ```json
 { "t": "link-opened", "protocol": "ferretry-relay/2", "accessExpiresAt": "<ISO-8601 instant>" }

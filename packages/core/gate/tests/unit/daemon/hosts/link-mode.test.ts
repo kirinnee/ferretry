@@ -56,31 +56,37 @@ describe('the link session mode', () => {
     expect(mode.watch?.('host-1' as HolderId, fakeWatch('s2'))).toBeUndefined();
   });
 
-  test('says a host is gone only when the records were read and hold none', async () => {
+  test('says revoked only of an id it remembers revoking, also after a restart', async () => {
     const subject = world();
     await subject.registry.enroll({ name: 'box', key: keyN(1) });
     const mode = linkMode(subject.registry);
-    expect(await mode.gone?.(proof({ linkId: 'host-1' }))).toBe(false);
-    expect(await mode.gone?.(proof({ appSession: 'x' }))).toBe(false);
-    expect(await mode.gone?.(proof({ linkId: 'host-9' }))).toBe(true);
+    expect(await mode.wasRevoked?.(proof({ linkId: 'host-1' }))).toBe(false);
+    expect(await mode.wasRevoked?.(proof({ appSession: 'x' }))).toBe(false);
+    expect(await mode.wasRevoked?.(proof({ linkId: 'host-9' }))).toBe(false);
     await subject.registry.revoke('host-1', { kind: 'host' });
-    expect(await mode.gone?.(proof({ linkId: 'host-1' }))).toBe(true);
+    expect(await mode.wasRevoked?.(proof({ linkId: 'host-1' }))).toBe(true);
+    expect(await linkMode(subject.restarted()).wasRevoked?.(proof({ linkId: 'host-1' }))).toBe(true);
   });
 
-  test('says nothing is gone when no list was ever saved: a lost file revokes nobody', async () => {
-    const subject = world(undefined);
-    const mode = linkMode(subject.registry);
-    expect(await subject.registry.list()).toEqual([]);
-    expect(await mode.gone?.(proof({ linkId: 'host-9' }))).toBe(false);
-    // Once one is saved here, the list is the daemon's own word again.
-    await subject.registry.enroll({ name: 'box', key: keyN(1) });
-    await subject.registry.revoke('host-1', { kind: 'host' });
-    expect(await mode.gone?.(proof({ linkId: 'host-1' }))).toBe(true);
+  test('a list that was lost, then saved with another host, revokes nobody', async () => {
+    const subject = world();
+    await subject.registry.enroll({ name: 'this one', key: keyN(1) });
+    expect(await linkMode(subject.registry).wasRevoked?.(proof({ linkId: 'host-of-before' }))).toBe(false);
   });
 
-  test('says nothing is gone while the records cannot be read', async () => {
+  test('keeps the newest 256 revoked ids; an older one is only unknown', async () => {
+    const subject = world();
+    for (let at = 1; at <= 257; at += 1) {
+      await subject.registry.enroll({ name: 'box', key: keyN(at) });
+      await subject.registry.revoke(`host-${String(at)}`, { kind: 'host' });
+    }
+    expect(await linkMode(subject.registry).wasRevoked?.(proof({ linkId: 'host-1' }))).toBe(false);
+    expect(await linkMode(subject.registry).wasRevoked?.(proof({ linkId: 'host-2' }))).toBe(true);
+  });
+
+  test('says nothing was revoked while the records cannot be read', async () => {
     const subject = world();
     subject.failReads = true;
-    expect(await linkMode(subject.registry).gone?.(proof({ linkId: 'host-9' }))).toBe(false);
+    expect(await linkMode(subject.registry).wasRevoked?.(proof({ linkId: 'host-9' }))).toBe(false);
   });
 });

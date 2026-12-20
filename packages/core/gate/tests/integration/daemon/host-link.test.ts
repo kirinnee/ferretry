@@ -4,7 +4,7 @@ import type { Instant } from '@ferretry/std';
 import type { AuditDraft, LinkedHost } from '../../../contract/index.ts';
 import { linkAdmission } from '../../../daemon/lib/hosts/admit.ts';
 import { linkMode } from '../../../daemon/lib/hosts/link-mode.ts';
-import { HostRegistry, type HostStore } from '../../../daemon/lib/hosts/registry.ts';
+import { type HostList, HostRegistry, type HostStore } from '../../../daemon/lib/hosts/registry.ts';
 import { makeRig, newHostKey, until } from '../../support/link-rig.ts';
 
 const NOW = '2026-12-19T00:00:00.000Z' as Instant;
@@ -12,11 +12,11 @@ const appSession = (): string => session.toBase64Url(crypto.getRandomValues(new 
 
 /** The registry over an in-memory store, with every audit row kept. */
 function world() {
-  let stored: readonly LinkedHost[] = [];
+  let stored: HostList = { hosts: [], revoked: [] };
   const store: HostStore = {
     read: async () => stored,
-    write: async hosts => {
-      stored = hosts;
+    write: async list => {
+      stored = list;
     },
   };
   const audit: AuditDraft[] = [];
@@ -78,7 +78,7 @@ describe('a linked host over the real link session', () => {
     ]);
   });
 
-  test('a revoked host key, and a key nobody paired, are both told there is no record', async () => {
+  test('a revoked host key, and a key nobody paired, are both refused, and only the revoked one is told so', async () => {
     // Arrange
     const { registry, admission } = world();
     const revoked = await newHostKey();
@@ -107,7 +107,7 @@ describe('a linked host over the real link session', () => {
     expect(asRevoked.ok).toBe(false);
     expect(asStranger.ok).toBe(false);
     expect(rig.accepted).toHaveLength(0);
-    expect(told).toBe(2);
+    expect(told).toBe(1);
   });
 
   test('a paired id signed with ANOTHER key does not open a link', async () => {

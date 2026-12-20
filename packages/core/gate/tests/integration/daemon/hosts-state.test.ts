@@ -19,19 +19,22 @@ function folder() {
 }
 
 describe('the paired hosts on the kernel state', () => {
-  test('a folder with no file says no list was ever saved, and what is written is read back', async () => {
+  test('a folder with no file has no hosts and nothing revoked, and what is written is read back', async () => {
     // Arrange
     const disk = folder();
     const subject = new StateHostStore(disk.port);
 
     // Act
     const before = await subject.read();
-    await subject.write([host]);
+    await subject.write({ hosts: [host], revoked: [] });
     const after = await new StateHostStore(disk.port).read();
+    await subject.write({ hosts: [], revoked: ['host-1'] });
+    const revoked = await new StateHostStore(disk.port).read();
 
     // Assert
-    expect(before).toBeUndefined();
-    expect(after).toEqual([host]);
+    expect(before).toEqual({ hosts: [], revoked: [] });
+    expect(after).toEqual({ hosts: [host], revoked: [] });
+    expect(revoked).toEqual({ hosts: [], revoked: ['host-1'] });
   });
 
   test('a file that cannot be read is an error, never an empty list that the next write would replace', async () => {

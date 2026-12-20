@@ -1,6 +1,6 @@
 import type { StatePort } from '@ferretry/kernel/contract';
-import { HostsFile, type HostsFileValue, type LinkedHost } from '../../../contract/index.ts';
-import type { HostStore } from '../../lib/hosts/registry.ts';
+import { HostsFile, type HostsFileValue } from '../../../contract/index.ts';
+import type { HostList, HostStore } from '../../lib/hosts/registry.ts';
 
 /**
  * The paired hosts in `state/gate/hosts.json` (`0600`), through the kernel's state port. A file that cannot be read is an
@@ -9,14 +9,15 @@ import type { HostStore } from '../../lib/hosts/registry.ts';
 export class StateHostStore implements HostStore {
   constructor(private readonly state: StatePort) {}
 
-  async read(): Promise<readonly LinkedHost[] | undefined> {
+  async read(): Promise<HostList> {
     const read = await this.state.read(HostsFile);
     if (!read.ok) throw new Error(read.error.sentence);
-    return read.value?.hosts;
+    return { hosts: read.value?.hosts ?? [], revoked: read.value?.revoked ?? [] };
   }
 
-  async write(hosts: readonly LinkedHost[]): Promise<void> {
-    const value: HostsFileValue = { hosts: [...hosts] };
+  async write({ hosts, revoked }: HostList): Promise<void> {
+    // With nothing revoked the file is as it was before the list existed.
+    const value: HostsFileValue = { hosts: [...hosts], ...(revoked.length === 0 ? {} : { revoked: [...revoked] }) };
     await this.state.write(HostsFile, value);
   }
 }

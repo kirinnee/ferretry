@@ -39,7 +39,7 @@ class FakeLinkMode implements SessionMode {
   readonly watches: HolderWatch[] = [];
   releases = 0;
   /** What the mode says of an id it holds no key for; `undefined` is a mode that does not say. */
-  gone?: (proof: ModeProof) => Promise<boolean>;
+  wasRevoked?: (proof: ModeProof) => Promise<boolean>;
   /** `true`: `watch` answers nothing, as a mode whose key went away meanwhile does. */
   unwatchable = false;
 

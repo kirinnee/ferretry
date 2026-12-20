@@ -45,7 +45,7 @@ export function whyHolder(
 }
 
 /**
- * The code a holder refusal closes with: the one refusal, except that a link whose record is known to be gone is told so
+ * The code a holder refusal closes with: the one refusal, except that a link the daemon remembers revoking is told so
  * (§18), because only that may stop the ferrets on the other machine.
  */
 export async function closeCode(
@@ -54,9 +54,10 @@ export async function closeCode(
   holder: unknown,
   proof: ModeProof,
 ): Promise<SessionCloseCode> {
-  if (modeKey !== 'link' || holder !== undefined || mode?.gone === undefined) return SESSION_CLOSE_CODES.authRejected;
-  const gone = await mode.gone(proof).catch(() => false);
-  return gone ? SESSION_CLOSE_CODES.linkRevoked : SESSION_CLOSE_CODES.authRejected;
+  if (modeKey !== 'link' || holder !== undefined || mode?.wasRevoked === undefined)
+    return SESSION_CLOSE_CODES.authRejected;
+  const revoked = await mode.wasRevoked(proof).catch(() => false);
+  return revoked ? SESSION_CLOSE_CODES.linkRevoked : SESSION_CLOSE_CODES.authRejected;
 }
 
 /** The code a live session is ended with when its holder is revoked: a link's says so (§18). */

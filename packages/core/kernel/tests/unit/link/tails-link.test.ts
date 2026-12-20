@@ -487,7 +487,7 @@ describe('`fyd tails link`', () => {
 
     // Act: the daemon revokes it, and says so to every walk back.
     rig.mode.keys.clear();
-    rig.mode.gone = async () => true;
+    rig.mode.wasRevoked = async () => true;
     rig.mode.watches.at(-1)?.revoked();
     const advance = async (until_: () => Promise<boolean>, step: number) => {
       for (let turn = 0; turn < 600 && !(await until_()); turn += 1) {
@@ -535,7 +535,7 @@ describe('`fyd tails link`', () => {
 
     // Act: revoked while the disk is full; then noted; then accepted again while it cannot be cleared.
     rig.mode.keys.clear();
-    rig.mode.gone = async () => true;
+    rig.mode.wasRevoked = async () => true;
     rig.mode.watches.at(-1)?.revoked();
     await advance(() => said.includes('tails link: the revoke could not be noted'));
     refuses = false;

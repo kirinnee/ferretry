@@ -176,19 +176,19 @@ describe('a host link session', () => {
   });
 
   test.each([
-    ['knows it has no record', async () => true, SESSION_CLOSE_CODES.linkRevoked],
-    ['cannot tell', async () => false, SESSION_CLOSE_CODES.authRejected],
+    ['remembers revoking it', async () => true, SESSION_CLOSE_CODES.linkRevoked],
+    ['does not', async () => false, SESSION_CLOSE_CODES.authRejected],
     [
       'fails to look',
       (): Promise<boolean> => Promise.reject(new Error('unreadable')),
       SESSION_CLOSE_CODES.authRejected,
     ],
-  ])('an id with no key, when the mode %s, closes with its code', async (_how, gone, code) => {
+  ])('an id with no key, when the mode %s, closes with its code', async (_how, wasRevoked, code) => {
     // Act
     const session = await open({
       prepare: rig => {
         rig.mode.keys.clear();
-        rig.mode.gone = gone;
+        rig.mode.wasRevoked = wasRevoked;
       },
     });
     await until(() => session.conn.ended !== undefined, 'the end');
@@ -201,7 +201,7 @@ describe('a host link session', () => {
     const session = await open({
       prepare: rig => {
         rig.state.modeOn = false;
-        rig.mode.gone = async () => true;
+        rig.mode.wasRevoked = async () => true;
       },
     });
     await until(() => session.conn.ended !== undefined, 'the end');

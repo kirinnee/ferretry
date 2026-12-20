@@ -6,17 +6,23 @@ import {
   type AuditDraft,
   type Enrolled,
   HOSTS_MAX,
+  HOSTS_REVOKED_KEPT,
   isReservedActorPhrase,
   type LinkedHost,
   type LinkedHostView,
 } from '../../../contract/index.ts';
 
 /** Where the paired hosts are kept: read whole, replaced whole (the file is at most {@link HOSTS_MAX} short records). */
+/** What is saved: the paired hosts, and the ids revoked here (oldest first), which is all a revoke is ever told by. */
+export interface HostList {
+  readonly hosts: readonly LinkedHost[];
+  readonly revoked: readonly string[];
+}
+
 export interface HostStore {
-  /** `undefined` when no list was ever saved. */
-  read(): Promise<readonly LinkedHost[] | undefined>;
+  read(): Promise<HostList>;
   /** Replaces the list; rejects when it could not be saved, and then nothing changed. */
-  write(hosts: readonly LinkedHost[]): Promise<void>;
+  write(list: HostList): Promise<void>;
 }
 
 export interface HostRegistryDeps {
@@ -56,8 +62,8 @@ export type RevokeOutcome = 'revoked' | 'unknown';
 export class HostRegistry {
   #hosts: Map<string, LinkedHost> | undefined;
   #loading: Promise<Map<string, LinkedHost>> | undefined;
-  /** Whether a list was ever saved: without one an unknown id proves nothing, so a lost file revokes nobody. */
-  #filed = false;
+  /** The ids this daemon remembers revoking, oldest first. */
+  #revokedIds: readonly string[] = [];
   /** Serialises writes so two pairings cannot both pass the bound or the key check. */
   #queue: Promise<unknown> = Promise.resolve();
   readonly #open = new Map<string, OpenLink>();
@@ -68,9 +74,9 @@ export class HostRegistry {
   async #table(): Promise<Map<string, LinkedHost>> {
     if (this.#hosts !== undefined) return this.#hosts;
     this.#loading ??= this.deps.store.read().then(
-      hosts => {
-        this.#filed = hosts !== undefined;
-        const table = new Map((hosts ?? []).map(host => [host.id, host]));
+      list => {
+        this.#revokedIds = list.revoked;
+        const table = new Map(list.hosts.map(host => [host.id, host]));
         this.#hosts = table;
         return table;
       },
@@ -82,9 +88,9 @@ export class HostRegistry {
     return await this.#loading;
   }
 
-  async #save(hosts: readonly LinkedHost[]): Promise<void> {
-    await this.deps.store.write(hosts);
-    this.#filed = true;
+  async #save(hosts: readonly LinkedHost[], revoked = this.#revokedIds): Promise<void> {
+    await this.deps.store.write({ hosts, revoked });
+    this.#revokedIds = revoked;
   }
 
   /** Runs `change` after every earlier change, so a check and its write are one step. */
@@ -104,10 +110,13 @@ export class HostRegistry {
     return host === undefined ? undefined : { holder: host.id as HolderId, key: host.key };
   }
 
-  /** Whether a saved list was read and holds no such host: revoked, or never paired. No list, or one unreadable, says no. */
-  async isGone(id: string): Promise<boolean> {
+  /**
+   * Whether this daemon remembers revoking that host. Not "there is no record": a lost or older file, an unknown id and a
+   * list that cannot be read all say no, because a yes ends the ferrets on that machine.
+   */
+  async wasRevoked(id: string): Promise<boolean> {
     const table = await this.#table().catch(() => undefined);
-    return table !== undefined && this.#filed && !table.has(id);
+    return table !== undefined && this.#revokedIds.includes(id);
   }
 
   async isLive(id: string): Promise<boolean> {
@@ -176,7 +185,7 @@ export class HostRegistry {
     const host = table.get(id);
     if (host === undefined) return 'unknown';
     const rest = [...table.values()].filter(other => other.id !== id);
-    await this.#save(rest);
+    await this.#save(rest, [...this.#revokedIds, id].slice(-HOSTS_REVOKED_KEPT));
     table.delete(id);
     for (const link of [...this.#open.values()]) if (link.host === id) link.watch.revoked();
     await this.#record('host.revoked', by, host.name, { host: host.id });
