@@ -8,12 +8,15 @@ const target: LivenessTarget = { id: 'f', status: 'running', mode: 'auto', turn:
 
 test('grace hooks reach the monitor through the new feature port', () => {
   const seen: string[] = [];
-  const served = feature.register({ late: { liveness: { compacted: (id: string) => seen.push(id) } } } as never);
-  served.port.compacted('f');
-  expect(seen).toEqual(['f']);
+  const served = feature.register({
+    late: { liveness: { compacted: (id: string, phase: string) => seen.push(`${id}:${phase}`) } },
+  } as never);
+  served.port.compacted('f', 'start');
+  served.port.compacted('f', 'done');
+  expect(seen).toEqual(['f:start', 'f:done']);
 });
 
-test('compaction refuses every ladder act, even a stop planned before it began', async () => {
+test('compaction refuses Escape and stop, while parent resume words may be queued', async () => {
   for (const act of ['interrupt', 'message', 'stop'] as const) {
     const reason = await liveGate(
       {
@@ -28,33 +31,51 @@ test('compaction refuses every ladder act, even a stop planned before it began',
       },
       'f',
       act,
-      { at: new Date(NOW - 1000).toISOString(), launch: 'L1', phase: 'pressed' },
+      {
+        episode: new Date(NOW - 1000).toISOString(),
+        at: new Date(NOW - 1000).toISOString(),
+        launch: 'L1',
+        phase: 'pressed',
+      },
     );
-    expect(reason).toBe('it is compacting its conversation');
+    expect(reason).toBe(act === 'message' ? undefined : 'it is compacting its conversation');
   }
 });
 
-test.each(['held', 'unreadable'] as const)('%s stays protected throughout a quiet hour', async kind => {
-  let now = NOW;
-  const monitor = new WardenLivenessMonitor(
-    {
-      targets: async () => [{ ...target, waiting: false }],
-      sample: async () => ({ paneHash: 'same', transcriptHash: 'same', subprocessAlive: false }),
-      ownerHold: async () => {
-        if (kind === 'unreadable') throw new Error('no read');
-        return kind === 'held' ? 'held' : undefined;
-      },
-      nowMs: () => now,
-    },
-    30,
-  );
-  const events = [];
-  for (let i = 0; i < 120; i++) {
-    events.push(...(await monitor.tick({ nudgeAllowed: true })));
-    now += 30000;
-  }
-  expect(events).toEqual([]);
-});
+test.each(['browser', 'unreadable'] as const)(
+  '%s holds preserve parent nudge and frozen timing without hold reads',
+  async kind => {
+    const run = async (held: boolean) => {
+      let now = NOW,
+        reads = 0;
+      const monitor = new WardenLivenessMonitor(
+        {
+          targets: async () => [{ ...target, nudgeAfterSeconds: 60, killAfterSeconds: 120 }],
+          sample: async () => ({ paneHash: 'same', transcriptHash: 'same', subprocessAlive: false }),
+          ownerHold: async () => {
+            reads++;
+            if (kind === 'unreadable' && held) throw Error('Terminals unavailable');
+            return held ? 'browser page open' : undefined;
+          },
+          nowMs: () => now,
+        },
+        30,
+      );
+      monitor.launched('f');
+      const events: string[] = [];
+      for (let i = 0; i < 30; i++) {
+        for (const event of await monitor.tick({ nudgeAllowed: true })) events.push(`${event.kind}:${now - NOW}`);
+        now += 30000;
+      }
+      expect(reads).toBe(0);
+      return events;
+    };
+    const parent = await run(false);
+    expect(parent).toContain('nudge:180000');
+    expect(parent.some(e => e.startsWith('frozen:'))).toBe(true);
+    expect(await run(true)).toEqual(parent);
+  },
+);
 
 test('renewed sign-in/compaction grace is wired onto the internal subsystem port', async () => {
   const { createWardenSubsystem } = await import('../../daemon/subsystem.ts');
@@ -71,7 +92,7 @@ test('renewed sign-in/compaction grace is wired onto the internal subsystem port
     usage: () => undefined,
     board: () => undefined,
   });
-  expect(() => subsystem.compacted('f')).not.toThrow();
+  expect(() => subsystem.compacted('f', 'done')).not.toThrow();
 });
 
 test('a failed sample leaves no invented progress in the three checks', async () => {

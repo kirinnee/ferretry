@@ -6,6 +6,7 @@ import { DEFAULT_WARDEN_CONFIG } from '../../contract/wire.ts';
 import type { WardenStuckLadder } from '../../daemon/lib/stuck-ladder.ts';
 import type { WardenRuntimeState } from '../../daemon/lib/state.ts';
 import { buildLeadReport } from '../../daemon/lib/lead-report.ts';
+import { wardenAsks } from '../support/asks.ts';
 const NOW = Date.parse('2026-12-20T01:00:00Z'),
   AT = new Date(NOW - 10000).toISOString(),
   TURN = new Date(NOW - 100000).toISOString();
@@ -29,6 +30,7 @@ const kinds = [
 ] as const;
 async function attempt(act: 'nudge' | 'interrupt' | 'restart' | 'stop', kind: string) {
   let now = NOW;
+  let stopped = false;
   const conversation = fakeConversation();
   conversation.setEvents(
     'f' as never,
@@ -53,23 +55,40 @@ async function attempt(act: 'nudge' | 'interrupt' | 'restart' | 'stop', kind: st
     };
   let state: WardenRuntimeState = {
     launches: { f: 1 },
-    looping: {
+    toolLoops: {
       f: {
         at: AT,
         cursor: 'old',
         turn: 1,
         turnStartedAt: TURN,
-        afterAt: AT,
         call: '["Bash",{"command":"bun test"}]',
-        error: 'exit 1',
+        error: '["exit 1","exit 1"]',
         tool: 'Bash',
         message: 'masked note',
       },
     },
   };
-  if (kind === 'checkpoint') state = { ...state, looping: {} };
+  if (kind === 'checkpoint') state = { ...state, toolLoops: {} };
   const acts: string[] = [];
   const late = {
+    facts: {
+      facts: async () => ({
+        now: new Date(NOW).toISOString(),
+        tools: [],
+        unlaunchable: {},
+        runtimes: [
+          {
+            name: 'rt',
+            wrapper: 'rt',
+            harness: 'claude-code',
+            credential: { id: 'login' },
+            launch: { available: true },
+            modelSet: { source: 'test' },
+          },
+        ],
+        credentials: [{ id: 'login', status: { word: 'ready' }, usage: { fiveHour: {}, weekly: {} } }],
+      }),
+    },
     stuckLadder: undefined as WardenStuckLadder | undefined,
     stuckPorts: { state: { read: async () => state } },
     liveness: {
@@ -86,7 +105,7 @@ async function attempt(act: 'nudge' | 'interrupt' | 'restart' | 'stop', kind: st
         subprocessAlive: kind === 'command',
       };
     },
-    leadTeller: { tell: async () => 'lead' },
+    leadTeller: { tell: async () => 'pending' },
   };
   const config = {
     ...DEFAULT_WARDEN_CONFIG,
@@ -94,18 +113,30 @@ async function attempt(act: 'nudge' | 'interrupt' | 'restart' | 'stop', kind: st
     mayActAlone: { ...DEFAULT_WARDEN_CONFIG.mayActAlone, restart: act !== 'stop' },
   };
   feature.register({
-    kernel: { loop: { machineHold: () => ({ shedOptional: kind === 'machine' }) }, log: { info: () => {} } },
+    kernel: {
+      loop: { machineHold: () => ({ shedOptional: kind === 'machine', holdStarts: false }) },
+      log: { info: () => {} },
+    },
     conversation,
+    asks: wardenAsks().asks,
     nowMs: () => now,
     ferrets: {
       get: async () => ({
-        state: 'working',
+        id: 'f',
+        runtime: 'rt',
+        state: stopped ? 'stopped' : 'working',
         mode: 'auto',
         ...(kind === 'wait' ? { waiting: {} } : {}),
         ...(kind === 'long-work' ? { working: { until: new Date(NOW + 10000).toISOString() } } : {}),
       }),
       prompt: async () => ({ turnState: 'working' }),
       handle: async () => '%1',
+      list: async () => [],
+      workFolder: async () => '/work',
+      causes: async () => ({
+        kind: 'read',
+        causes: [{ at: new Date(now).toISOString(), act: 'stop', actor: { kind: 'warden' }, bootId: 'test' }],
+      }),
     },
     fleetNow: async () => [
       {
@@ -120,7 +151,12 @@ async function attempt(act: 'nudge' | 'interrupt' | 'restart' | 'stop', kind: st
     stopIf: async (_id: string, _launch: string, _reason: string, confirm: () => Promise<boolean>) => {
       if (!(await confirm())) return 'declined';
       acts.push('stop');
+      stopped = true;
       return 'stopped';
+    },
+    startStopped: async () => {
+      acts.push('restart');
+      return { kind: 'started' };
     },
     remedies: {
       nudgeReceipt: async () => {
@@ -147,19 +183,38 @@ async function attempt(act: 'nudge' | 'interrupt' | 'restart' | 'stop', kind: st
   else {
     state = {
       ...state,
-      ladderNudges: {
-        f: { at: AT, launch: 'L1', tries: 1, phase: 'sent', sendId: 'note', delivered: true, cause: 'loop' },
+      recoveryNotes: {
+        f: {
+          at: AT,
+          lastAt: AT,
+          launch: '%1',
+          tries: 1,
+          phase: 'sent',
+          sendId: 'note',
+          delivered: true,
+          delivery: 'delivered',
+          provenAt: AT,
+          cause: 'loop',
+        },
       },
     };
     if (act !== 'interrupt')
       state = {
         ...state,
-        interrupted: {
-          f: { at: AT, launch: 'L1', phase: 'pressed', pressedAt: AT, messaged: 'delivered', cause: 'loop' },
+        recoveryEpisodes: {
+          f: {
+            at: AT,
+            episode: AT,
+            launch: '%1',
+            phase: 'pressed',
+            pressedAt: new Date(NOW - 300000).toISOString(),
+            messaged: 'delivered',
+            cause: 'loop',
+          },
         },
       };
     await late.stuckLadder!.run(
-      [{ sessionId: 'f', kind: act === 'interrupt' ? 'interrupt' : 'unanswered', cause: 'loop' }],
+      [{ sessionId: 'f', kind: act === 'interrupt' ? 'interrupt' : 'unanswered' }],
       config,
       state,
       write,

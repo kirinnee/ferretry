@@ -1,5 +1,10 @@
 import { LoopEpisodeSchema } from './loop-state.ts';
-import { LadderNudgeSchema, LadderRetrySchema, LadderRestartCountsSchema } from './ladder-state.ts';
+import {
+  LadderNudgeSchema,
+  LadderRetrySchema,
+  LadderRestartCountsSchema,
+  InterruptedRowsSchema,
+} from './ladder-state.ts';
 /**
  * Warden's wire schemas, copied from today's `protocol/src/lib/warden.ts` and `config-files.ts` (warden section) with the
  * words renamed (session -> ferret, task -> card, `FleetAgendaItem` -> `WardenAgendaItem`) and every compatibility path
@@ -717,10 +722,11 @@ export const WardenAgendaViewSchema = z.strictObject({
 /** `state/warden/state.json`: sweep memory (fingerprint, last spawn, liveness ledgers). Condensed. */
 export const WardenStateFileSchema = z.looseObject({
   format: z.literal(1),
-  ladderNudges: z.record(z.string(), LadderNudgeSchema).optional(),
-  ladderRetries: z.record(z.string(), LadderRetrySchema).optional(),
-  ladderRestarts: LadderRestartCountsSchema.optional(),
-  looping: z.record(z.string(), LoopEpisodeSchema).optional(),
+  recoveryEpisodes: InterruptedRowsSchema.optional(),
+  recoveryNotes: z.record(z.string(), LadderNudgeSchema).optional(),
+  recoveryDelays: z.record(z.string(), LadderRetrySchema).optional(),
+  recoveryRestarts: LadderRestartCountsSchema.optional(),
+  toolLoops: z.record(z.string(), LoopEpisodeSchema).optional(),
 });
 /**
  * `state/warden/episode-key.json` (`0600`): the random secret the command prompts' episodes are keyed with (HMAC-SHA256), so

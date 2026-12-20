@@ -16,7 +16,7 @@ const pressed: InterruptEpisode = {
 };
 function world() {
   const w = {
-    state: { interrupted: { f: { ...pressed } } } as WardenRuntimeState,
+    state: { recoveryEpisodes: { f: { ...pressed } } } as WardenRuntimeState,
     now: NOW,
     launch: 'L1' as string | undefined,
     acts: [] as string[],
@@ -40,12 +40,21 @@ function world() {
         w.acts.push('stop');
         w.ended = 'ended';
       },
-      restart: async () => {
-        w.acts.push('restart');
-        if (w.fail === 'error') throw new Error('no start');
-        if (w.fail === 'string') throw 'no start';
-        w.launch = `L${Number(w.launch!.slice(1)) + 1}`;
-      },
+    },
+    present: async () => true,
+    startCheck: async () => undefined,
+    stopped: async () => ({ state: 'stopped', cause: 'own-stop' }),
+    stop: async (_id, _reason, episode, act) => {
+      if ((await ports.gate('f', act, episode)) !== undefined) return false;
+      if (act === 'stop') await ports.remedies.stop('f', 'stop');
+      return true;
+    },
+    start: async () => {
+      w.acts.push('restart');
+      if (w.fail === 'error') throw Error('no start');
+      if (w.fail === 'string') throw 'no start';
+      w.launch = `L${Number(w.launch!.slice(1)) + 1}`;
+      return { kind: 'started' };
     },
     gate: async (_id, act) => {
       w.gates.push(act);
@@ -73,6 +82,7 @@ function world() {
         ? {
             stop: async () => {
               w.acts.push('conditional-stop');
+              return true;
             },
           }
         : {}),
@@ -92,11 +102,12 @@ function world() {
 test('three rolling restarts survive daemon replacement, then one stop and one word close the episode', async () => {
   const { w, run } = world();
   for (let n = 0; n < 4; n++) {
+    w.state = { ...w.state, recoveryEpisodes: { f: { ...pressed, launch: w.launch! } } };
     await run();
     w.now += 300000;
   }
   expect(w.acts).toEqual(['restart', 'restart', 'restart', 'stop']);
-  expect(w.state.ladderRestarts?.f).toHaveLength(3);
+  expect(w.state.recoveryRestarts?.f).toHaveLength(3);
   expect(w.told).toHaveLength(1);
   await run();
   expect(w.acts).toHaveLength(4);
@@ -104,20 +115,20 @@ test('three rolling restarts survive daemon replacement, then one stop and one w
 });
 test('a new episode cannot borrow a fresh rolling restart budget', async () => {
   const { w, run } = world();
-  w.state = { ...w.state, ladderRestarts: { f: [AT, AT, AT] } };
+  w.state = { ...w.state, recoveryRestarts: { f: [AT, AT, AT] } };
   await run([{ sessionId: 'f', kind: 'answered' }]);
-  w.state = { ...w.state, interrupted: { f: { ...pressed, at: new Date(NOW).toISOString() } } };
+  w.state = { ...w.state, recoveryEpisodes: { f: { ...pressed, at: new Date(NOW).toISOString() } } };
   await run();
   expect(w.acts).toEqual(['stop']);
-  expect(w.state.ladderRestarts?.f).toHaveLength(3);
+  expect(w.state.recoveryRestarts?.f).toHaveLength(3);
 });
 test('another ferret has its own restart budget and expired stamps leave the rolling window', async () => {
   const { w, run } = world();
-  w.state = { ...w.state, ladderRestarts: { other: [AT, AT, AT], f: [new Date(NOW - 1800000).toISOString()] } };
+  w.state = { ...w.state, recoveryRestarts: { other: [AT, AT, AT], f: [new Date(NOW - 1800000).toISOString()] } };
   await run();
   expect(w.acts).toEqual(['restart']);
-  expect(w.state.ladderRestarts?.f).toHaveLength(1);
-  expect(w.state.ladderRestarts?.other).toHaveLength(3);
+  expect(w.state.recoveryRestarts?.f).toHaveLength(1);
+  expect(w.state.recoveryRestarts?.other).toHaveLength(3);
 });
 test.each(['early', 'late'] as const)('a %s live-gate refusal cannot restart a ferret', async kind => {
   const { w, run } = world();
@@ -125,62 +136,60 @@ test.each(['early', 'late'] as const)('a %s live-gate refusal cannot restart a f
   const pass = await run();
   expect(w.acts).toEqual([]);
   expect(pass.acts[0]?.outcome).toBe('held');
-  expect(w.state.interrupted?.f?.phase).toBe('pressed');
-  expect(w.state.ladderRestarts?.f?.length ?? 0).toBe(kind === 'early' ? 0 : 1);
+  expect(w.state.recoveryEpisodes?.f?.phase).toBe('pressed');
+  expect(w.state.recoveryRestarts?.f?.length ?? 0).toBe(0);
 });
 test.each(['error', 'string'] as const)(
-  'a restart %s is counted before its call and retries after a durable wait',
+  'a restart %s is counted before its call, remains unknown, and never retries',
   async kind => {
     const { w, run } = world();
     w.fail = kind;
     await run();
     await run();
     expect(w.acts).toEqual(['restart']);
-    expect(w.state.ladderRestarts?.f).toHaveLength(1);
+    expect(w.state.recoveryRestarts?.f).toHaveLength(1);
     w.now += 10000;
     await run();
-    expect(w.acts).toHaveLength(2);
-    expect(w.state.ladderRestarts?.f).toHaveLength(2);
+    expect(w.acts).toHaveLength(1);
+    expect(w.state.recoveryRestarts?.f).toHaveLength(1);
+    expect(w.told).toHaveLength(1);
   },
 );
 test('an ambiguous restart is never repeated and the lead is told once even after daemon replacement', async () => {
   const { w, run } = world();
   w.state = {
-    interrupted: { f: { ...pressed, phase: 'restart-requested', restartAt: AT } },
-    ladderRestarts: { f: [AT] },
+    recoveryEpisodes: { f: { stopCause: 'own-stop', ...pressed, phase: 'resume-requested', restartAt: AT } },
+    recoveryRestarts: { f: [AT] },
   };
   await run([]);
   await run([]);
   expect(w.acts).toEqual([]);
   expect(w.told).toHaveLength(1);
-  expect(w.state.interrupted?.f?.told).toBe(true);
+  expect(w.state.recoveryEpisodes?.f?.told).toBe(true);
 });
-test('a pending restart with an unreadable launch does nothing; a confirmed new launch gets a fresh observation window', async () => {
+test('an unreadable or externally changed launch cannot claim an old restart as its own', async () => {
   const { w, run } = world();
   w.state = {
-    interrupted: { f: { ...pressed, phase: 'restart-requested', restartAt: AT } },
-    ladderRestarts: { f: [AT] },
+    recoveryEpisodes: { f: { restartAt: AT, stopCause: 'own-stop', ...pressed, phase: 'resume-requested' } },
+    recoveryRestarts: { f: [AT] },
   };
   w.launch = undefined;
   await run([]);
-  expect(w.told).toEqual([]);
+  expect(w.told).toHaveLength(1);
+  expect(w.state.recoveryEpisodes?.f?.messaged).toBe('delivered');
   w.launch = 'L2';
   await run([]);
-  expect(w.state.interrupted?.f).toMatchObject({
-    launch: 'L2',
-    at: new Date(NOW).toISOString(),
-    pressedAt: new Date(NOW).toISOString(),
-    phase: 'pressed',
-    episode: AT,
-    messaged: 'delivered',
-  });
+  expect(w.state.recoveryEpisodes?.f).toBeUndefined();
   expect(w.acts).toEqual([]);
+  expect(w.told).toHaveLength(1);
 });
 test('turning Warden off while a restart is pending sends no word and performs no act', async () => {
   const { w, run } = world();
-  w.state = { interrupted: { f: { ...pressed, phase: 'restart-requested' } } };
+  w.state = {
+    recoveryEpisodes: { f: { restartAt: AT, stopCause: 'own-stop', ...pressed, phase: 'resume-requested' } },
+  };
   await run([], { ...DEFAULT_WARDEN_CONFIG, enabled: false });
-  expect(w.state.interrupted?.f?.phase).toBe('restart-requested');
+  expect(w.state.recoveryEpisodes?.f?.phase).toBe('resume-requested');
   expect(w.told).toEqual([]);
   expect(w.acts).toEqual([]);
 });
@@ -194,44 +203,55 @@ test('one resume is the full episode budget even when Escape was not confirmed',
   await run(event);
   expect(w.acts).toEqual(['interrupt']);
   expect(w.told).toHaveLength(1);
-  expect(w.state.interrupted?.f?.attempts).toBe(1);
+  expect(w.state.recoveryEpisodes?.f?.attempts).toBe(1);
 });
 test('retry waits grow durably, and ten quiet minutes reset only the wait, never the rolling restart count', async () => {
   const { w, run } = world();
   w.gate = () => 'held';
   await run();
-  expect(w.state.ladderRetries?.f?.count).toBe(1);
+  expect(w.state.recoveryDelays?.f?.count).toBe(1);
   w.now += 10000;
   await run();
-  expect(w.state.ladderRetries?.f?.count).toBe(2);
+  expect(w.state.recoveryDelays?.f?.count).toBe(2);
   w.now += 10000;
   await run();
   expect(w.gates).toHaveLength(2);
   w.now += 600000;
   await run();
-  expect(w.state.ladderRetries?.f?.count).toBe(1);
+  expect(w.state.recoveryDelays?.f?.count).toBe(1);
 });
 test('an answer ends its nudge episode and retry count while preserving restart stamps', async () => {
   const { w, run } = world();
   w.state = {
     ...w.state,
-    ladderNudges: { f: { at: AT, launch: 'L1', tries: 1, phase: 'sent', sendId: 'n', delivered: true } },
-    ladderRetries: { f: { count: 3, lastAtMs: NOW } },
-    ladderRestarts: { f: [AT] },
+    recoveryNotes: {
+      f: {
+        lastAt: AT,
+        at: AT,
+        launch: 'L1',
+        tries: 1,
+        phase: 'sent',
+        sendId: 'n',
+        delivery: 'delivered',
+        delivered: true,
+      },
+    },
+    recoveryDelays: { f: { count: 3, lastAtMs: NOW } },
+    recoveryRestarts: { f: [AT] },
   };
   await run([{ sessionId: 'f', kind: 'answered' }]);
-  expect(w.state.ladderNudges?.f).toBeUndefined();
-  expect(w.state.ladderRetries?.f).toBeUndefined();
-  expect(w.state.ladderRestarts?.f).toEqual([AT]);
+  expect(w.state.recoveryNotes?.f).toBeUndefined();
+  expect(w.state.recoveryDelays?.f).toBeUndefined();
+  expect(w.state.recoveryRestarts?.f).toEqual([AT]);
 });
 test('the last stop uses the supplied conditional stop and the same episode', async () => {
   const { w, run } = world();
   w.conditional = true;
-  w.state = { ...w.state, ladderRestarts: { f: [AT, AT, AT] } };
+  w.state = { ...w.state, recoveryRestarts: { f: [AT, AT, AT] } };
   await run();
   expect(w.acts).toEqual(['conditional-stop']);
   expect(w.told).toHaveLength(1);
-  expect(w.told[0]).toBe(`unanswered:${AT}`);
+  expect(w.told[0]).toStartWith(`unanswered:${AT}:`);
 });
 test('disabling restarts and stops leaves one word to the lead', async () => {
   const { w, run } = world();
@@ -243,18 +263,22 @@ test('disabling restarts and stops leaves one word to the lead', async () => {
   await run(undefined, config);
   expect(w.acts).toEqual([]);
   expect(w.told).toHaveLength(1);
-  expect(w.told[0]).toBe(`unanswered:${AT}`);
+  expect(w.told[0]).toStartWith(`unanswered:${AT}:`);
 });
 
 test.each(['restart-launch', 'episode-launch', 'first-launch', 'stop-ended', 'gate', 'lead'] as const)(
   '%s read failure preserves budgets and performs no action',
   async kind => {
     const { w, ports } = world();
-    w.state = { interrupted: { f: { ...pressed } }, ladderRestarts: { f: [AT, AT, AT] } };
+    w.state = { recoveryEpisodes: { f: { ...pressed } }, recoveryRestarts: { f: [AT, AT, AT] } };
     if (kind === 'restart-launch')
-      w.state = { ...w.state, interrupted: { f: { ...pressed, phase: 'restart-requested' } } };
-    if (kind === 'stop-ended') w.state = { ...w.state, interrupted: { f: { ...pressed, phase: 'stop-requested' } } };
-    if (kind === 'lead') w.state = { ...w.state, interrupted: { f: { ...pressed, phase: 'stopped' } } };
+      w.state = {
+        ...w.state,
+        recoveryEpisodes: { f: { restartAt: AT, stopCause: 'own-stop', ...pressed, phase: 'resume-requested' } },
+      };
+    if (kind === 'stop-ended')
+      w.state = { ...w.state, recoveryEpisodes: { f: { ...pressed, phase: 'stop-requested' } } };
+    if (kind === 'lead') w.state = { ...w.state, recoveryEpisodes: { f: { ...pressed, phase: 'stopped' } } };
     if (kind === 'first-launch') w.state = {};
     if (kind.endsWith('launch'))
       ports.launch = async () => {
@@ -293,8 +317,8 @@ test.each(['restart-launch', 'episode-launch', 'first-launch', 'stop-ended', 'ga
       },
     );
     expect(w.acts).toEqual([]);
-    if (kind === 'first-launch' || kind === 'gate') expect(pass.state.ladderRetries?.f?.count).toBe(1);
-    else expect(pass.state.ladderRestarts?.f).toEqual([AT, AT, AT]);
-    if (kind === 'lead') expect(pass.state.interrupted?.f?.told).toBeUndefined();
+    if (kind === 'first-launch' || kind === 'gate') expect(pass.state.recoveryDelays?.f?.count).toBe(1);
+    else expect(pass.state.recoveryRestarts?.f).toEqual([AT, AT, AT]);
+    if (kind === 'lead') expect(pass.state.recoveryEpisodes?.f?.told).toBeUndefined();
   },
 );

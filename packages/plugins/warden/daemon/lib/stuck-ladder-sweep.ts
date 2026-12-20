@@ -41,15 +41,15 @@ export async function runReflex(
   // A ladder episode with a step still owed (a stop's result, a lead not yet told) is settled whether or not a tick has news.
   if (
     events.length === 0 &&
-    Object.keys(state.interrupted ?? {}).length === 0 &&
-    Object.keys(state.ladderNudges ?? {}).length === 0
+    Object.keys(state.recoveryEpisodes ?? {}).length === 0 &&
+    Object.keys(state.recoveryNotes ?? {}).length === 0
   )
     return { frozen: false, nudges };
   const at = new Date(ports.nowMs()).toISOString();
   const ladderEvents: LadderEvent[] = [];
   for (const event of events) {
-    // A loop is measured and advanced by its own transcript feature, never by silence or transcript growth.
-    if (state.looping?.[event.sessionId] !== undefined) continue;
+    // Transcript growth is not proof that a repeating error recovered. Its feature owns this episode.
+    if (state.toolLoops?.[event.sessionId] !== undefined) continue;
     if (isLadderEvent(event)) {
       ladderEvents.push(event);
       continue;
@@ -106,17 +106,34 @@ export async function runReflex(
 /** The ladder's episodes (id → where each stands): the monitor's next tick watches the ones that wait for an answer. */
 export const ladderWatches = (state: WardenRuntimeState): ReadonlyMap<string, InterruptWatch> =>
   new Map<string, InterruptWatch>([
-    ...Object.entries(state.ladderNudges ?? {})
-      .filter(([, row]) => row.cause !== 'loop')
-      .map(([id]) => [id, { phase: 'intended' as const }] as const),
-    ...Object.entries(state.interrupted ?? {})
-      .filter(([, row]) => row.cause !== 'loop')
+    ...Object.entries(state.recoveryNotes ?? {})
+      .filter(([, row]) => !row.closed && row.cause !== 'loop')
+      .map(
+        ([id, row]) =>
+          [
+            id,
+            {
+              phase: 'intended' as const,
+              at: row.at,
+              lastActAt: row.lastAt,
+              nudge: {
+                at: row.lastAt,
+                delivery: row.delivery,
+                tries: row.tries,
+              },
+            },
+          ] as const,
+      ),
+    ...Object.entries(state.recoveryEpisodes ?? {})
+      .filter(([, row]) => !row.closed && row.cause !== 'loop')
       .map(
         ([id, entry]) =>
           [
             id,
             {
-              phase: entry.phase ?? 'intended',
+              phase: entry.phase,
+              at: entry.at,
+              lastActAt: entry.lastActAt ?? entry.pressedAt ?? entry.at,
               ...(entry.pressedAt === undefined ? {} : { pressedAt: entry.pressedAt }),
               ...(entry.messaged === undefined ? {} : { messaged: entry.messaged }),
             },

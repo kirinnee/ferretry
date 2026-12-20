@@ -100,12 +100,16 @@ export type LeadCause =
   | {
       /** The stuck ladder's end: the ferret answered neither a nudge nor an interrupt. `stopped`: the Warden stopped it. */
       readonly kind: 'unanswered';
-      readonly loop?: true;
       readonly stopped: boolean;
       /** Escape could not be confirmed pressed (twice), so the ladder went no further: the Warden did NOT stop it. */
       readonly unconfirmed?: true;
       /** Escape was pressed but the words telling it to resume never reached it, so the Warden did NOT stop it. */
       readonly wordsUndelivered?: true;
+      readonly nudgeUnproven?: true;
+      /** The guarded restart stopped without a new launch, or its effect could not be established. */
+      readonly restart?: 'stopped' | 'unknown' | 'refused';
+      readonly restartWhy?: string;
+      readonly loop?: true;
     }
   | {
       /** The done check: the ferret finished (its task says so) and idled, did not answer "are you done?"; the Warden stopped it. */
@@ -400,18 +404,26 @@ function cannotMoveReport(ferret: LeadFerret, cause: Extract<LeadCause, { kind: 
 }
 
 function unansweredReport(ferret: LeadFerret, cause: Extract<LeadCause, { kind: 'unanswered' }>): LeadReport {
-  if (cause.loop === true)
+  if (cause.nudgeUnproven === true)
     return {
       kind: 'unanswered',
       ferret,
-      happened: `${ferret.name} kept repeating the same command and error. The Warden ${cause.stopped ? 'stopped it' : 'left it running'}.`,
-      why: 'Five consecutive tool calls in one turn repeated the exact call and error. The nudge and permitted recovery steps did not clear it.',
-      options: cause.stopped
-        ? [{ label: 'Start it again yourself', commands: [resume(ferret)] }, MOVE_TO_ANOTHER_FOR(ferret)]
-        : [
-            { label: 'Look at it, and stop it if it is stuck', commands: [stop(ferret)] },
-            { label: 'Leave it running', commands: [] },
-          ],
+      happened: `${ferret.name}'s recovery note could not be proved delivered. The Warden did not interrupt or stop it.`,
+      why: 'Without the note in its transcript, no further loop recovery is allowed for this episode.',
+      options: [{ label: 'Look at its transcript before choosing a recovery', commands: [] }],
+    };
+  if (cause.restart !== undefined)
+    return {
+      kind: 'unanswered',
+      ferret,
+      happened:
+        cause.restart === 'refused'
+          ? `The Warden left ${ferret.name} running because its restart prerequisites were refused.`
+          : cause.restart === 'stopped'
+            ? `${ferret.name} stopped during a restart, but could not be started again.`
+            : `The result of ${ferret.name}'s guarded restart is unknown. The Warden will not repeat it.`,
+      why: cause.restartWhy ?? 'The recovery result could not be proved. The episode rests for a person to inspect it.',
+      options: [{ label: 'Look at it before choosing another recovery', commands: [] }],
     };
   const silence =
     'It showed no output, token or command progress after a nudge, and none for five minutes after an interrupt (Escape) that told it to resume or retry its last step.';
@@ -436,6 +448,19 @@ function unansweredReport(ferret: LeadFerret, cause: Extract<LeadCause, { kind: 
         { label: 'Look at it, and stop it if it is stuck', commands: [stop(ferret)] },
         { label: 'Leave it running if it is doing slow work you know about', commands: [] },
       ],
+    };
+  if (cause.loop === true)
+    return {
+      kind: 'unanswered',
+      ferret,
+      happened: `${ferret.name} kept repeating the same command and error. The Warden ${cause.stopped ? 'stopped it' : 'left it running'}.`,
+      why: 'Five consecutive tool calls in one turn repeated the exact call and error. The nudge and permitted recovery steps did not clear it.',
+      options: cause.stopped
+        ? [{ label: 'Start it again yourself', commands: [resume(ferret)] }, MOVE_TO_ANOTHER_FOR(ferret)]
+        : [
+            { label: 'Look at it, and stop it if it is stuck', commands: [stop(ferret)] },
+            { label: 'Leave it running', commands: [] },
+          ],
     };
   return cause.stopped
     ? {

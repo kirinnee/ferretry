@@ -6,12 +6,15 @@ import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
 import { hasOpenQuestion } from './fleet.ts';
 import { leftAloneUnproved, type NudgeReceipt, type WardenRemedyPort, type WardenResumeOutcome } from './lib/index.ts';
 import { authorizeWardenResume, WardenResumeRefused } from './resume-guard.ts';
+import { nudgeStatusOf } from './lib/fix-ladder-nudge.ts';
 
 /** What the remedies act through: Ferrets and Conversation, never around them; Asks to know a pending question. */
 export interface WardenRemedyHost {
   readonly ferrets: FerretsApi;
   readonly conversation: ConversationApi;
   readonly asks: AsksApiV2;
+  /** The kernel clock validates transcript delivery proof. */
+  readonly nowMs: () => number;
   /**
    * Told after every remedy, whether it was done or failed (the `WardenActed` event), with the browsers a leftover
    * close left alone (each pid and why), so the owner is told what was not closed.
@@ -59,6 +62,12 @@ export interface WardenRemedies {
    * `stop_declined`) is an outcome, not a failure: nothing was stopped and nothing is recorded as a Warden act. Any other
    * error is a failed stop, recorded as one, and rethrown.
    */
+  /** The restart ladder's one ordinary resume; already-running does not send words. */
+  readonly startStopped: (
+    ferret: string,
+    message: string | undefined,
+    origin: LaunchOrigin,
+  ) => Promise<{ kind: 'started' | 'running' | 'failed'; reason?: string }>;
   readonly stopIf: (
     ferret: string,
     launch: string,
@@ -165,6 +174,9 @@ export function createWardenRemedies(host: WardenRemedyHost): WardenRemedies {
   };
 
   const remedies: WardenRemedyPort = {
+    handle: async id => await ferrets.handle(id as FerretId),
+    nudgeStatus: async (id, sendId) =>
+      nudgeStatusOf(await conversation.sendRecord(id as FerretId, sendId).catch(() => undefined), host.nowMs()),
     nudge: async (ferret, message, delivery) =>
       await act(ferret, 'nudge', async () => {
         await say(ferret, message, delivery);
@@ -229,6 +241,29 @@ export function createWardenRemedies(host: WardenRemedyHost): WardenRemedies {
 
   return {
     remedies,
+    startStopped: async (ferret, message, origin) => {
+      try {
+        await authorize(ferret);
+        let decision: 'running' | 'relaunching' | undefined;
+        const result = await ferrets.resume(ferret as FerretId, message, {
+          origin,
+          automatic: true,
+          actor: 'warden',
+          decided: value => {
+            decision = value;
+          },
+        });
+        if (!result.ok) return { kind: 'failed', reason: result.error.reason };
+        if (decision === 'running') return { kind: 'running' };
+        if (decision !== 'relaunching')
+          return { kind: 'failed', reason: 'the ordinary resume did not confirm its start' };
+        acted(ferret, 'restart', 'done');
+        return { kind: 'started' };
+      } catch (error) {
+        acted(ferret, 'restart', 'failed');
+        return { kind: 'failed', reason: error instanceof Error ? error.message : String(error) };
+      }
+    },
     stopIf: async (ferret, launch, reason, confirm) => {
       try {
         let confirmed = false;

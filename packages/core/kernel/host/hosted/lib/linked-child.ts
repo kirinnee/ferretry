@@ -7,6 +7,7 @@ import {
   type BusPeer,
   type HelloRefusalCode,
   type HostApi,
+  type HostedProgramContext,
   type HostedProgramFactory,
   type ProcessIdentity,
   type ProcessToHostFrame,
@@ -32,6 +33,8 @@ export interface LinkedChildPorts {
   readonly build: BuildHash;
   readonly halves: readonly TailImplementation[];
   readonly environment: Readonly<Record<string, string>>;
+  /** What this machine offers, handed to the program as its context's `offer`. */
+  readonly offer?: NonNullable<HostedProgramContext['offer']>;
   readonly clock: Clock;
   readonly say: (line: string) => void;
   /** Builds the runner for this host; `onConnected` is where each connection's bus is made. */
@@ -90,6 +93,7 @@ export async function runLinkedChild(ports: LinkedChildPorts): Promise<number> {
     identity: ports.identity,
     halves: ports.halves,
     environment: ports.environment,
+    ...(ports.offer === undefined ? {} : { offer: ports.offer }),
   });
   if ('refused' in built) {
     ports.say(built.refused);

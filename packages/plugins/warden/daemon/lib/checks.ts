@@ -21,11 +21,16 @@ export interface PaceTrack {
   /** An abnormal look broke the observation: wait for a NEW strong sign before learning another gap. */
   readonly skipThrough?: string;
 }
-export interface GraceMarks {
-  readonly launchedAtMs?: number;
-  readonly compactedAtMs?: number;
-  readonly compactionBeganAtMs?: number;
-}
+/** All grace stamps use the host monotonic clock. */
+export type GraceMarks = { readonly launchedAtMs?: number } & (
+  | {
+      readonly compactionBeganAtMs?: undefined;
+      readonly compactedAtMs?: undefined;
+      readonly compactionRunning?: undefined;
+    }
+  | { readonly compactionBeganAtMs: number; readonly compactionRunning: true; readonly compactedAtMs?: undefined }
+  | { readonly compactionBeganAtMs: number; readonly compactionRunning: false; readonly compactedAtMs: number }
+);
 
 export function strongStamp(ledger: WardenLivenessLedger): string | undefined {
   let newest: string | undefined,
@@ -74,23 +79,24 @@ export function hungAfterSeconds(pace: Pace | undefined): number | undefined {
 }
 
 /** Repeated compaction reports extend the small window only within its ten-minute episode cap. */
+export function graceUntilMs(input: GraceMarks & { readonly compactionBeganAtMs: number }): number;
+export function graceUntilMs(input: GraceMarks): number | undefined;
 export function graceUntilMs(input: GraceMarks): number | undefined {
   const launch = input.launchedAtMs === undefined ? undefined : input.launchedAtMs + GRACE_AFTER_LAUNCH_SECONDS * 1000;
   const compact =
-    input.compactedAtMs === undefined
+    input.compactionBeganAtMs === undefined
       ? undefined
-      : Math.min(
-          input.compactedAtMs + GRACE_AFTER_COMPACTION_SECONDS * 1000,
-          (input.compactionBeganAtMs ?? input.compactedAtMs) + MAX_COMPACTION_GRACE_SECONDS * 1000,
-        );
+      : input.compactionRunning
+        ? input.compactionBeganAtMs + MAX_COMPACTION_GRACE_SECONDS * 1000
+        : Math.min(
+            input.compactedAtMs + GRACE_AFTER_COMPACTION_SECONDS * 1000,
+            input.compactionBeganAtMs + MAX_COMPACTION_GRACE_SECONDS * 1000,
+          );
   if (launch === undefined) return compact;
   return compact === undefined ? launch : Math.max(launch, compact);
 }
 export function compactionOpen(input: GraceMarks & { readonly nowMs: number }): boolean {
-  const end = graceUntilMs({
-    ...(input.compactedAtMs === undefined ? {} : { compactedAtMs: input.compactedAtMs }),
-    ...(input.compactionBeganAtMs === undefined ? {} : { compactionBeganAtMs: input.compactionBeganAtMs }),
-  });
+  const end = graceUntilMs({ ...input, launchedAtMs: undefined });
   return end !== undefined && input.nowMs < end;
 }
 

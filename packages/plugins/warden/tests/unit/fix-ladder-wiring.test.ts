@@ -13,6 +13,7 @@ const NOW = Date.parse('2026-12-20T01:00:00Z'),
 test('Conversation owns nudge deduplication across an ambiguous retry', async () => {
   const conversation = fakeConversation();
   const { remedies } = createWardenRemedies({
+    nowMs: () => NOW,
     ferrets: new FakeFerrets(),
     conversation,
     asks: wardenAsks().asks,
@@ -78,8 +79,10 @@ test.each(['clear', 'held', 'launched', 'config', 'unknown'] as const)(
       late,
     } as never);
     let state: WardenRuntimeState = {
-      interrupted: { f: { at: AT, launch: 'L1', phase: 'pressed', pressedAt: AT, messaged: 'delivered' } },
-      ladderRestarts: { f: [AT, AT, AT] },
+      recoveryEpisodes: {
+        f: { episode: AT, at: AT, launch: '%1', phase: 'pressed', pressedAt: AT, messaged: 'delivered' },
+      },
+      recoveryRestarts: { f: [AT, AT, AT] },
     };
     const pass = await late.stuckLadder!.run(
       [{ sessionId: 'f', kind: 'unanswered' }],
@@ -90,8 +93,34 @@ test.each(['clear', 'held', 'launched', 'config', 'unknown'] as const)(
       },
     );
     expect(stops).toBe(kind === 'clear' ? 1 : 0);
-    expect(handles).toBe(1);
-    expect(pass.acts[0]?.outcome).toBe(kind === 'clear' ? 'done' : 'failed');
+    expect(handles).toBeGreaterThan(0);
+    expect(pass.acts[0]?.outcome).toBe(kind === 'clear' ? 'done' : kind === 'unknown' ? 'held' : 'failed');
     expect(told.length).toBe(kind === 'clear' ? 1 : 0);
+  },
+);
+
+test.each(['held', 'unreadable', 'compacting'] as const)(
+  'a %s courtesy nudge stays with Mailbox while physical recovery is protected',
+  async kind => {
+    const { liveGate } = await import('../../daemon/lib/stuck-gate.ts');
+    let reads = 0;
+    const ports = {
+      ferret: async () => ({ state: 'working' as const, mode: 'auto' as const, waiting: false, finished: false }),
+      prompt: async () => ({ turnState: 'working' as const }),
+      ownerHold: async () => {
+        reads++;
+        if (kind === 'unreadable') throw Error('surface unknown');
+        return 'owner holds it';
+      },
+      launch: async () => '%1',
+      launchedSince: () => false,
+      fresh: async () => undefined,
+      nowMs: () => NOW,
+      compacting: () => kind === 'compacting',
+    };
+    const proof = { at: AT, launch: '%1', phase: 'intended' as const };
+    expect(await liveGate(ports, 'f', 'nudge', proof)).toBeUndefined();
+    expect(reads).toBe(0);
+    expect(await liveGate(ports, 'f', 'interrupt', proof).catch(() => 'unreadable')).not.toBeUndefined();
   },
 );

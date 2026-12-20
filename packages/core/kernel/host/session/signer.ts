@@ -9,7 +9,7 @@
  */
 
 import type {
-  CatalogSignRequest,
+  RegistrySignRequest,
   IdentitySigner,
   LinkStoreSignRequest,
   SignedLinkStoreSignature,
@@ -19,13 +19,13 @@ import type {
   SignedRelocateOffer,
   SignedSecretOffer,
   RelayClaimRequest,
-  SignedCatalogSignature,
+  SignedRegistrySignature,
   SignedRelayClaim,
   SignedTunnelSignature,
   TunnelSignRequest,
 } from '../../contract/session.ts';
 import { fromBase64UrlFixed, toBase64Url } from './wire/binary.ts';
-import { catalogSignedBytes, isCatalogSignatureKind } from './wire/catalog-signature.ts';
+import { registrySignedBytes, isRegistrySignatureKind } from './wire/registry-signature.ts';
 import { encodeClaim, signRendezvousClaim } from './wire/claim.ts';
 import { NONCE_BYTES } from './wire/constants.ts';
 import type { DaemonSigningKey } from './wire/crypto.ts';
@@ -105,11 +105,11 @@ export function createIdentitySigner(
         signature: toBase64Url(signature),
       };
     },
-    signCatalog: async (request: CatalogSignRequest): Promise<SignedCatalogSignature> => {
-      if (!isCatalogSignatureKind(request.kind))
+    signRegistry: async (request: RegistrySignRequest): Promise<SignedRegistrySignature> => {
+      if (!isRegistrySignatureKind(request.kind))
         throw new TypeError('the catalog signature kind must be manifest, versions, link or plugin-list');
       if (!(request.canonical instanceof Uint8Array)) throw new TypeError('the canonical document must be bytes');
-      const signature = await key.sign(catalogSignedBytes(request.kind, await sha256(request.canonical)));
+      const signature = await key.sign(registrySignedBytes(request.kind, await sha256(request.canonical)));
       return { daemonId: key.daemonId, publicKey: toBase64Url(key.publicKeySpki), signature: toBase64Url(signature) };
     },
     signLinkStoreRequest: async (request: LinkStoreSignRequest): Promise<SignedLinkStoreSignature> => {
@@ -162,14 +162,14 @@ export function createIdentitySigner(
 
 /**
  * Which plugins may ask for which signature through `kernel.signer` (a security path, like a hook's takers): the
- * carriers' claim and tunnel signatures are Connections', catalog signatures are Catalogs'. Any other caller is
+ * carriers' claim and tunnel signatures are Connections', catalog signatures are Registry'. Any other caller is
  * refused before the key is touched.
  */
 export const SIGNER_USERS = Object.freeze({
   sign: ['connections'],
   signTunnel: ['connections'],
-  signCatalog: ['catalogs', 'plugin-host'],
-  signLinkStoreRequest: ['catalogs'],
+  signRegistry: ['registry', 'plugin-host'],
+  signLinkStoreRequest: ['registry'],
   signSecretOffer: ['vault'],
   signRelocateOffer: ['relocate'],
   signRelocateBundle: ['relocate'],
@@ -185,13 +185,13 @@ export function signerFor(plugin: string, signer: IdentitySigner): IdentitySigne
     signRelocateBundle: async request => (allowed('signRelocateBundle'), await signer.signRelocateBundle(request)),
     sign: async request => (allowed('sign'), await signer.sign(request)),
     signTunnel: async request => (allowed('signTunnel'), await signer.signTunnel(request)),
-    signCatalog: async request => {
-      allowed('signCatalog');
+    signRegistry: async request => {
+      allowed('signRegistry');
       // The plugin list is Plugin Host's alone, and Plugin Host signs nothing else: the label keeps each kind apart,
       // and this keeps each kind with the plugin that owns it.
       if ((request.kind === 'plugin-list') !== (plugin === 'plugin-host'))
         throw new TypeError(`${plugin} may not ask the daemon identity for that signature.`);
-      return await signer.signCatalog(request);
+      return await signer.signRegistry(request);
     },
     signLinkStoreRequest: async request => (
       allowed('signLinkStoreRequest'), await signer.signLinkStoreRequest(request)

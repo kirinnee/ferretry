@@ -26,7 +26,7 @@ test('five consecutive identical calls and byte-equal errors make one loop, neve
   expect(read(pairs()).latest).toMatchObject({
     tool: 'Bash',
     call: '["Bash",{"command":"bun test"}]',
-    error: 'exit 1',
+    error: '["exit 1","exit 1"]',
     repeats: 5,
     lastCallId: 'c4',
   });
@@ -132,6 +132,16 @@ test('result content without text is compared exactly, including object key orde
   };
   expect(read(events).kind).toBe('collecting');
 });
+test('equal error text cannot conceal a different structured error payload', () => {
+  const events = pairs();
+  events[9] = {
+    kind: 'tool-result',
+    role: 'tool',
+    timestamp: stamp(NOW - 5000),
+    result: { callId: 'c4', text: 'exit 1', content: { exit: 2 }, isError: true },
+  };
+  expect(read(events).kind).toBe('collecting');
+});
 
 test.each(['success', 'other', 'error'] as const)(
   'an intermediate %s ends the existing episode even if five identical failures follow',
@@ -146,7 +156,7 @@ test.each(['success', 'other', 'error'] as const)(
     expect(
       inspectToolLoop(events, SINCE, NOW, NOW - 4500, {
         call: '["Bash",{"command":"bun test"}]',
-        error: 'exit 1',
+        error: '["exit 1","exit 1"]',
         sinceMs: NOW - 4500,
       }).kind,
     ).toBe('clear');
@@ -188,6 +198,6 @@ test('masking markers are equal data; the ordinary word truncated is not a clipp
     const events = pairs();
     for (let i = 0; i < 5; i++) events[i * 2 + 1] = result(`c${i}`, text);
     expect(read(events).kind).toBe('loop');
-    expect(read(events).latest?.error).toBe(text);
+    expect(read(events).latest?.error).toBe(JSON.stringify([text, text]));
   }
 });

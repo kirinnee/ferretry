@@ -630,6 +630,15 @@ describe('the liveness reflex', () => {
     // Arrange
     const done: string[] = [];
     const ladder = new WardenStuckLadder({
+      present: async () => true,
+      stop: async () => true,
+      startCheck: async () => {
+        throw Error('unexpected restart');
+      },
+      stopped: async () => ({ state: 'unknown' }),
+      start: async () => {
+        throw Error('unexpected resume');
+      },
       remedies: {
         interrupt: async id => {
           done.push(`interrupt ${id}`);
@@ -658,7 +667,16 @@ describe('the liveness reflex', () => {
     should(actual).deepEqual({ frozen: false, nudges: [] });
     should(done).deepEqual(['interrupt s1', 'say s1 You looked stuck. Resume, or retry the last step.']);
     should([...interrupted]).deepEqual([
-      ['s1', { phase: 'pressed', pressedAt: '2026-12-18T18:00:00.000Z', messaged: 'delivered' }],
+      [
+        's1',
+        {
+          phase: 'pressed',
+          at: '2026-12-18T18:00:00.000Z',
+          lastActAt: '2026-12-18T18:00:00.000Z',
+          pressedAt: '2026-12-18T18:00:00.000Z',
+          messaged: 'delivered',
+        },
+      ],
     ]);
     should(subject.state().actions?.[0]).match({ action: 'interrupt', outcome: 'done', by: 'warden', actor: 'auto' });
   });
@@ -667,6 +685,15 @@ describe('the liveness reflex', () => {
     // Arrange: an episode whose stop was asked for, and a ladder that finds the ferret ended
     const told: string[] = [];
     const ladder = new WardenStuckLadder({
+      present: async () => true,
+      stop: async () => true,
+      startCheck: async () => {
+        throw Error('unexpected restart');
+      },
+      stopped: async () => ({ state: 'unknown' }),
+      start: async () => {
+        throw Error('unexpected resume');
+      },
       remedies: {
         interrupt: async () => ({ pressed: true }),
         nudgeReceipt: async () => ({ delivered: true }),
@@ -686,7 +713,16 @@ describe('the liveness reflex', () => {
       config: enabled(),
       fleet: [session({ id: 's1' })],
       ladder,
-      state: { interrupted: { s1: { at: '2026-12-18T17:00:00.000Z', launch: 'L0', phase: 'stop-requested' } } },
+      state: {
+        recoveryEpisodes: {
+          s1: {
+            episode: '2026-12-18T17:00:00.000Z',
+            at: '2026-12-18T17:00:00.000Z',
+            launch: 'L0',
+            phase: 'stop-requested',
+          },
+        },
+      },
     });
     const nothing = harness({ config: enabled(), fleet: [session({ id: 's1' })], ladder });
 

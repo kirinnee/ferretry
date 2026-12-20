@@ -7,6 +7,8 @@ export interface ToolLoop {
   /** Exact JSON of the tool name and its already-masked input, preserving object order. */
   readonly call: string;
   readonly error: string;
+  /** Human-readable error; equality uses the complete structured payload above. */
+  readonly errorText: string;
   readonly lastCallId: string;
   readonly atMs: number;
   readonly repeats: number;
@@ -27,7 +29,7 @@ interface Call {
   tool: string;
   call: string;
   atMs: number;
-  result?: { error: string; isError: boolean; atMs: number };
+  result?: { error: string; text: string; isError: boolean; atMs: number };
 }
 
 /** A fresh, readable tail only. A user input, including a new queued turn, resets the run. */
@@ -75,11 +77,12 @@ export function inspectToolLoop(
       if (
         expected !== undefined &&
         stamp > expected.sinceMs &&
-        (!event.result.isError || (event.result.text ?? JSON.stringify(event.result.content)) !== expected.error)
+        (!event.result.isError || JSON.stringify([event.result.text, event.result.content]) !== expected.error)
       )
         return { kind: 'clear' };
       call.result = {
-        error: event.result.text ?? JSON.stringify(event.result.content),
+        error: JSON.stringify([event.result.text, event.result.content]),
+        text: event.result.text ?? JSON.stringify(event.result.content),
         isError: event.result.isError,
         atMs: stamp,
       };
@@ -101,6 +104,7 @@ export function inspectToolLoop(
     tool: last.tool,
     call: last.call,
     error: last.result.error,
+    errorText: last.result.text,
     lastCallId: last.id,
     atMs: last.result.atMs,
     repeats,

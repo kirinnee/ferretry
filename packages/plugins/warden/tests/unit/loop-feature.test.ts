@@ -56,9 +56,14 @@ test.each(['clear', 'monitor-off', 'machine', 'grace', 'held', 'stopped', 'failu
         stop: async () => {},
       },
       gate: async () => undefined,
-      launch: async () => 'L1',
+      launch: async () => '%1',
+      present: async () => true,
+      stop: async () => false,
+      startCheck: async () => 'unavailable',
+      stopped: async () => ({ state: 'unknown' }),
+      start: async () => ({ kind: 'failed' }),
       ended: async () => 'live',
-      lead: async () => 'lead',
+      lead: async () => 'pending',
       journal: { record: () => {} },
       nowMs: () => NOW,
     });
@@ -124,8 +129,8 @@ test.each(['clear', 'monitor-off', 'machine', 'grace', 'held', 'stopped', 'failu
     expect(exclusive).toBe(kind === 'stopped' ? 0 : 1);
     expect(warnings).toBe(kind === 'failure' ? 1 : 0);
     if (kind === 'clear') {
-      expect(state.looping?.f?.message).toBe('masked loop note');
-      expect(state.ladderNudges?.f?.cause).toBe('loop');
+      expect(state.toolLoops?.f?.message).toBe('masked loop note');
+      expect(state.recoveryNotes?.f?.cause).toBe('loop');
     }
     stopped = true;
     tick?.();

@@ -32,6 +32,17 @@ describe('one running version', () => {
     await expect(waiting).rejects.toThrow('did not say ready within 5 seconds');
   });
 
+  test('scope preparation alone is not plugin readiness', async () => {
+    const channel = new FakeChannel();
+    channel.autoReady = false;
+    const clock = new TestClock();
+    const running = new RunningVersion(channel, clock, { startMs: 5000, requestMs: 1000, stopMs: 100, logLines: 3 });
+    const waiting = running.ready();
+    channel.emit({ t: 'prepared', cgroup: '0::/user.slice/example.scope\n' });
+    clock.tick(5000);
+    await expect(waiting).rejects.toThrow('did not say ready');
+  });
+
   test('carries a request to the plugin and its answer back, with the headers it was given', async () => {
     const channel = new FakeChannel();
     const running = new RunningVersion(channel, new TestClock());

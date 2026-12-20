@@ -1,6 +1,6 @@
 import { milliseconds } from '@ferretry/std';
 import { livenessTargets } from '../fleet.ts';
-import { readToolLoop, provenLoopNoteAt } from '../adapters/loop-transcript.ts';
+import { readToolLoop } from '../adapters/loop-transcript.ts';
 import { WardenLoopDetector } from '../lib/loop-detector-service.ts';
 import { stopwatch, WARDEN_LIVENESS_TICK_SECONDS } from './shared.ts';
 import type { WardenFeature } from './types.ts';
@@ -29,7 +29,6 @@ export default {
           (await boundedHold(ladderHeld(id))) !== undefined,
         read: async (target, after, expected) =>
           await readToolLoop(conversation, target.id, Date.parse(target.turnStartedAt ?? ''), nowMs(), after, expected),
-        noteProof: async (id, key) => await provenLoopNoteAt(conversation, id, key, nowMs()),
         mask: async text => await late.stuckPorts.redactor.batch(async scope => await scope.text(text)),
         nowMs,
         monotonicMs: () => (host.monotonicMs ?? stopwatch.monotonicMs)(),

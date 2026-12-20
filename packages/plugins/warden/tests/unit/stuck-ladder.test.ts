@@ -1,6 +1,6 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
-import { DEFAULT_WARDEN_CONFIG, type WardenConfig } from '../../contract/index.ts';
+import { DEFAULT_WARDEN_CONFIG as BASE_CONFIG, type WardenConfig } from '../../contract/index.ts';
 import {
   INTERRUPT_MESSAGE,
   type InterruptEpisode,
@@ -13,6 +13,7 @@ import {
   WardenStuckLadder,
 } from '../../daemon/lib/index.ts';
 
+const DEFAULT_WARDEN_CONFIG = { ...BASE_CONFIG, mayActAlone: { ...BASE_CONFIG.mayActAlone, restart: false } };
 const NOW = Date.parse('2026-12-18T18:00:00.000Z');
 const MINUTE = 60_000;
 const AT = '2026-12-18T18:00:00.000Z';
@@ -73,16 +74,30 @@ function world(): World {
                 },
               }),
           interrupt: async () => {
-            w.duringAct.interrupt = w.state.interrupted?.f1;
+            w.duringAct.interrupt = w.state.recoveryEpisodes?.f1;
             w.done.push('interrupt');
             if (w.key === 'refused') throw new Error('the interrupt was refused');
             return { pressed: w.key === 'pressed' };
           },
           stop: async (_id, reason) => {
-            w.duringAct.stop = w.state.interrupted?.f1;
+            w.duringAct.stop = w.state.recoveryEpisodes?.f1;
             if (w.failStop) throw new Error('would not stop');
             w.done.push(`stop:${reason}`);
           },
+        },
+        present: async () => true,
+        startCheck: async () => {
+          throw Error('unexpected restart');
+        },
+        stopped: async () => ({ state: 'unknown' }),
+        start: async () => {
+          throw Error('unexpected resume');
+        },
+        stop: async (_id, reason) => {
+          w.duringAct.stop = w.state.recoveryEpisodes?.f1;
+          if (w.failStop) throw Error('would not stop');
+          w.done.push(`stop:${reason}`);
+          return true;
         },
         gate: async (_id, act) => {
           w.gated.push(act);
@@ -124,6 +139,7 @@ async function pass(
 }
 
 const episode = (overrides: Partial<InterruptEpisode> = {}): InterruptEpisode => ({
+  episode: AT,
   at: AT,
   launch: 'L1',
   phase: 'pressed',
@@ -138,7 +154,7 @@ const unwritten = (): InterruptEpisode => {
   return rest;
 };
 const withEpisode = (w: World, record: InterruptEpisode): void => {
-  w.state = { interrupted: { f1: record } };
+  w.state = { recoveryEpisodes: { f1: record } };
 };
 
 describe('step 3: interrupt a ferret that did not answer a delivered nudge', () => {
@@ -151,8 +167,17 @@ describe('step 3: interrupt a ferret that did not answer a delivered nudge', () 
 
     // Assert
     should(w.done).eql(['interrupt', `say:${INTERRUPT_MESSAGE}`]);
-    should(w.state.interrupted).eql({
-      f1: { at: AT, launch: 'L1', phase: 'pressed', pressedAt: AT, messaged: 'delivered', attempts: 1 },
+    should(w.state.recoveryEpisodes).eql({
+      f1: {
+        at: AT,
+        episode: AT,
+        launch: 'L1',
+        phase: 'pressed',
+        pressedAt: AT,
+        lastActAt: AT,
+        messaged: 'delivered',
+        attempts: 1,
+      },
     });
     should(w.told).eql([]);
     should(acts).eql(['interrupt:done']);
@@ -167,7 +192,7 @@ describe('step 3: interrupt a ferret that did not answer a delivered nudge', () 
     await pass(w, w.ladder(), [event('interrupt')]);
 
     // Assert: a crash at the key leaves this, which can never lead to a stop
-    should(w.duringAct.interrupt).eql({ at: AT, launch: 'L1', phase: 'intended', attempts: 1 });
+    should(w.duringAct.interrupt).eql({ at: AT, episode: AT, launch: 'L1', phase: 'intended', attempts: 1 });
   });
 
   it('should ask the live gate before the key and again, after the intent is on disk, right before it', async () => {
@@ -191,7 +216,7 @@ describe('step 3: interrupt a ferret that did not answer a delivered nudge', () 
 
     // Assert
     should(w.done).eql([]);
-    should(w.state.interrupted).be.undefined();
+    should(w.state.recoveryEpisodes).be.undefined();
     should(acts).eql(['interrupt:held']);
   });
 
@@ -205,7 +230,7 @@ describe('step 3: interrupt a ferret that did not answer a delivered nudge', () 
 
     // Assert
     should(w.done).eql([]);
-    should(w.state.interrupted).eql({});
+    should(w.state.recoveryEpisodes).eql({});
     should(acts).eql(['interrupt:held']);
   });
 
@@ -219,7 +244,7 @@ describe('step 3: interrupt a ferret that did not answer a delivered nudge', () 
 
     // Assert
     should(w.done).eql(['interrupt']);
-    should(w.state.interrupted?.f1?.phase).equal('pressed');
+    should(w.state.recoveryEpisodes?.f1?.phase).equal('pressed');
     should(acts).eql(['interrupt:done']);
   });
 
@@ -232,7 +257,7 @@ describe('step 3: interrupt a ferret that did not answer a delivered nudge', () 
     const acts = await pass(w, w.ladder(), [event('interrupt')]);
 
     // Assert
-    should(w.state.interrupted?.f1?.phase).equal('pressed');
+    should(w.state.recoveryEpisodes?.f1?.phase).equal('pressed');
     should(acts).eql(['interrupt:done']);
   });
 
@@ -248,7 +273,7 @@ describe('step 3: interrupt a ferret that did not answer a delivered nudge', () 
     const later = [await pass(w, ladder, [event('unanswered')]), await pass(w, ladder, [event('unanswered')])];
 
     // Assert
-    should(w.state.interrupted?.f1).containDeep({ phase: 'pressed', messaged: 'undelivered', told: true });
+    should(w.state.recoveryEpisodes?.f1).containDeep({ phase: 'pressed', messaged: 'undelivered', told: true });
     should(w.done).eql(['interrupt']);
     should(later).eql([[], []]);
     should(w.told).have.length(1);
@@ -269,7 +294,7 @@ describe('step 3: interrupt a ferret that did not answer a delivered nudge', () 
       await pass(w, ladder, [event('unanswered')]);
 
       // Assert
-      should(w.state.interrupted?.f1).containDeep({ phase: 'pressed', messaged: 'undelivered', told: true });
+      should(w.state.recoveryEpisodes?.f1).containDeep({ phase: 'pressed', messaged: 'undelivered', told: true });
       should(w.done.filter(done => done.startsWith('stop'))).eql([]);
       should(w.told).have.length(1);
     }
@@ -280,7 +305,7 @@ describe('step 3: interrupt a ferret that did not answer a delivered nudge', () 
     for (const messaged of [undefined, 'undelivered' as const]) {
       const w = world();
       withEpisode(w, episode(messaged === undefined ? { messaged: undefined } : { messaged }));
-      const record = w.state.interrupted?.f1;
+      const record = w.state.recoveryEpisodes?.f1;
       if (record !== undefined && messaged === undefined) delete (record as { messaged?: string }).messaged;
       const ladder = w.ladder();
 
@@ -322,7 +347,7 @@ describe('step 3: interrupt a ferret that did not answer a delivered nudge', () 
     await pass(w, ladder, [], config(true, true, false));
     const off = w.told.length;
     await pass(w, ladder, []);
-    const unsent = w.state.interrupted?.f1?.told;
+    const unsent = w.state.recoveryEpisodes?.f1?.told;
     w.lead = 'lead';
     await pass(w, ladder, []);
     await pass(w, ladder, []);
@@ -330,7 +355,7 @@ describe('step 3: interrupt a ferret that did not answer a delivered nudge', () 
     // Assert
     should(off).equal(0);
     should(unsent).be.undefined();
-    should(w.state.interrupted?.f1?.told).be.true();
+    should(w.state.recoveryEpisodes?.f1?.told).be.true();
     should(w.told).have.length(2);
     should(w.done).eql([]);
   });
@@ -359,7 +384,7 @@ describe('step 3: interrupt a ferret that did not answer a delivered nudge', () 
 
     // Assert
     should(w.done).eql(['interrupt']);
-    should(w.state.interrupted?.f1?.phase).equal('intended');
+    should(w.state.recoveryEpisodes?.f1?.phase).equal('intended');
     should(acts).eql(['interrupt:failed']);
     should(stop).eql([]);
     should(w.done.some(step => step.startsWith('stop'))).be.false();
@@ -375,13 +400,13 @@ describe('step 3: interrupt a ferret that did not answer a delivered nudge', () 
 
     // Assert
     should(acts).eql(['interrupt:failed']);
-    should(w.state.interrupted?.f1?.phase).equal('intended');
+    should(w.state.recoveryEpisodes?.f1?.phase).equal('intended');
   });
 
   it('should never stop after a crash in the gap between the intent and the key', async () => {
     // Arrange: the daemon died with the intent written and no key pressed
     const w = world();
-    withEpisode(w, { at: AT, launch: 'L1', phase: 'intended', attempts: 1 });
+    withEpisode(w, { episode: AT, at: AT, launch: 'L1', phase: 'intended', attempts: 1 });
 
     // Act: a restarted ladder is told the ferret stayed silent
     const acts = await pass(w, w.ladder(), [event('unanswered')]);
@@ -415,7 +440,7 @@ describe('step 3: interrupt a ferret that did not answer a delivered nudge', () 
     should(again).eql([]);
     should(w.told).have.length(1);
     should(w.told[0]?.cause).eql({ kind: 'unanswered', stopped: false, unconfirmed: true });
-    should(w.state.interrupted?.f1?.told).be.true();
+    should(w.state.recoveryEpisodes?.f1?.told).be.true();
   });
 
   it('should not interrupt a ferret it already interrupted, however often it is asked', async () => {
@@ -458,20 +483,7 @@ describe('step 3: interrupt a ferret that did not answer a delivered nudge', () 
     // Assert
     should(acts).eql([]);
     should(w.done).eql([]);
-    should(w.state.interrupted).eql({});
-  });
-
-  it('should drop a record that names no launch (it is no episode this ladder began)', async () => {
-    // Arrange
-    const w = world();
-    w.state = { interrupted: { f1: { at: AT, phase: 'pressed', pressedAt: AT } } };
-
-    // Act
-    await pass(w, w.ladder(), [event('unanswered')]);
-
-    // Assert
-    should(w.state.interrupted).eql({});
-    should(w.done).eql([]);
+    should(w.state.recoveryEpisodes).eql({});
   });
 
   it('should keep an episode whose launch cannot be told right now', async () => {
@@ -484,7 +496,7 @@ describe('step 3: interrupt a ferret that did not answer a delivered nudge', () 
     await pass(w, w.ladder(), []);
 
     // Assert
-    should(w.state.interrupted?.f1?.phase).equal('pressed');
+    should(w.state.recoveryEpisodes?.f1?.phase).equal('pressed');
   });
 
   it('should do nothing where the Warden is off or may not nudge', async () => {
@@ -530,7 +542,7 @@ describe('step 4: stop a ferret that did not answer a CONFIRMED interrupt', () =
     // Assert
     should(w.done).eql([`stop:${LADDER_STOP_REASON}`]);
     should(w.duringAct.stop?.phase).equal('stop-requested');
-    should(w.state.interrupted?.f1).containDeep({ phase: 'stopped', told: true });
+    should(w.state.recoveryEpisodes?.f1).containDeep({ phase: 'stopped', told: true });
     should(acts).eql(['stop:done']);
     should(w.told).have.length(1);
     should(w.told[0]).containDeep({ sessionId: 'f1', cause: { kind: 'unanswered', stopped: true } });
@@ -559,7 +571,7 @@ describe('step 4: stop a ferret that did not answer a CONFIRMED interrupt', () =
 
     // Assert
     should(w.done).eql([]);
-    should(w.state.interrupted?.f1?.phase).equal('pressed');
+    should(w.state.recoveryEpisodes?.f1?.phase).equal('pressed');
     should(acts).eql(['stop:held']);
   });
 
@@ -603,7 +615,7 @@ describe('step 4: stop a ferret that did not answer a CONFIRMED interrupt', () =
     should(w.done).eql([]);
     should(w.told).have.length(1);
     should(w.told[0]?.cause).eql({ kind: 'unanswered', stopped: false });
-    should(w.state.interrupted?.f1?.told).be.true();
+    should(w.state.recoveryEpisodes?.f1?.told).be.true();
   });
 
   it('should tell a kill-off episode once across restarts, whatever the teller has forgotten', async () => {
@@ -628,8 +640,8 @@ describe('step 4: stop a ferret that did not answer a CONFIRMED interrupt', () =
     w.lead = 'unsent';
     const ladder = w.ladder();
     await pass(w, ladder, [event('unanswered')]);
-    should(w.state.interrupted?.f1).containDeep({ phase: 'stopped' });
-    should(w.state.interrupted?.f1?.told).be.undefined();
+    should(w.state.recoveryEpisodes?.f1).containDeep({ phase: 'stopped' });
+    should(w.state.recoveryEpisodes?.f1?.told).be.undefined();
 
     // Act: the next passes, even with no news, settle what is owed
     w.lead = 'lead';
@@ -637,7 +649,7 @@ describe('step 4: stop a ferret that did not answer a CONFIRMED interrupt', () =
     await pass(w, ladder, []);
 
     // Assert
-    should(w.state.interrupted?.f1?.told).be.true();
+    should(w.state.recoveryEpisodes?.f1?.told).be.true();
     should(w.told).have.length(2);
     should(w.done).eql([`stop:${LADDER_STOP_REASON}`]);
   });
@@ -653,7 +665,7 @@ describe('step 4: stop a ferret that did not answer a CONFIRMED interrupt', () =
     await pass(w, w.ladder(), []);
 
     // Assert
-    should(w.state.interrupted?.f1).containDeep({ phase: 'stopped', told: true });
+    should(w.state.recoveryEpisodes?.f1).containDeep({ phase: 'stopped', told: true });
     should(w.told).have.length(1);
     should(w.told[0]?.cause).eql({ kind: 'unanswered', stopped: true });
     should(acts).eql(['stop:done']);
@@ -670,7 +682,7 @@ describe('step 4: stop a ferret that did not answer a CONFIRMED interrupt', () =
     await pass(w, w.ladder(), []);
 
     // Assert
-    should(w.state.interrupted?.f1).containDeep({ phase: 'pressed', stopAttempts: 1 });
+    should(w.state.recoveryEpisodes?.f1).containDeep({ phase: 'pressed', stopAttempts: 1 });
     should(w.told).eql([]);
   });
 
@@ -684,7 +696,7 @@ describe('step 4: stop a ferret that did not answer a CONFIRMED interrupt', () =
     await pass(w, w.ladder(), []);
 
     // Assert
-    should(w.state.interrupted?.f1?.phase).equal('stop-requested');
+    should(w.state.recoveryEpisodes?.f1?.phase).equal('stop-requested');
   });
 
   it('should keep a stopped episode until the lead is told, even when the monitor says the ferret is gone', async () => {
@@ -697,7 +709,7 @@ describe('step 4: stop a ferret that did not answer a CONFIRMED interrupt', () =
     await pass(w, w.ladder(), [event('answered')]);
 
     // Assert
-    should(w.state.interrupted?.f1?.phase).equal('stopped');
+    should(w.state.recoveryEpisodes?.f1?.phase).equal('stopped');
   });
 
   it('should count a stop that failed, and give up with a message to the lead after the second', async () => {
@@ -716,7 +728,7 @@ describe('step 4: stop a ferret that did not answer a CONFIRMED interrupt', () =
 
     // Assert
     should([first, second, third]).eql([['stop:failed'], ['stop:failed'], []]);
-    should(w.state.interrupted?.f1).containDeep({ phase: 'pressed', stopAttempts: 2, told: true });
+    should(w.state.recoveryEpisodes?.f1).containDeep({ phase: 'pressed', stopAttempts: 2, told: true });
     should(w.told[0]?.cause).eql({ kind: 'unanswered', stopped: false });
     should(w.told).have.length(1);
   });
@@ -732,8 +744,8 @@ describe('step 4: stop a ferret that did not answer a CONFIRMED interrupt', () =
 
     // Assert
     should(acts).eql(['interrupt:done']);
-    should(w.state.interrupted?.f1).containDeep({ launch: 'L2', phase: 'pressed', messaged: 'delivered' });
-    should(w.state.interrupted?.f1?.told).be.undefined();
+    should(w.state.recoveryEpisodes?.f1).containDeep({ launch: 'L2', phase: 'pressed', messaged: 'delivered' });
+    should(w.state.recoveryEpisodes?.f1?.told).be.undefined();
   });
 
   it('should keep a stopped episode on the SAME launch, or one the lead was not yet told of, or one whose launch cannot be told', async () => {
@@ -749,7 +761,7 @@ describe('step 4: stop a ferret that did not answer a CONFIRMED interrupt', () =
       w.launch = launch;
       w.lead = 'unsent';
       await pass(w, w.ladder(), [event('interrupt')]);
-      should(w.state.interrupted?.f1?.phase).equal('stopped');
+      should(w.state.recoveryEpisodes?.f1?.phase).equal('stopped');
       should(w.done).eql([]);
     }
   });
@@ -789,7 +801,7 @@ describe('step 4: stop a ferret that did not answer a CONFIRMED interrupt', () =
 
     // Assert
     should(answered).eql([]);
-    should(w.state.interrupted).eql({});
+    should(w.state.recoveryEpisodes).eql({});
     should(w.told).eql([]);
   });
 });
