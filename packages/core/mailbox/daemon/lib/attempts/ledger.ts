@@ -538,8 +538,10 @@ export class AttemptLedger {
     );
     const byId = new Map(entries.map(entry => [entry.sendId, entry]));
     const possible = new Map<string, string[]>();
+    const available = new Map<string, BufferedProof>();
     for (const entry of entries) {
       for (const proof of this.wordProofs(entry)) {
+        available.set(proof.recordId, proof);
         const owners = possible.get(proof.recordId) ?? [];
         owners.push(entry.sendId);
         possible.set(proof.recordId, owners);
@@ -558,9 +560,7 @@ export class AttemptLedger {
     for (const group of groups) {
       const members = group.sendIds.map(id => byId.get(id)!);
       if (group.assignment !== undefined) {
-        const proofs = members.map(
-          entry => this.seen.find(proof => proof.recordId === group.assignment!.get(entry.sendId))!,
-        );
+        const proofs = members.map(entry => available.get(group.assignment!.get(entry.sendId)!)!);
         await this.proveGroup(members, proofs);
       } else if (members.length > 1) {
         const reason =
