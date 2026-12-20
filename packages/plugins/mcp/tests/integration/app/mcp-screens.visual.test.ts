@@ -121,8 +121,10 @@ for (const width of [390, 1280])
             expect(await page.getByRole('button', { name: 'Allow these 2 screens and turn on' }).isDisabled()).toBe(
               true,
             );
+            await page.getByText('1 of 2 looked at', { exact: true }).waitFor();
             expect(await page.locator('[data-mcp-screen-progress]').textContent()).toBe('1 of 2 looked at');
             await page.getByRole('button', { name: 'Data table', exact: true }).click();
+            await page.getByText('2 of 2 looked at', { exact: true }).waitFor();
             expect(await page.locator('[data-mcp-screen-progress]').textContent()).toBe('2 of 2 looked at');
             await page.getByRole('button', { name: 'Allow these 2 screens and turn on' }).click();
             await page.waitForFunction(
