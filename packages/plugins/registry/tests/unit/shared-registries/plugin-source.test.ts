@@ -153,6 +153,11 @@ test('a partial export signs only the chosen plugin entries and authorizes only 
   expect(selected.signedManifest.manifest.items.map(item => item.itemId)).toEqual([ids[0]!]);
   expect(selected.signedManifest.manifest.withdrawn).toEqual([]);
   expect(JSON.stringify(selected)).not.toContain(ids[1]!);
+  await subject.service.withdraw(registry.id, ids[1]!);
+  const full = await subject.service.exportRegistry(registry.id, {}, () => {});
+  expect(full.signedManifest.manifest.withdrawn.map(item => item.itemId)).toEqual([ids[1]!]);
+  const partial = await subject.service.exportRegistry(registry.id, { itemIds: [ids[0]!] }, () => {});
+  expect(partial.signedManifest.manifest.withdrawn).toEqual([]);
 });
 
 test('unanswered code reviews are bounded and evict the oldest preview', async () => {

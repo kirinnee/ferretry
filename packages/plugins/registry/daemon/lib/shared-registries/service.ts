@@ -255,7 +255,7 @@ export function publisherLabel(name: string): string {
   return bounded === '' ? 'This machine' : bounded;
 }
 
-export type PluginAuthorization = (id: string, digest: string) => void;
+export type PluginAuthorization = (previewId: `pcp_${string}`, digest: string) => void;
 
 const holdsPlugin = (item: SharedRegistryItem): boolean =>
   (item.kind === 'plugin' || item.kind === 'tool') && item.package.parts.some(part => part.kind === 'plugin');
@@ -263,7 +263,7 @@ const holdsPlugin = (item: SharedRegistryItem): boolean =>
 export class SharedRegistryService {
   #queue: Promise<unknown> = Promise.resolve();
   readonly #ledger: UndoLedger;
-  readonly #codeReviews = new Map<string, { readonly id: string; readonly until: number }>();
+  readonly #codeReviews = new Map<string, { readonly id: `pcp_${string}`; readonly until: number }>();
 
   #authorizePlugin(item: SharedRegistryItem, binding: string, digest: string, authorize?: PluginAuthorization): void {
     if (!holdsPlugin(item)) return;
@@ -280,7 +280,7 @@ export class SharedRegistryService {
       if (this.#codeReviews.size >= 128) this.#codeReviews.delete(this.#codeReviews.keys().next().value!);
       const bytes = this.deps.crypto.randomBytes(12);
       review = {
-        id: 'pcp_' + Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join(''),
+        id: `pcp_${Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('')}`,
         until: now + 120_000,
       };
       this.#codeReviews.set(key, review);
@@ -1160,7 +1160,12 @@ export class SharedRegistryService {
       const digest = `sha256:${Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('')}`;
       this.#authorizePlugin(plugins[0]!, `export:${registryId}`, digest, authorize);
     }
-    const signed = await this.#signedManifest(document, identity, registry, chosen);
+    const signed = await this.#signedManifest(
+      document,
+      identity,
+      registry,
+      request.itemIds === undefined ? undefined : chosen,
+    );
     const parsed = SharedRegistryFileSchema.safeParse({
       format: SHARED_REGISTRY_FILE_FORMAT,
       version: 1,
