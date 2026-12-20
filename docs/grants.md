@@ -1038,7 +1038,9 @@ needs `secrets.use`, as `GET /v1/accounts` does, because a plan names the owner'
 **The lasting acts always ask a passkey** (owner ruling 2026-12-17, "Always a passkey",
 [ferretry-secrets.pages.dev/grant](https://ferretry-secrets.pages.dev/grant/)): the unlock and the strength setting
 never stand in for it, because each one outlives the moment it is done in. They are: **choosing "Use automatically"
-for an account** (`approve-account-default`, bound to that one line; `PUT /v1/accounts/defaults` claims it before it
+for an account** (`approve-account-default`, bound to that one line — or, for the account switch, to that one account:
+`PUT /v1/accounts/:id/switch` to `auto` claims the SAME act, never a second gate, and turning an account down asks nothing; see
+[input-requests.md](input-requests.md#the-account-switch); `PUT /v1/accounts/defaults` claims it before it
 writes, so an ADDED or CHANGED default asks a fresh passkey of EVERY caller, the admin token at the machine included —
 which holds none, so `fy` is refused in words that say to do it from the app. `PUT /v1/config/file` writes a bare
 `accounts.yaml` line HELD from the host, and `confirm` of it is refused from the host and asks a fresh `loosen-config`
@@ -1174,6 +1176,19 @@ request schemas are empty objects. That is a real weakening and it is stated rat
 - The remote risk in a sign-in is still **account substitution**, not disclosure: a caller who can start one
   and forward its code can bind this fleet to a provider account THEY control. That is a change to how the
   host behaves, so it sits on `fleet.configure` and the step-up is what stands in front of it.
+
+## A just-in-time grant is not a device grant
+
+A ferret's **just-in-time grant** ([input-requests.md](input-requests.md#the-just-in-time-grant)) is a different thing from every grant
+above. It does not widen what a caller may do on Gate's capabilities; it is the owner's yes that **one ferret may sign in through one
+chain in one browser profile**, for at most 8 hours or until the ferret stops. Three rules meet here:
+
+- **No passkey by default.** A governed device's unlock is the step-up, and where the unlock is on, the yes sits inside it. The yes
+  itself asks only that the phone is unlocked, unless the owner set `signInApproval: passkey` in `accounts.yaml`.
+- **Turning it down is a loosening.** Lowering that setting (towards `off`) takes a passkey like any loosening; raising it is free.
+- **The acts that outlast one login always take a passkey** (`stepUpOnActions` and the five lasting acts, W0-9), whatever the grant says.
+
+The grant gates the whole profile: the ferret can use every site signed in there. That is accepted, not prevented.
 
 ## Test builds ask no passkey
 
