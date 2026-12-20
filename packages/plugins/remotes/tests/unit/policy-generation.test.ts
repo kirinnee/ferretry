@@ -136,3 +136,46 @@ test('malformed or non-object launches cannot bypass the inherited-policy gate',
   expect(far.heard).toEqual([]);
   far.drop();
 });
+
+test.each(['browser', 'proxy'] as const)('a %s waiting for its audit cannot outlive policy retirement', async kind => {
+  const registry = new WorkerRegistry();
+  const hub = hubOver(registry);
+  const far = linkedWorker(registry, 'w1', 'box', ['browser', 'proxy']);
+  const policy = hub.open('w1', 'proxy', off);
+  far.say({ t: 'opened', ch: 1 });
+  expect((await policy).ok).toBe(true);
+  let release!: () => void;
+  const audit = new Promise<void>(resolve => {
+    release = resolve;
+  });
+  const opening = hub.open('w1', kind, kind === 'browser' ? inherited : off, { before: () => audit });
+  const retiring = hub.retireProxy('w1');
+  far.say({ t: 'ended', ch: 1, code: 0 });
+  await retiring;
+  release();
+  expect(await opening).toMatchObject({ ok: false, sentence: expect.stringContaining('policy changed') });
+  expect(far.heard.map(frame => frame.t)).toEqual(['open', 'close']);
+  far.drop();
+});
+
+test('a worker that never acknowledges a new policy loses its link and settles the opening', async () => {
+  const registry = new WorkerRegistry();
+  const clock = manualClock();
+  const hub = hubOver(registry, clock);
+  const far = linkedWorker(registry, 'w1', 'box', ['browser', 'proxy']);
+  const opening = hub.open('w1', 'proxy', off);
+  clock.fire();
+  expect(await opening).toMatchObject({ ok: false, sentence: expect.stringContaining('did not answer in time') });
+  expect(far.ended[0]?.reason).toContain('did not acknowledge its current proxy policy');
+  expect(await hub.open('w1', 'browser', inherited)).toMatchObject({ ok: false });
+});
+
+test('a link that drops synchronously while an open is written settles without stranding admission', async () => {
+  const registry = new WorkerRegistry();
+  const hub = hubOver(registry);
+  const far = linkedWorker(registry, 'w1', 'box', ['browser', 'proxy']);
+  far.far.onFrame(() => far.drop());
+  expect(await hub.open('w1', 'proxy', off)).toMatchObject({ ok: false, sentence: expect.stringContaining('link') });
+  expect(await hub.open('w1', 'browser', inherited)).toMatchObject({ ok: false });
+  expect(far.ended).toHaveLength(1);
+});
