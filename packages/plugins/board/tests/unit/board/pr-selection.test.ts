@@ -13,12 +13,20 @@ import {
   type Task,
   livePrs,
   prHistory,
+  prIdentity,
+  prIdentityOfUrl,
+  samePr,
   PrLinkSchema,
+  tryItText,
   workSpecOf,
 } from '../../../contract/index.ts';
 import { BoardIndex } from '../../../daemon/lib/board/index.ts';
 import { mergeGateOf } from '../../../daemon/lib/board/merge-gate.ts';
 import { workTask } from '../../support/work.ts';
+import { BoardQuerySchema, type BoardPrStateFilter } from '../../../contract/index.ts';
+import { passesFilters } from '../../../daemon/lib/board/index.ts';
+import { NO_BOARD_FILTERS, taskMatchesQuery, toServerQuery } from '../../../app/lib/board-model.ts';
+import { boardTask as appTask } from '../app/board-support.ts';
 import { boardTask, lanes, MACHINE, NOW, PROJECT } from './support.ts';
 
 const laneSets: ReadonlyMap<BoardProjectId, LaneSet> = new Map([[PROJECT as BoardProjectId, lanes()]]);
@@ -122,8 +130,57 @@ describe('the merge gate reads only live PRs', () => {
   });
 });
 
-describe('guard: no board daemon file reads the raw link list', () => {
-  const root = join(import.meta.dir, '../../../daemon');
+describe('the daemon and the client read a superseded task’s PRs the same way', () => {
+  const merged = { state: 'merged', mergedAt: NOW, mergeSha: 'a'.repeat(40), specVersion: 1 };
+  const openLink = { state: 'open', specVersion: 2 };
+  const view = (links: Record<string, unknown>[]) =>
+    appTask('F1', {
+      work: { kind: 'make', stage: 'work', spec: { version: 2, bytes: 0 } },
+      links: {
+        prs: links.map((over, index) => ({
+          url: `https://github.com/o/r/pull/${String(index + 1)}`,
+          number: index + 1,
+          repo: 'o/r',
+          state: 'open',
+          draft: false,
+          checks: 'passing',
+          mergedAt: null,
+          mergeSha: null,
+          releasedIn: null,
+          polledAt: NOW,
+          ...over,
+        })),
+        branch: null,
+        commits: [],
+        docs: [],
+      },
+    });
+  const both = (task: ReturnType<typeof view>, filter: BoardPrStateFilter) => ({
+    daemon: passesFilters(BoardQuerySchema.parse({ state: 'all', prState: filter }), {
+      view: task,
+      category: undefined,
+    }),
+    client: taskMatchesQuery(task, null, { ...toServerQuery(NO_BOARD_FILTERS), state: 'all', pr: filter }),
+  });
+
+  it.each(['none', 'draft', 'open', 'ci_red', 'merged', 'released'] as const)(
+    'should agree on %s for a v2 task with only a merged v1 PR, and for one with a live open PR',
+    filter => {
+      const onlyOld = view([merged]);
+      const live = view([merged, openLink]);
+      const a = both(onlyOld, filter);
+      const b = both(live, filter);
+      expect(a.client).toBe(a.daemon);
+      expect(b.client).toBe(b.daemon);
+      // The old PR is history: v2 has none of its own, and nothing merged for it.
+      expect(a.daemon).toBe(filter === 'none');
+      expect(b.daemon).toBe(filter === 'open');
+    },
+  );
+});
+
+describe('guard: no board file reads the raw link list', () => {
+  const root = join(import.meta.dir, '../../..');
   const sources = (dir: string): string[] =>
     readdirSync(dir).flatMap(name => {
       const path = join(dir, name);
@@ -135,9 +192,76 @@ describe('guard: no board daemon file reads the raw link list', () => {
       .filter(line => !/^\s*(\/\/|\*|\/\*)/u.test(line))
       .join('\n');
 
-  it('should find every PR read in a board daemon file going through livePrs or prHistory', () => {
+  const extra = ['plugins/loops/daemon/lib/rounds/adapters.ts', 'plugins/warden/daemon/lib/focus-task.ts'].map(path =>
+    join(root, '../..', path),
+  );
+
+  it('should find every PR read in a board daemon, app, cli or contract file, and the loops and warden readers, going through livePrs or prHistory', () => {
     const raw = /\blinks\??\.prs\b|\{[^}]*\bprs\b[^}]*\}\s*=\s*[\w.]*\blinks\b/u;
-    const offenders = sources(root).filter(path => raw.test(code(readFileSync(path, 'utf8'))));
+    const files = [...['daemon', 'app', 'cli', 'contract'].flatMap(dir => sources(join(root, dir))), ...extra].filter(
+      path => !path.endsWith('contract/pr-selection.ts'),
+    );
+    expect(files.length).toBeGreaterThan(100);
+    const offenders = files.filter(path => raw.test(code(readFileSync(path, 'utf8'))));
     expect(offenders.map(path => path.slice(root.length + 1))).toEqual([]);
+  });
+});
+
+describe('the try-it guide says where the spec that stands is, not where an older version was', () => {
+  it('should leave an older version’s merged PR out of the standing, and name the PR of the version that stands', () => {
+    const old = { ...prLink(1, 'o/r', { state: 'merged', mergedAt: NOW, specVersion: 1 } as never) };
+    const now = { ...prLink(2, 'o/r', { specVersion: 2 } as never) };
+    const guide = (prs: PrLink[]) =>
+      tryItText(
+        { howToTest: 'open it', links: { prs, docs: [] }, work: { kind: 'make', stage: 'work', spec: v2 } },
+        () => 'ptr',
+        4000,
+      );
+
+    expect(guide([old])).not.toContain('pull/1');
+    expect(guide([old, now])).toContain('Not merged yet, so not shipped: https://github.com/o/r/pull/2');
+    expect(guide([old, now])).not.toContain('pull/1');
+  });
+});
+
+describe('one PR identity', () => {
+  it('should read host, owner and repository without case, and the number exactly', () => {
+    expect(samePr('https://github.com/o/r/pull/7', 'https://github.com/O/R/pull/7')).toBe(true);
+    expect(samePr('https://github.com/o/r/pull/7', 'https://github.com/o/r/pull/8')).toBe(false);
+    expect(samePr('https://github.com/o/r/pull/7', 'not a pr')).toBe(false);
+    expect(prIdentity('O/R', 7)).toBe('github.com/o/r#7');
+    expect(prIdentityOfUrl('https://github.com/O/R/pull/7')).toBe(prIdentity('o/r', 7));
+  });
+
+  it('should leave a re-linked row that merged before its link out of the live PRs', () => {
+    const task = workTask(
+      { spec: v2 },
+      {
+        links: links(
+          prLink(7, 'o/r', {
+            specVersion: 2,
+            reassociatedAt: '2026-10-30T10:00:00.000Z',
+            state: 'merged',
+            mergedAt: '2026-10-30T09:59:00.000Z',
+            mergeSha: 'a'.repeat(40),
+          } as never),
+        ).links,
+      },
+    );
+    expect(livePrs(task)).toEqual([]);
+  });
+});
+
+describe('guard: project placement reads live PRs only', () => {
+  const github = join(import.meta.dir, '../../../daemon/lib/github');
+  const text = (name: string) => readFileSync(join(github, name), 'utf8');
+
+  it('should place a task by livePrs in the plan, and never read the history in the refiler', () => {
+    const plan = text('plan.ts');
+    const body = plan.slice(plan.indexOf('export const refileTargets'));
+    expect(body).toContain('livePrs(task)');
+    expect(body.slice(0, body.indexOf('\n  });'))).not.toContain('prHistory');
+    expect(text('unfiled.ts')).not.toContain('prHistory');
+    expect(text('unfiled.ts')).not.toMatch(/links\.prs/u);
   });
 });

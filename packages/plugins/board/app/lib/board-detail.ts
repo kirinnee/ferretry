@@ -23,6 +23,7 @@ import {
   type TaskRef,
 } from '../../contract/index.ts';
 import { compareRepos } from '@ferretry/plugin-projects/contract';
+import { prHistory } from '../../contract/pr-selection.ts';
 import { type FerretNames, prSetOf } from './board-present.ts';
 
 type Lanes = Pick<LaneSet, 'lanes'>;
@@ -395,7 +396,7 @@ const FIELD_WORDS: Readonly<Record<BoardEditableField, string>> = {
 
 /** The task has a PR, a branch, a doc or a release to show. */
 export const hasLinks = (task: Pick<TaskView, 'links' | 'shippedIn'>): boolean =>
-  task.links.prs.length > 0 || task.links.branch !== null || task.links.docs.length > 0 || task.shippedIn !== null;
+  prHistory(task).length > 0 || task.links.branch !== null || task.links.docs.length > 0 || task.shippedIn !== null;
 
 /** Who said the ask and where, in the parts the section strings together. */
 export interface AskOrigin {

@@ -9,11 +9,17 @@ import type { ApplyingAnswer, AsksApiV2 } from '@ferretry/core-asks/contract/v2'
 import { TopicFieldsService } from '../../../../../core/asks/daemon/lib/topics/fields.ts';
 import { TopicsService } from '../../../../../core/asks/daemon/lib/topics/service.ts';
 import { type AsksRig, asksRig } from '../../../../../core/asks/tests/support/daemon/asks-db-rig.ts';
-import { type TaskId, type TriageRecord, requiredSections, triageDepth } from '../../../contract/index.ts';
+import {
+  CardCreateRequestSchema,
+  type TaskId,
+  type TriageRecord,
+  requiredSections,
+  triageDepth,
+} from '../../../contract/index.ts';
 import { AnswerFeed, type FeedOutcome } from '../../../daemon/adapters/answer-feed.ts';
 import { entryOfKey } from '../../../daemon/adapters/asks.ts';
 import { specWiring } from '../../../daemon/spec-wiring.ts';
-import { boardTask } from '../../support/board.ts';
+import { boardTask, PROJECT } from '../../support/board.ts';
 import { workWorld } from '../../support/work.ts';
 import { triage } from '../../unit/work/fixtures.ts';
 
@@ -58,6 +64,7 @@ const boardView = (): AsksApiV2 => {
   const view = rig.service().view('board');
   const extra: Partial<AsksApiV2> = {
     raiseAgenda: (agenda, requestMeta) => topics.raiseAgenda('board', agenda, requestMeta),
+    standingTopic: input => topics.standingTopic('board', input),
     topicFields: topic => fields.topicFields(topic),
     setTopicAutonomy: (topic, autonomy, proof, requestMeta) =>
       fields.setTopicAutonomy('board', topic, autonomy, proof, requestMeta),
@@ -277,5 +284,117 @@ describe('a spec’s yes, through real Asks', () => {
     expect(world.store.cards.get(id(7))?.work?.stage).toBe('spec');
     expect(world.store.cards.get(id(7))?.work?.spec).toMatchObject({ version: 2 });
     expect(world.store.cards.get(id(7))?.work?.spec?.approved).toBeUndefined();
+  });
+});
+
+describe('a task made the normal way reaches the owner’s approval in the real Asks inbox (r6)', () => {
+  test('create as the owner, triage, write a make spec: the yes is on the project’s standing topic; Approve approves it; nothing is hand-written', async () => {
+    const world = workWorld([]);
+    const view = boardView();
+    const wiring = specWiring({
+      ports: {
+        store: world.store,
+        lanes: world.ports.lanes,
+        clock: world.ports.clock,
+        names: world.ports.names,
+        machineId: world.ports.machineId,
+        serial: world.ports.serial,
+        valid: (task: never) => task,
+        actorOf: async () => ({ kind: 'owner' }) as never,
+      } as never,
+      host: world.board,
+      asks: view,
+      projectName: async () => 'Ferretry',
+    });
+    let log = { format: 1 as const, cursor: null as string | null, answered: {}, retrying: null };
+    const feed = new AnswerFeed(
+      view,
+      {
+        read: async () => log,
+        write: async value => {
+          log = value as typeof log;
+        },
+      },
+      async answer => {
+        const outcome = await wiring.apply(entryOfKey(answer.raiseKey ?? ''), answer as never, true);
+        return outcome === undefined || outcome === 'applied'
+          ? 'applied'
+          : outcome.kind === 'gone'
+            ? 'gone'
+            : { refused: outcome.refused, retry: outcome.kind === 'transient' };
+      },
+      async () => undefined,
+      { warn: () => undefined },
+      () => Date.now(),
+      async () => undefined,
+    );
+    view.registerSource({
+      apply: async (answer: ApplyingAnswer) => {
+        const outcome = await wiring.apply(entryOfKey(answer.raiseKey ?? ''), answer, false);
+        return outcome === undefined || outcome === 'applied' ? 'applied' : { refused: outcome.refused };
+      },
+    });
+
+    // The Asks rig is shared by the file and the earlier tests raised under F1 to F6: this journey's tasks start after them.
+    for (let n = 0; n < 100; n += 1) await world.board.reserve('feature');
+    // The normal way: no row is written by hand.
+    const created = await world.board.create(
+      CardCreateRequestSchema.parse({
+        kind: 'feature',
+        title: 'Badge colour',
+        ask: { text: 'make the badge a clearer colour', source: 'owner' },
+        assignee: 'lead',
+        projectId: PROJECT,
+      }),
+      OWNER,
+    );
+    const task = created.card.id as TaskId;
+    await world.work.triage(task, { triage: record }, OWNER);
+    await world.work.move(task, { stage: 'spec', reason: 'it is clear' }, OWNER);
+    const written = await wiring.service.write(task, { markdown: spec() }, OWNER);
+    expect(written.approval.state).toBe('waiting-owner');
+
+    // The task now stands on the project's ONE standing topic, and the owner's yes is an agenda there, linked to the task.
+    const topic = world.store.cards.get(task)?.work?.topic;
+    expect(topic?.ferret).toBe('board');
+    const read = await topics.readTopic(topic?.id as never, { existing: false });
+    expect(read?.state).toBe('open');
+    const keys = await Promise.all(
+      (read?.agendas ?? []).map(async each => (await rig.service().show(each.id))?.raiseKey),
+    );
+    expect(keys).toContain(`board.spec:${task}:v1`);
+    const approval = (read?.agendas ?? [])[keys.indexOf(`board.spec:${task}:v1`)];
+    expect((await topics.readAgenda(approval?.id as never, { existing: false }))?.agenda.links.tasks).toEqual([task]);
+
+    // A second task of the same project reuses the SAME topic (never one per task).
+    const second = (
+      await world.board.create(
+        CardCreateRequestSchema.parse({
+          kind: 'feature',
+          title: 'Badge size',
+          ask: { text: 'resize it', source: 'owner' },
+          assignee: 'lead',
+          projectId: PROJECT,
+        }),
+        OWNER,
+      )
+    ).card.id as TaskId;
+    await world.work.triage(second, { triage: record }, OWNER);
+    await world.work.move(second, { stage: 'spec', reason: 'it is clear' }, OWNER);
+    await wiring.service.write(second, { markdown: spec() }, OWNER);
+    expect(world.store.cards.get(second)?.work?.topic).toEqual(topic);
+
+    // Approve, as the app sends it: the spec is approved and the task goes on.
+    const read2 = await topics.readAgenda(approval?.id as never, { existing: false });
+    await topics.answerAgenda(
+      'asks',
+      approval?.id as never,
+      { etag: read2?.etag as never, reply: { type: 'choice', choice: 'approve' } },
+      { requestId: crypto.randomUUID(), by: 'host' },
+    );
+    await feed.drain();
+    const approved = world.store.cards.get(task);
+    expect(approved?.work?.spec?.approved).toMatchObject({ via: 'owner' });
+    expect(approved?.work?.stage).toBe('work');
   });
 });

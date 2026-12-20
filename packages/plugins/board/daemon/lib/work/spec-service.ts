@@ -23,6 +23,7 @@
 import {
   type Autonomy,
   type AskRef,
+  type BoardProjectId,
   type Task,
   type TaskId,
   type TreeNode,
@@ -71,6 +72,11 @@ export type { TopicFields } from './spec-rules.ts';
 export interface SpecTopics {
   /** The topic's fields; `undefined` for an id that is no live topic (or a build with no topics): read as no word and no pins. */
   fieldsOf(topic: AskRef): Promise<TopicFields | undefined>;
+  /**
+   * The project's ONE standing topic for approvals, made once and reused (never one per task); `undefined` when there are no topics.
+   * A task that was not started from a topic of its own is put on it, so the owner's yes reaches his inbox.
+   */
+  standing(project: BoardProjectId): Promise<AskRef | undefined>;
 }
 
 export interface SpecApprovalDraft {
@@ -665,13 +671,21 @@ export class SpecService {
     // The topic's word does not depend on whether THIS spec needs a yes: a spec that runs on, and every other way a task reaches work, ask it too.
     await this.topicWord(task, caller);
     if (task.work?.stage !== 'spec' || spec.approved !== undefined) return;
-    const decided = await this.decide(task, spec.markdown ?? '');
+    let decided = await this.decide(task, spec.markdown ?? '');
+    if (decided.topic === undefined && decided.approver === 'owner') {
+      // Not started from a topic of its own: the project's one standing approvals topic carries it (the top task holds the topic).
+      if (await this.putOnStandingTopic(task, caller)) {
+        const placed = (await this.ports.store.get(task.id)) ?? task;
+        await this.topicWord(placed, caller);
+        decided = await this.decide(placed, spec.markdown ?? '');
+      }
+    }
     if (decided.topic === undefined) {
       if (decided.approver === 'owner')
         await this.noteFailure(
           task.id,
           caller,
-          `spec version ${String(spec.version)} needs the owner's yes but the task has no topic to ask it on: attach it to a topic, or say the yes with fy task approve`,
+          `spec version ${String(spec.version)} needs the owner's yes but no topic could be made to ask it on: say the yes with fy task approve`,
         );
       return;
     }
@@ -690,6 +704,44 @@ export class SpecService {
         caller,
         `the owner’s question about spec version ${String(spec.version)} could not be raised: ${error instanceof Error ? error.message : String(error)}`,
       );
+    }
+  }
+
+  /**
+   * Puts the top task of this task's tree on its project's standing approvals topic, once (a topic it already has is left as it is).
+   * Whether it now has one: a build with no topics, or a write that failed, leaves it without.
+   */
+  private async putOnStandingTopic(task: Task, caller: BoardCaller): Promise<boolean> {
+    try {
+      const top = await this.topTask(task);
+      const standing = top.work === undefined ? undefined : await this.topics.standing(top.projectId);
+      if (standing === undefined) return false;
+      const actor = await this.ports.actorOf(caller);
+      let attached = false;
+      await this.host.write(top.id, async current => {
+        // The row this write holds decides: a topic that arrived meanwhile stays, and counts as put on one.
+        const held = current?.work;
+        attached = held !== undefined;
+        return {
+          task:
+            current === undefined || held === undefined || held.topic !== undefined
+              ? null
+              : this.ports.valid(
+                  withEvent(
+                    { ...current, work: { ...held, topic: standing } },
+                    {
+                      type: 'note',
+                      text: 'put on the project’s approvals topic: it was not started from a topic of its own',
+                    },
+                    { now: this.ports.clock.now(), actor },
+                  ),
+                ),
+          result: undefined,
+        };
+      });
+      return attached;
+    } catch {
+      return false;
     }
   }
 

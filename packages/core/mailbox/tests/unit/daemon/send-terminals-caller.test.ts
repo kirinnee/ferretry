@@ -33,7 +33,7 @@ describe('the terminals plugin speaking through the Mailbox', () => {
 
     should(sent.ok).be.true();
     should(submitted).have.length(1);
-    should(submitted[0]).containEql({ notice: true, origin: { kind: 'agent' } });
+    should(submitted[0]).containEql({ notice: true, terminals: true, origin: { kind: 'agent' } });
     should(submitted[0]).not.have.property('by');
     should(submitted[0]).not.have.property('senderSessionId');
     should(submitted[0]).not.have.property('warden');
@@ -48,6 +48,7 @@ describe('the terminals plugin speaking through the Mailbox', () => {
       await go(caller);
 
       should(submitted[0]).not.have.property('notice');
+      should(submitted[0]).not.have.property('terminals');
       should(submitted[0]).not.have.property('by');
     }
   });

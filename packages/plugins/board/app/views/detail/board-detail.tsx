@@ -24,6 +24,7 @@ import {
   writtenProgressParts,
 } from '../../../contract/index.ts';
 import { PanelSlot, useViewPlace } from '@ferretry/app';
+import { livePrs } from '../../../contract/pr-selection.ts';
 import { Loading } from '@ferretry/app/ui';
 import { ArrowLeft, Link, MessageSquare, X } from 'lucide-react';
 import { Component, type ErrorInfo, type ReactNode, useMemo, useState } from 'react';
@@ -234,7 +235,7 @@ function DetailBody({
   // The task's glossary reaches every text of it as Durian host inlines; nothing is marked on the page afterwards.
   const draw = useMemo(() => termedProse(task.terms), [task.terms]);
   const asks = useTaskAsks(store, machine.connection, task);
-  const firstPr = task.links.prs[0] ?? null;
+  const firstPr = livePrs(task)[0] ?? null;
   const specState = useSpecState(store, machine.connection, task);
   // The SHELL's id for this machine (the view's place), not the board's own local "this" sentinel: a panel is fetched through it.
   const shellDaemon = useViewPlace()?.daemon;

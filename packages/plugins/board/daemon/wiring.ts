@@ -400,6 +400,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     moved: needs.moved,
     archived,
     stack: { reconcile: async (id, index) => await stackKeeper?.reconcile(id, index) },
+    schedulerOwns: () => kernel.config.file(defs.config)?.work.dispatch === 'on',
   });
   board = service;
   // Work (E2): triage and stage moves, over the same ports and the board service's own task write.
@@ -416,7 +417,12 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     actorOf: (caller: BoardCaller) => actorOf(caller, names),
   };
   // The spec (E3'): its three writes, the asks they raise and what the owner's answer to them comes to.
-  const specs = specWiring({ ports: workPorts, host: service, asks });
+  const specs = specWiring({
+    ports: workPorts,
+    host: service,
+    asks,
+    projectName: async project => (await lanes.project(project))?.name ?? project,
+  });
   // Work starting on a topic asks the topic's word once, whichever way the task got there (the spec path asks it itself).
   const work = new WorkService(workPorts, service, (task, caller) => specs.service.topicWord(task, caller));
   // E14: what a watch window's end does to a task (the loops plugin tells it through the board port).
@@ -596,7 +602,8 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
       archived,
       board: {
         snapshot: async scope => await service.snapshot(scope),
-        recordPullRequests: async (id, update, seen) => await service.recordPullRequests(id, update, seen),
+        recordPullRequests: async (...parameters) => await service.recordPullRequests(...parameters),
+        batch: async work => await service.githubBatch(work),
         act: async (id, request, caller) => await service.act(id, request, caller),
       },
       gh: new GhSpawnRunner(kernel.spawn, kernel.clock),
@@ -618,7 +625,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
       transcripts: messages,
       version: needs.version,
     },
-    clock: { now: clock.now, random },
+    clock: { now: clock.now, random, yieldToLoop: async () => await kernel.clock.sleep(milliseconds(0)) },
     diagnostics,
   });
 

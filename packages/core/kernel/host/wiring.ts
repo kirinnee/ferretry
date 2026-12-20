@@ -4,6 +4,7 @@ import { nodeFs } from './adapters/node-fs.ts';
 import { homedir, hostname } from 'node:os';
 import { platformRootPinner } from './adapters/pinned/index.ts';
 import { bunSpawn, bunWebSockets, bunWorkers, globalFetch } from './adapters/process.ts';
+import { harnessTranscriptRoots, realHostedAdapters } from './hosted/adapters/real.ts';
 import { scratchPort } from './scratch.ts';
 import { nodeHostFacts } from './adapters/host-facts.ts';
 import { nodeSelfCounters } from './adapters/self-counters.ts';
@@ -12,6 +13,7 @@ import { configTreeEvents, type FileEvents, nodeFileEvents } from './adapters/fi
 import { workerLoopWatchdog } from './adapters/loop-watchdog.ts';
 import { procIoPressure } from './adapters/proc-io-pressure.ts';
 import { launchGuardFor } from './adapters/launch-guard.ts';
+import { neutralLaunchFactsFor } from './adapters/neutral-launch-facts.ts';
 import { NodeGzip } from './adapters/node-gzip.ts';
 import { updateHostFor } from './adapters/update-host.ts';
 import { createConfigFiles } from './config/index.ts';
@@ -244,6 +246,11 @@ export function realAdapters(
       options.sealedEnv ?? {},
       options.managerEnv ?? {},
     ),
+    hosted: realHostedAdapters({
+      release: options.release,
+      environment: { ...options.childEnv, ...options.managerEnv },
+      transcriptRoots: harnessTranscriptRoots(homedir(), home),
+    }),
     fetch: globalFetch(),
     workers: bunWorkers(),
     websocket: bunWebSockets(),
@@ -256,7 +263,7 @@ export function realAdapters(
     executable: nodeExecutableProbe,
     pinner: platformRootPinner(),
     scratch: scratchPort(),
-    hostFacts: nodeHostFacts({ launchGuard: launchGuardFor({ home }) }),
+    hostFacts: nodeHostFacts({ launchGuard: launchGuardFor({ home }), neutralLaunch: neutralLaunchFactsFor() }),
     ...(options.loopHealth === undefined
       ? {}
       : { loopHealth: loopHealthFor(clock, options.loopHealth.watchdogLimitMs) }),

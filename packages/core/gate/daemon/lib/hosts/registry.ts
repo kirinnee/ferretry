@@ -24,6 +24,8 @@ export interface HostRegistryDeps {
   /** A fresh host id (1 to 64 of `A-Z a-z 0-9 _ . -`). Never a value the peer chose. */
   readonly newId: () => string;
   readonly audit: (draft: AuditDraft) => Promise<void>;
+  /** Told once a host is revoked, after its record is removed and its links told: whoever kept its id learns it is gone. */
+  readonly revoked?: (host: string) => void;
 }
 
 /** The log's name for a host on ANOTHER machine: never `host`, which means this computer. */
@@ -159,6 +161,8 @@ export class HostRegistry {
     table.delete(id);
     for (const link of [...this.#open.values()]) if (link.host === id) link.watch.revoked();
     await this.#record('host.revoked', by, host.name, { host: host.id });
+    // After the record, and for a replaced local host too: whoever kept the id learns it is gone.
+    this.deps.revoked?.(host.id);
     return 'revoked';
   }
 
@@ -182,8 +186,12 @@ export class HostRegistry {
     return link === undefined ? undefined : `${link.host}.${link.incarnation}`;
   }
 
-  /** A link was admitted: the host's last link moves and the log says so. */
+  /** The refusal each host was last answered, so one that keeps walking back is recorded once per reason, not per try. */
+  readonly #refusals = new Map<string, string>();
+
+  /** A host's hello was accepted: its last link moves and the log says so. */
   async linked(id: string): Promise<void> {
+    this.#refusals.delete(id);
     await this.#serial(async () => {
       const table = await this.#table();
       const host = table.get(id);
@@ -202,7 +210,8 @@ export class HostRegistry {
   /** A hello the daemon refused (another build, another identity): recorded, so the owner sees why a host is not linking. */
   async refused(id: string, reason: string): Promise<void> {
     const host = (await this.#table().catch(() => undefined))?.get(id);
-    if (host === undefined) return;
+    if (host === undefined || this.#refusals.get(id) === reason) return;
+    this.#refusals.set(id, reason);
     await this.#record('host.linked', linkedHostActor(host), host.name, { reason }, 'refused');
   }
 

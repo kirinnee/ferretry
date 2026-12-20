@@ -1,4 +1,4 @@
 kind	path	limit	expires	reason
 oversize	contract/index.ts	20	2027-01-15	hot (8 of the last 80 merges); 2026-12-20 E17 exports the authoritative detail schema from its own module; keep the public contract barrel composition-only
-oversize	daemon/index.ts	156	2027-01-15	hot (6 of the last 80 merges): the loops plugin table; E7a adds the topic.activity hook; E17 adds the detail route; its read and panel stay in their own modules; move features to their own modules before expiry
-oversize	manifest.ts	558	2027-01-15	hot (6 of the last 80 merges); 2026-12-20 E17 registers one read route and one shell panel; implementation stays in feature modules
+oversize	daemon/index.ts	166	2027-01-15	hot (6 of the last 80 merges): the loops plugin table; E7a adds the topic.activity hook; E17 adds the detail route; its read and panel stay in their own modules; move features to their own modules before expiry; E17 raises to 166 on 2026-12-20 with E7a topic.activity and E3 work-dispatch hooks
+oversize	manifest.ts	559	2027-01-15	hot (6 of the last 80 merges); 2026-12-20 E17 registers one read route and one shell panel; implementation stays in feature modules; E17 raises 558 to 559 on 2026-12-20 (E7a topic.activity take)

@@ -6,6 +6,7 @@ import {
   type TriageRecord,
   type WorkApproval,
   type WorkBlock,
+  livePrs,
   requiredSections,
   triageDepth,
   workSpecOf,
@@ -912,5 +913,175 @@ describe('SpecService: a retried mutation follows up for the version it was made
     should(world.raised.withdrawn.slice(withdrawn.length)).deepEqual([specEntry(F1, 1)]);
     should(paused).deepEqual([]);
     should(stored(world, F1).work?.spec?.version).equal(3);
+  });
+});
+
+describe('a revised spec keeps its branch, so it keeps that branch’s open PR (re-association)', () => {
+  const URL7 = 'https://github.com/o/r/pull/7';
+  const v1Pr = (over: Record<string, unknown> = {}) =>
+    ({
+      url: URL7,
+      number: 7,
+      repo: 'o/r',
+      state: 'open',
+      draft: false,
+      checks: 'passing',
+      mergedAt: null,
+      mergeSha: null,
+      releasedIn: null,
+      polledAt: NOW,
+      specVersion: 1,
+      ...over,
+    }) as never;
+  const kept = (record: TriageRecord, pr: unknown, branch: string | null = 'feature/a') =>
+    atSpec(
+      record,
+      { links: { prs: [pr as never], branch, commits: [], docs: [] } },
+      { stage: 'work', spec: stored1(spec(record), 1, { via: 'owner', at: NOW, by: 'owner' }) },
+    );
+
+  it('should link the open PR of the kept branch again for v2, keep the v1 row as history, and refuse a second link', async () => {
+    const record = triage();
+    const world = workWorld([kept(record, v1Pr())]);
+    await world.spec.supersede(F1, { words: 'bigger' }, OWNER);
+    should(livePrs(stored(world, F1))).have.length(0);
+
+    const answer = await world.board.act(F1, { action: 'link', pr: URL7 }, OWNER);
+
+    const task = stored(world, F1);
+    should(task.links.prs.map(pr => pr.specVersion)).deepEqual([1, 2]);
+    should(livePrs(task).map(pr => pr.number)).deepEqual([7]);
+    should(answer.card.links.prs).have.length(2);
+    should(task.history.filter(event => event.type === 'linked').length).equal(1);
+    should(task.history.at(-1)).containEql({ type: 'note' });
+    should((await refusal(world.board.act(F1, { action: 'link', pr: URL7 }, OWNER))).message).match(/already links/u);
+  });
+
+  it('should refuse a PR that merged, one opened from another branch, and a task with no kept branch, saying why', async () => {
+    const record = triage();
+    const supersede = async (task: Task) => {
+      const world = workWorld([task]);
+      await world.spec.supersede(F1, { words: 'bigger' }, OWNER);
+      return world;
+    };
+    const merged = await supersede(kept(record, v1Pr({ state: 'merged', mergedAt: NOW, mergeSha: 'a'.repeat(40) })));
+    const other = await supersede(kept(record, v1Pr({ headRefName: 'feature/other' })));
+    const none = await supersede(kept(record, v1Pr(), null));
+
+    should((await refusal(merged.board.act(F1, { action: 'link', pr: URL7 }, OWNER))).message).match(/is merged/u);
+    should((await refusal(other.board.act(F1, { action: 'link', pr: URL7 }, OWNER))).message).match(/feature\/other/u);
+    should((await refusal(none.board.act(F1, { action: 'link', pr: URL7 }, OWNER))).message).match(/no branch/u);
+    for (const world of [merged, other, none]) should(livePrs(stored(world, F1))).have.length(0);
+  });
+});
+
+describe('re-association is one canonical PR, with no evidence carried over (r6)', () => {
+  const lower = 'https://github.com/o/r/pull/7';
+  const upper = 'https://github.com/O/R/pull/7';
+  const v1Pr = (over: Record<string, unknown> = {}) =>
+    ({
+      url: lower,
+      number: 7,
+      repo: 'o/r',
+      state: 'open',
+      draft: false,
+      checks: 'passing',
+      checksRevision: 'c'.repeat(40),
+      mergedAt: null,
+      mergeSha: null,
+      releasedIn: null,
+      polledAt: NOW,
+      specVersion: 1,
+      ...over,
+    }) as never;
+  const revised = async (pr: unknown) => {
+    const record = triage();
+    const world = workWorld([
+      atSpec(
+        record,
+        { links: { prs: [pr as never], branch: 'feature/a', commits: [], docs: [] } },
+        { stage: 'work', spec: stored1(spec(record), 1, { via: 'owner', at: NOW, by: 'owner' }) },
+      ),
+    ]);
+    await world.spec.supersede(F1, { words: 'bigger' }, OWNER);
+    return world;
+  };
+
+  it('should read /o/r/pull/7 and /O/R/pull/7 as one PR, in the link action', async () => {
+    const world = await revised(v1Pr());
+
+    await world.board.act(F1, { action: 'link', pr: upper }, OWNER);
+
+    should(livePrs(stored(world, F1)).map(pr => pr.number)).deepEqual([7]);
+    should((await refusal(world.board.act(F1, { action: 'link', pr: lower }, OWNER))).message).match(/already links/u);
+    should((await refusal(world.board.act(F1, { action: 'link', pr: upper }, OWNER))).message).match(/already links/u);
+  });
+
+  it('should refuse a merged PR in either spelling, and carry no checks, merge or poll over to the new row', async () => {
+    const merged = await revised(v1Pr({ state: 'merged', mergedAt: NOW, mergeSha: 'a'.repeat(40) }));
+    for (const url of [lower, upper])
+      should((await refusal(merged.board.act(F1, { action: 'link', pr: url }, OWNER))).message).match(/is merged/u);
+    should(livePrs(stored(merged, F1))).have.length(0);
+
+    const open = await revised(v1Pr());
+    await open.board.act(F1, { action: 'link', pr: lower }, OWNER);
+    const row = livePrs(stored(open, F1))[0];
+    should(row?.checks).equal('none');
+    should(row?.checksRevision).equal(undefined);
+    should(row?.polledAt).equal(null);
+    should(row?.state).equal('unknown');
+    should(row?.reassociatedAt).equal(NOW);
+  });
+});
+
+describe('a task not started from a topic is put on its project’s one standing approvals topic (r6)', () => {
+  const owned = (record: TriageRecord, over: Partial<Task> = {}): Task => {
+    const made = atSpec(record, over, {});
+    const { topic: _none, ...work } = made.work as WorkBlock;
+    return { ...made, work };
+  };
+  const needsOwner = (record: TriageRecord): string => `${spec(record)}\n## Decisions\n\n- a brand new colour (new)\n`;
+
+  it('should raise the owner’s yes on it, hold the topic on the task, and reuse the same topic for the next task', async () => {
+    const record = triage();
+    const world = workWorld([owned(record), owned(record, { id: F2 })], { standingTopics: true });
+
+    await world.spec.write(F1, { markdown: needsOwner(record) }, LEAD);
+    await world.spec.write(F2, { markdown: needsOwner(record) }, LEAD);
+
+    should(stored(world, F1).work?.topic).eql({ ferret: 'board', id: 'A900' });
+    should(stored(world, F2).work?.topic).eql({ ferret: 'board', id: 'A900' });
+    should(world.raised.approvals.map(each => [each.task.id, each.topic.id])).deepEqual([
+      ['F1', 'A900'],
+      ['F2', 'A900'],
+    ]);
+    should(world.raised.autonomy.map(each => each.topic.id)).deepEqual(['A900']);
+  });
+
+  it('should leave a task that already has its own topic on it, and note the failure only when no topic can be made at all', async () => {
+    const record = triage();
+    const own = workWorld([owned(record, {}), owned(record, { id: F2 })], { standingTopics: true });
+    own.store.cards.set(F1, {
+      ...stored(own, F1),
+      work: { ...(stored(own, F1).work as WorkBlock), topic: { ferret: 'lead', id: 'A9' } },
+    });
+    await own.spec.write(F1, { markdown: needsOwner(record) }, LEAD);
+    should(stored(own, F1).work?.topic).eql({ ferret: 'lead', id: 'A9' });
+
+    const down = workWorld([owned(record)], { standingTopics: 'throws' });
+    await down.spec.write(F1, { markdown: needsOwner(record) }, LEAD);
+    should(down.raised.approvals).have.length(0);
+    should(stored(down, F1).work?.topic).equal(undefined);
+
+    const raced = workWorld([owned(record)], { standingTopics: 'raced' });
+    await raced.spec.write(F1, { markdown: needsOwner(record) }, LEAD);
+    should(stored(raced, F1).work?.topic).eql({ ferret: 'lead', id: 'A9' });
+
+    const none = workWorld([owned(record)]);
+    await none.spec.write(F1, { markdown: needsOwner(record) }, LEAD);
+    should(none.raised.approvals).have.length(0);
+    should(
+      stored(none, F1).history.some(event => event.type === 'note' && /no topic could be made/u.test(event.text)),
+    ).be.true();
   });
 });

@@ -24,6 +24,7 @@ import { LoopsStore } from './lib/store.ts';
 import { loopRoutes } from './routes.ts';
 import { buildRounds } from './lib/rounds/wiring.ts';
 import { roundRolesSource } from './lib/rounds/round-roles-source.ts';
+import { workDispatchTaker } from './lib/rounds/work-dispatch-taker.ts';
 import { roundRoutes } from './routes-rounds.ts';
 import { roundRunRoutes } from './routes-round-runs.ts';
 import { detailRoutes } from './routes-detail.ts';
@@ -139,6 +140,15 @@ export const loopsDaemon = (openDb: (kernel: KernelPorts) => Promise<WorkerDb>) 
         provides: { loops: api },
         hooks: {
           'board.round-roles': () => [{ id: 'loops', item: roundRolesSource(rounds) }],
+          'board.work-dispatch': () => [
+            {
+              id: 'loops',
+              item: workDispatchTaker({
+                get: async task => await runner.runs.get(task),
+                stopRun: async (run, reason) => await runner.runner.stopRun(run, reason),
+              }),
+            },
+          ],
           // What still runs on a topic, from Loops' side: the tasks whose watch is active (Asks reads it before archiving a topic).
           'topic.activity:loops': { active: watches.active },
         },

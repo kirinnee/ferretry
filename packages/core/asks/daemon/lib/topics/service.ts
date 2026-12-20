@@ -28,6 +28,9 @@ import {
   oneOffHash,
   oneOffKey,
   oneOffTopicKey,
+  StandingTopicSchema,
+  type StandingTopicInput,
+  standingTopicKey,
   type TopicActivitySource,
   type WatchActivitySource,
   type TopicBody,
@@ -302,6 +305,25 @@ export class TopicsService {
       key,
     );
     return { topic: topic.id, agenda: agenda.id };
+  }
+
+  /**
+   * A standing topic, once per key: found by its raise key, else made (the owner's own words stay if he edited them). A retry after a
+   * stop between the lookup and the write is the same request id, so it is the same topic.
+   */
+  async standingTopic(caller: string, input: StandingTopicInput, meta: { readonly by?: string } = {}): Promise<AskId> {
+    const parsed = StandingTopicSchema.parse(input);
+    const key = standingTopicKey(parsed.key);
+    const known = await this.deps.store.keyed(caller, key);
+    if (known !== undefined) return idText(known.id);
+    const by = meta.by === undefined ? {} : { by: meta.by };
+    const made = await this.createTopic(
+      caller,
+      { topic: { title: parsed.title, premise: parsed.premise, context: parsed.context, tabs: [] }, urgency: 1 },
+      { requestId: `standing:${oneOffHash(parsed.key)}`, ...by },
+      key,
+    );
+    return made.id;
   }
 
   /** The one-off's own topic: made once per key; one a stopped create left alone is found, and takes the retry's words (whole write). */

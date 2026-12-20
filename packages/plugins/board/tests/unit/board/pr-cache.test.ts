@@ -1,6 +1,7 @@
 import { describe, it } from 'bun:test';
 import type { Task, TaskEvent, TaskGate, LaneSet, PrLink, ReleasedIn } from '../../../contract/index.ts';
 import should from 'should';
+import { samePr } from '../../../contract/pr-selection.ts';
 import {
   applyPrUpdate,
   BoardError,
@@ -10,7 +11,6 @@ import {
   PR_POLL_LABEL_REFRESH_MS,
   type PrObservation,
   type PrUpdate,
-  samePr,
   tryItVerdict,
 } from '../../../daemon/lib/board/index.ts';
 import { boardTask, lanes, MemoryBoardStore, NOW, PROJECT, withHistory, world } from './support.ts';
@@ -684,5 +684,88 @@ describe('BoardService.recordPullRequests', () => {
     const snapshot = await new BoardService(ports).snapshot();
     should(snapshot.cards.map(entry => entry.id)).deepEqual(['F1']);
     should([...snapshot.laneSets.keys()]).deepEqual([PROJECT]);
+  });
+});
+
+describe('applyPrUpdate: a revised spec keeps its branch’s open PR (re-association)', () => {
+  const v2 = (prs: PrLink[], branch: string | null = 'feat/x'): Task =>
+    boardTask({
+      laneId: 'implement',
+      workflow: 'quick',
+      work: { kind: 'make', stage: 'work', spec: { version: 2, bytes: 0 } },
+      links: { prs, branch, commits: [], docs: [] },
+    });
+  const found = {
+    link: [{ url: URL, because: "its head branch feat/x is the task's branch" }],
+    observed: [observed()],
+  };
+
+  it('should link the kept branch’s open PR again under the spec that stands, keep the old row, and say so once', () => {
+    const { task } = apply(v2([link({ specVersion: 1, state: 'open' })]), found);
+
+    should(task?.links.prs.map(pr => pr.specVersion)).deepEqual([1, 2]);
+    should(notes(task).join('\n')).match(/linked again automatically for spec version 2/u);
+    should((apply(task as Task, found).task ?? (task as Task)).links.prs).have.length(2);
+  });
+
+  it('should leave a merged PR, another branch’s PR and a task with no kept branch where they are', () => {
+    const mergedOld = link({ specVersion: 1, state: 'merged', mergedAt: MERGED_AT, mergeSha: SHA, checks: 'passing' });
+    should(apply(v2([mergedOld]), found).task?.links.prs.map(pr => pr.specVersion)).deepEqual([1]);
+    should(
+      apply(v2([link({ specVersion: 1, state: 'open', headRefName: 'feat/other' })]), found).task?.links.prs,
+    ).have.length(1);
+    should(apply(v2([link({ specVersion: 1, state: 'open' })], null), found).task?.links.prs).have.length(1);
+  });
+
+  it('should refresh both rows from a poll, and let only the live row nudge or move the task', () => {
+    const both = v2([link({ specVersion: 1, state: 'open' }), link({ specVersion: 2, state: 'open' })]);
+    const polled = apply(both, { observed: [observed({ checks: 'passing' })] }).task;
+    should(polled?.links.prs.map(pr => pr.checks)).deepEqual(['passing', 'passing']);
+    // An older version's PR that closes unmerged or goes red says nothing about the spec that stands.
+    const old = v2([link({ specVersion: 1, state: 'open', checks: 'passing' })]);
+    const closed = apply(old, { observed: [observed({ state: 'closed', checks: 'none' })] });
+    should(notes(closed.task)).deepEqual([]);
+    should(closed.nudges).deepEqual([]);
+    const red = apply(old, { observed: [observed({ checks: 'failing' })] });
+    should(red.nudges).deepEqual([]);
+  });
+});
+
+describe('BoardService.recordPullRequests: what one write reads of the board', () => {
+  /** A store that counts the whole-board scans (`read`) a write makes. */
+  class CountingStore extends MemoryBoardStore {
+    scans = 0;
+    override async read(...parameters: Parameters<MemoryBoardStore['read']>): ReturnType<MemoryBoardStore['read']> {
+      this.scans += 1;
+      return await super.read(...parameters);
+    }
+  }
+  const closed = update({ observed: [observed({ state: 'closed' })] });
+  const board = (): CountingStore => {
+    const others = Array.from({ length: 200 }, (_, at) => boardTask({ id: `F${at + 10}`, laneId: 'review' }));
+    return new CountingStore([withPr({ state: 'open', polledAt: NOW }, { laneId: 'review' }), ...others]);
+  };
+
+  it('should scan no board to judge one task, on a board of two hundred', async () => {
+    const store = board();
+    await new BoardService(world({ store })).githubBatch(
+      async batch => await batch.recordPullRequests('F1', closed, undefined, true),
+    );
+    should(store.scans).equal(0);
+    should(store.writes).have.length(1);
+  });
+
+  it('should settle the clash queue after the write unless the caller batches it, and once when the batch settles', async () => {
+    const settled = board();
+    await new BoardService(world({ store: settled })).recordPullRequests('F1', closed);
+    should(settled.scans).be.above(0);
+    const deferred = board();
+    const service = new BoardService(world({ store: deferred }));
+    await service.githubBatch(async batch => {
+      await batch.recordPullRequests('F1', closed, undefined, true);
+      should(deferred.scans).equal(0);
+      await batch.settle();
+    });
+    should(deferred.scans).equal(1);
   });
 });

@@ -1,0 +1,162 @@
+import { describe, expect, test } from 'bun:test';
+import type { ApiRequest, SyncRecord } from '@ferretry/kernel/contract';
+import { FerretRegistry } from '../../../../daemon/lib/registry/registry.ts';
+import { FerretSyncSources } from '../../../../daemon/lib/sync/sources.ts';
+import { ferretId, T0 } from '../../../../contract/testing/index.ts';
+import type { FerretRecord, FerretSummary } from '../../../../contract/index.ts';
+
+/** The value, or a failed test that says it was missing. */
+const must = <T>(value: T | undefined): T => {
+  if (value === undefined) throw new Error('expected a value');
+  return value;
+};
+
+const request = { principal: { kind: 'device' } } as unknown as ApiRequest;
+const notADevice = {} as ApiRequest;
+const record = (id: string, over: Partial<FerretRecord> = {}): FerretRecord => ({
+  format: 1,
+  id: ferretId(id),
+  name: id,
+  role: 'lead',
+  harness: 'claude-code',
+  runner: 'tmux',
+  folder: '/work',
+  state: 'idle',
+  createdAt: T0,
+  stateAt: T0,
+  ...over,
+});
+
+/** The sources over a real registry: every registry change is told the way the daemon tells it, and the timer is the test's. */
+function rig(options: { archived?: Set<string> } = {}) {
+  const timers: (() => void)[] = [];
+  const archived = options.archived ?? new Set<string>();
+  const holder: { sources?: FerretSyncSources } = {};
+  const registry = new FerretRegistry([], change => holder.sources?.changed(change.ferret));
+  const live = (summary: FerretSummary): boolean => !(archived.has(summary.id) && summary.state === 'stopped');
+  const sources = new FerretSyncSources({
+    live: () => registry.list().filter(live),
+    summary: ferret => {
+      const found = registry.summary(ferretId(ferret));
+      return found !== undefined && live(found) ? found : undefined;
+    },
+    epoch: 5,
+    defer: run => void timers.push(run),
+  });
+  holder.sources = sources;
+  return {
+    registry,
+    sources,
+    archived,
+    timers,
+    tick: () => {
+      for (const run of timers.splice(0)) run();
+    },
+  };
+}
+
+const heard = (source: { follow(id: string, l: (r: SyncRecord) => void): () => void }, id: string): SyncRecord[] => {
+  const records: SyncRecord[] = [];
+  source.follow(id, record => records.push(record));
+  return records;
+};
+
+describe('the two sources', () => {
+  test('each serves its own kind and nothing else', () => {
+    const { sources, registry } = rig();
+    registry.put(record('a'));
+    expect(sources.fleet.kind).toBe('fleet');
+    expect(sources.ferret.kind).toBe('ferret');
+    expect(sources.fleet.head('fleet:rows')).toBeDefined();
+    expect(sources.fleet.head('fleet:other')).toBeUndefined();
+    expect(sources.ferret.head('ferret:a')).toBeDefined();
+    expect(sources.ferret.head('ferret:missing')).toBeUndefined();
+    expect(sources.ferret.head('thing:a')).toBeUndefined();
+  });
+
+  test('the guard says no to a caller that is not a paired device, and to an object that is not there', () => {
+    const open = rig();
+    open.registry.put(record('a'));
+    expect(open.sources.fleet.allows('fleet:rows', request)).toBe(true);
+    expect(open.sources.fleet.allows('fleet:other', request)).toBe(false);
+    expect(open.sources.ferret.allows('ferret:a', request)).toBe(true);
+    expect(open.sources.ferret.allows('ferret:nobody', request)).toBe(false);
+    expect(open.sources.ferret.allows('other:a', request)).toBe(false);
+
+    expect(open.sources.fleet.allows('fleet:rows', notADevice)).toBe(false);
+    expect(open.sources.ferret.allows('ferret:a', notADevice)).toBe(false);
+  });
+
+  test('an archived stopped ferret is not in the fleet and has no status, as the live list leaves it out', () => {
+    const { sources, registry, archived } = rig();
+    registry.put(record('a', { state: 'stopped' }));
+    registry.put(record('b'));
+    archived.add('a');
+    const page = sources.fleet.snapshot('fleet:rows', 100_000);
+    expect(Object.keys(page?.page as object)).toEqual(['b']);
+    expect(sources.ferret.allows('ferret:a', request)).toBe(false);
+    expect(sources.ferret.head('ferret:a')).toBeUndefined();
+  });
+});
+
+describe('changes', () => {
+  test('a burst of registry changes is told once per tick, as one patch per object', () => {
+    const { sources, registry, tick, timers } = rig();
+    registry.put(record('a'));
+    const fleet = heard(sources.fleet, 'fleet:rows');
+    const status = heard(sources.ferret, 'ferret:a');
+    registry.put(record('a', { state: 'working' }));
+    registry.put(record('a', { state: 'idle' }));
+    registry.put(record('a', { state: 'working' }));
+    expect(timers).toHaveLength(1);
+    expect(fleet).toEqual([]);
+    tick();
+    expect(fleet).toHaveLength(1);
+    expect(fleet[0]?.change).toEqual({ op: 'patch', patch: [{ op: 'add', path: '/a/state', value: 'working' }] });
+    expect(status).toHaveLength(1);
+    expect(status[0]?.change).toEqual({ op: 'patch', patch: [{ op: 'add', path: '/state', value: 'working' }] });
+    // A tick with nothing moved says nothing; the next change asks for a new tick.
+    registry.put(record('a', { state: 'working' }));
+    tick();
+    expect(fleet).toHaveLength(1);
+  });
+
+  test('a new ferret is one added row; a removed one is a removed row and the end of its own object', () => {
+    const { sources, registry, tick } = rig();
+    registry.put(record('a'));
+    const fleet = heard(sources.fleet, 'fleet:rows');
+    const own = heard(sources.ferret, 'ferret:b');
+    expect(own).toEqual([]);
+    registry.put(record('b'));
+    tick();
+    expect(fleet[0]?.change).toMatchObject({ op: 'patch', patch: [{ op: 'add', path: '/b' }] });
+
+    const status = heard(sources.ferret, 'ferret:b');
+    registry.remove(ferretId('b'));
+    tick();
+    expect(fleet[1]?.change).toEqual({ op: 'patch', patch: [{ op: 'remove', path: '/b' }] });
+    expect(status[0]?.change).toEqual({ op: 'patch', patch: [{ op: 'remove', path: '' }] });
+    expect(sources.ferret.allows('ferret:b', request)).toBe(false);
+  });
+
+  test('a resume from a version catches up with the records after it', () => {
+    const { sources, registry, tick } = rig();
+    registry.put(record('a'));
+    const from = must(sources.fleet.head('fleet:rows'));
+    registry.put(record('a', { state: 'working' }));
+    tick();
+    registry.put(record('b'));
+    tick();
+    expect(sources.fleet.since('fleet:rows', from, 10)).toHaveLength(2);
+    expect(sources.fleet.head('fleet:rows')?.seq).toBe(from.seq + 2);
+  });
+
+  test('an object nobody follows costs no read at a tick', () => {
+    const { registry, tick, timers } = rig();
+    registry.put(record('a'));
+    registry.put(record('a', { state: 'working' }));
+    expect(timers).toHaveLength(1);
+    tick();
+    expect(timers).toHaveLength(0);
+  });
+});

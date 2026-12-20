@@ -45,6 +45,8 @@ export interface ActionsJobInput {
   readonly completedAt: string | null;
   readonly htmlUrl: string | null;
   readonly steps: readonly ActionsStepInput[];
+  /** The attempt of its run this job belongs to (a `filter=all` read lists every attempt's jobs); absent when GitHub did not say. */
+  readonly runAttempt?: number;
 }
 
 /** A check run from a CI that is not GitHub Actions (Jenkins, CircleCI …): one bar, no steps. */

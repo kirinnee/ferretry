@@ -203,6 +203,11 @@ export function EnvironmentEditor({
           ) : (
             <span className="break-all font-mono text-cell font-semibold text-fg">{row.name}</span>
           )}
+          {row.tool === undefined ? null : (
+            <span className="text-meta text-muted" data-env-tool={row.tool}>
+              {row.tool === 'copilot' ? 'GitHub Copilot only' : 'OpenCode only'}
+            </span>
+          )}
           {row.removed ? (
             <span className="text-meta text-muted" data-env-removed="">
               Removed when you save.

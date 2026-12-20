@@ -43,6 +43,8 @@ export interface RoundsWiring {
   readonly service: RunsService;
   readonly runner: RoundRunner;
   readonly detail: RoundDetailService;
+  /** The runs the runner keeps: read by the board's scheduler orders (`board.work-dispatch`). */
+  readonly runs: RunStore;
 }
 
 export function buildRounds(input: {
@@ -130,5 +132,5 @@ export function buildRounds(input: {
       (await input.asks()?.find({ key, state: ['open', 'answered', 'dismissed', 'archived'], limit: 1 }))?.rows[0]
         ?.ref ?? null,
   });
-  return { service, runner, detail };
+  return { service, runner, detail, runs };
 }

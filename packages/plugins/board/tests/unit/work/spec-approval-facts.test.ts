@@ -7,6 +7,7 @@ import {
   specPhaseFacts,
   specTemplate,
   type ApprovalFacts,
+  whoApproves,
 } from '../../../contract/index.ts';
 
 const facts = (over: Partial<ApprovalFacts> = {}): ApprovalFacts => ({
@@ -146,5 +147,66 @@ describe('specPhaseFacts and specIntent', () => {
     expect(specIntent('<!--\n## Hidden\nno\n-->\n## Goal\n\nShip it.\n')).toBe('Ship it.');
     // A heading with nothing under it is passed over, so the owner is never shown an empty intent for a spec that has words.
     expect(specIntent('## Intent\n\n## Goal\n\nShip it.\n')).toBe('Ship it.');
+  });
+});
+
+describe('r6: a spec that does not say, asks (an unresolved undo, a new decision, an unstated bound)', () => {
+  const who = (over: Partial<ApprovalFacts>, markdown: string) =>
+    whoApproves(approvalInputOf(facts({ idea: 'agent', autonomy: 'own', ...over }), markdown)).approver;
+  const steps = (text: string) => approvalInputOf(facts({ kind: 'act' }), `## Steps\n\n${text}\n`).steps;
+
+  test('an undo clause must be actionable: TBD, n/a, unknown, "?" and empty are no undo', () => {
+    for (const clause of [
+      'Undo: TBD.',
+      'undo: n/a',
+      'Undo: unknown',
+      'undo: ?',
+      'undo:',
+      'Rollback: to be decided',
+      'Undo: **TBD**',
+    ])
+      expect(steps(`1. delete the cache; ${clause}`)).toEqual([{ undo: false }]);
+    expect(steps('1. delete the cache; undo: restore it from last night’s backup.')).toEqual([{ undo: true }]);
+    expect(steps('1. delete the cache\n   - Undo: TBD.\n   - Rollback: git revert the commit')).toEqual([
+      { undo: false },
+    ]);
+    expect(who({ kind: 'act' }, '## Goal\n\nx\n\n## Steps\n\n1. delete the prod cache\n   - Undo: TBD.\n')).toBe(
+      'owner',
+    );
+  });
+
+  test('an explicit (new) mark wins before any no-decision sentinel, and a sentinel is a whole sentence only', () => {
+    const decisions = (text: string) => approvalInputOf(facts(), `## Decisions\n\n${text}\n`).decisions;
+    expect(decisions('- None of the proposed templates cover badges. Add another template (new).')).toEqual(['new']);
+    expect(decisions('- None (new)')).toEqual(['new']);
+    expect(decisions('None of the proposed templates cover badges.')).toEqual(['new']);
+    expect(decisions('- None')).toEqual([]);
+    expect(decisions('- No decisions needed.')).toEqual([]);
+    expect(decisions('- n/a\n- Use the shared Button (rule)')).toEqual(['rule']);
+    expect(
+      who({}, '## Goal\n\nx\n\n## Decisions\n\n- None of the templates cover badges. Add another template (new).\n'),
+    ).toBe('owner');
+  });
+
+  test('a discovery bound must be a real limit: a time, a count, a cost or a named stopping event, not "until we know"', () => {
+    for (const vague of [
+      'Until we know the answer.',
+      'as needed',
+      'open-ended',
+      'Time: unknown',
+      'when done',
+      'whatever it takes',
+    ])
+      expect(boundStatedIn(`## Bound\n\n${vague}\n`)).toBe(false);
+    for (const real of [
+      '- time: two hours',
+      '- 3 attempts',
+      '- cost: $5',
+      'Until the report is written.',
+      '- stop once the owner says so',
+    ])
+      expect(boundStatedIn(`## Bound\n\n${real}\n`)).toBe(true);
+    expect(who({ kind: 'find-out' }, '## Goal\n\nx\n\n## Bound\n\nUntil we know the answer.\n')).toBe('lead');
+    expect(who({ kind: 'find-out' }, '## Goal\n\nx\n\n## Bound\n\nTwo hours of reading, no code.\n')).toBe('none');
   });
 });

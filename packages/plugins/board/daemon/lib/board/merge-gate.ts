@@ -48,7 +48,7 @@ import { ShippingUnits } from './shipping-unit.ts';
 import { BoardError } from './errors.ts';
 import type { BoardStore } from './ports.ts';
 import { openWorking } from './working-index.ts';
-import { livePrs } from '../../../contract/pr-selection.ts';
+import { livePrs, prIdentity } from '../../../contract/pr-selection.ts';
 
 /** Each project's repo order (`mergeGateOf`'s `repoOrders`), read only for the projects with a card that links more than one PR. */
 const repoOrdersOf = async (
@@ -67,7 +67,7 @@ const repoOrdersOf = async (
 const samePr =
   (pr: { readonly repo: string; readonly number: number }) =>
   (link: Pick<PrLink, 'repo' | 'number'>): boolean =>
-    link.repo.toLowerCase() === pr.repo.toLowerCase() && link.number === pr.number;
+    prIdentity(link.repo, link.number) === prIdentity(pr.repo, pr.number);
 
 /** Whether two refs name the same task: the same id, both on this machine or both on the same other one. */
 const sameRef = (index: BoardIndex, left: TaskRef, right: TaskRef): boolean =>

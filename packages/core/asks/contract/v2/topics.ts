@@ -292,6 +292,22 @@ export const OneOffSchema = z.strictObject({
 export type OneOff = z.infer<typeof OneOffSchema>;
 export type OneOffInput = z.input<typeof OneOffSchema>;
 
+/**
+ * A STANDING topic: a topic that belongs to no one request and outlives every question on it (a project's owner approvals), made ONCE per
+ * `key` by whoever needs a place to raise on. A second call for the same key answers the same topic and writes nothing; it never
+ * rewrites the words the owner may have edited.
+ */
+export const StandingTopicSchema = z.strictObject({
+  key: RaiseKeySchema.max(MAX_ONE_OFF_KEY),
+  title: oneLine(MAX_TITLE),
+  premise: z.string().trim().min(1).max(MAX_WHY).refine(storableText, UNSTORABLE_TEXT_MESSAGE),
+  context: z.string().max(MAX_CONTEXT).refine(storableText, UNSTORABLE_TEXT_MESSAGE).default(''),
+});
+export type StandingTopicInput = z.input<typeof StandingTopicSchema>;
+
+/** The raise key a standing topic is made under; it never starts with `oneoff:` or `oneoft:`, so no sweep of a one-off meets it. */
+export const standingTopicKey = (key: string): string => `standing:${key}`;
+
 /** The topic and the agenda a one-off request made. */
 export interface OneOffRef {
   readonly topic: AskId;
