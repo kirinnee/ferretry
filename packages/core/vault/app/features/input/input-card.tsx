@@ -70,6 +70,7 @@ import {
   titleWords,
   typedBody,
   typedReady,
+  workerWords,
 } from '../../lib/input-card.ts';
 import type { InputRequest, InputSavedOffer } from '../../../contract/index.ts';
 import { Eye, EyeOff, ShieldAlert, type VaultClient } from '../../shell.tsx';
@@ -819,6 +820,7 @@ export function InputCard({
   const agentName = namedAgent ?? 'The ferret';
   const blocked = sendBlock(request, now);
   const facts = factsOf(request);
+  const worker = workerWords(request);
   const title = titleWords(request, agentName);
   // One code and nothing else: the card is the number pad under one line (site, account, ferret, time left).
   const codeCard = isCodeCard(request);
@@ -918,6 +920,15 @@ export function InputCard({
                 </code>
               )}
             </>
+          )}
+          {worker === undefined ? null : (
+            <p className="m-0 text-cell text-fg" data-input-worker="">
+              <span className="font-semibold">{worker.line}</span>
+              <span className="text-muted" data-input-worker-caveat="">
+                {' '}
+                · {worker.caveat}
+              </span>
+            </p>
           )}
           {facts?.promptLine !== undefined && facts.promptLine.trim() === request.prompt.trim() ? null : (
             <p className="m-0 text-meta text-faint" data-input-agent-says="">

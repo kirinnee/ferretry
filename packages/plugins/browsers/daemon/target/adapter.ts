@@ -9,6 +9,7 @@ import type {
   InputTargetFacts,
   InputTargetField,
   ObserveResult,
+  PageFacts,
   TypeOptions,
   TypeResult,
 } from '@ferretry/core-vault/contract';
@@ -33,6 +34,15 @@ export interface PageInputHost {
 
 /** Today's refusal when Browsers is off (`forbidden` and `controlRefusal('browser')`, rebuild-ref agent-tools/service.ts:349-362). */
 const browsersOff = (): ApiError => new ApiError(403, agentControlRefusal('browser'), 'forbidden');
+
+/**
+ * The page's facts as the daemon states them: bound to its lifetime, and naming the remote worker the page runs on when
+ * there is one. A look and a re-look state them the same way, so the facts' digest never moves for this alone.
+ */
+function withLifetime(facts: PageFacts, lifetime: PageLifetime | undefined): PageFacts {
+  if (lifetime === undefined) return facts;
+  return { ...facts, pageLifetime: lifetime.id, ...(lifetime.worker === undefined ? {} : { worker: lifetime.worker }) };
+}
 
 /** A throwaway value for the dummy probe: a tilde and two random letters or digits, shorter than any code or PIN field. */
 export function throwawayValue(): string {
@@ -93,7 +103,7 @@ export class PageInputTarget implements InputTargetAdapter {
         if (lifetime !== undefined && !lifetime.live) return { ok: false, reason: 'target_gone' };
         return {
           ok: true,
-          facts: { ...seen.facts, ...(lifetime === undefined ? {} : { pageLifetime: lifetime.id }) },
+          facts: withLifetime(seen.facts, lifetime),
           names: [pageId],
         };
       });
@@ -131,7 +141,7 @@ export class PageInputTarget implements InputTargetAdapter {
         if (!seen.ok || seen.facts.pageId !== pageId) return { ok: false, reason: 'target_gone' };
         return {
           ok: true,
-          facts: { ...seen.facts, ...(lifetime === undefined ? {} : { pageLifetime: lifetime.id }) },
+          facts: withLifetime(seen.facts, lifetime),
           names: [pageId],
           ...(seen.ambiguous === true ? { ambiguous: true } : {}),
         };

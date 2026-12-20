@@ -5,6 +5,7 @@
 import { describe, expect, it, spyOn } from 'bun:test';
 import { InputCard } from '../../../app/features/input/input-card.tsx';
 import { padInputValue } from '../../../contract/index.ts';
+import { WORKER_CAVEAT } from '../../../app/lib/input-card.ts';
 import { click, press, settle, typeInto } from '../../support/app/dom-form.ts';
 import { interact, mount, must } from '../../support/app/dom.ts';
 import {
@@ -443,6 +444,31 @@ describe('the input card says nothing about a lock after the answer', () => {
     try {
       expect(mounted.container.querySelector('[data-input-lock]')).toBeNull();
       expect(mounted.container.textContent).not.toContain('Hidden from the ferret');
+    } finally {
+      await mounted.unmount();
+    }
+  });
+});
+
+describe('a page on a remote worker', () => {
+  const remote = () => pageRequest({ observed: { ...(pageRequest().observed as object), worker: 'build-box' } });
+
+  it('says "Typed on <worker>" with the proxy caveat, beside the daemon\'s facts', async () => {
+    const { mounted } = await card(remote());
+    try {
+      expect(q(mounted.container, '[data-input-worker]').textContent).toBe(`Typed on build-box · ${WORKER_CAVEAT}`);
+      expect(q(mounted.container, '[data-input-facts]').contains(q(mounted.container, '[data-input-worker]'))).toBe(
+        true,
+      );
+    } finally {
+      await mounted.unmount();
+    }
+  });
+
+  it('draws a page on this machine exactly as before', async () => {
+    const { mounted } = await card(pageRequest());
+    try {
+      expect(mounted.container.querySelector('[data-input-worker]')).toBeNull();
     } finally {
       await mounted.unmount();
     }

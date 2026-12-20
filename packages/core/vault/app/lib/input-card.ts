@@ -506,6 +506,20 @@ export const pasteField = (request: InputRequest): string | undefined => {
   ].join(' · ');
 };
 
+/**
+ * WHERE A PAGE'S TEXT IS TYPED when the page runs on another machine (docs/secrets.md, "A page on a remote worker"): the
+ * worker's name, and the one thing about it the owner should know. The proxy sign-in a worker's browser uses is a COPY the
+ * daemon sends after the owner's passkey and the worker holds only in memory; typing here does not change that. Absent for a
+ * page on this machine, so a local request reads exactly as it did.
+ */
+export const WORKER_CAVEAT =
+  'That machine keeps the proxy sign-in its browser uses as a copy, in memory, placed after your passkey.';
+export function workerWords(request: InputRequest): { readonly line: string; readonly caveat: string } | undefined {
+  const seen = request.observed;
+  if (seen?.kind !== 'page' || seen.worker === undefined) return undefined;
+  return { line: `Typed on ${seen.worker}`, caveat: WORKER_CAVEAT };
+}
+
 /** Whether allowing this paste overwrites a secret the store holds now: the old value is gone for good. */
 export const replacesSecret = (request: InputRequest): boolean =>
   request.source !== undefined && request.observed?.kind === 'secret' && request.observed.exists;

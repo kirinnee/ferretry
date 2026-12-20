@@ -417,6 +417,17 @@ token, by the rule above. Shape is a floor, not a guarantee: the store is the on
 Say the narrow version wherever this is described. Someone who believes the wide one will hand an
 untrusted agent a production credential.
 
+### A page on a remote worker
+
+A request to type or paste into a page that runs on a remote worker's browser is worded for where the value goes: **Typed on
+<worker>**, from `PageFacts.worker` (the daemon's own look, not the ferret's word), with a caveat line. **GAP, declared:**
+the proxy sign-in a remote worker's browser uses is a COPY of the proxy credential. The daemon sends it only after the
+owner's passkey placement and the worker holds it only in memory, but it is a copy on another machine, so "a credential is
+stored once and never copied" does not hold for it, and what the typed value does after it reaches that browser is that
+machine's. The wording says so; it does not remove the gap. The browsers side sets `worker` from the page's lifetime
+(`PageLifetime.worker`); the daemon names it where it knows the page's identity is a remote one (the remote browser's own
+launch, [remotes](remotes.md)).
+
 ### The daemon never writes a core dump
 
 What the daemon holds in memory — proxy credentials, the CapSolver key, every `${secret:NAME}` it resolves for a child —

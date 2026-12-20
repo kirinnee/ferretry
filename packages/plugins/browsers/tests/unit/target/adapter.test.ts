@@ -350,6 +350,28 @@ describe('PageInputTarget page lifetime', () => {
   });
 });
 
+describe('PageInputTarget on a remote worker', () => {
+  it('should name the worker the page runs on, in a look and in a re-look, and name none for a local page', async () => {
+    const lifetime = new PageLifetime('build-box');
+    const remote = host({ lifetime });
+    const seen = await remote.target.observe(S1, APP, FIELDS);
+    if (!seen.ok) throw new Error('expected a page observation');
+    should(seen.facts).match({ worker: 'build-box', pageLifetime: lifetime.id });
+    const again = await remote.target.refind(S1, APP, FIELDS, seen.facts);
+    if (!again.ok) throw new Error('expected a page observation');
+    should(again.facts).match({ worker: 'build-box', pageLifetime: lifetime.id });
+
+    const local = host({ lifetime: new PageLifetime() });
+    const here = await local.target.observe(S1, APP, FIELDS);
+    if (!here.ok) throw new Error('expected a page observation');
+    should('worker' in here.facts).equal(false);
+    const without = host({});
+    const bare = await without.target.observe(S1, APP, FIELDS);
+    if (!bare.ok) throw new Error('expected a page observation');
+    should('worker' in bare.facts).equal(false);
+  });
+});
+
 describe('PageInputTarget.pushNumber', () => {
   const READ = { origin: 'https://company.okta.com', navigationId: 'loader-1', provider: 'okta' } as const;
   const pages = (port: Partial<BrowserInputFieldsPort>, refuse = false): PageInputHost => ({

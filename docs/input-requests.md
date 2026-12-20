@@ -631,6 +631,15 @@ compare-then-write gap the terminal has: the page's own events (the `select` it 
 the moment between the proof and the insert. The value crosses the worker pipe in that one request and is in no answer,
 error or log.
 
+### A page on a remote worker
+
+When the page runs on another machine (a remote worker's browser), the daemon's own look says so: the observed page facts
+carry `worker`, the machine's name, and nothing else changes about the request. The request then reads **Typed on
+<worker>**, with one caveat line: that machine keeps the proxy sign-in its browser uses as a copy, in memory, placed after
+the owner's passkey ([secrets](secrets.md#a-page-on-a-remote-worker)). A page on this machine carries no `worker` and reads
+as it always did. The worker name is the daemon's fact, never the ferret's word, and a re-look states it the same way, so
+it never moves the facts' digest by itself.
+
 ### No hold on a page
 
 A value typed into a page does not hold the page (see [No lock after an answer](#no-lock-after-an-answer)). What

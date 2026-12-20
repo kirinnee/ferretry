@@ -152,6 +152,12 @@ export const PageFactsSchema = z.strictObject({
   pageId: boundedLine(128),
   /** Daemon-minted page lifetime; worker-local ids may repeat after a restart. */
   pageLifetime: boundedLine(128).optional(),
+  /**
+   * The remote WORKER the page runs on (its machine's name), set by the daemon's own look and only for a page on another
+   * machine: absent is a page on this machine. It is a fact the request is worded from ("typed on <worker>"), never the
+   * ferret's word.
+   */
+  worker: boundedLine(64).optional(),
   origin: boundedLine(256),
   secure: z.boolean(),
   navigationId: boundedLine(128),

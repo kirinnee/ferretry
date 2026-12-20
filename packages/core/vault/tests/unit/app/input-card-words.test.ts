@@ -11,9 +11,11 @@ import {
   inputFailure,
   type InputFailure,
   typedBody,
+  WORKER_CAVEAT,
+  workerWords,
 } from '../../../app/lib/input-card.ts';
 import { InputRequestSchema } from '../../../contract/index.ts';
-import { FAKE_VALUE, terminalRequest } from '../../support/app/input-fixtures.ts';
+import { FAKE_VALUE, pageRequest, terminalRequest } from '../../support/app/input-fixtures.ts';
 
 const NOW = Date.parse('2026-11-10T00:00:00.000Z');
 const at = (seconds: number): string => new Date(NOW + seconds * 1_000).toISOString();
@@ -239,5 +241,22 @@ describe('a failed Send, in words', () => {
     expect(inputFailure(refusal(422, undefined, 'echo 12345678 end'), undefined, ['12345678']).text).toBe(
       'The daemon refused this.',
     );
+  });
+});
+
+describe('where a page request is typed', () => {
+  const onWorker = (worker?: string) =>
+    pageRequest({ observed: { ...(pageRequest().observed as object), ...(worker === undefined ? {} : { worker }) } });
+
+  it('names the worker and the proxy caveat for a page on another machine', () => {
+    expect(workerWords(onWorker('build-box'))).toEqual({ line: 'Typed on build-box', caveat: WORKER_CAVEAT });
+    expect(WORKER_CAVEAT).toContain('copy');
+    expect(WORKER_CAVEAT).toContain('passkey');
+  });
+
+  it('says nothing for a page on this machine, a terminal, or a request not yet observed', () => {
+    expect(workerWords(onWorker())).toBeUndefined();
+    expect(workerWords(terminalRequest())).toBeUndefined();
+    expect(workerWords(pageRequest({ observed: undefined }))).toBeUndefined();
   });
 });

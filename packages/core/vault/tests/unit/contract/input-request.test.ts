@@ -309,6 +309,10 @@ describe('an input request', () => {
   it('should carry browser facts only as the browser itself reported them', () => {
     should(InputTargetFactsSchema.safeParse(BROWSER_FACTS).success).be.true();
     should(InputTargetFactsSchema.safeParse({ ...BROWSER_FACTS, extra: 1 }).success).be.false();
+    // The remote worker a page runs on is a fact the daemon states: one short line, or none at all.
+    should(InputTargetFactsSchema.safeParse({ ...BROWSER_FACTS, worker: 'build-box' }).success).be.true();
+    should(InputTargetFactsSchema.safeParse({ ...BROWSER_FACTS, worker: '' }).success).be.false();
+    should(InputTargetFactsSchema.safeParse({ ...BROWSER_FACTS, worker: 'w'.repeat(65) }).success).be.false();
   });
 
   it('should carry the secret store as a name and whether it holds a value, never a value', () => {
