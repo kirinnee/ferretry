@@ -174,6 +174,12 @@ export const OUTSIDE_THE_KERNEL: readonly { readonly pkg: string; readonly folde
         "the model-feed signer the workflow's `sign` job runs with plain node and no installed package (it reads the key from stdin and writes the signed site); it never runs inside a daemon",
     },
     {
+      pkg: 'kernel',
+      folder: 'worker-db/local.ts',
+      reason:
+        'the worker database of a hosted process with no worker thread or state port: it opens its one file and makes it private (0600) itself',
+    },
+    {
       pkg: 'connections',
       folder: 'daemon/adapters/webrtc/node-datachannel-engine.ts',
       reason: 'the WebRTC native engine (node-datachannel), loaded below the carrier rather than through a port',

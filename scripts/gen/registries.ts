@@ -3,6 +3,7 @@
  * start and hook order, hashes every contract (§9.6), and writes:
  *
  *   packages/core/kernel/src/generated/plugins.ts   daemon halves in start order + contract hashes
+ *   packages/core/kernel/src/generated/hosted.ts    the hosted programs (`<package>/tail/hosted.ts`) and every plugin's `tail` half (`<package>/tail/index.ts`)
  *   packages/core/kernel/src/generated/glossary.ts  every manifest's words
  *   packages/core/kernel/src/generated/instructions.ts  the text of every manifest instruction, for the kernel snapshot
  *   packages/core/kernel/src/generated/client-binary.ts  the client binary name (`bin` key of packages/cli/package.json)
@@ -62,6 +63,7 @@ import {
 
 export const GENERATED = {
   plugins: 'packages/core/kernel/src/generated/plugins.ts',
+  hosted: 'packages/core/kernel/src/generated/hosted.ts',
   glossary: 'packages/core/kernel/src/generated/glossary.ts',
   instructions: 'packages/core/kernel/src/generated/instructions.ts',
   clientBinary: 'packages/core/kernel/src/generated/client-binary.ts',
@@ -852,6 +854,67 @@ export function cliVerbRegistries(model: Model): ReadonlyMap<string, string> {
   return folderRegistries(model.ws.packages, CLI_VERBS_REGISTRY);
 }
 
+/**
+ * `packages/core/kernel/src/generated/hosted.ts`: what a hosted process (`fyd tails`, `fyd work`) loads. A package that owns a
+ * hosted program writes `tail/hosted.ts` (its default export is the program's factory); a plugin's tail half is `tail/index.ts`
+ * (every export that says `half: 'tail'`). Both are listed here in start order, so the kernel imports no package by hand and
+ * only a hosted word ever loads this file.
+ */
+export function hostedRegistry(model: Model): string {
+  const out = join(model.ws.root, GENERATED.hosted);
+  const programs: { readonly name: string; readonly line: string }[] = [];
+  const halves: { readonly name: string; readonly line: string }[] = [];
+  for (const id of startOrder(model)) {
+    const pkg = model.ws.byId(id);
+    if (pkg === undefined) continue;
+    const program = join(pkg.dir, 'tail', 'hosted.ts');
+    if (existsSync(program)) {
+      const name = ident('hosted', id);
+      programs.push({ name, line: `import ${name} from '${importPath(out, program)}';` });
+    }
+    const half = join(pkg.dir, 'tail', 'index.ts');
+    if (existsSync(half)) {
+      const name = ident('tail', id);
+      halves.push({ name, line: `import * as ${name} from '${importPath(out, half)}';` });
+    }
+  }
+  const sdk = model.ws.byId('kernel');
+  const contract = sdk === undefined ? undefined : join(sdk.dir, 'contract');
+  return [
+    HEADER,
+    contract === undefined
+      ? ''
+      : `import type { HostedProgramFactory } from '${importPath(out, join(contract, 'bus', 'index.ts'))}';`,
+    contract === undefined
+      ? ''
+      : `import type { TailImplementation } from '${importPath(out, join(contract, 'kernel.ts'))}';`,
+    ...programs.map(item => item.line),
+    ...halves.map(item => item.line),
+    '',
+    "/** Every package's hosted program, in start order. */",
+    ...entryList(
+      'export const hostedPrograms: readonly HostedProgramFactory[] = [',
+      programs.map(item => item.name),
+      '];',
+    ),
+    '',
+    '/** The modules of every plugin tail half, in start order. */',
+    ...entryList(
+      'const tailModules: readonly Readonly<Record<string, unknown>>[] = [',
+      halves.map(item => item.name),
+      '];',
+    ),
+    '',
+    "/** Every export that says it is a `tail` half: the Tail host composes the plugins' translators from these. */",
+    'export const tailHalves: readonly TailImplementation[] = tailModules.flatMap(module =>',
+    '  Object.values(module).filter(',
+    "    (value): value is TailImplementation => typeof value === 'object' && value !== null && (value as { half?: unknown }).half === 'tail',",
+    '  ),',
+    ');',
+    '',
+  ].join('\n');
+}
+
 /** The global registries, keyed by root-relative path. */
 export function generateGlobal(model: Model): ReadonlyMap<string, string> {
   return new Map<string, string>([
@@ -864,6 +927,7 @@ export function generateGlobal(model: Model): ReadonlyMap<string, string> {
       GENERATED.plugins,
       halfRegistry(model, GENERATED.plugins, 'daemon', 'DaemonImplementation', 'daemonImplementations'),
     ],
+    [GENERATED.hosted, hostedRegistry(model)],
     [GENERATED.glossary, glossary(model)],
     [GENERATED.instructions, instructionTexts(model)],
     [GENERATED.clientBinary, clientBinary(model)],

@@ -1,4 +1,15 @@
-import { BUS_LIMITS, BUS_PROTOCOL, type ProcessToHostFrame } from '../../../contract/bus/index.ts';
+import {
+  BUS_LIMITS,
+  BUS_PROTOCOL,
+  type HostedProgramContext,
+  BUS_ERROR_SENTENCES,
+  type BusPayload,
+  type BusPeer,
+  type HostApi,
+  type HostedProgramFactory,
+  type ProcessToHostFrame,
+} from '../../../contract/bus/index.ts';
+import type { TailImplementation } from '../../../contract/kernel.ts';
 import type { Clock } from '../../../contract/ports/clock.ts';
 import { BusEngine, FramedTransport, type ByteLink } from '../../../bus/index.ts';
 import { decodeLaunched } from './launch.ts';
@@ -14,13 +25,19 @@ export interface ChildPorts {
   readonly clock: Clock;
   /** A line for the operator's terminal (stderr); never the bus. */
   readonly say: (line: string) => void;
+  /** The program this process runs, if its word has one (the generated registry's). Absent: it holds still. */
+  readonly program?: HostedProgramFactory;
+  /** Every plugin's `tail` half, handed to the program. */
+  readonly halves?: readonly TailImplementation[];
+  /** What the daemon put in the launch environment for the program. */
+  readonly environment?: Readonly<Record<string, string>>;
 }
 
 /**
  * THE PROCESS END of a hosted process: say hello with the identity the daemon launched it with, beat, and drain when
- * asked. Nothing runs in it yet (the Tail host's work arrives with the code that registers handlers); it is a bus peer
- * that holds still and answers every request `unknown-method`. It ends when the bus does: `0` after a drain, `1` for any
- * other close, `64` when it was not started by the daemon at all.
+ * asked. With a `program` it answers and serves what the program gives the engine and stops it when the bus ends; without
+ * one it is a bus peer that holds still and answers every request `unknown-method`. It ends when the bus does: `0` after a
+ * drain, `1` for any other close, `64` when it was not started by the daemon at all or its program could not be built.
  */
 export async function runHostedChild(ports: ChildPorts): Promise<number> {
   const decoded = decodeLaunched(ports.identity);
@@ -29,21 +46,57 @@ export async function runHostedChild(ports: ChildPorts): Promise<number> {
     return CHILD_EXIT.notStarted;
   }
   const { launched } = decoded;
-  const engine = new BusEngine({
+  // The program is built before the engine exists (it supplies the engine's methods), so its way to the daemon is bound late.
+  let engine: BusEngine | undefined;
+  const host: BusPeer<HostApi>['call'] = (id, method, body, ...rest) =>
+    engine === undefined
+      ? Promise.resolve({ ok: false, error: { code: 'closed', sentence: BUS_ERROR_SENTENCES.closed } })
+      : engine.peer<HostApi>({ caller: launched.identity.owner }).call(id, method, body, ...rest);
+  const announce = (topic: string, body: BusPayload): void =>
+    (engine?.emitter() as { emit(topic: string, body: BusPayload): void } | undefined)?.emit(topic, body);
+  const context: HostedProgramContext = {
+    host,
+    announce,
+    clock: ports.clock,
+    say: ports.say,
+    identity: launched.identity,
+    halves: ports.halves ?? [],
+    environment: ports.environment ?? {},
+  };
+  const built = ports.program === undefined ? undefined : await ports.program.build(context);
+  if (built !== undefined && 'refused' in built) {
+    ports.say(built.refused);
+    return CHILD_EXIT.notStarted;
+  }
+  engine = new BusEngine({
     side: 'process',
     transport: new FramedTransport<ProcessToHostFrame>(ports.link, BUS_LIMITS.maxFrameBytes),
     clock: ports.clock,
     hello: { t: 'hello', protocol: BUS_PROTOCOL, build: launched.build, identity: launched.identity },
+    ...(built === undefined
+      ? {}
+      : {
+          methods: built.methods,
+          handlers: built.handlers,
+          ...(built.sources === undefined ? {} : { sources: built.sources }),
+          ...(built.lanes === undefined ? {} : { lanes: built.lanes }),
+        }),
   });
+  const running = engine;
   const closed = new Promise<number>(resolve => {
-    engine.onClosed(why => {
-      if (why.code === 'drained') resolve(CHILD_EXIT.drained);
-      else {
-        ports.say(why.sentence);
-        resolve(CHILD_EXIT.busClosed);
-      }
+    running.onClosed(why => {
+      // The program saves what waits BEFORE the process says it is done; a program that fails to stop changes nothing.
+      const stopped = built === undefined ? Promise.resolve() : built.stop().catch(() => undefined);
+      void stopped.then(() => {
+        if (why.code === 'drained') resolve(CHILD_EXIT.drained);
+        else {
+          ports.say(why.sentence);
+          resolve(CHILD_EXIT.busClosed);
+        }
+      });
     });
   });
-  engine.start();
+  running.start();
+  built?.start?.();
   return await closed;
 }
