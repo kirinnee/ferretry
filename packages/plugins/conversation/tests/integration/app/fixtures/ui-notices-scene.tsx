@@ -76,7 +76,12 @@ createRoot(document.getElementById('root') as HTMLElement).render(
     <main
       className="flex h-full min-h-0 min-w-0 flex-col overflow-clip"
       data-session="zoe"
-      style={{ position: 'fixed', inset: 0 }}
+      // A desktop's pane sits inside the page with an edge of bare page around it (the empty chrome the texture may show on); a phone's chat is full-bleed.
+      style={{
+        position: 'fixed',
+        inset: window.innerWidth < 768 ? 0 : '0 64px',
+        ...(window.innerWidth < 768 ? {} : { background: 'var(--fy-surface)' }),
+      }}
     >
       <WithSlotPanels slots={slots}>
         <SessionChatPage

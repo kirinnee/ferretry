@@ -126,6 +126,29 @@ const scrollTo = async (tab: Page, where: 'end' | 'up'): Promise<void> => {
   await tab.evaluate(() => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
 };
 
+/** How many different colours a region of the page has: 1 is flat. Decoded in the page from a screenshot of it. */
+const distinctColours = async (
+  tab: Page,
+  clip: { readonly x: number; readonly y: number; readonly width: number; readonly height: number },
+): Promise<number> => {
+  const png = (await tab.screenshot({ clip })).toString('base64');
+  return await tab.evaluate(async (data: string) => {
+    const image = new Image();
+    image.src = `data:image/png;base64,${data}`;
+    await image.decode();
+    const canvas = document.createElement('canvas');
+    canvas.width = image.width;
+    canvas.height = image.height;
+    const context = canvas.getContext('2d') as CanvasRenderingContext2D;
+    context.drawImage(image, 0, 0);
+    const pixels = context.getImageData(0, 0, canvas.width, canvas.height).data;
+    const seen = new Set<number>();
+    for (let at = 0; at < pixels.length; at += 4)
+      seen.add(((pixels[at] as number) << 16) | ((pixels[at + 1] as number) << 8) | (pixels[at + 2] as number));
+    return seen.size;
+  }, png);
+};
+
 const shot = async (tab: Page, name: string, state: string, scheme: string): Promise<void> => {
   if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `${name}-${scheme}-${state}.png`) });
 };
@@ -242,6 +265,15 @@ for (const viewport of VIEWPORTS)
                 expect(read.layerOpacity).toBeLessThanOrEqual(0.5);
                 expect(read.layerZ).toBe('-1');
                 expect(read.surfaceAlpha).toBe(1);
+              }
+              if (!viewport.phone) {
+                // The bare page edge beside the pane: flat with the texture off, a visible faint pattern with it on. (Antiposh's own film grain
+                // is a separate overlay: it makes the count of colours non-1 in both, so only Geist is held to "exactly flat".)
+                const colours = await distinctColours(tab, { x: 0, y: 100, width: 56, height: 400 });
+                if (style === 'geist') {
+                  if (texture === 'off') expect(colours).toBe(1);
+                  else expect(colours).toBeGreaterThan(1);
+                }
               }
               await shot(tab, viewport.name, `texture-${style}-${texture}`, scheme);
             } finally {
