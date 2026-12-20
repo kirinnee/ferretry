@@ -234,6 +234,8 @@ export class SyncStore {
    */
   #purge(restart = true): void {
     this.#generation += 1;
+    // Invalidate callbacks before clearing echoes: that clear can notify a reentrant observer.
+    this.#keeper.stop();
     this.#cancelFlush?.();
     this.#cancelFlush = undefined;
     this.#dirty.clear();
@@ -250,7 +252,6 @@ export class SyncStore {
       .then(() => this.deps.cache.wipe(this.deps.daemonId))
       .catch(() => undefined);
     // A frame has no generation on the wire. A fresh socket makes every callback of the old one obsolete.
-    this.#keeper.stop();
     this.#connection = this.#started && restart ? 'connecting' : 'offline';
     if (this.#started && restart) this.#keeper.start();
     this.#changed();

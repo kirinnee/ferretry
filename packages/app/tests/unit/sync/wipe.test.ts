@@ -119,3 +119,23 @@ test('forget invalidates pending loads and releases its wipe subscription', asyn
   expect(wipes.size).toBe(0);
   expect(timers.pending).toBe(0);
 });
+
+test('an observer notified while echo text is purged cannot deliver an old socket answer', async () => {
+  const { store, transport, wipe } = rig();
+  await store.start();
+  store.follow('doc:a');
+  transport.last.open();
+  const old = transport.last;
+  old.frame(reset('former-value'));
+  store.echo.begin('pending', 'send', 'doc:a', 'former-body');
+  let injected = false;
+  store.subscribe(() => {
+    if (store.get('doc:a')?.generation !== 1 || injected) return;
+    injected = true;
+    old.frame(reset('former-value'));
+  });
+  wipe();
+  expect(injected).toBe(true);
+  expect(store.get('doc:a')).toMatchObject({ value: undefined, version: undefined, generation: 1 });
+  await store.stop();
+});
