@@ -9,7 +9,7 @@
 import { z } from 'zod';
 import { CardIdSchema } from './refs.ts';
 
-/** `unit-F11693`: `unit-` and the id of the unit's FIRST task (lowest number), so the id is stable while that task stays in the unit. */
+/** `unit-F11693`: `unit-` and the id of the member with the lowest number (the unit's first task), so the id holds while that task stays in the unit. */
 export const WORK_UNIT_ID_PATTERN = /^unit-[BFIC][1-9][0-9]{0,8}$/u;
 export const WorkUnitIdSchema = z.string().regex(WORK_UNIT_ID_PATTERN);
 export type WorkUnitId = z.infer<typeof WorkUnitIdSchema>;
@@ -41,3 +41,6 @@ export const WorkUnitsReportSchema = z.strictObject({
   units: z.array(WorkUnitSchema),
 });
 export type WorkUnitsReport = z.infer<typeof WorkUnitsReportSchema>;
+
+/** The unit named for its first task: the one place the id is spelled. */
+export const workUnitIdOf = (first: string): WorkUnitId => WorkUnitIdSchema.parse(`unit-${first}`);
