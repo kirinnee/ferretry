@@ -23,6 +23,8 @@ export interface FerretSyncWiring {
   readonly clock: Pick<Clock, 'nowMs' | 'after'>;
   /** The owner's pins (ferret id → when pinned), as `GET /v1/ferrets` stamps them. First asked when an object is first read. */
   readonly pinnedAt: () => Promise<ReadonlyMap<string, string>>;
+  /** A ferret on a machine that cannot be reached carries its link chip, as `GET /v1/ferrets` stamps it; every other summary comes back as it is. */
+  readonly linkMark: (summary: FerretSummary) => FerretSummary;
   /** Told once when the pins cannot be read: the last good ones stay in force. */
   readonly warn: (message: string) => void;
 }
@@ -53,7 +55,8 @@ export function ferretSyncSources(wiring: FerretSyncWiring): PinnedFerretSyncSou
     firstIn = resolve;
   });
   let retryAfter = RETRY_FIRST_MS;
-  const stamped = (summary: FerretSummary): FerretSummary => mark(summary, pins ?? new Map()) as FerretSummary;
+  const stamped = (summary: FerretSummary): FerretSummary =>
+    wiring.linkMark(mark(summary, pins ?? new Map()) as FerretSummary);
   const load = (ferret?: string): void => {
     if (ferret !== undefined) waiting.add(ferret);
     asked += 1;

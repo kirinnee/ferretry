@@ -15,6 +15,7 @@ import {
   groupByFolder,
   isPinned,
   isStopped,
+  linkLine,
   listedBeforeMode,
   listTallies,
   matchesMode,
@@ -96,6 +97,23 @@ describe('which ferrets are over, and which kind they are', () => {
 
 const ALL_KINDS = { ...DEFAULT_LIST_FILTER, mode: 'all' as const };
 const SHOW_STOPPED = { ...ALL_KINDS, showStopped: true };
+
+describe('a ferret on a machine that cannot be reached', () => {
+  const link = (since: string, held: number) => ({
+    link: { show: 'unreachable' as const, since: since as never, held },
+  });
+  const now = Date.parse('2026-12-20T20:00:00.000Z');
+  test('says since when (the day too, when it was not today) and how many sends wait; a reachable one says nothing', () => {
+    expect(linkLine(link('2026-12-20T15:42:00.000Z', 0), now, 'UTC')).toBe('Unreachable since 3:42 PM');
+    expect(linkLine(link('2026-12-20T15:42:00.000Z', 1), now, 'UTC')).toBe('Unreachable since 3:42 PM · 1 send waits');
+    expect(linkLine(link('2026-12-18T09:05:00.000Z', 3), now, 'UTC')).toBe(
+      'Unreachable since Dec 18, 9:05 AM · 3 sends wait',
+    );
+    expect(linkLine(link('2026-12-20T15:42:00.000Z', 0), now)).toMatch(/^Unreachable since /u);
+    expect(linkLine({}, now)).toBeUndefined();
+    expect(linkLine({ link: { show: 'none' } }, now)).toBeUndefined();
+  });
+});
 
 test('a new device opens on the ferrets a person drives, stopped ones tucked away', () => {
   expect(DEFAULT_LIST_FILTER).toEqual({ mode: 'interactive', showStopped: false });

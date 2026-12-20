@@ -23,6 +23,7 @@ describe('ferretSyncSources', () => {
     },
     pinnedAt: async () => new Map(),
     warn: () => undefined,
+    linkMark: summary => summary,
   });
 
   test('lists the live summaries and hides an archived stopped one from list and lookup', async () => {

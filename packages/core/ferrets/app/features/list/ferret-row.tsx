@@ -25,7 +25,7 @@ import { StatusMark } from '../../lib/status-mark.tsx';
 import { RouteLink } from '../../ui.ts';
 import { ferretChatHref } from '../new-ferret/hrefs.ts';
 import { OutdatedMark } from '../restart-outdated/outdated-mark.tsx';
-import { ferretDirectory, isPinned, isStopped } from './list-model.ts';
+import { ferretDirectory, isPinned, isStopped, linkLine } from './list-model.ts';
 import { useRowContextGesture } from './row-context-gesture.ts';
 import { RowMenuContext, type RowMenuTrigger } from './row-menu-context.ts';
 
@@ -85,6 +85,7 @@ function FerretRowView({
     setPressing,
   );
   const pinned = isPinned(ferret);
+  const unreachable = linkLine(ferret, Date.now());
   return (
     <li className="fy-sbar__row" data-sbar-row={ferret.id}>
       <RouteLink
@@ -117,6 +118,11 @@ function FerretRowView({
           {needsYou === undefined || needsYou.ask === '' ? null : (
             <span className="fy-sbar__sub fy-sbar__ask" data-sbar-ask="">
               {needsYou.ask}
+            </span>
+          )}
+          {unreachable === undefined ? null : (
+            <span className="fy-sbar__sub" data-sbar-link-line="">
+              {unreachable}
             </span>
           )}
           {/* Truncated from the left (`direction: rtl`), so the folder's own name survives; `bdi` keeps the path's

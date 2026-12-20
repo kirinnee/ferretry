@@ -172,6 +172,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     isArchived: ferret => isArchived(ferret),
     clock: kernel.clock,
     pinnedAt: () => agentPins.pinnedAt(),
+    linkMark: summary => late.linkMark?.(summary) ?? summary,
     warn: message => log.warn(message),
   });
 

@@ -107,6 +107,17 @@ describe('a summary through a row', () => {
   });
 });
 
+describe('the link chip in a row', () => {
+  const chip = { show: 'unreachable', since: '2026-12-20T09:00:00.000Z', held: 3 } as const;
+  test('crosses as it is, so the list sees the same chip by either route; a ferret that is reachable has none', () => {
+    const there = ferretSummary('a', { link: chip as FerretSummary['link'] });
+    expect(toFleetRow(there).link).toEqual(chip);
+    expect(viaRow(there)).toEqual(listedOf(there));
+    expect(toFleetRow(ferretSummary('b'))).not.toHaveProperty('link');
+    expect(FleetRowSchema.safeParse({ ...toFleetRow(there), link: { show: 'down' } }).success).toBe(false);
+  });
+});
+
 describe('a wait in a row', () => {
   const waiting = (text: string) => ({ since: '2026-01-01T00:00:00.000Z', peerName: text, condition: text });
   const row = (text: string) => toFleetRow(ferretSummary('a', { waiting: waiting(text) as FerretSummary['waiting'] }));

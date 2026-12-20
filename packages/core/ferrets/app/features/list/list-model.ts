@@ -323,3 +323,20 @@ export const scopeIsStale = (ferrets: readonly ListedFerret[], scoped: FerretLis
   scoped.scope !== null &&
   scoped.groupOf(scoped.scope) === null &&
   !ferrets.some(ferret => groupOf(ferret, scoped.groupOf).key === scoped.scope);
+
+/**
+ * What a row says of a ferret on a machine that cannot be reached: "Unreachable since 3:42 PM" (the day too, when it was
+ * not today), and how many sends wait for it. A reachable machine, or this one, has no line.
+ */
+export function linkLine(ferret: Pick<ListedFerret, 'link'>, now: number, timeZone?: string): string | undefined {
+  const { link } = ferret;
+  if (link?.show !== 'unreachable') return undefined;
+  const zone = timeZone === undefined ? {} : { timeZone };
+  const since = Date.parse(link.since);
+  const day = (ms: number): string => new Intl.DateTimeFormat('en-CA', { ...zone, dateStyle: 'short' }).format(ms);
+  const time = new Intl.DateTimeFormat('en-US', { ...zone, hour: 'numeric', minute: '2-digit' }).format(since);
+  const date = new Intl.DateTimeFormat('en-US', { ...zone, month: 'short', day: 'numeric' }).format(since);
+  const when = day(since) === day(now) ? time : `${date}, ${time}`;
+  const waiting = link.held === 0 ? '' : ` · ${link.held} ${link.held === 1 ? 'send waits' : 'sends wait'}`;
+  return `Unreachable since ${when}${waiting}`;
+}

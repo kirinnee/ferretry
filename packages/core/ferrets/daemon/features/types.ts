@@ -61,6 +61,8 @@ export interface LateBindings {
   hostRevoked?: (host: string) => Promise<void>;
   /** The link chip over the fleet list and view (the remote-machines feature). */
   linkMarks?: OutdatedMark;
+  /** The same chip answered at once, for the rows Device Sync sends (the remote-machines feature). */
+  linkMark?: (summary: FerretSummary) => FerretSummary;
   /** The managed worktrees (the worktrees feature). */
   worktrees?: BuiltWorktrees;
   /** The moves and forks (the moves feature). */

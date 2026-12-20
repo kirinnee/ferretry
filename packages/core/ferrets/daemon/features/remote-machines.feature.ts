@@ -55,7 +55,9 @@ function register(f: FerretsContext): FeatureContribution | undefined {
   });
   service.bindRemote(remote);
   late.hostRevoked = remote.revoked;
-  late.linkMarks = linkMark({ chip: summary => remote.chip(summary.id) });
+  const linkMarks = linkMark({ chip: summary => remote.chip(summary.id) });
+  late.linkMarks = linkMarks;
+  late.linkMark = linkMarks.mark;
   // The records name the machines: look once they are loaded. A host is registered by the kernel the first time it links and its
   // peer and listeners then live as long as the daemon, so each is subscribed to once; only a machine that never linked since
   // boot is looked for (every second), and with none left there is no timer. Records that do not load name no machine: that is

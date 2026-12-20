@@ -5,11 +5,12 @@
  */
 import { describe, expect, test } from 'bun:test';
 import { ferretSyncSources } from '../../../../daemon/modules/sync-source.ts';
+import type { FerretSummary } from '../../../../contract/index.ts';
 import { ferretSummary } from '../../../../contract/testing/index.ts';
 
 const PIN = '2026-12-01T09:00:00.000Z';
 
-function rig() {
+function rig(linkMark: (summary: FerretSummary) => FerretSummary = summary => summary) {
   const timers: (() => void)[] = [];
   const delays: number[] = [];
   const alpha = ferretSummary({ id: 'alpha' });
@@ -28,6 +29,7 @@ function rig() {
       },
     },
     pinnedAt: () => new Promise((resolve, reject) => loads.push({ resolve, reject })),
+    linkMark,
     warn: message => warnings.push(message),
   });
   const rows = (): Record<string, { pinnedAt?: string }> =>
@@ -149,5 +151,20 @@ describe('pins in the synced objects', () => {
     loads[2]?.resolve(new Map([['alpha', PIN]]));
     for (let turn = 0; turn < 5; turn += 1) await Promise.resolve();
     expect(ready).toBe(true);
+  });
+});
+
+describe('the link chip in the synced objects', () => {
+  const chip = { show: 'unreachable' as const, since: '2026-12-20T09:00:00.000Z', held: 2 };
+  test('a ferret on a machine that cannot be reached carries its chip in its row and its status, and the others are as they were', async () => {
+    const { rows, status, loads } = rig(summary =>
+      summary.id === 'beta' ? ({ ...summary, link: chip } as FerretSummary) : summary,
+    );
+    loads[0]?.resolve(new Map());
+    await Promise.resolve();
+    expect((rows().beta as { link?: unknown }).link).toEqual(chip);
+    expect((status('beta') as { link?: unknown }).link).toEqual(chip);
+    expect(rows().alpha).not.toHaveProperty('link');
+    expect(status('alpha')).not.toHaveProperty('link');
   });
 });
