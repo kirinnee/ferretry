@@ -15,7 +15,6 @@ function world() {
     purgeFails = false;
   let rows: readonly Candidate[] = [row()];
   let read = async (): Promise<readonly Candidate[]> => rows;
-  let held = async (_id: string) => false;
   let kept = new Set<string>();
   const actions: string[] = [],
     records: { folder: string; trashed: boolean; reason: string }[] = [];
@@ -37,7 +36,6 @@ function world() {
       },
     },
     kept: async () => kept,
-    held: async id => await held(id),
     record: (folder, result) => records.push({ folder, ...result }),
   };
   return {
@@ -67,9 +65,7 @@ function world() {
     read: (v: typeof read) => {
       read = v;
     },
-    held: (v: typeof held) => {
-      held = v;
-    },
+
     keep: (v: Set<string>) => {
       kept = v;
     },
@@ -123,39 +119,32 @@ test('an owner kept during the last Core read stays', async () => {
   await w.guard.look();
   expect(w.actions).toEqual([]);
 });
-test('a hold at either boundary keeps that candidate and continues with later owners', async () => {
+test.each(['initial-read', 'fresh-read', 'last-kept'] as const)('shutdown at %s starts nothing', async when => {
   const w = world();
-  w.rows([row(), row(1), row(2)]);
-  const looked = new Map<string, number>();
-  w.held(async id => {
-    const n = (looked.get(id) ?? 0) + 1;
-    looked.set(id, n);
-    return id === row().owner || (id === row(1).owner && n === 2);
-  });
-  await w.guard.look();
-  expect(w.actions).toEqual([row(2).path]);
-});
-test.each(['first-hold', 'last-read', 'last-hold'] as const)('shutdown at %s starts nothing', async when => {
-  const w = world();
-  let holds = 0,
-    reads = 0;
-  w.held(async () => {
-    if ((when === 'first-hold' && ++holds === 1) || (when === 'last-hold' && ++holds === 2)) w.stop();
-    return false;
-  });
+  let reads = 0,
+    keeps = 0;
   w.read(async () => {
-    if (++reads === 2 && when === 'last-read') w.stop();
+    reads++;
+    if ((when === 'initial-read' && reads === 1) || (when === 'fresh-read' && reads === 2)) w.stop();
     return [row()];
   });
-  await w.guard.look(w.stopped);
+  const guard = new WardenDiskGuard({
+    ...w.deps,
+    kept: async () => {
+      if (++keeps === 2 && when === 'last-kept') w.stop();
+      return new Set();
+    },
+  });
+  await guard.look(w.stopped);
   expect(w.actions).toEqual([]);
 });
 test('a candidate read or action failure is recorded and cannot block later candidates', async () => {
   const w = world();
   w.rows([row(), row(1), row(2)]);
-  w.held(async id => {
-    if (id === row().owner) throw new Error('unknown screen');
-    return false;
+  let reads = 0;
+  w.read(async () => {
+    if (++reads === 2) throw new Error('candidate unreadable');
+    return [row(), row(1), row(2)];
   });
   w.act(async path => {
     if (path === row(1).path) throw new Error('unreadable folder');
@@ -225,4 +214,16 @@ test('a stopped look after the first candidate leaves later candidates alone', a
   });
   await w.guard.look(w.stopped);
   expect(w.actions).toEqual([row().path]);
+});
+
+test('an unreadable blessing list starts nothing', async () => {
+  const w = world();
+  const guard = new WardenDiskGuard({
+    ...w.deps,
+    kept: async () => {
+      throw new Error('unreadable blessings');
+    },
+  });
+  await expect(guard.look()).rejects.toThrow('unreadable blessings');
+  expect(w.actions).toEqual([]);
 });

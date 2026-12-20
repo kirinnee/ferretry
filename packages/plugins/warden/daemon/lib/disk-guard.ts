@@ -6,7 +6,6 @@ interface DiskGuardNeeds {
   readonly ferrets: Pick<FerretsApi, 'worktreeTrashCandidates' | 'purgeTrashed'>;
   readonly tidy: () => Pick<TidyApi, 'trashMergedWorktree'> | undefined;
   readonly kept: () => Promise<ReadonlySet<string>>;
-  readonly held: (id: string) => Promise<boolean>;
   readonly record: (folder: string, result: { readonly trashed: boolean; readonly reason: string }) => void;
 }
 
@@ -37,13 +36,11 @@ export class WardenDiskGuard {
         if (stopped()) return;
         this.after = candidate.path;
         try {
-          if (await this.needs.held(candidate.owner)) continue;
           if (stopped()) return;
           const safe = (await read()).some(
             row => row.path === candidate.path && row.owner === candidate.owner && row.endedAt === candidate.endedAt,
           );
           if (!safe || (await this.needs.kept()).has(candidate.owner) || stopped()) continue;
-          if ((await this.needs.held(candidate.owner)) || stopped()) continue;
           this.needs.record(candidate.path, await tidy.trashMergedWorktree(candidate.path));
         } catch {
           this.needs.record(candidate.path, {

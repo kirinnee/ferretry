@@ -4,7 +4,7 @@ import type { WardenFeature } from './types.ts';
 
 export default {
   id: 'disk-guard',
-  register: ({ kernel, ferrets, host, currentConfig, late, ladderHeld, boundedHold }) => {
+  register: ({ kernel, ferrets, host, currentConfig, late }) => {
     const guard = new WardenDiskGuard({
       ferrets,
       tidy: () => host.tidy?.(),
@@ -13,7 +13,6 @@ export default {
         return config.enabled && config.mayActAlone.closeLeftovers;
       },
       kept: async () => new Set((await late.service.status()).blessings.map(blessing => blessing.sessionId)),
-      held: async id => (await boundedHold(ladderHeld(id))) !== undefined,
       record: (folder, result) => kernel.log.info('warden.work_folder', { folder, ...result }),
     });
     return {

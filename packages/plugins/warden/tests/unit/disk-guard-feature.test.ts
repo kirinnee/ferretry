@@ -11,7 +11,8 @@ test('the feature wires one hourly cleanup, current owner holds and a cancellabl
   let stops = 0;
   let trashes = 0;
   let warns = 0;
-  let held = false;
+  let screenReads = 0;
+  let kept = false;
   const records: unknown[] = [];
   const now = Date.parse('2026-12-20T12:00:00.000Z');
   const context = {
@@ -50,11 +51,11 @@ test('the feature wires one hourly cleanup, current owner holds and a cancellabl
     },
     nowMs: () => now,
     currentConfig: async () => ({ enabled: true, mayActAlone: { closeLeftovers: true } }),
-    late: { service: { status: async () => ({ blessings: [] }) } },
+    late: { service: { status: async () => ({ blessings: kept ? [{ sessionId: 'ended' }] : [] }) } },
     boundedHold: async (value: Promise<string | undefined>) => await value,
     ladderHeld: async () => {
-      if (held) throw new Error('unreadable');
-      return undefined;
+      screenReads++;
+      throw new Error('screen holds must not be read for ended work folders');
     },
   } as unknown as WardenContext;
   const contribution = feature.register(context);
@@ -65,11 +66,12 @@ test('the feature wires one hourly cleanup, current owner holds and a cancellabl
   await flush();
   expect(trashes).toBe(1);
   expect(records).toEqual([{ folder: '/work/tree', trashed: true, reason: 'merged' }]);
-  held = true;
+  kept = true;
   tick!();
   await flush();
   expect(warns).toBe(0);
   expect(trashes).toBe(1);
+  expect(screenReads).toBe(0);
   armed.stopTick!();
   expect(stops).toBe(1);
 });
