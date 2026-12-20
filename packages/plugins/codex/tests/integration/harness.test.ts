@@ -742,11 +742,13 @@ describe('the Codex harness: the channel a launch runs on', () => {
       it(`a ${channel} ${name} keeps file-only hook commands out of argv and combines only session hooks`, async () => {
         const own = { hooks: [{ type: 'command', command: 'printf owner' }] };
         const canary = 'printf file-only-command-never-in-argv';
+        const fileOnly = { hooks: [{ type: 'command', command: canary }] };
         const items = new Map([
           [
             'owner',
             {
-              settings: { hooks: { Stop: [{ hooks: [{ type: 'command', command: canary }] }], SessionStart: [own] } },
+              // On an event the session flag does not name too: there nothing of the flag's could mask a copy of the file's
+              settings: { hooks: { Stop: [fileOnly], SessionStart: [fileOnly] } },
               flags: ['-c', 'hooks.Stop=[{hooks=[{type="command",command="printf owner"}]}]'],
             },
           ],
