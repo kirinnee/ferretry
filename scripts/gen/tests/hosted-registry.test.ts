@@ -4,8 +4,10 @@
  * in start order, and a workspace with neither lists nothing.
  */
 import { afterAll, describe, expect, test } from 'bun:test';
+import { join } from 'node:path';
 import { type Fixture, fixture, skeletonHalf } from './fixture.ts';
-import { buildModel, hostedRegistry } from '../registries.ts';
+import { buildModel, GENERATED } from '../registries.ts';
+import { hostedRegistry } from '../lib/hosted-registry.ts';
 
 const made: Fixture[] = [];
 afterAll(() => {
@@ -30,18 +32,18 @@ describe('hosted registry', () => {
   test('two packages that name one program word are refused, naming both', async () => {
     const f = ws({ 'tail/hosted.ts': program }, { 'tail/hosted.ts': program });
     const model = await buildModel(f.root, false);
-    expect(() => hostedRegistry(model)).toThrow(/"tails".*alpha.*beta|"tails".*beta.*alpha/su);
+    expect(() => render(model)).toThrow(/"tails".*alpha.*beta|"tails".*beta.*alpha/su);
   });
 
   test('different words are each listed', async () => {
     const f = ws({ 'tail/hosted.ts': program }, { 'tail/hosted.ts': program.replace('tails', 'work') });
-    const text = hostedRegistry(await buildModel(f.root, false));
+    const text = render(await buildModel(f.root, false));
     expect(text.match(/hosted\.ts'/g)).toHaveLength(2);
   });
 
   test('lists a hosted program and a tail half by the file that holds them, and nothing else in the folder', async () => {
     const f = ws({ 'tail/hosted.ts': program, 'tail/index.ts': half, 'tail/lib/other.ts': 'export {};\n' }, {});
-    const text = hostedRegistry(await buildModel(f.root, false));
+    const text = render(await buildModel(f.root, false));
     const imports = [...text.matchAll(/^import (?:\* as )?(\w+) from '([^']+)'/gm)].map(match => [match[1], match[2]]);
     expect(imports.map(([, from]) => from?.replace(/^(\.\.\/)+/, ''))).toEqual([
       'plugins/alpha/tail/hosted.ts',
@@ -53,15 +55,24 @@ describe('hosted registry', () => {
 
   test('a workspace with no tail folder lists nothing but still says so', async () => {
     const f = ws({}, {});
-    const text = hostedRegistry(await buildModel(f.root, false));
+    const text = render(await buildModel(f.root, false));
     expect(text).not.toMatch(/^import (?:\* as )?\w+ from/m);
     expect(text).toContain('hostedPrograms');
   });
 
   test('a package that owns only a program, and another with only a half, are each listed once', async () => {
     const f = ws({ 'tail/hosted.ts': program }, { 'tail/index.ts': half });
-    const text = hostedRegistry(await buildModel(f.root, false));
+    const text = render(await buildModel(f.root, false));
     expect(text.match(/hosted\.ts'/g)).toHaveLength(1);
     expect(text.match(/index\.ts'/g)).toHaveLength(1);
   });
 });
+
+function render(model: Awaited<ReturnType<typeof buildModel>>): string {
+  return hostedRegistry(
+    model.ws,
+    model.graph.order ?? model.graph.ids,
+    join(model.ws.root, GENERATED.hosted),
+    '// h\n',
+  );
+}
