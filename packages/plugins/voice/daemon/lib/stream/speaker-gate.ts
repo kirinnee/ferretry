@@ -18,6 +18,7 @@ import {
 import { type Claim, DroppedTurns, type DroppedWindow } from '../speaker/dropped.ts';
 import { HeldShort, SHORT_HOLD } from '../speaker/held-short.ts';
 import { SpeakerLock } from '../speaker/lock.ts';
+import { thrownVoice } from '../speaker/thrown-voice.ts';
 import { callerEndMs, disowned, readTurn, type ScoredWindow, type TurnReading } from '../speaker/reading.ts';
 import { type StopSpan, stopCount, stopSpansOf, tiedToCaller } from '../speaker/stop-spans.ts';
 import { callerStretch, TurnAudio } from '../speaker/stretch.ts';
@@ -27,6 +28,7 @@ import { EmbedLane } from '../speaker/embed-lane.ts';
 import { WindowEmbedder, type EmbeddedWindow } from '../speaker/window-embedder.ts';
 import { LEAD_IN, SECOND } from './samples.ts';
 import { StopSeen } from './stop-seen.ts';
+import { TapCut } from './tap-cut.ts';
 import { bareStopFields, stopInOtherTurn, stopIsCallers } from './stop-verdict.ts';
 
 /**
@@ -83,6 +85,8 @@ export class SpeakerGate {
   /** The last `limit` pulled the end of the speech back: another voice is why the turn is ending. */
   private pulledBack = false;
   private windows: ScoredWindow[] = [];
+  /** "It's me" ends the open turn where the tap landed. */
+  private readonly tap = new TapCut();
   /** The open turn's embedded windows: what "That was me" teaches the voiceprint, if the lock drops the turn. */
   private embeds: DroppedWindow[] = [];
   /** The last few turns the lock dropped, for "That was me": in memory only, gone with the stream. */
@@ -174,6 +178,7 @@ export class SpeakerGate {
     this.continues = this.cutAt !== undefined && now - this.cutAt <= CONTINUES_MS && speechStart <= CONTIGUOUS;
     this.cutAt = undefined;
     this.pulledBack = false;
+    this.tap.clear();
     this.verdict = undefined;
     this.opened += 1;
     this.turn = turn;
@@ -250,6 +255,8 @@ export class SpeakerGate {
    */
   limit(end: number, turnStart: number): number {
     this.pulledBack = false;
+    const tapped = this.tap.limit(end); // the tap ends the turn, over the reply or not: what follows is a new turn
+    if (tapped < end) return tapped;
     if (this.current === undefined || this.overReply || this.lock?.judging !== true) return end;
     const caller = callerEndMs(this.windows);
     if (caller === undefined) return end;
@@ -386,7 +393,7 @@ export class SpeakerGate {
     const best = this.windows.reduce((top, window) => Math.max(top, window.score), -1);
     const seconds = Math.max(0, this.audioMs / 1000 - MARGIN_SECONDS);
     const wasLocked = lock.state === 'locked';
-    const thrownVoice = this.thrownVoice();
+    const thrown = thrownVoice(this.lock, this.embeds, this.windows);
     // A held short turn counts with this one when this one scores as the caller's too; a bare stop is judged alone.
     const stop = isStopWordOnly(words);
     const carried = this.short.evidence;
@@ -426,7 +433,7 @@ export class SpeakerGate {
     // while learning again (`thrownVoice`). With no thrown print (first learning) no verdict is the caller's.
     let code = judgement.code;
     if (stop) {
-      const callers = wasLocked ? stopIsCallers(judgement.verdict, best) : !thrownVoice;
+      const callers = wasLocked ? stopIsCallers(judgement.verdict, best) : !thrown;
       if (callers && code === SPEAKER_DROP_CODES.unsure) code = undefined;
       else if (!callers && code === undefined) code = SPEAKER_DROP_CODES.unsure;
       this.logStop(judgement.verdict, best, code === undefined);
@@ -501,7 +508,7 @@ export class SpeakerGate {
 
   /** Whether a bare stop dropped over the reply is the caller's (the machine then owes the ferret that stop). Read without judging; no lock running, or not yet locked: the caller's. */
   callersStop(spot?: { readonly startMs: number; readonly endMs: number } | null): boolean {
-    if (this.mode === 'active' && this.lock?.relearning === true && this.thrownVoice()) {
+    if (this.mode === 'active' && this.lock?.relearning === true && thrownVoice(this.lock, this.embeds, this.windows)) {
       this.logStop('relearn', -1, false);
       return false;
     }
@@ -513,21 +520,12 @@ export class SpeakerGate {
     return callers;
   }
 
-  /** Learning again with a print thrown away: every window of the open turn is the thrown voice, so a bare stop in it is not vouched for (no windows: it is). */
-  private thrownVoice(): boolean {
-    const lock = this.lock;
-    if (lock === undefined || !lock.relearning || this.embeds.length === 0) return false;
-    return this.embeds.every(
-      (window, at) => this.windows[at]?.label === 'other' && lock.matchesThrown(window.embedding),
-    );
-  }
-
   private logStop(verdict: string, best: number, sent: boolean): void {
     this.parts.log.info('voice.stream.bare_stop', bareStopFields(this.parts.streamId, this.turn, verdict, best, sent));
   }
 
   /** The person's answer to the open question (a stale id changes nothing). */
-  answer(frame: SpeakerFrame): boolean {
+  answer(frame: SpeakerFrame, buffer: { readonly length: number }): boolean {
     if (this.mode !== 'active' || this.lock === undefined) return false;
     const applied = this.lock.answer(frame.ask, frame.answer, this.parts.clock.nowMs());
     this.parts.log.info('voice.stream.speaker', { stream: this.parts.streamId, answer: frame.answer, applied });
@@ -535,6 +533,7 @@ export class SpeakerGate {
     const relearn = applied && frame.answer === 'me';
     if (relearn) {
       this.short.clear(); // a short turn held against the print just thrown away joins nothing said after
+      this.tap.mark(this.current !== undefined, buffer.length); // the audio that has arrived is before the tap
       this.windows = disowned(this.windows); // the open turn's windows were labelled by that print: it is judged again by what follows the tap
       if (this.verdict?.turn === this.turn) this.verdict = { turn: this.turn, verdict: 'other' };
     }
