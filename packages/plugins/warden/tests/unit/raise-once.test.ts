@@ -2,9 +2,10 @@ import { describe, it } from 'bun:test';
 import should from 'should';
 import { AsksWardenAgenda, NoticeEntries } from '../../daemon/asks.ts';
 import { findAll } from '../../daemon/ask-reads.ts';
+import type { MachineRaise } from '../../daemon/lib/machine-notices.ts';
 import { wardenAsks } from '../support/asks.ts';
 
-const words = {
+const words: MachineRaise = {
   title: 'Warden on Dec 19',
   subject: 'Dec 19: Warden nudged 1.',
   why: 'w',
