@@ -1,7 +1,7 @@
 /** Preview first; the owner route's carrier asks the fresh passkey only when Make is pressed. */
 import { useEffect, useId, useRef, useState } from 'react';
 import { Fingerprint } from 'lucide-react';
-import { Button, Loading, SelectBox } from '@ferretry/app/ui';
+import { Button, Loading, SelectBox, readPress } from '@ferretry/app/ui';
 import type {
   CreatedRegistryLink,
   RegistryLinkPreview,
@@ -61,6 +61,7 @@ export function DownloadLinkSheet({
   const [busy, setBusy] = useState(false);
   const [reads, setReads] = useState(0);
   const making = useRef(false);
+  const readPressed = useRef(false);
   const group = useId();
   const expiryId = useId();
   const capId = useId();
@@ -69,11 +70,13 @@ export function DownloadLinkSheet({
   useEffect(() => {
     void reads;
     let live = true;
+    const press = readPress(readPressed.current);
+    readPressed.current = false;
     setRead({ kind: 'loading' });
     void (async () => {
       try {
         const client = await createClient(connection);
-        const store = await readLinkStore(client);
+        const store = await readLinkStore(client, press);
         if (!store.available) {
           if (live) setRead({ kind: 'failed', sentence: 'The link store is unavailable. Try again later.' });
           return;
@@ -115,6 +118,7 @@ export function DownloadLinkSheet({
     }
   };
   const again = (): void => {
+    readPressed.current = true;
     setFailure(null);
     setMade(null);
     setReads(n => n + 1);

@@ -13,6 +13,7 @@ import {
   type RegistryLinkPreviewRequest,
 } from '../../../contract/wire/index.ts';
 import type { RegistryClient } from './registries-api.ts';
+import type { ReadPress } from '@ferretry/app/ui';
 
 const pathOf = (id: string): string => `${REGISTRY_LINKS_PATH}/${encodeURIComponent(id)}`;
 const json = (body: unknown): RequestInit => ({
@@ -21,8 +22,8 @@ const json = (body: unknown): RequestInit => ({
   body: JSON.stringify(body),
 });
 
-export async function readLinkStore(client: RegistryClient) {
-  return await client.request(`${REGISTRY_LINKS_PATH}/store`, RegistryLinkStoreStatusSchema);
+export async function readLinkStore(client: RegistryClient, press?: ReadPress) {
+  return await client.request(`${REGISTRY_LINKS_PATH}/store`, RegistryLinkStoreStatusSchema, press);
 }
 
 export async function previewDownloadLink(client: RegistryClient, request: RegistryLinkPreviewRequest) {
@@ -42,10 +43,11 @@ export async function makeDownloadLink(client: RegistryClient, request: CreateRe
   );
 }
 
-export async function listDownloadLinks(client: RegistryClient, itemId?: string) {
+export async function listDownloadLinks(client: RegistryClient, itemId?: string, press?: ReadPress) {
   return await client.request(
     itemId === undefined ? REGISTRY_LINKS_PATH : `${REGISTRY_LINKS_PATH}?itemId=${encodeURIComponent(itemId)}`,
     OwnedRegistryLinkListSchema,
+    press,
   );
 }
 

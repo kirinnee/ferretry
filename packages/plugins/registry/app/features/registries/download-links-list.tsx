@@ -1,6 +1,6 @@
 /** The owner's link ledger carries ids and counts, never addresses. Only an explicit Copy asks for one. */
 import { useEffect, useRef, useState } from 'react';
-import { Badge, Button, Loading } from '@ferretry/app/ui';
+import { Badge, Button, Loading, readPress } from '@ferretry/app/ui';
 import type { OwnedRegistryLinkList } from '../../../contract/wire/index.ts';
 import { useDaemonClient } from '../../lib/client-context.tsx';
 import type { DaemonConnection } from '../../lib/machine.ts';
@@ -44,6 +44,7 @@ export function DownloadLinksList({
   const [ending, setEnding] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const lock = useRef(false);
+  const readPressed = useRef(false);
   const [failure, setFailure] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const clock = useClock(
@@ -55,9 +56,11 @@ export function DownloadLinksList({
     void revision;
     void refresh;
     let live = true;
+    const press = readPress(readPressed.current);
+    readPressed.current = false;
     void (async () => {
       try {
-        const list = await listDownloadLinks(await createClient(connection), itemId);
+        const list = await listDownloadLinks(await createClient(connection), itemId, press);
         if (live) setRead({ kind: 'ready', list });
       } catch (error) {
         if (live) setRead({ kind: 'failed', sentence: downloadLinkFailure(error) });
@@ -67,6 +70,11 @@ export function DownloadLinksList({
       live = false;
     };
   }, [connection, createClient, itemId, revision, refresh]);
+
+  const refreshPressed = (): void => {
+    readPressed.current = true;
+    setRefresh(n => n + 1);
+  };
 
   const act = async (id: string, action: 'copy' | 'end'): Promise<void> => {
     if (lock.current) return;
@@ -98,7 +106,7 @@ export function DownloadLinksList({
     <section className="flex min-w-0 flex-col gap-xs" aria-label="Your links" data-download-links="">
       <div className="flex flex-wrap items-center gap-xs">
         <h4 className="m-0 flex-1 text-row font-semibold text-fg">Your links</h4>
-        <Button type="button" size="sm" onClick={() => setRefresh(n => n + 1)} disabled={busy !== null}>
+        <Button type="button" size="sm" onClick={refreshPressed} disabled={busy !== null}>
           Refresh links
         </Button>
       </div>
@@ -106,7 +114,7 @@ export function DownloadLinksList({
       {read.kind === 'loading' ? (
         <Loading kind="page" label="Reading links…" />
       ) : read.kind === 'failed' ? (
-        <FailureLine sentence={read.sentence} again againLabel="Try again" onAgain={() => setRefresh(n => n + 1)} />
+        <FailureLine sentence={read.sentence} again againLabel="Try again" onAgain={refreshPressed} />
       ) : (
         <>
           {read.list.sentence === undefined ? null : (

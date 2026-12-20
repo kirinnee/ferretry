@@ -133,6 +133,10 @@ describe('make a download link', () => {
     await click(q('[data-registry-preview-again]'));
     await settle();
     expect(q('[data-download-make]')).not.toBeNull();
+    expect(fake.calls.filter(call => call.path === '/v1/registry-links/store').map(call => call.quiet)).toEqual([
+      undefined,
+      false,
+    ]);
     await click(q('[data-download-make]'));
     await settle();
     expect(q('[data-download-make]')).toBeNull();

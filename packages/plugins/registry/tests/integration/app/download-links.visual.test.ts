@@ -155,7 +155,9 @@ describe('download-link owner flow', () => {
           await capture(tab, `${width}-${scheme}-end`, '[data-download-end-confirm]');
           await tab.locator('[data-download-end-confirm]').click();
           await tab.waitForFunction(() =>
-            document.querySelector('[data-download-links]')?.textContent?.includes('ended'),
+            [...document.querySelectorAll('[data-download-link-row] .kt-badge')].some(
+              badge => badge.textContent?.trim() === 'Ended',
+            ),
           );
         } finally {
           await context.close();

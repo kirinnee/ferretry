@@ -112,6 +112,7 @@ describe('Your links', () => {
     await click(byText(document, 'button', 'Refresh links'));
     await settle();
     expect(fake.calls).toHaveLength(3);
+    expect(fake.calls.map(call => call.quiet)).toEqual([undefined, false, false]);
     await view.unmount();
   });
   it('a denied End keeps the row and offers a safe retry without echoing a transport error', async () => {
