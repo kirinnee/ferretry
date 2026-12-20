@@ -395,6 +395,86 @@ trust_level = "trusted"
         }),
       ).toMatchObject({ ok: true });
       await until('recovery gate active', () => prompts.some(prompt => prompt.includes('RECOVERY_GATE_P7_SYNTHETIC')));
+      // Measure the pinned server's hard queue cap, independently of the production constant.
+      const measuredQueueCap = 100;
+      const queueSnapshot = z.object({
+        data: z.array(z.object({ id: z.string() })),
+        nextCursor: z.string().nullable(),
+      });
+      const listQueue = async (params: { limit?: number; cursor?: string } = {}) => {
+        const actual = await link!.request('thread/queue/list', { threadId, ...params });
+        if (!actual.ok) throw new Error('queue measurement could not list');
+        return queueSnapshot.parse(actual.result);
+      };
+      const addProbe = async (text: string) => {
+        const actual = await link!.request('thread/queue/add', {
+          threadId,
+          input: [{ type: 'text', text, text_elements: [] }],
+          clientUserMessageId: crypto.randomUUID(),
+        });
+        if (!actual.ok) throw new Error('queue measurement could not add');
+        const queued = parseQueueAddReply(actual.result);
+        if (queued.type !== 'queued') throw new Error('queue measurement has no submission id');
+        return queued.submissionId;
+      };
+      const deleteProbe = async (id: string) => {
+        expect(await link!.request('thread/queue/delete', { threadId, queuedSubmissionId: id })).toEqual({
+          ok: true,
+          result: { deleted: true },
+        });
+      };
+      const capIds: string[] = [];
+      for (let n = 0; n < measuredQueueCap; n++) capIds.push(await addProbe(`CAP_${n}_P7_SYNTHETIC`));
+      const fullQueue = await listQueue({ limit: measuredQueueCap });
+      expect(fullQueue.data.map(item => item.id)).toEqual(capIds);
+      expect(fullQueue.nextCursor).toBeNull();
+      const overflow = await link.request('thread/queue/add', {
+        threadId,
+        input: [{ type: 'text', text: 'OVERFLOW_P7_SYNTHETIC', text_elements: [] }],
+        clientUserMessageId: crypto.randomUUID(),
+      });
+      expect(overflow).toMatchObject({ ok: false, reason: 'refused' });
+      expect((await listQueue({ limit: measuredQueueCap })).data).toHaveLength(measuredQueueCap);
+      // Real offset-race reproduction: 25 predecessors, target at 26, delete one after page one.
+      for (const id of capIds.slice(0, 75)) await deleteProbe(id);
+      const offsetTarget = await addProbe('OFFSET_PROBE_P7_SYNTHETIC');
+      const firstPage = await listQueue({ limit: 25 });
+      expect(firstPage.data).toHaveLength(25);
+      expect(firstPage.nextCursor).toBe('25');
+      await deleteProbe(capIds[75]!);
+      expect(await listQueue({ limit: 25, cursor: firstPage.nextCursor! })).toEqual({ data: [], nextCursor: null });
+      const shiftedQueue = await listQueue({ limit: measuredQueueCap });
+      expect(shiftedQueue.data.at(-1)?.id).toBe(offsetTarget);
+      for (const item of shiftedQueue.data) await deleteProbe(item.id);
+
+      // The same race around sendProtocol must use one complete read and retain the item, never typed fallback.
+      const predecessors: string[] = [];
+      for (let n = 0; n < 25; n++) predecessors.push(await addProbe(`BEFORE_${n}_P7_SYNTHETIC`));
+      const reconciliationReads: unknown[] = [];
+      const offsetRace: CodexLink<CodexEvent> = {
+        ...lostStart,
+        request: async (method, params, options) => {
+          if (method === 'thread/queue/start') return { ok: false, reason: 'timeout', method };
+          expect(method).not.toBe('thread/queue/delete');
+          const actual = await link!.request(method, params, options);
+          if (method === 'thread/queue/list') {
+            reconciliationReads.push(params);
+            if (actual.ok && queueSnapshot.parse(actual.result).nextCursor !== null)
+              await deleteProbe(predecessors[0]!);
+          }
+          return actual;
+        },
+      };
+      const recoveredOffsetRace = await sendProtocol(
+        { ...thread, link: offsetRace },
+        { text: 'OFFSET_RACE_P7_SYNTHETIC' },
+      );
+      expect(recoveredOffsetRace.kind).toBe('queued');
+      if (recoveredOffsetRace.kind !== 'queued') throw new Error('offset race allowed a duplicate fallback');
+      expect(reconciliationReads).toEqual([{ threadId, limit: measuredQueueCap }]);
+      expect((await listQueue({ limit: measuredQueueCap })).data.at(-1)?.id).toBe(recoveredOffsetRace.submissionId);
+      for (const id of predecessors) await deleteProbe(id);
+
       const recovering: CodexLink<CodexEvent> = {
         ...lostStart,
         request: async (method, params, options) => {
@@ -413,7 +493,10 @@ trust_level = "trusted"
       expect(recoveredDelete).toEqual({ kind: 'unavailable', reason: 'queue-not-started' });
       expect(await link.request('thread/queue/list', { threadId })).toEqual({
         ok: true,
-        result: { data: [], nextCursor: null },
+        result: {
+          data: expect.arrayContaining([expect.objectContaining({ id: recoveredOffsetRace.submissionId })]),
+          nextCursor: null,
+        },
       });
       // The harness permits exactly one typed fallback only after that proof of absence.
       tmux('set-buffer', '-b', 'p7-fallback', 'LOST_DELETE_P7_SYNTHETIC');
@@ -462,6 +545,7 @@ trust_level = "trusted"
         () =>
           prompts.some(prompt => prompt.includes('LOST_DELETE_P7_SYNTHETIC')) &&
           prompts.some(prompt => prompt.includes('READ_FAILURE_P7_SYNTHETIC')) &&
+          prompts.some(prompt => prompt.includes('OFFSET_RACE_P7_SYNTHETIC')) &&
           threadView(view, threadId)?.status === 'idle',
       );
       // A later provider request may repeat earlier user input as context. Count delivered user items, not HTTP
@@ -486,7 +570,7 @@ trust_level = "trusted"
         })
         .parse(delivered.result);
       const userItems = history.thread.turns.flatMap(turn => turn.items).filter(item => item.type === 'userMessage');
-      for (const marker of ['LOST_DELETE_P7_SYNTHETIC', 'READ_FAILURE_P7_SYNTHETIC'])
+      for (const marker of ['LOST_DELETE_P7_SYNTHETIC', 'READ_FAILURE_P7_SYNTHETIC', 'OFFSET_RACE_P7_SYNTHETIC'])
         expect(
           userItems.filter(item => item.content?.some(part => part.type === 'text' && part.text === marker)),
         ).toHaveLength(1);
@@ -509,6 +593,11 @@ trust_level = "trusted"
           idle,
           recoveredStart,
           recoveredDelete,
+          measuredQueueCap,
+          overflowRefused: !overflow.ok,
+          offsetRaceReproduced: firstPage.nextCursor === '25',
+          recoveredOffsetRace,
+          reconciliationReads,
           preQueueModelRequests,
           modelRequests: prompts.length,
           turnStarts: events.filter(event => event.type === 'turn-started').length,

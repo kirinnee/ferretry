@@ -6,8 +6,6 @@ import {
   SignInRuleListSchema,
   type SignInRuleStaged,
   SignInRuleStagedSchema,
-  type SignInRuleSuggestionView,
-  SignInRuleSuggestionViewSchema,
   type SignInRuleView,
   SignInRuleViewSchema,
   signInRuleWords,
@@ -16,7 +14,6 @@ import {
 export const RULE_ID = `sr_${'a'.repeat(24)}`;
 const RULE_ID_2 = `sr_${'b'.repeat(24)}`;
 export const STAGE_ID = `srs_${'c'.repeat(24)}` as const;
-const SUGGESTION_ID = 'srg_dddddddddddddddd';
 export const SITE_SIGN_IN = 'si_0000000000000001';
 const SUDO_SIGN_IN = 'si_0000000000000003';
 const CREATED = '2026-10-30T09:00:00.000Z';
@@ -30,6 +27,32 @@ export const sudoPlace: Place = { kind: 'terminal', tool: 'sudo', host: 'kirin-b
 const usage = { count: 0 };
 const device = { deviceId: 'fy_device_id_AAAAAAAAAAAAAAAAAAAAAA', device: 'Kirin’s phone' };
 
+/**
+ * The usual hand-made rule of the UI's tests: sudo on a box (the password only, root). Since W1-12b only sudo, su and
+ * doas have a rule made by hand; `pageRule` below is what the account switch's record looks like, for the cases that
+ * show it read-only. Its `signIn` is {@link SITE_SIGN_IN}: the fake daemon never checks an id against a place.
+ */
+export const handRule = (extra: Partial<SignInRuleView> = {}): SignInRuleView =>
+  SignInRuleViewSchema.parse({
+    id: RULE_ID,
+    revision: 1,
+    signIn: SITE_SIGN_IN,
+    account: { id: 'SUDO_BOX', label: 'kirin' },
+    username: 'kirin',
+    place: sudoPlace,
+    fields: ['password'],
+    totp: false,
+    scope: { kind: 'any' },
+    createdAt: CREATED,
+    expiresAt: EXPIRES,
+    status: 'active',
+    usage,
+    flags: ['root'],
+    approvedWith: device,
+    ...extra,
+  });
+
+/** An account switch's record: a website sign-in's rule, which the app only shows (the switch owns it). */
 export const pageRule = (extra: Partial<SignInRuleView> = {}): SignInRuleView =>
   SignInRuleViewSchema.parse({
     id: RULE_ID,
@@ -92,7 +115,7 @@ export const terminalRule = (extra: Partial<SignInRuleView> = {}): SignInRuleVie
   });
 
 export const suspendedRule = (): SignInRuleView =>
-  pageRule({ status: 'suspended', suspended: { at: '2026-10-31T09:00:00.000Z', because: 'place-changed' } });
+  handRule({ status: 'suspended', suspended: { at: '2026-10-31T09:00:00.000Z', because: 'place-changed' } });
 
 /** What the daemon resolves for a stage's words that the stage itself does not carry: the username and the pinned 2FA key. */
 export interface StageWordFacts {
@@ -152,16 +175,3 @@ export const machineStage = (
 
 export const ruleList = (extra: Partial<SignInRuleList> = {}): SignInRuleList =>
   SignInRuleListSchema.parse({ health: 'ok', rules: [], stages: [], ...extra });
-
-export const suggestion = (extra: Partial<SignInRuleSuggestionView> = {}): SignInRuleSuggestionView =>
-  SignInRuleSuggestionViewSchema.parse({
-    id: SUGGESTION_ID,
-    signIn: SITE_SIGN_IN,
-    surface: 'page',
-    host: 'github.com',
-    why: 'I sign in here on every task.',
-    agenda: 'A12',
-    raisedAt: '2026-11-01T09:50:00.000Z',
-    expiresAt: '2026-11-02T09:50:00.000Z',
-    ...extra,
-  });

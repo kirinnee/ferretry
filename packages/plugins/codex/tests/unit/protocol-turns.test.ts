@@ -178,12 +178,12 @@ describe('Codex protocol turns', () => {
       reason: 'queue-not-started',
     });
     expect(w.calls.slice(3)).toEqual([
-      { method: 'thread/queue/list', params: { threadId: 'thread-main' } },
+      { method: 'thread/queue/list', params: { threadId: 'thread-main', limit: 100 } },
       { method: 'thread/read', params: { threadId: 'thread-main', includeTurns: true } },
     ]);
   });
 
-  test('reconciliation follows queue pages before deciding that a deleted item is absent', async () => {
+  test('a paginated queue cannot prove absence even when the next page is empty', async () => {
     const w = world();
     w.answer({ ok: false, reason: 'refused', method: 'thread/queue/start', message: 'not supported' });
     w.answer({ ok: false, reason: 'timeout', method: 'thread/queue/delete' });
@@ -195,22 +195,27 @@ describe('Codex protocol turns', () => {
     w.answer({ ok: true, result: { thread: { id: 'thread-main', turns: [] } } }, 'thread/read');
     expect(await sendProtocol(w.thread, { text: 'next' })).toEqual({
       kind: 'unavailable',
-      reason: 'queue-not-started',
+      reason: 'unconfirmed',
     });
     expect(w.calls.filter(call => call.method === 'thread/queue/list').map(call => call.params)).toEqual([
-      { threadId: 'thread-main' },
-      { threadId: 'thread-main', cursor: 'page-2' },
+      { threadId: 'thread-main', limit: 100 },
     ]);
+    expect(w.calls.at(-1)?.method).toBe('thread/queue/list');
   });
 
-  for (const page of [1, 2])
-    test(`the exact item on queue page ${page} stays queued even when more pages follow`, async () => {
+  for (const count of [1, 100])
+    test(`the exact item in a complete ${count}-item snapshot stays queued`, async () => {
       const w = world();
       w.answer({ ok: false, reason: 'timeout', method: 'thread/queue/start' });
-      w.sequence(
+      w.answer(
+        {
+          ok: true,
+          result: {
+            data: Array.from({ length: count }, (_, n) => ({ id: n === count - 1 ? 'queued-1' : `other-${n}` })),
+            nextCursor: null,
+          },
+        },
         'thread/queue/list',
-        ...(page === 1 ? [] : [{ ok: true as const, result: { data: [], nextCursor: 'page-2' } }]),
-        { ok: true, result: { data: [{ id: 'queued-1' }], nextCursor: 'page-3' } },
       );
       expect(await sendProtocol(w.thread, { text: 'next' })).toEqual({ kind: 'queued', submissionId: 'queued-1' });
       expect(w.calls.at(-1)?.method).toBe('thread/queue/list');
@@ -227,8 +232,52 @@ describe('Codex protocol turns', () => {
       })),
     );
     expect(await sendProtocol(w.thread, { text: 'next' })).toEqual({ kind: 'unavailable', reason: 'unconfirmed' });
-    expect(w.calls.filter(call => call.method === 'thread/queue/list')).toHaveLength(101);
+    expect(w.calls.filter(call => call.method === 'thread/queue/list')).toHaveLength(1);
     expect(w.calls.some(call => call.method === 'thread/read' || call.method === 'thread/queue/delete')).toBe(false);
+  });
+
+  for (const result of [
+    { data: [{ id: 'queued-1' }], nextCursor: 'more' },
+    { data: Array.from({ length: 101 }, (_, n) => ({ id: `other-${n}` })), nextCursor: null },
+    { data: [...Array.from({ length: 100 }, (_, n) => ({ id: `other-${n}` })), { id: 'queued-1' }], nextCursor: null },
+  ])
+    test(`an incomplete or over-cap snapshot stops reconciliation at one read (${result.data.length}, ${result.nextCursor})`, async () => {
+      const w = world();
+      w.answer({ ok: false, reason: 'timeout', method: 'thread/queue/start' });
+      w.answer({ ok: true, result }, 'thread/queue/list');
+      expect(await sendProtocol(w.thread, { text: 'next' })).toEqual({ kind: 'unavailable', reason: 'unconfirmed' });
+      expect(w.calls.map(call => call.method)).toEqual(['thread/queue/add', 'thread/queue/start', 'thread/queue/list']);
+    });
+
+  test('deleting a predecessor between offset pages cannot hide the target and allow a duplicate', async () => {
+    // Arrange: the reviewer's position-26 race. Page one is stale as soon as a predecessor is deleted.
+    const w = world();
+    w.answer({ ok: false, reason: 'timeout', method: 'thread/queue/start' });
+    const queue = [...Array.from({ length: 25 }, (_, n) => ({ id: `before-${n}` })), { id: 'queued-1' }];
+    const calls: { method: string; params: unknown }[] = [];
+    const thread = {
+      ...w.thread,
+      link: {
+        ...w.thread.link,
+        request: async (method: string, params: unknown) => {
+          calls.push({ method, params });
+          if (method !== 'thread/queue/list') return w.thread.link.request(method, params);
+          const { limit = 25, cursor = '0' } = params as { limit?: number; cursor?: string };
+          const offset = Number(cursor);
+          const data = queue.slice(offset, offset + limit);
+          const nextCursor = offset + limit < queue.length ? String(offset + limit) : null;
+          if (nextCursor !== null) queue.shift();
+          return { ok: true as const, result: { data, nextCursor } };
+        },
+      },
+    };
+    w.answer({ ok: true, result: { thread: { id: 'thread-main', turns: [] } } }, 'thread/read');
+    // Act + Assert: a single snapshot still sees the submission; it is never typed a second time.
+    expect(await sendProtocol(thread, { text: 'next' })).toEqual({ kind: 'queued', submissionId: 'queued-1' });
+    expect(queue.some(item => item.id === 'queued-1')).toBe(true);
+    expect(calls.filter(call => call.method === 'thread/queue/list')).toEqual([
+      { method: 'thread/queue/list', params: { threadId: 'thread-main', limit: 100 } },
+    ]);
   });
 
   for (const operation of ['start', 'delete']) {

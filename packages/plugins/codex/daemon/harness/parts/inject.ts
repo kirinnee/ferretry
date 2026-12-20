@@ -15,6 +15,8 @@ import { CODEX_LAUNCH_SETTINGS } from '../../../contract/index.ts';
 import { stopProtocol } from './stop.ts';
 
 const deletedProof = z.object({ deleted: z.literal(true) });
+/** Codex 0.170.0 rejects queue item 101; the P7 SIT measures the cap and a complete limit=100 snapshot. */
+const MAX_QUEUED_SUBMISSIONS = 100;
 const queueProof = z.object({ data: z.array(z.object({ id: z.string().min(1) })), nextCursor: z.string().nullable() });
 const historyProof = z.object({
   thread: z.object({
@@ -39,25 +41,18 @@ async function resolveSubmission(
   clientUserMessageId: string,
 ): Promise<CodexProtocolSendResult> {
   const uncertain = { kind: 'unavailable', reason: 'unconfirmed' } as const;
-  let cursor: string | undefined;
-  const seen = new Set<string>();
-  for (;;) {
-    const listed = await thread.link.request(
-      'thread/queue/list',
-      { threadId: thread.threadId, ...(cursor === undefined ? {} : { cursor }) },
-      { timeoutMs: INJECT_TIMEOUT },
-    );
-    if (!listed.ok) return uncertain;
-    const queue = queueProof.safeParse(listed.result);
-    if (!queue.success) return uncertain;
-    // Keep a surviving submission for the TUI to drain, even if the start/delete reply was lost. Never re-add it.
-    if (queue.data.data.some(item => item.id === submissionId)) return { kind: 'queued', submissionId };
-    if (queue.data.nextCursor === null) break;
-    // A broken/changing pagination chain cannot prove absence, and must not hold a send forever.
-    if (seen.has(queue.data.nextCursor) || seen.size >= 100) return uncertain;
-    cursor = queue.data.nextCursor;
-    seen.add(cursor);
-  }
+  const listed = await thread.link.request(
+    'thread/queue/list',
+    { threadId: thread.threadId, limit: MAX_QUEUED_SUBMISSIONS },
+    { timeoutMs: INJECT_TIMEOUT },
+  );
+  if (!listed.ok) return uncertain;
+  const queue = queueProof.safeParse(listed.result);
+  // Offsets race with deletions: a target can move into a page already read. Only ONE complete snapshot proves absence.
+  if (!queue.success || queue.data.nextCursor !== null || queue.data.data.length > MAX_QUEUED_SUBMISSIONS)
+    return uncertain;
+  // Keep a surviving submission for the TUI to drain, even if the start/delete reply was lost. Never re-add it.
+  if (queue.data.data.some(item => item.id === submissionId)) return { kind: 'queued', submissionId };
   // Queue first, history second: a TUI draining the item between reads must appear in the later history.
   const read = await thread.link.request(
     'thread/read',
