@@ -60,6 +60,11 @@ export const ToolPreviousSchema = z.strictObject({
 export type ToolPrevious = z.infer<typeof ToolPreviousSchema>;
 
 export const ToolInstallsSchema = z.strictObject({
+  /** Complete immutable package bytes selected by this project's atomic write. */
+  packageRevision: z
+    .string()
+    .regex(/^[0-9a-f]{64}$/u)
+    .optional(),
   /** The install a ferret of this project uses when it names none (`fy tool use`). */
   default: InstallNameSchema.optional(),
   installs: z.record(InstallNameSchema, ToolInstallSchema),

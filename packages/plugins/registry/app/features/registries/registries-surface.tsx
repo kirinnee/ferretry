@@ -653,7 +653,7 @@ function ItemRow({
     >
       <div className="flex min-w-0 flex-wrap items-center gap-x-sm gap-y-xs">
         <span className="min-w-0 flex-1 break-all font-mono text-cell text-fg">{item.name}</span>
-        <span className="text-meta text-muted">{registryItemKindLabel(item.kind)}</span>
+        <span className="text-meta text-faint">{registryItemKindLabel(item.kind)}</span>
         <span className="text-meta text-faint">Version {latestVersion(item)}</span>
       </div>
       <p className="m-0 break-words text-meta text-muted">{item.summary}</p>

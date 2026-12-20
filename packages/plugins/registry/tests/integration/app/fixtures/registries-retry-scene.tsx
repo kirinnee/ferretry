@@ -18,13 +18,31 @@ document.documentElement.dataset.theme = params.get('theme') ?? 'studio-light';
 const seen = window as unknown as { __registryReads: (false | null)[] };
 seen.__registryReads = [];
 
+const items = (['skill', 'mcp', 'tool'] as const).map(
+  (kind, index) =>
+    ownedRegistry(
+      {},
+      {
+        itemId: `itm_${String.fromCharCode(97 + index).repeat(22)}`,
+        kind,
+        name: `${kind}-tools`,
+        sourceState: 'unchanged',
+        source:
+          kind === 'mcp'
+            ? { kind: 'mcp', id: 'test-mcp', name: 'mcp-tools' }
+            : { kind: 'skill', path: `/skills/${kind}-tools/SKILL.md` },
+      },
+    ).items[0]!,
+);
+
 const client = {
   request: async (path: string, _schema: unknown, init?: { quiet?: false }) => {
     if (path === '/v1/registry-links') return { links: [], max: 50 };
     const pressed = init?.quiet === false;
     seen.__registryReads.push(pressed ? false : null);
-    if (!pressed) throw new DaemonCallError(500, 'unreadable', 'This machine did not answer the list of registries.');
-    return { registries: [ownedRegistry()] };
+    if (!pressed && !path.includes('sourceState'))
+      throw new DaemonCallError(500, 'unreadable', 'This machine did not answer the list of registries.');
+    return { registries: [ownedRegistry({ items })] };
   },
 } as unknown as RegistryClient;
 
