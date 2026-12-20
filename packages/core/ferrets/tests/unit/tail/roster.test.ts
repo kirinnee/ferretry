@@ -50,10 +50,14 @@ describe('the roster of tails', () => {
     state.failing.add('oak');
     await roster.refresh();
     expect(roster.list()).toEqual([]);
+    expect(changes()).toBe(3);
     state.failing.clear();
+    await roster.refresh();
+    expect(roster.list()[0]?.file).toBe('/h/b.jsonl');
     state.live = [];
     await roster.refresh();
-    expect(changes()).toBe(4);
+    expect(roster.list()).toEqual([]);
+    expect(changes()).toBe(5);
   });
 
   test('a listener that throws does not stop the others, and one that cancelled is not told', async () => {

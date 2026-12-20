@@ -38,7 +38,8 @@ export type AttemptResult =
 
 /**
  * A send seen by the harness: the only thing that makes an attempt `proven`. `key` is the id the harness carried
- * (Codex turn id, ACP request id, Claude user-message uuid) and `recordId` is the record that shows it.
+ * (Codex turn id, ACP request id, Claude user-message uuid; a Claude channel send is the wrapper's `send_id`) and
+ * `recordId` is the record that shows it.
  */
 export interface SendProof {
   readonly key: string;

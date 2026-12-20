@@ -18,13 +18,21 @@ const ingested = (offset: number): Ingested => ({
 
 /** A runtime that "consumes" whole lines and keeps the position the way the real one does. */
 function fakeRuntime(script: (Result<Ingested, IngestFailure> | 'whole-lines' | 'timeout-after-save')[] = []) {
-  const state = { position: 0, calls: [] as { from: number; length: number; file: string }[] };
+  const state = {
+    position: 0,
+    at: '',
+    calls: [] as { from: number; length: number; file: string }[],
+    gate: undefined as Promise<void> | undefined,
+  };
   const runtime: Pick<TailRuntime<never>, 'ingest' | 'position'> = {
-    position: () => state.position,
+    // Progress is kept per file, as the real runtime keeps it: a file it never read starts at 0.
+    position: file => (file === state.at ? state.position : 0),
     ingest: async (input: TranslatorInput<never>) => {
       if (input.input.source !== 'transcript') throw new Error('transcript only');
       const { bytes, from, file } = input.input;
       state.calls.push({ from, length: bytes.length, file });
+      state.at = file;
+      await state.gate;
       const next = script.shift() ?? 'whole-lines';
       if (next === 'timeout-after-save') {
         // The deadline answered the caller, but the late save still moved the runtime on.
@@ -109,9 +117,58 @@ describe('a tap', () => {
     files.append('/t/a.jsonl', line('a') + line('b') + line('c'));
     tap.poke();
     await tap.settled();
-    files.replace('/t/a.jsonl', line('x'));
+    files.truncate('/t/a.jsonl', line('x'));
     await tap.settled();
     expect(state.calls.at(-1)).toMatchObject({ from: 0, length: line('x').length });
+  });
+
+  test('a path that now names ANOTHER object is read from its start, even when it is longer than the position', async () => {
+    const { files, tap, state } = rig();
+    files.append('/t/a.jsonl', line('a'));
+    tap.poke();
+    await tap.settled();
+    // Replaced by a file that is bigger than the old offset: the old offset says nothing about it.
+    files.replace('/t/a.jsonl', line('x') + line('y') + line('z'));
+    await tap.settled();
+    expect(state.calls.at(-1)).toMatchObject({ from: 0, length: line('x').length * 3 });
+  });
+
+  test('a read in flight when the tap is pointed at another file is thrown away: old bytes never carry the new file name', async () => {
+    const { files, tap, state } = rig();
+    const read = files.read;
+    let release!: () => void;
+    const held = new Promise<void>(resolve => (release = resolve));
+    files.read = async (file, from, max) => {
+      const answer = await read(file, from, max);
+      if (file === '/t/a.jsonl') await held; // the bytes of a are out, but not yet home
+      return answer;
+    };
+    files.append('/t/b.jsonl', line('b1') + line('b2') + line('b3'));
+    files.append('/t/a.jsonl', line('a1') + line('a2')); // the watch starts a pass
+    await new Promise<void>(resolve => setImmediate(resolve));
+    tap.follow('/t/b.jsonl');
+    release();
+    await tap.settled();
+    // a's bytes were never handed over (nobody follows a any more); b was read whole, from its first byte, under its own name.
+    expect(state.calls).toEqual([{ from: 0, length: line('b1').length * 3, file: '/t/b.jsonl' }]);
+  });
+
+  test('an ingest in flight when the tap is pointed at another file does not move the new file off its first byte', async () => {
+    const { files, tap, state } = rig();
+    files.append('/t/a.jsonl', line('a1') + line('a2'));
+    files.append('/t/b.jsonl', line('b1') + line('b2'));
+    let release!: () => void;
+    state.gate = new Promise<void>(resolve => (release = resolve));
+    tap.poke();
+    await new Promise<void>(resolve => setImmediate(resolve)); // a is being ingested
+    state.gate = undefined;
+    tap.follow('/t/b.jsonl');
+    release();
+    await tap.settled();
+    // b's first record is read: the old file's progress (its offset) never decided where b starts.
+    expect(state.calls.filter(call => call.file === '/t/b.jsonl')).toEqual([
+      { from: 0, length: line('b1').length * 2, file: '/t/b.jsonl' },
+    ]);
   });
 
   test('a line longer than the chunk is read again with a larger one, up to a limit, then the tap says stuck', async () => {
@@ -179,6 +236,9 @@ describe('a tap', () => {
     tap.follow('/t/b.jsonl'); // the same file: nothing changes
     await tap.settled();
     expect(state.calls.filter(call => call.file === '/t/b.jsonl')).toHaveLength(1);
+    files.append('/t/b.jsonl', line('b3')); // the new file's own watch is a poke too
+    await tap.settled();
+    expect(state.calls.filter(call => call.file === '/t/b.jsonl')).toHaveLength(2);
   });
 
   test('a stopped tap reads nothing and a poke after stop does nothing', async () => {

@@ -333,6 +333,51 @@ describe('daemon streams through trusted link namespaces', () => {
     }
   });
 
+  test('settlement overflow on a never-draining transport stops every engine source watcher', async () => {
+    const hostPort = new MemoryTransport<BusFrame>();
+    const outer = new MemoryTransport<BusFrame>();
+    hostPort.peer = outer as MemoryTransport<unknown>;
+    outer.peer = hostPort as MemoryTransport<unknown>;
+    const source = new Source();
+    const count = FORWARD_HELD_FRAMES + 1;
+    const subject = new BusEngine({
+      side: 'host',
+      clock: fixedClock(),
+      transport: hostPort as SizedTransport<never>,
+      admit: () => ({ ok: true, welcome: welcome({ maxStreamsPerCaller: count, maxStreams: count }) }),
+      methods: {},
+      handlers: {},
+      sources: { tail: source },
+    });
+    subject.start();
+    hostPort.receive(HELLO);
+    const inners = Array.from({ length: count }, (_, connection) => {
+      const inner = new MemoryTransport<unknown>();
+      new Forwarder('h1', inner, outer, { incarnation: 'i', connection });
+      inner.receive(openFrame('x', 'tail'));
+      return inner;
+    });
+    try {
+      await settle();
+      expect(source.watching).toBe(count);
+      outer.setFull(true);
+      for (const inner of inners.slice(0, FORWARD_HELD_FRAMES)) inner.close();
+      await settle();
+      expect(source.watching).toBe(count);
+      expect(outer.closedWith).toBeUndefined();
+      inners.at(-1)!.close();
+      await settle();
+      expect(outer.closedWith?.code).toBe('overflow');
+      expect(subject.state).toBe('closed');
+      expect(source.watching).toBe(0);
+      expect(source.stopped).toBe(count);
+    } finally {
+      hostPort.close();
+      for (const inner of inners) inner.close();
+      await settle();
+    }
+  });
+
   test.each(['bad/name', '', 'bad name', 'n'.repeat(65)])(
     'refuses an invalid trusted namespace %j',
     async forwardName => {

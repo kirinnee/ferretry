@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { TailRecord } from '../../../contract/index.ts';
-import { WireRecordSchema, fromWire, tailTopic, toWire } from '../../../tail/lib/api.ts';
+import { WireRecordSchema, fromWire, toWire } from '../../../tail/lib/api.ts';
 
 const full: TailRecord = {
   recordId: 'r1',
@@ -20,10 +20,6 @@ describe('the tail wire shapes', () => {
     const bare: TailRecord = { recordId: 'r2', version: { epoch: 1, seq: 1 }, kind: 'turn' };
     expect(toWire(bare)).toEqual({ recordId: 'r2', epoch: 1, seq: 1, kind: 'turn' });
     expect(fromWire(toWire(bare))).toEqual(bare);
-  });
-
-  test('a topic names one ferret', () => {
-    expect(tailTopic('oak')).toBe('tail.oak');
   });
 
   test('a wire record with a bad kind or a negative version is refused', () => {

@@ -11,6 +11,7 @@ import { boardPerfExemption } from './board-perf-exemption.ts';
 import { streamingRealRedactionExemption } from './streaming-real-redaction-exemption.ts';
 import { acpSeamExemption } from './acp-seam-exemption.ts';
 import { tailHostExemption } from './tail-host-exemption.ts';
+import { tailFenceExemption } from './tail-fence-exemption.ts';
 import { mcpCodexRealExemption } from './mcp-codex-real-exemption.ts';
 import { wardenMoveApprovalExemption } from './warden-move-approval-exemption.ts';
 /** The packages whose tests drive Onboarding's real setup flow (see the second exemption in `refusal`). */
@@ -285,8 +286,9 @@ export function refusal(edge: ImportEdge): string | undefined {
   if (isMoveRelayFixtureImport(edge)) return undefined;
   if (copilotDeliveryExemption(edge)) return undefined; // the eleventh exemption, named in its own file
   if (kiroLoginExemption(edge) || acpSeamExemption(edge)) return undefined; // Kiro's launch SIT login; the fy acp slim root's seam
-  if (tailHostExemption(edge)) return undefined; // The Tail link's daemon end and the Tail host's own database, named in its own file
   if (mcpCodexRealExemption(edge)) return undefined; // MCP’s real-Codex proof
+  if (tailHostExemption(edge)) return undefined; // The Tail link's daemon end and the Tail host's own database, named in its own file
+  if (tailFenceExemption(edge)) return undefined; // The Tail host fences its own harness homes with the kernel's pinner
   if (boardPerfExemption(edge)) return undefined; // Board's perf tests boot Asks' real daemon half, named in its own file
   if (wardenMoveApprovalExemption(edge)) return undefined; // One real Asks/Warden approval-race integration test
   if (streamingRealRedactionExemption(edge)) return undefined; // Live replies' real-redaction test, named in its own file

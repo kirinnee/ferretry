@@ -348,31 +348,37 @@ candidate interpreter/script launch: it refuses it.
 The Tail host is the process `fyd tails` runs. Every ferret's tail lives in it: its translator, its runtime (FT-7a), a tap that reads its
 transcript file, and its log (FT-6). The code is `packages/core/ferrets/tail/`; the daemon is the bus's host end and the Tail host the process end.
 
-| Method (daemon asks) | Does                                                                                                        |
-| -------------------- | ----------------------------------------------------------------------------------------------------------- |
-| `tails.attach`       | Tail this ferret's transcript file. Repeating it is harmless; another file is followed from its first byte. |
-| `tails.detach`       | Stop; save what waits.                                                                                      |
-| `tails.resume`       | Say what the host holds: its boot, and per ferret the newest **committed** version and its registers.       |
-| `tails.warm`         | Load one ferret's window from the log (it is lazy) and say its newest committed version.                    |
-| `tails.read`         | Up to 50 older records, for a reader that fell below the window.                                            |
+| Method (daemon asks) | Does                                                                                                          |
+| -------------------- | ------------------------------------------------------------------------------------------------------------- |
+| `tails.attach`       | Tail this ferret's transcript file. Repeating it is harmless; another file is followed from its first byte.   |
+| `tails.detach`       | Stop; save what waits.                                                                                        |
+| `tails.resume`       | Say what the host holds: its boot, and per ferret the newest **committed** version and its registers.         |
+| `tails.read`         | One page (up to 50 rows, fewer when the answer would be too big) of a ferret's committed log after a version. |
 
-Stream `tail.<ferret>` serves the records in version order. Event `tails.registers` says a ferret's registers changed. All bodies are parsed with
+ONE stream, `tails.live`, carries every ferret's newly committed rows (a caller may hold 128 streams; one host serves 300 tails). Its version is the
+host's own running count, so it is a doorbell with the record in it, not the log: a follower that misses items (a drop, a restart, falling behind
+the host's small ring) is told `lost` or `reset` and reads the log by version. Event `tails.registers` says a ferret's registers changed. All bodies are parsed with
 zod where the host receives them; an unreadable one is refused as a value.
 
-- **Resume by version.** When a link comes up again the daemon's mirror asks `tails.resume`, then opens each stream FROM THE VERSION IT HOLDS. The host
-  answers what is newer, or one reset page if its window no longer reaches back; a subscriber then hears a `reset`. A drop of 30 s costs the records
-  written meanwhile and nothing else: none lost, none twice (H17).
+- **Resume by version.** When a link comes up again the daemon's mirror opens `tails.live`, asks `tails.resume`, and pages `tails.read` for each ferret
+  FROM THE VERSION IT HOLDS up to the head it was told of (a short page is not the end; a read that fails is tried again, with a pause, at most
+  8 calls at a time). Every record is pushed through the window, so a subscriber hears each once, in order, however long the drop. A drop of 30 s costs
+  the records written meanwhile and nothing else: none lost, none twice (H17). `link` is true only when every tail is caught up.
 - **Committed only.** A window takes rows only after the log has answered for them, so a replay can never run ahead of what a crash keeps (S4's first
   bug: "head" must mean committed).
-- **Lazy.** Attaching loads nothing; a window is read when something first asks. A host that crashed serves again from each ferret's newest row (its
+- **Lazy.** Attaching loads nothing and the host keeps no window at all (the mirror keeps the daemon's, filled by page from the log). A host that crashed serves again from each ferret's newest row (its
   source offset) and its view (cursors, registers): S4 measured 300 tails serving again in 0.10 s this way, against 2.6 s with every window loaded (M).
 - **The numbers chosen, from S4:** window 200 records or 256 KiB per ferret (S4's own "e.g. 200 records or 256 KiB"; ~54 MB at 300 busy tails (C), against
   631 MB); the log keeps its batching of 64 records, 1 MiB or 100 ms with the view and receipt coalesced per ferret per batch; one pass per tap with at
   most one more waiting (a burst of file events is one re-read), reading 256 KiB at a time and growing to 16 MiB for one long line; the 1 s sweep behind the
   file watches (S4: inotify missed 26 events in one run while the loop stalled ~100 ms); register changes told once per change; a slow feed subscriber is
-  given a `reset` past 1,024 waiting events, never a longer queue.
+  given a `reset` past 1,024 waiting events, never a longer queue; the live ring keeps 4,096 rows or 4 MiB; the saved checkpoint is held to 60 KiB by dropping the oldest
+  transcript files, so one fat cursor can never leave the next file with "checkpoint is unsafe".
 - **Restart.** The supervisor (FT-3) waits for the old host to EXIT before the new one starts, so the new one never meets a locked database (S4, 6).
-  The daemon's mirror is memory only: after a daemon restart its first `tails.resume` rebuilds every window in one reset page each.
+  The daemon's mirror is memory only: after a daemon restart its first `tails.resume` and the pages of `tails.read` rebuild every window. A crash needs no flush:
+  the offset it had not saved is read again and the repeated records are stored once. A tap reads the file by the offset saved FOR THAT FILE, so a host that
+  restarts onto another transcript file starts it at 0; a read in flight when the tap moves to another file is thrown away; a path that names another object
+  is read from its start; and the transcript is opened through the kernel's descriptor walk over the harness homes (a link at any level is refused).
 - **Declared gaps.** The send lane of a tail has no channel yet (a send is refused: provably nothing left, S-3); the pane and protocol taps and the
   attempt ledger come with FT-13 and the harness channels; transcript paths are fenced by the host's own guard, which the composition supplies.
 

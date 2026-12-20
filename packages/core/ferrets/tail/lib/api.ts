@@ -6,9 +6,12 @@
  *     harmless (`none`): the host keeps what it has.
  *   - `tails.resume`: what the host holds NOW: its boot and the newest committed version of every ferret it tails. The daemon's
  *     mirror asks for nothing older than what it already has (resume by version).
- *   - `tails.warm`: load one ferret's hot window (lazily: nothing is loaded at boot, S4) and say its newest committed version.
- *   - `tails.read`: up to 50 older records from the log, for a reader that fell below the window (never pushed).
- *   - stream `tail.<ferret>`: records in version order; a resume the window cannot honour is ONE reset page.
+ *   - `tails.read`: one page (at most 50 rows, fewer when the answer would be too big) of a ferret's COMMITTED log after a
+ *     version. It is how a mirror catches up: it pages from the version it holds until it reaches the head it was told of.
+ *   - stream `tails.live`: ONE stream for every ferret (a bus allows a caller 128 streams and a host serves 300 tails), carrying
+ *     each newly committed record as `{ ferretId, record }` in the order the host committed them. It is a doorbell with the
+ *     record in it, not the log: its version is the host's own running count, so a mirror that misses items (a drop, a restart,
+ *     falling behind its small ring) is told `lost` and catches every ferret up from the log by version.
  *   - event `tails.registers`: a ferret's registers changed (small, live, only the newest value matters).
  *
  * Payloads are plain JSON types (type aliases, not interfaces) so the bus's `Unsendable` check can read them, and every body
@@ -49,6 +52,12 @@ export const FerretOnlySchema = z.object({ ferretId: FerretNameSchema });
 export const ReadSchema = z.object({ ferretId: FerretNameSchema, epoch: count, after: count });
 
 export type HeadWire = { readonly epoch: number; readonly seq: number };
+/** What the live stream carries: a committed record of one ferret, or the news that items were skipped. */
+export type LiveWire = { readonly ferretId: string; readonly record: WireRecord } | { readonly lost: true };
+export const LiveSchema = z.union([
+  z.object({ ferretId: FerretNameSchema, record: WireRecordSchema }),
+  z.object({ lost: z.literal(true) }),
+]);
 export type ResumeWire = {
   readonly boot: string;
   /** Mutable arrays: a bus payload is JSON, and JSON arrays are not read-only. */
@@ -62,6 +71,7 @@ export type ResumeWire = {
 };
 export type ReadWire = { readonly records: WireRecord[]; readonly gapBefore: boolean };
 export type RegistersWire = { readonly ferretId: string; readonly registers: string };
+/** The page of a reset: nothing, because a reset says "you missed items", and the mirror fetches what it needs by version. */
 type ResetPage = { readonly records: WireRecord[] };
 
 /**
@@ -80,14 +90,14 @@ export interface TailStreamItem {
 export type TailStreamStart =
   | { readonly kind: 'resume'; readonly after: StreamVersion | null }
   | { readonly kind: 'reset'; readonly version: StreamVersion; readonly page: BusPayload; readonly more: boolean };
+/** The topic every ferret's records are served under. */
+export const LIVE_TOPIC = 'tails.live';
+
 export interface TailStreamSource {
   start(from: StreamFrom, caller: string): TailStreamStart;
   read(after: StreamVersion | null, max: number): readonly TailStreamItem[];
   watch(wake: () => void): Cancel;
 }
-
-/** The topic one ferret's records are served under. */
-export const tailTopic = (ferret: string): string => `tail.${ferret}`;
 
 export interface TailsApi extends BusApi {
   readonly methods: {
@@ -102,11 +112,6 @@ export interface TailsApi extends BusApi {
       readonly effect: 'none';
     };
     readonly 'tails.resume': { readonly request: null; readonly response: ResumeWire; readonly effect: 'none' };
-    readonly 'tails.warm': {
-      readonly request: z.infer<typeof FerretOnlySchema>;
-      readonly response: HeadWire | null;
-      readonly effect: 'none';
-    };
     readonly 'tails.read': {
       readonly request: z.infer<typeof ReadSchema>;
       readonly response: ReadWire;
@@ -114,7 +119,7 @@ export interface TailsApi extends BusApi {
     };
   };
   readonly events: { readonly 'tails.registers': RegistersWire };
-  readonly streams: { readonly [topic: string]: { readonly item: WireRecord; readonly page: ResetPage } };
+  readonly streams: { readonly 'tails.live': { readonly item: LiveWire; readonly page: ResetPage } };
 }
 
 export const toWire = (record: TailRecord): WireRecord => ({

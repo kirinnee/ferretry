@@ -453,6 +453,45 @@ describe('FT-7b carry-overs', () => {
     expect(sources).toContain('protocol');
   });
 
+  test('fat cursors never outgrow the envelope: the oldest files go first, by serialized bytes, so a new file always works', async () => {
+    // Four 14 KiB cursors fit; the fifth would pass the 64 KiB limit that every later ingest is held to.
+    const fat = (i: number) => out({ records: [rec(`f${i}`)], cursor: `${i}`.padEnd(14 * 1024, 'x'), consumed: 1 });
+    const { runtime, log } = rig(scripted(...Array.from({ length: 12 }, (_, i) => fat(i))));
+    const results: boolean[] = [];
+    for (let i = 0; i < 12; i += 1) results.push((await runtime.ingest(onFile(`/t/${i}.jsonl`))).ok);
+    expect(results).toEqual(Array.from({ length: 12 }, () => true));
+    const saved = log.entries.at(-1)!.view!.cursors!;
+    expect(saved.length).toBeLessThanOrEqual(64 * 1024);
+    const kept = Object.values(JSON.parse(saved).sources as Record<string, { cursor: string }>).map(source =>
+      source.cursor.slice(0, 2),
+    );
+    expect(kept.at(-1)).toBe('11'); // the newest file is always kept
+    expect(kept.length).toBeLessThan(5);
+  });
+
+  test('the protocol and pane entries are never the ones dropped to make room, however old', async () => {
+    const fat = (cursor: string) => out({ cursor: cursor.padEnd(15 * 1024, 'x'), consumed: 1 });
+    const { runtime, log } = rig(scripted(fat('p'), fat('q'), fat('a'), fat('b'), fat('c')), { checkpointEveryMs: 0 });
+    await runtime.ingest(protocol('e'));
+    await runtime.ingest({ input: { source: 'pane', look: 'hi', at: instantFromEpochMs(1) } });
+    for (const name of ['a', 'b', 'c'])
+      expect(await runtime.ingest(onFile(`/t/${name}.jsonl`))).toMatchObject({ ok: true });
+    const sources = Object.keys(JSON.parse(log.checkpoints.at(-1)!.cursors).sources);
+    expect(sources).toContain('protocol');
+    expect(sources).toContain('pane');
+    expect(sources.filter(key => key.startsWith('transcript:')).length).toBeLessThan(3);
+    expect(log.checkpoints.at(-1)!.cursors.length).toBeLessThanOrEqual(64 * 1024);
+  });
+
+  test('an envelope that cannot be saved is refused BEFORE any record is written', async () => {
+    // A masker that dislikes the envelope as a whole (its file keys) though every cursor in it is clean.
+    const picky: Masker = { ...masker, mask: text => (text.includes('"transcript:') ? `${text}!` : masker.mask(text)) };
+    const { runtime, log } = rig(scripted(out({ records: [rec('a'), rec('b')], cursor: 'c' })), { masker: picky });
+    const result = await runtime.ingest(onFile('/t/a.jsonl'));
+    expect(result).toMatchObject({ ok: false, error: { kind: 'translator' } });
+    expect(log.entries).toEqual([]);
+  });
+
   test("a NEW transcript file is handed the previous file's cursor, so its translator can say source-rotated", async () => {
     const translator = scripted(out({ cursor: 'cursor-a' }), out({ cursor: 'cursor-b' }), out({ cursor: 'cursor-b2' }));
     const { runtime } = rig(translator);
@@ -495,12 +534,12 @@ describe('FT-7b carry-overs', () => {
     await flush();
     await time.advance(LANE_LIMITS.translate.deadlineMs);
     expect(await ingest).toEqual({ ok: false, error: { kind: 'timeout', lane: 'translate' } });
-    expect(runtime.position()).toBe(0);
+    expect(runtime.position('a.jsonl')).toBe(0);
     release();
     await flush();
 
     // The log saved it; memory has it too, so the next read starts after those bytes and the register is known.
-    expect(runtime.position()).toBe(140);
+    expect(runtime.position('a.jsonl')).toBe(140);
     expect(runtime.registers().turn?.value.state).toBe('working');
   });
 

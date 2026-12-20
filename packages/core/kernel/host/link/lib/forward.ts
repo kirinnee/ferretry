@@ -94,19 +94,24 @@ const settling = new WeakMap<ForwardTransport, Settling>();
 /**
  * Get frames that settle an ended link's streams to the shared engine. A full transport is waited on, never skipped, but the
  * wait is ONE per transport: ended links add their frames to the same bounded list, so an outer that never drains cannot
- * collect two listeners per link that ended. Past {@link FORWARD_HELD_FRAMES} the oldest are dropped: an engine that has not
- * read that many frames is about to close the shared bus `overflow` by itself, which settles every stream on it.
+ * collect two listeners per link that ended. If the list would pass {@link FORWARD_HELD_FRAMES}, close the shared transport
+ * `overflow`: its closure settles every stream, without silently losing settlements on a transport that could recover.
  */
 function settleOn(outer: ForwardTransport, frames: readonly unknown[]): void {
   const held = settling.get(outer) ?? { frames: [], stops: [], draining: false };
-  settling.set(outer, held);
-  held.frames.push(...frames);
-  held.frames.splice(0, Math.max(0, held.frames.length - FORWARD_HELD_FRAMES));
   const release = (): void => {
     for (const stop of held.stops) stop();
     held.stops = [];
     settling.delete(outer);
   };
+  if (held.frames.length + frames.length > FORWARD_HELD_FRAMES) {
+    held.frames.length = 0;
+    release();
+    outer.close(overflow);
+    return;
+  }
+  settling.set(outer, held);
+  held.frames.push(...frames);
   const drain = (): void => {
     if (held.draining) return;
     held.draining = true;
@@ -136,13 +141,16 @@ type Crossing = { readonly frame: unknown } | 'stale' | 'malformed';
  * Bridge two live buses, rewriting ids at the crossing. `inner` is the side whose ids need a namespace; `outer` is the shared
  * engine's. It carries only EXCHANGE frames (requests, answers, cancels, events, streams): a hello, a beat or a drain belongs to
  * ONE bus and never crosses. An outward frame that cannot be rewritten (a frame with no id) closes
- * the link `malformed`; a destination that stays full past {@link FORWARD_HELD_FRAMES} frames closes the link `overflow`. The shared engine stays up.
+ * the link `malformed`; a destination that stays full past {@link FORWARD_HELD_FRAMES} frames closes the link `overflow`.
+ * The shared transport closes only if the settlements of ended links would overflow their shared bound.
  *
  * Every id this link crosses is stamped `<name>.<incarnation>/<id>` ({@link ForwardScope}); a stream the inner side opens is known
  * to the engine under an id THIS forwarder mints (`<name>.<incarnation>/<connection>.<n>`), never under the inner id. The peer picks inner ids and may reuse one after closing it, and the engine answers asynchronously, so a late
  * frame for the first use would otherwise land on the second. With a minted id, a frame for an id this link no longer maps is stale
  * and dropped, and the connection number keeps a reconnect that reuses the forwarding name from meeting frames still in flight from the
  * old link.
+ * Requests keep their stable retry ids, but an answer is accepted once, only while THIS connection has that request
+ * outstanding at the engine. An answer for an id the connection has not sent, has answered or has cancelled is stale.
  *
  * The shared engine outlives this link, so a stream this link opened there must not outlive it. The forwarder therefore keeps
  * the engine-side ids of the streams crossing it, per direction, and when the link ends it settles each one: a stream the
@@ -153,6 +161,8 @@ type Crossing = { readonly frame: unknown } | 'stale' | 'malformed';
  */
 export class Forwarder {
   private readonly held: { inward: unknown[]; outward: unknown[] } = { inward: [], outward: [] };
+  /** Requests this connection awaits: queued requests become eligible for answers only when forwarded to the engine. */
+  private readonly requests = new Map<string, { forwarded: boolean }>();
   /** Engine-side ids of streams the engine serves for this link (the inner side follows them), once the engine holds them. */
   private readonly served = new Set<string>();
   /** Engine-side ids of streams the engine follows through this link (the inner side serves them). */
@@ -220,8 +230,12 @@ export class Forwarder {
 
   /** `raw` is the inner side's frame, `named` the same frame under this crossing's name. */
   private outward(raw: unknown, named: unknown): Crossing {
-    const { t, stream } = named as { readonly t: string; readonly stream?: string };
-    if (stream === undefined) return { frame: named };
+    const { t, id, stream } = named as { readonly t: string; readonly id: string; readonly stream?: string };
+    if (stream === undefined) {
+      if (t === 'req' && !this.requests.has(id)) this.requests.set(id, { forwarded: false });
+      else if (t === 'cancel') this.requests.delete(id);
+      return { frame: named };
+    }
     const own = (raw as { readonly stream: string }).stream;
     if (t === 'stream-open') {
       if (this.engineIdOf.has(own)) return 'malformed';
@@ -239,8 +253,14 @@ export class Forwarder {
 
   /** `raw` is the engine's frame, `stripped` the same frame with the crossing's name taken off. */
   private inward(raw: unknown, stripped: unknown): Crossing {
-    const { t, stream } = raw as { readonly t: string; readonly stream?: string };
-    if (stream === undefined) return { frame: stripped };
+    const { t, id, stream } = raw as { readonly t: string; readonly id: string; readonly stream?: string };
+    if (stream === undefined) {
+      if (RESPONDER_FRAMES.has(t)) {
+        if (!this.requests.get(id)?.forwarded) return 'stale';
+        this.requests.delete(id);
+      }
+      return { frame: stripped };
+    }
     if (t === 'stream-open') this.followed.add(stream);
     else if (t === 'stream-close') this.followed.delete(stream);
     if (ORIGINATOR_FRAMES.has(t)) return { frame: stripped };
@@ -276,7 +296,16 @@ export class Forwarder {
     try {
       while (!this.done && queue.length > 0) {
         const frame = queue[0];
+        const { t, id } = frame as { readonly t: string; readonly id: string };
+        const request = direction === 'outward' && t === 'req' ? this.requests.get(id) : undefined;
+        const forwarded = request?.forwarded ?? false;
+        // Book before send: an in-memory transport can synchronously deliver the engine's answer from inside send.
+        if (request) request.forwarded = true;
         const result = to.send(frame);
+        if (request && result !== 'sent') {
+          request.forwarded = forwarded;
+          if (result === 'closed' && !forwarded) this.requests.delete(id);
+        }
         if (result === 'full') return;
         queue.shift();
         if (result !== 'sent' || direction !== 'outward') continue;
@@ -300,6 +329,7 @@ export class Forwarder {
     for (const stop of this.stops) stop();
     this.held.inward.length = 0;
     this.held.outward.length = 0;
+    this.requests.clear();
     const settlingFrames: unknown[] = [
       ...[...this.served].map(stream => ({ t: 'stream-close', stream })),
       ...[...this.followed].map(stream => ({ t: 'stream-end', stream, error: fail('closed').error })),

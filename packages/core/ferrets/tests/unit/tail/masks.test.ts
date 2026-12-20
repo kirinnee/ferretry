@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { BusError, BusPayload, BusResult } from '@ferretry/kernel/contract/bus';
+import { LIVE_TOPIC } from '../../../tail/lib/api.ts';
 import { SWEEP_MS } from '../../../tail/lib/host.ts';
 import { type MaskTransport, createMaskSupply } from '../../../tail/lib/remote-masker.ts';
 import { line, nextId, settle, tailRig } from './support.ts';
@@ -29,21 +30,19 @@ function masking() {
 }
 
 describe('a secret never leaves the Tail host unmasked', () => {
-  test('is not readable from the log file, a sync read, a warm window or the stream', async () => {
+  test('is not readable from the log file, a sync read or the stream', async () => {
     const { rig, supply, state } = masking();
     await supply.probe();
     rig.host.start();
     const { peer } = await rig.connect();
+    const streamed: unknown[] = [];
+    peer.open(LIVE_TOPIC as never, 'none', event => streamed.push(event));
     rig.files.append(FILE, line('a', `the key is ${SECRET} ok`) + line('b', 'nothing here'));
     await peer.call(nextId(), 'tails.attach', { ferretId: 'oak', harness: 'fake', file: FILE });
     await catchUp();
-    const warmed = await peer.call(nextId(), 'tails.warm', { ferretId: 'oak' });
     const read = await peer.call(nextId(), 'tails.read', { ferretId: 'oak', epoch: 1, after: 0 });
-    const streamed: unknown[] = [];
-    peer.open('tail.oak' as never, 'none', event => streamed.push(event));
-    await catchUp();
     const log = rig.db.raw.query('SELECT * FROM tail_log').all();
-    const everything = JSON.stringify({ log, warmed, read, streamed, registers: rig.registers });
+    const everything = JSON.stringify({ log, read, streamed, registers: rig.registers });
     expect(everything).not.toContain(SECRET);
     expect(everything).toContain('the key is *** ok');
     expect(streamed.length).toBeGreaterThan(0);
@@ -51,24 +50,23 @@ describe('a secret never leaves the Tail host unmasked', () => {
     expect(new Set(state.scopes)).toEqual(new Set(['probe', 'oak']));
   });
 
-  test('with no masks the tap holds its place and logs nothing; sync, warm and the stream say nothing until they return, then 0 lost, 0 duplicate', async () => {
+  test('with no masks the tap holds its place and logs nothing; sync, read and the stream say nothing until they return, then 0 lost, 0 duplicate', async () => {
     const { rig, supply, state } = masking();
     state.down = true;
     await supply.probe();
     rig.host.start();
     const { peer } = await rig.connect();
+    const streamed: unknown[] = [];
+    peer.open(LIVE_TOPIC as never, 'none', event => streamed.push(event));
     rig.files.append(FILE, line('a', `key ${SECRET}`) + line('b', 'plain'));
     expect(errorOf(await peer.call(nextId(), 'tails.attach', { ferretId: 'oak', harness: 'fake', file: FILE }))).toBe(
       'ok',
     );
     await catchUp();
     expect(rig.db.raw.query('SELECT count(*) AS n FROM tail_log').get()).toEqual({ n: 0 });
-    expect(errorOf(await peer.call(nextId(), 'tails.warm', { ferretId: 'oak' }))).toBe('refused:masks-unavailable');
     expect(errorOf(await peer.call(nextId(), 'tails.read', { ferretId: 'oak', epoch: 1, after: 0 }))).toBe(
       'refused:masks-unavailable',
     );
-    const streamed: unknown[] = [];
-    peer.open('tail.oak' as never, 'none', event => streamed.push(event));
     await catchUp();
     expect(streamed.filter(event => (event as { kind: string }).kind === 'item')).toEqual([]);
 
@@ -85,7 +83,6 @@ describe('a secret never leaves the Tail host unmasked', () => {
     expect(rows.map(row => row.record_id)).toEqual(['a', 'b']);
     expect(JSON.stringify(rows)).not.toContain(SECRET);
     expect(errorOf(await peer.call(nextId(), 'tails.read', { ferretId: 'oak', epoch: 1, after: 0 }))).toBe('ok');
-    expect(errorOf(await peer.call(nextId(), 'tails.warm', { ferretId: 'oak' }))).toBe('ok');
     await catchUp();
     const items = streamed.filter(event => (event as { kind: string }).kind === 'item');
     expect(items).toHaveLength(2);

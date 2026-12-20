@@ -60,6 +60,8 @@ export interface MemoryFiles extends TranscriptFiles {
   readonly watched: Map<string, Set<() => void>>;
   append(file: string, text: string): void;
   replace(file: string, text: string): void;
+  /** The same file, written over: its contents change and it is still the same object. */
+  truncate(file: string, text: string): void;
   remove(file: string): void;
   readonly reads: { file: string; from: number; max: number }[];
   /** The next read answers this instead of the file. */
@@ -68,6 +70,10 @@ export interface MemoryFiles extends TranscriptFiles {
 
 export function memoryFiles(): MemoryFiles {
   const content = new Map<string, Uint8Array>();
+  /** Which object a path names: a file that is replaced or created anew is another object (another inode). */
+  const objects = new Map<string, number>();
+  let nextObject = 1;
+  const born = (file: string): void => void objects.set(file, nextObject++);
   const watched = new Map<string, Set<() => void>>();
   const reads: MemoryFiles['reads'] = [];
   const wake = (file: string): void => {
@@ -78,6 +84,7 @@ export function memoryFiles(): MemoryFiles {
     reads,
     unreadable: false,
     append: (file, text) => {
+      if (!content.has(file)) born(file);
       const held = content.get(file) ?? new Uint8Array();
       const add = new TextEncoder().encode(text);
       const next = new Uint8Array(held.length + add.length);
@@ -87,16 +94,24 @@ export function memoryFiles(): MemoryFiles {
       wake(file);
     },
     replace: (file, text) => {
+      born(file);
       content.set(file, new TextEncoder().encode(text));
       wake(file);
     },
-    remove: file => void content.delete(file),
+    truncate: (file, text) => {
+      content.set(file, new TextEncoder().encode(text));
+      wake(file);
+    },
+    remove: file => {
+      content.delete(file);
+      objects.delete(file);
+    },
     read: async (file, from, max) => {
       reads.push({ file, from, max });
       if (files.unreadable) return err('unreadable');
       const held = content.get(file);
       if (held === undefined) return err('missing');
-      return ok({ bytes: held.slice(from, from + max), size: held.length });
+      return ok({ bytes: held.slice(from, from + max), size: held.length, identity: String(objects.get(file)) });
     },
     watch: (file, waker) => {
       const set = watched.get(file) ?? new Set();
@@ -132,13 +147,17 @@ export function tailRig(
   const files = memoryFiles();
   const registers: RegistersWire[] = [];
   let emit: ((event: RegistersWire) => void) | undefined;
-  const build = (boot: string): TailHost =>
-    createTailHost({
+  /** Whether the newest host is running: `crash` cuts its files, so a host that was killed reads nothing more. */
+  let alive = { on: true };
+  const build = (boot: string): TailHost => {
+    const mine = { on: true };
+    alive = mine;
+    return createTailHost({
       boot,
       clock: time,
       writer,
       reader,
-      files,
+      files: { ...files, read: (...args) => (mine.on ? files.read(...args) : Promise.resolve(err('unreadable'))) },
       translators: harness => (harness === 'fake' ? lineTranslator : undefined),
       masker: literalMasker(),
       emit: event => {
@@ -147,6 +166,7 @@ export function tailRig(
       },
       ...overrides,
     });
+  };
   const current = { host: build('boot-1') };
   const connect = async (host: TailHost = current.host): Promise<Connection> => {
     const daemonT = new MemoryTransport<BusFrame>();
@@ -195,6 +215,12 @@ export function tailRig(
     /** A new Tail host over the same log and files, as after a crash: the old process is gone (its taps no longer read). */
     restart: async (boot: string): Promise<TailHost> => {
       await current.host.stop();
+      current.host = build(boot);
+      return current.host;
+    },
+    /** A host killed outright (kill -9): nothing is stopped or flushed, what it had not saved is gone, and a new one starts. */
+    crash: (boot: string): TailHost => {
+      alive.on = false;
       current.host = build(boot);
       return current.host;
     },

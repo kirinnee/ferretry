@@ -31,7 +31,6 @@ import {
 } from './api.ts';
 import { createTailSync, type TailSync } from './sync.ts';
 import { type Tap, type TranscriptFiles, createTap } from './taps.ts';
-import type { WindowLimits } from './window.ts';
 
 /** How often every tap is looked at whether or not its file said anything (S4, "Keep a 1 s sweep behind inotify"). */
 export const SWEEP_MS = 1_000;
@@ -51,7 +50,8 @@ export interface TailHostDeps {
   readonly masker: Masker;
   /** A ferret's registers changed. */
   readonly emit: (event: RegistersWire) => void;
-  readonly window?: WindowLimits;
+  /** The live ring's size (tests make it small). */
+  readonly ring?: { readonly items: number; readonly bytes: number };
 }
 
 export interface TailHost {
@@ -78,7 +78,7 @@ const refused = (reason: string): BusResult<never> => ({
 });
 
 /** The send channel a tail has until a harness supplies one: it provably sent nothing (S-3). */
-const NO_CHANNEL: Pick<HarnessChannel, 'deliver'> = {
+export const NO_CHANNEL: Pick<HarnessChannel, 'deliver'> = {
   deliver: () => Promise.resolve({ result: 'refused', reason: 'this tail has no way to send yet' }),
 };
 
@@ -86,7 +86,9 @@ export function createTailHost(deps: TailHostDeps): TailHost {
   const sync: TailSync = createTailSync({
     reader: deps.reader,
     ready: () => deps.masker.ready?.() !== false,
-    ...(deps.window === undefined ? {} : { limits: deps.window }),
+    // This start of the host: a version of the live stream from any other start is not honoured.
+    epoch: deps.clock.nowMs(),
+    ...(deps.ring === undefined ? {} : { ring: deps.ring }),
   });
   const tails = new Map<string, Tail>();
   let stops: Cancel[] = [];
@@ -135,7 +137,7 @@ export function createTailHost(deps: TailHostDeps): TailHost {
         ? {}
         : { cursor: head.value.cursors, restored: parseSavedRegisters(head.value.registers) }),
     });
-    sync.attach(ferret);
+    sync.attach(ferret, head.value?.version);
     const tail: Tail = {
       runtime,
       file,
@@ -147,7 +149,8 @@ export function createTailHost(deps: TailHostDeps): TailHost {
         onIngest: () => {
           const held = tails.get(ferret);
           if (held !== undefined) announce(ferret, held);
-          void sync.refresh(ferret).catch(() => undefined);
+          // Never rejects: a log that does not answer leaves the ferret stale, and the sweep below tries it again.
+          void sync.refresh(ferret);
         },
       }),
     };
@@ -195,9 +198,6 @@ export function createTailHost(deps: TailHostDeps): TailHost {
       }
       return { ok: true, value: { boot: deps.boot, ferrets } };
     },
-    'tails.warm': handle(FerretOnlySchema, async body =>
-      masksReady() ? { ok: true, value: (await sync.warm(body.ferretId)) ?? null } : refused('masks-unavailable'),
-    ),
     'tails.read': handle(ReadSchema, async body => {
       if (!masksReady()) return refused('masks-unavailable');
       const read = await sync.read(body.ferretId, body.epoch, body.after);
@@ -217,6 +217,8 @@ export function createTailHost(deps: TailHostDeps): TailHost {
         ...(deps.masker.onReady === undefined ? [] : [deps.masker.onReady(() => sync.wake())]),
         deps.clock.every(milliseconds(SWEEP_MS), () => {
           for (const tail of tails.values()) tail.tap.poke();
+          // A ferret whose rows could not be published (the log did not answer) is tried again, not forgotten.
+          for (const ferret of sync.stale()) void sync.refresh(ferret);
         }),
       ];
       const { retention } = deps;

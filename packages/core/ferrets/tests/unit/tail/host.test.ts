@@ -1,7 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 import type { BusError, BusPeer } from '@ferretry/kernel/contract/bus';
-import type { TailsApi } from '../../../tail/lib/api.ts';
-import { RETENTION_MS, SWEEP_MS } from '../../../tail/lib/host.ts';
+import type { LiveWire, TailsApi } from '../../../tail/lib/api.ts';
+import { NO_CHANNEL, RETENTION_MS, SWEEP_MS } from '../../../tail/lib/host.ts';
+import { instantFromEpochMs } from '@ferretry/std';
 import { line, nextId, settle, tailRig } from './support.ts';
 
 const FILE = '/h/oak.jsonl';
@@ -79,6 +80,40 @@ describe('the Tail host over the bus', () => {
     expect(rows.map(row => row.record_id)).toEqual(['a', 'n1', 'n2']);
   });
 
+  test("a host that restarts onto a DIFFERENT transcript file reads its first record: the old file offset is not the new file's", async () => {
+    const { rig, peer } = await connected();
+    rig.files.append(FILE, line('a1'));
+    await attach(peer);
+    await catchUp();
+    const ids = (): string[] =>
+      (rig.db.raw.query('SELECT record_id AS id FROM tail_log ORDER BY g').all() as { id: string }[]).map(
+        row => row.id,
+      );
+    expect(ids()).toEqual(['a1']);
+
+    // The ferret wrote a NEW session file, longer than the offset the log remembers, and the host was down meanwhile.
+    const next = '/h/oak-2.jsonl';
+    rig.files.append(next, line('b1') + line('b2') + line('b3'));
+    const host = await rig.restart('boot-2');
+    host.start();
+    const again = await rig.connect(host);
+    await attach(again.peer, 'oak', next);
+    await catchUp();
+    expect(ids()).toEqual(['a1', 'b1', 'b2', 'b3']);
+  });
+
+  test('until a harness supplies a way to send, a tail refuses every send: provably nothing left (S-3)', async () => {
+    const request = {
+      sendId: 's1',
+      attempt: { n: 1, channel: 'typed', phase: 'handed', at: instantFromEpochMs(1) },
+      text: 'hi',
+    } as const;
+    expect(await NO_CHANNEL.deliver(request as never)).toEqual({
+      result: 'refused',
+      reason: 'this tail has no way to send yet',
+    });
+  });
+
   test('detach stops the tail and its stream; a ferret never attached is a no-op', async () => {
     const { rig, peer } = await connected();
     rig.files.append(FILE, line('a'));
@@ -89,7 +124,13 @@ describe('the Tail host over the bus', () => {
     rig.files.append(FILE, line('b'));
     await catchUp();
     expect(rig.db.raw.query('SELECT count(*) AS n FROM tail_log').get()).toEqual({ n: 1 });
-    expect(rig.host.sources['tail.oak']).toBeUndefined();
+    // Nothing more is published for it: the live stream holds the one row it had, and not the one written after.
+    const live = rig.host.sources['tails.live'];
+    const ids = (live?.read(null, 10) ?? []).map(item => {
+      const body = item.body as LiveWire;
+      return 'lost' in body ? 'lost' : body.record.recordId;
+    });
+    expect(ids).toEqual(['a']);
   });
 
   test('resume lists only ferrets that have a committed head, each with its registers', async () => {
@@ -106,18 +147,22 @@ describe('the Tail host over the bus', () => {
     expect(resumed.ok && JSON.parse(resumed.value.ferrets[0]?.registers ?? '{}').turn.value.state).toBe('working');
   });
 
-  test("warm answers a ferret's head, or null when it has none or is unknown; read pages the log", async () => {
+  test('read pages the log by version, and the live stream carries each committed record once, in order', async () => {
     const { rig, peer } = await connected();
+    const heard: string[] = [];
+    peer.open('tails.live', 'none', event => {
+      if (event.kind === 'item')
+        heard.push('lost' in event.body ? 'lost' : `${event.body.ferretId}:${event.body.record.recordId}`);
+    });
+    await catchUp();
     rig.files.append(FILE, line('a') + line('b'));
     await attach(peer);
     await catchUp();
-    expect(await peer.call(nextId(), 'tails.warm', { ferretId: 'oak' })).toEqual({
-      ok: true,
-      value: { epoch: 1, seq: 2 },
-    });
-    expect(await peer.call(nextId(), 'tails.warm', { ferretId: 'ghost' })).toEqual({ ok: true, value: null });
+    rig.files.append(FILE, line('c'));
+    await catchUp();
+    expect(heard).toEqual(['oak:a', 'oak:b', 'oak:c']);
     const read = await peer.call(nextId(), 'tails.read', { ferretId: 'oak', epoch: 1, after: 1 });
-    expect(read.ok && read.value.records.map(record => record.recordId)).toEqual(['b']);
+    expect(read.ok && read.value.records.map(record => record.recordId)).toEqual(['b', 'c']);
   });
 
   test('words are masked once on their way in: the secret never reaches the log or the window', async () => {
@@ -185,12 +230,31 @@ describe('the Tail host over the bus', () => {
     );
     rig.files.append(FILE, line('a'));
     await attach(peer);
-    await peer.call(nextId(), 'tails.warm', { ferretId: 'oak' });
     await catchUp();
     fail = true;
     rig.files.append(FILE, line('b'));
     await catchUp();
     expect(rig.db.raw.query('SELECT count(*) AS n FROM tail_log').get()).toEqual({ n: 2 });
+  });
+
+  test('rows whose publication failed are published by the next sweep, not forgotten', async () => {
+    let fail = true;
+    const { rig, peer } = await connected(
+      tailRig({}, reader => ({
+        ...reader,
+        page: async (ferret, epoch, after) =>
+          fail ? { ok: false, error: { kind: 'failed', message: 'x' } } : reader.page(ferret, epoch, after),
+      })),
+    );
+    await attach(peer);
+    rig.files.append(FILE, line('a') + line('b'));
+    await catchUp();
+    const live = rig.host.sources['tails.live'];
+    expect(live?.read(null, 10)).toEqual([]);
+    fail = false;
+    await rig.time.advance(SWEEP_MS);
+    await catchUp();
+    expect(live?.read(null, 10)).toHaveLength(2);
   });
 
   test('a tail detached while its pass is reading finishes that pass and then stays quiet', async () => {
