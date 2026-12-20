@@ -385,3 +385,24 @@ test('approve and Off routes publish only the changed logical server and keep re
   expect(JSON.parse(off.body as string)).toEqual({ server: 'Charts', on: false });
   expect(w.notifications).toEqual([w.server.serverId, w.server.serverId]);
 });
+
+test('another repository in the same folder cannot inherit, while Off in a clone is Off for its repository', async () => {
+  const { repoIdentity } = await import('../../daemon/lib/catalog/repo-identity.ts');
+  const { repoScreenBinding } = await import('../../daemon/features/screens/identity.ts');
+  const w = world();
+  const base = w.server;
+  const origin = repoIdentity({ common: '/same/folder/.git', origin: 'https://github.com/fixture/one.git' }).key;
+  const clone = repoIdentity({ common: '/other/clone/.git', origin: 'git@github.com:fixture/one.git' }).key;
+  const replacement = repoIdentity({ common: '/same/folder/.git', origin: 'https://github.com/fixture/two.git' }).key;
+  const first = { ...base, serverId: repoScreenBinding(origin, 'Charts', base.digest).serverId };
+  w.server = first;
+  await w.service.approve(approval(await w.service.read('charts')));
+  w.server = { ...base, serverId: repoScreenBinding(replacement, 'Charts', base.digest).serverId };
+  expect((await w.service.status('charts')).servers[0]?.on).toBe(false);
+  expect(w.state.screens[first.serverId]?.on).toBe(true);
+  w.server = { ...base, serverId: repoScreenBinding(clone, 'Charts', base.digest).serverId };
+  expect(w.server.serverId).toBe(first.serverId);
+  await w.service.switch('other-clone', false);
+  w.server = first;
+  expect((await w.service.status('charts')).servers[0]?.on).toBe(false);
+});

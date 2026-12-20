@@ -97,7 +97,7 @@ export interface McpCheckDeps {
   readonly probe: McpProbe;
   readonly neutral?: NeutralMachine;
   screenItem?(name: string): McpItem | undefined;
-  screenProject?(root: string): Promise<string>;
+  screenRepository?(root: string): Promise<string>;
   screenPlaces?(root: string): Promise<readonly string[]>;
   /**
    * What a runtime's harness is launched with, resolved — its profile's secrets included — so a
@@ -196,24 +196,24 @@ export class McpCheckService {
         'mcp_screens_untrusted',
         'Approve and turn on this server before reviewing its screens.',
       );
-    const identity =
-      server.screenIdentity ??
-      (server.scope === 'project' && server.project !== undefined
-        ? repoScreenBinding(
-            (await this.deps.screenProject?.(server.project.root)) ?? server.project.root,
-            server.declaration.name,
-            definitionDigest(server.declaration),
-          )
-        : {
-            serverId: screenServerId(
-              server.scope === 'component' ? 'machine' : `${server.scope}:${server.source ?? ''}`,
-              server.declaration.name,
-            ),
-            definition: definitionDigest({
-              declaration: server.declaration,
-              auth: server.signIn?.required ? 'oauth' : 'plain',
-            }),
-          });
+    let identity = server.screenIdentity;
+    if (identity === undefined && server.scope === 'project') {
+      const root = server.project?.root;
+      const repository = root === undefined ? undefined : await this.deps.screenRepository?.(root);
+      if (repository === undefined)
+        throw new McpInventoryRefusal(409, 'mcp_screens_untrusted', 'This repository identity could not be checked.');
+      identity = repoScreenBinding(repository, server.declaration.name, definitionDigest(server.declaration));
+    }
+    identity ??= {
+      serverId: screenServerId(
+        server.scope === 'component' ? 'machine' : `${server.scope}:${server.source ?? ''}`,
+        server.declaration.name,
+      ),
+      definition: definitionDigest({
+        declaration: server.declaration,
+        auth: server.signIn?.required ? 'oauth' : 'plain',
+      }),
+    };
     return {
       id,
       serverId: identity.serverId,

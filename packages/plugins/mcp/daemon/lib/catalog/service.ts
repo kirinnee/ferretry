@@ -5,7 +5,7 @@
  * the two acts (approve a repository server, switch a row).
  */
 import type { McpScreenBinding } from '../../../contract/screens.ts';
-import { machineScreenBinding, repoScreenBinding, screenProjectRoot } from '../../features/screens/identity.ts';
+import { machineScreenBinding, repoScreenBinding } from '../../features/screens/identity.ts';
 import { LaunchPartsRefusal } from '@ferretry/core-ferrets/contract';
 import type {
   McpApproval,
@@ -130,6 +130,7 @@ interface Resolved {
   readonly refusals: readonly string[];
   /** The folders each repository of a declared server may be reached at, by the repository's root. */
   readonly places: ReadonlyMap<string, readonly string[]>;
+  readonly identities: ReadonlyMap<string, McpRepoIdentity>;
 }
 
 /** The machine items a ferret may be given, by layer: `everywhere` ones are global, the profile's are personal. */
@@ -256,6 +257,7 @@ export class McpCatalog {
       codexNames,
       state,
       places,
+      identities,
       refusals: [
         ...refusals,
         ...(this.deps.mcpFormat(subject.harness) === 'toml' ? reads.flatMap(read => read.refusals) : []),
@@ -265,7 +267,7 @@ export class McpCatalog {
 
   /** What a launch carries: the machine items that run and the repository servers that run, each under its final name. */
   async live(subject: McpCatalogSubject): Promise<LiveCatalog> {
-    const { entries, codexNames, refusals, places } = await this.#resolve(subject);
+    const { entries, codexNames, refusals, places, identities } = await this.#resolve(subject);
     // A refusal the catalog makes is a `LaunchPartsRefusal`: Ferrets refuses the launch with this sentence (the launch source is required).
     if (refusals.length > 0) throw new LaunchPartsRefusal(refusals.join(' '));
     const items = new Map<string, McpItem>();
@@ -293,7 +295,7 @@ export class McpCatalog {
         repo.push({
           name: entry.name,
           screenIdentity: repoScreenBinding(
-            await this.#screenProject(server.repo.root),
+            (identities.get(server.repo.root) as McpRepoIdentity).key,
             server.declaration.name,
             server.digest,
           ),
@@ -312,7 +314,7 @@ export class McpCatalog {
     subject: McpCatalogSubject,
     harness: ResolvedMcpServer['harness'],
   ): Promise<{ readonly servers: readonly ResolvedMcpServer[]; readonly problems: readonly McpInventoryProblem[] }> {
-    const { entries, problems: read, refusals, folder, state, places } = await this.#resolve(subject);
+    const { entries, problems: read, refusals, folder, state, places, identities } = await this.#resolve(subject);
     // A refusal a file's own problem already says is said once.
     const said = new Set(read.map(problem => problem.message));
     const problems = [
@@ -369,7 +371,11 @@ export class McpCatalog {
         screenIdentity:
           server === undefined
             ? machineScreenBinding(entry.declared, entry.item as McpItem)
-            : repoScreenBinding(await this.#screenProject(server.repo.root), server.declaration.name, server.digest),
+            : repoScreenBinding(
+                (identities.get(server.repo.root) as McpRepoIdentity).key,
+                server.declaration.name,
+                server.digest,
+              ),
         ...(server === undefined
           ? {}
           : {
@@ -388,9 +394,8 @@ export class McpCatalog {
     return { servers: rows, problems };
   }
 
-  async #screenProject(root: string): Promise<string> {
-    const folder = await this.deps.folders.forCwd(root);
-    return screenProjectRoot(folder, root);
+  async repositoryKey(root: string): Promise<string> {
+    return (await this.#identity(root)).key;
   }
 
   /** The same places a launch excludes from its neutral PATH, without reading the definition again. */

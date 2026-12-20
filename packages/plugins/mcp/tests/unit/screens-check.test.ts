@@ -33,6 +33,7 @@ function world() {
     },
     launchEnvironment: async () => ({}),
     baseEnvironment: () => ({}),
+    screenRepository: async () => 'local:/fixture/repository.git',
     credential: async () => undefined,
     redactor: { redact: async text => scrub(text) },
     now: () => 1000,
@@ -181,6 +182,7 @@ test('a riding repository screen read uses the neutral launch without reading th
         },
       }),
     },
+    screenRepository: async () => 'local:/fixture/neutral.git',
     neutral: {
       folder: async () => '/state/neutral',
       home: () => '/home/person',
@@ -241,6 +243,8 @@ test('machine review uses the original complete item, including auth, rather tha
 test('review refuses missing repository origin and retains the local launch for place-only commands', async () => {
   const w = world();
   w.server = { ...w.server, scope: 'project', runtimes: [{ runtime: 'work', approval: 'approved' }] };
+  await expect(w.service.readScreens('chart')).rejects.toThrow('repository identity');
+  w.server = { ...w.server, screenIdentity: { serverId: '1'.repeat(64), definition: 'a'.repeat(64) } };
   await expect(w.service.readScreens('chart')).rejects.toThrow('no launch origin');
   w.server = {
     ...w.server,

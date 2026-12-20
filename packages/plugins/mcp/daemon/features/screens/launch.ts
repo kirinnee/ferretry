@@ -2,7 +2,7 @@ import type { LaunchPart } from '@ferretry/core-ferrets/contract';
 import type { McpItem, McpCatalogStateFile } from '../../../contract/index.ts';
 import type { LiveCatalog, McpCatalog } from '../../lib/catalog/service.ts';
 import type { McpScreenBinding } from '../../../contract/screens.ts';
-import { machineScreenBinding, repoScreenBinding } from './identity.ts';
+import { machineScreenBinding } from './identity.ts';
 
 /** Bind original definitions to FINAL harness-visible names, after wrappers/neutral launch rewriting and omission. */
 export function screenBindingsOf(
@@ -22,11 +22,9 @@ export function screenBindingsOf(
       continue;
     const source = repo.find(entry => entry.name === part.name);
     const item = items.get(part.name);
-    if (source !== undefined)
-      bindings[part.name] =
-        source.screenIdentity ??
-        repoScreenBinding(source.server.repo.root, source.server.declaration.name, source.server.digest);
-    else if (item !== undefined) bindings[part.name] = machineScreenBinding(part.name, item);
+    if (source !== undefined) {
+      if (source.screenIdentity !== undefined) bindings[part.name] = source.screenIdentity;
+    } else if (item !== undefined) bindings[part.name] = machineScreenBinding(part.name, item);
   }
   return bindings;
 }

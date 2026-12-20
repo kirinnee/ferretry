@@ -1,4 +1,3 @@
-import { posix } from 'node:path';
 import type { McpItem } from '../../../contract/index.ts';
 import type { McpScreenBinding } from '../../../contract/screens.ts';
 import { definitionDigest } from '../../lib/catalog/digest.ts';
@@ -9,10 +8,7 @@ export const machineScreenBinding = (name: string, item: McpItem): McpScreenBind
   serverId: screenServerId('machine', name),
   definition: definitionDigest(item),
 });
-export const repoScreenBinding = (project: string, name: string, definition: string): McpScreenBinding => ({
-  serverId: screenServerId(`project:${project}`, name),
+export const repoScreenBinding = (repositoryKey: string, name: string, definition: string): McpScreenBinding => ({
+  serverId: screenServerId(`repo:${repositoryKey}`, name),
   definition,
 });
-
-export const screenProjectRoot = (folder: { root: string; project: string }, root: string): string =>
-  posix.resolve(folder.project, posix.relative(folder.root, root));

@@ -10,6 +10,7 @@ import { machineScreenBinding, repoScreenBinding } from '../../daemon/features/s
 import { ScreenLaunchBindings } from '../../daemon/features/screens/launch.ts';
 import { McpLaunchParts } from '../../daemon/lib/launch-parts.ts';
 import type { LiveCatalog } from '../../daemon/lib/catalog/service.ts';
+import { repoIdentity } from '../../daemon/lib/catalog/repo-identity.ts';
 import { definitionDigest } from '../../daemon/lib/catalog/digest.ts';
 import { mergeCatalog } from '../../daemon/lib/catalog/merge.ts';
 import type { RepoServer } from '../../daemon/lib/catalog/repo-servers.ts';
@@ -66,6 +67,9 @@ const repo = (name: string, declaration: McpDeclaration): RepoServer => ({
   digest: definitionDigest(declaration),
 });
 
+const identityOf = (server: RepoServer) =>
+  repoScreenBinding(repoIdentity({ common: server.repo.root }).key, server.declaration.name, server.digest);
+
 test('real launch composition binds plain, wrapped-address, neutral-command and repository servers by their original identities', async () => {
   const w = storage();
   const address = 'https://charts.example.test/mcp';
@@ -84,8 +88,8 @@ test('real launch composition binds plain, wrapped-address, neutral-command and 
   const live: LiveCatalog = {
     items,
     repo: [
-      { name: 'command', server: command, neutral: true, places: ['/work/one'] },
-      { name: 'remote', server: remote, neutral: false, places: ['/work/two'] },
+      { name: 'command', server: command, screenIdentity: identityOf(command), neutral: true, places: ['/work/one'] },
+      { name: 'remote', server: remote, screenIdentity: identityOf(remote), neutral: false, places: ['/work/two'] },
     ],
     blocked: [],
   };
@@ -117,8 +121,8 @@ test('real launch composition binds plain, wrapped-address, neutral-command and 
   expect(w.file.screenBindings.f1).toEqual({
     plain: machineScreenBinding('plain', items.get('plain') as McpItem),
     charts: machineScreenBinding('charts', items.get('charts') as McpItem),
-    command: repoScreenBinding(command.repo.root, command.declaration.name, command.digest),
-    remote: repoScreenBinding(remote.repo.root, remote.declaration.name, remote.digest),
+    command: identityOf(command),
+    remote: identityOf(remote),
   });
   const original = { ...w.file.screenBindings.f1 };
   items.set('charts', { url: 'https://changed.example.test/mcp' });
@@ -143,7 +147,15 @@ test('real layer merging binds the surviving same-name server and keeps reposito
     ),
     repo: merged.flatMap(entry =>
       entry.state === 'live' && entry.repoServer !== undefined
-        ? [{ name: entry.name, server: entry.repoServer, neutral: false, places: [entry.repoServer.repo.root] }]
+        ? [
+            {
+              name: entry.name,
+              server: entry.repoServer,
+              screenIdentity: identityOf(entry.repoServer),
+              neutral: false,
+              places: [entry.repoServer.repo.root],
+            },
+          ]
         : [],
     ),
     blocked: [],
@@ -161,8 +173,8 @@ test('real layer merging binds the surviving same-name server and keeps reposito
   await composer.parts(spec);
   expect(w.file.screenBindings.f1).toEqual({
     same: machineScreenBinding('same', { command: '/personal/server' }),
-    'one-show': repoScreenBinding(one.repo.root, one.declaration.name, one.digest),
-    'two-show': repoScreenBinding(two.repo.root, two.declaration.name, two.digest),
+    'one-show': identityOf(one),
+    'two-show': identityOf(two),
   });
 });
 
@@ -194,17 +206,42 @@ test('auth changes revise one machine identity, while distinct project origins c
   const signedIn = machineScreenBinding('charts', { url: 'https://charts.example.invalid/mcp', auth: 'oauth' });
   expect(plain.serverId).toBe(signedIn.serverId);
   expect(plain.definition).not.toBe(signedIn.definition);
-  expect(repoScreenBinding('/one', 'charts', plain.definition).serverId).not.toBe(
-    repoScreenBinding('/two', 'charts', plain.definition).serverId,
+  expect(repoScreenBinding('github.com/fixture/one', 'charts', plain.definition).serverId).not.toBe(
+    repoScreenBinding('github.com/fixture/two', 'charts', plain.definition).serverId,
   );
 });
 
-test('managed worktrees retain the canonical repository origin without sharing another clone’s entry', async () => {
-  const { screenProjectRoot } = await import('../../daemon/features/screens/identity.ts');
-  const main = screenProjectRoot({ root: '/work/app', project: '/work/app' }, '/work/app/infra');
-  const worktree = screenProjectRoot({ root: '/trees/branch', project: '/work/app' }, '/trees/branch/infra');
-  expect(worktree).toBe(main);
-  expect(repoScreenBinding(main, 'chart', 'a'.repeat(64)).serverId).not.toBe(
-    repoScreenBinding('/other/app/infra', 'chart', 'a'.repeat(64)).serverId,
+test('repository origin survives worktrees and clones but changes when a folder holds another repository', () => {
+  const main = repoIdentity({ common: '/work/app/.git', origin: 'git@github.com:fixture/one.git', top: '/work/app' });
+  const worktree = repoIdentity({
+    common: '/work/app/.git',
+    origin: 'https://github.com/fixture/one.git',
+    top: '/trees/branch',
+  });
+  const clone = repoIdentity({
+    common: '/other/app/.git',
+    origin: 'https://github.com/fixture/one',
+    top: '/other/app',
+  });
+  const reused = repoIdentity({
+    common: '/work/app/.git',
+    origin: 'https://github.com/fixture/two.git',
+    top: '/work/app',
+  });
+  const bind = (key: string) => repoScreenBinding(key, 'chart', 'a'.repeat(64));
+  expect(bind(worktree.key)).toEqual(bind(main.key));
+  expect(bind(clone.key)).toEqual(bind(main.key));
+  expect(bind(reused.key).serverId).not.toBe(bind(main.key).serverId);
+  expect(repoIdentity({ common: '/work/app/.git' }).key).toBe('local:/work/app/.git');
+});
+
+test('a repository entry without its resolved identity cannot borrow the same-name machine approval', async () => {
+  const { screenBindingsOf } = await import('../../daemon/features/screens/launch.ts');
+  const server = repo('one', { name: 'chart', transport: 'stdio', command: 'npx', args: [], env: {} });
+  const bound = screenBindingsOf(
+    [{ kind: 'mcp', name: 'chart', config: { command: 'npx' } }],
+    new Map([['chart', { command: 'machine' }]]),
+    [{ name: 'chart', server, neutral: true, places: ['/work/one'] }],
   );
+  expect(bound).toEqual({});
 });
