@@ -188,6 +188,8 @@ export async function host(
     readonly stateHomeHolding?: Parameters<typeof testHost>[0]['stateHomeHolding'];
     /** A real-disk state home the kernel's production fence judges (links, identity). */
     readonly stateHome?: string;
+    /** The machine facts a boot-recovery composition test lends the real core. */
+    readonly hostFacts?: Parameters<typeof testHost>[0]['hostFacts'];
     /** Text the stand-in redaction masks (same-width `*`). */
     readonly secrets?: readonly string[];
     /** A whole redaction in place of the stand-in (a test of what door a caller asks of the scope). */
@@ -212,6 +214,7 @@ export async function host(
     ...(extra.directories === undefined ? {} : { directories: extra.directories }),
     ...(extra.stateHomeHolding === undefined ? {} : { stateHomeHolding: extra.stateHomeHolding }),
     ...(extra.stateHome === undefined ? {} : { stateHome: extra.stateHome }),
+    ...(extra.hostFacts === undefined ? {} : { hostFacts: extra.hostFacts }),
     ...(extra.secrets === undefined ? {} : { secrets: extra.secrets }),
     ...(extra.redaction === undefined ? {} : { redaction: extra.redaction }),
   });

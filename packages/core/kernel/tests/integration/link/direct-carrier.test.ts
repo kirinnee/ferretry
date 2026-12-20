@@ -1,6 +1,12 @@
 import { describe, expect, test } from 'bun:test';
 import { milliseconds } from '@ferretry/std';
-import { dialDirect, directLinkUrl, type DirectSocket } from '../../../host/link/adapters/direct-carrier.ts';
+import {
+  dialDirect,
+  dialRendezvous,
+  directLinkUrl,
+  type DirectSocket,
+} from '../../../host/link/adapters/direct-carrier.ts';
+import type { CarrierEnd } from '../../../host/session/client/lib/client.ts';
 import { HostLink, LINK_ATTEMPT_DEADLINE_MS } from '../../../host/link/lib/host-link.ts';
 import { fixedClock } from '../../../testing/clock.ts';
 import { until } from '../../unit/link/rig.ts';
@@ -20,9 +26,9 @@ class Socket implements DirectSocket {
   onclose: DirectSocket['onclose'] = null;
   onerror: (() => void) | null = null;
   onmessage: DirectSocket['onmessage'] = null;
-  readonly sent: Uint8Array[] = [];
+  readonly sent: (Uint8Array | string)[] = [];
   readonly closed: { code: number | undefined; reason: string | undefined }[] = [];
-  send(bytes: Uint8Array): void {
+  send(bytes: Uint8Array | string): void {
     this.sent.push(bytes);
   }
   close(code?: number, reason?: string): void {
@@ -314,5 +320,91 @@ describe('the direct link carrier', () => {
     // Arrange + Act + Assert
     expect(directLinkUrl('https://daemon.test/base', 'a/b')).toBe('wss://daemon.test/v1/rendezvous/a%2Fb/client');
     expect(directLinkUrl('http://daemon.test/base', 'daemon')).toBe('ws://daemon.test/v1/rendezvous/daemon/client');
+  });
+});
+
+describe('the same socket at a rendezvous', () => {
+  /** A dial whose keepalive timer the test fires by hand. */
+  const relayed = () => {
+    const socket = new Socket();
+    const timers: { run: () => void; cancelled: boolean }[] = [];
+    const ends: CarrierEnd[] = [];
+    const opened: string[] = [];
+    const pending = dialRendezvous(
+      'wss://relay.test',
+      'daemon',
+      url => {
+        opened.push(url);
+        return socket;
+      },
+      {
+        ended: end => ends.push(end),
+        keepalive: {
+          pingMs: 15_000,
+          after: (_delay, run) => {
+            const timer = { run, cancelled: false };
+            timers.push(timer);
+            return () => {
+              timer.cancelled = true;
+            };
+          },
+        },
+      },
+    );
+    return { socket, pending, timers, ends, opened };
+  };
+
+  test('a wss rendezvous is dialled as wss, never downgraded', async () => {
+    const { opened, socket, pending } = relayed();
+    socket.say(ready());
+    await pending;
+    expect(opened).toEqual(['wss://relay.test/v1/rendezvous/daemon/client']);
+    expect(directLinkUrl('ws://127.0.0.1:1', 'daemon')).toBe('ws://127.0.0.1:1/v1/rendezvous/daemon/client');
+  });
+
+  test('pings while anything comes back, a fy-pong included', async () => {
+    // Arrange
+    const { socket, pending, timers } = relayed();
+    socket.say(ready());
+    await pending;
+
+    // Act
+    timers[0]?.run();
+    socket.say('fy-pong');
+    timers[1]?.run();
+
+    // Assert
+    expect(socket.sent).toEqual(['fy-ping', 'fy-ping']);
+    expect(socket.closed).toEqual([]);
+  });
+
+  test('drops a socket that said nothing since the last ping, and stops the beat', async () => {
+    // Arrange
+    const { socket, pending, timers, ends } = relayed();
+    socket.say(ready());
+    const carrier = await pending;
+    const heard: CarrierEnd[] = [];
+    carrier?.onEnd(end => heard.push(end));
+
+    // Act
+    timers[0]?.run();
+    timers[1]?.run();
+
+    // Assert
+    const dead = { code: SESSION_CLOSE_CODES.heartbeatTimeout, reason: 'the relay stopped answering' };
+    expect(heard).toEqual([dead]);
+    expect(ends).toEqual([dead]);
+    expect(socket.closed[0]?.code).toBe(SESSION_CLOSE_CODES.heartbeatTimeout);
+    expect(timers.every((timer, index) => timer.cancelled || index < 2)).toBe(true);
+  });
+
+  test('says what a rendezvous refused it with before it ever opened', async () => {
+    const { socket, pending, ends, timers } = relayed();
+    socket.say(
+      control({ t: 'error', code: SESSION_CLOSE_CODES.daemonAbsent, reason: 'no daemon holds this rendezvous' }),
+    );
+    expect(await pending).toBeUndefined();
+    expect(ends).toEqual([{ code: SESSION_CLOSE_CODES.daemonAbsent, reason: 'no daemon holds this rendezvous' }]);
+    expect(timers).toEqual([]);
   });
 });
