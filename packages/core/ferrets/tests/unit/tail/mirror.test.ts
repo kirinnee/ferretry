@@ -12,6 +12,7 @@ import {
   RPC_TRIES,
   createTailMirror,
 } from '../../../tail/lib/mirror.ts';
+import type { TailWindow } from '../../../tail/lib/window.ts';
 import { nextId, settle } from './support.ts';
 
 type Answer = (body: unknown, options?: unknown) => BusResult<unknown> | Promise<BusResult<unknown>>;
@@ -107,6 +108,9 @@ const records = (mirror: ReturnType<typeof make>['mirror'], ferret = 'oak'): str
   })();
   return heard;
 };
+/** The mirror's view is the narrow read-only one; the window behind it (a test may look at its head or push into it) is the same object. */
+const windowOf = (mirror: ReturnType<typeof make>['mirror'], ferret: string): TailWindow | undefined =>
+  mirror.view(ferret) as unknown as TailWindow | undefined;
 const turns = async (n = 8): Promise<void> => {
   for (let i = 0; i < n; i += 1) await settle();
 };
@@ -1022,7 +1026,7 @@ describe('the tail mirror: a stop and a revive never leave a follower without a 
     await mirror.detach('oak');
     await turns();
     const reads: Answer = body => {
-      const { after, epoch } = body as { after: number; epoch: number };
+      const { epoch } = body as { epoch: number };
       return epoch === 2 ? okay({ records: [wire(1, 2), wire(2, 2)], gapBefore: false }) : log.read(body);
     };
     const host2 = fakePeer({
@@ -1035,7 +1039,7 @@ describe('the tail mirror: a stop and a revive never leave a follower without a 
     await mirror.attach('oak', 'h', '/f');
     await turns();
     expect(heard).toEqual(['r1', 'r2', 'reset', 'r1', 'r2']);
-    expect(mirror.view('oak')?.head()).toEqual({ epoch: 2, seq: 2 });
+    expect(windowOf(mirror, 'oak')?.head()).toEqual({ epoch: 2, seq: 2 });
   });
 
   test('nobody follows: the window is gone at the detach, and one parked is dropped when its last follower leaves', async () => {
@@ -1106,7 +1110,7 @@ describe('the tail mirror: a stop and a revive never leave a follower without a 
     await turns();
     second.log.head.oak = 2;
     await second.mirror.detach('oak'); // nothing newer than held: the read answers no rows
-    expect(second.mirror.view('oak')?.head()).toEqual({ epoch: 1, seq: 2 });
+    expect(windowOf(second.mirror, 'oak')?.head()).toEqual({ epoch: 1, seq: 2 });
   });
 
   test('300 ferrets stopped at once: only the followed windows stay', async () => {
@@ -1170,7 +1174,12 @@ describe('the tail mirror: the last words of a stopped ferret (round 3)', () => 
       const answer = read(body) as { value: { records: unknown[] } };
       if (!moved) return answer as never;
       // The revive's own catch-up pushed r4 while this read was out; the read still says it saw older rows, with a gap.
-      mirror.view('oak')?.push({ recordId: 'r4', version: { epoch: 1, seq: 4 }, kind: 'assistant-text', text: 't4' });
+      windowOf(mirror, 'oak')?.push({
+        recordId: 'r4',
+        version: { epoch: 1, seq: 4 },
+        kind: 'assistant-text',
+        text: 't4',
+      });
       return okay({ records: answer.value.records, gapBefore: true });
     });
     const heard = records(mirror);
