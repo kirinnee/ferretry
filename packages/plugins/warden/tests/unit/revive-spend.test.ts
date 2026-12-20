@@ -1,7 +1,7 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
 import { spendHeldReason } from '../../daemon/lib/revive-spend.ts';
-import type { PackFleetFacts } from '../../daemon/lib/index.ts';
+import type { PackFleetFacts } from '../../daemon/lib/foreign-pack.ts';
 
 const facts = (
   budget: unknown,
