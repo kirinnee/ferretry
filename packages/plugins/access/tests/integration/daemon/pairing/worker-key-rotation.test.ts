@@ -102,7 +102,7 @@ describe('a worker rotates its key through the real devices file', () => {
     const signature = await crypto.subtle.sign(
       'Ed25519',
       next.privateKey,
-      deviceRotateMessage(hash, workerId, next.publicKey),
+      new Uint8Array(deviceRotateMessage(hash, workerId, next.publicKey)),
     );
     const body = JSON.stringify({ deviceKey: next.publicKey, proof: Buffer.from(signature).toString('base64url') });
     const call = { body, device: { deviceId: workerId, appSession: 'a' }, transcriptHash: hash };

@@ -46,7 +46,7 @@ async function sign(key: Key, transcriptHash: Uint8Array, deviceId = WORKER, ove
   const signature = await crypto.subtle.sign(
     'Ed25519',
     key.privateKey,
-    deviceRotateMessage(transcriptHash, deviceId, over),
+    new Uint8Array(deviceRotateMessage(transcriptHash, deviceId, over)),
   );
   return { deviceKey: over, proof: Buffer.from(signature).toString('base64url') };
 }
