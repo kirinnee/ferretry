@@ -87,6 +87,16 @@ describe('a shaped intent joining the graph', () => {
     expect(report.trains).toEqual([{ unit: 'unit-F1', before: 'train-1', after: 'train-2' }]);
     expect(ask).toEqual(before);
   });
+  test('should retain existing eligible work even when its shaping record is incomplete', () => {
+    // Arrange
+    const ask = input([task('F1', ['a'], { shaped: false }), task('F3', ['a'])]);
+    // Act
+    const report = joinIntent(ask, trains);
+    // Assert
+    expect(report.refused).toEqual([]);
+    expect(report.clashes).toEqual([{ task: 'F3', on: 'F1', ours: 'a', theirs: 'a' }]);
+    expect(report.units[0]?.tasks).toEqual(['F1', 'F3']);
+  });
   test('should add only a new unit for disjoint work and keep unaffected train positions', () => {
     // Arrange + Act
     const report = joinIntent(input([task('F1', ['a']), task('F3', ['b'])]), trains);
@@ -136,7 +146,7 @@ describe('a shaped intent joining the graph', () => {
     // Arrange + Act
     const mark = { task: 'F1', by: 'F3', source: 'lead' as const, reason: 'Changed goal' };
     const report = joinIntent(
-      input([task('F1', ['a']), task('F2', [], { shaped: false }), task('F3', ['b'])], {
+      input([task('F1', ['a']), task('F2', [], { shaped: false, stage: 'triage' }), task('F3', ['b'])], {
         replaces: [
           { ...mark, task: 'F9' },
           { ...mark, task: 'F2' },

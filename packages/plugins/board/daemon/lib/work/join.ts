@@ -70,7 +70,8 @@ export function joinIntent(input: JoinInput, trains: JoinTrains): WorkJoinImpact
   });
   if (refused.length > 0) return { ...result, refused };
 
-  const old = ordered.filter(task => !members.has(task.id) && task.shaped);
+  // Shaping gates incoming work. W2 still owns eligibility for tasks already in the graph.
+  const old = ordered.filter(task => !members.has(task.id));
   const beforeUnits = deriveUnits(old);
   const open = new Set(beforeUnits.flatMap(unit => unit.tasks));
   const incoming = ordered.filter(task => members.has(task.id));
