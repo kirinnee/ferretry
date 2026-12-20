@@ -9,7 +9,7 @@ export const BEFORE_ADDING = 'Public list. Not signed by a person. First downloa
 export const ADD_LABEL = 'Add';
 export const REMOVE_LABEL = 'Remove';
 export const REMOVE_HINT = 'Hides its servers from Find at once and deletes what was read.';
-export const FAILED_AGAIN = 'It tries again by itself.';
+const FAILED_AGAIN = 'It tries again by itself.';
 
 /** The count the way a person reads it: "97,961 servers". */
 export const serversOf = (rows: number): string =>
