@@ -91,9 +91,9 @@ export const triageView = (work: WorkBlock | undefined): TriageView | null => {
 // The spec and its versions
 // ---------------------------------------------------------------------------------------------------
 
-export type SpecApprovalState = 'approved' | 'waiting-owner' | 'waiting-lead' | 'needs-no-yes' | 'unknown';
+type SpecApprovalState = 'approved' | 'waiting-owner' | 'waiting-lead' | 'needs-no-yes' | 'unknown';
 
-export interface SpecVersionLine {
+interface SpecVersionLine {
   readonly version: number;
   readonly current: boolean;
   /** Who said yes, in words; `null` while it has not one. */

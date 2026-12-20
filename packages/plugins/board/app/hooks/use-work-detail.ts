@@ -17,7 +17,7 @@ export interface WorkLoopsState {
 const IDLE: WorkLoopsState = { loops: NO_LOOPS, reading: false };
 
 /** What moves when the task did: a read made before it is read again. */
-export const taskStamp = (task: Pick<TaskView, 'history' | 'lastTouchedAt'>): string =>
+const taskStamp = (task: Pick<TaskView, 'history' | 'lastTouchedAt'>): string =>
   `${String(task.history.length)}:${task.lastTouchedAt ?? ''}`;
 
 export const useWorkLoops = (

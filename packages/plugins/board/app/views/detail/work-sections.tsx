@@ -21,7 +21,7 @@ import {
 import { DetailSection, Prose } from './board-detail-sections.tsx';
 
 /** Labelled facts: a word, then its value, one pair per line. */
-export function Facts({ rows, label }: { readonly rows: readonly FactRow[]; readonly label: string }) {
+function Facts({ rows, label }: { readonly rows: readonly FactRow[]; readonly label: string }) {
   return (
     <dl aria-label={label} className="fy-work-facts">
       {rows.map(row => (
@@ -34,7 +34,7 @@ export function Facts({ rows, label }: { readonly rows: readonly FactRow[]; read
   );
 }
 
-export function TriageSection({ view }: { readonly view: TriageView }) {
+function TriageSection({ view }: { readonly view: TriageView }) {
   const open = view.assumptions.filter(assumption => assumption.status === 'open');
   return (
     <DetailSection id="triage" title="Triage">
@@ -108,7 +108,7 @@ function ApproveSpec({
   );
 }
 
-export function SpecSection({
+function SpecSection({
   task,
   view,
   onApprove,
@@ -196,7 +196,7 @@ function Findings({
   );
 }
 
-export function RoundsSection({ view }: { readonly view: RoundsView }) {
+function RoundsSection({ view }: { readonly view: RoundsView }) {
   return (
     <DetailSection id="rounds" title="Review rounds">
       {view.empty ? <p className="fy-board-detail__quiet">No review round has started on this task.</p> : null}
@@ -239,7 +239,7 @@ export function RoundsSection({ view }: { readonly view: RoundsView }) {
   );
 }
 
-export function WatchSection({ view }: { readonly view: WatchView }) {
+function WatchSection({ view }: { readonly view: WatchView }) {
   return (
     <DetailSection id="watch" title="Watch">
       <Facts label="Watch" rows={view.facts} />
