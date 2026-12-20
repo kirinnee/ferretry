@@ -16,6 +16,7 @@ function rig(options: { linkAnswers?: boolean[] } = {}) {
   let linked = false;
   const mirror: TailMirror = {
     feed: undefined as never,
+    view: () => undefined,
     link: async () => {
       log.push('link');
       linked = answers.shift() ?? true;
@@ -131,6 +132,7 @@ describe('the tail supervisor wiring', () => {
     const broken = createTailSupervisor({
       mirror: {
         feed: undefined as never,
+        view: () => undefined,
         link: async () => {
           throw new Error('bus');
         },

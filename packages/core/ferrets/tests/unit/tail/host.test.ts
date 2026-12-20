@@ -292,7 +292,7 @@ describe('the Tail host over the bus', () => {
 });
 
 describe('the Tail host: sending', () => {
-  const attempt = { n: 1, channel: 'mcp-channel', phase: 'prepared', at: '2026-12-20T00:00:00.000Z' } as const;
+  const attempt = { n: 1, channel: 'mcp-channel', phase: 'prepared', at: instantFromEpochMs(1_000) } as const;
   const send = (peer: BusPeer<TailsApi>, ferretId = 'oak', sendId = 's1') =>
     peer.call(nextId(), 'tails.send', { ferretId, sendId, attempt, text: 'hello' });
 

@@ -25,7 +25,6 @@ const adapters = (spawn: FakeSpawn, folders: string[]): HostedAdapters => ({
   build: BUILD,
   transcriptRoots: ['/h/.claude'],
   makeFolder: async path => void folders.push(path),
-  probe: async () => undefined,
 });
 
 describe('what the owner may do with its hosted process', () => {
