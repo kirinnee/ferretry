@@ -36,6 +36,7 @@ import {
   type LivenessTrack,
   type ReflexAssessment,
   type ReflexStep,
+  paneWorkCounters,
   reflexSettingsFor,
   reflexStep,
   workCountersMoved,
@@ -354,7 +355,8 @@ export class WardenLivenessMonitor {
       if (marks?.compactionBeganAtMs !== undefined && !this.isCompacting(target.id)) {
         const until = graceUntilMs({ ...marks, launchedAtMs: undefined }) ?? mono;
         const old = marks.afterGrace?.until === until ? marks.afterGrace : undefined;
-        const baseline = old ?? { until, wall: nowMs - (mono - until), track: looked };
+        const counters = sample.pane === undefined ? undefined : paneWorkCounters(sample.pane);
+        const baseline = old ?? { until, wall: nowMs - (mono - until), track: { ...looked, counters } };
         const modelAt = instantMs(sample.model?.at);
         const modelWork =
           modelAt !== undefined &&
@@ -383,8 +385,18 @@ export class WardenLivenessMonitor {
             ...(marks.launchedAtMs === undefined ? {} : { launchedAtMs: marks.launchedAtMs }),
           });
           grace = this.inGrace(target.id);
-        } else if (old === undefined || old.track.turn !== target.turn) {
-          this.marks.set(target.id, { ...marks, afterGrace: { ...baseline, track: looked } });
+        } else if (
+          old === undefined ||
+          old.track.turn !== target.turn ||
+          (['tokens', 'elapsedSeconds'] as const).some(
+            key => old.track.counters?.[key] === undefined && counters?.[key] !== undefined,
+          )
+        ) {
+          const observed = old?.track.turn === target.turn ? { ...old.track.counters, ...counters } : counters;
+          this.marks.set(target.id, {
+            ...marks,
+            afterGrace: { ...baseline, track: { ...looked, counters: observed } },
+          });
         }
       }
       const suspended =

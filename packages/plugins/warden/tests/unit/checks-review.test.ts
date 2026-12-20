@@ -418,3 +418,43 @@ test.each(['answer', 'interrupt', 'stop', 'inactive'] as const)(
     }
   },
 );
+
+test('unreadable counters at expiry establish a fresh baseline before any later advance renews grace', async () => {
+  let now = NOW,
+    mono = 1000,
+    tokens = 100,
+    readable = true;
+  const monitor = new WardenLivenessMonitor(
+    {
+      nowMs: () => now,
+      monotonicMs: () => mono,
+      targets: async () => [target],
+      sample: async () => ({
+        paneHash: 'same',
+        transcriptHash: 'same',
+        ...(readable ? { pane: `✢ Thinking… (1m 0s · ↓ ${tokens} tokens)` } : {}),
+        model: { at: iso(NOW - 1000) },
+      }),
+    },
+    30,
+  );
+  const step = async () => {
+    await monitor.tick({ nudgeAllowed: true });
+    now += 30000;
+    mono += 30000;
+  };
+  monitor.compacted('f', 'start');
+  for (let i = 0; i <= 20; i++) {
+    if (i === 20) readable = false;
+    await step();
+  }
+  readable = true;
+  tokens = 1000;
+  await step();
+  monitor.compacted('f', 'start');
+  expect(monitor.isCompacting('f')).toBe(false);
+  tokens = 1001;
+  await step();
+  monitor.compacted('f', 'start');
+  expect(monitor.isCompacting('f')).toBe(true);
+});
