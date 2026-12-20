@@ -306,6 +306,16 @@ describe('each refusal its own sentence (C1)', () => {
       SIGN_IN_RULE_INELIGIBLE_WORDS['terminal-off'],
     );
   });
+
+  it('says the use switch in its own words', () => {
+    expect(ruleFailureWords(as(SIGN_IN_RULE_ERROR_CODES.useSwitch))).toBe(SIGN_IN_RULE_INELIGIBLE_WORDS['use-switch']);
+  });
+
+  it('says what to change when the account’s switch is Never', () => {
+    expect(ruleFailureWords(as('switch_is_never'))).toBe(
+      'This account is set to Never. Change it to Ask first, then to Use automatically.',
+    );
+  });
 });
 
 describe('narrowing a rule to an end the owner typed', () => {

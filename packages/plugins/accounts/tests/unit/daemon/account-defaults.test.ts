@@ -428,3 +428,20 @@ describe('the switch in effect for one account (what the just-in-time matcher co
     should(defaults.switchOf('GITHUB' as never)).equal('ask-first');
   });
 });
+
+describe('the switches listing when the file in effect cannot be read', () => {
+  it('still lists every account as Ask first, with no paused note, rather than losing the listing', async () => {
+    const defaults = new AccountDefaults({
+      inEffect: () => {
+        throw new Error('the file does not check');
+      },
+      writer: { amend: async () => undefined },
+      listing: async () => list(),
+    });
+
+    const view = await defaults.switches();
+
+    should(Object.values(view.switches).every(entry => entry === 'ask-first')).equal(true);
+    should(view.paused).equal(undefined);
+  });
+});

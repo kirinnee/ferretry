@@ -386,6 +386,32 @@ describe('turning the switch on: POST /v1/accounts/:id/switch/stage (W1-12)', ()
     should(String(refused.body)).containEql('change it to Ask first');
   });
 
+  it('should let a failure that is not a Never switch pass through unanswered, so the host reports it', async () => {
+    const { call } = await driven(async () => Promise.reject(new Error('the file is gone')));
+    let thrown: unknown;
+    await call('POST', '/v1/accounts/:id/switch/stage', { params: { id: 'GITHUB_WORK' }, standing: phone() }).catch(
+      (error: unknown) => (thrown = error),
+    );
+    should(thrown).be.instanceOf(Error);
+    should((thrown as Error).message).equal('the file is gone');
+  });
+
+  it('should let a service failure that is not a refusal pass through unanswered too', async () => {
+    const base = listing();
+    const w = await rulesWorld({
+      listing: { ...base, signIns: base.signIns.filter(each => each.id === GITHUB || each.id === SUDO) },
+    });
+    const failing = Object.assign(w.service, {
+      stageForAccount: async () => Promise.reject(new Error('the store is down')),
+    });
+    const call = driverOf(signInRuleRoutes(failing, async () => undefined));
+    let thrown: unknown;
+    await call('POST', '/v1/accounts/:id/switch/stage', { params: { id: 'GITHUB_WORK' }, standing: phone() }).catch(
+      (error: unknown) => (thrown = error),
+    );
+    should((thrown as Error).message).equal('the store is down');
+  });
+
   it('should demand the accounts and the page permission like any staging, and refuse an account name that is not one', async () => {
     const { call } = await driven(async () => undefined);
     for (const denied of ['secrets', 'browser'] as const) {

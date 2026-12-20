@@ -584,6 +584,20 @@ describe('a standing rule asks once, on a picture, before it fills a form it has
     should(w.writes).eql([]);
   });
 
+  it('should answer not_found to a yes on a request that does not exist or belongs to another session', async () => {
+    const w = world({ facts: page(), grants: [], accounts: github() });
+    await w.service.raise(SESSION, PAGE_LOGIN);
+    const asked = await w.pending();
+
+    const missing = await w.service.approveForm(SESSION, 'no-such-request', OWNER).catch((error: unknown) => error);
+    const foreign = await w.service.approveForm('another-session', asked.id, OWNER).catch((error: unknown) => error);
+
+    should((missing as { code?: string }).code).equal('not_found');
+    should((foreign as { code?: string }).code).equal('not_found');
+    should(w.shownLog).eql([]);
+    should(w.writes).eql([]);
+  });
+
   it('should refuse a yes on a request that asked nothing', async () => {
     const w = world({
       facts: page(),
