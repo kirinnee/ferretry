@@ -993,4 +993,19 @@ describe('saved copies through the member lifecycle', () => {
     const opened = await scene.controller.openItem(scene.sub, view, scene.file.signedManifest.manifest.items[0]!);
     expect(opened).toMatchObject({ kind: 'ok', value: { notice: expect.stringContaining('could not keep') } });
   });
+
+  it('older versions are a declared gap and offline name the publisher they need', async () => {
+    const scene = await savedRig();
+    await scene.browse();
+    scene.fail(new MemberUnreachableError(1));
+    const offline = await scene.browse();
+    const entry = scene.file.signedManifest.manifest.items[0];
+    if (entry === undefined) throw new Error('no entry');
+    const needs = {
+      kind: 'failed',
+      problem: { kind: 'unreachable', sentence: 'Needs Studio. Older versions are not saved on this browser.' },
+    };
+    expect(await scene.controller.versions(scene.sub, offline, entry.itemId)).toEqual(needs);
+    expect(await scene.controller.openVersion(scene.sub, offline, entry, 2)).toEqual(needs);
+  });
 });

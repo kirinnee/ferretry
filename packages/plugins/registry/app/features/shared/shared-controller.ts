@@ -17,6 +17,7 @@ import {
   type JoinProofOptions,
   type MemberJoinProof,
   parseShareFragment,
+  revealHidden,
   SHARED_REGISTRY_FILE_FORMAT,
   type SharedRegistryItem,
   type SharedRegistryManifest,
@@ -505,11 +506,13 @@ export class SharedController {
     view: SharedRegistryView,
     itemId: string,
   ): Promise<Attempt<SignedRegistryItemVersions>> {
+    if (!(await this.#membership(subscription))) return { kind: 'refused' };
     const { signed, manifest } = view;
     if (signed === undefined || manifest === undefined) {
       return { kind: 'failed', problem: { kind: 'gone', sentence: NOT_SHOWN_SENTENCE } };
     }
-    return await this.#attempt(subscription, async client => {
+    if (view.offline === true) return this.#needsPublisher(subscription);
+    const attempt = await this.#attempt(subscription, async client => {
       const list = await readSharedVersions(client, view.registryId, itemId);
       const checked = await verifySignedRegistryItemVersions(this.#ports.crypto, list);
       if (!checked.ok) throw new ItemNotVerifiedError(checked.reason);
@@ -524,6 +527,9 @@ export class SharedController {
         throw new ItemNotVerifiedError(VERSIONS_NOT_THE_LISTED_ONES);
       return list;
     });
+    return attempt.kind === 'failed' && attempt.problem.kind === 'unreachable'
+      ? this.#needsPublisher(subscription)
+      : attempt;
   }
 
   /**
@@ -537,6 +543,7 @@ export class SharedController {
     version: number,
     signedVersions?: SignedRegistryItemVersions,
   ): Promise<Attempt<UpdateSource>> {
+    if (!(await this.#membership(subscription))) return { kind: 'refused' };
     const { signed, manifest } = view;
     if (signed === undefined || manifest === undefined) {
       return { kind: 'failed', problem: { kind: 'gone', sentence: NOT_SHOWN_SENTENCE } };
@@ -547,7 +554,8 @@ export class SharedController {
       const { item } = opened.value;
       return { kind: 'ok', value: { item, manifest, signedManifest: signed, expectedDigest: entry.digest } };
     }
-    return await this.#attempt(subscription, async (client): Promise<UpdateSource> => {
+    if (view.offline === true) return this.#needsPublisher(subscription);
+    const attempt = await this.#attempt(subscription, async (client): Promise<UpdateSource> => {
       if (signedVersions === undefined) throw new ItemNotVerifiedError(VERSIONS_NOT_THE_LISTED_ONES);
       const item = await readSharedItem(client, view.registryId, entry.itemId, version);
       const checked = await verifyRegistryItemAgainstVersions(
@@ -561,6 +569,19 @@ export class SharedController {
       if (item.itemVersion !== version) throw new ItemNotVerifiedError(ITEM_NOT_THE_LISTED_ONE);
       return { item, manifest, signedManifest: signed, signedVersions, expectedDigest: checked.value.digest };
     });
+    return attempt.kind === 'failed' && attempt.problem.kind === 'unreachable'
+      ? this.#needsPublisher(subscription)
+      : attempt;
+  }
+
+  #needsPublisher<T>(subscription: MemberSubscription): Attempt<T> {
+    return {
+      kind: 'failed',
+      problem: {
+        kind: 'unreachable',
+        sentence: `Needs ${revealHidden(subscription.ownLabel)}. Older versions are not saved on this browser.`,
+      },
+    };
   }
 
   /** Asks the publisher once more with the key this browser kept; if it answers, the refused mark comes off. */
