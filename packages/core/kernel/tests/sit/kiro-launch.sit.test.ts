@@ -427,11 +427,12 @@ async function machineWorld(mcp: 'real' | 'fake') {
     },
     // Only the private selectors the harness set reach the fake, as the real spawn port passes them.
     spawn: (program, args, options) => {
+      const dataHome = (options?.env as Record<string, string> | undefined)?.XDG_DATA_HOME;
       const out = Bun.spawnSync([program, ...args], {
         env: {
           PATH: process.env.PATH ?? '',
           HOME: real,
-          ...(options?.env?.XDG_DATA_HOME === undefined ? {} : { XDG_DATA_HOME: options.env.XDG_DATA_HOME }),
+          ...(dataHome === undefined ? {} : { XDG_DATA_HOME: dataHome }),
         },
       });
       return { exitCode: out.exitCode, signal: null, stdout: out.stdout.toString(), stderr: out.stderr.toString() };

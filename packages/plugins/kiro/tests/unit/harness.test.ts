@@ -1217,7 +1217,7 @@ test('a harness without the gate availability port fails closed', async () => {
   const f = await fixture();
   const bare = kiroHarness(
     f.probe.kernel(),
-    () => ({ permissionMode: 'skip', trustWorkspace: false }),
+    () => ({ permissionMode: 'skip', trustWorkspace: false, signIn: 'api-key' }),
     () => undefined,
     () => undefined,
   );
@@ -1376,7 +1376,7 @@ describe('Kiro’s conversation is bound to the launch that made it, and only a 
     const f = await fixture({ route: 'acp' });
     // An ACP ferret: the runner's own record, its draft and its usage.
     expect((await f.harness.transcript.read(f.spec.ferret)).map(entry => entry.text)).toEqual(['say ok', 'ok']);
-    expect(await f.harness.replyDraft?.(f.spec.ferret)).toEqual({ id: 'f1:1', text: 'wri' });
+    expect(await f.harness.replyDraft?.(f.spec.ferret, AbortSignal.abort())).toEqual({ id: 'f1:1', text: 'wri' });
     expect(await f.harness.usage.turns(f.spec.ferret)).toHaveLength(1);
     // The same ferret id, now with a pane launch committed: Kiro's own conversation, no draft, no usage.
     const pane = await fixture({ route: 'tmux' });
@@ -1386,7 +1386,7 @@ describe('Kiro’s conversation is bound to the launch that made it, and only a 
     expect(await pane.harness.transcript.find(pane.spec.ferret, 'r-from the pane')).toMatchObject({
       role: 'assistant',
     });
-    expect(await pane.harness.replyDraft?.(pane.spec.ferret)).toBeUndefined();
+    expect(await pane.harness.replyDraft?.(pane.spec.ferret, AbortSignal.abort())).toBeUndefined();
     expect(await pane.harness.usage.turns(pane.spec.ferret)).toEqual([]);
     for await (const entry of pane.harness.transcript.follow(pane.spec.ferret, AbortSignal.abort()))
       throw new Error(entry.id);
