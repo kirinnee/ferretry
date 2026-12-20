@@ -18,6 +18,8 @@ function rig() {
   const clock = { now: 1_000 };
   const timers: Scheduled[] = [];
   const sent: string[] = [];
+  /** Each look at what the echo window dropped. */
+  const rechecks: { id: string; epoch: number }[] = [];
   /** Each picture being taken, resolved or refused by the test when it likes. */
   const takes: { resolve: (pixels: string) => void; reject: (reason: Error) => void }[] = [];
   const settle = new SharpSettle({
@@ -28,6 +30,9 @@ function rig() {
       }),
     send: (_id, pixels) => {
       sent.push(pixels);
+    },
+    recheck: (id, epoch) => {
+      rechecks.push({ id, epoch });
     },
     now: () => clock.now,
     timers: {
@@ -49,7 +54,7 @@ function rig() {
     timer.cleared = true;
   };
   const flush = async () => await new Promise(resolve => setTimeout(resolve, 0));
-  return { settle, clock, epochs, timers, sent, takes, live, fire, flush };
+  return { settle, clock, epochs, timers, sent, rechecks, takes, live, fire, flush };
 }
 
 describe('SharpSettle', () => {
@@ -275,5 +280,126 @@ describe('SharpSettle', () => {
     // Assert
     should(afterRepeat).equal(0);
     should(live()).have.length(1);
+  });
+
+  describe('the frames its own shot\u2019s window dropped', () => {
+    /** A shot has been taken and sent; `held` frames arrived inside its window. Returns the rig with the look owed. */
+    async function shotWithEcho(arrivals: number) {
+      const r = rig();
+      r.settle.settling('p1', 1);
+      r.fire(r.live()[0]);
+      await r.flush();
+      for (let n = 0; n < arrivals; n += 1) r.settle.arrived('p1');
+      r.takes[0]?.resolve('sharp');
+      await r.flush();
+      return r;
+    }
+
+    it('should owe ONE look when the window ends, however many frames it dropped', async () => {
+      // Arrange + Act: three frames inside the window (the shot's own redraw and a page's last update)
+      const { live, fire, rechecks, clock } = await shotWithEcho(3);
+
+      // Assert: one wait for the rest of the window, then one look
+      should(live()).have.length(1);
+      should(live()[0]?.milliseconds).equal(SHARP_ECHO_MS);
+      clock.now += SHARP_ECHO_MS;
+      fire(live()[0]);
+      should(rechecks).deepEqual([{ id: 'p1', epoch: 1 }]);
+      should(live()).have.length(0);
+    });
+
+    it('should owe no look when the window dropped nothing', async () => {
+      // Arrange + Act
+      const { live, rechecks } = await shotWithEcho(0);
+
+      // Assert
+      should(live()).have.length(0);
+      should(rechecks).have.length(0);
+    });
+
+    it('should wait for the rest of the window when its wait fires early, and look when it is over', async () => {
+      // Arrange
+      const { live, fire, rechecks, clock } = await shotWithEcho(1);
+
+      // Act: fires 5 ms short of the window
+      clock.now += SHARP_ECHO_MS - 5;
+      fire(live()[0]);
+      const early = rechecks.length;
+      should(live()).have.length(1);
+      should(live()[0]?.milliseconds).equal(5);
+      clock.now += 5;
+      fire(live()[0]);
+
+      // Assert
+      should(early).equal(0);
+      should(rechecks).have.length(1);
+    });
+
+    it('should owe no look once a real frame arrived after the window: it is newer than what was dropped', async () => {
+      // Arrange
+      const { settle, live, fire, rechecks, clock } = await shotWithEcho(1);
+
+      // Act
+      clock.now += SHARP_ECHO_MS;
+      settle.arrived('p1');
+      fire(live()[0]);
+
+      // Assert
+      should(live().filter(timer => timer.milliseconds === SHARP_ECHO_MS)).have.length(0);
+      should(rechecks).have.length(0);
+    });
+
+    it('should owe no look once an input was sent, or the cast ended, or it was replaced', async () => {
+      for (const end of ['input', 'stop', 'replaced'] as const) {
+        // Arrange
+        const { settle, epochs, live, fire, rechecks, clock } = await shotWithEcho(1);
+
+        // Act
+        if (end === 'input') settle.touched('p1');
+        if (end === 'stop') settle.stop('p1');
+        if (end === 'replaced') epochs.set('p1', 2);
+        clock.now += SHARP_ECHO_MS;
+        fire(live().find(timer => timer.milliseconds === SHARP_ECHO_MS));
+
+        // Assert
+        should(rechecks).have.length(0);
+      }
+    });
+
+    it('should owe no look for a shot that a change overtook, and keep one wait when a second shot ends before it fires', async () => {
+      // Arrange: a shot overtaken by an input, with a frame dropped while it ran
+      const first = rig();
+      first.settle.settling('p1', 1);
+      first.fire(first.live()[0]);
+      await first.flush();
+      first.settle.arrived('p1');
+      first.settle.touched('p1');
+      first.takes[0]?.resolve('old');
+      await first.flush();
+
+      // Assert
+      should(first.live()).have.length(0);
+
+      // Arrange: a shot that the guard withheld leaves a look owed; the next shot replaces its wait
+      const second = rig();
+      second.settle.settling('p1', 1);
+      second.fire(second.live()[0]);
+      await second.flush();
+      second.settle.arrived('p1');
+      second.takes[0]?.reject(new Error('withheld'));
+      await second.flush();
+      second.settle.unchanged('p1', 1);
+      second.clock.now += SHARP_ECHO_MS;
+      second.fire(second.live().find(timer => timer.milliseconds === SHARP_ECHO_MS));
+      second.fire(second.live()[0]);
+      await second.flush();
+      second.settle.arrived('p1');
+      second.takes[1]?.resolve('sharp');
+      await second.flush();
+
+      // Assert: exactly one look was owed and made before the second shot, and one is pending for the second
+      should(second.rechecks).have.length(1);
+      should(second.live().filter(timer => timer.milliseconds === SHARP_ECHO_MS)).have.length(1);
+    });
   });
 });

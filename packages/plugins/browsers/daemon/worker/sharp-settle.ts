@@ -8,8 +8,9 @@ export const SHARP_SETTLE_MS = 150;
  * How long after a sharp picture was taken the page's own screencast frames still belong to the taking. Measured: Chrome redraws the
  * page for a screenshot and the screencast reports it, one frame while the shot runs and one 2 to 11 ms after it ends (at any scale).
  * Counted as changes they would cancel the very picture that caused them, for ever. A person's input is never taken for one: it waits
- * for the shot's pixel turn and then ends the window ({@link SharpSettle.touched}). What is lost is only a change the page makes
- * by itself in the few milliseconds of a shot, which shows at its next one.
+ * for the shot's pixel turn and then ends the window ({@link SharpSettle.touched}). A frame the window dropped is not forgotten: the
+ * last one is looked at ONCE when the window ends ({@link SharpSettlePorts.recheck}), so a change the page made by itself inside it
+ * still reaches the viewer.
  */
 export const SHARP_ECHO_MS = 15;
 
@@ -20,6 +21,12 @@ export interface SharpSettlePorts {
   readonly take: (id: string) => Promise<string>;
   /** Sends the picture to the viewer. Called only when nothing changed since it was asked for, so it is never older than a frame already sent. */
   readonly send: (id: string, pixels: string) => void;
+  /**
+   * Looks ONCE at the last frame the echo window dropped for this cast: the worker sends it as a 1x frame when it differs from the last
+   * 1x one it sent (the page really changed), and otherwise does nothing. A frame it sends starts a wait like any other; the shot that
+   * follows it has its own echo, which repeats that frame and so ends the chain on a page that is still.
+   */
+  readonly recheck: (id: string, epoch: number) => void;
   /** The worker's clock, in milliseconds. */
   readonly now: () => number;
   /** The worker's timers: the worker is a process of its own, with no kernel clock to ask. */
@@ -39,6 +46,10 @@ interface Page {
   tookAt: number | undefined;
   /** The sharp picture is what the viewer shows now: a frame that repeats the last 1x one changes nothing. */
   shown: boolean;
+  /** The window dropped at least one frame since the last shot: one look at the last of them is owed when it ends. */
+  held: boolean;
+  /** The look owed after the window. */
+  checkTimer: unknown;
 }
 
 /**
@@ -61,13 +72,17 @@ export class SharpSettle {
 
   /**
    * The page sent a screencast event. Returns true when it is only the echo of our own shot ({@link SHARP_ECHO_MS}): the caller drops it
-   * and nothing here changes. Otherwise the page is not still: the wait is cancelled and a picture being taken is dropped.
+   * (and keeps the last such one for {@link SharpSettlePorts.recheck}), and no change is counted. Otherwise the page is not still: the wait is cancelled and a picture being taken is dropped.
    */
   arrived(id: string): boolean {
     const page = this.of(id);
-    if (page.taking || (page.tookAt !== undefined && this.ports.now() - page.tookAt < SHARP_ECHO_MS)) return true;
+    if (page.taking || (page.tookAt !== undefined && this.ports.now() - page.tookAt < SHARP_ECHO_MS)) {
+      page.held = true;
+      return true;
+    }
     page.changes += 1;
     this.cancel(page);
+    this.forgetHeld(page);
     return false;
   }
 
@@ -80,6 +95,7 @@ export class SharpSettle {
     page.changes += 1;
     page.tookAt = undefined;
     this.cancel(page);
+    this.forgetHeld(page);
   }
 
   /** A 1x frame of this cast went out: the viewer shows it, and if nothing moves for the wait, a sharp one follows. */
@@ -100,6 +116,7 @@ export class SharpSettle {
     const page = this.pages.get(id);
     if (page === undefined) return;
     this.cancel(page);
+    this.forgetHeld(page);
     this.pages.delete(id);
   }
 
@@ -114,7 +131,15 @@ export class SharpSettle {
   private of(id: string): Page {
     const known = this.pages.get(id);
     if (known !== undefined) return known;
-    const page: Page = { changes: 0, timer: undefined, taking: false, tookAt: undefined, shown: false };
+    const page: Page = {
+      changes: 0,
+      timer: undefined,
+      taking: false,
+      tookAt: undefined,
+      shown: false,
+      held: false,
+      checkTimer: undefined,
+    };
     this.pages.set(id, page);
     return page;
   }
@@ -123,6 +148,29 @@ export class SharpSettle {
     if (page.timer === undefined) return;
     this.ports.timers.clear(page.timer as never);
     page.timer = undefined;
+  }
+
+  /** What the window dropped is older than whatever came after it (a frame, an input, the end of the cast): no look is owed. */
+  private forgetHeld(page: Page): void {
+    page.held = false;
+    if (page.checkTimer === undefined) return;
+    this.ports.timers.clear(page.checkTimer as never);
+    page.checkTimer = undefined;
+  }
+
+  /** Once the window has ended, looks once at what it dropped. A timer that fires early waits for the rest. */
+  private arrangeCheck(id: string, epoch: number, page: Page, tookAt: number): void {
+    const wait = Math.max(1, SHARP_ECHO_MS - (this.ports.now() - tookAt));
+    page.checkTimer = this.ports.timers.set(() => {
+      page.checkTimer = undefined;
+      if (this.pages.get(id) !== page || this.ports.epoch(id) !== epoch || !page.held) return;
+      if (this.ports.now() - tookAt < SHARP_ECHO_MS) {
+        this.arrangeCheck(id, epoch, page, tookAt);
+        return;
+      }
+      page.held = false;
+      this.ports.recheck(id, epoch);
+    }, wait);
   }
 
   private async shoot(id: string, epoch: number, page: Page): Promise<void> {
@@ -145,6 +193,11 @@ export class SharpSettle {
     } finally {
       page.taking = false;
       page.tookAt = page.changes === asked ? this.ports.now() : undefined;
+      if (page.tookAt === undefined) this.forgetHeld(page);
+      else if (page.held) {
+        if (page.checkTimer !== undefined) this.ports.timers.clear(page.checkTimer as never);
+        this.arrangeCheck(id, epoch, page, page.tookAt);
+      }
     }
   }
 }

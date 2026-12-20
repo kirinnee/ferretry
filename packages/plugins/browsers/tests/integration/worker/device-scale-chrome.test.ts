@@ -404,6 +404,53 @@ describe('a screen that watches the page sharply', () => {
     }
   }, 60_000);
 
+  it('ends on the last update a page makes by itself while its sharp picture is being taken, sharp, and then sends nothing more', async () => {
+    await open('/moving');
+    const seen = timed();
+    await client.startScreencast(pageId, PHONE, seen.listener);
+    const placeBox = async (x: number) =>
+      await raw.evaluate((at: number) => (window as unknown as { place: (x: number) => void }).place(at), x);
+    try {
+      const first = seen.base.mark();
+      await client.resize(pageId, { ...PHONE, scale: 2 });
+      await seen.base.next(each => scaleOf(each) === 2, 'the first sharp picture', first);
+      // A page update (no input, so nothing ends the echo window) is made at every offset around the moment its predecessor's sharp
+      // picture is being taken, 150 ms after that update's 1x frame: some land before the shot, some inside it, some in the 15 ms after it,
+      // some later. Every one must end the viewer on the new content, sharp, and quiet.
+      let at = 60;
+      for (const offset of [100, 120, 135, 145, 150, 155, 160, 165, 170, 175, 180, 190, 210]) {
+        const before = at;
+        at = before > 200 ? 60 : before + 80;
+        const mark = seen.base.mark();
+        await placeBox(before);
+        await seen.base.next(each => scaleOf(each) === 1, `the 1x frame of the box at ${String(before)}`, mark);
+        await Bun.sleep(offset);
+        await placeBox(at);
+        await Bun.sleep(1_000);
+        const arrivals = seen.arrivals;
+        const last = seen.latest.frame;
+        if (last === undefined) throw new Error('no frame arrived');
+        // The last frame of all is a sharp one that shows the box where the last update put it ...
+        expect(arrivals.at(-1)?.scale).toBe(2);
+        const now = await inspect(last.dataBase64, 'image/jpeg', { x: Math.round((at + 20) * 2), from: 610, to: 670 });
+        const old = await inspect(last.dataBase64, 'image/jpeg', {
+          x: Math.round((before + 20) * 2),
+          from: 610,
+          to: 670,
+        });
+        expect({ offset, now: now.ink / 60 > 0.8, old: old.ink / 60 < 0.2 }).toEqual({ offset, now: true, old: true });
+        // ... and the chain ended: a still page is not asked again (the look at the window's frames repeats the frame it follows)
+        const quiet = arrivals.length;
+        await Bun.sleep(700);
+        expect({ offset, extra: seen.arrivals.length - quiet }).toEqual({ offset, extra: 0 });
+      }
+    } finally {
+      await client.stopScreencast(pageId, seen.listener);
+      await client.closePage(pageId);
+      pageId = '';
+    }
+  }, 120_000);
+
   it('leaves a page that never stops at 1x, sends no sharp picture while it runs, and sharpens it when it does stop', async () => {
     await open('/moving');
     const seen = timed();

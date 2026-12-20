@@ -197,9 +197,20 @@ const sharp = new SharpSettle({
       pageId: id,
     });
   },
+  recheck: (id, epoch) => {
+    const held = echoed.get(id);
+    echoed.delete(id);
+    if (held === undefined || castEpochs.get(id) !== epoch || screencasts.get(id) !== held.session) return;
+    deliver(held.event, held.session, held.page, epoch, true);
+  },
   now: Date.now,
   timers: { set: setTimeout, clear: clearTimeout },
 });
+/** The last screencast frame the echo window of each page dropped (already acknowledged): looked at once when the window ends. */
+const echoed = new Map<
+  string,
+  { readonly event: CaptureFrameEvent; readonly session: CDPSession; readonly page: Page }
+>();
 /** The last 1x frame each page's viewer was sent while drawn sharper than 1: a frame that repeats it changed nothing. */
 const lastSoft = new Map<string, string>();
 let global: Promise<unknown> = Promise.resolve();
@@ -1012,28 +1023,15 @@ async function startScreencast(page: Page, viewport: Viewport): Promise<void> {
   const listener = (event: CaptureFrameEvent) => {
     if (castEpochs.get(id) !== epoch) return;
     // Any event but the echo of a sharp shot means the page is moving: a sharp picture waits for quiet, and one being taken is dropped.
+    // The echo is acknowledged and kept, the last one only: one look at it is owed when the window ends (`SharpSettle`), because a
+    // change the page made by itself inside the window arrives as nothing else.
     if (sharp.arrived(id)) {
-      if (typeof event.sessionId === 'number')
-        void session.send('Page.screencastFrameAck', { sessionId: event.sessionId }).catch(() => undefined);
+      acknowledge(session, event);
+      echoed.set(id, { event, session, page });
       return;
     }
-    // One frame at a time PER CAST: a slow frame of a cast that was just replaced (a sharp one is a screenshot) must not swallow the
-    // only frame a still page sends to its successor. The old one is dropped by the epoch check when it finishes.
-    const flight = `${id}:${String(epoch)}`;
-    if (framesInFlight.has(flight)) {
-      if (typeof event.sessionId === 'number')
-        void session.send('Page.screencastFrameAck', { sessionId: event.sessionId }).catch(() => undefined);
-      return;
-    }
-    framesInFlight.add(flight);
-    void frame(event, session, page, epoch)
-      .catch(() => {
-        // A failed inspection/paint drops the pixels. Acknowledge so a later safe frame can still arrive.
-        if (typeof event.sessionId === 'number')
-          void session.send('Page.screencastFrameAck', { sessionId: event.sessionId }).catch(() => undefined);
-        rearm.withheld(page, id, epoch);
-      })
-      .finally(() => framesInFlight.delete(flight));
+    echoed.delete(id);
+    deliver(event, session, page, epoch, false);
   };
   castListeners.set(id, listener);
   session.on('Page.screencastFrame', listener);
@@ -1049,9 +1047,44 @@ async function startScreencast(page: Page, viewport: Viewport): Promise<void> {
   });
 }
 
+function acknowledge(session: CDPSession, event: CaptureFrameEvent): void {
+  if (typeof event.sessionId === 'number')
+    void session.send('Page.screencastFrameAck', { sessionId: event.sessionId }).catch(() => undefined);
+}
+
+/**
+ * Takes one screencast frame through the guard and sends it. `acknowledged` is a frame that was already acknowledged to Chrome (a held
+ * echo looked at again): it is not acknowledged a second time and the viewer owes no acknowledgement for it.
+ */
+function deliver(
+  event: CaptureFrameEvent,
+  session: CDPSession,
+  page: Page,
+  epoch: number,
+  acknowledged: boolean,
+): void {
+  const id = pageId(page);
+  // One frame at a time PER CAST: a slow frame of a cast that was just replaced (a sharp one is a screenshot) must not swallow the
+  // only frame a still page sends to its successor. The old one is dropped by the epoch check when it finishes.
+  const flight = `${id}:${String(epoch)}`;
+  if (framesInFlight.has(flight)) {
+    if (!acknowledged) acknowledge(session, event);
+    return;
+  }
+  framesInFlight.add(flight);
+  void frame(event, session, page, epoch, acknowledged)
+    .catch(() => {
+      // A failed inspection/paint drops the pixels. Acknowledge so a later safe frame can still arrive.
+      if (!acknowledged) acknowledge(session, event);
+      rearm.withheld(page, id, epoch);
+    })
+    .finally(() => framesInFlight.delete(flight));
+}
+
 async function stopScreencast(id: string): Promise<void> {
   castEpochs.set(id, (castEpochs.get(id) ?? 0) + 1);
   sharp.stop(id);
+  echoed.delete(id);
   lastSoft.delete(id);
   const session = screencasts.get(id);
   screencasts.delete(id);
@@ -1063,7 +1096,13 @@ async function stopScreencast(id: string): Promise<void> {
   await session.send('Page.stopScreencast').catch(() => undefined);
 }
 
-async function frame(event: CaptureFrameEvent, session: CDPSession, page: Page, epoch: number): Promise<void> {
+async function frame(
+  event: CaptureFrameEvent,
+  session: CDPSession,
+  page: Page,
+  epoch: number,
+  acknowledged: boolean,
+): Promise<void> {
   const id = pageId(page);
   if (screencasts.get(id) !== session || typeof event.data !== 'string' || typeof event.sessionId !== 'number') return;
   // A page drawn sharper than 1 sends its screencast frames as they come (always CSS-sized, so 1x, the cost they always had) and, once it
@@ -1077,12 +1116,14 @@ async function frame(event: CaptureFrameEvent, session: CDPSession, page: Page, 
   if (soft && lastSoft.get(id) === pixels) {
     // The page repainted the same picture (a redraw nobody asked for): nothing to send, and a sharp picture already shown stays.
     sharp.unchanged(id, epoch);
-    void session.send('Page.screencastFrameAck', { sessionId: event.sessionId }).catch(() => undefined);
+    if (!acknowledged) acknowledge(session, event);
     return;
   }
   if (soft) lastSoft.set(id, pixels);
-  frameSerial += 1;
-  heldFrames.set(frameSerial, { session, cdpSessionId: event.sessionId });
+  if (!acknowledged) {
+    frameSerial += 1;
+    heldFrames.set(frameSerial, { session, cdpSessionId: event.sessionId });
+  }
   const viewport = viewports.get(id) ?? DEFAULT_VIEWPORT;
   const width = typeof event.metadata?.deviceWidth === 'number' ? event.metadata.deviceWidth : viewport.width;
   const height = typeof event.metadata?.deviceHeight === 'number' ? event.metadata.deviceHeight : viewport.height;
@@ -1093,7 +1134,7 @@ async function frame(event: CaptureFrameEvent, session: CDPSession, page: Page, 
     height: Math.max(1, Math.round(height)),
     ...(own && viewport.scale !== undefined ? { scale: viewport.scale } : {}),
     pageId: id,
-    ackId: frameSerial,
+    ...(acknowledged ? {} : { ackId: frameSerial }),
   });
   rearm.settled(id);
   if (soft) sharp.settling(id, epoch);
