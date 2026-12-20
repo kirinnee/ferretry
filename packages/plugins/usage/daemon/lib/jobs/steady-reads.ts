@@ -46,7 +46,7 @@ export interface UsageReadCadence {
 }
 
 /** Attempt times belong to the running daemon, including reads that did not answer. */
-export interface UsageReadHistory {
+interface UsageReadHistory {
   lastAttempt(login: string): number | undefined;
   recordAttempt(login: string, at: number): void;
   failures(login: string): number;

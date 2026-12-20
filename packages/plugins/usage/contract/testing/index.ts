@@ -108,7 +108,7 @@ export function usageConformance(name: string, make: () => UsageApi): void {
     test('an unmeasured login has no reading or invented freshness', async () => {
       const readings = await make().readings({ logins: ['no-such-login'], busy: [] });
       expect(readings.map(reading => UsageLoginReadingSchema.parse(reading))).toEqual([
-        { login: 'no-such-login', source: 'cached-native' },
+        { login: LoginIdSchema.parse('no-such-login'), source: 'cached-native' },
       ]);
     });
     test('what was spent today answers the wire shape, and a read that names no folder is unknown, never zero', async () => {

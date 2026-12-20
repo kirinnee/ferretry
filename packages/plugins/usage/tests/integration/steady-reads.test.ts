@@ -5,7 +5,7 @@ import { testHost } from '@ferretry/kernel/testing';
 import { fakeConversation } from '@ferretry/plugin-conversation/contract/testing';
 import { fakeLogins, sampleLogin } from '@ferretry/plugin-logins/contract/testing';
 import { instantFromEpochMs } from '@ferretry/std';
-import { UsagePort } from '../../contract/index.ts';
+import { LoginIdSchema, UsagePort } from '../../contract/index.ts';
 import usage from '../../daemon/index.ts';
 
 const OLD = instantFromEpochMs(Date.parse('2026-11-01T00:00:00.000Z'));
@@ -16,7 +16,7 @@ const environment = sampleLogin('provider', {
   store: 'environment',
   environment: {
     preset: { id: 'zai-glm', label: 'Fixture quota', docs: 'https://example.test/quota' },
-    variables: [{ name: 'ANTHROPIC_AUTH_TOKEN', kind: 'secret', secrets: ['fixture_quota_key'] }],
+    variables: [{ name: 'ANTHROPIC_AUTH_TOKEN', kind: 'secret', secrets: ['fixture_quota_key'], set: true }],
     quotaSource: 'zai-coding-plan',
     missingSecrets: [],
     test: { available: false, reason: 'fixture' },
@@ -45,11 +45,11 @@ describe('Usage owns steady readings through its daemon port and kernel job', ()
     const { host, api, logins } = await fixture();
     try {
       const rows = await api.readings({ logins: ['native', 'provider', 'missing'], busy: ['provider'] });
-      expect(rows[0]).toEqual({ login: 'native', reading: native.usage, source: 'cached-native' });
+      expect(rows[0]).toEqual({ login: native.id, reading: native.usage, source: 'cached-native' });
       expect(rows[1]?.source).toBe('provider');
       expect(rows[1]?.freshAt).toBe(host.clock.now());
       expect(rows[1]?.reading?.weekly.usedPercent).toBe(96);
-      expect(rows[2]).toEqual({ login: 'missing', source: 'cached-native' });
+      expect(rows[2]).toEqual({ login: LoginIdSchema.parse('missing'), source: 'cached-native' });
       expect(logins.spends.map(call => call.loginId)).toEqual(['provider']);
     } finally {
       await host.stop();

@@ -32,7 +32,7 @@ describe('the Usage job policy and provenance', () => {
       usage: { fiveHour: { usedPercent: 20 }, weekly: { usedPercent: 30 }, source: 'codex-rollout', at: provider.at },
     });
     expect(UsageLoginReadingSchema.parse(usageLoginReading(LOGIN, native, provider))).toEqual({
-      login: 'work',
+      login: LOGIN,
       reading: native.usage,
       source: 'cached-native',
     });
@@ -41,7 +41,7 @@ describe('the Usage job policy and provenance', () => {
   test('a native reading without a timestamp never gets one', () => {
     const native = sampleLogin('work', { usage: { fiveHour: {}, weekly: {} } });
     expect(usageLoginReading(LOGIN, native)).toEqual({
-      login: 'work',
+      login: LOGIN,
       reading: native.usage,
       source: 'cached-native',
     });
@@ -60,10 +60,10 @@ describe('the Usage job policy and provenance', () => {
 
   test('an unmeasured provider or missing login stays unknown', () => {
     expect(usageLoginReading(LOGIN, sampleLogin('work', { store: 'environment' }))).toEqual({
-      login: 'work',
+      login: LOGIN,
       source: 'provider',
     });
-    expect(usageLoginReading(LOGIN, undefined)).toEqual({ login: 'work', source: 'cached-native' });
+    expect(usageLoginReading(LOGIN, undefined)).toEqual({ login: LOGIN, source: 'cached-native' });
   });
 
   test('the request boundary refuses invalid ids, extra fields and unbounded login lists', () => {

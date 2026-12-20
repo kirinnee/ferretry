@@ -247,7 +247,7 @@ export default implementDaemon(manifest, {
       told,
     });
 
-    // ── quotas: read only while somebody watches, at most once a minute per login, through the Vault ──────────────────────
+    // ── quotas: watchers and the steady-read job share provider reads through the Vault ─────────────────────────────────
     const quota = new ProviderQuotaService({
       logins: async () => providerQuotaLogins(await needs.logins.list(), await needs.logins.presets()),
       authorizer: {
