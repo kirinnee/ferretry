@@ -15,7 +15,6 @@ import { createTailHost, type TailHost, type TailHostDeps } from './host.ts';
 import type { TranscriptFiles } from './taps.ts';
 
 export interface TailProcessDeps {
-  /** Masks for the host. One that is also a supply (`forFerret`, `ready`) gates what is served until masks are available. */
   /** The process's own database, already opened with `TAIL_LOG_SCHEMA`. */
   readonly db: Parameters<typeof createTailLogWriter>[0]['db'] &
     Parameters<typeof createTailLogReader>[0] &
@@ -26,6 +25,7 @@ export interface TailProcessDeps {
   readonly files: TranscriptFiles;
   /** Every plugin's `tail` half: the host knows a harness when one of them translates it. */
   readonly halves: readonly FerretTailImplementation[];
+  /** Masks for the host. One that is also a supply (`forFerret`, `ready`) gates what is served until masks are available. */
   readonly masker: Masker;
   readonly emit: (event: RegistersWire) => void;
   readonly send: TailHostDeps['send'];

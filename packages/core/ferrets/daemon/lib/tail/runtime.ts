@@ -259,13 +259,18 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
     via: RecordSourceKind,
     file: string | undefined,
     at: number,
+    cutFrom?: number,
   ): UnifiedRecord => {
     const text = record.text;
-    if (text === undefined || JSON.stringify(record).length <= BODY_KEEP_OVER) return record;
+    if (text === undefined || (cutFrom === undefined && JSON.stringify(record).length <= BODY_KEEP_OVER)) return record;
     return {
       ...record,
-      text: `${text.slice(0, KEEP_EDGE)}\n…\n${text.slice(-KEEP_EDGE)}`,
-      source: { via, ...(file === undefined ? {} : { file }), offset: at, length: text.length },
+      // A text the masker could only mask in part is already the safe part of a prefix: it is marked, and cut again only if it is long.
+      text:
+        JSON.stringify(record).length <= BODY_KEEP_OVER
+          ? text
+          : `${text.slice(0, KEEP_EDGE)}\n…\n${text.slice(-KEEP_EDGE)}`,
+      source: { via, ...(file === undefined ? {} : { file }), offset: at, length: cutFrom ?? text.length },
     };
   };
   const entryOf = (record: UnifiedRecord): TailEntry => ({
@@ -343,7 +348,13 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
     const changed = staged.apply(maskOps(deps.masker, out.registers));
     const anchor = JSON.stringify([key, source.source === 'transcript' ? start : (input.cursor ?? start)]);
     const masked = [...out.gaps.map((gap, index) => gapRecord(gap, anchor, index)), ...out.records].map(record =>
-      shorten(maskRecord(deps.masker, record), via, file, start),
+      shorten(
+        maskRecord(deps.masker, record),
+        via,
+        file,
+        start,
+        record.text === undefined ? undefined : deps.masker.cutLength?.(record.text),
+      ),
     );
     const { fresh, merged } = conversation.classify(masked, via);
     let stored = 0;
@@ -398,7 +409,8 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
 
   return {
     ingest: async input => {
-      const ran = await lanes.run('translate', signal => translate(input, signal));
+      // What the ingest asked a masker that asks elsewhere is let go the moment it is over, whichever way it ended.
+      const ran = await lanes.run('translate', signal => translate(input, signal).finally(() => deps.masker.done?.()));
       return ran.ok ? ran.value : err(ran.error);
     },
     registers: () => table.snapshot(),

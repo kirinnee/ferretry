@@ -1,5 +1,6 @@
 import type { BusPeer, BusRequestId } from '@ferretry/kernel/contract/bus';
 import type { DaemonContext } from '@ferretry/kernel/manifest';
+import type { Cancel } from '@ferretry/kernel/contract';
 import { milliseconds } from '@ferretry/std';
 import type { FerretId, HarnessKey } from '../../contract/index.ts';
 import type { TailApi } from '../../contract/ports/tail.port.ts';
@@ -61,13 +62,24 @@ export function wireTails({ kernel, registry, harnessOf }: TailsDeps): Tails {
     roster,
     peer: () => kernel.hosted.peer<TailsApi>('tails') as BusPeer<TailsApi>,
   });
+  // The sweep runs only while there is a Tail host to tell: a timer with no host would only cost.
+  let stopSweep: Cancel | undefined;
+  const sweeping = (up: boolean): void => {
+    if (!up) {
+      stopSweep?.();
+      stopSweep = undefined;
+    } else if (stopSweep === undefined) {
+      void roster.refresh();
+      stopSweep = kernel.clock.every(milliseconds(TAIL_ROSTER_SWEEP_MS), () => void roster.refresh());
+    }
+  };
   const stopState = kernel.hosted.onState('tails', state => {
+    sweeping(state === 'up');
     supervisor.onState(state);
     delivery.onState(state, () => kernel.hosted.peer<TailsApi>('tails') as BusPeer<TailsApi>);
   });
-  const sweep = kernel.clock.every(milliseconds(TAIL_ROSTER_SWEEP_MS), () => void roster.refresh());
   kernel.lifecycle.onStop(async () => {
-    sweep();
+    sweeping(false);
     stopState();
     supervisor.stop();
     delivery.stop();
