@@ -45,6 +45,10 @@ const sized = (attributes: PageFieldAttributes): boolean => {
 /** Whether `attributes` is a password box: the `type` attribute is written by the site, so any case counts. */
 const password = (attributes: PageFieldAttributes): boolean => attributes.type?.toLowerCase() === 'password';
 
+/** Whether a box's label, `name` or `id` (a placeholder or aria-label is read into the label) says a code word. */
+export const saysCode = (attributes: PageFieldAttributes): boolean =>
+  said(attributes).some(word => word !== undefined && CODE_WORD.test(word));
+
 /**
  * Whether `attributes` describe a code box by what it is FOR: an `input` that is not a password field and that is either
  * `autocomplete="one-time-code"` or says a code word in its label, `name` or `id`. It is never "the same as itself": an
@@ -53,8 +57,7 @@ const password = (attributes: PageFieldAttributes): boolean => attributes.type?.
 export const isCodeBox = (attributes: PageFieldAttributes): boolean =>
   attributes.tag === 'input' &&
   !password(attributes) &&
-  (attributes.autocomplete === 'one-time-code' ||
-    said(attributes).some(word => word !== undefined && CODE_WORD.test(word)));
+  (attributes.autocomplete === 'one-time-code' || saysCode(attributes));
 
 /** How well `candidate` is the code box the owner was shown (`shown`), or `undefined` when it cannot be one. */
 export function codeBoxScore(shown: PageFieldAttributes, candidate: PageFieldAttributes): CodeBoxScore | undefined {

@@ -172,7 +172,7 @@ export const LoginFieldRoleSchema = z.enum(LOGIN_FIELD_ROLES);
  * - `password`: SECRET. Sealed in the daemon's vault; no route, command or API returns it.
  * - `totp`: SECRET, OPT-IN. A 2FA seed, sealed the same way. The daemon makes the current code inside the
  *   use boundary and types it into a `code` (or `private`) field; neither the seed nor the code is ever returned (the
- *   code's text is masked from text reads, but the ferret may see it on screen).
+ *   code's text is masked from every read, as an owner-typed code is).
  *
  * ## THE SAME RULE AS EVERY OTHER SECRET: USE, NEVER READ
  *
