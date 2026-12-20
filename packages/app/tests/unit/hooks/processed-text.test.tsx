@@ -1,6 +1,6 @@
 import { afterEach, beforeAll, expect, test } from 'bun:test';
 import { type HookAttachment, HookBus } from '../../../src/hooks/bus.ts';
-import { ProcessedText, Spans, usePostProcessed } from '../../../src/hooks/processed-text.tsx';
+import { ProcessedText, Spans, usePostProcessed, wordsShowHost } from '../../../src/hooks/processed-text.tsx';
 import type { LoadedPlugin } from '../../../src/loading/daemon-loader.ts';
 import { ShellContext, type ShellModel } from '../../../src/shell/context.tsx';
 import { mount, type Mounted, registerDom } from '../../support/dom.ts';
@@ -130,6 +130,34 @@ test('a link whose words already show its host adds nothing, and a look-alike ho
     expect(anchor.className).not.toContain('btn');
     expect(anchor.getAttribute('role')).toBeNull();
   }
+});
+
+test('the words only show the host when they ARE the host, not when they merely mention it', async () => {
+  const same = [
+    'github.com',
+    'GitHub.com',
+    'https://github.com',
+    'github.com/login',
+    'https://github.com/a?b=1',
+    '  github.com  ',
+  ];
+  for (const words of same) expect(wordsShowHost(words, 'github.com'), words).toBe(true);
+  const different = [
+    'github.com/login?to=evil.io',
+    'github.com/evil.io',
+    'https://github.com@evil.io',
+    'github.com.evil.io',
+    'login at github.com',
+    'the docs',
+    '',
+  ];
+  for (const words of different) expect(wordsShowHost(words, 'evil.io'), words).toBe(false);
+  expect(wordsShowHost('github.com.evil.io', 'github.com')).toBe(false);
+  expect(wordsShowHost('https://github.com@evil.io', 'evil.io'), 'user info makes the words misleading').toBe(false);
+  view = await mount(
+    <Spans spans={[{ kind: 'link', text: 'github.com/login?to=evil.io', href: 'https://evil.io/' }]} />,
+  );
+  expect(view.container.querySelector('[data-plugin-link-host]')?.textContent).toBe(' (evil.io)');
 });
 
 test('a copy of the drawing puts the ORIGINAL text on the clipboard, and a selection running on past it is left alone', async () => {

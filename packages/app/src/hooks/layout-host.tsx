@@ -1,4 +1,4 @@
-import { type CSSProperties, type ReactNode, useMemo, useState, useSyncExternalStore } from 'react';
+import { type CSSProperties, type ReactNode, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { Route } from '../router/routes.ts';
 import { useRuntimeVersion, useShell } from '../shell/context.tsx';
 import { PluginView } from '../shell/views.tsx';
@@ -100,6 +100,8 @@ export function PluginLayoutHost({
   const on = runtime.home.layoutOn();
   // A view that cannot be drawn on the machine on screen sends the whole layout back to the normal page, once, saying why.
   // It is remembered per machine and layout, so switching machines gives the layout a fresh chance.
+  // The machine and layout whose views were last drawn, so a dropped connection keeps the layout it already drew.
+  const drawn = useRef<string | undefined>(undefined);
   const [failure, setFailure] = useState<{ readonly at: string; readonly reason: string } | undefined>(undefined);
   const offered = useMemo(() => {
     void version;
@@ -162,9 +164,15 @@ export function PluginLayoutHost({
   const missing = firstUnavailable(planned.plan.tree, plugin => {
     if (runtime.uiHidden(daemon, plugin)) return `${plugin} is turned off on this machine`;
     const blocked = runtime.blockedLine(daemon, plugin);
-    return blocked === undefined ? undefined : `${plugin}: ${blocked}`;
+    if (blocked === undefined) return undefined;
+    // The machine has not answered yet (an app start, a reconnect) is a wait, not a verdict: the layout stays and its views
+    // draw their own loader. So is a machine that drops after the layout was drawn: it keeps what it drew, as a view does.
+    if (runtime.waiting(daemon, plugin)) return undefined;
+    if (drawn.current === at && runtime.connection(daemon).kind === 'unreachable') return undefined;
+    return `${plugin}: ${blocked}`;
   });
   const reason = missing ?? (failure?.at === at ? failure.reason : undefined);
+  drawn.current = reason === undefined ? at : undefined;
   if (reason !== undefined)
     return (
       <>

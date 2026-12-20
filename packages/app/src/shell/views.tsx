@@ -194,7 +194,8 @@ export function PluginView({
     kept = undefined;
   }
   if (kept === undefined) {
-    if (held) return stood(<Waiting page={page} label={said.current ?? 'Loading…'} />, `${title} is still starting`);
+    // Still waiting for the machine is a wait, not a failure: nothing is reported to a host that replaced the page.
+    if (held) return fallback === undefined ? <Waiting page={page} label={said.current ?? 'Loading…'} /> : fallback;
     if (blocked !== undefined) return stood(<ShellLine tone="warn">{blocked}</ShellLine>, blocked);
   }
   // ONE tree shape for ready and for blocked-after-drawn: the line is the fragment's first child (`null` when ready), so going

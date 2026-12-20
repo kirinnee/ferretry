@@ -49,6 +49,10 @@ interface Rig {
   readonly set: (daemon: string, plugins: readonly LoadedPlugin[]) => void;
   /** Says why a plugin is blocked on one machine (`undefined` clears it). */
   readonly block: (daemon: string, plugin: string, line: string | undefined) => void;
+  /** The machine has not answered yet: its plugin is blocked only because the list is unread. */
+  readonly wait: (daemon: string, plugin: string, on: boolean) => void;
+  /** The machine's connection is lost (`true`) or back (`false`). */
+  readonly drop: (daemon: string, down: boolean) => void;
 }
 
 function rig(paired: readonly string[], byDaemon: Record<string, readonly LoadedPlugin[]> = {}): Rig {
@@ -66,12 +70,16 @@ function rig(paired: readonly string[], byDaemon: Record<string, readonly Loaded
     { id: 'notes', manifest: { ui: { screens: [], panels: [{ id: 'side' }] } } },
   ];
   const blocks = new Map<string, string>();
+  const waits = new Set<string>();
+  const down = new Set<string>();
   const runtime = {
     home,
     loading,
     surfaces,
     uiHidden: () => false,
     blockedLine: (daemon: string, plugin: string) => blocks.get(`${daemon}.${plugin}`),
+    waiting: (daemon: string, plugin: string) => waits.has(`${daemon}.${plugin}`),
+    connection: (daemon: string) => ({ kind: down.has(daemon) ? 'unreachable' : 'connected' }),
     subscribe: () => () => undefined,
     version: () => 0,
   };
@@ -79,6 +87,26 @@ function rig(paired: readonly string[], byDaemon: Record<string, readonly Loaded
     home,
     set: (daemon, list) => {
       plugins[daemon] = list;
+      changes += 1;
+    },
+    wait: (daemon, plugin, on) => {
+      if (on) {
+        waits.add(`${daemon}.${plugin}`);
+        blocks.set(`${daemon}.${plugin}`, 'Checking what this daemon offers…');
+      } else {
+        waits.delete(`${daemon}.${plugin}`);
+        blocks.delete(`${daemon}.${plugin}`);
+      }
+      changes += 1;
+    },
+    drop: (daemon, isDown) => {
+      if (isDown) {
+        down.add(daemon);
+        for (const plugin of ['board', 'notes']) blocks.set(`${daemon}.${plugin}`, 'This machine cannot be reached.');
+      } else {
+        down.delete(daemon);
+        for (const plugin of ['board', 'notes']) blocks.delete(`${daemon}.${plugin}`);
+      }
       changes += 1;
     },
     block: (daemon, plugin, line) => {
@@ -342,4 +370,56 @@ test('overlay sizes are fitted so no two boxes can touch, one per corner, whatev
     const bottomStart = area.height - 8 - (44 + 2 + bottom.height);
     expect(topEnd).toBeLessThanOrEqual(bottomStart);
   }
+});
+
+/** A leaf that counts how many times it was mounted, so a swap to the normal page and back shows as a remount. */
+const counting = (counter: { mounts: number }): DrawView =>
+  function Counted(node, daemon) {
+    return <CountedLeaf counter={counter} label={`${node.plugin}.${node.view}@${daemon}`} />;
+  };
+function CountedLeaf({ counter, label }: { readonly counter: { mounts: number }; readonly label: string }) {
+  useEffect(() => {
+    counter.mounts += 1;
+  }, [counter]);
+  return <span data-leaf="">{label}</span>;
+}
+
+test('a cold start on a slow machine, then it answers: the layout stays, no notice, no remount', async () => {
+  const s = rig(['a'], { a: [plugin('notes', { layout: LAYOUT })] });
+  s.home.setLayoutOn(true);
+  s.wait('a', 'board', true);
+  s.wait('a', 'notes', true);
+  const counter = { mounts: 0 };
+  view = await mount(host(s, screen('a'), 'a', counting(counter)));
+  expect(view.container.querySelector('[data-plugin-layout]')).not.toBeNull();
+  expect(view.container.querySelector('[data-plugin-layout-notice]')).toBeNull();
+  expect(counter.mounts).toBe(2);
+  s.wait('a', 'board', false);
+  s.wait('a', 'notes', false);
+  await view.render(host(s, screen('a'), 'a', counting(counter)));
+  expect(view.container.querySelector('[data-plugin-layout]')).not.toBeNull();
+  expect(view.container.querySelector('[data-plugin-layout-notice]')).toBeNull();
+  expect(counter.mounts, 'the same two views, never mounted again').toBe(2);
+});
+
+test('a drop and a reconnect after the layout was drawn keeps the layout and its views; a cold unreachable machine does not show it', async () => {
+  const s = rig(['a', 'b'], { a: [plugin('notes', { layout: LAYOUT })], b: [] });
+  s.home.choose('a');
+  s.home.setLayoutOn(true);
+  const counter = { mounts: 0 };
+  view = await mount(host(s, screen('a'), 'a', counting(counter)));
+  expect(counter.mounts).toBe(2);
+  s.drop('a', true);
+  await view.render(host(s, screen('a'), 'a', counting(counter)));
+  expect(view.container.querySelector('[data-plugin-layout]'), 'kept while the machine is out of reach').not.toBeNull();
+  expect(view.container.querySelector('[data-plugin-layout-notice]')).toBeNull();
+  s.drop('a', false);
+  await view.render(host(s, screen('a'), 'a', counting(counter)));
+  expect(view.container.querySelector('[data-plugin-layout]')).not.toBeNull();
+  expect(counter.mounts, 'no remount across the drop').toBe(2);
+  // A machine that was never reached has drawn nothing to keep: it is shown the normal page, with the reason.
+  s.drop('b', true);
+  await view.render(host(s, screen('b'), 'b', counting(counter)));
+  expect(view.container.querySelector('[data-plugin-layout]')).toBeNull();
+  expect(text(view.container)).toContain('This machine cannot be reached.');
 });

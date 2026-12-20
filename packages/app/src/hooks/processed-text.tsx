@@ -11,11 +11,32 @@ const ZERO = () => 0;
 const hiddenHost = (span: Extract<DisplaySpan, { kind: 'link' }>): string | undefined => {
   try {
     const { host } = new URL(span.href);
-    return span.text.toLowerCase().includes(host.toLowerCase()) ? undefined : host;
+    return wordsShowHost(span.text, host) ? undefined : host;
   } catch {
     return undefined;
   }
 };
+
+/**
+ * Whether the words of a link ARE its host: exactly the host, or an address (with or without `https://`) whose host is that
+ * same host and that carries no user name or password. Words that merely MENTION the host (`github.com/login?to=evil.io`)
+ * show nothing of where the link goes, so the real host is written beside them.
+ */
+export function wordsShowHost(words: string, host: string): boolean {
+  const text = words.trim().toLowerCase();
+  const want = host.toLowerCase();
+  if (text === want) return true;
+  if (text === '' || /\s/u.test(text)) return false;
+  for (const candidate of [text, `https://${text}`]) {
+    try {
+      const url = new URL(candidate);
+      if (url.host.toLowerCase() === want && url.username === '' && url.password === '') return true;
+    } catch {
+      /* Not an address on its own: try the other spelling. */
+    }
+  }
+  return false;
+}
 
 /**
  * How display spans are drawn: plain text and links, never markup. A link is the app's one external link (a real anchor
