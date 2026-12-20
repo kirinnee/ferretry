@@ -205,7 +205,7 @@ passkey for that exact worker device id, entry name, address and sign-in referen
 and proxy without truncating long names. The host admin token, agents and YAML edits cannot create consent. Consent is
 kept in Vault’s authenticated, per-plugin sealed `state/proxies/worker-approvals.json`, with an approval id, timestamp and worker pairing lifetime. A missing or unreadable record grants nothing and explains why in Settings; the machine proxy route remains available. It is not a YAML setting. Editing, renaming or deleting an entry,
 or removing its worker, destroys the consent; restoring the same values does not restore approval. Entries without a
-sign-in need no approval. **Remove approval** invalidates launches immediately and reports success only after its withdrawal is saved.
+sign-in need no approval. **Remove approval** invalidates launches immediately and reports success only after its withdrawal is saved. A failed save of any approval clears every approval in memory and invalidates every launch already resolved from one, so a sign-in waiting for its audit or transport handoff is not sent.
 
 A switch, pool entry or approval change closes affected inherited worker browsers. Replacement launches of the same
 identity wait at most twelve seconds for the previous browser program to confirm exit, with its relay closed and Chrome reaped; otherwise they refuse. A lost link is distinct from confirmed exit: after reconnect the worker refuses an identity while its earlier program is still stopping. Launch admission is

@@ -336,7 +336,10 @@ refuses with “update this worker”; it never guesses direct. A close is ackno
 program exits. That program closes its relay and waits for Chrome and its driving process to exit before ending.
 
 "The program exits" means its whole tree is gone. The browser host tells the worker, on a pipe the worker gave it, the
-process group of the Chrome it started and when that group is confirmed gone. A stop reaches the host first (it cancels
+process group of the Chrome it started and when that group is confirmed gone: Chrome's leader ending is not that, because a
+member of the group can outlive its leader without holding its pipes. The host confirms the group has no member left before it
+retracts the group, says Chrome has exited or frees the profile, and while it cannot confirm that the worker keeps the group for
+its sweep, so neither `ended` nor a replacement is admitted. A stop reaches the host first (it cancels
 its startup, including the debugging-port probe, which also has its own two-second deadline); if the host does not end
 within the grace, the worker kills it, then kills every group still reported and waits until none is left. Only then is
 the identity free for a replacement and `ended` sent. Declared residual: a host killed in the instant between starting
