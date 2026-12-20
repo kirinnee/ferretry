@@ -1,6 +1,6 @@
 import type { SendProof, TailRecord, TranscriptEntry } from '@ferretry/core-ferrets/contract';
 
-const nativeIds = (entry: TranscriptEntry): readonly string[] => {
+const nativeIds = (entry: Pick<TranscriptEntry, 'id' | 'data'>): readonly string[] => {
   const data =
     typeof entry.data === 'object' && entry.data !== null && !Array.isArray(entry.data) ? entry.data : undefined;
   return [entry.id, data?.recordId, data?.itemId, data?.messageId].filter(
@@ -16,8 +16,8 @@ export interface ProofNames {
 /** Only native ids or an explicit proof relation link two names. Words and timestamps never make an alias. */
 export function proofNames(
   records: readonly Pick<TailRecord, 'recordId' | 'kind'>[],
-  proofs: readonly SendProof[],
-  entries: readonly TranscriptEntry[],
+  proofs: readonly Pick<SendProof, 'key' | 'recordId'>[],
+  entries: readonly Pick<TranscriptEntry, 'id' | 'role' | 'data'>[],
 ): ProofNames {
   const users = new Set(records.filter(record => record.kind === 'user').map(record => record.recordId));
   const relations = new Map<string, Set<string>>();
