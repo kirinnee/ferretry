@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { instantFromEpochMs } from '@ferretry/std';
 import { FerretFiles, FerretsPort, type FerretId } from '../../contract/index.ts';
 import {
   archiveWorld,
@@ -16,6 +17,9 @@ test('the real retention read keeps archived figures even without a record, then
     const api = h.provided(FerretsPort);
     await finishFerret(h, id);
     await pass(h, 25 * HOUR_MS);
+    // The retention query deliberately refuses pending lineage. Its due read is the real durable commit barrier;
+    // settling the fake clock alone does not await a worker's outstanding database write.
+    await h.retention.due('ferret', 'archive', instantFromEpochMs(h.clock.nowMs()), 100);
     expect(await api.retentionStanding(id)).toBe('present');
     await tickArchive(h);
     expect(await api.retentionStanding(id)).toBe('present');
