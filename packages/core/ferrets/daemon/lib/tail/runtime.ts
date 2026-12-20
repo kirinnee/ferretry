@@ -304,12 +304,14 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
     if (!saved.ok) dirty = true;
   };
   let saving: Promise<void> | undefined;
-  const flush = (): Promise<void> => {
-    // Detach also joins a timer's checkpoint save, including its bounded database deadline and retry waits.
+  const flush = async (): Promise<void> => {
+    // Detach also joins a timer's checkpoint save, including its bounded database deadline and retry waits. What was read while
+    // that save was under way is not in it, so one more save follows: nothing is left for a timer to write after detach answers.
+    await saving;
     saving ??= saveProgress().finally(() => {
       saving = undefined;
     });
-    return saving;
+    await saving;
   };
   const waiting = (): void => {
     dirty = true;
