@@ -122,3 +122,27 @@ describe('Codex rollout: a send proof comes with its record (the runtime stamps 
     for (const proof of out.proofs) expect(out.records.some(record => record.recordId === proof.recordId)).toBe(true);
   });
 });
+
+describe('Codex rollout: what the harness injects as a user message is a note, never the person’s', () => {
+  const bodies = [
+    '<environment_context>\n  <cwd>/demo/project</cwd>\n</environment_context>',
+    '<user_instructions>Invented standing instructions for the demo.</user_instructions>',
+    '# AGENTS.md instructions for /demo/project\n\nInvented rules.',
+    '<user_shell_command>ls demo</user_shell_command>',
+    '<turn_aborted>The user interrupted the previous turn.</turn_aborted>',
+  ];
+  for (const text of bodies)
+    it(`${text.slice(0, 24).replaceAll('\n', ' ')}…: one note by the harness, no proof, no user row`, () => {
+      const out = read(bytesOf(item('message', { role: 'user', id: 'inj1', content: [{ type: 'input_text', text }] })));
+      expect<unknown>(out.records).toMatchObject([{ recordId: 'inj1', kind: 'note', by: 'harness', text }]);
+      expect<unknown>(out.proofs).toEqual([]);
+      expect(out.records.some(record => record.kind === 'user')).toBe(false);
+    });
+
+  it('the response-item copy of the person’s own message stays no record (it is the completed item’s copy)', () => {
+    const out = read(
+      bytesOf(item('message', { role: 'user', content: [{ type: 'input_text', text: 'typed by a person' }] })),
+    );
+    expect<unknown>(out.records).toEqual([]);
+  });
+});

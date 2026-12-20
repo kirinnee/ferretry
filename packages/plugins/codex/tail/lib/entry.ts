@@ -280,13 +280,35 @@ function working(frame: Frame, records: readonly UnifiedRecord[]): Interpreted {
   };
 }
 
+/**
+ * What Codex itself injects as a `user` message of the model's context (the environment, the person's standing instructions, an AGENTS.md, a
+ * shell command the person ran, a note that a turn was aborted): none of it is the person's words. The person's own words come from the
+ * completed UserMessage (or the older event); this response-item copy of them is not matched here.
+ */
+const INJECTED_USER_TEXT =
+  /^\s*(?:<(?:environment_context|user_instructions|user_shell_command|turn_aborted)>|# AGENTS\.md instructions)/u;
+
 function message(frame: Frame): Interpreted | undefined {
   const role = frame.payload.role;
   const text = textOf(frame.payload.content, ['input_text', 'output_text', 'text']);
   // A message with no words (an image alone, an empty block) is neither work nor a record.
   if (text === undefined) return undefined;
   // The person's words come from the completed UserMessage (or older user_message); this is its response-item copy.
-  if (role === 'user') return working(frame, []);
+  if (role === 'user')
+    return working(
+      frame,
+      INJECTED_USER_TEXT.test(text)
+        ? [
+            {
+              recordId: asString(frame.payload.id) ?? positional(frame),
+              kind: 'note',
+              by: 'harness',
+              text,
+              ...stamp(frame.at),
+            },
+          ]
+        : [],
+    );
   if (role !== 'assistant') return undefined;
   return working(frame, [
     {

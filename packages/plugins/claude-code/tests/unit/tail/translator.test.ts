@@ -78,14 +78,14 @@ describe('Claude transcript: what a turn becomes', () => {
     expect<unknown>(out.proofs).toHaveLength(2);
   });
 
-  it('an automatic compaction leaves the turn at work; a manual one ends it; the summary is no message', () => {
+  it('an automatic compaction leaves the turn at work; a manual one ends it; the summary is a note by the harness, not a message', () => {
     const auto = read(fixtureBytes('2.1.327', 'compaction-auto'));
-    expect<unknown>(kinds(auto)).toEqual(['user', 'tool-call', 'turn', 'tool-result']);
+    expect<unknown>(kinds(auto)).toEqual(['user', 'tool-call', 'turn', 'note', 'tool-result']);
     expect<unknown>(auto.records[2]).toMatchObject({ recordId: 'sys-cmp-1', text: 'compaction' });
     expect<unknown>(auto.proofs).toHaveLength(1);
     expect<unknown>(turnOf(auto)).toBe('working');
     const manual = read(fixtureBytes('2.1.327', 'compaction-manual'));
-    expect<unknown>(kinds(manual)).toEqual(['user', 'assistant-text', 'turn']);
+    expect<unknown>(kinds(manual)).toEqual(['user', 'assistant-text', 'turn', 'note']);
     expect<unknown>(turnOf(manual)).toBe('idle');
   });
 
@@ -296,7 +296,11 @@ describe('Claude transcript: what a line is', () => {
       { origin: { kind: 'channel', server: 'other' } },
     ]) {
       const out = one(line('user', { message: { content: 'harness words' }, ...extra }));
-      expect<unknown>([out.records, out.proofs]).toEqual([[], []]);
+      // The harness writing into the user channel is a note by the harness: never the person's, never a proof.
+      expect<unknown>([out.records.map(record => [record.kind, record.by, record.text]), out.proofs]).toEqual([
+        [['note', 'harness', 'harness words']],
+        [],
+      ]);
       expect<unknown>(turnOf(out)).toBe('working');
     }
     // A background task's completion notice is shown, as a note by the harness, and is never a proof.
@@ -343,11 +347,14 @@ describe('Claude transcript: what a line is', () => {
       'bare words',
     ])
       expect<unknown>(one(channel(wrapper)).proofs.map(proof => proof.key)).toEqual(['user-3']);
-    // Another server's channel stays the harness's own writing, meta or not.
+    // Another server's channel stays the harness's own writing, meta or not: a note by the harness, never a proof.
     const other = one(
       channel('<channel source="other" send_id="x">\nhi\n</channel>', { origin: { kind: 'channel', server: 'other' } }),
     );
-    expect<unknown>([other.records, other.proofs]).toEqual([[], []]);
+    expect<unknown>([other.records.map(record => [record.kind, record.by]), other.proofs]).toEqual([
+      [['note', 'harness']],
+      [],
+    ]);
   });
 
   it('keys a typed send by the Claude user-message uuid, and a drained channel prompt by its send id', () => {

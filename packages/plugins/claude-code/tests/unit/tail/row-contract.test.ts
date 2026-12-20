@@ -121,13 +121,9 @@ describe('Claude transcript: the row contract', () => {
         line('user', { uuid: 'k2', isMeta: true, origin: { kind: 'system' }, message: { content: 'a reminder' } }),
       ),
     );
-    expect<unknown>(out.records).toMatchObject([
-      {
-        recordId: 'k1',
-        kind: 'note',
-        by: 'harness',
-        text: '<task-notification>Task build finished</task-notification>',
-      },
+    expect<unknown>(out.records.map(record => [record.recordId, record.kind, record.by, record.text])).toEqual([
+      ['k1', 'note', 'harness', '<task-notification>Task build finished</task-notification>'],
+      ['k2', 'note', 'harness', 'a reminder'],
     ]);
     expect<unknown>(out.proofs).toEqual([]);
   });
@@ -156,5 +152,38 @@ describe('Claude transcript: a send proof comes with its record (the runtime sta
         ['q1', true],
       ],
     );
+  });
+});
+
+describe('Claude transcript: what the harness injects into the user channel is a note, never the person’s', () => {
+  const injected: readonly [string, Record<string, unknown>][] = [
+    ['isMeta (a skill’s body)', { isMeta: true }],
+    ['isVisibleInTranscriptOnly', { isVisibleInTranscriptOnly: true }],
+    ['isCompactSummary', { isCompactSummary: true }],
+    ['a background task notice', { origin: { kind: 'task-notification' } }],
+    ['a system reminder origin', { origin: { kind: 'system-reminder' } }],
+  ];
+  for (const [name, flags] of injected)
+    it(`${name}: one note by the harness with its words, no proof, no user row`, () => {
+      const out = read(
+        bytesOf(
+          line('user', { uuid: 'inj1', message: { content: 'Invented injected words for the demo.' }, ...flags }),
+        ),
+      );
+      expect<unknown>(out.records).toMatchObject([
+        { recordId: 'inj1', kind: 'note', by: 'harness', text: 'Invented injected words for the demo.' },
+      ]);
+      expect<unknown>(out.proofs).toEqual([]);
+      expect(out.records.some(record => record.kind === 'user')).toBe(false);
+    });
+
+  it('the person’s own words and Ferretry’s channel are still the person’s', () => {
+    const out = read(
+      bytesOf(
+        line('user', { uuid: 'p1', message: { content: 'typed by a person' } }),
+        line('user', { uuid: 'p2', origin: { kind: 'human' }, message: { content: 'human origin' } }),
+      ),
+    );
+    expect(out.records.map(record => record.kind)).toEqual(['user', 'user']);
   });
 });

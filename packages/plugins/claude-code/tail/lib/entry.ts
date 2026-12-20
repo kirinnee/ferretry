@@ -115,9 +115,6 @@ function localCommandWords(said: string): string {
     .join('\n');
 }
 
-/** A background task's completion notice: the harness writing into the user channel, shown as a note. */
-const isTaskNotice = (record: Json): boolean => asString(asObject(record.origin)?.kind) === 'task-notification';
-
 /** Whether an origin is Ferretry's own channel: only the harness writes it, so only it may carry a `send_id` proof. */
 function isFerretryChannel(origin: unknown): boolean {
   const object = asObject(origin);
@@ -160,7 +157,8 @@ function userRecords(
   const pictures = mine && !local ? picturesOf(blocks) : [];
   // A message of only pictures is still the person's message: a row with no text.
   const sent = words !== undefined || pictures.length > 0;
-  const notice = !mine && isTaskNotice(record) ? textOf(content) : undefined;
+  // Whatever the harness itself injects into the user channel (a reminder, a skill's body, a compaction summary, a task notice, text meant only for the transcript) is a note by the harness, never the person's.
+  const notice = mine ? undefined : textOf(content);
   const noted = local ? localCommandWords(said) : (notice ?? '');
   const total = results.length + (sent ? 1 : 0) + (noted === '' ? 0 : 1);
   const idOf = idsFor(base, total);
