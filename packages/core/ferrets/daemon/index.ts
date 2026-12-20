@@ -19,6 +19,7 @@ import type { TailsApi } from '../tail/lib/api.ts';
 import { createTailMirror } from '../tail/lib/mirror.ts';
 import { createTailRoster } from '../tail/lib/roster.ts';
 import { createTailSupervisor } from '../tail/lib/supervisor.ts';
+import { sweepWhileUp } from '../tail/lib/sweep.ts';
 
 /** How often every live ferret is asked again which transcript file it writes (a harness proves its file a moment after it starts). */
 const TAIL_ROSTER_SWEEP_MS = 5_000;
@@ -214,10 +215,18 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     roster: tailRoster,
     peer: () => kernel.hosted.peer<TailsApi>('tails') as BusPeer<TailsApi>,
   });
-  const stopTailState = kernel.hosted.onState('tails', state => tailSupervisor.onState(state));
-  const sweepTails = kernel.clock.every(milliseconds(TAIL_ROSTER_SWEEP_MS), () => void tailRoster.refresh());
+  // The roster is looked at again every 5 s only while the host is up.
+  const sweepTails = sweepWhileUp({
+    clock: kernel.clock,
+    everyMs: TAIL_ROSTER_SWEEP_MS,
+    job: () => void tailRoster.refresh(),
+  });
+  const stopTailState = kernel.hosted.onState('tails', state => {
+    tailSupervisor.onState(state);
+    sweepTails.onState(state);
+  });
   kernel.lifecycle.onStop(async () => {
-    sweepTails();
+    sweepTails.stop();
     stopTailState();
     tailSupervisor.stop();
   });
