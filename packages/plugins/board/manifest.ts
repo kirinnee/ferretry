@@ -70,6 +70,8 @@ const ANSWERS = defineState({
   schema: AnswersFileSchema,
 });
 const GITHUB = defineState({ name: 'github', path: 'github.json', store: 'json', format: 1, schema: GithubFileSchema });
+/** `state/board/planning-skill/ferretry-planning/SKILL.md`: the planning skill's folder, written from the text in the binary and shared with every launch. Opaque to the kernel. */
+const PLANNING_SKILL = defineState({ name: 'planning-skill', path: 'planning-skill/*', store: 'opaque', format: 1 });
 
 const BOARD_CONFIG = defineConfig({
   file: 'board.yaml',
@@ -942,7 +944,7 @@ export default definePlugin({
   },
 
   data: {
-    state: [CARDS, BOARDS, SWEEP, ANSWERS, GITHUB],
+    state: [CARDS, BOARDS, SWEEP, ANSWERS, GITHUB, PLANNING_SKILL],
     config: [BOARD_CONFIG],
     readModels: ['cards', 'progress', 'lanes'],
     publishes: [CardMoved, BoardChanged],
@@ -983,5 +985,6 @@ export default definePlugin({
   doctor: ['board-store'],
   // The cards' database runs on this thread: `fyd --check` starts and stops it.
   workers: ['board-db'],
-  permissions: { roots: [], network: ['api.github.com'], spawn: ['gh', 'git', 'ssh'], secrets: [] },
+  // `shareTrees`: the planning skill's folder is shared with every launch (`roots.share`).
+  permissions: { roots: [], shareTrees: true, network: ['api.github.com'], spawn: ['gh', 'git', 'ssh'], secrets: [] },
 });
