@@ -21,6 +21,8 @@ export interface RosterItem {
   readonly ferretId: string;
   readonly harness: string;
   readonly file: string;
+  /** What the file is, when it is not the harness's own transcript. */
+  readonly format?: string;
 }
 
 /** Which ferrets have a tail and which file each one writes: the daemon's answer, however it reads its registry. */
@@ -78,11 +80,11 @@ export function createTailSupervisor(deps: TailSupervisorDeps): TailSupervisor {
     }
     for (const item of wanted.values()) {
       if (stopped) return;
-      const signature = `${item.harness}\0${item.file}`;
+      const signature = `${item.harness}\0${item.file}\0${item.format ?? ''}`;
       if (told.get(item.ferretId) === signature) continue;
       // Marked first: a later wish queues behind this ferret's operation, independently of the other lanes.
       told.set(item.ferretId, signature);
-      serial(item.ferretId, () => deps.mirror.attach(item.ferretId, item.harness, item.file));
+      serial(item.ferretId, () => deps.mirror.attach(item.ferretId, item.harness, item.file, { format: item.format }));
     }
   };
 

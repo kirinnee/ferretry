@@ -1,6 +1,6 @@
 import type { BusPeer, BusRequestId } from '@ferretry/kernel/contract/bus';
 import type { DaemonContext } from '@ferretry/kernel/manifest';
-import type { FerretId, HarnessKey } from '../../contract/index.ts';
+import type { FerretId, HarnessKey, TailFileHarness } from '../../contract/index.ts';
 import type { TailApi } from '../../contract/ports/tail.port.ts';
 import type manifest from '../../manifest.ts';
 import type { TailsApi } from '../../tail/lib/api.ts';
@@ -19,7 +19,7 @@ export interface TailsDeps {
   readonly registry: Pick<FerretRegistry, 'list' | 'get'>;
   readonly harnessOf: (key: HarnessKey) =>
     | {
-        readonly tailFile?: (ferret: FerretId) => Promise<{ readonly file: string } | undefined>;
+        readonly tailFile?: TailFileHarness['tailFile'];
         readonly transcriptStamp?: (ferret: FerretId) => Promise<{ readonly file: string } | undefined>;
       }
     | undefined;
@@ -49,8 +49,9 @@ export function wireTails({ kernel, registry, harnessOf }: TailsDeps): Tails {
       const record = registry.get(ferret as FerretId);
       const harness = record === undefined ? undefined : harnessOf(record.harness);
       // A harness that names its tail file apart from the live readout is asked that first; the rest name the file they prove.
-      const named = (harness?.tailFile ?? harness?.transcriptStamp)?.call(harness, ferret as FerretId);
-      return (await named)?.file;
+      if (harness?.tailFile !== undefined) return await harness.tailFile(ferret as FerretId);
+      const stamp = await harness?.transcriptStamp?.(ferret as FerretId);
+      return stamp === undefined ? undefined : { file: stamp.file };
     },
   });
   let requests = 0;
