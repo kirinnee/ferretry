@@ -414,11 +414,12 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     valid: requireValidTask,
     actorOf: (caller: BoardCaller) => actorOf(caller, names),
   };
-  const work = new WorkService(workPorts, service);
-  // E14: what a watch window's end does to a task (the loops plugin tells it through the board port).
-  const prove = new ProveService(workPorts, service);
   // The spec (E3'): its three writes, the asks they raise and what the owner's answer to them comes to.
   const specs = specWiring({ ports: workPorts, host: service, asks });
+  // Work starting on a topic asks the topic's word once, whichever way the task got there (the spec path asks it itself).
+  const work = new WorkService(workPorts, service, (task, caller) => specs.service.topicWord(task, caller));
+  // E14: what a watch window's end does to a task (the loops plugin tells it through the board port).
+  const prove = new ProveService(workPorts, service);
 
   // ── gates: the card's entry into a gate lane is an obligation Asks shows; answering it moves the task ─────────
   const gateTask = async (stored: Task, view?: TaskView): Promise<GateTask> => {

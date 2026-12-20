@@ -1654,7 +1654,8 @@ Three writes give a task its spec and say yes to it (`daemon/lib/work/spec-servi
 
 - **A spec is written while the task stands at `spec`**, whole, and every write is the next version. It is refused naming each
   section the triage depth asks for that is missing (`validateSpec`). The text that stands lives in `work_specs`, and EVERY version is
-  also kept, once and never replaced, in `work_spec_versions` (written with the task, so a change of mind loses nothing); the history
+  also kept, once and never replaced, in `work_spec_versions` (written with the task, so a change of mind loses nothing; a spec stored
+  BEFORE that table existed is kept by its first rewrite or removal, in the same transaction, as the version it replaced); the history
   keeps a `spec-written` event (version, size, who the model says approves), a `spec-approved` event and a `superseded` event.
 - **Who approves is decided by whose idea it was** (`whoApproves`), from an input the daemon DERIVES from the stored task, its
   topic and the spec text (`approvalInputOf`). The caller claims none of it, and a fact that cannot be read is read in the direction
@@ -1679,9 +1680,13 @@ Three writes give a task its spec and say yes to it (`daemon/lib/work/spec-servi
   `Plans` section), Change writes ONE note, Not now parks it once; an answer to a version that has been replaced is `gone` and writes
   nothing. A newer version closes the older version's agenda. `fy task approve` does the same as the owner and closes the agenda.
   A lead approves only what the model gives the lead; a helper never approves.
-- **Once per topic**, before the first spec on a topic, ONE agenda (`board.autonomy:<topic id>`) with words that name no task, so a
-  second task on the same unanswered topic finds the same agenda: "keep going on its own" (`own`) or "ask me every time" (`ask`).
+- **Once per topic**, when work first starts on it (a spec is written for its first task, or the task reaches `work` by any move,
+  discovery's and the automatic route included, whether or not that spec needs a yes), ONE agenda (`board.autonomy:<topic id>`) with
+  words that name no task, so a second task on the same unanswered topic finds the same agenda: "keep going on its own" (`own`) or "ask me every time" (`ask`).
   The committed answer is the proof Asks needs to write the word on the topic (`autonomy`); it is read back through `topicFields`.
+- **A PR speaks for the spec that stands.** One selection (`currentPrs`: a PR linked under the version that stands, a link made
+  before versions were kept reading as version 1) feeds the dependency facts (built, merged, released, `shippedIn`) and the
+  watcher's build-by-merge alike; an older version's PR stays on the task as history and is read nowhere as current evidence.
 - **The yes is the gate out of spec**: a stage move to `plans` or `work` is refused (`blocked-by`) until the spec holds a yes. A
   spec that needs none is approved inside its own write and the task moves on at once, with a note that says which rule let it.
   A change of mind whose replacement needs none is approved inside its own write too, never left at spec for nobody.

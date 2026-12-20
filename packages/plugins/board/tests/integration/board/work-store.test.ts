@@ -9,6 +9,7 @@ import should from 'should';
 import { type Task, type TaskId, workSpecOf } from '../../../contract/index.ts';
 import { BOARD_DB_SCHEMA } from '../../../daemon/adapters/store/board-db-schema.ts';
 import { TASK_SEARCH_SCHEMA } from '../../../daemon/adapters/store/task-search-schema.ts';
+import { specStatements } from '../../../daemon/adapters/store/work-rows.ts';
 import { cardParams, cardRow } from '../../../daemon/adapters/store/card-rows.ts';
 import { COLUMN_LIST } from '../../../daemon/adapters/store/board-db-sql.ts';
 import { boardTask } from '../../support/board.ts';
@@ -271,6 +272,80 @@ describe('every spec version is kept as written (Work wiring E3′)', () => {
     // Assert
     should(refused).be.instanceOf(Error);
     should((await versions(rig, 'F1')).map(row => row.markdown)).deepEqual(['## Goal\n\none\n']);
+  });
+
+  it('should keep the version a file stored BEFORE the history table existed when its first rewrite replaces it', () => {
+    // Arrange: the list as it stood before the table, a task whose v1 text is only in work_specs; then the appended CREATE
+    const db = new Database(':memory:');
+    for (const statement of BOARD_DB_SCHEMA.slice(0, -1)) db.run(statement);
+    db.run("INSERT INTO work_specs (task_id, version, markdown) VALUES ('F1', 1, '## Goal\n\nOld goal\n')");
+    db.run(BOARD_DB_SCHEMA.at(-1) as string);
+    const before = specTask(1, '## Goal\n\nOld goal\n');
+    const after = specTask(2, '## Goal\n\nNew goal\n');
+
+    // Act: the real statements of the next write, in one transaction as the store runs them
+    db.transaction(() => {
+      for (const statement of specStatements(after, before))
+        db.query(statement.sql).run(...(statement.params as never[]));
+    })();
+
+    // Assert: the history holds the outgoing v1 AND v2, and the row that stands is v2
+    const kept = db
+      .query('SELECT version, markdown FROM work_spec_versions WHERE task_id = ? ORDER BY version')
+      .all('F1');
+    should(kept).deepEqual([
+      { version: 1, markdown: '## Goal\n\nOld goal\n' },
+      { version: 2, markdown: '## Goal\n\nNew goal\n' },
+    ]);
+    should(db.query('SELECT version FROM work_specs WHERE task_id = ?').get('F1')).deepEqual({ version: 2 });
+    db.close();
+  });
+
+  it('should leave a snapshot already written exactly as it was when the outgoing version is kept again', () => {
+    // Arrange: v1 has its snapshot (written with it); v2 replaces it
+    const db = new Database(':memory:');
+    for (const statement of BOARD_DB_SCHEMA) db.run(statement);
+    const run = (next: Task, was: Task | undefined) =>
+      db.transaction(() => {
+        for (const statement of specStatements(next, was))
+          db.query(statement.sql).run(...(statement.params as never[]));
+      })();
+    const v1 = specTask(1, '## Goal\n\none\n');
+    run(v1, undefined);
+    db.run("UPDATE work_spec_versions SET at = 'first-write' WHERE version = 1");
+
+    // Act
+    run(specTask(2, '## Goal\n\ntwo\n'), v1);
+
+    // Assert: the outgoing version's snapshot was not replaced (immutable), and v2 was added
+    should(db.query('SELECT version, at FROM work_spec_versions ORDER BY version').all()).containDeep([
+      { version: 1, at: 'first-write' },
+      { version: 2 },
+    ]);
+    db.close();
+  });
+
+  it('should keep the version a task is leaving when its spec is removed', () => {
+    // Arrange: a pre-history file again
+    const db = new Database(':memory:');
+    for (const statement of BOARD_DB_SCHEMA.slice(0, -1)) db.run(statement);
+    db.run("INSERT INTO work_specs (task_id, version, markdown) VALUES ('F1', 1, 'gone soon')");
+    db.run(BOARD_DB_SCHEMA.at(-1) as string);
+    const before = specTask(1, 'gone soon');
+    const without = { ...before, work: { ...before.work, spec: undefined } } as unknown as Task;
+
+    // Act
+    db.transaction(() => {
+      for (const statement of specStatements(without, before))
+        db.query(statement.sql).run(...(statement.params as never[]));
+    })();
+
+    // Assert
+    should(db.query('SELECT markdown FROM work_spec_versions WHERE task_id = ?').all('F1')).deepEqual([
+      { markdown: 'gone soon' },
+    ]);
+    should(db.query('SELECT COUNT(*) AS n FROM work_specs').get()).deepEqual({ n: 0 });
+    db.close();
   });
 
   it('should be one CREATE appended at the END of the list, so a file built before it takes it and keeps every row', () => {

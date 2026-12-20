@@ -28,6 +28,16 @@ const UPSERT_SPEC_SQL =
 /** Every version is kept as it was written, once: a plain INSERT, so a second write of one version is refused and never replaces it. */
 const SNAPSHOT_SPEC_SQL = 'INSERT INTO work_spec_versions (task_id, version, markdown, at) VALUES (?, ?, ?, ?)';
 const DELETE_SPEC_SQL = 'DELETE FROM work_specs WHERE task_id = ?';
+/**
+ * The version about to be replaced or removed, kept as it stands when no snapshot of it exists yet (a spec stored before the
+ * history table was appended has none). IGNORE, never REPLACE: a snapshot already written stays exactly as it was.
+ */
+const SNAPSHOT_OUTGOING_SQL =
+  'INSERT OR IGNORE INTO work_spec_versions (task_id, version, markdown, at) SELECT task_id, version, markdown, ? FROM work_specs WHERE task_id = ?';
+
+/** When the outgoing version was written, as far as the task knows: its newest `spec-written` event, else when the task began. */
+const outgoingAt = (before: Task | undefined): string =>
+  before?.history.findLast(event => event.type === 'spec-written')?.at ?? before?.createdAt ?? '';
 
 /** The block as the task row's body keeps it: no spec text, and no topic on a task that has a parent. */
 export const storedWork = (task: Task): WorkBlock | undefined => {
@@ -57,7 +67,10 @@ export const specStatements = (
 ): readonly { readonly sql: string; readonly params: readonly unknown[] }[] => {
   const spec = task.work?.spec;
   const was = before?.work?.spec;
-  if (spec === undefined) return was === undefined ? [] : [{ sql: DELETE_SPEC_SQL, params: [task.id] }];
+  const keepOutgoing = (): readonly { readonly sql: string; readonly params: readonly unknown[] }[] =>
+    was === undefined ? [] : [{ sql: SNAPSHOT_OUTGOING_SQL, params: [outgoingAt(before), task.id] }];
+  if (spec === undefined)
+    return was === undefined ? [] : [...keepOutgoing(), { sql: DELETE_SPEC_SQL, params: [task.id] }];
   if (spec.markdown === undefined) {
     if (was === undefined || was.version !== spec.version)
       throw new BoardUnavailableError(`a write to ${task.id} changed its spec without the spec's text`);
@@ -78,6 +91,9 @@ export const specStatements = (
   if (!spec.markdown.isWellFormed()) throw new BoardError('invalid', `&${task.id}: ${ILL_FORMED_SPEC}`);
   if (was?.version === spec.version && was.markdown === spec.markdown) return [];
   return [
+    // The version being replaced is kept first, in this same transaction, so a spec stored before the history table existed
+    // is not lost by its first rewrite.
+    ...keepOutgoing(),
     { sql: UPSERT_SPEC_SQL, params: [task.id, spec.version, spec.markdown] },
     // The version that now stands is also kept for good, written WITH the task, so no change of mind loses the text it replaces.
     {

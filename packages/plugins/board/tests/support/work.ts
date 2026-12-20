@@ -67,7 +67,6 @@ export const workWorld = (
     valid: requireValidTask,
     actorOf: (caller: BoardCaller) => actorOf(caller, ports.names),
   };
-  const work = new WorkService(workPorts, board);
   const prove = new ProveService(workPorts, board);
   // The asks a spec raises are only recorded: what the owner answers is the wiring's, tested there.
   const raised: { approvals: SpecApprovalDraft[]; autonomy: AutonomyDraft[]; withdrawn: string[] } = {
@@ -94,6 +93,8 @@ export const workWorld = (
     asks,
     options.pause === undefined ? {} : { pause: options.pause },
   );
+  // As the daemon wires it: work starting on a topic asks the topic's word once, whichever way the task got there.
+  const work = new WorkService(workPorts, board, (task, caller) => spec.topicWord(task, caller));
   return { store, ports, board, work, prove, spec, raised };
 };
 
