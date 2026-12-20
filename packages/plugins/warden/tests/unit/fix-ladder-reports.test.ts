@@ -26,7 +26,7 @@ function reviewed(launch: string | undefined = 'L1', fails = false) {
   withGuardedRestart(s);
   return s;
 }
-test.each(['missing', 'moved', 'budget', 'door'] as const)(
+test.each(['missing', 'moved', 'budget'] as const)(
   'an investigation cannot restart with %s proof; its successful control uses the shared budget',
   async refusal => {
     const good = reviewed();
@@ -40,7 +40,6 @@ test.each(['missing', 'moved', 'budget', 'door'] as const)(
     }
     if (refusal !== 'missing' && refusal !== 'moved') s.setState(finished());
     if (refusal === 'budget') s.setState({ ...finished(), ladderRestarts: { s1: [at(-1), at(-1), at(-1)] } });
-    if (refusal === 'door') delete s.ports.remedies.restartIf;
     await s.service.run({ force: false });
     expect(s.remedies).toEqual([]);
     expect(s.state().actions?.some(a => a.action === 'restart' && a.outcome === 'done')).toBe(false);
@@ -50,7 +49,7 @@ test('an unclear investigation restart is recorded as failed and spends the same
   const s = reviewed('L1', true);
   await s.service.run({ force: false });
   expect(s.state().ladderRestarts?.s1).toHaveLength(1);
-  expect(s.state().interrupted?.s1?.leadOwed).toBe('restart-unknown');
+  expect(s.state().interrupted?.s1?.leadOwed).toBe('restart-stopped');
   expect(s.state().actions?.[0]).toMatchObject({ action: 'restart', outcome: 'failed' });
 });
 test('a host with no shared ladder cannot fall back to the bare restart remedy', async () => {

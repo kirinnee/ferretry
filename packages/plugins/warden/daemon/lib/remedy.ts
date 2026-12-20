@@ -53,10 +53,6 @@ export interface NudgeStatus {
   readonly state: NudgeDelivery;
   readonly provenAt?: string;
 }
-export type WardenRestartResult =
-  | { readonly kind: 'restarted'; readonly launch: string; readonly carried: boolean }
-  | { readonly kind: 'refused' | 'unknown' | 'stopped'; readonly reason: string };
-
 export interface NudgeReceipt {
   readonly delivered: boolean;
   readonly state?: NudgeDelivery;
@@ -78,14 +74,6 @@ export interface WardenRemedyPort {
   nudgeReceipt?(sessionId: string, message: string, sendId?: string): Promise<NudgeReceipt>;
   nudgeStatus?(sessionId: string, sendId: string): Promise<NudgeStatus>;
   handle?(sessionId: string): Promise<string | undefined>;
-  /** The core conditional restart door only; absence skips this rung. */
-  restartIf?(
-    sessionId: string,
-    message: string | undefined,
-    origin: LaunchOrigin,
-    launch: string,
-    confirm: () => Promise<boolean>,
-  ): Promise<WardenRestartResult>;
   /**
    * Resume the ferret. `message`, when given, is the turn it is handed instead of the resume domain's default
    * one: the Warden gives one only to a ferret with a focus card, naming the card (`focus-card.ts`).

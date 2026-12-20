@@ -9,7 +9,9 @@ const allow = () => true;
 describe('the ladder rows the status route reads', () => {
   it('should say "interrupted" for an episode whose Escape was confirmed, with the time it was pressed', () => {
     // Arrange
-    const held = state({ a: { at, launch: 'L1', phase: 'pressed', pressedAt: '2026-12-19T10:01:00.000Z' } });
+    const held = state({
+      a: { episode: at, at, launch: 'L1', phase: 'pressed', pressedAt: '2026-12-19T10:01:00.000Z' },
+    });
 
     // Act
     const rows = ladderRows(held, [], () => undefined, allow);
@@ -44,7 +46,7 @@ describe('the ladder rows the status route reads', () => {
 
   it('should let the higher, durable step win over the monitor’s', () => {
     // Arrange
-    const held = state({ a: { at, launch: 'L1', phase: 'pressed' } });
+    const held = state({ a: { episode: at, at, launch: 'L1', phase: 'pressed' } });
 
     // Act
     const rows = ladderRows(held, ['a'], () => ({ step: 'nudged', since: at }), allow);
@@ -56,8 +58,8 @@ describe('the ladder rows the status route reads', () => {
   it('should show a reader only the ferrets it may read', () => {
     // Arrange
     const held = state({
-      mine: { at, launch: 'L1', phase: 'pressed' },
-      theirs: { at, launch: 'L1', phase: 'pressed' },
+      mine: { episode: at, at, launch: 'L1', phase: 'pressed' },
+      theirs: { episode: at, at, launch: 'L1', phase: 'pressed' },
     });
     const mayRead = (id: string) => id === 'mine' || id === 'mine-too';
 

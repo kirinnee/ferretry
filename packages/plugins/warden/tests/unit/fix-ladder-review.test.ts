@@ -2,7 +2,6 @@ import { expect, test } from 'bun:test';
 import { WardenStuckLadder, type StuckLadderPorts } from '../../daemon/lib/stuck-ladder.ts';
 import type { WardenRuntimeState, InterruptEpisode } from '../../daemon/lib/state.ts';
 import { DEFAULT_WARDEN_CONFIG } from '../../contract/wire.ts';
-import type { WardenRestartResult } from '../../daemon/lib/remedy.ts';
 const NOW = Date.parse('2026-12-20T01:00:00Z'),
   AT = new Date(NOW - 600000).toISOString();
 const row: InterruptEpisode = {
@@ -24,7 +23,6 @@ function world() {
     present: true,
     holdAt: 0,
     gates: 0,
-    door: { kind: 'restarted', launch: '%own', carried: true } as WardenRestartResult,
     throwDoor: false,
   };
   const ports: StuckLadderPorts = {
@@ -40,14 +38,19 @@ function world() {
       stop: async () => {
         w.calls.push('stop');
       },
-      restartIf: async (_id, _message, _origin, launch, confirm) => {
-        expect(launch).toBe('%old');
-        if (!(await confirm())) return { kind: 'refused', reason: 'held' };
-        w.calls.push('restart');
-        if (w.throwDoor) throw Error('unknown');
-        if (w.door.kind === 'restarted') w.launch = w.door.launch;
-        return w.door;
-      },
+    },
+    startCheck: async () => undefined,
+    stopped: async () => ({ state: 'stopped', cause: 'own-stop' }),
+    stop: async (_id, _reason, episode, act) => {
+      if ((await ports.gate('f', act, episode)) !== undefined) return false;
+      if (act === 'stop') await ports.remedies.stop('f', 'stop');
+      return true;
+    },
+    start: async () => {
+      w.calls.push('restart');
+      if (w.throwDoor) throw Error('unknown');
+      w.launch = '%own';
+      return { kind: 'started' };
     },
     gate: async (_id, _act, episode) => {
       w.gates++;
@@ -85,7 +88,7 @@ test.each(['answered', 'new-launch', 'gone'] as const)(
     w.throwDoor = true;
     await run();
     expect(w.calls).toEqual(['restart']);
-    expect(w.state.interrupted!.f!.leadOwed).toBe('restart-unknown');
+    expect(w.state.interrupted!.f!.leadOwed).toBe('restart-stopped');
     if (transition === 'new-launch') w.launch = '%external';
     if (transition === 'gone') w.present = false;
     await run(transition === 'answered' ? 'answered' : 'none');
@@ -100,43 +103,14 @@ test.each(['answered', 'new-launch', 'gone'] as const)(
     if (transition === 'gone') expect(w.state.ladderRestarts?.f).toBeUndefined();
   },
 );
-test.each(['stopped', 'unknown'] as const)(
-  'a %s core result counts once and cannot claim replacement words',
-  async kind => {
-    const { w, run } = world();
-    w.door = { kind, reason: 'core' };
-    await run();
-    w.now += 600000;
-    await run();
-    expect(w.calls).toEqual(['restart']);
-    expect(w.state.interrupted!.f).toMatchObject({
-      phase: 'restart-requested',
-      leadOwed: kind === 'stopped' ? 'restart-stopped' : 'restart-unknown',
-    });
-    expect(w.state.ladderRestarts!.f).toHaveLength(1);
-  },
-);
-test.each(['missing', 'same'] as const)('a returned %s launch cannot supply the restart proof', async kind => {
-  const { w, run } = world();
-  w.door = { kind: 'restarted', launch: kind === 'missing' ? '' : '%old', carried: true };
-  await run();
-  await run('none');
-  expect(w.state.interrupted!.f!.phase).toBe('restart-requested');
-  expect(w.state.interrupted!.f!.leadOwed).toBe('restart-unknown');
-  expect(w.calls).toEqual(['restart']);
-});
-test('a successful own launch without onCarried owes a truthful message failure, never invented delivery', async () => {
-  const { w, run } = world();
-  w.door = { kind: 'restarted', launch: '%own', carried: false };
-  await run();
-  expect(w.state.interrupted!.f).toMatchObject({ launch: '%own', messaged: 'undelivered', leadOwed: 'words' });
-  expect(w.calls).toEqual(['restart']);
-});
-test.each(['intended', 'restart-requested', 'stop-requested', 'stopped'] as const)(
+test.each(['intended', 'resume-requested', 'stop-requested', 'stopped'] as const)(
   'a %s intent cannot lose its word when recovery occurs while disabled',
   async phase => {
     const { w, run } = world();
-    w.state = { interrupted: { f: { ...row, phase } }, ladderRestarts: { f: [AT] } };
+    w.state = {
+      interrupted: { f: { ...row, phase, restartAt: AT, stopCause: 'own-stop' } },
+      ladderRestarts: { f: [AT] },
+    };
     await run('answered', false);
     expect(w.state.interrupted!.f!.closed).toBe(true);
     expect(w.state.interrupted!.f!.leadOwed).toBeDefined();
@@ -172,14 +146,6 @@ test.each([1, 2, 3])('restart gate %i refuses before effects and restores the un
   expect(w.state.ladderRestarts?.f ?? []).toEqual([]);
   expect(w.state.ladderRetries!.f!.count).toBe(1);
 });
-test('without the core door the ladder goes to the existing final stop; it never calls bare restart', async () => {
-  const { w, ports, run } = world();
-  delete ports.remedies.restartIf;
-  await run();
-  expect(w.calls).toEqual(['stop']);
-  expect(w.state.ladderRestarts?.f).toBeUndefined();
-  expect(w.state.interrupted!.f!.phase).toBe('stopped');
-});
 test('gone ferrets drop counts and retries only after an owed lead word is accepted; stopped ferrets retain budgets', async () => {
   const { w, run } = world();
   w.present = false;
@@ -208,7 +174,7 @@ test('an unreadable presence lookup preserves a gone budget rather than granting
   await run('none');
   expect(w.state.ladderRestarts!.f).toEqual([AT]);
 });
-test.each(['missing', 'moved', 'budget', 'paused', 'busy', 'absent', 'early', 'late', 'core'] as const)(
+test.each(['missing', 'moved', 'budget', 'paused', 'busy', 'early', 'late', 'core'] as const)(
   'an investigation restart refuses %s and shares its budget with the quiet ladder',
   async refusal => {
     const { w, ports, write } = world();
@@ -228,7 +194,6 @@ test.each(['missing', 'moved', 'budget', 'paused', 'busy', 'absent', 'early', 'l
     if (refusal === 'budget') w.state = { ladderRestarts: { f: [AT, AT, AT] } };
     if (refusal === 'paused') w.state = { ladderRetries: { f: { count: 1, lastAtMs: NOW } } };
     if (refusal === 'busy') w.state = { interrupted: { f: { ...row } } };
-    if (refusal === 'absent') delete ports.remedies.restartIf;
     if (refusal === 'early') w.holdAt = 1;
     if (refusal === 'late') w.holdAt = 2;
     if (refusal === 'core') w.holdAt = 3;
@@ -256,24 +221,10 @@ test('lead reports distinguish an unknown restart, stopped without replacement, 
   const stopped = buildLeadReport(ferret, { kind: 'unanswered', stopped: false, restart: 'stopped' });
   const note = buildLeadReport(ferret, { kind: 'unanswered', stopped: false, nudgeUnproven: true });
   expect(unknown.happened).toContain('will not repeat');
-  expect(stopped.happened).toContain('no replacement launch');
+  expect(stopped.happened).toContain('could not be started again');
   expect(note.happened).toContain('did not interrupt or stop');
 });
 
-test('a resume whose final pre-send gate is refused stays owed, retaining one Escape and one send id', async () => {
-  const { w, run } = world();
-  w.state = {};
-  w.holdAt = 4;
-  await run('interrupt');
-  expect(w.calls).toEqual(['escape']);
-  expect(w.state.interrupted?.f?.messaged).toBe('owed');
-  w.holdAt = 0;
-  w.now += 10000;
-  await run('none');
-  expect(w.calls).toHaveLength(2);
-  expect(w.calls[1]).toStartWith('warden-resume:f:');
-  expect(w.state.interrupted?.f?.messaged).toBe('delivered');
-});
 test('a crash before an undelivered word was reported retains that debt even through disabled recovery', async () => {
   const { w, run } = world();
   w.state = { interrupted: { f: { ...row, messaged: 'undelivered' } } };
@@ -286,7 +237,9 @@ test('a crash before an undelivered word was reported retains that debt even thr
 test('a nudge-only episode survives unreadable launch reconciliation and is cleared only by a new launch', async () => {
   const { w, ports, run } = world();
   w.state = {
-    ladderNudges: { f: { at: AT, launch: '%old', tries: 1, phase: 'sent', sendId: 'n', delivery: 'unknown' } },
+    ladderNudges: {
+      f: { lastAt: AT, at: AT, launch: '%old', tries: 1, phase: 'sent', sendId: 'n', delivery: 'unknown' },
+    },
   };
   ports.launch = async () => {
     throw Error('read');
@@ -302,8 +255,17 @@ test('monitor watches restore the durable nudge and latest action, excluding clo
   const { ladderWatches } = await import('../../daemon/lib/stuck-ladder-sweep.ts');
   const watches = ladderWatches({
     ladderNudges: {
-      f: { at: AT, launch: '%old', tries: 1, phase: 'sent', sendId: 'n', delivery: 'unknown' },
-      closed: { at: AT, launch: '%old', tries: 1, phase: 'sent', sendId: 'c', closed: true },
+      f: { lastAt: AT, at: AT, launch: '%old', tries: 1, phase: 'sent', sendId: 'n', delivery: 'unknown' },
+      closed: {
+        lastAt: AT,
+        delivery: 'unknown',
+        at: AT,
+        launch: '%old',
+        tries: 1,
+        phase: 'sent',
+        sendId: 'c',
+        closed: true,
+      },
     },
     interrupted: { pressed: { ...row, lastActAt: AT }, closed: { ...row, closed: true } },
   });

@@ -34,6 +34,8 @@ export type HostMessage = z.infer<typeof HostMessageSchema>;
 
 /** plugin → daemon. */
 const ChildMessageSchema = z.discriminatedUnion('t', [
+  /** Trusted bootstrap only: plugin bytes are withheld until the host reads this child's actual cgroup back. */
+  z.strictObject({ t: z.literal('prepared'), cgroup: z.string().min(1).max(8192) }),
   /** The module loaded and the routes are served. Nothing is switched to a new version before it. */
   z.strictObject({ t: z.literal('ready') }),
   z.strictObject({

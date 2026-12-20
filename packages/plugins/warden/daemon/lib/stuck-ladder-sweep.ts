@@ -113,10 +113,10 @@ export const ladderWatches = (state: WardenRuntimeState): ReadonlyMap<string, In
             {
               phase: 'intended' as const,
               at: row.at,
-              lastActAt: row.lastAt ?? row.at,
+              lastActAt: row.lastAt,
               nudge: {
-                at: row.lastAt ?? row.at,
-                delivery: row.delivery ?? (row.delivered ? 'delivered' : 'unknown'),
+                at: row.lastAt,
+                delivery: row.delivery,
                 tries: row.tries,
               },
             },
@@ -129,7 +129,7 @@ export const ladderWatches = (state: WardenRuntimeState): ReadonlyMap<string, In
           [
             id,
             {
-              phase: entry.phase ?? 'intended',
+              phase: entry.phase,
               at: entry.at,
               lastActAt: entry.lastActAt ?? entry.pressedAt ?? entry.at,
               ...(entry.pressedAt === undefined ? {} : { pressedAt: entry.pressedAt }),

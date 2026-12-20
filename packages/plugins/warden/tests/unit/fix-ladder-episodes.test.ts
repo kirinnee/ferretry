@@ -40,14 +40,21 @@ function world() {
         w.acts.push('stop');
         w.ended = 'ended';
       },
-      restartIf: async (_id, _message, _origin, _launch, confirm) => {
-        if (!(await confirm())) return { kind: 'refused', reason: 'held' };
-        w.acts.push('restart');
-        if (w.fail === 'error') throw new Error('no start');
-        if (w.fail === 'string') throw 'no start';
-        w.launch = `L${Number(w.launch!.slice(1)) + 1}`;
-        return { kind: 'restarted', launch: w.launch, carried: true };
-      },
+    },
+    present: async () => true,
+    startCheck: async () => undefined,
+    stopped: async () => ({ state: 'stopped', cause: 'own-stop' }),
+    stop: async (_id, _reason, episode, act) => {
+      if ((await ports.gate('f', act, episode)) !== undefined) return false;
+      if (act === 'stop') await ports.remedies.stop('f', 'stop');
+      return true;
+    },
+    start: async () => {
+      w.acts.push('restart');
+      if (w.fail === 'error') throw Error('no start');
+      if (w.fail === 'string') throw 'no start';
+      w.launch = `L${Number(w.launch!.slice(1)) + 1}`;
+      return { kind: 'started' };
     },
     gate: async (_id, act) => {
       w.gates.push(act);
@@ -75,6 +82,7 @@ function world() {
         ? {
             stop: async () => {
               w.acts.push('conditional-stop');
+              return true;
             },
           }
         : {}),
@@ -94,6 +102,7 @@ function world() {
 test('three rolling restarts survive daemon replacement, then one stop and one word close the episode', async () => {
   const { w, run } = world();
   for (let n = 0; n < 4; n++) {
+    w.state = { ...w.state, interrupted: { f: { ...pressed, launch: w.launch! } } };
     await run();
     w.now += 300000;
   }
@@ -149,7 +158,7 @@ test.each(['error', 'string'] as const)(
 test('an ambiguous restart is never repeated and the lead is told once even after daemon replacement', async () => {
   const { w, run } = world();
   w.state = {
-    interrupted: { f: { ...pressed, phase: 'restart-requested', restartAt: AT } },
+    interrupted: { f: { stopCause: 'own-stop', ...pressed, phase: 'resume-requested', restartAt: AT } },
     ladderRestarts: { f: [AT] },
   };
   await run([]);
@@ -160,7 +169,10 @@ test('an ambiguous restart is never repeated and the lead is told once even afte
 });
 test('an unreadable or externally changed launch cannot claim an old restart as its own', async () => {
   const { w, run } = world();
-  w.state = { interrupted: { f: { ...pressed, phase: 'restart-requested' } }, ladderRestarts: { f: [AT] } };
+  w.state = {
+    interrupted: { f: { restartAt: AT, stopCause: 'own-stop', ...pressed, phase: 'resume-requested' } },
+    ladderRestarts: { f: [AT] },
+  };
   w.launch = undefined;
   await run([]);
   expect(w.told).toHaveLength(1);
@@ -173,9 +185,9 @@ test('an unreadable or externally changed launch cannot claim an old restart as 
 });
 test('turning Warden off while a restart is pending sends no word and performs no act', async () => {
   const { w, run } = world();
-  w.state = { interrupted: { f: { ...pressed, phase: 'restart-requested' } } };
+  w.state = { interrupted: { f: { restartAt: AT, stopCause: 'own-stop', ...pressed, phase: 'resume-requested' } } };
   await run([], { ...DEFAULT_WARDEN_CONFIG, enabled: false });
-  expect(w.state.interrupted?.f?.phase).toBe('restart-requested');
+  expect(w.state.interrupted?.f?.phase).toBe('resume-requested');
   expect(w.told).toEqual([]);
   expect(w.acts).toEqual([]);
 });
@@ -210,7 +222,18 @@ test('an answer ends its nudge episode and retry count while preserving restart 
   const { w, run } = world();
   w.state = {
     ...w.state,
-    ladderNudges: { f: { at: AT, launch: 'L1', tries: 1, phase: 'sent', sendId: 'n', delivered: true } },
+    ladderNudges: {
+      f: {
+        lastAt: AT,
+        at: AT,
+        launch: 'L1',
+        tries: 1,
+        phase: 'sent',
+        sendId: 'n',
+        delivery: 'delivered',
+        delivered: true,
+      },
+    },
     ladderRetries: { f: { count: 3, lastAtMs: NOW } },
     ladderRestarts: { f: [AT] },
   };
@@ -247,7 +270,10 @@ test.each(['restart-launch', 'episode-launch', 'first-launch', 'stop-ended', 'ga
     const { w, ports } = world();
     w.state = { interrupted: { f: { ...pressed } }, ladderRestarts: { f: [AT, AT, AT] } };
     if (kind === 'restart-launch')
-      w.state = { ...w.state, interrupted: { f: { ...pressed, phase: 'restart-requested' } } };
+      w.state = {
+        ...w.state,
+        interrupted: { f: { restartAt: AT, stopCause: 'own-stop', ...pressed, phase: 'resume-requested' } },
+      };
     if (kind === 'stop-ended') w.state = { ...w.state, interrupted: { f: { ...pressed, phase: 'stop-requested' } } };
     if (kind === 'lead') w.state = { ...w.state, interrupted: { f: { ...pressed, phase: 'stopped' } } };
     if (kind === 'first-launch') w.state = {};

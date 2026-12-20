@@ -107,7 +107,8 @@ export type LeadCause =
       readonly wordsUndelivered?: true;
       readonly nudgeUnproven?: true;
       /** The guarded restart stopped without a new launch, or its effect could not be established. */
-      readonly restart?: 'stopped' | 'unknown';
+      readonly restart?: 'stopped' | 'unknown' | 'refused';
+      readonly restartWhy?: string;
       readonly loop?: true;
     }
   | {
@@ -416,10 +417,12 @@ function unansweredReport(ferret: LeadFerret, cause: Extract<LeadCause, { kind: 
       kind: 'unanswered',
       ferret,
       happened:
-        cause.restart === 'stopped'
-          ? `${ferret.name} stopped during a guarded restart, but no replacement launch was recorded.`
-          : `The result of ${ferret.name}'s guarded restart is unknown. The Warden will not repeat it.`,
-      why: 'Recovery was recorded before the attempt. Its own result did not prove a new launch, so the episode rests for a person to inspect it.',
+        cause.restart === 'refused'
+          ? `The Warden left ${ferret.name} running because its restart prerequisites were refused.`
+          : cause.restart === 'stopped'
+            ? `${ferret.name} stopped during a restart, but could not be started again.`
+            : `The result of ${ferret.name}'s guarded restart is unknown. The Warden will not repeat it.`,
+      why: cause.restartWhy ?? 'The recovery result could not be proved. The episode rests for a person to inspect it.',
       options: [{ label: 'Look at it before choosing another recovery', commands: [] }],
     };
   const silence =

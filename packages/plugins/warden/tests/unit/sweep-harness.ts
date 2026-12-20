@@ -199,17 +199,19 @@ export function withGuardedRestart(subject: Harness): void {
   const ports = subject.ports;
   const launches = new Map<string, number>();
   ports.remedies.handle = async id => `L${launches.get(id) ?? 1}`;
-  ports.remedies.restartIf = async (id, message, origin, launch, confirm) => {
-    if (launch !== (await ports.remedies.handle?.(id)) || !(await confirm()))
-      return { kind: 'refused', reason: 'the guarded restart was refused' };
-    await ports.remedies.restart(id, message, origin);
-    const next = (launches.get(id) ?? 1) + 1;
-    launches.set(id, next);
-    return { kind: 'restarted', launch: `L${next}`, carried: true };
-  };
   Object.assign(ports, {
     ladder: new WardenStuckLadder({
       remedies: ports.remedies,
+      present: async () => true,
+      stop: async (id, _reason, episode, act) =>
+        act === 'restart' && episode.launch === (await ports.remedies.handle!(id)),
+      startCheck: async () => undefined,
+      stopped: async () => ({ state: 'stopped', cause: 'own-stop' }),
+      start: async (id, message) => {
+        await ports.remedies.restart(id, message, { kind: 'agent' } as never);
+        launches.set(id, (launches.get(id) ?? 1) + 1);
+        return { kind: 'started' };
+      },
       gate: async (id, _act, episode) =>
         episode?.launch === (await ports.remedies.handle?.(id)) ? undefined : 'the launch changed',
       launch: async id => await ports.remedies.handle?.(id),

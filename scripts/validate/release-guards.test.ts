@@ -1685,7 +1685,7 @@ describe('the Cloudflare token never meets checkout code (the hosted relay and l
       },
       {
         file: linkStore,
-        source: 'packages/plugins/catalogs/worker/wrangler.link-store.hosted.json',
+        source: 'packages/plugins/registry/worker/wrangler.link-store.hosted.json',
         directory: 'link-store-bundle',
         config: 'wrangler.link-store.hosted.json',
         files: ['worker.js'],

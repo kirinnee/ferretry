@@ -149,6 +149,7 @@ export function createWardenShared(host: WardenHost) {
     remedies,
     resume: automaticResume,
     stopIf,
+    startStopped,
   } = createWardenRemedies({
     ferrets,
     conversation,
@@ -164,7 +165,7 @@ export function createWardenShared(host: WardenHost) {
   // answer it), then the ferret's own prompt. A check that cannot be made is a reason not to act: the mover reads it, and so
   // does the stuck ladder before it types Escape or stops a ferret (a screen a person holds is theirs).
   // GAP(warden): a terminal or browser the ferret handed to the owner is not on any 5.0 port, so it is not checked.
-  const ownerHeld = async (sessionId: string): Promise<string | undefined> => {
+  const ownerHeld = async (sessionId: string, stopped = false): Promise<string | undefined> => {
     const held = host.accounts?.()?.ownerHold?.(sessionId);
     if (held === undefined)
       return "whether something of the owner's is open on it could not be checked (Accounts did not answer)";
@@ -179,7 +180,9 @@ export function createWardenShared(host: WardenHost) {
         surfaceAsked: async () => false,
         state: async id => {
           const [summary, prompt] = await Promise.all([ferrets.get(id as FerretId), ferrets.prompt?.(id as FerretId)]);
-          if (summary === undefined || prompt === undefined) return undefined;
+          if (summary === undefined) return undefined;
+          if (stopped && summary.state === 'stopped') return { status: 'stopped' };
+          if (prompt === undefined) return undefined;
           return {
             status: statusOf(summary),
             ...(prompt.permissionRequest === undefined ? {} : { permissionRequest: prompt.permissionRequest }),
@@ -191,14 +194,16 @@ export function createWardenShared(host: WardenHost) {
     );
   };
   /** Anything of the owner's: Accounts' hold, then every surface. Whatever cannot be proved clear is held. */
-  const ladderHeld = async (id: string): Promise<string | undefined> => {
-    const held = await ownerHeld(id);
+  const ladderHeld = async (id: string, stopped = false): Promise<string | undefined> => {
+    const held = await ownerHeld(id, stopped);
     if (held !== undefined) return held;
     if (terminals() === undefined) return 'whether it has a terminal open could not be read (Terminals did not answer)';
     const viewers = await sideTerminalViewers(terminals(), id as FerretId);
     if (viewers === undefined) return 'whether it has a terminal open could not be read';
     if (viewers > 0) return 'someone has a terminal of it open';
-    const watchers = await ownPaneViewers(terminals(), id as FerretId, async ferret => await ferrets.handle(ferret));
+    const watchers = stopped
+      ? 0
+      : await ownPaneViewers(terminals(), id as FerretId, async ferret => await ferrets.handle(ferret));
     if (watchers === undefined) return 'whether someone has its own screen open could not be read';
     if (watchers > 0) return 'someone has its own screen open';
     // GAP(warden): whether a browser page was HANDED to the owner is not on any port the Warden reads, so a ferret holding one is left alone.
@@ -250,6 +255,7 @@ export function createWardenShared(host: WardenHost) {
     remedies,
     automaticResume,
     stopIf,
+    startStopped,
     fleetNow,
     ownerHeld,
     ladderHeld,

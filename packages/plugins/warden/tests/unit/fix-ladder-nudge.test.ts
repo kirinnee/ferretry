@@ -44,6 +44,17 @@ function world() {
         return { state: w.status, ...(w.proof === undefined ? {} : { provenAt: w.proof }) };
       },
     },
+    present: async () => true,
+    stop: async () => {
+      throw Error('unexpected stop');
+    },
+    startCheck: async () => {
+      throw Error('unexpected start check');
+    },
+    stopped: async () => ({ state: 'unknown' }),
+    start: async () => {
+      throw Error('unexpected start');
+    },
     gate: async () => {
       w.gates++;
       if (w.throwGate) throw Error('read');
@@ -169,7 +180,11 @@ test.each(['unknown', 'episode', 'early', 'early-throw', 'late', 'late-throw'] a
     w.gates = 0;
     if (kind === 'unknown') w.launch = undefined;
     if (kind === 'episode')
-      w.state = { interrupted: { f: { at: new Date(NOW).toISOString(), launch: 'L1', phase: 'pressed' } } };
+      w.state = {
+        interrupted: {
+          f: { episode: new Date(NOW).toISOString(), at: new Date(NOW).toISOString(), launch: 'L1', phase: 'pressed' },
+        },
+      };
     if (kind === 'early') w.refuseAt = 1;
     if (kind === 'early-throw') w.throwGate = true;
     if (kind === 'late') w.refuseAt = 2;

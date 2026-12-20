@@ -36,6 +36,7 @@ import {
   type LivenessTrack,
   type ReflexAssessment,
   type ReflexStep,
+  paneWorkCounters,
   reflexSettingsFor,
   reflexStep,
   workCountersMoved,
@@ -110,7 +111,7 @@ export interface InterruptWatch {
   readonly nudge?: { readonly at: string; readonly delivery: string; readonly tries: number };
   readonly pressedAt?: string;
   /** Whether the resume words after Escape were DELIVERED: the five quiet minutes are counted only after they were. */
-  readonly messaged?: 'delivered' | 'undelivered' | 'owed';
+  readonly messaged?: 'delivered' | 'undelivered';
 }
 
 /** What the stuck ladder (`stuck-ladder.ts`, steps 3 and 4) is told: a ferret to interrupt, one that did not answer, one that did. */
@@ -158,7 +159,12 @@ export class WardenLivenessMonitor {
   /** The last launch announced for each ferret, ever this run: a gate refuses an act planned before it. */
   private readonly lastLaunch = new Map<string, number>();
   private readonly paces = new Map<string, PaceTrack>();
-  private readonly marks = new Map<string, GraceMarks>();
+  private readonly marks = new Map<
+    string,
+    GraceMarks & {
+      readonly afterGrace?: { readonly until: number; readonly wall: number; readonly track: LivenessTrack };
+    }
+  >();
   /**
    * Valid observation of silence since the resume words were delivered, per ferret: milliseconds on the monotonic clock, KEYED to
    * the episode (`pressedAt`) — a window of one episode is never another's.
@@ -204,14 +210,15 @@ export class WardenLivenessMonitor {
   }
 
   /** Start stays open until done, bounded by one ten-minute episode; only later strong work renews an exhausted episode. */
-  compacted(sessionId: string, phase: 'start' | 'done' = 'done'): void {
+  compacted(sessionId: string, phase: 'start' | 'done'): void {
     const now = this.monotonicMs(),
       before = this.marks.get(sessionId);
+    const compactionBeganAtMs = before?.compactionBeganAtMs ?? now;
     this.marks.set(sessionId, {
       ...before,
-      compactionBeganAtMs: before?.compactionBeganAtMs ?? now,
-      compactionRunning: phase === 'start',
-      compactedAtMs: phase === 'done' ? now : undefined,
+      ...(phase === 'start'
+        ? { compactionBeganAtMs, compactionRunning: true as const, compactedAtMs: undefined }
+        : { compactionBeganAtMs, compactionRunning: false as const, compactedAtMs: now }),
     });
   }
 
@@ -302,13 +309,14 @@ export class WardenLivenessMonitor {
     this.lastTickMs = nowMs;
     this.lastMono = mono;
     // An interrupted ferret stays watched while its status says so: the interrupt itself moves it there.
-    const targets = (await this.ports.targets()).filter(
+    const known = await this.ports.targets();
+    const targets = known.filter(
       target =>
         ACTIVE_MONITORED.includes(target.status) ||
-        (target.status === 'interrupted' && interrupted?.has(target.id) === true) ||
-        interrupted?.get(target.id)?.messaged === 'owed',
+        (target.status === 'interrupted' && interrupted?.has(target.id) === true),
     );
     const present = new Set(targets.map(target => target.id));
+    const starting = new Set(known.filter(target => target.status === 'starting').map(target => target.id));
     for (const id of new Set([
       ...this.tracks.keys(),
       ...this.missedLooks.keys(),
@@ -317,7 +325,7 @@ export class WardenLivenessMonitor {
       ...this.marks.keys(),
       ...this.paces.keys(),
     ])) {
-      if (present.has(id)) continue;
+      if (present.has(id) || starting.has(id)) continue;
       this.tracks.delete(id);
       this.missedLooks.delete(id);
       this.firstLookAt.delete(id);
@@ -350,20 +358,52 @@ export class WardenLivenessMonitor {
       const lookMono = (this.ports.monotonicMs?.() ?? this.ports.nowMs()) - mono;
       const timely = lookWall >= 0 && lookMono >= 0 && lookWall < LIVENESS_LAG_MS && lookMono < LIVENESS_LAG_MS;
       const before = this.tracks.get(target.id);
-      const modelAt = instantMs(sample.model?.at),
-        oldModelAt = instantMs(before?.modelAt);
-      const strongWork =
-        before !== undefined &&
-        ((modelAt !== undefined && (oldModelAt === undefined || modelAt > oldModelAt)) ||
-          looked.ledger.lastTokenAdvanceAt !== before.ledger.lastTokenAdvanceAt ||
-          looked.ledger.lastCounterAdvanceAt !== before.ledger.lastCounterAdvanceAt);
-      if (timely && !late && !clockJumped && !ownerHeld && strongWork && !this.isCompacting(target.id)) {
-        const marks = this.marks.get(target.id);
-        if (marks?.compactionBeganAtMs !== undefined) {
+      const marks = this.marks.get(target.id);
+      if (marks?.compactionBeganAtMs !== undefined && !this.isCompacting(target.id)) {
+        const until = graceUntilMs({ ...marks, launchedAtMs: undefined });
+        const old = marks.afterGrace?.until === until ? marks.afterGrace : undefined;
+        const counters = sample.pane === undefined ? undefined : paneWorkCounters(sample.pane);
+        const baseline = old ?? { until, wall: nowMs - (mono - until), track: { ...looked, counters } };
+        const modelAt = instantMs(sample.model?.at);
+        const modelWork =
+          modelAt !== undefined &&
+          modelAt <= nowMs &&
+          modelAt > baseline.wall &&
+          modelAt > (instantMs(before?.modelAt) ?? -Infinity) &&
+          (old === undefined || modelAt > (instantMs(old.track.modelAt) ?? -Infinity));
+        const countersWork =
+          old !== undefined &&
+          old.track.turn === target.turn &&
+          before?.turn === target.turn &&
+          (['tokens', 'elapsedSeconds'] as const).some(key => {
+            const value = looked.counters?.[key],
+              atExpiry = old.track.counters?.[key],
+              previous = before.counters?.[key];
+            return (
+              value !== undefined &&
+              atExpiry !== undefined &&
+              previous !== undefined &&
+              value > atExpiry &&
+              value > previous
+            );
+          });
+        if (timely && !late && !clockJumped && !ownerHeld && (modelWork || countersWork)) {
           this.marks.set(target.id, {
             ...(marks.launchedAtMs === undefined ? {} : { launchedAtMs: marks.launchedAtMs }),
           });
           grace = this.inGrace(target.id);
+        } else if (
+          old === undefined ||
+          old.track.turn !== target.turn ||
+          (['tokens', 'elapsedSeconds'] as const).some(
+            key => old.track.counters?.[key] === undefined && counters?.[key] !== undefined,
+          )
+        ) {
+          const observed = old?.track.turn === target.turn ? { ...old.track.counters, ...counters } : counters;
+          this.marks.set(target.id, {
+            ...marks,
+            afterGrace: { ...baseline, track: { ...looked, counters: observed } },
+          });
         }
       }
       const suspended =
@@ -387,6 +427,7 @@ export class WardenLivenessMonitor {
       if (sample.paneHash !== undefined || sample.transcriptHash !== undefined) this.missedLooks.delete(target.id);
       else blind.push(target.id);
       const judged = step.nudge ? await this.judged(target, step, anchored, sample, nowMs) : step;
+      const modelAt = instantMs(sample.model?.at);
       const lastAct = instantMs(watch?.lastActAt ?? watch?.pressedAt ?? watch?.nudge?.at ?? watch?.at);
       const progressAfter =
         lastAct !== undefined &&
@@ -406,8 +447,6 @@ export class WardenLivenessMonitor {
               track: { ...judged.track, nudgedAt: watch.nudge?.at ?? watch.at },
             };
       if (settled.track !== step.track) this.tracks.set(target.id, settled.track);
-      if (settled.nudge) events.push({ sessionId: target.id, kind: 'nudge', assessment: settled.assessment });
-      if (settled.frozen) events.push({ sessionId: target.id, kind: 'frozen', assessment: settled.assessment });
       // A nudge that was never delivered, or whose delivery a life sign has since ended, is not one step 3 may follow.
       if (settled.track.nudgedAt === undefined) {
         this.delivered.delete(target.id);
@@ -418,12 +457,18 @@ export class WardenLivenessMonitor {
         this.receipts.delete(target.id);
         this.delivered.set(target.id, nowMs);
       }
+      // Only open episodes pay for another bounded hold read, after every awaited look/receipt.
+      if (
+        ownerHeld ||
+        (((watch !== undefined && watch.phase !== 'stopped') || before?.nudgedAt !== undefined) &&
+          (await this.held(target.id)))
+      ) {
+        this.silent.delete(target.id);
+        continue;
+      }
+      if (settled.nudge) events.push({ sessionId: target.id, kind: 'nudge', assessment: settled.assessment });
+      if (settled.frozen) events.push({ sessionId: target.id, kind: 'frozen', assessment: settled.assessment });
       if (interrupted !== undefined) {
-        // Holds never answer an episode, even when the person changes its turn or writes output.
-        if (ownerHeld || (watch?.messaged === 'owed' && (handedBack || target.turnState === 'needs-input'))) {
-          this.silent.delete(target.id);
-          continue;
-        }
         if (watch !== undefined && progressAfter) {
           this.silent.delete(target.id);
           events.push({ sessionId: target.id, kind: 'answered' });
@@ -480,7 +525,13 @@ export class WardenLivenessMonitor {
     // An interrupted ferret that is no longer there to watch — it answered and ended its turn, finished, or the owner stopped it.
     if (interrupted !== undefined)
       for (const id of interrupted.keys()) {
-        if (targets.some(target => target.id === id) || holds.get(id) === true) continue;
+        const phase = interrupted.get(id)?.phase;
+        if (
+          targets.some(target => target.id === id) ||
+          holds.get(id) === true ||
+          ((phase === 'pressed' || phase === 'intended') && (await this.held(id)))
+        )
+          continue;
         this.silent.delete(id);
         events.push({ sessionId: id, kind: 'answered' });
       }

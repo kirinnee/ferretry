@@ -100,7 +100,7 @@ export async function settleNudges(
       };
       state = await put(state, id, row, write);
     }
-    const delivery = row.delivery ?? (row.delivered ? 'delivered' : 'unknown');
+    const delivery = row.delivery;
     if (waitLeftMs(state.ladderRetries?.[id], ports.nowMs()) > 0) continue;
     if (delivery === 'not-delivered' && row.tries < NUDGE_BUDGET)
       state = (await runLadderNudge(ports, id, state, write, row.message, row.cause)).state;
@@ -127,7 +127,7 @@ export async function runLadderNudge(
   if (same !== undefined && same.delivery !== 'not-delivered')
     return {
       state: start,
-      receipt: { delivered: same.delivered === true, sendId: same.sendId, state: same.delivery ?? 'unknown' },
+      receipt: { delivered: same.delivered === true, sendId: same.sendId, state: same.delivery },
     };
   if (waitLeftMs(start.ladderRetries?.[id], now) > 0) return { state: start };
   if ((same?.tries ?? 0) >= NUDGE_BUDGET) return { state: start };
