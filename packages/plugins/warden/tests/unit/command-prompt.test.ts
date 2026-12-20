@@ -239,6 +239,56 @@ function stand(over: Partial<Setup> = {}, extra: Partial<ConstructorParameters<t
   };
 }
 
+describe('safe trash commands and managed-folder hints', () => {
+  it('presses Yes for the exact trusted self-checking fy rm command', async () => {
+    const run = stand({ command: 'fy rm build' });
+    await run.prompts.handle([watched()]);
+    should(run.pressed).eql(['Enter']);
+    should(run.nudges).eql([]);
+    should(run.acts[0]?.action).equal('approve_command');
+  });
+  for (const result of ['named', 'unknown', 'failed'] as const)
+    it(`uses the optional delete hint only after a successful refusal (${result})`, async () => {
+      const calls: unknown[] = [];
+      const run = stand(
+        { command: 'rm -rf build' },
+        {
+          deleteHint: async (sessionId, command) => {
+            calls.push([sessionId, command]);
+            if (result === 'failed') throw new Error('unreadable');
+            return result === 'named' ? 'Use fy rm <paths>.' : undefined;
+          },
+        },
+      );
+      await run.prompts.handle([watched()]);
+      should(run.pressed).eql(['Escape']);
+      should(calls).eql([['s1', 'rm -rf build']]);
+      should(run.nudges[0]?.text).containEql(result === 'named' ? 'Use fy rm' : "Use Ferretry's safe delete");
+    });
+  it('never claims a named hint when a person holds the pane', async () => {
+    let calls = 0;
+    let held = true;
+    const run = stand(
+      { command: 'rm build' },
+      {
+        screenState: async () => (held ? 'held' : 'idle'),
+        deleteHint: async () => {
+          calls++;
+          return 'Use fy rm';
+        },
+      },
+    );
+    await run.prompts.handle([watched()]);
+    should(run.pressed).eql([]);
+    should(run.nudges).eql([]);
+    should(calls).equal(0);
+    held = false;
+    await run.prompts.handle([watched()]);
+    should(calls).equal(1);
+    should(run.nudges[0]?.text).equal('Use fy rm');
+  });
+});
+
 describe('a safe command is answered Yes', () => {
   it('presses Enter once on a plain read-only command, lists it, and tells nobody', async () => {
     const run = stand();
@@ -250,7 +300,7 @@ describe('a safe command is answered Yes', () => {
       {
         action: 'approve_command',
         outcome: 'done',
-        detail: 'Pressed Yes on a command prompt: a plain read-only command.',
+        detail: 'Pressed Yes on a command prompt: a command allowed by the local rules.',
       },
     ]);
     should(run.events.map(event => event.type)).eql(['fleet.warden_command_approved']);
