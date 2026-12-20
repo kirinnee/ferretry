@@ -370,7 +370,7 @@ export class AttemptLedger {
 
   private async cache(proof: BufferedProof, restored = false): Promise<void> {
     if (this.records.has(proof.recordId)) return;
-    if (this.seen.some(candidate => candidate.recordId === proof.recordId && candidate.key === proof.key)) return;
+    const duplicate = this.seen.find(candidate => candidate.recordId === proof.recordId && candidate.key === proof.key);
     const prior = this.seen.find(candidate => candidate.recordId === proof.recordId);
     const pending = await this.deps.store.pending();
     const known = this.keys.get(proof.key);
@@ -388,6 +388,15 @@ export class AttemptLedger {
         : restored && proof.processId !== undefined
           ? { processId: proof.processId, position: proof.position }
           : this.deps.texts.sourceOf?.(proof.recordId);
+    if (duplicate !== undefined) {
+      if (
+        duplicate.words === words &&
+        duplicate.processId === source?.processId &&
+        duplicate.position === source?.position
+      )
+        return;
+      this.seen.splice(this.seen.indexOf(duplicate), 1);
+    }
     const cached = {
       key: proof.key,
       recordId: proof.recordId,
