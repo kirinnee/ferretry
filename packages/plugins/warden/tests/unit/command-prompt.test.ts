@@ -620,7 +620,8 @@ describe('the prompt must still be the one judged', () => {
     run.setup.gone = true;
     await run.prompts.handle([watched()]);
     should(run.memory().s1).eql(kept);
-    // The dialog is gone: forgotten.
+    // The dialog is gone on two readable looks in a row: forgotten (one look is not believed).
+    await run.prompts.handle([]);
     await run.prompts.handle([]);
     should(run.memory()).eql({});
   });
@@ -638,6 +639,44 @@ describe('the prompt must still be the one judged', () => {
     // 1 (kept through the flaky look) + 2 more = the cap; after it nothing more is pressed.
     should(run.pressed).have.length(MAX_KEY_TRIES);
     should(run.memory().s1?.[2]).equal(String(MAX_KEY_TRIES));
+  });
+
+  it('keeps the saved attempts of a ferret whose prompt list could not be read, and of one shown no prompt for a single look', async () => {
+    // Arrange: one failed key is saved.
+    const run = stand({ stuck: true });
+    await run.prompts.handle([watched()]);
+    const kept = run.memory().s1;
+
+    // Act: the inventory could not read the ferret's prompt (a failed read is not "no prompt"), twice.
+    await run.prompts.handle([], ['s1']);
+    await run.prompts.handle([], ['s1']);
+    const afterUnreadable = run.memory().s1;
+    // A readable "none" for ONE look is not believed either (a failed stored-state read reads as none too).
+    await run.prompts.handle([]);
+    const afterOneNone = run.memory().s1;
+    // The same prompt is back: the saved count is still in force, so the cap holds.
+    run.setup.gone = false;
+    for (let look = 0; look < 4; look += 1) await run.prompts.handle([watched()]);
+
+    // Assert
+    should(afterUnreadable).eql(kept);
+    should(afterOneNone?.slice(0, 3)).eql(kept?.slice(0, 3));
+    should(afterOneNone?.[4]).equal('1');
+    should(run.pressed).have.length(MAX_KEY_TRIES);
+  });
+
+  it('forgets the saved attempts once two readable looks in a row show no prompt, and a seen prompt resets that count', async () => {
+    const run = stand({ stuck: true });
+    await run.prompts.handle([watched()]);
+    await run.prompts.handle([]);
+    should(run.memory().s1?.[4]).equal('1');
+    // The prompt is seen again between: the absence count starts over.
+    run.setup.gone = false;
+    await run.prompts.handle([watched()]);
+    should(run.memory().s1?.[4]).be.undefined();
+    await run.prompts.handle([]);
+    await run.prompts.handle([]);
+    should(run.memory()).eql({});
   });
 
   it('counts a key whose result cannot be read as unconfirmed: no refusal nudge, no done, and it is tried again', async () => {
@@ -1237,6 +1276,39 @@ describe('the recorded prompt, as the adapter reads it', () => {
   });
 });
 
+describe('the key cap holds at the production seam when the prompt list fails between looks', () => {
+  it('counts every key of a standing prompt across looks whose inventory could not be read', async () => {
+    // Arrange: the real watch over the real prompt handler; the inventory fails on every other look.
+    const run = stand({ stuck: true });
+    let look = 0;
+    let memory: Record<string, readonly string[]> = {};
+    const watch = new WardenDialogWatch({
+      dialogs: async () => {
+        look += 1;
+        // Failing looks: ferrets could not read the prompt at all (named), or showed none (a failed stored-state read reads as none).
+        if (look % 4 === 2) return { dialogs: [], unreadable: ['s1'] };
+        if (look % 4 === 0) return { dialogs: [], unreadable: [] };
+        return { dialogs: [watched()], unreadable: [] };
+      },
+      memory: {
+        read: async () => memory,
+        write: async next => {
+          memory = next;
+        },
+      },
+      notices: { raise: async () => 'created', clear: async () => undefined },
+      prompts: run.prompts,
+      record: () => undefined,
+    });
+
+    // Act
+    for (let at = 0; at < 14; at += 1) await watch.look(true);
+
+    // Assert: the prompt never got more than MAX_KEY_TRIES keys, whatever the failing looks did.
+    should(run.pressed.length).be.belowOrEqual(MAX_KEY_TRIES);
+  });
+});
+
 describe('the dialog watch asks the command prompt before it tells anyone', () => {
   function watch(
     prompts:
@@ -1247,7 +1319,7 @@ describe('the dialog watch asks the command prompt before it tells anyone', () =
     const events: string[] = [];
     let memory: Record<string, readonly string[]> = {};
     const look = new WardenDialogWatch({
-      dialogs: async () => [watched()],
+      dialogs: async () => ({ dialogs: [watched()], unreadable: [] }),
       memory: {
         read: async () => memory,
         write: async next => {
@@ -1319,7 +1391,7 @@ describe('a damaged episode key approves nothing', () => {
     const raised: string[] = [];
     let memory: Record<string, readonly string[]> = {};
     const look = new WardenDialogWatch({
-      dialogs: async () => [watched()],
+      dialogs: async () => ({ dialogs: [watched()], unreadable: [] }),
       memory: {
         read: async () => memory,
         write: async next => {

@@ -83,13 +83,23 @@ const TOLD = 'told';
 /** How many times a key that did not land is tried for the SAME standing prompt before it is handed back as persistent. */
 export const MAX_KEY_TRIES = 3;
 
-/** The memory of a prompt whose key did not land: [episode, 'failed', tries, looks a hold that lasts stopped it?]. */
-const failedEntry = (episode: string, tries: number, held: number): readonly string[] => [
+/**
+ * The memory of a prompt whose key did not land: [episode, 'failed', tries, looks a hold that lasts stopped it, looks it was ABSENT
+ * from a readable inventory]. The last two are written only when above 0.
+ */
+const failedEntry = (episode: string, tries: number, held: number, absent = 0): readonly string[] => [
   episode,
   'failed',
   String(tries),
-  ...(held > 0 ? [String(held)] : []),
+  ...(held > 0 || absent > 0 ? [String(held)] : []),
+  ...(absent > 0 ? [String(absent)] : []),
 ];
+
+/**
+ * How many readable looks in a row must show NO prompt before a ferret's saved key attempts are forgotten. One look is not enough:
+ * Ferrets answers a failed read of its stored state as "no prompt", which cannot be told apart from a prompt that is really gone.
+ */
+export const ABSENT_LOOKS_TO_FORGET = 2;
 
 /** How many looks a prompt of an autonomous ferret may be held by a hold that lasts before it is handed to the watch (which tells the lead). Nothing is pressed meanwhile. */
 const HELD_HANDBACK = 3;
@@ -375,7 +385,7 @@ export class WardenCommandPrompts {
   constructor(private readonly ports: CommandPromptPorts) {}
 
   /** Answer every Claude Bash prompt the rules judge; hand back what is still the notice's. */
-  handle(dialogs: readonly WatchedDialog[]): Promise<CommandPromptResult> {
+  handle(dialogs: readonly WatchedDialog[], unreadable: readonly string[] = []): Promise<CommandPromptResult> {
     return this.queue.run(async () => {
       const memory = await this.ports.memory.read();
       const next: Record<string, readonly string[]> = {};
@@ -385,6 +395,18 @@ export class WardenCommandPrompts {
         const outcome = await this.one(watched, memory[watched.sessionId], next);
         if (outcome.tell) toTell.push(watched);
         pressed += outcome.pressed;
+      }
+      // A ferret that showed no prompt this look keeps its saved key attempts: a prompt list that could not be read is not "no prompt",
+      // and even a readable "none" is believed only on the second look in a row (a failed stored-state read reads as none too).
+      const seen = new Set(dialogs.map(watched => watched.sessionId));
+      for (const [sessionId, entry] of Object.entries(memory)) {
+        if (seen.has(sessionId) || entry[1] !== 'failed' || entry[0] === undefined) continue;
+        if (unreadable.includes(sessionId)) next[sessionId] = entry;
+        else {
+          const absent = Number(entry[4] ?? '0') + 1;
+          if (absent < ABSENT_LOOKS_TO_FORGET)
+            next[sessionId] = failedEntry(entry[0], Number(entry[2] ?? '1'), Number(entry[3] ?? '0'), absent);
+        }
       }
       if (JSON.stringify(next) !== JSON.stringify(memory)) await this.ports.memory.write(next);
       return { toTell, pressed };
@@ -402,7 +424,8 @@ export class WardenCommandPrompts {
       return { ...mine, tell: true };
     // A saved attempt count survives any look that cannot judge the prompt (an unreadable record or pane, a mismatched frame).
     const keepAttempts = (): void => {
-      if (kept?.[1] === 'failed') next[sessionId] = kept;
+      if (kept?.[1] === 'failed')
+        next[sessionId] = failedEntry(kept[0] ?? '', Number(kept[2] ?? '1'), Number(kept[3] ?? '0'));
     };
     // The owner's terminal (or one not known to be autonomous): a Yes on a safe command while idle, nothing else.
     const driven = isDriven(watched.mode);
@@ -434,10 +457,14 @@ export class WardenCommandPrompts {
       keepAttempts();
       return { ...mine, tell: true };
     }
-    if (kept?.[0] === episode && ((kept[1] === 'failed' && tries >= maxTries(driven)) || kept[1] === OWNERS)) {
+    if (
+      kept !== undefined &&
+      kept[0] === episode &&
+      ((kept[1] === 'failed' && tries >= maxTries(driven)) || kept[1] === OWNERS)
+    ) {
       // Our key did not land MAX_KEY_TRIES times and the prompt is still up, or it is the owner's to answer: handed back (the watch
       // tells the lead once for an autonomous ferret), pressed no more. Kept, so the next look reads the same episode.
-      next[sessionId] = kept;
+      next[sessionId] = kept[1] === 'failed' ? failedEntry(episode, tries, heldLooks) : kept;
       return { ...mine, tell: true };
     }
     // A pane command the rules WOULD approve from the transcript: Claude draws the prompt a moment before its transcript holds the

@@ -3,7 +3,7 @@ import should from 'should';
 import { fakeAsks } from '../support/asks.ts';
 import type { FerretsApi } from '@ferretry/core-ferrets/contract';
 import { AsksWardenAgenda, NoticeEntries } from '../../daemon/asks.ts';
-import { agendaDialogNotices, ferretDialogs } from '../../daemon/dialogs.ts';
+import { agendaDialogNotices, ferretDialogs, ferretInventory } from '../../daemon/dialogs.ts';
 import {
   type DialogNotice,
   dialogNotice,
@@ -43,11 +43,16 @@ function stand(
 ) {
   let memory: Record<string, readonly string[]> = initial;
   const log = { raised: [] as DialogNotice[], cleared: [] as string[], events: [] as string[] };
-  const state = { dialogs: [] as readonly WatchedDialog[], refuse: false, unreadable: false };
+  const state = {
+    dialogs: [] as readonly WatchedDialog[],
+    refuse: false,
+    unreadable: false,
+    unreadablePrompts: [] as readonly string[],
+  };
   const watch = new WardenDialogWatch({
     dialogs: async () => {
       if (state.unreadable) throw new Error('the fleet could not be read');
-      return state.dialogs;
+      return { dialogs: state.dialogs, unreadable: state.unreadablePrompts };
     },
     memory: {
       read: async () => memory,
@@ -595,6 +600,26 @@ describe('reading the ferrets that are parked on a dialog', () => {
 
     // Assert
     should(found.map(each => each.harness)).eql(['claude', 'codex', undefined]);
+  });
+
+  it('should name a ferret whose prompt read failed apart from one that showed none', async () => {
+    // Arrange
+    const fleet = fleetOf({}, {});
+    const [broken, quiet] = fleet.map(session => session.config.id);
+    const prompts = {
+      prompt: async (id: string) => {
+        if (id === broken) throw new Error('state unreadable');
+        return undefined;
+      },
+    } as unknown as Pick<FerretsApi, 'prompt'>;
+
+    // Act
+    const inventory = await ferretInventory(prompts, async () => fleet);
+
+    // Assert
+    should(inventory.dialogs).eql([]);
+    should(inventory.unreadable).eql([broken]);
+    should(inventory.unreadable).not.containEql(quiet);
   });
 
   it('should read none from a Ferrets that offers no prompt read', async () => {

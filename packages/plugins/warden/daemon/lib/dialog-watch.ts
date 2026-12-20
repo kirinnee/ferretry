@@ -240,16 +240,25 @@ export interface DialogNoticePort {
   clear(sessionId: string, ref: string): Promise<void>;
 }
 
+/** Every ferret parked on a dialog, and the ferrets whose prompt could not be read at all this look (not the same as "no prompt"). */
+export interface DialogInventory {
+  readonly dialogs: readonly WatchedDialog[];
+  readonly unreadable: readonly string[];
+}
+
 export interface DialogWatchPorts {
   /** Every ferret that is parked on a dialog right now. Throws when it cannot be read. */
-  dialogs(): Promise<readonly WatchedDialog[]>;
+  dialogs(): Promise<DialogInventory>;
   readonly memory: MachineMembersStore;
   readonly notices: DialogNoticePort;
   /** Leaves the screens a rule knows how to leave, before the owner is told of anything (`dialog-clear.ts`). Absent: none is. */
   readonly clear?: { clear(dialogs: readonly WatchedDialog[]): Promise<{ readonly toTell: readonly WatchedDialog[] }> };
   /** Answers the shell-command prompts the rules judge, after the clear and before the owner is told of anything (`command-prompt.ts`). */
   readonly prompts?: {
-    handle(dialogs: readonly WatchedDialog[]): Promise<{ readonly toTell: readonly WatchedDialog[] }>;
+    handle(
+      dialogs: readonly WatchedDialog[],
+      unreadable?: readonly string[],
+    ): Promise<{ readonly toTell: readonly WatchedDialog[] }>;
   };
   /**
    * Tells the ferret's LEAD (never an owner card) that a prompt of an autonomous ferret has stood unanswered and Warden cannot
@@ -272,8 +281,11 @@ export class WardenDialogWatch {
     return this.queue.run(async () => {
       const memory = await this.ports.memory.read();
       let dialogs: readonly WatchedDialog[];
+      let unreadable: readonly string[] = [];
       try {
-        dialogs = enabled ? await this.ports.dialogs() : [];
+        const inventory = enabled ? await this.ports.dialogs() : { dialogs: [], unreadable: [] };
+        dialogs = inventory.dialogs;
+        unreadable = inventory.unreadable;
       } catch (error) {
         // An unreadable fleet proves nothing: no episode starts or ends on it.
         this.ports.record('fleet.warden_dialog_unreadable', { reason: String(error).slice(0, 200) });
@@ -290,7 +302,7 @@ export class WardenDialogWatch {
       // A shell-command prompt is answered, never carded: what it hands back is a prompt it may not answer.
       if (enabled && this.ports.prompts !== undefined) {
         try {
-          dialogs = (await this.ports.prompts.handle(dialogs)).toTell;
+          dialogs = (await this.ports.prompts.handle(dialogs, unreadable)).toTell;
         } catch (error) {
           this.ports.record('fleet.warden_command_prompt_unavailable', { reason: String(error).slice(0, 200) });
         }
