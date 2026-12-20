@@ -62,7 +62,7 @@ export function Cost({ member }: { readonly member: Member }) {
           : 'The cost of the whole session.';
     return (
       <span className="fy-pk-num" data-cost={kind} title={title}>
-        {formatMemberCost(member)}
+        {formatMemberCost(member, spend.costUsd)}
       </span>
     );
   }

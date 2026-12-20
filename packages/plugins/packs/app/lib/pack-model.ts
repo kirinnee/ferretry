@@ -68,10 +68,8 @@ export const costKindOf = (member: Member): CostKind => {
 
 /** `~$1.20` for a ferret still at work, `≥$1.20` for a floor, `$1.20` when final; a total follows the same marks. */
 const costMark = (kind: CostKind): string => (kind === 'running' ? '~' : kind === 'floor' ? '≥' : '');
-export const formatMemberCost = (member: Member): string | undefined =>
-  member.spend?.costUsd === undefined
-    ? undefined
-    : `${costMark(costKindOf(member))}${formatCost(member.spend.costUsd)}`;
+export const formatMemberCost = (member: Member, usd: number): string =>
+  `${costMark(costKindOf(member))}${formatCost(usd)}`;
 
 /** A whole percent, or `undefined` when there is nothing to divide. */
 export const percentOf = (part: number, whole: number): number | undefined =>
