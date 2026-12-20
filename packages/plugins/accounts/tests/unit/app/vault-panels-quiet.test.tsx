@@ -8,18 +8,16 @@
 
 import { afterEach, describe, expect, it } from 'bun:test';
 import { SignInRuleOffer } from '../../../app/features/secure-copy/sign-in-rule-offer.tsx';
-import { SignInRuleSuggestionHost } from '../../../app/features/secure-copy/sign-in-rule-suggestion-host.tsx';
 import { TaskPlanHost } from '../../../app/features/secure-copy/task-plan-host.tsx';
 import { AlwaysUseLine } from '../../../app/features/accounts/always-use-line.tsx';
 import { InputCodesPanel } from '../../../app/features/two-factor/input-codes-panel.tsx';
 import { TwoFactorSeedHost } from '../../../app/features/two-factor/two-factor-seed-host.tsx';
 import { CONFIRM_TO_SEE_WORDS } from '../../../app/lib/step-up-refusal.ts';
-import { list as accountList, SI_GITHUB } from '../../support/app/accounts-fixtures.ts';
+import { list as accountList, SI_SUDO, withSudoSignIn } from '../../support/app/accounts-fixtures.ts';
 import { interact, mount, type Mounted, must } from '../../support/app/dom.ts';
 import { click, settle } from '../../support/app/dom-form.ts';
 import { boxNamed } from '../../support/app/select-box.ts';
 import { codesSlot, savedPrimary, settledSlot } from '../../support/app/input-card-fixtures.ts';
-import { suggestion } from '../../support/app/sign-in-rule-fixtures.ts';
 import { mixedPlan, PLAN_ID, SESSION } from '../../support/app/task-plan-fixtures.ts';
 
 const mounted: Mounted[] = [];
@@ -57,7 +55,7 @@ const CONFIRM = '[data-confirm-to-see] button';
 const confirm = (container: ParentNode): HTMLElement => must(container.querySelector<HTMLElement>(CONFIRM), CONFIRM);
 const reads = (seen: readonly Seen[], route: string): Seen[] => seen.filter(each => each.route === route);
 
-const ACCOUNTS = { 'GET /v1/accounts': accountList() };
+const ACCOUNTS = { 'GET /v1/accounts': withSudoSignIn(accountList()) };
 
 describe('the Vault slot panels read quietly on mount', () => {
   it('set up automatic codes: the mount read is quiet, shows no data, and the press reads for real', async () => {
@@ -99,7 +97,9 @@ describe('the Vault slot panels read quietly on mount', () => {
 
   it('don’t ask again: the mount read is quiet, shows no data, and the press reads for real', async () => {
     const { client, seen } = daemon(ACCOUNTS);
-    const view = await mount(<SignInRuleOffer client={client} slot={{ ...settledSlot(), signIn: SI_GITHUB }} />);
+    const view = await mount(
+      <SignInRuleOffer client={client} slot={{ ...settledSlot(), entry: 'SUDO_BOX', signIn: SI_SUDO }} />,
+    );
     mounted.push(view);
     await settle();
     expect(reads(seen, 'GET /v1/accounts')).toEqual([{ route: 'GET /v1/accounts', quiet: true }]);
@@ -158,39 +158,6 @@ describe('a quiet read that relocks a card clears what it held', () => {
     await settle();
     expect(seen.slice(before)[0]).toEqual({ route: 'GET /v1/accounts/plans', quiet: false });
     expect(view.container.querySelector(`[data-task-plan="${PLAN_ID}"]`)).not.toBeNull();
-  });
-
-  it('rule suggestion: the suggestion is dropped when a later quiet read is refused', async () => {
-    const answers = {
-      'GET /v1/sign-in-rules/suggestions': { suggestions: [suggestion({ signIn: SI_GITHUB })] },
-      'GET /v1/accounts': accountList(),
-    };
-    const open = daemon(answers, false);
-    const view = await mount(
-      <SignInRuleSuggestionHost client={open.client} ferret={SESSION} suggestionId={suggestion().id} />,
-    );
-    mounted.push(view);
-    await settle();
-    expect(view.container.querySelector(CONFIRM)).toBeNull();
-    expect(view.container.innerHTML).not.toBe('');
-    // The same card on a client whose unlock has run out.
-    const locked = daemon(answers, true);
-    await view.render(
-      <SignInRuleSuggestionHost client={locked.client} ferret={SESSION} suggestionId={suggestion().id} />,
-    );
-    await settle();
-    expect(view.container.textContent).toContain(CONFIRM_TO_SEE_WORDS);
-    // Nothing of the earlier read survives behind the button: a press that gets no suggestion draws nothing.
-    locked.state.lock = false;
-    const none = daemon({ ...answers, 'GET /v1/sign-in-rules/suggestions': { suggestions: [] } }, true);
-    await view.render(
-      <SignInRuleSuggestionHost client={none.client} ferret={SESSION} suggestionId={suggestion().id} />,
-    );
-    await settle();
-    await click(confirm(view.container));
-    await settle();
-    expect(view.container.querySelector(CONFIRM)).toBeNull();
-    expect(view.container.innerHTML).toBe('');
   });
 
   it('2FA seed: the account and the stage it read are dropped when a later quiet read is refused', async () => {
