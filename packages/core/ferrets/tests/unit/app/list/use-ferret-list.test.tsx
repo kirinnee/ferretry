@@ -5,6 +5,7 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { memoryHeldStore } from '@ferretry/kernel/manifest';
 import { STALE_LIST, useFerretList } from '../../../../app/features/list/use-ferret-list.ts';
+import { usePolledList } from '../../../../app/features/list/use-polled-list.ts';
 import { UNREADABLE_LIST } from '../../../../app/features/list/list-wire.ts';
 import { interact, type Mounted, mount } from '../support/dom.ts';
 import { ferretSummary } from '../header/support.ts';
@@ -303,6 +304,28 @@ describe('a grant refusal of the list', () => {
       expect(line.hasAttribute('data-stale')).toBe(true);
       await mounted?.unmount();
       mounted = undefined;
+    }
+  });
+});
+
+describe('the rows belong to their client', () => {
+  function Probe({ daemon }: { readonly daemon: ListDaemon }) {
+    const { read } = usePolledList(daemon.client, true);
+    return <p>{read.kind === 'ready' ? read.ferrets.map(row => row.id).join(',') : read.kind}</p>;
+  }
+  it('draws nothing of the last machine under another: a new client starts from nothing, and a failed read there is a failure', async () => {
+    const first = listDaemon([ferretSummary('running', { state: 'working' })]);
+    const second = listDaemon([]);
+    second.failWith = new Error('Offline');
+    const view = await mount(<Probe daemon={first} />);
+    try {
+      await settle();
+      expect(view.container.textContent).toBe('running');
+      await view.render(<Probe daemon={second} />);
+      await settle();
+      expect(view.container.textContent).toBe('failed');
+    } finally {
+      await view.unmount();
     }
   });
 });

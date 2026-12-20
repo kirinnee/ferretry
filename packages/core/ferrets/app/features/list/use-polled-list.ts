@@ -3,6 +3,9 @@
  * more running ferrets than the sync window holds read through): read on mount, re-read whenever `ferrets.changed` is heard.
  * It does nothing while it is not `enabled`.
  *
+ * THE ROWS BELONG TO THEIR CLIENT. What a machine answered is never drawn under another machine's name: a new client starts from
+ * nothing (a wipe or a switch of machine makes one), whatever the old one last said.
+ *
  * KEYED BY THE CLIENT, NOT THE ROUTE. The list sits in the side column, which re-renders on every navigation (the open
  * ferret is route-driven); reading in an effect keyed by the route would re-read `GET /v1/ferrets` on every click.
  *
@@ -43,10 +46,24 @@ export interface UsePolledList {
   readonly press: () => void;
 }
 
+const LOADING: FerretListState = { kind: 'loading' };
+
 const sentenceOf = (reason: unknown): string => (reason instanceof Error ? reason.message : String(reason));
 
 export function usePolledList(client: LiveFerretsClient, enabled: boolean): UsePolledList {
-  const [read, setRead] = useState<FerretListState>({ kind: 'loading' });
+  const [owned, setOwned] = useState<{ readonly client: LiveFerretsClient; readonly read: FerretListState }>({
+    client,
+    read: LOADING,
+  });
+  const read = owned.client === client ? owned.read : LOADING;
+  const setRead = useCallback(
+    (next: FerretListState | ((previous: FerretListState) => FerretListState)): void =>
+      setOwned(held => {
+        const previous = held.client === client ? held.read : LOADING;
+        return { client, read: typeof next === 'function' ? next(previous) : next };
+      }),
+    [client],
+  );
   const refresh = useRef<((press: ReadPress) => void) | undefined>(undefined);
   useEffect(() => {
     if (!enabled) return undefined;
@@ -119,14 +136,14 @@ export function usePolledList(client: LiveFerretsClient, enabled: boolean): UseP
       document.removeEventListener('visibilitychange', wake);
       window.removeEventListener('online', wake);
     };
-  }, [client, enabled]);
+  }, [client, enabled, setRead]);
   const retry = useCallback(() => {
-    setRead(previous => (previous.kind === 'failed' ? { kind: 'loading' } : previous));
+    setRead(previous => (previous.kind === 'failed' ? LOADING : previous));
     refresh.current?.({});
-  }, []);
+  }, [setRead]);
   const press = useCallback(() => {
-    setRead(previous => (previous.kind === 'failed' ? { kind: 'loading' } : previous));
+    setRead(previous => (previous.kind === 'failed' ? LOADING : previous));
     refresh.current?.(readPress(true));
-  }, []);
+  }, [setRead]);
   return { read, retry, press };
 }
