@@ -1,9 +1,17 @@
+import { daemonOfClient } from '@ferretry/app';
 import { implementApp } from '@ferretry/kernel/manifest';
+import { createElement } from 'react';
 import manifest from '../manifest.ts';
+import { ToolsTab } from './features/tools-tab.tsx';
 
-/**
- * Tools' app half. Wave 4a ships no screen: installs are made with `fy tool` and read through `GET /v1/tools`. The sign-in
- * list (wave 3) reads `GET /v1/tools/sign-ins` for its `kind: 'tool'` rows when it merges, and a Tools settings tab is a later
- * slice; until then this half contributes nothing.
- */
-export default implementApp(manifest, { build: () => ({}) });
+/** Tools' app half: Settings › Project tools, over this machine's own client. */
+export default implementApp(manifest, {
+  build: ({ client }) => ({
+    settings: {
+      tools: () => {
+        const daemon = daemonOfClient(client);
+        return createElement(ToolsTab, { key: daemon, client, daemon });
+      },
+    },
+  }),
+});
