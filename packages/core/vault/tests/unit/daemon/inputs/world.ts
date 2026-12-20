@@ -374,9 +374,18 @@ export function world(options: WorldOptions = {}) {
               delivered.push(delivery);
             },
             tainted: () => state.tainted,
-            ...(options.pageSteer === undefined
+            // Absent unless a test gives one (or says whether the ferret acted): an observer that cannot be asked is
+            // read as the ferret having moved the page.
+            ...(options.pageSteer === undefined && options.tainted === undefined
               ? {}
-              : { pageSteer: (_session: string, _page: unknown, since: number) => options.pageSteer?.(since) }),
+              : {
+                  pageSteer: (_session: string, _page: unknown, since: number) =>
+                    options.pageSteer === undefined
+                      ? state.tainted
+                        ? ('acted' as const)
+                        : undefined
+                      : options.pageSteer(since),
+                }),
             codeTyped: async (typed: unknown) => {
               codesChecked.push(typed);
               await state.codeGate;

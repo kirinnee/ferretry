@@ -8,6 +8,7 @@ import {
   CardActionRequestSchema,
   type BoardDependency,
   type Task,
+  NO_FACTS,
   kindOfUntil,
   openNonCardBlocks,
 } from '../../../contract/index.ts';
@@ -70,6 +71,22 @@ describe('one block per (task, target); every write that leaves an entry open is
     }
     expect((thrown as Error).message).toBe('&F1 already waits on &F2 (spec-after): unblock it first');
     expect(waiting.dependsOn).toEqual([dep('F2', 'spec-after', { since: NOW })]);
+  });
+
+  test('a block of a kind REPLACES the daemon’s claim-time wait on its target, which the claim waits then forget', () => {
+    const claimed = f1({
+      dependsOn: [dep('F2', 'shipped')],
+      facts: { ...NO_FACTS, claimWaits: [{ id: 'F2' as never }] },
+    });
+    const next = run(claimed, block('stack-after', { freedBy: 'merged' }), [f2()]);
+    expect(next.dependsOn).toEqual([
+      { task: { id: 'F2' }, until: 'stack-after', freedBy: 'merged', since: NOW, note: 'why' },
+    ]);
+    expect(next.facts?.claimWaits).toEqual([]);
+    // The older spelling is not a replacement: it is still refused beside a claim wait of its own kind.
+    expect(() => run(claimed, { action: 'depend', task: { id: 'F2' }, until: 'shipped' }, [f2()])).toThrow(
+      'already depends on',
+    );
   });
 
   test('a second kind cannot swap a done-after wait out for a spec-after one', () => {

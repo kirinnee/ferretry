@@ -1,11 +1,13 @@
 import { type Task, type WorkBlock } from '../../contract/index.ts';
 import {
   actorOf,
+  type BoardCaller,
   BoardService,
   type BoardServiceDependencies,
   type HelperDirectory,
   requireValidTask,
 } from '../../daemon/lib/board/index.ts';
+import { ProveService } from '../../daemon/lib/work/prove-service.ts';
 import { WorkService } from '../../daemon/lib/work/stage-service.ts';
 import { boardTask, type FakeLanes, MemoryBoardStore, world } from './board.ts';
 
@@ -41,20 +43,19 @@ export const workWorld = (
     ...(options.moving === undefined ? {} : { moving: options.moving }),
     ...(options.archived === undefined ? {} : { archived: options.archived }),
   });
-  const work = new WorkService(
-    {
-      store,
-      lanes: ports.lanes,
-      clock: ports.clock,
-      names: ports.names,
-      machineId: ports.machineId,
-      ...(options.helpers === undefined ? {} : { helpers: options.helpers }),
-      serial: ports.serial,
-      ...(options.archived === undefined ? {} : { archived: options.archived }),
-      valid: requireValidTask,
-      actorOf: caller => actorOf(caller, ports.names),
-    },
-    board,
-  );
-  return { store, ports, board, work };
+  const workPorts = {
+    store,
+    lanes: ports.lanes,
+    clock: ports.clock,
+    names: ports.names,
+    machineId: ports.machineId,
+    ...(options.helpers === undefined ? {} : { helpers: options.helpers }),
+    serial: ports.serial,
+    ...(options.archived === undefined ? {} : { archived: options.archived }),
+    valid: requireValidTask,
+    actorOf: (caller: BoardCaller) => actorOf(caller, ports.names),
+  };
+  const work = new WorkService(workPorts, board);
+  const prove = new ProveService(workPorts, board);
+  return { store, ports, board, work, prove };
 };

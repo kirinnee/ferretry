@@ -61,6 +61,7 @@ import {
   PutSignInRequestSchema,
   RemovedTwoFactorKeySchema,
   RenameAccountRequestSchema,
+  type RecipeStep,
   type SignInId,
   SignInIdSchema,
   StageTwoFactorSeedRequestSchema,
@@ -107,6 +108,15 @@ type Handler = (call: Call) => Promise<ApiResponse>;
 export interface RecipeMasking {
   assertNoValue(recipe: string): Promise<void>;
   scrubbedAccounts(listing: AccountListing): Promise<AccountListing>;
+  /** Files a recipe proposal for the owner (the machine's own, for the order of steps it read: W1-16). */
+  propose?(
+    sessionId: string,
+    target: { readonly signIn: SignInId },
+    recipe: string,
+    why: string,
+    hosts?: readonly string[],
+    steps?: readonly RecipeStep[],
+  ): Promise<unknown>;
 }
 
 /** Everything these routes need, already built. */
