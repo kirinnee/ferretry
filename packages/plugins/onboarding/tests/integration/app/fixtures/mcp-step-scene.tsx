@@ -58,7 +58,7 @@ const added = (name: string) =>
 let adopted = false;
 
 const client = {
-  call: async (route: string) => {
+  call: async (route: string, init?: { body?: { id?: string; layer?: string; profiles?: string[] } }) => {
     if (route === 'GET /v1/mcp/servers/adopt')
       return {
         candidates: adopted ? [added('docs'), added('issue-tracker')] : found,
@@ -93,7 +93,15 @@ const client = {
     if (route === 'GET /v1/runtimes/setup/scan') throw new Error('not allowed');
     if (route === 'POST /v1/mcp/servers/adopt') {
       adopted = true;
-      return { name: 'docs', layer: 'global', profiles: [], secrets: [], unchanged: false, held: [] };
+      const name = found.find(candidate => candidate.id === init?.body?.id) as { name?: string } | undefined;
+      return {
+        name: name?.name ?? 'docs',
+        layer: init?.body?.layer,
+        profiles: init?.body?.profiles ?? [],
+        secrets: [],
+        unchanged: false,
+        held: [],
+      };
     }
     if (route === 'GET /v1/mcp/auth')
       return {
@@ -111,16 +119,18 @@ const client = {
         issuer: 'https://auth.example.test',
         expiresAt: '2030-01-01T00:00:00.000Z',
       };
-    if (route === 'POST /v1/mcp/check')
+    if (route === 'POST /v1/mcp/check') {
+      const tested = (init?.body?.id ?? '').replace('item:', '');
       return {
-        id: 'item:docs',
-        name: 'docs',
+        id: `item:${tested}`,
+        name: tested,
         transport: 'http',
         outcome: 'error',
         message: 'Could not reach it.',
         elapsedMs: 3,
         checkedAt: '2030-01-01T00:00:00.000Z',
       };
+    }
     throw new Error(`unexpected route ${route}`);
   },
 } as unknown as PluginClient;

@@ -86,7 +86,8 @@ const open = async (variant: Variant) => {
 };
 
 const shot = async (tab: Page, variant: Variant, name: string): Promise<void> => {
-  // JPEG at CSS pixels: small enough to fetch from a test server.
+  // JPEG at CSS pixels: small enough to fetch from a test server. The wait lets a control's transition finish.
+  if (shotsDir !== '') await tab.waitForTimeout(350);
   if (shotsDir !== '')
     await tab.screenshot({ path: join(shotsDir, `${variant.name}-${name}.jpg`), quality: 72, scale: 'css' });
 };
