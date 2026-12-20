@@ -17,6 +17,7 @@ export interface GraphRefusal {
     | 'needs-refused'
     | 'hook'
     | 'kernel-only-port'
+    | 'port-takers'
     | 'kernel-event'
     | 'reach'
     | 'public-door';
@@ -107,6 +108,25 @@ export function planGraph(
         plugin: manifest.id,
         reason: 'kernel-only-port',
         sentence: `${manifest.title} asks for ${asked.name}, which only the kernel may hold.`,
+      });
+  }
+
+  // A port that names its takers (`definePort(name, { takers })`) reaches nobody else. The list is the provider's own.
+  const takersOf = new Map<string, readonly string[]>();
+  for (const manifest of byId.values())
+    for (const token of tokens(manifest.provides))
+      if (token.takers !== undefined && providers.get(token.name) === manifest.id)
+        takersOf.set(token.name, token.takers);
+  for (const manifest of byId.values()) {
+    if (refused.has(manifest.id)) continue;
+    const asked = [...tokens(manifest.needs), ...tokens(manifest.uses)].find(
+      token => takersOf.get(token.name)?.includes(manifest.id) === false,
+    );
+    if (asked !== undefined)
+      refuse({
+        plugin: manifest.id,
+        reason: 'port-takers',
+        sentence: `${manifest.title} asks for ${asked.name}, which only ${(takersOf.get(asked.name) ?? []).join(', ')} may hold.`,
       });
   }
 

@@ -3,8 +3,8 @@
  * into the profiles the person picks.
  *
  * The request names a ROW and a layer. The daemon reads the declaration itself, again, and the row's id is a keyed digest
- * of the whole of it: a file edited since the person looked matches nothing and is refused. Keys are filed in the secret
- * store first and the item then names them; when the item is not written, the secrets THIS call created are taken back. A
+ * of the whole of it: a file edited since the person looked matches nothing and is refused. Every value that is not one
+ * of the plain forms (`./env-forms.ts`) is filed in the secret store first and the item then names it; when the item is not written, the secrets THIS call created are taken back. A
  * secret already held under a name with another value is never replaced. A repository's server is offered only once it
  * was approved (the existing trust step), and its file is never touched. Adding the same server twice changes nothing.
  */
@@ -14,6 +14,7 @@ import { secretReferencesIn } from '@ferretry/core-vault/contract';
 import type { ConfigWriteOutcome } from '@ferretry/kernel/contract';
 import { ITEM_NAME_PATTERN } from '@ferretry/std';
 import {
+  checkIdOfItem,
   MCP_ADOPT_PROFILES_MAX,
   type McpAdoptCandidate,
   type McpAdopted,
@@ -27,6 +28,7 @@ import type { McpDeclaration } from '../inventory/declarations.ts';
 import type { McpChallengeProbe } from '../probe-challenge.ts';
 import { type McpLoginProfile, SessionMcpRefusal } from '../session/service.ts';
 import { blockedReason, itemOf, shownDefinition } from './definition.ts';
+import { type PathExists, plainVariables } from './env-forms.ts';
 
 const CHANGED = 'This changed since you looked. Read the list again.';
 const CANDIDATES_MAX = 1000;
@@ -36,7 +38,7 @@ const PROBLEMS_MAX = 100;
 
 /** One server a repository file or a runtime declares, as read NOW. */
 export interface AdoptFound {
-  readonly from: 'repo' | 'ferret';
+  readonly from: 'repo' | 'ferret' | 'host';
   readonly name: string;
   readonly file: string;
   readonly repo?: string;
@@ -45,7 +47,10 @@ export interface AdoptFound {
   readonly untrusted?: true;
 }
 
-/** The secret store as an adopt may use it: create a name, ask whether it is still ours, take back what it created. */
+/**
+ * The secret store as an adopt may use it: create a name, ask whether it is still ours, take back BY NAME what it
+ * created. Nothing here reads a value back.
+ */
 export interface AdoptSecrets {
   create(name: string, value: string): Promise<'stored' | 'exists'>;
   filedSame(name: string, value: string): Promise<boolean>;
@@ -67,12 +72,22 @@ export interface McpAdoptDeps {
   waiting(name: string): readonly string[] | undefined;
   remove(name: string, etag: string): Promise<boolean>;
   readonly secrets: AdoptSecrets;
+  /** Whether something is at an absolute path: one of the forms a value may stay plain in. */
+  readonly exists: PathExists;
   readonly probe: McpChallengeProbe;
 }
 
 type Row =
   | { readonly candidate: McpAdoptCandidate; readonly found: AdoptFound }
   | { readonly candidate: McpAdoptCandidate; readonly item: McpItem };
+
+/** The digest of a row under this daemon's key: what a yes is bound to. */
+export const rowDigest = (key: Uint8Array, parts: unknown): string =>
+  createHmac('sha256', key).update(canonical(parts)).digest('hex');
+
+/** An added server's digest: its whole item, so any edit since it was shown is another digest. */
+export const itemDigest = (key: Uint8Array, name: string, item: McpItem): string =>
+  rowDigest(key, ['added', name, item]);
 
 /** An item read as a declaration, so it is shown by the same rules as a file's entry. */
 export const declarationOfItem = (name: string, item: McpItem): McpDeclaration =>
@@ -134,6 +149,14 @@ export class McpAdoptService {
 
   /** `POST /v1/mcp/servers/adopt`. */
   async adopt(request: McpAdoptRequest, governance: unknown): Promise<McpAdopted> {
+    const adopted = await this.#adopt(request, governance);
+    const item = adopted.held.length === 0 ? this.deps.items().get(adopted.name) : undefined;
+    return item === undefined
+      ? adopted
+      : { ...adopted, check: checkIdOfItem(itemDigest(this.deps.key, adopted.name, item)) };
+  }
+
+  async #adopt(request: McpAdoptRequest, governance: unknown): Promise<McpAdopted> {
     const { rows } = await this.#rows();
     const row = rows.find(candidate => candidate.candidate.id === request.id);
     if (row === undefined) throw new SessionMcpRefusal(409, 'mcp_adopt_changed', CHANGED);
@@ -162,7 +185,7 @@ export class McpAdoptService {
     const signsIn =
       declaration.transport !== 'stdio' &&
       (declaration.oauth !== undefined || (await this.deps.probe.challenge(declaration.url)) === 'oauth');
-    const built = itemOf(declaration, name, signsIn);
+    const built = itemOf(declaration, name, signsIn, await this.#plain(declaration));
     const existing = this.deps.items().get(name);
     if (existing !== undefined) {
       if (definitionOf(existing) !== definitionOf(built.item))
@@ -179,7 +202,11 @@ export class McpAdoptService {
     let written: ConfigWriteOutcome;
     try {
       for (const secret of built.secrets) {
-        if ((await this.deps.secrets.create(secret.name, secret.value)) === 'stored') created.push(secret.name);
+        const outcome = await this.deps.secrets.create(secret.name, secret.value).catch(() => {
+          // The store's own words are not repeated: they are about the value.
+          throw new SessionMcpRefusal(409, 'mcp_adopt_secrets', `The secret ${secret.name} could not be saved.`);
+        });
+        if (outcome === 'stored') created.push(secret.name);
         else if (!(await this.deps.secrets.filedSame(secret.name, secret.value)))
           throw new SessionMcpRefusal(
             409,
@@ -195,6 +222,12 @@ export class McpAdoptService {
     }
     if (written.kind === 'held') return answer(name, request.layer, [], secretsOf(item), false, [...written.sentences]);
     return await this.#place(name, item, request.layer, chosen, governance, { etag: written.etag, created });
+  }
+
+  async #plain(declaration: McpDeclaration): Promise<ReadonlySet<string>> {
+    return declaration.transport === 'stdio'
+      ? await plainVariables(declaration.env, this.deps.exists)
+      : new Set<string>();
   }
 
   async #takeBack(names: readonly string[]): Promise<void> {
@@ -273,20 +306,22 @@ export class McpAdoptService {
     const items = this.deps.items();
     const carrying = (name: string): string[] =>
       profiles.filter(profile => profile.layers.includes(`mcp/${name}`)).map(profile => profile.name);
-    const id = (parts: unknown): string => createHmac('sha256', this.deps.key).update(canonical(parts)).digest('hex');
+    const id = (parts: unknown): string => rowDigest(this.deps.key, parts);
     const rows: Row[] = [];
     for (const found of servers) {
       const same = [...items].find(
         ([name, item]) => serverKey(declarationOfItem(name, item)) === serverKey(found.declaration),
       );
+      const plain = await this.#plain(found.declaration);
       const blocked =
         found.untrusted === true
           ? `This repository is not trusted yet. Approve “${found.name}” from a ferret in ${found.repo ?? 'it'} first.`
-          : blockedReason(found.declaration);
+          : blockedReason(found.declaration, plain);
       rows.push({
         found,
-        candidate: await this.#candidate(found.declaration, {
-          id: id([found.from, found.file, found.name, found.declaration]),
+        candidate: await this.#candidate(found.declaration, plain, {
+          // Which values are plain is part of what was shown: a path that came or went asks again.
+          id: id([found.from, found.file, found.name, found.declaration, [...plain].sort()]),
           name: found.name.slice(0, 256),
           from: found.from,
           file: found.file,
@@ -298,10 +333,11 @@ export class McpAdoptService {
       });
     }
     for (const [name, item] of items) {
+      const declaration = declarationOfItem(name, item);
       rows.push({
         item,
-        candidate: await this.#candidate(declarationOfItem(name, item), {
-          id: id(['added', name, item]),
+        candidate: await this.#candidate(declaration, await this.#plain(declaration), {
+          id: itemDigest(this.deps.key, name, item),
           name,
           from: 'added',
           everywhere: item.everywhere === true,
@@ -315,9 +351,10 @@ export class McpAdoptService {
   /** The shown parts, masked of every stored secret; one that cannot be shown in full cannot be added. */
   async #candidate(
     declaration: McpDeclaration,
-    base: Omit<McpAdoptCandidate, 'command' | 'args' | 'url' | 'env'>,
+    plain: ReadonlySet<string>,
+    base: Omit<McpAdoptCandidate, 'command' | 'args' | 'url' | 'env' | 'headers'>,
   ): Promise<McpAdoptCandidate> {
-    const shown = shownDefinition(declaration);
+    const shown = shownDefinition(declaration, plain);
     let cut = false;
     const mask = async (text: string): Promise<string> => {
       const masked = await this.deps.redact(text);
@@ -327,20 +364,21 @@ export class McpAdoptService {
     const command = shown.command === undefined ? undefined : await mask(shown.command);
     const args = shown.args === undefined ? undefined : await Promise.all(shown.args.slice(0, LIST_MAX).map(mask));
     const url = shown.url === undefined ? undefined : await mask(shown.url);
-    const env = await Promise.all(
-      shown.env.slice(0, LIST_MAX).map(async pair => ({
-        name: pair.name.slice(0, 256),
-        key: pair.key,
-        ...(pair.value === undefined ? {} : { value: await mask(pair.value) }),
-      })),
-    );
-    if ((shown.args?.length ?? 0) > LIST_MAX || shown.env.length > LIST_MAX) cut = true;
+    const names = (all: readonly string[]): string[] => all.slice(0, LIST_MAX).map(name => name.slice(0, 256));
+    if ((shown.args?.length ?? 0) > LIST_MAX || shown.env.length > LIST_MAX || shown.headers.length > LIST_MAX)
+      cut = true;
     return {
       ...base,
       ...(command === undefined ? {} : { command }),
       ...(args === undefined ? {} : { args }),
       ...(url === undefined ? {} : { url }),
-      env,
+      env: await Promise.all(
+        shown.env.slice(0, LIST_MAX).map(async pair => ({
+          name: pair.name.slice(0, 256),
+          ...(pair.value === undefined ? {} : { value: await mask(pair.value) }),
+        })),
+      ),
+      headers: names(shown.headers),
       ...(cut && base.blocked === undefined ? { blocked: 'It is too long to show in full, so it is not added.' } : {}),
     };
   }

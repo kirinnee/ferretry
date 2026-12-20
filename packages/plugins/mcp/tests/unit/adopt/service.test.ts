@@ -12,6 +12,7 @@ import {
   repoServer,
   world,
 } from './support.ts';
+import { checkIdOfItem } from '../../../contract/index.ts';
 import { SessionMcpRefusal } from '../../../daemon/lib/session/service.ts';
 
 const KEYED = () => repoServer(command('acme', { ACME_TOKEN: KEY, LOG_LEVEL: 'debug' }));
@@ -34,10 +35,8 @@ describe('the list of servers that can be adopted', () => {
       repo: 'app',
       command: 'npx',
       args: ['acme-server'],
-      env: [
-        { name: 'ACME_TOKEN', key: true },
-        { name: 'LOG_LEVEL', key: false, value: 'debug' },
-      ],
+      env: [{ name: 'ACME_TOKEN' }, { name: 'LOG_LEVEL', value: 'debug' }],
+      headers: [],
       everywhere: false,
       profiles: [],
     });
@@ -71,7 +70,7 @@ describe('the list of servers that can be adopted', () => {
   });
 
   test('says why one cannot be added: not trusted yet, or too long to show in full', async () => {
-    const long = repoServer(command('long', {}, ['x'.repeat(9000)]));
+    const long = repoServer(command('long', {}, ['word-'.repeat(1800)]));
     const many = repoServer(
       command(
         'many',
@@ -107,6 +106,7 @@ describe('adopting a server into every ferret', () => {
       secrets: [SECRET],
       unchanged: false,
       held: [],
+      check: checkIdOfItem(await idOf(service, 'acme', 'added')),
     });
     expect(state.secrets.get(SECRET)).toBe(KEY);
     expect(state.writes).toEqual([
@@ -149,6 +149,46 @@ describe('adopting a server into every ferret', () => {
     ]);
     expect(state.secrets.size).toBe(0);
     expect(state.writes).toEqual([]);
+  });
+
+  test('a path that came or went since the person looked asks again', async () => {
+    const { service, state } = world({ servers: [repoServer(command('acme', { DATA: '/srv/shared-data' }))] });
+    const id = await idOf(service, 'acme');
+    state.paths.add('/srv/shared-data');
+
+    const actual = await refusalOf(service.adopt({ id, layer: 'global' }, OWNER));
+    await service.adopt({ id: await idOf(service, 'acme'), layer: 'global' }, OWNER);
+
+    expect(actual.code).toBe('mcp_adopt_changed');
+    expect(state.writes[0]?.patch.env).toEqual({ DATA: '/srv/shared-data' });
+    expect(state.secrets.size).toBe(0);
+  });
+
+  test('a store that cannot file a value is said by the secret’s name, never the store’s own words', async () => {
+    const { service, state } = world({ servers: [KEYED()] });
+    state.secretFails = new Error(`could not write ${KEY}`);
+
+    const actual = await refusalOf(service.adopt({ id: await idOf(service, 'acme'), layer: 'global' }, OWNER));
+
+    expect([actual.code, actual.message]).toEqual(['mcp_adopt_secrets', `The secret ${SECRET} could not be saved.`]);
+    expect(state.writes).toEqual([]);
+  });
+
+  test('a server from a tool’s own setup goes into the picked profile and nowhere else', async () => {
+    const { service, state } = world({
+      servers: [{ from: 'host', name: 'acme', file: '~/.claude.json', declaration: command('acme') }],
+      profiles: [profile('default'), profile('claude'), profile('work')],
+    });
+
+    const actual = await service.adopt(
+      { id: await idOf(service, 'acme', 'host'), layer: 'personal', profiles: ['work'] },
+      OWNER,
+    );
+
+    expect(actual.profiles).toEqual(['work']);
+    expect(state.layered).toEqual([{ profile: 'work', layer: 'mcp/acme' }]);
+    expect(state.writes).toHaveLength(1);
+    expect(state.writes[0]?.patch).not.toHaveProperty('everywhere');
   });
 
   test('a blocked row is refused with its reason, and a caller nobody can place writes nothing', async () => {

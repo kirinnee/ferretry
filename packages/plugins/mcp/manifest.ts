@@ -14,6 +14,7 @@ import {
   COMPONENT_MCP_SLOT,
   PROFILE_COMPONENTS_KEY,
   ProfileMcpSource,
+  RuntimesHostMcpPort,
   RuntimesPort,
 } from '@ferretry/plugin-runtimes/contract';
 import {
@@ -34,7 +35,6 @@ import {
   McpServerAdded,
   McpSignInChanged,
   SIGN_IN_SECRET_NAME,
-  ADOPTED_SECRET_NAME,
 } from './contract/index.ts';
 
 /**
@@ -79,6 +79,8 @@ export default definePlugin({
     logins: LoginsPort,
     projects: ProjectsPort,
     runtimes: RuntimesPort,
+    // The server tables of the host's own two setup files, for the MCP first run: the port names MCP as its only taker.
+    hostMcp: RuntimesHostMcpPort,
     usage: UsagePort,
   },
 
@@ -520,6 +522,8 @@ export default definePlugin({
     // The daemon's own PATH, which a riding server is given (without an entry in a repository), the absolute `env` and the daemon's
     // ordinary variables (user, locale and certificates, never proxies) the neutral launch passes (`hostFacts.neutralLaunch()`), and nothing else of it.
     hostFacts: true,
+    // The MCP first run asks whether an absolute path in a variable is really there: such a value stays plain.
+    checkDirectory: true,
     // A catalog install adds a server to a project's `.mcp.json` (the root of a project or worktree the daemon knows) and nothing else there.
     projectFiles: ['.mcp.json'],
     // `fy mcp serve` reads whether the launch gave Claude the channel flag (the Claude channel, docs/claude-channel.md).
@@ -534,9 +538,9 @@ export default definePlugin({
     profileSecrets: true,
     secrets: [],
     // The OAuth access tokens a sign-in files in the Vault (`mcpOAuthSecretNames`): today's exact names, and no others.
-    // Also the keys an adopt moves out of a declaration (`MCPKEY_*`): minted so that a failed add can take them back.
-    mintedSecrets: [SIGN_IN_SECRET_NAME, ADOPTED_SECRET_NAME],
-    // Create-only: an adopt never replaces a secret that is held.
+    mintedSecrets: [SIGN_IN_SECRET_NAME],
+    // Create-only: an adopt never replaces a secret that is held, and takes back its own creates by name. The keys it
+    // files (`MCPKEY_*`) are not minted names, so this plugin can never read one.
     createSecrets: true,
     // Reads back ONLY a sign-in's access token this plugin itself minted, for the one route above (the Vault's `mintedValueOf` reader).
     revealMinted: true,

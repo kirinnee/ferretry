@@ -49,6 +49,9 @@ export interface World {
   waiting: readonly string[] | undefined;
   challenge: McpChallenge;
   removeItem: boolean;
+  secretFails: Error | undefined;
+  /** The absolute paths this machine has. */
+  readonly paths: Set<string>;
 }
 
 export function world(start: Partial<Pick<World, 'servers' | 'profiles'>> = {}) {
@@ -65,6 +68,8 @@ export function world(start: Partial<Pick<World, 'servers' | 'profiles'>> = {}) 
     waiting: undefined,
     challenge: 'open',
     removeItem: true,
+    paths: new Set(),
+    secretFails: undefined,
   };
   const service = new McpAdoptService({
     key: new Uint8Array(32).fill(7),
@@ -92,6 +97,7 @@ export function world(start: Partial<Pick<World, 'servers' | 'profiles'>> = {}) 
     },
     secrets: {
       create: async (name, value) => {
+        if (state.secretFails !== undefined) throw state.secretFails;
         if (state.secrets.has(name)) return 'exists';
         state.secrets.set(name, value);
         return 'stored';
@@ -101,6 +107,7 @@ export function world(start: Partial<Pick<World, 'servers' | 'profiles'>> = {}) 
         state.secrets.delete(name);
       },
     },
+    exists: async path => state.paths.has(path),
     probe: { challenge: async () => state.challenge },
   });
   return { state, service };

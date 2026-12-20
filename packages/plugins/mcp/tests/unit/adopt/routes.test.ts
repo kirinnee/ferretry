@@ -2,8 +2,10 @@ import { describe, expect, test } from 'bun:test';
 import { FakeVault } from '@ferretry/core-vault/contract/testing';
 import type { ApiError, CallContext, RouteHandler } from '@ferretry/kernel/contract';
 import { fakeRuntimes } from '@ferretry/plugin-runtimes/contract/testing';
-import { type McpAdoptList, McpServerAdded } from '../../../contract/index.ts';
+import type { RuntimesHostMcpApi } from '@ferretry/plugin-runtimes/contract';
+import { checkIdOfItem, type McpAdoptList, type McpItem, McpServerAdded } from '../../../contract/index.ts';
 import { type AdoptFeatureDeps, adoptRoutes, withAddedServers } from '../../../daemon/features/adopt/index.ts';
+import { itemDigest } from '../../../daemon/lib/adopt/service.ts';
 import { definitionDigest } from '../../../daemon/lib/catalog/digest.ts';
 import { approveInto } from '../../../daemon/lib/catalog/trust.ts';
 import { claudeServers } from '../../../daemon/lib/inventory/declarations.ts';
@@ -22,6 +24,7 @@ function composed(
     putNew?: false;
     redirect?: 'held';
     layers?: 'refused' | 'broken';
+    host?: RuntimesHostMcpApi;
   } = {},
 ) {
   const vault = new FakeVault();
@@ -71,6 +74,12 @@ function composed(
       read: async (use: (scope: { text(value: string): string }) => string) => use({ text: value => value }),
     },
     clock: { after: () => () => undefined },
+    paths: {
+      checkDirectory: async (path: string) =>
+        path === '/usr/bin/tool'
+          ? { ok: false, error: { reason: 'not_a_directory', message: 'A file.', present: true } }
+          : { ok: false, error: { reason: 'not_a_directory', message: 'Nothing.' } },
+    },
     fetch: { request: async () => new Response('', { status: 200 }) },
     events: {
       publish: (event: { name: string }, payload: unknown) => published.push({ event: event.name, payload }),
@@ -81,12 +90,13 @@ function composed(
     kernel,
     vault:
       options.putNew === false
-        ? { remove: async () => false }
+        ? { takeBackNew: async () => false }
         : {
             putNew: vault.putNew.bind(vault),
             filedSame: vault.filedSame.bind(vault),
-            remove: vault.remove.bind(vault),
+            takeBackNew: vault.takeBackNew.bind(vault),
           },
+    hostMcp: { current: () => options.host },
     runtimes: { current: () => (options.layers === undefined ? runtimes : profiles) },
     reach: { permit: () => () => undefined },
     inventory: {
@@ -248,18 +258,83 @@ describe('POST /v1/mcp/servers/adopt', () => {
   });
 });
 
+const HOST_TABLES: RuntimesHostMcpApi = {
+  read: async () => [
+    {
+      harness: 'claude-code',
+      file: '~/.claude.json',
+      format: 'json',
+      servers: {
+        hosted: { command: 'npx', args: ['hosted'], env: { BIN: '/usr/bin/tool', ACME_TOKEN: KEY } },
+        off: 'not a server',
+      },
+    },
+    {
+      harness: 'codex',
+      file: '~/.codex/config.toml',
+      format: 'toml',
+      servers: { quiet: { command: 'npx', args: ['quiet'], enabled: false }, mine: { command: 'npx', args: ['acme'] } },
+    },
+    { harness: 'other', file: '~/.other.json', format: 'json', problem: '~/.other.json could not be read.' },
+    { harness: 'bare', file: '~/.bare.json', format: 'json' },
+  ],
+};
+
+describe('the host’s own setup files', () => {
+  test('offers their servers with no value, skips a switched-off one, and names what could not be read', async () => {
+    const { routes } = composed({ host: HOST_TABLES });
+
+    const actual = await listed(routes['GET /v1/mcp/servers/adopt']);
+
+    const hosted = actual.candidates.filter(row => row.from === 'host');
+    expect(hosted.map(row => [row.name, row.file])).toEqual([
+      ['hosted', '~/.claude.json'],
+      ['mine', '~/.codex/config.toml'],
+    ]);
+    expect(hosted[0]?.env).toEqual([{ name: 'ACME_TOKEN' }, { name: 'BIN', value: '/usr/bin/tool' }]);
+    expect(actual.problems).toContain('~/.other.json could not be read.');
+    expect(actual.problems.some(problem => problem.startsWith('~/.claude.json: '))).toBe(true);
+    expect(JSON.stringify(actual)).not.toContain(KEY);
+  });
+
+  test('reads the file again at the yes: one edited meanwhile is refused and nothing is kept', async () => {
+    let args = ['before'];
+    const { routes, vault, items } = composed({
+      host: {
+        read: async () => [
+          {
+            harness: 'claude-code',
+            file: '~/.claude.json',
+            format: 'json',
+            servers: { hosted: { command: 'npx', args, env: { ACME_TOKEN: KEY } } },
+          },
+        ],
+      },
+    });
+    const id = await idOf(routes['GET /v1/mcp/servers/adopt'], 'hosted');
+    args = ['after'];
+
+    const actual = await failure(routes['POST /v1/mcp/servers/adopt'](call({ id, layer: 'global' })));
+
+    expect(actual.code).toBe('mcp_adopt_changed');
+    expect(items.size).toBe(0);
+    expect(await vault.names()).toEqual([]);
+  });
+});
+
 describe('checking an added server', () => {
   const inventory = { resolve: async (id: string) => ({ id: `inventory:${id}` }) as never };
-  const items = () =>
-    new Map([
-      ['web', { url: 'https://mcp.example.test/mcp', auth: 'oauth' as const }],
-      ['tool', { command: 'npx', harness: 'codex' as const }],
-    ]);
-  const checkable = withAddedServers(inventory, items);
+  const key = new Uint8Array(32).fill(3);
+  const held = new Map<string, McpItem>([
+    ['web', { url: 'https://mcp.example.test/mcp', auth: 'oauth' }],
+    ['tool', { command: 'npx', harness: 'codex' }],
+  ]);
+  const checkable = withAddedServers(inventory, () => held, key);
+  const idFor = (name: string): string => checkIdOfItem(itemDigest(key, name, held.get(name) as McpItem));
 
-  test('an added server is found by its name, though no runtime holds it yet', async () => {
-    const web = await checkable.resolve('item:web');
-    const tool = await checkable.resolve('item:tool');
+  test('an added server is found by the digest it was shown under, though no runtime holds it yet', async () => {
+    const web = await checkable.resolve(idFor('web'));
+    const tool = await checkable.resolve(idFor('tool'));
 
     expect(web).toMatchObject({ scope: 'component', harness: 'claude-code', signIn: { subject: 'web' } });
     expect(web.declaration).toMatchObject({ transport: 'http' });
@@ -267,7 +342,20 @@ describe('checking an added server', () => {
     expect(tool.signIn).toBeUndefined();
   });
 
-  test.each(['item:gone', 'abc123'])('%s is asked of the inventory', async id => {
-    expect((await checkable.resolve(id)).id).toBe(`inventory:${id}`);
+  test('one edited since it was shown is not started', async () => {
+    const id = idFor('tool');
+    held.set('tool', { command: 'something-else' });
+
+    const actual = await failure(checkable.resolve(id));
+
+    expect([actual.status, actual.code]).toEqual([409, 'mcp_adopt_changed']);
+  });
+
+  test.each(['item:gone', 'item:web'])('%s names no digest, so nothing is started', async id => {
+    expect((await failure(checkable.resolve(id))).code).toBe('mcp_adopt_changed');
+  });
+
+  test('any other id is asked of the inventory', async () => {
+    expect((await checkable.resolve('abc123')).id).toBe('inventory:abc123');
   });
 });

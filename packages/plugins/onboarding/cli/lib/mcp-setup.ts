@@ -15,55 +15,20 @@ import {
   McpOAuthConnectionListSchema,
   McpOAuthFlowSchema,
 } from '@ferretry/plugin-mcp/contract';
-import {
-  AccountChangeOutcomeSchema,
-  AccountChangeRequestSchema,
-  AccountChangeViewSchema,
-  harnessName,
-  type HarnessScan,
-  ImportItemIdSchema,
-  importItemId,
-  importNamedItemId,
-  ProposalApplyRequestSchema,
-  RuntimeCatalogSchema,
-  type SetupScan,
-  SetupScanSchema,
-} from '@ferretry/plugin-runtimes/contract';
 import type { PluginClient } from '@ferretry/kernel/manifest';
-import {
-  addedNames,
-  hostImportChange,
-  type McpChoice,
-  type McpChoices,
-  mcpChoices,
-  type McpImportWords,
-  testSentence,
-} from '../../contract/index.ts';
+import { RuntimeCatalogSchema } from '@ferretry/plugin-runtimes/contract';
+import { type McpChoice, mcpChoices, runsOf, testSentence, variablesOf } from '../../contract/index.ts';
 import type { OnboardOutput, OnboardPrompt } from './ports.ts';
-import { renderOutcome } from './setup.ts';
 
 const ROUTES = {
   list: 'GET /v1/mcp/servers/adopt',
   adopt: 'POST /v1/mcp/servers/adopt',
-  scan: 'GET /v1/runtimes/setup/scan',
   runtimes: 'GET /v1/runtimes',
-  propose: 'POST /v1/runtimes/proposals',
-  apply: 'POST /v1/runtimes/proposals/:proposalId/apply',
   signIns: 'GET /v1/mcp/auth',
   start: 'POST /v1/mcp/auth/:component',
   finish: 'POST /v1/mcp/auth/flows/:flowId',
   check: 'POST /v1/mcp/check',
 } as const;
-
-type Tool = HarnessScan['harness'];
-
-/** Runtimes' own names for a tool and the parts of its import. */
-const WORDS: McpImportWords<Tool> = {
-  toolName: harnessName,
-  partId: importItemId,
-  namedId: importNamedItemId,
-  isPartId: id => ImportItemIdSchema.safeParse(id).success,
-};
 
 /** The refusals that another name answers. */
 const RENAME_CODES = new Set(['mcp_name_taken', 'mcp_secret_taken', 'mcp_name_unusable']);
@@ -77,7 +42,7 @@ export interface McpSetupDeps {
 }
 
 interface Picked {
-  readonly choice: McpChoice<Tool>;
+  readonly choice: McpChoice;
   readonly layer: McpAdoptLayer;
   readonly profiles: readonly string[];
 }
@@ -94,34 +59,18 @@ const readRuntimes = async (client: PluginClient): Promise<readonly { readonly h
 const noRuntime = (bin: string): string =>
   `No runtime is set up here yet, so no ferret can use a server. Next: \`${bin} daemon setup\`.`;
 
-async function readChoices(deps: McpSetupDeps): Promise<{
-  readonly view: McpChoices<Tool>;
-  readonly scan: SetupScan | undefined;
-  readonly runtimes: readonly { readonly harness: string }[];
-}> {
-  const [list, runtimes] = await Promise.all([readList(deps.client), readRuntimes(deps.client)]);
-  let scan: SetupScan | undefined;
-  try {
-    scan = SetupScanSchema.parse(await deps.client.call(ROUTES.scan));
-  } catch (error) {
-    deps.out.warn(`Your tools’ own setups were not read: ${messageOf(error)}`);
-  }
-  return { view: mcpChoices(list, scan?.harnesses, runtimes, WORDS), scan, runtimes };
-}
-
-function describe(out: OnboardOutput, choice: McpChoice<Tool>): void {
+function describe(
+  out: OnboardOutput,
+  choice: Pick<McpChoice, 'name' | 'where' | 'runs' | 'variables' | 'blocked'>,
+): void {
   out.report(`\n${choice.name} — ${choice.where}`);
-  if (choice.runs !== undefined) out.report(`  runs: ${choice.runs}`);
+  out.report(`  runs: ${choice.runs}`);
   for (const variable of choice.variables) out.report(`  with: ${variable}`);
   if (choice.blocked !== undefined) out.report(`  Cannot add it: ${choice.blocked}`);
 }
 
 /** One server's answer: every ferret, some profiles, or left where it is. */
-async function ask(
-  prompt: OnboardPrompt,
-  choice: McpChoice<Tool>,
-  profiles: readonly string[],
-): Promise<Picked | undefined> {
+async function ask(prompt: OnboardPrompt, choice: McpChoice, profiles: readonly string[]): Promise<Picked | undefined> {
   const personal = profiles.length === 0 ? '' : ', p for some profiles';
   const answer = (await prompt.ask(`Add ${choice.name}? g for every ferret${personal}, Enter to leave it:`))
     .trim()
@@ -134,78 +83,55 @@ async function ask(
   return typed.length === 0 ? undefined : { choice, layer: 'personal', profiles: typed };
 }
 
-/** Brings the picked servers of each tool's own setup in, then answers the list that now holds them. */
-async function importHost(deps: McpSetupDeps, scan: SetupScan, picks: readonly Picked[]): Promise<void> {
-  for (const harness of scan.harnesses) {
-    const names = picks.filter(pick => pick.choice.harness === harness.harness).map(pick => pick.choice.name);
-    if (names.length === 0) continue;
-    try {
-      const change = hostImportChange(harness, names, WORDS);
-      const view = AccountChangeViewSchema.parse(
-        await deps.client.call(ROUTES.propose, { body: AccountChangeRequestSchema.parse({ change }) }),
-      );
-      const outcome = AccountChangeOutcomeSchema.parse(
-        await deps.client.call(ROUTES.apply, {
-          params: { proposalId: view.id },
-          body: ProposalApplyRequestSchema.parse({}),
-        }),
-      );
-      const rendered = renderOutcome(outcome);
-      if (rendered.ok) deps.out.report(rendered.text);
-      else deps.out.warn(`${names.join(', ')}: ${rendered.text}`);
-    } catch (error) {
-      deps.out.warn(`${names.join(', ')}: ${messageOf(error)}`);
-    }
-  }
-}
+const CHANGED = 'mcp_adopt_changed';
 
-/** `imported`: the profiles the setup import just put it in, when it was brought in by this run. */
-function sayAdded(out: OnboardOutput, pick: Picked, raw: unknown, imported: readonly string[] | undefined): void {
+function sayAdded(out: OnboardOutput, pick: Picked, raw: unknown): void {
   const done = McpAdoptedSchema.parse(raw);
-  const where =
-    done.layer === 'global' ? 'every ferret' : [...new Set([...(imported ?? []), ...done.profiles])].join(', ');
+  const where = done.layer === 'global' ? 'every ferret' : done.profiles.join(', ');
   if (done.held.length > 0) out.report(`${done.name} waits for you to confirm: ${done.held.join(' ')}`);
-  else if (done.unchanged && imported === undefined) out.report(`${done.name} was there already.`);
+  else if (done.unchanged) out.report(`${done.name} was there already.`);
   else out.report(`${done.name} is added for ${where}.`);
-  if (done.secrets.length > 0) out.report(`  Its keys are now secrets: ${done.secrets.join(', ')}.`);
+  if (done.secrets.length > 0) out.report(`  Its secrets: ${done.secrets.join(', ')}.`);
   if (pick.choice.hasKey)
-    out.report(`  The key is also still in ${pick.choice.where}: Ferretry did not change that file.`);
+    out.report(`  What is kept secret is also still in ${pick.choice.where}: Ferretry did not change that file.`);
 }
 
-/** Adds one pick; a taken name asks for another. Answers whether it is in (or waiting). */
-async function adoptOne(
-  deps: McpSetupDeps,
-  prompt: OnboardPrompt,
-  pick: Picked,
-  id: string,
-  imported: readonly string[] | undefined,
-): Promise<boolean> {
+/** The same server as it reads now, shown again and asked about again. `undefined`: left, or no longer there. */
+async function again(deps: McpSetupDeps, prompt: OnboardPrompt, pick: Picked): Promise<Picked | undefined> {
+  const view = mcpChoices(await readList(deps.client));
+  const now = view.choices.find(row => row.name === pick.choice.name && row.where === pick.choice.where);
+  if (now === undefined) return undefined;
+  describe(deps.out, now);
+  return now.blocked === undefined ? await ask(prompt, now, view.profiles) : undefined;
+}
+
+/** Adds one pick; a taken name asks for another, a changed server is shown again. Answers whether it is in (or waiting). */
+async function adoptOne(deps: McpSetupDeps, prompt: OnboardPrompt, first: Picked): Promise<boolean> {
+  let pick = first;
   let name: string | undefined;
   for (;;) {
     try {
       const body = {
-        id,
+        id: pick.choice.adoptId,
         layer: pick.layer,
         ...(pick.layer === 'personal' ? { profiles: [...pick.profiles] } : {}),
         ...(name === undefined ? {} : { name }),
       };
-      sayAdded(deps.out, pick, await deps.client.call(ROUTES.adopt, { body }), imported);
+      sayAdded(deps.out, pick, await deps.client.call(ROUTES.adopt, { body }));
       return true;
     } catch (error) {
       deps.out.warn(`${pick.choice.name}: ${messageOf(error)}`);
+      if (codeOf(error) === CHANGED) {
+        const next = await again(deps, prompt, pick);
+        if (next === undefined) return false;
+        pick = next;
+        continue;
+      }
       if (!RENAME_CODES.has(codeOf(error))) return false;
       name = (await prompt.ask('Another name (Enter to leave it):')).trim();
       if (name === '') return false;
     }
   }
-}
-
-/** The added server a tool's pick became. */
-function importedRow(list: McpAdoptList | undefined, choice: McpChoice<Tool>): McpAdoptCandidate | undefined {
-  const added = list?.candidates.filter(candidate => candidate.from === 'added') ?? [];
-  return addedNames(choice.harness ?? '', choice.name)
-    .map(name => added.find(candidate => candidate.name === name))
-    .find(candidate => candidate !== undefined);
 }
 
 export async function runMcpImport(deps: McpSetupDeps): Promise<number> {
@@ -214,7 +140,8 @@ export async function runMcpImport(deps: McpSetupDeps): Promise<number> {
     out.warn(`\`${bin} onboard mcp import\` asks about each server, so it needs a terminal. Or add them in the app.`);
     return 1;
   }
-  const { view, scan, runtimes } = await readChoices(deps);
+  const [list, runtimes] = await Promise.all([readList(deps.client), readRuntimes(deps.client)]);
+  const view = mcpChoices(list);
   for (const problem of view.problems) out.warn(`Not read: ${problem}`);
   if (runtimes.length === 0) out.report(noRuntime(bin));
   if (view.choices.length === 0) {
@@ -236,20 +163,8 @@ export async function runMcpImport(deps: McpSetupDeps): Promise<number> {
     out.report('Nothing was added.');
     return 0;
   }
-  const fromHost = picks.filter(pick => pick.choice.from === 'host');
-  if (scan !== undefined && fromHost.length > 0) await importHost(deps, scan, fromHost);
-  const now = fromHost.length > 0 ? await readList(deps.client) : undefined;
   let failed = false;
-  for (const pick of picks) {
-    const added = pick.choice.harness === undefined ? undefined : importedRow(now, pick.choice);
-    const id = pick.choice.adoptId ?? added?.id;
-    if (id === undefined) {
-      out.warn(`${pick.choice.name}: the import did not bring it in under this name. Look in Settings › MCP servers.`);
-      failed = true;
-      continue;
-    }
-    if (!(await adoptOne(deps, prompt, pick, id, added?.profiles))) failed = true;
-  }
+  for (const pick of picks) if (!(await adoptOne(deps, prompt, pick))) failed = true;
   out.report(`Next: \`${bin} onboard mcp status\` to sign in, then \`${bin} onboard mcp test\`.`);
   return failed ? 1 : 0;
 }
@@ -300,28 +215,54 @@ export async function runMcpSignIn(deps: McpSetupDeps, component: string | undef
   }
 }
 
-/** Lists each added server's tools, or says why not in one sentence. */
-export async function runMcpTest(deps: McpSetupDeps, name: string | undefined): Promise<number> {
-  const names =
-    name === undefined
-      ? (await readList(deps.client)).candidates.filter(row => row.from === 'added').map(row => row.name)
-      : [name];
-  if (names.length === 0) {
-    deps.out.report(`No MCP servers are added yet. Next: \`${deps.bin} onboard mcp import\`.`);
-    return 0;
-  }
-  let failed = false;
-  for (const server of names) {
+const addedRows = async (client: PluginClient): Promise<readonly McpAdoptCandidate[]> =>
+  (await readList(client)).candidates.filter(row => row.from === 'added');
+
+/**
+ * One server's test, after a yes to what is shown. The check is bound to that: a server changed meanwhile is not started,
+ * and is shown and asked about again. Answers whether it failed.
+ */
+async function testOne(deps: McpSetupDeps, prompt: OnboardPrompt, shown: McpAdoptCandidate): Promise<boolean> {
+  let row = shown;
+  for (;;) {
+    const { name } = row;
+    describe(deps.out, { name, where: 'added here', runs: runsOf(row), variables: variablesOf(row) });
+    const answer = await prompt.ask(`Test ${name}? It runs or calls what is shown. y to test, Enter to skip:`);
+    if (answer.trim().toLowerCase() !== 'y') return false;
     try {
       const result = McpCheckResultSchema.parse(
-        await deps.client.call(ROUTES.check, { body: { id: checkIdOfItem(server) } }),
+        await deps.client.call(ROUTES.check, { body: { id: checkIdOfItem(row.id) } }),
       );
       deps.out.report(testSentence(result));
-      if (result.outcome !== 'connected') failed = true;
+      return result.outcome !== 'connected';
     } catch (error) {
-      deps.out.warn(`${server} does not work: ${messageOf(error)}`);
-      failed = true;
+      const next =
+        codeOf(error) === CHANGED ? (await addedRows(deps.client)).find(one => one.name === name) : undefined;
+      deps.out.warn(`${name} does not work: ${messageOf(error)}`);
+      if (next === undefined) return true;
+      row = next;
     }
   }
+}
+
+/** Lists each added server's tools, or says why not in one sentence. Nothing is started without a yes. */
+export async function runMcpTest(deps: McpSetupDeps, name: string | undefined): Promise<number> {
+  const { prompt, out, bin } = deps;
+  if (prompt === undefined) {
+    out.warn(`Testing asks before it starts a server, so it needs a terminal. Or test in the app.`);
+    return 1;
+  }
+  const added = await addedRows(deps.client);
+  const rows = name === undefined ? added : added.filter(row => row.name === name);
+  if (rows.length === 0) {
+    out.report(
+      name === undefined
+        ? `No MCP servers are added yet. Next: \`${bin} onboard mcp import\`.`
+        : `No added server is named ${name}.`,
+    );
+    return name === undefined ? 0 : 1;
+  }
+  let failed = false;
+  for (const row of rows) if (await testOne(deps, prompt, row)) failed = true;
   return failed ? 1 : 0;
 }

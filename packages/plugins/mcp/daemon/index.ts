@@ -127,7 +127,7 @@ export default implementDaemon(manifest, {
   build(ctx) {
     const { kernel } = ctx;
     const { asks, ferrets, vault, sealed } = ctx.needs;
-    const { claudeCode, projects, runtimes } = ctx.uses;
+    const { claudeCode, projects, runtimes, hostMcp } = ctx.uses;
     const published = (): PublishedHomes | undefined => runtimes.current();
 
     // ── what a ferret's folder is: these folders are inventory read roots, never project registrations ────────────
@@ -620,7 +620,7 @@ export default implementDaemon(manifest, {
           switchRow: (ferret, request) => catalog.switch(ferret, request.id, request.scope, request.on),
         }),
         ...repoFilesRoutes(repoFiles.subsystem),
-        ...adoptRoutes({ kernel, vault, runtimes, reach, inventory, documents, folders, realFolder, catalog }),
+        ...adoptRoutes({ kernel, vault, runtimes, hostMcp, reach, inventory, documents, folders, realFolder, catalog }),
         ...oauthRoutes({
           connections,
           start: (component, request) => oauth.start(component, request),
