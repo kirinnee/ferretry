@@ -385,7 +385,7 @@ const sameSource = (fresh: CommandPromptRead, read: CommandPromptRead): boolean 
   fresh.provenance === read.provenance && fresh.toolUseId === read.toolUseId && fresh.launch === read.launch;
 
 /** An owner Yes still needs a known, unambiguous prompt; no extra row, text, source or command bytes are accepted. */
-export function ownerCommandPrompt(frame: ClearFrame, read: CommandPromptRead): boolean {
+function ownerCommandPrompt(frame: ClearFrame, read: CommandPromptRead): boolean {
   if (
     read.launch === undefined ||
     read.provenance !== 'transcript' ||
