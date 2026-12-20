@@ -152,6 +152,112 @@ describe('SessionTerminalDeck close ask', () => {
       await page.unmount();
     });
 
+    test('a shell that ended stays as an ended tab, and its × clears it with no DELETE and no ask', async () => {
+      const { deck, store, page } = await openTab({ by: 'ferret', name: 'Kit' });
+      await interact(() => deck.sockets[0]?.emit('close', { code: TERMINAL_ENDED_CLOSE_CODE }));
+      await settle();
+      expect(store.list().map(tab => [tab.key, tab.state, tab.inUse])).toEqual([[key, 'ended', false]]);
+      await interact(() => void store.close(key));
+      await settle();
+      expect(dialog()).toBeNull();
+      expect(deck.closed).toEqual([]);
+      expect(store.list()).toEqual([]);
+      await page.unmount();
+    });
+
+    describe('a shell that ends while another tab is selected (the TerminalChanged event)', () => {
+      const OTHER = 'f0e1d2c3b4a5';
+      const otherKey = `terminals.terminals:${OTHER}`;
+      // The deck re-reads the listing on a 5 s poll; the test runs that poll by hand so the shell can leave the listing.
+      let poll: () => void = () => undefined;
+      const realSetInterval = globalThis.setInterval;
+      afterEach(() => {
+        globalThis.setInterval = realSetInterval;
+      });
+      const openTwoTabs = async () => {
+        let heard: (terminalId: string) => void = () => undefined;
+        let shells = [terminalView(FIRST, { title: 'build' }), terminalView(OTHER, { title: 'other' })];
+        globalThis.setInterval = ((handler: () => void, ms?: number) => {
+          if (ms === 5_000) poll = handler;
+          return realSetInterval(handler, ms);
+        }) as typeof setInterval;
+        const deck = fakeDeck(async () => terminalListing(shells), {
+          onTerminalEnded: (_daemon, _scope, listener) => {
+            heard = listener;
+            return () => undefined;
+          },
+        });
+        const store = new WorkspaceInstances();
+        const page = await mount(
+          <WorkspaceInstancesProvider store={store}>
+            <SessionTerminalDeck connection={alpha} dependencies={deck.dependencies} scope={scope} />
+          </WorkspaceInstancesProvider>,
+        );
+        await settle();
+        await interact(() => store.select(key));
+        await settle();
+        // Switch away: the first shell's canvas is now detached, so its stream can never report the ended code.
+        await interact(() => store.select(otherKey));
+        await settle();
+        return {
+          deck,
+          store,
+          page,
+          // The daemon's order: the shell exits, the listing stops naming it, and the event says so.
+          end: async (id: string) => {
+            shells = shells.filter(shell => shell.id !== id);
+            heard(id);
+            await interact(() => poll());
+          },
+        };
+      };
+      const panelOf = (id: string): HTMLElement | null => document.body.querySelector(`#web-terminal-panel-${id}`);
+
+      test('keeps its ended tab and its canvas, and × clears it with no DELETE and no ask', async () => {
+        const { deck, store, page, end } = await openTwoTabs();
+        const canvas = panelOf(FIRST);
+        expect(canvas, 'the hidden shell stays mounted').not.toBeNull();
+        const attached = deck.sockets.length;
+
+        await end(FIRST);
+        await settle();
+
+        expect(store.list().map(tab => [tab.key, tab.state, tab.inUse])).toEqual([
+          [key, 'ended', false],
+          [otherKey, 'running', false],
+        ]);
+        expect(panelOf(FIRST), 'its scrollback pane is still mounted').toBe(canvas);
+
+        // Selecting the ended tab shows its last view and does not attach to a shell that is gone.
+        await interact(() => store.select(key));
+        await settle();
+        expect(document.body.querySelector('[data-terminal-ended]')).not.toBeNull();
+        expect(deck.sockets).toHaveLength(attached);
+
+        await interact(() => void store.close(key));
+        await settle();
+        expect(dialog()).toBeNull();
+        expect(deck.closed).toEqual([]);
+        expect(store.list().map(tab => tab.key)).toEqual([otherKey]);
+        expect(panelOf(FIRST), 'clearing unmounts the pane').toBeNull();
+        await page.unmount();
+      });
+
+      test('an event for a shell the deck never listed, or one it is closing itself, is not an ended tab', async () => {
+        const { store, page, end } = await openTwoTabs();
+        await end('0123456789ab');
+        await settle();
+        expect(store.list().map(tab => tab.state)).toEqual(['running', 'running']);
+
+        // The ask is not involved: closing the hidden shell itself is the person's close, and it leaves no ghost.
+        await interact(() => void store.close(key));
+        await end(FIRST);
+        await settle();
+        expect(store.list().map(tab => tab.key)).toEqual([otherKey]);
+        await page.unmount();
+      });
+    });
+
     test('registers the shell with who opened it and whether a ferret is using it', async () => {
       const deck = fakeDeck(async () =>
         terminalListing([
