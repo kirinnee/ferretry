@@ -86,7 +86,10 @@ for (const viewport of VIEWPORTS)
           .catch((cause: unknown) => {
             throw new Error(`the board never drew: ${problems.join(' | ')} (${String(cause)})`);
           });
-        await page.waitForFunction(() => document.body.textContent?.includes('Release notes for 4.111') === true);
+        // A phone shows one lane at a time, a desktop all of them: any task of the project proves the board read it.
+        await page.waitForFunction(() =>
+          /Rich CI cache|Release notes|Fix the flaky|Lane editor/u.test(document.body.textContent ?? ''),
+        );
         await page.evaluate(async () => await document.fonts.ready);
         await page.waitForTimeout(400);
         if (shotsDir !== '')
