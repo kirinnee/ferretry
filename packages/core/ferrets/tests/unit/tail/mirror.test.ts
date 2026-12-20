@@ -775,7 +775,12 @@ describe('round 2: a snapshot that is stale is not applied (item 5)', () => {
     await turns();
     expect(mirror.registers('oak')).toBeUndefined();
     expect(registers).toHaveLength(before);
-    await expect(mirror.feed.subscribe('oak' as FerretId, 'end').next()).rejects.toThrow();
+    await expect(
+      mirror.feed
+        .subscribe('oak' as FerretId, 'end')
+        [Symbol.asyncIterator]()
+        .next(),
+    ).rejects.toThrow();
     // The host was still tailing it: the mirror says so again instead of keeping a tail nobody asked for.
     expect(host.calls.filter(call => call.method === 'tails.detach')).toHaveLength(2);
   });
