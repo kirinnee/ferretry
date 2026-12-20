@@ -493,38 +493,41 @@ describe('who is handed the marked environment: Terminals alone', () => {
     return { host, gate, core: host.provided(VaultPort), of: (id: string) => host.provided(VaultPort, id) };
   }
 
-  test('a limit saved while the open WAITS ON THE SECURITY LOG still drops the secret from what Terminals is handed', async () => {
-    class RacingGate extends FakeGate {
-      onAudit: (() => Promise<void>) | undefined;
-      override async audit(draft: Parameters<FakeGate['audit']>[0]): Promise<void> {
-        const run = this.onAudit;
-        this.onAudit = undefined;
-        await run?.();
-        return await super.audit(draft);
-      }
-    }
-    const gate = new RacingGate();
-    const host = await testHost({
-      plugins: [vault, tenant(EVERY_TERMINAL_READER)],
-      fakes: { asks: new StubAsksV2(), gate },
-    });
-    hosts.push(host);
-    await host.runJob('inputs-restore');
-    const core = host.provided(VaultPort);
+  test('a name the final check withheld has ONLY its pause record; the delivered one has the success record', async () => {
+    const { host, gate, core, of } = await open();
     await core.put('STRIPE_KEY' as SecretName, 'stripe-value-0123456789');
     await core.put('GITHUB_TOKEN' as SecretName, TOKEN);
     await host.request('PUT', '/v1/secrets/STRIPE_KEY/every-terminal');
     await host.request('PUT', '/v1/secrets/GITHUB_TOKEN/every-terminal');
-    gate.onAudit = async () => {
-      await host.request('PUT', '/v1/secrets/STRIPE_KEY/limits', { body: { programs: ['curl'] } });
-    };
+    await host.request('PUT', '/v1/secrets/STRIPE_KEY/limits', { body: { programs: ['curl'] } });
 
-    const outcome = await host.provided(VaultPort, EVERY_TERMINAL_READER).everyTerminalEnvironment?.();
+    const outcome = await of(EVERY_TERMINAL_READER).everyTerminalEnvironment?.();
 
     expect(outcome).toEqual({ ok: true, value: { GITHUB_TOKEN: TOKEN } });
-    expect(
-      gate.audits.some(audit => audit.detail?.['action'] === 'every-terminal-paused' && audit.subject === 'STRIPE_KEY'),
-    ).toBe(true);
+    const rows = gate.audits.map(audit => [audit.subject, audit.outcome, audit.detail?.['action']]);
+    expect(rows).toContainEqual(['GITHUB_TOKEN', 'succeeded', 'every-terminal']);
+    expect(rows.filter(row => row[0] === 'STRIPE_KEY')).toEqual([['STRIPE_KEY', 'refused', 'every-terminal-paused']]);
+  });
+
+  test('a security log that never answers neither holds nor decides the open', async () => {
+    class StuckGate extends FakeGate {
+      override async audit(): Promise<void> {
+        return await new Promise<void>(() => undefined);
+      }
+    }
+    const host = await testHost({
+      plugins: [vault, tenant(EVERY_TERMINAL_READER)],
+      fakes: { asks: new StubAsksV2(), gate: new StuckGate() },
+    });
+    hosts.push(host);
+    await host.runJob('inputs-restore');
+    await host.provided(VaultPort).put('GITHUB_TOKEN' as SecretName, TOKEN);
+    await host.request('PUT', '/v1/secrets/GITHUB_TOKEN/every-terminal');
+
+    expect(await host.provided(VaultPort, EVERY_TERMINAL_READER).everyTerminalEnvironment?.()).toEqual({
+      ok: true,
+      value: { GITHUB_TOKEN: TOKEN },
+    });
   });
 
   test('ten long names paused by limits are ten bounded security-log rows, each name intact', async () => {

@@ -2082,10 +2082,12 @@ every_terminal_limited` — "STRIPE_KEY has limits on which programs or sites ma
   name, `action: every-terminal-paused`, `why: has limits`; never a value), so long names never overflow a field and no two
   names fold into one. It is said again only after the secret was last in effect. Settings shows the mark as "Paused: has
   limits"; turning the mark off still works as before. Removing the limits resumes the mark at the next open.
-  **The limits are read again as the very last step** before the Vault hands the environment to Terminals (after the Vault read
-  and after the security-log write), and Terminals takes that snapshot as the last thing it waits on before asking tmux, so a
+  **The limits are read again as the very last step** before the Vault hands the environment to Terminals (after the Vault read;
+  nothing is awaited after it, and the success record `secrets.used` is written only for the names that final check delivered, so a
+  withheld name has only its pause record for that open), and Terminals takes that snapshot as the last thing it waits on before asking tmux, so a
   limit saved while an open is in flight drops its secret. **GAP:** the instant between that answer and tmux creating the
-  session is not ordered against a limit write; a limit saved inside it applies from the next open.
+  session (the tmux server's own setup can sit inside it) is not ordered against a limit write: if the owner saves a limit in that
+  instant, the new shell can still start with the value. The next open honours the limit; running terminals never change.
 - **A marked secret that cannot be had refuses the open.** If a marked secret is no longer held, the store or the marks file
   cannot be read, the name is one no shell may carry (`PATH`, `HOME`, `SHELL`, `FY_*`, `LD_*`, `DYLD_*`) or the value holds a
   NUL, the terminal or job is **not opened** and the sentence names the secret and never a value ("The secret X is marked "In

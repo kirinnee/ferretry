@@ -419,30 +419,27 @@ export default implementDaemon(manifest, {
      * could not be had. A log that cannot be written never decides the open.
      */
     const everyTerminalEnvironment: NonNullable<VaultApi['everyTerminalEnvironment']> = async () => {
-      const outcome = await everyTerminal.environment();
+      // The FINAL check comes first and nothing is awaited after it: the record below says what was actually delivered, so a
+      // name the check withheld gets only its pause record (said by the check itself) and never a `succeeded` one.
+      const outcome = everyTerminal.settle(await everyTerminal.environment());
       const names = outcome.ok
         ? Object.keys(outcome.value)
         : outcome.error.kind === 'missing'
           ? [outcome.error.name]
           : [];
-      // One bounded record per name given (a refusal with no name is one record of its own).
-      const told = outcome.ok ? names : names.length > 0 ? names : [undefined];
-      for (const name of told) {
-        try {
-          await ctx.needs.gate.audit({
+      // One bounded record per name given (a refusal with no name is one record of its own). Written without being awaited,
+      // so a slow or failing log neither decides the open nor lets a limit saved meanwhile outlast the final check.
+      for (const name of outcome.ok ? names : names.length > 0 ? names : [undefined])
+        void ctx.needs.gate
+          .audit({
             event: auditKind('secrets.used'),
             actor: { kind: 'host' },
             subject: name ?? 'every-terminal',
             outcome: outcome.ok ? 'succeeded' : 'refused',
             detail: { action: 'every-terminal', ...(name === undefined ? {} : { name }) },
-          });
-        } catch {
-          // see above
-        }
-      }
-      // The audit awaits above can outlast a limit saved by the owner: the limits are read AGAIN here, as the last thing
-      // before the launcher gets the snapshot, and a secret that became limited is dropped from it.
-      return everyTerminal.settle(outcome);
+          })
+          .catch(() => undefined);
+      return outcome;
     };
 
     /** The names a runtime's profile references, from Runtimes (the hook's one provider); none when it is off or fails. */
