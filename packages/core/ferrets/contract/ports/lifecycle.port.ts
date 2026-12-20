@@ -256,6 +256,12 @@ export interface MoveOptions {
    */
   readonly origin: LaunchOrigin;
   readonly model?: string;
+  /**
+   * The model (its exact selector, `[1m]` included) and the effort the move must NOT change: under the move lock the planner
+   * refuses, with `keep_changed` and before anything is stopped, when the ferret is no longer on exactly these or the plan
+   * would land on another. Absent: the plan decides, as ever.
+   */
+  readonly keep?: { readonly model: string; readonly effort?: string };
   readonly allowContextDowngrade?: boolean;
   readonly forceInflight?: boolean;
   /** Refuse under the move lock if the ferret has left the source the caller validated. */

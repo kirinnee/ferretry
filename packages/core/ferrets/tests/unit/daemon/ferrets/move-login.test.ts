@@ -16,6 +16,8 @@ import { definePlugin, implementDaemon } from '@ferretry/kernel/manifest';
 import { err, ok } from '@ferretry/std';
 import {
   type FerretId,
+  FerretsPort,
+  PERSON_ORIGIN,
   FerretConfigFile,
   FerretFiles,
   FerretStateFile,
@@ -27,7 +29,8 @@ import {
 import type { RuntimeModelCatalog } from '../../../../contract/view/runtime-control.ts';
 import { FakeHarness, FakeRunner } from '../../../../contract/testing/index.ts';
 import { INTERRUPTED_LAUNCH_JOB } from '../../../../daemon/modules/interrupted-launches.ts';
-import { fakeLogins, host } from './route-fixture.ts';
+import { ferretId } from '../../../../contract/testing/index.ts';
+import { fakeLogins, host, portConsumer } from './route-fixture.ts';
 
 const MAIN = 'claude-main';
 const TWO = 'claude-two';
@@ -117,6 +120,8 @@ async function boot(
     readonly harness?: FakeHarness;
     readonly source?: Source;
     readonly start?: Record<string, unknown>;
+    /** Also load a `warden` plugin, so a test can reach the composed Ferrets port with its own move options. */
+    readonly warden?: boolean;
   } = {},
 ) {
   const runner = options.runner ?? new FakeRunner();
@@ -124,7 +129,12 @@ async function boot(
   const source = options.source ?? runtimeSource();
   // `ps` answers an empty table: the pane's process tree holds nothing, so the gate has no work to protect.
   const spawn = async () => ({ exitCode: 0, signal: null, stdout: 'PID PPID ELAPSED ARGS\n', stderr: '' });
-  const h = await host([], { harness, runner, spawn, plugins: [runtimesPlugin(source), fakeLogins()] });
+  const h = await host([], {
+    harness,
+    runner,
+    spawn,
+    plugins: [runtimesPlugin(source), fakeLogins(), ...(options.warden === true ? [portConsumer('warden')] : [])],
+  });
   const started = await h.request('POST', '/v1/ferrets', {
     headers: { 'x-fy-request-id': 'start-one' },
     body: { folder: '/work/lead', name: 'lead', runtime: MAIN, ...options.start },
@@ -547,5 +557,95 @@ describe('a relaunch that throws something other than a refusal', () => {
     expect(JSON.stringify(answer.json())).not.toContain('/home/someone');
     expect(answer.json<{ error: string }>().error).toContain('the move report and the journal say why');
     await h.stop();
+  });
+});
+
+describe('a move that must keep the model and the effort (MoveOptions.keep), over the real planner', () => {
+  const via = async (
+    ctx: Awaited<ReturnType<typeof boot>>,
+    keep: { readonly model: string; readonly effort?: string },
+    extra: { readonly model?: string; readonly agent?: string; readonly allowContextDowngrade?: boolean } = {},
+  ) =>
+    await ctx.h.provided(FerretsPort, 'warden').move?.(ferretId(ctx.id), extra.agent ?? TWO, {
+      origin: PERSON_ORIGIN,
+      movedBy: 'warden',
+      keep,
+      ...(extra.model === undefined ? {} : { model: extra.model }),
+      ...(extra.allowContextDowngrade === true ? { allowContextDowngrade: true } : {}),
+    });
+
+  test('moves, on exactly that model and effort, when the plan lands on them', async () => {
+    const ctx = await boot({ warden: true, start: { model: SONNET, effort: 'high' } });
+    const result = await via(ctx, { model: SONNET, effort: 'high' });
+    expect(result?.ok).toBe(true);
+    expect(ctx.harness.launched.at(-1)).toMatchObject({ runtime: TWO, model: SONNET, effort: 'high' });
+    await ctx.h.stop();
+  });
+
+  test('refuses before anything is stopped when the plan would land on the target’s DEFAULT model', async () => {
+    const ctx = await boot({ warden: true, start: { model: SONNET } });
+    // The model is on record, but only as the source runtime's own default: a move that names none lands on the target's default.
+    ctx.h
+      .state('ferrets')
+      .plant(
+        FerretConfigFile,
+        JSON.stringify({ ...configOf(ctx.h, ctx.id), model: SONNET, launchModelSource: 'account-default' }),
+        ctx.id,
+      );
+    const before = documents(ctx.h, ctx.id);
+    const result = await via(ctx, { model: SONNET }, { agent: 'claude-big' });
+    expect(result).toMatchObject({ ok: false, error: { code: 'keep_changed' } });
+    expect(documents(ctx.h, ctx.id)).toEqual(before);
+    expect(ctx.runner.starts).toBe(0);
+    expect(await ctx.runner.alive(ctx.handle as never)).toBe(true);
+    // Naming the model (what the Warden does) keeps it, and the move happens.
+    const named = await via(ctx, { model: SONNET }, { agent: 'claude-big', model: SONNET });
+    expect(named?.ok).toBe(true);
+    expect(ctx.harness.launched.at(-1)?.model).toBe(SONNET);
+    await ctx.h.stop();
+  });
+
+  test('refuses when the target would drop the effort', async () => {
+    const ctx = await boot({ warden: true, start: { model: SONNET, effort: 'xhigh' } });
+    const before = documents(ctx.h, ctx.id);
+    const result = await via(ctx, { model: SONNET, effort: 'xhigh' });
+    expect(result).toMatchObject({ ok: false, error: { code: 'keep_changed' } });
+    expect(documents(ctx.h, ctx.id)).toEqual(before);
+    expect(ctx.runner.starts).toBe(0);
+    await ctx.h.stop();
+  });
+
+  test('refuses when the ferret is no longer on the model or effort the caller read (stale), selector included', async () => {
+    const ctx = await boot({ warden: true, start: { model: SONNET, effort: 'high' } });
+    const before = documents(ctx.h, ctx.id);
+    for (const keep of [
+      { model: OPUS, effort: 'high' },
+      { model: `${SONNET}[1m]`, effort: 'high' },
+      { model: SONNET, effort: 'low' },
+      { model: SONNET },
+    ])
+      expect(await via(ctx, keep)).toMatchObject({ ok: false, error: { code: 'keep_changed' } });
+    expect(documents(ctx.h, ctx.id)).toEqual(before);
+    expect(ctx.runner.starts).toBe(0);
+    await ctx.h.stop();
+  });
+
+  test('refuses a ferret whose model was switched in the pane after the caller read it', async () => {
+    const ctx = await boot({ warden: true, start: { model: SONNET, effort: 'high' } });
+    const state = JSON.parse(ctx.h.state('ferrets').raw(FerretStateFile, ctx.id) ?? '{}') as Record<string, unknown>;
+    ctx.h
+      .state('ferrets')
+      .plant(
+        FerretStateFile,
+        JSON.stringify({ ...state, observedModel: OPUS, observedModelAt: new Date(Date.now() + 60_000).toISOString() }),
+        ctx.id,
+      );
+    // The window would shrink too, which the caller accepts here, so the refusal is the keep's and nothing else's.
+    expect(await via(ctx, { model: SONNET, effort: 'high' }, { allowContextDowngrade: true })).toMatchObject({
+      ok: false,
+      error: { code: 'keep_changed' },
+    });
+    expect(ctx.runner.starts).toBe(0);
+    await ctx.h.stop();
   });
 });

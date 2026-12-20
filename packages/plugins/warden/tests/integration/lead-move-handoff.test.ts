@@ -61,6 +61,7 @@ it('hands a sticky refused move to the next lead once without attempting the mov
       throw new Error('the move preflight refused');
     },
     resume: async () => undefined,
+    launchOf: async () => ({ model: 'exact-model' }),
     agentOf: async () => 'claude-a-wrapper',
     propose: async () => 'raised',
     approvals: async () => ({ open: 0, rejected: false }),

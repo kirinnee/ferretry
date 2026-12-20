@@ -31,7 +31,7 @@ const config = (changes: Partial<WardenConfig['autoMove']> = {}): WardenConfig =
 
 const limited = (id = 's1', status = 'rate_limited', agent = 'claude-a-wrapper', resetAt?: number): WardenSessionView =>
   ({
-    config: { id, mode: 'auto', agent, harness: 'claude' },
+    config: { id, mode: 'auto', agent, harness: 'claude', model: 'exact-model' },
     state: { status, ...(resetAt === undefined ? {} : { quota: { resetAt } }) },
     hasLiveMonitor: true,
   }) as WardenSessionView;
@@ -97,6 +97,7 @@ const overBudget: AutoMoveSubject = {
   id: 's1',
   agent: 'claude-a-wrapper',
   harness: 'claude',
+  model: 'exact-model',
   mode: 'auto',
   trigger: 'budget_exceeded',
 };
@@ -104,6 +105,8 @@ const overBudget: AutoMoveSubject = {
 interface Recorded {
   readonly leads: LeadRequest[];
   readonly moves: Record<string, unknown>[];
+  /** What each move was told to keep (the model and effort), in order. */
+  readonly keeps: unknown[];
   /** The approvals the Warden asked the owner for, with the sentence each was raised for. */
   readonly proposed: (MoveProposal & { readonly because: string; readonly reading?: string })[];
   readonly resumed: string[];
@@ -130,7 +133,7 @@ function subject(
     /** What the Asks port answers a proposal with (default: it is raised). */
     readonly propose?: () => 'raised' | { readonly refused: string };
     readonly facts?: () => Promise<typeof fleetFacts>;
-    readonly modelOf?: () => Promise<string | undefined>;
+    readonly launchOf?: () => Promise<{ readonly model: string; readonly effort?: string } | undefined>;
     readonly ledger?: unknown;
     /** What the mover is told when the facts cannot be read, for a provider outage a test can end. */
     readonly failed?: (sessionId: string, detail: string) => void;
@@ -155,6 +158,7 @@ function subject(
   const recorded: Recorded = {
     leads: [],
     moves: [],
+    keeps: [],
     proposed: [],
     resumed: [],
     resumeNotes: [],
@@ -171,7 +175,7 @@ function subject(
       return 'pending';
     },
     facts: options.facts ?? (async () => fleetFacts),
-    ...(options.modelOf === undefined ? {} : { modelOf: options.modelOf }),
+    launchOf: options.launchOf ?? (async () => ({ model: 'exact-model' })),
     ownerHold: async () => options.holdNow?.() ?? options.hold,
     blockingJobs: async () => options.jobs?.() ?? [],
     stopJobs: async sessionId => {
@@ -180,7 +184,8 @@ function subject(
     },
     move: async (sessionId, request) => {
       await options.move?.();
-      const { from: _from, ...moved } = request;
+      const { from: _from, keep, ...moved } = request;
+      recorded.keeps.push(keep);
       recorded.moves.push({ sessionId, ...moved });
       recorded.agents.set(sessionId, request.agent);
     },
@@ -812,7 +817,7 @@ describe('WardenAutoMoveService: what the owner’s words carry about a job', ()
 });
 
 describe('WardenAutoMoveService.failoverTarget', () => {
-  const source = { agent: 'claude-a-wrapper', harness: 'claude' as const };
+  const source = { agent: 'claude-a-wrapper', harness: 'claude' as const, model: 'exact-model' };
 
   it('should answer the wrapper of the login the verdict named when it is ready, with no note', async () => {
     // Arrange
@@ -943,7 +948,7 @@ describe('a move to a login with no fresh reading', () => {
     const { service, recorded } = subject({ facts: async () => staleFleet });
     const verdict = {
       sessionId: 's1',
-      source: { agent: 'claude-a-wrapper', harness: 'claude' as const },
+      source: { agent: 'claude-a-wrapper', harness: 'claude' as const, model: 'exact-model' },
       named: 'claude-b-wrapper',
     };
 
@@ -976,7 +981,11 @@ describe('a move to a login with no fresh reading', () => {
 
     // Act
     const target = await service.failover(
-      { sessionId: 's1', source: { agent: 'claude-a-wrapper', harness: 'claude' }, named: 'claude-b-wrapper' },
+      {
+        sessionId: 's1',
+        source: { agent: 'claude-a-wrapper', harness: 'claude', model: 'exact-model' },
+        named: 'claude-b-wrapper',
+      },
       config(),
       NOW,
     );
@@ -996,7 +1005,11 @@ describe('a move to a login with no fresh reading', () => {
 
     // Act
     const target = await service.failover(
-      { sessionId: 's1', source: { agent: 'claude-a-wrapper', harness: 'claude' }, named: 'claude-a-wrapper' },
+      {
+        sessionId: 's1',
+        source: { agent: 'claude-a-wrapper', harness: 'claude', model: 'exact-model' },
+        named: 'claude-a-wrapper',
+      },
       config(),
       NOW,
     );
@@ -1020,7 +1033,11 @@ describe('WardenAutoMoveService.failover', () => {
     // Act
     const refusal = await service
       .failover(
-        { sessionId: 's1', source: { agent: 'claude-a-wrapper', harness: 'claude' }, named: 'claude-b-wrapper' },
+        {
+          sessionId: 's1',
+          source: { agent: 'claude-a-wrapper', harness: 'claude', model: 'exact-model' },
+          named: 'claude-b-wrapper',
+        },
         config(),
         NOW + 10 * MINUTE,
       )
@@ -1037,7 +1054,11 @@ describe('WardenAutoMoveService.failover', () => {
 
     // Act
     const target = await service.failover(
-      { sessionId: 's1', source: { agent: 'claude-a-wrapper', harness: 'claude' }, named: 'claude-b-wrapper' },
+      {
+        sessionId: 's1',
+        source: { agent: 'claude-a-wrapper', harness: 'claude', model: 'exact-model' },
+        named: 'claude-b-wrapper',
+      },
       config(),
       NOW,
     );
@@ -1123,7 +1144,11 @@ describe('WardenAutoMoveService.failover', () => {
     // Act
     const refusal = await service
       .failover(
-        { sessionId: 's1', source: { agent: 'claude-a-wrapper', harness: 'claude' }, named: 'claude-b-wrapper' },
+        {
+          sessionId: 's1',
+          source: { agent: 'claude-a-wrapper', harness: 'claude', model: 'exact-model' },
+          named: 'claude-b-wrapper',
+        },
         config(),
         NOW,
       )
@@ -1140,7 +1165,11 @@ describe('WardenAutoMoveService.failover', () => {
     // Act
     const refusal = await service
       .failover(
-        { sessionId: 's1', source: { agent: 'claude-a-wrapper', harness: 'claude' }, named: 'claude-b-wrapper' },
+        {
+          sessionId: 's1',
+          source: { agent: 'claude-a-wrapper', harness: 'claude', model: 'exact-model' },
+          named: 'claude-b-wrapper',
+        },
         config(),
         NOW,
       )
@@ -1159,7 +1188,11 @@ describe('WardenAutoMoveService.failover', () => {
     // Act
     const refusal = await service
       .failover(
-        { sessionId: 's1', source: { agent: 'claude-a-wrapper', harness: 'claude' }, named: 'claude-b-wrapper' },
+        {
+          sessionId: 's1',
+          source: { agent: 'claude-a-wrapper', harness: 'claude', model: 'exact-model' },
+          named: 'claude-b-wrapper',
+        },
         config(),
         NOW,
       )
@@ -1235,7 +1268,7 @@ describe('WardenAutoMoveService: the owner’s targets are a hard list', () => {
     const { recorded, sweep } = subject({ facts: async () => codex });
     recorded.agents.set('s1', 'codex-a-wrapper');
     const view = {
-      config: { id: 's1', mode: 'auto', agent: 'codex-a-wrapper', harness: 'codex' },
+      config: { id: 's1', mode: 'auto', agent: 'codex-a-wrapper', harness: 'codex', model: 'exact-model' },
       state: { status: 'rate_limited' },
       hasLiveMonitor: true,
     } as WardenSessionView;
@@ -1369,7 +1402,7 @@ describe('WardenAutoMoveService: nowhere to go, so wait and resume at the reset'
     // Arrange: a person's own terminal, no headroom elsewhere, defaults (resume allowed), limit already reset.
     const view = (resetAt: number): WardenSessionView =>
       ({
-        config: { id: 's1', mode: 'interactive', agent: 'claude-a-wrapper', harness: 'claude' },
+        config: { id: 's1', mode: 'interactive', agent: 'claude-a-wrapper', harness: 'claude', model: 'exact-model' },
         state: { status: 'rate_limited', quota: { resetAt } },
         hasLiveMonitor: true,
       }) as WardenSessionView;
@@ -1942,7 +1975,11 @@ describe('WardenAutoMoveService: respect the No — an owner who was asked is ne
   describe('an investigation’s verdict', () => {
     const verdict = (it_: ReturnType<typeof asked>) =>
       it_.service.failover(
-        { sessionId: 's1', source: { agent: 'claude-a-wrapper', harness: 'claude' }, named: 'claude-b-wrapper' },
+        {
+          sessionId: 's1',
+          source: { agent: 'claude-a-wrapper', harness: 'claude', model: 'exact-model' },
+          named: 'claude-b-wrapper',
+        },
         config(),
         NOW,
       );
@@ -2189,36 +2226,44 @@ describe('WardenAutoMoveService: respect the No — an owner who was asked is ne
   });
 });
 
-describe('preserving the model when moving logins', () => {
-  const modelFacts = (bModels = ['exact-model'], cModels = ['exact-model']) =>
+describe('keeping the exact model when moving logins', () => {
+  const only = (id: string) => ({ modelSet: { source: 'model-set', models: [{ id, available: true }] } }) as const;
+  const modelFacts = (bModels = 'exact-model', cModels = 'exact-model', allow = true) =>
     facts({
       ...fleetFacts,
-      runtimes: [
-        runtime('claude-a'),
-        ...[bModels, cModels].map((models, index) =>
-          runtime(index === 0 ? 'claude-b' : 'claude-c', {
-            modelSet: { source: 'model-set', models: models.map(id => ({ id, available: true })) },
-          }),
-        ),
-      ],
-      credentials: fleetFacts.credentials.map(row => ({ ...row, allowAutoMove: true })),
+      runtimes: [runtime('claude-a'), runtime('claude-b', only(bModels)), runtime('claude-c', only(cModels))],
+      credentials: fleetFacts.credentials.map(row => ({ ...row, allowAutoMove: allow })),
     });
-  const modeled = () => {
-    const view = limited();
-    return { ...view, config: { ...view.config, model: 'exact-model' } };
-  };
+  const modeled = () => limited();
+  const run = (it_: ReturnType<typeof subject>) =>
+    it_.service.run({ fleet: [modeled()], config: config(), nowMs: NOW });
 
-  it('should offer and move only to logins that offer the recorded model', async () => {
-    const it_ = subject({ facts: async () => modelFacts(['other-model']) });
+  it('should offer and move only to logins that list the recorded model', async () => {
+    const it_ = subject({ facts: async () => modelFacts('other-model') });
     const candidates = await it_.service.moveCandidates([modeled()], config());
     should(candidates[0]?.candidates).deepEqual(['claude-c-wrapper']);
-    const result = await it_.service.run({ fleet: [modeled()], config: config(), nowMs: NOW });
+    const result = await run(it_);
     should(it_.recorded.moves[0]?.agent).equal('claude-c-wrapper');
+    should(it_.recorded.keeps).deepEqual([{ model: 'exact-model' }]);
     should([...result.moved]).deepEqual(['s1']);
   });
 
-  it('should retain the model for dead-login spreading and budget moves', async () => {
-    const known = modelFacts(['other-model']);
+  it('should hand Ferrets the live model and effort to keep, selector included', async () => {
+    const it_ = subject({
+      facts: async () => modelFacts('opus[1m]', 'opus[1m]'),
+      launchOf: async () => ({ model: 'opus[1m]', effort: 'high' }),
+    });
+    const view = limited();
+    await it_.service.run({
+      fleet: [{ ...view, config: { ...view.config, model: 'opus[1m]' } }],
+      config: config(),
+      nowMs: NOW,
+    });
+    should(it_.recorded.keeps).deepEqual([{ model: 'opus[1m]', effort: 'high' }]);
+  });
+
+  it('should keep the model for dead-login spreading and budget moves', async () => {
+    const known = modelFacts('other-model');
     const ended = subject({
       facts: async () => ({
         ...known,
@@ -2229,120 +2274,95 @@ describe('preserving the model when moving logins', () => {
         ),
       }),
     });
-    await ended.service.run({
-      fleet: [modeled()],
-      config: config({ when: ['login_ended'] }),
-      nowMs: NOW,
-    });
+    await ended.service.run({ fleet: [modeled()], config: config({ when: ['login_ended'] }), nowMs: NOW });
     should(ended.recorded.moves[0]?.agent).equal('claude-c-wrapper');
     const budget = subject({ facts: async () => known });
-    await budget.service.relocate({ ...overBudget, model: 'exact-model' }, config(), NOW);
+    await budget.service.relocate(overBudget, config(), NOW);
     should(budget.recorded.moves[0]?.agent).equal('claude-c-wrapper');
   });
 
-  it('should re-read the model before the final gate and refuse a target that no longer offers it', async () => {
-    const it_ = subject({
-      facts: async () => modelFacts(),
-      modelOf: async () => 'changed-model',
-    });
-    await it_.service.run({ fleet: [modeled()], config: config(), nowMs: NOW });
-    should(it_.recorded.moves).be.empty();
-    should(it_.recorded.proposed).be.empty();
-  });
-
-  it('should use the live model when an old proposal is approved, and fail closed on an unreadable model', async () => {
-    for (const unreadable of [false, true]) {
-      const it_ = subject({
-        facts: async () => modelFacts(),
-        modelOf: async () => {
-          if (unreadable) throw new Error('model unavailable');
-          return 'changed-model';
-        },
-      });
-      const answer = await it_.service.approve(
-        { sessionId: 's1', from: 'claude-a-wrapper', to: 'claude-b-wrapper', trigger: 'rate_limited', episode: 'h1' },
-        config(),
-        NOW,
-        'A1',
-      );
-      should(answer).have.property('refused');
-      should(it_.recorded.moves).be.empty();
-    }
-  });
-
-  it('should check the live model before proposing an investigation move', async () => {
-    const it_ = subject({ facts: async () => modelFacts(['other-model']), modelOf: async () => 'exact-model' });
-    await it_.service.failover(
-      { sessionId: 's1', source: { agent: 'claude-a-wrapper', harness: 'claude' }, named: 'claude-b' },
-      config(),
-      NOW,
-    );
-    should(it_.recorded.proposed[0]?.to).equal('claude-c-wrapper');
-    should(it_.recorded.moves).be.empty();
-  });
-});
-
-describe('live model checks for an approved move', () => {
-  it('should accept a proposal only while the target still serves the live model', async () => {
-    const it_ = subject({
-      facts: async () => ({
-        ...fleetFacts,
-        runtimes: fleetFacts.runtimes.map(row => ({
-          ...row,
-          modelSet: { source: 'model-set', models: [{ id: 'exact-model', available: true }] },
-        })),
-      }),
-      modelOf: async () => 'exact-model',
-    });
-    const view = limited();
-    await it_.service.run({
-      fleet: [{ ...view, config: { ...view.config, model: 'exact-model' } }],
-      config: config(),
-      nowMs: NOW,
-    });
-    should(await it_.approve()).equal('moved');
-    should(it_.recorded.moves).have.length(1);
-  });
-});
-
-describe('no login offers the recorded model', () => {
-  it('should move nothing and propose nothing when every other login lacks the model', async () => {
-    const other = {
-      modelSet: { source: 'model-set', models: [{ id: 'other-model', available: true }] },
-    } as const;
-    const it_ = subject({
-      facts: async () =>
-        facts({
-          ...fleetFacts,
-          runtimes: [runtime('claude-a'), runtime('claude-b', other), runtime('claude-c', other)],
-          credentials: fleetFacts.credentials.map(row => ({ ...row, allowAutoMove: true })),
-        }),
-    });
-    const view = limited();
-    const result = await it_.service.run({
-      fleet: [{ ...view, config: { ...view.config, model: 'exact-model' } }],
-      config: config(),
-      nowMs: NOW,
-    });
+  it('should move nothing and propose nothing when no other login lists the model', async () => {
+    const it_ = subject({ facts: async () => modelFacts('other-model', 'other-model') });
+    const result = await run(it_);
     should(it_.recorded.moves).be.empty();
     should(it_.recorded.proposed).be.empty();
     should([...result.moved]).deepEqual([]);
   });
 
-  it('should refuse an approved move whose model could not be read, even with the hold clear', async () => {
-    const it_ = subject({
-      facts: async () => fleetFacts,
-      modelOf: async () => {
+  it('should refuse the move at the final gate when the live model is no longer the one it was weighed for', async () => {
+    const it_ = subject({ facts: async () => modelFacts(), launchOf: async () => ({ model: 'changed-model' }) });
+    await run(it_);
+    should(it_.recorded.moves).be.empty();
+    should(it_.recorded.proposed).be.empty();
+  });
+
+  it('should move nothing when the live model cannot be established, or its read fails', async () => {
+    for (const launchOf of [
+      async () => undefined,
+      async () => {
         throw new Error('ferret unreadable');
       },
+    ]) {
+      const it_ = subject({ facts: async () => modelFacts(), launchOf });
+      await run(it_);
+      should(it_.recorded.moves).be.empty();
+    }
+  });
+
+  it('should refuse an approval whose live model is unknown, changed or unreadable, and move on the live one', async () => {
+    type Launch = { readonly model: string; readonly effort?: string } | undefined;
+    for (const later of [
+      async (): Promise<Launch> => undefined,
+      async (): Promise<Launch> => ({ model: 'changed-model' }),
+      async (): Promise<Launch> => {
+        throw new Error('model unavailable');
+      },
+    ]) {
+      let live: () => Promise<Launch> = async () => ({ model: 'exact-model' });
+      const it_ = subject({
+        facts: async () => modelFacts('exact-model', 'exact-model', false),
+        launchOf: async () => await live(),
+      });
+      await it_.sweep();
+      should(it_.recorded.proposed).have.length(1);
+      live = later;
+      should(await it_.approve()).have.property('refused');
+      should(it_.recorded.moves).be.empty();
+    }
+    const ok = subject({
+      facts: async () => modelFacts('exact-model', 'exact-model', false),
+      launchOf: async () => ({ model: 'exact-model', effort: 'low' }),
     });
-    const answer = await it_.service.approve(
-      { sessionId: 's1', from: 'claude-a-wrapper', to: 'claude-b-wrapper', trigger: 'rate_limited', episode: 'h1' },
+    await ok.sweep();
+    should(await ok.approve()).equal('moved');
+    should(ok.recorded.keeps).deepEqual([{ model: 'exact-model', effort: 'low' }]);
+  });
+
+  it('should check the live model before proposing an investigation move', async () => {
+    const it_ = subject({ facts: async () => modelFacts('other-model') });
+    await it_.service.failover(
+      {
+        sessionId: 's1',
+        source: { agent: 'claude-a-wrapper', harness: 'claude', model: 'exact-model' },
+        named: 'claude-b',
+      },
       config(),
       NOW,
-      'A1',
     );
-    should(answer).have.property('refused');
+    should(it_.recorded.proposed[0]?.to).equal('claude-c-wrapper');
     should(it_.recorded.moves).be.empty();
+    const unknown = subject({ facts: async () => modelFacts(), launchOf: async () => undefined });
+    await unknown.service
+      .failover(
+        {
+          sessionId: 's1',
+          source: { agent: 'claude-a-wrapper', harness: 'claude', model: 'exact-model' },
+          named: 'claude-b',
+        },
+        config(),
+        NOW,
+      )
+      .catch(() => undefined);
+    should(unknown.recorded.proposed).be.empty();
   });
 });

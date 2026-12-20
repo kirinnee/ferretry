@@ -50,7 +50,7 @@ const ferret = (
   status = 'running',
 ): WardenSessionView =>
   ({
-    config: { id, mode, agent, harness: 'claude' },
+    config: { id, mode, agent, harness: 'claude', model: 'exact-model' },
     state: { status },
     hasLiveMonitor: true,
   }) as WardenSessionView;
@@ -147,6 +147,7 @@ function rig(
       await options.resume?.(sessionId);
       state.resumed.push(sessionId);
     },
+    launchOf: async () => ({ model: 'exact-model' }),
     agentOf: async sessionId => (options.agentOf ? await options.agentOf(sessionId) : state.agents.get(sessionId)),
     ledger: {
       read: async () => state.ledger,
@@ -174,7 +175,7 @@ const tally = (moves: readonly { agent: string }[]): Record<string, number> => {
 const ends = (rig: Rig): Record<string, LoginEndRecord> => (rig.ledger as AutoMoveMemory).ends ?? {};
 
 describe('no label decides where a ferret may go', () => {
-  const source = { agent: 'claude-a-wrapper', harness: 'claude' as const };
+  const source = { agent: 'claude-a-wrapper', harness: 'claude' as const, model: 'exact-model' };
   const input = (targets: string[] = []) => ({
     source,
     facts: facts({
@@ -526,6 +527,7 @@ describe('login_ended moves', () => {
         return 'raised';
       },
       resume: async () => undefined,
+      launchOf: async () => ({ model: 'exact-model' }),
       agentOf: async sessionId => base.agents.get(sessionId),
       ledger: {
         read: async () => base.ledger,
@@ -580,6 +582,7 @@ describe('login_ended moves', () => {
         return 'raised';
       },
       resume: async () => undefined,
+      launchOf: async () => ({ model: 'exact-model' }),
       agentOf: async sessionId => base.agents.get(sessionId),
       ledger: {
         read: async () => base.ledger,
@@ -711,6 +714,7 @@ describe('a login that is signed in again', () => {
     const journal: { kind: string; data: unknown }[] = [];
     const r = rig(world({ dead: { ended: undefined } }), onDead(['f0']), {
       ledger: parkedLedger(ENDED.signIn, ['f0']),
+      launchOf: async () => ({ model: 'exact-model' }),
       agentOf: async () => {
         throw new Error('the session store is busy');
       },
@@ -740,6 +744,7 @@ describe('a login that is signed in again', () => {
     };
     const r = rig(world({ dead: { ended: undefined } }), onDead(['f0']), {
       ledger: { sessions: {}, ends: { [key]: intent } },
+      launchOf: async () => ({ model: 'exact-model' }),
       agentOf: async () => {
         throw new Error('unreadable');
       },
@@ -967,7 +972,7 @@ describe('a login_ended ferret that is held is parked, never told, and resumed o
 describe('the login-ended screen', () => {
   const session = (id: string): WardenFleetSession =>
     ({
-      config: { id, mode: 'auto', harness: 'claude' },
+      config: { id, mode: 'auto', harness: 'claude', model: 'exact-model' },
       state: { status: 'running' },
     }) as unknown as WardenFleetSession;
   const fleet = async (): Promise<readonly WardenFleetSession[]> => ['f0', 'f1', 'f2', 'f3', 'f4'].map(session);

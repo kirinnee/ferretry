@@ -339,7 +339,23 @@ function moveRefusal(
     const soon = nearEndRefusal(runtime, facts);
     if (soon !== undefined) return soon;
   }
-  return runtimeRefusal(runtime, context.model, facts)?.message ?? headroomRefusal(runtime, facts, minHeadroomPercent);
+  const { model } = context;
+  // A move keeps the model exactly, so a login counts only on positive evidence (the target lists it and it is available).
+  if (model === undefined) return 'the model the ferret runs on is not known, so no login can be shown to offer it';
+  return (
+    runtimeRefusal(runtime, model, facts)?.message ??
+    (listsModel(runtime, model) ? undefined : `${runtime.name} does not list ${model} as available`) ??
+    headroomRefusal(runtime, facts, minHeadroomPercent)
+  );
+}
+
+/** Whether a login LISTS the model, as the exact id and available: a custom-ids catalog or an unavailable row is no evidence. */
+function listsModel(runtime: FleetRuntimeView, model: string): boolean {
+  if (runtime.models !== undefined) return runtime.models.choices.some(choice => choice.id === model);
+  return (
+    runtime.modelSet.source === 'model-set' &&
+    (runtime.modelSet.models ?? []).some(entry => entry.id === model && entry.available)
+  );
 }
 
 /** The login row a runtime runs on, when Logins listed it. */
