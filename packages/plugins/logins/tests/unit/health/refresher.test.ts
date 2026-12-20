@@ -391,8 +391,7 @@ describe('a pass that is already reading when the child ends never starts a seco
       await h.clock.advance(MIN);
       const second = h.pass();
       await tick();
-      // the child ends while that pass is still reading (a moment later than the read began)
-      await h.clock.advance(1_000);
+      // the child ends while that pass is still reading, in the SAME clock tick the read began in
       h.releases.get('cx')?.(outcome);
       await tick();
       open();

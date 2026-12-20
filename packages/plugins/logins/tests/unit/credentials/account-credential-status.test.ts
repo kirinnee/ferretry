@@ -985,6 +985,46 @@ describe('CredentialStatusService', () => {
       }
     });
 
+    it('should read the sign-in file exactly twice for a renewal with no polling (before, after), and make no usage call', async () => {
+      const world = harness({ refresh: async () => ({ outcome: 'ran' }) });
+
+      await new CredentialStatusService(world.ports).renewCodex(subject(CODEX));
+
+      // the inherited two reads: before the refresh and after it. The view is decided from the second: no third read.
+      should(world.reads).deepEqual([{ fresh: true }, { fresh: true }]);
+      should(world.calls).deepEqual({ active: 0, refresh: 1 });
+    });
+
+    it('should share an automatic renewal with a Check now that arrives during it, then make that Check now’s usage read once', async () => {
+      let release: () => void = () => {};
+      const gate = new Promise<void>(resolve => {
+        release = resolve;
+      });
+      const world = harness({
+        refresh: async () => {
+          await gate;
+          return { outcome: 'ran' };
+        },
+      });
+      const service = new CredentialStatusService(world.ports);
+
+      const renewal = service.renewCodex(subject(CODEX));
+      await new Promise(resolve => setImmediate(resolve));
+      const check = service.checkNow(subject(CODEX));
+      const second = service.checkNow(subject(CODEX));
+      await new Promise(resolve => setImmediate(resolve));
+      // nothing but the refresh has run so far: the Check now waits for it
+      should(world.calls).deepEqual({ active: 0, refresh: 1 });
+      release();
+      const [outcome, one, two] = await Promise.all([renewal, check, second]);
+
+      should(outcome).equal('unchanged');
+      // ONE refresh, and the person’s forced usage read ran once (two Check nows at once still make one)
+      should(world.calls).deepEqual({ active: 1, refresh: 1 });
+      should(one).equal(two);
+      should(one.status.word).equal('ready');
+    });
+
     it('should be unavailable for a Claude login, and report unchanged when it only joined a refresh already running', async () => {
       should(await new CredentialStatusService(harness().ports).renewCodex(subject(CLAUDE))).equal('unavailable');
       let release: () => void = () => {};

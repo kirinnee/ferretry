@@ -130,6 +130,8 @@ export class LoginHealth {
   readonly #flight = new SingleFlight<boolean>();
   readonly #lastRead = new Map<string, number>();
   readonly #refreshing = new Set<string>();
+  /** Per login, how many renewals have ended: a reading remembers the number it began under (never reset, so it only goes up). */
+  readonly #generation = new Map<string, number>();
   /** Logins whose mark to Ferrets is on its way (one at a time per login), and the newest one waiting behind it. */
   readonly #marking = new Set<string>();
   readonly #queuedMark = new Map<string, Effect>();
@@ -333,14 +335,15 @@ export class LoginHealth {
     login: HealthLogin,
     mayRefresh: boolean,
   ): Promise<{ readonly started: boolean; readonly reading: HealthReading | undefined }> {
-    const readAt = this.options.clock.nowMs();
+    // Which renewal generation of this login this reading belongs to: a reading begun before a renewal ended is stale after it.
+    const generation = this.#generation.get(login.id) ?? 0;
     const reading = await this.#readLogin(login);
     const prev = this.#held?.[login.id];
     const step = observe(prev, reading?.observation ?? { kind: 'unknown' }, this.options.clock.nowMs());
     await this.#apply(login.id, step.entry, step.changed, step.effect);
     if (!mayRefresh || reading === undefined || reading.observation.kind !== 'alive')
       return { started: false, reading };
-    return { started: await this.#renewAhead(login, reading, readAt), reading };
+    return { started: await this.#renewAhead(login, reading, generation), reading };
   }
 
   /** One bounded read; a timeout or a throw reads as "could not be made". */
@@ -461,7 +464,7 @@ export class LoginHealth {
    * the guards, then the harness's own refresh, STARTED and returned from. When it ends, the result and the back-off are
    * recorded FIRST and the login is released AFTER, with no wait between: a pass can never see it idle and not backed off.
    */
-  async #renewAhead(login: HealthLogin, reading: HealthReading, readAt: number): Promise<boolean> {
+  async #renewAhead(login: HealthLogin, reading: HealthReading, generation: number): Promise<boolean> {
     const dueAt = this.#schedule(login, reading, this.options.clock.nowMs());
     if (dueAt === undefined || this.options.clock.nowMs() < dueAt) return false;
     const live = async (): Promise<boolean> => {
@@ -482,8 +485,9 @@ export class LoginHealth {
         this.#refreshing.has(login.id) ||
         this.options.leases.launching(login.id) ||
         (held?.notBefore ?? 0) > this.options.clock.nowMs() ||
-        // This reading began before the last renewal ended: it describes the login as it was, not as it is.
-        readAt < (held?.doneAt ?? 0)
+        // This reading began before the last renewal ended: it describes the login as it was, not as it is. A counter, not a
+        // clock: a renewal that ends in the same millisecond as a read began is still told apart.
+        generation !== (this.#generation.get(login.id) ?? 0)
       );
     };
     if (blocked() || (await live())) return false;
@@ -519,6 +523,7 @@ export class LoginHealth {
   #renewed(id: string, outcome: RenewOutcome): void {
     const now = this.options.clock.nowMs();
     const held = this.#renewals.get(id) ?? { failures: 0 };
+    this.#generation.set(id, (this.#generation.get(id) ?? 0) + 1);
     const moved = outcome === 'advanced';
     const failures = moved ? 0 : held.failures + 1;
     if (outcome === 'refused') this.ports.warn('the Codex renewal was refused', { login: id });
@@ -526,7 +531,6 @@ export class LoginHealth {
     this.#record(id, {
       ...held,
       failures,
-      doneAt: now,
       notBefore: moved ? undefined : now + renewalBackoffMs(failures),
       last: { at: now, result: moved ? 'renewed' : outcome === 'unchanged' ? 'no_change' : 'failed' },
     });

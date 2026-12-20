@@ -825,7 +825,10 @@ needs_you`) and nothing is tried — part C is what asks. It is marked only when
   the per-login single flight, the refresh lease and the running set each refuse a second.
 - **A failed or fruitless renewal backs off** (`renewalBackoffMs`): 5 minutes, doubled for each one in a row, never more than an hour,
   cleared by a success. The result and the back-off are recorded before the login is released, so a pass already reading it can never
-  start a second child. A renewal that is refused or cannot be run is warned about **by login name only** — no token, no harness output, no error text.
+  start a second child (a per-login generation counter, taken when a read begins and compared before a renewal is admitted: not a clock,
+  so a renewal that ends in the same millisecond is still told apart). The view the renewal returns is decided from the facts its own
+  refresh just read: no extra read of the file. A person’s Check now that arrives during an automatic renewal shares that refresh and then
+  makes its own authorized usage read once. A renewal that is refused or cannot be run is warned about **by login name only** — no token, no harness output, no error text.
 - **Credentials from a token file or an environment variable** have nothing to renew and are never read here: the surface says where
   they come from (the existing rule), as before.
 - **Order of groups**: agent logins first, then **tools** (part B), then **MCP servers** (later, behind the Warden gateway). The

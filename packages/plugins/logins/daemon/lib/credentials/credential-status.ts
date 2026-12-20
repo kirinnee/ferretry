@@ -816,6 +816,8 @@ export interface CredentialViewOptions {
  */
 export class CredentialStatusService {
   readonly #flight = new SingleFlight<CredentialStatusView>();
+  /** The automatic renewals running now: a person's Check now shares one and then makes its own usage read. */
+  readonly #renewing = new Map<string, Promise<CredentialStatusView>>();
 
   constructor(private readonly ports: CredentialStatusPorts) {}
 
@@ -869,6 +871,17 @@ export class CredentialStatusService {
    * observed rather than repeated — then the free read for usage.
    */
   async checkNow(subject: CredentialSubject): Promise<CredentialStatusView> {
+    // An automatic renewal is already refreshing this login: that refresh is SHARED (never a second one), and this explicit
+    // Check now then runs its own authorized usage read once, after it.
+    const renewing = this.#renewing.get(subject.id);
+    if (renewing !== undefined) {
+      await renewing.catch(() => undefined);
+      return await this.#flight.run(subject.id, async () => {
+        const resolution = stored(subject.resolution);
+        const local = resolution === undefined ? undefined : await this.#activeRead(subject.id, resolution);
+        return await this.#view(subject, false, local);
+      });
+    }
     return await this.#flight.run(subject.id, async () => {
       const resolution = stored(subject.resolution);
       if (resolution !== undefined && isHarness(resolution, 'codex')) await this.#codexRefresh(subject.id, resolution);
@@ -887,10 +900,23 @@ export class CredentialStatusService {
     const resolution = stored(subject.resolution);
     if (resolution === undefined || !isHarness(resolution, 'codex')) return 'unavailable';
     let outcome: RenewOutcome = 'unchanged';
-    await this.#flight.run(subject.id, async () => {
-      outcome = renewOutcomeOf(await this.#codexRefresh(subject.id, resolution));
-      return await this.#view(subject, false);
+    const joined = this.#flight.busy(subject.id);
+    const running = this.#flight.run(subject.id, async () => {
+      const refreshed = await this.#codexRefresh(subject.id, resolution);
+      outcome = renewOutcomeOf(refreshed.observation);
+      // The view is decided from the facts the refresh JUST read: no further read of the sign-in file.
+      return await this.#view(subject, false, refreshed.local);
     });
+    if (joined) {
+      await running;
+      return outcome;
+    }
+    this.#renewing.set(subject.id, running);
+    try {
+      await running;
+    } finally {
+      if (this.#renewing.get(subject.id) === running) this.#renewing.delete(subject.id);
+    }
     return outcome;
   }
 
@@ -921,7 +947,10 @@ export class CredentialStatusService {
     return read?.local;
   }
 
-  async #codexRefresh(id: string, resolution: StoredCredentialResolution): Promise<CodexRefreshObservation> {
+  async #codexRefresh(
+    id: string,
+    resolution: StoredCredentialResolution,
+  ): Promise<{ readonly observation: CodexRefreshObservation; readonly local: LocalCredentialFacts }> {
     // Every read here is FRESH: the refresh is judged by the file before and after, and a kept answer
     // could hide the very write that proves it worked.
     const before = await this.#codexLocal(resolution, true);
@@ -936,7 +965,8 @@ export class CredentialStatusService {
     } catch {
       attempt = { outcome: 'error', reason: 'the refresh could not be run' };
     }
-    const after = await this.#codexLocal(resolution, true);
+    const afterLocal = await this.#local(resolution, true);
+    const after = codexLocalOf(afterLocal);
     const observation: CodexRefreshObservation = codexFileAdvanced(before, after)
       ? { kind: 'advanced' }
       : attempt.outcome === 'ran'
@@ -947,7 +977,7 @@ export class CredentialStatusService {
         : { kind: 'not_run' };
     const head = (await this.ports.heads.read(id)) ?? {};
     await this.ports.heads.write(id, foldCodexRefresh(head, observation, this.ports.now(), after));
-    return observation;
+    return { observation, local: afterLocal };
   }
 
   /** The status and usage, decided from `known` facts when a read just produced them, else the port's. */

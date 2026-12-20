@@ -56,8 +56,6 @@ export interface RenewalRecord {
   readonly failures: number;
   /** No attempt before this instant. */
   readonly notBefore?: number | undefined;
-  /** When the last renewal ended: a reading that began before it describes the login as it was. */
-  readonly doneAt?: number | undefined;
   /** The expiry a `needs_you` was said for: said once for it, and again only for a new one. */
   readonly forExpiry?: number | undefined;
 }
