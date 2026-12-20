@@ -104,7 +104,9 @@ const makeEnvironment = () => {
   };
 };
 
-afterEach(() => document.querySelector('input')?.remove());
+afterEach(() => {
+  for (const input of document.querySelectorAll('input')) input.remove();
+});
 
 describe('installAppViewport', () => {
   it('publishes the visual geometry, detects a focused phone keyboard, restores document scroll, and cleans up', () => {
@@ -200,6 +202,116 @@ describe('installAppViewport', () => {
       if (previous) Object.defineProperty(window, 'visualViewport', previous);
       else Reflect.deleteProperty(window, 'visualViewport');
     }
+  });
+});
+
+describe('installAppViewport on a resizes-content window', () => {
+  /** Both boxes shrink together: nothing is covered, the browser resized the page itself. */
+  const resize = (fixture: ReturnType<typeof makeEnvironment>, width: number, height: number) => {
+    fixture.set({ width, innerHeight: height, visualHeight: height });
+    fixture.viewportEvents.emit('resize');
+    fixture.flush();
+  };
+  const isOpen = (fixture: ReturnType<typeof makeEnvironment>) =>
+    fixture.root.getAttribute(KEYBOARD_ATTRIBUTE) === 'open';
+  const focused = () => {
+    const input = document.createElement('input');
+    document.body.appendChild(input);
+    input.focus();
+    return input;
+  };
+  /** A phone at rest in portrait, a field focused and the keyboard up over it (the page shrank to 500). */
+  const typingPortrait = () => {
+    const fixture = makeEnvironment();
+    resize(fixture, 390, 844);
+    installAppViewport(fixture.env);
+    const input = focused();
+    resize(fixture, 390, 500);
+    expect(isOpen(fixture)).toBe(true);
+    return { fixture, input };
+  };
+
+  it('does not read a shorter window with a fine pointer as a keyboard', () => {
+    const fixture = makeEnvironment();
+    fixture.set({ coarse: false });
+    resize(fixture, 720, 900);
+    installAppViewport(fixture.env);
+    focused();
+    resize(fixture, 720, 750);
+    expect(isOpen(fixture)).toBe(false);
+    expect(fixture.root.style.getPropertyValue('--app-h')).toBe('');
+    // The same shortening on a touch screen IS the keyboard, and what a keyboard covers counts on any pointer.
+    fixture.set({ coarse: true });
+    resize(fixture, 720, 740);
+    expect(isOpen(fixture)).toBe(true);
+    fixture.set({ coarse: false, innerHeight: 900, visualHeight: 740 });
+    fixture.viewportEvents.emit('resize');
+    fixture.flush();
+    expect(isOpen(fixture)).toBe(true);
+    expect(fixture.root.style.getPropertyValue('--kb-h')).toBe('160px');
+  });
+
+  it('keeps an open keyboard through a rotation while a field is focused, and publishes the held box', () => {
+    const { fixture } = typingPortrait();
+    resize(fixture, 844, 200);
+    expect(isOpen(fixture)).toBe(true);
+    expect(fixture.root.style.getPropertyValue('--app-h')).toBe('200px');
+    expect(fixture.root.style.getPropertyValue('--kb-h')).toBe('0px');
+    // The keyboard moves a little in its new place: still held, and the field is not revealed a second time.
+    resize(fixture, 844, 230);
+    expect(isOpen(fixture)).toBe(true);
+    expect(fixture.revealed).toHaveLength(1);
+  });
+
+  it('releases the hold when the keyboard is put away without a blur, and learns the baseline there', () => {
+    const { fixture } = typingPortrait();
+    resize(fixture, 844, 200);
+    resize(fixture, 844, 310);
+    expect(isOpen(fixture)).toBe(true);
+    resize(fixture, 844, 390);
+    expect(isOpen(fixture)).toBe(false);
+    expect(fixture.root.style.getPropertyValue('--app-h')).toBe('');
+    // Still focused: the keyboard coming back is now judged against the learned baseline, not held blindly.
+    resize(fixture, 844, 200);
+    expect(isOpen(fixture)).toBe(true);
+    resize(fixture, 844, 390);
+    expect(isOpen(fixture)).toBe(false);
+  });
+
+  it('releases the hold the moment typing ends', () => {
+    const { fixture, input } = typingPortrait();
+    resize(fixture, 844, 200);
+    expect(isOpen(fixture)).toBe(true);
+    // The blur takes the keyboard down: the page grows back, and that frame is the new width's baseline.
+    input.blur();
+    resize(fixture, 844, 390);
+    expect(isOpen(fixture)).toBe(false);
+    focused();
+    resize(fixture, 844, 200);
+    expect(isOpen(fixture)).toBe(true);
+  });
+
+  it('holds across a second rotation to another width, and never sticks open', () => {
+    const { fixture } = typingPortrait();
+    resize(fixture, 844, 200);
+    // Back to the first width, which has a baseline: judged against it, the box is shortened, so it is open.
+    resize(fixture, 390, 500);
+    expect(isOpen(fixture)).toBe(true);
+    // A third width with no baseline: the hold starts again from ITS own smallest height.
+    resize(fixture, 600, 250);
+    expect(isOpen(fixture)).toBe(true);
+    resize(fixture, 600, 380);
+    expect(isOpen(fixture)).toBe(false);
+  });
+
+  it('does not invent a keyboard when it was closed before the rotation', () => {
+    const fixture = makeEnvironment();
+    resize(fixture, 390, 844);
+    installAppViewport(fixture.env);
+    focused();
+    expect(isOpen(fixture)).toBe(false);
+    resize(fixture, 844, 390);
+    expect(isOpen(fixture)).toBe(false);
   });
 });
 
