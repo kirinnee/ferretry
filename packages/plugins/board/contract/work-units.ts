@@ -11,7 +11,7 @@ import { BoardProjectIdSchema, CardIdSchema } from './refs.ts';
 
 /** `unit-F11693`: `unit-` and the id of the member with the lowest number (the unit's first task), so the id holds while that task stays in the unit. */
 const WORK_UNIT_ID_PATTERN = /^unit-[BFIC][1-9][0-9]{0,8}$/u;
-const WorkUnitIdSchema = z.string().regex(WORK_UNIT_ID_PATTERN);
+export const WorkUnitIdSchema = z.string().regex(WORK_UNIT_ID_PATTERN);
 export type WorkUnitId = z.infer<typeof WorkUnitIdSchema>;
 
 /** Why two tasks are one unit: they claim overlapping files (`path` is the first clashing claim of `tasks`), or `task` waits on `on`. */
