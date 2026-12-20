@@ -1023,7 +1023,7 @@ describe('the words of a proposal raised for a reason that is not an investigati
       approvals: (...args) => agenda.moveApprovals(...args),
       propose: async (proposal, because, reading) => {
         await agenda.proposeMove(proposal, proposalWords(proposal, 's1', because, reading));
-        return 'raised';
+        return 'raised' as const;
       },
     });
     await service.failover(
