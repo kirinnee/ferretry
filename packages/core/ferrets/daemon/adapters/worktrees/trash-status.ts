@@ -4,26 +4,45 @@ import { WorktreeError } from '../../lib/worktrees/errors.ts';
 import type { GitWorktreeGateway } from './git-gateway.ts';
 import { quarantinePath } from './quarantine.ts';
 
-/** A process may have changed its renamed checkout during retention. New commits or files are never purged. */
+type Pin = Awaited<ReturnType<WorktreeDirectoryPinner['pin']>>;
+
+/** A resumed deletion may have missing files, but no changed, staged or newly added work. */
 export async function verifyTrashStatus(
   git: GitWorktreeGateway,
   pinner: WorktreeDirectoryPinner,
   entry: ManagedWorktree,
 ): Promise<void> {
-  const folder = quarantinePath(entry);
+  const folder = quarantinePath(entry),
+    expected = entry.trash!.identity;
   const held = await pinner.pin(folder);
+  let metadata: Pin | undefined, common: Pin | undefined;
   try {
-    if (held.rootReal !== folder || held.identity !== entry.trash!.identity.checkout)
+    if (held.rootReal !== folder || held.identity !== expected.checkout)
       throw new WorktreeError('unsafe_remove', 'the retained checkout identity changed');
-    const head = await git.head(held.policyCwd);
-    const branch = await git.attachedBranch(held.policyCwd);
-    const status = await git.status(held.policyCwd, true);
-    if (head !== entry.trash!.head || branch !== `refs/heads/${entry.branch}` || Object.values(status).some(Boolean))
+    metadata = await pinner.pin(entry.gitDir);
+    common = await pinner.pin(entry.commonDir);
+    if (
+      metadata.rootReal !== entry.gitDir ||
+      common.rootReal !== entry.commonDir ||
+      metadata.identity !== expected.gitDirectory ||
+      common.identity !== expected.commonDirectory
+    )
+      throw new WorktreeError('unsafe_remove', 'the retained metadata identity changed');
+    if (typeof metadata.policyCwd === 'string' || typeof common.policyCwd === 'string')
+      throw new WorktreeError('unsafe_remove', 'the retained metadata could not be held');
+    const reader = git.withMetadata(entry.gitDir, {
+      gitDirectory: metadata.policyCwd,
+      commonDirectory: common.policyCwd,
+    });
+    const head = await reader.head(held.policyCwd);
+    const branch = await reader.attachedBranch(held.policyCwd);
+    const status = await reader.status(held.policyCwd, true, entry.trash!.phase === 'purging');
+    if (head !== entry.trash!.head || branch !== 'refs/heads/' + entry.branch || Object.values(status).some(Boolean))
       throw new WorktreeError(
         'unsafe_remove',
         'the retained checkout has new commits or files; restore it to keep working',
       );
   } finally {
-    await held.close();
+    await Promise.all([held.close(), metadata?.close(), common?.close()]);
   }
 }

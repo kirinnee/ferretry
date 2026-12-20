@@ -1,3 +1,5 @@
+import { quarantinePath } from '../adapters/worktrees/quarantine.ts';
+import { isWithinDirectory } from '../lib/worktrees/policy.ts';
 import type { Clock, RouteHandler, StatePort } from '@ferretry/kernel/contract';
 import { milliseconds } from '@ferretry/std';
 import { type GitByteSpawn, KernelGitRunner } from '../adapters/git/runner.ts';
@@ -167,6 +169,8 @@ export function buildWorktrees(needs: WorktreesNeeds): BuiltWorktrees {
       ? undefined
       : async (folder, token, planned) => await inPlace.adoptExisting(folder, token, planned),
   );
+  const readTrashSessions = async (owners: readonly string[] = []) =>
+    await (needs.trashSessions === undefined ? needs.sessions() : needs.trashSessions(owners)).catch(() => undefined);
   const trash =
     io === undefined
       ? undefined
@@ -175,20 +179,31 @@ export function buildWorktrees(needs: WorktreesNeeds): BuiltWorktrees {
           operations,
           clock,
           managedRoot: io.managedRoot,
-          sessions: {
-            sessions: async owners =>
-              await (needs.trashSessions === undefined ? needs.sessions() : needs.trashSessions(owners ?? [])).catch(
-                () => undefined,
-              ),
-          },
+          sessions: { sessions: readTrashSessions },
           kept: needs.trashKept,
+          withFerretMove: needs.withFerretMove,
           terminals: {
             roots: async () => await needs.terminalRoots().catch(() => undefined),
             ...(needs.withTerminalRemoval === undefined ? {} : { withRemoval: needs.withTerminalRemoval }),
           },
           processInUse: needs.processInUse ?? (async () => undefined),
-          disk: new RetainedQuarantine(io.fileSystem, needs.processInUse ?? (async () => undefined), entry =>
-            verifyTrashStatus(gateway!, io.pinner, entry),
+          disk: new RetainedQuarantine(
+            io.fileSystem,
+            needs.processInUse ?? (async () => undefined),
+            entry => verifyTrashStatus(gateway!, io.pinner, entry),
+            async entry => {
+              const folder = quarantinePath(entry);
+              const [sessions, terminals] = await Promise.all([
+                readTrashSessions(entry.ownerSessionId === undefined ? [] : [entry.ownerSessionId]),
+                needs.terminalRoots().catch(() => undefined),
+              ]);
+              if (sessions === undefined || terminals === undefined)
+                throw new WorktreeError('unsafe_remove', 'held checkout kept: ferret or terminal list is unreadable');
+              if (sessions.some(session => isWithinDirectory(folder, session.cwd)))
+                throw new WorktreeError('unsafe_remove', 'a ferret is inside the held checkout; kept');
+              if (terminals.some(root => isWithinDirectory(folder, root)))
+                throw new WorktreeError('unsafe_remove', 'a live terminal is inside the held checkout; kept');
+            },
           ),
           exclusive: act => service.runExclusive(act),
         });

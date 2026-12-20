@@ -1,3 +1,4 @@
+import { WorktreeError } from '../../../../daemon/lib/worktrees/errors.ts';
 import { expect, test } from 'bun:test';
 import { WorktreeTrash } from '../../../../daemon/lib/worktrees/trash.ts';
 import type { ManagedWorktree, WorktreeRemovalIdentity } from '../../../../daemon/lib/worktrees/types.ts';
@@ -106,7 +107,10 @@ function world() {
             worktrees: state.worktrees.map(row => ({ ...row, ownershipToken: row.ownershipToken + 'x' })),
           };
         await check();
-        if (failRestore) throw new Error('occupied');
+        if (failRestore) {
+          location = 'original';
+          throw new Error('crash after inverse rename');
+        }
         restores++;
       },
       purge: async (_entry, check, record) => {
@@ -180,7 +184,7 @@ test('restore records its obligation before acting; restart retries a failed res
   const w = world();
   await w.guard.trash(request);
   w.setRestoreFault();
-  await expect(w.guard.restore(initial.path)).rejects.toThrow('occupied');
+  await expect(w.guard.restore(initial.path)).rejects.toThrow('crash after inverse rename');
   expect(w.state.worktrees[0]!.trash!.phase).toBe('restoring');
   const good = {
     ...w.deps.disk,
@@ -189,6 +193,8 @@ test('restore records its obligation before acting; restart retries a failed res
     },
   };
   const restarted = new WorktreeTrash({ ...w.deps, disk: good });
+  expect((await restarted.list())[0]!.phase).toBe('restoring');
+  await restarted.purge();
   expect(await restarted.list()).toEqual([]);
   await expect(restarted.restore(initial.path)).rejects.toThrow('not restorable');
 });
@@ -413,3 +419,86 @@ test.each(['moving', 'restoring'] as const)(
     expect(w.restores).toBe(phase === 'restoring' ? 1 : 0);
   },
 );
+
+test.each(['moving', 'restoring'] as const)(
+  'listing a %s row is read-only until the hourly recovery pass',
+  async phase => {
+    const w = world();
+    await w.guard.trash(request);
+    w.state = { ...w.state, worktrees: w.state.worktrees.map(row => ({ ...row, trash: { ...row.trash!, phase } })) };
+    const before = JSON.stringify(w.state);
+    const restores = w.restores;
+    expect((await w.guard.list())[0]!.phase).toBe(phase);
+    expect(JSON.stringify(w.state)).toBe(before);
+    expect(w.restores).toBe(restores);
+  },
+);
+
+test('the existing ferret-move exclusion spans the entire forward trash act', async () => {
+  const w = world();
+  let held = false,
+    entered = 0;
+  const remove = w.deps.operations.remove;
+  const guard = new WorktreeTrash({
+    ...w.deps,
+    withFerretMove: async (_path, act) => {
+      entered++;
+      held = true;
+      try {
+        return await act();
+      } finally {
+        held = false;
+      }
+    },
+    operations: {
+      ...w.deps.operations,
+      remove: async input => {
+        expect(held).toBe(true);
+        return await remove(input);
+      },
+    },
+  });
+  await guard.trash(request);
+  expect(entered).toBe(1);
+  expect(held).toBe(false);
+});
+
+test('a fresh restore checks the original name before writing a restoring intent', async () => {
+  const w = world();
+  await w.guard.trash(request);
+  w.setLocation('original');
+  await expect(w.guard.restore(initial.path)).rejects.toThrow();
+  expect(w.state.worktrees[0]!.trash!.phase).toBe('held');
+  expect(w.restores).toBe(0);
+});
+
+test('repository-only relocation carries ordinary rows and keeps trash metadata unrepaired and unpurgeable', async () => {
+  const w = world();
+  await w.guard.trash(request);
+  const held = w.state.worktrees[0]!;
+  const ordinary = { ...initial, path: '/repo/ordinary', ownershipToken: 'ordinary' };
+  const moved = withFolderMoved({ worktrees: [held, ordinary], intents: [] }, '/repo', '/new-repo');
+  expect(moved.worktrees[0]).toEqual(held);
+  expect(moved.worktrees[1]!.commonDir).toBe('/new-repo/.git');
+});
+
+test.each(['held', 'occupied'] as const)('a known refused restore returns its %s source to held', async kind => {
+  const w = world();
+  await w.guard.trash(request);
+  let reads = 0;
+  const guard = new WorktreeTrash({
+    ...w.deps,
+    disk: {
+      ...w.deps.disk,
+      location: async () => {
+        if (++reads > 1 && kind === 'occupied') throw new WorktreeError('destination_exists', 'occupied');
+        return 'held';
+      },
+      restore: async () => {
+        throw new Error('refused before inverse rename');
+      },
+    },
+  });
+  await expect(guard.restore(initial.path)).rejects.toThrow('refused');
+  expect(w.state.worktrees[0]!.trash!.phase).toBe('held');
+});

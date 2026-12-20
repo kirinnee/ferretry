@@ -91,14 +91,14 @@ export interface GitRunner {
 export type WorktreeFileType = 'directory' | 'file' | 'symlink' | 'other' | 'missing';
 
 export interface WorktreeFileSystem {
-  restoreQuarantine?(
+  restoreQuarantine(
     quarantine: string,
     target: string,
     expectedIdentity: string,
     beforeRename: () => Promise<void>,
   ): Promise<void>;
   /** One metadata file, removed by identity through the root (never recursively). */
-  removeFile?(target: string, beforeDelete: () => Promise<void>): Promise<void>;
+  removeFile(target: string, beforeDelete: () => Promise<void>): Promise<void>;
   directoryIdentity(target: string): Promise<string | undefined>;
   quarantineRename(
     target: string,

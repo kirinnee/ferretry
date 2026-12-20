@@ -21,8 +21,9 @@ import type { ManagedWorktree } from '../../../../daemon/lib/worktrees/types.ts'
 
 afterAll(cleanupTempDirectories);
 const identity = (id: string) => ({ id, title: id, api: 5 as const, version: '5.0.0', core: false, kinds: [] });
-test('an owner ended eight days ago leaves through the real archive pass; its managed folder trashes without reviving it', async () => {
+test.each([false, true])('an archived owner stays archived through trash; real start exclusion %s', async race => {
   const world = await composeWorktreeWorld('archived-trash');
+  let atRename: (() => Promise<void>) | undefined;
   await tempRemote(world.repository.root, 'origin', 'main');
   const realFerrets: typeof ferrets = {
     ...ferrets,
@@ -35,10 +36,19 @@ test('an owner ended eight days ago leaves through the real archive pass; its ma
           spawn: world.spawn,
           roots: {
             ...ctx.kernel.roots,
-            root: (name, scope) =>
-              ['work', 'worktrees', 'imports'].includes(name)
+            root: (name, scope) => {
+              const root = ['work', 'worktrees', 'imports'].includes(name)
                 ? world.roots.root(name, scope)
-                : ctx.kernel.roots.root(name, scope),
+                : ctx.kernel.roots.root(name, scope);
+              if (name !== 'worktrees') return root;
+              return {
+                ...root,
+                quarantineRename: async (...args: Parameters<NonNullable<typeof root.quarantineRename>>) => {
+                  await atRename?.();
+                  await root.quarantineRename!(...args);
+                },
+              };
+            },
           },
         },
       }),
@@ -103,6 +113,12 @@ test('an owner ended eight days ago leaves through the real archive pass; its ma
     const tidy = host.provided(FerretsPort, 'tidy');
     const reviewed = await tidy.checkWorktreeTrash!(row.path);
     expect(reviewed.reviewedIdentity).toBeDefined();
+    if (race)
+      atRename = async () => {
+        const started = await port.start({ folder: row.path, by: 'owner' }, PERSON_ORIGIN);
+        expect(started.ok).toBe(false);
+        if (!started.ok) expect(started.error.reason).toMatch(/mov|relocat/i);
+      };
     await tidy.trashWorktree!({
       path: row.path,
       expectedHead: reviewed.head!,

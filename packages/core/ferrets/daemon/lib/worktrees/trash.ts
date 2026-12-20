@@ -24,6 +24,7 @@ interface TrashNeeds {
   readonly operations: ManagedWorktreeOperations;
   readonly sessions: { sessions(owners?: readonly string[]): Promise<readonly WorktreeSessionFact[] | undefined> };
   readonly kept?: (path: string, reason: string) => void;
+  readonly withFerretMove?: <T>(path: string, move: () => Promise<T>) => Promise<T>;
   readonly terminals: WorktreeTerminalEvidence;
   readonly clock: WorktreeClock;
   readonly disk: TrashDisk;
@@ -129,18 +130,18 @@ export class WorktreeTrash {
         await this.settle(moving);
         return view(await this.row(entry.path));
       };
-      return this.needs.terminals.withRemoval === undefined
-        ? await held()
-        : await this.needs.terminals.withRemoval(entry.path, held);
+      const guarded = async () =>
+        this.needs.terminals.withRemoval === undefined
+          ? await held()
+          : await this.needs.terminals.withRemoval(entry.path, held);
+      return this.needs.withFerretMove === undefined
+        ? await guarded()
+        : await this.needs.withFerretMove(entry.path, guarded);
     });
   }
 
   list(): Promise<readonly TrashedWorktree[]> {
     return this.needs.exclusive(async () => {
-      for (const entry of (await this.needs.registry.read()).worktrees.filter(row => row.trash)) {
-        // Failed settlement preserves the row and its files, with its phase visible to the person.
-        await this.settle(entry).catch(() => undefined);
-      }
       return (await this.needs.registry.read()).worktrees.filter(row => row.trash).map(view);
     });
   }
@@ -149,10 +150,24 @@ export class WorktreeTrash {
     return this.needs.exclusive(async () => {
       let entry = await this.row(path);
       if (!entry.trash || entry.trash.phase === 'purging') return refuse('this checkout is not restorable');
+      const at = await this.needs.disk.location(entry, async () => await this.check(entry));
+      if (entry.trash.phase !== 'restoring' && at !== 'held')
+        return refuse('the original name is not free; trash kept');
       await this.save(entry, { ...entry.trash, phase: 'restoring' });
       entry = await this.row(path);
-      await this.needs.disk.restore(entry, async () => await this.check(entry));
-      await this.save(entry, undefined);
+      try {
+        await this.needs.disk.restore(entry, async () => await this.check(entry));
+        await this.save(entry, undefined);
+      } catch (error) {
+        const at = await this.needs.disk
+          .location(entry, async () => await this.check(entry))
+          .catch(refusal => {
+            if (refusal instanceof WorktreeError && refusal.code === 'destination_exists') return 'held';
+            return undefined;
+          });
+        if (at === 'held') await this.save(entry, { ...entry.trash!, phase: 'held' });
+        throw error;
+      }
     });
   }
 

@@ -56,6 +56,13 @@ const REMOVED: RemovedWorktree = {
 
 /** A subsystem that answers with fixtures and records what the routes asked of it. */
 class FakeWorktrees implements WorktreeSubsystem {
+  async listTrashed() {
+    if (this.failure) throw this.failure;
+    return [];
+  }
+  async restoreWorktree(_path: string): Promise<void> {
+    if (this.failure) throw this.failure;
+  }
   readonly moves: MoveProjectWorktreeRequest[] = [];
   readonly nestedProjectListings: string[] = [];
   async moveProject(request: MoveProjectWorktreeRequest): Promise<{ from: string; to: string }> {
@@ -132,7 +139,7 @@ const thrownBy = async (work: Promise<unknown>): Promise<unknown> =>
   );
 
 describe('the managed-worktree mount', () => {
-  it('should list retained trash, or an empty list when the host has no retained-trash capability', async () => {
+  it('should list retained trash, or an empty list when no checkout is retained', async () => {
     const rows = [
       {
         path: PATH,
@@ -161,14 +168,6 @@ describe('the managed-worktree mount', () => {
     for (const body of [{}, { path: '' }, { path: PATH, force: true }])
       should(await refusalOf(call(worktrees, 'POST /v1/worktrees/restore', { body }))).match({ status: 400 });
     should(restored).eql([PATH]);
-  });
-
-  it('should refuse restore when the host has no retained-trash capability', async () => {
-    should(await thrownBy(call(new FakeWorktrees(), 'POST /v1/worktrees/restore', { body: { path: PATH } }))).match({
-      status: 409,
-      code: 'unavailable',
-      message: 'worktree trash is unavailable',
-    });
   });
 
   it('should preserve the domain refusal from either retained-trash route', async () => {
@@ -543,6 +542,8 @@ describe('the managed-worktree mount', () => {
   it('should let an error that is not this domain answer as the defect it is', async () => {
     // Arrange
     const worktrees: WorktreeSubsystem = {
+      listTrashed: async () => [],
+      restoreWorktree: async () => {},
       moveProject: async () => ({ from: PATH, to: '/managed/project/checkout' }),
       list: async () => {
         throw new Error('the disk fell off');

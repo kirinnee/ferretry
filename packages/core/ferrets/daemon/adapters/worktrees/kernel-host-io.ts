@@ -102,7 +102,7 @@ export function createKernelWorktreeHostIo(input: KernelWorktreeHostInputs): Ker
     restoreQuarantine: async (quarantine, target, expected, beforeRename) => {
       const { root, fenced } = route(quarantine);
       const to = root.resolve(target);
-      if (!to.ok || root.quarantineRestore === undefined) throw new Error('exclusive restore is unavailable');
+      if (!to.ok) throw new Error('restore target is outside the managed root');
       const [device, inode] = expected.split(':').map(BigInt);
       await root.quarantineRestore(fenced, to.value, { device: device!, inode: inode! }, beforeRename);
     },
@@ -134,7 +134,7 @@ export function createKernelWorktreeHostIo(input: KernelWorktreeHostInputs): Ker
     quarantineRename: async (target, quarantine, expected, beforeRename, requireExclusive) => {
       const { root, fenced } = route(target);
       const to = root.resolve(quarantine);
-      if (!to.ok || root.quarantineRename === undefined) throw new Error('identity-bound quarantine is unavailable');
+      if (!to.ok) throw new Error('quarantine is outside the managed root');
       const [device, inode] = expected.split(':').map(BigInt);
       await root.quarantineRename(fenced, to.value, { device: device!, inode: inode! }, beforeRename, requireExclusive);
     },
