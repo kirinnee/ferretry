@@ -1,9 +1,11 @@
 import { homedir, userInfo } from 'node:os';
+import { join } from 'node:path';
 import type { GeneratedHosted } from '../../generated-registry.ts';
 import { homeOf } from '../../settings.ts';
-import { tailsLinkFolder } from '../lib/tails-link.ts';
+import { savedDaemon, tailsLinkFolder } from '../lib/tails-link.ts';
 import { runTailsConsent, type TailsConsentPorts } from '../lib/tails-consent.ts';
 import { consentPlaces, consentStore, hostLogins } from './consent-files.ts';
+import { nodeFiles } from './tails-link-real.ts';
 
 /** The real disk and user `fyd tails allow` runs on. `args` are the words after `tails`. */
 export function realTailsConsentPorts(args: readonly string[], registry: GeneratedHosted): TailsConsentPorts {
@@ -11,6 +13,8 @@ export function realTailsConsentPorts(args: readonly string[], registry: Generat
   return {
     args,
     user: userInfo().username,
+    daemon: async () =>
+      savedDaemon(await nodeFiles.read(join(tailsLinkFolder(home), 'link.json')).catch(() => undefined)),
     store: consentStore(tailsLinkFolder(home)),
     places: consentPlaces(homedir(), home, process.env),
     logins: hostLogins(registry.tailHalves, homedir()),

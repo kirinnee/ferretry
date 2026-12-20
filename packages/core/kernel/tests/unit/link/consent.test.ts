@@ -3,6 +3,7 @@ import { type ConsentPlaces, type ConsentStore, hostOffer } from '../../../host/
 import { runTailsConsent, type TailsConsentPorts } from '../../../host/link/lib/tails-consent.ts';
 
 const FORBIDDEN = ['/home/box/.ferretry', '/home/box/.claude'];
+const DAEMON = 'daemon-one';
 
 /** A disk of folders: each path resolves to itself unless a link says otherwise. */
 function box(folders: readonly string[] = ['/home/box/work', '/home/box/Other', '/srv/work']) {
@@ -11,6 +12,7 @@ function box(folders: readonly string[] = ['/home/box/work', '/home/box/Other', 
   let text: string | undefined;
   let unsafe: string | undefined;
   const said: string[] = [];
+  let daemon: string | undefined = DAEMON;
   const store: ConsentStore = {
     read: async () => {
       if (unsafe !== undefined) throw new Error(unsafe);
@@ -20,7 +22,7 @@ function box(folders: readonly string[] = ['/home/box/work', '/home/box/Other', 
       text = next;
     },
   };
-  const places: ConsentPlaces = {
+  const places: ConsentPlaces & { readonly forbidden: string[] } = {
     realFolder: async path => {
       const real = links.get(path) ?? path;
       return there.has(real) ? real : undefined;
@@ -30,6 +32,7 @@ function box(folders: readonly string[] = ['/home/box/work', '/home/box/Other', 
   const ports = (...args: string[]): TailsConsentPorts => ({
     args,
     user: 'box',
+    daemon: async () => daemon,
     store,
     places,
     logins: async () => [{ harness: 'claude-code', name: 'host', signedIn: true }],
@@ -54,10 +57,14 @@ function box(folders: readonly string[] = ['/home/box/work', '/home/box/Other', 
     distrust: (why: string) => {
       unsafe = why;
     },
+    pairedWith: (next: string | undefined) => {
+      daemon = next;
+    },
     offer: () =>
       hostOffer(
         store,
         places,
+        daemon ?? '',
         async () => [],
         line => void said.push(line),
       ),
@@ -78,7 +85,7 @@ describe('allowing a folder on a linked machine', () => {
     // Assert
     expect(done.code).toBe(0);
     expect(done.said).toContain('Allowed /home/box/work as "work" for claude-code. Unattended (auto) ferrets: no.');
-    expect(done.said).toContain('run code here as the user "box"');
+    expect(done.said).toContain('This lets daemon daemon-one run code here as the user "box"');
     expect(done.said).toContain('not a sandbox');
     expect(done.said).toContain('separate OS user');
     expect(done.said).toContain('skills, MCP servers, secrets or lessons');
@@ -114,8 +121,29 @@ describe('allowing a folder on a linked machine', () => {
     disk.there.add('/home/box/.claude/projects');
     disk.links.set('/home/box/innocent', '/home/box/.claude/projects');
     expect((await disk.run(...allow('/home/box/innocent'))).said).toContain('can never be allowed');
-    disk.there.add('/');
-    expect((await disk.run(...allow('/', '--name', 'all'))).code).toBe(0);
+  });
+
+  test.each([
+    ['the home', '/home/box'],
+    ['the root', '/'],
+    ['a link to the home', '/srv/home-link'],
+  ])('refuses %s, which contains the key and the sign-ins', async (_what, folder) => {
+    const disk = box();
+    disk.there.add('/').add('/home/box');
+    disk.links.set('/srv/home-link', '/home/box');
+    const done = await disk.run(...allow(folder, '--name', 'all'));
+    expect(done.code).toBe(64);
+    expect(done.said).toContain('contains /home/box/.ferretry');
+    expect(done.said).toContain('allow a folder inside it instead');
+    expect(disk.text()).toBeUndefined();
+  });
+
+  test('stops offering a folder that has come to contain a forbidden place', async () => {
+    const disk = box();
+    await disk.run(...allow('/srv/work'));
+    disk.places.forbidden.push('/srv/work/.claude');
+    expect((await disk.offer()).folders).toEqual([]);
+    expect((await disk.run('allowed')).said).toContain('moved or gone');
   });
 
   test('refuses a harness this host cannot run, a name that reads as anything else, and a name already used', async () => {
@@ -170,6 +198,58 @@ describe('taking a folder back', () => {
   });
 });
 
+describe('the daemon a list is given to', () => {
+  test('a machine with no pairing allows nothing', async () => {
+    const disk = box();
+    disk.pairedWith(undefined);
+    for (const args of [allow('/srv/work'), ['deny', 'work']]) {
+      const done = await disk.run(...args);
+      expect(done.code).toBe(64);
+      expect(done.said).toContain('pair first');
+    }
+    expect((await disk.run('allowed')).said).toContain('This machine is not paired with a daemon.');
+    expect(disk.text()).toBeUndefined();
+  });
+
+  test('paired with another daemon, the list allows nothing and says so; paired with the same one, it is kept', async () => {
+    // Arrange
+    const disk = box();
+    await disk.run(...allow('/srv/work'));
+
+    // Act: another daemon.
+    disk.pairedWith('daemon-two');
+    disk.said.length = 0;
+    const offered = await disk.offer();
+    const offerSaid = disk.said.join();
+    const shown = await disk.run('allowed');
+    const denied = await disk.run('deny', 'work');
+
+    // Assert
+    expect(offered.folders).toEqual([]);
+    expect(offerSaid).toContain('written for another daemon (daemon-one)');
+    expect(shown.said).toContain('Paired with daemon daemon-two.');
+    expect(shown.said).toContain('written for another daemon (daemon-one)');
+    expect(shown.said).toContain('Nothing is allowed');
+    expect(denied.code).toBe(64);
+    expect(denied.said).toContain('another daemon');
+
+    // Back to the first: still there.
+    disk.pairedWith(DAEMON);
+    expect((await disk.offer()).folders.map(folder => folder.name)).toEqual(['work']);
+  });
+
+  test('allowing under the new daemon starts its own list and says the old one is gone', async () => {
+    const disk = box();
+    await disk.run(...allow('/srv/work'));
+    disk.pairedWith('daemon-two');
+    const done = await disk.run(...allow('/home/box/Other'));
+    expect(done.said).toContain('allowed to the daemon paired before (daemon-one) are no longer kept');
+    expect((await disk.offer()).folders.map(folder => folder.name)).toEqual(['other']);
+    disk.pairedWith(DAEMON);
+    expect((await disk.offer()).folders).toEqual([]);
+  });
+});
+
 describe('showing what is allowed', () => {
   test('lists each folder with its harness and the logins, or says that nothing is', async () => {
     const disk = box();
@@ -186,6 +266,7 @@ describe('showing what is allowed', () => {
     await runTailsConsent({
       args: ['allowed'],
       user: 'box',
+      daemon: async () => DAEMON,
       store: disk.store,
       places: disk.places,
       logins: async () => [{ harness: 'claude-code', name: 'host', signedIn: false }],
@@ -198,10 +279,11 @@ describe('showing what is allowed', () => {
 describe('a list that cannot be trusted allows nothing', () => {
   test.each([
     ['not JSON', '{'],
-    ['another version', '{"version":2,"folders":[]}'],
+    ['another version', '{"version":2,"daemonId":"daemon-one","folders":[]}'],
+    ['no daemon named', '{"version":1,"folders":[]}'],
     [
       'a harness nobody knows',
-      '{"version":1,"folders":[{"name":"a","path":"/srv/work","harness":["sh"],"auto":true}]}',
+      '{"version":1,"daemonId":"daemon-one","folders":[{"name":"a","path":"/srv/work","harness":["sh"],"auto":true}]}',
     ],
   ])('damaged (%s): refused by every command and offered as nothing', async (_why, text) => {
     const disk = box();
@@ -227,6 +309,7 @@ describe('a list that cannot be trusted allows nothing', () => {
         await hostOffer(
           odd,
           disk.places,
+          DAEMON,
           async () => [],
           line => void disk.said.push(line),
         )

@@ -113,18 +113,24 @@ describe('the logins of a linked machine', () => {
 });
 
 describe('`fyd tails allow` on this machine', () => {
-  test('allows a real folder, and the link offers it by name with the logins', async () => {
+  test('allows a real folder once paired, and the link offers it by name with the logins', async () => {
+    await mkdir(join(home, 'state'), { mode: 0o700 });
+    await mkdir(join(home, 'state', 'tails-link'), { mode: 0o700 });
     const write = spyOn(process.stderr, 'write').mockImplementation((() => true) as never);
     try {
+      expect(await runRealTailsConsent(['allow', work, '--harness', 'claude-code'], REGISTRY)).toBe(64);
+      expect(write.mock.calls.join('')).toContain('pair first');
+      await writeFile(join(home, 'state', 'tails-link', 'link.json'), '{"daemonId":"daemon-one"}', { mode: 0o600 });
       expect(await runRealTailsConsent(['allow', work, '--harness', 'claude-code'], REGISTRY)).toBe(0);
       expect(write.mock.calls.join('')).toContain(`fyd tails: Allowed ${work} as "work"`);
       expect(realTailsConsentPorts([], REGISTRY).user.length).toBeGreaterThan(0);
-      expect(await realTailsLinkPorts([], REGISTRY).offer?.()).toEqual({
+      expect((await realTailsLinkPorts([], REGISTRY).offer?.('daemon-two'))?.folders).toEqual([]);
+      expect(await realTailsLinkPorts([], REGISTRY).offer?.('daemon-one')).toEqual({
         folders: [{ name: 'work', harness: ['claude-code'], auto: false }],
         logins: [{ harness: 'claude-code', name: 'host', signedIn: false }],
       });
       await chmod(join(home, 'state', 'tails-link', 'allow.json'), 0o644);
-      expect((await realTailsLinkPorts([], REGISTRY).offer?.())?.folders).toEqual([]);
+      expect((await realTailsLinkPorts([], REGISTRY).offer?.('daemon-one'))?.folders).toEqual([]);
       expect(write.mock.calls.join('')).toContain("not this user's own private file");
     } finally {
       write.mockRestore();

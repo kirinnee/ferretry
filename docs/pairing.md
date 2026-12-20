@@ -699,11 +699,12 @@ what `full` needs: the machine, or a device that holds every capability (with it
 Nothing is allowed on a linked machine until its owner types it **there**:
 
 - `fyd tails allow <folder> --harness claude-code [--auto] [--name <name>]`: a ferret may be started in that folder. `--auto`
-  also allows unattended ferrets. The folder's real path is kept; it is refused inside the Ferretry home or a harness home.
-  Allowing the same folder again replaces what was allowed for it.
+  also allows unattended ferrets. The folder's real path is kept; it is refused inside the Ferretry home or a harness home,
+  **and as a parent of one** (so not `~` and not `/`). Allowing the same folder again replaces what was allowed for it.
 - `fyd tails deny <folder or name>` takes it back; `fyd tails allowed` shows the list and the logins.
 
-The list is `allow.json`, `0600` beside the host key. No bus method writes it, and a file anybody else could have written
+The list is `allow.json`, `0600` beside the host key, and it is given to **one daemon**: `allow` needs a pairing first, and
+after pairing with another daemon the old list allows nothing. No bus method writes it, and a file anybody else could have written
 allows nothing. The daemon can ask what is offered (`tails.offer`): folder **names** and login **names** (with whether they
 look signed in), never a path or a credential.
 

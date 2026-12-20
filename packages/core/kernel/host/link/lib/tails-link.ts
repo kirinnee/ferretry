@@ -74,7 +74,7 @@ export interface TailsLinkPorts {
   /** The build this host runs: the daemon refuses any other (`host-build-mismatch`). */
   readonly build: BuildHash;
   /** What this machine offers a daemon (`fyd tails allow`, and its logins), read fresh at each ask. */
-  readonly offer?: () => Promise<LinkHostOffer>;
+  readonly offer?: (daemonId: string) => Promise<LinkHostOffer>;
   /** Resolves when the operator asks the host to stop; asked for once, when the host is about to run. */
   readonly stopped: () => Promise<void>;
 }
@@ -197,7 +197,8 @@ export async function runTailsLink(ports: TailsLinkPorts): Promise<number> {
     build: ports.build,
     halves: ports.halves,
     environment: { STATE: stateFolder, ROOTS: JSON.stringify(ports.transcriptRoots) },
-    ...(ports.offer === undefined ? {} : { offer: ports.offer }),
+    // Asked for the daemon THIS link is with, whatever a later pairing writes.
+    ...(ports.offer === undefined ? {} : { offer: offerFor(ports.offer, daemonId) }),
     clock: ports.clock,
     say: line => ports.say(`tails link: ${line}`),
     stopped: ports.stopped(),
@@ -233,6 +234,13 @@ export async function runTailsLink(ports: TailsLinkPorts): Promise<number> {
     },
   });
 }
+
+export function savedDaemon(text: string | undefined): string | undefined {
+  return readSaved(text)?.daemonId;
+}
+
+const offerFor = (offer: NonNullable<TailsLinkPorts['offer']>, daemonId: string) => async (): Promise<LinkHostOffer> =>
+  await offer(daemonId);
 
 function readSaved(text: string | undefined): z.infer<typeof Saved> | undefined {
   if (text === undefined) return undefined;

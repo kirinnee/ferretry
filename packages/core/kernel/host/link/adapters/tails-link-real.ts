@@ -61,10 +61,11 @@ export function realTailsLinkPorts(args: readonly string[], registry: GeneratedH
     programs: registry.hostedPrograms,
     halves: registry.tailHalves,
     build: releaseBuild(pkg.version),
-    offer: async () =>
+    offer: async daemonId =>
       await hostOffer(
         consentStore(tailsLinkFolder(home)),
         consentPlaces(homedir(), home, process.env),
+        daemonId,
         hostLogins(registry.tailHalves, homedir()),
         line => void process.stderr.write(`fyd tails: ${line}\n`),
       ),

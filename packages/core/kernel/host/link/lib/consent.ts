@@ -4,7 +4,8 @@
  * writes it, and nothing is allowed until somebody types one. An allowed folder is where an agent starts, not a sandbox: a
  * ferret there runs as this machine's user.
  *
- * Every read fails closed: a file that cannot be trusted or parsed allows nothing and says why.
+ * Every read fails closed: a file that cannot be trusted or parsed allows nothing and says why. The list is given to ONE
+ * daemon, the one this machine was paired with when it was typed: paired with another, it allows nothing.
  */
 import { z } from 'zod';
 import type { LinkHostLogin, LinkHostOffer } from '../../../contract/host-link.ts';
@@ -26,7 +27,18 @@ const Folder = z.strictObject({
 });
 export type AllowedFolder = z.infer<typeof Folder>;
 
-const AllowFile = z.strictObject({ version: z.literal(1), folders: z.array(Folder).max(MAX_FOLDERS) });
+const AllowFile = z.strictObject({
+  version: z.literal(1),
+  /** The daemon these folders were allowed to. */
+  daemonId: z.string().min(1),
+  folders: z.array(Folder).max(MAX_FOLDERS),
+});
+
+const NOT_PAIRED = 'This machine is not paired with a daemon yet: pair first (fyd tails link), then allow folders.';
+
+/** What is said of a list given to another daemon. */
+export const otherDaemon = (given: string): string =>
+  `allow.json was written for another daemon (${given}), so it allows nothing here; allow your folders again.`;
 
 export interface ConsentStore {
   /** The file's text; `undefined` when there is none. Rejects with a sentence when somebody else could have written it. */
@@ -37,7 +49,7 @@ export interface ConsentStore {
 export interface ConsentPlaces {
   /** The real path of a folder, or `undefined` when there is no folder there. */
   readonly realFolder: (path: string) => Promise<string | undefined>;
-  /** Where no folder may be allowed: the Ferretry home (the host key is in it) and every harness home. */
+  /** What no allowed folder may be in or contain: the Ferretry home (the host key is in it) and every harness home. */
   readonly forbidden: readonly string[];
 }
 
@@ -45,15 +57,27 @@ export interface ConsentPlaces {
 const under = (path: string, root: string): boolean =>
   path === root || path.startsWith(root.endsWith('/') ? root : `${root}/`);
 
-/** The forbidden place `path` (already real) lies in, when it lies in one. */
-async function forbiddenBy(places: ConsentPlaces, path: string): Promise<string | undefined> {
-  for (const root of places.forbidden) if (under(path, (await places.realFolder(root)) ?? root)) return root;
+/**
+ * The forbidden place `path` (already real) lies in or holds. Holding one counts too: an agent started in the parent reads
+ * the key and the sign-ins as files of its own project.
+ */
+async function forbiddenBy(
+  places: ConsentPlaces,
+  path: string,
+): Promise<{ readonly root: string; readonly holds: boolean } | undefined> {
+  for (const root of places.forbidden) {
+    const real = (await places.realFolder(root)) ?? root;
+    if (under(path, real)) return { root, holds: false };
+    if (under(real, path)) return { root, holds: true };
+  }
   return undefined;
 }
 
+/** The folders allowed to `daemonId`; `other` names the daemon the list was given to when it is not this one. */
 export async function readAllowed(
   store: ConsentStore,
-): Promise<{ readonly folders: readonly AllowedFolder[] } | { readonly refused: string }> {
+  daemonId: string | undefined,
+): Promise<{ readonly folders: readonly AllowedFolder[]; readonly other?: string } | { readonly refused: string }> {
   let text: string | undefined;
   try {
     text = await store.read();
@@ -68,13 +92,15 @@ export async function readAllowed(
     value = undefined;
   }
   const parsed = AllowFile.safeParse(value);
-  return parsed.success
+  if (!parsed.success)
+    return { refused: 'allow.json is damaged, so nothing is allowed; delete it and allow your folders again.' };
+  return parsed.data.daemonId === daemonId
     ? { folders: parsed.data.folders }
-    : { refused: 'allow.json is damaged, so nothing is allowed; delete it and allow your folders again.' };
+    : { folders: [], other: parsed.data.daemonId };
 }
 
-const save = async (store: ConsentStore, folders: readonly AllowedFolder[]): Promise<void> =>
-  await store.write(`${JSON.stringify({ version: 1, folders }, null, 2)}\n`);
+const save = async (store: ConsentStore, daemonId: string, folders: readonly AllowedFolder[]): Promise<void> =>
+  await store.write(`${JSON.stringify({ version: 1, daemonId, folders }, null, 2)}\n`);
 
 /** Whether a start in an allowed folder would still be in the folder that was allowed. */
 export async function stillThere(places: ConsentPlaces, folder: AllowedFolder): Promise<boolean> {
@@ -93,16 +119,22 @@ export interface AllowRequest {
 export async function allowFolder(
   store: ConsentStore,
   places: ConsentPlaces,
+  daemonId: string | undefined,
   asked: AllowRequest,
-): Promise<{ readonly allowed: AllowedFolder } | { readonly refused: string }> {
+): Promise<{ readonly allowed: AllowedFolder; readonly replaced?: string } | { readonly refused: string }> {
+  if (daemonId === undefined) return { refused: NOT_PAIRED };
   const harness = HARNESSES.find(known => known === asked.harness);
   if (harness === undefined) return { refused: `--harness must be one of: ${HARNESSES.join(', ')}.` };
   const path = await places.realFolder(asked.folder);
   if (path === undefined) return { refused: `There is no folder at ${asked.folder}.` };
   const forbidden = await forbiddenBy(places, path);
   if (forbidden !== undefined)
-    return { refused: `${path} is inside ${forbidden}, which holds keys or sign-ins: it can never be allowed.` };
-  const read = await readAllowed(store);
+    return {
+      refused: forbidden.holds
+        ? `${path} contains ${forbidden.root}, which holds keys or sign-ins: allow a folder inside it instead.`
+        : `${path} is inside ${forbidden.root}, which holds keys or sign-ins: it can never be allowed.`,
+    };
+  const read = await readAllowed(store, daemonId);
   if ('refused' in read) return read;
   const before = read.folders.find(folder => folder.path === path);
   const others = read.folders.filter(folder => folder.path !== path);
@@ -116,18 +148,21 @@ export async function allowFolder(
     return { refused: `"${name}" already names ${taken.path}: give this folder another with --name.` };
   if (others.length >= MAX_FOLDERS) return { refused: `No more than ${MAX_FOLDERS} folders can be allowed.` };
   const allowed: AllowedFolder = { name, path, harness: [harness satisfies Harness], auto: asked.auto };
-  await save(store, [...others, allowed]);
-  return { allowed };
+  await save(store, daemonId, [...others, allowed]);
+  return { allowed, ...(read.other === undefined ? {} : { replaced: read.other }) };
 }
 
 /** Takes a folder back, by its name or its path (a folder that has since moved or gone is still named by both). */
 export async function denyFolder(
   store: ConsentStore,
   places: ConsentPlaces,
+  daemonId: string | undefined,
   which: string,
 ): Promise<{ readonly denied: AllowedFolder } | { readonly refused: string }> {
-  const read = await readAllowed(store);
+  if (daemonId === undefined) return { refused: NOT_PAIRED };
+  const read = await readAllowed(store, daemonId);
   if ('refused' in read) return read;
+  if (read.other !== undefined) return { refused: otherDaemon(read.other) };
   const real = await places.realFolder(which);
   const denied =
     read.folders.find(folder => folder.name === which) ??
@@ -135,6 +170,7 @@ export async function denyFolder(
   if (denied === undefined) return { refused: `Nothing is allowed by the name or path ${which}.` };
   await save(
     store,
+    daemonId,
     read.folders.filter(folder => folder !== denied),
   );
   return { denied };
@@ -144,11 +180,13 @@ export async function denyFolder(
 export async function hostOffer(
   store: ConsentStore,
   places: ConsentPlaces,
+  daemonId: string,
   logins: () => Promise<readonly LinkHostLogin[]>,
   say: (line: string) => void,
 ): Promise<LinkHostOffer> {
-  const read = await readAllowed(store);
+  const read = await readAllowed(store, daemonId);
   if ('refused' in read) say(read.refused);
+  else if (read.other !== undefined) say(otherDaemon(read.other));
   const folders = [];
   for (const folder of 'folders' in read ? read.folders : []) {
     if (await stillThere(places, folder))

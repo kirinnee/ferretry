@@ -4,13 +4,23 @@
  */
 import type { LinkHostLogin } from '../../../contract/host-link.ts';
 import { CHILD_EXIT } from '../../hosted/lib/child.ts';
-import { allowFolder, type ConsentPlaces, type ConsentStore, denyFolder, readAllowed, stillThere } from './consent.ts';
+import {
+  allowFolder,
+  type ConsentPlaces,
+  type ConsentStore,
+  denyFolder,
+  otherDaemon,
+  readAllowed,
+  stillThere,
+} from './consent.ts';
 
 export interface TailsConsentPorts {
   /** The words after `fyd tails`. */
   readonly args: readonly string[];
   /** Who a ferret started here would run as. */
   readonly user: string;
+  /** The daemon this machine is paired with, when it is paired: what is allowed is allowed to that one. */
+  readonly daemon: () => Promise<string | undefined>;
   readonly store: ConsentStore;
   readonly places: ConsentPlaces;
   readonly logins: () => Promise<readonly LinkHostLogin[]>;
@@ -54,7 +64,8 @@ async function allow(ports: TailsConsentPorts, args: readonly string[]): Promise
     ports.say(USAGE);
     return CHILD_EXIT.notStarted;
   }
-  const done = await allowFolder(ports.store, ports.places, {
+  const daemonId = await ports.daemon();
+  const done = await allowFolder(ports.store, ports.places, daemonId, {
     folder,
     harness,
     auto: words.auto,
@@ -65,9 +76,11 @@ async function allow(ports: TailsConsentPorts, args: readonly string[]): Promise
     return CHILD_EXIT.notStarted;
   }
   const { name, path, auto } = done.allowed;
+  if (done.replaced !== undefined)
+    ports.say(`The folders allowed to the daemon paired before (${done.replaced}) are no longer kept.`);
   ports.say(`Allowed ${path} as "${name}" for ${harness}. Unattended (auto) ferrets: ${auto ? 'yes' : 'no'}.`);
   ports.say(
-    `This lets the daemon this machine is linked to run code here as the user "${ports.user}". The folder is where an agent starts, not a sandbox: use a separate OS user for the host if that is too much.`,
+    `This lets daemon ${daemonId} run code here as the user "${ports.user}". The folder is where an agent starts, not a sandbox: use a separate OS user for the host if that is too much.`,
   );
   ports.say(
     "A ferret here gets none of the daemon's skills, MCP servers, secrets or lessons, and has no `fy` command yet.",
@@ -85,7 +98,7 @@ async function deny(ports: TailsConsentPorts, args: readonly string[]): Promise<
     ports.say(USAGE);
     return CHILD_EXIT.notStarted;
   }
-  const done = await denyFolder(ports.store, ports.places, which);
+  const done = await denyFolder(ports.store, ports.places, await ports.daemon(), which);
   if ('refused' in done) {
     ports.say(done.refused);
     return CHILD_EXIT.notStarted;
@@ -99,11 +112,14 @@ async function allowed(ports: TailsConsentPorts, args: readonly string[]): Promi
     ports.say(USAGE);
     return CHILD_EXIT.notStarted;
   }
-  const read = await readAllowed(ports.store);
+  const daemonId = await ports.daemon();
+  const read = await readAllowed(ports.store, daemonId);
   if ('refused' in read) {
     ports.say(read.refused);
     return CHILD_EXIT.notStarted;
   }
+  ports.say(daemonId === undefined ? 'This machine is not paired with a daemon.' : `Paired with daemon ${daemonId}.`);
+  if (read.other !== undefined) ports.say(otherDaemon(read.other));
   if (read.folders.length === 0) ports.say('Nothing is allowed on this machine, so the daemon can start nothing here.');
   for (const folder of read.folders) {
     const gone = (await stillThere(ports.places, folder)) ? '' : '  (moved or gone: a start there is refused)';

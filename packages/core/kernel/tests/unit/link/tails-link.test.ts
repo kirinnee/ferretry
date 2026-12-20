@@ -10,6 +10,7 @@ import { createHostLinks, linkedKind } from '../../../host/link/lib/link-bus.ts'
 import {
   readLinkArguments,
   runTailsLink,
+  savedDaemon,
   tailsLinkFolder,
   tailsStateFolder,
   type TailsLinkFiles,
@@ -188,6 +189,13 @@ async function world(
   });
   return { registry, rig, machine, program, said, stop: () => stop(), ports, dials, links, reads };
 }
+
+describe('the daemon a kept link names', () => {
+  test('is read from link.json; none kept, or a damaged one, names none', () => {
+    expect(savedDaemon('{"daemonId":"daemon-one"}')).toBe('daemon-one');
+    for (const text of [undefined, '{', '{"url":"x"}']) expect(savedDaemon(text)).toBeUndefined();
+  });
+});
 
 describe('reading the words after `tails link`', () => {
   test("takes a code and the daemon's address, fingerprint and a name in any order", () => {
@@ -398,7 +406,11 @@ describe('`fyd tails link`', () => {
       },
     };
     const { ports, rig } = await world();
-    const offer = async () => ({ folders: [], logins: [] });
+    const asked: string[] = [];
+    const offer = async (daemonId: string) => {
+      asked.push(daemonId);
+      return { folders: [], logins: [] };
+    };
 
     // Act
     await runTailsLink(
@@ -409,8 +421,10 @@ describe('`fyd tails link`', () => {
       }),
     );
 
-    // Assert
-    expect(offered).toBe(offer);
+    await offered?.();
+
+    // Assert: asked for the daemon this link is with.
+    expect(asked).toEqual([rig.daemonId]);
   });
 
   test('a host that paired before links again from what it kept, with no code', async () => {
