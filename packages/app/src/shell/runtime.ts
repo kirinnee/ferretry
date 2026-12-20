@@ -820,6 +820,8 @@ export class ShellRuntime {
     });
     if (this.#syncPorts !== undefined) {
       const held = this.#held?.for(paired.daemon);
+      // A machine connected again (it was refused, or stopped) gets a new one: the old store would answer every wipe for good.
+      void this.#syncs.get(paired.daemon)?.dispose();
       this.#syncs.set(
         paired.daemon,
         createDeviceSync({

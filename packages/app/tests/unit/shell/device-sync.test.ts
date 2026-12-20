@@ -109,6 +109,42 @@ test('a machine that wants its unlock is waited on, and dials again only once th
   expect(transport.links).toHaveLength(2);
 });
 
+test('twenty replacements leave one wipe listener: a disposed Device Sync stops its link, drops its memory and ends its listener', async () => {
+  const live = new Set<object>();
+  const syncs = [];
+  const transport = new FakeTransport();
+  for (let at = 0; at < 20; at += 1) {
+    const token = {};
+    const sync = createDeviceSync({
+      daemonId: 'd1',
+      ports: {
+        cache: new MemorySyncCache(),
+        timers: new ManualTimers(),
+        wake: new ManualWake(),
+        now: () => 1,
+        random: () => 1,
+      },
+      socket: listeners => transport.socket('/v1/sync', listeners),
+      needsUnlock: () => false,
+      wiped: () => {
+        live.add(token);
+        return () => void live.delete(token);
+      },
+    });
+    syncs.push(sync);
+    sync.acquire();
+    await settle();
+    if (at < 19) await sync.dispose();
+  }
+  expect(live.size).toBe(1);
+  expect(transport.links.slice(0, 19).every(link => link.closed.length === 1)).toBe(true);
+  const old = syncs[0];
+  if (old === undefined) throw new Error('no first sync');
+  const release = old.store.follow('a:1');
+  release();
+  expect(old.store.get('a:1')).toBeUndefined();
+});
+
 test('a wipe of the held store reaches the store; an unpair forgets it; a refusal stops it', async () => {
   const { sync, wipes, transport } = rig();
   sync.acquire();

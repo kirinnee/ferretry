@@ -71,6 +71,8 @@ export interface DeviceSync {
   forget(): Promise<void>;
   /** The machine refused this device: stop the link (the copies were wiped with the held store). */
   stop(): Promise<void>;
+  /** This one is being replaced by a new one for the same machine: stop the link, drop its memory and its wipe listener; the saved copy stays. */
+  dispose(): Promise<void>;
 }
 
 export function createDeviceSync(deps: DeviceSyncDeps): DeviceSync {
@@ -154,6 +156,10 @@ export function createDeviceSync(deps: DeviceSyncDeps): DeviceSync {
     stop: async () => {
       cancelGrace?.();
       await store.stop();
+    },
+    dispose: async () => {
+      cancelGrace?.();
+      await store.dispose();
     },
   };
 }
