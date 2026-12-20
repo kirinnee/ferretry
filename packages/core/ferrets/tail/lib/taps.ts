@@ -54,6 +54,9 @@ export function createTap(deps: TapDeps): Tap {
   let nextFile: string | undefined;
   let again = false;
   let stopped = false;
+  /** A switch is under way: only its own bounded drain reads, and a wake waits for what the switch came to. */
+  let parked = false;
+  let woken = false;
   let fromHere: number | undefined;
   let seen: string | undefined;
   let skipping = false;
@@ -196,6 +199,10 @@ export function createTap(deps: TapDeps): Tap {
     }
   };
   function poke(): void {
+    if (parked) woken = true;
+    else start();
+  }
+  function start(): void {
     if (stopped) return;
     if (running !== undefined) {
       again = true;
@@ -245,11 +252,18 @@ export function createTap(deps: TapDeps): Tap {
             break;
           }
         } else {
-          poke();
+          start();
           await idle();
           if (state === 'idle' || state === 'missing') {
             missing = state === 'missing';
-            complete = state === 'idle' && fixed !== undefined && deps.runtime.position(target, seen) >= fixed.size;
+            // Read to the end means: the file the snapshot saw, to the snapshot's size, and not inside a line still being set aside.
+            complete =
+              state === 'idle' &&
+              fixed !== undefined &&
+              seen === (fixed.sourceId ?? `i:${fixed.identity}`) &&
+              deps.runtime.position(target, seen) >= fixed.size &&
+              !skipping &&
+              !deps.runtime.skipping(target, seen);
             break;
           }
           if (state === 'waiting') return { state: 'refused' };
@@ -273,6 +287,7 @@ export function createTap(deps: TapDeps): Tap {
     if (changing !== undefined) return next === nextFile ? changing : false;
     if (next === file) return true;
     nextFile = next;
+    parked = true;
     changing = (async () => {
       const drained = await drain();
       if (drained.state === 'refused' || stopped) return false;
@@ -299,11 +314,15 @@ export function createTap(deps: TapDeps): Tap {
       skipping = false;
       state = 'idle';
       unwatch = deps.files.watch(file, () => poke());
-      poke();
+      woken = true;
       return true;
     })().finally(() => {
       changing = undefined;
       nextFile = undefined;
+      parked = false;
+      // The new file's first read, or a wake of the old one that waited while a switch was tried and refused.
+      if (woken) start();
+      woken = false;
     });
     return changing;
   };
