@@ -13,3 +13,8 @@ export const TrashedWorktreeSchema = z.strictObject({
 export type TrashedWorktree = z.infer<typeof TrashedWorktreeSchema>;
 export const TrashedWorktreesSchema = z.array(TrashedWorktreeSchema);
 export const RestoreWorktreeRequestSchema = z.strictObject({ path: z.string().min(1) });
+export interface WorktreeTrashCandidate {
+  readonly path: string;
+  readonly owner: string;
+  readonly endedAt: string;
+}

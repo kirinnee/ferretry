@@ -52,7 +52,14 @@ async function fixture() {
   const target = row().path;
   await setupGit(target, 'branch', '--set-upstream-to=origin/main');
   let sessions: readonly WorktreeSessionFact[] | undefined = [
-    { id: 'ended', cwd: target, status: 'stopped', finishedAt: '2026-11-13T00:00:00.000Z' },
+    {
+      id: 'ended',
+      cwd: target,
+      status: 'stopped',
+      finishedAt: '2026-11-01T00:00:00.000Z',
+      mode: 'auto',
+      birth: 'agent',
+    },
   ];
   let processUse: boolean | undefined = false;
   const build = () =>
@@ -149,7 +156,9 @@ test.each(['live', 'shared', 'recent', 'missing', 'unknown'] as const)('keeps a 
     id: 'ended',
     cwd: f.target,
     status: 'stopped',
-    finishedAt: '2026-11-13T00:00:00.000Z',
+    finishedAt: '2026-11-01T00:00:00.000Z',
+    mode: 'auto',
+    birth: 'agent',
   };
   const reviewed = await f.request();
   f.setSessions(
@@ -158,7 +167,7 @@ test.each(['live', 'shared', 'recent', 'missing', 'unknown'] as const)('keeps a 
       : kind === 'missing'
         ? []
         : kind === 'shared'
-          ? [owner, { ...owner, id: 'second' }]
+          ? [owner, { ...owner, id: 'second', status: 'running' }]
           : [
               {
                 ...owner,
@@ -171,12 +180,16 @@ test.each(['live', 'shared', 'recent', 'missing', 'unknown'] as const)('keeps a 
   expect(f.row().trash).toBeUndefined();
 });
 
-test('stashed work prevents automatic trash, ordinary removal behavior is unchanged', async () => {
+test('a repository stash survives both retaining and purging a clean checkout', async () => {
   const f = await fixture();
   await Bun.write(path.join(f.target, 'README.md'), 'private change');
   await setupGit(f.target, 'stash', 'push', '-qm', 'keep me');
-  expect((await f.built.service.checkRemoval(f.target, undefined, true, true)).removable).toBe(false);
-  expect((await f.built.service.checkRemoval(f.target, undefined, true)).removable).toBe(true);
+  const stash = await setupGit(f.repository.root, 'rev-parse', 'refs/stash');
+  await f.trash();
+  expect(await setupGit(f.repository.root, 'rev-parse', 'refs/stash')).toBe(stash);
+  f.clock.advance(7 * 24 * 60 * 60_000);
+  await f.built.trash!.purge();
+  expect(await setupGit(f.repository.root, 'rev-parse', 'refs/stash')).toBe(stash);
 });
 
 test('a taken original path refuses restore and purge never traverses a replaced trash link', async () => {
@@ -237,7 +250,7 @@ test('readable process inside retained quarantine defers purge and keeps its jou
   await f.trash();
   f.clock.advance(7 * 24 * 60 * 60_000);
   f.setProcess(true);
-  await expect(f.built.trash!.purge()).rejects.toThrow();
+  await f.built.trash!.purge();
   expect(f.row().trash!.phase).toBe('held');
   expect(await f.io.fileSystem.type(quarantinePath(f.row()))).toBe('directory');
   f.setProcess(false);
@@ -291,7 +304,7 @@ test('a new occupant of the original path holds purge as well as restore', async
   await f.trash();
   f.clock.advance(7 * 24 * 60 * 60_000);
   await mkdir(f.target);
-  await expect(f.built.trash!.purge()).rejects.toThrow();
+  await f.built.trash!.purge();
   expect(await f.io.fileSystem.type(quarantinePath(f.row()))).toBe('directory');
 });
 
@@ -360,7 +373,7 @@ test('purge resumes its authorized deletion after a crash removes the checkout G
     }
     return await remove(...args);
   };
-  await expect(f.built.trash!.purge()).rejects.toThrow('partial checkout deletion');
+  await f.built.trash!.purge();
   expect(f.row().trash!.phase).toBe('purging');
   expect(await f.io.fileSystem.type(path.join(held, '.git'))).toBe('missing');
   expect(await f.io.fileSystem.type(held)).toBe('directory');
@@ -383,7 +396,7 @@ test('purge resumes after checkout deletion and after metadata deletion without 
       }
       return await remove(...args);
     };
-    await expect(f.built.trash!.purge()).rejects.toThrow('purge crash');
+    await f.built.trash!.purge();
     expect(f.row().trash!.identity.checkoutRemoved).toBe(true);
     f.io.fileSystem.removeTree = remove;
     await f.build().trash!.purge();
@@ -401,14 +414,14 @@ test('a reappeared quarantine after metadata deletion is preserved instead of tr
     if (args[0] === f.row().gitDir) throw new Error('metadata removed before final save');
     return result;
   };
-  await expect(f.built.trash!.purge()).rejects.toThrow();
+  await f.built.trash!.purge();
   f.io.fileSystem.removeTree = remove;
   await mkdir(quarantinePath(f.row()));
   await Bun.write(path.join(quarantinePath(f.row()), 'new-owner'), 'keep');
   expect(f.row().trash!.phase).toBe('purging');
   expect(f.row().trash!.identity.metadataCleanupStarted).toBe(true);
   expect(await f.io.fileSystem.type(quarantinePath(f.row()))).toBe('directory');
-  await expect(f.build().trash!.purge()).rejects.toThrow();
+  await f.build().trash!.purge();
   expect(await readFile(path.join(quarantinePath(f.row()), 'new-owner'), 'utf8')).toBe('keep');
 });
 
@@ -436,7 +449,7 @@ test.each(['file', 'commit', 'branch'] as const)('new %s work inside retained tr
     await setupGit(trash, 'commit', '-qm', 'work after quarantine');
   } else await setupGit(trash, 'checkout', '-qb', 'work-after-quarantine');
   f.clock.advance(7 * 24 * 60 * 60_000);
-  await expect(f.built.trash!.purge()).rejects.toThrow();
+  await f.built.trash!.purge();
   expect(await f.io.fileSystem.type(trash)).toBe('directory');
   expect(f.row().removedAt).toBeUndefined();
 });
@@ -458,7 +471,7 @@ test('purge refuses a newly pinned directory with a different identity', async (
       },
     };
   };
-  await expect(f.built.trash!.purge()).rejects.toThrow('identity changed');
+  await f.built.trash!.purge();
   expect(closed).toBe(1);
   expect(await f.io.fileSystem.type(quarantinePath(f.row()))).toBe('directory');
 });

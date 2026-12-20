@@ -51,6 +51,8 @@ export interface WorktreeHostIo {
 
 /** What the worktrees module is built from. */
 export interface WorktreesNeeds {
+  readonly trashSessions?: (owners: readonly string[]) => Promise<readonly WorktreeSessionFact[] | undefined>;
+  readonly trashKept?: (path: string, reason: string) => void;
   readonly processInUse?: (folder: string) => Promise<boolean | undefined>;
   readonly stateHomeHolding?: (folder: string) => Promise<string | undefined>;
   readonly state: StatePort;
@@ -173,7 +175,13 @@ export function buildWorktrees(needs: WorktreesNeeds): BuiltWorktrees {
           operations,
           clock,
           managedRoot: io.managedRoot,
-          sessions: { sessions: async () => await needs.sessions().catch(() => undefined) },
+          sessions: {
+            sessions: async owners =>
+              await (needs.trashSessions === undefined ? needs.sessions() : needs.trashSessions(owners ?? [])).catch(
+                () => undefined,
+              ),
+          },
+          kept: needs.trashKept,
           terminals: {
             roots: async () => await needs.terminalRoots().catch(() => undefined),
             ...(needs.withTerminalRemoval === undefined ? {} : { withRemoval: needs.withTerminalRemoval }),

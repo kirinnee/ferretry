@@ -95,6 +95,9 @@ const SESSION_TERMINAL_STATUS = {
 
 /** One session, reduced to the two things a worktree decision may consider. */
 export interface WorktreeSessionFact {
+  readonly mode?: 'auto' | 'interactive';
+  readonly birth?: 'person' | 'agent' | 'daemon';
+  readonly machine?: string;
   readonly id: string;
   readonly cwd: string;
   readonly status: SessionStatus;

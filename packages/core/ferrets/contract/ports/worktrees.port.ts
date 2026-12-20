@@ -4,10 +4,12 @@ import type {
   RemovedWorktree,
   WorktreeRemovalDecision,
 } from '../worktrees.ts';
-import type { TrashWorktreeRequest, TrashedWorktree } from '../worktree-trash.ts';
+import type { TrashWorktreeRequest, TrashedWorktree, WorktreeTrashCandidate } from '../worktree-trash.ts';
 
 /** Worktree lifecycle through the same service as the HTTP routes; grants belong to the caller. */
 export interface WorktreesApi {
+  /** Managed folders with a proven old ended owner, live or archived; this read never revives a ferret. */
+  worktreeTrashCandidates?(): Promise<readonly WorktreeTrashCandidate[]>;
   checkWorktreeTrash?(path: string): Promise<WorktreeRemovalDecision>;
   /** Automatic path only: retains every file for seven days, preserving Git's registration and branch. */
   trashWorktree?(request: TrashWorktreeRequest): Promise<TrashedWorktree>;

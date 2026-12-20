@@ -2,9 +2,11 @@ import type { TrashWorktreeRequest, TrashedWorktree } from '../../../contract/wo
 import type { ManagedWorktreeRegistry } from './registry.ts';
 import type { WorktreeClock } from './ports.ts';
 import type { ManagedWorktree, WorktreeRemovalIdentity } from './types.ts';
-import type { ManagedWorktreeOperations, WorktreeSessionEvidence, WorktreeTerminalEvidence } from './service.ts';
+import type { ManagedWorktreeOperations, WorktreeTerminalEvidence } from './service.ts';
 import { managedWorktreeRemovalContext } from './service.ts';
 import { isWithinDirectory } from './policy.ts';
+import { trashOwner } from './trash-owners.ts';
+import type { WorktreeSessionFact } from './service.ts';
 import { WorktreeError } from './errors.ts';
 import { WORKTREE_TRASH_KEEP_MS } from './trash-policy.ts';
 
@@ -20,7 +22,8 @@ interface TrashDisk {
 interface TrashNeeds {
   readonly registry: ManagedWorktreeRegistry;
   readonly operations: ManagedWorktreeOperations;
-  readonly sessions: WorktreeSessionEvidence;
+  readonly sessions: { sessions(owners?: readonly string[]): Promise<readonly WorktreeSessionFact[] | undefined> };
+  readonly kept?: (path: string, reason: string) => void;
   readonly terminals: WorktreeTerminalEvidence;
   readonly clock: WorktreeClock;
   readonly disk: TrashDisk;
@@ -42,6 +45,27 @@ const view = (entry: ManagedWorktree): TrashedWorktree => ({
 /** One queue and registry with ordinary removal. Trash never enters removal recovery, and never deletes a branch. */
 export class WorktreeTrash {
   constructor(private readonly needs: TrashNeeds) {}
+
+  candidates(): Promise<readonly import('../../../contract/worktree-trash.ts').WorktreeTrashCandidate[]> {
+    return this.needs.exclusive(async () => {
+      const state = await this.needs.registry.read();
+      const sessions = await this.needs.sessions.sessions(state.worktrees.flatMap(row => row.ownerSessionId ?? []));
+      return state.worktrees.flatMap(entry => {
+        if (
+          entry.removedAt ||
+          entry.trash ||
+          entry.removalStartedAt ||
+          entry.pendingMove ||
+          !isWithinDirectory(this.needs.managedRoot, entry.path) ||
+          entry.path === this.needs.managedRoot ||
+          state.intents.some(row => row.path === entry.path)
+        )
+          return [];
+        const owner = trashOwner(entry, sessions, Date.parse(this.needs.clock.nowIso()));
+        return owner ? [{ path: entry.path, owner: owner.id, endedAt: owner.finishedAt! }] : [];
+      });
+    });
+  }
 
   trash(request: TrashWorktreeRequest): Promise<TrashedWorktree> {
     return this.needs.exclusive(async () => {
@@ -70,21 +94,14 @@ export class WorktreeTrash {
       const held = async () => {
         const refreshEvidence = async () => {
           const [sessions, terminalRoots, inUse] = await Promise.all([
-            this.needs.sessions.sessions(),
+            this.needs.sessions.sessions(entry.ownerSessionId === undefined ? [] : [entry.ownerSessionId]),
             this.needs.terminals.roots(),
             this.needs.processInUse(entry.path),
           ]);
-          const owners = sessions?.filter(session => isWithinDirectory(entry.path, session.cwd));
-          const now = Date.parse(this.needs.clock.nowIso());
-          if (
-            inUse !== false ||
-            owners?.length !== 1 ||
-            owners[0]!.status !== 'stopped' ||
-            !Number.isFinite(now) ||
-            !Number.isFinite(Date.parse(owners[0]!.finishedAt ?? '')) ||
-            now - Date.parse(owners[0]!.finishedAt!) < 24 * 60 * 60_000
-          )
-            return refuse('kept: process use or a single ferret ended for 24 hours could not be proved');
+          if (inUse !== false || !trashOwner(entry, sessions, Date.parse(this.needs.clock.nowIso())))
+            return refuse(
+              'kept: process use, a managed owner ended over seven days ago, and no live or younger occupant could be proved',
+            );
           return {
             ...managedWorktreeRemovalContext({
               managed: entry,
@@ -146,22 +163,29 @@ export class WorktreeTrash {
         const elapsed = now - Date.parse(entry.trash!.trashedAt);
         if (!Number.isFinite(elapsed) || elapsed < WORKTREE_TRASH_KEEP_MS) continue;
         if (entry.trash!.phase !== 'held' && entry.trash!.phase !== 'purging') continue;
-        await this.needs.disk.purge(
-          entry,
-          async () => await this.check(entry),
-          async identity => {
-            await this.save(entry, { ...entry.trash!, phase: 'purging', identity });
-            entry = await this.row(entry.path);
-          },
+        await (async () => {
+          await this.needs.disk.purge(
+            entry,
+            async () => await this.check(entry),
+            async identity => {
+              await this.save(entry, { ...entry.trash!, phase: 'purging', identity });
+              entry = await this.row(entry.path);
+            },
+          );
+          await this.needs.registry.write(state => ({
+            ...state,
+            worktrees: state.worktrees.map(row => {
+              if (row.path !== entry.path) return row;
+              const { trash: _, ...kept } = row;
+              return { ...kept, removedAt: this.needs.clock.nowIso() };
+            }),
+          }));
+        })().catch(error =>
+          this.needs.kept?.(
+            entry.path,
+            error instanceof WorktreeError ? error.message : 'the trash could not be verified',
+          ),
         );
-        await this.needs.registry.write(state => ({
-          ...state,
-          worktrees: state.worktrees.map(row => {
-            if (row.path !== entry.path) return row;
-            const { trash: _, ...kept } = row;
-            return { ...kept, removedAt: this.needs.clock.nowIso() };
-          }),
-        }));
       }
     });
   }
