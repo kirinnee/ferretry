@@ -120,6 +120,11 @@ const walk = async (plugin: 'on' | 'off', width: number): Promise<Walk> => {
     const scene = (window as unknown as { fyScene: { longTasks: number[]; asked: number; count(): number } }).fyScene;
     return { longTasks: [...scene.longTasks], asked: scene.asked, processedRowsAtEnd: scene.count() };
   });
+  const diag = await page.evaluate(
+    () =>
+      `rows=${String(document.querySelectorAll('[data-fy-hypermedia]').length)} runs=${String(document.querySelectorAll('.dh-doc p').length)}`,
+  );
+  console.log(`plugin-text diag ${plugin} ${String(width)}px ${diag} ${seen.slice(0, 3).join(' | ')}`);
   await context.close();
   return {
     longTasks: result.longTasks.slice(before),
