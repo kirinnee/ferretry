@@ -641,6 +641,51 @@ describe('an agent-to-agent send', () => {
     should(world.notices).be.empty();
   });
 
+  it('keeps the one-resend budget after a restart, including a crash after reserving the resend', async () => {
+    const before = new World(agentSend());
+    await before.checkAt(15_000);
+    should(before.only.attempt).equal(2);
+    // The real send service persists this attempt BEFORE any keys, so a crash before or after typing
+    // has the same conservative budget on boot: an uncertain attempt is spent, never a third copy.
+    const boot = new World(before.only);
+    await boot.checkAt(30_000);
+    await boot.checkAt(60_000);
+    should(boot.retyped).be.empty();
+    should(boot.only).match({ fate: 'timed_out', attempt: 2 });
+    should(boot.only.message).equal(before.only.message);
+    should(boot.notices).have.length(1);
+    const reboot = new World(boot.only);
+    await reboot.checkAt(75_000);
+    should(reboot.retyped).be.empty();
+    should(reboot.notices).be.empty();
+  });
+
+  it('never spends its resend while a proof is missing or a held copy could still arrive', async () => {
+    for (const blocked of ['transcript', 'capture', 'dialog', 'composer', 'queue', 'person', 'ended'] as const) {
+      const world = new World(agentSend());
+      if (blocked === 'transcript') world.reading = { readable: false, inputs: [] };
+      if (blocked === 'capture') world.inPane = undefined;
+      if (blocked === 'dialog') world.pane = pane({ blockingPrompt: 'Allow?' });
+      if (blocked === 'composer') world.inPane = 'composer';
+      if (blocked === 'queue')
+        world.evidence(new ClaudeObservedInputObserver(), [claude.enqueue(world.only.message, 1)]);
+      if (blocked === 'person') world.withhold = 'busy';
+      if (blocked === 'ended') world.target = { ...world.target!, status: 'stopped' };
+      await world.checkAt(15_000);
+      should(world.retyped).be.empty();
+      // When it is finally safe and absence CAN be proved, there is only one resend left.
+      if (blocked === 'composer' || blocked === 'queue' || blocked === 'person') {
+        world.inPane = false;
+        world.withhold = undefined;
+        world.reading = { readable: true, inputs: [] };
+        await world.checkAt(75_000);
+        await world.checkAt(90_000);
+        should(world.retyped).eql(['send-1']);
+        should(world.only).match({ fate: 'timed_out', attempt: 2 });
+      }
+    }
+  });
+
   it('tells the sender when its message could be proven neither way', async () => {
     const world = new World(agentSend());
     world.reading = { readable: false, inputs: [] };

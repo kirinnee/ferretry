@@ -43,7 +43,12 @@ describe('the delivery lease: one send, one resend, then back to the sender', ()
     }
   });
 
-  it('never resends a daemon notice, which nothing retries', () => {
+  it('caps legacy or injected schedules at one resend, and never resends a daemon notice', () => {
+    const legacy = {
+      ...defaultSendTrackerSettings,
+      deadlinesMs: { ...defaultSendTrackerSettings.deadlinesMs, agent: [15_000, 15_000, 30_000, 15_000] },
+    };
+    should(attemptsAllowed(record({ senderKind: 'agent' }), legacy)).equal(2);
     should(attemptsAllowed(record({ senderKind: 'daemon' }), defaultSendTrackerSettings)).equal(1);
   });
 
@@ -57,7 +62,35 @@ describe('the delivery lease: one send, one resend, then back to the sender', ()
     should(sendFailureNotice('hadi', record({ fate: 'timed_out' }), 'fy')).match(/sent 1 time\(s\)/);
   });
 
-  it('does not call a message “not read” when the lease ended on something else', () => {
+  it('returns the original words, including a file-backed message, only when proven absent', () => {
+    const message = 'Keep `literal backticks` and $(words)\n\nOwner answered: yes.\n';
+    const returned = sendFailureNotice(
+      'hadi',
+      record({
+        fate: 'timed_out',
+        unaccountedReason: 'not_delivered',
+        message,
+        path: 'turn-file',
+        matchText: 'Read /state/turns/turn-004.md',
+      }),
+      'fy',
+    );
+    should(returned.endsWith(`\n\nReturned message:\n${message}`)).be.true();
+    should(returned).not.match(/Read \/state\/turns/);
+    const combined = sendFailureNotice(
+      'hadi',
+      record({
+        fate: 'timed_out',
+        message,
+        batch: [
+          { from: 'sender-1', queueId: 'q1' },
+          { from: 'sender-2', queueId: 'q2' },
+        ],
+      }),
+      'fy',
+    );
+    should(combined).match(/combined message is kept in the delivery ledger/);
+    should(combined).not.containEql(message);
     // The ferret ended, or nothing could be proven: that is not the recipient ignoring it.
     should(sendFailureNotice('hadi', record({ fate: 'timed_out', unaccountedReason: 'ferret_ended' }), 'fy')).not.match(
       /not read by/,
