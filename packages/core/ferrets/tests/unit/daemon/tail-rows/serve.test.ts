@@ -112,7 +112,11 @@ describe('the serving end, with a fake database', () => {
   test('a path that cannot be looked at (gone between the proof and the open) is unreadable', () => {
     const r = rig();
     r.identities.delete('f');
-    expect(r.server.handle({ ...r.version(1), identity: 'proved' })).toEqual({ id: 1, ok: false, error: 'unreadable' });
+    expect(r.server.handle({ id: 1, key: 'k', op: 'version', file: 'f', identity: 'proved' })).toEqual({
+      id: 1,
+      ok: false,
+      error: 'unreadable',
+    });
   });
 
   test('a busy database on open is busy and an unreadable one is unreadable, and the next request opens again', () => {

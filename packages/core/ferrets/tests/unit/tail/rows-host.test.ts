@@ -53,7 +53,7 @@ function sources() {
       poll: async request => {
         mine.session.push(request.session);
         const rows = mine.rows.splice(0).map(id => ({ table: 'message' as const, columns: { id } }));
-        return ok({ ok: true as const, rows, truncated: false, scan: {} });
+        return ok({ ok: true as const, rows, truncated: false, scan: {}, identity: 'obj' });
       },
       close: async () => {
         mine.closed += 1;

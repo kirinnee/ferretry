@@ -10,8 +10,12 @@
  *     the first read, and as a safety every {@link SAFETY_MS}.
  *   - One pass at a time, and at most one more waiting: a burst of pokes is one more read, never a queue.
  *   - A read that ends truncated (the poll's row cap) goes on at once from what was delivered.
- *   - A DATABASE THAT WAS REPLACED, or a `follow` to another session, starts the translator's cursor afresh (an empty cursor): the
- *     old position says nothing about the new rows, and the log keeps the first content of every id.
+ *   - WHERE THE READ GOES ON FROM is the tap's own saved state (`rows-state.ts`), apart from the translator's cursor: an exact
+ *     `(time, key…)` position per table, the object (device and inode) and the session it was taken on, and an incident number.
+ *     A database that is another object now, or another session than the saved one, is ONE gap row (`source-rotated`) that clears the
+ *     cursor and the position together, and the new source is read from its first row. A `follow` to another session is the same
+ *     start without a row when the old one was drained whole; when it was not, a gap row is committed first, or the old source is kept.
+ *   - A tap that is stopped is not settled until its source has let go of the file.
  *   - Every failure is a STATE, never a throw: `missing` (no file yet), `waiting` (busy, timed out, or the reader is down: it
  *     tries again), `stuck` (the translator refused, or the file cannot be read as the schema says).
  */

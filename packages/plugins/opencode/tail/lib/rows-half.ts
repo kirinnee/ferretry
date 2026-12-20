@@ -83,6 +83,6 @@ function rowOf(row: RawRow): OpenCodeRow | undefined {
 /** OpenCode's rows half: the descriptor, where to read from (the translator's own cursor), and the rows as the translator takes them. */
 export const opencodeRowsHalf: RowsHalf = {
   descriptor: OPENCODE_ROWS,
-  plan: readPlan,
+  plan: cursor => ({ openMessages: readPlan(cursor).openMessages }),
   events: rows => rows.flatMap(row => rowOf(row) ?? []),
 };

@@ -140,8 +140,11 @@ describe('the rows client', () => {
     await posted();
     const second = r.started[0]?.posted[1];
     expect(second).toMatchObject({ op: 'poll', descriptor, request, identity: 'obj:/db' });
-    r.started[0]?.reply(answer(second?.id ?? 0, { ok: true, rows: [], truncated: false }));
-    expect(await polled).toEqual({ ok: true, value: { ok: true, rows: [], truncated: false, identity: 'obj:/db' } });
+    r.started[0]?.reply(answer(second?.id ?? 0, { ok: true, rows: [], truncated: false, scan: {} }));
+    expect(await polled).toEqual({
+      ok: true,
+      value: { ok: true, rows: [], truncated: false, scan: {}, identity: 'obj:/db' },
+    });
     expect(r.started).toHaveLength(1);
   });
 

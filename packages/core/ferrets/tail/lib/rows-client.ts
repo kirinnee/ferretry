@@ -5,7 +5,9 @@
  *   - THE PATH IS PROVED HERE, on the main thread, by the Tail host's own file reader (the kernel's descriptor walk: inside a harness
  *     home, no link at any level), before every request. It answers which object the name means (\`identity\`), which the worker only
  *     compares to know the file was replaced. What stays open is a gap between that proof and SQLite's open by path (declared in the PR).
- *   - Every request has a deadline ({@link ROWS_DEADLINE_MS}): a miss answers \`timeout\` and the tap tries again at its next look.
+ *   - Every request has a deadline ({@link ROWS_DEADLINE_MS}) that starts BEFORE the fence walk: a miss answers \`timeout\` and the tap tries
+ *     again at its next look. A walk that never answers (a FIFO planted at the path, a stuck mount) is such a miss and only leaves that ferret
+ *     out; nothing is running on the thread for it. A request posted again to a fresh thread proves its path again first.
  *     A statement already inside SQLite cannot be interrupted, and the thread answers IN ORDER, so the OLDEST unanswered request that
  *     misses its deadline is the one that hangs the thread: that ferret is LEFT OUT for {@link HOLD_FIRST_MS}, doubling each time it
  *     happens again up to {@link HOLD_MAX_MS} (one reply forgives it), the thread is ended, and the requests of the others that were
@@ -13,7 +15,7 @@
  *     second. A request that misses while an older one is still waiting is only late: nobody is blamed.
  *   - A thread that exits (a crash included) answers everything it held \`timeout\` (the outcome is unknown) and the next request starts
  *     another. The tap's one-second look is the backoff.
- *   - At most {@link MAX_IN_FLIGHT} requests wait at once; one more answers \`busy\` at once.
+ *   - At most {@link MAX_IN_FLIGHT} requests wait at once; one more answers \`busy\` at once. A close has room of its own and no leave.
  *   - The thread starts with the FIRST request and ends with {@link RowsClient.stop}: a machine with no OpenCode ferret never starts one.
  *   - Each \`source\` has a key of its own, so closing one ferret's source lets go of its file and no other.
  */

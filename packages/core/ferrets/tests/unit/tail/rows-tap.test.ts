@@ -465,8 +465,8 @@ describe('what goes wrong is a state, then it recovers', () => {
   test('a poll that fails after the version answered is the same state', async () => {
     const r = rig();
     const original = r.first().made.poll;
-    r.first().made.poll = async request => {
-      await original(request);
+    r.first().made.poll = async (request, expect) => {
+      await original(request, expect);
       return err('busy');
     };
     r.tap.poke();
@@ -495,12 +495,12 @@ describe('what goes wrong is a state, then it recovers', () => {
     const r = rig();
     const original = r.first().made.poll;
     let replaced = true;
-    r.first().made.poll = async request => {
+    r.first().made.poll = async (request, expect) => {
       if (replaced) {
         replaced = false;
         return err('replaced');
       }
-      return original(request);
+      return original(request, expect);
     };
     r.tap.poke();
     await r.tap.settled();
@@ -572,8 +572,8 @@ describe('a database that cannot be read is said in the log, once per incident',
   test('a poll that is unreadable after the version answered, and a drain that meets it, say it too', async () => {
     const r = rig();
     const original = r.first().made.poll;
-    r.first().made.poll = async request => {
-      await original(request);
+    r.first().made.poll = async (request, expect) => {
+      await original(request, expect);
       return err('unreadable');
     };
     expect(await r.tap.drain()).toBe(false);

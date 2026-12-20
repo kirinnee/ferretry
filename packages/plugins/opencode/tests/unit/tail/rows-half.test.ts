@@ -17,11 +17,10 @@ describe('what OpenCode lets the Tail host read', () => {
     ]);
   });
 
-  test('the plan is the translator’s own cursor: from the start with none, from its mark and open messages with one', () => {
-    expect(opencodeRowsHalf.plan(undefined)).toEqual({ mark: 0, openMessages: [] });
-    expect(opencodeRowsHalf.plan('')).toEqual({ mark: 0, openMessages: [] });
+  test('the plan is the translator’s own cursor: no open message with none, its open messages with one', () => {
+    expect(opencodeRowsHalf.plan(undefined)).toEqual({ openMessages: [] });
+    expect(opencodeRowsHalf.plan('')).toEqual({ openMessages: [] });
     expect(opencodeRowsHalf.plan(encodeCursor({ ...EMPTY_CURSOR, mark: 40, open: ['msg_1'] }))).toEqual({
-      mark: 40,
       openMessages: ['msg_1'],
     });
   });
