@@ -36,7 +36,7 @@ import {
   testSentence,
 } from '../../../contract/index.ts';
 
-export type Tool = HarnessScan['harness'];
+type Tool = HarnessScan['harness'];
 
 /** The plugin client, as much of it as this page calls. */
 export type McpCall = (route: string, init?: { params?: Record<string, string>; body?: unknown }) => Promise<unknown>;

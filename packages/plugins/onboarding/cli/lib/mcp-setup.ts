@@ -5,7 +5,6 @@
  */
 import {
   checkIdOfItem,
-  type McpAdoptCandidate,
   McpAdoptedSchema,
   type McpAdoptLayer,
   type McpAdoptList,

@@ -91,6 +91,9 @@ const shot = async (tab: Page, variant: Variant, name: string): Promise<void> =>
     await tab.screenshot({ path: join(shotsDir, `${variant.name}-${name}.jpg`), quality: 72, scale: 'css' });
 };
 
+/** Waits for the footer's main button to read `words`. */
+const says = (tab: Page, words: string): Promise<void> => tab.locator('[data-step-next]', { hasText: words }).waitFor();
+
 const sideways = (tab: Page) =>
   tab.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
 const tall = async (tab: Page, selector: string): Promise<number> =>
@@ -102,7 +105,7 @@ for (const variant of VARIANTS)
       const { tab, problems, close } = await open(variant);
       try {
         expect(await tab.locator('[data-testid="mcp-step"] input[type="checkbox"]:checked').count()).toBe(0);
-        expect(await tab.locator('[data-step-next]').innerText()).toContain('Next');
+        await says(tab, 'Next');
         expect(await tall(tab, '[data-testid="mcp-step"] [data-choice]')).toBeGreaterThanOrEqual(44);
         expect(await sideways(tab)).toBeLessThanOrEqual(0);
         await shot(tab, variant, '1-list');
@@ -111,14 +114,14 @@ for (const variant of VARIANTS)
         await tab.locator('[data-choice]', { hasText: 'docs' }).click();
         await tab.getByRole('radio', { name: 'Some profiles' }).first().click();
         expect(await tab.locator('[data-testid="mcp-step"]').innerText()).toContain('--log-level warn');
-        expect(await tab.locator('[data-step-next]').innerText()).toContain('Pick a profile');
+        await says(tab, 'Pick a profile');
         expect(await sideways(tab)).toBeLessThanOrEqual(0);
         await shot(tab, variant, '2-picked');
         await tab.locator('.fy-mcp-profiles').scrollIntoViewIfNeeded();
         await shot(tab, variant, '2b-who');
 
         await tab.locator('.fy-mcp-profile', { hasText: 'work' }).click();
-        expect(await tab.locator('[data-step-next]').innerText()).toContain('Add 2 servers');
+        await says(tab, 'Add 2 servers');
         expect(await tall(tab, '[data-step-next]')).toBeGreaterThanOrEqual(44);
         await tab.locator('[data-step-next]').click();
         await tab.waitForSelector('[data-outcome="check"]');
