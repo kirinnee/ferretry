@@ -1,9 +1,8 @@
 import type { ConfigCollectionDef, FerretId } from '@ferretry/kernel/contract';
-import { byRecordedHarnessKey, isRecordedHarnessKey, recordedFamilyOfKey } from '@ferretry/core-ferrets/contract';
+import { isRecordedHarnessKey } from '@ferretry/core-ferrets/contract';
 import { implementDaemon } from '@ferretry/kernel/manifest';
 import { maskedText } from './masked-text.ts';
 import { milliseconds } from '@ferretry/std';
-import type { CatalogMcpProvider, McpComponentRecord } from '@ferretry/plugin-catalogs/contract';
 import { mintedValueOf, type SecretName, type SecretSummary } from '@ferretry/core-vault/contract';
 import { randomBytes } from 'node:crypto';
 import type { RuntimeId } from '@ferretry/plugin-runtimes/contract';
@@ -22,7 +21,6 @@ import {
   type McpItem,
 } from '../contract/index.ts';
 import manifest from '../manifest.ts';
-import { CatalogMcpProjectFile } from './adapters/catalog-project-file.ts';
 import { ConfigMcpServers } from './adapters/config-servers.ts';
 import { RootMcpHarnessDocuments } from './adapters/harness-documents.ts';
 import { FetchMcpOAuthHttp } from './adapters/oauth-http.ts';
@@ -54,7 +52,7 @@ import { combinedMcpOAuthServers, ProjectMcpOAuthServers } from './lib/inventory
 import { PublishedHomeDocuments, type PublishedHomes } from './lib/inventory/home-documents.ts';
 import { parseHarnessDocument } from './lib/inventory/parse-document.ts';
 import { accountsOf, componentsOf, layeredMcp } from './lib/inventory/runtime-wiring.ts';
-import { mcpCatalogRuntime } from './lib/catalog-runtime.ts';
+import { catalogItemsFeature } from './features/catalog-items/index.ts';
 import { McpLaunchParts } from './lib/launch-parts.ts';
 import { McpWrappers } from './lib/wrapper/directory.ts';
 import { MCP_WRAPPER_URL, SpawnWrapperLauncher, wrapperCommand } from './adapters/wrapper-process.ts';
@@ -516,54 +514,7 @@ export default implementDaemon(manifest, {
           };
     }
 
-    // ── what Catalogs asks of the MCP kind (`catalog.items:mcp`) ────────────────────────────────────────────────────
-    // A catalog reads every declaration on the machine with what a conversion needs (v4's `inventory.servers()`), writes a
-    // project's `.mcp.json` through the kernel's `project-files` root, and installs into a runtime through the item
-    // file and the profile layer. The component of a component-scope server is the item as this machine stores it.
-    const componentOf = (name: string): McpComponentRecord | undefined => {
-      const item = items().get(name);
-      return item === undefined
-        ? undefined
-        : { ...item, harness: item.harness === undefined ? undefined : recordedFamilyOfKey(item.harness) };
-    };
-    const catalogItems: CatalogMcpProvider = {
-      kind: 'mcp',
-      sources: async () =>
-        (await inventory.servers()).map(server => {
-          const name = server.declaration?.name ?? '';
-          return {
-            id: server.id,
-            name,
-            scope: server.scope,
-            harness: byRecordedHarnessKey(server.harness, {
-              claude: () => 'claude' as const,
-              codex: () => 'codex' as const,
-            }),
-            source: server.source,
-            declaration: server.declaration,
-            component: server.scope === 'component' ? componentOf(name) : undefined,
-          };
-        }),
-      projectRoots: async () => (await known()).map(folder => folder.root),
-      project: new CatalogMcpProjectFile(
-        async () => (await known()).map(folder => folder.root),
-        root => kernel.roots.root('project-files', { subfolder: root, within: root }),
-      ),
-      runtime: mcpCatalogRuntime({
-        runtimes: () => runtimes.current(),
-        items,
-        // The person's own install: the kernel decides from the ambient call (host, or a governed device holding
-        // fleet.configure); a ferret's credential never reaches the install route.
-        writeItem: async (name, patch, ifMatch) =>
-          await kernel.config.writeAsCaller(
-            MCP_CONFIG,
-            name,
-            { patch },
-            ifMatch === undefined ? undefined : { ifMatch },
-          ),
-        removeItem: async name => await kernel.config.remove(MCP_CONFIG, name),
-      }),
-    };
+    const catalogItems = catalogItemsFeature({ kernel, inventory, items, known, runtimes });
 
     // A running ferret's own renewed token (docs/secrets.md › The one exception): what ITS launch holds now, read back
     // through the Vault's one getter, only for a secret this plugin minted.
