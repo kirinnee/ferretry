@@ -3,47 +3,43 @@ import {
   type ProjectId,
   type ProjectInfo,
   type ProjectRefusal,
-  projectCommonDirectories,
   projectOwningCommon,
   REPO_CLASH_CODE,
 } from '../../../contract/index.ts';
 import type { ProjectFolders } from '../../lib/ports.ts';
+import { isHomeOrAbove } from '../folders/fence.ts';
 
 const plain = (path: string): string => path.replace(/\/+$/u, '') || '/';
 
-/** Whether the project's own folder is the folder or above it: its scan lists whatever Git repository sits there. */
-const encloses = (project: ProjectInfo, folder: string): boolean => {
-  const home = plain(project.path);
-  const inside = plain(folder);
-  return inside === home || inside.startsWith(home === '/' ? '/' : `${home}/`);
+/**
+ * What a project owns for a clash: a project that is the home folder or above lists whatever repository its scan reaches, which
+ * is no ownership, so only its own repository and the ones given to it count. The registry reads the same rule.
+ */
+const owning = (project: ProjectInfo, home: string): ProjectInfo => {
+  if (!isHomeOrAbove(plain(project.path), home)) return project;
+  const { repos: _scan, ...rest } = project;
+  return rest;
 };
-
-/** Whether the Git directory is the project's own repository (its folder is a checkout of it). */
-const ownRepository = (project: ProjectInfo, target: string): boolean =>
-  project.git !== undefined && plain(project.git.commonDirectory) === target;
 
 /**
  * The project, other than `self`, that already owns a Git common directory: its own repository, a clone or work tree its scan
  * recorded (wherever the repository really lives), or a repository from elsewhere. A repository has ONE owner however many
  * checkouts it has, so a second project cannot take another checkout of it. Read from the shared resolver's facts, never
  * re-derived here: the owner is the one `projectOwningCommon` names (its own repository, else the deepest folder), and a project
- * whose own folder encloses `folder` (a home project: its scan lists whatever sits inside it) is no owner unless the repository
- * is its own. Moving or adding a folder inside a home project is not a clash with that project.
+ * that is the home folder or above (`home`) owns what its scan lists only as far as its own repository and the ones given to it.
  */
 export const commonClash = (
   projects: readonly ProjectInfo[],
   self: ProjectId,
   commonDirectory: string,
   folder: string,
+  home: string,
 ): ProjectRefusal | undefined => {
   const target = plain(commonDirectory);
-  const owners = projects.filter(
-    other =>
-      other.id !== self &&
-      projectCommonDirectories(other).has(target) &&
-      (ownRepository(other, target) || !encloses(other, folder)),
+  const owner = projectOwningCommon(
+    projects.filter(other => other.id !== self).map(other => owning(other, home)),
+    target,
   );
-  const owner = projectOwningCommon(owners, target);
   return owner === undefined
     ? undefined
     : {
@@ -60,13 +56,13 @@ export const commonClash = (
 export const folderClash = async (
   projects: readonly ProjectInfo[],
   self: ProjectId,
-  folders: Pick<ProjectFolders, 'canonical' | 'gitCommonDirectory'>,
+  folders: Pick<ProjectFolders, 'canonical' | 'gitCommonDirectory' | 'home'>,
   named: string,
 ): Promise<ProjectRefusal | undefined> => {
   try {
     const root = await folders.canonical(named);
     const common = await folders.gitCommonDirectory(root);
-    return common === undefined ? undefined : commonClash(projects, self, common, root);
+    return common === undefined ? undefined : commonClash(projects, self, common, root, await folders.home());
   } catch {
     return undefined;
   }

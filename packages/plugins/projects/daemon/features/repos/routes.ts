@@ -110,6 +110,23 @@ export const scanJobRoute =
     return jsonResponse(started.value, 202);
   };
 
+/** The tail of each project's publication chain; a project with nothing waiting has no entry. */
+const publishing = new Map<ProjectId, Promise<unknown>>();
+
+/**
+ * Runs `step` after every earlier step for the same project has finished, so two overlapping scans never read the same saved
+ * row and write over each other. A failed step never blocks the next one, and an idle project leaves nothing behind.
+ */
+const oneAtATime = <T>(id: ProjectId, step: () => Promise<T>): Promise<T> => {
+  const run = (publishing.get(id) ?? Promise.resolve()).then(() => step());
+  const tail = run.catch(() => undefined);
+  publishing.set(id, tail);
+  void tail.then(() => {
+    if (publishing.get(id) === tail) publishing.delete(id);
+  });
+  return run;
+};
+
 /** Scans the project folder, keeps what it found on the record and answers it; the gate is the call's one outside-home decision. */
 export const keepScan = async (
   registry: ProjectRegistry,
@@ -160,10 +177,12 @@ export const keepScan = async (
   // A scan that changed the list means the folder changed under what the file index holds (plan §3.5): it is out of date.
   // The registry says so from inside its serial update: a scan that overlapped another is judged against what that one wrote.
   // A scan that did not see everything must not shrink a saved row (a dropped clone would start with the host's identity).
-  const found = result.truncated
-    ? unshrunk((await registry.find(id))?.repos ?? project.repos ?? [], result.repos)
-    : result.repos;
-  const kept = await registry.recordRepos(id, found, !result.truncated, () => listChanged(id));
+  const kept = await oneAtATime(id, async () => {
+    const found = result.truncated
+      ? unshrunk((await registry.find(id))?.repos ?? project.repos ?? [], result.repos)
+      : result.repos;
+    return registry.recordRepos(id, found, !result.truncated, () => listChanged(id));
+  });
   if (!kept.ok) throw new ApiError(404, kept.error.message, 'not-found');
   return {
     repos: [...(kept.value.repos ?? []), ...extraEntries(kept.value)],

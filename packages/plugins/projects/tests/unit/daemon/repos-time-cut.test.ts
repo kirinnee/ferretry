@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { Instant } from '@ferretry/std';
+import type { ProjectId } from '../../../contract/index.ts';
 import type { CallContext } from '@ferretry/kernel/contract';
 import { reposRoute } from '../../../daemon/features/repos/routes.ts';
 import type { FolderBrowser, HeldFolder } from '../../../daemon/features/folders/port.ts';
@@ -94,5 +95,60 @@ describe('the plain repos answer when its walk was cut short', () => {
     const whole = await run(Number.MAX_SAFE_INTEGER);
     expect(whole.got.truncated).toBe(false);
     expect(whole.repos?.[0]).toMatchObject({ path: 'app', checkoutPaths: ['app', 'app-2'] });
+  });
+});
+
+describe('two scans of one project that overlap', () => {
+  const clones = (names: readonly string[]) => ({
+    tree: { [P]: names, ...Object.fromEntries(names.map(name => [`${P}/${name}`, [] as string[]])) },
+    checkouts: Object.fromEntries(names.map(name => [`${P}/${name}`, { origin: ORIGIN }])),
+  });
+
+  test('a complete scan that lands while a cut scan is waiting to publish is not undone by it', async () => {
+    const machine = fakeMachine([P], { [P]: `${P}/.git` });
+    const { registry } = registryOver(machine);
+    const added = await registry.register({ kind: 'existing-folder', path: P });
+    if (!added.ok) throw new Error('setup');
+    const id = added.value.id;
+    await registry.recordRepos(id, [{ path: 'app', checkouts: 2, checkoutPaths: ['app', 'app-2'] }], true);
+
+    // The cut scan reads the saved row, then stalls before it writes.
+    let release: () => void = () => undefined;
+    const held = new Promise<void>(resolve => (release = resolve));
+    let reads = 0;
+    let reached: () => void = () => undefined;
+    const atRead = new Promise<void>(resolve => (reached = resolve));
+    const slow = new Proxy(registry, {
+      get: (target, key) =>
+        key === 'find'
+          ? async (which: ProjectId) => {
+              const row = await target.find(which);
+              if (++reads === 2) {
+                reached();
+                await held;
+              }
+              return row;
+            }
+          : (Reflect.get(target, key).bind?.(target) ?? Reflect.get(target, key)),
+    });
+    const old = clones(['app', 'app-2']);
+    const now = clones(['app', 'app-2', 'app-3']);
+    let looks = 0;
+    const cut = reposRoute(slow, { browser: world(old.tree, old.checkouts) }, undefined, () =>
+      ++looks > 4 ? 30_000 : 0,
+    );
+    const whole = reposRoute(registry, { browser: world(now.tree, now.checkouts) });
+
+    const first = cut(call(id));
+    await atRead;
+    const second = whole(call(id));
+    await new Promise(resolve => setTimeout(resolve, 50));
+    release();
+    await Promise.all([first, second]);
+
+    expect((await registry.find(id))?.repos?.[0]).toMatchObject({
+      path: 'app',
+      checkoutPaths: ['app', 'app-2', 'app-3'],
+    });
   });
 });

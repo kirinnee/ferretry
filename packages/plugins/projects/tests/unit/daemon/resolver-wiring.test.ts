@@ -179,6 +179,7 @@ describe('a project set up before the records held every clone', () => {
       }),
     ).toBe(0);
     const broken = {
+      home: async () => '/home/owner',
       browser: {
         home: async () => {
           throw new Error('disk gone');
@@ -239,16 +240,17 @@ describe('one owner for a repository, whatever its checkouts', () => {
   };
 
   test('a directory a scan recorded for another project clashes, naming that project; the project’s own does not', () => {
-    const clash = commonClash([owner, other], other.id, '/main/zinc/.git/', '/srv/zinc');
+    const clash = commonClash([owner, other], other.id, '/main/zinc/.git/', '/srv/zinc', '/home/owner');
     expect(clash).toMatchObject({ code: 'repo_clash', project: { id: owner.id, name: 'nitroso' } });
     expect(clash?.message).toContain('zinc already belongs to the project nitroso');
-    expect(commonClash([owner], owner.id, '/main/zinc/.git', '/srv/zinc')).toBeUndefined();
-    expect(commonClash([owner], other.id, '/nobody/.git', '/srv/x')).toBeUndefined();
+    expect(commonClash([owner], owner.id, '/main/zinc/.git', '/srv/zinc', '/home/owner')).toBeUndefined();
+    expect(commonClash([owner], other.id, '/nobody/.git', '/srv/x', '/home/owner')).toBeUndefined();
   });
 
   test('a folder is read through the machine, and one that cannot be read or is no repository says nothing', async () => {
     const folders = {
       canonical: async (path: string) => path,
+      home: async () => '/home/owner',
       gitCommonDirectory: async (root: string) => (root === '/srv/zinc' ? '/main/zinc/.git' : undefined),
     };
     expect(await folderClash([owner], other.id, folders, '/srv/zinc')).toMatchObject({ code: 'repo_clash' });
