@@ -3125,6 +3125,13 @@ a ferret goes through the daemon, and **the ferret's own shell never holds a val
   again shortly", naming the tool), a failed build is said in the same style and started again, and a built path that stops
   working (a nix garbage collection) is forgotten so the next run builds it again. The kernel may start that one path only while the run
   lasts (the `tool-programs` spawn resolver); the plugin can otherwise start `nix` and nothing else.
+- **A project may run a later nixpkgs (update and undo).** A tool whose flake is one attribute of nixpkgs can be updated per
+  project: the project's tools file pins a nixpkgs revision and its hash, never an address, and the address is built from the
+  package's own attribute. A pin changes which program is handed the secrets, so one that a person did not make through the daemon
+  (a ferret editing the file) is HELD for the owner. The version before keeps running until the new one has built, and
+  `fy tool undo` goes back to it. A ferret asks (`fy tool need <tool> --update`) on the same ask as below. GAP: a revision is
+  checked only for being 40 hex characters; GitHub serves commits of forks through the parent repository, so an owner who
+  confirms a hand-written pin trusts that revision.
 - **A run lasts at most 240 s** (`MAX_RUN_MS`; 120 s unless the caller asks for more). A run is answered inside one HTTP request,
   and the daemon's loopback listener resets a request idle for 255 s (its Unix socket, 10 s: `fy` does not use it) with the output
   lost, so the cap stays under that limit.
