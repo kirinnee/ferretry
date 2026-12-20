@@ -5,6 +5,7 @@ import { editConfigText, readConfigText } from '@ferretry/std/yaml';
 import type { ConfigFiles } from '../../../app/lib/pack-config.ts';
 import * as realUiModule from '../../../app/ui.ts';
 import { clockAt } from './timers.ts';
+import type { ShellClock } from '../../../app/ui.ts';
 
 /**
  * What the app shell will offer a plugin half (`app/ui.ts`, PENDING.md), as the smallest honest stand-ins: the
@@ -34,7 +35,45 @@ export const mockUi = (doubles: object = uiDoubles): void => {
   });
 };
 
+/** The clock every double reads: a test swaps `impl` for a steered one to run a long press without waiting. */
+export const testClock: { impl: ShellClock } = { impl: clockAt(Date.now()) };
+const sharedClock: ShellClock = {
+  now: () => testClock.impl.now(),
+  after: (ms, run) => testClock.impl.after(ms, run),
+  every: (ms, run) => testClock.impl.every(ms, run),
+};
+/** Every side-panel request the doubles were asked for, newest last. */
+export const sidePanelRequests: { daemon?: string | undefined; ferret: string; panelId: string }[] = [];
+
 export const uiDoubles = {
+  Loading: ({ label }: { label?: string }): ReactNode => <p role="status">{label}</p>,
+  BottomSheet: ({ open, ariaLabel, closeLabel, onClose, children }: Props): ReactNode =>
+    open === true ? (
+      <div aria-label={String(ariaLabel)} role="dialog">
+        <button aria-label={String(closeLabel)} onClick={onClose as () => void} type="button" />
+        {children}
+      </div>
+    ) : null,
+  SegmentedChoice: ({ label, options, value, onChange }: Props): ReactNode => (
+    <fieldset aria-label={String(label)} data-segmented="">
+      {(options as readonly { value: string; label: ReactNode }[]).map(option => (
+        <button
+          aria-pressed={option.value === value}
+          key={option.value}
+          onClick={() => (onChange as (next: string) => void)(option.value)}
+          type="button"
+        >
+          {option.label}
+        </button>
+      ))}
+    </fieldset>
+  ),
+  relativeTime: realUiModule.relativeTime,
+  daemonOfClient: (): string => 'daemon-1',
+  requestSidePanel: (request: { daemon?: string | undefined; ferret: string; panelId: string }): void => {
+    sidePanelRequests.push(request);
+  },
+  shellClock: sharedClock,
   Badge: ({ tone, children, ...rest }: Props): ReactNode => (
     <span data-badge-tone={String(tone ?? 'neutral')} {...rest}>
       {children}
@@ -66,7 +105,7 @@ export const uiDoubles = {
   ToolGroup: (): ReactNode => <pre />,
   useReferenceSurface: () => ({}),
   cn: (...parts: readonly unknown[]): string => parts.filter(part => typeof part === 'string' && part !== '').join(' '),
-  useShellClock: () => clockAt(Date.now()),
+  useShellClock: () => sharedClock,
   useConfigFiles: (): ConfigFiles => ({
     text: {
       read: text => {

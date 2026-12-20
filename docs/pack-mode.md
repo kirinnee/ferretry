@@ -31,6 +31,14 @@ machine's switch and its depth) rather than nothing; a stored value still wins.
 - `GET /v1/ferrets/:ferretId/pack` rows carry `spend` (tokens measured from the ferret's own turns; `costUsd` only
   once Usage has priced the session, else `costWhy`) and `context` (how full the window is: `now` for a live ferret,
   `last` for an ended one; not a peak). Only the first 64 members are measured; the rest say so in `spendWhy`.
+- The table's `self` is the asked ferret itself (depth 0), read like a row but outside `rows` and outside their 64-row bound,
+  so the Pack view can draw the tree's root and total the pack.
+- **The Pack view** (`ferret.side` panel `pack`, `packages/plugins/packs/app/views/pack-panel.tsx`) is an instance tab: it opens
+  from "+" and the ferret menu's "Open Pack", never from a fixed tab. It makes the two reads above for the whole pack, never one per
+  ferret. In a column of 560 px or more it draws a pannable, zoomable tree, a ledger, "Last reported" and "State changes"; in a
+  narrower one an indented list whose rows open the ferret's chat on a tap and its last report (Open chat, Reply) on a long press.
+  A pack of more than 12 members opens with its ended ferrets hidden and says how many; every long list is paged and says how many
+  it holds back. Nothing in it is estimated: a figure the daemon did not measure is a dash whose reason is on screen.
 - `GET /v1/ferrets/:ferretId/pack/events?limit=` (`operator`, default 50, at most 200) is the Pack view's state-changes
   log, newest first, with `total` so the app can say how many a limit left out. It holds names, state words and PR
   numbers, never a ferret's own words. A PR line is dated by the ferret's last state change: the board keeps no PR history.

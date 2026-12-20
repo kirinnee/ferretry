@@ -1,0 +1,241 @@
+import type { AppComponent, PanelProps } from '@ferretry/kernel/manifest';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { PackEvents, PackTable } from '../../contract/index.ts';
+import { LastReported } from '../features/pack-tree/last-reported.tsx';
+import { PackLedger } from '../features/pack-tree/pack-ledger.tsx';
+import { PhoneList } from '../features/pack-tree/phone-list.tsx';
+import { ReportSheet } from '../features/pack-tree/report-sheet.tsx';
+import { type EventsRead, StateLog } from '../features/pack-tree/state-log.tsx';
+import { TreeCanvas } from '../features/pack-tree/tree-canvas.tsx';
+import { useWidth } from '../features/pack-tree/use-width.ts';
+import { type PacksClient, refusalSentence } from '../lib/client.ts';
+import { readPackEvents, readPackTable } from '../lib/pack-api.ts';
+import {
+  CANVAS_NODE_LIMIT,
+  defaultHideEnded,
+  depthsOf,
+  formatCost,
+  MANY_MEMBERS,
+  membersOf,
+  totalsOf,
+  treeOf,
+  visibleMembers,
+} from '../lib/pack-model.ts';
+import { ferretHref } from '../lib/shell-ports.ts';
+import { Button, Loading, SegmentedChoice, useShellClock } from '../ui.ts';
+
+/** How often the pack is read again while the tab is open, in milliseconds. */
+const REFRESH_MS = 10_000;
+/** Below this width the pack is an indented list; at or above it the tree can be drawn. */
+const TREE_MIN_WIDTH = 560;
+/** At or above this width the feed and the log sit beside the tree instead of under it. */
+const WIDE_MIN_WIDTH = 900;
+/** A pack of more than this many drawn members opens as a list; the tree is one tap away. */
+const TREE_DEFAULT_MAX = 30;
+
+type Read =
+  | { readonly kind: 'loading' }
+  | { readonly kind: 'ready'; readonly table: PackTable; readonly stale?: string }
+  | { readonly kind: 'failed'; readonly message: string };
+
+type ViewMode = 'tree' | 'list';
+
+const openChat = (id: string): void => {
+  window.location.assign(ferretHref(id));
+};
+
+/**
+ * THE PACK VIEW (`ferret.side`, id `pack`): one ferret and its sub-ferrets as a tree — node cards on a pannable, zoomable canvas,
+ * a ledger of what each spent, what each last reported and the state changes — or, in a narrow column, the same as an
+ * indented list. It is an instance tab: it opens from "+" and from the ferret's menu, never from a fixed tab.
+ *
+ * It makes two reads for the whole pack (the table and the state-changes log), never one per ferret, and re-reads both every
+ * ten seconds. A pack with many members starts with its ended ferrets hidden and says how many; every long list is paged.
+ */
+export const createPanel = (client: PacksClient): AppComponent<PanelProps> =>
+  function PackPanel({ subject }: PanelProps) {
+    const clock = useShellClock();
+    const root = useRef<HTMLElement>(null);
+    const width = useWidth(root, 1_000);
+    const [read, setRead] = useState<Read>({ kind: 'loading' });
+    const [events, setEvents] = useState<EventsRead>({ kind: 'loading' });
+    const [nowMs, setNowMs] = useState(() => clock.now());
+    const [hideEnded, setHideEnded] = useState<boolean | undefined>(undefined);
+    const [mode, setMode] = useState<ViewMode | undefined>(undefined);
+    const [report, setReport] = useState<string | undefined>(undefined);
+
+    const load = useCallback(async (): Promise<void> => {
+      if (subject === undefined) return;
+      const [table, log] = await Promise.allSettled([readPackTable(client, subject), readPackEvents(client, subject)]);
+      setNowMs(clock.now());
+      setRead(previous =>
+        table.status === 'fulfilled'
+          ? { kind: 'ready', table: table.value }
+          : previous.kind === 'ready'
+            ? { kind: 'ready', table: previous.table, stale: refusalSentence(table.reason) }
+            : { kind: 'failed', message: refusalSentence(table.reason) },
+      );
+      setEvents(previous =>
+        log.status === 'fulfilled'
+          ? { kind: 'ready', events: log.value as PackEvents }
+          : previous.kind === 'ready'
+            ? previous
+            : { kind: 'failed', message: refusalSentence(log.reason) },
+      );
+    }, [subject, clock]);
+    useEffect(() => {
+      const tick = (): void => {
+        void load();
+      };
+      tick();
+      return clock.every(REFRESH_MS, tick);
+    }, [load, clock]);
+
+    const table = read.kind === 'ready' ? read.table : undefined;
+    const members = useMemo(() => (table === undefined ? [] : membersOf(table)), [table]);
+    const hide = hideEnded ?? (table === undefined ? false : defaultHideEnded(table));
+    const { shown, hidden } = useMemo(() => visibleMembers(members, hide), [members, hide]);
+    const tree = useMemo(() => treeOf(shown), [shown]);
+    const depths = useMemo(() => depthsOf(shown), [shown]);
+    const totals = useMemo(() => totalsOf(shown), [shown]);
+    const wide = width >= WIDE_MIN_WIDTH;
+    const canDrawTree = width >= TREE_MIN_WIDTH;
+    const chosen: ViewMode = mode ?? (shown.length <= TREE_DEFAULT_MAX ? 'tree' : 'list');
+    const asTree = canDrawTree && chosen === 'tree';
+    const reported = report === undefined ? undefined : members.find(member => member.id === report);
+
+    if (subject === undefined) return null;
+    return (
+      <section
+        aria-label="Pack"
+        className="fy-pk"
+        data-layout={wide ? 'wide' : canDrawTree ? 'mid' : 'narrow'}
+        data-pack-panel=""
+        ref={root}
+      >
+        {read.kind === 'loading' ? <Loading kind="bar" label="Reading the pack…" /> : null}
+        {read.kind === 'failed' ? (
+          <p className="fy-pk-empty" role="alert">
+            The pack could not be read: {read.message}
+          </p>
+        ) : null}
+        {table === undefined ? null : (
+          <>
+            <div className="fy-pk-summary" data-pack-summary="">
+              <span className="fy-pk-line1">
+                <b>{totals.members === 1 ? '1 ferret' : `${totals.members} ferrets`}</b>
+                <span className="fy-pk-total">
+                  <b>{formatCost(totals.costUsd)}</b> so far
+                  {totals.unpriced > 0 ? ` · ${totals.unpriced} not priced yet` : ''}
+                </span>
+                {hidden > 0 ? (
+                  <span className="fy-pk-held" data-pack-hidden="">
+                    {hidden} ended hidden
+                  </span>
+                ) : null}
+                <span className="fy-pk-grow" />
+                {table.rows.some(row => row.state === 'ended') ? (
+                  <Button aria-pressed={hide} onClick={() => setHideEnded(!hide)} size="sm" variant="secondary">
+                    {hide ? 'Show ended' : 'Hide ended'}
+                  </Button>
+                ) : null}
+                {canDrawTree ? (
+                  <SegmentedChoice
+                    label="Pack view"
+                    layout="fit"
+                    onChange={setMode}
+                    options={[
+                      { value: 'tree', label: 'Tree' },
+                      { value: 'list', label: 'List' },
+                    ]}
+                    value={chosen}
+                  />
+                ) : null}
+              </span>
+              <span className="fy-pk-line2">
+                {totals.working + totals.starting > 0 ? (
+                  <span>
+                    <i className="fy-pk-dot" data-tone="working" />
+                    {totals.working + totals.starting} working
+                  </span>
+                ) : null}
+                {totals.needsYou > 0 ? (
+                  <span className="fy-pk-needs">
+                    <i className="fy-pk-dot" data-tone="needs" />
+                    {totals.needsYou} needs you
+                  </span>
+                ) : null}
+                {totals.idle > 0 ? (
+                  <span>
+                    <i className="fy-pk-dot" data-tone="idle" />
+                    {totals.idle} at its prompt
+                  </span>
+                ) : null}
+                {totals.done > 0 ? (
+                  <span>
+                    <i className="fy-pk-dot" data-tone="done" />
+                    {totals.done} done
+                  </span>
+                ) : null}
+              </span>
+            </div>
+            {read.kind === 'ready' && read.stale !== undefined ? (
+              <p className="fy-pk-note" role="status">
+                Showing the last reading: it could not be refreshed ({read.stale}).
+              </p>
+            ) : null}
+            {table.rows.length === 0 ? (
+              <p className="fy-pk-empty" data-pack-empty="">
+                {table.root.name} has no sub-ferrets yet. When it starts one, the tree appears here and fills in as they
+                work.
+              </p>
+            ) : null}
+            <div className="fy-pk-cols">
+              <div className="fy-pk-main">
+                <div className="fy-pk-overview">
+                  {table.rows.length === 0 ? null : asTree ? (
+                    <TreeCanvas
+                      height={shown.length > MANY_MEMBERS ? 520 : 340}
+                      limit={CANVAS_NODE_LIMIT}
+                      nodes={tree.nodes}
+                      nowMs={nowMs}
+                      onOpen={openChat}
+                      root={tree.root}
+                    />
+                  ) : (
+                    <PhoneList depths={depths} members={shown} onOpen={openChat} onReport={setReport} />
+                  )}
+                </div>
+                <section className="fy-pk-sec fy-pk-sec-ledger">
+                  <h2 className="fy-pk-h">
+                    Ledger <span>measured from each ferret's own turns</span>
+                  </h2>
+                  <PackLedger
+                    compact={!canDrawTree}
+                    depths={depths}
+                    hiddenEnded={hidden}
+                    members={shown}
+                    onOpen={openChat}
+                    totals={totals}
+                  />
+                </section>
+              </div>
+              <aside className="fy-pk-side">
+                <section className="fy-pk-sec fy-pk-sec-feed">
+                  <h2 className="fy-pk-h">
+                    Last reported <span>newest first</span>
+                  </h2>
+                  <LastReported members={shown} nowMs={nowMs} />
+                </section>
+                <section className="fy-pk-sec fy-pk-sec-log">
+                  <h2 className="fy-pk-h">State changes</h2>
+                  <StateLog nowMs={nowMs} read={events} />
+                </section>
+              </aside>
+            </div>
+          </>
+        )}
+        <ReportSheet member={reported} nowMs={nowMs} onClose={() => setReport(undefined)} onOpenChat={openChat} />
+      </section>
+    );
+  };
