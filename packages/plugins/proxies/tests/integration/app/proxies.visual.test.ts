@@ -38,7 +38,8 @@ beforeAll(async () => {
   const built = JSON.parse(stdout.trim().split('\n').at(-1) as string) as { css: string; js: string };
   const css = await readFile(built.css, 'utf8');
   const js = await readFile(built.js, 'utf8');
-  const page = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><style>${css}</style></head><body class="bg-bg text-fg"><div id="root"></div><script type="module" src="/app.js"></script></body></html>`;
+  // This scene has no fixed app shell: let the document scroll as Settings' content pane does in the app.
+  const page = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><style>${css}\nhtml,body{height:auto;min-height:100%;overflow:auto}</style></head><body class="bg-bg text-fg"><div id="root"></div><script type="module" src="/app.js"></script></body></html>`;
   server = Bun.serve({
     hostname: '127.0.0.1',
     port: 0,
@@ -77,6 +78,8 @@ describe('Settings › Proxies worker approval', () => {
           expect(await tab.locator('[data-proxy-workers]').innerText()).toContain('Not approved for home');
           expect(await tab.locator('[data-proxy-workers]').innerText()).toContain('W'.repeat(64));
           expect(await tab.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+          await tab.getByRole('button', { name: 'Approve sign-in', exact: true }).scrollIntoViewIfNeeded();
+          await tab.evaluate(() => window.scrollTo(0, 0));
           if (shotsDir !== '') {
             await tab.screenshot({ path: join(shotsDir, `${viewport.name}-${scheme}.png`), fullPage: true });
             await tab.screenshot({
