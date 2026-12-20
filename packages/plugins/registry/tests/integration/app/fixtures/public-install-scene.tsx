@@ -62,6 +62,7 @@ const preview = RegistryInstallPreviewSchema.parse({
 });
 const signed = installPreview({
   target: { scope: 'machine' },
+  destination: 'the MCP setup acme-mcp on this machine',
   secrets: [],
   review: [
     { label: 'Starts', text: 'npx -y @example/signed-server@1.2.3', document: false },

@@ -766,7 +766,7 @@ export function Confirm({
     <section className="flex min-w-0 flex-col gap-sm" aria-label="Confirm" data-registry-confirm="">
       <WarningList warnings={preview.warnings.filter(warning => warning.code !== 'first-publisher')} />
       <div className="flex min-w-0 flex-col">
-        <Fact label="From">
+        <Fact label={preview.provenance.source === 'public' ? 'Source' : 'From'}>
           {preview.provenance.source === 'public' ? (
             publicOriginWords(preview.provenance)
           ) : (

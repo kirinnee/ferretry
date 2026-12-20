@@ -428,9 +428,6 @@ function PublicReview({
               <p className="m-0 text-cell text-warn" data-public-listing-note="">
                 {PUBLIC_LISTING_NOTE}
               </p>
-              <p className="m-0 break-all text-meta text-muted" data-public-source="">
-                Source: {new URL(preview.provenance.url).hostname}
-              </p>
             </>
           ) : null}
           {isMcp ? (

@@ -79,6 +79,10 @@ for (const width of [390, 1280])
                 : '[data-registry-confirm]',
           );
           expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+          const sheet = await page
+            .locator('[data-registry-sheet="public-install"]')
+            .evaluate(element => ({ width: element.clientWidth, scroll: element.scrollWidth }));
+          expect(sheet.scroll).toBeLessThanOrEqual(sheet.width);
           const background = await page.evaluate(() => {
             const color = getComputedStyle(document.body).backgroundColor;
             const canvas = document.createElement('canvas');
