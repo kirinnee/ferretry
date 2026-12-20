@@ -10,7 +10,14 @@ export async function stopProtocol(
 ): Promise<CodexProtocolStopResult> {
   if (thread.link.state !== 'ready') return { kind: 'unavailable', reason: 'link-down' };
   const view = threadView(thread.view(), thread.threadId);
-  if (view?.status !== 'active' || view.activeTurnId === undefined || view.activeTurnId !== expectedTurnId)
+  if (
+    view === undefined ||
+    view.status === 'unknown' ||
+    view.status === 'notLoaded' ||
+    view.status === 'systemError' ||
+    view.activeTurnId === undefined ||
+    view.activeTurnId !== expectedTurnId
+  )
     return { kind: 'unavailable', reason: 'stale-turn' };
   const params = { threadId: thread.threadId, turnId: view.activeTurnId } satisfies TurnInterruptParams;
   const answer = await thread.link.request('turn/interrupt', params);

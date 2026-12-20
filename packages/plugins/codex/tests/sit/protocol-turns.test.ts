@@ -41,6 +41,16 @@ test.skipIf(binary === undefined)(
         const body = (await request.json()) as { input?: unknown[] };
         const n = prompts.length;
         prompts.push(JSON.stringify(body.input));
+        console.log(
+          'M15 model request',
+          JSON.stringify({
+            n,
+            path: new URL(request.url).pathname,
+            hasFirst: prompts[n]?.includes('FIRST_P7_SYNTHETIC'),
+            hasQueued: prompts[n]?.includes('QUEUED_P7_SYNTHETIC'),
+            keys: Object.keys(body),
+          }),
+        );
         const id = `msg-${n}`;
         const item = {
           type: 'message',
@@ -241,6 +251,16 @@ trust_level = "trusted"
       const thread = { threadId, link, view: () => view };
       const firstTurn = threadView(view, threadId)!.activeTurnId!;
       const sent = await sendProtocol(thread, { text: 'QUEUED_P7_SYNTHETIC', expectedTurnId: firstTurn });
+      console.log(
+        'M15 pre-completion',
+        JSON.stringify({
+          firstTurn,
+          currentTurn: threadView(view, threadId)?.activeTurnId,
+          modelRequests: prompts.length,
+          requestsWithQueuedText: prompts.map(prompt => prompt.includes('QUEUED_P7_SYNTHETIC')),
+          turnStarts: events.filter(event => event.type === 'turn-started'),
+        }),
+      );
       expect(sent.kind).toBe('queued');
       expect(threadView(view, threadId)?.activeTurnId).toBe(firstTurn);
       expect(prompts).toHaveLength(1);

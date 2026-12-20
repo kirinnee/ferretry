@@ -3,7 +3,7 @@ import type { CodexProtocolThread } from '../../contract/protocol-route.ts';
 import type { CodexRequestResult } from '../../contract/link.ts';
 import type { CodexEvent } from '../../daemon/lib/app-server/events.ts';
 import { emptyView, reduce, type CodexView } from '../../daemon/lib/app-server/view.ts';
-import { sendProtocol } from '../../daemon/harness/parts/inject.ts';
+import { protocolTurns, sendProtocol } from '../../daemon/harness/parts/inject.ts';
 import { injectPart } from '../../daemon/harness/parts/inject.ts';
 import type { HarnessContext } from '../../daemon/harness/parts/context.ts';
 import type { FerretId } from '@ferretry/kernel/contract';
@@ -148,6 +148,35 @@ describe('Codex protocol turns', () => {
     expect(w.calls).toEqual([{ method: 'turn/interrupt', params: { threadId: 'thread-main', turnId: 'turn-busy' } }]);
   });
 
+  test('a turn-started event proves the interrupt before the active status notification arrives', async () => {
+    const w = world('idle', 'turn-busy');
+    w.answer({ ok: true, result: {} });
+    expect(await stopProtocol(w.thread, 'turn-busy')).toEqual({ kind: 'interrupted', turnId: 'turn-busy' });
+    expect(w.calls).toEqual([{ method: 'turn/interrupt', params: { threadId: 'thread-main', turnId: 'turn-busy' } }]);
+  });
+
+  test('the shared turns port queues and interrupts the current turn, then refuses a reconnect gap', async () => {
+    const w = world('active', 'turn-busy');
+    const turns = protocolTurns(w.thread);
+    w.answer({ ok: true, result: { queuedSubmission: { id: 'next-1' } } });
+    expect(await turns.send({ text: 'next', expectedTurnId: 'turn-busy' })).toEqual({
+      kind: 'queued',
+      submissionId: 'next-1',
+    });
+    w.answer({ ok: true, result: {} });
+    expect(await turns.stop('turn-busy')).toEqual({ kind: 'interrupted', turnId: 'turn-busy' });
+    w.gap();
+    expect(await turns.stop('turn-busy')).toMatchObject({ kind: 'unavailable' });
+    expect(w.calls.map(call => call.method)).toEqual(['thread/queue/add', 'turn/interrupt']);
+  });
+
+  test('an unproved queue acknowledgement is uncertain, so the busy send cannot be typed twice', async () => {
+    const w = world('active', 'turn-busy');
+    w.answer({ ok: true, result: { queuedSubmission: { id: '' } } });
+    expect(await sendProtocol(w.thread, { text: 'next' })).toEqual({ kind: 'unavailable', reason: 'unconfirmed' });
+    expect(w.calls).toHaveLength(1);
+  });
+
   for (const status of ['idle', 'active', 'unknown'] as const)
     test(`wrong stop id in ${status} is refused without a request`, async () => {
       const w = world(status, status === 'active' ? 'turn-new' : undefined);
@@ -168,15 +197,18 @@ describe('Codex protocol turns', () => {
     expect(await stopProtocol(w.thread, 'turn-busy')).toEqual({ kind: 'unavailable', reason: 'refused' });
   });
 
-  function injected(thread: CodexProtocolThread<CodexEvent, CodexView> | undefined, available = true) {
+  function injected(thread: CodexProtocolThread<CodexEvent, CodexView> | undefined, available = true, expired = false) {
     let cancelled = false;
     const part = injectPart({
       options: { protocol: available ? { threads: { thread: async () => thread } } : undefined },
       kernel: {
         state: { read: async () => ({ ok: true, value: { channel: 'protocol' } }) },
         clock: {
-          after: () => () => {
-            cancelled = true;
+          after: (_delay: unknown, expire: () => void) => {
+            if (expired) expire();
+            return () => {
+              cancelled = true;
+            };
           },
         },
         log: { warn: () => {} },
@@ -191,6 +223,14 @@ describe('Codex protocol turns', () => {
     expect(await part.inject('hello')).toBe('handed');
     expect(part.cancelled()).toBe(true);
     expect(w.calls[0]?.method).toBe('turn/start');
+  });
+
+  test('an expired connection deadline cannot dispatch a send', async () => {
+    const w = world();
+    const part = injected(w.thread, true, true);
+    expect(await part.inject('hello')).toBe('unavailable');
+    expect(w.calls).toEqual([]);
+    expect(part.cancelled()).toBe(true);
   });
 
   for (const available of [false, true])
