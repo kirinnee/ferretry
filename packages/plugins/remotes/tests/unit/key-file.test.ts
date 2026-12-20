@@ -123,7 +123,11 @@ describe('what the key file refuses and cleans up', () => {
     // A replacement that cannot be put in place (its name is a directory) removes the key it had written.
     mkdirSync(join(directory, 'identity.pending.json'));
     expect(() => stagePendingIdentity(directory, identity)).toThrow(KeyFileError);
-    expect(readdirSync(directory).sort()).toEqual(['identity.json', 'identity.pending.json']);
+    expect(
+      readdirSync(directory)
+        .filter(name => name.endsWith('.json'))
+        .sort(),
+    ).toEqual(['identity.json', 'identity.pending.json']);
   });
 
   test('a leftover temporary file of an earlier crash does not block the next save', () => {

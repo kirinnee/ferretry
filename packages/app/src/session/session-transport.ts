@@ -104,6 +104,8 @@ export interface RotationRequest {
 export interface AmendedRotation<Request extends RotationRequest> {
   readonly request: Request;
   readonly rotated: boolean;
+  /** Exact worker candidate carried by this request, retained across asynchronous settlement. */
+  readonly candidatePublicKey?: string;
 }
 
 export interface SessionKeyRotation {
@@ -114,13 +116,17 @@ export interface SessionKeyRotation {
     request: Request,
   ): Promise<AmendedRotation<Request>>;
   /** The daemon answered a request that carried a rotation: promote the pending key on `keyRotated`, else discard. */
-  settle(daemonId: string, answer: Pick<TransportAnswer, 'status' | 'body'>): Promise<void>;
+  settle(
+    daemonId: string,
+    answer: Pick<TransportAnswer, 'status' | 'body'>,
+    candidatePublicKey?: string,
+  ): Promise<void>;
   /** The pending key as a handle to sign a session with, or nothing when no rotation is in flight. */
   pending(daemonId: string): Promise<PrivateKeyHandle | undefined>;
   /** The old key was refused and the pending one opened a session: it is the key now. */
-  promote(daemonId: string): Promise<void>;
+  promote(daemonId: string, candidate?: PrivateKeyHandle): Promise<void>;
   /** The pending key was refused too: the daemon never swapped. */
-  discard(daemonId: string): Promise<void>;
+  discard(daemonId: string, candidate?: PrivateKeyHandle): Promise<void>;
 }
 
 /** A stream this side ends on purpose is a normal closure, never a drop. */
@@ -337,14 +343,14 @@ export class SessionTransport implements DaemonTransport {
       const rotated = { ...device, key: pending };
       try {
         const opened = await acceptedSession(this.#options, { kind: 'auth', device: rotated });
-        await rotation.promote(daemonId);
+        await rotation.promote(daemonId, pending);
         return { ...opened, device: rotated };
       } catch (again) {
         // A second attempt that died on the CARRIER says nothing about the key: the pending key is kept for the next
         // session and the carrier's failure is what surfaces, never the first `4403` (a refusal the daemon may not
         // even stand by any more).
         if (!deviceRefusal(again)) throw again;
-        await rotation.discard(daemonId);
+        await rotation.discard(daemonId, pending);
         throw refused;
       }
     }
@@ -503,7 +509,7 @@ export class SessionTransport implements DaemonTransport {
     const result = { status: answer.status, headers: answer.headers, body: answerBody(answer.headers, answer.body) };
     // Only an ANSWER settles the pending key. A request that died without one leaves it pending, which is the
     // recovery: the daemon may have swapped and the answer is what was lost (R252, {@link #openKeyed}).
-    if (amended.rotated) await rotation?.settle(daemon.daemonId, result);
+    if (amended.rotated) await rotation?.settle(daemon.daemonId, result, amended.candidatePublicKey);
     return result;
   }
 
@@ -595,7 +601,7 @@ export class SessionTransport implements DaemonTransport {
           }
           streaming = true;
           opened.socket.accepted?.();
-          if (retry !== undefined) void rotation?.promote(daemonId).catch(() => undefined);
+          if (retry !== undefined) void rotation?.promote(daemonId, device.key).catch(() => undefined);
           listeners.onOpen?.();
         },
         (error: unknown) => {
@@ -603,7 +609,7 @@ export class SessionTransport implements DaemonTransport {
           if (retry !== undefined) {
             // Refused with the pending key too: the daemon never took it, and the first refusal is the answer. Any
             // other failure is the carrier's, so the pending key stays and that failure is what surfaces.
-            const discarded = deviceRefusal(error) ? rotation?.discard(daemonId) : undefined;
+            const discarded = deviceRefusal(error) ? rotation?.discard(daemonId, device.key) : undefined;
             void Promise.resolve(discarded)
               .catch(() => undefined)
               .then(() => failed(deviceRefusal(error) ? retry.refused : error));

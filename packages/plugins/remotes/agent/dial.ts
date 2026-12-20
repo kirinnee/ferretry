@@ -35,6 +35,16 @@ export async function workerTransport(config: TransportConfig, identity: WorkerI
       appSession: identity.appSession,
       key: await handleFor(identity.privateKey),
     },
+    claim: async () => {
+      const current = loadIdentity(config.directory);
+      return current === undefined
+        ? undefined
+        : {
+            deviceId: current.deviceId,
+            appSession: current.appSession,
+            key: await handleFor(current.privateKey),
+          };
+    },
     rotation: new FileKeyRotation(config.directory, handleFor),
     dial: directDial({
       address: relay.relayUrl,

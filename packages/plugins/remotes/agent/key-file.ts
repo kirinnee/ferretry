@@ -14,6 +14,7 @@ import { join } from 'node:path';
 import { z } from 'zod';
 import { DaemonIdSchema, PairedDeviceIdSchema } from '@ferretry/plugin-access/contract';
 import pkg from '../package.json' with { type: 'json' };
+import { lockRotation } from './key-lock.ts';
 
 /**
  * THE WORKER'S KEY FILE: the one place the worker's private key lives.
@@ -159,6 +160,7 @@ function writeIdentity(directory: string, name: string, identity: WorkerIdentity
     try {
       if (exclusive) linkSync(temporary, path);
       else renameSync(temporary, path);
+      syncDirectory(directory);
     } catch (reason) {
       if (exclusive && (reason as NodeJS.ErrnoException).code === 'EEXIST')
         throw new KeyFileError(alreadyRegistered(path));
@@ -178,26 +180,60 @@ const PENDING_NAME = 'identity.pending.json';
 
 /** A replacement key a rotation has begun and not settled (the daemon may or may not have taken it). */
 export function loadPendingIdentity(directory: string): WorkerIdentity | undefined {
+  if (inspect(directory, 'directory') === undefined) return undefined;
   const path = join(directory, PENDING_NAME);
   if (inspect(path, 'file') === undefined) return undefined;
-  const parsed = WorkerIdentitySchema.safeParse(JSON.parse(readFileSync(path, 'utf8')));
-  return parsed.success ? parsed.data : undefined;
+  try {
+    return WorkerIdentitySchema.parse(JSON.parse(readFileSync(path, 'utf8')));
+  } catch {
+    throw new KeyFileError(
+      'The pending worker key is damaged; it was kept. Restore its private backup before rotating.',
+    );
+  }
 }
 
 /** Keeps the replacement beside the current identity until the daemon's answer settles which key is the machine's. */
 export function stagePendingIdentity(directory: string, identity: WorkerIdentity): void {
-  writeIdentity(directory, PENDING_NAME, identity, false);
+  prepareDirectory(directory);
+  mutatePending(directory, () => writeIdentity(directory, PENDING_NAME, identity, true));
 }
 
 /** The daemon took the new key: it becomes THE identity in one atomic rename. Nothing to promote is a no-op. */
-export function promotePendingIdentity(directory: string): void {
-  if (loadPendingIdentity(directory) === undefined) return;
-  renameSync(join(directory, PENDING_NAME), identityPath(directory));
+export function promotePendingIdentity(directory: string, publicKey: string): void {
+  mutatePending(directory, () => {
+    if (loadPendingIdentity(directory)?.publicKey !== publicKey) return;
+    renameSync(join(directory, PENDING_NAME), identityPath(directory));
+    syncDirectory(directory);
+  });
 }
 
 /** The daemon never took the new key: forget it. */
-export function discardPendingIdentity(directory: string): void {
-  rmSync(join(directory, PENDING_NAME), { force: true });
+export function discardPendingIdentity(directory: string, publicKey: string): void {
+  mutatePending(directory, () => {
+    if (loadPendingIdentity(directory)?.publicKey !== publicKey) return;
+    rmSync(join(directory, PENDING_NAME), { force: true });
+    syncDirectory(directory);
+  });
+}
+
+/** Compare and mutate under the same cross-process lock: a replacement cannot appear between the comparison and rename. */
+function mutatePending(directory: string, work: () => void): void {
+  const release = lockRotation(directory, 'identity.pending.lock');
+  if (release === undefined) throw new KeyFileError('The worker key is being settled. Retry when it finishes.');
+  try {
+    work();
+  } finally {
+    release();
+  }
+}
+
+function syncDirectory(directory: string): void {
+  const fd = openSync(directory, 'r');
+  try {
+    fsyncSync(fd);
+  } finally {
+    closeSync(fd);
+  }
 }
 
 export const alreadyRegistered = (path: string): string =>

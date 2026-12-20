@@ -77,14 +77,14 @@ describe('rotating the key', () => {
       deviceId: identity.deviceId,
     });
     expect(statSync(identityPath(directory)).mode & 0o777).toBe(0o600);
-    expect(readdirSync(directory)).toEqual(['identity.json']);
+    expect(readdirSync(directory).filter(name => name.endsWith('.json'))).toEqual(['identity.json']);
   });
 
   test('refused: the old key stays and the replacement is forgotten', async () => {
     const directory = setup();
     expect(await rotateKey(ports(directory, async () => 'refused'))).toBe('refused');
     expect(loadIdentity(directory)?.privateKey).toBe('OLD-PRIVATE');
-    expect(readdirSync(directory)).toEqual(['identity.json']);
+    expect(readdirSync(directory).filter(name => name.endsWith('.json'))).toEqual(['identity.json']);
   });
 
   test('no answer: both keys are kept so the transport can recover, and the pending one is 0600', async () => {
@@ -110,12 +110,12 @@ describe('rotating the key', () => {
     expect(await port.pending()).toBeUndefined();
     await rotateKey(ports(directory, async () => Promise.reject(new Error('lost'))));
     expect(await port.pending()).toEqual({ algorithm: 'NEW-PRIVATE' } as never);
-    await port.promote();
+    await port.promote(undefined, await port.pending());
     expect(loadIdentity(directory)?.privateKey).toBe('NEW-PRIVATE');
     expect(await port.pending()).toBeUndefined();
 
     await rotateKey(ports(directory, async () => Promise.reject(new Error('lost'))));
-    await port.discard();
+    await port.discard(undefined, await port.pending());
     expect(loadPendingIdentity(directory)).toBeUndefined();
     // It amends nothing but the rotation request: another request, or no staged key, passes as it was.
     const request = { method: 'GET', path: '/x' };
@@ -157,6 +157,7 @@ describe('rotating the key', () => {
     expect(amended).toEqual({
       request: { method: 'post', path: WORKER_KEY_ROTATION_PATH, body: { deviceKey: 'bmV3', proof: 'PROOF' } },
       rotated: true,
+      candidatePublicKey: next.publicKey,
     });
     expect(signed).toEqual([{ deviceId: identity.deviceId, handle: { algorithm: 'NEW-PRIVATE' }, publicKey: 'bmV3' }]);
   });
@@ -165,12 +166,12 @@ describe('rotating the key', () => {
     const directory = setup();
     const { port } = wired(directory);
     await rotateKey(ports(directory, async () => Promise.reject(new Error('lost'))));
-    await port.settle(identity.daemonId, { status: 200, body: ROTATED });
+    await port.settle(identity.daemonId, { status: 200, body: ROTATED }, next.publicKey);
     expect(loadIdentity(directory)?.privateKey).toBe('NEW-PRIVATE');
 
     for (const status of [400, 401, 403, 404]) {
       await rotateKey(ports(directory, async () => Promise.reject(new Error('lost'))));
-      await port.settle(identity.daemonId, { status, body: { code: 'worker_key_bad_proof' } });
+      await port.settle(identity.daemonId, { status, body: { code: 'worker_key_bad_proof' } }, next.publicKey);
       expect(loadPendingIdentity(directory)).toBeUndefined();
       expect(loadIdentity(directory)?.privateKey).toBe('NEW-PRIVATE');
     }
@@ -188,10 +189,10 @@ describe('rotating the key', () => {
       { status: 302, body: null },
     ]) {
       await rotateKey(ports(directory, async () => Promise.reject(new Error('lost'))));
-      await port.settle(identity.daemonId, answer);
+      await port.settle(identity.daemonId, answer, next.publicKey);
       expect(loadPendingIdentity(directory)?.privateKey).toBe('NEW-PRIVATE');
       expect(loadIdentity(directory)?.privateKey).toBe('OLD-PRIVATE');
-      await port.discard();
+      await port.discard(undefined, await port.pending());
     }
   });
 
@@ -210,7 +211,8 @@ describe('rotating the key', () => {
     expect(loadIdentity(directory)?.privateKey).toBe('OLD-PRIVATE');
     expect(loadPendingIdentity(directory)?.privateKey).toBe('NEW-PRIVATE');
     // The transport's recovery (old key refused, pending opens) then promotes it.
-    await new FileKeyRotation(directory, async () => ({}) as never).promote();
+    const recovery = new FileKeyRotation(directory, async () => ({}) as never);
+    await recovery.promote(undefined, await recovery.pending());
     expect(loadIdentity(directory)?.privateKey).toBe('NEW-PRIVATE');
   });
 
@@ -242,7 +244,7 @@ describe('rotating the key', () => {
     expect(
       await rotateKey(
         ports(directory, submit, async () => {
-          await promoting.promote();
+          await promoting.promote(undefined, await promoting.pending());
           return true;
         }),
       ),

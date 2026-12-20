@@ -12,8 +12,11 @@ import {
   loadPendingIdentity,
   promotePendingIdentity,
   stagePendingIdentity,
+  KeyFileError,
+  loadIdentity,
   type WorkerIdentity,
 } from './key-file.ts';
+import { lockRotation } from './key-lock.ts';
 
 /**
  * KEY ROTATION, the worker's half (`docs/design/zero-trust.md` B6; the proof is the app's `deviceRotateMessage`, signed by the NEW
@@ -32,6 +35,7 @@ import {
 
 /** The transport's rotation port, over the key directory. It amends only the rotation request; every other request passes as it was. */
 export class FileKeyRotation implements SessionKeyRotation {
+  private readonly candidates = new WeakMap<PrivateKeyHandle, string>();
   constructor(
     private readonly directory: string,
     private readonly handleFor: (privateKey: string) => Promise<PrivateKeyHandle>,
@@ -55,7 +59,7 @@ export class FileKeyRotation implements SessionKeyRotation {
       await this.handleFor(pending.privateKey),
       pending.publicKey,
     );
-    return { request: { ...request, body: rotation }, rotated: true };
+    return { request: { ...request, body: rotation }, rotated: true, candidatePublicKey: pending.publicKey };
   }
 
   /**
@@ -63,23 +67,41 @@ export class FileKeyRotation implements SessionKeyRotation {
    * forgets it; any other answer (a 5xx after the swap, a `same-key` that says the daemon already holds it, a 2xx nobody can
    * read) settles nothing and KEEPS it, so the worker never holds only a key the daemon has already moved off.
    */
-  async settle(_daemonId: string, answer: { readonly status: number; readonly body: unknown }): Promise<void> {
+  async settle(
+    _daemonId: string,
+    answer: { readonly status: number; readonly body: unknown },
+    candidatePublicKey?: string,
+  ): Promise<void> {
+    if (candidatePublicKey === undefined) return;
     const verdict = judgeAnswer(answer);
-    if (verdict === 'rotated') promotePendingIdentity(this.directory);
-    else if (verdict === 'refused') discardPendingIdentity(this.directory);
+    if (verdict === 'rotated') promotePendingIdentity(this.directory, candidatePublicKey);
+    else if (verdict === 'refused') discardPendingIdentity(this.directory, candidatePublicKey);
   }
 
   async pending(): Promise<PrivateKeyHandle | undefined> {
     const pending = loadPendingIdentity(this.directory);
-    return pending === undefined ? undefined : await this.handleFor(pending.privateKey);
+    if (pending === undefined) return undefined;
+    const handle = await this.handleFor(pending.privateKey);
+    this.candidates.set(handle, pending.publicKey);
+    return handle;
   }
 
-  async promote(): Promise<void> {
-    promotePendingIdentity(this.directory);
+  async promote(_daemonId?: string, candidate?: PrivateKeyHandle): Promise<void> {
+    const key = candidate === undefined ? undefined : this.candidates.get(candidate);
+    if (key !== undefined) promotePendingIdentity(this.directory, key);
   }
 
-  async discard(): Promise<void> {
-    discardPendingIdentity(this.directory);
+  async discard(_daemonId?: string, candidate?: PrivateKeyHandle): Promise<void> {
+    const key = candidate === undefined ? undefined : this.candidates.get(candidate);
+    if (key === undefined) return;
+    // A refused reconnect may race a still-running rotation that the daemon has not accepted YET.
+    const release = lockRotation(this.directory);
+    if (release === undefined) return;
+    try {
+      discardPendingIdentity(this.directory, key);
+    } finally {
+      release();
+    }
   }
 }
 
@@ -124,21 +146,34 @@ export interface RotatePorts {
  * taken and is forgotten, and when the daemon cannot be reached nothing is staged and the answer is `unsettled`.
  */
 export async function rotateKey(ports: RotatePorts): Promise<RotationVerdict> {
-  if (loadPendingIdentity(ports.directory) !== undefined) {
+  const release = lockRotation(ports.directory);
+  if (release === undefined)
+    throw new KeyFileError('A key rotation is already running for this machine. Wait for it to finish, then retry.');
+  try {
+    return await rotateLocked(ports);
+  } finally {
+    release();
+  }
+}
+
+async function rotateLocked(ports: RotatePorts): Promise<RotationVerdict> {
+  const pending = loadPendingIdentity(ports.directory);
+  if (pending !== undefined) {
     if (!(await ports.reach().catch(() => false))) return 'unsettled';
     // Still here after a session opened: the current key was accepted, so the daemon never took the pending one.
-    discardPendingIdentity(ports.directory);
+    discardPendingIdentity(ports.directory, pending.publicKey);
   }
   const key = await ports.newKey();
-  stagePendingIdentity(ports.directory, { ...ports.identity, publicKey: key.publicKey, privateKey: key.privateKey });
+  const identity = loadIdentity(ports.directory) ?? ports.identity;
+  stagePendingIdentity(ports.directory, { ...identity, publicKey: key.publicKey, privateKey: key.privateKey });
   let verdict: RotationVerdict;
   try {
     verdict = await ports.submit(key);
   } catch {
     return 'unsettled';
   }
-  if (verdict === 'rotated') promotePendingIdentity(ports.directory);
-  else if (verdict === 'refused') discardPendingIdentity(ports.directory);
+  if (verdict === 'rotated') promotePendingIdentity(ports.directory, key.publicKey);
+  else if (verdict === 'refused') discardPendingIdentity(ports.directory, key.publicKey);
   return verdict;
 }
 
