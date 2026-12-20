@@ -105,7 +105,10 @@ import type {
 import type { CompactAt } from '../../../contract/view/compact-at.ts';
 import { claimStartName, displayAgentName, type SessionNameClaims } from '../names/session-names.ts';
 import { formatSessionTitle, normalizeCallsign } from '../names/policy.ts';
-import type { NameAllocationErrorCode } from '../names/types.ts';
+import { type RenameRefusal, RENAME_HTTP, RENAME_REFUSALS } from './rename-refusals.ts';
+import { StopListeners } from './stop-listeners.ts';
+
+export { RENAME_HTTP, type RenameRefusal };
 import type { SystemCallsignPrefix } from '../protocol/system-callsigns.ts';
 import {
   diedParked,
@@ -746,34 +749,10 @@ class ResumeRefusal extends Error {
   }
 }
 
-/** Why a rename was refused: the route answers each with its own status (today's `SessionRenameFailure`). */
-export type RenameFailure = 'invalid' | 'not_found' | 'taken' | 'unavailable' | 'failed';
-
-export interface RenameRefusal {
-  readonly failure: RenameFailure;
-  readonly message: string;
-}
-
-/** How each allocation refusal reads as a rename refusal (today's table): a requested name never falls back. */
-const RENAME_REFUSALS: Readonly<Record<NameAllocationErrorCode, RenameFailure>> = {
-  invalid_callsign: 'invalid',
-  callsign_taken: 'taken',
-  pool_exhausted: 'failed',
-  claim_store_failed: 'unavailable',
-  random_source_failed: 'failed',
-};
-
-/** The HTTP status and code each rename refusal answers with (today's `REFUSALS` table). */
-export const RENAME_HTTP: Readonly<Record<RenameFailure, { readonly status: number; readonly code: string }>> = {
-  invalid: { status: 400, code: 'invalid_request' },
-  not_found: { status: 404, code: 'not-found' },
-  taken: { status: 409, code: 'name_taken' },
-  unavailable: { status: 503, code: 'name_unavailable' },
-  failed: { status: 500, code: 'session_rename_failed' },
-};
-
-export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve'> {
+export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve' | 'stop'> {
   private readonly worktreeFolders = new FerretFolderGuard();
+  /** Who hears a pane being let go, and why (a feature subscribes; see `stop-listeners.ts`). */
+  readonly stopListeners = new StopListeners();
   async withWorktreeMove<T>(folder: string, move: () => Promise<T>): Promise<T> {
     return await this.worktreeFolders.move(folder, move);
   }
@@ -1386,6 +1365,7 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve'> {
       await this.ports.history?.(ferret, 'session.cause_unrecorded', { act: 'stop' }).catch(() => undefined);
     if (record.state === 'stopped') return await this.restateStop(record, reason, cause);
     this.ports.stopping?.(ferret);
+    this.stopListeners.tell(ferret, 'stop', record.handle);
     const harness = this.ports.harness(record.harness);
     const runner = this.ports.runner(ferret);
     if (record.handle !== undefined && (harness === undefined || runner === undefined))
@@ -1452,6 +1432,7 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve'> {
         return false;
       if (stillGone !== undefined && !(await stillGone().catch(() => false))) return false;
       this.ports.stopping?.(ferret);
+      this.stopListeners.tell(ferret, 'ended', handle);
       await this.settle(record, 'stopped', 'stopped', { kind: 'terminal_gone', explained: exited.explained });
       await this.ports.history?.(ferret, 'session.exited', {
         reason: exited.reason,
@@ -1490,6 +1471,7 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve'> {
         return false;
       if (!(await stillExited().catch(() => false))) return false;
       this.ports.stopping?.(ferret);
+      this.stopListeners.tell(ferret, 'ended', handle);
       // What the pane still shows is kept as the stored last screen (0600, its own folder, masked again on every read),
       // never on the cause or in the journal: both are served to every caller. Best effort and bounded, like a stop's.
       const runner = this.ports.runner(ferret);
@@ -2016,6 +1998,7 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve'> {
    */
   private async releaseLive(record: FerretRecord): Promise<FerretRecord> {
     this.ports.stopping?.(record.id);
+    this.stopListeners.tell(record.id, 'replace', record.handle);
     const harness = this.ports.harness(record.harness);
     const runner = this.ports.runner(record.id);
     if (record.handle !== undefined && (harness === undefined || runner === undefined))
@@ -2800,7 +2783,7 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve'> {
    * `answer`, or `late` when it has not settled within {@link RUNTIME_START_DEADLINE_MS}. A late answer is dropped (the
    * caller has already refused, so nothing launches on it) and the wait ends, so a serial queue held across it is released.
    */
-  private async withinDeadline<T>(answer: Promise<T>, late: T): Promise<T> {
+  async withinDeadline<T>(answer: Promise<T>, late: T): Promise<T> {
     const after = this.ports.after;
     if (after === undefined) return await answer;
     let cancel: () => void = () => {};

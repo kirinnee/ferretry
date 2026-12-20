@@ -2,7 +2,10 @@ import { describe, it } from 'bun:test';
 import should from 'should';
 import {
   DONE_ASK_MESSAGE,
+  DONE_MAX_ASKS_PER_LOOK,
+  DONE_MAX_STOPS_PER_LOOK,
   DONE_REPLY_MS,
+  DONE_STOP_ATTEMPTS,
   WardenDoneCheck,
   type DoneCheckPorts,
   type DoneConfig,
@@ -14,14 +17,15 @@ import type { WardenAction } from '../../daemon/lib/protocol.ts';
 import { isoFromMs } from '../../daemon/lib/time.ts';
 import { session } from './sweep-harness.ts';
 
-const START = Date.parse('2026-12-19T20:00:00.000Z');
+const START = Date.parse('2026-12-20T20:00:00.000Z');
 const MIN = 60_000;
 const IDLE_AT = START - 15 * MIN;
 
-const done = (overrides: Partial<DoneFerret> = {}): DoneFerret => ({
-  sessionId: 'f1',
-  name: 'builder',
+const done = (id = 'f1', overrides: Partial<DoneFerret> = {}): DoneFerret => ({
+  sessionId: id,
+  name: `name-${id}`,
   launch: 'L1',
+  handle: `pane-${id}`,
   state: 'idle',
   mode: 'auto',
   reviewer: false,
@@ -31,15 +35,15 @@ const done = (overrides: Partial<DoneFerret> = {}): DoneFerret => ({
   liveHelpers: 0,
   pending: 'none',
   held: undefined,
-  task: { id: 'F1', category: 'review', prs: [{ number: 12, state: 'merged' }], reviewLinked: false },
+  task: {
+    id: `T-${id}`,
+    category: 'review',
+    prs: [{ number: 12, state: 'merged', mergedAtMs: START - 60 * MIN }],
+    docLinked: false,
+    complete: true,
+  },
   ...overrides,
 });
-
-const reviewer = (): DoneFerret =>
-  done({
-    reviewer: true,
-    task: { id: 'F2', category: 'review', prs: [{ number: 13, state: 'open' }], reviewLinked: true },
-  });
 
 const view = (id: string, overrides: { mode?: 'auto' | 'interactive'; label?: string; at?: number } = {}) => {
   const base = session({
@@ -49,29 +53,33 @@ const view = (id: string, overrides: { mode?: 'auto' | 'interactive'; label?: st
     ...(overrides.label === undefined ? {} : { label: overrides.label }),
     state: { turnState: 'your-turn', turnStateAt: isoFromMs(overrides.at ?? IDLE_AT) },
   });
-  return { ...base, config: { ...base.config, teammate: id === 'f1' ? 'builder' : id } } as WardenSessionView;
+  return { ...base, config: { ...base.config, teammate: `name-${id}` } } as WardenSessionView;
 };
 
-function world(
-  initial: { sessions?: readonly WardenSessionView[]; facts?: Record<string, DoneFerret | undefined> } = {},
-) {
+function world(initial: { ids?: readonly string[]; sessions?: readonly WardenSessionView[] } = {}) {
+  const ids = initial.ids ?? ['f1'];
   const state = {
     now: START,
-    sessions: [...(initial.sessions ?? [view('f1')])],
-    facts: { f1: done(), ...initial.facts } as Record<string, DoneFerret | undefined>,
+    sessions: [...(initial.sessions ?? ids.map(id => view(id)))],
+    facts: Object.fromEntries(ids.map(id => [id, done(id)])) as Record<string, DoneFerret | undefined>,
     config: { enabled: true, mayNudge: true, mayKill: true } as DoneConfig,
     memory: {} as Record<string, readonly string[]>,
     leadOutcome: 'lead' as 'lead' | 'unsent',
     delivered: true,
     askFails: false,
-    stopFails: false,
+    stopThrows: false,
+    stopOutcome: undefined as 'moved' | undefined,
     fleetFails: false,
     memoryFails: false,
-    /** Facts the NEXT read answers instead (one per read): the live read right before an act differing from the look's. */
+    auditFails: false,
+    /** The roster the fresh read answers; `undefined` is an incomplete one. */
+    roster: 'complete' as 'complete' | 'incomplete',
+    /** Facts the NEXT reads answer instead (one per read): the live read right before an act differing from the look's. */
     factsQueue: [] as (DoneFerret | undefined)[],
   };
   const asked: string[] = [];
-  const stopped: { id: string; reason: string }[] = [];
+  const stopCalls: { id: string; handle: string; reason: string }[] = [];
+  const stopped: string[] = [];
   const told: LeadRequest[] = [];
   const actions: WardenAction[] = [];
   const journal: string[] = [];
@@ -82,18 +90,24 @@ function world(
       if (state.fleetFails) throw new Error('fleet unreadable');
       return state.sessions;
     },
+    fresh: async () => (state.roster === 'complete' ? state.sessions : undefined),
     facts: async s => {
       factReads.push(s.config.id);
-      return state.factsQueue.length > 0 ? state.factsQueue.shift() : state.facts[s.config.id];
+      if (state.factsQueue.length > 0) return state.factsQueue.shift();
+      return state.facts[s.config.id];
     },
     ask: async (id, message) => {
       if (state.askFails) throw new Error('refused');
       asked.push(`${id}:${message}`);
       return { delivered: state.delivered };
     },
-    stop: async (id, reason) => {
-      if (state.stopFails) throw new Error('would not stop');
-      stopped.push({ id, reason });
+    stopIf: async (id, handle, reason, confirm) => {
+      stopCalls.push({ id, handle, reason });
+      if (state.stopThrows) throw new Error('would not stop');
+      if (state.stopOutcome === 'moved') return 'moved';
+      if (!(await confirm())) return 'declined';
+      stopped.push(id);
+      return 'stopped';
     },
     lead: async request => {
       told.push(request);
@@ -109,6 +123,7 @@ function world(
       },
     },
     record: async action => {
+      if (state.auditFails) throw new Error('audit file unwritable');
       actions.push(action);
     },
     journal: { record: type => journal.push(type) },
@@ -116,14 +131,17 @@ function world(
   };
   const boot = () => new WardenDoneCheck(ports);
   let check = boot();
+  const phase = (id: string): string | undefined => state.memory[id]?.[3];
   return {
     state,
     asked,
+    stopCalls,
     stopped,
     told,
     actions,
     journal,
     factReads,
+    phase,
     look: async () => await check.look(),
     advance: (ms: number) => {
       state.now += ms;
@@ -135,8 +153,8 @@ function world(
   };
 }
 
-describe('the done check, case 5: a ferret that finished and never said so', () => {
-  it('should ask once, wait ten minutes, then stop it and tell its lead once', async () => {
+describe('the done check: a ferret that finished and never said so', () => {
+  it('should ask once, wait ten minutes, stop it through the conditional stop and tell its lead once', async () => {
     // Arrange
     const w = world();
 
@@ -145,83 +163,96 @@ describe('the done check, case 5: a ferret that finished and never said so', () 
     const askedAfterFirst = [...w.asked];
     w.advance(DONE_REPLY_MS - MIN);
     await w.look();
-    const stoppedEarly = [...w.stopped];
+    const stoppedEarly = [...w.stopCalls];
     w.advance(MIN);
     await w.look();
     await w.look();
     w.advance(30 * MIN);
     await w.look();
 
-    // Assert: one question, one stop with its reason, one word to the lead
+    // Assert: one question, one stop of the launch it saw with its reason, one word to the lead
     should(askedAfterFirst).eql([`f1:${DONE_ASK_MESSAGE}`]);
     should(w.asked).have.length(1);
     should(stoppedEarly).eql([]);
-    should(w.stopped).eql([{ id: 'f1', reason: 'done: its PR #12 is merged, no reply in 10 min' }]);
+    should(w.stopCalls).eql([
+      { id: 'f1', handle: 'pane-f1', reason: 'done: its PR #12 is merged, no reply in 10 min' },
+    ]);
+    should(w.stopped).eql(['f1']);
     should(w.told).have.length(1);
-    should(w.told[0]).containDeep({
-      sessionId: 'f1',
-      cause: { kind: 'finished', review: false, fact: 'its PR #12 is merged' },
-    });
+    should(w.told[0]).containDeep({ sessionId: 'f1', cause: { kind: 'finished', fact: 'its PR #12 is merged' } });
     should(w.actions.map(action => `${action.action}:${action.outcome}:${action.by}:${action.actor}`)).eql([
       'nudge:done:warden:auto',
       'stop:done:warden:auto',
     ]);
-    should(w.state.memory.f1?.[3]).equal('told');
+    should(w.phase('f1')).equal('told');
   });
 
-  it('should stop a ferret whose task is closed the same way', async () => {
+  it('should ask and stop a reviewer in Review with a document linked the same way: there is no direct stop', async () => {
     // Arrange
-    const w = world({ facts: { f1: done({ task: { id: 'F1', category: 'closed', prs: [], reviewLinked: false } }) } });
+    const w = world();
+    w.state.facts.f1 = done('f1', {
+      reviewer: true,
+      task: { id: 'T2', category: 'review', prs: [], docLinked: true, complete: true },
+    });
 
     // Act
     await w.look();
+    const stopsBeforeQuestion = w.stopCalls.length;
     w.advance(DONE_REPLY_MS);
     await w.look();
 
     // Assert
-    should(w.stopped).eql([{ id: 'f1', reason: 'done: its task is closed, no reply in 10 min' }]);
+    should(stopsBeforeQuestion).equal(0);
+    should(w.asked).have.length(1);
+    should(w.stopped).eql(['f1']);
+    should(w.told[0]).containDeep({
+      cause: { kind: 'finished', fact: 'its task is in Review with a document linked' },
+    });
   });
 
   it('should cancel the episode when the ferret replies, and never ask or stop it for that fact again', async () => {
     // Arrange
-    const w = world();
-    await w.look();
+    const w = await asked();
 
-    // Act: it answers (a new turn ends later), then sits idle for an hour
+    // Act: a new turn ends later, then it sits idle for an hour
     w.advance(3 * MIN);
-    w.state.facts.f1 = done({ idleSince: isoFromMs(w.state.now - MIN) });
+    w.state.facts.f1 = done('f1', { idleSince: isoFromMs(w.state.now - MIN) });
     w.state.sessions = [view('f1', { at: w.state.now - MIN })];
     await w.look();
     w.advance(60 * MIN);
-    w.state.facts.f1 = done({ idleSince: isoFromMs(w.state.now - 59 * MIN) });
+    w.state.facts.f1 = done('f1', { idleSince: isoFromMs(w.state.now - 59 * MIN) });
     await w.look();
 
     // Assert
     should(w.asked).have.length(1);
-    should(w.stopped).eql([]);
+    should(w.stopCalls).eql([]);
     should(w.told).eql([]);
-    should(w.state.memory.f1?.[3]).equal('answered');
+    should(w.phase('f1')).equal('answered');
   });
 
-  it('should cancel the episode when the ferret is working again', async () => {
+  it('should cancel the episode when the ferret is working again, or its prompt cannot be read', async () => {
     // Arrange
-    const w = world();
-    await w.look();
+    const working = await asked();
+    const unreadable = await asked();
 
     // Act
-    w.advance(DONE_REPLY_MS + MIN);
-    w.state.facts.f1 = done({ state: 'working', idleSince: undefined });
-    await w.look();
+    working.advance(DONE_REPLY_MS + MIN);
+    working.state.facts.f1 = done('f1', { state: 'working', idleSince: undefined });
+    await working.look();
+    unreadable.advance(DONE_REPLY_MS + MIN);
+    unreadable.state.facts.f1 = done('f1', { idleSince: undefined });
+    await unreadable.look();
 
     // Assert
-    should(w.stopped).eql([]);
-    should(w.state.memory.f1?.[3]).equal('answered');
+    for (const w of [working, unreadable]) {
+      should(w.stopCalls).eql([]);
+      should(w.phase('f1')).equal('answered');
+    }
   });
 
-  it('should not ask a second time after a daemon restart in the middle of the episode, and still stop at ten minutes', async () => {
+  it('should not ask a second time after a restart in the middle of the episode, and still stop at ten minutes', async () => {
     // Arrange
-    const w = world();
-    await w.look();
+    const w = await asked();
 
     // Act
     w.restart();
@@ -238,22 +269,20 @@ describe('the done check, case 5: a ferret that finished and never said so', () 
   });
 
   it('should never stop a ferret whose question was only recorded when the daemon died', async () => {
-    // Arrange: the record says the question was about to be typed
+    // Arrange
     const w = world();
-    await w.look();
     w.state.memory = {
-      f1: ['done', 'L1', 'F1:pr:12', 'asking', String(IDLE_AT), String(START), '0', 'its PR #12 is merged'],
+      f1: ['L1', 'pane-f1', 'T-f1:pr:12', 'asking', String(IDLE_AT), String(START), '0', 'its PR #12 is merged'],
     };
-    w.restart();
 
     // Act
     w.advance(30 * MIN);
     await w.look();
 
     // Assert
-    should(w.asked).have.length(1);
-    should(w.stopped).eql([]);
-    should(w.state.memory.f1?.[3]).equal('answered');
+    should(w.asked).eql([]);
+    should(w.stopCalls).eql([]);
+    should(w.phase('f1')).equal('answered');
   });
 
   it('should not start the ten minutes for a question Mailbox only queued, and never stop for it', async () => {
@@ -267,9 +296,9 @@ describe('the done check, case 5: a ferret that finished and never said so', () 
     await w.look();
 
     // Assert
-    should(w.stopped).eql([]);
-    should(w.actions).have.length(1);
-    should(w.state.memory.f1?.[3]).equal('answered');
+    should(w.stopCalls).eql([]);
+    should(w.actions.map(action => action.outcome)).eql(['held']);
+    should(w.phase('f1')).equal('answered');
   });
 
   it('should list a question that did not take, and never stop for it', async () => {
@@ -283,7 +312,7 @@ describe('the done check, case 5: a ferret that finished and never said so', () 
     await w.look();
 
     // Assert
-    should(w.stopped).eql([]);
+    should(w.stopCalls).eql([]);
     should(w.actions.map(action => `${action.action}:${action.outcome}`)).eql(['nudge:failed']);
   });
 
@@ -305,40 +334,13 @@ describe('the done check, case 5: a ferret that finished and never said so', () 
 
     // Assert
     should(w.stopped).have.length(1);
-    should(w.told.length).equal(3);
-    should(w.state.memory.f1?.[3]).equal('told');
-  });
-
-  it('should retry a stop that did not take after a pause, and give up after two tries', async () => {
-    // Arrange
-    const w = world();
-    w.state.stopFails = true;
-    await w.look();
-    w.advance(DONE_REPLY_MS);
-
-    // Act
-    await w.look();
-    w.advance(MIN);
-    await w.look();
-    w.advance(5 * MIN);
-    await w.look();
-    w.advance(5 * MIN);
-    await w.look();
-    w.state.stopFails = false;
-    w.advance(5 * MIN);
-    await w.look();
-
-    // Assert: two tries listed as failed, then the episode is left alone
-    should(w.actions.filter(action => action.action === 'stop' && action.outcome === 'failed')).have.length(2);
-    should(w.stopped).eql([]);
-    should(w.told).eql([]);
-    should(w.state.memory.f1?.[3]).equal('answered');
+    should(w.told).have.length(3);
+    should(w.phase('f1')).equal('told');
   });
 
   it('should close the episode when the ferret was stopped by someone else, and tell nobody', async () => {
     // Arrange
-    const w = world();
-    await w.look();
+    const w = await asked();
 
     // Act
     w.advance(DONE_REPLY_MS + MIN);
@@ -351,7 +353,7 @@ describe('the done check, case 5: a ferret that finished and never said so', () 
     await w.look();
 
     // Assert
-    should(w.stopped).eql([]);
+    should(w.stopCalls).eql([]);
     should(w.told).eql([]);
     should(w.state.memory).eql({});
   });
@@ -360,7 +362,7 @@ describe('the done check, case 5: a ferret that finished and never said so', () 
     // Arrange: the record says the stop was about to be made; the ferret is now ended
     const w = world();
     w.state.memory = {
-      f1: ['done', 'L1', 'F1:pr:12', 'stopping', String(IDLE_AT), String(START), '1', 'its PR #12 is merged'],
+      f1: ['L1', 'pane-f1', 'T-f1:pr:12', 'stopping', String(IDLE_AT), String(START), '1', 'its PR #12 is merged'],
     };
     w.state.sessions = [{ ...view('f1'), state: { status: 'stopped' } } as WardenSessionView];
 
@@ -369,13 +371,12 @@ describe('the done check, case 5: a ferret that finished and never said so', () 
 
     // Assert
     should(w.told).have.length(1);
-    should(w.stopped).eql([]);
+    should(w.stopCalls).eql([]);
   });
 
   it('should close the record of a ferret that is gone from the fleet', async () => {
     // Arrange
-    const w = world();
-    await w.look();
+    const w = await asked();
     w.state.sessions = [];
 
     // Act
@@ -386,69 +387,367 @@ describe('the done check, case 5: a ferret that finished and never said so', () 
   });
 });
 
-describe('the done check, case 6: a reviewer that never stops', () => {
-  it('should stop a reviewer whose task is in Review with the review linked, with no question, and tell the lead once', async () => {
-    // Arrange
-    const w = world({ facts: { f1: reviewer() } });
+/** A world where `f1` has been asked once and no time has passed. */
+async function asked() {
+  const w = world();
+  await w.look();
+  return w;
+}
+
+describe('the done check: proof before every act', () => {
+  const stale: readonly (readonly [string, (w: ReturnType<typeof world>) => void])[] = [
+    [
+      'an incomplete roster',
+      w => {
+        w.state.roster = 'incomplete';
+      },
+    ],
+    [
+      'a changed idle turn',
+      w => {
+        w.state.facts.f1 = done('f1', { idleSince: isoFromMs(IDLE_AT + 1000) });
+      },
+    ],
+    [
+      'a prompt that is no longer positively idle',
+      w => {
+        w.state.facts.f1 = done('f1', { idleSince: undefined });
+      },
+    ],
+    [
+      'a new launch',
+      w => {
+        w.state.facts.f1 = done('f1', { launch: 'L2' });
+      },
+    ],
+    [
+      'a changed runner handle',
+      w => {
+        w.state.facts.f1 = done('f1', { handle: 'pane-other' });
+      },
+    ],
+    [
+      'a new helper',
+      w => {
+        w.state.facts.f1 = done('f1', { liveHelpers: 1 });
+      },
+    ],
+    [
+      'a new unread message',
+      w => {
+        w.state.facts.f1 = done('f1', { pending: 'some' });
+      },
+    ],
+    [
+      'a screen a person now holds',
+      w => {
+        w.state.facts.f1 = done('f1', { held: 'someone has a terminal of it open' });
+      },
+    ],
+    [
+      'a task sent back',
+      w => {
+        w.state.facts.f1 = done('f1', {
+          task: {
+            id: 'T-f1',
+            category: 'active',
+            prs: [{ number: 12, state: 'merged', mergedAtMs: START - 60 * MIN }],
+            sentBackAtMs: START - MIN,
+            docLinked: false,
+            complete: true,
+          },
+        });
+      },
+    ],
+    [
+      'a PR that reopened',
+      w => {
+        w.state.facts.f1 = done('f1', {
+          task: {
+            id: 'T-f1',
+            category: 'review',
+            prs: [
+              { number: 12, state: 'merged', mergedAtMs: START - 60 * MIN },
+              { number: 15, state: 'open' },
+            ],
+            docLinked: false,
+            complete: true,
+          },
+        });
+      },
+    ],
+    [
+      'facts that cannot be read',
+      w => {
+        w.state.facts.f1 = undefined;
+      },
+    ],
+    [
+      'the setting turned off',
+      w => {
+        w.state.config = { enabled: true, mayNudge: true, mayKill: false };
+      },
+    ],
+    [
+      'the Warden turned off',
+      w => {
+        w.state.config = { enabled: false, mayNudge: true, mayKill: true };
+      },
+    ],
+  ];
+
+  for (const [name, change] of stale) {
+    it(`should not stop on ${name} between the question and the stop`, async () => {
+      // Arrange
+      const w = await asked();
+      w.advance(DONE_REPLY_MS);
+      // The look itself still sees the original; only the read inside Ferrets' queue sees the change.
+      const original = w.state.facts.f1;
+      w.state.factsQueue = [original];
+      change(w);
+
+      // Act
+      await w.look();
+
+      // Assert
+      should(w.stopped).eql([]);
+      // The stop was reached and refused INSIDE the queue, not skipped by the look (a changed setting is the look's own refusal).
+      should(w.stopCalls).have.length(name.startsWith('the ') ? 0 : 1);
+    });
+  }
+
+  it('should not ask when the evidence is gone on the live read right before the question, and ask again later', async () => {
+    // Arrange: the look sees a finished ferret; the read before the question finds a person on it
+    const w = world();
+    w.state.factsQueue = [done(), done('f1', { held: 'someone has a terminal of it open' })];
 
     // Act
     await w.look();
-    await w.look();
-    w.advance(30 * MIN);
+    const afterFirst = { asked: [...w.asked], memory: w.state.memory };
+    w.state.factsQueue = [];
     await w.look();
 
     // Assert
-    should(w.asked).eql([]);
-    should(w.stopped).have.length(1);
-    should(w.stopped[0]?.reason).containEql('review in');
-    should(w.told).have.length(1);
-    should(w.told[0]).containDeep({ sessionId: 'f1', cause: { kind: 'finished', review: true } });
+    should(afterFirst.asked).eql([]);
+    should(afterFirst.memory).eql({});
+    should(w.journal).containEql('fleet.warden_done_held');
+    should(w.asked).have.length(1);
   });
 
-  it('should start a failed review stop over, and tell nobody for it', async () => {
+  it('should keep the question and wait when the queue declines the stop, and give up only after the attempts are spent', async () => {
     // Arrange
-    const w = world({ facts: { f1: reviewer() } });
-    w.state.stopFails = true;
+    const w = await asked();
+    w.advance(DONE_REPLY_MS);
+    const flaky = () => {
+      w.state.factsQueue = [done(), done('f1', { held: 'a person holds it' })];
+    };
+
+    // Act
+    for (let attempt = 0; attempt < DONE_STOP_ATTEMPTS + 1; attempt += 1) {
+      flaky();
+      await w.look();
+      w.advance(6 * MIN);
+    }
+    w.state.factsQueue = [];
+    await w.look();
+
+    // Assert: declined every time, and given up
+    should(w.stopped).eql([]);
+    should(w.stopCalls).have.length(DONE_STOP_ATTEMPTS);
+    should(w.phase('f1')).equal('answered');
+  });
+
+  it('should forget the episode when Ferrets says the ferret moved to another launch', async () => {
+    // Arrange
+    const w = await asked();
+    w.advance(DONE_REPLY_MS);
+    w.state.stopOutcome = 'moved';
 
     // Act
     await w.look();
-    w.state.stopFails = false;
-    w.advance(6 * MIN);
+
+    // Assert
+    should(w.state.memory).eql({});
+    should(w.told).eql([]);
+  });
+
+  it('should retry a stop that threw after a pause, and stop retrying after the attempts are spent', async () => {
+    // Arrange
+    const w = await asked();
+    w.state.stopThrows = true;
+    w.advance(DONE_REPLY_MS);
+
+    // Act
+    for (let look = 0; look < 6; look += 1) {
+      await w.look();
+      w.advance(MIN);
+    }
+    for (let look = 0; look < 6; look += 1) {
+      w.advance(6 * MIN);
+      await w.look();
+    }
+
+    // Assert
+    should(w.stopCalls).have.length(DONE_STOP_ATTEMPTS);
+    should(w.actions.filter(action => action.action === 'stop' && action.outcome === 'failed')).have.length(
+      DONE_STOP_ATTEMPTS,
+    );
+    should(w.told).eql([]);
+    should(w.phase('f1')).equal('answered');
+  });
+});
+
+describe('the done check: state', () => {
+  it('should keep an asked record when the audit write fails, and ask each of two candidates once across a restart', async () => {
+    // Arrange: two ferrets, and an audit file that cannot be written
+    const w = world({ ids: ['a', 'b'] });
+    w.state.auditFails = true;
+
+    // Act
+    await w.look();
+    w.restart();
+    w.advance(MIN);
+    await w.look();
+    w.restart();
+    await w.look();
+
+    // Assert: both asked exactly once, both records kept, the failure journalled
+    should(w.asked.sort()).eql([`a:${DONE_ASK_MESSAGE}`, `b:${DONE_ASK_MESSAGE}`]);
+    should(w.phase('a')).equal('asked');
+    should(w.phase('b')).equal('asked');
+    should(w.journal).containEql('fleet.warden_done_audit_failed');
+  });
+
+  it('should keep the record of a stop when its audit line fails, and still tell the lead', async () => {
+    // Arrange
+    const w = world();
+    await w.look();
+    w.state.auditFails = true;
+    w.advance(DONE_REPLY_MS);
+
+    // Act
     await w.look();
 
     // Assert
-    should(w.actions.map(action => `${action.action}:${action.outcome}`)).eql(['stop:failed', 'stop:done']);
+    should(w.stopped).eql(['f1']);
     should(w.told).have.length(1);
+    should(w.phase('f1')).equal('told');
+  });
+
+  it('should leave every other ferret alone when one ferret’s read throws', async () => {
+    // Arrange
+    const w = world({ ids: ['f1', 'f2'] });
+    Object.defineProperty(w.state.facts, 'f1', {
+      get: () => {
+        throw new Error('boom');
+      },
+      enumerable: true,
+    });
+
+    // Act
+    await w.look();
+
+    // Assert
+    should(w.asked).eql([`f2:${DONE_ASK_MESSAGE}`]);
+    should(w.journal).containEql('fleet.warden_done_failed');
+  });
+
+  it('should journal and leave everything alone when the fleet or the memory cannot be read', async () => {
+    // Arrange
+    const noFleet = world();
+    noFleet.state.fleetFails = true;
+    const noMemory = world();
+    noMemory.state.memoryFails = true;
+
+    // Act
+    await noFleet.look();
+    await noMemory.look();
+
+    // Assert
+    should(noFleet.asked).eql([]);
+    should(noMemory.asked).eql([]);
+    should(noFleet.journal).eql(['fleet.warden_done_failed']);
+    should(noMemory.journal).eql(['fleet.warden_done_failed']);
+  });
+});
+
+describe('the done check: pace', () => {
+  it('should ask at most the budget of ferrets in one look, and the rest on the next ones', async () => {
+    // Arrange
+    const ids = ['a', 'b', 'c', 'd', 'e'];
+    const w = world({ ids });
+
+    // Act
+    await w.look();
+    const first = w.asked.length;
+    await w.look();
+    await w.look();
+
+    // Assert
+    should(first).equal(DONE_MAX_ASKS_PER_LOOK);
+    should(w.asked).have.length(ids.length);
+    should(new Set(w.asked).size).equal(ids.length);
+  });
+
+  it('should stop at most the budget of ferrets in one look', async () => {
+    // Arrange
+    const ids = ['a', 'b', 'c', 'd'];
+    const w = world({ ids });
+    for (let look = 0; look < 3; look += 1) await w.look();
+    w.advance(DONE_REPLY_MS);
+
+    // Act
+    await w.look();
+    const first = w.stopped.length;
+    await w.look();
+    await w.look();
+
+    // Assert
+    should(first).equal(DONE_MAX_STOPS_PER_LOOK);
+    should(w.stopped).have.length(ids.length);
   });
 });
 
 describe('what the done check never touches', () => {
   const never: readonly (readonly [string, DoneFerret | undefined])[] = [
-    ['a ferret the owner started (interactive)', done({ mode: 'interactive' })],
-    ['a lead with a live helper', done({ liveHelpers: 2 })],
-    ['a screen a person holds', done({ held: 'someone has a terminal of it open' })],
-    ['a ferret that declared long work', done({ workingUntil: isoFromMs(START + 4 * 60 * MIN) })],
-    ['a ferret that declared a wait', done({ waiting: true })],
-    ['a ferret with an unread or queued message', done({ pending: 'some' })],
-    ['a ferret whose messages could not be read', done({ pending: 'unknown' })],
+    ['a ferret the owner started (interactive)', done('f1', { mode: 'interactive' })],
+    ['a lead with a live helper', done('f1', { liveHelpers: 2 })],
+    ['a screen a person holds', done('f1', { held: 'someone has a terminal of it open' })],
+    ['a ferret that declared long work', done('f1', { workingUntil: isoFromMs(START + 4 * 60 * MIN) })],
+    ['a ferret that declared a wait', done('f1', { waiting: true })],
+    ['a ferret with an unread or queued message', done('f1', { pending: 'some' })],
+    ['a ferret whose messages could not be read', done('f1', { pending: 'unknown' })],
     [
       'a ferret whose task still has an open PR',
-      done({ task: { id: 'F1', category: 'review', prs: [{ number: 12, state: 'open' }], reviewLinked: false } }),
+      done('f1', {
+        task: { id: 'T', category: 'review', prs: [{ number: 12, state: 'open' }], docLinked: false, complete: true },
+      }),
     ],
-    ['a ferret with no task', done({ task: undefined })],
+    [
+      'a ferret whose task was sent back after the merge',
+      done('f1', {
+        task: {
+          id: 'T',
+          category: 'active',
+          prs: [{ number: 12, state: 'merged', mergedAtMs: START - 60 * MIN }],
+          sentBackAtMs: START - 30 * MIN,
+          docLinked: false,
+          complete: true,
+        },
+      }),
+    ],
+    ['a ferret with no task', done('f1', { task: undefined })],
     ['a ferret whose facts could not be read', undefined],
     [
-      'a reviewer without the review linked',
-      {
-        ...reviewer(),
-        task: { id: 'F2', category: 'review', prs: [{ number: 13, state: 'open' }], reviewLinked: false },
-      },
+      'a reviewer without a document linked',
+      done('f1', { reviewer: true, task: { id: 'T', category: 'review', prs: [], docLinked: false, complete: true } }),
     ],
   ];
   for (const [name, facts] of never) {
     it(`should leave ${name} untouched, however long it idles`, async () => {
       // Arrange
-      const w = world({ facts: { f1: facts } });
+      const w = world();
+      w.state.facts.f1 = facts;
 
       // Act
       await w.look();
@@ -457,7 +756,7 @@ describe('what the done check never touches', () => {
 
       // Assert
       should(w.asked).eql([]);
-      should(w.stopped).eql([]);
+      should(w.stopCalls).eql([]);
       should(w.told).eql([]);
       should(w.actions).eql([]);
       should(w.state.memory).eql({});
@@ -479,6 +778,7 @@ describe('what the done check never touches', () => {
           ...view('asking'),
           state: { status: 'awaiting_user', turnState: 'needs-input', turnStateAt: isoFromMs(IDLE_AT) },
         } as WardenSessionView,
+        { ...view('lineage'), config: { ...view('lineage').config, wardenLineage: true } } as WardenSessionView,
       ],
     });
 
@@ -508,104 +808,21 @@ describe('what the done check never touches', () => {
     // Assert
     for (const w of [off, noKill, noNudge]) {
       should(w.asked).eql([]);
-      should(w.stopped).eql([]);
+      should(w.stopCalls).eql([]);
     }
   });
 
-  it('should not act when the facts no longer hold on the live read right before the act', async () => {
-    // Arrange: the look sees a finished ferret; the read before the question finds a person on it
-    const w = world();
-    w.state.factsQueue = [done(), done({ held: 'someone has a terminal of it open' })];
-
-    // Act
-    await w.look();
-
-    // Assert
-    should(w.asked).eql([]);
-    should(w.state.memory).eql({});
-    should(w.journal).containEql('fleet.warden_done_held');
-  });
-
-  it('should keep a question already asked when the live read before the stop finds a hold, and stop once it lets go', async () => {
+  it('should not stop a ferret whose owner switched stopping off between the question and the stop', async () => {
     // Arrange
-    const w = world();
-    await w.look();
+    const w = await asked();
     w.advance(DONE_REPLY_MS);
-    w.state.factsQueue = [done(), done({ pending: 'some' })];
-
-    // Act
-    await w.look();
-    const stoppedHeld = [...w.stopped];
-    w.advance(6 * MIN);
-    await w.look();
-
-    // Assert
-    should(stoppedHeld).eql([]);
-    should(w.stopped).have.length(1);
-    should(w.asked).have.length(1);
-  });
-
-  it('should not stop a review that no longer holds on the live read, and should start it over', async () => {
-    // Arrange
-    const w = world({ facts: { f1: reviewer() } });
-    w.state.factsQueue = [reviewer(), undefined];
+    w.state.config = { enabled: true, mayNudge: true, mayKill: false };
 
     // Act
     await w.look();
 
     // Assert
+    should(w.stopCalls).eql([]);
     should(w.stopped).eql([]);
-    should(w.state.memory).eql({});
-  });
-
-  it('should not act on a ferret launched again since the episode began', async () => {
-    // Arrange
-    const w = world();
-    await w.look();
-    w.advance(DONE_REPLY_MS);
-
-    // Act: it was revived (a new launch) and sits idle with the same task
-    w.state.facts.f1 = done({ launch: 'L2' });
-    await w.look();
-
-    // Assert: the old episode is dropped, so the new launch is asked afresh, never stopped for the old question
-    should(w.stopped).eql([]);
-  });
-
-  it('should journal and leave everything alone when the fleet or the memory cannot be read', async () => {
-    // Arrange
-    const noFleet = world();
-    noFleet.state.fleetFails = true;
-    const noMemory = world();
-    noMemory.state.memoryFails = true;
-
-    // Act
-    await noFleet.look();
-    await noMemory.look();
-
-    // Assert
-    should(noFleet.asked).eql([]);
-    should(noMemory.asked).eql([]);
-    should(noFleet.journal).eql(['fleet.warden_done_failed']);
-    should(noMemory.journal).eql(['fleet.warden_done_failed']);
-  });
-
-  it('should journal one ferret that fails and carry on with the others', async () => {
-    // Arrange
-    const w = world({ sessions: [view('f1'), view('f2')], facts: { f2: { ...done(), sessionId: 'f2' } } });
-    const facts = w.state.facts;
-    Object.defineProperty(w.state.facts, 'f1', {
-      get: () => {
-        throw new Error('boom');
-      },
-    });
-
-    // Act
-    await w.look();
-
-    // Assert
-    should(Object.keys(facts)).containEql('f2');
-    should(w.asked).eql([`f2:${DONE_ASK_MESSAGE}`]);
-    should(w.journal).containEql('fleet.warden_done_failed');
   });
 });

@@ -107,12 +107,21 @@ export type LeadCause =
       readonly wordsUndelivered?: true;
     }
   | {
-      /** The done check: the ferret finished (its task says so) and idled; the Warden stopped it. `review`: a reviewer whose review is in. */
+      /** The done check: the ferret finished (its task says so) and idled, did not answer "are you done?"; the Warden stopped it. */
       readonly kind: 'finished';
-      readonly review: boolean;
       /** The task or PR fact that showed it done, as a clause ("its PR #12 is merged"). */
       readonly fact: string;
+    }
+  | {
+      /** The stop check's end (piece 32): a ferret was stopped and was still running after the grace, and the Warden's one more stop did not happen or did not take. */
+      readonly kind: 'stop_unfinished';
+      readonly why: StopUnfinishedWhy;
     };
+
+/** Why the stop check left a survivor running: someone holds its screen, or its second stop did not take. */
+type StopUnfinishedWhy =
+  | { readonly code: 'held'; readonly reason: string }
+  | { readonly code: 'failed'; readonly reason: string };
 
 export type LeadCauseKind = LeadCause['kind'];
 
@@ -127,6 +136,7 @@ export const causeDetail = (cause: LeadCause): unknown => {
       return cause.fact;
     case 'move_rejected':
     case 'cannot_move':
+    case 'stop_unfinished':
       return cause.why;
   }
 };
@@ -430,26 +440,42 @@ function unansweredReport(ferret: LeadFerret, cause: Extract<LeadCause, { kind: 
       };
 }
 
-/** The done check's message: a finished ferret was stopped (its work is saved), or a reviewer whose review is in. */
+/** The done check's message: a finished ferret was stopped, and its work is saved. */
 function finishedReport(ferret: LeadFerret, cause: Extract<LeadCause, { kind: 'finished' }>): LeadReport {
-  const options = [
-    { label: 'Start it again if you need more from it', commands: [resume(ferret)] },
-    { label: 'Nothing else is needed if its work is done', commands: [] },
-  ];
-  return cause.review
+  return {
+    kind: 'finished',
+    ferret,
+    happened: `${ferret.name} looked done (${cause.fact}) and is stopped; its work is saved.`,
+    why: 'It sat idle at its prompt, and did not answer "Are you done?" in 10 minutes. Its session and work folder are untouched.',
+    options: [
+      { label: 'Start it again if you need more from it', commands: [resume(ferret)] },
+      { label: 'Nothing else is needed if its work is done', commands: [] },
+    ],
+  };
+}
+
+function stopUnfinishedReport(ferret: LeadFerret, cause: Extract<LeadCause, { kind: 'stop_unfinished' }>): LeadReport {
+  const { why } = cause;
+  return why.code === 'held'
     ? {
-        kind: 'finished',
+        kind: 'stop_unfinished',
         ferret,
-        happened: `The review from ${ferret.name} is in; the Warden stopped it and its work is saved.`,
-        why: 'It sat idle at its prompt with its task in Review and the review linked. Its session and work folder are untouched.',
-        options,
+        happened: `${ferret.name} was stopped but is still running. The Warden did not stop it again.`,
+        why: `Someone is using its screen (${why.reason}), and the Warden never stops a ferret a person holds.`,
+        options: [
+          { label: 'Stop it once the screen is free', commands: [stop(ferret)] },
+          { label: 'Leave it running if it is still wanted', commands: [] },
+        ],
       }
     : {
-        kind: 'finished',
+        kind: 'stop_unfinished',
         ferret,
-        happened: `${ferret.name} looked done (${cause.fact}) and is stopped; its work is saved.`,
-        why: 'It sat idle at its prompt, and did not answer "Are you done?" in 10 minutes. Its session and work folder are untouched.',
-        options,
+        happened: `${ferret.name} was stopped but is still running, and the Warden's second stop did not end it.`,
+        why: `The Warden checked after its stop and stopped it once more; that did not take: ${why.reason}. It tries no third time.`,
+        options: [
+          { label: 'Stop it yourself, and look at its pane if that fails', commands: [stop(ferret)] },
+          { label: 'Leave it running if it is still wanted', commands: [] },
+        ],
       };
 }
 
@@ -466,6 +492,8 @@ export function buildLeadReport(ferret: LeadFerret, cause: LeadCause): LeadRepor
       return unansweredReport(ferret, cause);
     case 'finished':
       return finishedReport(ferret, cause);
+    case 'stop_unfinished':
+      return stopUnfinishedReport(ferret, cause);
   }
 }
 

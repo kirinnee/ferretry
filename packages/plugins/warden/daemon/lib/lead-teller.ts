@@ -198,7 +198,9 @@ export async function sendToLead(
  * resolved). A silent ferret is a plain notice: it is still running, so that reading would drop it before it was typed.
  */
 const unresolvedCause = (cause: LeadCause): boolean =>
-  cause.kind === 'died' ? cause.outcome.status === 'left' : cause.kind !== 'unanswered' && cause.kind !== 'finished';
+  cause.kind === 'died'
+    ? cause.outcome.status === 'left'
+    : cause.kind !== 'unanswered' && cause.kind !== 'finished' && cause.kind !== 'stop_unfinished';
 
 /** The id one incident is stored under for one lead: a restart or a replay finds the same receipt, never a second one. */
 const leadSendId = (key: string, lead: string): string =>
@@ -301,14 +303,16 @@ export class WardenLeadTeller {
         message: await this.ports.mask(leadMessage(report)),
         subject: await this.ports.mask(notice.subject),
         why: await this.ports.mask(notice.why),
-        sourceRef: 'warden-lead-report.' + request.cause.kind + '.' + wordOf(request.causeKey).slice(0, 40),
+        sourceRef: `warden-lead-report.${request.cause.kind}.${wordOf(request.causeKey).slice(0, 40)}`,
         ...(request.ownerItem === undefined ? {} : { ownerItem: request.ownerItem }),
-        anomalyKind: 'lead_' + request.cause.kind,
+        anomalyKind: `lead_${request.cause.kind}`,
         unresolved: unresolvedCause(request.cause),
         status: byId.get(request.sessionId)?.state.status,
         ...(request.cause.kind === 'died'
           ? { diedAt: request.cause.diedAt }
-          : request.cause.kind === 'unanswered' || request.cause.kind === 'finished'
+          : request.cause.kind === 'unanswered' ||
+              request.cause.kind === 'finished' ||
+              request.cause.kind === 'stop_unfinished'
             ? {}
             : { from: await this.ports.mask(request.cause.from) }),
       };
@@ -377,7 +381,7 @@ export class WardenLeadTeller {
             return record.to === 'lead' &&
               record.read !== true &&
               record.lead !== undefined &&
-              !this.absentProbes.has(key + ':' + record.lead) &&
+              !this.absentProbes.has(`${key}:${record.lead}`) &&
               waited >= LEAD_UNREAD_MS &&
               this.ports.passiveRead !== undefined
               ? { payload, memory, probe: record.lead }
@@ -396,7 +400,7 @@ export class WardenLeadTeller {
             .passiveRead?.(next.probe, leadSendId(key, next.probe))
             .catch((): 'failed' => 'failed');
           if (state === 'read') await this.markRead(key);
-          if (state === 'absent') this.absentProbes.add(key + ':' + next.probe);
+          if (state === 'absent') this.absentProbes.add(`${key}:${next.probe}`);
           if (state !== 'unread') continue;
         }
         if (budget === 0) continue;

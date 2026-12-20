@@ -223,7 +223,7 @@ describe('who is told', () => {
   it('should tell a finished ferret the done check stopped to its live lead once, as a plain notice with no sender', async () => {
     // Arrange
     const h = harness([view({ id: 'child', parent: 'boss', status: 'stopped' }), view({ id: 'boss' })]);
-    const finished: LeadCause = { kind: 'finished', review: true, fact: 'its task is in Review' };
+    const finished: LeadCause = { kind: 'finished', fact: 'its task is closed' };
 
     // Act
     const first = await h.tell(request({ cause: finished, causeKey: 'finished:L1:F2:review' }));
@@ -233,9 +233,28 @@ describe('who is told', () => {
     should(first).equal('lead');
     should(again).equal('already');
     should(h.nudges).have.length(1);
-    should(h.nudges[0]?.message).containEql('The review from');
+    should(h.nudges[0]?.message).containEql('looked done (its task is closed)');
     const record = Object.values(h.stored())[0]?.payload;
     should(record?.anomalyKind).equal('lead_finished');
+    should(record?.unresolved).equal(false);
+    should(record).not.have.property('from');
+  });
+
+  it('should tell a survivor of a stop as a plain notice that is not tracked to resolution, and carry no sender', async () => {
+    // Arrange
+    const h = harness([view({ id: 'child', status: 'running' })]);
+    const survivor: LeadCause = {
+      kind: 'stop_unfinished',
+      why: { code: 'failed', reason: 'the harness is unavailable' },
+    };
+
+    // Act
+    const outcome = await h.tell(request({ cause: survivor, causeKey: 'child@survivor' }));
+
+    // Assert
+    should(outcome).equal('owner');
+    const record = Object.values(h.stored())[0]?.payload;
+    should(record?.anomalyKind).equal('lead_stop_unfinished');
     should(record?.unresolved).equal(false);
     should(record).not.have.property('from');
   });
@@ -858,9 +877,9 @@ describe('a lead that never reads its notice', () => {
   it('should say the lead did not read it even when the owner text was cut before its closing line', async () => {
     // Arrange
     const { h } = await told('unread');
-    const [key, record] = Object.entries(h.stored())[0] ?? [];
+    const record = Object.values(h.stored())[0] as NonNullable<ReturnType<typeof h.stored>[string]>;
     await h.ports.memory.write({
-      [key ?? '']: { ...record!, payload: { ...record!.payload!, why: 'cut short' } },
+      [Object.keys(h.stored())[0] ?? '']: { ...record, payload: { ...(record.payload as object), why: 'cut short' } },
     });
 
     // Act
@@ -878,7 +897,7 @@ describe('a lead that never reads its notice', () => {
     const { h } = await told('unread');
     const [key, record] = Object.entries(h.stored())[0] ?? [];
     await h.ports.memory.write({
-      [key ?? '']: { ...record!, to: 'owner', pending: true, unreadBy: 'boss' },
+      [key ?? '']: { ...(record as object), to: 'owner', pending: true, unreadBy: 'boss' } as never,
     });
 
     // Act
@@ -994,7 +1013,7 @@ describe('a lead that never reads its notice', () => {
         request({ causeKey: `child@fresh${index}`, cause: diedAt(`2026-12-18T17:5${index}:00.000Z`) }),
       );
     await h.ports.memory.write(
-      Object.fromEntries([...Object.entries(h.stored()).filter(([key]) => key !== old?.[0]), old!]),
+      Object.fromEntries([...Object.entries(h.stored()).filter(([key]) => key !== old?.[0]), old as never]),
     );
 
     // Act

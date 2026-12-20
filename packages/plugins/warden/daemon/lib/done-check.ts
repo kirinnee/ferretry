@@ -4,25 +4,35 @@
  *
  * ═══ WHAT IT DOES ═══
  *
- *   case 5  a ferret idles at its prompt AND its task's PR is merged (or its task is closed) → asked once "are you done?";
- *           no reply in 10 minutes → stopped (a normal stop: its session and work folder stay as they are) and its lead
- *           is told once.
- *   case 6  a reviewer idles at its prompt AND its task is in Review with the review linked → stopped, no question, and
- *           its lead is told "the review from <name> is in".
+ * A ferret idles at its prompt AND its task shows it finished (a PR merged AFTER the task was last sent back, or the task is
+ * closed, or — for a reviewer — the task is in Review with a document linked) → asked once "are you done?"; no reply in
+ * 10 minutes → stopped (a normal stop: its session and work folder stay as they are) and its lead is told once.
+ *
+ * ═══ NO PROOF MEANS NO STOP ═══
+ *
+ * Every missing, stale, unreadable or changed fact is a refusal. A stop is made only through Ferrets' CONDITIONAL stop,
+ * which asks the check again inside the ferret's own queue: the same launch (the runner handle), the same idle turn, a
+ * complete roster, a positive fresh idle prompt, the same task evidence and the owner's setting still on.
+ *
+ * The task evidence is Board's current-work reading, not "a PR once merged": a merge from before the task was sent back is
+ * spent; a PR that is open, of unknown state or closed unmerged (a cached closed state cannot be proved still current)
+ * refuses; a task whose lane or history cannot be read in full refuses.
+ *
+ * GAP (declared): Board records WHO linked a document and WHEN only as events in a history WINDOW, and it names no review
+ * result and no PR "under review". So a reviewer is not stopped on sight: it takes the same ask-once, ten-minute path as any
+ * idle ferret, and a reviewer whose task links an open PR is never stopped by this check.
  *
  * ═══ WHEN IT DOES NOTHING (every one is a test) ═══
  *
- * A ferret the owner started (interactive), one that declared a wait or long work, one that said it is done (it is already
- * stopped), one with a live helper under it, one with an unread or queued message, one whose screen anybody holds, one
- * whose task still has an open PR (case 5), and any ferret whose facts cannot be read. A fact that cannot be read is a
- * refusal, never a pass.
+ * A ferret the owner started (interactive), one that declared a wait or long work, one that said it is done, one with a live
+ * helper under it, one with an unread or queued message (a passive notice counts until a turn carried it), one whose screen
+ * anybody holds, and any ferret whose facts cannot be read.
  *
  * ═══ ONE QUESTION, EVER, PER EPISODE ═══
  *
- * An episode is one ferret on one launch for one task fact. It is a durable record written BEFORE each step, so a restart
- * never asks twice and never stops a ferret that was not given the chance to answer: a record found mid-question is
- * read as answered. ANY activity (the idle turn changed) is a reply: the episode is closed as `answered` and the ferret is
- * never asked or stopped for that fact again on this launch.
+ * An episode is one ferret on one launch for one task fact. It is a durable record written BEFORE each step, one episode at
+ * a time, so a restart never asks twice and never stops a ferret that was not given the chance to answer: a record found
+ * mid-question is read as answered. ANY activity (the idle turn changed) is a reply: the episode is closed as `answered`.
  *
  * Pure: the ferret's facts and the memory arrive through the arguments; `done-check-service.ts` does the reading and acting.
  */
@@ -39,20 +49,33 @@ export const DONE_IDLE_MS = 5 * 60_000;
 export const DONE_REPLY_MS = 10 * 60_000;
 
 /** The most times one stop is tried for one episode; a further one is left to the owner. */
-export const DONE_STOP_ATTEMPTS = 2;
+export const DONE_STOP_ATTEMPTS = 3;
+
+/** The most questions, and the most stops, one look may make across the whole fleet. */
+export const DONE_MAX_ASKS_PER_LOOK = 2;
+export const DONE_MAX_STOPS_PER_LOOK = 2;
 
 /** The one question. */
 export const DONE_ASK_MESSAGE =
   'Are you done? If yes, run fy signal done "<result>"; if not, say what you are waiting on.';
 
-/** What the rule reads of a task: its lane's category, its PRs' states and whether a review is linked. */
+/** What the rule reads of a task: its lane's category, its PRs and what Board last said of sending it back. */
 export interface DoneTask {
   readonly id: string;
   /** The category of the lane it sits in; `undefined` when the lane is not known. */
   readonly category: 'backlog' | 'active' | 'review' | 'shipped' | 'verify' | 'closed' | undefined;
-  readonly prs: readonly { readonly number: number; readonly state: 'unknown' | 'open' | 'closed' | 'merged' }[];
-  /** A review is linked on the task (a doc link): what makes a Review-lane task a finished review. */
-  readonly reviewLinked: boolean;
+  readonly prs: readonly {
+    readonly number: number;
+    readonly state: 'unknown' | 'open' | 'closed' | 'merged';
+    /** When it merged (ms); `undefined` when it has not, or GitHub did not say. */
+    readonly mergedAtMs?: number | undefined;
+  }[];
+  /** When a person or a ferret last sent the task back (ms); `undefined` when never. */
+  readonly sentBackAtMs?: number | undefined;
+  /** A document is linked on the task. */
+  readonly docLinked: boolean;
+  /** Whether the lane and the history were read in full: an incomplete reading refuses. */
+  readonly complete: boolean;
 }
 
 /** Everything the rule reads of one ferret, as data. */
@@ -61,6 +84,8 @@ export interface DoneFerret {
   readonly name: string;
   /** The launch it is on (`L<n>`): an episode belongs to one launch. */
   readonly launch: string;
+  /** The runner handle of its pane, which Ferrets' conditional stop is judged on; `undefined` when it could not be read. */
+  readonly handle: string | undefined;
   readonly state: 'starting' | 'working' | 'idle' | 'stopped';
   readonly mode: 'auto' | 'interactive';
   /** Started for a review (`purpose: review`). */
@@ -70,7 +95,7 @@ export interface DoneFerret {
   readonly workingUntil?: string;
   /** It said `signal done`. */
   readonly finished: boolean;
-  /** When its turn ended and it sat at its prompt; `undefined` when it is not at its prompt (working, or a question is open). */
+  /** When its turn ended and it sat at a POSITIVELY idle prompt (`your-turn`); `undefined` when it is not provably there. */
   readonly idleSince?: string;
   /** Live ferrets started under it, however deep. */
   readonly liveHelpers: number;
@@ -84,7 +109,6 @@ export interface DoneFerret {
 
 /** A ferret that looks done, and why. */
 interface DoneSuspect {
-  readonly kind: 'done' | 'review';
   /** The task and fact this rests on: one episode per key. */
   readonly key: string;
   /** The fact as a clause for the lead ("its PR #12 is merged"). */
@@ -101,6 +125,27 @@ export const idleLongEnough = (idleSince: string | undefined, nowMs: number): bo
   return since !== undefined && nowMs - since >= DONE_IDLE_MS;
 };
 
+/** What the task shows, as a suspect, or why it shows nothing. */
+function taskVerdict(task: DoneTask, reviewer: boolean): DoneVerdict {
+  if (!task.complete || task.category === undefined)
+    return refuse('its task’s lane or history could not be read in full');
+  // A PR that can still change what the task is for, or a closed one whose state cannot be proved current.
+  if (task.prs.some(pr => pr.state === 'open' || pr.state === 'unknown')) return refuse('its task has an open PR');
+  if (task.prs.some(pr => pr.state === 'closed'))
+    return refuse('a PR of its task is closed and cannot be proved still closed');
+  // Board's own rule (`mergedBefore`): a merge at or before the last send-back is spent.
+  const current = task.prs
+    .filter(pr => pr.state === 'merged' && pr.mergedAtMs !== undefined)
+    .filter(pr => task.sentBackAtMs === undefined || (pr.mergedAtMs ?? 0) > task.sentBackAtMs)
+    .sort((a, b) => (b.mergedAtMs ?? 0) - (a.mergedAtMs ?? 0))[0];
+  if (current !== undefined)
+    return { suspect: { key: `${task.id}:pr:${current.number}`, text: `its PR #${current.number} is merged` } };
+  if (task.category === 'closed') return { suspect: { key: `${task.id}:closed`, text: 'its task is closed' } };
+  if (reviewer && task.category === 'review' && task.docLinked)
+    return { suspect: { key: `${task.id}:review`, text: 'its task is in Review with a document linked' } };
+  return refuse('its task is still open');
+}
+
 /** Whether this ferret looks done, or why it must be left alone. */
 export function doneVerdict(ferret: DoneFerret, nowMs: number): DoneVerdict {
   if (ferret.state !== 'idle') return refuse('it is not idle at its prompt');
@@ -112,26 +157,13 @@ export function doneVerdict(ferret: DoneFerret, nowMs: number): DoneVerdict {
     if (until === undefined) return refuse('its declared long work could not be read');
     if (nowMs < until) return refuse('it declared long work that has not ended');
   }
-  if (!idleLongEnough(ferret.idleSince, nowMs)) return refuse('it has not idled long enough');
+  if (!idleLongEnough(ferret.idleSince, nowMs)) return refuse('it is not provably idle at its prompt for long enough');
+  if (ferret.handle === undefined) return refuse('its launch could not be told');
   if (ferret.liveHelpers > 0) return refuse('it leads a live helper');
   if (ferret.pending !== 'none') return refuse('a message to it is unread or queued, or could not be read');
   if (ferret.held !== undefined) return refuse(ferret.held);
-  const task = ferret.task;
-  if (task === undefined) return refuse('it has no task that could be read');
-  if (ferret.reviewer && task.category === 'review' && task.reviewLinked)
-    return {
-      suspect: { kind: 'review', key: `${task.id}:review`, text: 'its task is in Review with the review linked' },
-    };
-  // Case 5: a PR that is open, or whose state is not known, means the task is still being worked on.
-  if (task.prs.some(pr => pr.state === 'open' || pr.state === 'unknown')) return refuse('its task has an open PR');
-  const merged = task.prs.find(pr => pr.state === 'merged');
-  if (merged !== undefined)
-    return {
-      suspect: { kind: 'done', key: `${task.id}:pr:${merged.number}`, text: `its PR #${merged.number} is merged` },
-    };
-  if (task.category === 'closed')
-    return { suspect: { kind: 'done', key: `${task.id}:closed`, text: 'its task is closed' } };
-  return refuse('its task is still open');
+  if (ferret.task === undefined) return refuse('it has no task that could be read');
+  return taskVerdict(ferret.task, ferret.reviewer);
 }
 
 // ── the durable episode ──────────────────────────────────────────────────────────────────────────────────────────
@@ -149,8 +181,9 @@ export function doneVerdict(ferret: DoneFerret, nowMs: number): DoneVerdict {
 type DonePhase = 'asking' | 'asked' | 'stopping' | 'stopped' | 'told' | 'answered';
 
 export interface DoneEpisode {
-  readonly kind: 'done' | 'review';
   readonly launch: string;
+  /** The runner handle the question was asked on: the conditional stop is of this launch alone. */
+  readonly handle: string;
   readonly key: string;
   readonly phase: DonePhase;
   /** The instant its idle turn began (ms): any other value later is activity, and so a reply. */
@@ -168,8 +201,8 @@ const PHASES: readonly DonePhase[] = ['asking', 'asked', 'stopping', 'stopped', 
 
 /** An episode as the machine-members store keeps it: a row of strings. */
 const encodeEpisode = (episode: DoneEpisode): readonly string[] => [
-  episode.kind,
   episode.launch,
+  episode.handle,
   episode.key,
   episode.phase,
   String(episode.idleAt),
@@ -178,6 +211,18 @@ const encodeEpisode = (episode: DoneEpisode): readonly string[] => [
   episode.text,
 ];
 
+/** What a row that does not read stands for: answered, so the ferret is never asked again. */
+const UNREADABLE: DoneEpisode = {
+  launch: '',
+  handle: '',
+  key: '',
+  phase: 'answered',
+  idleAt: 0,
+  at: 0,
+  attempts: 0,
+  text: '',
+};
+
 /**
  * The memory as stored. A row that does not read is KEPT as `answered`, never dropped: forgetting it would let the ferret be
  * asked again.
@@ -185,11 +230,11 @@ const encodeEpisode = (episode: DoneEpisode): readonly string[] => [
 export function decodeMemory(raw: Readonly<Record<string, readonly string[]>>): DoneMemory {
   const memory: Record<string, DoneEpisode> = {};
   for (const [sessionId, row] of Object.entries(raw)) {
-    const [kind, launch, key, phase, idleAt, at, attempts, text] = Array.isArray(row) ? row : [];
+    const [launch, handle, key, phase, idleAt, at, attempts, text] = Array.isArray(row) ? row : [];
     const phaseRead = PHASES.find(each => each === phase);
     const readable =
-      (kind === 'done' || kind === 'review') &&
       typeof launch === 'string' &&
+      typeof handle === 'string' &&
       typeof key === 'string' &&
       phaseRead !== undefined &&
       Number.isFinite(Number(idleAt)) &&
@@ -198,8 +243,8 @@ export function decodeMemory(raw: Readonly<Record<string, readonly string[]>>): 
       typeof text === 'string';
     memory[sessionId] = readable
       ? {
-          kind,
           launch,
+          handle,
           key,
           phase: phaseRead,
           idleAt: Number(idleAt),
@@ -207,7 +252,7 @@ export function decodeMemory(raw: Readonly<Record<string, readonly string[]>>): 
           attempts: Number(attempts),
           text,
         }
-      : { kind: 'done', launch: '', key: '', phase: 'answered', idleAt: 0, at: 0, attempts: 0, text: '' };
+      : UNREADABLE;
   }
   return memory;
 }
@@ -231,10 +276,12 @@ export type DoneStep =
   | { readonly do: 'tell'; readonly episode: DoneEpisode };
 
 /** The reason a stop is recorded with. */
-export const doneStopReason = (episode: Pick<DoneEpisode, 'kind' | 'text'>): string =>
-  episode.kind === 'review'
-    ? `done: review in (${episode.text}), idle`
-    : `done: ${episode.text}, no reply in ${DONE_REPLY_MS / 60_000} min`;
+export const doneStopReason = (episode: Pick<DoneEpisode, 'text'>): string =>
+  `done: ${episode.text}, no reply in ${DONE_REPLY_MS / 60_000} min`;
+
+/** The instant of an idle turn (ms), or `undefined`. */
+const idleMs = (ferret: DoneFerret): number | undefined =>
+  ferret.idleSince === undefined ? undefined : instantMs(ferret.idleSince);
 
 /**
  * What one ferret's look comes to. `ferret` is `undefined` when it is known to be gone from the fleet.
@@ -249,22 +296,23 @@ export function decideDone(
   if (episode !== undefined) return decideWithEpisode(ferret, episode, nowMs, may);
   if (ferret === undefined) return { do: 'none' };
   const verdict = doneVerdict(ferret, nowMs);
-  if (!('suspect' in verdict)) return { do: 'none' };
-  const idleAt = instantMs(ferret.idleSince ?? '') ?? nowMs;
-  const { suspect } = verdict;
-  const begun: DoneEpisode = {
-    kind: suspect.kind,
-    launch: ferret.launch,
-    key: suspect.key,
-    phase: suspect.kind === 'review' ? 'stopping' : 'asking',
-    idleAt,
-    at: nowMs,
-    attempts: 0,
-    text: suspect.text,
-  };
-  if (suspect.kind === 'review') return may.stop ? { do: 'stop', episode: begun } : { do: 'none' };
+  const handle = ferret.handle;
+  if (!('suspect' in verdict) || handle === undefined) return { do: 'none' };
   // The question is asked only where the stop that follows it is allowed: never a question the Warden may not follow up.
-  return may.ask && may.stop ? { do: 'ask', episode: begun } : { do: 'none' };
+  if (!(may.ask && may.stop)) return { do: 'none' };
+  return {
+    do: 'ask',
+    episode: {
+      launch: ferret.launch,
+      handle,
+      key: verdict.suspect.key,
+      phase: 'asking',
+      idleAt: idleMs(ferret) ?? nowMs,
+      at: nowMs,
+      attempts: 0,
+      text: verdict.suspect.text,
+    },
+  };
 }
 
 function decideWithEpisode(
@@ -281,32 +329,29 @@ function decideWithEpisode(
       : { do: 'forget' };
   }
   // Another launch is another ferret's: nothing said or counted before it carries over.
-  if (ferret.launch !== episode.launch) return { do: 'forget' };
+  if (ferret.launch !== episode.launch || ferret.handle !== episode.handle) return { do: 'forget' };
   switch (episode.phase) {
     case 'stopped':
       // Still live on the same launch: the stop has not shown yet, and the lead is owed its word either way.
       return { do: 'tell', episode };
     case 'told':
-      // Still live on the same launch: the stop lags or was undone. Nothing is asked or stopped again for this launch.
-      return { do: 'none' };
     case 'answered':
       return { do: 'none' };
     case 'asking':
       // A crash between the record and the receipt: whether it was typed is unknown, so it is never typed again nor followed by a stop.
       return { do: 'keep', episode: { ...episode, phase: 'answered', at: nowMs } };
     case 'stopping':
-      // The stop was intended and the ferret is still live: a question already asked is stood on again; a review starts over.
-      return episode.kind === 'review'
-        ? { do: 'forget' }
-        : { do: 'keep', episode: { ...episode, phase: 'asked', attempts: episode.attempts + 1 } };
+      // The stop was intended and the ferret is still live: the question already asked stands again.
+      return { do: 'keep', episode: { ...episode, phase: 'asked', attempts: episode.attempts + 1 } };
     case 'asked': {
-      const idleAt = ferret.idleSince === undefined ? undefined : instantMs(ferret.idleSince);
       // Any activity since the question (a turn began, so the idle turn is another) is a reply.
-      if (idleAt !== episode.idleAt) return { do: 'keep', episode: { ...episode, phase: 'answered', at: nowMs } };
+      if (idleMs(ferret) !== episode.idleAt)
+        return { do: 'keep', episode: { ...episode, phase: 'answered', at: nowMs } };
       if (nowMs - episode.at < DONE_REPLY_MS || !may.stop) return { do: 'none' };
       if (episode.attempts >= DONE_STOP_ATTEMPTS)
         return { do: 'keep', episode: { ...episode, phase: 'answered', at: nowMs } };
-      return 'suspect' in doneVerdict(ferret, nowMs)
+      const verdict = doneVerdict(ferret, nowMs);
+      return 'suspect' in verdict && verdict.suspect.key === episode.key
         ? { do: 'stop', episode: { ...episode, phase: 'stopping' } }
         : { do: 'none' };
     }

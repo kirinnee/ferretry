@@ -54,7 +54,7 @@ import { conversationStuckInbox, conversationStuckInput } from './stuck-ports.ts
 import { agendaDialogNotices } from './dialogs.ts';
 import { ownerFacingDialog, watchableDialogs } from './login-ended-dialog.ts';
 import { ferretCommandPrompt } from './command-prompt.ts';
-import { doneFacts } from './done-check.ts';
+import { doneFacts, doneFresh } from './done-check.ts';
 import { dialogRuleSource, ferretClearPane } from './dialog-clear.ts';
 import { ferretScreenState } from './screen-state.ts';
 import { dialogLearnService, dialogRulesView } from './dialog-learn.ts';
@@ -93,9 +93,12 @@ import {
   type StuckAskerPorts,
   WardenStuckAsker,
   WardenStuckLadder,
+  WardenStopCheck,
   WardenSweepService,
   liveGate,
+  ownPaneViewers,
   parseWardenRuntimeState,
+  sideTerminalViewers,
   type WardenSpawner,
   type WardenReadScope,
   wardenTriggerEnabled,
@@ -169,6 +172,8 @@ export interface WardenSubsystem {
   nudgeSweep(trigger: 'turnEnd' | 'question' | 'paneDied'): void;
   /** A ferret was launched (started, resumed, revived, restarted, model switch): its quiet clock starts again now. */
   launched(ferret: string): void;
+  /** A stop of this ferret was attempted (`ferret.stop_intent`): a real stop of a known launch is watched, and looked at again after its grace. */
+  stopping(ferret: string, intent: string | undefined, launch: string | undefined): void;
   arm(): () => void;
 }
 
@@ -177,6 +182,10 @@ export const stopwatch = { monotonicMs: (): number => performance.now() };
 
 /** How often the liveness monitor looks at every working ferret: kteam's own tick (today's). */
 export const WARDEN_LIVENESS_TICK_SECONDS = 30;
+/** How often the stop check looks for a stop whose grace has run out. */
+const STOP_CHECK_TICK_SECONDS = 5;
+/** The longest the stop check waits, inside Ferrets' queue, for the owner-hold reads before it reads the answer as held. */
+const STOP_CHECK_HOLD_BOUND_MS = 5_000;
 
 /** How often the dialog look runs: a screen a rule can leave should not wait half a minute. */
 const WARDEN_DIALOG_TICK_SECONDS = 10;
@@ -230,7 +239,11 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
   // ── the remedies: every one goes through Ferrets or Conversation, never around them (`remedies.ts`) ──────────────
   const terminals = (): TerminalsApi | undefined => host.terminals?.();
   const browsers = (): BrowsersApi | undefined => host.browsers?.();
-  const { remedies, resume: automaticResume } = createWardenRemedies({
+  const {
+    remedies,
+    resume: automaticResume,
+    stopIf,
+  } = createWardenRemedies({
     ferrets,
     conversation,
     asks,
@@ -592,11 +605,13 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
   const ladderHeld = async (id: string): Promise<string | undefined> => {
     const held = await ownerHeld(id);
     if (held !== undefined) return held;
-    const pane = terminals();
-    if (pane === undefined) return 'whether it has a terminal open could not be read (Terminals did not answer)';
-    const open = await pane.of(id as FerretId).catch(() => undefined);
-    if (open === undefined) return 'whether it has a terminal open could not be read';
-    if (open.some(terminal => terminal.viewers > 0)) return 'someone has a terminal of it open';
+    if (terminals() === undefined) return 'whether it has a terminal open could not be read (Terminals did not answer)';
+    const viewers = await sideTerminalViewers(terminals(), id as FerretId);
+    if (viewers === undefined) return 'whether it has a terminal open could not be read';
+    if (viewers > 0) return 'someone has a terminal of it open';
+    const watchers = await ownPaneViewers(terminals(), id as FerretId, async ferret => await ferrets.handle(ferret));
+    if (watchers === undefined) return 'whether someone has its own screen open could not be read';
+    if (watchers > 0) return 'someone has its own screen open';
     // GAP(warden): whether a browser page was HANDED to the owner is not on any port the Warden reads, so a ferret holding one is left alone.
     const pages = await browsers()
       ?.pagesOf(id as FerretId)
@@ -803,7 +818,7 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
     record: (type, data) => kernel.log.info(type, data),
   });
 
-  // ── the done check: a ferret that finished and idles is asked once, then stopped; a reviewer whose review is in is stopped ──
+  // ── the done check: a ferret that finished and idles is asked once, then stopped by Ferrets' CONDITIONAL stop ──
   // Not a sweep step (`done-check.ts`): a rule over the task, the idle prompt and the owner's holds, with its own durable episodes.
   const doneCheck = new WardenDoneCheck({
     config: async () => {
@@ -811,22 +826,28 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
       return { enabled: config.enabled, mayNudge: config.mayActAlone.nudge, mayKill: config.mayActAlone.kill };
     },
     fleet: fleetNow,
-    facts: doneFacts({
-      ferrets,
-      conversation,
-      focusCard: async ferret => await wardenBoard()?.focusCard(ferret),
-      held: ladderHeld,
-      launch: launchKey,
-    }),
+    fresh: doneFresh({ rosterComplete: async () => (await ferrets.rosterComplete?.()) === true, fleet: fleetNow }),
+    facts: doneFacts(
+      {
+        ferrets,
+        conversation,
+        focusTask: async ferret => await wardenBoard()?.focusCard(ferret),
+        // Asked again inside Ferrets' queue for the ferret, so it is bounded: an unreadable surface or a slow one is held.
+        held: async ferret => await boundedHold(ladderHeld(ferret)),
+        launch: launchKey,
+      },
+      nowMs,
+    ),
     ask: async (ferret, message) => {
       // Only a question Mailbox says was DELIVERED starts the ten minutes: without a receipt nothing is typed.
       if (remedies.nudgeReceipt === undefined) throw new Error('delivery of the question cannot be confirmed');
       return await remedies.nudgeReceipt(ferret, message);
     },
-    stop: async (ferret, reason) => await remedies.stop(ferret, reason),
+    stopIf: async (ferret, handle, reason, confirm) => await stopIf(ferret, handle, reason, confirm),
     lead: async request => await leadTeller.tell(request),
     memory: new StateMachineMembers(kernel.state, DONE_CHECK_REF),
-    record: async action => await service.noteAct(action),
+    // The audit line is a read-modify-write of the sweep's own state file: it runs in the sweep's chain, never beside it.
+    record: async action => await loop.exclusive(async () => await service.noteAct(action)),
     journal: { record: (type, data) => kernel.log.info(type, data) },
     nowMs,
   });
@@ -888,6 +909,41 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
     },
   );
 
+  // ── the stop check (piece 32): a ferret still live after its stop is stopped once more (`stop-check.ts`) ────────────
+  // The hold check runs while Ferrets' queue for the ferret is held, so it is bounded: a surface that does not answer in
+  // time is read as held (fail closed), never waited on.
+  const boundedHold = async (check: Promise<string | undefined>): Promise<string | undefined> => {
+    let cancel: (() => void) | undefined;
+    const late = new Promise<string>(resolve => {
+      cancel = kernel.clock.after(milliseconds(STOP_CHECK_HOLD_BOUND_MS), () =>
+        resolve('whether a person holds it did not answer in time'),
+      );
+    });
+    try {
+      return await Promise.race([check, late]);
+    } finally {
+      cancel?.();
+    }
+  };
+  const stopCheck = new WardenStopCheck({
+    allowed: async () => {
+      const config = await service.currentConfig();
+      return config.enabled && config.mayActAlone.kill;
+    },
+    look: async ferret => {
+      const found = await ferrets.get(ferret as FerretId).catch(() => 'unreadable' as const);
+      if (found === 'unreadable') return 'unknown';
+      return found === undefined || found.state === 'stopped' ? 'ended' : 'live';
+    },
+    launchedSince: (ferret, ms) => liveness.launchedSince(ferret, ms),
+    // Asked again inside Ferrets' queue for the ferret, so it is bounded: an unreadable surface or a slow one is held.
+    held: async ferret => await boundedHold(ladderHeld(ferret)),
+    stopIf: async (ferret, launch, reason, confirm) => await stopIf(ferret, launch, reason, confirm),
+    lead: async request => await leadTeller.tell(request),
+    journal: { record: (type, data) => kernel.log.info(type, scalars(data)) },
+    nowMs,
+  });
+
   return {
     status: async scope => {
       const due = loop.nextDueAtMs();
@@ -930,8 +986,10 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
       return await service.investigationStatus(ferret);
     },
     leave: async (ferret, duration) => await loop.exclusive(async () => await service.leaveAlone(ferret, duration)),
+    stopping: (ferret, intent, launch) => stopCheck.stopping(ferret, intent, launch),
     launched: ferret => {
       liveness.launched(ferret);
+      stopCheck.launched(ferret);
       // Durable too, so an episode begun on an earlier launch is never acted on after a restart: counted inside the sweep chain.
       void loop.exclusive(async () => await service.noteLaunch(ferret)).catch(() => undefined);
     },
@@ -971,6 +1029,20 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
         }
       };
       const stopLooking = kernel.clock.every(milliseconds(WARDEN_LIVENESS_TICK_SECONDS * 1000), () => void look());
+      // The stop check's own tick: one at a time, inside the sweep chain so it never runs beside another Warden act.
+      let checkingStops = false;
+      const checkStops = async (): Promise<void> => {
+        if (checkingStops || stopped || stopCheck.watching === 0) return;
+        checkingStops = true;
+        try {
+          await loop.exclusive(async () => await stopCheck.check());
+        } catch (error) {
+          kernel.log.warn('warden: a stop check failed', { error: String(error) });
+        } finally {
+          checkingStops = false;
+        }
+      };
+      const stopChecking = kernel.clock.every(milliseconds(STOP_CHECK_TICK_SECONDS * 1000), () => void checkStops());
       // The dialog look: its own tick (the liveness one needs Terminals), one at a time, off with the Warden.
       let dialogLooking = false;
       const lookForDialogs = async (): Promise<void> => {
@@ -1010,6 +1082,7 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
       return () => {
         stopped = true;
         stopLooking();
+        stopChecking();
         stopDialogs();
         stopDone();
         if (livenessArmed) liveness.disarm();

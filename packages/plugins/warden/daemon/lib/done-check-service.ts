@@ -1,15 +1,21 @@
 /**
  * THE DONE CHECK, ACTING (`done-check.ts` decides): one look over the fleet reads the ferrets that idle, asks, stops and tells.
  *
- * Every side effect is written down BEFORE it is made and checked again, live, right before it (the facts are read a second
- * time and must still say the same), the way the stuck ladder does it. A fact that cannot be read refuses; a step that
- * throws is journalled and left for the next look; nothing here throws at the caller.
+ * NO PROOF MEANS NO STOP. Every side effect is written down BEFORE it is made, ONE episode at a time (a fresh read of the
+ * stored memory, a patch of that one ferret's row, a write: never a snapshot carried across ferrets), and checked again,
+ * live, right before it: a COMPLETE roster, a positive fresh idle prompt, the same launch and the same idle turn as when the
+ * question was asked, the same task evidence and the owner's setting still on. The stop itself goes through Ferrets'
+ * conditional stop, which asks that check once more inside the ferret's own queue. A fact that cannot be read refuses; a step
+ * that throws is journalled and left for the next look; a failed audit write never changes or loses a stored episode. Nothing
+ * here throws at the caller.
  *
  * Pure but for its ports.
  */
 
 import {
   DONE_ASK_MESSAGE,
+  DONE_MAX_ASKS_PER_LOOK,
+  DONE_MAX_STOPS_PER_LOOK,
   decideDone,
   decodeMemory,
   doneStopReason,
@@ -25,41 +31,57 @@ import type { LeadOutcome, TellLead } from './lead-teller.ts';
 import type { MachineMembersStore } from './machine-notices.ts';
 import type { NudgeReceipt } from './remedy.ts';
 import type { WardenAction } from './protocol.ts';
-import { isoFromMs } from './time.ts';
+import { instantMs, isoFromMs } from './time.ts';
 import { isTerminalStatus, WARDEN_LABEL, type WardenSessionView } from './types.ts';
 
-/** Why the owner's settings let this look act: the Warden is on, may nudge (the question) and may kill (the stop). */
+/** The owner's settings this look reads: the Warden is on, may nudge (the question) and may kill (the stop). */
 export interface DoneConfig {
   readonly enabled: boolean;
   readonly mayNudge: boolean;
   readonly mayKill: boolean;
 }
 
+/** What a conditional stop came to: it ended the ferret, the ferret had moved to another launch, or the check was called off. */
+type StopIfOutcome = 'stopped' | 'moved' | 'declined';
+
 export interface DoneCheckPorts {
   config(): Promise<DoneConfig>;
   /** Every ferret, live and ended. Throws when it cannot be read. */
   fleet(): Promise<readonly WardenSessionView[]>;
+  /** The roster read afresh and proved COMPLETE; `undefined` when it is incomplete or cannot be read. */
+  fresh(): Promise<readonly WardenSessionView[] | undefined>;
   /** One ferret's facts as the rule reads them; `undefined` when they could not be read (a refusal). */
   facts(session: WardenSessionView, fleet: readonly WardenSessionView[]): Promise<DoneFerret | undefined>;
   /** Types the question; says whether Mailbox DELIVERED it. Throws when it did not take. */
   ask(sessionId: string, message: string): Promise<NudgeReceipt>;
-  /** A normal stop: the ferret's session and work folder stay as they are. Throws when it did not take. */
-  stop(sessionId: string, reason: string): Promise<void>;
+  /**
+   * A normal stop (the ferret's session and work folder stay as they are), made only while the ferret is still on `handle` and
+   * only when `confirm` says yes inside Ferrets' queue for it. Throws when Ferrets rejected the stop.
+   */
+  stopIf(sessionId: string, handle: string, reason: string, confirm: () => Promise<boolean>): Promise<StopIfOutcome>;
   readonly lead: TellLead;
   readonly memory: MachineMembersStore;
-  /** Lists an act under Recent actions. */
+  /** Lists an act under Recent actions. May throw: the audit never decides anything. */
   record(action: WardenAction): Promise<void>;
   readonly journal: { record(type: string, data: Readonly<Record<string, string | number | boolean>>): void };
   nowMs(): number;
 }
 
-/** How long a failed stop is left alone before the next try. In memory: it only spares noise. */
+/** How long a refused or failed stop is left alone before the next try. In memory: the persisted attempts bound it. */
 const RETRY_MS = 5 * 60_000;
 
 const reasonOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
+/** What one look has spent: the fleet-wide asks and stops it may still make. */
+interface Budget {
+  asks: number;
+  stops: number;
+}
+
 export class WardenDoneCheck {
   private readonly pausedAt = new Map<string, number>();
+  /** Writes to the stored episodes run one at a time, each a fresh read, one patched row and a write. */
+  private writes: Promise<unknown> = Promise.resolve();
 
   constructor(private readonly ports: DoneCheckPorts) {}
 
@@ -69,14 +91,14 @@ export class WardenDoneCheck {
       const config = await this.ports.config();
       if (!config.enabled) return;
       const may: DoneMay = { ask: config.mayNudge, stop: config.mayKill };
-      let memory = decodeMemory(await this.ports.memory.read());
       const fleet = await this.ports.fleet();
       const byId = new Map(fleet.map(session => [session.config.id, session]));
-      const ids = new Set<string>(Object.keys(memory));
+      const ids = new Set<string>(Object.keys(await this.stored()));
       for (const session of fleet) if (this.candidate(session)) ids.add(session.config.id);
+      const budget: Budget = { asks: 0, stops: 0 };
       for (const id of ids) {
         try {
-          memory = await this.one(id, byId.get(id), fleet, memory, may);
+          await this.one(id, byId.get(id), fleet, may, budget);
         } catch (error) {
           this.ports.journal.record('fleet.warden_done_failed', {
             sessionId: id,
@@ -101,42 +123,59 @@ export class WardenDoneCheck {
     );
   }
 
-  private async put(memory: DoneMemory, id: string, episode: DoneEpisode | undefined): Promise<DoneMemory> {
-    const { [id]: _gone, ...rest } = memory;
-    const next = episode === undefined ? rest : { ...rest, [id]: episode };
-    await this.ports.memory.write(encodeMemory(next));
-    return next;
+  private async stored(): Promise<DoneMemory> {
+    return decodeMemory(await this.ports.memory.read());
   }
 
-  private async read(session: WardenSessionView | undefined, fleet: readonly WardenSessionView[]) {
-    if (session === undefined || isTerminalStatus(session.state.status)) return undefined;
-    return await this.ports.facts(session, fleet);
+  /** Changes ONE ferret's episode (or removes it): a fresh read, its row patched, a write. Never a snapshot of the others. */
+  private async patch(id: string, episode: DoneEpisode | undefined): Promise<void> {
+    const run = this.writes
+      .catch(() => undefined)
+      .then(async () => {
+        const { [id]: _gone, ...rest } = await this.stored();
+        await this.ports.memory.write(encodeMemory(episode === undefined ? rest : { ...rest, [id]: episode }));
+      });
+    this.writes = run;
+    await run;
   }
 
   private async one(
     id: string,
     session: WardenSessionView | undefined,
     fleet: readonly WardenSessionView[],
-    start: DoneMemory,
     may: DoneMay,
-  ): Promise<DoneMemory> {
-    let memory = start;
+    budget: Budget,
+  ): Promise<void> {
+    const episode = (await this.stored())[id];
     const gone = session === undefined || isTerminalStatus(session.state.status);
     // A live ferret whose facts cannot be read is left exactly as it is.
-    const ferret = gone ? undefined : await this.read(session, fleet);
-    if (!gone && ferret === undefined) return memory;
-    // An ended ferret is read for its launch and state only: the rule needs nothing else of it.
-    const step = decideDone(ferret ?? this.endedView(id, session), memory[id], this.ports.nowMs(), may);
-    if (step.do === 'none') return memory;
+    const ferret = gone ? undefined : await this.ports.facts(session, fleet);
+    if (!gone && ferret === undefined) return;
+    const step = decideDone(ferret ?? this.endedView(id, session), episode, this.ports.nowMs(), may);
+    if (step.do === 'none') return;
     if (step.do === 'forget') {
       this.pausedAt.delete(id);
-      return await this.put(memory, id, undefined);
+      await this.patch(id, undefined);
+      return;
     }
-    if (step.do === 'keep') return await this.put(memory, id, step.episode);
-    if (step.do === 'tell') return await this.tell(memory, id, step.episode);
-    if (this.paused(id)) return memory;
-    if (step.do === 'ask') return await this.ask(memory, id, step.episode, session, fleet);
-    return await this.stop(memory, id, step.episode, session, fleet);
+    if (step.do === 'keep') {
+      await this.patch(id, step.episode);
+      return;
+    }
+    if (step.do === 'tell') {
+      await this.tell(id, step.episode);
+      return;
+    }
+    if (this.paused(id)) return;
+    if (step.do === 'ask') {
+      if (budget.asks >= DONE_MAX_ASKS_PER_LOOK) return;
+      budget.asks += 1;
+      await this.ask(id, step.episode);
+      return;
+    }
+    if (budget.stops >= DONE_MAX_STOPS_PER_LOOK) return;
+    budget.stops += 1;
+    await this.stop(id, step.episode);
   }
 
   /** The little the rule reads of a ferret that has ended or is gone: that it is stopped. */
@@ -147,6 +186,7 @@ export class WardenDoneCheck {
           sessionId: id,
           name: session.config.teammate ?? id,
           launch: '',
+          handle: undefined,
           state: 'stopped',
           mode: 'auto',
           reviewer: false,
@@ -168,87 +208,108 @@ export class WardenDoneCheck {
     return { at: isoFromMs(this.ports.nowMs()), sessionId: id, action, outcome, by: 'warden', actor: 'auto', detail };
   }
 
-  /** Whether the same verdict still holds on a second, live read (the check made right before each side effect). */
-  private async stillHolds(
-    session: WardenSessionView | undefined,
-    fleet: readonly WardenSessionView[],
-    episode: DoneEpisode,
-  ): Promise<boolean> {
-    const live = await this.read(session, fleet).catch(() => undefined);
-    if (live === undefined || live.launch !== episode.launch) return false;
-    const verdict = doneVerdict(live, this.ports.nowMs());
-    return 'suspect' in verdict && verdict.suspect.key === episode.key;
+  /** The audit line. A failure is journalled and changes nothing: no stored episode depends on it. */
+  private async audit(action: WardenAction): Promise<void> {
+    try {
+      await this.ports.record(action);
+    } catch (error) {
+      this.ports.journal.record('fleet.warden_done_audit_failed', {
+        sessionId: action.sessionId,
+        reason: reasonOf(error).slice(0, 200),
+      });
+    }
+  }
+
+  /**
+   * Whether the evidence still stands, read afresh and in full: the owner's settings still on, the roster COMPLETE, the ferret
+   * on the same launch and runner handle, positively idle on the SAME idle turn as when the question was asked, and the same task
+   * fact. Anything that cannot be read, or that moved, is a no.
+   */
+  private async holds(id: string, episode: DoneEpisode, act: 'ask' | 'stop'): Promise<boolean> {
+    try {
+      const config = await this.ports.config();
+      if (!config.enabled || !config.mayKill || (act === 'ask' && !config.mayNudge)) return false;
+      const fleet = await this.ports.fresh();
+      const session = fleet?.find(each => each.config.id === id);
+      if (fleet === undefined || session === undefined || isTerminalStatus(session.state.status)) return false;
+      const live = await this.ports.facts(session, fleet);
+      if (live === undefined || live.launch !== episode.launch || live.handle !== episode.handle) return false;
+      if (instantMs(live.idleSince ?? '') !== episode.idleAt) return false;
+      const verdict = doneVerdict(live, this.ports.nowMs());
+      return 'suspect' in verdict && verdict.suspect.key === episode.key;
+    } catch {
+      return false;
+    }
   }
 
   /** The question: written down first, checked live, then typed once. Only a DELIVERED one starts the ten minutes. */
-  private async ask(
-    start: DoneMemory,
-    id: string,
-    episode: DoneEpisode,
-    session: WardenSessionView | undefined,
-    fleet: readonly WardenSessionView[],
-  ): Promise<DoneMemory> {
-    let memory = await this.put(start, id, episode);
-    if (!(await this.stillHolds(session, fleet, episode))) {
+  private async ask(id: string, episode: DoneEpisode): Promise<void> {
+    await this.patch(id, episode);
+    if (!(await this.holds(id, episode, 'ask'))) {
       this.ports.journal.record('fleet.warden_done_held', { sessionId: id, act: 'ask' });
-      return await this.put(memory, id, undefined);
+      await this.patch(id, undefined);
+      return;
     }
     let delivered = false;
-    let failed = false;
+    let failure: string | undefined;
     try {
       delivered = (await this.ports.ask(id, DONE_ASK_MESSAGE)).delivered;
     } catch (error) {
-      failed = true;
-      await this.ports.record(this.act(id, 'nudge', 'failed', `The question did not take: ${reasonOf(error)}.`));
+      failure = reasonOf(error);
     }
-    const at = this.ports.nowMs();
-    memory = await this.put(memory, id, { ...episode, phase: delivered ? 'asked' : 'answered', at });
-    if (delivered) await this.ports.record(this.act(id, 'nudge', 'done', `Asked "are you done?": ${episode.text}.`));
-    else if (!failed)
-      await this.ports.record(
-        this.act(id, 'nudge', 'held', 'The question was not delivered, so no stop will follow it.'),
-      );
-    return memory;
+    await this.patch(id, { ...episode, phase: delivered ? 'asked' : 'answered', at: this.ports.nowMs() });
+    if (failure !== undefined)
+      await this.audit(this.act(id, 'nudge', 'failed', `The question did not take: ${failure}.`));
+    else if (delivered) await this.audit(this.act(id, 'nudge', 'done', `Asked "are you done?": ${episode.text}.`));
+    else await this.audit(this.act(id, 'nudge', 'held', 'The question was not delivered, so no stop will follow it.'));
   }
 
-  /** The stop: written down first, checked live, then made; the lead is told once it landed. */
-  private async stop(
-    start: DoneMemory,
-    id: string,
-    episode: DoneEpisode,
-    session: WardenSessionView | undefined,
-    fleet: readonly WardenSessionView[],
-  ): Promise<DoneMemory> {
+  /** The stop: written down first, then made only if Ferrets' queue confirms the evidence again; the lead is told once it landed. */
+  private async stop(id: string, episode: DoneEpisode): Promise<void> {
     const stopping: DoneEpisode = { ...episode, phase: 'stopping', attempts: episode.attempts + 1 };
-    let memory = await this.put(start, id, stopping);
-    if (!(await this.stillHolds(session, fleet, episode))) {
-      this.pausedAt.set(id, this.ports.nowMs());
-      this.ports.journal.record('fleet.warden_done_held', { sessionId: id, act: 'stop' });
-      // A review that no longer holds starts over; a question already asked stands.
-      return await this.put(memory, id, episode.kind === 'review' ? undefined : { ...episode, phase: 'asked' });
-    }
+    await this.patch(id, stopping);
+    const asked: DoneEpisode = { ...stopping, phase: 'asked' };
+    let outcome: StopIfOutcome;
     try {
-      await this.ports.stop(id, doneStopReason(episode));
+      outcome = await this.ports.stopIf(
+        id,
+        episode.handle,
+        doneStopReason(episode),
+        async () => await this.holds(id, episode, 'stop'),
+      );
     } catch (error) {
       this.pausedAt.set(id, this.ports.nowMs());
-      await this.ports.record(this.act(id, 'stop', 'failed', `The stop did not take: ${reasonOf(error)}.`));
-      return await this.put(memory, id, episode.kind === 'review' ? undefined : { ...stopping, phase: 'asked' });
+      await this.patch(id, asked);
+      await this.audit(this.act(id, 'stop', 'failed', `The stop did not take: ${reasonOf(error)}.`));
+      return;
     }
-    this.ports.journal.record('fleet.warden_done_stopped', { sessionId: id, kind: episode.kind });
-    await this.ports.record(this.act(id, 'stop', 'done', `Stopped: ${doneStopReason(episode)}.`));
-    memory = await this.put(memory, id, { ...stopping, phase: 'stopped', at: this.ports.nowMs() });
-    return await this.tell(memory, id, { ...stopping, phase: 'stopped' });
+    if (outcome === 'moved') {
+      // Relaunched since the question: another life, nothing said or counted before it carries over.
+      await this.patch(id, undefined);
+      return;
+    }
+    if (outcome === 'declined') {
+      this.pausedAt.set(id, this.ports.nowMs());
+      this.ports.journal.record('fleet.warden_done_held', { sessionId: id, act: 'stop' });
+      await this.patch(id, asked);
+      return;
+    }
+    this.ports.journal.record('fleet.warden_done_stopped', { sessionId: id });
+    const stopped: DoneEpisode = { ...stopping, phase: 'stopped', at: this.ports.nowMs() };
+    await this.patch(id, stopped);
+    await this.audit(this.act(id, 'stop', 'done', `Stopped: ${doneStopReason(episode)}.`));
+    await this.tell(id, stopped);
   }
 
   /** One word to the lead (or the owner's quiet notice when there is none); `told` is recorded once it is taken. */
-  private async tell(memory: DoneMemory, id: string, episode: DoneEpisode): Promise<DoneMemory> {
+  private async tell(id: string, episode: DoneEpisode): Promise<void> {
     const outcome = await this.ports
       .lead({
         sessionId: id,
         causeKey: `finished:${episode.launch}:${episode.key}`,
-        cause: { kind: 'finished', review: episode.kind === 'review', fact: episode.text },
+        cause: { kind: 'finished', fact: episode.text },
       })
       .catch((): LeadOutcome => 'unsent');
-    return outcome === 'unsent' ? memory : await this.put(memory, id, { ...episode, phase: 'told' });
+    if (outcome !== 'unsent') await this.patch(id, { ...episode, phase: 'told' });
   }
 }

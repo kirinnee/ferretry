@@ -1,15 +1,17 @@
 import type { FerretId, FerretsApi } from '@ferretry/core-ferrets/contract';
+import { applyEvent, NO_FACTS } from '@ferretry/plugin-board/contract';
 import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
-import type { DoneTask, DoneCheckPorts, DoneFerret, WardenFocusTask } from './lib/index.ts';
-import { isTerminalStatus, type WardenSessionView } from './lib/types.ts';
+import type { DoneCheckPorts, DoneFerret, DoneTask, WardenFocusTask, WardenSessionView } from './lib/index.ts';
+import { instantMs } from './lib/time.ts';
+import { isTerminalStatus } from './lib/types.ts';
 import { readSends } from './stuck-ports.ts';
 
 /** What the facts read needs from the rest of the Warden. */
 export interface DoneFactsDeps {
-  readonly ferrets: Pick<FerretsApi, 'get' | 'prompt'>;
-  readonly conversation: Pick<ConversationApi, 'queue' | 'sends'>;
+  readonly ferrets: Pick<FerretsApi, 'get' | 'prompt' | 'handle'>;
+  readonly conversation: Pick<ConversationApi, 'queue' | 'sends' | 'passiveRead'>;
   /** The ferret's focus task with its lanes; `undefined` when Board is off, it has none or it could not be read. */
-  focusCard(sessionId: string): Promise<WardenFocusTask | undefined>;
+  focusTask(sessionId: string): Promise<WardenFocusTask | undefined>;
   /** Why a person's hands are on it, or `undefined` (the stuck ladder's own check: a check that cannot be made answers a reason). */
   held(sessionId: string): Promise<string | undefined>;
   /** The launch it is on now (`L<n>`), or `undefined` when that cannot be told. */
@@ -35,47 +37,101 @@ export function liveHelpersOf(id: string, fleet: readonly WardenSessionView[]): 
   return live;
 }
 
-/** The task as the rule reads it: lane category, PR states, whether a review (a doc) is linked. */
+/**
+ * The task as the rule reads it. Board's view carries no `facts`, and a history window holds the structural events beside the
+ * newest few; so "sent back" is folded from the window with Board's own `applyEvent`, and only when the window opens at the
+ * task's `created` event. A window that does not, or a lane the board has no name for, is an incomplete reading: it refuses.
+ */
 export function doneTaskOf(focus: WardenFocusTask): DoneTask {
   const { task, laneSet } = focus;
+  const category = laneSet?.lanes.find(lane => lane.id === task.laneId)?.category;
+  const opensAtCreation = task.history[0]?.type === 'created';
+  const sentBack = instantMs(task.history.reduce(applyEvent, NO_FACTS).sentBackAt ?? undefined);
   return {
     id: task.id,
-    category: laneSet?.lanes.find(lane => lane.id === task.laneId)?.category,
-    prs: task.links.prs.map(pr => ({ number: pr.number, state: pr.state })),
-    reviewLinked: task.links.docs.length > 0,
+    category,
+    prs: task.links.prs.map(pr => ({
+      number: pr.number,
+      state: pr.state,
+      mergedAtMs: instantMs(pr.mergedAt ?? undefined),
+    })),
+    sentBackAtMs: sentBack,
+    docLinked: task.links.docs.length > 0,
+    complete: category !== undefined && opensAtCreation,
   };
+}
+
+/** How many delivered sends the unread look reads at most, and how far back: more than that is not provable, so it refuses. */
+const MAX_PASSIVE_PROBES = 100;
+const PASSIVE_LOOKBACK_MS = 7 * 24 * 60 * 60_000;
+
+/**
+ * Whether a message to the ferret is queued, accepted and not yet delivered, a draft typed and not sent, held, or a PASSIVE
+ * notice (a lead's) that no turn has carried yet: Mailbox marks it delivered when it appends it, so delivery proves nothing
+ * about reading. Every delivered send of the last week is asked of Mailbox's own `passiveRead` ledger read (`read`, `unread`
+ * or `absent` for a send that is no notice). `unknown` when any read fails, when `passiveRead` is not on the port, or when
+ * there are more sends to look at than the bound.
+ */
+async function pendingOf(
+  conversation: DoneFactsDeps['conversation'],
+  id: FerretId,
+  nowMs: number,
+): Promise<'none' | 'some' | 'unknown'> {
+  try {
+    const [queue, sends] = await Promise.all([conversation.queue(id), readSends(conversation as ConversationApi, id)]);
+    if (queue.messages.length > 0) return 'some';
+    if (
+      sends.some(
+        send => send.typedNotSent === true || send.fate === 'accepted' || send.fate === 'queued' || send.held === true,
+      )
+    )
+      return 'some';
+    const delivered = sends.filter(
+      send => send.fate === 'delivered' && nowMs - (instantMs(send.acceptedAt) ?? 0) < PASSIVE_LOOKBACK_MS,
+    );
+    if (delivered.length === 0) return 'none';
+    if (conversation.passiveRead === undefined || delivered.length > MAX_PASSIVE_PROBES) return 'unknown';
+    const reads = await Promise.all(delivered.map(send => conversation.passiveRead?.(id, send.sendId)));
+    return reads.some(read => read === 'unread') ? 'some' : 'none';
+  } catch {
+    return 'unknown';
+  }
 }
 
 /**
  * One ferret's facts for the done check, read NOW from Ferrets (its state, mode, declared waits and long work, whether it said
- * done, what its screen asks), Conversation (a queued or unsent message), Board (its task) and the stuck ladder's own hold check.
- * Any read that throws, or answers nothing, makes the fact `unknown` or the whole read `undefined`: a refusal.
+ * done, its runner handle, what its screen asks), Conversation (a queued, unsent or unread message), Board (its task) and the
+ * stuck ladder's own hold check. "At its prompt" is POSITIVE: Ferrets must say `idle` AND its prompt must say `your-turn` with
+ * nothing asked; a working, unknown or empty prompt (Ferrets answers `{}` when it cannot read) is not idle. Any read that
+ * throws, or answers nothing, makes the fact `unknown` or the whole read `undefined`: a refusal.
  */
-export function doneFacts(deps: DoneFactsDeps): DoneCheckPorts['facts'] {
+export function doneFacts(deps: DoneFactsDeps, nowMs: () => number): DoneCheckPorts['facts'] {
   return async (session, fleet): Promise<DoneFerret | undefined> => {
     const id = session.config.id;
-    const [found, asked, launch] = await Promise.all([
+    const [found, asked, launch, handle] = await Promise.all([
       deps.ferrets.get(id as FerretId),
       deps.ferrets.prompt?.(id as FerretId),
       deps.launch(id),
+      deps.ferrets.handle(id as FerretId),
     ]);
     if (found === undefined || asked === undefined || launch === undefined) return undefined;
     const atPrompt =
       found.state === 'idle' &&
       session.state.turnState === 'your-turn' &&
-      asked.turnState !== 'needs-input' &&
+      asked.turnState === 'your-turn' &&
       asked.permissionRequest === undefined &&
       asked.dialog === undefined &&
       asked.prompt === undefined;
     const [pending, held, focus] = await Promise.all([
-      pendingOf(deps.conversation, id as FerretId),
+      pendingOf(deps.conversation, id as FerretId, nowMs()),
       deps.held(id).catch(() => 'whether a person holds it could not be read'),
-      deps.focusCard(id).catch(() => undefined),
+      deps.focusTask(id).catch(() => undefined),
     ]);
     return {
       sessionId: id,
       name: session.config.teammate ?? id,
       launch,
+      handle,
       state: found.state,
       mode: found.mode ?? 'interactive',
       reviewer: found.purpose === 'review',
@@ -91,18 +147,23 @@ export function doneFacts(deps: DoneFactsDeps): DoneCheckPorts['facts'] {
   };
 }
 
-/** Whether a message to the ferret is queued, or accepted and not yet delivered; `unknown` when Conversation cannot say. */
-async function pendingOf(
-  conversation: Pick<ConversationApi, 'queue' | 'sends'>,
-  id: FerretId,
-): Promise<'none' | 'some' | 'unknown'> {
-  try {
-    const [queue, sends] = await Promise.all([conversation.queue(id), readSends(conversation as ConversationApi, id)]);
-    const open = sends.some(
-      send => send.typedNotSent === true || send.fate === 'accepted' || send.fate === 'queued' || send.held === true,
-    );
-    return queue.messages.length > 0 || open ? 'some' : 'none';
-  } catch {
-    return 'unknown';
-  }
+/**
+ * The roster read afresh and proved COMPLETE: Ferrets must say it answers the whole roster (`rosterComplete` true; absent or
+ * false is incomplete), and the read must not throw. A helper that is missing from an incomplete roster would otherwise go
+ * uncounted.
+ */
+export function doneFresh(deps: {
+  readonly rosterComplete: () => Promise<boolean>;
+  readonly fleet: () => Promise<readonly WardenSessionView[]>;
+}): DoneCheckPorts['fresh'] {
+  return async () => {
+    try {
+      if ((await deps.rosterComplete()) !== true) return undefined;
+      const fleet = await deps.fleet();
+      // The roster can change while it is read: complete before AND after.
+      return (await deps.rosterComplete()) === true ? fleet : undefined;
+    } catch {
+      return undefined;
+    }
+  };
 }

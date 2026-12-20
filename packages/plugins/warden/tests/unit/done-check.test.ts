@@ -18,18 +18,29 @@ import {
   type DoneEpisode,
   type DoneFerret,
   type DoneMay,
+  type DoneTask,
 } from '../../daemon/lib/index.ts';
 
-const NOW = Date.parse('2026-12-19T20:00:00.000Z');
+const NOW = Date.parse('2026-12-20T20:00:00.000Z');
 const iso = (ms: number): string => new Date(ms).toISOString();
 /** A ferret that has idled a quarter of an hour. */
 const IDLE_SINCE = iso(NOW - 15 * 60_000);
 const MAY: DoneMay = { ask: true, stop: true };
 
+const task = (overrides: Partial<DoneTask> = {}): DoneTask => ({
+  id: 'F1',
+  category: 'review',
+  prs: [{ number: 12, state: 'merged', mergedAtMs: NOW - 60 * 60_000 }],
+  docLinked: false,
+  complete: true,
+  ...overrides,
+});
+
 const ferret = (overrides: Partial<DoneFerret> = {}): DoneFerret => ({
   sessionId: 'f1',
   name: 'builder',
   launch: 'L1',
+  handle: 'pane-1',
   state: 'idle',
   mode: 'auto',
   reviewer: false,
@@ -39,20 +50,16 @@ const ferret = (overrides: Partial<DoneFerret> = {}): DoneFerret => ({
   liveHelpers: 0,
   pending: 'none',
   held: undefined,
-  task: { id: 'F1', category: 'review', prs: [{ number: 12, state: 'merged' }], reviewLinked: false },
+  task: task(),
   ...overrides,
 });
 
 const reviewer = (overrides: Partial<DoneFerret> = {}): DoneFerret =>
-  ferret({
-    reviewer: true,
-    task: { id: 'F2', category: 'review', prs: [{ number: 13, state: 'open' }], reviewLinked: true },
-    ...overrides,
-  });
+  ferret({ reviewer: true, task: task({ id: 'F2', prs: [], docLinked: true }), ...overrides });
 
 const episode = (overrides: Partial<DoneEpisode> = {}): DoneEpisode => ({
-  kind: 'done',
   launch: 'L1',
+  handle: 'pane-1',
   key: 'F1:pr:12',
   phase: 'asked',
   idleAt: Date.parse(IDLE_SINCE),
@@ -62,33 +69,105 @@ const episode = (overrides: Partial<DoneEpisode> = {}): DoneEpisode => ({
   ...overrides,
 });
 
-describe('doneVerdict', () => {
-  it('should find a ferret idle at its prompt whose PR is merged', () => {
+describe('doneVerdict: the task evidence', () => {
+  it('should find a ferret idle at its prompt whose PR merged', () => {
+    // Assert
+    should(doneVerdict(ferret(), NOW)).eql({ suspect: { key: 'F1:pr:12', text: 'its PR #12 is merged' } });
+  });
+
+  it('should name the newest of several merges', () => {
     // Act
-    const verdict = doneVerdict(ferret(), NOW);
+    const verdict = doneVerdict(
+      ferret({
+        task: task({
+          prs: [
+            { number: 12, state: 'merged', mergedAtMs: NOW - 90 * 60_000 },
+            { number: 13, state: 'merged', mergedAtMs: NOW - 30 * 60_000 },
+          ],
+        }),
+      }),
+      NOW,
+    );
 
     // Assert
-    should(verdict).eql({ suspect: { kind: 'done', key: 'F1:pr:12', text: 'its PR #12 is merged' } });
+    should(verdict).have.property('suspect', { key: 'F1:pr:13', text: 'its PR #13 is merged' });
   });
 
   it('should find a ferret whose task is closed', () => {
     // Act
-    const verdict = doneVerdict(ferret({ task: { id: 'F1', category: 'closed', prs: [], reviewLinked: false } }), NOW);
+    const verdict = doneVerdict(ferret({ task: task({ category: 'closed', prs: [] }) }), NOW);
 
     // Assert
-    should(verdict).eql({ suspect: { kind: 'done', key: 'F1:closed', text: 'its task is closed' } });
+    should(verdict).eql({ suspect: { key: 'F1:closed', text: 'its task is closed' } });
   });
 
-  it('should find a reviewer whose task is in Review with the review linked, even while the PR it reviewed is open', () => {
-    // Act
-    const verdict = doneVerdict(reviewer(), NOW);
-
+  it('should find a reviewer whose task is in Review with a document linked', () => {
     // Assert
-    should(verdict).eql({
-      suspect: { kind: 'review', key: 'F2:review', text: 'its task is in Review with the review linked' },
+    should(doneVerdict(reviewer(), NOW)).eql({
+      suspect: { key: 'F2:review', text: 'its task is in Review with a document linked' },
     });
   });
 
+  const refused: readonly (readonly [string, DoneFerret])[] = [
+    [
+      'a merge from before the task was last sent back',
+      ferret({ task: task({ sentBackAtMs: NOW - 30 * 60_000, category: 'active' }) }),
+    ],
+    [
+      'a merge at the very instant the task was sent back',
+      ferret({ task: task({ sentBackAtMs: NOW - 60 * 60_000, category: 'active' }) }),
+    ],
+    ['a merge with no date', ferret({ task: task({ prs: [{ number: 12, state: 'merged' }], category: 'active' }) })],
+    [
+      'an open PR beside a merge',
+      ferret({
+        task: task({
+          prs: [
+            { number: 12, state: 'merged', mergedAtMs: NOW - 1000 },
+            { number: 14, state: 'open' },
+          ],
+        }),
+      }),
+    ],
+    ['a PR whose state is not known', ferret({ task: task({ prs: [{ number: 12, state: 'unknown' }] }) })],
+    [
+      'a closed PR, which cannot be proved still closed',
+      ferret({ task: task({ category: 'closed', prs: [{ number: 9, state: 'closed' }] }) }),
+    ],
+    [
+      'a closed PR beside a merge',
+      ferret({
+        task: task({
+          prs: [
+            { number: 9, state: 'closed' },
+            { number: 12, state: 'merged', mergedAtMs: NOW - 1000 },
+          ],
+        }),
+      }),
+    ],
+    ['a lane that is not known', ferret({ task: task({ category: undefined }) })],
+    ['a task whose history was not read in full', ferret({ task: task({ complete: false }) })],
+    ['a task that is still open with no PR', ferret({ task: task({ category: 'active', prs: [] }) })],
+    ['a reviewer in Review with no document linked', reviewer({ task: task({ id: 'F2', prs: [], docLinked: false }) })],
+    [
+      'a reviewer whose task links an open PR (its own work, or the one it reviews: Board does not say which)',
+      reviewer({ task: task({ id: 'F2', docLinked: true, prs: [{ number: 13, state: 'open' }] }) }),
+    ],
+    [
+      'a ferret that is not a reviewer, in Review with a document linked',
+      ferret({ task: task({ id: 'F2', prs: [], docLinked: true }) }),
+    ],
+    ['no task', ferret({ task: undefined })],
+  ];
+  for (const [name, subject] of refused) {
+    it(`should refuse ${name}`, () => {
+      // Assert
+      should(doneVerdict(subject, NOW)).have.property('refuse');
+    });
+  }
+});
+
+describe('doneVerdict: the ferret', () => {
   const refused: readonly (readonly [string, DoneFerret])[] = [
     ['working', ferret({ state: 'working' })],
     ['starting', ferret({ state: 'starting' })],
@@ -98,64 +177,24 @@ describe('doneVerdict', () => {
     ['a ferret that said it is done', ferret({ finished: true })],
     ['long work that has not ended', ferret({ workingUntil: iso(NOW + 60_000) })],
     ['long work whose end cannot be read', ferret({ workingUntil: 'soon' })],
-    ['not at its prompt', ferret({ idleSince: undefined })],
+    ['a prompt that is not provably idle', ferret({ idleSince: undefined })],
     ['idle for less than the threshold', ferret({ idleSince: iso(NOW - DONE_IDLE_MS + 1000) })],
+    ['a launch that could not be told', ferret({ handle: undefined })],
     ['a lead with a live helper', ferret({ liveHelpers: 1 })],
     ['an unread or queued message', ferret({ pending: 'some' })],
     ['a message that could not be read', ferret({ pending: 'unknown' })],
     ['a held screen', ferret({ held: 'someone has a terminal of it open' })],
-    ['no task', ferret({ task: undefined })],
-    [
-      'a task with an open PR',
-      ferret({
-        task: {
-          id: 'F1',
-          category: 'closed',
-          prs: [
-            { number: 12, state: 'merged' },
-            { number: 14, state: 'open' },
-          ],
-          reviewLinked: false,
-        },
-      }),
-    ],
-    [
-      'a task whose PR state is not known',
-      ferret({ task: { id: 'F1', category: 'review', prs: [{ number: 12, state: 'unknown' }], reviewLinked: false } }),
-    ],
-    [
-      'a task that is still open with no PR',
-      ferret({ task: { id: 'F1', category: 'active', prs: [], reviewLinked: false } }),
-    ],
-    [
-      'a task whose only PR was closed unmerged',
-      ferret({ task: { id: 'F1', category: 'active', prs: [{ number: 9, state: 'closed' }], reviewLinked: false } }),
-    ],
-    [
-      'a reviewer in Review with no review linked and an open PR',
-      reviewer({ task: { id: 'F2', category: 'review', prs: [{ number: 13, state: 'open' }], reviewLinked: false } }),
-    ],
-    [
-      'a ferret that is not a reviewer, in Review with a doc linked and an open PR',
-      ferret({ task: { id: 'F2', category: 'review', prs: [{ number: 13, state: 'open' }], reviewLinked: true } }),
-    ],
   ];
   for (const [name, subject] of refused) {
     it(`should refuse ${name}`, () => {
-      // Act
-      const verdict = doneVerdict(subject, NOW);
-
       // Assert
-      should(verdict).have.property('refuse');
+      should(doneVerdict(subject, NOW)).have.property('refuse');
     });
   }
 
   it('should let long work that has ended through', () => {
-    // Act
-    const verdict = doneVerdict(ferret({ workingUntil: iso(NOW - 1000) }), NOW);
-
     // Assert
-    should(verdict).have.property('suspect');
+    should(doneVerdict(ferret({ workingUntil: iso(NOW - 1000) }), NOW)).have.property('suspect');
   });
 });
 
@@ -169,45 +208,40 @@ describe('idleLongEnough', () => {
   });
 });
 
-describe('decideDone', () => {
-  it('should ask once a ferret that looks done and has no episode, and write the question down first', () => {
+describe('decideDone: no episode', () => {
+  it('should ask once a ferret that looks done, with the question written down first on the launch it saw', () => {
     // Act
     const step = decideDone(ferret(), undefined, NOW, MAY);
 
     // Assert
     should(step).containDeep({
       do: 'ask',
-      episode: { kind: 'done', phase: 'asking', launch: 'L1', key: 'F1:pr:12', idleAt: Date.parse(IDLE_SINCE) },
+      episode: { phase: 'asking', launch: 'L1', handle: 'pane-1', key: 'F1:pr:12', idleAt: Date.parse(IDLE_SINCE) },
     });
   });
 
-  it('should stop a reviewer straight away, with no question', () => {
-    // Act
-    const step = decideDone(reviewer(), undefined, NOW, MAY);
-
+  it('should ask a reviewer the same way: there is no direct stop', () => {
     // Assert
-    should(step).containDeep({ do: 'stop', episode: { kind: 'review', phase: 'stopping' } });
+    should(decideDone(reviewer(), undefined, NOW, MAY)).containDeep({ do: 'ask', episode: { key: 'F2:review' } });
   });
 
-  it('should do nothing for a ferret that does not look done, and for one that is gone with no episode', () => {
+  it('should do nothing for a ferret that does not look done, and for one that is gone', () => {
     // Assert
     should(decideDone(ferret({ mode: 'interactive' }), undefined, NOW, MAY)).eql({ do: 'none' });
     should(decideDone(undefined, undefined, NOW, MAY)).eql({ do: 'none' });
   });
 
-  it('should neither ask nor stop where the owner does not let the Warden stop, and not ask where it may not nudge', () => {
+  it('should not ask where the owner does not let the Warden follow the question with a stop, or nudge', () => {
     // Assert
     should(decideDone(ferret(), undefined, NOW, { ask: true, stop: false })).eql({ do: 'none' });
     should(decideDone(ferret(), undefined, NOW, { ask: false, stop: true })).eql({ do: 'none' });
-    should(decideDone(reviewer(), undefined, NOW, { ask: true, stop: false })).eql({ do: 'none' });
   });
+});
 
-  it('should stop an asked ferret that was silent for ten minutes', () => {
-    // Act
-    const step = decideDone(ferret(), episode(), NOW, MAY);
-
+describe('decideDone: an episode', () => {
+  it('should stop an asked ferret that was silent for ten minutes on the same idle turn', () => {
     // Assert
-    should(step).containDeep({ do: 'stop', episode: { phase: 'stopping' } });
+    should(decideDone(ferret(), episode(), NOW, MAY)).containDeep({ do: 'stop', episode: { phase: 'stopping' } });
   });
 
   it('should wait out the ten minutes, and wait where the stop is not allowed', () => {
@@ -216,54 +250,56 @@ describe('decideDone', () => {
     should(decideDone(ferret(), episode(), NOW, { ask: true, stop: false })).eql({ do: 'none' });
   });
 
-  it('should read any activity after the question as a reply, and never ask or stop for that fact again', () => {
+  it('should read any activity after the question as a reply: a later idle turn, working, or a prompt that cannot be read', () => {
     // Act
     const replied = decideDone(ferret({ idleSince: iso(NOW - 2 * 60_000) }), episode(), NOW, MAY);
     const working = decideDone(ferret({ state: 'working', idleSince: undefined }), episode(), NOW, MAY);
-    const later = decideDone(ferret({ idleSince: iso(NOW - 2 * 60_000) }), episode({ phase: 'answered' }), NOW, MAY);
+    const unknown = decideDone(ferret({ idleSince: undefined }), episode(), NOW, MAY);
 
     // Assert
-    should(replied).containDeep({ do: 'keep', episode: { phase: 'answered' } });
-    should(working).containDeep({ do: 'keep', episode: { phase: 'answered' } });
-    should(later).eql({ do: 'none' });
+    for (const step of [replied, working, unknown])
+      should(step).containDeep({ do: 'keep', episode: { phase: 'answered' } });
+    should(decideDone(ferret({ idleSince: iso(NOW - 2 * 60_000) }), episode({ phase: 'answered' }), NOW, MAY)).eql({
+      do: 'none',
+    });
   });
 
   it('should hold an asked ferret that stopped looking done in the meantime, and keep the episode', () => {
-    // Act
-    const step = decideDone(ferret({ held: 'someone has a terminal of it open' }), episode(), NOW, MAY);
-
     // Assert
-    should(step).eql({ do: 'none' });
+    should(decideDone(ferret({ held: 'someone has a terminal of it open' }), episode(), NOW, MAY)).eql({ do: 'none' });
+    should(decideDone(ferret({ task: task({ category: 'active', prs: [] }) }), episode(), NOW, MAY)).eql({
+      do: 'none',
+    });
+    // …nor on another task fact than the one it was asked for
+    should(decideDone(ferret(), episode({ key: 'F1:closed' }), NOW, MAY)).eql({ do: 'none' });
   });
 
   it('should give up stopping after the attempts are spent', () => {
-    // Act
-    const step = decideDone(ferret(), episode({ attempts: DONE_STOP_ATTEMPTS }), NOW, MAY);
-
     // Assert
-    should(step).containDeep({ do: 'keep', episode: { phase: 'answered' } });
+    should(decideDone(ferret(), episode({ attempts: DONE_STOP_ATTEMPTS }), NOW, MAY)).containDeep({
+      do: 'keep',
+      episode: { phase: 'answered' },
+    });
   });
 
   it('should read a crash between writing the question and its receipt as answered: never a second question, never a stop', () => {
-    // Act
-    const step = decideDone(ferret(), episode({ phase: 'asking' }), NOW, MAY);
-
     // Assert
-    should(step).containDeep({ do: 'keep', episode: { phase: 'answered' } });
+    should(decideDone(ferret(), episode({ phase: 'asking' }), NOW, MAY)).containDeep({
+      do: 'keep',
+      episode: { phase: 'answered' },
+    });
   });
 
-  it('should settle a stop that was intended and did not land: a question stands again, a review starts over', () => {
-    // Act
-    const done = decideDone(ferret(), episode({ phase: 'stopping', attempts: 1 }), NOW, MAY);
-    const review = decideDone(reviewer(), episode({ kind: 'review', phase: 'stopping' }), NOW, MAY);
-
+  it('should settle a stop that was intended and did not land: the question stands again', () => {
     // Assert
-    should(done).containDeep({ do: 'keep', episode: { phase: 'asked', attempts: 2 } });
-    should(review).eql({ do: 'forget' });
+    should(decideDone(ferret(), episode({ phase: 'stopping', attempts: 1 }), NOW, MAY)).containDeep({
+      do: 'keep',
+      episode: { phase: 'asked', attempts: 2 },
+    });
   });
 
   it('should tell the lead of a ferret the check was stopping when it has ended, and close any other episode when it ends', () => {
-    // Act
+    // Arrange
     const stopped = ferret({ state: 'stopped' });
 
     // Assert
@@ -276,9 +312,10 @@ describe('decideDone', () => {
     should(decideDone(undefined, episode({ phase: 'told' }), NOW, MAY)).eql({ do: 'forget' });
   });
 
-  it('should drop an episode of another launch, and not ask or stop again while a stopped one still shows live', () => {
+  it('should drop an episode of another launch or another runner handle, and not ask or stop again while a stopped one shows live', () => {
     // Assert
     should(decideDone(ferret({ launch: 'L2' }), episode(), NOW, MAY)).eql({ do: 'forget' });
+    should(decideDone(ferret({ handle: 'pane-2' }), episode(), NOW, MAY)).eql({ do: 'forget' });
     should(decideDone(ferret(), episode({ phase: 'stopped' }), NOW, MAY)).containDeep({ do: 'tell' });
     should(decideDone(ferret(), episode({ phase: 'told' }), NOW, MAY)).eql({ do: 'none' });
   });
@@ -287,22 +324,15 @@ describe('decideDone', () => {
 describe('the durable memory', () => {
   it('should read back what it wrote', () => {
     // Arrange
-    const memory = { f1: episode(), f2: episode({ kind: 'review', phase: 'told', text: 'its task is in Review' }) };
-
-    // Act
-    const read = decodeMemory(encodeMemory(memory));
+    const memory = { f1: episode(), f2: episode({ phase: 'told', text: 'its task is closed' }) };
 
     // Assert
-    should(read).eql(memory);
+    should(decodeMemory(encodeMemory(memory))).eql(memory);
   });
 
   it('should keep a row it cannot read as answered, so the ferret is never asked again', () => {
     // Act
-    const read = decodeMemory({
-      f1: ['done', 'L1'],
-      f2: ['done', 'L1', 'k', 'asked', 'x', '1', '0', 't'],
-      f3: 'bad' as never,
-    });
+    const read = decodeMemory({ f1: ['L1'], f2: ['L1', 'h', 'k', 'asked', 'x', '1', '0', 't'], f3: 'bad' as never });
 
     // Assert
     should(Object.values(read).map(entry => entry.phase)).eql(['answered', 'answered', 'answered']);
@@ -314,41 +344,32 @@ describe('what the lead is told', () => {
 
   it('should say a finished ferret looked done and is stopped with its work saved, with how to start it again', () => {
     // Act
-    const report = buildLeadReport(who, { kind: 'finished', review: false, fact: 'its PR #12 is merged' });
-    const message = leadMessage(report);
+    const report = buildLeadReport(who, { kind: 'finished', fact: 'its PR #12 is merged' });
 
     // Assert
     should(report.happened).equal('builder looked done (its PR #12 is merged) and is stopped; its work is saved.');
-    should(message).containEql('fy resume f1');
+    should(leadMessage(report)).containEql('fy resume f1');
     should(leadOwnerNotice(report).subject).containEql('looked done');
-  });
-
-  it('should say the review from a reviewer is in', () => {
-    // Act
-    const report = buildLeadReport(who, { kind: 'finished', review: true, fact: 'its task is in Review' });
-
-    // Assert
-    should(report.happened).containEql('The review from builder is in');
   });
 
   it('should tell one occurrence of a cause from another by its own detail', () => {
     // Assert
-    should(causeDetail({ kind: 'finished', review: false, fact: 'its task is closed' })).equal('its task is closed');
+    should(causeDetail({ kind: 'finished', fact: 'its task is closed' })).equal('its task is closed');
     should(causeDetail({ kind: 'unanswered', stopped: true })).equal(true);
     should(causeDetail({ kind: 'died', dying: 'x', outcome: { status: 'revived' } })).eql({ status: 'revived' });
     should(causeDetail({ kind: 'cannot_move', from: 'a', because: 'b', why: { code: 'no_login', tried: 'c' } })).eql({
       code: 'no_login',
       tried: 'c',
     });
-    should(causeDetail({ kind: 'move_rejected', from: 'a', because: 'b', why: { code: 'owner_declined' } })).eql({
-      code: 'owner_declined',
+    should(causeDetail({ kind: 'stop_unfinished', why: { code: 'held', reason: 'r' } })).eql({
+      code: 'held',
+      reason: 'r',
     });
   });
 
   it('should word the stop reason and the question as the design says', () => {
     // Assert
     should(doneStopReason(episode())).equal('done: its PR #12 is merged, no reply in 10 min');
-    should(doneStopReason(episode({ kind: 'review', text: 'its task is in Review' }))).containEql('review in');
     should(DONE_ASK_MESSAGE).equal(
       'Are you done? If yes, run fy signal done "<result>"; if not, say what you are waiting on.',
     );
