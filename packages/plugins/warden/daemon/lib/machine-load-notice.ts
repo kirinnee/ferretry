@@ -1,0 +1,28 @@
+import type { MachineHold } from '@ferretry/kernel/contract';
+import type { MachineAgendaPort } from './machine-notices.ts';
+
+export const MACHINE_READING_REF = 'warden:machine-reading';
+
+/** A missing sample is one quiet machine notice, not a fleet-wide admission hold or one ask per ferret. */
+export class MachineReadingNotice {
+  private raised = false;
+
+  constructor(private readonly notices: MachineAgendaPort) {}
+
+  async sync(hold: MachineHold | undefined): Promise<void> {
+    const missing = hold?.reason === 'unknown';
+    if (missing === this.raised) return;
+    if (missing) {
+      await this.notices.raiseOrUpdate(MACHINE_READING_REF, {
+        title: 'The machine pressure reading is missing',
+        subject: 'Warden paused its optional investigations',
+        why: 'The machine pressure sampler did not return a usable reading. Ferret starts remain available.',
+        howToResolve: 'This notice clears automatically when a usable pressure reading returns.',
+        notice: true,
+      });
+    } else {
+      await this.notices.resolve(MACHINE_READING_REF, 'The machine pressure reading is available again.');
+    }
+    this.raised = missing;
+  }
+}

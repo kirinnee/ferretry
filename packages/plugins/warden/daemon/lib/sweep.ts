@@ -574,6 +574,8 @@ interface WardenOrphanList {
 }
 
 export interface WardenSweepPorts {
+  /** Host pressure pauses optional triage and starts; durable queues remain intact. */
+  readonly investigationsHeld?: () => boolean;
   readonly orphans: WardenOrphanList;
   /** The Jev guard, built for the guard settings in effect. It holds no key: see `speedups/jev.ts`. */
   readonly guard: (settings: WardenGuardConfig) => TriageGuardPort;
@@ -1675,6 +1677,7 @@ export class WardenSweepService {
     // in their place.
     const waiting = investigating ? [] : queued.filter(anomaly => anomaly.kind !== 'owner_request');
     const decision = decideAssignedWardens({
+      startsHeld: this.ports.investigationsHeld?.() === true,
       maxConcurrent: input.config.maxAssignedWardens,
       live: this.liveWardens(input.fleet, state),
       candidates: candidates.map(anomaly => anomaly.sessionId),
@@ -1701,6 +1704,10 @@ export class WardenSweepService {
     let nextCooldowns = { ...cooldowns };
     let records = state.investigations ?? [];
     for (const targetId of spawnNow) {
+      if (this.ports.investigationsHeld?.() === true) {
+        deferred.push(targetId);
+        continue;
+      }
       const anomaly = anomalyById.get(targetId);
       const target = byId.get(targetId);
       if (anomaly === undefined || target === undefined) continue;
@@ -1724,7 +1731,7 @@ export class WardenSweepService {
       );
       state = result.state;
       if (result.started === undefined) {
-        if (result.exhausted) {
+        if (result.exhausted || result.held === true) {
           deferred.push(targetId);
           continue;
         }
@@ -1838,11 +1845,13 @@ export class WardenSweepService {
     byId: ReadonlyMap<string, WardenFleetSession>,
     investigating: boolean,
   ): Promise<{ readonly state: WardenRuntimeState; readonly passed: readonly WardenAnomaly[] }> {
+    if (this.ports.investigationsHeld?.() === true) return { state, passed: [] };
     let next = state;
     const passed: WardenAnomaly[] = [];
     let capped = false;
     const nowMs = this.ports.nowMs();
     for (const anomaly of anomalies) {
+      if (this.ports.investigationsHeld?.() === true) break;
       const key = passedOnKey(anomaly);
       const tried = jevActStanding(next.backoff ?? {}, anomaly, nowMs);
       if (tried?.standing === 'landing') continue;
@@ -3302,6 +3311,8 @@ export class WardenSweepService {
     readonly force: boolean;
   }): Promise<{ readonly state: WardenRuntimeState; readonly outcome: EscalationOutcome }> {
     const { config, force } = input;
+    if (this.ports.investigationsHeld?.() === true)
+      return { state: input.state, outcome: { message: 'machine pressure holds investigations' } };
     let state = input.state;
     if (!force && !config.enabled) return { state, outcome: { message: 'the Warden is off (enabled=false)' } };
     const nowMs = this.ports.nowMs();
@@ -3366,6 +3377,7 @@ export class WardenSweepService {
     );
     state = result.state;
     if (result.started === undefined) {
+      if (result.held === true) return { state, outcome: { message: 'machine pressure holds investigations' } };
       if (result.exhausted)
         return { state, outcome: { message: 'every configured warden account is currently ineligible (exhausted)' } };
       // A FAILED launch still consumes the spawn gap, so a persistently broken
@@ -3446,6 +3458,7 @@ export class WardenSweepService {
     nowMs: number,
     force: boolean,
   ): string | undefined {
+    if (this.ports.investigationsHeld?.() === true) return 'machine pressure holds investigations';
     const live = this.liveWardens(fleet, state);
     if (wardenSlotsFree(config.maxAssignedWardens, live.length) <= 0)
       return `warden concurrency cap reached (${live.length}/${Math.max(1, config.maxAssignedWardens)} live)`;
@@ -3669,12 +3682,14 @@ export class WardenSweepService {
       readonly investigator: string;
     };
     readonly exhausted: boolean;
+    readonly held?: true;
     readonly error?: unknown;
   }> {
     const tried = new Set<string>();
     const attempts = Math.min(MAX_SPAWN_ATTEMPTS, Math.max(1, accounts.length));
     let next = state;
     let error: unknown;
+    if (this.ports.investigationsHeld?.() === true) return { state: next, exhausted: false, held: true };
     // One name per spawn, kept across the accounts it is tried on: a login that fails to start has not
     // used it, so the sequence has no gaps for a refused start.
     const issued = await this.issueInvestigator(next);
@@ -3684,6 +3699,7 @@ export class WardenSweepService {
     for (let attempt = 0; attempt < attempts; attempt += 1) {
       const picked = await this.pickAccount(accounts, config, next, tried);
       next = picked.state;
+      if (this.ports.investigationsHeld?.() === true) return { state: next, exhausted: false, held: true };
       if (picked.account === undefined) return { state: next, exhausted: attempt === 0, error };
       const start = (teammate: string): Promise<{ readonly facts?: WardenSpawnFacts; readonly error?: unknown }> =>
         this.spawn({
@@ -3705,6 +3721,7 @@ export class WardenSweepService {
         const taken = wardenInvestigatorSequence(investigator);
         const again = await this.issueInvestigator(next, taken === undefined ? [] : [taken]);
         next = again.state;
+        if (this.ports.investigationsHeld?.() === true) return { state: next, exhausted: false, held: true };
         if (again.name !== undefined) {
           investigator = again.name;
           result = await start(investigator);
