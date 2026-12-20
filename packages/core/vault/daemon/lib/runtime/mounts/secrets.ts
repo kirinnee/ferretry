@@ -206,8 +206,17 @@ export function secretRouteHandlers(subsystem: SecretSubsystem) {
   return {
     // Deliberately NOT wrapped in `reraise`: a damaged store is part of this answer (S141), reported as
     // `health: 'damaged'` with a diagnosis. A person shown an empty list would recreate every secret on top of it.
-    'GET /v1/secrets': async (): Promise<ApiResponse> =>
-      jsonResponse(await secretListView(directory, references, projectOf, limits)),
+    // A ferret is listed only what it can reach (its own project's and ferret's scopes and the machine's); the owner sees all.
+    'GET /v1/secrets': async (call?: CallContext): Promise<ApiResponse> =>
+      jsonResponse(
+        await secretListView(
+          directory,
+          references,
+          projectOf,
+          limits,
+          call !== undefined && isFerretCall(call) ? await callerFor(ferretOf(call)) : undefined,
+        ),
+      ),
 
     'POST /v1/secrets/use': async (call: CallContext): Promise<ApiResponse> => {
       const request = await parseBody(call.request, SecretUseRequestSchema);

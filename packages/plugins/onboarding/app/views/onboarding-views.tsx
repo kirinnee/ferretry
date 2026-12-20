@@ -13,3 +13,4 @@ export { createAgentsPanel } from '../features/agents/agents-panel.tsx';
 export { createSignInPanel } from '../features/sign-in/sign-in-panel.tsx';
 export { createHostToolsPanel } from '../features/host-tools/host-tools-panel.tsx';
 export { createPermissionsPanel } from '../features/permissions/permissions-panel.tsx';
+export { createMcpPanel } from '../features/mcp/mcp-panel.tsx';

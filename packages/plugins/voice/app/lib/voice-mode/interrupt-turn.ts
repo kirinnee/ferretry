@@ -50,3 +50,22 @@ export function createWorkStop(onStopped: (stopped: true) => void, disposed: () 
     },
   };
 }
+
+/**
+ * Runs `then` once the machine ANSWERED that it stopped the ferret's turn, and never otherwise: no stop offered (`undefined`), a refusal, a
+ * failed or thrown request all leave it unrun. It is how the page tells the daemon "I interrupted" (an `interrupted` frame): sent before
+ * the answer, or when the request did nothing, the daemon would send the same turn's vouched stop plain and the owner's stop would be lost.
+ * Returns the same request, so the panel's "Stopped" still reads its answer.
+ */
+export function afterStopped(
+  stop: Promise<InterruptTurnResult> | undefined,
+  then: () => void,
+): Promise<InterruptTurnResult> | undefined {
+  void stop?.then(
+    result => {
+      if ('interrupted' in result) then();
+    },
+    () => undefined,
+  );
+  return stop;
+}

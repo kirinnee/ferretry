@@ -1,14 +1,22 @@
 import { describe, expect, test } from 'bun:test';
 import type { ChildHandle, SpawnOptions } from '@ferretry/kernel/contract';
+import { BrowserControlError } from '../../../daemon/worker/control/index.ts';
 import type { BrowserProfileLease, BrowserProfilePort } from '../../../daemon/worker/control/profile.ts';
 import type { StartWorker } from '../../../daemon/worker/client.ts';
 import {
   type LauncherPorts,
+  type MachineState,
+  machineRefusal,
   NodeSessionBrowserLauncher,
+  signInRefusal,
   PIPE_TRANSPORT_REFUSAL,
   type SessionBrowserModeOptions,
 } from '../../../daemon/worker/launcher.ts';
 import { workerCommand } from '../../../daemon/worker/program.ts';
+import type { AuditDraft } from '@ferretry/core-gate/contract';
+import type { RemoteOpenOptions } from '@ferretry/plugin-remotes/contract';
+import { AUDIT, RemoteBrowserLaunchSchema } from '../../../contract/index.ts';
+import type { ResolvedBrowserProxy } from '../../../daemon/proxy/index.ts';
 import { wallClock } from '../../support/wall-clock.ts';
 
 /**
@@ -224,6 +232,227 @@ describe('the agent browser launcher, with the worker as a process of its own', 
     expect(w.acquired).toEqual([]);
     expect(w.spawned).toEqual([]);
     expect(w.workerStarts).toEqual([]);
+  });
+
+  describe('an identity whose profile lives on another machine', () => {
+    const remote = (state?: MachineState) =>
+      world({
+        modes: {
+          machine: identity => (identity === 'work' ? 'mac-mini' : undefined),
+          ...(state === undefined ? {} : { machineState: () => state }),
+        },
+      });
+
+    test.each([
+      ['unknown', undefined, /"mac-mini", which this daemon does not know/u],
+      ['unknown (named by the registry)', 'unknown' as const, /"mac-mini", which this daemon does not know/u],
+      ['offline', 'offline' as const, /"mac-mini", which is offline/u],
+    ])(
+      'refuses a launch on a machine that is %s, naming it, before leasing or starting anything',
+      async (_name, state, sentence) => {
+        // Arrange
+        const w = remote(state);
+
+        // Act + Assert — no silent fallback to this machine: nothing leased, spawned or started.
+        await expect(w.launcher.launch(VIEWPORT, 'work')).rejects.toThrow(sentence);
+        expect(w.acquired).toEqual([]);
+        expect(w.spawned).toEqual([]);
+        expect(w.workerStarts).toEqual([]);
+      },
+    );
+
+    test('refuses with a launch_failed control error that names the identity and the way back to local', async () => {
+      // Act
+      const error = await remote('offline')
+        .launcher.launch(VIEWPORT, 'work')
+        .catch((caught: unknown) => caught);
+
+      // Assert
+      expect(error).toBeInstanceOf(BrowserControlError);
+      expect((error as BrowserControlError).message).toContain('The work browser identity');
+      expect((error as BrowserControlError).message).toContain('machine: local');
+    });
+
+    test('does not touch an identity whose machine is local, absent or another identity', () => {
+      // Act + Assert
+      expect(machineRefusal('agent', undefined, 'unknown')).toBeUndefined();
+      expect(machineRefusal('agent', 'local', 'offline')).toBeUndefined();
+      expect(machineRefusal('work', 'mac-mini', 'online')).toBeUndefined();
+    });
+
+    test('with no remote machines bound at all, an online-looking machine still refuses in a sentence and starts nothing', async () => {
+      // Arrange
+      const w = remote('online');
+
+      // Act + Assert
+      await expect(w.launcher.launch(VIEWPORT, 'work')).rejects.toThrow(/"mac-mini", which this daemon does not know/u);
+      expect(w.acquired).toEqual([]);
+    });
+
+    test('the sign-in window never opens on this machine for it, online or not', () => {
+      // Act + Assert
+      expect(signInRefusal('work', 'mac-mini', 'online')).toContain('sign-in window cannot open here');
+      expect(signInRefusal('work', 'mac-mini', 'offline')).toContain('which is offline');
+      expect(signInRefusal('work', undefined, 'unknown')).toBeUndefined();
+    });
+  });
+
+  describe('a browser on a worker machine that is online', () => {
+    const PROXY: ResolvedBrowserProxy = {
+      setting: { url: 'http://proxy.example:8080', bypass: ['<local>'] },
+      credentials: { username: 'u', password: 'p' },
+    };
+
+    /** A far end that is the worker program itself: it says ready at once and records what it is sent. */
+    function farWorld(answer: 'ok' | { refuse: string } = 'ok', modes: Partial<SessionBrowserModeOptions> = {}) {
+      const launches: string[] = [];
+      const options: (RemoteOpenOptions | undefined)[] = [];
+      const audits: AuditDraft[] = [];
+      const far = fakeChild(0);
+      const closed: string[] = [];
+      const w = world({
+        modes: {
+          machine: identity => (identity === 'work' ? 'mac-mini' : undefined),
+          machineState: () => 'online',
+          audit: async draft => void audits.push(draft),
+          remote: async (machine, launch, given) => {
+            launches.push(`${machine}:${launch}`);
+            options.push(given);
+            await given?.before?.('fy_device_id_w1');
+            if (answer !== 'ok') return { ok: false, sentence: answer.refuse };
+            queueMicrotask(() => far.say('{"type":"ready"}'));
+            return {
+              ok: true,
+              process: {
+                output: far.handle.stdout,
+                write: line => void far.written.push(line),
+                close: () => {
+                  closed.push('close');
+                  far.exit(0);
+                },
+                ended: far.handle.exited.then(code => ({ code, sentence: 'it ended' })),
+              },
+            };
+          },
+          ...modes,
+        },
+      });
+      return { ...w, far, launches, closed, options, audits };
+    }
+
+    test('starts nothing here: the daemon decides the launch, the worker machine carries it out, and Chrome stays there', async () => {
+      // Arrange
+      const w = farWorld('ok', {
+        mode: async () => 'window',
+        proxy: async () => PROXY,
+        stealth: async () => ({ timezone: 'Europe/Berlin' }),
+      });
+
+      // Act
+      const browser = await w.launcher.launch(VIEWPORT, 'work');
+
+      // Assert — no lease, no Chrome, no local worker; one document went to the machine, and it is a valid launch.
+      expect(w.acquired).toEqual([]);
+      expect(w.spawned).toEqual([]);
+      expect(w.workerStarts).toEqual([]);
+      const [machine, ...rest] = (w.launches[0] ?? '').split(':');
+      expect(machine).toBe('mac-mini');
+      expect(RemoteBrowserLaunchSchema.parse(JSON.parse(rest.join(':')))).toEqual({
+        v: 1,
+        identity: 'work',
+        viewport: VIEWPORT,
+        mode: 'window',
+        engine: 'chromium',
+        stealth: { timezone: 'Europe/Berlin' },
+        pagePrefix: 'work-',
+        proxy: { url: 'http://proxy.example:8080', bypass: ['<local>'], credentials: { username: 'u', password: 'p' } },
+      });
+      await browser.close();
+      expect(w.closed).toEqual(['close']);
+      // The proxy sign-in went only to a worker named by its id, and its record (identity and worker id, no value) came first.
+      expect(w.options[0]?.byId).toBe(true);
+      expect(w.audits).toEqual([
+        {
+          event: AUDIT.proxyCredentialSent,
+          actor: { kind: 'host' },
+          outcome: 'succeeded',
+          detail: { identity: 'work', worker: 'fy_device_id_w1' },
+        },
+      ]);
+      expect(JSON.stringify(w.audits)).not.toContain('"p"');
+    });
+
+    test('a proxy sign-in is not sent where it cannot be recorded, and a launch without one needs no id and writes no record', async () => {
+      // Arrange
+      const unrecorded = farWorld('ok', { proxy: async () => PROXY, audit: undefined });
+
+      // Act + Assert
+      await expect(unrecorded.launcher.launch(VIEWPORT, 'work')).rejects.toThrow('cannot be recorded here');
+      expect(unrecorded.launches).toEqual([]);
+
+      const plain = farWorld();
+      await (await plain.launcher.launch(VIEWPORT, 'work')).close();
+      expect(plain.options[0]).toEqual({});
+      expect(plain.audits).toEqual([]);
+    });
+
+    test('a launch with no proxy and no stealth carries neither, and the default identity has no page prefix', async () => {
+      // Arrange
+      const w = farWorld('ok', { machine: () => 'mac-mini' });
+
+      // Act
+      await (await w.launcher.launch(VIEWPORT)).close();
+
+      // Assert
+      expect(JSON.parse((w.launches[0] ?? '').slice('mac-mini:'.length))).toEqual({
+        v: 1,
+        identity: 'agent',
+        viewport: VIEWPORT,
+        mode: 'headless',
+        engine: 'chromium',
+      });
+    });
+
+    test('a worker that refuses gives its sentence as the launch failure, and nothing starts anywhere else', async () => {
+      // Arrange
+      const w = farWorld({ refuse: 'Chrome is not installed on this machine.' });
+
+      // Act + Assert
+      await expect(w.launcher.launch(VIEWPORT, 'work')).rejects.toThrow('Chrome is not installed on this machine.');
+      expect(w.spawned).toEqual([]);
+      expect(w.workerStarts).toEqual([]);
+    });
+
+    test('a machine that goes offline mid-session ends the browser, tells what was waiting why, and never falls back here', async () => {
+      // Arrange
+      const w = farWorld();
+      const browser = await w.launcher.launch(VIEWPORT, 'work');
+
+      // Act — a request is in flight when the link drops.
+      const waiting = browser.navigate('p1', 'https://example.test').catch((caught: unknown) => caught);
+      w.far.exit(null);
+
+      // Assert
+      expect(((await waiting) as Error).message).toBe('The machine "mac-mini" went offline, so its browser ended.');
+      expect(await browser.unexpectedExit).toBe(-1);
+      expect(w.spawned).toEqual([]);
+      expect(w.acquired).toEqual([]);
+    });
+
+    test('files cannot cross the link yet: downloads, PDFs and uploads say so in a sentence naming the machine', async () => {
+      // Arrange
+      const w = farWorld();
+      const browser = await w.launcher.launch(VIEWPORT, 'work');
+
+      // Act + Assert
+      for (const attempt of [
+        browser.pdf('p1'),
+        browser.download('p1', 'd1'),
+        browser.upload('p1', { kind: 'ref', ref: 'e1' }, ['/tmp/a'], 'input'),
+      ])
+        await expect(attempt).rejects.toThrow('This browser runs on the machine "mac-mini"');
+      await browser.close();
+    });
   });
 
   test('refuses before leasing when this host has no worker to start, naming the fix', async () => {

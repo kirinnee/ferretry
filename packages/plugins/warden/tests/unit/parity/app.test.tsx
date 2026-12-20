@@ -233,11 +233,12 @@ describe('app half: the screen and the Settings tab', () => {
     expect(Object.keys(half.settings)).toEqual(manifest.ui.settings.map(tab => tab.id));
   });
 
-  test('the dashboard strip and verdicts (daemon.status) and the Warden’s two contributions to Ferrets’ pages (ferret.side, ferrets.actions-row) are declared and implemented as lazy panels', () => {
+  test('the dashboard strip and verdicts (daemon.status) and the Warden’s contributions to Ferrets’ pages (ferret.side, ferret.toolbar, ferrets.actions-row) are declared and implemented as lazy panels', () => {
     expect(manifest.ui.panels).toEqual([
       { slot: 'daemon.status', id: 'warden-strip', order: 60 },
       { slot: 'daemon.status', id: 'warden-verdicts', order: 61 },
       { slot: 'ferret.side', id: 'ferret-warden', order: 30 },
+      { slot: 'ferret.toolbar', id: 'ferret-why', order: 21 },
       { slot: 'ferrets.actions-row', id: 'ask-warden-row', order: 90 },
       { slot: 'onboarding.step', id: 'onboarding-step', order: 60 },
     ]);

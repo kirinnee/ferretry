@@ -1,5 +1,5 @@
 /**
- * Catalogs and shares → `state/catalogs/` (`/plugin-catalogs`).
+ * Registry and shares → `state/catalogs/` (`/plugin-registry`).
  *
  * | v4 (4.291.5)                                       | v5                                                       |
  * | -------------------------------------------------- | -------------------------------------------------------- |
@@ -14,7 +14,7 @@
  * TWO VERSION KEYS. A v5 JSON file is `{"format": 1, …body}`: the kernel's state port checks `format` against the
  * manifest's declaration and strips it, and the daemon then parses the REST with its own strict document schema, which
  * still carries v4's `schemaVersion` key, now `z.literal(1)` in every file (`document.ts` `CATALOGS_SCHEMA_VERSION`,
- * `catalog-links/document.ts`, `catalog-members/document.ts`, `catalog-installs/store.ts`, `member-passkey-store.ts`).
+ * `catalog-links/document.ts`, `catalog-members/document.ts`, `registry-installs/store.ts`, `member-passkey-store.ts`).
  * So the step writes BOTH keys, the kernel's `format` and the daemon's `schemaVersion` (1, whatever v4's said: v4's
  * catalogs.json said 3). Apart from that value the daemon's document schemas are v4's byte for byte. The test reads
  * every converted file back through the real kernel state port and those schemas.
@@ -37,25 +37,25 @@
  * renamed `"format": 1`, which is outside the AAD. So the step re-labels the envelope with `rewrapSealed` and copies
  * each entry's two strings unchanged; the test opens the moved document with v5's own `KernelSealedDocuments`.
  *
- * The v5 Catalogs contract declares these files (`format: 1`) but not yet their bodies: its port "copies the schemas
+ * The v5 Registry contract declares these files (`format: 1`) but not yet their bodies: its port "copies the schemas
  * with the code that answers them" from v4. So the bodies keep v4's field names and values, and the landing check
  * here is every id and digest that joins one file to another, through the contract's own id schemas. v4's
  * `state/local-skill-installs.json` is not carried (owner decision !A466: the local skill copy is gone). A runtime named by a former name
  * (`fleet/ids.json` `formerNames`) is named by its current one, as Settings names it (M7).
  */
 import {
-  CatalogDigestSchema,
-  CatalogInstallIdSchema,
-  CatalogInstallSummarySchema,
-  CatalogItemKindSchema,
-  CatalogLinkIdSchema,
-  CatalogMemberIdSchema,
-  CatalogMemberKeyIdSchema,
-  CatalogShareIdSchema,
+  RegistryDigestSchema,
+  RegistryInstallIdSchema,
+  RegistryInstallSummarySchema,
+  RegistryItemKindSchema,
+  RegistryLinkIdSchema,
+  RegistryMemberIdSchema,
+  RegistryMemberKeyIdSchema,
+  RegistryShareIdSchema,
   LinkBundleIdSchema,
-  SharedCatalogIdSchema,
-  SharedCatalogItemIdSchema,
-} from '@ferretry/plugin-catalogs/contract';
+  SharedRegistryIdSchema,
+  SharedRegistryItemIdSchema,
+} from '@ferretry/plugin-registry/contract';
 import { SealedDocumentSchema } from '@ferretry/core-vault/contract';
 import { lstat, readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -94,9 +94,9 @@ import { V4PasskeysSchema } from '../v4/access.ts';
 import { runtimeIds } from '../v4/ferrets.ts';
 import type { Step, StepContext } from './index.ts';
 
-/** `packages/plugins/catalogs/manifest.ts` `data.state` (declared in the manifest, not the contract), under `state/catalogs/`. */
-const V5_DIR = 'state/catalogs';
-export const V5_CATALOGS = join(V5_DIR, 'catalogs.json');
+/** `packages/plugins/registry/manifest.ts` `data.state` (declared in the manifest, not the contract), under `state/catalogs/`. */
+const V5_DIR = 'state/registry';
+export const V5_CATALOGS = join(V5_DIR, 'registries.json');
 export const V5_CATALOG_BLOBS = join(V5_DIR, 'blobs');
 export const V5_CATALOG_LINKS = join(V5_DIR, 'links.json');
 export const V5_CATALOG_LINK_KEYS = join(V5_DIR, 'link-keys.json');
@@ -104,9 +104,9 @@ export const V5_CATALOG_MEMBERS = join(V5_DIR, 'members.json');
 export const V5_CATALOG_SHARES = join(V5_DIR, 'shares.json');
 export const V5_CATALOG_MEMBER_PASSKEYS = join(V5_DIR, 'member-passkeys.json');
 export const V5_CATALOG_INSTALLS = join(V5_DIR, 'installs.json');
-/** The manifest's `format` for every Catalogs file (the kernel's stamp). */
+/** The manifest's `format` for every Registry file (the kernel's stamp). */
 const FORMAT = 1;
-/** The daemon's own `schemaVersion` in every Catalogs document body (`z.literal(1)` in each schema, see the header). */
+/** The daemon's own `schemaVersion` in every Registry document body (`z.literal(1)` in each schema, see the header). */
 const SCHEMA_VERSION = 1;
 
 // ─── the landing checks: v5's own ids for every join (the bodies are v4's, see the header) ───────────────────────
@@ -117,23 +117,23 @@ const Version = z.literal(SCHEMA_VERSION);
 const CatalogsFile = z.looseObject({
   format: Format,
   schemaVersion: Version,
-  defaultCatalogId: SharedCatalogIdSchema.optional(),
+  defaultRegistryId: SharedRegistryIdSchema.optional(),
   items: z.array(
     z.looseObject({
-      itemId: SharedCatalogItemIdSchema,
-      kind: CatalogItemKindSchema,
+      itemId: SharedRegistryItemIdSchema,
+      kind: RegistryItemKindSchema,
       versions: z.array(
         z.looseObject({
-          contentDigest: CatalogDigestSchema,
-          bindings: z.record(SharedCatalogIdSchema, z.looseObject({ digest: CatalogDigestSchema })),
+          contentDigest: RegistryDigestSchema,
+          bindings: z.record(SharedRegistryIdSchema, z.looseObject({ digest: RegistryDigestSchema })),
         }),
       ),
     }),
   ),
-  catalogs: z.array(
+  registries: z.array(
     z.looseObject({
-      id: SharedCatalogIdSchema,
-      entries: z.array(z.looseObject({ itemId: SharedCatalogItemIdSchema })),
+      id: SharedRegistryIdSchema,
+      entries: z.array(z.looseObject({ itemId: SharedRegistryItemIdSchema })),
     }),
   ),
 });
@@ -143,24 +143,24 @@ const LinksFile = z.looseObject({
   schemaVersion: Version,
   links: z.array(
     z.looseObject({
-      linkId: CatalogLinkIdSchema,
-      itemId: SharedCatalogItemIdSchema,
+      linkId: RegistryLinkIdSchema,
+      itemId: SharedRegistryItemIdSchema,
       bundleId: LinkBundleIdSchema,
-      keyRef: CatalogLinkIdSchema.optional(),
+      keyRef: RegistryLinkIdSchema.optional(),
     }),
   ),
 });
 
-const catalogIds = z.array(SharedCatalogIdSchema);
+const registryIds = z.array(SharedRegistryIdSchema);
 
 const MembersFile = z.looseObject({
   format: Format,
   schemaVersion: Version,
   members: z.array(
     z.looseObject({
-      memberId: CatalogMemberIdSchema,
-      catalogIds,
-      keys: z.array(z.looseObject({ keyId: CatalogMemberKeyIdSchema })),
+      memberId: RegistryMemberIdSchema,
+      registryIds,
+      keys: z.array(z.looseObject({ keyId: RegistryMemberKeyIdSchema })),
     }),
   ),
 });
@@ -170,10 +170,10 @@ const SharesFile = z.looseObject({
   schemaVersion: Version,
   shares: z.array(
     z.looseObject({
-      shareId: CatalogShareIdSchema,
-      memberId: CatalogMemberIdSchema,
-      catalogIds,
-      usedBy: z.array(z.looseObject({ keyId: CatalogMemberKeyIdSchema })),
+      shareId: RegistryShareIdSchema,
+      memberId: RegistryMemberIdSchema,
+      registryIds,
+      usedBy: z.array(z.looseObject({ keyId: RegistryMemberKeyIdSchema })),
     }),
   ),
 });
@@ -181,15 +181,15 @@ const SharesFile = z.looseObject({
 const MemberPasskeysFile = z.looseObject({
   format: Format,
   schemaVersion: Version,
-  passkeys: z.array(z.looseObject({ deviceId: CatalogMemberKeyIdSchema })),
+  passkeys: z.array(z.looseObject({ deviceId: RegistryMemberKeyIdSchema })),
 });
 
 const InstallsFile = z.looseObject({
   format: Format,
   schemaVersion: Version,
-  installs: z.array(z.looseObject({ installId: CatalogInstallIdSchema })),
-  pins: z.record(SharedCatalogIdSchema, z.string().min(1)),
-  revisions: z.record(SharedCatalogIdSchema, z.number().int().min(1)),
+  installs: z.array(z.looseObject({ installId: RegistryInstallIdSchema })),
+  pins: z.record(SharedRegistryIdSchema, z.string().min(1)),
+  revisions: z.record(SharedRegistryIdSchema, z.number().int().min(1)),
 });
 
 // ─── what is never carried ───────────────────────────────────────────────────────────────────────────────────────
@@ -202,7 +202,7 @@ const STATIC_NOT_CARRIED: readonly NotCarried[] = [
   },
   {
     what: 'install hold and skip choices (state/catalog-install-prefs.json)',
-    why: 'v5 Catalogs declares no file for them; they only changed what a reader said, never acted, and an install stays at its pin either way (a skipped version is offered again)',
+    why: 'v5 Registry declares no file for them; they only changed what a reader said, never acted, and an install stays at its pin either way (a skipped version is offered again)',
   },
   {
     what: 'local skill copies (state/local-skill-installs.json)',
@@ -214,7 +214,7 @@ const STATIC_NOT_CARRIED: readonly NotCarried[] = [
   },
   {
     what: 'config/daemon.json catalogs (link store, member unlock days)',
-    why: 'the Daemon settings step’s: v5 Catalogs declares no config',
+    why: 'the Daemon settings step’s: v5 Registry declares no config',
   },
 ];
 
@@ -239,14 +239,42 @@ async function readDocument<Shape>(home: string, file: string, schema: z.ZodType
  * A v4 body under the v5 envelope (`format` and the daemon's `schemaVersion`, both written), checked by the landing
  * schema; a failure names the file and field path.
  */
+/** Rename only the known output fields; source documents and frozen content stay untouched. */
+function registryBody(file: string, body: Record<string, unknown>): Record<string, unknown> {
+  if (file === V4_CATALOGS) {
+    const { defaultCatalogId, catalogs, ...rest } = body;
+    return {
+      ...rest,
+      registries: catalogs,
+      ...(defaultCatalogId === undefined ? {} : { defaultRegistryId: defaultCatalogId }),
+    };
+  }
+  if (file === V4_CATALOG_MEMBERS || file === V4_CATALOG_SHARES) {
+    const field = file === V4_CATALOG_MEMBERS ? 'members' : 'shares';
+    const entries = body[field] as readonly { catalogIds: readonly string[] }[];
+    return { ...body, [field]: entries.map(({ catalogIds, ...rest }) => ({ ...rest, registryIds: catalogIds })) };
+  }
+  if (file === V4_CATALOG_INSTALLS) {
+    const installs = body.installs as readonly { provenance: { catalogId: string; catalogName: string } }[];
+    return {
+      ...body,
+      installs: installs.map(({ provenance: { catalogId, catalogName, ...provenance }, ...rest }) => ({
+        ...rest,
+        provenance: { ...provenance, registryId: catalogId, registryName: catalogName },
+      })),
+    };
+  }
+  return body;
+}
+
 function landed<Shape, V4 extends { readonly schemaVersion: number }>(
   file: string,
   schema: z.ZodType<Shape>,
   v4: V4,
 ): Shape {
   const { schemaVersion: _version, ...body } = v4;
-  const parsed = schema.safeParse({ format: FORMAT, schemaVersion: SCHEMA_VERSION, ...body });
-  if (!parsed.success) throw new V4InputError(`${file}: does not fit v5 Catalogs at: ${where(parsed.error)}`);
+  const parsed = schema.safeParse({ format: FORMAT, schemaVersion: SCHEMA_VERSION, ...registryBody(file, body) });
+  if (!parsed.success) throw new V4InputError(`${file}: does not fit v5 Registry at: ${where(parsed.error)}`);
   return parsed.data;
 }
 
@@ -266,7 +294,7 @@ async function runtimeResolver(ctx: StepContext): Promise<Resolve> {
       : (Object.entries(ids?.runtimes ?? {}).find(([, entry]) => entry.formerNames.includes(name))?.[0] ?? name);
 }
 
-/** Catalogs' own target vocabulary is still v4's (`CatalogHarnessSchema`: `claude`); only a former runtime name moves. */
+/** Registry' own target vocabulary is still v4's (`RegistryHarnessSchema`: `claude`); only a former runtime name moves. */
 const catalogTarget = (target: V4InstallTarget, resolve: Resolve): V4InstallTarget =>
   target.scope === 'runtime' ? { ...target, runtime: resolve(target.runtime) } : target;
 
@@ -306,7 +334,7 @@ async function planCatalogs(ctx: StepContext, plan: Plan): Promise<void> {
     for (const item of parsed.data.items)
       for (const version of item.versions) digests.add(version.contentDigest.replace(/^sha256:/u, ''));
     plan.writes.push(() => ctx.v5.json({ path: V5_CATALOGS, format: FORMAT, schema: CatalogsFile }, v5));
-    keep(plan, 'catalogs', v5.catalogs.length);
+    keep(plan, 'catalogs', v5.registries.length);
     keep(plan, 'catalog items', v5.items.length);
     keep(
       plan,
@@ -368,7 +396,7 @@ async function planLinks(ctx: StepContext, plan: Plan): Promise<void> {
     names = checked.names;
     if (names.length > 0 && vaultKey === undefined)
       throw new V4InputError(`${V4_CATALOG_LINK_KEYS} exists but the vault key ${V4_VAULT_KEY} that seals it does not`);
-    if (names.some(name => !CatalogLinkIdSchema.safeParse(name).success))
+    if (names.some(name => !RegistryLinkIdSchema.safeParse(name).success))
       throw new V4InputError(`${V4_CATALOG_LINK_KEYS}: an entry is not named by a link id`);
     plan.writes.push(async () => {
       const moved = await rewrapSealed(keyFile, ctx.v5.resolve(V5_CATALOG_LINK_KEYS), {
@@ -455,9 +483,9 @@ async function planInstalls(ctx: StepContext, plan: Plan, resolve: () => Promise
     });
     // Every install must still read as the port's summary: what and which version, pinned by digest.
     for (const install of installs.installs) {
-      const summary = CatalogInstallSummarySchema.safeParse({
+      const summary = RegistryInstallSummarySchema.safeParse({
         id: install.installId,
-        catalog: install.provenance.catalogId,
+        registry: install.provenance.catalogId,
         item: install.provenance.itemId,
         kind: install.provenance.kind,
         digest: install.provenance.digest,
@@ -503,8 +531,8 @@ const fileName = (path: string): string => path.slice(path.lastIndexOf('/') + 1)
 
 export const catalogsStep: Step = {
   id: 'catalogs',
-  title: 'Catalogs and shares (published catalogs, links, members, installs)',
-  owner: ['plugin-catalogs', 'plugin-skills'],
+  title: 'Registry and shares (published catalogs, links, members, installs)',
+  owner: ['plugin-registry', 'plugin-skills'],
   reads: [`${V4_CATALOGS_DIR}/**`, V4_CATALOG_INSTALLS, V4_CATALOG_INSTALL_PREFS],
   sealed: [V4_CATALOG_LINK_KEYS],
   notCarried: STATIC_NOT_CARRIED,

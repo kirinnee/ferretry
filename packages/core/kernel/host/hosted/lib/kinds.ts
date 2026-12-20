@@ -43,7 +43,7 @@ export interface HostedKind {
  * and the worst bus ping 32 ms (M), so five missed seconds is a hung host, never a busy one. Lane sizes are G: the bus
  * moved 50-65k messages/s at any N (M), so a lane is a fairness bound and never the throughput limit.
  */
-const TAILS: HostedKind = {
+export const TAILS: HostedKind = {
   kind: 'tails' as ProcessKind,
   word: 'tails',
   slice: 'tails',

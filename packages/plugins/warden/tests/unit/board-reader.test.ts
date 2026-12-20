@@ -138,3 +138,29 @@ describe('the Warden’s board reader', () => {
     expect(await boardReader(board, nobodyIsAHelper).focusCard('nobody' as FerretId)).toBeUndefined();
   });
 });
+
+describe('the focus card with a ferret’s kept jobs', () => {
+  const focus: FocusTask = { card: taskView({ id: 'F7', owner: 'lead', assignee: 'worker' }), laneSet: lanes(PROJECT) };
+  const { board } = boardOf([], { focus: { worker: focus } });
+
+  test('carries the jobs section the keeper gave for that ferret', async () => {
+    const reader = boardReader(board, {
+      isHelper: async () => false,
+      jobsSection: async ferret => `Your jobs of ${ferret}`,
+    });
+    expect((await reader.focusCard('worker'))?.jobs).toBe('Your jobs of worker');
+  });
+
+  test('carries none when the keeper has none, cannot answer, or is not there', async () => {
+    const none = boardReader(board, { isHelper: async () => false, jobsSection: async () => undefined });
+    const broken = boardReader(board, {
+      isHelper: async () => false,
+      jobsSection: async () => {
+        throw new Error('the keeper did not answer');
+      },
+    });
+    expect(await none.focusCard('worker')).not.toHaveProperty('jobs');
+    expect(await broken.focusCard('worker')).not.toHaveProperty('jobs');
+    expect(await boardReader(board, nobodyIsAHelper).focusCard('worker')).not.toHaveProperty('jobs');
+  });
+});

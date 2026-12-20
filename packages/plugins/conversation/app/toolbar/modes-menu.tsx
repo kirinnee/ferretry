@@ -85,6 +85,7 @@ export function ModesMenu({ daemon, ferret }: { readonly daemon: string; readonl
         aria-haspopup="dialog"
         className="kt-btn kt-btn--sm"
         data-modes-trigger=""
+        data-variant="ghost"
         onClick={() => {
           setPlace(placementUnder(button.current));
           setOpened(true);

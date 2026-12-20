@@ -18,6 +18,7 @@ import {
   type SupportedHarnessKey,
   supportedHarnessKeys,
 } from '../../contract/harness-words.ts';
+import { renewalWords } from '../../contract/renewal-words.ts';
 
 /** Two spaces per level, so nested facts read as belonging to the line above. */
 const indent = (lines: readonly string[], depth = 1): string[] => lines.map(line => `${'  '.repeat(depth)}${line}`);
@@ -128,7 +129,8 @@ function usedByLine(login: LoginView): string {
   return `Used by ${count}${all ? ' (made automatically)' : ''}: ${names.join(', ')}`;
 }
 
-export function renderLoginRow(login: LoginView, binaryName: string): string[] {
+export function renderLoginRow(login: LoginView, binaryName: string, now: number): string[] {
+  const renewal = renewalWords(login.renewal, now);
   const who = [login.email, login.label].filter(Boolean).join(' · ');
   const off = disabledWords(login.disabled);
   const head = `${login.id}  ${harnessName(login.harness)}${who ? `  ${who}` : ''}  — ${off ?? login.status.label}`;
@@ -137,6 +139,7 @@ export function renderLoginRow(login: LoginView, binaryName: string): string[] {
     ...indent([
       ...(off === undefined ? [] : [`Nothing new starts on it. Turn it back on with \`login enable ${login.id}\`.`]),
       login.status.explanation,
+      ...(renewal === undefined ? [] : [`Renewal: ${renewal}`]),
       `Usage: ${window('5-hour', login.usage.fiveHour)} · ${window('weekly', login.usage.weekly)}`,
       ...budgetLines(login.budget, binaryName),
       usedByLine(login),
@@ -148,12 +151,12 @@ export function renderLoginRow(login: LoginView, binaryName: string): string[] {
 }
 
 /** The Sign-ins tab in a terminal. */
-export function renderLoginList(list: LoginList, binaryName: string): string {
+export function renderLoginList(list: LoginList, binaryName: string, now: number): string {
   if (list.logins.length === 0) {
     return `No logins on ${list.machine} yet. Add one with \`${binaryName} login add <tool-or-provider>\` (tools: \`${binaryName} runtime scan\`, providers: \`${binaryName} login presets\`).`;
   }
   const lines = [`Logins on ${list.machine}:`, ''];
-  for (const login of list.logins) lines.push(...renderLoginRow(login, binaryName), '');
+  for (const login of list.logins) lines.push(...renderLoginRow(login, binaryName, now), '');
   const needsSignIn = list.logins.filter(login => login.status.word === 'needs_sign_in' && login.signIn.available);
   if (needsSignIn.length > 0) {
     lines.push('Needs sign-in:', ...indent(needsSignIn.map(login => `${binaryName} login signin ${login.id}`)));

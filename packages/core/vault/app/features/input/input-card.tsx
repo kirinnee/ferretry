@@ -28,6 +28,7 @@ import {
   fieldStateOf,
   type FieldState,
   type InputCardField,
+  asksFormFirst,
   inputFailure,
   isCodeCard,
   offerBody,
@@ -68,6 +69,7 @@ import type { InputRequest, InputSavedOffer } from '../../../contract/index.ts';
 import { Eye, EyeOff, ShieldAlert, type VaultClient } from '../../shell.tsx';
 import { CodeButtons, CodesSlot } from './code-offers.tsx';
 import { FieldShot, FoldedFieldShot } from './field-shot.tsx';
+import { FormAsk } from './form-ask.tsx';
 import { SettledSlot } from './settled-slot.tsx';
 
 /** The style hook of the input box: a class name, kept as it is (not owner text). */
@@ -943,6 +945,7 @@ export function InputCard({
               {blocked}
             </p>
           ) : null}
+          {asksFormFirst(request) ? <FormAsk client={client} onRefresh={onRefresh} request={request} /> : null}
           {request.pictured === true && request.target.kind === 'page' && !codeCard ? (
             <FieldShot client={client} fields={fields} request={request} />
           ) : null}

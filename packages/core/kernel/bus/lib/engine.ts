@@ -69,6 +69,11 @@ export interface EngineMethod {
   readonly fenced?: true;
   /** `send`, `stop`, … : a method with no lane runs in `default`. A full lane answers `busy` and delays no other lane. */
   readonly lane?: string;
+  /**
+   * `false`: a COMPLETED answer is never replayed to a repeat of its id (the handler runs again, so the answer is always
+   * today's). A repeat that arrives while it still runs is still answered once, by that run.
+   */
+  readonly replay?: false;
 }
 
 /** A handler as the engine sees it (the typed `BusHandlers` are cast to this once, by whoever builds the engine). */
@@ -87,14 +92,24 @@ interface EngineHooks {
   readonly onUnwell?: (sentence: string) => void;
   /** Process: the host asked it to drain; finish in-flight work, and `drained` is sent by itself when the last ends. */
   readonly onDrain?: () => void;
+  /**
+   * Process: runs once the last in-flight request has ended and BEFORE `drained` is sent, so what a program saves is saved while
+   * the host is still waiting (the host kills the process after `drained`). A failure changes nothing: `drained` is sent anyway.
+   */
+  readonly beforeDrained?: () => Promise<void>;
+  /** Host: the welcome has been sent (so a request made from here reaches a process that has been told it is welcome). */
+  readonly onAdmitted?: () => void;
 }
 
 export interface EngineOptions {
   readonly side: 'host' | 'process';
   readonly transport: SizedTransport<HostToProcessFrame> | SizedTransport<ProcessToHostFrame>;
   readonly clock: Clock;
-  /** Host: judges a hello. */
-  readonly admit?: (hello: HelloFrame) => Admission;
+  /**
+   * Host: judges a hello. It may answer later (a link asks Gate who the host is): frames that arrive meanwhile are held, up to
+   * {@link ADMIT_HELD_FRAMES}, and read in order once it answers; one that never answers ends at the hello deadline.
+   */
+  readonly admit?: (hello: HelloFrame) => Admission | Promise<Admission>;
   /** Process: sent at `start`. */
   readonly hello?: HelloFrame;
   readonly methods?: Readonly<Record<string, EngineMethod>>;
@@ -107,6 +122,11 @@ export interface EngineOptions {
   readonly limits?: BusLimits;
   readonly hooks?: EngineHooks;
 }
+
+/** How many frames one bus holds while a hello is still being judged; past it the peer is not waiting for the answer. */
+export const ADMIT_HELD_FRAMES = 64;
+/** The most the frames held in that wait may weigh together (as the transport measures them): whichever of the two bounds is reached first ends it. */
+export const ADMIT_HELD_BYTES = 1024 * 1024;
 
 type Phase = 'hello' | 'ready' | 'draining' | 'closed';
 type Answer = BusResult<BusPayload>;
@@ -149,9 +169,23 @@ const OUTBOX_MAX_BYTES = 8 * 1024 * 1024;
 const MAX_KEPT_ANSWER_BYTES = 64 * 1024;
 const MAX_KEPT_BYTES_PER_CALLER = 1024 * 1024;
 
-/** Who the host acts for, as text: the kind, the device and the ferret. A process's own request has none (empty). */
+/** The one id a principal names, whichever kind it is: the owner names none. */
+const principalId = (principal: HostPrincipal): string => {
+  switch (principal.kind) {
+    case 'owner':
+      return '';
+    case 'device':
+      return principal.deviceId;
+    case 'agent':
+      return principal.ferretId;
+    case 'host':
+      return principal.hostId;
+  }
+};
+
+/** Who the host acts for, as text: the kind and the id it names. A process's own request has none (empty). */
 const principalKey = (principal: HostPrincipal | undefined): string =>
-  principal === undefined ? '' : `${principal.kind}\u0001${principal.deviceId ?? ''}\u0001${principal.ferretId ?? ''}`;
+  principal === undefined ? '' : `${principal.kind}\u0001${principalId(principal)}`;
 
 /** The answer memory's scope: one id space per caller AND principal. */
 const scopeOf = (caller: string, principal: HostPrincipal | undefined): string =>
@@ -167,6 +201,11 @@ export class BusEngine {
   private readonly options: EngineOptions;
   private parts: Parts;
   private phase: Phase = 'hello';
+  /** Frames that arrived while the hello was being judged (`undefined`: nothing is being judged). */
+  private admitting: unknown[] | undefined;
+  private admittingBytes = 0;
+  /** Process: `drained` is sent once. */
+  private drainedSent = false;
   private peerIdentity: ProcessIdentity | undefined;
   private readonly outbox: BusFrame[] = [];
   private outboxBytes = 0;
@@ -346,6 +385,8 @@ export class BusEngine {
     this.outboxBytes = 0;
     this.welcomed?.(undefined);
     this.drainSettle?.('timeout');
+    this.admitting = undefined;
+    this.admittingBytes = 0;
     for (const listener of this.closedListeners) listener(closed);
   }
 
@@ -464,6 +505,17 @@ export class BusEngine {
 
   private onFrame(raw: unknown): void {
     if (this.phase === 'closed') return;
+    if (this.admitting !== undefined) {
+      // A frame the transport cannot measure counts as the largest one it would carry.
+      const weight = this.transport.measure(raw as BusFrame) ?? this.parts.limits.maxFrameBytes;
+      if (this.admitting.length >= ADMIT_HELD_FRAMES || this.admittingBytes + weight > ADMIT_HELD_BYTES)
+        this.shut('overflow');
+      else {
+        this.admitting.push(raw);
+        this.admittingBytes += weight;
+      }
+      return;
+    }
     const frame: BusFrame | undefined = this.side === 'host' ? parseProcessFrame(raw) : parseHostFrame(raw);
     if (frame === undefined) {
       this.shut('malformed');
@@ -537,16 +589,22 @@ export class BusEngine {
         this.shut('malformed');
         return;
       }
-      const admission = this.options.admit?.(frame) ?? { ok: false as const, code: 'unknown-process' as const };
-      if (!admission.ok) {
-        this.emit({ t: 'refused', code: admission.code, sentence: HELLO_REFUSALS[admission.code] }, 'hold');
-        this.shut('refused');
+      let judged: Admission | Promise<Admission>;
+      try {
+        judged = this.options.admit?.(frame) ?? { ok: false as const, code: 'unknown-process' as const };
+      } catch {
+        // A judgment that throws is a refusal like one that rejects, never an engine left waiting in hello.
+        judged = { ok: false as const, code: 'unknown-process' as const };
+      }
+      if (!(judged instanceof Promise)) {
+        this.admitted(frame, judged);
         return;
       }
-      this.peerIdentity = frame.identity;
-      this.adopt(admission.welcome);
-      this.emit(admission.welcome, 'hold');
-      this.watch = new BeatWatch(this.clock, admission.welcome.limits, () => this.shut('missed-beats'));
+      this.admitting = [];
+      void judged.then(
+        admission => this.settleAdmission(frame, admission),
+        () => this.settleAdmission(frame, { ok: false, code: 'unknown-process' }),
+      );
       return;
     }
     if (frame.t === 'refused') {
@@ -560,6 +618,28 @@ export class BusEngine {
     this.adopt(frame);
     this.stops.push(startBeating(this.clock, frame.limits, n => void this.emit({ t: 'beat', n }, 'drop')));
     this.welcomed?.(frame);
+  }
+
+  private settleAdmission(frame: HelloFrame, admission: Admission): void {
+    const held = this.admitting ?? [];
+    this.admitting = undefined;
+    this.admittingBytes = 0;
+    if (this.phase === 'closed') return;
+    this.admitted(frame, admission);
+    for (const raw of held) this.onFrame(raw);
+  }
+
+  private admitted(frame: HelloFrame, admission: Admission): void {
+    if (!admission.ok) {
+      this.emit({ t: 'refused', code: admission.code, sentence: HELLO_REFUSALS[admission.code] }, 'hold');
+      this.shut('refused');
+      return;
+    }
+    this.peerIdentity = frame.identity;
+    this.adopt(admission.welcome);
+    this.emit(admission.welcome, 'hold');
+    this.watch = new BeatWatch(this.clock, admission.welcome.limits, () => this.shut('missed-beats'));
+    this.options.hooks?.onAdmitted?.();
   }
 
   private adopt(welcome: WelcomeFrame): void {
@@ -648,7 +728,7 @@ export class BusEngine {
     };
     // An async wrapper, so a handler that throws before its first await answers `failed` like one that rejects.
     void (async () => handler(frame.body, context))().then(
-      result => this.answer(key, unwrap(method.effect, result), true),
+      result => this.answer(key, unwrap(method.effect, result), method.replay !== false),
       () => this.answer(key, fail('failed'), false),
     );
   }
@@ -693,7 +773,19 @@ export class BusEngine {
       this.phase = 'draining';
       this.options.hooks?.onDrain?.();
     }
-    if (this.parts.inCaps.held === 0) this.emit({ t: 'drained' }, 'hold');
+    if (this.parts.inCaps.held === 0) void this.sendDrained();
+  }
+
+  /** The last request has ended: the program saves what waits, then (and only then) the host is told. Once. */
+  private async sendDrained(): Promise<void> {
+    if (this.drainedSent) return;
+    this.drainedSent = true;
+    try {
+      await this.options.hooks?.beforeDrained?.();
+    } catch {
+      // What could not be saved is the program's to have said; the host is not kept waiting for it.
+    }
+    if (this.phase !== 'closed') this.emit({ t: 'drained' }, 'hold');
   }
 }
 

@@ -65,8 +65,8 @@ const documentOf = (patch: Partial<AccountModelDocument> = {}): AccountModelDocu
         installedFrom: {
           publisher: 'pub',
           publisherName: 'Publisher',
-          catalogId: 'cat',
-          catalogName: 'Catalog',
+          registryId: 'cat',
+          registryName: 'Catalog',
           itemId: 'item',
           kind: 'mcp',
           name: 'pinned',
@@ -316,9 +316,38 @@ describe('componentCatalog', () => {
     should(component('skills/sk').clonedFrom).be.undefined();
   });
 
+  it('should read an install origin under its names from before the rename, in a server and in a skills item', () => {
+    // Arrange
+    const same = {
+      publisher: 'pub',
+      publisherName: 'Publisher',
+      itemId: 'item',
+      name: 'old',
+      version: 1,
+      digest: DIGEST,
+    };
+    const today = { ...same, registryId: 'cat', registryName: 'Team' };
+    const before = { ...same, catalogId: 'cat', catalogName: 'Team' };
+    // Act
+    const read = (installedFrom: object) =>
+      parseAccountModel({
+        version: 1,
+        components: {
+          mcp: { old: { command: 'run', installedFrom: { ...installedFrom, kind: 'mcp' } } },
+          skills: { old: { items: ['old'], installedFrom: { ...installedFrom, kind: 'skill' } } },
+        },
+      }).components;
+    // Assert
+    for (const spelled of [today, before]) {
+      should(read(spelled).mcp.old?.installedFrom).deepEqual({ ...today, kind: 'mcp' });
+      should(read(spelled).skills.old?.installedFrom).deepEqual({ ...today, kind: 'skill' });
+    }
+    should(() => read({ ...before, extra: true })).throw();
+  });
+
   it('should carry what a catalog install pinned, a harness, and the scope word the wire spells', () => {
     // Assert
-    should(component('mcp/pinned').installedFrom).match({ publisher: 'pub', catalogId: 'cat', version: 1 });
+    should(component('mcp/pinned').installedFrom).match({ publisher: 'pub', registryId: 'cat', version: 1 });
     should(component('mcp/srv').installedFrom).be.undefined();
     should(component('settings/cl-settings')).match({ harness: 'claude-code', scope: 'claude-code' });
     should(component('settings/cx-settings')).match({ harness: 'codex', scope: 'codex' });

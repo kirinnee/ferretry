@@ -7,7 +7,8 @@ import { rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { contextFor, parseArgs } from '../lib/check.ts';
 import { strictFindings } from '../../ci/strict-guarantees.ts';
-import { type Finding, chatSetClosedFindings, chatSetServesFindings } from '../lib/graph.ts';
+import { type Finding, buildGraph, chatSetClosedFindings, chatSetServesFindings } from '../lib/graph.ts';
+import { loadManifests, loadWorkspace } from '../lib/workspace.ts';
 import { check as actRunner } from '../../validate/act-runner.ts';
 import { appHookFindings } from '../../validate/app-hooks.ts';
 import { check as shellProvides, shellProvidesFindings } from '../../validate/shell-provides.ts';
@@ -15,7 +16,6 @@ import { bannedIn, check as bannedGlobals } from '../../validate/banned-globals.
 import { check as contextImports } from '../../validate/context-imports.ts';
 import { check as contractConsumes } from '../../validate/contract-consumes.ts';
 import { check as contractGraph } from '../../validate/contract-graph.ts';
-import { check as chatSetClosed } from '../../validate/chat-set-closed.ts';
 import { check as coreClosed } from '../../validate/core-closed.ts';
 import { parity } from '../../../packages/core/kernel/testing/parity.ts';
 import { readChanges } from '../../validate/descriptor-parity.ts';
@@ -182,14 +182,14 @@ describe('ports-pending', () => {
     ).toContain('pendingHalves names the app half of alpha, but it is a real half');
   });
   test('pendingHalves only shrinks: a re-added entry fails, the one-time correction passes', async () => {
-    const f = ws([{ id: 'alpha' }, { id: 'catalogs' }], {
-      pending: ['alpha', 'catalogs'],
-      pendingHalves: { alpha: ['app'], catalogs: ['app'] },
+    const f = ws([{ id: 'alpha' }, { id: 'registry' }], {
+      pending: ['alpha', 'registry'],
+      pendingHalves: { alpha: ['app'], registry: ['app'] },
     });
-    f.write('base.json', JSON.stringify({ format: 1, pending: ['alpha', 'catalogs'] }));
+    f.write('base.json', JSON.stringify({ format: 1, pending: ['alpha', 'registry'] }));
     const found = messages(await run(portsPending, f, { base: `file:${join(f.root, 'base.json')}` }));
     expect(found).toContain('pendingHalves alpha app was added; pendingHalves may only shrink');
-    expect(found).not.toContain('pendingHalves catalogs app was added');
+    expect(found).not.toContain('pendingHalves registry app was added');
   });
   test('pending only shrinks: a ruled id may re-enter by a one-time ruling; any other new id fails', async () => {
     const base = JSON.stringify({ format: 1, pending: ['alpha'], pendingHalves: { alpha: ALL } });
@@ -369,8 +369,12 @@ describe('chat-set-closed', () => {
     expect(await serves(f)).toBe('');
   });
   test('the REAL registry: the kept set provides Runners tmux and acp, Carriers direct and relay, and placement', async () => {
-    const root = join(import.meta.dir, '../../..');
-    const { graph } = await contextFor(root, NO_BASE).model();
+    // Only the manifest graph: the full check model also parses every source file's imports, and building it
+    // (twice, once per context) peaked over 7 GB and got the whole scripts part OOM-killed on a CI runner.
+    const ws = loadWorkspace(join(import.meta.dir, '../../..'));
+    const { loaded, failures } = await loadManifests(ws);
+    expect(failures).toEqual([]);
+    const graph = buildGraph(loaded);
     const kept = (id: string) => graph.manifests.get(id)?.core === true || graph.manifests.get(id)?.chatSet === true;
     const takers = (name: string, key: string) =>
       graph.ids.filter(id =>
@@ -384,8 +388,9 @@ describe('chat-set-closed', () => {
     ] as const)
       expect(takers(name, key).some(kept)).toBe(true);
     expect((graph.providers.get('placement') ?? []).some(kept)).toBe(true);
-    expect(messages(await run(chatSetClosed, { root } as Fixture))).toBe('');
-    // It reads every manifest of the real workspace: well past the 5 s default on a loaded CI runner.
+    // What the chat-set-closed check reports, over the same graph.
+    expect(messages([...chatSetClosedFindings(graph), ...chatSetServesFindings(graph)])).toBe('');
+    // It loads every manifest of the real workspace: well past the 5 s default on a loaded CI runner.
   }, 60_000);
 });
 
@@ -866,7 +871,7 @@ describe('source scans', () => {
           'daemon/adapters/webrtc/other.ts': 'const platform = process.platform;',
         },
       },
-      { id: 'catalogs', files: { 'worker/src/worker.ts': 'await fetch("https://fixture.invalid");' } },
+      { id: 'registry', files: { 'worker/src/worker.ts': 'await fetch("https://fixture.invalid");' } },
       {
         id: 'browsers',
         files: {
@@ -964,7 +969,7 @@ describe('source scans', () => {
       'catalog-word.ts',
       "export const retiredAt = 'version_retired';\nexport const legacyRetired = 'migration';\n",
     );
-    const own = compatIn(source, 'packages/plugins/catalogs/daemon/lib/document.ts');
+    const own = compatIn(source, 'packages/plugins/registry/daemon/lib/document.ts');
     expect(own.length).toBe(2);
     expect(own.every(finding => finding.where.endsWith(':2'))).toBe(true);
     expect(compatIn(source, 'packages/plugins/access/daemon/lib/document.ts').length).toBe(4);
@@ -1953,7 +1958,7 @@ describe('shell-provides', () => {
       found(
         half('agenda', { fragments: [{ form: 'keyed', key: 'agenda' }], device: ['deep-link'] }),
         half('runtimes', { fragments: [{ form: 'keyed', key: 'machines', strip: false }] }),
-        half('catalogs', { fragments: [{ form: 'path', screen: 'join' }] }),
+        half('registry', { fragments: [{ form: 'path', screen: 'join' }] }),
       ),
     ).toEqual([]);
   });
@@ -1983,10 +1988,10 @@ describe('shell-provides', () => {
       ]);
   });
   test('planted: a path on a screen the plugin does not declare, or one that is not daemon-less, is found', () => {
-    expect(found(half('catalogs', { fragments: [{ form: 'path', screen: 'pair' }] }))).toEqual([
+    expect(found(half('registry', { fragments: [{ form: 'path', screen: 'pair' }] }))).toEqual([
       'declares a path fragment on screen "pair", which its manifest does not declare',
     ]);
-    expect(found(half('catalogs', { fragments: [{ form: 'path', screen: 'main' }] }))).toEqual([
+    expect(found(half('registry', { fragments: [{ form: 'path', screen: 'main' }] }))).toEqual([
       'declares a path fragment on screen "main", which is not daemon-less',
     ]);
   });

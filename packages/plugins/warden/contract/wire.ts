@@ -383,6 +383,9 @@ export const LivenessLedgerSchema = z.strictObject({
   lastSubprocessAt: InstantSchema.optional(),
   lastPaneChangeAt: InstantSchema.optional(),
   lastMeaningfulPaneAt: InstantSchema.optional(),
+  lastActiveWorkAt: InstantSchema.optional(),
+  lastFooterOnlyAt: InstantSchema.optional(),
+  lastRealChildAt: InstantSchema.optional(),
   subprocessSince: InstantSchema.optional(),
   subprocessKey: z.string().min(1).optional(),
 });
@@ -606,6 +609,18 @@ export const WardenDayStatsSchema = z.object({
   reviveResults: WardenReviveResultsSchema.optional(),
 });
 
+/** The stuck ladder steps a ferret can be on while it runs, in the order it climbs them (Surfaces S4). */
+export const WARDEN_LADDER_STEPS = ['checking', 'nudged', 'interrupted'] as const;
+export const WardenLadderStepNameSchema = z.enum(WARDEN_LADDER_STEPS);
+/** Where one running ferret stands on the ladder: checking (a model is unsure), nudged, or interrupted. Read-only; a ferret on no step has no row. */
+export const WardenLadderStepSchema = z.strictObject({
+  ferret: z.string().min(1),
+  step: WardenLadderStepNameSchema,
+  /** When the step began (an ISO instant); absent when the daemon cannot say. */
+  since: z.string().min(1).optional(),
+});
+export type WardenLadderStep = z.infer<typeof WardenLadderStepSchema>;
+
 /** `GET /v1/warden/status`. */
 export const WardenStatusViewSchema = z.looseObject({
   config: WardenConfigSchema,
@@ -627,6 +642,8 @@ export const WardenStatusViewSchema = z.looseObject({
   history: z.array(WardenDayStatsSchema).optional(),
   actionTotals: z.array(WardenActionTallySchema).optional(),
   reviveTotals: WardenReviveResultsSchema.optional(),
+  /** The live ladder step of each ferret that is on one. Absent from an older daemon: no step is shown, never a guess. */
+  ladder: z.array(WardenLadderStepSchema).optional(),
   jevChecks: z.array(WardenJevCheckSchema).optional(),
 });
 /** `POST /v1/warden/run`: `spawn` also starts a warden for what the sweep found; default off. */

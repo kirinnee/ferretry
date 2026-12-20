@@ -83,8 +83,14 @@ export function displayAddress(url: string): string {
 /** What a person may be shown of a command: the program, never its arguments (they can hold keys). */
 const displayCommand = (command: string): string => command.trim().split(/\s+/u)[0] || command;
 
-export const displayTarget = (declaration: McpDeclaration): string =>
-  declaration.transport === 'stdio' ? displayCommand(declaration.command) : displayAddress(declaration.url);
+/** Inventory display excludes the whole URL path: a provider can put an access token in any segment. */
+export const displayTarget = (declaration: McpDeclaration): string => {
+  if (declaration.transport === 'stdio') return displayCommand(declaration.command);
+  const parsed = URL.parse(declaration.url);
+  return parsed === null || !['https:', 'http:'].includes(parsed.protocol)
+    ? 'an address that does not parse'
+    : parsed.origin;
+};
 
 /** Claude's `oauth` block, when it names a client: the two fields a sign-in can use, and nothing else. */
 function claudeOAuthClient(value: unknown): ClaudeOAuthClient | undefined {

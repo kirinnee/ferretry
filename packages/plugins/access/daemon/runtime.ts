@@ -13,6 +13,7 @@ import {
   DEFAULT_SECURITY_SETTINGS,
   type DeviceHolderStanding,
   type GateApi,
+  type HostEnroller,
   type SecuritySettings,
   type StepUpWitness,
 } from '@ferretry/core-gate/contract';
@@ -80,15 +81,18 @@ import { stateRedirectWriter } from './adapters/pairing/redirect-writer.ts';
 import { pairingRoutes } from './lib/routes/pairing.ts';
 import { pairingRedirectRoutes } from './lib/routes/pairing-redirect.ts';
 import { pushRoutes } from './lib/routes/push.ts';
+import { workerRotationRoutes } from './lib/routes/worker-rotation.ts';
 import { isExpectedRefusal, stepUpRoutes } from './lib/routes/step-up.ts';
 import {
   ChallengeLedger,
   PasskeysChangedSignal,
   passkeyVerifier,
   StepUpRegistry,
+  type DeviceKeyRotationPort,
   StepUpService,
 } from './lib/step-up/index.ts';
 import type { ApiRoute } from './lib/wire.ts';
+import { WorkerKeyRotationService } from './lib/workers/rotation.ts';
 import { stepUpProvider } from './step-up-provider.ts';
 
 /**
@@ -104,6 +108,8 @@ export interface AccessHost {
 export interface AccessRuntimeDeps {
   readonly kernel: KernelPorts;
   readonly gate: GateApi;
+  /** Gate's host registry: a `--host` pairing code enrols a Tail host there instead of a device. */
+  readonly hosts: HostEnroller;
   readonly connections: () => ConnectionsApi | undefined;
   readonly host: AccessHost;
   /** The plugin that staged an act's subject (`step-up.stages:<act>`), or nothing when no plugin provides it. */
@@ -215,6 +221,29 @@ export class AccessRuntime {
     );
     let pairing: PairingService | undefined;
     const passkeyStore = new StatePasskeyStore(kernel.state);
+    const rotation: DeviceKeyRotationPort = {
+      keyIssuedAt: deviceId => pairing?.keyIssuedAt(deviceId),
+      verify: async ({ transcriptHash, deviceId, deviceKey, proof }) =>
+        await verifyDeviceProof(
+          host.ed25519,
+          deviceKey,
+          proof,
+          deviceRotateMessage(transcriptHash, deviceId, deviceKey),
+        ),
+      rotate: async ({ deviceId, deviceKey, transcriptHash }) => {
+        if (pairing === undefined || !(await pairing.rotateDeviceKey(deviceId, deviceKey))) return false;
+        // Every OTHER session the device holds lapses (4441) and reopens on the new key (R251).
+        this.#connections.lapseDevice(deviceId, Buffer.from(transcriptHash).toString('hex'));
+        await securityAudit.record({
+          kind: 'device.key-rotated',
+          actor: `device:${deviceId}`,
+          changes: [`device.key-rotated=${deviceId}`],
+          at: clock.now(),
+        });
+        this.#changed(deviceId, 'grants');
+        return true;
+      },
+    };
     const stepUp = new StepUpService({
       store: passkeyStore,
       verifier: passkeyVerifier(new WebCryptoPasskeyCrypto()),
@@ -242,29 +271,7 @@ export class AccessRuntime {
       unlockOn: deviceId => pairing?.deviceUnlock(deviceId) ?? true,
       unlocks: this.#unlockWrites(new StateUnlockLedger(kernel.state, state.daemonId)),
       passkeysChanged,
-      rotation: {
-        keyIssuedAt: deviceId => pairing?.keyIssuedAt(deviceId),
-        verify: async ({ transcriptHash, deviceId, deviceKey, proof }) =>
-          await verifyDeviceProof(
-            host.ed25519,
-            deviceKey,
-            proof,
-            deviceRotateMessage(transcriptHash, deviceId, deviceKey),
-          ),
-        rotate: async ({ deviceId, deviceKey, transcriptHash }) => {
-          if (pairing === undefined || !(await pairing.rotateDeviceKey(deviceId, deviceKey))) return false;
-          // Every OTHER session the device holds lapses (4441) and reopens on the new key (R251).
-          this.#connections.lapseDevice(deviceId, Buffer.from(transcriptHash).toString('hex'));
-          await securityAudit.record({
-            kind: 'device.key-rotated',
-            actor: `device:${deviceId}`,
-            changes: [`device.key-rotated=${deviceId}`],
-            at: clock.now(),
-          });
-          this.#changed(deviceId, 'grants');
-          return true;
-        },
-      },
+      rotation,
     });
     pairing = new AccessPairingService(
       {
@@ -289,6 +296,7 @@ export class AccessRuntime {
         // A worker dials out and stays: its live link is what keeps it from idling out (`PairingService.linked`).
         linked: deviceId => this.#connections.isLive(deviceId),
         audit: grantAudit,
+        hosts: this.#deps.hosts,
         idleExpiryDays: () => this.settings().idleExpiryDays,
       },
       {
@@ -345,6 +353,7 @@ export class AccessRuntime {
         }),
       ),
       ...pushRoutes(push, guard),
+      ...workerRotationRoutes(new WorkerKeyRotationService({ workers: pairing, rotation, now: () => clock.now() })),
       ...this.#stepUpRoutes(stepUp, grantAudit),
     ])
       routes.set(routeKey(route), route.handle);
@@ -543,7 +552,11 @@ export class AccessRuntime {
       );
       if (result.kind !== 'paired') return 'refused';
       this.#changed(result.response.deviceId, 'paired');
-      return { outcome: 'paired', fields: { response: result.response } };
+      // A host key is flagged so the session never lets its redeemer name an unnamed machine.
+      return {
+        outcome: 'paired',
+        fields: { response: result.response, ...(result.host === true ? { host: true } : {}) },
+      };
     },
   };
 

@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from 'bun:test';
 import {
   changeDescription,
   fileRefusal,
+  fileTabLabels,
   filesTreeOpenByDefault,
   readFilesTabState,
   resetFilesTabStates,
@@ -126,5 +127,22 @@ describe('the file endpoint’s refusals', () => {
     expect(fileRefusal({ path: 'a', size: Number.NaN, tooLarge: true })).toContain('too large');
     expect(fileRefusal({ path: 'a', size: 0, binary: true })).toContain('binary');
     expect(fileRefusal({ path: 'a', size: 5, content: 'hello' })).toBeNull();
+  });
+});
+
+describe('fileTabLabels', () => {
+  it('keeps a unique name bare and says where two of the same name are, with the fewest folders that tell them apart', () => {
+    const labels = fileTabLabels(['README.md', 'src/index.ts', 'test/index.ts', 'a/lib/util.ts', 'b/lib/util.ts']);
+    expect([...labels]).toEqual([
+      ['README.md', 'README.md'],
+      ['src/index.ts', 'src/index.ts'],
+      ['test/index.ts', 'test/index.ts'],
+      ['a/lib/util.ts', 'a/lib/util.ts'],
+      ['b/lib/util.ts', 'b/lib/util.ts'],
+    ]);
+    expect(fileTabLabels(['src/index.ts', 'src/lib/index.ts']).get('src/index.ts')).toBe('src/index.ts');
+    expect(fileTabLabels(['x/a/lib/util.ts', 'y/b/lib/util.ts', 'z/main.ts']).get('z/main.ts')).toBe('main.ts');
+    expect(fileTabLabels(['index.ts', 'src/index.ts']).get('index.ts')).toBe('index.ts');
+    expect(fileTabLabels([]).size).toBe(0);
   });
 });

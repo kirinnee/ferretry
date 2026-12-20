@@ -49,6 +49,40 @@ and starts as before. **Neither mode passes an automation switch** — no `--ena
 not hide it — **unless stealth is in effect** ([Stealth](#stealth)). In a Real window `navigator.webdriver` is `false` because nothing about the browser is
 automated until an agent acts on a page.
 
+## Secure mode: a fresh profile every time
+
+The machine's agent profile is shared: every ferret in it can use every site signed in there, so a grant gates the
+profile, not a site (design: <https://ferretry-secrets.pages.dev/grant/>). **Secure mode is the
+way to give a ferret none of that.** Start it with `fy start --secure-browser` (also `fy new`):
+
+- **One throwaway context for the whole ferret** — the same kind of context an agent's `--incognito` page gets, but the ferret
+  cannot forget to ask for it: `start`, `open` and `new-page` all land in it, and a popup stays in it. A sign-in or local
+  storage from one tab is there in the next tab the ferret opens; the context is kept until the ferret's LAST page or popup closes.
+- **No saved logins, no sign-in tree — decided where the ferret is known, not in the call.** A secure ferret's `browser_open`
+  never asks the identity graph (so no identity choice is disclosed) and never runs login recovery, whatever the call names; an
+  explicit `--incognito` page is treated the same. The Vault enforces it again at its own boundary: an input request on a page with no
+  shared profile gets no saved-sign-in offer, takes none by name, and is filled by no plan line or standing rule
+  (`noSavedSignIns`, set by the browser from the page's profile scope). **Your own typing into the request still works.**
+- **Gone with the last page.** When the ferret's last page closes (an opener and its popups alike) the context is discarded and
+  nothing remains; a later page starts clean.
+- **The login lock never applies.** `BrowsersApi.profiles.profileOf` answers `undefined` for an incognito page, so Accounts has
+  no profile to lock or to take a saved login from.
+- **Helpers inherit it, for every way a ferret starts.** A ferret's helper starts secure whatever its start asks: the daemon
+  reads the parent's own record (the start's parent, or the agent that made the call), never the request. It is decided in
+  `FerretService.start`, the one admission every start passes, so a loop's rounds, a board Start, the Warden, the lessons
+  miner, a pack build and a relocate import get it with no code of their own, and a fork of a secure ferret is secure. A move keeps it: the export record names `secureBrowser` and the import asks for it, so a secure ferret never lands on the target's signed-in profile. A secure
+  ferret cannot hand browsing to a helper on the shared profile and read the result back.
+- **A project can make it the default.** `browser: { secure: true }` in `config/projects/<project-id>.yaml` starts every
+  ferret in that project's folders (any spelling, symlinks resolved) secure, whoever starts it (the app, the board's Start, the
+  Warden, a pack). A start's work folder counts too. An agent's start can never go below it; only the owner's start can, by
+  naming `secureBrowser: false`. A project that cannot be read refuses the start rather than guessing "not secure". Turning the default off is a loosening and waits for the owner's confirm.
+- **Kept for every relaunch.** The daemon decides the effective value at the start and records it with the start options, so a
+  Restart or revive repeats it without asking the project again. Turning it on only narrows what the ferret can reach, so it
+  never waits for the owner.
+
+Declared gaps: the **app's New session form has no toggle** yet (UI later). A secure ferret's page still counts toward the
+session and machine page caps. What the owner types into a secure page's input request and then saves with "Save as" is the owner's own act, not covered here.
+
 ## Your input is your own
 
 When you take a page over, your pointer and keyboard reach Chrome the moment they arrive, as trusted
@@ -200,6 +234,104 @@ not listed as running or openable, until it is confirmed. An identity with no pr
 (see [browser-proxy.md](browser-proxy.md)). No identity's profile folder is ever deleted by this view: a name that leaves the
 file stops being openable, and its folder stays on disk.
 
+## One login at a time, and no sign-outs
+
+A browser profile is shared: every ferret in it gets its own pages and uses the same logins (owner ruling, 17 Dec; the
+design is the sign-in page of the Secrets plan). Two rules keep that safe.
+
+- **One login at a time per profile.** When Accounts signs a page back in (a login wall on a site it holds), that sign-in
+  takes the profile's turn — **only when the page really shows a login wall**: the page is read and Accounts asked first, with
+  no turn, and a page that needs nothing (already signed in) returns at once and never waits, whoever holds the turn. A second sign-in on the same profile **waits**, in order, then reads its page again
+  and finds the profile signed in. **The turn lasts while the owner is the one acting**: past the owner's input request (no
+  standing rule covers the login) it is released only when that request is delivered, refused, expired or cancelled, and past a
+  page handed over (a passkey, "verify it's you") only when the page is handed back or closed — so the second sign-in never
+  raises a second request for a login the owner has not yet answered. A crash or an error releases it at once. The turn is keyed by the profile Browsers reports for the ferret's own page
+  (`BrowserProfileScopePort.profileOf`); an incognito or throwaway page has none, so it takes no turn and never waits.
+  The wait is bounded (2 minutes; retry after `input_wait`): past it the second sign-in is refused with a sentence ("This sign-in waited 120 seconds behind
+  another sign-in on the same browser profile…"), and nothing is typed. A holder that never finishes, an unanswered request
+  included, is dropped after 10 minutes so one stuck sign-in cannot lock a profile for good; the drop is logged
+  ("a sign-in held its browser profile for over 10 minutes and was dropped"), and a holder dropped this way may still be running
+  beside the next one. The queue is in
+  memory only; a restart ends every sign-in.
+- **No ferret signs out.** Ferretry's own tools never press a sign-out, and the browser itself refuses each site's **known
+  sign-out addresses** in every page a ferret holds (`daemon/pages/sign-out-urls.ts`: a small table, one row per site, GitHub,
+  GitLab, Google, Microsoft, Atlassian, Amazon, Facebook, LinkedIn, X, Reddit and Dropbox to start). A typed address, a link, a
+  redirect and a form post are all refused by DevTools before anything is sent; `browser_navigate` says so in a sentence
+  naming the site. The owner's sign-in window is a different Chrome and is never blocked.
+
+**Declared gaps.** The block is an address list, not a guarantee. A sign-out done by page script (an API call to an address
+that is not listed, storage or cookies cleared by the page), "sign out everywhere" in a site's settings, and any site not in
+the table are not stopped; the block is set on the page's own DevTools session, so a sign-out request fired from a cross-origin
+iframe (an out-of-process frame) or a service or shared worker, which are separate targets, is not stopped either; a sign-out that gets through is healed at the login wall (below). A person driving a
+ferret's page by hand through its screen meets the same block: they sign out in the sign-in window. The block is set on a
+page a moment after Chrome opens it, so a request fired in that first instant is not covered; a direct `navigate` is checked
+before it is sent and is not subject to that.
+
+**A sign-out that gets through is healed at the login wall.** After a ferret's own act on a page (a click, a navigation, a
+read), if the page now shows a login wall on a site the sign-in graph holds **in that page's own browser identity**, Accounts
+signs it back in by the same recovery `browser_open` runs. **Only the page's live shared profile heals**: Browsers asks
+`profileOf` for the page and requires it to be that identity, so an incognito or throwaway page (same page-id prefix, separate
+storage) never heals. The same sign-in turn on the profile applies, and a login a standing rule covers is typed with **no new
+ask**. **A provider press is the owner's until W1-8's chain grant lands**: the site's provider button and the
+provider's chooser are pressed only under an approval bound to the **live profile and the exact relying-site → provider chain**
+for this ferret. A standing rule for the provider's own sign-in is **not** that (it covers typing a password where it was
+pinned, and names no profile), and neither is a live provider session. W1-8's chain grant is the one source that can prove that
+scope and it is not built, so today **every provider chain hands the page to the owner and nothing is pressed**: Ferretry would
+rather ask than guess a grant from an approval given for something else. A password sign-in the site holds itself is unchanged
+(a standing rule types it with no new ask). **One recovery, one owner request**: recoveries are coalesced by profile and the
+canonical sign-in **root** Accounts resolves (the provider's sign-in for a site that goes through one), before the turn is taken,
+so two sites under one provider share one recovery and an overlapping act is told one is under way. The recovery outlives the act
+while the owner answers and goes on **only on their answer** (a delivered request, or a page handed back): a refusal, an expiry, a
+cancel, a closed page and a polling timeout all stop it, log nothing and ask nothing again. The recovery must hold a **valid
+profile turn** for every action: Accounts' lease reports whether it is still the profile's, and if the owner's wait outlasted it
+the recovery stops rather than press or raise under a turn another recovery may hold. The Vault's chain continuation needs the
+first request's agenda id, which Browsers is not given, so a **second step that needs the owner is never a second unlinked
+request**: the page is handed to the owner (once), and a third stops. After an owner's step the page may come back to the
+original site from a provider and that return is accepted; the first landing on a provider is still checked as before. The answer
+to the act says so ("`<site>` had logged out; it is signed back in"), and **it is never silent but never premature**: the
+security log gets `accounts.sign-in-recovered` with `step: signed-back-in` (the ferret, the identity, the site; names only,
+[audit.md](audit.md)) only when the live page shows the wall gone **and the identity observer saw the page signed in there**
+(a saved login was delivered into it and it moved on to the site), including after the owner's own step. **Only proof this
+recovery produced counts**: the observer forgets a page's mark whenever a login wall shows on it, and is asked only for a mark made
+at or after the recovery began, so a sign-in from before the sign-out can never vouch for the sign-back-in. A page that merely shows
+no login control, a same-site wall with no recognised next action and a recovery the owner refused are never logged as success. A
+page in another identity, a site the graph does not hold and a person's own act never heal.
+**Declared gaps:** the heal runs when the ferret next acts on the page, not the instant a script signs it out; a site that
+redirects to a login host the graph does not hold is not healed; until W1-8 every provider chain hands over to the owner; a
+sign-in the owner completes with no saved login from Ferretry (a passkey, a code typed by hand) is not seen signed in, so it is not
+logged; a refused recovery can be started again by a later act once it has ended; a recovery that waits on the owner is bounded by
+their request or hand-over settling and by the turn's hold limit.
+
+### The machine's own window (`sign_in`)
+
+When [`sign_in`](input-requests.md#the-sign_in-tool) clears a sign-in (Use automatically, a yes already given, strength off), Ferretry
+signs in **in a window of its own** in the ferret's profile; it never reads, presses or fills a page the ferret holds. Accounts hands
+Browsers (`BrowsersApi.signIn`, Accounts alone) the ferret, the profile, the host and **what the owner cleared** (the sign-in to run and
+the sign-ins of its providers, by id). Browsers opens a page named `machine-sign-in`
+in that profile's Chrome under the ferret's session (so the Vault's request names the ferret and "What agents may control › Browsers"
+is the ferret's own, asked live: off, nothing opens), opened `local` and not by the agent, so the ferret's page list does not show it
+and its tools cannot drive it. It then runs **the same recovery** as a healed page (the profile's one-login turn taken and released,
+the graph's provider press only under an approved chain, a saved login typed only through the Vault's own request) and closes the page
+when the whole recovery is over: at once, or after the owner's request settles. The answer is `signed-in` **only on the identity
+observer's proof made since the run began**; a page that showed no login proves nothing and is `stopped`; the owner's open request is
+`waiting` (its id, never a value); a passkey, a verification page, a refused or expired request, a turn that ran out or any error is
+`stopped` with a fixed sentence, the page handed to the owner where one is asked. The ferret's own window then sees the site signed
+in through the shared profile. **The machine signs in only the account the owner cleared (fail closed, twice).** Before anything is asked or opened, Accounts checks that
+the ONE route the graph would sign the host back in by lives in the cleared profile, starts at the cleared sign-in and passes only
+through providers on the cleared chain; a route that belongs to another account (the chosen account has no edge there, the
+graph links a different one), no route, or several is `stopped` at `run` with nothing asked, opened, typed or raised. Browsers
+then refuses, in the recovery itself, a step that would raise any sign-in not on the cleared chain. **A step runs only on the exact host its recipe is bound to (W1-15):** each cleared node carries its recipe's hosts (exact origins, `BrowserClearedSignIn.hosts`), and before any step the recovery reads the page's top-level origin (`BrowserInputDocument.origin`, from the browser) and the origin of the document the step acts in, and runs it only when both are one of the hosts of the node the step is for. A redirect to a look-alike, an unlisted subdomain, another port or scheme, an origin the browser could not tell, or a node bound to no host (its recipe needs approval) is `stopped` with `unexpected host <host>` before anything is pressed, typed or raised ([hosts](input-requests.md#login-recipes-how-it-signs-in-and-what-the-daemon-saw)). A page with no step to run (the signed-in check) is not a step. **Declared gaps:** a profile the graph already knows is signed in is answered `signed-in` without a
+window; a second `sign_in` for the same ferret while its window is open finds the name taken and stops; the window is a page of the
+ferret's session (so it counts against its page cap and the machine's), not a separate browser. **sign_in on a secure ferret:** the machine still signs the shared home profile in for a ferret that works only in incognito or secure pages; it should stop for a secure ferret once W1-5 (the ferret secure-browser flag) lands. A first-ever sign-in of an account the graph has no edge for in the profile is `stopped` (nothing to run), never a guess.
+
+**A stop in this window is one request with a picture (W1-17).** When the recovery in the machine's window stops (a screen it cannot read, a
+step the account holds nothing for, a consent screen asking for more, a host the recipe is not bound to) and the guide can raise it
+(`BrowserIdentityGuide.stopped`), Browsers takes the window's picture through the ordinary picture act (masked by the capture; refused while a
+value is held), hands Accounts the step, the fixed sentence and the picture, and the answer to `sign_in` is `waiting` with the one request's id. The
+window stays open until the owner chooses: **I'll finish it** hands the window over and, when it is handed back, the recovery reads the page
+again and logs only on the observer's fresh proof; **Stop** closes it and Accounts tells the ferret. Contract and declared gaps:
+[A stopped sign-in shows a picture](input-requests.md#a-stopped-sign-in-shows-a-picture). A page a ferret holds keeps the old hand-over.
+
 ## Stealth
 
 `config/browsers.yaml` has **one** stealth switch:
@@ -310,3 +442,26 @@ browserFirewallFailure: warn # warn (default) | refuse
 
 With `refuse`, a browser start on a fixed port is declined, with one sentence naming the remedy, while your own
 user shows `failed`. A browser that is already running is not stopped. `unverified`, `missing` and `stale` only warn.
+
+## An identity on a worker machine
+
+`identities.<key>.machine: <worker device id>` ([remotes.md](remotes.md); the id shown in Settings › Machines is the recommended value, a worker's name also works for an identity with no proxy sign-in) puts that identity's profile and its Chrome on a worker machine. A
+profile lives on **exactly one** machine, and moving it is an explicit act: a launch for a machine that is not linked refuses with a
+sentence and **never falls back to this one** (that would make a second copy of the profile).
+
+- **The daemon decides, the worker machine carries out.** Mode, proxy (and its sign-in), stealth and the page-id prefix are decided here
+  from the same reads as a local launch and sent as one `launch` document (`RemoteBrowserLaunchSchema`). Chrome, its DevTools port and
+  the proxy sign-in relay all stay on the far machine; the DevTools port is never exposed over the link or the network.
+- **The proxy's sign-in does cross the link** (the declared gap in [secrets.md](secrets.md#a-proxys-sign-in-on-a-worker-machine-a-declared-gap)):
+  only for an identity the owner placed on that worker, only to the worker whose **device id** `machine:` names (a name is refused), only
+  after `browser.proxy-credential.sent` (identity and worker id, no value) is written, inside the end-to-end encrypted session, in that one
+  document. The relay that answers the proxy's challenge runs on the worker, in memory, so Chrome never holds it.
+- **Leaving the worker closes the browser.** When the configuration in effect moves an identity to another machine, changes its proxy
+  or removes it, its browser on the worker is closed over the link and its pages end with "this identity moved off its machine or
+  changed its proxy, so its browser was closed", so the sign-in does not stay in the worker's memory.
+- **What the owner types there goes there.** A value typed into a remote page (`browser_request_input`, `secure_paste`) crosses to the
+  worker, because the page is there ([secrets.md](secrets.md#a-proxys-sign-in-on-a-worker-machine-a-declared-gap)).
+- **What is not carried yet:** downloads, PDFs and uploads (their files are on the worker's disk) refuse in a sentence naming the machine,
+  and the sign-in window does not open for a remote identity.
+- **Offline mid-session:** the page's browser ends, what was waiting is told "The machine "…" went offline, so its browser ended.", and the
+  next launch refuses naming the machine.

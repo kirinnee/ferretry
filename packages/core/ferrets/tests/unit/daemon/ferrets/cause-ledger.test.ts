@@ -247,3 +247,70 @@ describe('beginning and stopping through the ledger', () => {
     expect(reviveReason(options, replacing)).toBe(words);
   });
 });
+
+describe('what another plugin may read of a ferret’s causes', () => {
+  const fern = ferretId('fern');
+
+  test('should answer the structured facts of a clean read, without the free text, and empty when none were written', async () => {
+    // Arrange
+    const f = ledger();
+    expect(await f.ledger.inspect(fern)).toEqual({ kind: 'read', causes: [] });
+    await f.ledger.write(fern, 'start', { kind: 'owner' }, 'my own words, never shown to a reader');
+    await f.ledger.write(fern, 'stop', { kind: 'plugin', id: 'loops' }, 'secret-ish text');
+
+    // Act
+    const read = await f.ledger.inspect(fern);
+
+    // Assert
+    expect(read).toEqual({
+      kind: 'read',
+      causes: [
+        { at: T0, act: 'start', actor: { kind: 'owner' }, bootId: 'boot-1' },
+        { at: T0, act: 'stop', actor: { kind: 'plugin', id: 'loops' }, bootId: 'boot-1' },
+      ],
+    });
+    expect(JSON.stringify(read)).not.toContain('words');
+    expect(JSON.stringify(read)).not.toContain('secret-ish');
+  });
+
+  test('should say damaged, with how many lines did not check, rather than a clean read', async () => {
+    // Arrange
+    const f = ledger();
+    await f.ledger.write(fern, 'start', { kind: 'owner' }, 'x');
+    f.memory.unreadable = 2;
+
+    // Act / Assert
+    expect(await f.ledger.inspect(fern)).toEqual({
+      kind: 'damaged',
+      causes: [{ at: T0, act: 'start', actor: { kind: 'owner' }, bootId: 'boot-1' }],
+      unreadable: 2,
+    });
+  });
+
+  test('should say absent when the ferret has no cause file, and unavailable when it cannot be read', async () => {
+    // Arrange
+    const f = ledger();
+    f.memory.absent = true;
+    expect(await f.ledger.inspect(fern)).toEqual({ kind: 'absent' });
+    f.memory.absent = false;
+    f.memory.failRead = true;
+
+    // Act / Assert
+    expect(await f.ledger.inspect(fern)).toEqual({ kind: 'unavailable' });
+  });
+});
+
+describe('the boot id now', () => {
+  test('should answer the one the lines are written with, and undefined when the host cannot say or the read fails', async () => {
+    // Arrange / Act / Assert
+    expect(await ledger({ read: async () => 'boot-9' }).ledger.bootId()).toBe('boot-9');
+    expect(await ledger({ read: async () => undefined }).ledger.bootId()).toBeUndefined();
+    expect(
+      await ledger({
+        read: async () => {
+          throw new Error('no /proc');
+        },
+      }).ledger.bootId(),
+    ).toBeUndefined();
+  });
+});

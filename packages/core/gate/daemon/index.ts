@@ -7,6 +7,7 @@ import {
 } from '@ferretry/kernel/contract';
 import { implementDaemon } from '@ferretry/kernel/manifest';
 import { milliseconds } from '@ferretry/std';
+import { randomBytes } from 'node:crypto';
 import {
   AdminTokenFile,
   type AuditDraft,
@@ -20,8 +21,11 @@ import {
   type GateApi,
   type GateConfig,
   GateConfigFile,
+  type HostLinkAdmitter,
+  type HostsApi,
   type HolderKind,
   GatePolicyChanged,
+  HostRevoked,
   type HolderStanding,
   type MemberHolderStanding,
   securitySettingsOf,
@@ -34,6 +38,11 @@ import { GateConfigNotSaved, GateConfigWriter } from './adapters/config/gate-con
 import { grantsNamedIn } from './lib/grants/provenance.ts';
 import { GrantService } from './lib/grants/service.ts';
 import { type GateConfigSource, policyInEffect } from './lib/policy/in-effect.ts';
+import { StateHostStore } from './adapters/hosts/state-hosts.ts';
+import { HostRegistry } from './lib/hosts/registry.ts';
+import { linkAdmission } from './lib/hosts/admit.ts';
+import { linkMode } from './lib/hosts/link-mode.ts';
+import { hostRoutes } from './lib/hosts/routes.ts';
 import { StateAuditJournal } from './adapters/audit/state-audit-journal.ts';
 import { StateTokens } from './adapters/tokens/state-tokens.ts';
 import { GateAdmission } from './lib/api/admission.ts';
@@ -208,7 +217,29 @@ export default implementDaemon(manifest, {
 
     const routes = gateRoutes({ audit, security });
     const grantHandlers = grantRoutes(grants);
-    const gate: GateApi = { audit: record, policy };
+    const gate: GateApi = {
+      audit: record,
+      policy,
+      knownHosts: async () => (await hostRegistry.list().catch(() => undefined))?.map(host => host.id),
+    };
+
+    // ─── linked Tail hosts: who is paired, and the `link` session mode that proves them ─────────────────────────
+    const hostRegistry = new HostRegistry({
+      store: new StateHostStore(kernel.state),
+      clock: { now: () => kernel.clock.now(), nowMs: () => kernel.clock.nowMs() },
+      // Shaped as a device id (`fy_device_id_` and 22 characters) because the pairing answer carries the id in that field.
+      newId: () => `fy_device_id_${randomBytes(16).toString('base64url')}`,
+      audit: record,
+      revoked: host => kernel.events.publish(HostRevoked, { host }),
+    });
+    // The key was proved by the redeeming session itself; the log names the host that paired, never this computer.
+    const hosts: HostsApi = {
+      enroll: input => hostRegistry.enroll(input),
+      admission: options => linkAdmission({ registry: hostRegistry, ...options }),
+    };
+    // The kernel builds each link's bus from the same admission (it cannot import Gate's own port).
+    const hostLink: HostLinkAdmitter = { admission: hosts.admission };
+    const hostHandlers = hostRoutes(hostRegistry);
     /** A save the config writer did not make answers 503 with its sentence; nothing was applied. */
     const savingConfig =
       (handler: (call: CallContext) => Promise<ApiResponse>) =>
@@ -229,8 +260,12 @@ export default implementDaemon(manifest, {
         'GET /v1/grants': grantHandlers['GET /v1/grants'],
         'GET /v1/grants/audit': grantHandlers['GET /v1/grants/audit'],
         'PATCH /v1/grants': savingConfig(grantHandlers['PATCH /v1/grants']),
+        'GET /v1/hosts': hostHandlers['GET /v1/hosts'],
+        'DELETE /v1/hosts/:id': hostHandlers['DELETE /v1/hosts/:id'],
+        'POST /v1/hosts/local': hostHandlers['POST /v1/hosts/local'],
       },
-      provides: { gate, admission },
+      provides: { gate, admission, hosts, hostLink },
+      hooks: { 'session.modes:link': linkMode(hostRegistry) },
     };
   },
 });

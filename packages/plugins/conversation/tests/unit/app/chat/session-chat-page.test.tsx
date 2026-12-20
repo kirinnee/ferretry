@@ -19,6 +19,7 @@ import { SessionChatPage } from '../../../../app/chat/session-chat-page.tsx';
 import { Transcript } from '../../../../app/chat/transcript.tsx';
 import type { TranscriptEntry } from '../../../../app/chat/transcript-entries.ts';
 import { TranscriptUnboundNotice } from '../../../../app/chat/transcript-unbound-notice.tsx';
+import { LazyNoticeHost } from '../../../../app/lazy-notice-host.tsx';
 import { Composer } from '../../../../app/composer/composer.tsx';
 import { QuestionDrawer } from '../../../../app/questions/question-drawer.tsx';
 import { QuestionForm } from '../../../../app/questions/question-form.tsx';
@@ -154,8 +155,10 @@ describe('SessionChatPage', () => {
 
     const column = page.root.findByProps({ className: 'fy-chat-input__column' });
     const drawn = column.children.filter((child): child is ReactTestInstance => typeof child !== 'string');
-    expect(drawn.map(child => child.type)).toEqual([PanelSlot, PanelReplace]);
-    expect(drawn[0]?.props).toMatchObject({
+    // The notice row a failed dialog (the fork form) says so in comes first: a row in the flow, covering no control.
+    expect(drawn.map(child => child.type)).toEqual([LazyNoticeHost, PanelSlot, PanelReplace]);
+    expect(drawn[0]?.props).toMatchObject({ ferret: 'shared' });
+    expect(drawn[1]?.props).toMatchObject({
       daemon: 'alpha',
       slot: CONVERSATION_ABOVE_COMPOSER_SLOT,
       subject: 'shared',
@@ -256,7 +259,7 @@ describe('SessionChatPage', () => {
 
     const column = page.root.findByProps({ className: 'fy-chat-input__column' });
     const drawn = column.children.filter((child): child is ReactTestInstance => typeof child !== 'string');
-    expect(drawn.map(child => child.type)).toEqual([PanelSlot, QuestionDrawer]);
+    expect(drawn.map(child => child.type)).toEqual([LazyNoticeHost, PanelSlot, QuestionDrawer]);
   });
 
   test('hands the composer this device’s Enter-key choices, Vim mode and suggestion families', () => {

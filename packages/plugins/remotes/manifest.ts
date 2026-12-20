@@ -1,11 +1,11 @@
 import { definePlugin, route, settingsTab, socket, verb } from '@ferretry/kernel/manifest';
 import { AccessPort, DevicesChanged } from '@ferretry/plugin-access/contract';
-import { USE_FLEET } from './contract/index.ts';
+import { RemotesPort, USE_FLEET } from './contract/index.ts';
 
 /**
  * Remotes: the machines that DIAL IN to this one. A worker is a paired record of its own kind (`platform: 'worker'`,
  * every grant off, registered once with the owner's passkey); it opens `GET /v1/remotes/link` as a stream session through
- * the relay and stays. The link carries a hello (what the worker can run: android, ios, watchos, browser, proxy) and then
+ * the relay and stays. The link carries a hello (what the worker can run: android, ios, ipados, watchos, browser, proxy) and then
  * the process bus's bytes. This plugin owns the link and the registry of live workers; what runs over a link (a phone
  * screen, a remote browser, a proxy switch) belongs to the pieces that use it.
  */
@@ -19,6 +19,8 @@ export default definePlugin({
 
   // The app and cli halves read and revoke the registered workers (Access's records) and mint their code through Access's own routes.
   uses: { access: AccessPort },
+  /** What a plugin that runs something over a link needs: who is linked and a lane of each link (a phone screen), or a process run on a named machine (a remote browser). */
+  provides: { remotes: RemotesPort },
 
   actions: {
     routes: [

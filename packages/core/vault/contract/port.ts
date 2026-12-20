@@ -114,6 +114,12 @@ export interface VaultApi {
    * {@link putNew}, to a non-core plugin that declares `permissions.createSecrets`.
    */
   filedSame?(name: SecretName, value: string): Promise<boolean>;
+  /**
+   * Takes back what THIS caller's own {@link putNew} filed, by name: removes the entry only while its current write is
+   * still this caller's, and answers whether it did. No value is read out, and it grants no read of the name. Handed
+   * only with {@link putNew}.
+   */
+  takeBackNew?(name: SecretName): Promise<boolean>;
   run(command: SecretUseCommand, ferret?: FerretId): Promise<Result<SecretUseResult, SecretUseRefusal>>;
   authorizeFetch(
     name: SecretName,
@@ -145,9 +151,32 @@ export interface VaultApi {
     env: Readonly<Record<string, string>>,
     /** Refuse an Anthropic subscription credential for this launch; enforced INSIDE the sealed use path on all resolved variable values. */
     refuseSubscriptionLogin?: boolean,
+    /**
+     * The program this launch runs (the harness's binary). Given, each secret a reference resolves to is asked its own
+     * PROGRAM limit against it, and a refused one refuses the launch (`secret_limited`, with a plain `sentence` naming the
+     * secret and its limit, never a value). `''` is "could not be told": a program-limited secret then fails closed.
+     * Absent: no program is checked (a plugin's own check or tool, which launches no harness).
+     */
+    program?: string,
   ): Promise<
-    Result<ChildEnvironment, { readonly unknown: readonly SecretName[]; readonly code?: 'subscription_login' }>
+    Result<
+      ChildEnvironment,
+      {
+        readonly unknown: readonly SecretName[];
+        readonly code?: 'subscription_login' | 'secret_limited';
+        /** The plain sentence for `secret_limited`. */
+        readonly sentence?: string;
+      }
+    >
   >;
+  /**
+   * A launch's program admission, asked AGAIN just before the harness is started, with the program that will run NOW (the
+   * harness's binary read afresh). A handle admitted for a program (`childEnvironment`'s `program`) is judged for this one by
+   * the same decision and the same limits, BEFORE the handle is opened: a sentence (never a value) says which secret's limit
+   * refuses it; `undefined` = still fine, or nothing was admitted for this handle. `''` is "could not be told".
+   * Present on the Vault's own port; a stand-in that launches nothing need not carry it.
+   */
+  stillAdmitted?(env: ChildEnvironment, program: string): Promise<string | undefined>;
   /**
    * {@link childEnvironment} for ONE command started for `runtime`: besides what the caller may use, the secrets that
    * runtime's profile references (`ProfileSecrets`, Runtimes' answer) are allowed, for this call only; nothing is kept,
@@ -233,6 +262,15 @@ export interface VaultApi {
   ): Promise<{ readonly pageId: string; readonly read: PushNumberRead } | undefined>;
   /** What the input bridge observes at the ferret's terminal `key` (its prompt line and program); never its screen. */
   observeTerminal?(ferret: FerretId, key: string): Promise<ObserveResult>;
+  /**
+   * DEVICE CODES (W3-2): the ferret's terminal `key` as the daemon sees it now, its screen and the program the KERNEL proved in
+   * front of it (absent when nothing is proved). Handed to Accounts alone and only to read a device code the program printed; the
+   * text is never published. Nothing: no such terminal, or the adapter cannot read one.
+   */
+  terminalLook?(
+    ferret: FerretId,
+    key: string,
+  ): Promise<{ readonly program?: string; readonly screen: string } | undefined>;
   /**
    * Whether the ferret could have steered a surface of `kind` (today's `LoginObserver.tainted`): for a page, it ran a
    * page script in this session; or it acted on that kind of surface at or after `since` (ms; unreadable counts as acted).

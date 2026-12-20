@@ -81,6 +81,11 @@ export const ToolListAnswerSchema = z.strictObject({
 });
 export type ToolListAnswer = z.infer<typeof ToolListAnswerSchema>;
 
+export const ToolPackageFilesSchema = z.strictObject({
+  manifest: ToolPackageSchema,
+  skill: z.array(SkillFileSchema).max(200),
+});
+
 export const ToolShowAnswerSchema = z.strictObject({
   package: ToolPackageSummarySchema,
   installs: z.array(ToolInstallRowSchema),
@@ -140,3 +145,44 @@ export const ToolSignInRowSchema = z.strictObject({
 export type ToolSignInRow = z.infer<typeof ToolSignInRowSchema>;
 export const ToolSignInsAnswerSchema = z.strictObject({ rows: z.array(ToolSignInRowSchema) });
 export type ToolSignInsAnswer = z.infer<typeof ToolSignInsAnswerSchema>;
+
+/** `fy tool need <tool> --why …`: a ferret names a tool and the reason. Who and which project are the daemon's, never the body's. */
+export const ToolNeedRequestSchema = z.strictObject({
+  tool: ToolNameSchema,
+  why: z
+    .string()
+    .trim()
+    .min(1)
+    .max(500)
+    .regex(/^[^\r\n]*$/u, 'one line'),
+  /** Ask for the newer version of a tool the project already has (TL-5). */
+  update: z.boolean().optional(),
+});
+export type ToolNeedRequest = z.infer<typeof ToolNeedRequestSchema>;
+
+/**
+ * What a ferret's need came to: a sentence for it to print (nothing can be asked or installed), the tool is already there, or the
+ * owner has been asked (`repeat`: that ask was open already, so this need raised no second one).
+ */
+export const ToolNeedAnswerSchema = z.union([
+  z.strictObject({ refused: z.string().min(1) }),
+  z.strictObject({ installed: z.literal(true), tool: ToolNameSchema, project: ProjectRefSchema }),
+  z.strictObject({ ask: z.string().regex(/^A[1-9][0-9]{0,14}$/u), repeat: z.boolean() }),
+]);
+export type ToolNeedAnswer = z.infer<typeof ToolNeedAnswerSchema>;
+
+/** One `fy tool need` the owner has not answered, as the Tools page lists it under "Waiting for you": names only. */
+export const ToolNeedRowSchema = z.strictObject({
+  ask: z.string().regex(/^A[1-9][0-9]{0,14}$/u),
+  tool: ToolNameSchema,
+  project: ProjectRefSchema,
+  /** The ferret that asked. */
+  ferret: z.string().min(1).optional(),
+  at: z.string().min(1),
+  /** It asks for a newer version of a tool the project has, not for a new tool. */
+  update: z.literal(true).optional(),
+});
+export type ToolNeedRow = z.infer<typeof ToolNeedRowSchema>;
+
+export const ToolNeedsAnswerSchema = z.strictObject({ needs: z.array(ToolNeedRowSchema) });
+export type ToolNeedsAnswer = z.infer<typeof ToolNeedsAnswerSchema>;

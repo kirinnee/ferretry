@@ -32,7 +32,7 @@ import {
   cacheNamesOf,
   type CredentialFolderCount,
 } from '../../lib/credentials/credential-folder.ts';
-import { isHarness } from '../../lib/shared/harness.ts';
+import { isHarness, isKind } from '../../lib/shared/harness.ts';
 import type { FleetTokenRefreshPort } from '../../lib/credentials/token-refresh.ts';
 import { PassiveUsageRecordSchema, type PassiveUsageRecord } from '../../lib/credentials/usage.ts';
 import { classifyCredential, type CredentialMaterial } from '../../lib/shared/identity.ts';
@@ -44,7 +44,11 @@ import type { CodexUsageProbe } from './codex-usage-probe.ts';
 
 /** Said for a login kept in the terminal's own folder (store: host): it starts ferrets as it does in v4, and Ferretry neither reads nor signs it in. */
 const hostTerminal = (harness: string): string =>
-  `this login uses the sign-in in your terminal (store: host); Ferretry does not read or change it, so sign in or out with ${harness} in your terminal`;
+  `this login uses the sign-in in your terminal (store: host); Ferretry ${
+    isKind(harness, 'claude')
+      ? 'only checks that it has not expired and never changes it'
+      : 'does not read or change it'
+  }, so sign in or out with ${harness} in your terminal`;
 
 /** The calls this store makes on the kernel's `credentials` root. No host-home or keychain authority exists here. */
 export type OwnedLoginRoot = Pick<
@@ -173,8 +177,9 @@ export class OwnedLoginStore {
   /**
    * How many entries each login folder holds, for the doctor: a breadth-first count by `entries` (names and kinds, a link
    * is counted and never entered), stopping at {@link CREDENTIAL_FOLDER_COUNT_CAP} entries per folder, at
-   * {@link CREDENTIAL_SWEEP_MAX_MS} milliseconds in all and at {@link CREDENTIAL_FOLDERS_MAX} folders. Off every request
-   * path: only the doctor asks.
+   * {@link CREDENTIAL_SWEEP_MAX_MS} milliseconds in all and at {@link CREDENTIAL_FOLDERS_MAX} folders. A folder whose walk
+   * stopped on the time bound or skipped a folder it could not open is `capped` too: its count is a floor, and the doctor
+   * says "at least". Off every request path: only the doctor asks.
    */
   async folderCounts(): Promise<readonly CredentialFolderCount[]> {
     const started = this.now();
@@ -190,15 +195,21 @@ export class OwnedLoginStore {
         continue; // a file, a link or a folder that cannot be listed is not a login folder
       }
       let entries = top.length;
+      // Whether every folder below was opened: a walk that stopped early, or skipped one, counted only a floor.
+      let walked = true;
       // The folders still to open, as paths below the login folder.
       const queue: string[] = top.filter(entry => entry.kind === 'directory').map(entry => entry.name);
       for (let at = 0; at < queue.length && entries < CREDENTIAL_FOLDER_COUNT_CAP; at += 1) {
-        if (this.now() - started > CREDENTIAL_SWEEP_MAX_MS) break;
+        if (this.now() - started > CREDENTIAL_SWEEP_MAX_MS) {
+          walked = false;
+          break;
+        }
         const below = queue[at] as string;
         let found: Awaited<ReturnType<OwnedLoginRoot['entries']>>;
         try {
           found = await this.root.entries(this.#path(`${folder}/${below}`));
         } catch {
+          walked = false; // what is inside it is not counted
           continue;
         }
         entries += found.length;
@@ -207,7 +218,7 @@ export class OwnedLoginStore {
       counts.push({
         id,
         entries: Math.min(entries, CREDENTIAL_FOLDER_COUNT_CAP),
-        capped: entries >= CREDENTIAL_FOLDER_COUNT_CAP,
+        capped: !walked || entries >= CREDENTIAL_FOLDER_COUNT_CAP,
         caches: cacheNamesOf(
           top.map(entry => entry.name),
           false,
@@ -382,6 +393,8 @@ export class OwnedLoginStore {
     readonly usageIntervalMs: number;
     /** The vault's secret NAMES (never a value): an environment login is Ready only when each name it holds is there. */
     readonly secretNames?: () => Promise<ReadonlySet<string> | undefined>;
+    /** The person's own Claude sign-in file, for a `store: host` login (expiry and shape only; absent judges nothing). */
+    readonly hostFacts?: CredentialStatusPorts['hostFacts'];
   }): CredentialStatusPorts {
     return {
       local: resolution => this.local(resolution),
@@ -406,6 +419,7 @@ export class OwnedLoginStore {
       },
       heads: new InMemoryCredentialStatusStore(),
       ...(options.secretNames === undefined ? {} : { secretNames: options.secretNames }),
+      ...(options.hostFacts === undefined ? {} : { hostFacts: options.hostFacts }),
       now: this.now,
       usageIntervalMs: options.usageIntervalMs,
     };

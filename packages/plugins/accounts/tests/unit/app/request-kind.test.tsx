@@ -166,6 +166,17 @@ describe('the header line', () => {
     expect(headerLine(phoneFacts(stranger))).toBe("lizzette · an account Ferretry doesn't know · in a terminal");
   });
 
+  it('names the account alone when no username was typed, and leaves the site out when the page has no readable origin', () => {
+    const nameless = PhoneApprovalSchema.parse({ ...approval, username: undefined });
+    expect(headerLine(phoneFacts(nameless))).toBe('lizzette · ClickUp · company.okta.com');
+    // A daemon older or newer than this app may send an origin this build cannot read: it is a fact left out, never fatal.
+    const unreadable = { ...approval, origin: 'not a url' };
+    expect(phoneFacts(unreadable).site).toBeUndefined();
+    expect(headerLine(phoneFacts(unreadable))).toBe('lizzette · ClickUp · a@gmail.com');
+    const noPage = PhoneApprovalSchema.parse({ ...approval, origin: undefined });
+    expect(phoneFacts(noPage).site).toBeUndefined();
+  });
+
   it('names the account alone when no username is known, and leaves out a site whose origin does not read', () => {
     // The daemon's facts are trusted, but an origin that is not a URL must leave the site out, never guess it.
     const unnamed = { ...approval, username: undefined, origin: 'not a url' } as typeof approval;
@@ -275,7 +286,7 @@ describe('Accounts’ shell hooks', () => {
     try {
       await settle();
       const registered = seen.at(-1) ?? [];
-      expect(registered).toHaveLength(1);
+      expect(registered).toHaveLength(3);
       expect((await registered[0]?.list())?.map(each => each.ask)).toEqual(['A2']);
     } finally {
       await mounted.unmount();

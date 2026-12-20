@@ -11,8 +11,10 @@ import type {
 import type { LoginId } from './ids.ts';
 import type { LoginPause } from './pause.ts';
 import type { UsageFeedView } from './feed.ts';
+import type { SpentToday, SpentTodayRequest } from './spend.ts';
 import type { PerformanceProfileView } from './performance.ts';
 import type { BudgetsView } from './wire.ts';
+import type { UsageLoginReading, UsageReadingsRequest } from './readings.ts';
 
 /** What the daemon-side reader of the feed knows about how the feed is being read (a watcher may cause a provider read). */
 export interface FeedRead {
@@ -62,12 +64,19 @@ export interface UsageApi {
   budgets(): Promise<BudgetsView>;
   /** The last provider quota reading for a login, when it has one. */
   quota(login: LoginId): Promise<ProviderQuotaReading | undefined>;
+  /** Shared steady-read job: busy logins every 15 seconds, idle hourly; native readings retain their provenance. */
+  readings(request: UsageReadingsRequest): Promise<readonly UsageLoginReading[]>;
   /** One insight query over the index; `session` scopes it to a ferret; `timeZone` is the zone days are read in. */
   insights(request: {
     readonly query?: string;
     readonly session?: string;
     readonly timeZone?: string;
   }): Promise<AnalyticsResponse>;
+  /**
+   * What was spent today in these folders (or on the whole machine): whole micros, or `unknown` and why, never a guessed
+   * zero. Folders match by whole path segments inside Usage; a caller never writes a query. See `contract/spend.ts`.
+   */
+  spentToday(request: SpentTodayRequest): Promise<SpentToday>;
   pricing(): Promise<AnalyticsPricingView>;
   patchPricing(patch: AnalyticsPricingPatch): Promise<AnalyticsPricingView>;
   previewPricing(request: AnalyticsPricingSyncPreviewRequest): Promise<AnalyticsPricingSyncPreview>;
@@ -85,6 +94,8 @@ export const USAGE_READ_MODELS = [
   'paneLimits',
   'budgets',
   'quota',
+  'readings',
   'insights',
+  'spentToday',
   'pricing',
 ] as const;

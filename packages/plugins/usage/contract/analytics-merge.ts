@@ -11,6 +11,7 @@ import {
   type AnalyticsResponse,
   analyticsRawMetricValue,
 } from './analytics.ts';
+import { normalizeAnalyticsResponse } from './analytics-token-schema.ts';
 
 /** Two answers that are not answers to the same question, so no merge of them means anything. */
 export class AnalyticsMergeError extends Error {
@@ -226,6 +227,9 @@ function assertSameQuestion(left: AnalyticsResponse, right: AnalyticsResponse): 
 function mergePair(left: AnalyticsResponse, right: AnalyticsResponse): AnalyticsResponse {
   assertSameQuestion(left, right);
   const base = {
+    ...(left.tokenSchemaVersion === undefined && right.tokenSchemaVersion === undefined
+      ? {}
+      : { tokenSchemaVersion: 5 }),
     query: left.query,
     parsed: left.parsed,
     scope: mergeScope(left.scope, right.scope),
@@ -268,7 +272,7 @@ function mergePair(left: AnalyticsResponse, right: AnalyticsResponse): Analytics
  * label matches. Refuses an empty list and answers to different questions.
  */
 export function mergeAnalyticsResponses(responses: readonly AnalyticsResponse[]): AnalyticsResponse {
-  const [first, ...rest] = responses;
+  const [first, ...rest] = responses.map(response => normalizeAnalyticsResponse(response));
   if (first === undefined) throw new AnalyticsMergeError('there is no answer to merge');
   return rest.reduce(mergePair, first);
 }

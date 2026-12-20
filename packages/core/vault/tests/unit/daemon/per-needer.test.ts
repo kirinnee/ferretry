@@ -15,6 +15,7 @@ import { type TestHost, testHost } from '@ferretry/kernel/testing';
 import { z } from 'zod';
 import {
   ChildEnvironmentPort,
+  mintedValueOf,
   type CredentialPlacement,
   type OutboundHttpRequest,
   type PutNewOutcome,
@@ -412,9 +413,9 @@ describe('the write reach of a non-core plugin is its allowed and minted secrets
     expect(isMintedSecret({ ...mcp, permissions: {} }, MINTED)).toBe(false);
   });
 
-  test('§3.7 a plugin with a secret-name picker and no minted names (Catalogs) is listed every name and can put or remove nothing', async () => {
-    const { core, of } = await world({ catalogs: { network: [], spawn: [], secrets: [], secretNamePicker: true } });
-    const api = of('catalogs');
+  test('§3.7 a plugin with a secret-name picker and no minted names (Registry) is listed every name and can put or remove nothing', async () => {
+    const { core, of } = await world({ registry: { network: [], spawn: [], secrets: [], secretNamePicker: true } });
+    const api = of('registry');
     const everything = (await core.names()).map(secret => secret.name).sort();
     expect(everything).toEqual([GROQ, OTHER, OWNED].sort());
     expect((await api.names()).map(secret => secret.name).sort()).toEqual(everything);
@@ -761,7 +762,9 @@ describe('a plugin that declares createSecrets may create a secret and never rep
   });
 
   test('records the write as this plugin’s in the mint ledger, so a later owner replacement is not its mint', async () => {
-    const { core, of, reached } = await world({ runtimes: { ...IMPORTING, network: ['api.groq.test'] } });
+    const { core, of, reached } = await world({
+      runtimes: { ...IMPORTING, network: ['api.groq.test'], mintedSecrets: ['MINTED_BY_IMPORT'] },
+    });
     const name = 'MINTED_BY_IMPORT' as SecretName;
     const exchange = { method: 'GET' as const, url: 'https://api.groq.test/v1', headers: {} };
     expect(await of('runtimes').putNew?.(name, 'imported-0123456789')).toBe('stored');
@@ -798,6 +801,49 @@ describe('a plugin that declares createSecrets may create a secret and never rep
     expect(await of('other').filedSame?.(name, 'first-plugin-0123456789')).toBe(false);
   });
 
+  test('takeBackNew removes the plugin’s own create by name, records it, and nothing else', async () => {
+    const { core, of, gate } = await world({ runtimes: IMPORTING, other: IMPORTING });
+    const api = of('runtimes');
+    const mine = 'MY_IMPORTED_KEY' as SecretName;
+    await api.putNew?.(mine, 'imported-0123456789');
+    await core.put(GITHUB, 'ghp-original');
+    expect(await of('other').takeBackNew?.(mine)).toBe(false);
+    expect(await api.takeBackNew?.(GITHUB)).toBe(false);
+    expect(await api.takeBackNew?.('NEVER_HELD' as SecretName)).toBe(false);
+    expect(await core.has(mine)).toBe(true);
+    expect(await core.has(GITHUB)).toBe(true);
+
+    expect(await api.takeBackNew?.(mine)).toBe(true);
+    expect(await core.has(mine)).toBe(false);
+    expect(gate.audits.map(entry => entry.detail)).toContainEqual({ action: 'import-take-back', plugin: 'runtimes' });
+  });
+
+  test('takeBackNew leaves a value the owner wrote over the plugin’s create', async () => {
+    const { core, of } = await world({ runtimes: IMPORTING });
+    const api = of('runtimes');
+    const name = 'REPLACED_KEY' as SecretName;
+    await api.putNew?.(name, 'imported-0123456789');
+    await core.put(name, 'the-owners-0123456789');
+
+    expect(await api.takeBackNew?.(name)).toBe(false);
+    expect(await core.has(name)).toBe(true);
+  });
+
+  test('a name filed create-only is never read back: rolling back is not reading', async () => {
+    const { of } = await world({ mcp: { ...MINTING, createSecrets: true, revealMinted: true } });
+    const api = of('mcp');
+    const name = 'MCPKEY_SERVER_TOKEN' as SecretName;
+    await api.putNew?.(name, 'created-0123456789');
+
+    expect(await mintedValueOf(api)?.mintedValue(name)).toBeUndefined();
+    expect(await api.takeBackNew?.(name)).toBe(true);
+  });
+
+  test('takeBackNew is not handed to a plugin that does not declare createSecrets', async () => {
+    const { of } = await world({ plain: {}, mcp: MINTING });
+    for (const id of ['plain', 'mcp']) expect(of(id).takeBackNew).toBeUndefined();
+  });
+
   test('filedSame is not handed to a plugin that does not declare createSecrets', async () => {
     const { of } = await world({ plain: {}, mcp: MINTING });
     for (const id of ['plain', 'mcp']) expect(of(id).filedSame).toBeUndefined();
@@ -805,11 +851,11 @@ describe('a plugin that declares createSecrets may create a secret and never rep
 
   test('a plugin that does not declare it is handed no putNew, whatever else it may do', async () => {
     const { of } = await world({
-      catalogs: { network: [], spawn: [], secrets: [], secretNamePicker: true },
+      registry: { network: [], spawn: [], secrets: [], secretNamePicker: true },
       mcp: MINTING,
       plain: {},
     });
-    for (const id of ['catalogs', 'mcp', 'plain']) expect(of(id).putNew).toBeUndefined();
+    for (const id of ['registry', 'mcp', 'plain']) expect(of(id).putNew).toBeUndefined();
   });
 
   test('a core caller keeps create-only too, and never replaces', async () => {
@@ -852,5 +898,51 @@ describe('a plugin that declares createSecrets may create a secret and never rep
     // @ts-expect-error — the answer is `stored` or `exists`; a value is not an outcome.
     const bad: PutNewOutcome = 'sk-ant-imported-0123';
     expect([outcome, bad]).toHaveLength(2);
+  });
+});
+
+/** A stored key (`project:<id>:NAME`) is never a name: the machine-name plugin ports refuse it before they open or create anything. */
+describe('a plugin port never takes a stored scoped key as a name', () => {
+  const SCOPED = 'project:shop-1:GROQ_API_KEY' as SecretName;
+
+  async function withScoped(permissions: Permissions) {
+    const made = await world({ runtimes: { ...permissions, network: ['api.groq.test'] } });
+    const stored = await made.host.request('POST', '/v1/secrets', {
+      body: { name: 'GROQ_API_KEY', value: 'project-value-0123456789', target: { scope: 'project', id: 'shop-1' } },
+    });
+    expect(stored.status).toBe(200);
+    return made;
+  }
+
+  test('createSecrets: putNew with a stored key throws and creates and records nothing', async () => {
+    const { of, host } = await withScoped(IMPORTING);
+    const before = JSON.parse((await host.request('GET', '/v1/secrets')).body as string).secrets.length;
+
+    await expect(
+      of('runtimes').putNew?.('project:shop-1:NEW_KEY' as SecretName, 'sk-ant-imported-0123'),
+    ).rejects.toThrow(/may not write/u);
+    await expect(of('runtimes').putNew?.('ferret:f1:NEW_KEY' as SecretName, 'sk-ant-imported-0123')).rejects.toThrow(
+      /may not write/u,
+    );
+
+    const after = JSON.parse((await host.request('GET', '/v1/secrets')).body as string).secrets.length;
+    expect(after).toBe(before);
+  });
+
+  test('filedSame and fetchMinted refuse a stored key before the store is opened', async () => {
+    const { of, reached } = await withScoped(IMPORTING);
+    const exchange = { method: 'GET' as const, url: 'https://api.groq.test/v1', headers: {} };
+
+    expect(await of('runtimes').filedSame?.(SCOPED, 'project-value-0123456789')).toBe(false);
+    expect(await of('runtimes').fetchMinted?.(SCOPED, exchange)).toEqual({ kind: 'refused' });
+    expect(reached).toEqual([]);
+  });
+
+  test('a core caller’s putNew refuses a stored key too', async () => {
+    const { core } = await world({});
+
+    await expect(core.putNew?.('project:shop-1:NEW_KEY' as SecretName, 'sk-ant-imported-0123')).rejects.toThrow(
+      /not a secret name/u,
+    );
   });
 });

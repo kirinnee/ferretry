@@ -45,7 +45,7 @@ codex: # what Codex is given, the same shape without tiers
 - **Halves.** A catalog lists models per harness: `claude:` and `codex:`, and the newer `gemini:`, `copilot:`,
   `opencode:` and `kiro:` (Gemini CLI, GitHub Copilot CLI, OpenCode, Kiro CLI). At least one is required, every half has the same
   shape (one default, tiers only on `claude:`, a context `suffix` only on `claude:`). The newer halves are data
-  only for now: no preset or picker reads them until the harness plugins land. Catalogs that only have a newer
+  only for now: no preset or picker reads them until the harness plugins land. Registry that only have a newer
   half: `google-gemini` (`gemini:`, `opencode:`), `github-copilot` (`copilot:`), `kiro` (`kiro:`, only `auto`: Kiro's own list needs a sign-in), `xai` and
   `mistral` (`opencode:`).
 - Every id in a catalog was read on the provider's own documentation or on models.dev **the day `verified:`
@@ -186,7 +186,7 @@ paired daemon follows them.
 `pwa-pages.yaml` on every push to `main`) writes two files beside the app:
 
 - `https://ferretry.pages.dev/catalog/version.json` — `{ "version": N, "digest": "<SHA-256 base64url>" }`;
-- `https://ferretry.pages.dev/catalog/models.json` — `{ "version": N, "catalogs": { … }, "prices": { … }, "catalogsV2": { … }, "suggestions": { … } }`,
+- `https://ferretry.pages.dev/catalog/models.json` — `{ "version": N, "registry": { … }, "prices": { … }, "catalogsV2": { … }, "suggestions": { … } }`,
   every `packages/plugins/logins/daemon/data/models/*.yaml` as JSON, with each model's price moved into `prices` (§ Prices),
   the catalogs with a newer half in `catalogsV2` and a trimmed models.dev snapshot in `suggestions` (§ Suggestions).
 
@@ -283,6 +283,15 @@ where the caller may configure the machine it reads each login's own keyed list 
 provider lists nothing), so the picker's existing "New from <provider>, not reviewed" rows work for every login, keyless. A
 feed list is never complete, so it never marks a curated model "not offered to this key"; a keyed list the login holds wins.
 A build without the Feed plugin behaves as it always did.
+
+**A login with no list of its own, in the built-in agent and OpenCode.** A login whose Test is not a model list (z.ai's is a quota
+read) records none, so its catalog answers instead, and only where the catalog describes what the login really reaches. The
+built-in agent lends a tied preset's catalog (today `zai-glm`) to a login only while the login's resolved address is that
+preset's own host (`api.z.ai`, over https); a login pointed at another endpoint offers its live list and the plan's default and nothing
+else. The catalog's own default stays the default when the plan names none. OpenCode, with no models.dev discovery, offers the
+hosted catalog's models as `<provider>/<id>` only to a login that gives OpenCode its own provider key (its `opencode:` half, or the
+one whole reference its preset maps); a login without one lists nothing, with or without discovery. Ids that normalise to the same
+`<provider>/<id>` are one choice.
 
 **A build with no key.** Until the script below has run and the key pull request is merged, the daemon says
 "model feed not set up on this build: no key compiled in", asks nobody, and keeps the curated lists. It never accepts an unsigned feed.

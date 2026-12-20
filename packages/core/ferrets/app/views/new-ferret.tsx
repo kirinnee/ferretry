@@ -7,6 +7,8 @@
  */
 
 import { useRouter } from '@ferretry/app';
+import { useEffect, useState } from 'react';
+import { newFerretHandoff } from '../../contract/new-ferret-handoff.ts';
 import { NEW_FERRET_CONTINUE_QUERY } from '../../contract/slots/new-ferret-continue.slot.ts';
 import type { AppComponent, ScreenProps } from '@ferretry/kernel/manifest';
 import { NewFerretPage } from '../features/new-ferret/new-ferret-page.tsx';
@@ -31,6 +33,10 @@ export const initialContinueOf = (search: string): boolean =>
 export function createNewFerretScreen(client: LiveFerretsClient): AppComponent<ScreenProps> {
   return function NewFerretScreen() {
     const { route, navigate, back } = useRouter();
+    const machine = route.kind === 'screen' ? route.daemon : undefined;
+    // Words another page handed over for this ferret (never read from the address). Read once, then dropped.
+    const [initialPrompt] = useState(() => (machine === undefined ? undefined : newFerretHandoff.peek(machine)));
+    useEffect(() => newFerretHandoff.clear(), []);
     // A per-daemon screen is always routed with its daemon; a route without one has nothing to start a ferret on.
     if (route.kind !== 'screen' || route.daemon === undefined) return null;
     const initialAgent = initialAgentOf(globalThis.location?.search ?? '');
@@ -44,6 +50,7 @@ export function createNewFerretScreen(client: LiveFerretsClient): AppComponent<S
         onNavigate={path => navigate(path)}
         {...(initialAgent === undefined ? {} : { initialAgent })}
         {...(initialFolder === undefined ? {} : { initialFolder })}
+        {...(initialPrompt === undefined ? {} : { initialPrompt })}
         {...(initialContinue ? { initialContinue } : {})}
       />
     );

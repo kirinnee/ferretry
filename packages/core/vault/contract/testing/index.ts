@@ -559,6 +559,10 @@ export class FakeVault implements VaultApi {
   async filedSame(name: SecretName, value: string): Promise<boolean> {
     return this.#minted.has(name) && this.#values.get(name)?.value === value;
   }
+  /** The real Vault's undo of a create in a fake: only a name whose current value the plugin itself put. */
+  async takeBackNew(name: SecretName): Promise<boolean> {
+    return this.#minted.has(name) && (await this.remove(name));
+  }
   /** A value somebody OTHER than the plugin put (the owner's): held, usable by name, but never the plugin's mint. */
   plant(name: SecretName, value: string): void {
     const at = '2026-11-07T12:00:00.000Z';
@@ -689,6 +693,10 @@ export class FakeVault implements VaultApi {
     }) as unknown as ChildEnvironment;
     childValues.set(handle, Object.freeze(resolved.value));
     return ok(handle);
+  }
+  /** The fake admitted nothing, so nothing is asked again. */
+  async stillAdmitted(): Promise<string | undefined> {
+    return undefined;
   }
   /** The fake narrows nothing (the real Vault's reach is tested against the real Vault): a runtime's check is a plain environment. */
   async childEnvironmentForRuntime(

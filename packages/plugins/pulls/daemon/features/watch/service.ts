@@ -456,9 +456,13 @@ export class WatchService {
     }
   }
 
-  /** The status every screen draws. Reading it counts as having the screen open. */
-  async overview(): Promise<WatchOverview> {
-    this.markViewed();
+  /**
+   * The status every screen draws. Reading it counts as having the screen open, unless the caller says `passive`: the
+   * same answer (the daemon's own snapshot, never GitHub) without telling the watch a screen is looking, so a quiet
+   * repository keeps its slow pace. The project page's "needs you" strip reads this way.
+   */
+  async overview(options: { readonly passive?: boolean } = {}): Promise<WatchOverview> {
+    if (options.passive !== true) this.markViewed();
     const config = this.deps.config();
     const [projects, accounts] = await Promise.all([this.deps.projects(), this.deps.accounts()]);
     const out: WatchProjectView[] = [];
