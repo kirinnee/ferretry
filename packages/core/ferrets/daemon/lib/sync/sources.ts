@@ -87,7 +87,8 @@ export class FerretSyncSources {
   #fleetDue(): void {
     if (this.#fleetQueued) return;
     const wait = this.#fleetAt + FLEET_BATCH_MS - this.#now();
-    if (wait <= 0) {
+    // A clock that jumped back leaves the last batch in the future: that is no wait at all, the change goes out now.
+    if (wait <= 0 || wait > FLEET_BATCH_MS) {
       this.#fleetAt = this.#now();
       this.#tell([FLEET_OBJECT]);
       return;

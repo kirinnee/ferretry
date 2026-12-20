@@ -310,6 +310,23 @@ describe('a window that fills up while a device follows it', () => {
       expect(timers).toHaveLength(0);
     });
 
+    test('a clock that jumps back never holds the fleet for longer than a batch: the change is told at once', () => {
+      const { registry, sources, tick, clock, timers } = rig();
+      registry.put(record('a'));
+      sources.fleet.head('fleet:rows');
+      tick(300);
+      const fleet = heard(sources.fleet, 'fleet:rows');
+      registry.put(record('a', { state: 'working' }));
+      tick(300);
+      expect(fleet).toHaveLength(1);
+      // An hour back: the last batch is an hour in the future now.
+      clock.now -= 3_600_000;
+      registry.put(record('a', { state: 'idle' }));
+      tick(25);
+      expect(fleet).toHaveLength(2);
+      expect(timers).toHaveLength(0);
+    });
+
     test('a busy fleet is at most four batches a second, and nothing is lost: the last change is always told', () => {
       const { registry, sources, tick } = rig();
       for (let at = 0; at < 60; at += 1) registry.put(record('f' + String(at).padStart(3, '0')));
