@@ -1,0 +1,438 @@
+import { describe, expect, test } from 'bun:test';
+import { milliseconds } from '@ferretry/std';
+import { BUS_CLOSE_SENTENCES, HELLO_REFUSALS } from '../../../contract/bus/index.ts';
+import type { BuildHash, BusPayload, HostedProgram, HostedProgramFactory } from '../../../contract/bus/index.ts';
+import type { Redaction } from '../../../contract/bound.ts';
+import type { PluginId } from '../../../contract/ids.ts';
+import type { ModeRedeemed, SessionMode } from '../../../contract/session.ts';
+import { HostedRegistry } from '../../../host/hosted/lib/registry.ts';
+import { createHostLinks, linkedKind } from '../../../host/link/lib/link-bus.ts';
+import {
+  readLinkArguments,
+  runTailsLink,
+  tailsLinkFolder,
+  tailsStateFolder,
+  type TailsLinkFiles,
+  type TailsLinkKey,
+  type TailsLinkPorts,
+} from '../../../host/link/lib/tails-link.ts';
+import { toBase64Url } from '../../../host/session/index.ts';
+import { fixedClock } from '../../../testing/clock.ts';
+import { relayCrypto } from '../host-session/identities.ts';
+import { type LinkRig, makeLinkRig, until } from './rig.ts';
+
+const OWNER = 'ferrets' as PluginId;
+const BUILD = 'c'.repeat(64) as BuildHash;
+const HOME = '/home/box/.ferretry';
+const URL = 'http://daemon.test:7457';
+
+/** The host machine's disk: a map, with the folder the key lives in remembered. */
+function disk() {
+  const files = new Map<string, string>();
+  const made: string[] = [];
+  let key: TailsLinkKey | undefined;
+  const state = {
+    keyError: undefined as Error | undefined,
+    readError: false,
+    folderError: false,
+    paired: undefined as string | undefined,
+  };
+  const fake = async (): Promise<TailsLinkKey> => {
+    const pair = (await crypto.subtle.generateKey({ name: 'Ed25519' }, true, [
+      'sign',
+      'verify',
+    ])) as unknown as CryptoKeyPair;
+    const spki = toBase64Url(new Uint8Array(await crypto.subtle.exportKey('spki', pair.publicKey)));
+    const make = (hostId: string | undefined): TailsLinkKey => ({
+      spki,
+      hostId,
+      sign: async message =>
+        new Uint8Array(await crypto.subtle.sign('Ed25519', pair.privateKey, message as BufferSource)),
+      paired: async id => {
+        state.paired = id;
+        key = make(id);
+        return key;
+      },
+      signer: () => ({
+        linkId: hostId as string,
+        sign: async message =>
+          new Uint8Array(await crypto.subtle.sign('Ed25519', pair.privateKey, message as BufferSource)),
+      }),
+    });
+    return make(undefined);
+  };
+  const ports: TailsLinkFiles = {
+    key: async () => {
+      if (state.keyError !== undefined) throw state.keyError;
+      key ??= await fake();
+      return key;
+    },
+    read: async path => {
+      if (state.readError) throw new Error('unreadable');
+      return files.get(path);
+    },
+    write: async (path, text) => void files.set(path, text),
+    makeStateFolder: async path => {
+      if (state.folderError) throw new Error('the state folder is not private');
+      made.push(path);
+    },
+  };
+  return { files: ports, saved: files, made, state, keyNow: () => key };
+}
+
+/** The daemon of a rig that redeems the code `GOOD` by registering whatever key it was given as `host-1`. */
+function pairing(rig: () => LinkRig | undefined): SessionMode {
+  return {
+    principalKind: 'none',
+    redeem: async attempt => {
+      const body = attempt.proof.body as { code: string; deviceKey: string };
+      if (body.code !== 'GOOD' || !(await attempt.prove())) return 'refused';
+      rig()?.mode.keys.set('host-1', body.deviceKey);
+      return { outcome: 'paired', fields: { response: { deviceId: 'host-1' } } } satisfies ModeRedeemed;
+    },
+  };
+}
+
+/** A program that records what it was built with and what the daemon asked of it. */
+function recordingProgram(
+  options: { readonly refused?: string; readonly owner?: string | null; readonly stopFails?: boolean } = {},
+) {
+  const holder: { value: Parameters<HostedProgramFactory['build']>[0] | undefined } = { value: undefined };
+  const built: { environment: Readonly<Record<string, string>>; identity: unknown }[] = [];
+  const events: string[] = [];
+  const factory: HostedProgramFactory = {
+    word: 'tails',
+    ...(options.owner === null ? {} : { owner: options.owner ?? 'ferrets' }),
+    build: async context => {
+      built.push({ environment: context.environment, identity: context.identity });
+      holder.value = context;
+      if (options.refused !== undefined) return { refused: options.refused };
+      const program: HostedProgram = {
+        methods: { 'tails.ping': { effect: 'none' } },
+        handlers: { 'tails.ping': async () => ({ ok: true, value: { pong: true } as BusPayload }) },
+        start: () => void events.push('start'),
+        stop: async () => {
+          events.push('stop');
+          if (options.stopFails === true) throw new Error('could not save');
+        },
+      };
+      return program;
+    },
+  };
+  return { factory, built, events, context: () => holder.value };
+}
+
+/** Whether the daemon hears `host-1` as up right now. */
+function isUp(registry: HostedRegistry): boolean {
+  let up = false;
+  registry.portFor(OWNER).onState(linkedKind('host-1'), state => (up = state === 'up'))();
+  return up;
+}
+
+async function world(
+  options: { readonly program?: ReturnType<typeof recordingProgram>; readonly owned?: boolean } = {},
+) {
+  const registry = new HostedRegistry();
+  if (options.owned !== false)
+    registry.register('tails' as never, OWNER, { peer: (() => undefined) as never, status: () => ({ state: 'up' }) });
+  const reads = { count: 0 };
+  const redaction: Redaction = {
+    read: async fn => {
+      reads.count += 1;
+      return await fn({ text: (text: string) => text } as never);
+    },
+  };
+  let current: LinkRig | undefined;
+  const links = createHostLinks({
+    admitter: () => ({
+      admission: o => ({
+        admit: async open => open.linkId === 'host-1',
+        hello: async (open, hello) =>
+          hello.build !== o.build()
+            ? { ok: false, code: 'host-build-mismatch' }
+            : { ok: true, welcome: o.welcome(open.linkId), principal: { kind: 'host', hostId: open.linkId } },
+      }),
+    }),
+    build: BUILD,
+    clock: fixedClock(),
+    redaction,
+    registry,
+  });
+  const rig = await makeLinkRig({ dispatch: links.dispatch, pair: pairing(() => current) });
+  current = rig;
+  const machine = disk();
+  const program = options.program ?? recordingProgram();
+  const said: string[] = [];
+  let stop: () => void = () => undefined;
+  const stopped = new Promise<void>(resolve => (stop = resolve));
+  const dials: string[] = [];
+  const ports = (args: readonly string[], more: Partial<TailsLinkPorts> = {}): TailsLinkPorts => ({
+    args,
+    home: HOME,
+    machineName: 'build-box',
+    transcriptRoots: ['/home/box/.claude'],
+    files: machine.files,
+    dial: async (url, id) => {
+      dials.push(`${url}|${id}`);
+      return rig.connect().carrier;
+    },
+    crypto: relayCrypto,
+    clock: fixedClock(),
+    say: line => void said.push(line),
+    programs: [program.factory],
+    halves: [],
+    build: BUILD,
+    stopped: () => stopped,
+    ...more,
+  });
+  return { registry, rig, machine, program, said, stop: () => stop(), ports, dials, links, reads };
+}
+
+describe('reading the words after `tails link`', () => {
+  test("takes a code and the daemon's address, fingerprint and a name in any order", () => {
+    expect(readLinkArguments(['CODE', '--url', 'u', '--fingerprint', 'f', '--name', 'n'])).toEqual({
+      code: 'CODE',
+      url: 'u',
+      fingerprint: 'f',
+      name: 'n',
+    });
+    expect(readLinkArguments(['--name', 'n', 'CODE'])).toEqual({
+      code: 'CODE',
+      url: undefined,
+      fingerprint: undefined,
+      name: 'n',
+    });
+    expect(readLinkArguments([])).toEqual({ code: undefined, url: undefined, fingerprint: undefined, name: undefined });
+  });
+
+  test.each([[['--url']], [['--url', '--name']], [['--bogus']], [['ONE', 'TWO']]])(
+    'refuses %j with a sentence and the usage',
+    args => {
+      const refused = readLinkArguments(args);
+      expect('refused' in refused && refused.refused).toContain('Usage: fyd tails link');
+    },
+  );
+
+  test('puts the key and the Tail host log in two folders under the home', () => {
+    expect(tailsLinkFolder(HOME)).toBe(`${HOME}/state/tails-link`);
+    expect(tailsStateFolder(HOME)).toBe(`${HOME}/state/tails-link/tails`);
+  });
+});
+
+describe('`fyd tails link`', () => {
+  test.each([
+    ['a bad word', ['--bogus'], 'is not an option'],
+    ['no code on a machine that never paired', [], 'not paired with a daemon yet'],
+    ['a code with no address', ['GOOD'], "needs the daemon's address"],
+  ])('stops with a sentence for %s, and runs nothing', async (_name, args, sentence) => {
+    const { ports, said, program } = await world();
+    expect(await runTailsLink(ports(args))).toBe(64);
+    expect(said.join('\n')).toContain(sentence);
+    expect(program.built).toEqual([]);
+  });
+
+  test('says so when this build has no program that runs a Tail host alone', async () => {
+    const withoutOwner = await world({ program: recordingProgram({ owner: null }) });
+    expect(await runTailsLink(withoutOwner.ports(['GOOD', '--url', URL, '--fingerprint', 'x']))).toBe(64);
+    expect(withoutOwner.said.join('\n')).toContain('No program in this build');
+    const none = await world();
+    expect(await runTailsLink(none.ports([], { programs: [] }))).toBe(64);
+  });
+
+  test('says why when the host key cannot be used', async () => {
+    const { ports, said, machine } = await world();
+    machine.state.keyError = new Error('the host key file can be read by other users');
+    expect(await runTailsLink(ports([]))).toBe(64);
+    machine.state.keyError = 'odd' as never;
+    expect(await runTailsLink(ports([]))).toBe(64);
+    expect(said).toEqual(['the host key file can be read by other users', 'The host key could not be opened.']);
+  });
+
+  test('says so when the daemon cannot be reached, and when it does not hold the fingerprint', async () => {
+    const { ports, said } = await world();
+    expect(
+      await runTailsLink(ports(['GOOD', '--url', URL, '--fingerprint', 'x'], { dial: async () => undefined })),
+    ).toBe(64);
+    expect(said.at(-1)).toContain('could not be reached');
+    expect(await runTailsLink(ports(['GOOD', '--url', URL, '--fingerprint', 'not-the-daemon']))).toBe(64);
+    expect(said.at(-1)).toContain('did not prove it holds the fingerprint');
+  });
+
+  test('says one sentence for a code the daemon refuses, and saves nothing', async () => {
+    const { ports, said, rig, machine } = await world();
+    expect(await runTailsLink(ports(['WRONG', '--url', URL, '--fingerprint', rig.daemonId]))).toBe(64);
+    expect(said.at(-1)).toContain('did not accept the code');
+    expect(machine.saved.size).toBe(0);
+  });
+
+  test('says why when the state folder is not private, and builds no program', async () => {
+    const { ports, said, rig, machine, program } = await world();
+    machine.state.folderError = true;
+    expect(await runTailsLink(ports(['GOOD', '--url', URL, '--fingerprint', rig.daemonId]))).toBe(64);
+    expect(said.at(-1)).toBe('the state folder is not private');
+    expect(program.built).toEqual([]);
+  });
+
+  test('pairs with a code, keeps what it needs to link again, then runs the Tail host linked to the daemon', async () => {
+    // Arrange
+    const { ports, said, rig, machine, program, registry, stop, dials } = await world();
+
+    // Act
+    const running = runTailsLink(ports(['GOOD', '--url', URL, '--fingerprint', rig.daemonId, '--name', 'build box']));
+    await until(() => isUp(registry) && said.includes('linked to the daemon (direct)'), 'the host linked');
+    stop();
+    const code = await running;
+
+    // Assert
+    expect(code).toBe(0);
+    expect(machine.state.paired).toBe('host-1');
+    expect(machine.saved.get(`${tailsLinkFolder(HOME)}/link.json`)).toBe(
+      JSON.stringify({ url: URL, daemonId: rig.daemonId }),
+    );
+    expect(machine.made).toEqual([tailsStateFolder(HOME)]);
+    expect(program.built).toEqual([
+      {
+        environment: { STATE: tailsStateFolder(HOME), ROOTS: JSON.stringify(['/home/box/.claude']) },
+        identity: expect.objectContaining({ kind: 'tails', owner: 'ferrets', instance: 'host-1' }),
+      },
+    ]);
+    expect(program.events).toEqual(['start', 'stop']);
+    expect(dials.length).toBeGreaterThanOrEqual(2);
+    expect(said).toContain('Paired. This machine is now a linked host of that daemon.');
+  });
+
+  test('a daemon that refuses the hello is walked back to again and again, and the reason is said once', async () => {
+    // Arrange: a host on another build than the daemon.
+    const { ports, said, rig, registry, stop, dials, program } = await world();
+
+    // Act
+    const running = runTailsLink(
+      ports(['GOOD', '--url', URL, '--fingerprint', rig.daemonId], {
+        build: 'f'.repeat(64) as BuildHash,
+        clock: rig.clock,
+      }),
+    );
+    for (let step = 0; step < 600 && dials.length < 5; step += 1) {
+      await rig.clock.advance(milliseconds(500));
+      await new Promise(resolve => setTimeout(resolve, 5));
+    }
+    stop();
+    await running;
+
+    // Assert: one pairing dial and four tries at least, one sentence for them all. Never welcomed, so never started.
+    expect(program.events).toEqual(['stop']);
+    expect(dials.length).toBeGreaterThanOrEqual(5);
+    expect(said.filter(line => line === `tails link: ${HELLO_REFUSALS['host-build-mismatch']}`)).toHaveLength(1);
+    expect(said.filter(line => line === `not linked: ${BUS_CLOSE_SENTENCES.refused}`)).toHaveLength(1);
+    expect(said).not.toContain('linked to the daemon (direct)');
+    expect(isUp(registry)).toBe(false);
+  });
+
+  test('starts the program at the first welcome, not before, and only once across a dropped link', async () => {
+    // Arrange: the daemon is not there for the first tries.
+    const { ports, rig, program, stop, links } = await world();
+    let away = false;
+    const connections: ReturnType<typeof rig.connect>[] = [];
+    const dial = async () => {
+      if (away) return undefined;
+      const connection = rig.connect();
+      connections.push(connection);
+      return connection.carrier;
+    };
+    await runTailsLink(ports(['GOOD', '--url', URL, '--fingerprint', rig.daemonId], { dial, stopped: async () => {} }));
+    const beforeAnyWelcome = [...program.events];
+    program.events.length = 0;
+    connections.length = 0;
+    away = true;
+
+    // Act
+    const running = runTailsLink(ports([], { dial, clock: rig.clock }));
+    await new Promise(resolve => setTimeout(resolve, 20));
+    const whileAway = [...program.events];
+    away = false;
+    const step = async (done: () => boolean) => {
+      for (let at = 0; at < 600 && !done(); at += 1) {
+        await rig.clock.advance(milliseconds(500));
+        await new Promise(resolve => setTimeout(resolve, 5));
+      }
+    };
+    await step(() => program.events.includes('start'));
+    const dialled = connections.length;
+    connections.at(-1)?.drop();
+    await step(() => connections.length > dialled);
+    await new Promise(resolve => setTimeout(resolve, 20));
+    stop();
+    await running;
+
+    // Assert
+    expect(beforeAnyWelcome).toEqual(['stop']);
+    expect(whileAway).toEqual([]);
+    expect(program.events).toEqual(['start', 'stop']);
+    links.stop();
+  });
+
+  test('a host that paired before links again from what it kept, with no code', async () => {
+    // Arrange
+    const { ports, rig, registry, stop, machine, program } = await world();
+    const pair = runTailsLink(ports(['GOOD', '--url', URL, '--fingerprint', rig.daemonId]));
+    await until(() => isUp(registry) && program.events.length === 1, 'the first link');
+    stop();
+    await pair;
+    await until(() => !isUp(registry), 'the first link ending');
+    let stopAgain: () => void = () => undefined;
+    const again = new Promise<void>(resolve => (stopAgain = resolve));
+
+    // Act
+    const running = runTailsLink(ports([], { stopped: () => again }));
+    await until(() => isUp(registry) && program.events.length === 3, 'the second link');
+    stopAgain();
+
+    // Assert
+    expect(await running).toBe(0);
+    expect(machine.state.paired).toBe('host-1');
+    expect(program.built).toHaveLength(2);
+    expect(program.events).toEqual(['start', 'stop', 'start', 'stop']);
+  });
+
+  test('an unreadable or damaged link.json is the same as none', async () => {
+    const { ports, said, machine } = await world();
+    machine.state.readError = true;
+    expect(await runTailsLink(ports([]))).toBe(64);
+    machine.state.readError = false;
+    for (const text of ['{', '{"url":1}']) {
+      machine.saved.set(`${tailsLinkFolder(HOME)}/link.json`, text);
+      expect(await runTailsLink(ports([]))).toBe(64);
+    }
+    expect(said.filter(line => line.includes('not paired with a daemon yet'))).toHaveLength(3);
+  });
+
+  test('the program asks the daemon to mask once linked, announces only while linked, and a stop that fails changes nothing', async () => {
+    // Arrange
+    const program = recordingProgram({ stopFails: true });
+    const { ports, rig, registry, stop, reads } = await world({ program });
+
+    // Act
+    const running = runTailsLink(ports(['GOOD', '--url', URL, '--fingerprint', rig.daemonId]));
+    await until(() => program.events.includes('start'), 'the program started');
+    const context = program.context();
+    const masked = await context?.host('mask-1' as never, 'redaction.mask', { ferret: 'f', texts: ['x'] } as never);
+    context?.announce('tails.registers', {});
+    stop();
+    const code = await running;
+    await until(() => !isUp(registry), 'the link ending');
+    const closed = await context?.host('mask-2' as never, 'redaction.mask', { ferret: 'f', texts: ['x'] } as never);
+    context?.announce('tails.registers', {});
+
+    // Assert
+    expect(masked?.ok).toBe(true);
+    expect(reads.count).toBe(1);
+    expect(code).toBe(0);
+    expect(closed).toMatchObject({ ok: false, error: { code: 'closed' } });
+  });
+
+  test('exits as not started, and says why, when the program refuses to build', async () => {
+    const { ports, said, rig } = await world({ program: recordingProgram({ refused: 'no state folder' }) });
+    expect(await runTailsLink(ports(['GOOD', '--url', URL, '--fingerprint', rig.daemonId]))).toBe(64);
+    expect(said.at(-1)).toBe('tails link: no state folder');
+  });
+});

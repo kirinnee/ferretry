@@ -19,6 +19,27 @@ export interface Masker {
   /** Masks the full original once, emitting only matches/text wholly before this original-text cutoff.
    * A match crossing the cutoff is held whole. Without position-aware masking the partial is held whole. */
   maskPartial?(text: string, visibleThrough: number): string;
+  /**
+   * A masker that must ASK ELSEWHERE (the Tail host asks the daemon, which holds the secrets) is told every text one ingest
+   * will mask before it masks any, and answers the sync `mask` from what it was told. `false`: it could not, and the ingest
+   * logs nothing and keeps its place. A text it was not told is never returned as it came (fail closed). Absent: `mask` is local.
+   */
+  prepare?(texts: readonly string[]): Promise<boolean>;
+  /**
+   * The ingest is over (stored, failed or abandoned): what was asked for it is let go, so a quiet ferret holds no text of its last batch.
+   */
+  done?(): void;
+  /**
+   * The length of the ORIGINAL text when what `mask` returns for it is only the safe part of a prefix of it (the text was too large
+   * to mask whole); `undefined` when it was masked whole. The record is then stored marked as shortened.
+   */
+  cutLength?(text: string): number | undefined;
+  /** Whether masks are available right now; `false` means no stored text may be shown (absent: always). */
+  ready?(): boolean;
+  /** Tells `listener` when `ready` becomes true. */
+  onReady?(listener: () => void): () => void;
+  /** The masker for one ferret's text (its own secrets apply). Absent: this masker serves every ferret. */
+  forFerret?(ferret: string): Masker;
 }
 
 export const maskRecord = (masker: Masker, record: UnifiedRecord): UnifiedRecord => ({
