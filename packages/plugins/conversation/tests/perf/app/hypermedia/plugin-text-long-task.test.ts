@@ -85,10 +85,19 @@ interface Walk {
 const walk = async (plugin: 'on' | 'off', width: number): Promise<Walk> => {
   const context = await browser.newContext({ serviceWorkers: 'block', viewport: { width, height: 800 } });
   const page = await context.newPage();
-  await page.goto(`${origin}/?plugin=${plugin}`);
-  await page.waitForFunction(() => (window as unknown as { fyScene: { ready: boolean } }).fyScene.ready, undefined, {
-    timeout: 60_000,
+  const seen: string[] = [];
+  page.on('pageerror', error => seen.push(`pageerror: ${error.message}`));
+  page.on('console', message => {
+    if (message.type() === 'error') seen.push(`console: ${message.text()}`);
   });
+  await page.goto(`${origin}/?plugin=${plugin}`);
+  await page
+    .waitForFunction(() => (window as unknown as { fyScene?: { ready: boolean } }).fyScene?.ready === true, undefined, {
+      timeout: 60_000,
+    })
+    .catch(error => {
+      throw new Error(`the scene never drew: ${String(error)}\n${seen.slice(0, 8).join('\n')}`);
+    });
   // Quiet first: the page's own first draw of 2,000 rows is not the walk.
   await page.waitForTimeout(2_500);
   const before = await page.evaluate(
