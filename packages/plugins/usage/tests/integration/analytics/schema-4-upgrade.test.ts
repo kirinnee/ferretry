@@ -53,7 +53,7 @@ const CANDIDATE: AnalyticsIngestCandidate = {
   agent: 'claude',
   selectedModel: 'claude-opus-5[1m]',
   contextWindow: null,
-  harness: 'claude',
+  harness: 'claude-code',
   mode: 'auto',
   label: null,
   cwd: '/work',
@@ -222,7 +222,7 @@ describe('the analytics index a schema-4 daemon left behind', () => {
   for (const [harness, input, total] of [
     ['codex', 300, 1_250],
     ['copilot', 300, 1_250],
-    ['claude', 1_200, 2_150],
+    ['claude-code', 1_200, 2_150],
     ['opencode', 1_200, 2_150],
   ] as const) {
     it(`should preserve known schema-4 ${harness} counts and its historical price without a transcript`, async () => {

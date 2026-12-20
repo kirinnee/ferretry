@@ -15,7 +15,7 @@ describe('stored vendor conventions', () => {
   it('subtracts gross input once for Codex/Copilot and adds cache to exclusive Claude/OpenCode totals', () => {
     for (const harness of ['codex', 'copilot'])
       expect(normalizeAnalyticsTokens({ ...counts, harness }, 4)).toEqual({ inputTokens: 300, tokens: 1250 });
-    for (const harness of ['claude', 'opencode'])
+    for (const harness of ['claude-code', 'opencode'])
       expect(normalizeAnalyticsTokens({ ...counts, harness }, 4)).toEqual({ inputTokens: 1200, tokens: 2150 });
     expect(normalizeAnalyticsTokens({ ...counts, cacheWriteInputTokens: 100 }, 4)).toEqual({
       inputTokens: 200,
@@ -46,7 +46,7 @@ describe('stored vendor conventions', () => {
       expect(normalizeAnalyticsTokens(row, 4)).toEqual({ inputTokens: null, tokens: null });
     expect(normalizeAnalyticsTokens(counts, 3)).toEqual({ inputTokens: null, tokens: null });
     expect(normalizeAnalyticsTokens({ ...counts, outputTokens: null }, 4)).toEqual({ inputTokens: 300, tokens: 1250 });
-    expect(normalizeAnalyticsTokens({ ...counts, harness: 'claude', cacheWriteInputTokens: null }, 4)).toEqual({
+    expect(normalizeAnalyticsTokens({ ...counts, harness: 'claude-code', cacheWriteInputTokens: null }, 4)).toEqual({
       inputTokens: 1200,
       tokens: null,
     });
@@ -61,14 +61,16 @@ describe('stored vendor conventions', () => {
       inputTokens: 300,
       tokens: null,
     });
-    expect(normalizeAnalyticsTokens({ ...counts, harness: 'claude', tokens: null }, 4)).toEqual({
+    expect(normalizeAnalyticsTokens({ ...counts, harness: 'claude-code', tokens: null }, 4)).toEqual({
       inputTokens: 1200,
       tokens: 2150,
     });
-    expect(normalizeAnalyticsTokens({ ...counts, harness: 'claude', tokens: null, inputTokens: null }, 4)).toEqual({
-      inputTokens: null,
-      tokens: null,
-    });
+    expect(normalizeAnalyticsTokens({ ...counts, harness: 'claude-code', tokens: null, inputTokens: null }, 4)).toEqual(
+      {
+        inputTokens: null,
+        tokens: null,
+      },
+    );
   });
 });
 

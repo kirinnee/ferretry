@@ -9,7 +9,7 @@ type TokenFields = Pick<
 const SCHEMA_4_INPUT_CONVENTIONS = new Map<string, 'gross' | 'uncached'>([
   ['codex', 'gross'],
   ['copilot', 'gross'],
-  ['claude', 'uncached'],
+  ['claude-code', 'uncached'],
   ['opencode', 'uncached'],
 ]);
 
