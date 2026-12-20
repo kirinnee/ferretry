@@ -148,6 +148,22 @@ describe('the saved logins Accounts offers the Vault’s input card', () => {
       tapped: true,
     });
     await w.hook.observeSignIn(signIn?.id ?? '', { at: 'github.com', surface: 'page', identity: '0123456789abcdef' });
+    await w.hook.observeSignIn(signIn?.id ?? '', {
+      at: 'github.com',
+      surface: 'page',
+      identity: '0123456789abcdef',
+      by: 'F-session-1',
+    });
+    should(
+      await refusal(
+        w.hook.observeSignIn(signIn?.id ?? '', {
+          at: 'github.com',
+          surface: 'page',
+          identity: '0123456789abcdef',
+          by: 'a\nb',
+        }),
+      ),
+    ).not.be.undefined();
     await w.hook.checkedByUse('GITHUB', 'tf_0123456789ab', true);
 
     const after = await w.hook.listing();

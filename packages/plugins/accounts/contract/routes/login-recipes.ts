@@ -163,6 +163,11 @@ export interface LoginObservation {
   readonly secondFactor?: LoginSecondFactor;
   /** The owner's own device tap went through (written for `by: 'device'` only). */
   readonly tapped?: boolean;
+  /**
+   * Who typed the password, set ONCE per typing: `you` (the owner), or the ferret session that asked. It becomes a use
+   * of the account (names and times, never a value) and is not a fact of the sign-in, so it is never folded.
+   */
+  readonly by?: string;
 }
 
 function folded<T extends boolean | LoginSecondFactor>(

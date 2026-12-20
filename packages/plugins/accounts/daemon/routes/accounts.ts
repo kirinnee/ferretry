@@ -60,6 +60,7 @@ import {
   PutAccountRequestSchema,
   PutSignInRequestSchema,
   RemovedTwoFactorKeySchema,
+  GeneratePasswordRequestSchema,
   RenameAccountRequestSchema,
   type SignInId,
   SignInIdSchema,
@@ -631,6 +632,17 @@ export function accountRoutes(deps: AccountRoutesDeps) {
       const id = pathAccountId(call);
       return await accounts.putAccount(id, await parseBody(call.request, PutAccountRequestSchema));
     }),
+    // A PASSWORD MADE IN THIS DAEMON (W4-1a): sealed as the account's current one, the old one kept in history. The answer is its
+    // length and whether a site rule shaped it: the value never leaves the vault. A ferret is refused before the body is read.
+    'POST /v1/accounts/:id/password/generate': owned('make a new password', async call => {
+      const id = pathAccountId(call);
+      return await accounts.generatePassword(id, await parseBody(call.request, GeneratePasswordRequestSchema));
+    }),
+    // WHEN EACH OLD PASSWORD WAS REPLACED and who used this one, where and when: names and times, never a value.
+    'GET /v1/accounts/:id/history': owned(
+      'see the history of an account',
+      async call => await accounts.historyOf(pathAccountId(call)),
+    ),
     'POST /v1/accounts/:id/rename': owned('rename an account', async call => {
       const id = pathAccountId(call);
       const { to } = await parseBody(call.request, RenameAccountRequestSchema);

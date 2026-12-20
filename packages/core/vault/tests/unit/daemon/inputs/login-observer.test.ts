@@ -217,14 +217,16 @@ describe('what is seen after a submit', () => {
         domains: [],
       }),
     );
-    should(seen).deepEqual([{ at: 'sudo@kirin-box', surface: 'terminal', identity: seen[0]?.identity, masked: true }]);
+    should(seen).deepEqual([
+      { at: 'sudo@kirin-box', surface: 'terminal', identity: seen[0]?.identity, masked: true, by: 's1' },
+    ]);
   });
 
   it('should record nothing after a write that was not submitted, and nothing for a value no login typed', async () => {
     const w = world({ shows: false });
     await w.observer.delivered(delivery({ submitted: false }));
     should(w.seen.map(entry => Object.keys(entry.observation).sort())).deepEqual([
-      ['at', 'identity', 'masked', 'surface'],
+      ['at', 'by', 'identity', 'masked', 'surface'],
     ]);
     const none = world({ shows: false });
     await none.observer.delivered(delivery({ login: undefined, signIn: undefined }));
@@ -763,6 +765,24 @@ describe('a terminal write that counts toward a standing rule’s history', () =
     should((await left('device')).tapped).equal(true);
     for (const by of ['plan', 'rule', 'host'] as const) should(await left(by)).not.have.property('tapped');
     should(await left('device', true)).not.have.property('tapped');
+  });
+
+  it('W4-1a should name who typed a password, once, as `you` for the owner and the session for a plan, a rule or a ferret', async () => {
+    const byOf = async (extra: Partial<LoginDelivery>) => {
+      const w = world({ shows: false });
+      await w.observer.delivered(delivery({ submitted: false, ...extra }));
+      return w.seen.map(entry => entry.observation.by);
+    };
+    should(await byOf({ by: 'device' })).eql(['you']);
+    should(await byOf({ by: 'host' })).eql(['you']);
+    should(await byOf({ by: 'plan' })).eql(['s1']);
+    should(await byOf({ by: 'rule' })).eql(['s1']);
+    should(await byOf({})).eql(['s1']);
+    // A code or a username is no use of the password, and the after-submit looks never name anyone again.
+    should(await byOf({ fields: [field('code')] })).eql([undefined]);
+    const submitted = world({ shows: false, where: () => ({ navigationId: 'doc-2', host: 'vercel.com' }) });
+    await submitted.observer.delivered(delivery({ by: 'device' }));
+    should(submitted.seen.map(entry => entry.observation.by).filter(by => by !== undefined)).eql(['you']);
   });
 
   it('should not call it a tap when any fact the matcher asks of a terminal grant fill is missing', async () => {

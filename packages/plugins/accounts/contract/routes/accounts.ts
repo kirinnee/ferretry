@@ -56,6 +56,13 @@ import {
   RECIPE_FENCE_OPEN,
   recipeReferences,
 } from './login-recipes.ts';
+import {
+  MAX_PASSWORD_HISTORY,
+  MAX_USES,
+  PasswordHistoryRecordSchema,
+  PasswordHistorySummarySchema,
+  UseRecordSchema,
+} from './password-history.ts';
 import { sha256Hex } from './sha256.ts';
 import {
   AccountKindSchema,
@@ -383,6 +390,10 @@ const AccountRecordSchema = z.strictObject({
   /** A recovery-code list: one seal each, crossed off (`usedAt`) when typed and never typed again. */
   recoveryCodes: z.array(RecoveryCodeRecordSchema).max(MAX_RECOVERY_CODES).optional(),
   note: NoteRecordSchema.optional(),
+  /** Old passwords, oldest first, at most {@link MAX_PASSWORD_HISTORY}: sealed, and named here so a sweep keeps them. Absent: none. */
+  history: z.array(PasswordHistoryRecordSchema).max(MAX_PASSWORD_HISTORY).optional(),
+  /** The last {@link MAX_USES} times the password was typed: names and times only. Absent: none. */
+  uses: z.array(UseRecordSchema).max(MAX_USES).optional(),
   /** Accounts the owner said are NOT one account ("these look like one account" → "Keep apart"), by key. */
   apartFrom: z.array(AccountKeySchema).max(MAX_LOGIN_ENTRIES).optional(),
   createdAt: z.string().min(1),
@@ -399,10 +410,12 @@ export type AccountRecord = z.infer<typeof AccountRecordSchema>;
  * structural test in accounts.test.ts fails if either misses one.
  */
 export function sealedNamesOf(
-  account: Pick<AccountRecord, 'seals' | 'factors'> & Partial<Pick<AccountRecord, 'extras' | 'recoveryCodes' | 'note'>>,
+  account: Pick<AccountRecord, 'seals' | 'factors'> &
+    Partial<Pick<AccountRecord, 'extras' | 'recoveryCodes' | 'note' | 'history'>>,
 ): readonly string[] {
   return [
     ...(account.seals.password === undefined ? [] : [account.seals.password]),
+    ...(account.history ?? []).map(old => old.seal),
     ...(account.extras ?? []).flatMap(field => (field.seal === undefined ? [] : [field.seal])),
     ...(account.recoveryCodes ?? []).map(code => code.seal),
     ...(account.note?.seal === undefined ? [] : [account.note.seal]),
@@ -508,6 +521,8 @@ export function accountIndexProblems(document: {
     else handleOfKey.set(account.key, handle);
     if (account.seals.password !== undefined)
       claim(account.seals.password, handle, account.key, 'PASSWORD', ['accounts', handle, 'seals', 'password']);
+    for (const [index, old] of (account.history ?? []).entries())
+      claim(old.seal, handle, account.key, 'PASSWORD', ['accounts', handle, 'history', index]);
     for (const [index, field] of (account.extras ?? []).entries())
       if (field.seal !== undefined)
         claim(field.seal, handle, account.key, 'EXTRA', ['accounts', handle, 'extras', index]);
@@ -656,6 +671,8 @@ export const AccountSummarySchema = z.strictObject({
   extras: z.array(ExtraFieldSummarySchema).max(MAX_EXTRA_FIELDS).readonly().optional(),
   recoveryCodes: RecoveryCodesSummarySchema.optional(),
   note: NoteSummarySchema.optional(),
+  /** How many old passwords are kept and when the password last changed. OWNER VIEW ONLY. */
+  history: PasswordHistorySummarySchema.optional(),
   /** The account's 2FA keys, in the owner's order: kind, label and plain facts, and whether Ferretry makes the codes. */
   factors: z.array(TwoFactorKeySummarySchema).max(MAX_FACTORS_PER_ACCOUNT).readonly(),
   signIns: z.array(SignInIdSchema).max(MAX_SIGN_INS_PER_ACCOUNT).readonly(),

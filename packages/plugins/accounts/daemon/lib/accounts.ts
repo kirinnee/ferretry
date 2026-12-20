@@ -56,6 +56,12 @@ import {
   type TwoFactorKeyRecord,
   type TwoFactorKeySummary,
   foldObservation,
+  historySummaryOf,
+  type GeneratedPassword,
+  type GeneratePasswordRequest,
+  type AccountHistoryView,
+  MAX_PASSWORD_HISTORY,
+  MAX_USES,
   kindPartsOf,
   recipeRenamed,
   upgradedKind,
@@ -74,6 +80,7 @@ import type { RecipeAsk, RecipeGuard } from './secrets/login-recipes.ts';
 import { appliedKindParts, holdsKindParts, KindPartsRefused, type SealRole } from './account-kinds.ts';
 import { providerOwnSignIn } from './provider-hosts.ts';
 import { totpCode } from './totp.ts';
+import { cryptoRng, type Generated, GeneratorRefused, generatePassword, type Rng } from './generator.ts';
 
 /** What a directory reads the time from: an instant, as text. */
 export type ClockPort = Pick<Clock, 'now'>;
@@ -251,6 +258,8 @@ export interface AccountDirectoryOptions {
    * which is ignored with a warning, never read as a default.
    */
   readonly repointDefaults?: (changes: readonly AccountDefaultsRepoint[]) => Promise<void>;
+  /** The source of chance for a generated password (a test drives it). Absent: the CSPRNG. */
+  readonly rng?: Rng;
 }
 
 /** The listing a route answers from: every account by label, and every sign-in in the account's order. */
@@ -304,6 +313,7 @@ function accountSummary(
     id,
     label: account.label,
     ...kindPartsOf(account),
+    ...(historySummaryOf(account.history) === undefined ? {} : { history: historySummaryOf(account.history) }),
     ...(account.username === undefined ? {} : { username: account.username }),
     fields: { password: account.seals.password !== undefined },
     factors,
@@ -432,6 +442,7 @@ export class AccountDirectory {
   private readonly newSealedName: (key: string, role: SealRole) => string;
   private readonly seals: AccountSealPort | undefined;
   private repointDefaults: ((changes: readonly AccountDefaultsRepoint[]) => Promise<void>) | undefined;
+  private readonly rng: Rng;
   private followRules: ((after: KeyedAccountListing) => Promise<void>) | undefined;
   readonly hostName: string;
 
@@ -451,6 +462,7 @@ export class AccountDirectory {
     this.newSealedName = options.newSealedName ?? freshSealedName;
     this.seals = options.seals;
     this.repointDefaults = options.repointDefaults;
+    this.rng = options.rng ?? cryptoRng;
   }
 
   /** The composition root hands over the account defaults file once the service that rewrites it exists. */
@@ -605,6 +617,54 @@ export class AccountDirectory {
   }
 
   /**
+   * Makes a password INSIDE this daemon and makes it the account's current one, in one change: the old one goes to history. The
+   * value is sealed and never returned: the answer is its length. A rule the site's field states shapes it.
+   */
+  async generatePassword(
+    id: AccountId,
+    request: GeneratePasswordRequest,
+    rng: Rng = this.rng,
+  ): Promise<GeneratedPassword> {
+    return await this.transact(async draft => {
+      const account = this.accountIn(draft, id);
+      let made: Generated;
+      try {
+        made = generatePassword(request, rng);
+      } catch (error) {
+        if (error instanceof GeneratorRefused) throw new LoginEntryError('invalid_change', error.message);
+        throw error;
+      }
+      await this.applyAccount(draft, id, { password: made.value });
+      return {
+        account: id,
+        style: made.style,
+        length: made.length,
+        ruleApplied: made.ruleApplied,
+        keptOld: account.seals.password !== undefined,
+      };
+    });
+  }
+
+  /** When each old password was replaced and the uses, newest first. Never a value. */
+  async historyOf(id: AccountId): Promise<AccountHistoryView> {
+    const { document } = await this.documents.read();
+    const account = Object.hasOwn(document.accounts, id) ? document.accounts[id] : undefined;
+    if (account === undefined) throw new LoginEntryError('unknown_login', `there is no account ${id}`);
+    return {
+      account: id,
+      passwords: (account.history ?? []).map(old => ({ replacedAt: old.replacedAt })).reverse(),
+      uses: [...(account.uses ?? [])].reverse(),
+    };
+  }
+
+  private async openOne(name: string): Promise<string | undefined> {
+    const sealed = await this.documents.readSealed();
+    const entry = sealed.entries[name];
+    if (entry === undefined) return undefined;
+    return (await this.documents.cipher.openAll({ [name]: entry })).get(name);
+  }
+
+  /**
    * Creates the account or changes the parts named: a field left out is kept, `null` removes it. The password is
    * sealed and written BEFORE the index names it, so an index never claims a value that is not there.
    */
@@ -624,9 +684,15 @@ export class AccountDirectory {
       throw new LoginEntryError('label_required', `a new account needs a label; ${id} does not exist yet`);
     const key = existing?.key ?? this.newKey();
     const seals: { password?: string } = { ...existing?.seals };
+    let history = existing?.history;
     if (change.password === null) delete seals.password;
-    else if (change.password !== undefined)
-      seals.password = await this.seal(draft, key, 'password', change.password, existing?.seals.password);
+    else if (change.password !== undefined) {
+      const previous = existing?.seals.password;
+      seals.password = await this.seal(draft, key, 'password', change.password, previous);
+      // The password being replaced goes to history, sealed; the same value typed again is no new history.
+      if (previous !== undefined && (await this.openOne(previous)) !== change.password)
+        history = [...(history ?? []), { seal: previous, replacedAt: draft.at }].slice(-MAX_PASSWORD_HISTORY);
+    }
     const username = change.username === undefined ? existing?.username : (change.username ?? undefined);
     const parts = await appliedKindParts(existing, change, (role, value, previous) =>
       this.seal(draft, key, role, value, previous),
@@ -640,11 +706,13 @@ export class AccountDirectory {
       extras: _extras,
       recoveryCodes: _codes,
       note: _note,
+      history: _history,
       ...rest
     } = existing ?? { key, seals: {}, createdAt: draft.at };
     const next: AccountRecord = {
       ...rest,
       ...parts,
+      ...(history === undefined ? {} : { history }),
       key,
       label: change.label ?? (existing?.label as string),
       ...(username === undefined ? {} : { username }),
@@ -956,6 +1024,14 @@ export class AccountDirectory {
       const signIn = Object.hasOwn(draft.signIns, id) ? draft.signIns[id] : undefined;
       if (signIn === undefined || !placeKeys(signIn.place).includes(seen.at)) return;
       draft.signIns[id] = { ...signIn, observed: [...foldObservation(signIn.observed ?? [], seen, draft.at)] };
+      // A password typed on a sign-in is a use of its account: who, where and when, never a value (`by` is set once per typing).
+      if (seen.by === undefined) return;
+      const [handle, account] = Object.entries(draft.accounts).find(([, each]) => each.key === signIn.account) ?? [];
+      if (handle === undefined || account === undefined) return;
+      draft.accounts[handle] = {
+        ...account,
+        uses: [...(account.uses ?? []), { by: seen.by, where: seen.at, at: draft.at }].slice(-MAX_USES),
+      };
     });
   }
 
@@ -1401,10 +1477,13 @@ export function narrowAccountVault(vault: AccountVault): {
  * so every value still gets a key of its own and is never left unmasked by sharing one.
  */
 export function maskRoleOf(
-  account: Pick<AccountRecord, 'seals' | 'factors'> & Partial<Pick<AccountRecord, 'extras' | 'recoveryCodes' | 'note'>>,
+  account: Pick<AccountRecord, 'seals' | 'factors'> &
+    Partial<Pick<AccountRecord, 'extras' | 'recoveryCodes' | 'note' | 'history'>>,
   name: string,
 ): string {
   if (name === account.seals.password) return 'password';
+  const old = account.history?.findIndex(each => each.seal === name) ?? -1;
+  if (old !== -1) return `history:${String(old)}`;
   const extra = account.extras?.find(field => field.seal === name);
   if (extra !== undefined) return `extra:${extra.id}`;
   const code = account.recoveryCodes?.findIndex(each => each.seal === name) ?? -1;

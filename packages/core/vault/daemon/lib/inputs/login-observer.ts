@@ -460,6 +460,8 @@ export class LoginObserver {
       ...base,
       ...(masked === undefined ? {} : { masked }),
       ...(tapped === undefined ? {} : { tapped }),
+      // A password was typed: that is one use of the account, by the owner (their tap, or the machine's admin token) or by the ferret session.
+      ...(passwordField ? { by: delivery.by === 'device' || delivery.by === 'host' ? 'you' : delivery.sessionId } : {}),
     });
     if (!delivery.submitted || !passwordField) return;
     const waiting: Awaiting = { delivery, place, at: delivery.deliveredAt, settled: false };

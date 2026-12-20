@@ -4,7 +4,7 @@ import {
   oneLine,
   type GrantMissReason,
   SignInIdSchema,
-  SignInRuleIdSchema,
+  type SignInRuleIdSchema,
   TwoFactorIdSchema,
   LOGIN_USERNAME_MAX_LENGTH,
   LoginEntryIdSchema,
@@ -646,6 +646,8 @@ export interface LoginObservation {
   readonly secondFactor?: LoginSecondFactor;
   /** The owner's own device tap went through (written for `by: 'device'` only). */
   readonly tapped?: boolean;
+  /** Who typed the password: `you`, or the ferret session. Set once per typing; Accounts keeps it as a use (names and times). */
+  readonly by?: string;
 }
 
 /** A proposal's handle. */

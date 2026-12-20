@@ -1,0 +1,190 @@
+/**
+ * MAKE A PASSWORD AND HISTORY (W4-1a): the sheet sends a style and a length and is told only a length; replacing asks
+ * first in amber; history shows counts, dates and uses and never a value.
+ */
+import { afterEach, describe, expect, it } from 'bun:test';
+import type { AccountSummary } from '../../../contract/routes/index.ts';
+import { AccountHistory, AccountPassword } from '../../../app/features/accounts/account-password.tsx';
+import { generatorBody, historyWords, madeWords, usedWords } from '../../../app/lib/password-generator.ts';
+import { type Mounted, mount, must } from '../../support/app/dom.ts';
+import { click, settle, typeInto } from '../../support/app/dom-form.ts';
+import { pickOption } from '../../support/app/select-box.ts';
+import { fakeClient } from '../../support/app/fake-client.ts';
+
+const mounted: Mounted[] = [];
+afterEach(async () => {
+  for (const each of mounted.splice(0)) await each.unmount();
+});
+
+const AT = '2026-12-19T09:00:00.000Z';
+const account = (over: Partial<AccountSummary> = {}): AccountSummary => ({
+  id: 'GITHUB',
+  label: 'GitHub',
+  fields: { password: true },
+  kind: 'login',
+  factors: [],
+  signIns: [],
+  createdAt: AT,
+  updatedAt: AT,
+  ...over,
+});
+const q = (root: ParentNode, selector: string) => root.querySelector<HTMLElement>(selector);
+
+describe('the words', () => {
+  it('sends only what differs from the defaults, bounded', () => {
+    expect(generatorBody('random', 24, '-')).toEqual({ style: 'random' });
+    expect(generatorBody('random', 3, '-')).toEqual({ style: 'random', length: 8 });
+    expect(generatorBody('words', 5, '.')).toEqual({ style: 'words', length: 5, separator: '.' });
+    expect(generatorBody('pin', 6, '.')).toEqual({ style: 'pin' });
+    expect(generatorBody('pin', 99, '-')).toEqual({ style: 'pin', length: 12 });
+  });
+
+  it('says the length and the unit, singular for one', () => {
+    const base = { account: 'GITHUB', ruleApplied: false, keptOld: false } as const;
+    expect(madeWords({ ...base, style: 'random', length: 24 })).toBe('New password made and saved (24 characters).');
+    expect(madeWords({ ...base, style: 'pin', length: 6 })).toBe('New password made and saved (6 digits).');
+    expect(madeWords({ ...base, style: 'random', length: 1 })).toBe('New password made and saved (1 character).');
+  });
+
+  it('says how many are kept, when, and each use', () => {
+    const when = (instant: string) => `at ${instant}`;
+    expect(historyWords(undefined, when)).toBe('No old passwords kept yet.');
+    expect(historyWords({ kept: 10, lastChangedAt: AT }, when)).toBe(`10 kept, last changed at ${AT}`);
+    expect(historyWords({ kept: 2 }, when)).toBe('2 kept');
+    expect(usedWords({ by: 'you', where: 'github.com', at: AT }, when)).toBe(`You at github.com, at ${AT}`);
+    expect(usedWords({ by: 's9', where: 'sudo@box', at: AT }, when)).toBe(`Ferret s9 at sudo@box, at ${AT}`);
+  });
+});
+
+describe('the generator sheet', () => {
+  const draw = async (over: Partial<AccountSummary> = {}, rules = false) => {
+    const saved = { count: 0 };
+    const fake = fakeClient(call => {
+      if (call.route === 'POST /v1/accounts/:id/password/generate')
+        return {
+          account: 'GITHUB',
+          style: (call.body as { style: string }).style,
+          length: 24,
+          ruleApplied: rules,
+          keptOld: true,
+        };
+      throw new Error(`no answer for ${call.route}`);
+    });
+    const view = await mount(
+      <AccountPassword
+        account={account(over)}
+        busy={false}
+        client={fake.client}
+        onSaved={() => {
+          saved.count += 1;
+        }}
+      />,
+    );
+    mounted.push(view);
+    return { view, fake, saved: () => saved.count };
+  };
+
+  it('asks in amber before replacing a password, then sends one body and shows only a length', async () => {
+    const shown = await draw({}, true);
+    await click(q(shown.view.container, '[data-accounts-generator-open]'));
+    await click(q(shown.view.container, '[data-accounts-generator-make]'));
+    await settle();
+    const ask = must(q(shown.view.container, '[data-accounts-generator-replace]'), 'amber ask');
+    expect(ask.textContent).toBe('Replace the current password? The old one stays in history.');
+    expect(ask.className).toContain('text-warn');
+    expect(shown.fake.calls).toHaveLength(0);
+    await click(q(shown.view.container, '[data-accounts-generator-make]'));
+    await settle();
+    expect(shown.fake.calls).toHaveLength(1);
+    expect(shown.fake.calls[0]?.body).toEqual({ style: 'random' });
+    const made = must(q(shown.view.container, '[data-accounts-generator-made]'), 'made').textContent ?? '';
+    expect(made).toContain('New password made and saved (24 characters).');
+    expect(made).toContain('The site’s own rules for this field shaped it.');
+    expect(made).toContain('The old one is kept in history.');
+    expect(shown.saved()).toBe(1);
+  });
+
+  it('asks nothing for an account with no password, and sends the style and length chosen', async () => {
+    const shown = await draw({ fields: { password: false } });
+    await click(q(shown.view.container, '[data-accounts-generator-open]'));
+    await pickOption(shown.view.container, 'Style', 'Words');
+    await typeInto(q(shown.view.container, '[data-accounts-generator-length]'), '5');
+    await click(q(shown.view.container, '[data-accounts-generator-make]'));
+    await settle();
+    expect(q(shown.view.container, '[data-accounts-generator-replace]')).toBeNull();
+    expect(shown.fake.calls[0]?.body).toEqual({ style: 'words', length: 5 });
+  });
+
+  it('says why when the daemon refuses, and keeps nothing', async () => {
+    const fake = fakeClient(() => {
+      throw new Error('the site allows fewer characters than the kinds it requires');
+    });
+    const view = await mount(
+      <AccountPassword
+        account={account({ fields: { password: false } })}
+        busy={false}
+        client={fake.client}
+        onSaved={() => undefined}
+      />,
+    );
+    mounted.push(view);
+    await click(q(view.container, '[data-accounts-generator-open]'));
+    await click(q(view.container, '[data-accounts-generator-make]'));
+    await settle();
+    expect(view.container.textContent).toContain('fewer characters');
+    expect(q(view.container, '[data-accounts-generator-made]')).toBeNull();
+    await click(Array.from(view.container.querySelectorAll('button')).find(b => b.textContent === 'Close') ?? null);
+    expect(q(view.container, '[data-accounts-generator-sheet]')).toBeNull();
+  });
+});
+
+describe('the history section', () => {
+  it('shows how many are kept and when, and the uses with names and times only', async () => {
+    const fake = fakeClient(() => ({
+      account: 'GITHUB',
+      passwords: [{ replacedAt: AT }],
+      uses: [
+        { by: 'you', where: 'github.com', at: AT },
+        { by: 's7', where: 'sudo@box', at: AT },
+      ],
+    }));
+    const view = await mount(
+      <AccountHistory account={account({ history: { kept: 1, lastChangedAt: AT } })} client={fake.client} />,
+    );
+    mounted.push(view);
+    await settle();
+    expect(q(view.container, '[data-accounts-history-passwords]')?.textContent).toContain('1 kept, last changed');
+    const uses = [...view.container.querySelectorAll('[data-accounts-history-use]')].map(
+      each => each.textContent ?? '',
+    );
+    expect(uses).toHaveLength(2);
+    expect(uses[0]).toStartWith('You at github.com');
+    expect(uses[1]).toStartWith('Ferret s7 at sudo@box');
+  });
+
+  it('says so when nothing was used yet, or when it cannot be read', async () => {
+    const none = await mount(
+      <AccountHistory
+        account={account()}
+        client={fakeClient(() => ({ account: 'GITHUB', passwords: [], uses: [] })).client}
+      />,
+    );
+    mounted.push(none);
+    await settle();
+    expect(none.container.textContent).toContain('No old passwords kept yet.');
+    expect(none.container.textContent).toContain('No uses recorded yet.');
+    const broken = await mount(
+      <AccountHistory
+        account={account()}
+        client={
+          fakeClient(() => {
+            throw new Error('no history');
+          }).client
+        }
+      />,
+    );
+    mounted.push(broken);
+    await settle();
+    expect(broken.container.textContent).toContain('no history');
+  });
+});
