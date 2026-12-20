@@ -13,7 +13,7 @@
 import type { Manifest, RouteDecl, SocketDecl, ToolDecl, VerbDecl } from '@ferretry/kernel/manifest';
 
 /** A port token as the plugin graph reads it: its name only. */
-export interface PortName {
+interface PortName {
   readonly name: string;
 }
 

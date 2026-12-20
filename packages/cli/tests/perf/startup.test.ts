@@ -115,7 +115,8 @@ describe('the cost of one fy call (compiled)', () => {
     const cpu = costs.map(cost => cost.cpuMs);
     const rss = costs.map(cost => cost.rssMb);
     console.info(`fy ps CPU: ${describeCalls(cpu, CALL_CPU_MS)}`);
-    console.info(`fy ps peak memory (MB): ${describeCalls(rss, CALL_RSS_MB)}`);
+    // The helper speaks of milliseconds; these samples are megabytes.
+    console.info(`fy ps peak memory: ${describeCalls(rss, CALL_RSS_MB).replaceAll(' ms', ' MB')}`);
     expect(callProblems(cpu, CALL_CPU_MS)).toEqual([]);
     expect(callProblems(rss, CALL_RSS_MB)).toEqual([]);
   });
