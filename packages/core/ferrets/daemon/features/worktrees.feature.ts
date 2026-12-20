@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { FerretId } from '@ferretry/kernel/contract';
+import type { FerretId, RootHandle } from '@ferretry/kernel/contract';
 import { createKernelWorktreeHostIo } from '../adapters/worktrees/kernel-host-io.ts';
 import { liveTerminalRoots, withTerminalRemoval } from '../lib/worktrees/terminal-roots.ts';
 import { refuse } from '../lib/runtime/mounts/worktrees.ts';
@@ -87,6 +87,7 @@ function register(f: FerretsContext): FeatureContribution | undefined {
   return {
     routes: worktrees.routes,
     port: {
+      withFolderLease: async (path, move) => await scratchFolderLease(hostInputs.worktrees, f, path, move),
       repoWorktrees: async commonDir => await worktrees.listRepo(commonDir).catch(refuse),
       checkWorktreeRemoval: async (path, cwd) => await worktrees.service.checkRemoval(path, cwd, true).catch(refuse),
       removeWorktree: async request =>
@@ -111,12 +112,28 @@ function register(f: FerretsContext): FeatureContribution | undefined {
   };
 }
 
+/** The start/rename fence is held through Tidy's final fresh-owner proof and native rename. */
+export async function scratchFolderLease(
+  root: Pick<RootHandle, 'resolve'>,
+  f: Pick<FerretsContext, 'relocations' | 'service'>,
+  path: string,
+  move: () => Promise<void>,
+): Promise<void> {
+  const folder = root.resolve(path);
+  const top = root.resolve('');
+  if (!folder.ok || !top.ok || folder.value === top.value)
+    throw new Error('scratch must be a child of the worktrees root');
+  f.relocations.assertFolder(folder.value, true);
+  await f.service.withWorktreeMove(folder.value, move);
+}
+
 /** Only Tidy may apply its configure-gated, exact-head merged-worktree decision; only Projects may remove a deleted project's worktrees. */
 export function worktreePortFor(needer: string, port: Partial<FerretsApi>): Partial<FerretsApi> {
-  const { removeWorktree, removeProjectWorktree, ...reads } = port;
+  const { removeWorktree, removeProjectWorktree, withFolderLease, ...reads } = port;
   return {
     ...reads,
     ...(needer === 'tidy' && removeWorktree !== undefined ? { removeWorktree } : {}),
+    ...(needer === 'tidy' && withFolderLease !== undefined ? { withFolderLease } : {}),
     ...(needer === 'projects' && removeProjectWorktree !== undefined ? { removeProjectWorktree } : {}),
   };
 }

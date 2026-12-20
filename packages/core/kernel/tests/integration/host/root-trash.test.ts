@@ -84,7 +84,7 @@ for (const descriptorPath of [true, false]) {
   });
 }
 
-test('only a work root can trash; internal roots remain unchanged', async () => {
+test('work and worktrees can trash; other internal roots remain unchanged', async () => {
   const f = await fresh();
   const other: RootHandle = f.roots.root('agent-homes');
   await refused(other.trashRename!(f.at('sub/file'), f.target, f.identity), 'read_only');
@@ -100,7 +100,6 @@ test('only a work root can trash; internal roots remain unchanged', async () => 
 
 for (const name of [
   'harness-history',
-  'worktrees',
   'imports',
   'downloads',
   'credentials',
@@ -129,6 +128,29 @@ for (const name of [
     await refused(root.trashRename!(f.at('sub/file'), f.target, f.identity), 'read_only');
     expect(await readFile(`${f.work}/sub/file`, 'utf8')).toBe('keep');
   });
+
+test('worktrees moves scratch to the same original relative name without replacing a destination', async () => {
+  const f = await fresh();
+  const worktrees = `${f.work}-worktrees`;
+  await mkdir(`${worktrees}/${batch}/f1`, { recursive: true });
+  await mkdir(`${worktrees}/f1`);
+  await writeFile(`${worktrees}/f1/child`, 'scratch');
+  const root = rootsPortFor(
+    nodeFs(() => crypto.randomUUID()),
+    { home: f.home, worktrees, plugin: 'tidy' },
+    ['worktrees'],
+    () => undefined,
+  ).root('worktrees');
+  const from = `${worktrees}/f1/child` as FencedPath,
+    to = `${worktrees}/${batch}/f1/child` as FencedPath;
+  const identity = (await root.fileIdentity(from))!;
+  await root.trashRename!(from, to, identity);
+  expect(await readFile(to, 'utf8')).toBe('scratch');
+  await writeFile(from, 'new incarnation');
+  await refused(root.trashRename!(from, to, (await root.fileIdentity(from))!), 'changed');
+  expect(await readFile(to, 'utf8')).toBe('scratch');
+  expect(await readFile(from, 'utf8')).toBe('new incarnation');
+});
 
 test('a forged receiver cannot make a work method reach another folder', async () => {
   const first = await fresh();

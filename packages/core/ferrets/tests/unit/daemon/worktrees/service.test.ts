@@ -432,6 +432,18 @@ describe('in-place adoption lifecycle', () => {
     should(registry.history).eql([]);
   });
 
+  it('never adopts the retained trash namespace or lists its unregistered folders', async () => {
+    const { subject, registry } = build({
+      adoptExisting: async () => {
+        throw new Error('must not inspect trash');
+      },
+    });
+    for (const suffix of ['.fy-trash', '.fy-trash/123/f1/child', '.FY-TRASH/child'])
+      should(await thrown(subject.adopt(`${MANAGED_ROOT}/${suffix}`))).match({ code: 'unsafe_checkout' });
+    should(registry.history).eql([]);
+    should((await subject.list()).worktrees).eql([]);
+  });
+
   it('should leave the identity-pinned intent for recovery if the marker operation crashes', async () => {
     const entry = adopted();
     const { subject, registry } = build({

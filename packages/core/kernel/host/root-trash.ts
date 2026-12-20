@@ -30,7 +30,7 @@ export async function finishFolderProof(
   }
 }
 
-/** The work-only handle entry point, kept beside the move so roots.ts only wires this feature. */
+/** The work/worktrees handle entry point, kept beside the move so roots.ts only wires this feature. */
 export function workTrash<S extends TrashScope>(
   name: string,
   writable: () => void,
@@ -40,7 +40,7 @@ export function workTrash<S extends TrashScope>(
 ): NonNullable<RootHandle['trashRename']> {
   return async (from, to, expected, beforeRename) => {
     writable();
-    if (name !== 'work') throw new RootError('read_only');
+    if (name !== 'work' && name !== 'worktrees') throw new RootError('read_only');
     gate(from, 'remove');
     gate(to, 'remove');
     const source = await own(from);

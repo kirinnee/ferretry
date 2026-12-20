@@ -501,8 +501,8 @@ export interface RootHandle {
     beforeRename?: () => Promise<void>,
   ): Promise<void>;
   /**
-   * Work root only: move ONE entry into `.fy-trash/<13-digit-time>-<32-hex>/<original-relative-path>`.
-   * Every parent is reached from the held work root without following links; both sides must be on its device.
+   * Work and worktrees roots only: move ONE entry into `.fy-trash/<13-digit-time>-<32-hex>/<original-relative-path>`.
+   * Every parent is reached from the held root without following links; both sides must be on its device.
    * Checks the expected device/inode before and after an atomic exclusive rename. Never overwrites or copies.
    * An unavailable exclusive rename refuses `no_descriptor_reach`; a substituted source is preserved and refused.
    * The caller creates the trash folder and destination parents owner-only and checks the whole entry's policy,
