@@ -38,6 +38,7 @@ import type {
   SharedTreeSource,
 } from '../contract/ports.ts';
 import type { FileIdentity, HostFs, OpenedDirectory, OpenedFile } from './adapters/node-fs.ts';
+import { pinnedFolderHolds } from './harness-pin.ts';
 import { rootQuarantine, rootRemoval } from './root-removal.ts';
 import {
   readBytesOf,
@@ -1907,6 +1908,8 @@ interface HarnessFileSetup {
   readonly home: string;
   readonly absolutePath: string;
   readonly privateFiles: PrivatePlaces;
+  /** The one path a PINNED plugin (Logins) may open: its folder must really BE the pin's folder (`pinnedFolderHolds`). */
+  readonly pin?: string;
 }
 
 /**
@@ -1917,7 +1920,7 @@ interface HarnessFileSetup {
  * descriptor holds. Nothing lists the folder, writes, or reaches another name.
  */
 function harnessFileHandle(setup: HarnessFileSetup): RootFileHandle {
-  const { fs, home, absolutePath, privateFiles } = setup;
+  const { fs, home, absolutePath, privateFiles, pin } = setup;
   const folder = dirname(absolutePath);
   const leaf = basename(absolutePath);
   const noImmutable = async (): Promise<readonly string[]> => [];
@@ -1926,6 +1929,7 @@ function harnessFileHandle(setup: HarnessFileSetup): RootFileHandle {
     const resolved = await resolveChecked(fs, home, folder, true, folder, undefined, privateFiles);
     if (!resolved.ok) return refuse(resolved.error);
     const base = resolved.value.base;
+    if (pin !== undefined && !(await pinnedFolderHolds(fs, pin, base.real))) return refuse('link_escape');
     const full = join(base.real, leaf);
     if (base.fence !== undefined && fencedByName(base.fence, full)) refuse('fenced');
     return { full, scope: { fs, base, ownerRoot: true, immutable: noImmutable } };
@@ -3403,16 +3407,17 @@ export function rootsPortFor(
       return handle;
     },
     harnessFile: absolutePath => {
+      const grant = harnessFileGrant(layout.plugin, mayHoldRoot(layout.plugin, 'harness-home'), options.ownerHome?.());
       const refusal = harnessFileRefusal({
         plugin: layout.plugin,
-        ...harnessFileGrant(layout.plugin, mayHoldRoot(layout.plugin, 'harness-home'), options.ownerHome?.()),
+        ...grant,
         roots: declared,
         names: options.harnessFiles,
         home,
         absolutePath,
       });
       if (refusal !== undefined) throw new RootError(refusal);
-      return harnessFileHandle({ fs, home, absolutePath, privateFiles });
+      return harnessFileHandle({ fs, home, absolutePath, privateFiles, ...(grant.pin ? { pin: grant.pin } : {}) });
     },
     share: async (source: SharedTreeSource) => {
       if (options.shareTrees !== true) return refuseShared('not_permitted');

@@ -162,7 +162,8 @@ describe('harnessFileRefusal', () => {
 
   test('a pinned plugin opens exactly its pinned path and nothing else, even of the same name', () => {
     const pinned = '/home/me/.claude/.credentials.json';
-    const logins = { plugin: 'logins', names: ['.credentials.json'], pin: pinned };
+    // Logins declares no `harness-home` root at all: the pin is its whole grant.
+    const logins = { plugin: 'logins', roots: [] as RootName[], names: ['.credentials.json'], pin: pinned };
     expect(ask({ ...logins, absolutePath: pinned })).toBeUndefined();
     for (const absolutePath of [
       '/home/other/.claude/.credentials.json',
@@ -184,6 +185,9 @@ describe('harnessFileGrant', () => {
     });
     expect(harnessFileGrant('logins', false, undefined)).toEqual({ mayHold: true, pin: null });
     expect(harnessFileGrant('logins', false, 'relative/home')).toEqual({ mayHold: true, pin: null });
+    // The kernel's stand-in for an unset HOME is the filesystem root: that is no owner home, and a pin under it is not a pin.
+    for (const unknown of ['/', '/home/me/', '/home//me', '/home/me/../you'])
+      expect(harnessFileGrant('logins', false, unknown)).toEqual({ mayHold: true, pin: null });
     expect(harnessFileGrant('claude-code', false, '/home/me')).toEqual({ mayHold: false });
   });
 });

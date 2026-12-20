@@ -86,10 +86,11 @@ export default definePlugin({
 
   permissions: {
     // Logins' own sign-in stores (§7.7): the kernel gives this internal root to Logins alone.
-    roots: ['credentials', 'harness-home'],
+    roots: ['credentials'],
     // The ONE host file Logins may open (`RootsPort.harnessFile`, read-only, no folder, no listing): the person's own Claude
     // sign-in file, read for its expiry and ended shape only, so a `store: host` login that is dead is not shown as Ready.
-    // Logins still cannot hold the `harness-home` root itself (Runtimes alone).
+    // The kernel pins the grant to `<owner home>/.claude/.credentials.json` itself; Logins declares NO `harness-home` root
+    // (Runtimes alone may), so this name opens nothing beside any other harness home.
     harnessFiles: ['.credentials.json'],
     // The one file Logins hands another plugin: Codex's `auth.json`, linked into a ferret's home by the kernel
     // (`RootsPort.shareCredential`). Only the `credentials` root's owner can mint, and only to a receiver it names.

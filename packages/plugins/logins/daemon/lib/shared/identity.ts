@@ -122,11 +122,18 @@ interface CredentialTokenShape {
  */
 export type CredentialShape = { readonly kind: 'decided'; readonly reading: CredentialReading } | CredentialTokenShape;
 
+/**
+ * The last instant the wire can name (`9999-12-31T23:59:59.999Z`): an ISO instant has four-digit years, so an expiry past
+ * it (or before 1970) is finite yet cannot be published as a time, and converting it would throw for the whole list.
+ */
+const MAX_WIRE_EXPIRY_MS = 253_402_300_799_999;
+
 const tokenShape = (accessToken: unknown, refreshToken: unknown, expiresAt: number | undefined): CredentialShape => ({
   kind: 'tokens',
   hasAccess: isPresent(accessToken),
   hasRefresh: isPresent(refreshToken),
-  ...(expiresAt === undefined ? {} : { expiresAt }),
+  // An expiry the wire cannot represent is no readable expiry at all (the existing unreadable fallback), never a status time.
+  ...(expiresAt === undefined || expiresAt < 0 || expiresAt > MAX_WIRE_EXPIRY_MS ? {} : { expiresAt }),
 });
 
 /** The reading a shape gives at `now`. {@link classifyCredential} is exactly this over {@link credentialShape}. */

@@ -17,7 +17,7 @@ afterEach(async () => {
   await Promise.all(dirs.splice(0).map(dir => rm(dir, { recursive: true, force: true })));
 });
 
-async function world() {
+async function world(ownerHome?: (userHome: string) => string) {
   const root = await mkdtemp(join(tmpdir(), 'logins-host-claude-'));
   dirs.push(root);
   const fyHome = join(root, 'fy');
@@ -27,9 +27,10 @@ async function world() {
   const roots = rootsPortFor(
     nodeFs(() => 'fixture'),
     { home: fyHome, plugin: 'logins', worktrees: `${fyHome}-worktrees` },
-    ['credentials', 'harness-home'],
+    // Logins' real roots: `credentials` only. The one file comes from the kernel's pin, not a `harness-home` declaration.
+    ['credentials'],
     () => undefined,
-    { harnessFiles: ['.credentials.json'], ownerHome: () => userHome },
+    { harnessFiles: ['.credentials.json'], ownerHome: () => ownerHome?.(userHome) ?? userHome },
   );
   return { roots, userHome, file: join(userHome, '.claude', '.credentials.json') };
 }
@@ -84,6 +85,32 @@ test('a link is never followed (it reads as absent), and a file past the size ca
   expect(await readHostClaudeCredential(roots, userHome)).toEqual({
     outcome: 'unreadable',
     reason: 'the file is larger than a sign-in file can be',
+  });
+});
+
+test('a .claude that is a link to another folder is refused (unreadable), never read through', async () => {
+  const { roots, userHome } = await world();
+  const elsewhere = join(userHome, '..', 'elsewhere');
+  await mkdir(elsewhere, { recursive: true });
+  await writeFile(
+    join(elsewhere, '.credentials.json'),
+    JSON.stringify({ claudeAiOauth: { accessToken: 'fake-other' } }),
+  );
+  await rm(join(userHome, '.claude'), { recursive: true });
+  await symlink(elsewhere, join(userHome, '.claude'));
+  const read = await readHostClaudeCredential(roots, userHome);
+  expect(read).toEqual({ outcome: 'unreadable', reason: 'the file could not be read' });
+  expect(JSON.stringify(read)).not.toContain('fake-');
+});
+
+test('a home the kernel does not know (its stand-in is /) opens nothing, even when the file exists', async () => {
+  const { roots, userHome, file } = await world(() => '/');
+  await writeFile(file, JSON.stringify({ claudeAiOauth: { accessToken: 'fake-access', expiresAt: 1 } }), {
+    mode: 0o600,
+  });
+  expect(await readHostClaudeCredential(roots, userHome)).toEqual({
+    outcome: 'unreadable',
+    reason: 'the file could not be read',
   });
 });
 

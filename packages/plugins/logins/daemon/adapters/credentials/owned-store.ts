@@ -22,7 +22,7 @@ import {
   type LocalCredentialFacts,
 } from '../../lib/credentials/credential-status.ts';
 import { resolveCredentialStore, type StoredCredentialResolution } from '../../lib/credentials/credentials.ts';
-import { isHarness } from '../../lib/shared/harness.ts';
+import { isHarness, isKind } from '../../lib/shared/harness.ts';
 import type { FleetTokenRefreshPort } from '../../lib/credentials/token-refresh.ts';
 import { PassiveUsageRecordSchema, type PassiveUsageRecord } from '../../lib/credentials/usage.ts';
 import { classifyCredential, type CredentialMaterial } from '../../lib/shared/identity.ts';
@@ -34,7 +34,11 @@ import type { CodexUsageProbe } from './codex-usage-probe.ts';
 
 /** Said for a login kept in the terminal's own folder (store: host): it starts ferrets as it does in v4, and Ferretry neither reads nor signs it in. */
 const hostTerminal = (harness: string): string =>
-  `this login uses the sign-in in your terminal (store: host); Ferretry only checks that it has not expired and never changes it, so sign in or out with ${harness} in your terminal`;
+  `this login uses the sign-in in your terminal (store: host); Ferretry ${
+    isKind(harness, 'claude')
+      ? 'only checks that it has not expired and never changes it'
+      : 'does not read or change it'
+  }, so sign in or out with ${harness} in your terminal`;
 
 /** The calls this store makes on the kernel's `credentials` root. No host-home or keychain authority exists here. */
 export type OwnedLoginRoot = Pick<

@@ -68,14 +68,15 @@ export type HarnessFileRefusal = 'not_declared' | 'outside' | 'fenced';
 
 export interface HarnessFileAsk {
   readonly plugin: string;
-  /** Whether this plugin may hold `harness-home` at all (`harnessFileGrant`: Runtimes, and Logins for its one sign-in file). */
+  /** Whether this plugin may open a harness file at all (`harnessFileGrant`: Runtimes, which holds `harness-home`, and Logins for its one pinned sign-in file). */
   readonly mayHold: boolean;
   /** The manifest's `permissions.roots`. */
   readonly roots: readonly RootName[];
   /**
    * The ONE absolute path this plugin may open, when it holds no `harness-home` root and only the file exception
-   * (`harnessFileGrant`): `null` when that path cannot be named (no owner home known), so nothing opens. Absent: no pin
-   * (the plugin holds the root and any declared name beside a harness home is its own).
+   * (`harnessFileGrant`; it declares no `harness-home` root, the pin is the whole grant): `null` when that path cannot be
+   * named (no owner home known), so nothing opens. Absent: no pin (the plugin holds the root, declared it, and any
+   * declared name beside a harness home is its own).
    */
   readonly pin?: string | null;
   /** The manifest's `permissions.harnessFiles`. */
@@ -88,11 +89,12 @@ export interface HarnessFileAsk {
 /**
  * The lexical half of `harnessFile`: the plugin may hold `harness-home` and declared it; the basename is one the
  * manifest lists, exactly, as a plain name; the path is absolute, normalized (no `.`/`..` segment, no doubled or
- * trailing slash), has a folder, carries no NUL, and is outside the fence by name. The real host then judges the folder
- * by identity and the file by descriptor.
+ * trailing slash), has a folder, carries no NUL, and is outside the fence by name. A PINNED plugin (Logins) declares no
+ * `harness-home` root and opens its one pinned path only. The real host then judges the folder by identity (a pinned
+ * folder must also BE the real place the pin names) and the file by descriptor.
  */
 export function harnessFileRefusal(ask: HarnessFileAsk): HarnessFileRefusal | undefined {
-  if (!ask.mayHold || !ask.roots.includes('harness-home')) return 'not_declared';
+  if (!ask.mayHold || (ask.pin === undefined && !ask.roots.includes('harness-home'))) return 'not_declared';
   const path = ask.absolutePath;
   if (typeof path !== 'string' || !path.startsWith('/') || path.includes('\0')) return 'outside';
   if (posix.normalize(path) !== path || path.endsWith('/')) return 'outside';
@@ -113,8 +115,9 @@ const OWNER_CLAUDE_CREDENTIAL = ['.claude', '.credentials.json'] as const;
  * roots port's own ownership fact) and the owner's home. The holder (Runtimes) may open any declared name beside a
  * harness home. Logins holds no root and may open exactly ONE file, the owner's default Claude sign-in
  * (`<owner home>/.claude/.credentials.json`, read for its expiry and shape to say whether a `store: host` login is
- * dead), never another file of the same name; with no owner home known it opens nothing (`pin: null`). Any other
- * plugin may open nothing. One fact, read by the real roots port and the testing host.
+ * dead), never another file of the same name, and needs no `harness-home` declaration for it; with no owner home known
+ * (none, relative, not normalized, or the filesystem root the kernel substitutes for an unset `HOME`) it opens nothing
+ * (`pin: null`). Any other plugin may open nothing. One fact, read by the real roots port and the testing host.
  */
 export function harnessFileGrant(
   plugin: string,
@@ -123,7 +126,12 @@ export function harnessFileGrant(
 ): Pick<HarnessFileAsk, 'mayHold' | 'pin'> {
   if (holdsRoot) return { mayHold: true };
   if (plugin !== 'logins') return { mayHold: false };
-  const known = ownerHome !== undefined && ownerHome.startsWith('/');
+  const known =
+    ownerHome !== undefined &&
+    ownerHome !== '/' &&
+    ownerHome.startsWith('/') &&
+    posix.normalize(ownerHome) === ownerHome &&
+    !ownerHome.endsWith('/');
   return { mayHold: true, pin: known ? posix.join(ownerHome, ...OWNER_CLAUDE_CREDENTIAL) : null };
 }
 
