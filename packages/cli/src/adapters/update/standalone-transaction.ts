@@ -45,7 +45,11 @@ export class StandaloneTransaction {
   /** This attempt's activation passed its health check. From here no run undoes it; the backups wait for the next swap. */
   async commit(directory: string): Promise<void> {
     const journal = await this.#read(directory);
-    if (journal === undefined || journal.attempt !== this.#attempt.get(directory) || journal.phase !== 'activated')
+    if (
+      journal === undefined ||
+      journal.attempt !== this.#attempt.get(directory) ||
+      (journal.phase !== 'activated' && journal.phase !== 'committed')
+    )
       throw new Error('There is no activation of this attempt to commit.');
     await this.#write(directory, { ...journal, phase: 'committed' });
     this.#attempt.delete(directory);
@@ -99,7 +103,7 @@ export class StandaloneTransaction {
 
   async #rollback(directory: string, journal: Journal): Promise<void> {
     // Undo is itself recoverable: a crash during restoration must not leave an "activated" journal over a mixed set.
-    if (journal.phase === 'activated') await this.#write(directory, { ...journal, phase: 'swapping' });
+    await this.#write(directory, { ...journal, phase: 'swapping' });
     for (const { name, existed } of journal.targets) {
       const live = join(directory, name);
       if (existed && (await present(`${live}.previous`))) await this.move(`${live}.previous`, live);

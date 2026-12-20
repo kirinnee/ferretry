@@ -616,40 +616,30 @@ export class DaemonUpdater {
         applied.daemonPath === intent.daemon.path
           ? `start it with ${this.deps.clientName} daemon start`
           : `run ${this.deps.clientName} daemon install from a new shell to point the service at ${applied.daemonPath}`;
-      return await this.#commit(
-        intent,
-        applied,
-        `${name} updated to ${installed}${newer}; it was not running — ${next}`,
-        options,
-      );
+      return await this.#commit(applied, `${name} updated to ${installed}${newer}; it was not running — ${next}`);
     }
     const failure = await this.#restartInto(intent, applied.daemonPath, installed, options);
     if (failure !== undefined) return await this.#rollBack(intent, applied, failure, options);
     const took = formatElapsed(this.deps.clock.now() - intent.startedAt);
-    return await this.#commit(
-      intent,
-      applied,
-      `${name} updated ${intent.current} → ${installed}${newer} in ${took}`,
-      options,
-    );
+    return await this.#commit(applied, `${name} updated ${intent.current} → ${installed}${newer} in ${took}`);
   }
 
-  /** The new version proved itself: make the change final. A record that cannot be written is a failed update, so it is undone. */
+  /** A healthy set is kept even if its final record fails. Retry once, including a publish whose directory sync failed. */
   async #commit(
-    intent: UpdateIntent,
     applied: Extract<Applied, { kind: 'applied' }>,
     message: string,
-    options: DaemonUpdateOptions,
   ): Promise<Omit<UpdateReport, 'from' | 'target' | 'finishedAt'>> {
     try {
       await applied.commit?.();
-    } catch (error: unknown) {
-      return await this.#rollBack(
-        intent,
-        applied,
-        `the new ${this.deps.daemonName} serves, but the update could not be recorded as final: ${errorText(error)}`,
-        options,
-      );
+    } catch {
+      try {
+        await applied.commit?.();
+      } catch (error: unknown) {
+        return {
+          outcome: 'failed',
+          message: `${message}; installed and healthy, but not recorded: ${errorText(error)}; the next update may first put the old version back`,
+        };
+      }
     }
     return { outcome: 'succeeded', message };
   }

@@ -757,15 +757,30 @@ describe('DaemonUpdater — standalone commit and recovery', () => {
     should(refused.standalone.calls).deepEqual(['lock:/opt/fy', 'recover:/opt/fy', 'unlock:/opt/fy']);
   });
 
-  it('undoes an activation whose commit cannot be recorded, even though the new daemon serves', async () => {
+  it('keeps a healthy activation and its backups when both commit attempts fail', async () => {
     const h = harness('standalone');
     h.standalone.commitFailure = 'disk full';
     await h.run();
-    should(h.host.trail).deepEqual(['stage:1.3.0:/opt/fy', 'swap:fy,fyd', 'restart', 'rollback:/opt/fy', 'restart']);
+    should(h.host.trail).deepEqual(['stage:1.3.0:/opt/fy', 'swap:fy,fyd', 'restart']);
     should(h.report()).match({
-      outcome: 'rolled-back',
-      message: /could not be recorded as final: disk full/u,
+      outcome: 'failed',
+      message:
+        /installed and healthy, but not recorded: disk full; the next update may first put the old version back/u,
     });
+    should(h.host.running).equal('1.3.0');
+    should(h.standalone.calls.filter(call => call.startsWith('commit:'))).have.length(2);
+  });
+
+  it('retries a failed final record once and succeeds without an undo', async () => {
+    const h = harness('standalone');
+    let attempts = 0;
+    h.standalone.commit = async () => {
+      if (++attempts === 1) throw new Error('sync failed');
+    };
+    await h.run();
+    should(attempts).equal(2);
+    should(h.report().outcome).equal('succeeded');
+    should(h.host.trail).not.containEql('rollback:/opt/fy');
   });
 
   it('plans from the installed files after recovery put an old set back, not from the daemon that still runs', async () => {

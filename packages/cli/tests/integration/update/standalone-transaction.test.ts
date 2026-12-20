@@ -453,7 +453,7 @@ test('a full update commits only after the new daemon serves, and that set is ke
   expect(await real.pending(directory)).toBe(false);
 });
 
-test('a full update that cannot record its commit puts the old set back', async () => {
+test('a full update that cannot record its commit retains the healthy set and every backup', async () => {
   const directory = await fixture();
   const real = adapter();
   const { out } = await command(directory, h => ({
@@ -461,8 +461,9 @@ test('a full update that cannot record its commit puts the old set back', async 
     commit: () => Promise.reject(new Error('read-only')),
   }));
   expect(out.exitCode).toBe(1);
-  expect(out.text).toContain('could not be recorded as final');
-  await live(directory, old);
+  expect(out.text).toContain('installed and healthy, but not recorded');
+  await live(directory, fresh);
+  for (const name of names) expect(await readFile(join(directory, `${name}.previous`), 'utf8')).toBe(old(name));
 });
 
 test('--check is read-only: no lock file, no recovery, works on a read-only install, and says an unfinished update waits', async () => {
@@ -495,3 +496,70 @@ test('a journal that cannot be read counts as an unfinished update for --check',
   await writeFile(join(directory, '.update-transaction.json'), '{not json');
   expect(await adapter().pending(directory)).toBe(true);
 });
+
+for (const failures of [1, 2])
+  test(`a full update keeps a verified set when publishing committed errors ${failures} time(s) after rename`, async () => {
+    const directory = await fixture();
+    let attempts = 0;
+    const real = adapter(async (from, to) => {
+      const committing = from.endsWith('.json.tmp') && JSON.parse(await readFile(from, 'utf8')).phase === 'committed';
+      await rename(from, to);
+      if (committing && ++attempts <= failures) throw new Error('directory sync after committing rename');
+    });
+    const { out, host } = await command(directory, h => whole(real, h));
+    expect(out.exitCode).toBe(failures === 1 ? undefined : 1);
+    expect(attempts).toBe(2);
+    expect(host.running).toBe('1.3.0');
+    await live(directory, fresh);
+    for (const name of names) expect(await readFile(join(directory, `${name}.previous`), 'utf8')).toBe(old(name));
+    // A successful rename can already be visible even if its subsequent sync failed.
+    expect(JSON.parse(await readFile(join(directory, '.update-transaction.json'), 'utf8')).phase).toBe('committed');
+  });
+
+test('an undo which cannot durably publish swapping touches no executable or backup, even after a committing publish', async () => {
+  const directory = await fixture();
+  let undo = false;
+  const real = adapter(async (from, to) => {
+    const phase = from.endsWith('.json.tmp') ? JSON.parse(await readFile(from, 'utf8')).phase : undefined;
+    if (undo && phase === 'swapping') throw new Error('cannot record undo');
+    await rename(from, to);
+    if (phase === 'committed') throw new Error('commit sync failed');
+  });
+  await real.swap({ directory, names });
+  await expect(real.commit(directory)).rejects.toThrow('commit sync failed');
+  undo = true;
+  await expect(real.rollback(directory)).rejects.toThrow('cannot record undo');
+  await live(directory, fresh);
+  for (const name of names) expect(await readFile(join(directory, `${name}.previous`), 'utf8')).toBe(old(name));
+});
+
+for (let crash = 1; crash <= 5; crash += 1)
+  test(`undo after a committing publish crash at step ${crash} remains recoverable`, async () => {
+    const directory = await fixture();
+    const child = Bun.spawn(
+      [
+        process.execPath,
+        '--eval',
+        `
+      import { readFile, rename } from 'node:fs/promises';
+      import { StandaloneRelease } from ${JSON.stringify(source)};
+      let undo = false, step = 0;
+      const adapter = new StandaloneRelease({ clientName: 'fy', platform: 'linux', arch: 'x64', binaries: ${JSON.stringify(names)}, keys: [], run: async () => ({ code: 0, stdout: '', stderr: '' }),
+        rename: async (from, to) => {
+          const committed = from.endsWith('.json.tmp') && JSON.parse(await readFile(from, 'utf8')).phase === 'committed';
+          await rename(from, to);
+          if (committed) throw new Error('sync after commit');
+          if (undo && ++step === ${crash}) process.exit(23);
+        } });
+      await adapter.swap({ directory: ${JSON.stringify(directory)}, names: ${JSON.stringify(names)} });
+      try { await adapter.commit(${JSON.stringify(directory)}); } catch {}
+      undo = true;
+      await adapter.rollback(${JSON.stringify(directory)});
+    `,
+      ],
+      { stdout: 'ignore', stderr: 'pipe' },
+    );
+    expect(await child.exited).toBe(23);
+    await command(directory, adapter());
+    await live(directory, old);
+  });
