@@ -12,6 +12,7 @@ const SENTENCES: Readonly<Record<TailOlderWhy, string>> = {
   'log-unreadable': "The Tail's log could not be read, so older rows cannot be shown.",
   'masks-unavailable': 'Stored text is not shown while the secret masks are not ready. Try again in a moment.',
   'record-too-large': 'This record is stored but too large to be carried whole.',
+  'unknown-row': 'The conversation log does not hold that row, so its older rows cannot be found.',
   'not-on-this-machine': "This ferret's log is on another machine, so its older rows are not on this one.",
   'host-refused': 'The Tail host refused the request.',
 };

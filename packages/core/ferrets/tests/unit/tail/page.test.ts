@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { BusError, BusPeer } from '@ferretry/kernel/contract/bus';
 import type { TailsApi } from '../../../tail/lib/api.ts';
+import { readRows } from '../../../../kernel/worker-db/ops.ts';
 import { entry } from '../daemon/tail-log/support.ts';
 import { line, nextId, settle, tailRig } from './support.ts';
 
@@ -93,12 +94,36 @@ describe('tails.page: the rows before a version, from the log', () => {
     expect(second.ok && ids(second.value.records)).toEqual(['r1', 'r2', 'r3']);
   });
 
+  test('a row id is a cursor too, looked up in the LOG: a row the window let go of still works; an id the log never held is said', async () => {
+    const { rig, peer } = await connected();
+    rig.files.append(FILE, rows(1, 8));
+    await attach(peer);
+    await catchUp();
+    await peer.call(nextId(), 'tails.detach', { ferretId: 'oak' });
+    const answer = await peer.call(nextId(), 'tails.page', { ferretId: 'oak', before: { recordId: 'r5' }, max: 2 });
+    expect(answer.ok && ids(answer.value.records)).toEqual(['r3', 'r4']);
+    expect(
+      errorOf(await peer.call(nextId(), 'tails.page', { ferretId: 'oak', before: { recordId: 'nope' }, max: 2 })),
+    ).toBe('refused:unknown-row');
+    const broken = await connected(
+      tailRig({}, reader => ({
+        ...reader,
+        placeOf: async () => ({ ok: false, error: { kind: 'failed', message: 'x' } }),
+      })),
+    );
+    expect(
+      errorOf(await broken.peer.call(nextId(), 'tails.page', { ferretId: 'oak', before: { recordId: 'r5' }, max: 2 })),
+    ).toBe('refused:log-unreadable');
+  });
+
   test('a request that is not a whole cursor, a ferret name or 1 to 50 rows is refused as a value, never read', async () => {
     const { peer } = await connected();
     for (const bad of [
       { ferretId: 'oak', before: { epoch: -1, seq: 1 }, max: 3 },
       { ferretId: 'oak', before: { epoch: 1.5, seq: 1 }, max: 3 },
       { ferretId: 'oak', before: { epoch: 1 }, max: 3 },
+      { ferretId: 'oak', before: { epoch: 1, seq: 1, recordId: 'a' }, max: 3 },
+      { ferretId: 'oak', before: { recordId: '' }, max: 3 },
       { ferretId: 'oak', before: null, max: 51 },
       { ferretId: 'oak', before: null, max: 0 },
       { ferretId: '', before: null, max: 3 },
@@ -164,6 +189,37 @@ describe('tails.page: the rows before a version, from the log', () => {
       { id: 'r1', kind: 'assistant-text', text: 'one', seq: 1 },
       { id: 'gap:too-large:r2', kind: 'turn', text: 'gap:too-large:r2', seq: 2 },
     ]);
+  });
+});
+
+describe('the worst row through the store caps and the bus', () => {
+  test('a body of the biggest size the writer takes, all quotes, is carried by a point read as a record and stands in as a gap row in a page', async () => {
+    const rig = tailRig();
+    const handle = {
+      query: <R>(sql: string, params: readonly unknown[] = []) =>
+        rig.db.raw.query(sql).all(...(params as never[])) as R[],
+    } as never;
+    for (const shape of ['page', 'read'] as const)
+      rig.db[shape] = (async (sql: string, params: readonly unknown[] = []) => {
+        try {
+          return { ok: true, value: readRows(handle, sql, params, shape === 'page' ? 'page' : 'point') };
+        } catch (error) {
+          return { ok: false, error: (error as { failure: never }).failure };
+        }
+      }) as never;
+    const worst = JSON.stringify({ text: '"'.repeat(65_520) });
+    await rig.writer.append(entry({ n: 1, body: JSON.stringify({ text: 'one' }) }));
+    await rig.writer.append(entry({ n: 2, body: worst }));
+    await rig.writer.flush();
+    expect(rig.db.raw.query('SELECT count(*) AS n FROM tail_log').get()).toEqual({ n: 2 });
+    const { peer } = await connected(rig);
+    const answer = await page(peer, null);
+    // The page is the one row that cannot be carried, named; the walk goes on below it, so it never stops there for good.
+    expect(answer.ok && answer.value.records.map(record => record.recordId)).toEqual(['gap:too-large:r2']);
+    const next = await page(peer, { epoch: 1, seq: 2 });
+    expect(next.ok && next.value.records.map(record => record.recordId)).toEqual(['r1']);
+    const whole = await peer.call(nextId(), 'tails.record', { ferretId: 'oak', recordId: 'r2' });
+    expect(whole.ok && whole.value.record?.text?.length).toBe(65_520);
   });
 });
 

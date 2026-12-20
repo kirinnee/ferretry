@@ -1,5 +1,5 @@
-import type { TailEvent, TailFeed, TailRecord, TailVersion } from '../tail/feed.ts';
-import type { TailOlderResult, TailPageView, TailRecordView } from '../tail/older.ts';
+import type { TailEvent, TailFeed, TailRecord } from '../tail/feed.ts';
+import type { TailBefore, TailOlderResult, TailPageView, TailRecordView } from '../tail/older.ts';
 import type { FerretId } from '../ids.ts';
 import type { TailDelivery } from '../tail/delivery.ts';
 
@@ -32,7 +32,7 @@ export interface TailApi {
    */
   readonly tailPage?: (
     ferret: FerretId,
-    before: TailVersion | undefined,
+    before: TailBefore | undefined,
     max: number,
   ) => Promise<TailOlderResult<TailPageView>>;
   /** Additive (FT-25): one record whole by id, from the log; the stored words, which may be a cut text (it says so). */

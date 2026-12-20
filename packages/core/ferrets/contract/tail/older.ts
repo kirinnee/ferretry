@@ -12,8 +12,12 @@ export type TailOlderWhy =
   | 'log-unreadable'
   | 'masks-unavailable'
   | 'record-too-large'
+  | 'unknown-row'
   | 'not-on-this-machine'
   | 'host-refused';
+
+/** Where a page of old rows ends: a log version, or a record id the LOG looks up (a row the window has long let go still works). */
+export type TailBefore = TailVersion | { readonly recordId: string };
 
 export interface TailOlderFailure {
   readonly ok: false;

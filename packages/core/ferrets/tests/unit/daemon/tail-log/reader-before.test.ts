@@ -167,6 +167,25 @@ describe('the tail log reader: the rows BEFORE a version', () => {
   });
 });
 
+describe('the tail log reader: where a record sits', () => {
+  test('the version of an id, without its body, by the unique (ferret, record_id) index; none for an id never stored', async () => {
+    const { db, reader } = await seeded(3, { body: JSON.stringify({ text: 'x'.repeat(5_000) }) });
+    expect(await reader.placeOf(ferret('oak'), 'r2')).toEqual({ ok: true, value: { epoch: 1, seq: 2 } });
+    expect(await reader.placeOf(ferret('oak'), 'nope')).toEqual({ ok: true, value: undefined });
+    expect(await reader.placeOf(ferret('elm'), 'r2')).toEqual({ ok: true, value: undefined });
+    expect(db.asked.at(-1)).not.toContain('CAST(body');
+    const read = db.read;
+    db.read = async () => ({ ok: false, error: { kind: 'upgrading' } });
+    expect(await reader.placeOf(ferret('oak'), 'r2')).toEqual({ ok: false, error: { kind: 'upgrading' } });
+    db.read = async () => ({ ok: true, value: [{ nope: 1 }] }) as never;
+    expect(await reader.placeOf(ferret('oak'), 'r2')).toEqual({
+      ok: false,
+      error: { kind: 'failed', message: 'the tail log has an unreadable row' },
+    });
+    db.read = read;
+  });
+});
+
 describe('the tail log reader: one record by id', () => {
   test('the stored row of an id, whole; none for an id never stored or of another ferret', async () => {
     const { reader } = await seeded(3);

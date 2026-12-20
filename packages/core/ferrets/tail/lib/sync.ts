@@ -35,7 +35,7 @@ export const RING_ITEMS = 4_096;
 export const RING_BYTES = 4 * 1024 * 1024;
 
 export interface TailSyncDeps {
-  readonly reader: Pick<TailLogReader, 'page' | 'head' | 'before' | 'byId'>;
+  readonly reader: Pick<TailLogReader, 'page' | 'head' | 'before' | 'byId' | 'placeOf'>;
   /** Names this start of the host: a number that differs on every start, so a version of another start is never mistaken. */
   readonly epoch: number;
   readonly ring?: { readonly items: number; readonly bytes: number };
@@ -69,7 +69,11 @@ export interface TailSync {
    * The rows before a version, from the log alone: a ferret with no tail attached, or one that ended, is read the same way.
    * `undefined`: the log did not answer (never an empty page).
    */
-  page(ferret: string, before: TailVersion | undefined, max: number): Promise<PageWire | undefined>;
+  page(
+    ferret: string,
+    before: TailVersion | { readonly recordId: string } | undefined,
+    max: number,
+  ): Promise<PageWire | 'unknown-row' | undefined>;
   /** One record whole by id. `undefined`: the log did not answer; `'too-large'`: it holds the record but cannot carry it. */
   record(ferret: string, recordId: string): Promise<RecordWire | 'too-large' | undefined>;
   has(ferret: string): boolean;
@@ -254,8 +258,15 @@ export function createTailSync(deps: TailSyncDeps): TailSync {
     },
     page: async (ferret, before, max) => {
       try {
+        let at: TailVersion | undefined;
+        if (before !== undefined && 'recordId' in before) {
+          const place = await deps.reader.placeOf(ferret as never, before.recordId);
+          if (!place.ok) return undefined;
+          if (place.value === undefined) return 'unknown-row';
+          at = place.value;
+        } else at = before;
         const [earlier, head] = await Promise.all([
-          deps.reader.before(ferret as never, before, max),
+          deps.reader.before(ferret as never, at, max),
           deps.reader.head(ferret as never),
         ]);
         if (!earlier.ok || !head.ok) return undefined;

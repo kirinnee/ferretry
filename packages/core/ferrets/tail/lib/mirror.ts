@@ -35,11 +35,11 @@ import type {
   FerretTailView,
   RegisterSnapshot,
   TailFeed,
+  TailBefore,
   TailOlderResult,
   TailPageView,
   TailRecord,
   TailRecordView,
-  TailVersion,
   Versioned,
 } from '../../contract/index.ts';
 import { parseSavedRegisters } from '../../daemon/lib/tail/registers.ts';
@@ -109,7 +109,7 @@ export interface TailMirror {
    * a ferret that ended answers like a live one. One request with a deadline, never retried: a host that is down, busy or whose log
    * would not answer comes back as a failure with a sentence, never as an empty page.
    */
-  page(ferret: string, before: TailVersion | undefined, max: number): Promise<TailOlderResult<TailPageView>>;
+  page(ferret: string, before: TailBefore | undefined, max: number): Promise<TailOlderResult<TailPageView>>;
   /** One record whole by id, from the host's log, under the same rules as {@link TailMirror.page}. */
   record(ferret: string, recordId: string): Promise<TailOlderResult<TailRecordView>>;
   linked(): boolean;

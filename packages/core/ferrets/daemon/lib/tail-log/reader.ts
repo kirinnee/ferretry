@@ -63,6 +63,8 @@ export interface TailLogReader {
    * for the newest. A version above the head is the head. A row too big to carry alone is returned without its body, marked.
    */
   before(ferret: FerretId, before: TailVersion | undefined, max: number): Promise<DbResult<TailLogEarlier>>;
+  /** Where one record sits (its version), without its body; `undefined` when that id was never stored for this ferret. */
+  placeOf(ferret: FerretId, recordId: string): Promise<DbResult<TailVersion | undefined>>;
   /** The stored row of one record id; `undefined` when that id was never stored for this ferret. */
   byId(ferret: FerretId, recordId: string): Promise<DbResult<TailLogRow | undefined>>;
   head(ferret: FerretId): Promise<DbResult<TailLogHead | undefined>>;
@@ -183,6 +185,14 @@ export function createTailLogReader(db: Pick<WorkerDb, 'page' | 'read'>): TailLo
       const place = CursorShape.safeParse(row);
       if (!place.success) return unreadable('row');
       return ok({ rows, below: place.data.epoch === 1 && place.data.v === 1 ? ('start' as const) : ('gone' as const) });
+    },
+    placeOf: async (ferret, recordId) => {
+      const found = await db.read<unknown>(BY_ID_PLACE_SQL, [ferret, recordId]);
+      if (!found.ok) return found;
+      const [row] = found.value;
+      if (row === undefined) return ok(undefined);
+      const parsed = RowShape.safeParse(row);
+      return parsed.success ? ok({ epoch: parsed.data.epoch, seq: parsed.data.v }) : unreadable('row');
     },
     byId: async (ferret, recordId) => {
       const found = await db.read<unknown>(BY_ID_SQL, [ferret, recordId]);

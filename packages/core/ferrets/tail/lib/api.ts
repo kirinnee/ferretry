@@ -57,7 +57,9 @@ export const ReadSchema = z.object({ ferretId: FerretNameSchema, epoch: count, a
 /** A page of old rows: 1 to 50 of them. `before` is a log version (never a host's own count); `null` asks for the newest. */
 export const PageSchema = z.object({
   ferretId: FerretNameSchema,
-  before: z.object({ epoch: count, seq: count }).nullable(),
+  before: z
+    .union([z.strictObject({ epoch: count, seq: count }), z.strictObject({ recordId: z.string().min(1).max(512) })])
+    .nullable(),
   max: z.number().int().min(1).max(50),
 });
 export const RecordRequestSchema = z.object({ ferretId: FerretNameSchema, recordId: z.string().min(1).max(512) });

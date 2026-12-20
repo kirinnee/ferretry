@@ -330,11 +330,8 @@ export function createTailHost(deps: TailHostDeps): TailHost {
     // The rows before a version, read from the log alone: it needs no tail, so an ended ferret answers as a live one does.
     'tails.page': handle(PageSchema, async body => {
       if (!masksReady()) return refused('masks-unavailable');
-      const page = await sync.page(
-        body.ferretId,
-        body.before === null ? undefined : { epoch: body.before.epoch, seq: body.before.seq },
-        body.max,
-      );
+      const page = await sync.page(body.ferretId, body.before ?? undefined, body.max);
+      if (page === 'unknown-row') return refused('unknown-row');
       return page === undefined ? refused('log-unreadable') : { ok: true, value: page };
     }),
     'tails.record': handle(RecordRequestSchema, async body => {
