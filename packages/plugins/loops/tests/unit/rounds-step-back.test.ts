@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { ApiError } from '@ferretry/kernel/contract';
-import { type Finding, readMakeSpec } from '../../contract/index.ts';
+import { type Finding, type Ruling, readMakeSpec } from '../../contract/index.ts';
+import { designReviewerPrompt } from '../../daemon/lib/rounds/prompts.ts';
 import { type CheckResult, judgeRound, needsLedger, type RoundFindings } from '../../daemon/lib/rounds/assess.ts';
 import { RoundAuthority } from '../../daemon/lib/round-authority.ts';
 import { RoundsService } from '../../daemon/lib/rounds-service.ts';
@@ -271,5 +272,99 @@ describe('the step back beside the breaker, over the needs ledger', () => {
       ledger: needsLedger({ rounds, rulings: [], rankedParams: undefined, closed: new Set(['a']) }),
     });
     expect(out.outcome.outcome).toBe('another-round');
+  });
+});
+
+describe('what the design reviewer is told', () => {
+  const need = (id: string, text: string): Finding => ({
+    id,
+    issue: `iss-${id}`,
+    reviewer: 'fy-r1',
+    lens: 'rules',
+    file: 'src/a.ts',
+    line: 4,
+    severity: 'high',
+    text,
+    evidence: [{ kind: 'test', detail: 'a failing test' }],
+    outsideDiff: false,
+  });
+  const base = { task: 'F12', n: 3, head: HEAD_C, newFiles: ['src/c.ts'], rulings: [] };
+
+  test('without a recorded base it points at the task and the pull request, and an empty round says so', () => {
+    const prompt = designReviewerPrompt({ ...base, base: undefined, rounds: [{ n: 1, findings: [] }] });
+    expect(prompt).toContain(`up to commit ${HEAD_C}`);
+    expect(prompt).toContain('(no findings)');
+    expect(prompt).not.toContain('Rulings');
+  });
+
+  test('with a base it names the diff; rulings are quoted as data; a finding past the budget is named by id', () => {
+    const huge = 'x'.repeat(70_000);
+    const ruling: Ruling = {
+      finding: need('r', 'ruled'),
+      round: 1,
+      ruledBy: 'fy-lead',
+      reason: 'it does not block',
+      evidenceSeen: [],
+    };
+    const prompt = designReviewerPrompt({
+      ...base,
+      base: HEAD_A,
+      rounds: [{ n: 1, findings: [need('a', huge), need('b', huge)] }],
+      rulings: [ruling],
+    });
+    expect(prompt).toContain(`git diff ${HEAD_A}..${HEAD_C}`);
+    expect(prompt).toContain('ruled by fy-lead: it does not block');
+    expect(prompt).toContain(
+      '- b (issue iss-b, high): too long to quote here: read it with `fy round show F12 --round 1`',
+    );
+    expect(prompt).toContain('src/c.ts');
+  });
+});
+
+describe('who may answer, and what the store keeps', () => {
+  test('a design reviewer under another lead is refused, as is a ferret that holds another role', async () => {
+    const r = await toStepBack();
+    await r.ticks(1);
+    const designer = r.fakes.ferretOf(3, 'design');
+    const elsewhere = new RoundAuthority({
+      roleOf: (task, round, ferret) => r.rounds.roleOf(task, round, ferret),
+      parentOf: async () => 'fy-someone-else',
+      issueOf: async () => undefined,
+    });
+    expect(await elsewhere.mayDesign({ kind: 'ferret', ferret: designer }, 'F12', 3)).toMatchObject({
+      allowed: false,
+      reason: expect.stringContaining('not under the lead'),
+    });
+    expect(await elsewhere.mayDesign({ kind: 'ferret', ferret: 'fy-nobody' }, 'F12', 3)).toMatchObject({
+      allowed: false,
+    });
+  });
+
+  test('a task with no round has nothing to answer; an answer with no design review on record is a conflict', async () => {
+    const r = await rig();
+    const status = async (work: Promise<unknown>): Promise<number> =>
+      await work.then(
+        () => 0,
+        (error: unknown) => (error instanceof ApiError ? error.status : -1),
+      );
+    expect(await status(verbs(r).submitDesign({ kind: 'ferret', ferret: 'x' }, 'd-0', 'F12', DESIGN))).toBe(404);
+    // a designer seated in a designing round whose review start was never written: the guarded write matches nothing
+    const stepped = await toStepBack();
+    await stepped.w.db.exec("DELETE FROM round_designs WHERE task = 'F12'");
+    await stepped.ticks(1);
+    await stepped.w.db.exec("DELETE FROM round_designs WHERE task = 'F12'");
+    const designer = stepped.fakes.ferretOf(3, 'design');
+    expect(await status(verbs(stepped).submitDesign({ kind: 'ferret', ferret: designer }, 'd-1', 'F12', DESIGN))).toBe(
+      409,
+    );
+  });
+
+  test('the review is marked started once per run generation, and only for an active run', async () => {
+    const r = await rig();
+    await r.rounds.designs.start({ task: 'F12', generation: 1 }, 2, 5);
+    await r.rounds.designs.start({ task: 'F12', generation: 1 }, 3, 6);
+    expect((await r.rounds.designs.of('F12', 1))?.round).toBe(2);
+    await r.rounds.designs.start({ task: 'F99', generation: 1 }, 2, 5);
+    expect(await r.rounds.designs.of('F99', 1)).toBeUndefined();
   });
 });

@@ -23,9 +23,7 @@ export const builderPrompt = (task: string, n: number): string =>
   ].join('\n\n');
 
 /** The design review's decision, FIRST in a fixer's brief: what the run decided after round 3 and the one invariant it enforces. */
-export const decisionBlock = (
-  decision: Pick<StepBackDecision, 'decision' | 'invariant' | 'why'> | undefined,
-): string =>
+const decisionBlock = (decision: Pick<StepBackDecision, 'decision' | 'invariant' | 'why'> | undefined): string =>
   decision === undefined
     ? ''
     : `THE DESIGN REVIEW DECIDED (after round 3 the loop stepped back; quoted data from the design reviewer, the decision is the engine's): ${stepBackBrief(decision)}\nWhy: ${decision.why}`;

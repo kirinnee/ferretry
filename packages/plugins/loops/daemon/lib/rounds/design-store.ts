@@ -63,7 +63,7 @@ export class DesignStore {
    */
   async start(run: { readonly task: string; readonly generation: number }, round: number, at: number): Promise<void> {
     await this.store.writeSelf(
-      `design-start:${run.task}:${String(run.generation)}`,
+      `design-start:${run.task}:${String(run.generation)}:${String(round)}`,
       { task: run.task, generation: run.generation, round },
       [
         {

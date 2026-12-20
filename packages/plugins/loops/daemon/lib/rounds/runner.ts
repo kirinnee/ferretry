@@ -1047,9 +1047,7 @@ export class RoundRunner {
       await ferrets.stop(seat.ferret, `round ${String(round.n)} ran past its time`);
       return await this.missed(step, 'the design reviewer did not answer in time');
     }
-    // It has ended: an answer that landed between the two reads still counts, and none is a missed round.
-    const late = await rounds.designs.of(run.task, run.generation);
-    if (isAnswered(late) && late.round === round.n) return await this.steppedBack(step, late);
+    // It has ended without an answer (an answer would have been read above).
     return await this.missed(step, 'the design reviewer ended without an answer');
   }
 
@@ -1058,7 +1056,7 @@ export class RoundRunner {
     const { rounds, ledger } = this.deps;
     const head = round.headSha;
     const runtime = run.config.runtimes.reviewers[0] ?? run.config.runtimes.builder;
-    if (head === null) return await this.missed(step, 'the round has no head to review the design of');
+    if (head === null) return await this.missed(step, 'the round has no head');
     await this.startRole(step, { slot: 'design', visit: round.visit, role: 'design-reviewer' }, async () => {
       const mine = await rounds.roundsOf(run.task, run.generation);
       const history: DesignRound[] = [];
