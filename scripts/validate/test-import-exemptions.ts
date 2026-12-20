@@ -58,6 +58,21 @@ const ROWS: readonly Row[] = [
       ([name, file]) =>
         toPkg.name === name && resolve(dirname(edge.from), edge.specifier) === resolve(toPkg.dir, file!),
     ),
+  // What the chat is given for a gap in the ACP record file is the conversation's own projection of the real Tail host's records.
+  ({ edge, from, toPkg }) =>
+    from === 'tests' &&
+    edge.fromPkg.name === '@ferretry/plugin-acp' &&
+    inside(edge) === 'tests/integration/gap-rows.test.ts' &&
+    [
+      ['@ferretry/core-ferrets', 'tail/lib/process.ts'],
+      ['@ferretry/core-ferrets', 'tests/unit/daemon/tail/masking.ts'],
+      ['@ferretry/core-ferrets', 'tests/unit/daemon/tail-log/support.ts'],
+      ['@ferretry/core-ferrets', 'tests/unit/tail/support.ts'],
+      ['@ferretry/plugin-conversation', 'daemon/lib/tail/rows.ts'],
+    ].some(
+      ([name, file]) =>
+        toPkg.name === name && resolve(dirname(edge.from), edge.specifier) === resolve(toPkg.dir, file!),
+    ),
   // One source-path regression needs the daemon's real redaction and Vault values to prove checkpoints stay safe.
   ({ edge, from, toPkg }) =>
     from === 'tests' &&

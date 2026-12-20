@@ -321,7 +321,10 @@ export function createTap(deps: TapDeps): Tap {
       const drained = await drain();
       if (drained.state === 'refused' || stopped) return false;
       // Only a switch abandons an unread suffix. Detach preserves the cursor to resume that same file later.
-      if ((drained.state === 'incomplete' || unsettled) && drained.missing !== true && !(await giveUp())) return false;
+      // A file that was read and is gone took its unread rest with it: the same gap. One never read lost nothing.
+      const lost =
+        drained.missing === true ? deps.runtime.position(file) > 0 : drained.state === 'incomplete' || unsettled;
+      if (lost && !(await giveUp())) return false;
       if (!(await deps.runtime.select(next)).ok) return false;
       unwatch();
       file = next;

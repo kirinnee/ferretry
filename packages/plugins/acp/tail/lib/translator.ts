@@ -46,6 +46,8 @@ function fromFile(
   const held = heldBy(cursor);
   // The same file read from anywhere but where it stopped means bytes were left out. Another file is another session.
   const gaps: TailGap[] = held?.f === file && held.o !== input.from ? [{ reason: 'source-rotated' }] : [];
+  /** A complete line the runner could not have written (not JSON, not one of its records) is lost: one gap says so, per read. */
+  let unreadable = false;
   const records: UnifiedRecord[] = [];
   const proofs: SendProof[] = [];
   let turn: TurnValue | undefined;
@@ -58,7 +60,10 @@ function fromFile(
     const length = end - begin;
     const read = interpretLine(decoder.decode(input.bytes.subarray(begin, end)), own);
     begin = end + 1;
-    if (read === undefined) continue;
+    if (read === undefined) {
+      if (length > 0) unreadable = true;
+      continue;
+    }
     if (read.turn !== undefined) turn = { state: read.turn, since: read.at };
     if (read.usage !== undefined) usage = read.usage;
     if (read.row === undefined) continue;
@@ -67,6 +72,8 @@ function fromFile(
     // A send over the protocol carries no id of ours into the record: the person's own words are what prove it arrived.
     if (read.row.kind === 'user') proofs.push({ key: recordId, recordId, via: 'transcript' });
   }
+  // One gap for the lines of this read, beside the jump's, if there was one: each says its own loss.
+  if (unreadable) gaps.push({ reason: 'source-rotated' });
   const registers: RegisterOp[] = [];
   if (turn !== undefined) registers.push({ register: 'turn', value: turn });
   if (usage !== undefined) registers.push({ register: 'usage', value: usage });

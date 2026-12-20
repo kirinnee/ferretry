@@ -186,6 +186,16 @@ describe('an old file the producer was not said to have finished is said, never 
     expect(await w.texts()).toEqual([...read(HARNESS, 'a'), GAP, ...read(FORMAT, 'f')]);
   });
 
+  test('a file that was read and is gone when the switch comes: one gap row, by the same translator too', async () => {
+    const w = await world();
+    w.rig.files.append(OLD, lines('a', 'b'));
+    await w.attach(OLD, FORMAT);
+    w.rig.files.remove(OLD);
+    w.rig.files.append(NEW, lines('f'));
+    await w.attach(NEW, FORMAT);
+    expect(await w.texts()).toEqual([...read(FORMAT, 'a', 'b'), GAP, ...read(FORMAT, 'f')]);
+  });
+
   test('an old file that was said to be finished adds no gap', async () => {
     const w = await world();
     w.rig.files.append(OLD, lines('a'));

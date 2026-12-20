@@ -185,16 +185,28 @@ describe('the ACP record file as log rows', () => {
     });
   });
 
-  test('a line is read when its newline is written; a line that is no record is passed over', () => {
+  test('a line is read when its newline is written', () => {
     const half = lineOf(EVERY[0]!).slice(0, 20);
     expect(read(half)).toMatchObject({ records: [], consumed: 0 });
-    const noisy = `not json\n{"format":1,"v":1,"kind":"new-thing"}\nnull\n\n${lineOf(EVERY[0]!)}${half}`;
+    const noisy = `\n${lineOf(EVERY[0]!)}${half}`;
     const out = read(noisy);
     expect(out.records.map(record => record.text)).toEqual(['plant the oak']);
+    expect(out.gaps).toEqual([]);
     expect(out.consumed).toBe(bytesOf(noisy).length - bytesOf(half).length);
     // The place is counted in bytes, past lines that hold more bytes than characters.
     const wide = lineOf({ v: 1, at: AT, kind: 'user', text: 'é' });
     expect(read(wide + wide).records[1]?.source?.offset).toBe(bytesOf(wide).length);
+  });
+
+  test('a complete line that is no record of the runner is a gap, said once per read, and the rows around it stay', () => {
+    const noisy = `not json\n{"format":1,"v":1,"kind":"new-thing"}\nnull\n${lineOf(EVERY[0]!)}`;
+    const out = read(noisy);
+    expect(out.records.map(record => record.text)).toEqual(['plant the oak']);
+    expect(out.gaps).toEqual([{ reason: 'source-rotated' }]);
+    // The cursor steps over it only because the gap says so.
+    expect(out.consumed).toBe(bytesOf(noisy).length);
+    // A blank line is no line of the runner's and loses nothing.
+    expect(read('\n\n').gaps).toEqual([]);
   });
 
   test('a restart in the middle goes on from the cursor; a jump inside one file is a gap', () => {
