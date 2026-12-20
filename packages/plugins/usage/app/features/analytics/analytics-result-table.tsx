@@ -71,7 +71,12 @@ interface Column {
 const ANALYTICS_TABLE_COLUMNS: readonly Column[] = [
   { key: 'group', header: 'Group', numeric: false },
   { key: 'sessions', header: 'Sessions', numeric: true },
-  { key: 'input', header: 'Input', hint: 'gross input, including cache reads and writes', numeric: true },
+  {
+    key: 'input',
+    header: 'Input',
+    hint: 'uncached input; cache reads and writes are the next two columns',
+    numeric: true,
+  },
   { key: 'output', header: 'Output', numeric: true },
   { key: 'cacheRead', header: 'Cache read', numeric: true },
   { key: 'cacheWrite', header: 'Cache write', numeric: true },
