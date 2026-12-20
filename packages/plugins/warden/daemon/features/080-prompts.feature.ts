@@ -1,0 +1,166 @@
+import { milliseconds } from '@ferretry/std';
+import type { FerretId } from '@ferretry/core-ferrets/contract';
+import { episodeFingerprint, StateMachineMembers } from '../adapters/index.ts';
+import { agendaDialogNotices } from '../dialogs.ts';
+import { watchableDialogs } from '../login-ended-dialog.ts';
+import { ferretCommandPrompt } from '../command-prompt.ts';
+import { dialogRuleSource, ferretClearPane } from '../dialog-clear.ts';
+import { ferretScreenState } from '../screen-state.ts';
+import { dialogRulesView } from '../dialog-learn.ts';
+import { builtInDialogRules } from '../dialog-rules-source.ts';
+import { DIALOG_CLEAR_REF, WardenDialogClear } from '../lib/dialog-clear.ts';
+import { DIALOG_WATCH_REF, WardenDialogWatch } from '../lib/dialog-watch.ts';
+import { DialogLearnRefused } from '../lib/dialog-learn.ts';
+import { COMMAND_PROMPT_REF, type CommandPromptInput, WardenCommandPrompts } from '../lib/command-prompt.ts';
+import { decideCommand } from '../lib/command-decide.ts';
+import { ownPaneViewers, sideTerminalViewers } from '../lib/terminal-holds.ts';
+import { type WardenContext, type WardenBindings, WARDEN_DIALOG_TICK_SECONDS } from './shared.ts';
+import type { WardenFeature } from './types.ts';
+import type { WardenApi } from '../subsystem-types.ts';
+
+function register({
+  host,
+  kernel,
+  ferrets,
+  conversation,
+  nowMs,
+  agenda,
+  nowIso,
+  acted,
+  terminals,
+  browsers,
+  fleetNow,
+  currentConfig,
+  late,
+}: Pick<
+  WardenContext,
+  | 'host'
+  | 'kernel'
+  | 'ferrets'
+  | 'conversation'
+  | 'nowMs'
+  | 'agenda'
+  | 'nowIso'
+  | 'acted'
+  | 'terminals'
+  | 'browsers'
+  | 'fleetNow'
+  | 'currentConfig'
+> & { readonly late: Pick<WardenBindings, 'service' | 'leadTeller' | 'dialogProposals' | 'dialogLearn'> }) {
+  // ── dialog watch: a ferret parked on a harness screen nothing pre-answered is told to the owner ONCE per episode ───
+  // Not a flag and not a sweep step: a rule over the dialog Ferrets already recorded (`dialog-watch.ts`).
+  // A screen a rule knows how to leave is left in the same look, before the owner is told of anything (`dialog-clear.ts`).
+  const builtInRules = builtInDialogRules(host.dialogRules ?? (() => []), (type, data) => kernel.log.info(type, data));
+  // A ferret the owner drives is pressed only while idle and unheld: the same reads the stuck ladder makes, plus a typing look.
+  const screenStateOf = ferretScreenState(ferrets, {
+    accountsHold: id => host.accounts?.()?.ownerHold?.(id),
+    // SIDE terminals the ferret opened, and its OWN pane (the app's Console, a `tmux attach`): the same two reads the stuck ladder makes
+    // (`terminal-holds.ts`). A read that cannot be proved is `undefined`, which is held.
+    viewers: async id => await sideTerminalViewers(terminals(), id as FerretId),
+    ownPane: async id =>
+      await ownPaneViewers(terminals(), id as FerretId, async ferret => await ferrets.handle(ferret)),
+    // No Browsers plugin: no page to hold. A plugin that cannot answer is an unread fact.
+    pages: async id => (browsers() === undefined ? 0 : (await browsers()?.pagesOf(id as FerretId))?.length),
+  });
+  const dialogRules = dialogRuleSource(kernel.config, builtInRules);
+  const dialogClear = new WardenDialogClear({
+    rules: dialogRules.rules,
+    builtIn: dialogRules.isBuiltIn,
+    screenState: screenStateOf,
+    nudgeOf: ruleId => builtInRules.nudgeOf(ruleId),
+    ...ferretClearPane(ferrets),
+    sleep: async ms => await kernel.clock.sleep(milliseconds(ms)),
+    memory: new StateMachineMembers(kernel.state, DIALOG_CLEAR_REF),
+    record: (type, data) => kernel.log.info(type, data),
+  });
+  const decisions = host.decisions;
+  const commandPrompts = new WardenCommandPrompts({
+    ...ferretCommandPrompt(ferrets, conversation),
+    screenState: screenStateOf,
+    ...ferretClearPane(ferrets),
+    sleep: async ms => await kernel.clock.sleep(milliseconds(ms)),
+    nowMs,
+    fingerprint: episodeFingerprint(kernel.state),
+    memory: new StateMachineMembers(kernel.state, COMMAND_PROMPT_REF),
+    ...(decisions === undefined
+      ? {}
+      : {
+          later: async (input: CommandPromptInput) =>
+            await decideCommand({ ask: async request => await decisions.decide(request) }, input),
+        }),
+    acted: (sessionId, action, outcome, detail, by) => {
+      acted(sessionId, action, outcome);
+      void late.service
+        .noteAct({ at: nowIso(), sessionId, action, outcome, by: 'warden', actor: by ?? 'auto', detail })
+        .catch(error =>
+          kernel.log.info('fleet.warden_command_prompt_unlisted', { reason: String(error).slice(0, 200) }),
+        );
+    },
+    record: (type, data) => kernel.log.info(type, data),
+  });
+  const dialogWatch = new WardenDialogWatch({
+    dialogs: async () => await watchableDialogs(ferrets, fleetNow),
+    memory: new StateMachineMembers(kernel.state, DIALOG_WATCH_REF),
+    notices: agendaDialogNotices(agenda),
+    clear: dialogClear,
+    prompts: commandPrompts,
+    // A prompt of an autonomous ferret that Warden cannot answer and that has stood: its LEAD hears once (never an owner card).
+    // The lead is told through the teller's LEAD-ONLY delivery: it is kept and retried until a lead takes it, never put on the owner's list.
+    episode: () => String(nowMs()),
+    lead: async (watched, episode) =>
+      (await late.leadTeller.tell({
+        sessionId: watched.sessionId,
+        causeKey: `prompt:${watched.dialog.id}:${episode}`,
+        cause: { kind: 'prompt_stuck', why: { code: 'standing' } },
+      })) !== 'unsent',
+    record: (type, data) => kernel.log.info(type, data),
+  });
+  const port: Partial<WardenApi> = {
+    dialogs: {
+      rules: async () => await dialogRulesView(kernel.config, late.dialogProposals, builtInRules),
+      learn: async request => {
+        const address = await ferrets.resolve(request.ferret);
+        if (address.kind !== 'ferret')
+          throw new DialogLearnRefused(address.kind === 'ambiguous' ? address.message : `no ferret ${request.ferret}.`);
+        return request.confirm === true
+          ? await late.dialogLearn.confirm(address.id)
+          : await late.dialogLearn.learn(address.id, request.row);
+      },
+    },
+  };
+  return {
+    bindings: { builtInRules },
+    port,
+    lifecycleOrder: 3,
+    arm: (stopped: () => boolean) => {
+      // The dialog look: its own tick (the liveness one needs Terminals), one at a time, off with the Warden.
+      let dialogLooking = false;
+      const lookForDialogs = async (): Promise<void> => {
+        if (dialogLooking || stopped()) return;
+        dialogLooking = true;
+        try {
+          await dialogWatch.look((await currentConfig()).enabled);
+        } catch (error) {
+          kernel.log.warn('warden: a dialog look failed', { error: String(error) });
+        } finally {
+          dialogLooking = false;
+        }
+      };
+      const stopDialogs = kernel.clock.every(
+        milliseconds(WARDEN_DIALOG_TICK_SECONDS * 1000),
+        () => void lookForDialogs(),
+      );
+
+      return { stopTick: stopDialogs };
+    },
+  };
+}
+
+export default {
+  id: 'prompts',
+  register: context => {
+    const { bindings, ...served } = register(context);
+    Object.assign(context.late, bindings);
+    return served;
+  },
+} satisfies WardenFeature;
