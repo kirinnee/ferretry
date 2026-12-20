@@ -11,6 +11,7 @@ export * from './record-fields.ts';
 export * from './registers.ts';
 export * from './send.ts';
 export * from './send-wire.ts';
+export * from './tail-file.ts';
 export * from './translator.ts';
 export * from './unified.ts';
 

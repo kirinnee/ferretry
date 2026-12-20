@@ -121,9 +121,28 @@ export function sessionStore(kernel: Pick<KernelPorts, 'roots' | 'state' | 'cloc
       }
     },
   });
+  /**
+   * One stat of the events file this ferret's CURRENT launch bound (`Harness.transcriptStamp`): what the Tail's roster asks to learn
+   * which file to read. The binding is the one `bind` wrote at the last launch, so a resume or a relaunch names its own session's
+   * file. `undefined` for a ferret with no binding (one on the ACP route), a file the CLI has not written yet, or anything that is
+   * not a plain file there (a link is never followed). Never rejects.
+   */
+  const stamp = async (
+    ferret: FerretId,
+  ): Promise<{ readonly file: string; readonly size: number; readonly mtimeMs: number } | undefined> => {
+    try {
+      const { home, at } = await place(ferret);
+      const stat = await home.lstat(at);
+      if (stat?.kind !== 'file') return undefined;
+      return { file: at, size: stat.size, mtimeMs: Date.parse(stat.modified) };
+    } catch {
+      return undefined;
+    }
+  };
   return {
     events,
     draft,
+    stamp,
     async bind(ferret: FerretId, session: string) {
       await kernel.state.write(COPILOT_SESSIONS, { format: 1, session }, ferret);
     },
