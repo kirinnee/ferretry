@@ -1608,3 +1608,44 @@ describe('the browser tools — a page read is masked by the sliced door (CORE-4
       should(asked.sync.some(text => text.includes(SECRET))).be.false();
     });
 });
+
+describe('the browser tools — a call from an ended ferret', () => {
+  it('should open no page for a call that was still waiting when its ferret ended', async () => {
+    // Arrange — the open is held before it reaches the browser, and the whole end runs meanwhile.
+    const tabs = new Tabs();
+    const runtime = new BrowserSessionService(
+      { get: async () => ({}) },
+      { launch: async () => tabs.automation },
+      () => 0,
+    );
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    let waiting!: () => void;
+    const reached = new Promise<void>(resolve => {
+      waiting = resolve;
+    });
+    const { tools } = await harness({
+      runtime,
+      recovery: {
+        identityFor: async () => {
+          waiting();
+          await gate;
+          return undefined;
+        },
+      } as unknown as NonNullable<BrowserToolPorts['recovery']>,
+    });
+    const call = failure(tools.call(agent, { tool: 'browser.open', name: 'app' }));
+    await reached;
+
+    // Act
+    await runtime.endSession('s1');
+    release();
+
+    // Assert
+    // The tools say `not_running` in their own sentence; no page was made is what counts.
+    should(String(await call)).match(/browser is not running/u);
+    should((await tabs.automation.location()).pages.map(page => page.id)).deepEqual(['p0']);
+  });
+});

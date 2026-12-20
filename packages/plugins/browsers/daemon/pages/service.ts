@@ -35,7 +35,7 @@ import type { SurfaceOpener } from '../../contract/wire/surface.ts';
 import type { BrowserAutomation, BrowserPageActed } from './automation.ts';
 import type { BrowserCopyPort } from './copy-contracts.ts';
 import type { BrowserInputFieldsPort } from '../target/lib/contracts.ts';
-import { OpenFence } from './open-fence.ts';
+import { OpenFence, type PageAdmission } from './open-fence.ts';
 import type { BrowserUploadMode } from './page-acts.ts';
 import type { PageScript } from '../../contract/wire/page-script.ts';
 import type { ViewerAttachment, ViewerRef, ViewerTerminalSignal } from '../stream/viewer-contracts.ts';
@@ -169,6 +169,8 @@ export interface BrowserActOptions {
   readonly viewer?: ViewerRef;
   /** Which identity's browser a page this act opens goes to (`./identities.ts`); absent, the one the session already uses. */
   readonly identity?: string;
+  /** The admission taken as the request arrived ({@link BrowserSubsystem.admission}); absent, it is taken on entry. */
+  readonly admitted?: PageAdmission;
 }
 
 /** Told when a page of a session closes, whoever closed it (a tool, the toolbar, the session's end, the browser stopping). */
@@ -176,10 +178,18 @@ export interface BrowserPageClosed {
   closed(sessionId: string, pageId: string, lifetime?: string): void;
 }
 
-/** The ferrets the browser serves: whether one exists, and the spoken name a page is grouped under (Ferrets' own). */
+/**
+ * The ferrets the browser serves: whether one exists, whether it has `ended` (stopped: it opens no page until it is
+ * brought back) and the spoken name a page is grouped under (Ferrets' own).
+ */
 export interface BrowserSessionDirectory {
-  get(sessionId: string): Promise<{ readonly name?: string; readonly secureBrowser?: boolean } | undefined>;
+  get(
+    sessionId: string,
+  ): Promise<{ readonly name?: string; readonly secureBrowser?: boolean; readonly ended?: boolean } | undefined>;
 }
+
+/** How often a session's release asks the browser again for pages that appeared while it was closing others. */
+const RELEASE_ROUNDS = 20;
 
 /** What can be done to ONE named page: the agent tools' browser verbs. */
 export type BrowserPageAction = Extract<
@@ -355,6 +365,11 @@ export interface BrowserSubsystem {
   pageHosts(sessionId: string, key: string): Promise<readonly (string | undefined)[] | undefined>;
   /** Closes this session's page with this name (or id). An incognito page's whole context goes with it. */
   closePage(sessionId: string, key: string, guard?: BrowserActGuard): Promise<void>;
+  /**
+   * Admission to open a page, taken as a request arrives and before anything it waits for (`BrowserOpenOptions.admitted`):
+   * it refuses once the session has ended since, however late the open gets its turn.
+   */
+  admission(sessionId: string): PageAdmission;
   /** A session ended: every page it owns closes, and every incognito context it held is discarded. */
   releaseSession(sessionId: string, guard?: BrowserPageGuard): Promise<void>;
   /**
@@ -399,6 +414,10 @@ export class BrowserSessionService implements BrowserSubsystem {
     private readonly quota?: BrowserPageQuota,
   ) {}
 
+  admission(sessionId: string): PageAdmission {
+    return this.fence.admit(sessionId);
+  }
+
   /** Whether this session has a page with this name or id in this identity's running browser. */
   owns(sessionId: string, key: string): boolean {
     return this.run !== undefined && this.page(this.run, sessionId, key) !== undefined;
@@ -442,7 +461,8 @@ export class BrowserSessionService implements BrowserSubsystem {
     options: BrowserActOptions = {},
     content?: BrowserActGuard,
   ): Promise<BrowserActionResult> {
-    await this.requireSession(sessionId);
+    const admitted = this.fence.admit(sessionId);
+    const session = await this.requireSession(sessionId);
     const { guard, pinned, openedBy, viewer } = options;
     // A screen that is not this caller's, or no longer attached, is refused before anything runs or moves.
     if (viewer !== undefined) this.requireScreen(this.run, sessionId, viewer);
@@ -465,6 +485,8 @@ export class BrowserSessionService implements BrowserSubsystem {
       return { status: await this.status(sessionId) };
     }
     if (action.action === 'start' || action.action === 'open' || action.action === 'new-page') {
+      this.assertLive(session);
+      admitted();
       const settled = this.fence.begin(sessionId);
       this.opening += 1;
       try {
@@ -473,6 +495,7 @@ export class BrowserSessionService implements BrowserSubsystem {
         if (action.action !== 'new-page' && viewed !== undefined) this.assertPinned(pinned, viewed);
         if (action.action === 'new-page' || viewed === undefined) {
           const opened = await this.openIn(run, sessionId, {
+            admitted,
             ...(action.action !== 'start' && action.url !== undefined ? { url: action.url } : {}),
             ...(action.action === 'new-page' && action.incognito === true ? { incognito: true } : {}),
           });
@@ -541,14 +564,16 @@ export class BrowserSessionService implements BrowserSubsystem {
   }
 
   async openPage(sessionId: string, name: string, options: BrowserOpenOptions = {}): Promise<BrowserPageSummary> {
-    await this.requireSession(sessionId);
+    const admitted = options.admitted ?? this.fence.admit(sessionId);
+    this.assertLive(await this.requireSession(sessionId));
+    admitted();
     const settled = this.fence.begin(sessionId);
     this.opening += 1;
     try {
       const run = await this.ensure();
       if (this.page(run, sessionId, name) !== undefined)
         throw new BrowserSessionError('conflict', `this session already has a browser page named ${name}`);
-      const opened = await this.openIn(run, sessionId, options);
+      const opened = await this.openIn(run, sessionId, { ...options, admitted });
       run.names.set(opened.actedPageId, name);
       if (options.openedBy !== undefined) run.openers.set(opened.actedPageId, options.openedBy);
       return this.named(run, opened.actedPageId);
@@ -747,12 +772,23 @@ export class BrowserSessionService implements BrowserSubsystem {
   async releaseSession(sessionId: string, guard?: BrowserPageGuard): Promise<void> {
     const run = this.run;
     if (run === undefined) return;
-    for (const page of this.owned(run, sessionId))
-      await this.exclusive(page.id, async () => {
-        // A refusal is the caller's to hear; only a close that failed is let go, as a session's end always did.
-        await guard?.(page.id, this.guardPage(run, page.id));
-        await this.closeIn(run, sessionId, page.id).catch(() => undefined);
-      });
+    const asked = new Set<string>();
+    // An act that was running in a page while it waited to close can open a popup: the browser is asked again, after
+    // each pass, until it lists no page of this session that has not been closed once.
+    for (let round = 0; round < RELEASE_ROUNDS && !run.closed; round += 1) {
+      // A list that cannot be read leaves what is already known.
+      await this.refresh(run).catch(() => undefined);
+      const pages = this.owned(run, sessionId).filter(page => !asked.has(page.id));
+      if (pages.length === 0) break;
+      for (const page of pages) {
+        asked.add(page.id);
+        await this.exclusive(page.id, async () => {
+          // A refusal is the caller's to hear; only a close that failed is let go, as a session's end always did.
+          await guard?.(page.id, this.guardPage(run, page.id));
+          await this.closeIn(run, sessionId, page.id).catch(() => undefined);
+        });
+      }
+    }
     run.viewed.delete(sessionId);
   }
 
@@ -906,8 +942,10 @@ export class BrowserSessionService implements BrowserSubsystem {
     options: BrowserOpenOptions,
   ): Promise<BrowserPageActionSnapshot> {
     return await this.exclusive('', async () => {
-      // A session whose end is being applied opens nothing more, whatever launched the browser for it.
+      // A session whose end has begun opens nothing more, whatever launched the browser for it: neither one still
+      // being applied nor one that came and went while this request waited its turn.
       this.fence.assertOpen(sessionId);
+      options.admitted?.();
       // Read the pages fresh: a popup a click opened since the last act counts toward both caps.
       await this.refresh(run);
       if ((this.quota?.session(sessionId) ?? this.owned(run, sessionId).length) >= BROWSER_MAX_PAGES)
@@ -1456,13 +1494,19 @@ export class BrowserSessionService implements BrowserSubsystem {
     });
   }
 
-  private async requireSession(sessionId: string): Promise<void> {
+  /** A stopped ferret opens no page: nothing would ever close it. */
+  private assertLive(session: { readonly ended?: boolean }): void {
+    if (session.ended === true) throw new BrowserSessionError('not_running', 'this session has ended');
+  }
+
+  private async requireSession(sessionId: string): Promise<{ readonly ended?: boolean }> {
     const session = await this.sessions.get(sessionId);
     if (session === undefined) throw new BrowserSessionError('not_found', 'the session does not exist');
     const name = session.name;
     if (typeof name === 'string' && name !== '') this.sessionNames.set(sessionId, name);
     if (session.secureBrowser === true) this.secure.add(sessionId);
     else this.secure.delete(sessionId);
+    return session;
   }
 
   /** Work on one page runs in order; work on different pages runs side by side. `''` is the browser. */

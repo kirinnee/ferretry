@@ -534,6 +534,98 @@ describe('the machine agent browser — one Chrome, pages by session', () => {
     should((await service.openPage('s1', 'again')).name).equal('again');
   });
 
+  it('should refuse a request admitted before its session ended, however late it gets its turn', async () => {
+    const { service } = harness();
+    await service.openPage('s2', 'docs');
+    const admitted = service.admission('s1');
+    // The whole end comes and goes while the request is still waiting for its approval.
+    await service.endSession('s1');
+
+    should(await failure(service.openPage('s1', 'late', { admitted }))).match({ code: 'not_running' });
+    should((await service.status('s1')).pages).deepEqual([]);
+    // A request that arrives afterwards is the session's own, brought back.
+    should((await service.openPage('s1', 'again', { admitted: service.admission('s1') })).name).equal('again');
+  });
+
+  it('should open nothing for a session that says it has ended, and go on reading it', async () => {
+    const tabs = new Tabs();
+    let ended = false;
+    const service = new BrowserSessionService(
+      { get: async () => (ended ? { ended: true } : {}) },
+      { launch: async () => tabs.automation },
+      () => Date.parse('2026-10-16T10:00:00.000Z'),
+    );
+    await service.openPage('s2', 'docs');
+    ended = true;
+
+    should(await failure(service.openPage('s1', 'app'))).match({ code: 'not_running' });
+    should(await failure(service.act('s1', { action: 'new-page' }))).match({ code: 'not_running' });
+    should((await service.status('s1')).pages).deepEqual([]);
+    ended = false;
+    should((await service.openPage('s1', 'app')).name).equal('app');
+  });
+
+  it('should make overlapping ends one end, fenced until it is over', async () => {
+    const { tabs, service } = harness();
+    await service.openPage('s2', 'docs');
+    await service.openPage('s1', 'app');
+    const originalClose = tabs.automation.closePage;
+    let reply!: () => void;
+    const gate = new Promise<void>(resolve => {
+      reply = resolve;
+    });
+    let closes = 0;
+    Object.assign(tabs.automation, {
+      closePage: async (id: string) => {
+        closes += 1;
+        await gate;
+        return await originalClose(id);
+      },
+    });
+
+    let over = 0;
+    const first = service.endSession('s1').then(() => {
+      over += 1;
+    });
+    const second = service.endSession('s1').then(() => {
+      over += 1;
+    });
+    await Bun.sleep(20);
+    // Neither is over, and nothing opens: the second end did not clear the first's fence, nor finish ahead of it.
+    should(over).equal(0);
+    should(await failure(service.openPage('s1', 'late'))).match({ code: 'not_running' });
+    reply();
+    await Promise.all([first, second]);
+
+    should(closes).equal(1);
+    should((await service.status('s1')).pages).deepEqual([]);
+  });
+
+  it('should close a popup that appears while the session’s pages are closing', async () => {
+    const { tabs, service } = harness();
+    await service.openPage('s2', 'docs');
+    const app = await service.openPage('s1', 'app');
+    const originalClose = tabs.automation.closePage;
+    let popup: string | undefined;
+    Object.assign(tabs.automation, {
+      // What an act still running in the opener does: a popup the first snapshot of the release never listed.
+      closePage: async (id: string) => {
+        if (popup === undefined && id === app.id) {
+          popup = 'popup';
+          tabs.pages.push({ id: popup, url: 'https://pop.test/', title: '', openerId: app.id });
+        }
+        return await originalClose(id);
+      },
+    });
+
+    await service.endSession('s1');
+
+    should(popup).not.be.undefined();
+    should((await service.status('s1')).pages).deepEqual([]);
+    should((await tabs.automation.location()).pages.map(page => page.id)).not.containEql(popup);
+    should((await service.status('s2')).pages.map(page => page.name)).deepEqual(['docs']);
+  });
+
   it('should close the page of an open that was still launching Chrome when its session ended', async () => {
     const tabs = new Tabs();
     let release!: () => void;

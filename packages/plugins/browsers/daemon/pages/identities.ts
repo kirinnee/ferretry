@@ -13,7 +13,7 @@ import type { PageScript } from '../../contract/wire/page-script.ts';
 import type { SurfaceOpener } from '../../contract/wire/surface.ts';
 import type { BrowserInputFieldsPort } from '../target/lib/contracts.ts';
 import type { BrowserCopyPort } from './copy-contracts.ts';
-import { OpenFence } from './open-fence.ts';
+import { OpenFence, type PageAdmission } from './open-fence.ts';
 import { isBrowserPageId } from './page-id.ts';
 import type { ViewerAttachment, ViewerRef, ViewerTerminalSignal } from '../stream/viewer-contracts.ts';
 import {
@@ -74,6 +74,10 @@ export class IdentityBrowsers implements BrowserSubsystem {
   };
 
   constructor(private readonly options: IdentityBrowsersOptions) {}
+
+  admission(sessionId: string): PageAdmission {
+    return this.fence.admit(sessionId);
+  }
 
   /** A profile is machine-local and shared across ferrets; only the named ferret's own page resolves. */
   async profileOf(sessionId: string, key: string): Promise<string | undefined> {
@@ -177,12 +181,15 @@ export class IdentityBrowsers implements BrowserSubsystem {
   }
 
   async openPage(sessionId: string, name: string, options: BrowserOpenOptions = {}): Promise<BrowserPageSummary> {
+    const admitted = options.admitted ?? this.fence.admit(sessionId);
+    // A request from before the session's end is refused here, before a Chrome is launched for it.
+    admitted();
     const settled = this.fence.begin(sessionId);
     try {
       return await this.withName(sessionId, name, async () => {
         const identity = this.current(this.named(options.identity) ?? this.homeOf(sessionId));
         return await this.admit(identity, async () => {
-          const opened = await this.serviceOf(identity).openPage(sessionId, name, options);
+          const opened = await this.serviceOf(identity).openPage(sessionId, name, { ...options, admitted });
           this.last.set(sessionId, identity);
           return opened;
         });
