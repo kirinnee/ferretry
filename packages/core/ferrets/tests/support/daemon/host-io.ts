@@ -1,4 +1,4 @@
-import { lstat, mkdir, readFile, realpath, stat, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, readFile, realpath, stat, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { rootsPortFor } from '../../../../kernel/host/roots.ts';
 import { nodeFs } from '../../../../kernel/host/adapters/node-fs.ts';
@@ -175,13 +175,39 @@ export class NodeWorktreeFileSystem implements WorktreeFileSystem {
     quarantine: string,
     expected: string,
     beforeRename?: () => Promise<void>,
+    requireExclusive?: true,
   ): Promise<void> {
     const root = await this.#removalRoot(target);
     const from = root.resolve(target);
     const to = root.resolve(quarantine);
     if (!from.ok || !to.ok) throw new Error('fixture outside root');
     const [device, inode] = expected.split(':').map(BigInt);
-    await root.quarantineRename!(from.value, to.value, { device: device!, inode: inode! }, beforeRename);
+    await root.quarantineRename!(
+      from.value,
+      to.value,
+      { device: device!, inode: inode! },
+      beforeRename,
+      requireExclusive,
+    );
+  }
+
+  async restoreQuarantine(
+    quarantine: string,
+    target: string,
+    expected: string,
+    beforeRename?: () => Promise<void>,
+  ): Promise<void> {
+    const root = await this.#removalRoot(quarantine);
+    const from = root.resolve(quarantine);
+    const to = root.resolve(target);
+    if (!from.ok || !to.ok) throw new Error('fixture outside root');
+    const [device, inode] = expected.split(':').map(BigInt);
+    await root.quarantineRestore!(from.value, to.value, { device: device!, inode: inode! }, beforeRename);
+  }
+
+  async removeFile(target: string, beforeDelete?: () => Promise<void>): Promise<void> {
+    await beforeDelete?.();
+    await unlink(target);
   }
 
   async removeTree(

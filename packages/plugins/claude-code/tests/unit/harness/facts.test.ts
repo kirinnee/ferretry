@@ -13,7 +13,6 @@ describe('Claude Code’s facts', () => {
       mcp: { format: 'json', file: 'mcp.json' },
       transcriptFormat: 'claude',
       catalogHalf: 'claude',
-      apiHost: 'api.anthropic.com',
       historyPool: 'claude',
     });
   });

@@ -1,10 +1,10 @@
-import { SKILLS_FOLDER, type HarnessFactsWithApiHost } from '@ferretry/core-ferrets/contract';
+import { SKILLS_FOLDER, type HarnessFacts } from '@ferretry/core-ferrets/contract';
 
 /**
  * What Claude Code says about itself as data (`Harness.facts`, `FerretsApi.harnessFacts`). This plugin's own home writer
  * (`HOME_FILES`) reads the instruction and MCP file names from here, so there is one owner and no drift.
  */
-export const CLAUDE_CODE_FACTS: HarnessFactsWithApiHost = {
+export const CLAUDE_CODE_FACTS: HarnessFacts = {
   displayName: 'Claude Code',
   instructionFile: 'CLAUDE.md',
   skillsDir: SKILLS_FOLDER,
@@ -12,5 +12,4 @@ export const CLAUDE_CODE_FACTS: HarnessFactsWithApiHost = {
   transcriptFormat: 'claude',
   catalogHalf: 'claude',
   historyPool: 'claude',
-  apiHost: 'api.anthropic.com',
 };
