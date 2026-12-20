@@ -240,7 +240,8 @@ describe('a secret limited to programs, through the composed Vault', () => {
       {
         bind: {
           asked: [],
-          bindProgram: async () => {
+          bindProgram: async (path: string) => {
+            if (/^\/(usr|run|opt)\/.*\/(security|gjs)$/u.test(path)) return undefined;
             throw new Error('disk unreadable');
           },
         },

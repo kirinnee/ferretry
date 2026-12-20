@@ -43,7 +43,7 @@ describe.skipIf(process.platform !== 'linux')('key placement through the whole C
       expect(listed.code, listed.err).toBe(0);
       expect(listed.out).toContain('KEY_BIRTH_PROBE');
       expect(listed.out).not.toContain(VALUE);
-      const doctor = await daemon.fy('owner', ['doctor', '--json']);
+      const doctor = await daemon.fy('owner', ['doctor']);
       expect(doctor.out).toContain('key: file beside the store');
       await unlink(key);
       const refused = await set(daemon);
