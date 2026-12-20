@@ -32,7 +32,7 @@ async function world(ids = ['a']) {
   let memory: ReviveState = EMPTY_REVIVE_STATE;
   const ports: WardenRevivePorts = {
     recovery: new StateBootRecovery(state, fake.clock),
-    current: async id => current.get(id),
+    current: async id => current.get(id) ?? 'gone',
     events: {
       read: async () => [{ type: 'session.exited', time: at(-60_000), data: { status: 'failed', pane: 'gone' } }],
       emit: async () => {},
@@ -80,8 +80,8 @@ async function world(ids = ['a']) {
   };
   for (const id of ids) await seed(id);
   const mount = () => new WardenReviveService(ports);
-  const run = async (service = mount(), fleet = [...current.values()], nowMs = NOW) =>
-    await service.run({ fleet, config, revive: memory, nowMs }, async next => {
+  const run = async (service = mount(), fleet = [...current.values()], nowMs = NOW, policy = config) =>
+    await service.run({ fleet, config: policy, revive: memory, nowMs }, async next => {
       memory = next;
     });
   const remount = (port: StatePort = state) => {
@@ -125,7 +125,9 @@ test('a handoff arriving after the fleet snapshot is judged from Ferrets, includ
       }
       return true;
     };
-    await w.run(w.mount(), fleet);
+    const service = w.mount();
+    await w.run(service, fleet);
+    await w.run(service, fleet);
     expect(w.starts).toEqual(['a']);
     expect(await w.rows()).toEqual([]);
   }
@@ -279,7 +281,12 @@ test('old decisions cannot start or erase a newer handoff', async () => {
   (w.ports as { spendHeld: WardenRevivePorts['spendHeld'] }).spendHeld = async () => {
     if (!once) {
       once = true;
-      await w.seed('a');
+      await (w.ports.recovery as StateBootRecovery).take(
+        { ask: 'runtime', ferret: ferretId('a'), harness: 'claude-code', runtime: 'work' },
+        true,
+        at(),
+        'boot-3',
+      );
     }
     return undefined;
   };
@@ -342,7 +349,8 @@ test('telling remains durable until a teller can record it; a missing fixed word
   expect(w.sends.size).toBe(1);
   // A malformed telling state cannot erase the obligation while returning a successful sweep.
   const invalid: BootRecoveryRow = { ...row, phase: 'telling' };
-  await expect(new BootRevive(w.ports).subjects([invalid], NOW)).rejects.toThrow('has no word');
+  expect(await new BootRevive(w.ports).settle([invalid], NOW)).toEqual([]);
+  expect(await w.rows()).toEqual([]);
 });
 
 test('a stop cancels even a pending terminal word, uncertain attempt or expiry without a word', async () => {
@@ -447,4 +455,243 @@ test('a later failed launch cause cannot erase a starting uncertainty or an alre
     );
     expect(await w.rows()).toEqual([]);
   }
+});
+
+test('a never-settling ledger is bounded, says the fault once and ordinary revival runs in that sweep', async () => {
+  const w = await world([]);
+  w.current.set('ordinary', view('ordinary'));
+  Object.assign(w.ports, {
+    boot: {
+      bootId: async () => 'boot-2',
+      causes: async () => ({ kind: 'read', causes: [{ act: 'start', bootId: 'boot-2' }] }),
+    },
+  });
+  const service = w.remount({ ...w.state, read: async () => await new Promise<never>(() => {}) } as StatePort);
+  const first = w.run(service);
+  await w.clock.advance(2000);
+  await first;
+  const second = w.run(service);
+  await w.clock.advance(2000);
+  await second;
+  expect(w.starts).toEqual(['ordinary']);
+  expect(w.notices).toEqual(['ledger']);
+});
+
+for (const unavailable of ['unknown', 'throw', 'events-empty', 'events-throw'] as const)
+  test(`a ${unavailable} ferret keeps its row and does not starve a healthy neighbour`, async () => {
+    const w = await world(['a', 'b']);
+    const originalCurrent = w.ports.current!;
+    const originalEvents = w.ports.events.read;
+    Object.assign(w.ports, {
+      current: async (id: string) => {
+        if (id === 'a' && unavailable === 'unknown') return undefined;
+        if (id === 'a' && unavailable === 'throw') throw new Error('roster loading');
+        return await originalCurrent(id);
+      },
+    });
+    Object.assign(w.ports.events, {
+      read: async (id: string) => {
+        if (id === 'a' && unavailable === 'events-empty') return [];
+        if (id === 'a' && unavailable === 'events-throw') throw new Error('events unreadable');
+        return await originalEvents(id);
+      },
+    });
+    const before = (await w.rows())[0];
+    await w.run();
+    expect(w.starts).toEqual(['b']);
+    expect(await w.rows()).toEqual([before!]);
+    expect(w.sends.size).toBe(1); // b's successful revival only
+    Object.assign(w.ports, { current: originalCurrent });
+    Object.assign(w.ports.events, { read: originalEvents });
+    await w.run();
+    expect(w.starts).toEqual(['b', 'a']);
+    expect(await w.rows()).toEqual([]);
+  });
+
+for (const policy of ['switch-off', 'revive-off', 'resume-not-allowed'] as const)
+  for (const phase of ['starting', 'telling'] as const)
+    test(`${phase} is reconciled before ${policy}, including a repeated core ask`, async () => {
+      const w = await world();
+      const row = (await w.rows())[0]!;
+      await w.ports.recovery!.change(row, phase, { key: 'refused', reason: 'fixed outcome' });
+      await w.seed('a');
+      expect((await w.rows())[0]?.phase).toBe(phase);
+      if (policy === 'switch-off') Object.assign(w.ports, { autoResume: async () => false });
+      const policyConfig = {
+        ...config,
+        revive: { ...config.revive, enabled: policy !== 'revive-off' },
+        mayActAlone: { ...config.mayActAlone, resume: policy !== 'resume-not-allowed' },
+      };
+      await w.run(w.mount(), [view('a')], NOW, policyConfig);
+      await w.run(w.mount(), [view('a')], NOW, policyConfig);
+      expect(w.starts).toEqual([]);
+      expect(w.sends.size).toBe(1);
+      expect(JSON.stringify([...w.sends.values()])).toContain(
+        phase === 'telling' ? 'fixed outcome' : 'cannot tell whether it did',
+      );
+      expect(await w.rows()).toEqual([]);
+    });
+
+for (const unknown of [false, true])
+  for (const allowed of ['revive-off', 'resume-not-allowed'] as const)
+    test(`owed rows expire with one word under ${allowed}, unknown=${unknown}`, async () => {
+      const w = await world();
+      if (unknown) Object.assign(w.ports, { current: async () => undefined });
+      const before = await w.rows();
+      const policyConfig = {
+        ...config,
+        revive: { ...config.revive, enabled: allowed !== 'revive-off' },
+        mayActAlone: { ...config.mayActAlone, resume: allowed !== 'resume-not-allowed' },
+      };
+      await w.run(w.mount(), [view('a')], NOW, policyConfig);
+      expect(await w.rows()).toEqual(before);
+      expect(w.sends.size).toBe(0);
+      const service = w.mount();
+      await w.run(service, [view('a')], NOW + 86_400_000, policyConfig);
+      await w.run(service, [view('a')], NOW + 86_400_001, policyConfig);
+      expect(w.starts).toEqual([]);
+      expect(w.sends.size).toBe(1);
+      expect(JSON.stringify([...w.sends.values()])).toContain(
+        unknown ? 'could not be read for 24 hours' : 'waited 24 hours',
+      );
+      expect(await w.rows()).toEqual([]);
+    });
+
+test('a stop in the cause record settles an owed row even when revive is disabled', async () => {
+  const w = await world();
+  Object.assign(w.ports, {
+    boot: {
+      bootId: async () => 'boot-2',
+      causes: async () => ({ kind: 'read', causes: [{ act: 'stop', bootId: 'boot-2' }] }),
+    },
+  });
+  await w.run(w.mount(), [view('a')], NOW, { ...config, revive: { ...config.revive, enabled: false } });
+  expect(await w.rows()).toEqual([]);
+  expect(w.starts).toEqual([]);
+  expect(w.sends.size).toBe(0);
+});
+
+for (const changed of ['current', 'empty-events', 'throwing-events'] as const)
+  test(`a final ${changed} read failure holds the original row for another sweep`, async () => {
+    const w = await world();
+    const before = await w.rows();
+    Object.assign(w.ports, {
+      focusCard: async () => {
+        if (changed === 'current') Object.assign(w.ports, { current: async () => undefined });
+        else
+          Object.assign(w.ports.events, {
+            read: async () => {
+              if (changed === 'throwing-events') throw new Error('end unavailable');
+              return [];
+            },
+          });
+        return undefined;
+      },
+    });
+    await w.run();
+    expect(w.starts).toEqual([]);
+    expect(w.sends.size).toBe(0);
+    expect(await w.rows()).toEqual(before);
+  });
+
+test('an unknown expired telling row delivers its original durable word', async () => {
+  const w = await world();
+  await w.ports.recovery!.change((await w.rows())[0]!, 'telling', {
+    key: 'refused',
+    reason: 'fixed before the read failed',
+  });
+  Object.assign(w.ports, { current: async () => undefined });
+  await w.run(w.mount(), [], NOW + 86_400_000);
+  expect(w.sends.size).toBe(1);
+  expect(JSON.stringify([...w.sends.values()])).toContain('fixed before the read failed');
+  expect(await w.rows()).toEqual([]);
+});
+
+test('switch off cannot erase an owed row that settlement just made telling while its teller is unavailable', async () => {
+  const w = await world();
+  Object.assign(w.ports, { autoResume: async () => false, lead: async () => 'unsent' });
+  await w.run(w.mount(), [view('a')], NOW + 86_400_000);
+  expect((await w.rows())[0]).toMatchObject({ phase: 'telling', word: { key: 'expired' } });
+  expect(w.starts).toEqual([]);
+});
+
+test('settlement persists one death mark before removal; a crash there leaves the row, and a new death stays eligible', async () => {
+  const w = await world();
+  const ledger = w.ports.recovery!;
+  const close = ledger.close.bind(ledger);
+  let crashed = false;
+  ledger.close = async row => {
+    if (!crashed) {
+      crashed = true;
+      expect(w.memory().refused[`a@${at(-60_000)}`]).toBe(at());
+      throw new Error('daemon lost between marking and removal');
+    }
+    await close(row);
+  };
+  Object.assign(w.ports, {
+    boot: {
+      bootId: async () => 'boot-2',
+      causes: async () => ({ kind: 'read', causes: [{ act: 'stop', bootId: 'boot-2' }] }),
+    },
+  });
+  await w.run();
+  expect(crashed).toBe(true);
+  expect(await w.rows()).toHaveLength(1);
+  await w.run(w.remount());
+  expect(await w.rows()).toEqual([]);
+  await w.run();
+  expect(w.starts).toEqual([]);
+  expect(w.sends.size).toBe(0);
+  w.current.set('a', { ...view('a'), state: { ...view('a').state, finishedAt: at(1000) } });
+  Object.assign(w.ports.events, {
+    read: async () => [{ type: 'session.exited', time: at(1000), data: { status: 'failed', pane: 'gone' } }],
+  });
+  Object.assign(w.ports, {
+    boot: {
+      bootId: async () => 'boot-2',
+      causes: async () => ({ kind: 'read', causes: [{ act: 'start', bootId: 'boot-2' }] }),
+    },
+  });
+  await w.run(w.mount(), [...w.current.values()], NOW + 61_000);
+  expect(w.starts).toEqual(['a']);
+});
+
+test('failed mark persistence keeps an expired row durable instead of treating the failure as an unknown read', async () => {
+  const w = await world();
+  await w.mount().run(
+    {
+      fleet: [view('a')],
+      config: { ...config, revive: { ...config.revive, enabled: false } },
+      revive: EMPTY_REVIVE_STATE,
+      nowMs: NOW + 86_400_000,
+    },
+    async () => {
+      throw new Error('mark could not be saved');
+    },
+  );
+  expect((await w.rows())[0]).toMatchObject({ phase: 'telling', word: { key: 'expired' } });
+  await w.run(w.remount(), [view('a')], NOW + 86_400_001);
+  expect(await w.rows()).toEqual([]);
+  expect(w.starts).toEqual([]);
+  expect(w.sends.size).toBe(1);
+});
+
+test('settling an older handoff never marks a newer death as already judged', async () => {
+  const w = await world();
+  w.current.set('a', { ...view('a'), state: { ...view('a').state, finishedAt: at(1000) } });
+  Object.assign(w.ports.events, {
+    read: async () => [{ type: 'session.exited', time: at(1000), data: { status: 'failed', pane: 'gone' } }],
+  });
+  Object.assign(w.ports, {
+    boot: {
+      bootId: async () => 'boot-2',
+      causes: async () => ({ kind: 'read', causes: [{ act: 'start', bootId: 'boot-2' }] }),
+    },
+  });
+  await w.run(w.mount(), [...w.current.values()], NOW + 61_000);
+  expect(await w.rows()).toEqual([]);
+  expect(w.memory().refused[`a@${at(1000)}`]).toBeUndefined();
+  expect(w.starts).toEqual([]);
+  await w.run(w.mount(), [...w.current.values()], NOW + 61_000);
+  expect(w.starts).toEqual(['a']);
 });

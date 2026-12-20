@@ -124,7 +124,7 @@ export interface WardenRevivePorts {
    */
   readonly recovery?: BootRecovery;
   /** Fresh authoritative Ferrets read, independent of the sweep snapshot. */
-  current?(ferret: string): Promise<WardenSessionView | undefined>;
+  current?(ferret: string): Promise<WardenSessionView | 'gone' | undefined>;
   recoveryFault?(): Promise<void>;
   /** Machine load, read before every wave and launch. */
   startsHeld?(): boolean;
@@ -212,8 +212,7 @@ export class WardenReviveService {
   async run(input: WardenReviveInput, persist: WardenRevivePersist): Promise<WardenReviveResult> {
     const { config, nowMs } = input;
     const at = isoFromMs(nowMs);
-    const owed = await this.bootRecovery.rows();
-    const none: WardenReviveResult = {
+    let none: WardenReviveResult = {
       revive: input.revive ?? EMPTY_REVIVE_STATE,
       actions: [],
       revived: new Set(),
@@ -221,14 +220,25 @@ export class WardenReviveService {
     // A revive IS a resume of a dead agent: an owner who has not let the Warden resume alone has not let it
     // revive alone either, whatever `revive.enabled` says.
     if (!config.enabled) return none;
+    const owed = await this.bootRecovery.rows();
+    const bootSubjects = await this.bootRecovery.settle(owed, nowMs, async (id, diedAt) => {
+      const key = `${id}@${diedAt}`;
+      if (none.revive.refused[key] !== undefined) return;
+      const revive = { ...none.revive, refused: { ...none.revive.refused, [key]: at } };
+      await persist(revive, []);
+      none = { ...none, revive };
+    });
+    input = { ...input, revive: none.revive };
+    const pending = new Set(owed.map(row => row.ferret));
     // Not allowed to revive: nothing is started, but the lead still hears what died and why it was left.
-    if (!config.revive.enabled) return await this.reportLeft(input, none, { code: 'revive_off' });
-    if (!config.mayActAlone.resume) return await this.reportLeft(input, none, { code: 'resume_not_allowed' });
+    if (!config.revive.enabled) return await this.reportLeft(input, none, { code: 'revive_off' }, pending);
+    if (!config.mayActAlone.resume) return await this.reportLeft(input, none, { code: 'resume_not_allowed' }, pending);
     // The machine's own switch for unattended resumes, fail closed: off or unreadable revives nothing. An operator's own
     // resume never comes through here.
     const switched = await this.ports.autoResume().catch((): undefined => undefined);
     if (switched !== true) {
-      if (switched === false) for (const row of owed) await this.bootRecovery.close(row);
+      if (switched === false)
+        for (const row of await this.bootRecovery.rows()) if (row.phase === 'owed') await this.bootRecovery.close(row);
       // Switched off (not merely unreadable): remember it, so a death that happens while it is off is not brought back
       // by switching it on. Written once; the next sweeps find it already there.
       const before = input.revive ?? EMPTY_REVIVE_STATE;
@@ -237,7 +247,7 @@ export class WardenReviveService {
         // Auto-revive going quiet must leave a trace: otherwise the first sign is a ferret that was never brought back.
         this.ports.journal.record('fleet.warden_revive_switched_off', { since: at });
       }
-      return await this.reportLeft(input, none, { code: 'switched_off' });
+      return await this.reportLeft(input, none, { code: 'switched_off' }, pending);
     }
 
     let state = this.housekeeping(input.revive ?? EMPTY_REVIVE_STATE, input.fleet, nowMs);
@@ -247,7 +257,7 @@ export class WardenReviveService {
       const { offSince: _off, ...rest } = state;
       state = { ...rest, armedAt: at };
     }
-    const found = await this.candidates(input, state);
+    const found = await this.candidates(input, state, true, bootSubjects, pending);
     state = found.state;
     await this.tellEnded(found.ended);
     // Every death seen (handled or not) is remembered on its wave, so a wave whose members die across several sweeps still counts whole.
@@ -382,12 +392,13 @@ export class WardenReviveService {
     input: WardenReviveInput,
     none: WardenReviveResult,
     why: LeftWhy,
+    pending: ReadonlySet<string>,
   ): Promise<WardenReviveResult> {
     if (this.ports.lead === undefined) return none;
     // Every sweep would otherwise read the events of every recently failed ferret to tell what was already told.
     if (this.leftScanAt !== undefined && input.nowMs - this.leftScanAt < LEFT_SCAN_MS) return none;
     this.leftScanAt = input.nowMs;
-    const found = await this.candidates(input, input.revive ?? EMPTY_REVIVE_STATE, false);
+    const found = await this.candidates(input, input.revive ?? EMPTY_REVIVE_STATE, false, [], pending);
     await this.tellEnded(found.ended);
     for (const subject of found.subjects) await this.tellDied(subject, { status: 'left', why });
     return none;
@@ -433,6 +444,8 @@ export class WardenReviveService {
     input: WardenReviveInput,
     state: ReviveState,
     record = true,
+    bootSubjects: readonly ReviveSubject[] = [],
+    pending: ReadonlySet<string> = new Set(),
   ): Promise<{
     readonly subjects: readonly ReviveSubject[];
     readonly state: ReviveState;
@@ -442,9 +455,7 @@ export class WardenReviveService {
     // Read once per run, and only if a death needs it.
     const bootNow = (async () => await this.ports.boot?.bootId().catch((): undefined => undefined))();
     const at = isoFromMs(input.nowMs);
-    const owed = await this.bootRecovery.rows();
-    const pending = new Set(owed.map(row => row.ferret));
-    const subjects: ReviveSubject[] = record ? [...(await this.bootRecovery.subjects(owed, input.nowMs))] : [];
+    const subjects: ReviveSubject[] = [...bootSubjects];
     const ended: EndedDeath[] = [];
     let next = state;
     for (const view of input.fleet) {

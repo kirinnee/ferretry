@@ -356,3 +356,30 @@ test('a damaged boot ledger lists one quiet fault while an ordinary same-boot cr
   expect(notices.filter(row => JSON.stringify(row).includes('cannot read its boot recovery ledger'))).toHaveLength(1);
   expect(w.logged.filter(row => row.includes('fleet.warden_boot_recovery_unreadable'))).toHaveLength(1);
 });
+
+for (const roster of ['incomplete', 'missing', 'throwing', 'complete'] as const)
+  test(`undefined Ferrets read with ${roster} roster is reconciled only with positive absence`, async () => {
+    const w = world();
+    await w.seed;
+    const original = w.ferrets.get.bind(w.ferrets);
+    w.ferrets.get = async () => undefined;
+    Object.assign(w.ferrets, {
+      rosterComplete:
+        roster === 'missing'
+          ? undefined
+          : () => {
+              if (roster === 'throwing') throw new Error('roster unavailable');
+              return roster === 'complete';
+            },
+    });
+    const { WARDEN_BOOT_RECOVERY } = await import('../../contract/boot-recovery.ts');
+    const subsystem = w.mount();
+    await subsystem.run(false);
+    expect(w.ferrets.resumes).toEqual([]);
+    const read = await w.kernel.state.read(WARDEN_BOOT_RECOVERY);
+    expect(read.ok && read.value?.owed.length).toBe(roster === 'complete' ? 0 : 1);
+    w.ferrets.get = original;
+    Object.assign(w.ferrets, { rosterComplete: () => true });
+    await subsystem.run(false);
+    expect(w.ferrets.resumes).toHaveLength(roster === 'complete' ? 0 : 1);
+  });

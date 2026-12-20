@@ -24,9 +24,11 @@ test('only a durable runtime handoff refuses core; tokens survive mount and all 
   expect((await ledger.take(input, true, at, 'boot')).allow).toBe(false);
   const old = (await ledger.owed())[0]!;
   expect((await ledger.take(input, true, at, 'boot')).allow).toBe(false);
+  expect((await ledger.owed())[0]).toEqual(old);
+  expect((await ledger.take(input, true, at, 'next-boot')).allow).toBe(false);
   const restarted = new StateBootRecovery(state, clock);
   const row = (await restarted.owed())[0]!;
-  expect(row).toMatchObject({ ferret: 'lost', askedAt: at, bootId: 'boot', phase: 'owed' });
+  expect(row).toMatchObject({ ferret: 'lost', askedAt: at, bootId: 'next-boot', phase: 'owed' });
   expect(row.token).not.toBe(old.token);
   expect(await restarted.change(old, 'starting')).toBe(false);
   await restarted.close(old);
@@ -63,7 +65,7 @@ test('failed, damaged and thrown writes leave ownership with core; read/change/c
   expect((await throws.take(input, true, at, 'boot')).allow).toBe(true);
 });
 
-test('two-second deadline allows core, excludes ungranted rows, and erases a write that completes late by its token', async () => {
+test('two-second deadline allows core, excludes voided rows, and erases a write that completes late by its token', async () => {
   const state = wardenState();
   const clock = fixedClock(at);
   let release!: () => void;
@@ -85,12 +87,12 @@ test('two-second deadline allows core, excludes ungranted rows, and erases a wri
   const ledger = new StateBootRecovery(slow, clock);
   const taking = ledger.take(input, true, at, 'boot');
   await written;
-  expect(await ledger.owed()).toEqual([]);
   await clock.advance(2000);
+  expect(await ledger.owed()).toEqual([]);
   expect(await taking).toEqual({ allow: true });
   // A newer handoff must survive the late cleanup of the void token.
   const newer = new StateBootRecovery(state, clock);
-  expect((await newer.take(input, true, at, 'boot')).allow).toBe(false);
+  expect((await newer.take(input, true, at, 'next-boot')).allow).toBe(false);
   release();
   await tick();
   // Cleanup itself uses the slow port; release that completion too.
@@ -169,4 +171,67 @@ test('a telling row without a fixed word is damaged state and cannot transfer bo
   const ledger = new StateBootRecovery(state, fixedClock(at));
   await expect(ledger.owed()).rejects.toThrow('could not be read');
   expect((await ledger.take(input, true, at, 'boot')).allow).toBe(true);
+});
+
+test('a failed first read is retried without freezing the rows on disk', async () => {
+  const state = wardenState();
+  const clock = fixedClock(at);
+  const row = { ferret: 'lost', askedAt: at, bootId: 'boot', token: 'prior', phase: 'owed' as const };
+  await state.write(WARDEN_BOOT_RECOVERY, { format: 1, owed: [row] });
+  let fail = true;
+  const ledger = new StateBootRecovery(
+    {
+      ...state,
+      read: async (...args: Parameters<StatePort['read']>) => {
+        if (fail) {
+          fail = false;
+          throw new Error('temporarily unreadable');
+        }
+        return await state.read(...args);
+      },
+    } as StatePort,
+    clock,
+  );
+  await expect(ledger.owed()).rejects.toThrow('temporarily unreadable');
+  expect(await ledger.owed()).toEqual([row]);
+});
+
+for (const phase of ['starting', 'telling'] as const)
+  test(`a repeated core ask preserves the same boot's ${phase} row exactly`, async () => {
+    const state = wardenState();
+    const ledger = new StateBootRecovery(state, fixedClock(at));
+    await ledger.take(input, true, at, 'boot');
+    const owed = (await ledger.owed())[0]!;
+    await ledger.change(owed, phase, { key: 'refused', reason: 'fixed word' });
+    const before = state.folder.raw(WARDEN_BOOT_RECOVERY);
+    expect(await ledger.take(input, true, '2026-12-20T02:00:00.000Z', 'boot')).toMatchObject({ allow: false });
+    expect(state.folder.raw(WARDEN_BOOT_RECOVERY)).toBe(before);
+    expect((await ledger.owed())[0]?.token).toBe(owed.token);
+  });
+
+import { state as hostState } from '@ferretry/kernel/host';
+test('the real state port reports narrower damage once, refuses overwrite and returns repaired obligations', async () => {
+  const clock = fixedClock(at);
+  const fs = hostState.createMemoryHostFs();
+  const path = '/home/fy/state/warden/boot-recovery.json';
+  const reports: unknown[] = [];
+  const state = hostState.createStatePort({
+    home: '/home/fy',
+    pluginId: 'warden',
+    files: [WARDEN_BOOT_RECOVERY],
+    fs,
+    report: e => reports.push(e),
+  });
+  const row = { ferret: 'lost', askedAt: at, bootId: 'boot', token: 'prior', phase: 'owed' as const };
+  fs.seed(path, '{broken');
+  const ledger = new StateBootRecovery(state, clock);
+  expect(await ledger.owed()).toEqual([]);
+  expect(await ledger.owed()).toEqual([]);
+  expect((await ledger.take(input, true, at, 'boot')).allow).toBe(true);
+  expect(await fs.readText(path)).toBe('{broken');
+  expect(reports).toHaveLength(1);
+  fs.seed(path, JSON.stringify({ format: 1, owed: [row] }));
+  expect(await ledger.owed()).toEqual([row]);
+  expect((await ledger.take(input, true, at, 'next-boot')).allow).toBe(false);
+  expect((await ledger.owed())[0]?.bootId).toBe('next-boot');
 });

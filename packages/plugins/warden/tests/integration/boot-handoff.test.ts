@@ -2,6 +2,7 @@ import type { HostFactsPort, StatePort } from '@ferretry/kernel/contract';
 import { expect, test } from 'bun:test';
 import {
   type FerretId,
+  AutoResumeFile,
   AutoResumeDecide,
   FerretHistoryFiles,
   FerretsPort,
@@ -20,6 +21,7 @@ import {
 } from '../../../../core/ferrets/tests/unit/daemon/ferrets/route-fixture.ts';
 import { AUTO_RESUME_JOB } from '../../../../core/ferrets/daemon/modules/auto-resume.ts';
 import manifest from '../../manifest.ts';
+import { WARDEN_BOOT_RECOVERY } from '../../contract/boot-recovery.ts';
 import { createWardenSubsystem, type WardenSubsystem } from '../../daemon/subsystem.ts';
 import { fakeKernel, wardenConfig } from '../support/kernel.ts';
 import { wardenAsks } from '../support/asks.ts';
@@ -38,12 +40,23 @@ async function runPass(h: TestHost) {
   await pass;
 }
 
-for (const mode of ['enabled', 'off', 'not-allowed', 'failed-write', 'never-settling', 'late-write'] as const)
+for (const mode of [
+  'enabled',
+  'off',
+  'not-allowed',
+  'failed-write',
+  'never-settling',
+  'late-write',
+  'retry-starting',
+  'retry-telling',
+] as const)
   test(`real core boot pass has exactly one owner: ${mode}`, async () => {
-    const byWarden = mode === 'enabled';
+    const retryPhase = mode === 'retry-starting' ? 'starting' : mode === 'retry-telling' ? 'telling' : undefined;
+    const byWarden = mode === 'enabled' || retryPhase !== undefined;
     let releaseLate: (() => void) | undefined;
     let subsystem: WardenSubsystem | undefined;
     const conversation = fakeConversation();
+    let asks = wardenAsks().asks;
     let machineBoot = 'boot-1';
     const hostFacts = {
       platform: 'linux',
@@ -111,11 +124,12 @@ for (const mode of ['enabled', 'off', 'not-allowed', 'failed-write', 'never-sett
               return await ctx.kernel.state.update(...args);
             },
           } as StatePort;
+          asks = wardenAsks().asks;
           const mounted = createWardenSubsystem({
             kernel: { ...fake.kernel, state, clock: ctx.kernel.clock },
             ferrets: ctx.needs.ferrets,
             conversation,
-            asks: wardenAsks().asks,
+            asks,
             usage: () => undefined,
             board: () => undefined,
             accounts: () => ({ ownerHold: () => false }),
@@ -169,6 +183,40 @@ for (const mode of ['enabled', 'off', 'not-allowed', 'failed-write', 'never-sett
       expect(await h.provided(FerretsPort, 'warden').bootId?.()).toBe('boot-2');
       await runPass(h);
       expect(runner.starts).toBe(launches + (byWarden ? 0 : 1));
+      if (retryPhase !== undefined) {
+        const prior = JSON.parse(h.state('warden').raw(WARDEN_BOOT_RECOVERY)!);
+        const row = prior.owed[0];
+        h.state('warden').plant(
+          WARDEN_BOOT_RECOVERY,
+          JSON.stringify({
+            format: 1,
+            owed: [
+              {
+                ...row,
+                phase: retryPhase,
+                ...(retryPhase === 'telling' ? { word: { key: 'refusal', reason: 'fixed terminal word' } } : {}),
+              },
+            ],
+          }),
+        );
+        const before = h.state('warden').raw(WARDEN_BOOT_RECOVERY);
+        h.state('ferrets').plant(
+          AutoResumeFile,
+          JSON.stringify({ format: 1, candidates: [{ id, status: 'running', at: row.askedAt }] }),
+        );
+        h = await h.restart();
+        await runPass(h);
+        expect(h.state('warden').raw(WARDEN_BOOT_RECOVERY)).toBe(before);
+        await h.clock.advance(20_000);
+        if (subsystem === undefined) throw new Error('Warden was not built');
+        await subsystem.run(false);
+        expect(runner.starts).toBe(launches);
+        expect(JSON.parse(h.state('warden').raw(WARDEN_BOOT_RECOVERY)!).owed).toEqual([]);
+        await Bun.sleep(20);
+        const words = JSON.stringify((await asks.find({ state: ['open'] })).rows);
+        expect(words).toContain(retryPhase === 'telling' ? 'fixed terminal word' : 'cannot tell whether it did');
+        return;
+      }
       await h.clock.advance(20_000);
       if (subsystem === undefined) throw new Error('Warden was not built');
       await subsystem.run(false);
