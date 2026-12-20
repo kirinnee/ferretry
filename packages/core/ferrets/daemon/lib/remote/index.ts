@@ -4,3 +4,4 @@ export { chainMarks, linkMark } from './link-mark.ts';
 export { unbuiltNeighbours } from './neighbours.ts';
 export { createRemoteFerrets, kindOfHost, type RemoteFerrets, type RemoteOutcome } from './remote.ts';
 export { REMOTE_START_REFUSAL, restartOnMachine, stopOnMachine } from './machine-acts.ts';
+export { settleUnknownHosts } from './known-hosts.ts';

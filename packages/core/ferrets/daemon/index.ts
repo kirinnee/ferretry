@@ -1248,6 +1248,10 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
         generation: () => tokens.generation(),
       },
     },
+    subscribers: {
+      // A revoked host's ferrets cannot be reached again: its held sends are refused, its chip goes (remote-machines feature).
+      'gate.host-revoked': async ({ host }) => await late.hostRevoked?.(host),
+    },
     sockets: served.sockets as NonNullable<DaemonHalf<typeof manifest>['sockets']>,
     routes: served.routes as NonNullable<DaemonHalf<typeof manifest>['routes']>,
     // Records and tokens are loaded before a listener answers, but only for so long: a state read that hangs must not keep

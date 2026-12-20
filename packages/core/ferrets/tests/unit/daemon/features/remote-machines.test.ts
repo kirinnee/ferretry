@@ -31,7 +31,11 @@ function rig() {
   const stops: (() => void)[] = [];
   const warned: string[] = [];
   const bound: unknown[] = [];
-  const late: { linkMarks?: { one: (summary: never) => Promise<{ link?: unknown }> } } = {};
+  const known: { value: readonly string[] | undefined } = { value: ['h1'] };
+  const late: {
+    hostRevoked?: (host: string) => Promise<void>;
+    linkMarks?: { one: (summary: never) => Promise<{ link?: unknown }> };
+  } = {};
   const context = {
     kernel: {
       clock,
@@ -39,12 +43,16 @@ function rig() {
         peer: (kind: string) => peers.get(kind),
         onState: (kind: string, listener: (state: string) => void) => {
           heard.set(kind, listener);
+          // The kernel tells a new listener the state now.
+          listener('up');
           return () => heard.delete(kind);
         },
       },
       lifecycle: { onStop: (fn: () => Promise<void>) => void stops.push(() => void fn()) },
     },
     registry: new FerretRegistry([record]),
+    ready: async () => undefined,
+    needs: { gate: { knownHosts: async () => known.value } },
     service: { bindRemote: (remote: unknown) => void bound.push(remote) },
     log: { warn: (line: string) => void warned.push(line) },
     late,
@@ -55,7 +63,7 @@ function rig() {
       return answer;
     },
   });
-  return { clock, peers, heard, calls, stops, warned, bound, late, context, peer };
+  return { known, clock, peers, heard, calls, stops, warned, bound, late, context, peer };
 }
 
 describe('the remote-machines feature', () => {
@@ -72,29 +80,55 @@ describe('the remote-machines feature', () => {
     expect(marked?.link).toMatchObject({ show: 'unreachable', held: 0 });
   });
 
-  test('looks at the links on a timer, hears a host come up through its bus peer, and stops with the daemon', async () => {
+  test('subscribes to a host that is already registered once the records are loaded, and stops with the daemon', async () => {
     const r = rig();
     r.peers.set(
       'tails@h1',
       r.peer({ ok: true, value: { boot: 'b1', ferrets: [{ ferretId: mine, epoch: 1, seq: 2 }] } }),
     );
     feature?.register(r.context);
-    await r.clock.advance(1_000);
+    await new Promise(resolve => setTimeout(resolve, 0));
     await new Promise(resolve => setTimeout(resolve, 0));
     expect(r.calls.map(call => call.method)).toEqual(['tails.resume']);
     expect(String(r.calls[0]?.id)).toMatch(/^remote-\d+-1$/u);
     expect(r.heard.has('tails@h1')).toBe(true);
-    for (const stop of r.stops) stop();
-    await new Promise(resolve => setTimeout(resolve, 0));
-    expect(r.heard.has('tails@h1')).toBe(false);
     expect(r.clock.pending()).toBe(0);
+    for (const stop of r.stops) stop();
+    expect(r.heard.has('tails@h1')).toBe(false);
   });
 
-  test('a host that is not linked has no peer to call', async () => {
+  test('a host Gate announces as revoked is forgotten: its chip goes', async () => {
     const r = rig();
     feature?.register(r.context);
-    await r.clock.advance(1_000);
+    const before = await r.late.linkMarks?.one({ ...record, machine: 'h1' } as never);
+    expect(before?.link).toBeDefined();
+    await r.late.hostRevoked?.('h1');
+    const after = await r.late.linkMarks?.one({ ...record, machine: 'h1' } as never);
+    expect(after?.link).toBeUndefined();
+  });
+
+  test('a host Gate no longer knows at boot is settled as revoked; one it knows is not', async () => {
+    const gone = rig();
+    gone.known.value = [];
+    feature?.register(gone.context);
     await new Promise(resolve => setTimeout(resolve, 0));
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(await gone.late.linkMarks?.one({ ...record, machine: 'h1' } as never)).toEqual({ ...record, machine: 'h1' });
+    const kept = rig();
+    feature?.register(kept.context);
+    await new Promise(resolve => setTimeout(resolve, 0));
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect((await kept.late.linkMarks?.one({ ...record, machine: 'h1' } as never))?.link).toBeDefined();
+  });
+
+  test('a host that never linked is looked for every second, and has no peer to call meanwhile', async () => {
+    const r = rig();
+    feature?.register(r.context);
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(r.clock.pending()).toBe(1);
+    await r.clock.advance(3_000);
     expect(r.calls).toEqual([]);
+    for (const stop of r.stops) stop();
+    expect(r.clock.pending()).toBe(0);
   });
 });

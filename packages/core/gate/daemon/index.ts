@@ -25,6 +25,7 @@ import {
   type HostsApi,
   type HolderKind,
   GatePolicyChanged,
+  HostRevoked,
   type HolderStanding,
   type MemberHolderStanding,
   securitySettingsOf,
@@ -216,7 +217,11 @@ export default implementDaemon(manifest, {
 
     const routes = gateRoutes({ audit, security });
     const grantHandlers = grantRoutes(grants);
-    const gate: GateApi = { audit: record, policy };
+    const gate: GateApi = {
+      audit: record,
+      policy,
+      knownHosts: async () => (await hostRegistry.list().catch(() => undefined))?.map(host => host.id),
+    };
 
     // ─── linked Tail hosts: who is paired, and the `link` session mode that proves them ─────────────────────────
     const hostRegistry = new HostRegistry({
@@ -225,6 +230,7 @@ export default implementDaemon(manifest, {
       // Shaped as a device id (`fy_device_id_` and 22 characters) because the pairing answer carries the id in that field.
       newId: () => `fy_device_id_${randomBytes(16).toString('base64url')}`,
       audit: record,
+      revoked: host => kernel.events.publish(HostRevoked, { host }),
     });
     // The key was proved by the redeeming session itself; the log names the host that paired, never this computer.
     const hosts: HostsApi = {

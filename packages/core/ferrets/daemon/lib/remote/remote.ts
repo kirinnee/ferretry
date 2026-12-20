@@ -16,7 +16,7 @@
  */
 import type { Cancel, Clock } from '@ferretry/kernel/contract';
 import type { ProcessState } from '@ferretry/kernel/contract/bus';
-import type { Instant } from '@ferretry/std';
+import { type Instant, milliseconds } from '@ferretry/std';
 import type {
   DeliverRequest,
   FerretId,
@@ -39,14 +39,14 @@ interface RemoteDeps {
   /** Every machine some record names. */
   readonly machines: () => readonly TailHostId[];
   /**
-   * Whether a host's process is on the bus now (`kernel.hosted.peer(kind) !== undefined`). Asked on every {@link RemoteFerrets.tick}
-   * and not only heard: the kernel drops a link's registry entry, listeners with it, when the link ends, and a host that links
-   * again gets a fresh one, so a listener alone would go deaf after the first drop.
+   * Whether the kernel has registered this host's process (`kernel.hosted.peer(kind) !== undefined`). A host is registered ONCE,
+   * the first time it links, and its peer and listeners then live as long as the daemon: a host that never linked since boot is
+   * not registered, and `onState` for it is a no-op.
    */
-  readonly present: (host: TailHostId) => boolean;
-  /** Hears the state of a hosted process kind now and at every change (`kernel.hosted.onState`): the fast path to a drop. */
+  readonly registered: (host: TailHostId) => boolean;
+  /** Hears the state of a hosted process kind now and at every change (`kernel.hosted.onState`): the one source of up and down. */
   readonly onState: (kind: string, listener: (state: ProcessState) => void) => Cancel;
-  readonly clock: Pick<Clock, 'now'>;
+  readonly clock: Pick<Clock, 'now' | 'after' | 'every'>;
   readonly say: (line: string) => void;
 }
 
@@ -70,23 +70,34 @@ export interface RemoteFerrets {
   restart(ferret: FerretId): Promise<RemoteOutcome>;
   /** The chip for this ferret's row. */
   chip(ferret: FerretId): LinkChip;
-  /** Looks at the link of every machine a record names and tells link-state each change, once. Call it on a timer and when records change. */
-  tick(): void;
+  /**
+   * Subscribes to every machine a record names that the kernel has registered, once each. While some named machine is not
+   * registered yet (it never linked since boot) it looks again every second; with none left to find there is no timer. Call it
+   * when records are loaded and whenever a ferret is placed on a machine. A machine with no subscription counts as down.
+   */
+  look(): void;
   /** Gate revoked this host: its held sends are refused, its chip goes, and nothing is asked of it again. */
   revoked(host: TailHostId): Promise<void>;
   /** The daemon is stopping. */
   close(): void;
 }
 
+/** How often a machine that never linked is looked for, and how a host that is up but silent is asked again. */
+const LOOK_MS = 1_000;
+const RETURN_RETRY_MS = 2_000;
+const RETURN_TRIES = 4;
+
 export function createRemoteFerrets(deps: RemoteDeps): RemoteFerrets {
-  const listening = new Map<TailHostId, Cancel>();
+  const subscribed = new Map<TailHostId, Cancel>();
+  let timer: Cancel | undefined;
+  /** The pause before the one more try of a host that is up but could not say what it holds, and how many tries it gets. */
+  const retrying = new Map<TailHostId, Cancel>();
+  const tries = new Map<TailHostId, number>();
   /** What link-state was last told per host, so a repeat is not told again. */
   const told = new Map<TailHostId, boolean>();
   /** One host's changes are applied one at a time, in the order they were heard. */
   const chains = new Map<TailHostId, Promise<void>>();
   const removed = new Set<TailHostId>();
-  /** Hosts that are up but could not say what they hold: said once, tried again on the next look. */
-  const mute = new Set<TailHostId>();
 
   /** What the host holds, cut down to the ferrets its own record claims: it cannot report on any other. */
   const claimed = (host: TailHostId, back: HostReturn): HostReturn => {
@@ -102,20 +113,58 @@ export function createRemoteFerrets(deps: RemoteDeps): RemoteFerrets {
     if (removed.has(host)) return;
     if (!up) return await deps.link.linkDown(host);
     const back = await deps.bus.returned(host);
-    // A host that is up but cannot say what it holds is not yet a link: it is asked again on the next look.
+    // A host that is up but cannot say what it holds is not yet a link: it is asked again a few times, then left down until the
+    // next word from its state.
     if (back === undefined) {
       told.delete(host);
-      if (!mute.has(host)) deps.say(`remote: host ${host} is up but did not say what it holds`);
-      mute.add(host);
+      const tried = (tries.get(host) ?? 0) + 1;
+      tries.set(host, tried);
+      if (tried >= RETURN_TRIES) {
+        tries.delete(host);
+        return deps.say(
+          `remote: host ${host} is up but did not say what it holds; it stays unreachable until it changes state`,
+        );
+      }
+      retrying.set(
+        host,
+        deps.clock.after(milliseconds(RETURN_RETRY_MS), () => {
+          retrying.delete(host);
+          if (told.get(host) === undefined && !removed.has(host)) change(host, true);
+        }),
+      );
       return;
     }
-    mute.delete(host);
+    tries.delete(host);
     await deps.link.linkUp(host, claimed(host, back));
   };
 
-  /** Tells link-state one change of one host, after the changes already heard for it. */
+  /**
+   * Subscribes to each registered machine a record names, once (the listener is told the state now and at every change after).
+   * Answers how many named machines are not registered yet.
+   */
+  const subscribe = (): number => {
+    let unseen = 0;
+    for (const host of new Set(deps.machines())) {
+      if (removed.has(host) || subscribed.has(host)) continue;
+      if (!deps.registered(host)) unseen += 1;
+      else
+        subscribed.set(
+          host,
+          deps.onState(kindOfHost(host), state => change(host, state === 'up')),
+        );
+    }
+    return unseen;
+  };
+
+  /** Tells link-state one change of one host, after the changes already heard for it; a repeat is not told. */
   const change = (host: TailHostId, up: boolean): void => {
+    if (told.get(host) === up) return;
     told.set(host, up);
+    if (!up) {
+      retrying.get(host)?.();
+      retrying.delete(host);
+      tries.delete(host);
+    }
     chains.set(
       host,
       (chains.get(host) ?? Promise.resolve())
@@ -160,38 +209,29 @@ export function createRemoteFerrets(deps: RemoteDeps): RemoteFerrets {
       const host = deps.machineOf(ferret);
       return host === undefined ? { show: 'none' } : deps.link.chip(host);
     },
-    tick: () => {
-      for (const host of new Set(deps.machines())) {
-        if (removed.has(host)) continue;
-        const here = deps.present(host);
-        if (told.get(host) !== here) change(host, here);
-        // A fresh registry entry has no listener of ours: listen again for the fast word of its end.
-        if (here && !listening.has(host))
-          listening.set(
-            host,
-            deps.onState(kindOfHost(host), state => {
-              if (state === 'up') return;
-              listening.get(host)?.();
-              listening.delete(host);
-              if (told.get(host) !== false) change(host, false);
-            }),
-          );
-        if (!here) {
-          listening.get(host)?.();
-          listening.delete(host);
-        }
-      }
+    look: () => {
+      if (subscribe() === 0 || timer !== undefined) return;
+      timer = deps.clock.every(milliseconds(LOOK_MS), () => {
+        if (subscribe() > 0) return;
+        timer?.();
+        timer = undefined;
+      });
     },
     revoked: async host => {
       removed.add(host);
-      listening.get(host)?.();
-      listening.delete(host);
+      subscribed.get(host)?.();
+      subscribed.delete(host);
+      retrying.get(host)?.();
+      retrying.delete(host);
       told.delete(host);
       await deps.link.forget(host);
     },
     close: () => {
-      for (const cancel of listening.values()) cancel();
-      listening.clear();
+      timer?.();
+      timer = undefined;
+      for (const cancel of [...subscribed.values(), ...retrying.values()]) cancel();
+      subscribed.clear();
+      retrying.clear();
     },
   };
 }

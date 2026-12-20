@@ -365,3 +365,29 @@ describe('a link of a host', () => {
     ]);
   });
 });
+
+describe('telling who kept a host id that it was revoked', () => {
+  test('a revoke says so once, after the record is gone and the log has it', async () => {
+    const subject = world();
+    await subject.registry.enroll({ name: 'build box', key: keyN(1) });
+    await subject.registry.enroll({ name: 'other box', key: keyN(2) });
+    expect(subject.revoked).toEqual([]);
+    expect(await subject.registry.revoke('host-1', { kind: 'host' })).toBe('revoked');
+    expect(subject.revoked).toEqual(['host-1']);
+    expect(subject.saved().map(host => host.id)).toEqual(['host-2']);
+    expect(subject.audit.some(row => row.event === 'host.revoked')).toBe(true);
+  });
+
+  test('a host that is not paired says nothing', async () => {
+    const subject = world();
+    expect(await subject.registry.revoke('host-9', { kind: 'host' })).toBe('unknown');
+    expect(subject.revoked).toEqual([]);
+  });
+
+  test('a new local host replaces the old one and the old one is told as revoked', async () => {
+    const subject = world();
+    await subject.registry.enrollLocal({ name: 'here', key: keyN(1) }, { kind: 'host' });
+    await subject.registry.enrollLocal({ name: 'here', key: keyN(2) }, { kind: 'host' });
+    expect(subject.revoked).toEqual(['host-1']);
+  });
+});

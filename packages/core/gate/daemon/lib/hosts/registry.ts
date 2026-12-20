@@ -24,6 +24,8 @@ export interface HostRegistryDeps {
   /** A fresh host id (1 to 64 of `A-Z a-z 0-9 _ . -`). Never a value the peer chose. */
   readonly newId: () => string;
   readonly audit: (draft: AuditDraft) => Promise<void>;
+  /** Told once a host is revoked, after its record is removed and its links told: whoever kept its id learns it is gone. */
+  readonly revoked?: (host: string) => void;
 }
 
 /** The log's name for a host on ANOTHER machine: never `host`, which means this computer. */
@@ -147,6 +149,7 @@ export class HostRegistry {
       table.delete(id);
       for (const link of [...this.#open.values()]) if (link.host === id) link.watch.revoked();
       await this.#record('host.revoked', by, host.name, { host: host.id });
+      this.deps.revoked?.(host.id);
       return 'revoked' as const;
     });
   }

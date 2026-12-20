@@ -30,8 +30,11 @@ function rig() {
     [mine, 'h1'],
     [other, 'h2'],
   ]);
-  const present = new Set<string>();
+  /** The hosts the kernel has registered (once, at their first link, for the daemon's life) and the ones that are up now. */
+  const registered = new Set<string>();
+  const up = new Set<string>();
   const listeners = new Map<string, (state: ProcessState) => void>();
+  const subscribed: string[] = [];
   const cancelled: string[] = [];
   const behaviour: {
     returned: HostReturn | undefined;
@@ -59,9 +62,12 @@ function rig() {
     bus,
     machineOf: ferret => machines.get(ferret),
     machines: () => [...machines.values()],
-    present: host => present.has(host),
+    registered: host => registered.has(host),
     onState: (kind, listener) => {
+      subscribed.push(kind);
       listeners.set(kind, listener);
+      // The kernel tells a new listener the state now.
+      listener(up.has(kind.slice('tails@'.length)) ? 'up' : 'stopped');
       return () => {
         cancelled.push(kind);
         listeners.delete(kind);
@@ -70,13 +76,36 @@ function rig() {
     clock,
     say: line => said.push(line),
   });
-  /** A host's link arrives: its registry entry exists, and the next look tells link-state. */
+  /** A host links for the first time: the kernel registers it, it is up, and the look finds it. */
   const arrive = async (host: string) => {
-    present.add(host);
-    remote.tick();
+    registered.add(host);
+    up.add(host);
+    remote.look();
     await flush();
   };
-  return { remote, link, clock, said, calls, machines, present, listeners, cancelled, behaviour, arrive };
+  /** The state of a registered host moves: every listener of it hears it. */
+  const go = async (host: string, state: ProcessState) => {
+    if (state === 'up') up.add(host);
+    else up.delete(host);
+    listeners.get(kindOfHost(host))?.(state);
+    await flush();
+  };
+  return {
+    remote,
+    link,
+    clock,
+    said,
+    calls,
+    machines,
+    registered,
+    up,
+    listeners,
+    subscribed,
+    cancelled,
+    behaviour,
+    arrive,
+    go,
+  };
 }
 
 describe('which ferret is whose', () => {
@@ -116,64 +145,115 @@ describe('what a link looks like from the ferret rows', () => {
   });
 
   test('a link that comes up clears the chip, and a drop heard on the state brings it back at once', async () => {
-    const { remote, listeners, clock, arrive } = rig();
+    const { remote, clock, arrive, go } = rig();
     await arrive('h1');
     expect(remote.chip(mine)).toEqual({ show: 'none' });
     await clock.advance(60_000);
-    listeners.get(kindOfHost('h1'))?.('stopped');
-    await flush();
+    await go('h1', 'stopped');
     expect(remote.chip(mine)).toEqual({ show: 'unreachable', since: '2026-11-06T09:01:00.000Z' as Instant, held: 0 });
   });
 
-  test('the first word on a state is the host being up and changes nothing', async () => {
-    const { remote, listeners, arrive } = rig();
+  test('the first word on a state is the host being up, and the same word again changes nothing', async () => {
+    const { remote, calls, arrive, go } = rig();
     await arrive('h1');
-    listeners.get(kindOfHost('h1'))?.('up');
-    await flush();
+    await go('h1', 'up');
     expect(remote.chip(mine)).toEqual({ show: 'none' });
-  });
-
-  test('a drop the state never told is found by the next look, and the host that comes back is heard again', async () => {
-    const { remote, present, calls, listeners, arrive } = rig();
-    await arrive('h1');
-    present.delete('h1');
-    remote.tick();
-    await flush();
-    expect(remote.chip(mine).show).toBe('unreachable');
-    expect(listeners.has(kindOfHost('h1'))).toBe(false);
-    calls.length = 0;
-    await arrive('h1');
     expect(calls).toEqual(['returned h1']);
-    expect(listeners.has(kindOfHost('h1'))).toBe(true);
-    expect(remote.chip(mine)).toEqual({ show: 'none' });
   });
 
-  test('a link already told is not told again, and a ferret on this machine is never watched', async () => {
-    const { remote, calls, arrive } = rig();
+  test('drop, return, drop, return: one subscription, every move heard once', async () => {
+    const { remote, calls, subscribed, clock, arrive, go } = rig();
     await arrive('h1');
-    calls.length = 0;
-    remote.tick();
-    await flush();
-    expect(calls).toEqual([]);
+    for (const round of [1, 2]) {
+      await clock.advance(1_000);
+      await go('h1', 'stopped');
+      expect(remote.chip(mine).show).toBe('unreachable');
+      await go('h1', 'up');
+      expect(remote.chip(mine)).toEqual({ show: 'none' });
+      expect(calls.filter(call => call === 'returned h1')).toHaveLength(round + 1);
+    }
+    expect(subscribed).toEqual([kindOfHost('h1')]);
   });
 
-  test('a host that is up but cannot say what it holds is said once and asked again on the next look', async () => {
-    const { remote, behaviour, said, calls, arrive } = rig();
+  test('a ferret on this machine is never watched', async () => {
+    const { remote, subscribed, registered, machines } = rig();
+    machines.clear();
+    machines.set(local, 'h9');
+    registered.add('h9');
+    remote.look();
+    expect(subscribed).toEqual([kindOfHost('h9')]);
+    machines.delete(local);
+    expect(remote.machineOf(local)).toBeUndefined();
+  });
+
+  test('a host that never linked is looked for every second, found when it registers, and then there is no timer', async () => {
+    const { remote, clock, subscribed, registered, up, calls } = rig();
+    remote.look();
+    remote.look();
+    expect(clock.pending()).toBe(1);
+    await clock.advance(3_000);
+    expect(subscribed).toEqual([]);
+    expect(remote.chip(mine).show).toBe('unreachable');
+    registered.add('h1');
+    up.add('h1');
+    await clock.advance(1_000);
+    await flush();
+    expect(subscribed).toEqual([kindOfHost('h1')]);
+    expect(calls).toEqual(['returned h1']);
+    expect(remote.chip(mine)).toEqual({ show: 'none' });
+    // h2 (the other ferret's machine) is still unseen, so the timer stays until it is found too.
+    expect(clock.pending()).toBe(1);
+    registered.add('h2');
+    await clock.advance(1_000);
+    expect(clock.pending()).toBe(0);
+  });
+
+  test('with every named machine registered already, no timer is ever armed', () => {
+    const { remote, clock, registered } = rig();
+    registered.add('h1');
+    registered.add('h2');
+    remote.look();
+    expect(clock.pending()).toBe(0);
+  });
+
+  test('a host that is up but cannot say what it holds is asked again a few times, said once, then left down', async () => {
+    const { remote, behaviour, said, calls, clock, arrive } = rig();
     behaviour.returned = undefined;
     await arrive('h1');
-    remote.tick();
-    await flush();
-    expect(calls.filter(call => call === 'returned h1')).toHaveLength(2);
+    for (let round = 0; round < 6; round += 1) {
+      await clock.advance(2_000);
+      await flush();
+    }
+    expect(calls.filter(call => call === 'returned h1')).toHaveLength(4);
     expect(said.filter(line => line.includes('did not say what it holds'))).toHaveLength(1);
     expect(remote.chip(mine).show).toBe('unreachable');
+    expect(clock.pending()).toBe(1);
+  });
+
+  test('a late answer from a host that was silent makes it a link', async () => {
+    const { remote, behaviour, clock, arrive } = rig();
+    behaviour.returned = undefined;
+    await arrive('h1');
     behaviour.returned = { boot: 'b1', resume: [] };
-    remote.tick();
+    await clock.advance(2_000);
     await flush();
     expect(remote.chip(mine)).toEqual({ show: 'none' });
+  });
+
+  test('a drop while a retry waits cancels the retry', async () => {
+    const { remote, behaviour, calls, clock, arrive, go } = rig();
+    behaviour.returned = undefined;
+    await arrive('h1');
+    await go('h1', 'stopped');
+    calls.length = 0;
+    await clock.advance(10_000);
+    await flush();
+    expect(calls).toEqual([]);
+    expect(remote.chip(mine).show).toBe('unreachable');
   });
 
   test('a link-state that fails is said, never thrown', async () => {
-    const { remote, behaviour, said, arrive } = rig();
+    const { behaviour, said, arrive } = rig();
     behaviour.returned = {
       boot: 'b1',
       get resume(): never {
@@ -182,7 +262,6 @@ describe('what a link looks like from the ferret rows', () => {
     };
     await arrive('h1');
     expect(said.some(line => line.includes('broken answer'))).toBe(true);
-    void remote;
   });
 
   test('a link-state failure that is not an Error is said as text', async () => {
@@ -238,11 +317,10 @@ describe('stop and restart of a remote ferret', () => {
   });
 
   test('a machine that is down is not asked and not waited for: unreachable since when', async () => {
-    const { remote, calls, arrive, listeners, clock } = rig();
+    const { remote, calls, arrive, go, clock } = rig();
     await arrive('h1');
     await clock.advance(1_000);
-    listeners.get(kindOfHost('h1'))?.('stopped');
-    await flush();
+    await go('h1', 'stopped');
     calls.length = 0;
     expect(await remote.stop(mine, 'polite')).toEqual({
       outcome: 'unreachable',
@@ -291,7 +369,7 @@ describe('stop and restart of a remote ferret', () => {
 
 describe('a revoked host', () => {
   test('its held sends are refused and dropped, its chip goes, and nothing is asked of it again', async () => {
-    const { remote, link, said, calls, arrive, machines } = rig();
+    const { remote, link, said, calls, arrive, machines, go } = rig();
     await remote.send(mine, request);
     expect(link.held('h1')).toHaveLength(1);
     await remote.revoked('h1');
@@ -302,22 +380,29 @@ describe('a revoked host', () => {
     expect(await remote.restart(mine)).toEqual({ outcome: 'removed' });
     expect(await remote.send(mine, request)).toEqual({ outcome: 'refused', reason: 'that machine was removed' });
     calls.length = 0;
-    await arrive('h1');
+    await go('h1', 'stopped');
+    await go('h1', 'up');
     expect(calls).toEqual([]);
     expect(machines.get(mine)).toBe('h1');
   });
 
-  test('a host that was being listened to stops being listened to', async () => {
-    const { remote, cancelled, arrive } = rig();
+  test('a host that was being listened to stops being listened to, and a retry that waits is cancelled', async () => {
+    const { remote, cancelled, behaviour, arrive, clock, calls } = rig();
+    behaviour.returned = undefined;
     await arrive('h1');
     await remote.revoked('h1');
     expect(cancelled).toEqual([kindOfHost('h1')]);
+    calls.length = 0;
+    await clock.advance(10_000);
+    await flush();
+    expect(calls).toEqual([]);
   });
 
   test('a change queued before the revoke is dropped when its turn comes', async () => {
-    const { remote, present, calls } = rig();
-    present.add('h1');
-    remote.tick();
+    const { remote, registered, up, calls } = rig();
+    registered.add('h1');
+    up.add('h1');
+    remote.look();
     await remote.revoked('h1');
     await flush();
     expect(calls).toEqual([]);
@@ -326,11 +411,13 @@ describe('a revoked host', () => {
 });
 
 describe('closing', () => {
-  test('stops listening to every host', async () => {
-    const { remote, cancelled, arrive } = rig();
+  test('stops listening to every host and looking for the ones not seen', async () => {
+    const { remote, cancelled, arrive, clock, behaviour } = rig();
+    behaviour.returned = undefined;
     await arrive('h1');
-    await arrive('h2');
+    expect(clock.pending()).toBeGreaterThan(0);
     remote.close();
-    expect(cancelled.sort()).toEqual([kindOfHost('h1'), kindOfHost('h2')]);
+    expect(cancelled).toEqual([kindOfHost('h1')]);
+    expect(clock.pending()).toBe(0);
   });
 });
