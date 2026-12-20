@@ -57,7 +57,7 @@ afterEach(async () => {
   await rm(fixture, { recursive: true, force: true });
 });
 
-function build() {
+function build(state = new MemoryStateFolder().port([CLAUDE_CODE_LAUNCH_SETTINGS])) {
   const roots = rootsPortFor(
     nodeFs(() => crypto.randomUUID()),
     { home: fyHome, plugin: 'claude-code', worktrees: join(fixture, 'worktrees') },
@@ -73,7 +73,7 @@ function build() {
       file: () => ({ searchPaths: [], permissionMode: 'auto' }),
       collection: () => new Map(),
     } as never,
-    state: new MemoryStateFolder().port([CLAUDE_CODE_LAUNCH_SETTINGS]),
+    state,
     spawn: { run: async () => ({ exitCode: 0, signal: null, stdout: '', stderr: '' }) } as never,
     clock: { sleep: async () => {}, after: () => () => {}, nowMs: () => Date.now() } as never,
     redaction: { read: async (fn: (scope: unknown) => unknown) => await fn({ text: (s: string) => s }) } as never,
@@ -107,6 +107,7 @@ const turn = (n: number, role: 'user' | 'assistant') => ({
   type: role,
   uuid: `${role}${n}`,
   sessionId: SOURCE,
+  timestamp: '2026-11-01T10:00:00.000Z',
   message: { role, content: role === 'user' ? `question ${n}` : [{ type: 'text', text: `answer ${n}` }] },
 });
 const owner = (who: typeof A, sessionId = SOURCE) => ({ type: 'session-owner', ...who, sessionId });
@@ -205,16 +206,43 @@ describe('moving a Claude ferret onto another Claude login', () => {
   test('a target whose account ids cannot be read refuses with one plain sentence and starts nothing', async () => {
     await seed(owned);
     const harness = build();
-    const refused = harness.resume(spec(), runner(), { names: [] } as never, SOURCE);
     // No account on the spec and owner records in the conversation: that is the unreadable-target case.
-    await expect(refused).rejects.toBeInstanceOf(LaunchRefusal);
+    await expect(harness.resume(spec(), runner(), { names: [] } as never, SOURCE)).rejects.toBeInstanceOf(
+      LaunchRefusal,
+    );
     await expect(harness.resume(spec(), runner(), { names: [] } as never, SOURCE)).rejects.toThrow(
-      /could not be read/u,
+      /start a new conversation on this login/u,
     );
     expect(launched.command).toBeUndefined();
     expect(await readdir(join(fyHome, 'state/claude-code/history-pool/projects', spelled(FOLDER)))).toEqual([
       `${SOURCE}.jsonl`,
     ]);
+  });
+
+  test('a restart on the runtime the last launch ran on changes no account, so an unreadable account refuses nothing', async () => {
+    await seed(owned);
+    const state = new MemoryStateFolder().port([CLAUDE_CODE_LAUNCH_SETTINGS]);
+    const harness = build(state);
+    await harness.resume(spec({ runtime: 'work', account: A }), runner(), { names: [] } as never, SOURCE);
+    await harness.resume(spec({ runtime: 'work' }), runner(), { names: [] } as never, SOURCE);
+    expect(resumedId()).toBe(SOURCE);
+    // Another runtime with no readable account is a move onto an unknown login: refused.
+    await expect(harness.resume(spec({ runtime: 'other' }), runner(), { names: [] } as never, SOURCE)).rejects.toThrow(
+      /belongs to a Claude account/u,
+    );
+  });
+
+  test('a second resume of the copy changes nothing, and the transcript read follows the copy', async () => {
+    await seed(owned);
+    const harness = build();
+    await harness.resume(spec({ account: B }), runner(), { names: [] } as never, SOURCE);
+    expect((await harness.transcript.read('mover' as FerretId)).map(entry => entry.id)).toContain('user1');
+    const second = await harness.resume(spec({ account: B }), runner(), { names: [] } as never, NEW_ID);
+    expect(second.ok && second.value.harnessConversation).toBe(NEW_ID);
+    expect(resumedId()).toBe(NEW_ID);
+    expect(await readdir(join(fyHome, 'state/claude-code/history-pool/projects', spelled(FOLDER)))).toEqual(
+      [`${NEW_ID}.jsonl`, `${SOURCE}.jsonl`].sort(),
+    );
   });
 
   test('a conversation that ran a subagent is refused rather than copied without its separate transcript', async () => {

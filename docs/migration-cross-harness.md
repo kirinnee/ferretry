@@ -15,6 +15,20 @@ A same-harness move or Restart never converts: it resumes the transcript as it i
 ([launch-settings.md › The conversation](launch-settings.md#the-conversation)). Without `convert`, a
 cross-harness move is still refused (`409 harness_mismatch`), and the refusal names `--convert`.
 
+## A Claude ferret moved to another Claude account
+
+Claude Code writes `session-owner` records (`accountUuid`, `organizationUuid`) into a conversation and stops a resume whose
+owner is not the signed-in account, at "This session belongs to another account". So the move finishes by itself: when a Claude
+ferret is relaunched on a login whose account is not the conversation's owner (a move, or a runtime switched to another
+login), the claude-code plugin writes a **copy** of the conversation under a fresh id in the shared history, written whole under
+a temporary name and then renamed, with every `session-owner` record naming the target login, and resumes that copy. The source
+file is never edited; the new id is the ferret's conversation from then on, and a second resume of the copy changes nothing.
+The target's two ids come from Logins (`LoginKind.account`, read from the login's own account file: ids only, never a token or an
+email). The same account, or a conversation with no owner record, changes nothing. When the owner is another account's but the
+target's ids cannot be read, or the conversation ran a subagent (whose separate transcript is not copied), the launch is refused
+with one plain sentence and starts nothing; a restart on the runtime the last launch ran on never refuses. Nobody ever chooses
+"Change login".
+
 ## Who moved it, and a relaunch that fails
 
 - **Who.** `session.migrating` and `session.migrated` (and `session.migrate_failed`) carry `by`: `owner` (the CLI

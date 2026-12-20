@@ -742,6 +742,17 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
         // A hint that cannot be passed on changes nothing: Logins' own health pass reads the file anyway.
       }
     },
+    // The two account ids a login signs a harness in as (`LoginKind.account`), through the SAME kind resolver; a kind with none,
+    // an unreadable file or a hook that throws answers nothing, and the harness then judges the conversation without them.
+    loginAccount: async (login, harness) => {
+      const kind = loginKindOf(login);
+      if (!kind.ok || kind.value.account === undefined) return undefined;
+      try {
+        return await kind.value.account.call(kind.value, login, harness);
+      } catch {
+        return undefined;
+      }
+    },
     // The sign-in FILE a login hands its harness (`LoginKind.credential`), through the SAME kind resolver; a kind with none
     // answers `none`, and a hook that throws is `unavailable` with a fixed sentence (a Logins error is never quoted).
     loginCredential: async (login, harness) => {
