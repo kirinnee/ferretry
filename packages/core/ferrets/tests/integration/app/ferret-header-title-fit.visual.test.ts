@@ -1,11 +1,13 @@
 /**
- * A PHONE'S FERRET HEADER READS A 4-5 WORD TASK NAME IN FULL, WITH THE REST OF THE HEADER ON SCREEN. In a real browser over the
- * REAL app (`mobile-scene.tsx`: the real toolbar slot, its status and Resume, its Options button), at 390px, light and dark:
+ * A PHONE'S FERRET HEADER IS ONE SLIM LINE, WITH THE REST OF THE HEADER ON SCREEN (owner, 19 Dec: "title on ONE line, less height"). In a
+ * real browser over the REAL app (`mobile-scene.tsx`: the real toolbar slot, its status and Resume, its Options button), at 390px,
+ * light and dark:
  *
  *  - "Give Me One Short Fact" on the stopped ferret (status + Resume visible) and "Review Header Title Fit" on the idle one
- *    ("Your turn" visible) show their whole text: not cut off sideways (an ellipsis) and not cut off below (a third line);
- *  - the bar stays 44px tall, nothing in it overlaps the title, the bar has nothing to scroll sideways, the page does not
- *    scroll sideways, and Options keeps its accessible name and a 44px hit area.
+ *    ("Your turn" visible) keep their whole text in the page (the tooltip and Info say it all) but draw ONE line that ends in an
+ *    ellipsis when it does not fit;
+ *  - the bar is one control height (36px at most), nothing in it overlaps the title, the bar has nothing to scroll sideways, the
+ *    page does not scroll sideways, and Options is a ghost icon button that keeps its accessible name and a box over 24px.
  *
  * `FY_HEADER_TITLE_FIT_SHOTS_DIR=<dir>` keeps `<case>-<width>-<scheme>.png` (local evidence for the PR, never committed).
  */
@@ -100,22 +102,21 @@ async function measure(c: (typeof CASES)[number], width: number, scheme: 'light'
   }
 }
 
-describe('the real ferret header at 390px shows a 4-5 word title in full', () => {
+describe('the real ferret header at 390px is one slim line', () => {
   for (const c of CASES)
     for (const scheme of ['light', 'dark'] as const)
       it(`${c.name}, ${scheme}`, async () => {
         const m = await measure(c, 390, scheme);
         expect(m.text).toBe(c.title);
-        expect(m.clippedX, 'the title is cut off sideways (an ellipsis)').toBe(false);
-        expect(m.clippedY, 'the title is cut off below (a third line)').toBe(false);
-        expect(m.lines, 'at most two lines').toBeLessThanOrEqual(2);
-        expect(m.barHeight, 'the bar stays 44px').toBeLessThanOrEqual(44.5);
+        expect(m.clippedY, 'the title is cut off below (a second line)').toBe(false);
+        expect(m.lines, 'ONE line').toBe(1);
+        expect(m.barHeight, 'the bar is one slim row').toBeLessThanOrEqual(36);
         expect(m.barOverflow, 'the bar scrolls sideways').toBeLessThanOrEqual(0);
         expect(m.pageOverflow, 'the page scrolls sideways').toBeLessThanOrEqual(0);
         expect(m.overlap, 'a control overlaps the title').toBe(false);
         expect(m.optionsName, 'Options keeps its name').toContain('Options');
-        expect(m.optionsWidth, 'Options hit area').toBeGreaterThanOrEqual(44);
-        expect(m.optionsHeight, 'Options hit area').toBeGreaterThanOrEqual(44);
+        expect(m.optionsWidth, 'Options hit area').toBeGreaterThanOrEqual(24);
+        expect(m.optionsHeight, 'Options hit area').toBeGreaterThanOrEqual(24);
       });
 });
 
@@ -124,10 +125,10 @@ describe('the real ferret header holds together across the phone widths', () => 
     for (const width of [320, 360, 430, 600, 767])
       it(`${c.name} at ${width}px`, async () => {
         const m = await measure(c, width, 'light');
-        expect(m.barHeight, 'the bar stays 44px').toBeLessThanOrEqual(44.5);
+        expect(m.barHeight, 'the bar is one slim row').toBeLessThanOrEqual(36);
         expect(m.barOverflow, 'the bar scrolls sideways').toBeLessThanOrEqual(0);
         expect(m.pageOverflow, 'the page scrolls sideways').toBeLessThanOrEqual(0);
         expect(m.overlap, 'a control overlaps the title').toBe(false);
-        expect(m.optionsWidth, 'Options hit area').toBeGreaterThanOrEqual(44);
+        expect(m.optionsWidth, 'Options hit area').toBeGreaterThanOrEqual(24);
       });
 });

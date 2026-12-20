@@ -45,6 +45,7 @@ const NOT_SERVED = [
   'startFailure',
   'stagesRelaunch',
   'subscriptionRefusal',
+  'loginOwnedEnv',
 ] as const satisfies readonly (keyof Harness)[];
 
 const core = { deps: {} as never, delivered: new Set<string>() } satisfies ClaudeCore;
@@ -105,6 +106,7 @@ describe('the Claude harness parts', () => {
       stagesRelaunch: true,
       stop: true,
       subscriptionRefusal: true,
+      loginOwnedEnv: true,
       transcript: true,
       transcriptBytes: true,
       transcriptStamp: true,

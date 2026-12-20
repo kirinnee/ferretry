@@ -1,5 +1,6 @@
 import type { FerretId } from '@ferretry/kernel/contract';
 import type { Result } from '@ferretry/std';
+import type { FerretCausesRead } from '../causes.ts';
 import type { FerretState, FerretSummary, HarnessKey, LoginKindKey, PackId } from '../ids.ts';
 import type { ConversationImport, HarnessFacts, PackedConversation, SitrepLine } from '../kinds.ts';
 import type { HarnessRuntimeDescriptor } from '../kinds/runtime-descriptor.ts';
@@ -98,6 +99,8 @@ export interface ReadsApi {
   get(ferret: FerretId): Promise<FerretSummary | undefined>;
   /** True only after the lineage index confirms a committed completed purge; undefined when it cannot answer. */
   purgeDone?(ferret: FerretId): Promise<boolean | undefined>;
+  /** Current exact launch model and effort, including newer pane observations. Unknown or unreadable: undefined. */
+  launchFacts(ferret: FerretId): Promise<{ readonly model: string; readonly effort?: string } | undefined>;
   /**
    * The ferret an id or a callsign (`:name`, case-insensitive) addresses: the ONE rule every surface that takes a ferret in a
    * path applies. An exact id wins; a live holder of a name wins over a dormant one; two on one footing are `ambiguous`.
@@ -167,6 +170,19 @@ export interface ReadsApi {
    * worktree was made on. `undefined` for an unknown ferret or a work folder that fails {@link workFolder}'s checks.
    */
   workBranch?(ferret: FerretId): Promise<FerretWorkBranch | undefined>;
+  /**
+   * Why a ferret was started, stopped and revived, newest last: the latest few lines of its cause record (additive, read
+   * only; what `GET /v1/ferrets/:ferretId/causes` answers). Each line carries the machine's boot id from when it was written,
+   * so the Warden can tell a reboot from a crash (`bootId`). Four answers, so a reader never mistakes "unreadable" for "no
+   * stop": `read` (every line checked), `damaged` (some did not; one of them may be a stop), `absent` (no record on disk, or no
+   * such ferret) and `unavailable` (it could not be read whole). It does not reject for any of them.
+   */
+  causes?(ferret: FerretId): Promise<FerretCausesRead>;
+  /**
+   * This machine's boot id now (Linux `boot_id`, macOS `kern.bootsessionuuid`), the same one each cause line was written
+   * with; `undefined` when the host cannot say (additive, read only).
+   */
+  bootId?(): Promise<string | undefined>;
   /**
    * One folder of a ferret's work tree, listed the way the file browser lists it (`GET /v1/ferrets/:ferretId/fs`), so
    * the composer's `@` menu offers exactly what the browser would. Additive, read only, names only.
