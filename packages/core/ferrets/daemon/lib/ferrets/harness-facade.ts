@@ -35,6 +35,8 @@ import {
 import { isFileBackedQueue, queuedMessageInstruction } from '../protocol/turn-handoff.ts';
 import type { FerretRegistry } from '../registry/registry.ts';
 import type { FerretsPorts } from './service.ts';
+import type { ConfirmationQueue } from './confirmation-queue.ts';
+import { formKeyOnly } from './form-key-only.ts';
 
 /** The optional Auto check is a fact of the installed harness member, never a list of harness names. */
 export function harnessFacts(harness: Harness | undefined): Harness['facts'] | undefined {
@@ -54,7 +56,8 @@ export interface HarnessFacadeDeps {
   readonly registry: Pick<FerretRegistry, 'get'>;
   /** Throws a 403 when a ferret caller is neither the target nor its lead or helper (a person is never refused). */
   readonly requireMayTouch: (caller: FerretId | undefined, target: FerretId) => void;
-  readonly ports: Pick<FerretsPorts, 'ready' | 'runner' | 'harness' | 'session' | 'delivered'>;
+  readonly ports: Pick<FerretsPorts, 'ready' | 'runner' | 'harness' | 'session' | 'delivered' | 'after'>;
+  readonly serial: ConfirmationQueue;
 }
 
 /**
@@ -109,7 +112,7 @@ function harnessDeliveryFailure(failure: RunnerDeliveryFailure): HarnessDelivery
  * its helpers (the same rule as stop and resume): a refusal is a 403, and an unknown ferret answers `undefined`.
  */
 export async function openHarness(
-  { registry, ports, requireMayTouch }: HarnessFacadeDeps,
+  { registry, ports, serial, requireMayTouch }: HarnessFacadeDeps,
   ferret: FerretId,
   caller?: FerretId,
 ): Promise<FerretHarness | undefined> {
@@ -407,6 +410,7 @@ export async function openHarness(
       return ok(await runner.answerRequest(handle, requestId, answer, ferret));
     },
     form: {
+      keyOnly: (key, only) => formKeyOnly({ registry, ports, serial, requireMayTouch }, ferret, key, only, written),
       capture: async (): Promise<Result<RunnerFormCapture, HarnessRefusal>> => {
         const found = pane();
         if (!found.ok) return found;

@@ -7,7 +7,7 @@ import type {
 } from '../../../contract/index.ts';
 import type { FerretRegistry } from '../registry/registry.ts';
 import type { FerretTokenDirectory } from '../tokens/tokens.ts';
-import type { SerialExecutor } from '../ports.ts';
+import type { ConfirmationQueue } from './confirmation-queue.ts';
 import type { FerretsPorts } from './service.ts';
 
 /**
@@ -21,7 +21,7 @@ export interface FerretsCore {
   readonly tokens: FerretTokenDirectory;
   readonly ports: FerretsPorts;
   /** Today's lifecycle gate: the per-ferret lane every write to a ferret's record runs on. */
-  readonly serial: Pick<SerialExecutor, 'run'>;
+  readonly serial: ConfirmationQueue;
   /** Throws a 403 when a ferret caller is neither the target nor its lead or helper (a person is never refused). */
   readonly requireMayTouch: (caller: FerretId | undefined, target: FerretId) => void;
   /** Throws a 503 when the credential state cannot be read safely. */

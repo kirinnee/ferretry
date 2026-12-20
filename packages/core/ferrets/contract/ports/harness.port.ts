@@ -94,9 +94,26 @@ export interface AskedQuestionFile {
 }
 
 /** The form seam of {@link FerretHarness}: capture the pane, press one closed key, paste text. */
+export interface FormKeyOnly {
+  /** The live runner handle read by the caller; a changed or ended launch receives no key. */
+  readonly launch: string;
+  /**
+   * Recapture and compare the exact request, including the person's hold, inside the ferret's mutation queue.
+   * Anything but true, an exception, or no answer within two seconds refuses. Mutating this same ferret from this
+   * callback rejects at once (including work it schedules after the deadline), so it cannot lock its own queue.
+   */
+  readonly confirm: () => Promise<boolean>;
+}
+
+export type HarnessKeyOnlyFailure =
+  | HarnessDeliveryFailure
+  | { readonly refused: 'launch_changed' | 'confirmation_declined'; readonly reason: string };
+
 export interface HarnessForm {
   capture(): Promise<Result<RunnerFormCapture, HarnessRefusal>>;
   key(key: FormKey): Promise<Result<void, HarnessDeliveryFailure>>;
+  /** Additive: one key under the lifecycle queue, conditional on the caller's launch and final bounded check. */
+  keyOnly?(key: FormKey, only: FormKeyOnly): Promise<Result<void, HarnessKeyOnlyFailure>>;
   paste(text: string): Promise<Result<void, HarnessDeliveryFailure>>;
   /** Additive (live model switch): a numbered picker's row digit, from its own closed set (never a {@link FormKey}). */
   pickerKey?(key: PickerKey): Promise<Result<void, HarnessDeliveryFailure>>;

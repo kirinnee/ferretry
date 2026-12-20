@@ -32,6 +32,7 @@ import { type CauseLedger, DAEMON_ACTOR, reviveActorOf, reviveReason, startActor
 import type { CauseActor } from '../../../contract/causes.ts';
 import { createLoginEnded, type LoginEnded } from './login-ended.ts';
 import { KeyedSerialExecutor } from './serial.ts';
+import { ConfirmationQueue } from './confirmation-queue.ts';
 import { MAX_GIT_TEXT, workBranchOf } from './work-branch.ts';
 import { typePointer } from './pointer-retry.ts';
 import type { SerialExecutor } from '../ports.ts';
@@ -677,7 +678,7 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve' | 's
     return await this.worktreeFolders.move(folder, move);
   }
   /** Today's lifecycle gate: read the current record only after acquiring its key. */
-  private readonly serial: Pick<SerialExecutor, 'run'>;
+  private readonly serial: ConfirmationQueue;
   /** Details writes serialize separately: lifecycle operations hold serial while writing details. */
   private readonly detailsQueue = new KeyedSerialExecutor();
   /**
@@ -702,7 +703,7 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve' | 's
     private readonly tokens: FerretTokenDirectory,
     private readonly ports: FerretsPorts,
   ) {
-    this.serial = ports.serial ?? new KeyedSerialExecutor();
+    this.serial = new ConfirmationQueue(ports.serial ?? new KeyedSerialExecutor());
     this.builtInGuards = ports.leases === undefined ? [] : [conversationLeaseGuard(ports.leases)];
     this.core = {
       registry,
