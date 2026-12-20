@@ -150,29 +150,47 @@ describe('checkCallback — an address that is not the callback says what it is'
     ...EXPECTED,
     redirectUri: 'https://ferretry.example.test/oauth/mcp-callback/0123456789abcdef',
     issuer: 'https://abcdproject.auth-host.example/auth/v1',
-    serverUrl: 'https://api.mcp-site.example/mcp',
+    serverUrl: 'https://mcp-site.example/mcp',
     authorizeUrl: 'https://abcdproject.auth-host.example/auth/v1/oauth/authorize?client_id=x',
   };
   const CONSENT = `https://mcp-site.example/oauth/consent?authorization_id=${CODE}`;
+  const GENERIC = `That address is not the one this sign-in is waiting for. It starts with ${FLOW.redirectUri}.`;
 
-  it('names the server’s own site (its consent page) and says to finish there, never echoing the address', () => {
+  it('names the server’s own origin (its consent page) and says to finish there, never echoing the address', () => {
     const said = reason(checkCallback(CONSENT, FLOW));
     should(said).equal(
       'This is mcp-site.example’s page, not the address Ferretry waits for. Finish signing in there; when it says done, it sends you back to Ferretry by itself.',
     );
     should(said).not.containEql('authorization_id');
-    should(reason(checkCallback('https://www.mcp-site.example/login', FLOW))).match(
-      /^This is www\.mcp-site\.example’s page/u,
-    );
   });
 
-  it('names the provider’s own page, by the authorize host or the issuer host', () => {
+  it('names the provider’s own page, by the authorize origin or the issuer origin', () => {
     should(
       reason(checkCallback(`https://abcdproject.auth-host.example/auth/v1/oauth/authorize?x=${CODE}`, FLOW)),
     ).match(/^This is abcdproject\.auth-host\.example’s page, not the address Ferretry waits for\./u);
     should(
       reason(checkCallback('https://login.issuer.example/x', { ...FLOW, issuer: 'https://login.issuer.example' })),
     ).match(/^This is login\.issuer\.example’s page/u);
+  });
+
+  it('recognises an origin exactly: another subdomain, scheme or port of a known site gets the generic refusal', () => {
+    for (const pasted of [
+      'https://www.mcp-site.example/login',
+      'https://evil.mcp-site.example/login',
+      'http://mcp-site.example/oauth/consent',
+      'https://mcp-site.example:8443/oauth/consent',
+      'https://auth-host.example/login',
+      'https://other.auth-host.example/login',
+    ])
+      should(reason(checkCallback(pasted, FLOW))).equal(GENERIC);
+  });
+
+  it('never treats two unrelated sites under a shared suffix as one sign-in site, nor echoes the pasted host', () => {
+    const shared = { ...FLOW, serverUrl: 'https://api.mcp-site.co.uk/mcp' };
+    const said = reason(checkCallback('https://other-shop.co.uk/phish?x=1', shared));
+    should(said).equal(GENERIC);
+    should(said).not.containEql('other-shop');
+    should(reason(checkCallback('https://mcp-site.co.uk/login', shared))).equal(GENERIC);
   });
 
   it('on a paste-way sign-in, says the page it ends on fails to load and is the one to paste', () => {
@@ -190,10 +208,20 @@ describe('checkCallback — an address that is not the callback says what it is'
     ).match(/not the one this sign-in is waiting for/u);
   });
 
-  it('when the provider refuses the return address, names it and the way that works today', () => {
+  it('when the provider refuses the app address, names it and the button this sheet shows, in plain words', () => {
     const failed = `${FLOW.redirectUri}?error=unauthorized_client&state=${FLOW.state}`;
     should(reason(checkCallback(failed, FLOW))).equal(
-      'abcdproject.auth-host.example does not let Ferretry sign in from this app address. Choose “Use the paste method instead” on this sheet to sign in through a localhost address.',
+      'abcdproject.auth-host.example does not let Ferretry sign in from this app address. Choose “Use the paste method instead” on this sheet to sign in through an address on this computer.',
     );
+  });
+
+  it('when the provider refuses the address on this computer too, points at no button the paste way lacks', () => {
+    const loopback = { ...FLOW, redirectUri: 'http://localhost:49152/callback' };
+    const failed = `${loopback.redirectUri}?error=unauthorized_client&state=${FLOW.state}`;
+    const said = reason(checkCallback(failed, loopback));
+    should(said).equal(
+      'abcdproject.auth-host.example does not let Ferretry sign in from an address on this computer either, so Ferretry cannot sign in to it.',
+    );
+    should(said).not.match(/paste method|localhost/iu);
   });
 });

@@ -201,8 +201,14 @@ client with our per-provider PWA address unchanged (`201`) and answers the autho
 APP's own consent page on the server's site (`https://<site>/oauth/consent?authorization_id=…`), not to a login of
 its own; that page is what returns to our address once the person approves (not measured: no login was made). It advertises no
 `authorization_response_iss_parameter_supported`, so `iss` is checked only when sent. A person who copies the
-consent or login page instead is told whose page it is and to finish there; a provider that answers
-`unauthorized_client` is named, with **Use the paste method instead** as the way that works.
+consent or login page instead is told whose page it is and to finish there — but ONLY when that page is on an origin the flow
+itself knows (the authorization server's authorize and issuer origins, and the MCP server's own origin), matched exactly
+on scheme, host and port and named from the flow's own value; no suffix guessing, so two sites under `co.uk` are never one
+site. Any other address gets the generic refusal, which echoes nothing of what was pasted. A provider that answers
+`unauthorized_client` is named: in the app-address way the sentence points at **Use the paste method instead**; in the
+paste way, which has no such button, it says the provider refuses an address on this computer too. The hosted callback
+page hands the tab this error code (and the other two the daemon has a sentence for, never any other value) so the sheet
+shows that sentence on an ordinary return.
 
 ## When a provider will not register Ferretry
 

@@ -68,11 +68,15 @@ const VIEWS = {
   },
   'provider-refused': {
     pasted: `https://ferretry.example.test/oauth/mcp-callback/1595b87d44f2e151?error=unauthorized_client&state=scene-state&error_description=${PASTED}`,
-    says: 'ujasntkfphywizsdaapi.supabase.co does not let Ferretry sign in from this app address. Choose “Use the paste method instead” on this sheet to sign in through a localhost address.',
+    says: 'ujasntkfphywizsdaapi.supabase.co does not let Ferretry sign in from this app address. Choose “Use the paste method instead” on this sheet to sign in through an address on this computer.',
   },
   'paste-way': {
     pasted: `https://mobbin.com/login?next=${PASTED}`,
     says: 'This is mobbin.com’s page, not the address Ferretry waits for. Finish signing in there; the page it ends on will fail to load — paste that page’s address here.',
+  },
+  'paste-way-refused': {
+    pasted: `http://localhost:49152/callback?error=unauthorized_client&state=scene-state&error_description=${PASTED}`,
+    says: 'ujasntkfphywizsdaapi.supabase.co does not let Ferretry sign in from an address on this computer either, so Ferretry cannot sign in to it.',
   },
 } as const;
 
@@ -94,7 +98,7 @@ describe('MCP sign-in: an address that is not the callback', () => {
           const tab = await context.newPage();
           try {
             await tab.goto(`${origin}/?theme=${theme}&view=${view}`);
-            if (view !== 'paste-way')
+            if (!view.startsWith('paste-way'))
               await tab.locator('[data-mcp-sign-in-paste-disclosure] summary').click({ timeout: 8_000 });
             await tab.locator('textarea[name="mcp-sign-in-address"]').fill(pasted);
             await tab.locator('[data-mcp-sign-in-paste] button[type="submit"]').click();

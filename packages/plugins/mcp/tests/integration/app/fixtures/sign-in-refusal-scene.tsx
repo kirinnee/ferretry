@@ -3,7 +3,7 @@
  * picture shows exactly what a person reads after pasting an address that is not the callback (owner report: a
  * Supabase-backed server, Mobbin).
  *
- *   ?theme=<family>-<mode>&view=provider-page|provider-refused|paste-way
+ *   ?theme=<family>-<mode>&view=provider-page|provider-refused|paste-way|paste-way-refused
  */
 import { DaemonCallError } from '@ferretry/app';
 import { createRoot } from 'react-dom/client';
@@ -17,13 +17,14 @@ const view = params.get('view') ?? 'provider-page';
 
 const PWA = 'https://ferretry.example.test/oauth/mcp-callback/1595b87d44f2e151';
 const LOOPBACK = 'http://localhost:49152/callback';
-const redirectUri = view === 'paste-way' ? LOOPBACK : PWA;
+const pasteWay = view === 'paste-way' || view === 'paste-way-refused';
+const redirectUri = pasteWay ? LOOPBACK : PWA;
 const expectation = {
   redirectUri,
   state: 'scene-state',
   issuer: 'https://ujasntkfphywizsdaapi.supabase.co/auth/v1',
   requireIss: false,
-  serverUrl: 'https://api.mobbin.com/mcp',
+  serverUrl: 'https://mobbin.com/mcp',
   authorizeUrl: 'https://ujasntkfphywizsdaapi.supabase.co/auth/v1/oauth/authorize?client_id=scene',
 };
 
@@ -46,7 +47,7 @@ createRoot(root).render(
       component: 'mobbin',
       authorizeUrl: expectation.authorizeUrl,
       issuer: 'ujasntkfphywizsdaapi.supabase.co',
-      mode: view === 'paste-way' ? 'paste' : 'pwa',
+      mode: pasteWay ? 'paste' : 'pwa',
       redirectUri,
       expiresAt: '2099-01-01T00:00:00.000Z',
     })}
