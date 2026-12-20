@@ -149,7 +149,7 @@ The PWA sends its callback base, `<PWA origin>/oauth/mcp-callback`, when it star
 daemon appends one segment naming the authorization server — the first 16 hex digits of SHA-256 of its
 issuer (`mcpOAuthRedirectPath`) — so the redirect for the hosted PWA looks like
 `https://ferretry.pages.dev/oauth/mcp-callback/3f1a…`. Every path under the base is the same tiny
-static page (`packages/pwa/public/oauth/`, rewritten by `/oauth/mcp-callback/*` in `_redirects`), not
+static page (`packages/app/public/oauth/mcp-callback/index.html`, rewritten by `/oauth/mcp-callback/*` in `_redirects`), not
 the app: it does not need the daemon, the pairing store or a service worker to do its job, and it
 holds the code for no longer than it takes to hand it on.
 
@@ -179,6 +179,20 @@ defence needs (the PWA address carries a per-provider path instead). The sheet s
 page will fail to load. Copy its address and paste it here."_ A person can also ask for this mode from
 the sheet when the provider's own page rejects the redirect. Nothing listens on that address; the
 browser's failed page is the point.
+
+**The rewrite target is the directory, never the `.html` file.** Cloudflare Pages answers a `200` rewrite to
+`/oauth/mcp-callback.html` with its pretty-URL `308 → /oauth/mcp-callback?…`, which keeps the query but drops the
+per-provider segment, so every address the page handed over failed the path check. Measured on the hosted PWA on
+2026-12-20 and under `wrangler pages dev`; the directory (`/oauth/mcp-callback/`, the `/app/` spelling) answers `200`
+with the path intact, and `packages/app/tests/unit/release/mcp-callback-route.test.ts` pins it.
+
+**Supabase-backed servers (measured with Mobbin, 2026-12-20).** Supabase's OAuth 2.1 server registers a public
+client with our per-provider PWA address unchanged (`201`) and answers the authorize request with a `302` to the
+APP's own consent page on the server's site (`https://<site>/oauth/consent?authorization_id=…`), not to a login of
+its own; that page is what returns to our address once the person approves (not measured: no login was made). It advertises no
+`authorization_response_iss_parameter_supported`, so `iss` is checked only when sent. A person who copies the
+consent or login page instead is told whose page it is and to finish there; a provider that answers
+`unauthorized_client` is named, with **Use the paste method instead** as the way that works.
 
 ## When a provider will not register Ferretry
 

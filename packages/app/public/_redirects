@@ -5,5 +5,5 @@
 /join /app/ 200
 /shared /app/ 200
 /settings /app/ 200
-/oauth/mcp-callback/* /oauth/mcp-callback.html 200
+/oauth/mcp-callback/* /oauth/mcp-callback/ 200
 /* /index.html 200
