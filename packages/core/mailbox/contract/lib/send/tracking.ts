@@ -100,10 +100,9 @@ export interface SendTrackerSettings {
 }
 
 /**
- * THE DELIVERY LEASE (Warden piece 29). A message holds the agent's screen for one lease; a message the agent's own
- * record does not show once the lease ends is sent ONCE more, and if the second lease also ends without it, it is
- * RETURNED to its sender ("not read by X", `sendFailureNotice`). The numbers live here and nowhere else: the schedule
- * of every sender kind is built from them, so "once more" cannot drift into three or four.
+ * THE DELIVERY LEASE (Warden piece 29). After one lease a message may be sent ONCE more, but only if the tracker
+ * proves it absent from the transcript, composer AND queue. Missing proof never permits a resend. If the second
+ * lease also proves it absent, it is RETURNED to its sender ("not read by X", `sendFailureNotice`).
  */
 export const DELIVERY_RESENDS = 1;
 
@@ -196,7 +195,7 @@ export function judgeWatchedSends(
 
 /** The attempts the daemon makes for this sender before settling the send. */
 export function attemptsAllowed(record: SendRecord, settings: SendTrackerSettings): number {
-  return settings.deadlinesMs[record.senderKind ?? 'human'].length;
+  return Math.min(1 + DELIVERY_RESENDS, settings.deadlinesMs[record.senderKind ?? 'human'].length);
 }
 
 /** The instant this send is next looked at, in epoch milliseconds. */
@@ -557,7 +556,11 @@ export function sendFailureNotice(recipient: string, record: SendRecord, clientN
     return (
       `Ferretry returned your message to ${recipient} (send ${record.sendId}): not read by ${recipient}. ` +
       `It was sent ${String(record.attempt ?? 1)} time(s), and ${recipient}’s own record shows none of them. ` +
-      resend
+      resend +
+      // A combined turn's body contains other senders' words; each gets its own id, never their peers' text.
+      (record.batch !== undefined && record.batch.length > 0
+        ? ` This was one of several messages sent together to ${recipient}; the combined message is kept in the delivery ledger.`
+        : `\n\nReturned message:\n${record.message}`)
     );
   return (
     `Ferretry could not deliver your message to ${recipient} (send ${record.sendId}): it was not delivered ` +

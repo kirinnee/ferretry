@@ -318,7 +318,7 @@ describe('transcript evidence for the tracker', () => {
 describe('telling an agent its message did not arrive', () => {
   it('says why, how many attempts, and that the decision is theirs', () => {
     should(sendFailureNotice('hadi', record({ fate: 'timed_out', attempt: 2 }), 'fy')).match(
-      /^Ferretry returned your message to hadi \(send send-1\): not read by hadi\. It was sent 2 time\(s\), and hadi’s own record shows none of them\. Decide whether to send it again with `fy send hadi …`\.$/,
+      /^Ferretry returned your message to hadi \(send send-1\): not read by hadi\. It was sent 2 time\(s\), and hadi’s own record shows none of them\. Decide whether to send it again with `fy send hadi …`\.\n\nReturned message:\nhi$/,
     );
     should(sendFailureNotice('hadi', record({ fate: 'timed_out', unaccountedReason: 'ferret_ended' }), 'fy')).match(
       /\(ferret ended\) after 1 attempt/,
@@ -387,6 +387,44 @@ describe('telling an agent its message did not arrive', () => {
       message: /to hadi/,
     });
     should(sent[1]).match({ message: new RegExp(`to ${ID}`) });
+  });
+
+  it('returns two senders’ combined messages by their own ids without showing each other’s words', async () => {
+    const sent: { id: string; sendId: string; message: string }[] = [];
+    const recipient: SendTarget = { id: ID, status: 'running', mode: 'auto', turn: 1, teammate: 'hadi' };
+    const subject = new AgentSendFailureNotifier(
+      { send: async request => void sent.push(request) },
+      {
+        resolveSender: async reference => ({ id: parseSessionId(reference), status: 'running', mode: 'auto', turn: 1 }),
+        read: async () => recipient,
+      },
+      'fy',
+    );
+    const batch = [
+      { from: 'sender-1', queueId: 'q1' },
+      { from: 'sender-2', queueId: 'q2' },
+    ];
+    for (const member of batch)
+      await subject.notify(
+        member.from,
+        ID,
+        record({
+          sendId: member.queueId,
+          fate: 'timed_out',
+          attempt: 2,
+          batch,
+          message: 'sender-1 private words\nsender-2 private words',
+        }),
+      );
+    should(sent.map(notice => [notice.id, notice.sendId])).eql([
+      ['sender-1', `send-failed:${ID}:q1`],
+      ['sender-2', `send-failed:${ID}:q2`],
+    ]);
+    for (const [index, notice] of sent.entries()) {
+      should(notice.message).containEql(`send ${batch[index]!.queueId}`);
+      should(notice.message).containEql('one of several messages sent together to hadi');
+      should(notice.message).not.containEql('private words');
+    }
   });
 
   it('should tell a sender once that its message was not delivered because the recipient is stopped, naming it', async () => {
