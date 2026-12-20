@@ -154,6 +154,14 @@ export class FoldReads {
         fold = emptyFold();
         continue;
       }
+      // A validation-only answer moves no parsed offset, but it saw the file's newest size and mtime. Keep them: a
+      // later same-size rewrite must be compared with what was OBSERVED, never with the older saved pair.
+      if (probe && fold.offset > 0) {
+        fold.file = read.file;
+        fold.checkpoint = read.checkpoint;
+        fold.size = read.size;
+        await this.deps.store.write(ferret, fold);
+      }
       if (fold.accountingOverflow) return paused(fold, capacityNote);
       if (backoff && !restarted) return paused(fold, stalledAt?.note);
       if (probe && exhausted())
