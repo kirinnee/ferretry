@@ -66,6 +66,16 @@ export type PaneBrowserStill =
   | { readonly still: true }
   | { readonly still: false; readonly why: 'gone' | 'tool-running' | 'not-proved' };
 
+/**
+ * Whether a person has a ferret's OWN pane open right now (the Warden's "held" read for an interactive ferret): the app's
+ * Console, which polls the pane's live snapshot while it is on screen, or any non-control `tmux attach` client on the
+ * ferret's session. `watchers` counts them. The daemon's own control-mode clients are never counted. `unreadable` is NOT
+ * "nobody": the caller must treat it as a screen somebody may hold.
+ */
+export type PaneWatchers =
+  | { readonly kind: 'read'; readonly watchers: number }
+  | { readonly kind: 'unreadable'; readonly reason: string };
+
 export interface TerminalsApi {
   /** The terminals one ferret holds. */
   of(ferret: FerretId): Promise<readonly TerminalView[]>;
@@ -80,6 +90,8 @@ export interface TerminalsApi {
    * Read only. Browsers signals a pid only on `{ still: true }`.
    */
   paneBrowserStill(ferret: FerretId, browser: PaneBrowser): Promise<PaneBrowserStill>;
+  /** Who has the ferret's own pane open (see {@link PaneWatchers}). Read only, total: it never throws. */
+  paneWatchers(ferret: FerretId): Promise<PaneWatchers>;
 }
 
 export const TerminalsPort = definePort<TerminalsApi>('terminals');

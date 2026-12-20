@@ -55,12 +55,24 @@ function world(over: { readonly vault?: false } = {}) {
       },
     },
   });
-  return { index, hook, asked, edges };
+  return { index, hook, asked, edges, logins };
 }
 
 const refusal = async (work: Promise<unknown>) => (await work.catch((error: unknown) => error)) as Error;
 
 describe('the saved logins Accounts offers the Vault’s input card', () => {
+  it('should answer a listing without the recipe hosts the Vault’s strict schema does not know, though the owner’s summary says which hosts a recipe may run on', async () => {
+    const w = world();
+    await w.hook.save('GITHUB', 'GitHub', 'github.com', { username: 'kirinnee', password: PASSWORD }, 'new');
+    const owner = await w.logins.accounts.list();
+    // The owner's own summary carries the recipe's hosts (W1-15)...
+    should(owner.signIns.some(each => each.recipeHosts !== undefined || each.recipeNeedsApproval === true)).equal(true);
+    // ...and the Vault is never sent them: its strict copy of the listing refuses any key it does not know (the accounts int tests parse it for real).
+    const told = await w.hook.listing();
+    should(JSON.stringify(told)).not.containEql('recipeHosts');
+    should(JSON.stringify(told)).not.containEql('recipeNeedsApproval');
+  });
+
   it('should not learn a browser identity from opening a value before delivery', async () => {
     const w = world();
     await w.hook.save('GITHUB', 'GitHub', 'github.com', { username: 'kirinnee', password: PASSWORD }, 'new');

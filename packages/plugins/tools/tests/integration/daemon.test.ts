@@ -15,7 +15,9 @@ import { definePlugin, implementDaemon } from '@ferretry/kernel/manifest';
 import { owner, testArrival } from '@ferretry/kernel/testing';
 import { ProjectsPort } from '@ferretry/plugin-projects/contract';
 import toolsDaemon from '../../daemon/index.ts';
+import { FakeVault } from '@ferretry/core-vault/contract/testing';
 import { manifest, skill } from '../unit/support.ts';
+import { ferretsStandIn, vaultStandIn } from './stand-ins.ts';
 
 const PROJECT = { id: '11111111-1111-4111-8111-111111111111', name: 'ferretry', path: '/work/ferretry' };
 
@@ -66,6 +68,8 @@ async function boot(home: string): Promise<RunningHost> {
       implementDaemon(projects, {
         build: () => ({ provides: { projects: { list: async () => [PROJECT] } as never } }),
       }),
+      vaultStandIn(new FakeVault(), new Map()),
+      ferretsStandIn(PROJECT.path),
       toolsDaemon,
     ],
     adapters: realAdapters(home, () => {}, { binary: 'fy' }),

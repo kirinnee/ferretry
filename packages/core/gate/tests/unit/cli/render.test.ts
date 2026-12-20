@@ -16,6 +16,15 @@ describe('how the audit names its actors', () => {
     expect(describeActor({ kind: 'device' })).toBe('a paired device');
   });
 
+  test('a host on another machine is a linked host, never this computer', () => {
+    expect(describeActor({ kind: 'linked-host', deviceId: 'host-abcdef123456', deviceName: 'build box' })).toBe(
+      'linked host “build box” (…123456)',
+    );
+    expect(describeActor({ kind: 'linked-host', deviceId: 'host-abcdef123456' })).toBe('a linked host (…123456)');
+    expect(describeActor({ kind: 'linked-host' })).toBe('a linked host');
+    expect(describeActor({ kind: 'linked-host' })).not.toContain('this computer');
+  });
+
   test('a device name without an id is quoted with no id after it', () => {
     expect(describeActor({ kind: 'device', deviceName: 'phone' })).toBe('device “phone”');
   });
