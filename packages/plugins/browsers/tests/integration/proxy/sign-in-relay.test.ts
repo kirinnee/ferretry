@@ -125,7 +125,13 @@ describe('ProxySignInRelay', () => {
     await ending;
   });
 
-  for (const phase of ['plain-connect', 'tunnel-reply', 'direct-connect'] as const)
+  for (const phase of [
+    'plain-connect',
+    'tunnel-reply',
+    'direct-connect',
+    'inherited-plain-connect',
+    'inherited-plain-reply',
+  ] as const)
     it(`drops a generation retired at ${phase}, before its awaiting continuation resumes`, async () => {
       let originBytes = 0;
       const destination = await listen(
@@ -150,7 +156,10 @@ describe('ProxySignInRelay', () => {
         { scheme: 'http', host: '127.0.0.1', port: proxy },
         { username: 'user', password: 'pass' },
         undefined,
-        { holder: noHolder, ...(phase === 'direct-connect' ? { onDown: 'direct' as const } : {}) },
+        {
+          holder: noHolder,
+          ...(phase === 'direct-connect' || phase.startsWith('inherited-plain') ? { onDown: 'direct' as const } : {}),
+        },
       );
       relays.push(started);
       let ending: Promise<void> | undefined;
@@ -158,11 +167,11 @@ describe('ProxySignInRelay', () => {
         ending = started.close();
       };
       observeOutbound(started, (socket, number) => {
-        if (phase === 'tunnel-reply') socket.once('data', retire);
+        if (phase === 'tunnel-reply' || phase === 'inherited-plain-reply') socket.once('data', retire);
         else if (number === (phase === 'direct-connect' ? 2 : 1)) socket.once('connect', retire);
       });
       const request =
-        phase === 'plain-connect'
+        phase === 'plain-connect' || phase.startsWith('inherited-plain')
           ? `GET http://127.0.0.1:${destination}/ HTTP/1.1\r\n\r\n`
           : `CONNECT 127.0.0.1:${destination} HTTP/1.1\r\n\r\n`;
       should(await exchange(started.port, request, undefined)).equal('');
@@ -593,6 +602,41 @@ for (const size of [5, 32 * 1024])
     } else {
       should(reply).containEql('no partial request was sent directly');
       should(originRequests).equal(0);
+    }
+  });
+
+for (const onDown of ['stop', 'direct'] as const)
+  it(`an invalid plain HTTP proxy response follows the ${onDown} connection policy`, async () => {
+    const received: string[] = [];
+    const destination = await listen(
+      createServer(socket =>
+        socket.once('data', data => {
+          received.push(String(data));
+          socket.end('HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok');
+        }),
+      ),
+    );
+    const proxy = await listen(createServer(socket => socket.once('data', () => socket.end('x'.repeat(20 * 1024)))));
+    const running = await ProxySignInRelay.start(
+      { scheme: 'http', host: '127.0.0.1', port: proxy },
+      { username: 'user', password: 'pass' },
+      undefined,
+      { holder: noHolder, generation: 17, onDown },
+    );
+    relays.push(running);
+    const reply = await exchange(
+      running.port,
+      `GET http://127.0.0.1:${destination}/ HTTP/1.1\r\nHost: local\r\n\r\n`,
+      undefined,
+    );
+    if (onDown === 'stop') {
+      should(reply).containEql('the browser proxy did not answer with HTTP');
+      should(received).deepEqual([]);
+    } else {
+      should(reply).endWith('ok');
+      should(received).have.length(1);
+      should(received[0]).startWith('GET / HTTP/1.1\r\n');
+      should(received[0]?.toLowerCase()).not.containEql('proxy-authorization');
     }
   });
 
