@@ -124,6 +124,27 @@ describe('the remote-machines feature', () => {
     expect((await kept.late.linkMarks?.one({ ...record, machine: 'h1' } as never))?.link).toBeDefined();
   });
 
+  test('records that cannot be loaded are said once and reject nothing: no host is looked for or settled', async () => {
+    const r = rig();
+    const unhandled: unknown[] = [];
+    const note = (reason: unknown): void => void unhandled.push(reason);
+    process.on('unhandledRejection', note);
+    try {
+      feature?.register({
+        ...r.context,
+        ready: async () => Promise.reject(new Error('the records could not be listed')),
+      });
+      await new Promise(resolve => setTimeout(resolve, 0));
+      await new Promise(resolve => setTimeout(resolve, 0));
+    } finally {
+      process.off('unhandledRejection', note);
+    }
+    expect(unhandled).toEqual([]);
+    expect(r.calls).toEqual([]);
+    expect(r.clock.pending()).toBe(0);
+    expect(r.warned).toEqual(['the ferrets on other machines were not looked for: the ferret records did not load']);
+  });
+
   test('a host that never linked is looked for every second, and has no peer to call meanwhile', async () => {
     const r = rig();
     feature?.register(r.context);
