@@ -193,6 +193,25 @@ describe('a stream socket over a sealed session', () => {
     expect(seen).toEqual(['open']);
   });
 
+  test('it says how many bytes it has accepted that have not left, and none before it has a session', async () => {
+    const daemon = await streamDaemon();
+    const transport = new SessionTransport({
+      crypto: relayCrypto,
+      daemonId: daemon.identity.daemonId,
+      device: device.claim,
+      dial: daemon.dial,
+    });
+    const socket = transport.socket('/v1/browsers/stream', { onFrame: () => {}, onClose: () => {} });
+    expect(socket.queued?.()).toBe(0);
+    await settle();
+    await daemon.accept();
+    expect(socket.queued?.()).toBe(0);
+    socket.send(new Uint8Array(500));
+    expect(socket.queued?.()).toBeGreaterThan(500);
+    await settle();
+    expect(socket.queued?.()).toBe(0);
+  });
+
   test('it ends with the close code the daemon sent', async () => {
     const daemon = await streamDaemon();
     const transport = new SessionTransport({

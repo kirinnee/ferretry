@@ -42,6 +42,7 @@ import type {
   StartCall,
   StartFailure,
   StartRequest,
+  StopOnly,
 } from '../../contract/port.ts';
 import type { AgentControl, LimitsFile } from '../../contract/state.ts';
 import type { CompactAt } from '../../contract/view/compact-at.ts';
@@ -75,7 +76,7 @@ interface FerretsApiAtBase {
     requestId: string,
     digest: string,
   ): Promise<Result<FerretId, { readonly code: 'digest-mismatch' } | StartFailure>>;
-  stop(ferret: FerretId, how: 'polite' | 'now', reason?: string): Promise<void>;
+  stop(ferret: FerretId, how: 'polite' | 'now', reason?: string, only?: StopOnly): Promise<void>;
   resume(
     ferret: FerretId,
     message: string | undefined,
