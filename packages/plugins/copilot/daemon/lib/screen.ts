@@ -20,8 +20,10 @@ const DIALOG = /choose|select|confirm|allow|permission|sign in|log in/iu;
 const PROMPT = /^[>❯](?: (.*))?$/u;
 const INPUT_COLUMN = 2;
 const ASCII = /^[\x20-\x7e]*$/u;
-/** The pre-1.0 banner, or the 1.0 one (`Copilot v1.0.121 uses AI.`); the banner scrolls away after the first turn. */
-const BANNER = /GitHub Copilot|Copilot v\d+\.\d+\.\d+/u;
+/** The pre-1.0 banner; it scrolls away after the first turn. */
+const PRE_ONE_BANNER = /GitHub Copilot/u;
+/** The 1.0 banner (`Copilot v1.0.121 uses AI.`): a screen carrying it is a 1.0 frame and never takes the legacy fallback. */
+const MODERN_BANNER = /Copilot v\d+\.\d+\.\d+/u;
 /** A full-width rule: 1.0 draws one above and one below the composer. */
 const RULE = /^─{8,}$/u;
 /** 1.0's footer while a turn runs (measured, 1.0.121: `● Working · 154 B ctrl+c interrupt`). */
@@ -32,7 +34,18 @@ const WORKING = /\bWorking\b.*ctrl\+c interrupt/u;
  * · # issues` once something is typed, or `Update: v1.0.129 · … · Interactive · Manual Approval · / commands …` at start-up.
  * A footer outside these (another mode, a request being asked) is not evidence the composer is live.
  */
-const IDLE_FOOTER = /\bInteractive · (?:Allow All|Manual Approval) · (?:\/ commands|@ files\/sessions · # issues)/u;
+const IDLE_FOOTER = new RegExp(
+  [
+    '^\\s*',
+    '(?:Update: v\\d+\\.\\d+\\.\\d+ · run /\\s+·\\s+)?', // start-up update notice
+    '(?:[↑←] open sidebar · )?',
+    'Interactive · (?:Allow All|Manual Approval) · ',
+    '(?:\\/ commands(?: · \\? help)?(?: · tab next tab)?|@ files\\/sessions · # issues)',
+    '(?:\\s+[\\w.:\\/-]+)?', // the model name, right-aligned
+    '\\s*$',
+  ].join(''),
+  'u',
+);
 
 /**
  * Measured, 1.0.121 (`tests/fixtures/tui-1.0.121-*.txt`): the composer sits between two rules, with the footer below the
@@ -108,7 +121,10 @@ export const copilotScreen: HarnessScreenReader = {
     if (frame === 'working') return { working: true, atPrompt: false, composer: null };
     if (frame === 'ready')
       return { working: false, atPrompt: true, composer: { text: composer.text, placeholder: false, pasted: false } };
-    if (!BANNER.test(visible)) return UNKNOWN;
+    // The legacy fallback is for the pre-1.0 layout only: a 1.0-shaped frame (its banner, or a rule above or below the
+    // composer) that failed the footer check above — cut off, mid-redraw, or an unknown footer — is never ready.
+    if (!PRE_ONE_BANNER.test(visible) || MODERN_BANNER.test(visible)) return UNKNOWN;
+    if (RULE.test(lines[composer.first - 1] ?? '') || RULE.test(lines[cursorY + 1] ?? '')) return UNKNOWN;
     if (lines.slice(cursorY + 1).some(line => line.trim() !== '')) return UNKNOWN;
     // A dialog is judged on the screen around the composer, never on the words of the task typed into it.
     if (DIALOG.test(lines.slice(0, composer.first).join('\n'))) return UNKNOWN;

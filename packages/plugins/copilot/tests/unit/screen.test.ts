@@ -256,3 +256,36 @@ test('1.0.121: a wrapped composer and a narrower terminal read the same; a misma
     copilotScreen.read({ visible, attributed: `\u001b[1m${visible}\u001b[0m`, cursorX: 2, cursorY: 37 }).atPrompt,
   ).toBe(true);
 });
+
+test('1.0.121: the recorded start frame cut off above its lower rule and footer is never ready via the legacy layout', async () => {
+  const lines = (await frame('start')).split('\n');
+  // Rows 0..37 only: banner, upper rule and the composer row; the lower rule and the footer are missing.
+  const cut = lines.slice(0, 38).join('\n');
+  expect(copilotScreen.read({ visible: cut, cursorX: 2, cursorY: 37 })).toEqual(UNREADABLE);
+  // Rule below but no footer, and a 1.0 frame whose banner scrolled away but whose transcript says "GitHub Copilot".
+  const noFooter = lines.slice(0, 39).join('\n');
+  expect(copilotScreen.read({ visible: noFooter, cursorX: 2, cursorY: 37 })).toEqual(UNREADABLE);
+  const quoted = [...lines.slice(0, 10), ' GitHub Copilot said hi', ...lines.slice(11, 38)].join('\n');
+  expect(copilotScreen.read({ visible: quoted, cursorX: 2, cursorY: 37 })).toEqual(UNREADABLE);
+});
+
+test('1.0.121: an idle footer followed by a state this reader has not seen is not ready', async () => {
+  const lines = (await frame('idle')).split('\n');
+  const withFooter = (footer: string) => [...lines.slice(0, -1), footer].join('\n');
+  for (const footer of [
+    ' ↑ open sidebar · Interactive · Allow All · / commands · ? help · tab next tab · Plan mode    glm-4.7',
+    ' ↑ open sidebar · Interactive · Allow All · / commands · ? help · tab next tab    glm-4.7 · Do you want to allow?',
+    ' Interactive · Allow All · @ files/sessions · # issues · 1. Yes  2. No',
+    ' Interactive · Allow All · / commands · enter to select',
+    ' Interactive · Allow All · / commands   Do you want to allow this command',
+    'Press any key · Interactive · Allow All · / commands',
+  ])
+    expect(copilotScreen.read({ visible: withFooter(footer), cursorX: 2, cursorY: 37 })).toEqual(UNREADABLE);
+  // Every recorded idle footer, and the two optional pieces left out, are still ready.
+  for (const footer of [
+    ' ↑ open sidebar · Interactive · Allow All · / commands · ? help · tab next tab    glm-4.7',
+    ' Interactive · Manual Approval · / commands',
+    ' ← open sidebar · Interactive · Allow All · / commands · ? help',
+  ])
+    expect(copilotScreen.read({ visible: withFooter(footer), cursorX: 2, cursorY: 37 }).atPrompt).toBe(true);
+});
