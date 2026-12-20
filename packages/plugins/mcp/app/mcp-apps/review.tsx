@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { PluginClient } from '@ferretry/kernel/manifest';
-import { revealHidden } from '@ferretry/app/ui';
+import { Button, revealHidden } from '@ferretry/app/ui';
 import {
   McpScreensChanged,
   McpScreensReviewSchema,
@@ -10,6 +10,7 @@ import {
 import type { McpClient } from '../lib/client.ts';
 import { McpScreenPreview } from './preview.tsx';
 import { changeRefusalSentence } from '../lib/refusal.ts';
+import './screens.css';
 
 export function McpScreensPanel({
   client,
@@ -108,7 +109,7 @@ export function McpScreensPanel({
   const screen = review?.screens[selected];
   return (
     <section
-      className="flex min-w-0 flex-col gap-xs break-words px-xs pb-sm"
+      className="mcp-screens flex min-w-0 flex-col gap-md break-words px-xs pb-sm"
       aria-label="Screens"
       data-mcp-screens={id}
     >
@@ -129,12 +130,12 @@ export function McpScreensPanel({
         Show this server’s approved screens in the chat. Off, only the tool’s text answer stays.
       </p>
       <div>
-        <button type="button" className="kt-btn kt-btn--quiet" disabled={busy} onClick={() => void read()}>
+        <Button type="button" variant="quiet" disabled={busy} onClick={() => void read()}>
           {busy ? 'Reading screens…' : 'Review screens'}
-        </button>
+        </Button>
       </div>
       {review === undefined ? null : (
-        <div className="kt-panel flex min-w-0 flex-col gap-sm p-panel" data-mcp-screens-review="">
+        <div className="kt-panel flex min-w-0 flex-col gap-md p-panel" data-mcp-screens-review="">
           <header>
             <h3 className="m-0 text-cell font-semibold">{revealHidden(review.server)} · Screens</h3>
             <p className="m-0 break-words text-meta text-muted">{revealHidden(review.source)}</p>
@@ -142,12 +143,12 @@ export function McpScreensPanel({
           <p className="m-0 text-meta text-muted">
             Preview with no conversation data or tool access. Read the full page before approving it.
           </p>
-          <fieldset className="m-0 flex min-w-0 gap-xs overflow-x-auto border-0 p-0" aria-label="Choose a screen">
+          <fieldset className="mcp-screens-tabs flex min-w-0 gap-md overflow-x-auto" aria-label="Choose a screen">
             {review.screens.map((item, index) => (
               <button
                 key={item.uri}
                 type="button"
-                className="kt-btn kt-btn--quiet shrink-0"
+                className="kt-tab shrink-0"
                 aria-pressed={index === selected}
                 onClick={() => setSelected(index)}
               >
@@ -156,12 +157,16 @@ export function McpScreensPanel({
             ))}
           </fieldset>
           {screen === undefined ? null : (
-            <article className="min-w-0">
-              <h4 className="m-0 text-cell font-semibold">{revealHidden(screen.name)}</h4>
-              <p className="m-0 text-meta text-muted">
-                {screen.bytes.toLocaleString()} bytes ·{' '}
-                {screen.tools.length === 0 ? 'No listed tools' : `Tools: ${screen.tools.map(revealHidden).join(', ')}`}
-              </p>
+            <article className="flex min-w-0 flex-col gap-md">
+              <header>
+                <h4 className="m-0 text-cell font-semibold">{revealHidden(screen.name)}</h4>
+                <p className="m-0 text-meta text-muted">
+                  {screen.bytes.toLocaleString()} bytes ·{' '}
+                  {screen.tools.length === 0
+                    ? 'No listed tools'
+                    : `Tools: ${screen.tools.map(revealHidden).join(', ')}`}
+                </p>
+              </header>
               {screen.refusal === undefined ? (
                 <McpScreenPreview key={screen.sha256} html={screen.html} name={screen.name} />
               ) : (
@@ -169,7 +174,7 @@ export function McpScreensPanel({
                   {screen.refusal}
                 </p>
               )}
-              <p className="break-all font-mono text-meta text-muted">SHA-256 {screen.sha256}</p>
+              <p className="m-0 break-all font-mono text-meta text-muted">SHA-256 {screen.sha256}</p>
               <details className="kt-panel min-w-0">
                 <summary className="cursor-pointer px-control-x py-2 text-cell">Show full text</summary>
                 <pre className="m-0 max-w-full overflow-x-auto whitespace-pre-wrap break-words p-control-x font-mono text-meta">
@@ -178,13 +183,13 @@ export function McpScreensPanel({
               </details>
             </article>
           )}
-          <footer className="sticky bottom-0 flex flex-wrap items-center gap-xs bg-bg py-2">
+          <footer className="mcp-screens-actions sticky bottom-0 flex flex-wrap items-center gap-md">
             <p className="m-0 text-meta text-muted" data-mcp-screen-progress="">
               {seen.size} of {review.screens.length} looked at
             </p>
-            <button
+            <Button
               type="button"
-              className="kt-btn"
+              variant="primary"
               disabled={
                 busy ||
                 seen.size < review.screens.length ||
@@ -196,10 +201,10 @@ export function McpScreensPanel({
               {review.screens.length === 1
                 ? 'Allow this screen and turn on'
                 : `Allow these ${review.screens.length} screens and turn on`}
-            </button>
-            <button type="button" className="kt-btn kt-btn--quiet" onClick={() => setReview(undefined)}>
+            </Button>
+            <Button type="button" variant="quiet" onClick={() => setReview(undefined)}>
               Cancel
-            </button>
+            </Button>
           </footer>
         </div>
       )}

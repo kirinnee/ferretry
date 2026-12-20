@@ -7,6 +7,7 @@ import { sharedChromium } from '@ferretry/app/testing/browser';
 import { formatAppMarker, formatCallMarker } from '../../../contract/index.ts';
 import { mcpScreenStyles } from './support/mcp-screen-styles.ts';
 import { mcpAppSceneBytes } from './support/mcp-app-scene-fixture.ts';
+import { mcpScreenTheme } from './support/mcp-screen-theme.ts';
 
 setDefaultTimeout(60_000);
 let browser: Browser;
@@ -52,13 +53,13 @@ for (const width of [390, 1280])
         const page = await context.newPage();
         try {
           await page.goto(server.url.origin);
+          await mcpScreenTheme(page, theme);
           expect(
             await page.locator('main').evaluate(node => parseFloat(getComputedStyle(node).paddingLeft)),
           ).toBeGreaterThan(0);
           await page.waitForFunction(() => '__mount' in window);
           await page.evaluate(
-            ({ theme, log, html, view }) => {
-              document.documentElement.dataset.theme = theme;
+            ({ log, html, view }) => {
               window.__mount.show({
                 log,
                 html,
@@ -66,7 +67,7 @@ for (const width of [390, 1280])
                 unreviewed: view === 'unreviewed',
               });
             },
-            { theme, log, html, view },
+            { log, html, view },
           );
           if (view !== 'off') {
             await page.locator('[data-mcp-screen-hint]').waitFor();

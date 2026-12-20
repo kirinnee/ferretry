@@ -114,6 +114,55 @@ for (const width of [390, 1280])
             );
             expect(await toggle.isChecked()).toBe(true);
           }
+          if (width === 390) {
+            const heights = await page
+              .locator('[data-mcp-screens] button, [data-mcp-screens] > label')
+              .evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().height));
+            expect(heights.length).toBeGreaterThan(0);
+            for (const height of heights) expect(height).toBeGreaterThanOrEqual(44);
+          }
+          if (view === 'review') {
+            const tabs = page.locator('fieldset button');
+            expect(await tabs.nth(0).getAttribute('aria-pressed')).toBe('true');
+            expect(await tabs.nth(0).evaluate(node => getComputedStyle(node).backgroundColor)).not.toBe(
+              await tabs.nth(1).evaluate(node => getComputedStyle(node).backgroundColor),
+            );
+            const gaps = await page.evaluate(() => {
+              const rect = (selector: string) => {
+                const element = document.querySelector(selector);
+                if (element === null) throw new Error(`Missing review element: ${selector}`);
+                return element.getBoundingClientRect();
+              };
+              const section = '[data-mcp-screens]';
+              const help = rect(`${section} > p`);
+              const review = rect(`${section} > div > button`);
+              const card = rect('[data-mcp-screens-review]');
+              const tabs = rect('fieldset');
+              const article = rect('article');
+              const heading = rect('article > header');
+              const preview = rect('[data-mcp-screen-preview]');
+              const sha = rect('article > p');
+              const details = rect('details');
+              return [
+                review.top - help.bottom,
+                card.top - review.bottom,
+                article.top - tabs.bottom,
+                preview.top - heading.bottom,
+                sha.top - preview.bottom,
+                details.top - sha.bottom,
+              ];
+            });
+            for (const gap of gaps) {
+              expect(gap).toBeGreaterThanOrEqual(8);
+              expect(gap).toBeLessThanOrEqual(12);
+            }
+            const footer = await page.locator('footer').evaluate(node => ({
+              border: parseFloat(getComputedStyle(node).borderTopWidth),
+              background: getComputedStyle(node).backgroundColor,
+            }));
+            expect(footer.border).toBeGreaterThan(0);
+            expect(footer.background).not.toBe('rgba(0, 0, 0, 0)');
+          }
           expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
           if (pictures !== '')
             await page.screenshot({ path: join(pictures, `screens-${view}-${width}-${theme}.png`), fullPage: true });

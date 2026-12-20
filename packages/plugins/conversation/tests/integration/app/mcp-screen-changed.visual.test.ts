@@ -6,6 +6,7 @@ import type { Browser } from 'playwright-core';
 import { sharedChromium } from '@ferretry/app/testing/browser';
 import { mcpScreenStyles } from './support/mcp-screen-styles.ts';
 import { mcpAppSceneBytes } from './support/mcp-app-scene-fixture.ts';
+import { mcpScreenTheme } from './support/mcp-screen-theme.ts';
 
 setDefaultTimeout(60_000);
 let browser: Browser;
@@ -40,6 +41,7 @@ for (const width of [390, 1280])
       const page = await context.newPage();
       try {
         await page.goto(server?.url.origin ?? '');
+        await mcpScreenTheme(page, theme);
         expect(
           await page.locator('main').evaluate(node => parseFloat(getComputedStyle(node).paddingLeft)),
         ).toBeGreaterThan(0);
@@ -52,8 +54,7 @@ for (const width of [390, 1280])
           sha256: createHash('sha256').update(html).digest('hex'),
         };
         await page.evaluate(
-          ({ theme, app, html }) => {
-            document.documentElement.dataset.theme = theme;
+          ({ app, html }) => {
             window.__mcp.mount({
               app,
               html,
@@ -62,7 +63,7 @@ for (const width of [390, 1280])
               resultText: 'Revenue is 42. The text answer stays available.',
             });
           },
-          { theme, app, html },
+          { app, html },
         );
         await page.locator('[data-mcp-screen-review-link]').waitFor();
         expect(await page.locator('[data-mcp-app-note]').textContent()).toBe(
@@ -70,6 +71,10 @@ for (const width of [390, 1280])
         );
         expect(await page.locator('body').textContent()).toContain('Revenue is 42');
         expect(await page.locator('iframe').count()).toBe(0);
+        if (width === 1280)
+          expect(
+            await page.locator('[data-mcp-screen-review-link]').evaluate(node => node.getBoundingClientRect().width),
+          ).toBeLessThan(300);
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
         if (pictures !== '')
           await page.screenshot({ path: join(pictures, `screens-changed-${width}-${theme}.png`), fullPage: true });
