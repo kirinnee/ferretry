@@ -1,0 +1,183 @@
+import { expect, test } from 'bun:test';
+import type { RegistryPublicProvenance, RegistryReviewItem } from '../../../contract/wire/index.ts';
+import { GOVERNANCE, STEP_UP, projectTarget, runtimeTarget, request, rig } from './service-support.ts';
+import { crypto, newIdentity, mcpItem } from '../../support/registry-fixtures.ts';
+import { canonicalJson } from '@ferretry/std';
+import { RegistryInstallSchema } from '../../../contract/wire/registry-install.ts';
+
+const origin = (revision = '1.2.3'): RegistryPublicProvenance => ({
+  source: 'public',
+  url: 'https://registry.example/weather',
+  namespace: 'io.example/weather',
+  revision,
+  signedByPerson: false,
+  sourceKey: 'list:example/weather',
+  kind: 'mcp',
+  name: 'weather',
+  digest: `sha256:${'a'.repeat(64)}`,
+});
+const item: RegistryReviewItem = {
+  kind: 'mcp',
+  name: 'weather',
+  summary: 'Weather',
+  mcp: {
+    transport: 'command',
+    command: 'npx',
+    args: ['-y', 'weather@1.2.3'],
+    env: { WEATHER_KEY: `\${secret:WEATHER_KEY}` },
+  },
+};
+const publicLocator = { type: 'list' as const, list: 'example', key: 'weather', version: '1.2.3' };
+const machine = { scope: 'machine' as const };
+
+test('public MCP uses the ordinary held preview and install transaction, with no publisher or runtime target', async () => {
+  let reads = 0;
+  let offline = false;
+  const r = rig({
+    publicReader: {
+      read: async () => {
+        reads += 1;
+        if (offline) throw new Error('offline');
+        return { kind: 'public', item, provenance: origin() };
+      },
+    },
+  });
+  const preview = await r.service.previewPublic('machine', { public: publicLocator, target: machine });
+  expect(preview.target).toEqual(machine);
+  expect(preview.publisher).toBeUndefined();
+  expect(preview.secrets).toEqual([{ placeholder: 'WEATHER_KEY', held: false }]);
+  expect(preview.provenance).not.toHaveProperty('publisher');
+  expect(r.store.writes).toBe(0);
+  offline = true;
+  const installed = await r.service.apply(
+    'machine',
+    { previewId: preview.previewId, secretBindings: { WEATHER_KEY: null } },
+    GOVERNANCE,
+  );
+  expect(reads).toBe(1);
+  expect(RegistryInstallSchema.parse(installed.install)).toEqual(installed.install);
+  expect(installed.notes).toContain('Installed, switched off. Turn it on for a runtime in Settings › MCP.');
+  expect(r.fleet.proposed[0]).toMatchObject({ kind: 'registry.install', storeOnly: true });
+  expect(r.fleet.proposed[0]).not.toHaveProperty('profile');
+  expect(r.store.state.publishers).toEqual({});
+  expect(r.store.state.pins).toEqual({});
+  expect(r.store.state.revisions).toEqual({});
+  await expect(
+    r.service.apply('machine', { previewId: preview.previewId, secretBindings: { WEATHER_KEY: null } }, GOVERNANCE),
+  ).rejects.toThrow('already used');
+  await r.service.remove('machine', installed.install.installId, GOVERNANCE, STEP_UP);
+  expect(reads).toBe(1);
+  expect(r.store.state.installs).toEqual([]);
+});
+
+test('a public update needs a new live review and keeps the same source identity', async () => {
+  let version = '1.2.3';
+  const r = rig({
+    publicReader: {
+      read: async () => ({
+        kind: 'public',
+        item: { ...item, mcp: { ...item.mcp, args: ['-y', `weather@${version}`] } },
+        provenance: origin(version),
+      }),
+    },
+  });
+  const first = await r.service.previewPublic('machine', { public: publicLocator, target: machine });
+  const installed = await r.service.apply(
+    'machine',
+    { previewId: first.previewId, secretBindings: { WEATHER_KEY: null } },
+    GOVERNANCE,
+  );
+  version = '2.0.0';
+  const second = await r.service.previewPublic('machine', { public: { ...publicLocator, version }, target: machine });
+  expect(second.replaces).toEqual({ installId: installed.install.installId, version: '1.2.3' });
+  expect(second.changes?.entries.some(entry => entry.change === 'changed')).toBe(true);
+  const updated = await r.service.apply(
+    'machine',
+    { previewId: second.previewId, secretBindings: { WEATHER_KEY: null } },
+    GOVERNANCE,
+  );
+  expect(updated.notes).toContain('Updated. Your runtime choices for this server are unchanged.');
+  expect(r.store.state.installs).toHaveLength(1);
+});
+
+test('a public MCP review refuses a profile or project target instead of silently turning it on', async () => {
+  const r = rig({ publicReader: { read: async () => ({ kind: 'public', item, provenance: origin() }) } });
+  for (const target of [projectTarget(), { scope: 'runtime' as const, runtime: 'claude-work', profile: 'work' }])
+    await expect(r.service.previewPublic(target.scope, { public: publicLocator, target })).rejects.toThrow(
+      'stored switched off',
+    );
+  expect(r.fleet.proposed).toEqual([]);
+  expect(r.store.writes).toBe(0);
+});
+
+test('public skill review carries exact files through the same project writer', async () => {
+  const skill: RegistryReviewItem = {
+    kind: 'skill',
+    name: 'example',
+    summary: 'Example',
+    skill: { files: [{ path: 'SKILL.md', content: '# Read all of this' }] },
+  };
+  const r = rig({
+    publicReader: {
+      read: async () => ({
+        kind: 'public',
+        item: skill,
+        provenance: { ...origin('a'.repeat(40)), kind: 'skill', name: 'example' },
+      }),
+    },
+  });
+  const preview = await r.service.previewPublic('project', {
+    public: { type: 'https', url: 'https://example.org/example/SKILL.md' },
+    target: projectTarget(),
+  });
+  expect(preview.review[0]?.text).toBe('# Read all of this');
+  await r.service.apply('project', { previewId: preview.previewId, secretBindings: {} }, GOVERNANCE);
+  expect(r.folders.folders.get('/work/app/.claude/skills/example')?.get('SKILL.md')).toBe('# Read all of this');
+});
+
+test.each(['untagged', 'old-names'])(
+  'a stored registry setup still updates after its origin spelling is read: %s',
+  async spelling => {
+    const identity = await newIdentity();
+    const r = rig();
+    const target = runtimeTarget();
+    const preview = await r.service.preview('runtime', await request(identity, mcpItem(identity.daemonId), target));
+    const installed = await r.service.apply(
+      'runtime',
+      { previewId: preview.previewId, secretBindings: { ACME_TOKEN: null } },
+      GOVERNANCE,
+    );
+    const stored = (await r.fleet.api.storedComponent('mcp', 'acme-mcp')) as Record<string, unknown>;
+    const origin = installed.install.provenance;
+    if (origin.source !== 'registry') throw new Error('expected signed registry');
+    const { source: _source, ...untagged } = origin;
+    const { registryId, registryName, ...same } = untagged;
+    const before = canonicalJson({
+      ...stored,
+      installedFrom: spelling === 'untagged' ? untagged : { ...same, catalogId: registryId, catalogName: registryName },
+    });
+    if (!before.ok) throw new Error('canonical fixture');
+    const hash = Array.from(await crypto.sha256(new TextEncoder().encode(before.text)), byte =>
+      byte.toString(16).padStart(2, '0'),
+    ).join('');
+    r.store.state = {
+      ...r.store.state,
+      installs: r.store.state.installs.map(record => ({ ...record, componentSha256: hash })),
+    };
+    const next = await r.service.preview(
+      'runtime',
+      await request(identity, mcpItem(identity.daemonId, { itemVersion: 2 }), target, { revision: 2 }),
+    );
+    expect(next.replaces?.installId).toBe(installed.install.installId);
+    // A real edit is still found even when the record has legacy origin metadata.
+    const component = r.fleet.components.get('mcp')?.[0];
+    if (component === undefined) throw new Error('component missing');
+    r.fleet.components.set('mcp', [{ ...component, detail: { ...component.detail, command: 'edited' } }]);
+    await expect(
+      r.service.preview(
+        'runtime',
+        await request(identity, mcpItem(identity.daemonId, { itemVersion: 2 }), target, { revision: 2 }),
+      ),
+    ).rejects.toThrow('Edited on this machine');
+  },
+);

@@ -24,12 +24,7 @@ import { DaemonIdSchema } from './foreign.ts';
 import { SecretNameSchema } from '@ferretry/core-vault/contract';
 import {
   REGISTRY_MCP_MAX_ENV,
-  RegistryDigestSchema,
-  RegistryItemKindSchema,
-  RegistryItemNameSchema,
   RegistryLabelSchema,
-  SharedRegistryIdSchema,
-  SharedRegistryItemIdSchema,
   SharedRegistryItemSchema,
   SignedRegistryItemVersionsSchema,
   SignedRegistryManifestSchema,
@@ -37,6 +32,13 @@ import {
 import { RegistryChangesSchema } from './shared-registry-diff.ts';
 import { RegistryInstallWarningSchema, RegistryReviewEntrySchema } from './shared-registry-review.ts';
 import { RegistryInstallPreviewIdSchema, RegistryInstallIdSchema } from '../wire.ts';
+import { RegistryProvenanceSchema } from './registry-provenance.ts';
+export {
+  RegistryProvenanceSchema,
+  type RegistryProvenance,
+  type RegistrySignedProvenance,
+  type RegistryPublicProvenance,
+} from './registry-provenance.ts';
 export { RegistryInstallPreviewIdSchema, RegistryInstallIdSchema, type RegistryInstallId } from '../wire.ts';
 
 export const REGISTRY_INSTALLS_PATH = '/v1/registry-installs' as const;
@@ -111,20 +113,6 @@ export const RegistryInstallPreviewRequestSchema = z.strictObject({
 });
 export type RegistryInstallPreviewRequest = z.infer<typeof RegistryInstallPreviewRequestSchema>;
 
-/** Where an install came from, as B VERIFIED it — never as a caller reported it. Recorded on what it wrote. */
-export const RegistryProvenanceSchema = z.strictObject({
-  publisher: DaemonIdSchema,
-  publisherName: RegistryLabelSchema,
-  registryId: SharedRegistryIdSchema,
-  registryName: RegistryLabelSchema,
-  itemId: SharedRegistryItemIdSchema,
-  kind: RegistryItemKindSchema,
-  name: RegistryItemNameSchema,
-  version: z.number().int().min(1),
-  digest: RegistryDigestSchema,
-});
-export type RegistryProvenance = z.infer<typeof RegistryProvenanceSchema>;
-
 /**
  * One secret the item asks for, and whether B holds a secret of that same name (it is never bound for you).
  * `held` is OPTIONAL BECAUSE IT IS A DISCLOSURE: it tells the caller which secret NAMES exist on this
@@ -154,7 +142,7 @@ export const RegistryInstallPreviewSchema = z.strictObject({
   expiresAt: InstantSchema,
   provenance: RegistryProvenanceSchema,
   /** `firstSeen`: B had no install from this publisher, so its fingerprint is pinned by this one. */
-  publisher: z.strictObject({ daemonId: DaemonIdSchema, name: RegistryLabelSchema, firstSeen: z.boolean() }),
+  publisher: z.strictObject({ daemonId: DaemonIdSchema, name: RegistryLabelSchema, firstSeen: z.boolean() }).optional(),
   target: RegistryInstallTargetSchema,
   /** Where it would write, in words: a folder, `.mcp.json`, or a runtime and profile. */
   destination: z.string().min(1),
@@ -162,7 +150,12 @@ export const RegistryInstallPreviewSchema = z.strictObject({
   secrets: z.array(RegistryInstallSecretSchema).max(REGISTRY_MCP_MAX_ENV),
   warnings: z.array(RegistryInstallWarningSchema),
   /** The install this would replace at the same target, when there is one. */
-  replaces: z.strictObject({ installId: RegistryInstallIdSchema, version: z.number().int().min(1) }).optional(),
+  replaces: z
+    .strictObject({
+      installId: RegistryInstallIdSchema,
+      version: z.union([z.number().int().min(1), z.string().min(1).max(256)]),
+    })
+    .optional(),
   /** When it replaces: what changed, from the copy on THIS machine (as installed, local edits included) to this item. */
   changes: RegistryChangesSchema.optional(),
   /** `replaceEdited` was asked for: what this machine's edits are that the install will overwrite. */

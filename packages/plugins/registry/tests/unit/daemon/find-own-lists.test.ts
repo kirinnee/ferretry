@@ -35,6 +35,7 @@ const registries = async () =>
 
 const install = (itemId: string, version: number, over: Record<string, unknown> = {}) => ({
   provenance: {
+    source: 'registry',
     publisher: 'them',
     registryId: THEIRS,
     registryName: 'Theirs',

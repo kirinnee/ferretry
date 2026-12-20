@@ -10,6 +10,7 @@ import type {
   RegistryInstall,
   RegistryInstallPrefsRequest,
   RegistryInstallPreviewRequest,
+  RegistryPublicInstallPreviewRequest,
   RegistryInstallRequest,
   RegistryInstallScope,
   RegistryInstallTarget,
@@ -64,6 +65,12 @@ class AsCaller {
 
   preview(scope: RegistryInstallScope, request: RegistryInstallPreviewRequest): Promise<RegistryInstallPreview> {
     return this.inner.preview(scope, request, this.caller);
+  }
+  previewPublic(
+    scope: RegistryInstallScope,
+    request: RegistryPublicInstallPreviewRequest,
+  ): Promise<RegistryInstallPreview> {
+    return this.inner.previewPublic(scope, request, this.caller);
   }
 
   apply(
@@ -326,6 +333,7 @@ export function rig(
     maxKept?: number;
     fleet?: RegistryInstallServiceDeps['fleet'];
     parts?: RegistryInstallServiceDeps['parts'];
+    publicReader?: RegistryInstallServiceDeps['publicReader'];
   } = {},
 ): Rig {
   const store = new MemoryStore();
@@ -363,6 +371,7 @@ export function rig(
       runtimeSkills: new FakeRuntimeSkills(folders),
       fleet: options.fleet ?? fleet.api,
       ...(options.parts === undefined ? {} : { parts: options.parts }),
+      ...(options.publicReader === undefined ? {} : { publicReader: options.publicReader }),
       ...(options.parts === undefined
         ? {}
         : {

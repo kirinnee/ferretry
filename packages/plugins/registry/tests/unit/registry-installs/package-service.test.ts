@@ -103,6 +103,51 @@ function fixture(withParts = true) {
 }
 
 describe('signed package installs', () => {
+  test('a signed code plugin is refused at preview and apply through the public address door', async () => {
+    const subject = fixture();
+    const target = { scope: 'machine' } as const;
+    const signed = await request(identity, item('plugin'), target);
+    await expect(
+      subject.inner.preview('machine', signed, subject.service.caller, {
+        fetchedFrom: 'https://example.org/export.json',
+      }),
+    ).rejects.toThrow('a registry you joined');
+    const ordinary = await subject.service.preview('machine', signed);
+    const held = subject.previews.get(ordinary.previewId, subject.service.caller.id, subject.clock.now);
+    if (held.kind !== 'found') throw new Error('held preview missing');
+    subject.previews.put({ ...held.preview, publicDoor: true }, subject.clock.now);
+    await expect(
+      subject.service.apply(
+        'machine',
+        { previewId: ordinary.previewId, secretBindings: { TOOL_LOGIN: null } },
+        GOVERNANCE,
+      ),
+    ).rejects.toThrow('a registry you joined');
+    expect(subject.partWrites).toEqual([]);
+    expect(subject.store.writes).toBe(0);
+  });
+
+  test('a valid signer does not permit trusted-only parts through a public address', async () => {
+    const subject = fixture();
+    const provider = subject.providers.get('test.program');
+    if (provider === undefined) throw new Error('provider missing');
+    subject.providers.set('test.program', {
+      ...provider,
+      prepare: async input => {
+        const prepared = await provider.prepare(input);
+        return { ...prepared, view: { ...prepared.view, trustedSourceOnly: true } };
+      },
+    });
+    await expect(
+      subject.inner.preview(
+        'machine',
+        await request(identity, item('tool'), { scope: 'machine' }),
+        subject.service.caller,
+        { fetchedFrom: 'https://example.org/export.json' },
+      ),
+    ).rejects.toThrow('a registry you joined');
+    expect(subject.partWrites).toEqual([]);
+  });
   test.each([false, true])(
     'refuses review A after intermediate B adds a part (reviewed predecessor exists: %s)',
     async existing => {

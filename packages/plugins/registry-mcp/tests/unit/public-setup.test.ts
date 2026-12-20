@@ -1,0 +1,112 @@
+import { describe, expect, test } from 'bun:test';
+import { mcpRegistryVersionAddress, parseMcpRegistrySetup } from '../../daemon/lib/public-setup.ts';
+
+const read = (server: Record<string, unknown>, status = 'active') =>
+  parseMcpRegistrySetup(
+    new TextEncoder().encode(
+      JSON.stringify({
+        server: { name: 'io.example/weather', version: '1.2.3', ...server },
+        _meta: { 'io.modelcontextprotocol.registry/official': { status } },
+      }),
+    ),
+  );
+const pkg = (extra: Record<string, unknown> = {}) => ({
+  registryType: 'npm',
+  identifier: '@example/weather',
+  version: '1.2.3',
+  transport: { type: 'stdio' },
+  ...extra,
+});
+
+describe('public MCP exact-version interpretation', () => {
+  test('asks by encoded name and exact version, never latest', () => {
+    expect(mcpRegistryVersionAddress('io.example/weather', '1.2.3+build')).toBe(
+      'https://registry.modelcontextprotocol.io/v0.1/servers/io.example%2Fweather/versions/1.2.3%2Bbuild',
+    );
+    for (const version of ['latest', 'next', 'nightly', '', '../latest', '1.*', '1.0?x'])
+      expect(() => mcpRegistryVersionAddress('io.example/weather', version)).toThrow();
+    expect(() => mcpRegistryVersionAddress('https://elsewhere', '1.2.3')).toThrow();
+  });
+  test('one remote becomes one ordinary address without a probe', () => {
+    const result = read({ remotes: [{ type: 'streamable-http', url: 'https://example.org/mcp' }] });
+    expect(result.kind).toBe('setup');
+    if (result.kind !== 'setup') throw new Error(result.sentence);
+    expect(result.setup).toEqual({ transport: 'url', url: 'https://example.org/mcp' });
+    expect(result.source).toEqual({
+      namespace: 'io.example/weather',
+      revision: '1.2.3',
+      url: mcpRegistryVersionAddress(result.name, result.version),
+    });
+    expect(result.itemName).toMatch(/^mcp-weather-[0-9a-f]{16}$/u);
+  });
+  test.each([
+    [pkg(), 'npx', ['-y', '@example/weather@1.2.3']],
+    [pkg({ registryType: 'pypi', identifier: 'weather' }), 'uvx', ['weather==1.2.3']],
+    [
+      pkg({ registryType: 'oci', identifier: 'example/weather' }),
+      'docker',
+      ['run', '--rm', '-i', 'example/weather:1.2.3'],
+    ],
+  ])('exact command %#', (entry, command, args) => {
+    const result = read({ packages: [entry] });
+    expect(result.kind).toBe('setup');
+    if (result.kind === 'setup') expect(result.setup).toEqual({ transport: 'command', command, args, env: {} });
+  });
+  test('arguments stay explicit; defaults are text, secrets require a binding', () => {
+    const result = read({
+      packages: [
+        pkg({
+          packageArguments: [
+            { type: 'named', name: '--mode', value: 'read' },
+            { type: 'positional', value: 'docs' },
+          ],
+          environmentVariables: [{ name: 'WEATHER_KEY', isSecret: true, isRequired: true, default: 'choose-your-own' }],
+        }),
+      ],
+    });
+    expect(result.kind).toBe('setup');
+    if (result.kind !== 'setup') throw new Error(result.sentence);
+    expect(result.setup).toEqual({
+      transport: 'command',
+      command: 'npx',
+      args: ['-y', '@example/weather@1.2.3', '--mode=read', 'docs'],
+      env: { WEATHER_KEY: `\${secret:WEATHER_KEY}` },
+    });
+    expect(result.review[0]?.text).toContain('choose-your-own');
+    expect(JSON.stringify(result.setup)).not.toContain('choose-your-own');
+  });
+  test.each(['deleted', 'deprecated'])('gone: %s', status => {
+    expect(read({ packages: [pkg()] }, status).kind).toBe('gone');
+  });
+  test.each([
+    { packages: [] },
+    { packages: [pkg(), pkg()] },
+    { packages: [pkg()], remotes: [{ type: 'sse', url: 'https://example.org/mcp' }] },
+    { packages: [pkg({ version: 'latest' })] },
+    { packages: [pkg({ version: '^1.2.3' })] },
+    { packages: [pkg({ version: '1.2' })] },
+    { packages: [pkg({ registryType: 'nuget' })] },
+    { packages: [pkg({ runtimeHint: 'custom-launcher' })] },
+    { packages: [pkg({ registryBaseUrl: 'https://another.example' })] },
+    { packages: [pkg({ fileSha256: 'a'.repeat(64) })] },
+    { packages: [pkg({ runtimeArguments: [{ type: 'positional', value: '--other' }] })] },
+    { packages: [pkg({ packageArguments: [{ type: 'positional', default: 'suggestion' }] })] },
+    { packages: [pkg({ packageArguments: [{ type: 'positional', value: '{path}', variables: { path: {} } }] })] },
+    { packages: [pkg({ packageArguments: [{ type: 'named', value: 'x' }] })] },
+    { packages: [pkg({ environmentVariables: [{ name: 'bad-name' }] })] },
+    { packages: [pkg({ environmentVariables: [{ name: 'X' }, { name: 'X' }] })] },
+    { packages: [pkg({ transport: { type: 'sse' } })] },
+    { remotes: [{ type: 'sse', url: 'https://example.org/mcp', headers: [{ name: 'Authorization' }] }] },
+    { remotes: [{ type: 'sse', url: 'https://example.org/{host}' }] },
+    { remotes: [{ type: 'custom', url: 'https://example.org/mcp' }] },
+    { remotes: [{ type: 'streamable-http', url: 'https://user:password@example.org/mcp' }] },
+  ])('inexpressible is refused, never approximated: %#', server => {
+    const result = read(server);
+    expect(result.kind).toBe('cannot-express');
+    if (result.kind !== 'setup') expect(result.sentence).toMatch(/\.$/u);
+  });
+  test('malformed JSON, UTF-8 and oversized bytes refuse plainly', () => {
+    for (const bytes of [new TextEncoder().encode('{'), new Uint8Array([255]), new Uint8Array(2 * 1024 * 1024 + 1)])
+      expect(parseMcpRegistrySetup(bytes).kind).toBe('cannot-express');
+  });
+});

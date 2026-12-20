@@ -1,6 +1,7 @@
 import { ACTIONS_ROW_SLOT, FerretsPort } from '@ferretry/core-ferrets/contract';
 import { GITHUB_HOSTS } from './contract/github.ts';
 import { githubRoutesDeclaration } from './manifest/github.ts';
+import { publicInstallRoutesDeclaration } from './manifest/public-install.ts';
 import { Credentials, GatePort } from '@ferretry/core-gate/contract';
 import { VaultPort, SealedDocumentsPort } from '@ferretry/core-vault/contract';
 import { RegistryLinkKeys, RegistryInstallPrefs, RegistryFindIndexState } from './contract/storage.ts';
@@ -86,11 +87,12 @@ export default definePlugin({
   // The install mapping offers the person the NAMES of their secrets for a `${secret:NAME}` placeholder (never a value),
   // behind the secrets-use grant. Registries mints no Vault secret and writes none: its link keys are its own sealed documents.
   // `network`: the link store's hosts, answered by the daemon half's `link-store` resolver (configured store, directory origin, remembered link stores).
-  permissions: { secretNamePicker: true, network: [{ resolver: 'link-store' }, ...GITHUB_HOSTS] },
+  permissions: { secretNamePicker: true, network: [{ resolver: 'link-store' }, ...GITHUB_HOSTS], publicWeb: true },
 
   actions: {
     routes: [
       ...githubRoutesDeclaration,
+      ...publicInstallRoutesDeclaration,
       route('POST /v1/registry-installs/machine/preview', {
         naturallyIdempotent: 'only holds a bounded, expiring review for its caller; it never applies any part',
         minimum: 'operator',

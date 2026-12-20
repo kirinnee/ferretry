@@ -1,0 +1,194 @@
+import { expect, test } from 'bun:test';
+import type { PublicWebLimits, PublicWebResponse } from '@ferretry/kernel/contract';
+import type { RegistryFindRead, RegistryFindSource } from '../../../contract/find.ts';
+import { RegistryPublicIntake } from '../../../daemon/lib/registry-installs/public-intake.ts';
+import { crypto, newIdentity, publish, skillItem } from '../../support/registry-fixtures.ts';
+
+const key = 'io.example/weather';
+const version = '1.2.3';
+const full = 'a'.repeat(40);
+const locator = { type: 'list' as const, list: 'mcp-registry', key, version };
+const setup: RegistryFindRead = {
+  kind: 'setup',
+  name: key,
+  version,
+  itemName: 'weather',
+  setup: { transport: 'command', command: 'npx', args: ['-y', 'weather@1.2.3'], env: {} },
+  source: { url: 'https://registry.example/entry', namespace: key, revision: version },
+  review: [],
+};
+function world(
+  options: {
+    read?: RegistryFindRead;
+    absent?: boolean;
+    active?: () => boolean;
+    status?: number;
+    body?: string;
+    mime?: string;
+    fail?: boolean;
+    noReader?: boolean;
+  } = {},
+) {
+  const calls: { url: string; limits: PublicWebLimits }[] = [];
+  const githubReads: unknown[] = [];
+  const source: RegistryFindSource = {
+    name: 'Example list',
+    type: 'public',
+    page: async () => ({ entries: [] }),
+    ...(options.active === undefined ? {} : { active: options.active }),
+    ...(options.noReader
+      ? {}
+      : { read: { address: () => 'https://registry.example/entry', parse: () => options.read ?? setup } }),
+  };
+  const intake = new RegistryPublicIntake({
+    crypto,
+    web: {
+      get: async (url, limits): Promise<PublicWebResponse> => {
+        calls.push({ url, limits });
+        if (options.fail) throw new Error('unreachable');
+        return {
+          url,
+          status: options.status ?? 200,
+          headers: { 'content-type': options.mime ?? 'text/plain' },
+          body: new TextEncoder().encode(options.body ?? '# Instructions\nRead everything.'),
+        };
+      },
+    },
+    list: () => (options.absent ? undefined : { source, hosts: ['registry.example'] }),
+    github: {
+      resolve: async () => ({
+        repository: 'example/project',
+        commit: full,
+        committedAt: '2026-12-01T00:00:00Z',
+        ref: 'main',
+        repositoryHistory: 'confirmed',
+        signedByPerson: false,
+      }),
+      read: async request => {
+        githubReads.push(request);
+        return {
+          repositoryHistory: 'confirmed',
+          kind: 'skill',
+          source: {
+            type: 'public',
+            url: `https://github.com/example/project/tree/${full}/example`,
+            namespace: 'example/project',
+            revision: full,
+            signedByPerson: false,
+          },
+          files: [{ path: 'SKILL.md', content: '# Whole skill' }],
+          review: [{ label: 'Skill file run.sh (executable in source)', text: 'echo example', document: true }],
+          warnings: [],
+        };
+      },
+    },
+  });
+  return { intake, calls, githubReads };
+}
+
+test('Registry fetches one exact setup with the owner host limit, then records a public origin', async () => {
+  const w = world();
+  const read = await w.intake.read(locator);
+  expect(w.calls).toHaveLength(1);
+  expect(w.calls[0]?.limits).toEqual({
+    maxBytes: 2 * 1024 * 1024,
+    maxHeaderBytes: 16_384,
+    timeoutMs: 20_000,
+    allowedHosts: ['registry.example'],
+    accept: 'application/json',
+  });
+  expect(read.kind).toBe('public');
+  if (read.kind !== 'public') throw new Error('expected public setup');
+  expect(read.provenance).toMatchObject({
+    source: 'public',
+    signedByPerson: false,
+    revision: version,
+    find: { list: locator.list, key, name: 'Example list' },
+  });
+  expect(read.provenance.digest).toMatch(/^sha256:[0-9a-f]{64}$/u);
+  expect(read.item).not.toHaveProperty('publisher');
+});
+
+test.each([
+  { absent: true },
+  { active: () => false },
+  { noReader: true },
+  { status: 404 },
+  { status: 410 },
+  { status: 503 },
+  { fail: true },
+  { read: { ...setup, name: 'io.other/weather' } },
+  { read: { ...setup, version: '2.0.0' } },
+  { read: { ...setup, source: { ...setup.source, revision: '2.0.0' } } },
+  { read: { kind: 'gone' as const, sentence: 'This version is gone.' } },
+  { read: { kind: 'cannot-express' as const, sentence: 'This entry cannot be expressed exactly.' } },
+])('unavailable, changed or unexpressible entries refuse before preview: %#', async options => {
+  await expect(world(options).intake.read(locator)).rejects.toThrow();
+});
+
+test('taking a list away during the read refuses the setup', async () => {
+  let asked = 0;
+  const w = world({ active: () => ++asked === 1 });
+  await expect(w.intake.read(locator)).rejects.toThrow('switched off');
+});
+
+test('a named GitHub ref is resolved, only a full commit is read, and executable labels survive', async () => {
+  const w = world();
+  const result = await w.intake.read({
+    type: 'github',
+    owner: 'example',
+    repo: 'project',
+    ref: 'main',
+    path: 'example',
+  });
+  expect(w.githubReads).toEqual([{ repository: 'example/project', commit: full, path: 'example', kind: 'skill' }]);
+  if (result.kind !== 'public') throw new Error('expected public');
+  expect(result.provenance.revision).toBe(full);
+  expect(result.review?.[0]?.label).toContain('executable in source');
+  expect(result.provenance).not.toHaveProperty('ref');
+});
+
+test('one SKILL.md keeps all bytes and a full content pin; a changed file is a new pin', async () => {
+  const url = 'https://example.org/skills/example/SKILL.md';
+  const first = await world({ body: '# First' }).intake.read({ type: 'https', url });
+  const second = await world({ body: '# Second' }).intake.read({ type: 'https', url });
+  if (first.kind !== 'public' || second.kind !== 'public') throw new Error('expected public');
+  expect(first.provenance.sourceKey).toBe(second.provenance.sourceKey);
+  expect(first.provenance.revision).toMatch(/^sha256:[0-9a-f]{64}$/u);
+  expect(first.provenance.revision).not.toBe(second.provenance.revision);
+  expect(first.item.kind === 'skill' && first.item.skill.files[0]?.content).toBe('# First');
+});
+
+test.each([
+  { body: '<!doctype html><html>Page</html>', mime: 'text/html' },
+  { body: 'ordinary page', url: 'https://example.org/page' },
+  { body: '{broken', mime: 'application/json' },
+  { body: '{}', mime: 'application/json' },
+  { status: 500 },
+  { fail: true },
+])('an arbitrary page, damaged signed file or failed read is refused: %#', async options => {
+  await expect(
+    world(options).intake.read({ type: 'https', url: options.url ?? 'https://example.org/example/SKILL.md' }),
+  ).rejects.toThrow();
+});
+
+test('a complete signed export retains its signature origin and only the review gets Fetched from', async () => {
+  const identity = await newIdentity();
+  const signed = await publish(identity, [skillItem(identity.daemonId)]);
+  const file = { format: 'ferretry-catalog-file', version: 1, exportedAt: '2026-12-01T00:00:00Z', ...signed };
+  const url = 'https://example.org/export.json';
+  const result = await world({ body: JSON.stringify(file), mime: 'application/json' }).intake.read({
+    type: 'https',
+    url,
+  });
+  expect(result.kind).toBe('registry');
+  if (result.kind !== 'registry') throw new Error('expected registry');
+  expect(result.signed).toEqual(
+    signed.items.length === 1 ? { signedManifest: signed.signedManifest, item: signed.items[0] } : undefined,
+  );
+  expect(result.fetchedFrom).toBe(url);
+  const broken = { ...file, items: signed.items.map(item => ({ ...item, summary: 'Tampered' })) };
+  await expect(
+    world({ body: JSON.stringify(broken), mime: 'application/json' }).intake.read({ type: 'https', url }),
+  ).rejects.toThrow();
+});

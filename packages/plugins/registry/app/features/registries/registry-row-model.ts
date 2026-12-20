@@ -1,3 +1,4 @@
+import { publicOriginWords } from '../../../contract/wire/provenance-words.ts';
 /**
  * What a skill or MCP row says about registries, worked out from the two lists the machine already
  * answers: its own registries and the installs it recorded. Pure functions; the row only draws them.
@@ -80,12 +81,17 @@ export const versionChip = (version: number): string => `v${version}`;
 export function rowChips(installs: readonly RegistryInstall[], matches: readonly OwnedMatch[]): RowChips {
   const [install] = installs;
   if (install !== undefined) {
+    if (install.provenance.source === 'public')
+      return {
+        version: null,
+        from: { text: publicOriginWords(install.provenance), title: publicOriginWords(install.provenance) },
+      };
     const publisher = revealHidden(install.provenance.publisherName);
     return {
       version: null,
       from: {
         text: `from ${publisher} · ${versionChip(install.provenance.version)}`,
-        title: `From ${revealHidden(install.provenance.registryName)} (${publisher}), pinned to version ${install.provenance.version}`,
+        title: `From ${revealHidden(install.provenance.source === 'registry' ? install.provenance.registryName : new URL(install.provenance.url).hostname)} (${publisher}), pinned to version ${install.provenance.version}`,
       },
     };
   }

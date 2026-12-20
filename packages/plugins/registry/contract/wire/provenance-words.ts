@@ -1,0 +1,15 @@
+import type { RegistryProvenance, RegistryPublicProvenance } from './registry-provenance.ts';
+
+/** The immutable pin, never a mutable Git ref or a fabricated registry version number. */
+export const provenanceVersion = (origin: RegistryProvenance): number | string =>
+  origin.source === 'registry' ? origin.version : origin.revision;
+export function publicOriginWords(origin: RegistryPublicProvenance): string {
+  const host = new URL(origin.url).hostname;
+  const address =
+    host === 'github.com'
+      ? `github.com/${origin.namespace}`
+      : origin.namespace === host
+        ? host
+        : `${host}/${origin.namespace}`;
+  return `From ${address} at ${origin.revision}. Nobody signed this.`;
+}

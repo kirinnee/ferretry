@@ -109,15 +109,17 @@ export function mcpRegistryRuntime(deps: McpRegistryRuntimeDeps): RegistryRuntim
       return { removed: name };
     },
     installRegistryItem: async (change: RegistryInstallChange, governance) => {
+      if ('storeOnly' in change && (change.storeOnly !== true || 'profile' in change))
+        throw new RegistryItemRefusal('registry_not_installable', 'A store-only MCP setup cannot also name a profile.');
       const { name, component, profile, installedFrom, replace } = change;
       if (component.kind !== 'mcp')
         throw new RegistryItemRefusal(
           'registry_not_installable',
           `${name} is not an MCP server, so MCP cannot install it.`,
         );
-      const held = runtimes();
-      const target = (await held.profiles()).find(candidate => candidate.name === profile);
-      if (target === undefined)
+      const held = change.storeOnly === true ? undefined : runtimes();
+      const target = (await held?.profiles())?.find(candidate => candidate.name === profile);
+      if (change.storeOnly !== true && target === undefined)
         throw new RegistryItemRefusal('registry_target_unknown', `${profile} is not a profile on this machine.`);
       const existed = deps.items().has(name);
       if (existed && !replace)
@@ -130,7 +132,7 @@ export function mcpRegistryRuntime(deps: McpRegistryRuntimeDeps): RegistryRuntim
       try {
         const written = await deps.writeItem(name, patch, existed ? undefined : 'absent');
         if (written.kind !== 'written') throw itemRefusal(written);
-        if (!target.layers.includes(layerOf(name))) {
+        if (held !== undefined && target !== undefined && !target.layers.includes(layerOf(name))) {
           const layered = await held.changeProfileLayers(
             { kind: 'add', profile: target.name, layer: layerOf(name), ifMatch: target.etag },
             governance,

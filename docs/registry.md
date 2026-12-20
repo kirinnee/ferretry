@@ -1929,3 +1929,24 @@ A public list may provide `active()` to follow its configuration. An absent
 method means on; false or a throw means off. Each query hides inactive rows and
 list chips immediately, before disk cleanup. Source membership is checked every
 minute so a list that turns on is read without waiting for the hourly refresh.
+
+## Public download reviews
+
+Registry alone holds the guarded public HTTPS reader. A public list's optional exact-version reader supplies an
+address and a pure parser; Registry downloads at most 2 MiB in 20 seconds, restricted to the compiled-in list
+owner's exact declared hosts on the first address and every redirect, before DNS. A missing or switched-off
+source refuses. **Declared gap: lists from added plugins cannot supply download reviews yet.** Their owner is
+absent from the kernel's compiled-in inventory; this does not grant a plugin-host network capability.
+
+Public downloads enter the ordinary caller-bound, expiring review and install transaction. Applying a live
+review uses its held bytes without downloading again. Removing an install needs no network; a failed update
+read changes nothing. Public origins keep their exact source, immutable revision and digest, with no invented
+publisher. GitHub skills contain the complete bounded folder at a full commit; the review names executable
+files. A general HTTPS address must contain one SKILL.md or a supported signed export, never a guessed page.
+A signed export is checked in full and retains its registry provenance; its address is shown as “Fetched from”
+only in the review. A damaged signature never falls back to unsigned content.
+
+Code plugins and trusted-source-only parts cannot enter through a public address, even in a valid signed export;
+use a registry you joined. A public MCP item is one exact ordinary server setup. It is stored switched off, with
+no runtime or profile chosen; a later update preserves where the person already turned it on. Suggestions are
+review text, never silently filled values, and secret placeholders still require the person's explicit mapping.

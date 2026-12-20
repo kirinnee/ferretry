@@ -105,6 +105,38 @@ describe('what the installer lists of Runtimes', () => {
 });
 
 describe('installing', () => {
+  test('a new public setup is stored switched off, even without Runtimes', async () => {
+    const w = world({ noRuntimes: true });
+    const { profile: _profile, ...base } = CHANGE;
+    await w.runtime.installRegistryItem(
+      { ...base, component: { kind: 'mcp', command: 'npx', args: ['example@1.2.3'] }, storeOnly: true },
+      undefined,
+    );
+    expect(w.items.has('acme')).toBe(true);
+    expect(w.calls).toEqual(['write acme']);
+  });
+  test.each([{ layers: [] as string[] }, { layers: ['mcp/acme'] }])(
+    'a store-only update preserves the existing activation: %j',
+    async ({ layers: profileLayers }) => {
+      const before = [...profileLayers];
+      const w = world({ profileLayers });
+      w.items.set('acme', { command: 'old' } as McpItem);
+      const { profile: _profile, ...base } = CHANGE;
+      await w.runtime.installRegistryItem(
+        { ...base, component: { kind: 'mcp', command: 'new' }, storeOnly: true, replace: true },
+        undefined,
+      );
+      expect(w.calls).toEqual(['write acme']);
+      expect(profileLayers).toEqual(before);
+    },
+  );
+  test('storeOnly plus a profile is refused before any write', async () => {
+    const w = world();
+    const malformed = { ...CHANGE, storeOnly: true } as unknown as RegistryInstallChange;
+    const error = await refusal(w.runtime.installRegistryItem(malformed, undefined));
+    expect(error.code).toBe('registry_not_installable');
+    expect(w.calls).toEqual([]);
+  });
   test('refuses in words, writing nothing, while Runtimes is off', async () => {
     const w = world({ noRuntimes: true });
     const error = await refusal(w.runtime.installRegistryItem(CHANGE, undefined));

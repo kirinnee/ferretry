@@ -17,6 +17,9 @@ import { z } from 'zod';
 import { RegistryPublishedKindSchema } from './items/package.ts';
 import { DaemonIdSchema, InstantSchema } from './wire/foreign.ts';
 import { HIDDEN_IN_LINE, SharedRegistryIdSchema, SharedRegistryItemIdSchema } from './wire/shared-registry.ts';
+import type { RegistryMcpSetup, RegistryReviewEntry } from './wire/index.ts';
+export { RegistryMcpSetupSchema, type RegistryMcpSetup } from './wire/shared-registry.ts';
+export type { RegistryReviewEntry } from './wire/shared-registry-review.ts';
 
 export const REGISTRY_FIND_DEFAULT_LIMIT = 50;
 export const REGISTRY_FIND_MAX_LIMIT = 200;
@@ -163,6 +166,25 @@ export interface RegistryFindSourcePage {
   readonly next?: string;
 }
 
+/** A pure interpretation of one exact version; no list plugin receives a fetching capability. */
+export type RegistryFindRead =
+  | {
+      readonly kind: 'setup';
+      readonly name: string;
+      readonly version: string;
+      readonly itemName: string;
+      readonly setup: RegistryMcpSetup;
+      readonly source: { readonly url: string; readonly namespace: string; readonly revision: string };
+      /** Suggestions are review text only, never silently inserted into the setup. */
+      readonly review: readonly RegistryReviewEntry[];
+    }
+  | { readonly kind: 'gone' | 'changed' | 'cannot-express' | 'unreachable'; readonly sentence: string };
+
+export interface RegistryFindReader {
+  address(key: string, version: string): string;
+  parse(bytes: Uint8Array): RegistryFindRead;
+}
+
 /**
  * One list. The index reads it in the background, page by page, under its own time and size limits, into a new copy that
  * replaces the old one only when the last page arrived. A search never calls a list and never waits on one. A plugin
@@ -176,6 +198,8 @@ export interface RegistryFindSource {
   readonly type: RegistryFindListType;
   /** Stop when `signal` aborts. A throw marks the list `failed` and keeps the older copy. */
   page(cursor: string | undefined, signal: AbortSignal): Promise<RegistryFindSourcePage>;
+  /** Registry fetches at most 2 MiB in 20 s, using the compiled-in owner's exact declared network hosts. */
+  readonly read?: RegistryFindReader;
 }
 
 /** Each list's plugin takes its list id as the key. */
