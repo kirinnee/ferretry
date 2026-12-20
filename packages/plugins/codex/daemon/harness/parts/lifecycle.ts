@@ -85,8 +85,7 @@ export const lifecyclePart: HarnessPart<'start' | 'resume' | 'stop'> = ({
     // A failed version read removes optional signals, never the ability to launch Codex.
     let version: string | undefined;
     try {
-      const installed = await probe.version(executable);
-      if (installed.state === 'ok') version = installed.version;
+      version = await probe.launchVersion?.(executable, kernel.clock);
     } catch {
       /* unknown capability: omit the optional hook overlay */
     }
@@ -103,7 +102,7 @@ export const lifecyclePart: HarnessPart<'start' | 'resume' | 'stop'> = ({
         ...(channel === 'protocol' ? [] : codexCorrelationArguments(spec.home)),
         ...CODEX_QUESTIONS_OFF,
         ...codexToolsServerArguments(options.fyCommand ?? 'fy'),
-        ...codexSignalArguments(version),
+        ...codexSignalArguments(version, settingsFlags(items), settingsDocument(items).hooks),
       ],
       ...(resume === undefined ? {} : { resume }),
       ...(spec.model === undefined ? {} : { model: spec.model }),

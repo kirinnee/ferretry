@@ -137,6 +137,10 @@ const harnessOver = (
     locate: async () => location,
     probe: {
       version,
+      launchVersion: async () => {
+        const answer = await version();
+        return answer.state === 'ok' ? answer.version : undefined;
+      },
       startup: async () => ({ ok: true }),
     },
     update: {
@@ -732,6 +736,33 @@ describe('the Codex harness: the channel a launch runs on', () => {
       should(overlays).have.length(1);
       should(Bun.TOML.parse(overlays[0] ?? '')).eql({ hooks: CODEX_SIGNAL_HOOKS });
       should([...world.written.values()].some(text => text.includes('hook-event'))).be.false();
+    });
+
+    it(`a typed ${name} preserves profile hooks from settings and dotted launch flags`, async () => {
+      const own = { hooks: [{ type: 'command', command: 'printf owner' }] };
+      const items = new Map([
+        [
+          'owner',
+          {
+            settings: { hooks: { SessionStart: [own] } },
+            flags: ['-c', 'hooks.Stop=[{hooks=[{type="command",command="printf owner"}]}]'],
+          },
+        ],
+      ]);
+      const world = harnessOver(LOCATED, 'auto', undefined, items, undefined, undefined, undefined, async () => ({
+        state: 'ok',
+        version: '0.170.0',
+      }));
+      const run = fakeRunner();
+      await launch(world.harness, run.runner);
+      const overlay = run.seen[0]?.spec.command.find(word => word.startsWith('hooks=')) ?? '';
+      should(Bun.TOML.parse(overlay)).eql({
+        hooks: {
+          ...CODEX_SIGNAL_HOOKS,
+          SessionStart: [own],
+          Stop: [own, ...CODEX_SIGNAL_HOOKS.Stop],
+        },
+      });
     });
 
     it(`a protocol ${name} passes the same native readings to its app-server`, async () => {

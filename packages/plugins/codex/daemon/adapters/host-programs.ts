@@ -48,6 +48,22 @@ export class HostPrograms implements ExecutableResolverPort {
     return resolved === undefined || resolved === '' ? path : resolved;
   }
 
+  /** The file reached now, including replacement in place. No file content is opened. */
+  async executableIdentity(path: string): Promise<string | undefined> {
+    const [resolved, platform] = await Promise.all([this.#answer('realpath', [path]), this.platform()]);
+    if (resolved === undefined || !resolved.startsWith('/') || !['darwin', 'linux'].includes(platform))
+      return undefined;
+    const metadata = await this.#answer(
+      'stat',
+      platform === 'darwin' ? ['-f', '%d:%i:%z:%Fm:%Fc', resolved] : ['-c', '%d:%i:%s:%y:%z', resolved],
+    );
+    const stamp =
+      platform === 'darwin'
+        ? /^\d+:\d+:\d+:\d+(?:\.\d+)?:\d+(?:\.\d+)?$/u
+        : /^\d+:\d+:\d+:\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d+ [+-]\d{4}:\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d+ [+-]\d{4}$/u;
+    return metadata !== undefined && stamp.test(metadata) ? JSON.stringify([resolved, metadata]) : undefined;
+  }
+
   /** A link's target, or `undefined` when the path is not a link (or is not there). */
   async readLink(path: string): Promise<string | undefined> {
     const target = await this.#answer('readlink', [path]);

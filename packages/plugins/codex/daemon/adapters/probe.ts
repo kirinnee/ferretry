@@ -1,11 +1,21 @@
 import type { Duration } from '@ferretry/std';
 import { seconds } from '@ferretry/std';
-import type { FencedPath, SpawnPort } from '@ferretry/kernel/contract';
+import type { Clock, FencedPath, SpawnPort } from '@ferretry/kernel/contract';
+import { milliseconds } from '@ferretry/std';
 import { type HarnessProbe, type HarnessStartupCheck, parseCodexVersion } from '../lib/update/index.ts';
 import type { HostPrograms } from './host-programs.ts';
 
 /** How long `--version` or `--help` may take. A cold node start on a slow disk is a few seconds. */
 const PROBE_TIMEOUT = seconds(20);
+
+/** Failed optional capability reads are retried on a later launch, at most once per minute. */
+const LAUNCH_RETRY_MS = seconds(60);
+
+interface LaunchVersion {
+  version?: string;
+  pending: boolean;
+  retryAt: number;
+}
 
 /** A proxy address nothing listens on: any request the binary makes fails at once instead of leaving. */
 const NOWHERE = 'http://127.0.0.1:9';
@@ -48,6 +58,8 @@ export class HostCodexProbe implements HarnessProbe {
   readonly #host: HostPrograms;
   readonly #home: FencedPath;
   readonly #timeout: Duration;
+  readonly #launchVersions = new Map<string, LaunchVersion>();
+  readonly #identities = new Map<string, Promise<string | undefined>>();
 
   constructor(spawn: SpawnPort, host: HostPrograms, throwawayHome: FencedPath, timeout: Duration = PROBE_TIMEOUT) {
     this.#spawn = spawn;
@@ -63,6 +75,59 @@ export class HostCodexProbe implements HarnessProbe {
     if (result.exitCode !== 0 || version === undefined)
       return { state: 'unreadable', reason: `it exited ${String(result.exitCode)} without printing a version` };
     return { state: 'ok', version };
+  }
+
+  async launchVersion(path: string, clock: Pick<Clock, 'nowMs' | 'after'>): Promise<string | undefined> {
+    let cancel = () => {};
+    try {
+      // Even the host's realpath/stat commands may stall. The losing read keeps warming the next launch's cache.
+      return await Promise.race([
+        this.#launchVersion(path, clock),
+        new Promise<undefined>(resolve => {
+          cancel = clock.after(milliseconds(300), () => resolve(undefined));
+        }),
+      ]);
+    } finally {
+      cancel();
+    }
+  }
+
+  async #launchVersion(path: string, clock: Pick<Clock, 'nowMs'>): Promise<string | undefined> {
+    let identityRead = this.#identities.get(path);
+    if (identityRead === undefined) {
+      identityRead = this.#host
+        .executableIdentity(path)
+        .catch(() => undefined)
+        .finally(() => {
+          this.#identities.delete(path);
+        });
+      this.#identities.set(path, identityRead);
+    }
+    const identity = await identityRead;
+    if (identity === undefined) return undefined;
+    let entry = this.#launchVersions.get(identity);
+    if (entry === undefined) {
+      entry = { pending: false, retryAt: 0 };
+      this.#launchVersions.set(identity, entry);
+    }
+    const known = entry.version;
+    const nowMs = clock.nowMs();
+    if (known === undefined && !entry.pending && nowMs >= entry.retryAt) {
+      const reading = entry;
+      reading.pending = true;
+      reading.retryAt = nowMs + LAUNCH_RETRY_MS;
+      // Never await the child on a start/resume/revive. The captured entry cannot teach a replacement its old version.
+      void this.version(path)
+        .then(async answer => {
+          if (answer.state === 'ok' && (await this.#host.executableIdentity(path)) === identity)
+            reading.version = answer.version;
+        })
+        .catch(() => undefined)
+        .finally(() => {
+          reading.pending = false;
+        });
+    }
+    return known;
   }
 
   async startup(path: string): Promise<HarnessStartupCheck> {

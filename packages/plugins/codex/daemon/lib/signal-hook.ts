@@ -6,6 +6,7 @@
  * is the exact completion event, unlike Claude's SessionStart:compact. The shared contract has no start/tool kind yet.
  */
 import type { FerretSignalKind } from '@ferretry/core-ferrets/contract';
+import { launchFlagsKept } from '../../contract/index.ts';
 import { tomlInline } from './toml.ts';
 import { compareVersions } from './update/version.ts';
 
@@ -31,9 +32,68 @@ export const CODEX_SIGNAL_HOOKS = {
   PostCompact: [report('compaction-done')],
 } as const;
 
-/** Session-layer inline hooks combine with runtime hooks.json through Codex's normal multi-source hook discovery. */
-export const codexSignalArguments = (version: string | undefined): readonly string[] => {
+const table = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value) && !(value instanceof Date);
+
+/** Reproduce the settings override layer before adding anything: a repeated key replaces, dotted keys set a child. */
+function settingsHooks(flags: readonly string[], configured: unknown): Record<string, unknown> | undefined {
+  if (configured !== undefined && (!table(configured) || !Object.values(configured).every(Array.isArray)))
+    return undefined;
+  let hooks: unknown = {};
+  for (const word of launchFlagsKept(flags)) {
+    const assignment = word.startsWith('--config=')
+      ? word.slice('--config='.length)
+      : word.startsWith('-c')
+        ? word.slice(2)
+        : '';
+    const key = assignment.split('=', 1)[0]?.replace(/["'\s]/gu, '') ?? '';
+    if (key !== 'hooks' && !key.startsWith('hooks.')) continue;
+    try {
+      const parsed = Bun.TOML.parse(assignment);
+      if (!table(parsed.hooks)) return undefined;
+      if (key === 'hooks') hooks = parsed.hooks;
+      else {
+        // Deeper paths or quoted dotted names cannot be reproduced as an event-array replacement safely.
+        if (!/^hooks\.[A-Za-z_]+$/u.test(key) || !table(hooks)) return undefined;
+        const event = key.slice('hooks.'.length);
+        if (!Object.hasOwn(parsed.hooks, event)) return undefined;
+        hooks = { ...hooks, [event]: parsed.hooks[event] };
+      }
+    } catch {
+      return undefined;
+    }
+  }
+  return table(hooks) && Object.values(hooks).every(Array.isArray)
+    ? { ...(configured as object), ...hooks }
+    : undefined;
+}
+
+/** Profile handlers stay first and unchanged. If their override cannot be understood, omit only our optional group. */
+export const codexSignalArguments = (
+  version: string | undefined,
+  flags: readonly string[] = [],
+  configured?: unknown,
+): readonly string[] => {
   // All four events are verified in 0.170. Older/unknown binaries keep launching without unsupported overrides.
   const comparison = version === undefined ? undefined : compareVersions(version, '0.170.0');
-  return comparison === 0 || comparison === 1 ? ['-c', `hooks=${tomlInline(CODEX_SIGNAL_HOOKS)}`] : [];
+  if (comparison !== 0 && comparison !== 1) return [];
+  const hooks = settingsHooks(flags, configured);
+  if (hooks === undefined) return [];
+  const combined = { ...hooks };
+  for (const [event, groups] of Object.entries(CODEX_SIGNAL_HOOKS)) {
+    combined[event] = [...((hooks[event] as readonly unknown[] | undefined) ?? []), ...groups];
+  }
+  try {
+    const assignment = `hooks=${tomlInline(combined)}`;
+    // The inline writer accepts JSON values; TOML dates/large integers and other opaque values must stay untouched.
+    const original = JSON.stringify(combined, (_key, value: unknown) => {
+      if (typeof value === 'number' && Number.isInteger(value) && !Number.isSafeInteger(value))
+        throw new Error('a hook integer cannot be represented unchanged');
+      return value;
+    });
+    if (JSON.stringify(Bun.TOML.parse(assignment).hooks) !== original) return [];
+    return ['-c', assignment];
+  } catch {
+    return [];
+  }
 };
