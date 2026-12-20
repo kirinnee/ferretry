@@ -118,6 +118,8 @@ export class ContextAnalyzer {
         unavailable.note ?? 'Usage figures are unknown for this transcript.',
         'context_unavailable',
       );
+    if (reads.length > 0 && reads.every(read => read.status === 'unreadable'))
+      throw new ApiError(503, reads[0]?.note ?? 'No transcript can supply usage figures.', 'context_unavailable');
 
     const folded: Folded[] = members.map((member, index) => {
       const read = reads[index] as Read;
@@ -135,21 +137,24 @@ export class ContextAnalyzer {
       };
     });
     const limited = reads.filter(read => read.limited).length;
-    const uncertain = reads.filter(read => read.ownershipUnknown).length;
+    const uncertain = reads.filter(read => read.status === 'unreadable').length;
+    const stalled = reads.filter(read => read.stalled).length;
     return assembleContext({
       ferret: root,
       scope,
       now: this.deps.nowMs(),
       folded,
       partial:
-        limited === 0 && uncertain === 0
+        limited === 0 && uncertain === 0 && stalled === 0
           ? null
           : {
               why:
                 uncertain > 0
-                  ? `${String(uncertain)} of ${String(members.length)} ferrets have unknown usage ownership; their financial figures are omitted. Other readable ferrets are counted.${limited > 0 ? ' A read limit also left some transcripts unfinished.' : ''}`
-                  : `A read limit was reached (${String(CONTEXT_LIMITS.readBytes / 1024 / 1024)} MB or ${String(CONTEXT_LIMITS.elapsedMs / 1000)} seconds), so ${String(limited)} of ${String(members.length)} ferrets were not read to their end. What was read is kept: open Context again to read on.`,
-              readFerrets: members.length - limited - uncertain,
+                  ? `${String(uncertain)} of ${String(members.length)} ferrets have unknown usage figures; their financial figures are omitted. Other readable ferrets are counted.${limited > 0 ? ' A read limit also left some transcripts unfinished.' : ''}${stalled > 0 ? ' Some readers are paused at an incomplete or oversized record.' : ''}`
+                  : stalled > 0
+                    ? 'Reading is paused at an incomplete or oversized record. Figures cover only the validated prefixes; a later request retries after a minute.'
+                    : `A read limit was reached (${String(CONTEXT_LIMITS.readBytes / 1024 / 1024)} MB or ${String(CONTEXT_LIMITS.elapsedMs / 1000)} seconds), so ${String(limited)} of ${String(members.length)} ferrets were not read to their end. What was read is kept: open Context again to read on.`,
+              readFerrets: reads.filter(read => read.status === 'read').length,
               ofFerrets: members.length,
             },
     });
