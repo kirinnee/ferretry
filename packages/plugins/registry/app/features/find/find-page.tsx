@@ -1,0 +1,422 @@
+/**
+ * FIND: one search box over every list (https://ferretry-registry.pages.dev/add-and-find/).
+ *
+ * - One search box; kind chips; list chips; a "Downloaded" switch. Each is a toggle button, so a keyboard and a screen
+ *   reader get the same controls.
+ * - A row says its name, one line of text, which list it is from, signed or not, and whether it is downloaded or has an
+ *   update. Download opens the EXISTING review sheet (`SharedItemSheet`): nothing installs from the row itself.
+ * - A late or failed list is one quiet line with its name; every other list's rows stay.
+ * - First run, nothing found, still indexing and offline each have their own sentence and one next step.
+ * - Fast with thousands of rows: pages of 50 with "Show more", rows the browser skips drawing while they are off screen
+ *   (`content-visibility`), and a footer of fixed height so loading a page moves nothing.
+ *
+ * Everything a list wrote is plain text here: a name, a line, a list's name and a note are only ever text nodes.
+ */
+
+import { Button } from '@ferretry/app/ui';
+import { Search } from 'lucide-react';
+import { type KeyboardEvent, type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import type { RegistryFindItem } from '../../../contract/index.ts';
+import type { RegistryClient } from '../../lib/registry-client.ts';
+import type { InstallHost } from '../registries/install-from-file-sheet.tsx';
+import { type InstallMachine, SharedItemSheet } from '../shared/shared-item-sheet.tsx';
+import { readFindOpening } from './find-api.ts';
+import { nothingToOpen, type Opening, openSharedItem, type SharedPort } from './find-open.ts';
+import {
+  CANNOT_REVIEW,
+  DOWNLOADED_FILTER,
+  EMPTY_FILTER,
+  type EmptyState,
+  emptyState,
+  FIND_PLACEHOLDER,
+  FIND_SEARCH_LABEL,
+  FIND_TITLE,
+  type FindFilter,
+  findRow,
+  isNarrowed,
+  KIND_CHIPS,
+  KIND_FILTER_LABEL,
+  type KindFilter,
+  LIST_FILTER_LABEL,
+  listChips,
+  listLines,
+  LOADING_MORE,
+  LOADING_RESULTS,
+  OPENING,
+  RESULTS_LABEL,
+  resultsSummary,
+  SHOW_MORE,
+} from './find-model.ts';
+import { DEFAULT_POLL_MS, useFind } from './use-find.ts';
+
+const GUTTER_CLASS = 'px-4 sm:px-5';
+const COLUMN_CLASS = 'w-full max-w-[720px]';
+/** Rows off screen are skipped by the browser; this is the height it holds for each until it draws one. */
+const ROW_CLASS = '[content-visibility:auto] [contain-intrinsic-size:auto_84px]';
+/** The footer holds this height whatever it shows, so a page arriving never moves the list. */
+const FOOTER_CLASS = 'flex min-h-9 items-center';
+const SEARCH_DEBOUNCE_MS = 250;
+
+export interface FindPageProps {
+  readonly client: RegistryClient;
+  /** The member side of "which registries this browser joined": the review sheet reads an item through it. */
+  readonly members: SharedPort;
+  readonly machines: readonly InstallMachine[];
+  readonly installHost?: InstallHost;
+  /** "Add a registry": the first-run next step. */
+  readonly onAddRegistry: () => void;
+  /** Replaces how a row finds its review sheet. A test and harness seam; the default asks the engine. */
+  readonly open?: (item: RegistryFindItem) => Promise<Opening>;
+  /** Replaces the wall clock behind "last read 3 hours ago". */
+  readonly now?: () => number;
+  readonly debounceMs?: number;
+  readonly pollMs?: number;
+}
+
+export function FindPage({
+  client,
+  members,
+  machines,
+  installHost,
+  onAddRegistry,
+  open,
+  now = Date.now,
+  debounceMs = SEARCH_DEBOUNCE_MS,
+  pollMs = DEFAULT_POLL_MS,
+}: FindPageProps) {
+  const searchId = useId();
+  const [typed, setTyped] = useState('');
+  const [filter, setFilter] = useState<FindFilter>(EMPTY_FILTER);
+  const [opening, setOpening] = useState<string | null>(null);
+  const [sentence, setSentence] = useState<string | null>(null);
+  const [shown, setShown] = useState<{
+    readonly opening: Extract<Opening, { kind: 'sheet' }>;
+  } | null>(null);
+  const listRef = useRef<HTMLUListElement>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
+
+  // What is typed reaches the search a moment after the last key; Enter does not wait.
+  useEffect(() => {
+    if (typed === filter.q) return undefined;
+    const timer = setTimeout(() => setFilter(previous => ({ ...previous, q: typed })), debounceMs);
+    return () => clearTimeout(timer);
+  }, [typed, filter.q, debounceMs]);
+
+  const find = useFind(client, filter, pollMs);
+  const rows = useMemo(() => find.rows.map(findRow), [find.rows]);
+  const chips = useMemo(() => listChips(find.lists, filter.list), [find.lists, filter.list]);
+  const lines = useMemo(() => listLines(find.lists, now()), [find.lists, now]);
+
+  const defaultOpen = useCallback(
+    async (item: RegistryFindItem): Promise<Opening> => {
+      const target = await readFindOpening(client, item.id);
+      return target === undefined ? nothingToOpen() : await openSharedItem(members, target);
+    },
+    [client, members],
+  );
+
+  const download = async (item: RegistryFindItem): Promise<void> => {
+    setOpening(item.id);
+    setSentence(null);
+    try {
+      const result = await (open ?? defaultOpen)(item);
+      if (result.kind === 'sheet') setShown({ opening: result });
+      else setSentence(result.sentence);
+    } catch {
+      // A route the machine does not have, or an answer this screen cannot read: one line, never a guess.
+      setSentence(CANNOT_REVIEW);
+    } finally {
+      setOpening(null);
+    }
+  };
+
+  const clearFilters = (): void => {
+    setTyped('');
+    setFilter(EMPTY_FILTER);
+  };
+
+  const failure = find.failure;
+  const empty: EmptyState | null =
+    find.loading || rows.length > 0
+      ? null
+      : emptyState({ filter, answer: find.answered || find.indexing ? find : undefined, failure });
+
+  const act = (state: EmptyState): void => {
+    if (state.next.action === 'add-registry') onAddRegistry();
+    else if (state.next.action === 'clear-filters') clearFilters();
+    else find.retry();
+  };
+
+  // Arrow keys walk the download buttons; ArrowUp from the first goes back to the search box.
+  const walk = (event: KeyboardEvent<HTMLUListElement>): void => {
+    if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+    const buttons = [...(listRef.current?.querySelectorAll<HTMLButtonElement>('button[data-find-download]') ?? [])];
+    const at = buttons.indexOf(document.activeElement as HTMLButtonElement);
+    if (at < 0) return;
+    event.preventDefault();
+    if (event.key === 'ArrowDown') buttons[Math.min(at + 1, buttons.length - 1)]?.focus();
+    else if (at === 0) searchRef.current?.focus();
+    else buttons[at - 1]?.focus();
+  };
+
+  const status = find.loading ? LOADING_RESULTS : resultsSummary(rows.length, find.next !== undefined);
+
+  return (
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-find="">
+      <div className={`min-h-0 flex-1 overflow-y-auto overscroll-y-contain scroll-thin py-4 ${GUTTER_CLASS}`}>
+        <div className={`${COLUMN_CLASS} flex min-w-0 flex-col gap-md`}>
+          <header className="flex min-w-0 flex-col gap-1">
+            <h1 className="m-0 text-lg font-semibold text-fg">{FIND_TITLE}</h1>
+          </header>
+
+          <search className="flex min-w-0 flex-col gap-xs">
+            <form
+              className="flex min-w-0 flex-col gap-xs"
+              onSubmit={event => {
+                event.preventDefault();
+                setFilter(previous => ({ ...previous, q: typed }));
+              }}
+            >
+              <label htmlFor={searchId} className="sr-only">
+                {FIND_SEARCH_LABEL}
+              </label>
+              <div className="relative min-w-0">
+                <Search
+                  size={14}
+                  aria-hidden
+                  className="pointer-events-none absolute left-control-x top-1/2 -translate-y-1/2 text-muted"
+                />
+                <input
+                  id={searchId}
+                  ref={searchRef}
+                  type="search"
+                  autoComplete="off"
+                  spellCheck={false}
+                  className="kt-input w-full !pl-9"
+                  placeholder={FIND_PLACEHOLDER}
+                  value={typed}
+                  maxLength={200}
+                  onChange={event => setTyped(event.target.value)}
+                  onKeyDown={event => {
+                    if (event.key === 'ArrowDown') {
+                      const first = listRef.current?.querySelector<HTMLButtonElement>('button[data-find-download]');
+                      if (first !== null && first !== undefined) {
+                        event.preventDefault();
+                        first.focus();
+                      }
+                    }
+                  }}
+                  data-find-search=""
+                />
+              </div>
+            </form>
+          </search>
+
+          <div className="flex min-w-0 flex-col gap-xs" data-find-filters="">
+            <Chips<KindFilter>
+              label={KIND_FILTER_LABEL}
+              chips={KIND_CHIPS}
+              value={filter.kind}
+              onChange={kind => setFilter(previous => ({ ...previous, kind }))}
+              extra={
+                <button
+                  type="button"
+                  className="kt-tab !px-xs"
+                  aria-pressed={filter.downloaded}
+                  onClick={() => setFilter(previous => ({ ...previous, downloaded: !previous.downloaded }))}
+                  data-find-downloaded=""
+                >
+                  {DOWNLOADED_FILTER}
+                </button>
+              }
+            />
+            {chips.length > 2 ? (
+              <Chips<string>
+                label={LIST_FILTER_LABEL}
+                chips={chips}
+                value={filter.list}
+                onChange={list => setFilter(previous => ({ ...previous, list }))}
+              />
+            ) : null}
+          </div>
+
+          {lines.length === 0 ? null : (
+            <ul className="m-0 flex list-none flex-col gap-0.5 p-0" data-find-lines="">
+              {lines.map(line => (
+                <li key={line} className="break-words text-meta text-muted">
+                  {line}
+                </li>
+              ))}
+            </ul>
+          )}
+
+          {sentence === null ? null : (
+            <p className="m-0 break-words text-cell text-muted" role="status" data-find-sentence="">
+              {sentence}
+            </p>
+          )}
+
+          <p className="m-0 text-meta text-muted" role="status" aria-live="polite" data-find-status="">
+            {status}
+          </p>
+
+          {empty !== null ? (
+            <div
+              className="kt-panel flex min-w-0 flex-col items-start gap-xs px-control-x py-3"
+              data-find-empty={empty.kind}
+            >
+              <p className="m-0 break-words text-cell text-fg">{empty.sentence}</p>
+              <Button type="button" size="sm" onClick={() => act(empty)} data-find-next={empty.next.action}>
+                {empty.next.label}
+              </Button>
+            </div>
+          ) : (
+            <div
+              aria-busy={find.loading}
+              className={find.loading ? 'opacity-60 transition-opacity' : 'transition-opacity'}
+              data-find-results=""
+            >
+              {rows.length === 0 ? (
+                <div className="flex flex-col gap-xs" aria-hidden data-find-skeleton="">
+                  {[0, 1, 2, 3].map(index => (
+                    <div key={index} className="kt-panel h-[84px]" />
+                  ))}
+                </div>
+              ) : (
+                <ul
+                  ref={listRef}
+                  aria-label={RESULTS_LABEL}
+                  className="m-0 flex list-none flex-col gap-xs p-0"
+                  onKeyDown={walk}
+                >
+                  {rows.map(row => (
+                    <li key={row.id} className={`min-w-0 ${ROW_CLASS}`} data-find-row={row.id}>
+                      <article className="kt-panel flex min-w-0 items-start gap-xs px-control-x py-2">
+                        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                          <h2 className="m-0 break-words text-cell font-semibold text-fg">
+                            {row.name}
+                            {row.version === undefined ? null : (
+                              <span className="font-normal text-muted"> {row.version}</span>
+                            )}
+                          </h2>
+                          {row.summary === undefined ? null : (
+                            <p className="m-0 break-words text-meta text-muted">{row.summary}</p>
+                          )}
+                          <p className="m-0 break-words text-meta text-muted">
+                            {row.kind} · from {row.listName} ({row.listType})
+                          </p>
+                          <ul className="m-0 flex list-none flex-wrap gap-xs p-0" aria-label="Status">
+                            {row.badges.map(badge => (
+                              <li key={badge}>
+                                <span className="kt-badge" data-tone={tone(badge)}>
+                                  <span className="kt-badge__text">{badge}</span>
+                                </span>
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                        {row.action === undefined ? null : (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="primary"
+                            busy={opening === row.id}
+                            busyLabel={OPENING}
+                            disabled={opening !== null && opening !== row.id}
+                            onClick={() => void download(row.item)}
+                            data-find-download=""
+                          >
+                            {row.action}
+                            <span className="sr-only"> {row.name}</span>
+                          </Button>
+                        )}
+                      </article>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
+
+          {find.moreFailed ? (
+            <p className="m-0 break-words text-cell text-muted" data-find-more-failed="">
+              Could not load more. {''}
+              <Button type="button" size="sm" variant="quiet" onClick={find.loadMore}>
+                Try again
+              </Button>
+            </p>
+          ) : null}
+          <div className={FOOTER_CLASS} data-find-footer="">
+            {find.next === undefined || find.moreFailed ? null : (
+              <Button
+                type="button"
+                size="sm"
+                busy={find.loadingMore}
+                busyLabel={LOADING_MORE}
+                onClick={find.loadMore}
+                data-find-more=""
+              >
+                {SHOW_MORE}
+              </Button>
+            )}
+          </div>
+          {isNarrowed(filter) && rows.length > 0 ? (
+            <div>
+              <Button type="button" size="sm" variant="quiet" className="kt-btn--flush-start" onClick={clearFilters}>
+                Clear filters
+              </Button>
+            </div>
+          ) : null}
+        </div>
+      </div>
+      {shown === null ? null : (
+        <SharedItemSheet
+          shown={shown.opening.shown}
+          publisherLabel={shown.opening.publisherLabel}
+          machines={machines}
+          {...(installHost === undefined ? {} : { installHost })}
+          onClose={() => setShown(null)}
+        />
+      )}
+    </div>
+  );
+}
+
+/** Update and Downloaded read green and amber; unsigned reads amber; the rest stay neutral. Words carry the meaning, never the colour. */
+function tone(badge: string): 'ok' | 'warn' | undefined {
+  if (badge === 'Signed' || badge === 'Downloaded') return 'ok';
+  if (badge === 'Update available' || badge === 'Not signed by a person') return 'warn';
+  return undefined;
+}
+
+function Chips<K extends string>({
+  label,
+  chips,
+  value,
+  onChange,
+  extra,
+}: {
+  readonly label: string;
+  readonly chips: readonly { readonly key: K; readonly label: string }[];
+  readonly value: K;
+  readonly onChange: (next: K) => void;
+  readonly extra?: ReactNode;
+}) {
+  return (
+    <div aria-label={label} className="flex min-w-0 flex-wrap gap-xs" role="toolbar">
+      {chips.map(chip => (
+        <button
+          key={chip.key}
+          type="button"
+          className="kt-tab !px-xs min-w-0"
+          aria-pressed={chip.key === value}
+          onClick={() => onChange(chip.key)}
+          data-find-chip={chip.key}
+        >
+          <span className="truncate">{chip.label}</span>
+        </button>
+      ))}
+      {extra}
+    </div>
+  );
+}
