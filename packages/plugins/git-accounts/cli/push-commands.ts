@@ -23,9 +23,10 @@ export type PushScan =
   | { readonly kind: 'refused'; readonly ref?: string; readonly existing?: true };
 
 const OID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u;
+const ZERO = /^0+$/u;
 const decoder = new TextDecoder('utf-8', { fatal: false });
 
-/** One command of the list: the ref it names, and whether it creates that ref (its old id is all zeros). */
+/** One command of the list: the ref it names, and whether it creates that ref: no old id (all zeros) AND a new one. Both zero is a delete to git, not a create. */
 interface Named {
   readonly ref: string;
   readonly creates: boolean;
@@ -40,7 +41,7 @@ function refOf(payload: string): Named | undefined | null {
   if (oldOid === undefined || newOid === undefined || !OID.test(oldOid) || !OID.test(newOid) || name.length === 0)
     return null;
   // A ref name never holds a space, so more than one word is not a command this knows.
-  return name.length === 1 ? { ref: name[0] as string, creates: /^0+$/u.test(oldOid) } : null;
+  return name.length === 1 ? { ref: name[0] as string, creates: ZERO.test(oldOid) && !ZERO.test(newOid) } : null;
 }
 
 /**

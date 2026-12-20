@@ -134,7 +134,10 @@ describe('the helper reads the pushed refs before ssh sends them', () => {
 
   test('while the default is unknown (createOnly) a push that updates or deletes a ref is ended with the daemon’s sentence', async () => {
     const update = pkt(`${NEW} ${'b'.repeat(40)} refs/heads/existing\0report-status`);
-    for (const line of [update, pkt(`${NEW} ${OLD} refs/heads/existing\0report-status`)]) {
+    const remove = pkt(`${NEW} ${OLD} refs/heads/existing\0report-status`);
+    // Git takes a command whose ids are BOTH zero as a delete, so it must not pass as a create.
+    const removeUnseen = pkt(`${OLD} ${OLD} refs/heads/existing\0report-status`);
+    for (const line of [update, remove, removeUnseen]) {
       const ssh = await recording();
       const said: string[] = [];
       const code = await runGitSsh(ssh.program, [ssh.got], {

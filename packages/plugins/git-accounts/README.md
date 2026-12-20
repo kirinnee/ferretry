@@ -58,7 +58,7 @@ An org may also restrict classic tokens by policy; then only an org owner can al
     and account (simultaneous pushes share one read). A default branch renamed on GitHub is protected under its new name
     from the next read, up to 3 minutes later; until then the old name stays protected.
   - **When GitHub cannot say, a push may only create branches.** A read that fails or runs out of time lets a ferret's push
-    without the grant go on only if every command creates a ref (its old id is all zeros): a new branch cannot be the
+    without the grant go on only if every command creates a ref (its old id is all zeros and its new one is not): a new branch cannot be the
     current default. An update or a delete of an existing ref is ended with a sentence. A 401, 403 or 404 is permanent (the
     token expired or cannot see the repository), so that sentence says to reconnect the account; any other failure says to
     try again. Nothing is guessed (guessing main, master, trunk and develop left a repository with another default open).

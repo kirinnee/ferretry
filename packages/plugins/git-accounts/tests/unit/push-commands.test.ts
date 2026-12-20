@@ -125,3 +125,18 @@ describe('what a push is about to change, read from the first thing git sends', 
     expect(scanPushCommands(bytes('ffff', 'a'.repeat(100)), PROTECT)).toEqual({ kind: 'more' });
   });
 });
+
+test.each([40, 64])(
+  'create-only: a command with both ids zero (%i digits) is a delete to git, so it is refused',
+  digits => {
+    const zero = '0'.repeat(digits);
+    const scan = scanPushCommands(bytes(`${command('refs/heads/main', true, zero, zero)}0000`), new Set(), true);
+    expect(scan).toEqual({ kind: 'refused', ref: 'refs/heads/main', existing: true });
+    const created = scanPushCommands(
+      bytes(`${command('refs/heads/new', true, zero, 'a'.repeat(digits))}0000`),
+      new Set(),
+      true,
+    );
+    expect(created.kind).toBe('clear');
+  },
+);
