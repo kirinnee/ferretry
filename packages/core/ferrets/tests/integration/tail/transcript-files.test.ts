@@ -61,6 +61,7 @@ describe('transcript files on disk', () => {
             const held = await real.pin(...args);
             return {
               ...held,
+              close: held.close.bind(held),
               open: async (...openArgs) => {
                 const target = await held.open(...openArgs);
                 return {
