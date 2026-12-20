@@ -1,0 +1,98 @@
+import type { MakeSitePreview, RegistrySite, SiteFile } from '../../../../contract/wire/registry-site.ts';
+import { siteLedgerText } from '../../../../contract/site-folder.ts';
+import type { SiteDirectoryHandle, SiteFileHandle } from '../../../../app/features/sites/site-folder.ts';
+import { REGISTRY } from '../support/registry-views.ts';
+
+export const SITE_ID = 'site:0123456789ab';
+export const AT = '2026-12-20T12:00:00.000Z';
+export const site = (overrides: Partial<RegistrySite> = {}): RegistrySite => ({
+  id: SITE_ID,
+  name: 'market.example.org',
+  address: 'https://market.example.org',
+  state: 'on',
+  rows: 2,
+  readAt: AT,
+  ...overrides,
+});
+
+export async function sitePreview(): Promise<MakeSitePreview> {
+  const files: SiteFile[] = [
+    { path: 'v0.1/servers', text: '{"servers":[],"metadata":{"count":0}}\n' },
+    { path: 'ferretry-registry.json', text: '{"fake":"signed export fixture"}\n' },
+    {
+      path: 'README.md',
+      text: '# Host your site\n1. Save the folder.\n2. Commit it.\n3. Enable Pages.\n4. Keep v0.1/servers.\n5. Add its public address.\n',
+    },
+  ];
+  files.push({ path: '.ferretry-site.json', text: await siteLedgerText(files) });
+  return {
+    registryId: REGISTRY,
+    namespace: 'io.github.kirin',
+    files,
+    leftOut: [{ name: 'local-tools', kind: 'mcp', reason: 'Local commands need a public package.' }],
+    servers: 2,
+    carriedOnlyBySignedFile: 1,
+  };
+}
+
+export function memoryFolder(name = 'market-site', seed: Readonly<Record<string, string>> = {}) {
+  const data = new Map(Object.entries(seed));
+  const writes: { path: string; text: string }[] = [];
+  const creates: string[] = [];
+  const closed: string[] = [];
+  let failRead = '';
+  let failWrite = '';
+  const file = (path: string): SiteFileHandle => ({
+    kind: 'file',
+    getFile: async () => {
+      if (path === failRead) throw new Error('unreadable fixture');
+      return { text: async () => data.get(path) ?? '' };
+    },
+    createWritable: async () => ({
+      write: async text => {
+        if (path === failWrite) throw new Error('unwritable fixture');
+        writes.push({ path, text });
+        data.set(path, text);
+      },
+      close: async () => {
+        closed.push(path);
+      },
+    }),
+  });
+  const directory = (path: string): SiteDirectoryHandle => ({
+    kind: 'directory',
+    name: path === '' ? name : (path.split('/').at(-1) as string),
+    entries: async function* () {
+      const prefix = path === '' ? '' : `${path}/`;
+      const seen = new Set<string>();
+      for (const key of data.keys()) {
+        if (!key.startsWith(prefix)) continue;
+        const rest = key.slice(prefix.length);
+        const child = rest.split('/')[0] as string;
+        if (seen.has(child)) continue;
+        seen.add(child);
+        const full = `${prefix}${child}`;
+        yield [child, rest.includes('/') ? directory(full) : file(full)];
+      }
+    },
+    getDirectoryHandle: async child => {
+      const next = path === '' ? child : `${path}/${child}`;
+      creates.push(next);
+      return directory(next);
+    },
+    getFileHandle: async child => file(path === '' ? child : `${path}/${child}`),
+  });
+  return {
+    handle: directory(''),
+    data,
+    writes,
+    creates,
+    closed,
+    failReading: (path: string) => {
+      failRead = path;
+    },
+    failWriting: (path: string) => {
+      failWrite = path;
+    },
+  };
+}
