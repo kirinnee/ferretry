@@ -456,6 +456,20 @@ export class WardenLivenessMonitor {
     return this.tracks.get(sessionId)?.leftoverBrowserSince;
   }
 
+  /**
+   * Where the reflex stands with a ferret, for the status route (Surfaces S4): `nudged` only while a DELIVERED nudge stands (a refused,
+   * failed or queued one is not one), `checking` while the model step is unsure and nothing was nudged. Read only; `undefined` is no step.
+   */
+  ladderStep(sessionId: string): { readonly step: 'checking' | 'nudged'; readonly since?: string } | undefined {
+    const track = this.tracks.get(sessionId);
+    if (track === undefined) return undefined;
+    if (track.nudgedAt !== undefined)
+      return this.delivered.has(sessionId) ? { step: 'nudged', since: track.nudgedAt } : undefined;
+    return track.judgedUnsure === true && track.judgedAt !== undefined
+      ? { step: 'checking', since: track.judgedAt }
+      : undefined;
+  }
+
   /** When the ferret was confirmed frozen, this episode. */
   frozenAt(sessionId: string): string | undefined {
     return this.tracks.get(sessionId)?.frozenAt;

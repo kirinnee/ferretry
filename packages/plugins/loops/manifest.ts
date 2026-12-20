@@ -1,7 +1,7 @@
 import { audit, cap } from '@ferretry/core-gate/contract';
 import { AsksPortV2 } from '@ferretry/core-asks/contract/v2';
 import { FerretsPort } from '@ferretry/core-ferrets/contract';
-import { BoardPort } from '@ferretry/plugin-board/contract';
+import { BoardPort, RoundRoles } from '@ferretry/plugin-board/contract';
 import { ConversationPort } from '@ferretry/plugin-conversation/contract';
 import { PullsPort } from '@ferretry/plugin-pulls/contract';
 import { RuntimesPort } from '@ferretry/plugin-runtimes/contract';
@@ -61,6 +61,9 @@ export default definePlugin({
     decisions: DecisionPort,
   },
   provides: { loops: LoopsPort },
+  // The live ferrets of every round, for the board's capacity plan (Board declares `board.round-roles`; it never imports Loops).
+  // The watches that still run are asked of Loops when Asks decides whether to archive a topic (`topic.activity`, key `loops`).
+  hooks: { takes: [{ hook: RoundRoles }, { hook: TopicActivity, key: 'loops' }] },
 
   actions: {
     routes: [
@@ -527,11 +530,6 @@ export default definePlugin({
     config: [LOOPS_CONFIG, LOOP_PROJECTS_CONFIG, LOOP_CEILING_CONFIG, WATCH_CONFIG],
     // A watch that starts wakes the topic its task hangs on (Board takes it).
     publishes: [LoopsWatchStartedV1],
-  },
-
-  hooks: {
-    // The watches that still run, asked of Loops when Asks decides whether to archive a topic (`topic.activity`, key `loops`).
-    takes: [{ hook: TopicActivity, key: 'loops' }],
   },
 
   workers: ['loops-db'],

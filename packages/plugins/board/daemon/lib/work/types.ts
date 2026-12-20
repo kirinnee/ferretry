@@ -73,37 +73,56 @@ const SchedulerCardSchema = z.object({
   deadline: InstantSchema.nullable(),
   blocks: z.array(SchedulerBlockSchema),
   createdAt: InstantSchema,
-  /** What starting it is expected to spend today, in USD. Optional: absent means free for the budget check. */
-  costUsd: z.number().nonnegative().optional(),
+  /** What starting it is expected to spend today, in whole USD MICROS (1 USD = 1_000_000). Optional: absent means free for the budget check. */
+  costMicros: z.number().int().nonnegative().optional(),
 });
 export type SchedulerCard = z.infer<typeof SchedulerCardSchema>;
 
 /** How much may run at once, and optionally how much may be spent in a day. */
 const CapacitySchema = z.object({
   maxRunning: z.number().int().nonnegative(),
-  usdPerDay: z.number().nonnegative().optional(),
-  /** What the caller says is already spent today (so the scheduler never reads a ledger). */
-  spentUsdToday: z.number().nonnegative().optional(),
+  /** The daily spend limit in whole USD MICROS: every money figure is an integer, so sums and the "exactly at the limit" test are exact. */
+  usdPerDayMicros: z.number().int().nonnegative().optional(),
+  /** What the caller says is already spent today, in micros (so the scheduler never reads a ledger). */
+  spentMicrosToday: z.number().int().nonnegative().optional(),
 });
 export type Capacity = z.infer<typeof CapacitySchema>;
 
 /**
- * One card that a ferret is working right now. A helper holds one card. A lead holds every parent card of its
+ * One ferret working a card right now: a card several ferrets work (its assignee, its round ferrets) has one entry each, and the same
+ * ferret on the same card is one entry. A helper holds one card. A lead holds every parent card of its
  * topic under ONE lead ferret; capacity counts slots per tree (see scheduler.ts), not per card.
  */
 const RunningEntrySchema = z.object({
   card: CardIdSchema,
   as: z.enum(['helper', 'lead']),
+  /**
+   * How many ferrets work this card right now: an integer of at least 1, 1 when absent. A make card in a round runs
+   * its builder or fixer and its reviewers at once, and every one of them is a ferret that counts toward capacity. A
+   * lead is one ferret whatever it holds, so the weight is read for a helper only.
+   */
+  ferrets: z.number().int().min(1).optional(),
+  /**
+   * The live ferret that works this card. Capacity counts FERRETS (D6): entries that name the same ferret are ONE ferret, one
+   * slot, however many cards it holds, and a card whose ferret is named here is still counted after its task closed. Absent: an
+   * anonymous ferret of its own (a hand-built input, or a card this plan has just assigned).
+   */
+  ferret: z.string().min(1).optional(),
 });
 export type RunningEntry = z.infer<typeof RunningEntrySchema>;
 
 const ScheduleInputSchema = z
   .object({
     cards: z.array(SchedulerCardSchema),
-    /** Capacity per project id. A project with no entry has no capacity: its cards stall, never run. */
+    /** Capacity per project id. A project with no entry has no capacity: its cards stall, never run (the mapper gives every project the default). */
     projects: z.record(z.string(), CapacitySchema),
     machine: CapacitySchema,
     running: z.array(RunningEntrySchema),
+    /**
+     * Cards a pause may never take a slot from: they still hold their slot (it counts toward every ceiling) but the plan must not choose
+     * one as the victim of an emergency. The caller names the cards of a project it leaves alone this pass; absent is none.
+     */
+    notPreemptible: z.array(CardIdSchema).optional(),
   })
   .superRefine((input, ctx) => {
     const ids = new Set<string>();
@@ -115,8 +134,10 @@ const ScheduleInputSchema = z
     for (const entry of input.running) {
       if (!ids.has(entry.card))
         ctx.addIssue({ code: 'custom', message: `running task ${entry.card} is not a task in this input` });
-      if (running.has(entry.card)) ctx.addIssue({ code: 'custom', message: `duplicate running task ${entry.card}` });
-      running.add(entry.card);
+      // A card is held by several ferrets (its assignee and its round roles), one entry each; one ferret twice on a card is a mistake.
+      const key = `${entry.card}\u0000${entry.ferret ?? ''}`;
+      if (running.has(key)) ctx.addIssue({ code: 'custom', message: `duplicate running task ${entry.card}` });
+      running.add(key);
     }
   });
 export type ScheduleInput = z.infer<typeof ScheduleInputSchema>;

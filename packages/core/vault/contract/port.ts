@@ -234,6 +234,15 @@ export interface VaultApi {
   /** What the input bridge observes at the ferret's terminal `key` (its prompt line and program); never its screen. */
   observeTerminal?(ferret: FerretId, key: string): Promise<ObserveResult>;
   /**
+   * DEVICE CODES (W3-2): the ferret's terminal `key` as the daemon sees it now, its screen and the program the KERNEL proved in
+   * front of it (absent when nothing is proved). Handed to Accounts alone and only to read a device code the program printed; the
+   * text is never published. Nothing: no such terminal, or the adapter cannot read one.
+   */
+  terminalLook?(
+    ferret: FerretId,
+    key: string,
+  ): Promise<{ readonly program?: string; readonly screen: string } | undefined>;
+  /**
    * Whether the ferret could have steered a surface of `kind` (today's `LoginObserver.tainted`): for a page, it ran a
    * page script in this session; or it acted on that kind of surface at or after `since` (ms; unreadable counts as acted).
    */

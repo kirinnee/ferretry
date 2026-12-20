@@ -37,6 +37,7 @@ const account = (over: Partial<AccountSummary> = {}): AccountSummary => ({
   id: 'GITHUB_WORK',
   label: 'work github',
   fields: { password: true },
+  kind: 'login',
   factors: [],
   signIns: [],
   createdAt: AT,
@@ -304,6 +305,12 @@ describe('renderSignInRecipe', () => {
       '',
       'Seen: nothing yet',
     ]);
+  });
+
+  it('should say where the recipe runs, or that it needs approval', () => {
+    const lines = (over: Parameters<typeof signIn>[0]) => renderSignInRecipe(signIn(over), account()).split('\n');
+    should(lines({ recipeHosts: ['https://github.com'] })[2]).equal('runs only on: https://github.com');
+    should(lines({ recipeNeedsApproval: true })[2]).startWith('runs only on: nothing (needs approval');
   });
 
   it('should fall back to the account handle when the listing lacks the account', () => {

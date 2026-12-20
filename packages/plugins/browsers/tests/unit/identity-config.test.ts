@@ -41,6 +41,35 @@ describe('identity settings in browsers.yaml', () => {
   });
 });
 
+describe("an identity's machine in browsers.yaml", () => {
+  const on = (machine?: string) =>
+    BrowsersConfigSchema.parse({ identities: { work: machine === undefined ? {} : { machine } } });
+
+  it('should accept local or a worker name, and refuse a blank, a long or a control-character one', () => {
+    // Act / Assert
+    should(on('local').identities?.work?.machine).equal('local');
+    should(on('Mac mini').identities?.work?.machine).equal('Mac mini');
+    should(on().identities?.work?.machine).be.undefined();
+    should(BrowsersConfigSchema.safeParse({ identities: { work: { machine: '' } } }).success).be.false();
+    should(BrowsersConfigSchema.safeParse({ identities: { work: { machine: 'x'.repeat(65) } } }).success).be.false();
+    should(BrowsersConfigSchema.safeParse({ identities: { work: { machine: 'a\nb' } } }).success).be.false();
+    should(BrowsersConfigSchema.safeParse({ identities: { work: { machine: ['a', 'b'] } } }).success).be.false();
+  });
+
+  it('should hold moving a profile onto a remote machine for the owner, and apply moving it home at once', () => {
+    // Act / Assert — onto a machine (from local, absent, or another machine) loosens, naming identity and machine.
+    should(browsersLoosens(on(), on('mac-mini'))).have.length(1);
+    should(browsersLoosens(on('local'), on('mac-mini'))[0]).match(/work browser identity.*mac-mini/u);
+    should(browsersLoosens(on('mac-mini'), on('nas'))).have.length(1);
+    should(browsersLoosens(undefined, on('mac-mini'))).have.length(1);
+    // Home, unchanged, or written as local: nothing is held.
+    should(browsersLoosens(on('mac-mini'), on('local'))).deepEqual([]);
+    should(browsersLoosens(on('mac-mini'), on())).deepEqual([]);
+    should(browsersLoosens(on('mac-mini'), on('mac-mini'))).deepEqual([]);
+    should(browsersLoosens(on(), on('local'))).deepEqual([]);
+  });
+});
+
 describe('the engine seam', () => {
   it('should resolve chromium, the only engine, by default and by name', () => {
     should(engineFor()).equal(chromiumEngine);

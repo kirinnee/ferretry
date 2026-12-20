@@ -81,6 +81,10 @@ export default fragment({
         },
         { flag: '--rc', help: 'launch with remote control so the session is steerable from the web surface' },
         { flag: '--no-rc', help: 'launch without remote control' },
+        {
+          flag: '--secure-browser',
+          help: 'every browser page it opens is a throwaway one: no saved logins, nothing kept when it closes',
+        },
         { flag: '--harness <harness>', help: 'start on this harness (claude or codex) instead of the runtime’s own' },
         { flag: '--login <id>', help: 'start on this login' },
         { flag: '--pack <label>', help: 'put it in this pack' },
@@ -165,6 +169,10 @@ export default fragment({
         },
         { flag: '--rc', help: 'launch with remote control so the session is steerable from the web surface' },
         { flag: '--no-rc', help: 'launch without remote control' },
+        {
+          flag: '--secure-browser',
+          help: 'every browser page it opens is a throwaway one: no saved logins, nothing kept when it closes',
+        },
         { flag: '--harness <harness>', help: 'start on this harness (claude or codex) instead of the runtime’s own' },
         { flag: '--login <id>', help: 'start on this login' },
         { flag: '--pack <label>', help: 'put it in this pack' },

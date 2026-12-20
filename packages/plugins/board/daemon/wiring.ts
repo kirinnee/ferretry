@@ -108,6 +108,7 @@ import {
   BoardIndex,
   isOpenOnBoard,
   taskCategory,
+  storedCategory,
   stillBuilding,
   ownerDelegation,
   BoardGateCheck,
@@ -157,6 +158,8 @@ export interface BoardWiringNeeds {
   readonly product: string;
   readonly version: string;
   readonly defs: BoardDefs;
+  /** Told after every board write that published `board.changed`: the planner is kicked to look again. */
+  readonly onChanged?: () => void;
 }
 
 /** Everything the plugin assembles, so `index.ts` stays a table of what is provided. */
@@ -164,6 +167,7 @@ export interface BoardWorld {
   /** What still runs on a topic, for Asks' pruning (`topic.activity:board`). */
   readonly topicActivity: TopicActivitySource;
   readonly service: BoardService;
+  readonly store: import('./lib/board/index.ts').BoardStore;
   /** Triage and stage moves of a Work task. */
   readonly work: WorkService;
   /** The board's Find (pages, deltas, history) and its counts: what the app paints from. */
@@ -300,11 +304,9 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     now: clock.now,
     // A card put on a topic wakes it (an archived topic is open again); Asks without topics has nothing to wake.
     attached: async topic => await asks.touchTopic?.(topic as AskRef),
-    // The lane's category is stored with the card so a lane page reads it from an index (B4 re-reads it on a lane edit).
-    categoryOf: async task => {
-      const laneSet = await lanes.laneSet(task.projectId);
-      return laneSet === null ? undefined : taskCategory(task, new Map([[task.projectId, laneSet]]));
-    },
+    // The lane's category is stored with the card so a lane page reads it from an index (B4 re-reads it on a lane edit). A Work
+    // card's comes from its stage alone: a damaged lane file never stops a write to one (a deadline fail among them).
+    categoryOf: async task => await storedCategory(task, async project => await lanes.laneSet(project)),
   });
   const proposer = new InferredLaneProposer(lanes, gitFacts);
   const adoption = new ProjectAdoption({
@@ -381,6 +383,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
         // The job is started first: a publication that fails must not leave a written task unindexed.
         indexed();
         kernel.events.publish(BoardChanged, event);
+        needs.onChanged?.();
       },
     },
     clock,
@@ -854,6 +857,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   return {
     topicActivity: boardTopicActivity(cardsDb),
     service,
+    store,
     work,
     find,
     counts,
