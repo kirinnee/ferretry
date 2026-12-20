@@ -7,7 +7,10 @@
  * Its one load is spelled `import (…)`: this text is never a module of the product, but the repo's module-graph guards read
  * template text as code, and the entry it loads is the approved built file named on the command line, nothing else.
  */
-export const CHILD_PROGRAM = String.raw`
+import { CHILD_HOOKS } from './child-hooks.ts';
+
+export const CHILD_PROGRAM =
+  String.raw`
 import { pathToFileURL } from 'node:url';
 const send = message => process.stdout.write(JSON.stringify(message) + '\n');
 const text = value => (typeof value === 'string' ? value : (() => { try { return JSON.stringify(value); } catch { return String(value); } })());
@@ -37,6 +40,9 @@ function match(route, path) {
 const entry = process.argv[2];
 let half;
 try { half = (await import (pathToFileURL(entry).href)).default; } catch (error) { log('could not load the daemon half: ' + (error && error.stack ? error.stack : error)); process.exit(1); }
+` +
+  CHILD_HOOKS +
+  String.raw`
 const routes = Object.entries((half && half.routes) || {}).filter(([, handler]) => typeof handler === 'function').map(([key, handler]) => compile(key, handler));
 
 let busy = 0;
@@ -45,10 +51,14 @@ const finish = () => { if (stopping && busy === 0) process.exit(0); };
 async function answer(message) {
   busy += 1;
   try {
+    let result;
+    if (message.method === 'HOOK' && message.path === '/__hooks') result = await answerHook(message);
+    else {
     const route = routes.find(candidate => candidate.method === message.method && match(candidate, message.path) !== undefined);
     if (route === undefined) { send({ t: 'res', id: message.id, status: 404, headers: {}, body: '' }); return; }
     const request = { method: message.method, path: message.path, query: message.query, params: match(route, message.path), headers: message.headers, body: message.body === undefined ? '' : message.body, json() { return JSON.parse(this.body); } };
-    const result = await route.handler(request);
+    result = await route.handler(request);
+    }
     if (result === undefined || result === null) { send({ t: 'res', id: message.id, status: 204, headers: {}, body: '' }); return; }
     const headers = Object.assign({}, result.headers || {});
     let body = '';

@@ -5,6 +5,7 @@
 import { skeletonSentence } from '@ferretry/kernel/contract';
 import type { VerbHandler } from '@ferretry/kernel/manifest';
 import { declaredSwitches, parseArgs } from './argv.ts';
+import { runAddedCommand } from './added-commands.ts';
 import { renamedPointer } from './renamed-verbs.ts';
 import { type ClientDeps, type Surfaces, surfacesOf } from './client.ts';
 import { AS_OWNER_NOTE, inPane } from './credential.ts';
@@ -248,6 +249,8 @@ async function dispatch(argv: readonly string[], world: CliWorld): Promise<numbe
     io.out(`${renderRootHelp(identity.binary, table, { ...surfaces.titles })}\n`);
     return EXIT.ok;
   }
+  if (/^x-[a-z][a-z0-9-]{0,39}$/u.test(leading.rest[0] ?? ''))
+    return await runAddedCommand(leading.rest, world, leading.asOwner, surfaces);
   const asked = helpRequest(table, leading.rest);
   if (asked !== undefined) {
     if (asked.kind === 'unknown') return unknownVerb(world, asked.resolution);

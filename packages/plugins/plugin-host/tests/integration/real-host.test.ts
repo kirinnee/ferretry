@@ -3,7 +3,8 @@
  * a starter folder is written through the route, a save is found by the scan job, the owner's approval copies it and starts
  * it as its own process, a call to its declared route is answered by that process, a newer save does NOT run until it too
  * is approved, a crash is restarted, and a copy changed on disk is never run after a restart. Gate and Asks are the
- * stand-ins the other real-host tests use (the kernel cannot import their daemons); nothing else is faked.
+ * stand-ins the other real-host tests use (the kernel cannot import their daemons). Vault's output guard is a
+ * stand-in too: these fixtures contain no private values.
  */
 import { afterEach, describe, expect, test } from 'bun:test';
 import { chmod, mkdtemp, readFile, readdir, writeFile } from 'node:fs/promises';
@@ -18,7 +19,7 @@ import {
   ownerStandingWithPasskey,
   StandInAdmission,
 } from '@ferretry/core-gate/contract/testing';
-import { type ApiRequest, type CallStanding, headersFrom, queryFrom } from '@ferretry/kernel/contract';
+import { type ApiRequest, type CallStanding, headersFrom, OutputGuardPort, queryFrom } from '@ferretry/kernel/contract';
 import { bootHost, realAdapters, type RunningHost } from '@ferretry/kernel/host';
 import { definePlugin, implementDaemon } from '@ferretry/kernel/manifest';
 import { owner, testArrival } from '@ferretry/kernel/testing';
@@ -44,6 +45,15 @@ const asks = definePlugin({
   kinds: [],
   provides: { asks: AsksPortV2 },
 });
+const vault = definePlugin({
+  id: 'vault',
+  title: 'Vault',
+  version: '5.0.0',
+  api: 5,
+  core: true,
+  kinds: [],
+  provides: { outputGuard: OutputGuardPort },
+});
 
 const parents: string[] = [];
 const hosts: RunningHost[] = [];
@@ -67,6 +77,16 @@ async function boot(existing?: string) {
         build: () => ({ provides: { admission: new StandInAdmission(() => standing), gate: fakeGate } }),
       }),
       implementDaemon(asks, { build: () => ({ provides: { asks: new StubAsksV2() } }) }),
+      implementDaemon(vault, {
+        build: () => ({
+          provides: {
+            outputGuard: {
+              stamp: () => ({ generation: 0, targets: [] }),
+              stillShowable: () => true,
+            },
+          },
+        }),
+      }),
       plugin,
     ],
     adapters: realAdapters(home, () => {}, {
@@ -112,6 +132,80 @@ const waitingHash = async (host: RunningHost, id: string, not?: string): Promise
 };
 
 describe('an added plugin, from starter to running process', () => {
+  test('approved commands, tools and jobs share the live child and disappear together on removal', async () => {
+    standing = ownerStandingWithPasskey();
+    const { host, home } = await boot();
+    await send(host, 'POST', '/v1/plugins/added', { id: 'hooks-demo', shape: 'daemon' });
+    await writeFile(
+      join(home, 'plugins/hooks-demo/manifest.ts'),
+      `export default {
+      id: 'hooks-demo', title: 'Hooks', version: '1.0.0', api: 5, core: false, kinds: ['command', 'tool'],
+      author: 'test fixture', describe: 'Fake hook proof',
+      actions: {
+        cli: [{ verb: 'x-hooks-demo today', summary: 'Read today' }],
+        agentTools: [{ name: 'hooks_demo_read', summary: 'Read', inputSchema: { type: 'object' } }],
+        routes: [{ key: 'GET /v1/hooks-demo/count', method: 'GET', path: '/v1/hooks-demo/count' }],
+      }, jobs: [{ id: 'poll', everyMs: 1000 }],
+    };`,
+    );
+    await writeFile(
+      join(home, 'plugins/hooks-demo/daemon/index.ts'),
+      `let count = 0; export default {
+      commands: { 'x-hooks-demo today': ({ args }) => ({ code: 0, out: args.join(','), err: '' }) },
+      tools: { hooks_demo_read: input => ({ text: 'read ' + input.value }) },
+      jobs: { poll: () => { count += 1; } },
+      routes: { 'GET /v1/hooks-demo/count': () => ({ json: { count } }) },
+    };`,
+    );
+    const hash = await waitingHash(host, 'hooks-demo');
+    expect(JSON.parse((await send(host, 'GET', '/v1/plugins/commands')).body)).toEqual({ plugins: [] });
+    expect(
+      (
+        await host.callTool(
+          'plugin-host',
+          'plugin_tool_call',
+          { name: 'hooks_demo_read', input: {} },
+          call('POST', '/'),
+        )
+      ).isError,
+    ).toBe(true);
+    const approved = await send(host, 'POST', '/v1/plugins/added/hooks-demo/approve', { hash });
+    expect(approved.status, approved.body).toBe(200);
+    const command = await host.dispatch({
+      ...call('POST', '/v1/plugins/added/hooks-demo/command', {
+        name: 'x-hooks-demo today',
+        args: ['hello'],
+        options: {},
+      }),
+      headers: headersFrom({ 'x-fy-request-id': 'p4-command-proof' }),
+    });
+    expect(JSON.parse(command.body)).toEqual({ code: 0, out: 'hello', err: '' });
+    expect(
+      await host.callTool(
+        'plugin-host',
+        'plugin_tool_call',
+        { name: 'hooks_demo_read', input: { value: 2 } },
+        call('POST', '/'),
+      ),
+    ).toMatchObject({ text: 'read 2' });
+    await eventually(
+      async () => JSON.parse((await send(host, 'GET', '/v1/hooks-demo/count')).body).count as number,
+      count => count > 0,
+      'approved job ran',
+    );
+    expect((await send(host, 'DELETE', '/v1/plugins/added/hooks-demo')).status).toBe(200);
+    expect(JSON.parse((await send(host, 'GET', '/v1/plugins/commands')).body)).toEqual({ plugins: [] });
+    expect(
+      (
+        await host.callTool(
+          'plugin-host',
+          'plugin_tool_call',
+          { name: 'hooks_demo_read', input: {} },
+          call('POST', '/'),
+        )
+      ).isError,
+    ).toBe(true);
+  }, 30_000);
   test('nothing runs before the yes; the approved copy answers; a newer save waits; a crash restarts; a changed copy never runs again', async () => {
     standing = ownerStandingWithPasskey();
     const { host, home, parent } = await boot();

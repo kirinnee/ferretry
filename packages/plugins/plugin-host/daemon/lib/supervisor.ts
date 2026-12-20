@@ -2,6 +2,8 @@ import type { Clock, FencedPath, Log } from '@ferretry/kernel/contract';
 import { milliseconds, minutes } from '@ferretry/std';
 import type { PluginChannel } from './channel.ts';
 import { type ProxyRequest, type ProxyResponse, RunningVersion, type RunningOptions } from './running.ts';
+import type { AddedDaemonHooks } from './daemon-hooks.ts';
+import type { LiveDaemonHooks } from './live-hooks.ts';
 
 /** What starting one approved version needs: the folder it runs from is the approved copy, never the editable one. */
 export interface LaunchSpec {
@@ -12,6 +14,9 @@ export interface LaunchSpec {
   readonly entry: string;
   /** The approved copy's folder: where the process starts, so no config or `.env` is read from anywhere else. */
   readonly cwd: FencedPath;
+  readonly hooks?: AddedDaemonHooks;
+  /** Re-read the durable approval for this hash before every hook, including scheduled jobs. */
+  readonly approved?: () => Promise<boolean>;
 }
 
 /** Starts a plugin's process and hands back its channel. The Bun child is one adapter; a test's fake is another. */
@@ -20,6 +25,7 @@ export interface Launcher {
 }
 
 export interface SupervisorDeps {
+  readonly hooks?: LiveDaemonHooks;
   readonly launcher: Launcher;
   readonly clock: Pick<Clock, 'after' | 'nowMs'>;
   readonly log: Log;
@@ -117,21 +123,29 @@ export class Supervisor {
    * Makes `spec` the running version of its plugin. A newer approval clears a parking: the owner said yes to different
    * code. Resolves when the switch is done or the start failed (the failure is on {@link status}, not thrown).
    */
-  activate(spec: LaunchSpec): Promise<void> {
+  activate(spec: LaunchSpec, switched?: () => void): Promise<void> {
     return this.#serial(spec.id, async () => {
       const slot = this.#slot(spec.id);
       if (slot.current?.spec.hash === spec.hash) return;
       slot.parked = undefined;
       slot.crashedAt = slot.current === undefined ? [] : slot.crashedAt;
-      await this.#start(slot, spec);
+      await this.#start(slot, spec, switched);
     });
   }
 
-  async #start(slot: Slot, spec: LaunchSpec): Promise<void> {
+  async #start(slot: Slot, spec: LaunchSpec, switched?: () => void): Promise<void> {
     let candidate: RunningVersion | undefined;
     try {
       candidate = new RunningVersion(await this.#deps.launcher.start(spec), this.#deps.clock, this.#deps.running);
       await candidate.ready();
+      if (!candidate.running) throw new Error('the plugin ended as it became ready');
+      const ready = candidate;
+      this.#deps.hooks?.replace(spec.id, spec.hooks ?? { commands: [], tools: [], jobs: [] }, async request => {
+        const approved = await spec.approved?.();
+        if (approved !== true || slot.current?.version !== ready)
+          throw new Error('the plugin is no longer the approved running version');
+        return await ready.request(request);
+      });
     } catch (error) {
       candidate?.kill();
       const message = error instanceof Error ? error.message : String(error);
@@ -145,6 +159,8 @@ export class Supervisor {
     const previous = slot.current;
     slot.current = { spec, version: candidate };
     slot.error = undefined;
+    // The service publishes the same version's routes/client bytes in this turn, before any list-changed event.
+    switched?.();
     void candidate.ended.then(reason => this.#ended(slot, spec, candidate as RunningVersion, reason));
     this.#deps.changed();
     await previous?.version.stop();
@@ -153,6 +169,7 @@ export class Supervisor {
   #ended(slot: Slot, spec: LaunchSpec, version: RunningVersion, reason: string): void {
     // Replaced or stopped on purpose: nothing to restart.
     if (slot.current?.version !== version) return;
+    this.#deps.hooks?.remove(spec.id);
     slot.current = undefined;
     slot.error = `the plugin ended: ${reason}`;
     this.#crashed(slot, spec, reason);
@@ -180,6 +197,7 @@ export class Supervisor {
     return this.#serial(id, async () => {
       const slot = this.#slots.get(id);
       if (slot === undefined) return;
+      this.#deps.hooks?.remove(id);
       slot.restart?.();
       slot.restart = undefined;
       const running = slot.current;

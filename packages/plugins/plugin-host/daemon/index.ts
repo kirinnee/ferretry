@@ -14,6 +14,9 @@ import type { ApprovedCopies, HalfBundler, SourceFolders } from './lib/ports.ts'
 import { pluginHostRoutes } from './lib/routes.ts';
 import { PluginHost } from './lib/service.ts';
 import { type Launcher, Supervisor } from './lib/supervisor.ts';
+import { LiveDaemonHooks } from './lib/live-hooks.ts';
+import { addedHookTools } from './lib/hook-tools.ts';
+import { addedHookRoutes } from './lib/hook-routes.ts';
 
 /** What a test may stand in. The product passes none: Bun runs every plugin and the folders are read from disk. */
 export interface PluginHostOptions {
@@ -37,6 +40,7 @@ export function pluginHostDaemon(options: PluginHostOptions = {}) {
     build: ({ kernel, needs }) => {
       const downloads = kernel.roots.root('downloads');
       const programs = new RuntimePrograms(downloads);
+      const liveHooks = new LiveDaemonHooks(kernel.clock, kernel.log);
       let generation = 0;
       const changed = (): void => {
         generation += 1;
@@ -44,6 +48,7 @@ export function pluginHostDaemon(options: PluginHostOptions = {}) {
       };
       const supervisor = new Supervisor({
         launcher: options.launcher ?? new BunLauncher(kernel.spawn, programs),
+        hooks: liveHooks,
         clock: kernel.clock,
         log: kernel.log,
         changed,
@@ -89,7 +94,7 @@ export function pluginHostDaemon(options: PluginHostOptions = {}) {
         after: [PLUGIN_HOST_BOOT_JOB],
         run: async () => await host.scan(),
       });
-      return { routes: pluginHostRoutes(host) };
+      return { routes: { ...pluginHostRoutes(host), ...addedHookRoutes(liveHooks) }, tools: addedHookTools(liveHooks) };
     },
   });
 }

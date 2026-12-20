@@ -31,14 +31,22 @@ const check = (
 const problems = (verdict: ManifestVerdict): readonly string[] => (verdict.ok ? [] : verdict.problems);
 
 describe('an added manifest', () => {
+  test('keeps approved job declarations and reports malformed hooks before approval', () => {
+    const verdict = check({ jobs: [{ id: 'refresh', everyMs: 60_000 }] });
+    expect(verdict.ok).toBe(true);
+    if (!verdict.ok) throw new Error(verdict.problems.join('\n'));
+    expect(verdict.manifest.daemonHooks?.jobs).toEqual([{ id: 'refresh', everyMs: 60_000 }]);
+    expect(verdict.manifest.hookPoints).toContain('job refresh every 60000 ms');
+    expect(problems(check({ jobs: [{ id: 'refresh', everyMs: 0 }] })).length).toBeGreaterThan(0);
+  });
   test('a good one is accepted, with its hook points named', () => {
     const verdict = check({
       programs: ['grafana-cli'],
       osLimits: true,
       actions: {
         routes: [{ key: 'GET /v1/standup/today', method: 'GET', path: '/v1/standup/today' }],
-        cli: [{ verb: 'standup today' }, { notAVerb: 1 }],
-        agentTools: [{ name: 'standup_today' }],
+        cli: [{ verb: 'x-standup today', summary: 'Read today' }],
+        agentTools: [{ name: 'standup_today', summary: 'Read today' }],
       },
       ui: {
         panels: [{ slot: 'main', id: 'p', order: 1 }],
@@ -55,7 +63,7 @@ describe('an added manifest', () => {
     expect(manifest.programs).toEqual(['grafana-cli']);
     expect(manifest.hookPoints).toEqual([
       'route GET /v1/standup/today',
-      'fy standup today',
+      'fy x-standup today',
       'ferret tool standup_today',
       'panel in main',
       'screen standup',
