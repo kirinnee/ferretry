@@ -1,6 +1,6 @@
 import { definePlugin } from '@ferretry/kernel/manifest';
 import { Runners } from '@ferretry/core-ferrets/contract';
-import { CatalogParts, CatalogsPort } from '@ferretry/plugin-catalogs/contract';
+import { CatalogParts } from '@ferretry/plugin-catalogs/contract';
 import { AcpHarnessQuirks } from './contract/harness-quirks.ts';
 import { ACP_HARNESS_ENTRIES } from './contract/harness-directory.ts';
 import { PlacementPort } from '@ferretry/plugin-terminals/contract';
@@ -20,7 +20,7 @@ export default definePlugin({
   chatSet: true,
   kinds: ['runner'],
   /** Terminals (optional): the Placement port that puts each agent child in its ferret's own slice (docs/ferret-limits.md). */
-  uses: { placement: PlacementPort, catalogs: CatalogsPort },
+  uses: { placement: PlacementPort },
   provides: { acp: AcpPort },
   data: { state: [ACP_TRANSCRIPTS, ACP_PENDING, ACP_CHILDREN, ACP_HIGH_SEQ, ACP_HARNESS_ENTRIES] },
   hooks: {

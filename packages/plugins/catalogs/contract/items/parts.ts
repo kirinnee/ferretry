@@ -65,6 +65,8 @@ export interface CatalogPreparedRemoval {
 /** A new part kind plugs in here, without adding a branch to the registry transaction. */
 export interface CatalogPartProvider {
   readonly kind: string;
+  /** The registry wires a live reader of only this provider's committed kind, once per provider instance. */
+  approvedReader?(read: () => Promise<readonly CatalogApprovedPart[]>): void;
   /** Parse your own payload. Preparation reads only: no writes, downloads, processes or secret use. */
   prepare(input: {
     readonly part: CatalogPart;

@@ -1,6 +1,7 @@
 import type { Harness, LaunchSpec } from '@ferretry/core-ferrets/contract';
 import type { AcpInstalledHarness } from '../../contract/harness-directory.ts';
 import type { AcpHarnessEntry } from '../../contract/harness-entry.ts';
+import { AcpApprovalNotReady } from './registry-approvals.ts';
 
 export interface ApprovedAcpEntries {
   /** Only entries whose apply completed. Kept current by apply/remove/rollback, never by a TTL. */
@@ -27,7 +28,10 @@ export class AcpEntryDirectory {
     const snapshot = JSON.stringify(row);
     try {
       return this.make(row.entry, async spec => {
-        const current = await this.source.read(row.entry.key).catch(() => undefined);
+        const current = await this.source.read(row.entry.key).catch(error => {
+          if (error instanceof AcpApprovalNotReady) throw error;
+          return undefined;
+        });
         if (current === undefined || JSON.stringify(current) !== snapshot) return false;
         if (row.scope.kind === 'machine') return true;
         return row.scope.kind === 'runtime'

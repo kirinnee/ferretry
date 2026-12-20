@@ -6,6 +6,7 @@ import { HarnessEntries } from './adapters/harness-entries.ts';
 import { AcpEntryDirectory } from './lib/harness-directory.ts';
 import { AcpEntryInstaller } from './lib/harness-install.ts';
 import { registryHarnessApproved } from './lib/harness-approval.ts';
+import { AcpRegistryApprovals } from './lib/registry-approvals.ts';
 import { createAcpHarness } from './harness.ts';
 import { harnessPartProvider } from './registry.ts';
 import { ChildLedger } from './adapters/children.ts';
@@ -17,13 +18,26 @@ import { AcpRunner } from './runner.ts';
 export default implementDaemon(manifest, {
   build({ kernel, uses, hooks }) {
     const entries = new HarnessEntries(kernel.state);
-    const approvals = async () => (await uses.catalogs.current()?.approvedParts('harness')) ?? [];
+    const approvals = new AcpRegistryApprovals(kernel.clock);
+    let booting = false;
+    let loading: Promise<void> | undefined;
+    const load = (): Promise<void> => {
+      booting = true;
+      if (loading !== undefined) return loading;
+      loading = (async () => {
+        const approved = await approvals.read();
+        await entries.hydrate(row => registryHarnessApproved(row, approved));
+      })().finally(() => {
+        loading = undefined;
+      });
+      return loading;
+    };
     const directory: AcpEntryDirectory = new AcpEntryDirectory(
       {
         entries: () => entries.entries(),
         read: async key => {
           const row = await entries.read(key);
-          return row !== undefined && registryHarnessApproved(row, await approvals()) ? row : undefined;
+          return row !== undefined && registryHarnessApproved(row, await approvals.read()) ? row : undefined;
         },
       },
       (entry, approved) =>
@@ -50,12 +64,20 @@ export default implementDaemon(manifest, {
     kernel.lifecycle.onStop(() => runner.shutdown());
     return {
       beforeListen: async () => {
-        const approved = await approvals();
-        await entries.hydrate(row => registryHarnessApproved(row, approved));
+        booting = true;
+        if (approvals.isBound()) await load();
+        else {
+          // Receipts let a pending start wait for wiring; they never approve a launch by themselves.
+          await entries.hydrate();
+          if (approvals.isBound()) await load();
+        }
       },
       hooks: {
         'runners:acp': runner,
-        'catalog.parts:harness': harnessPartProvider(new AcpEntryInstaller(entries)),
+        'catalog.parts:harness': harnessPartProvider(new AcpEntryInstaller(entries), read => {
+          approvals.bind(read);
+          if (booting) void load().catch(() => undefined);
+        }),
         'acp.harness.quirks:standard': {},
       },
       provides: { acp: runner },

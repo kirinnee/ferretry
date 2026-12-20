@@ -7,22 +7,26 @@ import {
   type CatalogApprovedPart,
   CatalogApprovedPartSchema,
   CatalogPartKindSchema,
+  type CatalogPartProvider,
 } from '../index.ts';
 
 /** An in-memory `CatalogsApi` over a fixed set of installs. */
 export function fakeCatalogs(
   installs: readonly CatalogInstallSummary[] = [],
   approved: readonly CatalogApprovedPart[] = [],
+  providers: readonly CatalogPartProvider[] = [],
 ): CatalogsApi {
   const all = installs.map(install => CatalogInstallSummarySchema.parse(install));
   const parts = approved.map(part => CatalogApprovedPartSchema.parse(part));
-  return {
+  const api: CatalogsApi = {
     installs: async () => [...all],
     approvedParts: async kind => {
       const key = CatalogPartKindSchema.parse(kind);
       return structuredClone(parts.filter(entry => entry.part.kind === key));
     },
   };
+  for (const provider of providers) provider.approvedReader?.(() => api.approvedParts(provider.kind));
+  return api;
 }
 
 /** What every `CatalogsApi` keeps. */
