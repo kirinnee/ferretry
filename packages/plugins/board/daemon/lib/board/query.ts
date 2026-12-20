@@ -8,12 +8,10 @@
  */
 import {
   type BoardCounts,
-  type BoardPrStateFilter,
   type BoardQuery,
   type TaskView,
   isInBoardState,
   type LaneCategory,
-  type PrLink,
   waitsOnWorld,
 } from '../../../contract/index.ts';
 import { BoardError } from './errors.ts';

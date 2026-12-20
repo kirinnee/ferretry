@@ -14,6 +14,7 @@ import {
   livePrs,
   prHistory,
   PrLinkSchema,
+  tryItText,
   workSpecOf,
 } from '../../../contract/index.ts';
 import { BoardIndex } from '../../../daemon/lib/board/index.ts';
@@ -200,5 +201,22 @@ describe('guard: no board file reads the raw link list', () => {
     expect(files.length).toBeGreaterThan(100);
     const offenders = files.filter(path => raw.test(code(readFileSync(path, 'utf8'))));
     expect(offenders.map(path => path.slice(root.length + 1))).toEqual([]);
+  });
+});
+
+describe('the try-it guide says where the spec that stands is, not where an older version was', () => {
+  it('should leave an older version’s merged PR out of the standing, and name the PR of the version that stands', () => {
+    const old = { ...prLink(1, 'o/r', { state: 'merged', mergedAt: NOW, specVersion: 1 } as never) };
+    const now = { ...prLink(2, 'o/r', { specVersion: 2 } as never) };
+    const guide = (prs: PrLink[]) =>
+      tryItText(
+        { howToTest: 'open it', links: { prs, docs: [] }, work: { kind: 'make', stage: 'work', spec: v2 } },
+        () => 'ptr',
+        4000,
+      );
+
+    expect(guide([old])).not.toContain('pull/1');
+    expect(guide([old, now])).toContain('Not merged yet, so not shipped: https://github.com/o/r/pull/2');
+    expect(guide([old, now])).not.toContain('pull/1');
   });
 });

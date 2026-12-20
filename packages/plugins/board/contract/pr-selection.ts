@@ -27,9 +27,8 @@ type WithLinks<Pr> = {
 };
 
 /** The PRs that speak for the spec that stands. */
-export const livePrs = <Pr extends { readonly specVersion?: number | undefined } = PrLink>(
-  task: WithLinks<Pr>,
-): readonly Pr[] => task.links.prs.filter(pr => prCoversSpec(pr, task.work));
+export const livePrs = <Pr extends object = PrLink>(task: WithLinks<Pr>): readonly Pr[] =>
+  task.links.prs.filter(pr => prCoversSpec(pr as { readonly specVersion?: number | undefined }, task.work));
 
 /** What re-associating a PR with the spec that stands came to: the row to add, no row to add (it is live or unknown), or a refusal that says why. */
 export type Reassociation =
