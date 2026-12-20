@@ -571,7 +571,9 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
   });
 
   // What the sweep and the stuck ladder's model step (`stuck-asker.ts`) share: one guard, one redactor, one state.
+  const investigationsHeld = (): boolean => kernel.loop?.machineHold?.().shedOptional === true;
   const stuckPorts: StuckAskerPorts = {
+    investigationsHeld,
     guard: () => new JevTriageGuard(kernelSecretSender(kernel.secrets), stopwatch),
     redactor: maskedRedactor(kernel.redaction),
     state: new StateWardenStateStore(kernel.state, leadMemory),
@@ -644,7 +646,7 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
   });
   const service = new WardenSweepService(
     {
-      investigationsHeld: () => kernel.loop?.machineHold?.().shedOptional === true,
+      investigationsHeld,
       orphans: {
         // Every orphaned card nobody can be messaged about is a row of ONE item on the machine board, as v4 listed
         // them (a standing raise): the same item while the list changes, nothing written when it is the same,

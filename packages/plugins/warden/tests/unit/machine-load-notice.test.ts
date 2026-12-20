@@ -92,3 +92,21 @@ test('a refused notice write or clear is retried instead of being marked as deli
   await notices.sync(healthy);
   expect(clears).toBe(2);
 });
+
+test('a raise that fails after it landed is still cleared when the reading returns', async () => {
+  const standing = new Set<string>();
+  let failAfterLanding = false;
+  const notices = new MachineReadingNotice({
+    raiseOrUpdate: async ref => {
+      standing.add(ref);
+      if (failAfterLanding) throw new Error('the listed members could not be written');
+    },
+    resolve: async ref => void standing.delete(ref),
+  });
+  await notices.sync(healthy);
+  failAfterLanding = true;
+  await expect(notices.sync(unknown)).rejects.toThrow('could not be written');
+  expect(standing.size).toBe(1);
+  await notices.sync(healthy);
+  expect(standing.size).toBe(0);
+});

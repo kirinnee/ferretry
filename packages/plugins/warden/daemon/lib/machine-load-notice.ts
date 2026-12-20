@@ -13,6 +13,8 @@ export class MachineReadingNotice {
     if (hold === undefined) return;
     const missing = hold.reason === 'unknown';
     if (missing === this.raised) return;
+    // A write that fails part-way may still have landed: until it completes, what stands is unknown and both ways are retried.
+    this.raised = undefined;
     if (missing) {
       await this.notices.raiseOrUpdate(
         MACHINE_READING_REF,
