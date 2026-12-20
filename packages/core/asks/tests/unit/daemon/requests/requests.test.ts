@@ -580,13 +580,19 @@ describe('what a race or a retry leaves alone', () => {
     };
 
     test('one end: the answer wins the race, and the end then ends its cover', async () => {
-      const first = await raise({ key: 'k-race-end-open', request: { expiresAt: 'never', default: 'wait-for-reset' } });
+      const first = await raise({
+        key: 'k-race-end-open',
+        request: { expiresAt: 'never', default: 'wait-for-reset', cause: 'disk-full' },
+      });
       const service = endRacingAnAnswer(first.id, first.etag);
       expect(await service.end('warden', first.id, 'reset', { requestId: rid() })).toEqual({ ended: true });
       expect((await agenda(first.id)).state).toBe('answered');
       // the yes no longer covers, nor does the next raise join it
       expect(
-        await raise({ key: 'k-race-end-open', request: { expiresAt: 'never', default: 'wait-for-reset' } }),
+        await raise({
+          key: 'k-race-end-open',
+          request: { expiresAt: 'never', default: 'wait-for-reset', cause: 'disk-full' },
+        }),
       ).toMatchObject({
         joined: false,
         covered: false,
@@ -597,7 +603,7 @@ describe('what a race or a retry leaves alone', () => {
     test('somebody else closing it first is said, not claimed', async () => {
       const first = await raise({
         key: 'k-race-end-closed',
-        request: { expiresAt: 'never', default: 'wait-for-reset' },
+        request: { expiresAt: 'never', default: 'wait-for-reset', cause: 'disk-full' },
       });
       const real = r.rig.service();
       const service = new RequestsService({
@@ -622,7 +628,10 @@ describe('what a race or a retry leaves alone', () => {
     });
 
     test('two ends and the answer: exactly one ends it, the other says it already was', async () => {
-      const first = await raise({ key: 'k-race-end-two', request: { expiresAt: 'never', default: 'wait-for-reset' } });
+      const first = await raise({
+        key: 'k-race-end-two',
+        request: { expiresAt: 'never', default: 'wait-for-reset', cause: 'disk-full' },
+      });
       const a = endRacingAnAnswer(first.id, first.etag);
       const b = endRacingAnAnswer(first.id, first.etag);
       const both = await Promise.all([
@@ -632,7 +641,10 @@ describe('what a race or a retry leaves alone', () => {
       expect(both.filter(done => done.ended)).toHaveLength(1);
       expect(both.find(done => !done.ended)).toMatchObject({ reason: expect.stringContaining('already') });
       expect(
-        await raise({ key: 'k-race-end-two', request: { expiresAt: 'never', default: 'wait-for-reset' } }),
+        await raise({
+          key: 'k-race-end-two',
+          request: { expiresAt: 'never', default: 'wait-for-reset', cause: 'disk-full' },
+        }),
       ).toMatchObject({
         joined: false,
         covered: false,
@@ -687,7 +699,7 @@ describe('what a race or a retry leaves alone', () => {
 });
 
 describe('a Request that never expires', () => {
-  const never: Partial<RequestInput> = { expiresAt: 'never', default: 'wait-for-reset' };
+  const never: Partial<RequestInput> = { expiresAt: 'never', default: 'wait-for-reset', cause: 'disk-full' };
   const DAY = 24 * 60 * minutes(60);
 
   test('is raised by a daemon part with no instant; the read says never, and the push has no end', async () => {
@@ -720,9 +732,11 @@ describe('a Request that never expires', () => {
   });
 
   test('is refused with any default but wait-for-reset, and outside the Requests', async () => {
-    expect(await sentence(raise({ key: 'k-never-deny', request: { expiresAt: 'never', default: 'deny' } }))).toContain(
-      'wait-for-reset',
-    );
+    expect(
+      await sentence(
+        raise({ key: 'k-never-deny', request: { expiresAt: 'never', default: 'deny', cause: 'disk-full' } }),
+      ),
+    ).toContain('wait-for-reset');
     expect(await sentence(raise({ key: 'k-never-inbox', request: { ...never, place: 'inbox' } }))).toContain(
       'place: request',
     );
@@ -744,12 +758,27 @@ describe('a Request that never expires', () => {
     ).toContain('expiresAt');
   });
 
+  test('only the no-expiry kinds: a code from the logins part, or a plain other, names an instant even from a fixed part', async () => {
+    for (const request of [
+      { cause: 'code', default: 'wait-for-reset', expiresAt: undefined },
+      { cause: 'code', default: 'wait-for-reset', expiresAt: 'never' },
+      { cause: 'other', default: 'wait-for-reset', expiresAt: 'never' },
+    ] as const)
+      expect(await sentence(raise({ key: 'k-kind-code', request }, 'logins'))).toContain('names when it ends');
+    // a kind the spec names may, from a part that raises it
+    const kept = await raise({
+      key: 'k-kind-warden',
+      request: { default: 'wait-for-reset', kind: 'warden-retry', expiresAt: undefined },
+    });
+    expect((await agenda(kept.id)).request).toMatchObject({ expiresAt: 'never', kind: 'warden-retry' });
+  });
+
   test('a raise that would be refused as a new Request never joins one', async () => {
     const first = await raise({ key: 'k-never-join', request: never });
     const stack = async () => (await r.requests.list()).find(row => row.id === first.id)?.waiting;
     expect(await stack()).toBe(1);
     for (const request of [
-      { expiresAt: 'never', default: 'deny' },
+      { expiresAt: 'never', default: 'deny', cause: 'disk-full' },
       { ...never, place: 'inbox' },
     ] as const)
       expect(await sentence(raise({ key: 'k-never-join', request, waiting: 'f-other' }))).toMatch(

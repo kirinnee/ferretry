@@ -75,6 +75,23 @@ export const ProblemKeySchema = z
  * sweeps' `expires_at <= now` never reaches it, a join's `expires_at > now` always does. See {@link neverProblem} for who may use it.
  */
 export const NEVER_EXPIRES = 'never';
+/**
+ * The kinds of Request the spec gives no expiry, named exactly. Three are causes of their own (`daemon-down`, `disk-full`, `unknown-device`:
+ * {@link NEVER_CAUSES}); the other five share the cause `other`, so they are told apart by `kind`. Nothing else may never expire: a code, an
+ * approval a ferret waits on and every other Request name when they end.
+ */
+export const NO_EXPIRY_KINDS = [
+  'loosened-limit',
+  'spec-approval',
+  'stopped-task',
+  'chain-merge',
+  'warden-retry',
+] as const;
+export const NoExpiryKindSchema = z.enum(NO_EXPIRY_KINDS);
+export type NoExpiryKind = z.infer<typeof NoExpiryKindSchema>;
+/** The causes that never expire. */
+export const NEVER_CAUSES: ReadonlySet<string> = new Set(['daemon-down', 'disk-full', 'unknown-device']);
+
 export const RequestExpirySchema = z.union([InstantSchema, z.literal(NEVER_EXPIRES)]);
 export type RequestExpiry = z.infer<typeof RequestExpirySchema>;
 
@@ -91,6 +108,8 @@ export const RequestInputSchema = z.strictObject({
   /** The login the Request is about (a harness, tool, site or command-line login), when it is about one. */
   login: line(120).optional(),
   cause: RequestCauseSchema.default('other'),
+  /** Which of the {@link NO_EXPIRY_KINDS} a Request of the cause `other` is: the only way it may leave its expiry out or say `never`. */
+  kind: NoExpiryKindSchema.optional(),
   /**
    * WHICH options of a choice round are a yes. A choice has no built-in yes, so the contract names them: a Request never defaults to one
    * (see {@link requestProblem}) and a late joiner is only `covered` by the owner choosing one. Required for a choice round (it defaults
@@ -133,6 +152,7 @@ export interface RequestRead {
   readonly default: RequestDefault;
   readonly problemKey: string;
   readonly cause: RequestCause;
+  readonly kind?: NoExpiryKind;
   readonly login?: string;
   /** The options of the round that are a yes (none on a round that is not a choice). */
   readonly yes: readonly string[];
@@ -178,6 +198,7 @@ export const readOfRequest = (stored: StoredRequest): RequestRead => ({
   default: stored.default,
   problemKey: stored.problemKey,
   cause: stored.cause,
+  ...(stored.kind === undefined ? {} : { kind: stored.kind }),
   yes: yesOf(stored),
   ...(stored.login === undefined ? {} : { login: stored.login }),
   ...(stored.match === undefined ? {} : { match: stored.match }),
@@ -227,8 +248,12 @@ export function requestProblem(request: RequestFields, action: AgendaAction, now
  * daemon part writes, so a ferret's raise, kept at 24 hours, can never be one) and nothing is ever applied to it: its only default is
  * `wait-for-reset`, "stay until the cause ends". It is the rule of EVERY write, like {@link roundProblem}.
  */
-export function neverProblem(request: Pick<RequestFields, 'expiresAt' | 'place' | 'default'>): string | undefined {
+export function neverProblem(
+  request: Pick<RequestFields, 'expiresAt' | 'place' | 'default'> & Partial<Pick<RequestFields, 'cause' | 'kind'>>,
+): string | undefined {
   if (request.expiresAt !== NEVER_EXPIRES) return undefined;
+  if (!NEVER_CAUSES.has(request.cause ?? 'other') && request.kind === undefined)
+    return `a ${request.cause ?? 'other'} Request names when it ends: only daemon down, disk full, an unknown device or a kind (${NO_EXPIRY_KINDS.join(', ')}) never expires`;
   if (request.place !== 'request') return 'a Request that never expires lives in the Requests (place: request)';
   return request.default === 'wait-for-reset'
     ? undefined
@@ -242,7 +267,13 @@ export function neverProblem(request: Pick<RequestFields, 'expiresAt' | 'place' 
  * Request names an instant.
  */
 export function expiryOf(
-  request: { readonly expiresAt?: string | undefined; readonly place?: RequestPlace; readonly default: string },
+  request: {
+    readonly expiresAt?: string | undefined;
+    readonly place?: RequestPlace;
+    readonly default: string;
+    readonly cause?: RequestCause;
+    readonly kind?: NoExpiryKind | undefined;
+  },
   by: 'part' | 'ferret',
 ): { readonly expiresAt: RequestExpiry } | { readonly problem: string } {
   const given = request.expiresAt;
@@ -253,7 +284,13 @@ export function expiryOf(
     };
   const expiresAt = (given ?? NEVER_EXPIRES) as RequestExpiry;
   const place = request.place ?? 'inbox';
-  const problem = neverProblem({ expiresAt, place, default: request.default });
+  const problem = neverProblem({
+    expiresAt,
+    place,
+    default: request.default,
+    ...(request.cause === undefined ? {} : { cause: request.cause }),
+    ...(request.kind === undefined ? {} : { kind: request.kind }),
+  });
   if (problem !== undefined)
     return {
       problem:
