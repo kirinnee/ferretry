@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { LaunchSpec, Runner, RunSpec, RunningFerret } from '@ferretry/core-ferrets/contract';
 import { emptyChildEnvironment, fenced, sampleLaunchSpec } from '@ferretry/core-ferrets/contract/testing';
-import { err, instantFromEpochMs, ok } from '@ferretry/std';
+import { err, instantFromEpochMs, ok, type JsonValue } from '@ferretry/std';
 import type { AcpApi } from '../../contract/index.ts';
 import { AcpHarnessEntrySchema } from '../../contract/harness-entry.ts';
 import { acpHarness, type AcpHarnessDeps } from '../../daemon/lib/harness.ts';
@@ -166,7 +166,10 @@ describe('a standard ACP harness from registry data', () => {
     expect(f.launches[0]?.acp?.config).toEqual({});
     expect(await f.subject.inject?.(spec.ferret, 'hello')).toBe('handed');
     expect(f.sent).toEqual([[spec.ferret, 'hello']]);
-    expect(await f.subject.replyDraft?.(spec.ferret)).toEqual({ id: 'draft-1', text: 'writing' });
+    expect(await f.subject.replyDraft?.(spec.ferret, new AbortController().signal)).toEqual({
+      id: 'draft-1',
+      text: 'writing',
+    });
     await f.subject.stop(spec.ferret, running.handle, f.runner, 'now');
     expect(f.stops).toEqual([[running.handle, 'now', spec.ferret]]);
     expect(await f.subject.deliver(spec.ferret, running.handle, { id: 'message-1', text: 'hello' })).toMatchObject({
@@ -274,6 +277,13 @@ describe('a standard ACP harness from registry data', () => {
 });
 
 describe('registry ACP MCP launch parts', () => {
+  const malformed: JsonValue[] = [
+    null,
+    [],
+    'text',
+    { command: 7 },
+    { url: 'https://example.invalid', headers: { Bad: 1 } },
+  ];
   test('normalizes stdio and HTTP defaults, preserving explicit values and names', () => {
     expect(
       registryAcpMcp({
@@ -311,7 +321,7 @@ describe('registry ACP MCP launch parts', () => {
     ]);
   });
   test.each(
-    [null, [], 'text', { command: 7 }, { url: 'https://example.invalid', headers: { Bad: 1 } }].map(config => ({
+    malformed.map(config => ({
       config,
     })),
   )('refuses malformed MCP %j', ({ config }) => {

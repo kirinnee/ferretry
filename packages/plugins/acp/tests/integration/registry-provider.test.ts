@@ -8,7 +8,6 @@ import {
   CatalogParts,
   CatalogsPort,
   CatalogApprovedPartSchema,
-  CatalogProvenanceSchema,
   type CatalogApprovedPart,
   type CatalogPartProvider,
   type CatalogPartReceipt,
@@ -31,7 +30,7 @@ const part = {
     quirk: 'standard',
   },
 };
-const provenance = CatalogProvenanceSchema.parse({
+const provenance = CatalogApprovedPartSchema.shape.provenance.parse({
   publisher: `fy_daemon_${'a'.repeat(43)}`,
   publisherName: 'Fixture',
   catalogId: `cat_${'c'.repeat(22)}`,
