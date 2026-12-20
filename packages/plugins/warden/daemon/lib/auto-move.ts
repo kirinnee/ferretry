@@ -603,7 +603,8 @@ export function pruneAutoMoveMemory(memory: AutoMoveMemory, live: ReadonlySet<st
       session.held === undefined &&
       session.proposed === undefined &&
       session.resumed === undefined &&
-      session.waiting === undefined
+      session.waiting === undefined &&
+      (session.retry === undefined || nowMs >= session.retry.after)
     )
       continue;
     sessions[id] = { ...session, moves };

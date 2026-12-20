@@ -8,6 +8,7 @@ import {
   type AutoMoveSessionMemory,
   type AutoMoveSubject,
   EMPTY_AUTO_MOVE_MEMORY,
+  pruneAutoMoveMemory,
   recordMove,
   waitingFerrets,
 } from '../../daemon/lib/auto-move.ts';
@@ -2602,6 +2603,35 @@ describe('effort eligibility and recoverable move refusals', () => {
     should(it_.recorded.stoppedFor).have.length(1);
     should(await it_.approve(settings, NOW + 10 * MINUTE)).equal('moved');
     should(attempts).equal(2);
+  });
+
+  it('keeps the pause of an approved retry over a sweep that finds nothing to move', async () => {
+    let attempts = 0;
+    const settings = config({ forceStopBackground: true });
+    const it_ = subject({
+      facts: async () => eligible(false),
+      jobs: () => [job],
+      move: () => {
+        if (++attempts === 1)
+          throw new MovePreflightRefusal({ code: 'unusable', reason: 'its documents cannot be read' });
+      },
+    });
+    await it_.sweep(NOW, settings);
+    should(await it_.approve(settings, NOW)).have.property('refused');
+    // Still there on the same login, but no longer on its limit: the sweep has nothing to move.
+    await it_.sweep(NOW + 1, settings, [limited('s1', 'idle')]);
+    should(await it_.approve(settings, NOW + 2)).have.property('refused');
+    should(attempts).equal(1);
+    should(it_.recorded.stoppedFor).have.length(1);
+    should(await it_.approve(settings, NOW + 10 * MINUTE)).equal('moved');
+  });
+
+  it('remembers a ferret for its running retry pause alone, and forgets it once the pause is over', () => {
+    const after = NOW + MINUTE;
+    const memory = { sessions: { s1: { moves: [], retry: { key: 'k', after } } } };
+    should(pruneAutoMoveMemory(memory, new Set(['s1']), NOW).sessions).have.property('s1');
+    should(pruneAutoMoveMemory(memory, new Set(['s1']), after).sessions).eql({});
+    should(pruneAutoMoveMemory(memory, new Set(), NOW).sessions).eql({});
   });
 
   it('leaves an immutable typed refusal held for the episode', async () => {

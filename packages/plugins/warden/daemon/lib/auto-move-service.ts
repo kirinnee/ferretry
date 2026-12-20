@@ -873,6 +873,8 @@ export class WardenAutoMoveService {
         waitingStill === (session.waiting !== undefined)
       )
         continue;
+      // A sweep with nothing to move is not the end of a refused try's pause: only its time is.
+      const retryStill = session.retry !== undefined && nowMs < session.retry.after;
       next = withSession(next, id, entry => ({
         moves: entry.moves,
         ...(entry.stay === undefined ? {} : { stay: entry.stay }),
@@ -882,6 +884,7 @@ export class WardenAutoMoveService {
         ...(proposedStill && entry.proposed !== undefined ? { proposed: entry.proposed } : {}),
         ...(resumedStill && entry.resumed !== undefined ? { resumed: entry.resumed } : {}),
         ...(waitingStill && entry.waiting !== undefined ? { waiting: entry.waiting } : {}),
+        ...(retryStill && entry.retry !== undefined ? { retry: entry.retry } : {}),
       }));
     }
     for (const [id, from] of loginOf) {
