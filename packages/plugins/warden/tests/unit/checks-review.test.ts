@@ -221,6 +221,7 @@ function wordsWorld() {
     throws: false,
     writeFail: false,
     during: undefined as string | undefined,
+    failure: 'none' as 'none' | 'launch' | 'gate' | 'ended' | 'lead',
   };
   const write = async (s: WardenRuntimeState) => {
     if (w.writeFail && s.interrupted?.f?.messaged === 'undelivered') throw Error('disk');
@@ -243,11 +244,21 @@ function wordsWorld() {
           w.acts.push('stop');
         },
       },
-      gate: async (_id, act) => (act === 'message' && w.held ? 'compacting' : undefined),
-      launch: async () => 'L1',
-      ended: async () => 'live',
+      gate: async (_id, act) => {
+        if (w.failure === 'gate') throw Error('gate unreadable');
+        return act === 'message' && w.held ? 'compacting' : undefined;
+      },
+      launch: async () => {
+        if (w.failure === 'launch') throw Error('launch unreadable');
+        return 'L1';
+      },
+      ended: async () => {
+        if (w.failure === 'ended') throw Error('outcome unreadable');
+        return 'live';
+      },
       lead: async () => {
         w.told++;
+        if (w.failure === 'lead') throw Error('outbox unavailable');
         return 'lead';
       },
       journal: { record: () => {} },
@@ -367,3 +378,37 @@ test.each(['wait', 'question'] as const)('owed words keep an idle ferret watched
   released = true;
   expect((await run()).some(e => e.kind === 'answered')).toBe(true);
 });
+
+test.each(['reconcile-launch', 'interrupt-launch', 'ended', 'gate', 'lead'] as const)(
+  'deferred resume recovery fails safely on an unreadable %s',
+  async kind => {
+    const t = wordsWorld();
+    await t.run([{ sessionId: 'f', kind: 'interrupt' }]);
+    expect(t.w.state.interrupted?.f?.messaged).toBe('owed');
+    t.w.now += 300000;
+    if (kind === 'interrupt-launch') {
+      await t.run([{ sessionId: 'f', kind: 'answered' }]);
+      t.w.failure = 'launch';
+      await t.run([{ sessionId: 'f', kind: 'interrupt' }]);
+      expect(t.w.state.interrupted?.f).toBeUndefined();
+    } else if (kind === 'ended') {
+      const record = t.w.state.interrupted!.f!;
+      t.w.state = { ...t.w.state, interrupted: { f: { ...record, phase: 'stop-requested' } } };
+      t.w.failure = 'ended';
+      await t.run();
+      expect(t.w.state.interrupted?.f?.phase).toBe('stop-requested');
+    } else if (kind === 'lead') {
+      t.w.held = false;
+      t.w.queued = true;
+      t.w.failure = 'lead';
+      await t.run();
+      expect(t.w.state.interrupted?.f?.messaged).toBe('undelivered');
+      expect(t.w.state.interrupted?.f?.told).not.toBe(true);
+    } else {
+      t.w.failure = kind === 'gate' ? 'gate' : 'launch';
+      await t.run();
+      expect(t.w.state.interrupted?.f?.messaged).toBe('owed');
+    }
+    expect(t.w.acts).toEqual(kind === 'lead' ? ['Escape', 'words'] : ['Escape']);
+  },
+);
