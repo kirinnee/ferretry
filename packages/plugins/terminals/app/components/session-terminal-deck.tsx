@@ -71,7 +71,6 @@ import {
   terminalResizeFrame,
 } from '../lib/terminal-co-control.ts';
 import { terminalCloseAsk } from '../lib/terminal-close-ask.ts';
-import { terminalInstance } from '../lib/instance-tabs.ts';
 import { terminalFontFamily } from '../lib/terminal-font.ts';
 import {
   describeHyperlinkMismatch,
@@ -735,7 +734,7 @@ export function SessionTerminalDeck({
   const listed = [...live, ...Object.values(endedTerminals).filter(gone => !live.some(item => item.id === gone.id))];
   const workspace = useWorkspaceInstanceList(
     'terminals.terminals',
-    listed.map(terminalInstance),
+    listed.map(item => ({ id: item.id, label: item.title })),
     {
       select: setActiveId,
       // The tab's × goes through the SAME close as the toolbar: one ask, only when a ferret or a job is using the shell.

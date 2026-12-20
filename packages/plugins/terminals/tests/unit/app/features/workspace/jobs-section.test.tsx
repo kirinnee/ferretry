@@ -1,13 +1,6 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { writeAskBeforeClosing } from '@ferretry/app';
-import {
-  ensureDom,
-  interact,
-  mount,
-  must,
-  WorkspaceInstances,
-  WorkspaceInstancesProvider,
-} from '@ferretry/app/testing';
+import { ensureDom, interact, mount, must } from '@ferretry/app/testing';
 import {
   JobsSection,
   jobAgeText,
@@ -100,48 +93,6 @@ describe('the background jobs section', () => {
     );
     await settle();
     expect(must(view.container.querySelector('[data-job-log]'), 'the log').textContent).toContain('line two');
-  });
-
-  it('should register an opened job as a tab with its opener, ended state and in-use fact', async () => {
-    const store = new WorkspaceInstances();
-    const view = await mount(
-      <WorkspaceInstancesProvider store={store}>
-        <JobsSection
-          client={client([
-            job({ startedBy: { by: 'agent', sessionId: 's1' } }),
-            job({ id: 'bbbbbbbbbbb2', name: 'old', state: 'exited', exitCode: 1 }),
-          ])}
-          now={() => NOW}
-          pollMs={60_000}
-          scope={scope}
-        />
-      </WorkspaceInstancesProvider>,
-    );
-    mounted.push(view);
-    await settle();
-    for (const row of view.container.querySelectorAll<HTMLButtonElement>('[data-job] button')) {
-      await interact(() => row.click());
-      await settle();
-    }
-
-    expect(store.list()).toEqual([
-      {
-        key: 'terminals.processes:aaaaaaaaaaa1',
-        panel: 'terminals.processes',
-        label: 'build',
-        opener: 'A ferret',
-        state: 'running',
-        inUse: true,
-      },
-      {
-        key: 'terminals.processes:bbbbbbbbbbb2',
-        panel: 'terminals.processes',
-        label: 'old',
-        opener: 'You',
-        state: 'ended',
-        inUse: false,
-      },
-    ]);
   });
 
   it('should draw nothing when the ferret has no jobs', async () => {

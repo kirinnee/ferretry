@@ -21,7 +21,6 @@ import {
   JobOutputViewSchema,
   type JobView,
 } from '../../../contract/index.ts';
-import { jobInstance } from '../../lib/instance-tabs.ts';
 import { type ProcessCalls, stopJob } from '../../lib/session-processes.ts';
 import type { DaemonSessionScope } from '../../shell.ts';
 
@@ -186,7 +185,7 @@ export function JobsSection({ client, scope, now = Date.now, pollMs = JOBS_POLL_
   );
   const workspace = useWorkspaceInstanceList(
     'terminals.processes',
-    (list?.jobs ?? []).filter(job => opened.includes(job.id)).map(jobInstance),
+    (list?.jobs ?? []).filter(job => opened.includes(job.id)).map(job => ({ id: job.id, label: job.name })),
     {
       select: setOpenId,
       close: id => {

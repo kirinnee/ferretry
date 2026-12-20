@@ -151,29 +151,6 @@ describe('SessionTerminalDeck close ask', () => {
       expect(store.list()).toEqual([]);
       await page.unmount();
     });
-
-    test('registers the shell with who opened it and whether a ferret is using it', async () => {
-      const deck = fakeDeck(async () =>
-        terminalListing([
-          terminalView(FIRST, {
-            title: 'build',
-            openedBy: { by: 'agent', sessionId: 's1' },
-            inUse: { by: 'ferret', name: 'Kit' },
-          }),
-        ]),
-      );
-      const store = new WorkspaceInstances();
-      const page = await mount(
-        <WorkspaceInstancesProvider store={store}>
-          <SessionTerminalDeck connection={alpha} dependencies={deck.dependencies} scope={scope} />
-        </WorkspaceInstancesProvider>,
-      );
-      await settle();
-      expect(store.list()).toEqual([
-        { key, panel: 'terminals.terminals', label: 'build', opener: 'Kit', state: 'running', inUse: true },
-      ]);
-      await page.unmount();
-    });
   });
 
   describe('closing a live terminal leaves no ended ghost', () => {

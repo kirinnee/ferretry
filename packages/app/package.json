@@ -13,7 +13,6 @@
     "./ui": "./src/ui/index.ts",
     "./testing": "./src/testing/index.ts",
     "./testing/router": "./src/testing/router.tsx",
-    "./testing/shell": "./src/testing/shell.ts",
     "./worker-facts": "./src/worker/facts.ts",
     "./fy-render": "./src/fy-render/index.ts",
     "./references/grammar": "./src/references/grammar.ts",
