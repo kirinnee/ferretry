@@ -788,6 +788,8 @@ describe('the row contract: a row says where its line is and what else it holds'
     const { runtime, log } = rig(scripted(out({ records: [rec('u1', { kind: 'user', source: place })] })));
     await runtime.ingest(ofFile(IDENTITY));
     expect(bodyOf(log).source).toEqual({ via: 'transcript', identity: IDENTITY, offset: 40, length: 90 });
+    // The log's own columns (what a search hit or a fork finds the row by): the file and the byte the LINE starts at.
+    expect(log.entries[0]?.place).toEqual({ identity: IDENTITY, start: 40 });
   });
 
   test('an identity that is not sixteen lowercase hex characters is no proof: the place stays, the identity does not', async () => {
@@ -795,6 +797,7 @@ describe('the row contract: a row says where its line is and what else it holds'
       const { runtime, log } = rig(scripted(out({ records: [rec('u1', { kind: 'user', source: place })] })));
       await runtime.ingest(ofFile(identity));
       expect(bodyOf(log).source).toEqual({ via: 'transcript', offset: 40, length: 90 });
+      expect(log.entries[0]?.place).toEqual({ start: 40 });
     }
   });
 
@@ -802,6 +805,7 @@ describe('the row contract: a row says where its line is and what else it holds'
     const { runtime, log } = rig(scripted(out({ records: [rec('p', { source: place })] })));
     await runtime.ingest(protocol('e'));
     expect(bodyOf(log).source).toBeUndefined();
+    expect(log.entries[0]?.place).toBeUndefined();
   });
 
   test('a place that is not a whole non-negative count is dropped, and the row is kept', async () => {
