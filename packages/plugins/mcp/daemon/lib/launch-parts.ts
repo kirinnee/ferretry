@@ -244,12 +244,12 @@ export class McpLaunchParts implements LaunchPartSource {
     if (!entry.neutral || declaration.transport !== 'stdio') return repoConfig(declaration, format);
     const neutral = this.deps.neutral;
     if (neutral === undefined)
-      throw new Error(
+      throw new LaunchPartsRefusal(
         `“${entry.name}” would be started in an empty folder Ferretry keeps, and this machine cannot make one, so the launch was not started.`,
       );
     const facts = await neutral.facts();
     if (facts.envProgram === undefined)
-      throw new Error(
+      throw new LaunchPartsRefusal(
         `“${entry.name}” would be started through \`env\`, and this machine has none at /usr/bin/env or /bin/env, so the launch was not started.`,
       );
     return neutralConfig(declaration, format, {
