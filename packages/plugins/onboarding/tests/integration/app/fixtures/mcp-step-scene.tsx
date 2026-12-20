@@ -19,7 +19,7 @@ const first = params.get('theme') ?? 'studio-light';
 document.documentElement.dataset.theme = first;
 
 const id = (letter: string): string => letter.repeat(64);
-const row = (over: Record<string, unknown>) => ({
+const row = (over: Record<string, unknown> & { id: string; name: string }) => ({
   from: 'repo',
   env: [],
   everywhere: false,
@@ -93,7 +93,7 @@ const client = {
     if (route === 'GET /v1/runtimes/setup/scan') throw new Error('not allowed');
     if (route === 'POST /v1/mcp/servers/adopt') {
       adopted = true;
-      const name = found.find(candidate => candidate.id === init?.body?.id) as { name?: string } | undefined;
+      const name = found.find(candidate => candidate.id === init?.body?.id);
       return {
         name: name?.name ?? 'docs',
         layer: init?.body?.layer,
