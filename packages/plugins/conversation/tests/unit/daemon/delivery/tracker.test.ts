@@ -612,18 +612,19 @@ describe('a send past its deadline', () => {
 describe('an agent-to-agent send', () => {
   const agentSend = () => record({ senderKind: 'agent', from: SENDER, fromName: 'hadi' });
 
-  it('re-attempts at about 15 s, 30 s and 60 s, only while proven absent, then tells the sender', async () => {
+  it('resends ONCE after its lease, only while proven absent, then returns it to the sender (once)', async () => {
     const world = new World(agentSend());
     world.evidence(new CodexObservedInputObserver(), []);
 
     await world.checkAt(15_000);
     should(world.scheduled.at(-1)?.delayMs).equal(2_000);
     await world.checkAt(30_000);
+    // Later looks find it settled: no third typing, and the sender is not told twice.
     await world.checkAt(60_000);
     await world.checkAt(75_000);
 
-    should(world.retyped).eql(['send-1', 'send-1', 'send-1']);
-    should(world.only).match({ fate: 'timed_out', attempt: 4, unaccountedReason: 'not_delivered' });
+    should(world.retyped).eql(['send-1']);
+    should(world.only).match({ fate: 'timed_out', attempt: 2, unaccountedReason: 'not_delivered' });
     should(world.notices).have.length(1);
     should(world.notices[0]).match({ sender: SENDER, recipient: ID, record: { fate: 'timed_out' } });
   });
