@@ -8,7 +8,7 @@
  * naming an account other than the signed-in one.
  */
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { appendFile, chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { LaunchRefusal, type LaunchSpec, type Runner } from '@ferretry/core-ferrets/contract';
@@ -74,7 +74,12 @@ function build(state = new MemoryStateFolder().port([CLAUDE_CODE_LAUNCH_SETTINGS
       collection: () => new Map(),
     } as never,
     state,
-    spawn: { run: async () => ({ exitCode: 0, signal: null, stdout: '', stderr: '' }) } as never,
+    spawn: {
+      run: async (_program: string, args: readonly string[]) => {
+        typed.push([...args]);
+        return { exitCode: 0, signal: null, stdout: '', stderr: '' };
+      },
+    } as never,
     clock: { sleep: async () => {}, after: () => () => {}, nowMs: () => Date.now() } as never,
     redaction: { read: async (fn: (scope: unknown) => unknown) => await fn({ text: (s: string) => s }) } as never,
     location: {
@@ -136,6 +141,7 @@ async function screenAppears(id: string, signedIn: typeof A): Promise<boolean> {
 }
 
 const launched: { command?: readonly string[] } = {};
+const typed: string[][] = [];
 const runner = (): Runner =>
   ({
     key: 'tmux',
@@ -149,6 +155,7 @@ const resumedId = () => launched.command?.[launched.command.indexOf('--resume') 
 
 beforeEach(() => {
   launched.command = undefined;
+  typed.length = 0;
 });
 
 describe('moving a Claude ferret onto another Claude login', () => {
@@ -240,6 +247,51 @@ describe('moving a Claude ferret onto another Claude login', () => {
     const second = await harness.resume(spec({ account: B }), runner(), { names: [] } as never, NEW_ID);
     expect(second.ok && second.value.harnessConversation).toBe(NEW_ID);
     expect(resumedId()).toBe(NEW_ID);
+    expect(await readdir(join(fyHome, 'state/claude-code/history-pool/projects', spelled(FOLDER)))).toEqual(
+      [`${NEW_ID}.jsonl`, `${SOURCE}.jsonl`].sort(),
+    );
+  });
+
+  test('a send right after the move is seen in the copy at once, so it is typed once and never retyped', async () => {
+    await seed(owned);
+    const harness = build();
+    const ferret = 'mover' as FerretId;
+    // The ferret was running on the source: its transcript was read there a moment ago (the binding is remembered for 2 s).
+    await writeFile(join(homeOf('mover'), 'conversation.json'), JSON.stringify({ format: 1, id: SOURCE, cwd: FOLDER }));
+    expect((await harness.transcript.read(ferret)).map(entry => entry.id)).toContain('user1');
+    await harness.resume(spec({ account: B }), runner(), { names: [] } as never, SOURCE);
+    expect(resumedId()).toBe(NEW_ID);
+    // The first send after the move: typed once into the pane...
+    const sent = await harness.deliver(ferret, '%7', { id: 'm1', text: 'hello after the move' } as never);
+    expect(sent.status).toBe('delivered');
+    expect(typed.filter(call => call.includes('-l'))).toHaveLength(1);
+    // ...and Claude writes it into the conversation it resumed, the COPY. The confirmation read finds it on that first look.
+    await appendFile(
+      poolFile(NEW_ID),
+      `${JSON.stringify({ type: 'user', uuid: 'after1', sessionId: NEW_ID, timestamp: '2026-11-01T10:05:00.000Z', message: { role: 'user', content: 'hello after the move' } })}\n`,
+    );
+    expect((await harness.transcript.read(ferret)).map(entry => entry.text)).toContain('hello after the move');
+    // A repeat of the same send is not typed again.
+    await harness.deliver(ferret, '%7', { id: 'm1', text: 'hello after the move' } as never);
+    expect(typed.filter(call => call.includes('-l'))).toHaveLength(1);
+  });
+
+  test('a restart after the move resumes the post-move conversation and keeps what was sent after it', async () => {
+    await seed(owned);
+    const harness = build();
+    const ferret = 'mover' as FerretId;
+    const moved = await harness.resume(spec({ account: B }), runner(), { names: [] } as never, SOURCE);
+    const recorded = moved.ok ? moved.value.harnessConversation : undefined;
+    expect(recorded).toBe(NEW_ID);
+    await appendFile(
+      poolFile(NEW_ID),
+      `${JSON.stringify({ type: 'user', uuid: 'after1', sessionId: NEW_ID, timestamp: '2026-11-01T10:05:00.000Z', message: { role: 'user', content: 'sent after the move' } })}\n`,
+    );
+    // Ferrets records the id Started named, and a restart resumes THAT id: no second copy, the same file, nothing dropped.
+    const restarted = await harness.resume(spec({ account: B }), runner(), { names: [] } as never, recorded ?? '');
+    expect(restarted.ok && restarted.value.harnessConversation).toBe(NEW_ID);
+    expect(resumedId()).toBe(NEW_ID);
+    expect((await harness.transcript.read(ferret)).map(entry => entry.text)).toContain('sent after the move');
     expect(await readdir(join(fyHome, 'state/claude-code/history-pool/projects', spelled(FOLDER)))).toEqual(
       [`${NEW_ID}.jsonl`, `${SOURCE}.jsonl`].sort(),
     );

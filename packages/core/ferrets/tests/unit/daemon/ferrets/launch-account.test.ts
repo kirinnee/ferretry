@@ -21,8 +21,15 @@ import { NO_ASKS } from '../../../support/no-asks.ts';
 
 const ACCOUNT: LoginAccount = { accountUuid: 'acct-1', organizationUuid: 'org-1' };
 
-function fixture(loginAccount?: FerretsPorts['loginAccount']) {
-  const harness = new FakeHarness('claude-code');
+/** A harness whose resume continues a COPY under another id, as Claude Code's account move does. */
+class CopyingHarness extends FakeHarness {
+  override async resume(...args: Parameters<FakeHarness['resume']>) {
+    const started = await super.resume(...args);
+    return started.ok ? ok({ ...started.value, harnessConversation: 'copy-1' }) : started;
+  }
+}
+
+function fixture(loginAccount?: FerretsPorts['loginAccount'], harness: FakeHarness = new FakeHarness('claude-code')) {
   const runner = new FakeRunner();
   let next = 0;
   const ports: FerretsPorts = {
@@ -94,6 +101,14 @@ describe('the account ids of the login a ferret launches on', () => {
       expect(resumed.ok).toBe(true);
       expect(f.harness.launched.at(-1)?.account).toBeUndefined();
     }
+  });
+
+  test('the conversation a resume names (a copy under a new id) is the one the next restart resumes', async () => {
+    const f = fixture(async () => ACCOUNT, new CopyingHarness('claude-code'));
+    const id = await begin(f);
+    await f.service.resume(id, undefined, { origin: PERSON_ORIGIN, replaceLiveTerminal: true });
+    await f.service.resume(id, undefined, { origin: PERSON_ORIGIN, replaceLiveTerminal: true });
+    expect(f.harness.resumed.at(-1)).toBe('copy-1');
   });
 
   test('a build with no such port launches as before', async () => {

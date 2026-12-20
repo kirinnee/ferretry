@@ -17,6 +17,7 @@ import { claudeRun, claudeTokenLogin, startClaudeRun } from '../../lib/harness/r
 import { HarnessUpdateRefusal } from '../../lib/update/service.ts';
 import { type ClaudeCore, claudeHome, type Serves } from './core.ts';
 import { resumableAs } from './account.ts';
+import { forgetTranscriptBinding } from './transcript.ts';
 import { prepareHomeFrom } from './home.ts';
 import { launchInputs, recordLaunchSettings } from './launch-settings.ts';
 
@@ -58,9 +59,12 @@ export const lifecyclePart = (
         : conversation;
     const run = claudeRun({ spec, env, binary: found.binary, inputs, tokenLogin, conversation: resumed });
     await recordLaunchSettings(core, spec.ferret, inputs);
-    return await startClaudeRun(claudeHome(core, spec.ferret), runner, spec.ferret, run, handle =>
+    const started = await startClaudeRun(claudeHome(core, spec.ferret), runner, spec.ferret, run, handle =>
       core.deps.panes.remember(spec.ferret, handle),
     );
+    // The conversation this pane writes may be a copy under another id: its transcript is read at the NEW file from now on.
+    forgetTranscriptBinding(core, spec.ferret);
+    return started;
   }
 
   return {

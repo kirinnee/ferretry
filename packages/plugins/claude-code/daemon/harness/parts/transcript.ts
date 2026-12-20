@@ -72,6 +72,15 @@ async function transcriptFile(
   return found;
 }
 
+/**
+ * Forgets which file a ferret's transcript was last bound to. A relaunch that resumes ANOTHER conversation (a move onto another
+ * Claude account resumes a copy under a fresh id) must be read at the new file at once: the 2 s memory would otherwise keep
+ * answering from the old one, so a send made right after the move would be typed, never seen and typed again.
+ */
+export function forgetTranscriptBinding(core: ClaudeCore, ferret: FerretId): void {
+  BINDINGS.get(core)?.delete(ferret);
+}
+
 export async function resolveTranscriptFile(
   core: ClaudeCore,
   ferret: FerretId,
