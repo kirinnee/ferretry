@@ -60,6 +60,10 @@ export default {
   },
 };`;
 
+/** Event descriptors are bundled from the same typed contract and Zod schemas a client half uses. */
+const eventHalf = (panelBody: string, build: string): string =>
+  `${files.get('event-definitions') as string}\n${half(panelBody, build)}`;
+
 const newPage = async (width = 1280): Promise<Page> => {
   const context = await browser.newContext({ viewport: { width, height: 900 } });
   const page = await context.newPage();
@@ -131,6 +135,16 @@ async function until(check: () => Promise<boolean>, what: string, ms = 10_000): 
 
 beforeAll(async () => {
   browser = await sharedChromium();
+  const events = await Bun.build({
+    entrypoints: [resolve(import.meta.dir, 'fixtures/plugin-frame-events.ts')],
+    target: 'browser',
+    format: 'iife',
+    write: false,
+    minify: true,
+  });
+  const eventSource = events.outputs[0];
+  if (!events.success || eventSource === undefined) throw new Error('the event descriptor fixture did not build');
+  files.set('event-definitions', await eventSource.text());
   const out = await mkdtemp(join(tmpdir(), 'fy-plugin-frame-'));
   const build = Bun.spawn(
     [process.execPath, resolve(import.meta.dir, '../../scripts/plugin-frame-test/build-scene.ts'), out],
@@ -327,11 +341,10 @@ describe('the frame — the boundary', () => {
         id: 'ev',
         daemon: 'A',
         pluginId: 'evil',
-        source: half(
+        source: eventHalf(
           'h("p", null, "evil")',
-          `globalThis.__heard = [];
-          const tick = { name: 'evil.tick', schema: undefined };
-          const other = { name: 'board.changed', schema: undefined };
+          `const { tick, other } = globalThis.__pluginFrameEvents;
+          globalThis.__heard = [];
           client.subscribe(tick, p => globalThis.__heard.push(['tick', p]));
           client.subscribe(other, p => globalThis.__heard.push(['board', p]));`,
         ),
@@ -343,11 +356,82 @@ describe('the frame — the boundary', () => {
           const harness = (window as never as { __harness: { emit: (...a: unknown[]) => void } }).__harness;
           harness.emit('A', 'evil', 'evil.tick', { n: 1 });
           harness.emit('A', 'evil', 'board.changed', { n: 2 });
+          harness.emit('A', 'evil', 'evil.tick', { n: 'invalid' });
         });
         return (await frame.evaluate(() => (globalThis as never as { __heard: unknown[] }).__heard.length)) > 0;
       }, 'the tick arrived');
       const heard = await frame.evaluate(() => (globalThis as never as { __heard: unknown[][] }).__heard);
       expect(heard.every(([kind]) => kind === 'tick')).toBe(true);
+      expect(heard.every(([, payload]) => (payload as { n: unknown }).n === 1)).toBe(true);
+    } finally {
+      await page.context().close();
+    }
+  });
+
+  test('a panel kept in the back/forward cache retains its calls and event subscription', async () => {
+    const page = await newPage();
+    try {
+      await mount(page, {
+        id: 'history',
+        daemon: 'A',
+        pluginId: 'evil',
+        source: eventHalf(
+          'h("p", null, "history")',
+          `const { tick } = globalThis.__pluginFrameEvents;
+          globalThis.__heard = [];
+          globalThis.__read = () => client.call('GET /v1/evil/history');
+          client.subscribe(tick, payload => globalThis.__heard.push(payload));`,
+        ),
+      });
+      const frame = await frameOf(page, 'history');
+      await until(
+        () =>
+          page.evaluate(() =>
+            (window as never as { __harness: { listening: (...args: string[]) => boolean } }).__harness.listening(
+              'A',
+              'evil',
+            ),
+          ),
+        'the panel subscribed before entering the back/forward cache',
+      );
+      await frame.evaluate(() => {
+        window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }));
+        window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
+      });
+      const answer = await frame.evaluate(() => (globalThis as never as { __read: () => Promise<unknown> }).__read());
+      expect(answer).toEqual({ now: '2026-12-17T20:00:00.000Z' });
+      await page.evaluate(() =>
+        (window as never as { __harness: { emit: (...args: unknown[]) => void } }).__harness.emit(
+          'A',
+          'evil',
+          'evil.tick',
+          { n: 3 },
+        ),
+      );
+      await until(
+        () => frame.evaluate(() => (globalThis as never as { __heard: unknown[] }).__heard.length === 1),
+        'the restored panel received its event',
+      );
+      expect(await frame.evaluate(() => (globalThis as never as { __heard: unknown[] }).__heard)).toEqual([{ n: 3 }]);
+
+      await frame.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: false })));
+      await until(
+        () =>
+          page.evaluate(
+            () =>
+              !(window as never as { __harness: { listening: (...args: string[]) => boolean } }).__harness.listening(
+                'A',
+                'evil',
+              ),
+          ),
+        'a departing panel released its subscription',
+      );
+      const closed = await frame.evaluate(() =>
+        (globalThis as never as { __read: () => Promise<unknown> })
+          .__read()
+          .catch((error: { code: string }) => error.code),
+      );
+      expect(closed).toBe('plugin_frame_closed');
     } finally {
       await page.context().close();
     }
@@ -467,12 +551,13 @@ describe('the frame — the boundary', () => {
         pluginId: 'evil',
         mode: 'describe',
         deadlines: { readyMs: 5_000, stallMs: 30_000, describeMs: 800 },
-        source: half(
+        source: eventHalf(
           'h("p")',
-          `const end = Date.now() + 1500; while (Date.now() < end) {}
+          `const { tick } = globalThis.__pluginFrameEvents;
+           const end = Date.now() + 1500; while (Date.now() < end) {}
            setTimeout(() => {
              client.call('GET /v1/evil/late').catch(() => {});
-             client.subscribe({ name: 'evil.tick' }, () => {});
+             client.subscribe(tick, () => {});
            }, 0);`,
         ),
       });
@@ -488,10 +573,11 @@ describe('the frame — the boundary', () => {
         id: 'alive',
         daemon: 'A',
         pluginId: 'evil',
-        source: half(
+        source: eventHalf(
           'h("p")',
-          `client.call('GET /v1/evil/late').catch(() => {});
-           client.subscribe({ name: 'evil.tick' }, () => {});`,
+          `const { tick } = globalThis.__pluginFrameEvents;
+           client.call('GET /v1/evil/late').catch(() => {});
+           client.subscribe(tick, () => {});`,
         ),
       });
       await until(async () => (await requests(page, 'A')).length === 1, 'the live frame request was carried');
