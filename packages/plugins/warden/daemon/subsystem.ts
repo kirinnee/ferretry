@@ -28,8 +28,8 @@ export function createWardenSubsystem(host: WardenHost): WardenApi {
         .map(feature => feature.arm?.(() => stopped) ?? { stop: feature.stop });
       return () => {
         stopped = true;
-        for (const feature of armed) feature.stopTick?.();
-        for (const feature of armed) feature.stop?.();
+        for (const { stopTick } of armed) stopTick?.();
+        for (const { stop } of armed) stop?.();
       };
     },
   } as WardenApi;
