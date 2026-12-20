@@ -1,18 +1,17 @@
 import type { AcpLaunch, Harness, LaunchSpec, Runner, RunSpec } from '@ferretry/core-ferrets/contract';
 import { LaunchRefusal } from '@ferretry/core-ferrets/contract';
 import { err, ok } from '@ferretry/std';
-import { AcpHarnessEntrySchema, type AcpHarnessCommands, type AcpHarnessEntry } from '../../contract/harness-entry.ts';
+import { AcpHarnessEntrySchema, type AcpHarnessLaunches, type AcpHarnessEntry } from '../../contract/harness-entry.ts';
 import type { AcpApi } from '../../contract/index.ts';
-import { ACP_HOME_ENV } from './harness-command.ts';
+import { launchRegistration } from './registered-launch.ts';
 import type { AcpHarnessQuirk } from '../../contract/harness-quirks.ts';
 
 export interface AcpHarnessDeps extends Pick<Harness, 'homeFor' | 'prepareHome' | 'transcript' | 'usage'> {
   readonly acp: () => AcpApi | undefined;
-  readonly commands: AcpHarnessCommands;
+  readonly commands: AcpHarnessLaunches;
   /** Resolves a program name without executing it. Absolute paths are checked by the same resolver. */
   readonly locate: (program: string) => Promise<string | undefined>;
   readonly quirks: ReadonlyMap<string, AcpHarnessQuirk>;
-  readonly command: (home: string, resolved: readonly string[]) => readonly string[];
   readonly mcp: (spec: LaunchSpec) => AcpLaunch['mcpServers'];
   /** Current registry approval, re-read before every launch. */
   readonly approved: (spec: LaunchSpec) => boolean | Promise<boolean>;
@@ -53,12 +52,7 @@ export function acpHarness(input: AcpHarnessEntry, deps: AcpHarnessDeps): Harnes
     if (binary === undefined) return err('unavailable' as const);
     const command = [binary, ...entry.command.slice(1)] as [string, ...string[]];
     // Only this exact argv is granted, under this harness key. A later entry replaces it instead of adding a shape.
-    port.trustEnvironment(Object.keys(ACP_HOME_ENV));
     await prepareHome(spec);
-    // Preparing a home can yield to a revoke. Recheck immediately before handing the runner a launch.
-    if (!(await deps.approved(spec))) {
-      throw new LaunchRefusal('This registry harness entry is no longer approved');
-    }
     const config =
       quirk?.config === undefined
         ? {
@@ -66,20 +60,24 @@ export function acpHarness(input: AcpHarnessEntry, deps: AcpHarnessDeps): Harnes
             ...(spec.effort === undefined ? {} : { reasoning_effort: spec.effort }),
           }
         : quirk.config(spec);
+    const servers = (quirk?.mcp ?? deps.mcp)(spec);
+    // The descriptor is made immediately after this approval read, after every home/quirk preparation.
+    if (!(await deps.approved(spec))) throw new LaunchRefusal('This registry harness entry is no longer approved');
+    const registration = launchRegistration(spec, command, env);
     const run: RunSpec = {
       ferret: spec.ferret,
       harness: key,
-      command: deps.command(spec.home, command),
-      cwd: spec.folder,
-      env,
+      command: Object.freeze([registration.program, ...registration.args]),
+      cwd: registration.cwd,
+      env: registration.env,
       acp: {
-        mcpServers: (quirk?.mcp ?? deps.mcp)(spec),
+        mcpServers: servers,
         resume: entry.resume,
         permissions: 'ask',
         ...(config === undefined ? {} : { config }),
       },
     };
-    deps.commands.registerCommand({ harness: key, ferret: spec.ferret, command }, () => deps.approved(spec));
+    deps.commands.registerLaunch(registration, () => deps.approved(spec));
     const running = resume === undefined ? await runner.start(run) : await runner.resume(run, resume);
     if (!running.ok) return running;
     const harnessConversation = resume ?? (await port.session(spec.ferret));

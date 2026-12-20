@@ -1,6 +1,6 @@
 import type { FencedPath, FerretId, KernelPorts, RootHandle } from '@ferretry/kernel/contract';
 import { LaunchRefusal, materializeSkills, type LaunchSpec } from '@ferretry/core-ferrets/contract';
-import { ACP_HOME_ENV } from '../lib/harness-command.ts';
+import { ACP_HOME_ENV } from '../../contract/harness-entry.ts';
 
 export function registryAcpHomes(kernel: Pick<KernelPorts, 'roots'>, key: string) {
   const resolve = (root: RootHandle, relative: string): FencedPath => {
