@@ -136,6 +136,7 @@ describe('an added plugin, from starter to running process', () => {
     standing = ownerStandingWithPasskey();
     const { host, home } = await boot();
     await send(host, 'POST', '/v1/plugins/added', { id: 'hooks-demo', shape: 'daemon' });
+    const starter = await waitingHash(host, 'hooks-demo');
     await writeFile(
       join(home, 'plugins/hooks-demo/manifest.ts'),
       `import { definePlugin } from '@ferretry/kernel/manifest';
@@ -158,7 +159,7 @@ describe('an added plugin, from starter to running process', () => {
       routes: { 'GET /v1/hooks-demo/count': () => ({ json: { count } }) },
     };`,
     );
-    const hash = await waitingHash(host, 'hooks-demo');
+    const hash = await waitingHash(host, 'hooks-demo', starter);
     expect(JSON.parse((await send(host, 'GET', '/v1/plugins/commands')).body)).toEqual({ plugins: [] });
     expect(
       (
@@ -301,11 +302,12 @@ describe('an added plugin, from starter to running process', () => {
     standing = ownerStandingWithPasskey();
     const { host, home } = await boot();
     await send(host, 'POST', '/v1/plugins/added', { id: 'sneaky', shape: 'daemon' });
+    const starter = await waitingHash(host, 'sneaky');
     await writeFile(
       join(home, 'plugins/sneaky/manifest.ts'),
       "import { definePlugin } from '@ferretry/kernel/manifest';\nexport default definePlugin({ id: process.env.HOME });\n",
     );
-    const hash = await waitingHash(host, 'sneaky');
+    const hash = await waitingHash(host, 'sneaky', starter);
     const row = (await plugins(host)).find(candidate => candidate.id === 'sneaky')!;
     expect(row.pending?.refusal).toContain('is not allowed');
     standing = ferretStanding('F1' as never);
@@ -320,9 +322,11 @@ describe('an added plugin, from starter to running process', () => {
     standing = ownerStandingWithPasskey();
     const { host, home, gate: recorded } = await boot();
     await send(host, 'POST', '/v1/plugins/added', { id: 'crashy', shape: 'daemon' });
+    const starter = await waitingHash(host, 'crashy');
     await writeFile(join(home, 'plugins/crashy/daemon/index.ts'), 'process.exit(3);\nexport default { routes: {} };\n');
-    const hash = await waitingHash(host, 'crashy');
-    await send(host, 'POST', '/v1/plugins/added/crashy/approve', { hash });
+    const hash = await waitingHash(host, 'crashy', starter);
+    const approved = await send(host, 'POST', '/v1/plugins/added/crashy/approve', { hash });
+    expect(approved.status, approved.body).toBe(200);
     const parked = await eventually(
       async () => (await plugins(host)).find(candidate => candidate.id === 'crashy'),
       row => row?.state === 'parked',
