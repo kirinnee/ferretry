@@ -262,9 +262,8 @@ export default implementDaemon(manifest, {
     // ── every launch: renew the sign-ins it uses, then name them (today's launch environment, `modules/mcp.ts`) ──
     const accounts = async (): Promise<readonly McpInventoryAccount[]> =>
       accountsOf((await runtimes.current()?.homes()) ?? []);
-    // A folder's real path (links resolved), through a root handle. Neither a folder that cannot be resolved nor one whose real
-    // path cannot be found is answered with the folder as named: the catalog refuses a Codex launch on a throw, and a worktree
-    // that cannot be resolved is none.
+    // A folder's real path (links resolved), through a root handle. A folder that cannot be resolved, or whose real path cannot
+    // be found, is never answered as named: the catalog refuses a Codex launch on a throw, and a worktree that fails is none.
     const realFolder = async (folder: string): Promise<string> => {
       const handle = kernel.roots.root('imports', { subfolder: folder, within: folder });
       const at = handle.resolve('');
@@ -323,6 +322,7 @@ export default implementDaemon(manifest, {
       neutral: neutralMachine(kernel),
       client: kernel.identity.binaries.client,
       wrappers,
+      log: kernel.log,
     });
 
     // ── inventory and check ────────────────────────────────────────────────────────────────────────────────────────
