@@ -13,8 +13,10 @@ Both belong to the Ferretry harness ([ferretry-harness.md](../ferretry-harness.m
 An MCP server can answer a tool with a small web page (an "MCP App"). **That page is code written by whoever runs the MCP
 server**, and it is drawn inside your chat.
 
-- **Off until you turn it on.** Settings › MCP › "Show MCP apps in chat" is OFF by default; off, the chat shows the tool's text
-  and one line saying an app was available. Turning it on from another device is held for the owner at the machine.
+- **Off for each server until you review and turn it on.** Settings › MCP › server › Screens shows a sealed preview and the full
+  source. Your yes pins the daemon-read page bytes; a separate switch enables that server. Both writes use `fleet.configure`
+  and its passkey gate. Off, only the tool's text stays. A changed page is refused by the daemon, with a review link; calls
+  from an off or unpinned screen are refused too. The old machine-wide switch is gone.
 - **Where it runs.** In a frame with no origin of its own (`sandbox="allow-scripts"` only), under a policy that denies every
   ordinary request, form, popup, download and permission. It holds no credential, session id or daemon address, and the page
   re-checks its bytes against their hash. An app that asks for network access is shown as text, never run. A declaration the
@@ -36,6 +38,9 @@ server**, and it is drawn inside your chat.
   - **A request that escapes the frame** (self-navigation, prerender, WebRTC) now has a third-party author. It can carry the
     viewing device's IP address, the time you looked, the tool input and the masked results the app was given. See
     `docs/mcp-apps-frame.md` (the frame pull request).
+  - **A failed launch-binding write followed by a restart** can retain a stale identity only for page bytes already approved
+    byte for byte. The warning, attempted invalidation, lifecycle cleanup and accepted combined-failure residual are in
+    [the frame contract](../mcp-apps-frame.md#declared-gaps).
 
 ## Two places a ferret is handed a renewed token
 

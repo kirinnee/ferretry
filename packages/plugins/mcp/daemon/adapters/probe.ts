@@ -166,10 +166,14 @@ async function probeStdio(
   const reader = child.stdout.getReader();
   const decoder = new TextDecoder();
   let buffer = '';
+  let receivedBytes = 0;
   const messages: unknown[] = [];
   const next = async (): Promise<boolean> => {
     const read = await Promise.race([reader.read(), exited.then(() => ({ done: true, value: undefined }) as const)]);
     if (read.done || read.value === undefined) return false;
+    receivedBytes += read.value.byteLength;
+    if (spec.purpose === 'screens' && receivedBytes > MAX_BODY_BYTES * 4)
+      throw new McpProbeFailure('protocol', 'The screen review response exceeded its byte limit.');
     buffer += decoder.decode(read.value, { stream: true });
     const lines = buffer.split('\n');
     buffer = lines.pop() ?? '';

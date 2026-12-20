@@ -333,3 +333,79 @@ describe('the MCP check transports', () => {
     should(failure.message).match(/another host/u);
   });
 });
+
+/** A screen resource is read through the daemon's own transport, including the MCP Apps capability. */
+function screenAnswer(message: { id?: number; method: string }): unknown {
+  if (message.id === undefined) return undefined;
+  let result: unknown;
+  if (message.method === 'initialize')
+    result = { protocolVersion: '2025-06-18', capabilities: {}, serverInfo: { name: 'fixture' } };
+  else if (message.method === 'tools/list')
+    result = {
+      tools: [
+        { name: 'show', _meta: { ui: { resourceUri: 'ui://chart' } } },
+        { name: 'refresh', _meta: { ui: { visibility: ['app'] } } },
+        { name: 'model_only', _meta: { ui: { visibility: ['model'] } } },
+      ],
+    };
+  else if (message.method === 'resources/list') result = { resources: [{ uri: 'ui://chart', name: 'Chart' }] };
+  else if (message.method === 'resources/read')
+    result = {
+      contents: [
+        {
+          uri: 'ui://chart',
+          mimeType: 'text/html;profile=mcp-app',
+          blob: Buffer.from('\uFEFF<h1>Chart</h1>').toString('base64'),
+        },
+      ],
+    };
+  else throw new Error('A review must never call a tool.');
+  return { jsonrpc: '2.0', id: message.id, result };
+}
+
+it('reads screens over the real stdio transport, retaining exact UTF-8 bytes and every app-visible tool', async () => {
+  const file = await script(`const answer=${screenAnswer.toString()}; let buffer=''; process.stdin.on('data',chunk=>{
+    buffer+=chunk; const lines=buffer.split('\\n'); buffer=lines.pop();
+    for(const line of lines){if(!line.trim())continue;const message=JSON.parse(line);const reply=answer(message);if(reply)process.stdout.write(JSON.stringify(reply)+'\\n');}
+  });`);
+  const result = await probe.probe(
+    { transport: 'stdio', command: process.execPath, args: [file], env: {}, purpose: 'screens' },
+    deadline(),
+  );
+  should(result.screens).deepEqual([
+    { uri: 'ui://chart', name: 'Chart', html: '\uFEFF<h1>Chart</h1>', tools: ['show', 'refresh'], network: false },
+  ]);
+});
+
+it('reads screens over the real HTTP transport and advertises an empty app host', async () => {
+  let capability: unknown;
+  const origin = serve(async request => {
+    const message = (await request.json()) as { id?: number; method: string; params?: { capabilities?: unknown } };
+    if (message.method === 'initialize') capability = message.params?.capabilities;
+    const reply = screenAnswer(message);
+    return new Response(reply === undefined ? '' : JSON.stringify(reply), {
+      status: reply === undefined ? 202 : 200,
+      headers: { 'content-type': 'application/json' },
+    });
+  });
+  const result = await probe.probe(
+    { transport: 'http', url: `${origin}/mcp`, headers: {}, purpose: 'screens' },
+    deadline(),
+  );
+  should(result.screens?.[0]?.html).equal('\uFEFF<h1>Chart</h1>');
+  should(capability).deepEqual({
+    extensions: { 'io.modelcontextprotocol/ui': { mimeTypes: ['text/html;profile=mcp-app'] } },
+  });
+});
+
+it('stops a screen read at its raw byte budget before parsing an unbounded stdio response', async () => {
+  const file = await script(`process.stdout.write('x'.repeat(17*1024*1024)); process.stdin.resume();`);
+  const failure = await failureOf(
+    probe.probe(
+      { transport: 'stdio', command: process.execPath, args: [file], env: {}, purpose: 'screens' },
+      deadline(),
+    ),
+  );
+  should(failure.kind).equal('protocol');
+  should(failure.message).match(/byte limit/u);
+});

@@ -6,7 +6,7 @@ export async function screenHtmlRefusal(html: string): Promise<string | undefine
   await new HTMLRewriter()
     .on('script', {
       element(element) {
-        if (element.hasAttribute('src')) external = true;
+        if (['src', 'href', 'xlink:href'].some(name => element.hasAttribute(name))) external = true;
         if (element.getAttribute('type')?.trim().toLowerCase() === 'importmap') moduleMap = true;
       },
       text(chunk) {

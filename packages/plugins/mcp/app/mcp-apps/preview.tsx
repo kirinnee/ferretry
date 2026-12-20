@@ -24,13 +24,45 @@ export function McpScreenPreview({ html, name }: { readonly html: string; readon
         return;
       const channel = new MessageChannel();
       port = channel.port1;
+      const opened = port;
+      const theme = document.documentElement.dataset.theme?.includes('dark') ? 'dark' : 'light';
+      // The SDK waits for initialize before drawing. Answer only with a static empty host; no data or effects leave here.
+      opened.onmessage = event => {
+        const message = event.data?.kind === 'rpc' ? event.data.message : undefined;
+        if (message?.jsonrpc !== '2.0' || !['string', 'number'].includes(typeof message.id)) return;
+        const result =
+          message.method === 'ui/initialize'
+            ? {
+                protocolVersion: '2026-01-26',
+                hostInfo: { name: 'ferretry-preview', version: '1' },
+                hostCapabilities: {},
+                hostContext: {
+                  theme,
+                  displayMode: 'inline',
+                  availableDisplayModes: ['inline'],
+                  platform: 'web',
+                  locale: 'en',
+                  containerDimensions: { maxHeight: 240 },
+                },
+              }
+            : undefined;
+        opened.postMessage({
+          kind: 'rpc',
+          message: {
+            jsonrpc: '2.0',
+            id: message.id,
+            ...(result === undefined
+              ? { error: { code: -32000, message: 'Previews have no data, tools, links or messages.' } }
+              : { result }),
+          },
+        });
+      };
       frame.contentWindow?.postMessage({ kind: 'init' }, '*', [channel.port2]);
       port.postMessage({
         kind: 'render-app',
         source: html,
-        scheme: document.documentElement.dataset.theme?.includes('dark') ? 'dark' : 'light',
+        scheme: theme,
       });
-      // No onmessage handler: tools, links, drafts and data requests from a preview have no recipient.
     };
     window.addEventListener('message', ready);
     frame.addEventListener('load', loaded);

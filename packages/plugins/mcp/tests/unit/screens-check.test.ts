@@ -81,7 +81,7 @@ test('the screen approval identity follows the whole server definition, includin
   };
   const next = await w.service.screenServer('chart');
   expect(next.digest).not.toBe(first.digest);
-  expect(next.digest).not.toBe(first.digest);
+  expect((await w.service.readScreens('chart')).screens).toEqual([screen]);
 });
 test('unapproved, hidden and switched-off servers cannot be reached by review', async () => {
   const w = world();
@@ -104,4 +104,40 @@ test('the daemon advertises MCP Apps only for a screen read', () => {
   expect(JSON.parse(screenInitializeRequest(1)).params.capabilities.extensions).toEqual({
     'io.modelcontextprotocol/ui': { mimeTypes: ['text/html;profile=mcp-app'] },
   });
+});
+
+test('a definition changed between resolving it and opening the transport is never mixed into a review', async () => {
+  const original: ResolvedMcpServer = {
+    id: 'chart',
+    scope: 'component',
+    harness: 'claude-code',
+    runtimes: [],
+    declaration: { name: 'chart', transport: 'stdio', command: 'old-command', args: [], env: {} },
+  };
+  let reads = 0;
+  let probes = 0;
+  const service = new McpCheckService({
+    inventory: {
+      resolve: async () =>
+        ++reads === 1
+          ? original
+          : {
+              ...original,
+              declaration: { name: 'chart', transport: 'stdio', command: 'new-command', args: [], env: {} },
+            },
+    },
+    probe: {
+      probe: async () => {
+        probes++;
+        return { tools: [], screens: [screen] };
+      },
+    },
+    launchEnvironment: async () => ({}),
+    baseEnvironment: () => ({}),
+    credential: async () => undefined,
+    redactor: { redact: async text => text },
+    now: () => 1000,
+  });
+  await expect(service.readScreens('chart')).rejects.toMatchObject({ code: 'mcp_screens_changed' });
+  expect(probes).toBe(0);
 });

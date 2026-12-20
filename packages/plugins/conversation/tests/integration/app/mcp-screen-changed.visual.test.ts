@@ -1,0 +1,76 @@
+import { afterAll, beforeAll, expect, setDefaultTimeout, test } from 'bun:test';
+import { mkdir } from 'node:fs/promises';
+import { join } from 'node:path';
+import { createHash } from 'node:crypto';
+import type { Browser } from 'playwright-core';
+import { sharedChromium } from '@ferretry/app/testing/browser';
+import { fyRenderIntegrationFixture } from './support/fy-render-integration-fixture.ts';
+import { mcpAppSceneBytes } from './support/mcp-app-scene-fixture.ts';
+
+setDefaultTimeout(60_000);
+let browser: Browser;
+let server: ReturnType<typeof Bun.serve> | undefined;
+const pictures = process.env.FY_MCP_SCREENS_SHOTS_DIR ?? '';
+beforeAll(async () => {
+  browser = await sharedChromium();
+  const fixture = await fyRenderIntegrationFixture();
+  const js = await mcpAppSceneBytes();
+  const html = `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><style>${fixture.appCss}</style></head><body class="bg-bg text-fg"><main class="mx-auto max-w-4xl p-panel"><h1 class="text-title">Charts</h1><div id="root"></div></main><script type="module" src="/scene.js"></script></body></html>`;
+  server = Bun.serve({
+    hostname: '127.0.0.1',
+    port: 0,
+    fetch: request =>
+      new URL(request.url).pathname === '/scene.js'
+        ? new Response(js, { headers: { 'content-type': 'text/javascript' } })
+        : new Response(html, { headers: { 'content-type': 'text/html' } }),
+  });
+  if (pictures !== '') await mkdir(pictures, { recursive: true });
+}, 240_000);
+afterAll(() => {
+  server?.stop(true);
+});
+
+for (const width of [390, 1280])
+  for (const theme of ['studio-light', 'studio-dark'])
+    test(`a changed screen keeps text and its review link at ${width} in ${theme}`, async () => {
+      const context = await browser.newContext({
+        viewport: { width, height: 900 },
+        colorScheme: theme.endsWith('dark') ? 'dark' : 'light',
+      });
+      const page = await context.newPage();
+      try {
+        await page.goto(server?.url.origin ?? '');
+        const html = '<p>Chart</p>';
+        const app = {
+          server: 'charts',
+          tool: 'chart',
+          resourceUri: 'ui://charts',
+          bytes: html.length,
+          sha256: createHash('sha256').update(html).digest('hex'),
+        };
+        await page.evaluate(
+          ({ theme, app, html }) => {
+            document.documentElement.dataset.theme = theme;
+            window.__mcp.mount({
+              app,
+              html,
+              refusal: 'This screen changed since you approved it.',
+              reviewHref: '/d/fixture/settings/mcp',
+              resultText: 'Revenue is 42. The text answer stays available.',
+            });
+          },
+          { theme, app, html },
+        );
+        await page.locator('[data-mcp-screen-review-link]').waitFor();
+        expect(await page.locator('[data-mcp-app-note]').textContent()).toBe(
+          'This screen changed since you approved it.',
+        );
+        expect(await page.locator('body').textContent()).toContain('Revenue is 42');
+        expect(await page.locator('iframe').count()).toBe(0);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+        if (pictures !== '')
+          await page.screenshot({ path: join(pictures, `screens-changed-${width}-${theme}.png`), fullPage: true });
+      } finally {
+        await context.close();
+      }
+    });

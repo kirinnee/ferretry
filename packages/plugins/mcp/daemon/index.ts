@@ -1,3 +1,4 @@
+import { ScreenLaunchBindings } from './features/screens/launch.ts';
 import type { ConfigCollectionDef, FerretId } from '@ferretry/kernel/contract';
 import { isRecordedHarnessKey } from '@ferretry/core-ferrets/contract';
 import { implementDaemon } from '@ferretry/kernel/manifest';
@@ -304,7 +305,16 @@ export default implementDaemon(manifest, {
         },
       },
     });
+    const screenBindings = new ScreenLaunchBindings({
+      state: { read: () => stateStore.read(), update: change => catalog.update(change) },
+      warn: ferret =>
+        kernel.log?.warn(
+          'Screens are refused until the next launch: the launch binding could not be saved or cleared.',
+          { ferret },
+        ),
+    });
     const launch = new McpLaunchParts({
+      bindScreens: (ferret, bindings) => screenBindings.record(ferret, bindings),
       catalog: {
         live: async subject => {
           // The ferret folders are the read roots, so they are read fresh before the launch's own folder is.
@@ -528,9 +538,10 @@ export default implementDaemon(manifest, {
       now: () => kernel.clock.nowMs(),
     });
 
-    const screens = screensFeature({ kernel, check, catalog, store: stateStore });
+    const screens = screensFeature({ kernel, check, catalog, store: stateStore, bindings: screenBindings });
 
     const api: McpApi = {
+      allowScreen: use => screens.service.allowed(use),
       inventory: async ferret => (ferret === undefined ? await inventory.machine() : await inventory.ferret(ferret)),
       check: async (id, ferret) => await check.check(id, ferret),
       connections,
@@ -632,6 +643,8 @@ export default implementDaemon(manifest, {
         }),
       },
       provides: { mcp: api },
+      beforeListen: async () =>
+        await screenBindings.prune(new Set((await ferrets.list()).map(ferret => String(ferret.id)))),
       subscribers: {
         // A ferret that ended holds no wrapper credential any more (a stopped one is given a new one when it starts again).
         'ferrets.changed': payload => {
@@ -640,6 +653,9 @@ export default implementDaemon(manifest, {
         },
       },
       hooks: {
+        'ferret.changed': async ({ ferret, change }) => {
+          if (change === 'removed' || change === 'archived') await screenBindings.forget(ferret);
+        },
         // Catalogs shares and installs MCP servers through this one provider (its `catalog.items` hook, key `mcp`).
         'catalog.items:mcp': catalogItems,
         'launch.parts': () => [

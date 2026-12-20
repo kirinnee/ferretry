@@ -5,8 +5,7 @@
  * daemon ports, the Settings › MCP switch — and lends it to the rows through one context, so no row decides when a grant
  * ends. A row with an app and no context (a page that did not lend one) draws nothing: the tool's text is already in the row.
  *
- * OFF (the default) shows one quiet line, not the app: an owner who never turned apps on can see that one was there and where
- * the switch is. Nothing is fetched and no frame is made while it is off.
+ * OFF (the default) keeps only the tool’s existing text. Nothing is fetched and no frame is made.
  */
 import { createContext, lazy, Suspense, useContext, useMemo } from 'react';
 import type { ToolCall } from '../chat/transcript-entries.ts';
@@ -20,9 +19,10 @@ export interface McpAppMountContext {
   readonly runId: string;
   readonly grants: McpAppGrants;
   readonly ports: McpAppPorts;
-  /** Settings › MCP › "Show MCP apps in chat". */
+  /** Whether any server is enabled, with the server-specific allowlist below. */
   readonly enabled: boolean;
   readonly enabledServers: ReadonlySet<string>;
+  readonly reviewHref?: string;
   /** The ferret is running (false once it stopped: its run's "Allow this tool" answers end). */
   readonly ferretActive: boolean;
   readonly scheme: 'dark' | 'light';
@@ -80,6 +80,7 @@ export function McpAppMount({ call }: { readonly call: ToolCall }) {
         ferretId={scope.ferretId}
         grants={scope.grants}
         ports={scope.ports}
+        reviewHref={scope.reviewHref}
         resultIsError={call.result?.isError === true}
         resultText={text}
         runId={scope.runId}

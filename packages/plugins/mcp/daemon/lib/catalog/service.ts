@@ -161,7 +161,7 @@ function loadedCodexNames(names: readonly CodexName[]): ReadonlyMap<string, stri
 }
 
 /** An item as a declaration a check can reach (an item that signs in keeps no header: the Vault presents the token). */
-function declarationOf(name: string, item: McpItem): McpDeclaration {
+export function declarationOf(name: string, item: McpItem): McpDeclaration {
   if (item.url !== undefined)
     return { name, transport: isSseAddress(item.url) ? 'sse' : 'http', url: item.url, headers: {} };
   return { name, transport: 'stdio', command: item.command ?? '', args: item.args ?? [], env: item.env ?? {} };

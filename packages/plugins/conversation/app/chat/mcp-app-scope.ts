@@ -17,11 +17,7 @@ import { McpAppRuns } from '../render/mcp-app-runs.ts';
 /** Ferret states in which its run is over; the host also ends a run's grants on them (a second, best-effort clear). */
 const ENDED = new Set(['stopped', 'completed', 'failed']);
 
-/**
- * The switch as this machine has it IN EFFECT; OFF while it cannot be read. The file route answers the text on disk together with
- * its `state`: only `ok` means the text is what is in effect. A held (`pending`) or invalid file keeps its text — a held "turn
- * apps on" edit says `mcpApps: true` and must NOT run third-party code before the owner confirms it — so anything but `ok` is OFF.
- */
+/** The daemon’s effective per-server switches; any unreadable answer is OFF. */
 function useMcpAppServers(
   client: Pick<PluginClient, 'call'> & Partial<Pick<PluginClient, 'subscribe'>>,
   ferretId: string,
@@ -87,6 +83,7 @@ export function useMcpAppScope({ daemonId, ferretId, status, client }: McpAppSco
   return {
     enabled: enabledServers.size > 0,
     enabledServers,
+    reviewHref: `/d/${encodeURIComponent(daemonId)}/settings/mcp`,
     ferretActive: !ENDED.has(status),
     ferretId,
     grants: heldGrants,

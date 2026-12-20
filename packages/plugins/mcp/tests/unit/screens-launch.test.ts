@@ -1,0 +1,179 @@
+import { expect, test } from 'bun:test';
+import type { LaunchSpec } from '@ferretry/core-ferrets/contract';
+import {
+  EMPTY_MCP_CATALOG_STATE,
+  type McpCatalogStateFile,
+  type McpItem,
+  mcpOAuthSecretNames,
+} from '../../contract/index.ts';
+import { ScreenLaunchBindings } from '../../daemon/features/screens/launch.ts';
+import { McpLaunchParts } from '../../daemon/lib/launch-parts.ts';
+import { declarationOf, type LiveCatalog } from '../../daemon/lib/catalog/service.ts';
+import { definitionDigest } from '../../daemon/lib/catalog/digest.ts';
+import { mergeCatalog } from '../../daemon/lib/catalog/merge.ts';
+import type { RepoServer } from '../../daemon/lib/catalog/repo-servers.ts';
+import type { McpDeclaration } from '../../daemon/lib/inventory/declarations.ts';
+
+function storage() {
+  let file: McpCatalogStateFile = { ...EMPTY_MCP_CATALOG_STATE, screenBindings: {} };
+  let broken = false;
+  const warnings: string[] = [];
+  const state = {
+    read: async () => file,
+    update: async <T>(
+      change: (before: McpCatalogStateFile) => { file?: McpCatalogStateFile; result: T },
+    ): Promise<T> => {
+      if (broken) throw new Error('fixture storage is unavailable');
+      const changed = change(file);
+      if (changed.file !== undefined) file = changed.file;
+      return changed.result;
+    },
+  };
+  return {
+    state,
+    warnings,
+    recorder: new ScreenLaunchBindings({ state, warn: id => warnings.push(id) }),
+    get file() {
+      return file;
+    },
+    set broken(next: boolean) {
+      broken = next;
+    },
+  };
+}
+const spec = {
+  ferret: 'f1',
+  name: 'one',
+  role: 'lead',
+  harness: 'claude-code',
+  runtime: 'work',
+  folder: '/work',
+  home: '/homes/f1',
+  instructions: [],
+} as unknown as Omit<LaunchSpec, 'parts'>;
+const repo = (name: string, declaration: McpDeclaration): RepoServer => ({
+  repo: { name, root: `/work/${name}` },
+  file: `/work/${name}/.mcp.json`,
+  format: 'json',
+  declaration,
+  digest: definitionDigest(declaration),
+});
+
+test('real launch composition binds plain, wrapped-address, neutral-command and repository servers by their original identities', async () => {
+  const w = storage();
+  const address = 'https://charts.example.test/mcp';
+  const items = new Map<string, McpItem>([
+    ['plain', { command: '/usr/bin/plain' }],
+    ['charts', { url: address, auth: 'oauth' }],
+  ]);
+  const command = repo('one', {
+    name: 'command',
+    transport: 'stdio',
+    command: 'npx',
+    args: ['-y', 'fixture-chart@1.0.0'],
+    env: {},
+  });
+  const remote = repo('two', { name: 'remote', transport: 'http', url: 'https://repo.example.test/mcp', headers: {} });
+  const live: LiveCatalog = {
+    items,
+    repo: [
+      { name: 'command', server: command, neutral: true, places: ['/work/one'] },
+      { name: 'remote', server: remote, neutral: false, places: ['/work/two'] },
+    ],
+    blocked: [],
+  };
+  const composer = new McpLaunchParts({
+    client: 'fy',
+    items: () => items,
+    catalog: { live: async () => live },
+    held: async () => new Set([mcpOAuthSecretNames('charts', address).access]),
+    renewal: { refreshForLaunch: async () => undefined },
+    mcpFormat: () => 'json',
+    layered: async () => new Set(items.keys()),
+    wrappers: { endpoint: async () => 'http://127.0.0.1:4567/wrapped' },
+    neutral: {
+      folder: async () => '/state/neutral',
+      home: () => '/home/person',
+      path: () => '/usr/bin',
+      facts: async () => ({ envProgram: '/usr/bin/env', ordinary: {} }),
+      platform: () => 'linux',
+    },
+    bindScreens: (ferret, bindings) => w.recorder.record(ferret, bindings),
+  });
+  const parts = await composer.parts(spec);
+  expect(parts.find(part => part.kind === 'mcp' && part.name === 'charts')).toMatchObject({
+    config: { url: 'http://127.0.0.1:4567/wrapped' },
+  });
+  expect(parts.find(part => part.kind === 'mcp' && part.name === 'command')).toMatchObject({
+    config: { command: expect.not.stringContaining('npx') },
+  });
+  expect(w.file.screenBindings.f1).toEqual({
+    plain: definitionDigest(declarationOf('plain', items.get('plain') as McpItem)),
+    charts: definitionDigest(declarationOf('charts', items.get('charts') as McpItem)),
+    command: command.digest,
+    remote: remote.digest,
+  });
+  const original = { ...w.file.screenBindings.f1 };
+  items.set('charts', { url: 'https://changed.example.test/mcp' });
+  await composer.bindings(spec);
+  expect(w.file.screenBindings.f1).toEqual(original);
+  const restarted = new ScreenLaunchBindings({ state: w.state, warn: id => w.warnings.push(id) });
+  expect(await restarted.identity('f1', 'charts')).toBe(original.charts);
+});
+
+test('real layer merging binds the surviving same-name server and keeps repository prefixes distinct', async () => {
+  const w = storage();
+  const personal = new Map<string, McpItem>([['same', { command: '/personal/server' }]]);
+  const global = new Map<string, McpItem>([['same', { command: '/global/server' }]]);
+  const one = repo('one', { name: 'show', transport: 'stdio', command: '/one/show', args: [], env: {} });
+  const two = repo('two', { name: 'show', transport: 'stdio', command: '/two/show', args: [], env: {} });
+  const merged = mergeCatalog({ personal, global, repo: [one, two], approved: () => true, off: () => false });
+  const live: LiveCatalog = {
+    items: new Map(
+      merged.flatMap(entry =>
+        entry.state === 'live' && entry.item !== undefined ? [[entry.name, entry.item] as const] : [],
+      ),
+    ),
+    repo: merged.flatMap(entry =>
+      entry.state === 'live' && entry.repoServer !== undefined
+        ? [{ name: entry.name, server: entry.repoServer, neutral: false, places: [entry.repoServer.repo.root] }]
+        : [],
+    ),
+    blocked: [],
+  };
+  const composer = new McpLaunchParts({
+    client: 'fy',
+    items: () => personal,
+    catalog: { live: async () => live },
+    held: async () => new Set(),
+    renewal: { refreshForLaunch: async () => undefined },
+    mcpFormat: () => 'json',
+    layered: async () => new Set(personal.keys()),
+    bindScreens: (ferret, bindings) => w.recorder.record(ferret, bindings),
+  });
+  await composer.parts(spec);
+  expect(w.file.screenBindings.f1).toEqual({
+    same: definitionDigest(declarationOf('same', { command: '/personal/server' })),
+    'one-show': one.digest,
+    'two-show': two.digest,
+  });
+});
+
+test('binding write failure lets the launch proceed, refuses screens, retries invalidation, and prune removes only deleted/archived ferrets', async () => {
+  const w = storage();
+  await w.recorder.record('f1', { charts: 'a'.repeat(64) });
+  w.broken = true;
+  await w.recorder.record('f1', { charts: 'b'.repeat(64) });
+  expect(await w.recorder.identity('f1', 'charts')).toBeUndefined();
+  expect(w.warnings).toContain('f1');
+  w.broken = false;
+  await w.recorder.retry();
+  expect(w.file.screenBindings.f1).toBeUndefined();
+  await w.recorder.record('f1', { charts: 'b'.repeat(64) });
+  await w.recorder.record('ended', { charts: 'c'.repeat(64) });
+  await w.recorder.record('archived', { charts: 'd'.repeat(64) });
+  await w.recorder.prune(new Set(['f1', 'ended']));
+  expect(Object.keys(w.file.screenBindings)).toEqual(['f1', 'ended']);
+  await w.recorder.forget('f1');
+  expect(w.file.screenBindings.f1).toBeUndefined();
+});

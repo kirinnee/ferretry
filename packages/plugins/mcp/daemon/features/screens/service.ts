@@ -21,7 +21,7 @@ export interface ScreenServer {
   readonly digest: string;
   readonly trusted?: boolean;
 }
-export interface ScreenReader {
+interface ScreenReader {
   resolve(id: string, ferretId?: string): Promise<ScreenServer>;
   read(
     id: string,

@@ -5,27 +5,36 @@ import { McpScreens } from './service.ts';
 import { screenHtmlRefusal } from './html-policy.ts';
 import { screenRoutes } from './routes.ts';
 import { McpScreensChanged } from '../../../contract/screens.ts';
+import type { ScreenLaunchBindings } from './launch.ts';
 
 export function screensFeature({
   kernel,
   check,
   catalog,
   store,
+  bindings,
 }: {
   readonly kernel: Pick<KernelPorts, 'clock' | 'events'>;
   readonly check: Pick<McpCheckService, 'screenServer' | 'readScreens'>;
   readonly catalog: Pick<McpCatalog, 'update'>;
   readonly store: Pick<McpCatalogStore, 'read'>;
+  readonly bindings: ScreenLaunchBindings;
 }) {
   const service = new McpScreens({
     now: () => kernel.clock.nowMs(),
-    state: { read: () => store.read(), update: change => catalog.update(change) },
+    state: {
+      read: () => store.read(),
+      update: async change => {
+        await bindings.retry();
+        return catalog.update(change);
+      },
+    },
     refusal: screenHtmlRefusal,
     reader: {
       resolve: (id, ferret) => check.screenServer(id, ferret, false),
       read: (id, ferret) => check.readScreens(id, ferret),
       forUse: async use => {
-        const digest = (await store.read()).screenBindings[use.ferretId]?.[use.server];
+        const digest = await bindings.identity(use.ferretId, use.server);
         return digest === undefined ? undefined : { id: use.server, name: use.server, source: 'Launch', digest };
       },
     },

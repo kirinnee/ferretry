@@ -81,7 +81,12 @@ export default implementDaemon(manifest, {
           return refusal === undefined ? { allow: true } : { allow: false, ...refusal };
         },
       },
-      routes: appRoutes({ kernel, ferrets: () => ctx.uses.ferrets.current(), acp: () => ctx.uses.acp.current() }),
+      routes: appRoutes({
+        mcp: () => ctx.uses.mcp.current(),
+        kernel,
+        ferrets: () => ctx.uses.ferrets.current(),
+        acp: () => ctx.uses.acp.current(),
+      }),
     };
   },
 });
