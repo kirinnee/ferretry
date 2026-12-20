@@ -3,7 +3,8 @@ import {
   MCP_REGISTRY_HOST,
   MCP_REGISTRY_LIST_ID,
   MCP_REGISTRY_URL,
-  McpRegistryCacheSchema,
+  McpRegistryCacheHeadSchema,
+  McpRegistryCachePartSchema,
   McpRegistryCachedRowSchema,
 } from '../../contract/index.ts';
 import manifest from '../../manifest.ts';
@@ -31,8 +32,8 @@ describe('the MCP Registry manifest', () => {
     ]);
   });
 
-  test('keeps only a switch and a cache file under its own state', () => {
-    expect(manifest.data.state.map(file => file.path)).toEqual(['switch.json', 'cache.json']);
+  test('keeps only a switch and a cache (a head and its parts) under its own state', () => {
+    expect(manifest.data.state.map(file => file.path)).toEqual(['switch.json', 'cache-head.json', 'cache/*.json']);
   });
 });
 
@@ -40,8 +41,17 @@ describe('the cache file shape', () => {
   test('a row is a name, a description and a version, each within Find’s bounds', () => {
     expect(McpRegistryCachedRowSchema.safeParse(['a/b', '', '']).success).toBe(true);
     expect(McpRegistryCachedRowSchema.safeParse(['a/b', 'x'.repeat(281), '']).success).toBe(false);
+    expect(McpRegistryCachePartSchema.safeParse({ rows: [['a', '', '']] }).success).toBe(true);
     expect(
-      McpRegistryCacheSchema.safeParse({ since: 'x', fullAt: 1, checkedAt: 1, rows: [['a', '', '']] }).success,
+      McpRegistryCachePartSchema.safeParse({ rows: Array.from({ length: 1001 }, () => ['a', '', '']) }).success,
+    ).toBe(false);
+    expect(
+      McpRegistryCacheHeadSchema.safeParse({ since: 'x', fullAt: 1, checkedAt: 1, parts: [{ name: 'p0-5', rows: 1 }] })
+        .success,
     ).toBe(true);
+    expect(
+      McpRegistryCacheHeadSchema.safeParse({ since: 'x', fullAt: 1, checkedAt: 1, parts: [{ name: '../x', rows: 1 }] })
+        .success,
+    ).toBe(false);
   });
 });

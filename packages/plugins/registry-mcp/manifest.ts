@@ -3,7 +3,8 @@ import { AUDIT, GUARD_NONE, SKIP_READ, USE, RegistryFindSources } from '@ferretr
 import {
   MCP_REGISTRY_HOST,
   MCP_REGISTRY_LIST_ID,
-  McpRegistryCacheFile,
+  McpRegistryCacheHeadFile,
+  McpRegistryCachePartFile,
   McpRegistrySwitch,
   REGISTRY_MCP,
 } from './contract/index.ts';
@@ -43,7 +44,7 @@ export default definePlugin({
     ],
   },
 
-  data: { state: [McpRegistrySwitch, McpRegistryCacheFile] },
+  data: { state: [McpRegistrySwitch, McpRegistryCacheHeadFile, McpRegistryCachePartFile] },
   hooks: { takes: [{ hook: RegistryFindSources, key: MCP_REGISTRY_LIST_ID }] },
 
   // The list's one official host, and nothing else.

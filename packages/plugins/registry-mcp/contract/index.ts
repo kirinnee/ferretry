@@ -60,27 +60,57 @@ export const McpRegistryCachedRowSchema = z.tuple([
 ]);
 export type McpRegistryCachedRow = z.infer<typeof McpRegistryCachedRowSchema>;
 
-export const McpRegistryCacheSchema = z.strictObject({
+/** The most rows one cache part holds, so no step of writing or reading the cache is more than a thousand rows. */
+export const MCP_REGISTRY_PART_ROWS = 1_000;
+
+/** One part of the kept rows. A part is written once and never changed: a changed part is written under a new name. */
+export const McpRegistryCachePartSchema = z.strictObject({
+  rows: z.array(McpRegistryCachedRowSchema).max(MCP_REGISTRY_PART_ROWS),
+});
+export type McpRegistryCachePart = z.infer<typeof McpRegistryCachePartSchema>;
+
+/** A part's file name (`cache/<name>.json`): the part's place and the instant it was written. */
+export const McpRegistryPartNameSchema = z.string().regex(/^p[0-9]{1,4}-[0-9]{1,16}$/u);
+
+/**
+ * The small file written LAST that names the parts of one whole cache. A set of parts with no head naming them (a write
+ * that stopped half way) is never read, and is removed by the next write.
+ */
+export const McpRegistryCacheHeadSchema = z.strictObject({
   /** When the last read that reached the end STARTED: the next incremental read asks for what changed after it. */
   since: z.string().min(1).max(40),
   /** When the whole list was last read from its first page. */
   fullAt: z.number().int().nonnegative(),
   /** When the list was last asked at all. */
   checkedAt: z.number().int().nonnegative(),
-  rows: z.array(McpRegistryCachedRowSchema).max(MCP_REGISTRY_MAX_ROWS),
+  parts: z
+    .array(
+      z.strictObject({ name: McpRegistryPartNameSchema, rows: z.number().int().min(1).max(MCP_REGISTRY_PART_ROWS) }),
+    )
+    .max(Math.ceil(MCP_REGISTRY_MAX_ROWS / MCP_REGISTRY_PART_ROWS) + 64),
 });
-export type McpRegistryCache = z.infer<typeof McpRegistryCacheSchema>;
+export type McpRegistryCacheHead = z.infer<typeof McpRegistryCacheHeadSchema>;
 
 /**
- * What was read last, so a restart asks only for what changed. A cache: it can be deleted at any time and the list is
- * read in full again; a damaged one reads as empty.
+ * What was read last, so a restart asks only for what changed: a head file and the parts it names. A cache: it can be
+ * deleted at any time and the list is read in full again; a damaged one reads as empty.
  */
-export const McpRegistryCacheFile = defineState({
-  name: 'cache',
-  path: 'cache.json',
+export const McpRegistryCacheHeadFile = defineState({
+  name: 'cache-head',
+  path: 'cache-head.json',
   store: 'json',
   format: 1,
-  schema: McpRegistryCacheSchema,
-  maxBytes: 24 * 1024 * 1024,
+  schema: McpRegistryCacheHeadSchema,
+  maxBytes: 64 * 1024,
   onDamaged: { narrower: 'a damaged cache reads as empty, so the list is read in full again' },
+});
+
+export const McpRegistryCachePartFile = defineState({
+  name: 'cache-part',
+  path: 'cache/*.json',
+  store: 'json',
+  format: 1,
+  schema: McpRegistryCachePartSchema,
+  maxBytes: 1024 * 1024,
+  onDamaged: { narrower: 'a damaged part reads as no cache, so the list is read in full again' },
 });

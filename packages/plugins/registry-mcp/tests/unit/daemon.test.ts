@@ -8,7 +8,7 @@ import { RegistryFindSources, type RegistryFindEntry } from '@ferretry/plugin-re
 import {
   MCP_REGISTRY_HOST,
   MCP_REGISTRY_LIST_ID,
-  McpRegistryCacheFile,
+  McpRegistryCacheHeadFile,
   McpRegistrySwitch,
 } from '../../contract/index.ts';
 import daemon from '../../daemon/index.ts';
@@ -107,7 +107,12 @@ describe('the MCP Registry plugin on the test host', () => {
     expect(new URL(fetched[0] ?? '').host).toBe(MCP_REGISTRY_HOST);
     const files = h.state('registry-mcp').files;
     expect(JSON.parse(files.get(McpRegistrySwitch.path) ?? 'null')).toMatchObject({ format: 1, added: true });
-    expect(JSON.parse(files.get(McpRegistryCacheFile.path) ?? 'null')).toMatchObject({
+    expect(JSON.parse(files.get(McpRegistryCacheHeadFile.path) ?? 'null')).toMatchObject({
+      parts: [{ name: expect.any(String), rows: 1 }],
+    });
+    const parts = [...files.keys()].filter(path => path.startsWith('cache/'));
+    expect(parts).toHaveLength(1);
+    expect(JSON.parse(files.get(parts[0] ?? '') ?? 'null')).toMatchObject({
       rows: [['com.example/pdf', expect.any(String), '2.1.0']],
     });
   });
@@ -139,7 +144,7 @@ describe('the MCP Registry plugin on the test host', () => {
     await h.runJob('read-lists');
     const on = (await h.request('GET', '/v1/registry-mcp')).json<{ state: string; rows: number; readAt?: string }>();
     const files = h.state('registry-mcp').files;
-    const kept = files.has(McpRegistryCacheFile.path);
+    const kept = files.has(McpRegistryCacheHeadFile.path);
 
     // Act
     const off = await h.request('PUT', '/v1/registry-mcp/added', { body: { added: false } });
@@ -147,7 +152,8 @@ describe('the MCP Registry plugin on the test host', () => {
     // Assert
     expect([on.state, on.rows, typeof on.readAt, kept]).toEqual(['on', 1, 'string', true]);
     expect(off.json()).toEqual({ added: false, state: 'off', rows: 0 });
-    expect(files.has(McpRegistryCacheFile.path)).toBe(false);
+    expect(files.has(McpRegistryCacheHeadFile.path)).toBe(false);
+    expect([...files.keys()].filter(path => path.startsWith('cache/'))).toEqual([]);
     expect(seen.lists[0]?.active).toBe(true);
     await h.runJob('read-lists');
     expect(seen.lists[0]?.active).toBe(false);
