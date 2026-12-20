@@ -5,7 +5,6 @@ import { AcpHarnessEntrySchema, type AcpHarnessCommands, type AcpHarnessEntry } 
 import type { AcpApi } from '../../contract/index.ts';
 import { ACP_HOME_ENV } from './harness-command.ts';
 import type { AcpHarnessQuirk } from '../../contract/harness-quirks.ts';
-export type { AcpHarnessQuirk } from '../../contract/harness-quirks.ts';
 
 export interface AcpHarnessDeps extends Pick<Harness, 'homeFor' | 'prepareHome' | 'transcript' | 'usage'> {
   readonly acp: () => AcpApi | undefined;

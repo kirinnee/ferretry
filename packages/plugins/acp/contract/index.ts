@@ -1,6 +1,7 @@
 import { definePort, defineState } from '@ferretry/kernel/contract';
 import type { Result } from '@ferretry/std';
 import { z } from 'zod';
+import type { AcpHarnessDirectory } from './harness-entry.ts';
 
 /** The plugin's id, and the key of its `runners` value. */
 export const ACP = 'acp';
@@ -364,6 +365,8 @@ export interface RpcFailure {
 export type AcpExtensionMethod = `_ferretry/${string}`;
 
 export interface AcpApi {
+  /** Registry harnesses are resolved here; approval is re-read by every launch. */
+  harnesses?(): AcpHarnessDirectory | undefined;
   /**
    * Puts `text` to the ferret's agent: a prompt now when none is running, else held in the ferret's own FIFO and sent when
    * the one running ends. `unavailable`: no live agent for this ferret (nothing sent); `uncertain`: it may have been sent.

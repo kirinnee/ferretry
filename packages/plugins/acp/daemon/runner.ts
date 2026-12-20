@@ -45,6 +45,7 @@ import {
   TERM_GRACE_MS,
   UpdateParamsSchema,
 } from '../contract/index.ts';
+import type { AcpHarnessDirectory } from '../contract/harness-entry.ts';
 import { AgentChild } from './adapters/child.ts';
 import type { ChildLedger } from './adapters/children.ts';
 import type { PendingTurns, TranscriptFiles } from './adapters/transcripts.ts';
@@ -82,6 +83,7 @@ import {
 
 /** What the runner needs from the daemon, each one a port: nothing here reaches around them. */
 export interface AcpDeps {
+  readonly harnesses?: () => AcpHarnessDirectory;
   readonly spawn: SpawnPort;
   readonly clock: Clock;
   readonly redaction: Redaction;
@@ -200,6 +202,10 @@ export class AcpRunner implements Runner, AcpApi {
   #reaped: Promise<void> | undefined;
 
   constructor(private readonly deps: AcpDeps) {}
+
+  harnesses(): AcpHarnessDirectory | undefined {
+    return this.deps.harnesses?.();
+  }
 
   registerCommand(registration: AcpCommandRegistration, approved: () => boolean | Promise<boolean>): void {
     const parsed = AcpCommandRegistrationSchema.parse(registration);

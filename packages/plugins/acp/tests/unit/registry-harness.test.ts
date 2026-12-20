@@ -4,7 +4,8 @@ import { emptyChildEnvironment, fenced, sampleLaunchSpec } from '@ferretry/core-
 import { err, instantFromEpochMs, ok } from '@ferretry/std';
 import type { AcpApi } from '../../contract/index.ts';
 import { AcpHarnessEntrySchema } from '../../contract/harness-entry.ts';
-import { acpHarness, type AcpHarnessDeps, type AcpHarnessQuirk } from '../../daemon/lib/harness.ts';
+import { acpHarness, type AcpHarnessDeps } from '../../daemon/lib/harness.ts';
+import type { AcpHarnessQuirk } from '../../contract/harness-quirks.ts';
 import { registryAcpCommand } from '../../daemon/lib/harness-command.ts';
 import { registryAcpMcp } from '../../daemon/lib/harness-mcp.ts';
 

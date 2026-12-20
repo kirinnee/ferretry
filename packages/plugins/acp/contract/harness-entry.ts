@@ -1,3 +1,4 @@
+import type { Harness } from '@ferretry/core-ferrets/contract';
 import { type FerretId, FerretIdSchema } from '@ferretry/core-ferrets/contract';
 import { KEBAB_NAME } from '@ferretry/std';
 import { z } from 'zod';
@@ -55,4 +56,10 @@ export type AcpCommandRegistration = z.infer<typeof AcpCommandRegistrationSchema
 export interface AcpHarnessCommands {
   registerCommand(registration: AcpCommandRegistration, approved: () => boolean | Promise<boolean>): void;
   unregisterCommand(harness: string, ferret: FerretId): void;
+}
+
+/** Only ACP supplies this directory. Resolution alone never authorizes a launch. */
+export interface AcpHarnessDirectory {
+  keys(): readonly string[];
+  resolve(key: string): Harness | undefined;
 }

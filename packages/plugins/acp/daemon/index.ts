@@ -1,6 +1,13 @@
 import { implementDaemon } from '@ferretry/kernel/manifest';
 import { ok } from '@ferretry/std';
 import manifest from '../manifest.ts';
+import { AcpHarnessQuirks } from '../contract/harness-quirks.ts';
+import { HarnessEntries } from './adapters/harness-entries.ts';
+import { AcpEntryDirectory } from './lib/harness-directory.ts';
+import { AcpEntryInstaller } from './lib/harness-install.ts';
+import { registryHarnessApproved } from './lib/harness-approval.ts';
+import { createAcpHarness } from './harness.ts';
+import { harnessPartProvider } from './registry.ts';
 import { ChildLedger } from './adapters/children.ts';
 import { hostProcessGroups } from './adapters/process-groups.ts';
 import { PendingTurns, TranscriptFiles } from './adapters/transcripts.ts';
@@ -8,8 +15,22 @@ import { plainServers } from './lib/mcp.ts';
 import { AcpRunner } from './runner.ts';
 
 export default implementDaemon(manifest, {
-  build({ kernel, uses }) {
-    const runner = new AcpRunner({
+  build({ kernel, uses, hooks }) {
+    const entries = new HarnessEntries(kernel.state);
+    const approvals = async () => (await uses.catalogs.current()?.approvedParts('harness')) ?? [];
+    const directory: AcpEntryDirectory = new AcpEntryDirectory(
+      {
+        entries: () => entries.entries(),
+        read: async key => {
+          const row = await entries.read(key);
+          return row !== undefined && registryHarnessApproved(row, await approvals()) ? row : undefined;
+        },
+      },
+      (entry, approved) =>
+        createAcpHarness(entry, kernel, () => runner, runner, approved, hooks.providers(AcpHarnessQuirks)),
+    );
+    const runner: AcpRunner = new AcpRunner({
+      harnesses: () => directory,
       spawn: kernel.spawn,
       clock: kernel.clock,
       redaction: kernel.redaction,
@@ -27,6 +48,17 @@ export default implementDaemon(manifest, {
     // killed outright runs no stop; what it left (each child was written down at spawn) is ended by the first question the boot asks
     // the runner (`gone`, `interruption`) or the first start, whichever comes first (`AcpRunner.reap`).
     kernel.lifecycle.onStop(() => runner.shutdown());
-    return { hooks: { 'runners:acp': runner }, provides: { acp: runner } };
+    return {
+      beforeListen: async () => {
+        const approved = await approvals();
+        await entries.hydrate(row => registryHarnessApproved(row, approved));
+      },
+      hooks: {
+        'runners:acp': runner,
+        'catalog.parts:harness': harnessPartProvider(new AcpEntryInstaller(entries)),
+        'acp.harness.quirks:standard': {},
+      },
+      provides: { acp: runner },
+    };
   },
 });

@@ -4,7 +4,8 @@ import { acpHarnessReaders, type AcpApi } from '../contract/index.ts';
 import { AcpHarnessEntrySchema, type AcpHarnessCommands, type AcpHarnessEntry } from '../contract/harness-entry.ts';
 import { registryAcpHomes } from './adapters/harness-home.ts';
 import { registryAcpProgram } from './adapters/harness-program.ts';
-import { acpHarness, type AcpHarnessQuirk } from './lib/harness.ts';
+import { acpHarness } from './lib/harness.ts';
+import type { AcpHarnessQuirk } from '../contract/harness-quirks.ts';
 import { registryAcpCommand } from './lib/harness-command.ts';
 import { registryAcpMcp } from './lib/harness-mcp.ts';
 
@@ -30,5 +31,3 @@ export function createAcpHarness(
     mcp: registryAcpMcp,
   });
 }
-
-export type { AcpHarnessQuirk } from './lib/harness.ts';
