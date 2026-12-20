@@ -126,7 +126,7 @@ export class Deliverer {
     let result: SendResult;
     const sendStartMs = parts.clock.nowMs();
     try {
-      result = await parts.send(ferretId, message, sendId, this.sendNow.forTurn(text, turn));
+      result = await parts.send(ferretId, message, sendId, this.sendNow.forTurn(text, turn) ?? this.stop.owedNow(turn));
     } catch {
       result = { ok: false, code: 'send_refused' };
     }

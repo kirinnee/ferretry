@@ -44,6 +44,14 @@ export class StopNote {
     return this.vouched && turn !== undefined && this.interrupts.claimNow(turn);
   }
 
+  /**
+   * Turn `turn` is being sent while ITS OWN vouched stop is still owed (seen late inside its open turn): that same send is the send-now (through
+   * the one-turn claim), because a plain send would queue behind the work and clear the owed stop (`sent`). One message, one interrupt.
+   */
+  owedNow(turn: number): SendOptions | undefined {
+    return this.turn === turn && this.claimNow(turn) ? { now: true } : undefined;
+  }
+
   /** The options of the waiting note's send: a send-now when it waits (a stop and wait) and its stop goes as one ({@link claimNow}). */
   noteNow(): SendOptions | undefined {
     const now = this.claimNow();
