@@ -65,6 +65,24 @@ describe('the tail wire shapes', () => {
     expect(fromWire(WireRecordSchema.parse(JSON.parse(JSON.stringify(toWire(note)))))).toEqual(note);
   });
 
+  test('the send proof (sent) crosses the wire and comes back: it is for the daemon only', () => {
+    const sent: TailRecord = {
+      recordId: 'u1',
+      version: { epoch: 1, seq: 2 },
+      kind: 'user',
+      text: 'hi',
+      sent: { key: 'send-1', via: 'protocol-echo' },
+    };
+    expect(fromWire(WireRecordSchema.parse(JSON.parse(JSON.stringify(toWire(sent)))))).toEqual(sent);
+    const base = { recordId: 'a', epoch: 1, seq: 1, kind: 'user' };
+    for (const bad of [
+      { key: '', via: 'transcript' },
+      { key: 'k'.repeat(257), via: 'transcript' },
+      { key: 'k', via: 'pane' },
+    ])
+      expect(WireRecordSchema.safeParse({ ...base, sent: bad }).success).toBe(false);
+  });
+
   test('a wire record with a path in its place, a bad identity, a bad picture or an app that says more than it may is refused', () => {
     const base = { recordId: 'a', epoch: 1, seq: 1, kind: 'user' };
     const refused = (extra: object) => WireRecordSchema.safeParse({ ...base, ...extra }).success;
