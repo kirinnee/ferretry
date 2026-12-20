@@ -55,6 +55,26 @@ const MANIFEST = '/v1/shared/registries/:registryId/manifest';
 const VERSIONS = '/v1/shared/registries/:registryId/items/:itemId/versions';
 
 describe('conditional member reads', () => {
+  it('omits a registry no longer published from the member inventory while retaining current grants', async () => {
+    const table = sharedRoutes({
+      registries: { registries: async () => [{ id: REGISTRY, name: 'Team', revision: 4 }] },
+      publisher: () => ({ daemonId: `fy_daemon_${'p'.repeat(43)}`, daemonName: 'Publisher', carriers: [] }),
+      passkeys: { unlockExpiresAt: () => undefined, passkeyCount: async () => 0 },
+    } as unknown as SharedRouteDeps);
+    const route = table.find(candidate => candidate.path === '/v1/shared/me');
+    if (route === undefined) throw new Error('member inventory route missing');
+    const answered = await route.handle({
+      access: {
+        memberId: `mbr_${'m'.repeat(22)}`,
+        keyId: `mk_${'k'.repeat(22)}`,
+        label: 'Alice',
+        registryIds: [REGISTRY, `cat_${'x'.repeat(22)}`],
+      },
+    } as never);
+    expect(answered.status).toBe(200);
+    expect(JSON.parse(answered.body).registries).toEqual([{ registryId: REGISTRY, name: 'Team', revision: 4 }]);
+  });
+
   it('answers 304 with the tag, and signs nothing, when the member already holds the manifest revision', async () => {
     const { call, signed } = routes();
     const answered = await call(MANIFEST, { registryId: REGISTRY }, 'W/"4"');

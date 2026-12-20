@@ -66,12 +66,14 @@ throw new ${cap}ItemRefusal('refused', 'No.');`;
   test('uses the singular plugin identity, plural list fields, and is idempotent', () => {
     // Arrange
     const input = `const manifest = { id: '${plural}', title: '${cap}s' };
+const statePort = { pluginId: '${plural}' };
 export const ${cap}sPort = definePort<${cap}sApi>('${plural}');
 const data = { ${plural}: [] };`;
     // Act
     const actual = renameCode('packages/plugins/example/manifest.ts', input, true, new Set());
     // Assert
     expect(actual).toContain("id: 'registry'");
+    expect(actual).toContain("pluginId: 'registry'");
     expect(actual).toContain("title: 'Registry'");
     expect(actual).toContain("definePort<RegistryApi>('registry')");
     expect(actual).toContain('registries: []');

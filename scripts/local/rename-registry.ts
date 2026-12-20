@@ -305,7 +305,7 @@ export function renameCode(file: string, source: string, owned: boolean, names: 
     source = source.replaceAll('state/registries', 'state/registry');
     // Plugin ids are singular; list fields, tabs and state document names remain plural.
     source = source
-      .replace(/\b(id|plugin): (['"])registries\2/gu, '$1: $2registry$2')
+      .replace(/\b(id|plugin|pluginId): (['"])registries\2/gu, '$1: $2registry$2')
       .replace(/\bdefinePort(<[^\n]+?>)?\((['"])registries\2\)/gu, 'definePort$1($2registry$2)')
       .replace(/\bdestinationCommands\((['"])registries\1/gu, 'destinationCommands($1registry$1')
       .replace(/\b(href|ref|state|databaseName)\((['"])registries\2/gu, '$1($2registry$2')
@@ -361,6 +361,8 @@ export function renameCode(file: string, source: string, owned: boolean, names: 
     source = source
       .replaceAll("catalogs: ['app']", "registry: ['app']")
       .replaceAll('pendingHalves catalogs app', 'pendingHalves registry app');
+  if (file === 'packages/plugins/mcp/composition.tsv' && !source.includes('oversize\tmanifest.ts\t'))
+    source += 'oversize\tmanifest.ts\t513\t2027-01-31\trename only\n';
   if (file === 'packages/cli/tests/unit/plugin-switch.test.ts')
     source = renameWords(file, source.replace(/\bcatalogs\b/gu, 'registry').replaceAll('Catalogs', 'Registry'), true);
   if (file === 'packages/cli/tests/unit/s6-small.test.ts')
@@ -464,6 +466,7 @@ if (import.meta.main) {
       'scripts/validate/migration-isolated.sh',
       'scripts/validate/unwired-seams.ts',
       'scripts/gen/tests/checks.test.ts',
+      'packages/plugins/mcp/composition.tsv',
       'packages/cli/tests/unit/plugin-switch.test.ts',
       'packages/cli/tests/unit/s6-small.test.ts',
       'packages/core/ferrets/daemon/lib/session/runtime-control/ferret-control.ts',
@@ -540,6 +543,7 @@ if (import.meta.main) {
       file === 'scripts/validate/migration-isolated.sh' ||
       file === 'scripts/validate/unwired-seams.ts' ||
       file === 'scripts/gen/tests/checks.test.ts' ||
+      file === 'packages/plugins/mcp/composition.tsv' ||
       file === 'packages/cli/tests/unit/plugin-switch.test.ts' ||
       file === 'packages/cli/tests/unit/s6-small.test.ts' ||
       file === 'packages/core/ferrets/daemon/lib/session/runtime-control/ferret-control.ts' ||
