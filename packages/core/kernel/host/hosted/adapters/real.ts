@@ -28,7 +28,7 @@ export function releaseBuild(release: string | undefined): BuildHash {
  * or a link, is refused by sentence and never chmodded, so nothing is narrowed or used behind the owner's back. The state home
  * above it is made private if it is missing, as the daemon makes it at boot.
  */
-async function makePrivateFolder(path: string): Promise<void> {
+export async function makePrivateFolder(path: string): Promise<void> {
   const uid = process.getuid?.();
   const parentPath = dirname(path);
   await mkdir(parentPath, { recursive: true, mode: 0o700 });

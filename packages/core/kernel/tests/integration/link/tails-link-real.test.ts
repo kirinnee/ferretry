@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
-import { mkdir, mkdtemp, readFile, rm, stat } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { GeneratedHosted } from '../../../host/generated-registry.ts';
@@ -57,6 +57,13 @@ describe('the files `fyd tails link` keeps on a host machine', () => {
     expect((await stat(keys)).mode & 0o777).toBe(0o700);
     expect((await stat(join(keys, 'host-key.json'))).mode & 0o777).toBe(0o600);
     expect(key.hostId).toBeUndefined();
+  });
+
+  test('refuses a state folder under a parent others can read', async () => {
+    const parent = join(folder, 'open');
+    await mkdir(parent, { mode: 0o755 });
+    await chmod(parent, 0o755);
+    await expect(nodeFiles.makeStateFolder(join(parent, 'tails'))).rejects.toThrow('not a private folder');
   });
 });
 

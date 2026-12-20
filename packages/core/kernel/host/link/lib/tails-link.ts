@@ -152,7 +152,12 @@ export async function runTailsLink(ports: TailsLinkPorts): Promise<number> {
   daemonId = daemonId as string;
   const hostId = key.hostId as string;
   const stateFolder = tailsStateFolder(ports.home);
-  await ports.files.makeStateFolder(stateFolder);
+  try {
+    await ports.files.makeStateFolder(stateFolder);
+  } catch (error) {
+    ports.say(error instanceof Error ? error.message : 'The state folder could not be made.');
+    return CHILD_EXIT.notStarted;
+  }
   const identity: ProcessIdentity = {
     kind: TAILS.kind,
     owner: program.owner as PluginId,

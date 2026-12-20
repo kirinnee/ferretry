@@ -216,14 +216,19 @@ describe('the per-link host bus', () => {
     const spawned = await callFromHost(host, 'm3', 'spawn', {});
     const stated = await callFromHost(host, 'm4', 'state.mutate', {});
     const unknown = await callFromHost(host, 'm5', 'tails.nothing', {});
+    const readsBeforeRepeat = reads.count;
+    // The same id again, after its answer: masked afresh, never replayed (a secret may have been added since).
+    const again = await callFromHost(host, 'm1', 'redaction.mask', { ferret: 'f1', texts: ['a secret'] });
 
     // Assert
     expect(masked.ok).toBe(true);
+    expect(again.ok).toBe(true);
     expect(readsAfterMask).toBe(1);
+    expect(readsBeforeRepeat).toBe(1);
     for (const refusal of [fetched, spawned, stated])
       expect(refusal).toMatchObject({ ok: false, error: { code: 'not-granted' } });
     expect(unknown).toMatchObject({ ok: false, error: { code: 'unknown-method' } });
-    expect(reads.count).toBe(1);
+    expect(reads.count).toBe(2);
   });
 
   test('refuses a link of a host Gate does not hold, and every link while Gate is off', async () => {

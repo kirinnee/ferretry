@@ -13,8 +13,8 @@
  * run (`confineHostMethods`), and any other name `unknown-method`. The principal is `host` with the id the host KEY proved:
  * a hello that names another instance, kind or owner, or a verdict whose principal is anything else, is refused.
  *
- * WHAT A PLUGIN KEEPS is not the engine but one peer per host for the daemon's life ({@link LinkedPeer}); `up` is said only after
- * the welcome went out.
+ * WHAT A PLUGIN KEEPS is not the engine but the registry's one peer per host for the daemon's life (`ForwardingPeer`): with no
+ * welcomed link a call is refused `closed` at once, never queued; `up` is said only after the welcome went out.
  */
 import {
   BUS_LIMITS,
@@ -32,13 +32,13 @@ import type { HostLinkAdmitter } from '../../../contract/host-link.ts';
 import type { Clock } from '../../../contract/ports/clock.ts';
 import type { PluginId } from '../../../contract/ids.ts';
 import type { LinkDispatch } from '../../../contract/session.ts';
-import { BusEngine, type EngineMethod, type RawHandler, type SizedTransport } from '../../../bus/index.ts';
+import { BusEngine, type EngineMethod, type RawHandler } from '../../../bus/index.ts';
+import { closedPeer } from '../../hosted/lib/closed-peer.ts';
 import { confineHostMethods } from '../../hosted/lib/grants.ts';
 import { TAILS } from '../../hosted/lib/kinds.ts';
-import { maskHandler } from '../../hosted/lib/mask-handler.ts';
+import { MASK_METHOD, maskHandler } from '../../hosted/lib/mask-handler.ts';
 import type { HostedRegistry } from '../../hosted/lib/registry.ts';
 import { createLinkDispatch } from './daemon-end.ts';
-import { LinkedPeer } from './linked-peer.ts';
 
 /** The host methods the grant `tails.link` allows: the daemon masks for a host that must never hold a secret in the clear. */
 export const LINK_HOST_METHODS: readonly HostMethodName[] = Object.freeze(['redaction.mask']);
@@ -75,37 +75,17 @@ export interface HostLinks {
   stop(): void;
 }
 
-/** What the daemon keeps of one host for its whole life: its registered peer, and the link it has now. */
+/** What the daemon keeps of one host for its whole life: the link it has now. */
 interface Linked {
-  readonly peer: LinkedPeer;
   /** The admitted link's bus, welcomed or about to be. */
   engine: BusEngine | undefined;
-  up: boolean;
-}
-
-/** The link's transport, saying when the welcome has been handed to it: only then may anyone be told the host is up. */
-function watchingWelcome(
-  transport: SizedTransport<HostToProcessFrame>,
-  welcomed: () => void,
-): SizedTransport<HostToProcessFrame> {
-  return {
-    send: frame => {
-      const sent = transport.send(frame);
-      // A turn later: the engine is still finishing the admission, and a listener may call or close at once.
-      if (frame.t === 'welcome') queueMicrotask(welcomed);
-      return sent;
-    },
-    measure: frame => transport.measure(frame),
-    onFrame: listener => transport.onFrame(listener),
-    onDrain: listener => transport.onDrain(listener),
-    onClosed: listener => transport.onClosed(listener),
-    close: closed => transport.close(closed),
-  };
+  /** The same bus once its welcome went out: what the peer speaks through, and what "up" means. */
+  welcomed: BusEngine | undefined;
 }
 
 export function createHostLinks(options: HostLinksOptions): HostLinks {
   const hosts = new Map<string, Linked>();
-  const methods: Record<string, EngineMethod> = { 'redaction.mask': { effect: 'none' } };
+  const methods: Record<string, EngineMethod> = { 'redaction.mask': MASK_METHOD };
   const handlers: Record<string, RawHandler> = { 'redaction.mask': maskHandler(options.redaction) };
   const confined = confineHostMethods({ hostMethods: LINK_HOST_METHODS }, methods, handlers);
   const tails = TAILS.kind;
@@ -115,20 +95,21 @@ export function createHostLinks(options: HostLinksOptions): HostLinks {
   const linkedHost = (hostId: string, owner: PluginId): Linked => {
     const held = hosts.get(hostId);
     if (held !== undefined) return held;
-    const linked: Linked = { peer: new LinkedPeer({ kind: 'host', hostId }), engine: undefined, up: false };
+    const linked: Linked = { engine: undefined, welcomed: undefined };
     hosts.set(hostId, linked);
     options.registry.register(linkedKind(hostId), owner, {
+      // Whatever principal is asked for, a linked host is only ever acted for as itself.
       peer: <Remote extends SendableApi<Remote>>(who: Parameters<BusEngine['peer']>[0]) =>
-        linked.peer.peer<Remote>(who.caller),
-      status: () => ({ state: linked.up ? 'up' : 'stopped' }),
+        linked.welcomed?.peer<Remote>({ caller: who.caller, principal: { kind: 'host', hostId } }) ??
+        closedPeer<Remote>(),
+      status: () => ({ state: linked.welcomed === undefined ? 'stopped' : 'up' }),
     });
     return linked;
   };
 
   const down = (hostId: string, linked: Linked): void => {
-    if (!linked.up) return;
-    linked.up = false;
-    linked.peer.attach(undefined);
+    if (linked.welcomed === undefined) return;
+    linked.welcomed = undefined;
     options.registry.notify(linkedKind(hostId), 'stopped');
   };
 
@@ -144,12 +125,7 @@ export function createHostLinks(options: HostLinksOptions): HostLinks {
       let ended = false;
       const engine: BusEngine = new BusEngine({
         side: 'host',
-        transport: watchingWelcome(transport, () => {
-          if (linked === undefined || linked.engine !== engine) return;
-          linked.up = true;
-          linked.peer.attach(engine);
-          options.registry.notify(linkedKind(hostId), 'up');
-        }),
+        transport,
         clock: options.clock,
         admit: async hello => {
           const verdict = await admission()?.hello(open, hello);
@@ -176,6 +152,14 @@ export function createHostLinks(options: HostLinksOptions): HostLinks {
         },
         ...confined,
         lanes: TAILS.lanes,
+        hooks: {
+          // Up is told once the welcome has been sent: a listener that calls the host at once reaches one that knows it is welcome.
+          onAdmitted: () => {
+            if (linked === undefined || linked.engine !== engine) return;
+            linked.welcomed = engine;
+            options.registry.notify(linkedKind(hostId), 'up');
+          },
+        },
       });
       engine.onClosed(() => {
         ended = true;

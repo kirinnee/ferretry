@@ -1,9 +1,9 @@
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { readFile, rename, writeFile } from 'node:fs/promises';
 import { homedir, hostname } from 'node:os';
 import pkg from '../../../package.json' with { type: 'json' };
 import { systemClock } from '../../adapters/clock.ts';
 import type { GeneratedHosted } from '../../generated-registry.ts';
-import { harnessTranscriptRoots, releaseBuild } from '../../hosted/adapters/real.ts';
+import { harnessTranscriptRoots, makePrivateFolder, releaseBuild } from '../../hosted/adapters/real.ts';
 import { WebCryptoSessionCrypto } from '../../session/adapters/web-crypto.ts';
 import { homeOf } from '../../settings.ts';
 import { runTailsLink, type TailsLinkFiles, type TailsLinkPorts } from '../lib/tails-link.ts';
@@ -28,9 +28,8 @@ export const nodeFiles: TailsLinkFiles = {
     await writeFile(temporary, text, { mode: 0o600, flag: 'w' });
     await rename(temporary, path);
   },
-  makeStateFolder: async path => {
-    await mkdir(path, { recursive: true, mode: 0o700 });
-  },
+  // Made as the daemon makes its own Tail host's: through a held parent, private or refused by sentence.
+  makeStateFolder: makePrivateFolder,
 };
 
 /** The real socket, disk, clock and signals `fyd tails link` runs on. `args` are the words after `link`. */
