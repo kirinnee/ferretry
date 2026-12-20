@@ -48,6 +48,7 @@ export function createTap(deps: TapDeps): Tap {
   let skipping = false;
   let bound: { ready: Promise<void>; end?: number } | undefined;
   let expiresAt: number | undefined;
+  let progress = 0;
   const pending = new Set<{ file: string; cancel(failure: 'missing' | 'unreadable'): void }>();
   let unwatch: Cancel = deps.files.watch(file, () => poke());
   const failed = (error: IngestFailure): TapState => (error.kind === 'translator' ? 'stuck' : 'waiting');
@@ -138,6 +139,10 @@ export function createTap(deps: TapDeps): Tap {
         state = failed(result.error);
         return;
       }
+      if (bound !== undefined && result.value.offset > from) {
+        progress += 1;
+        expiresAt = deps.clock.nowMs() + 30_000;
+      }
       if (discard) {
         if (result.value.offset <= from) {
           state = 'stuck';
@@ -190,6 +195,7 @@ export function createTap(deps: TapDeps): Tap {
       let drained = false;
       let fixed: TranscriptRead | undefined;
       for (let attempt = 0; attempt < 3 && !stopped; attempt += 1) {
+        const before = progress;
         const gate = Promise.withResolvers<void>();
         bound = { ready: gate.promise };
         const snapshot = fixed === undefined ? await read(target, 0, 0) : { ok: true as const, value: fixed };
@@ -218,6 +224,7 @@ export function createTap(deps: TapDeps): Tap {
           }
           if (state === 'waiting') return false;
         }
+        if (progress !== before) attempt = -1;
         // A broken old file gets three attempts, each giving the loop a turn, never an unbounded drain.
         await deps.clock.sleep(milliseconds(0));
       }
