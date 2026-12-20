@@ -507,3 +507,44 @@ test('a detach retry joins cleanup before a new attach can create its live strea
   expect({ premature, published: live?.length }).toEqual({ premature: false, published: 1 });
   await rig.host.stop();
 });
+
+test('restored cursor preparation is cleared before attach answers and detach releases its masker', async () => {
+  const { memoryFiles } = await import('./support.ts');
+  const files = memoryFiles();
+  const gate = Promise.withResolvers<void>();
+  let block = false;
+  let cleared = 0;
+  const released: string[] = [];
+  const masker = {
+    ...literalMasker(),
+    prepare: async () => true,
+    done: () => {
+      cleared += 1;
+    },
+    releaseFerret: (ferret: string) => {
+      released.push(ferret);
+    },
+  };
+  const rig = tailRig({
+    masker,
+    files: {
+      ...files,
+      read: async (...args) => {
+        if (block) await gate.promise;
+        return await files.read(...args);
+      },
+    },
+  });
+  const { peer } = await rig.connect();
+  files.append(FILE, line('saved'));
+  await attach(peer);
+  await catchUp();
+  await peer.call(nextId(), 'tails.detach', { ferretId: 'oak' });
+  expect(released).toEqual(['oak']);
+  block = true;
+  const before = cleared;
+  await attach(peer);
+  expect(cleared).toBe(before + 1);
+  gate.resolve();
+  await rig.host.stop();
+});

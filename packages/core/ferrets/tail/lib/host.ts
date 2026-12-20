@@ -144,12 +144,20 @@ export function createTailHost(deps: TailHostDeps): TailHost {
     if (!resume.ok || !head.ok) return refused('log-unreadable');
     // The saved cursors are checked against the masks like any other text: with none to check them against, nothing starts.
     const masker = deps.masker.forFerret?.(ferret) ?? deps.masker;
-    if (
-      head.value !== undefined &&
-      masker.prepare !== undefined &&
-      !(await masker.prepare(cursorStrings(head.value.cursors, 64 * 1024) ?? []).catch(() => false))
-    )
-      return refused('masks-unavailable');
+    let prepared = false;
+    try {
+      if (
+        head.value !== undefined &&
+        masker.prepare !== undefined &&
+        !(await masker.prepare(cursorStrings(head.value.cursors, 64 * 1024) ?? []).catch(() => false))
+      )
+        return refused('masks-unavailable');
+      prepared = true;
+    } finally {
+      masker.done?.();
+      // Refused preparation never owns a live tail either.
+      if (!prepared) deps.masker.releaseFerret?.(ferret);
+    }
     const runtime = createTailRuntime<never>({
       ferret: id,
       boot: deps.boot,
@@ -202,6 +210,7 @@ export function createTailHost(deps: TailHostDeps): TailHost {
       await tail.runtime.flush();
       for (const stop of tail.unhook) stop();
       sync.detach(ferret);
+      deps.masker.releaseFerret?.(ferret);
     }
     // Read after the tap settled and the runtime flushed. A retry gets the same durable head without retaining a tombstone.
     const head = await sync.head(ferret);
