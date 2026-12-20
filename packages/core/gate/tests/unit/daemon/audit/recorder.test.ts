@@ -179,9 +179,9 @@ describe('Admission.recorded: today’s audited-route rules, after the handler',
 
   test('a refusal’s code is kept only where the rule asks for it (refusalCode)', () => {
     const install = recordedCallDraft(
-      told('POST', '/v1/catalog-installs/project', { status: 409, body: { error: 'x', code: 'signature_invalid' } }),
+      told('POST', '/v1/registry-installs/project', { status: 409, body: { error: 'x', code: 'signature_invalid' } }),
     );
-    expect(install?.detail).toMatchObject({ code: 'signature_invalid', action: 'catalog-install' });
+    expect(install?.detail).toMatchObject({ code: 'signature_invalid', action: 'registry-install' });
     const revoke = recordedCallDraft(
       told('DELETE', '/v1/pair/devices/:deviceId', {
         status: 404,

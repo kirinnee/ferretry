@@ -1,5 +1,7 @@
 import { z } from 'zod';
 import { isSecurityPath, PLUGIN_ID_PATTERN } from '../../contract/index.ts';
+import { readDaemonHooks, type AddedDaemonHooks } from './daemon-hooks.ts';
+import { readPluginLimits, type PluginLimits } from './os-limits.ts';
 
 /**
  * AN ADDED PLUGIN'S MANIFEST, checked (docs/code-plugins.md, "The manifest"). `manifest.ts` is the in-tree `definePlugin`
@@ -33,6 +35,8 @@ export interface AddedRoute {
 }
 
 export interface AddedManifest {
+  readonly daemonHooks?: AddedDaemonHooks;
+  readonly limits?: PluginLimits;
   readonly id: string;
   readonly title: string;
   readonly version: string;
@@ -238,6 +242,14 @@ export function checkAddedManifest(raw: unknown, context: ManifestContext): Mani
   if (!Array.isArray(programs) && !programs.success) problems.push('`programs` must be a list of program names');
   const programList = Array.isArray(programs) ? programs : programs.success ? programs.data : [];
   const routes = typeof id === 'string' ? routesOf(id, actions?.routes, problems) : [];
+  let daemonHooks: AddedDaemonHooks | undefined;
+  let limits: PluginLimits | undefined;
+  try {
+    daemonHooks = readDaemonHooks(typeof id === 'string' ? id : context.folderId, manifest);
+    limits = readPluginLimits(manifest);
+  } catch (error) {
+    problems.push(error instanceof Error ? error.message : String(error));
+  }
   if (problems.length > 0) return { ok: false, problems };
   return {
     ok: true,
@@ -253,7 +265,17 @@ export function checkAddedManifest(raw: unknown, context: ManifestContext): Mani
       programs: programList,
       kinds,
       routes,
-      hookPoints: hookPointsOf(manifest, routes, programList),
+      daemonHooks,
+      limits,
+      hookPoints: [
+        ...hookPointsOf(manifest, routes, programList),
+        ...(daemonHooks?.jobs ?? []).map(job => `job ${job.id} every ${String(job.everyMs)} ms`),
+        ...(limits === undefined
+          ? []
+          : [
+              `OS limits: ${String(limits.memoryMiB)} MiB; extra folders: ${String(limits.folders.length)} (manifest.ts)`,
+            ]),
+      ],
     },
   };
 }

@@ -3,6 +3,7 @@ import { Component, type ErrorInfo, type ReactNode, Suspense, useMemo, useRef, u
 import type { PanelRef, ScreenRef } from '../layout/engine.ts';
 import { useRouter } from '../router/router.tsx';
 import { Loading, useHeldLoading } from '../ui/loading.tsx';
+import { Reported } from '../ui/reported.tsx';
 import { FetchedPanel, FetchedView, inListOrder, useWalledPanels } from '../loading/panels.tsx';
 import { FrameViewSchema } from '../plugin-kit/frame-view.ts';
 import { useOptionalShell, useRuntimeVersion, useShell, WithoutShell } from './context.tsx';
@@ -55,6 +56,8 @@ export class ViewBoundary extends Component<
     readonly page?: boolean;
     /** A panel of a slot: the SLOT holds one `Suspense` for all of them, so none draws before the rest (one readiness gate). */
     readonly shared?: boolean;
+    /** Told once when the view throws, so a host that replaced the page can put it back. */
+    readonly onFailed?: (reason: string) => void;
   },
   { failed: boolean }
 > {
@@ -65,7 +68,8 @@ export class ViewBoundary extends Component<
   }
 
   override componentDidCatch(_error: unknown, _info: ErrorInfo): void {
-    // Contained: the shell shows one line; the error is the plugin's to fix.
+    // Contained: the shell shows one line; the error is the plugin's to fix. A host that replaced the page is told.
+    this.props.onFailed?.(`${this.props.title} stopped working`);
   }
 
   override render(): ReactNode {
@@ -112,15 +116,34 @@ interface PluginViewProps {
    * page loader of its own, because the page itself already stands under the one centred loader.
    */
   readonly aside?: boolean;
+  /**
+   * Told why when this view cannot be drawn (hidden, blocked, not built, failed to start, throws): a host that REPLACED the
+   * page with views (a plugin layout) listens, puts the normal page back and says why. Unset, nothing changes.
+   */
+  readonly onUnavailable?: (reason: string) => void;
 }
 
-export function PluginView({ daemon, plugin, section, id, props, fallback, shared, aside }: PluginViewProps) {
+export function PluginView({
+  daemon,
+  plugin,
+  section,
+  id,
+  props,
+  fallback,
+  shared,
+  aside,
+  onUnavailable,
+}: PluginViewProps) {
   const { runtime } = useShell();
   useRuntimeVersion(runtime);
   // Who is drawn here (§1.1): this plugin, on a daemon, with its own reach into every paired daemon (S2).
   const identity = useMemo(() => identityOf(runtime, plugin, 'daemon'), [runtime, plugin]);
   const title = runtime.titleOf(plugin);
-  const stood = (line: ReactNode): ReactNode => (fallback === undefined ? line : fallback);
+  const stood = (line: ReactNode, why = `${title} cannot be drawn here`): ReactNode => (
+    <Reported onReported={onUnavailable} reason={why}>
+      {fallback === undefined ? line : fallback}
+    </Reported>
+  );
   const blocked = runtime.blockedLine(daemon, plugin);
   const page = aside !== true && (section === 'screens' || section === 'settings');
   // Still waiting for the daemon to say what it offers: a loader, not a sentence per view (a page of panels was a stack of
@@ -142,14 +165,26 @@ export function PluginView({ daemon, plugin, section, id, props, fallback, share
   const framed = useRef<string | undefined>(undefined);
   const loaded = runtime.loading?.plugins(daemon).find(candidate => candidate.entry.id === plugin);
   if (loaded?.resolution.kind === 'fetched') {
-    if (runtime.uiHidden(daemon, plugin)) return fallback ?? null;
+    if (runtime.uiHidden(daemon, plugin))
+      return (
+        <Reported onReported={onUnavailable} reason={`${title} is turned off on this machine`}>
+          {fallback ?? null}
+        </Reported>
+      );
     const quiet = waiting || (blocked !== undefined && runtime.connection(daemon).kind === 'unreachable');
     if (blocked === undefined || (quiet && framed.current === at)) {
       const view = FrameViewSchema.safeParse({ section, id, props });
       if (!view.success)
         return stood(<ShellLine tone="warn">This plugin view cannot receive these props in a frame.</ShellLine>);
       framed.current = at;
-      return <FetchedView daemon={daemon} plugin={plugin} view={view.data} />;
+      return (
+        <FetchedView
+          daemon={daemon}
+          plugin={plugin}
+          view={view.data}
+          {...(onUnavailable === undefined ? {} : { onUnavailable })}
+        />
+      );
     }
   }
   framed.current = undefined;
@@ -159,8 +194,9 @@ export function PluginView({ daemon, plugin, section, id, props, fallback, share
     kept = undefined;
   }
   if (kept === undefined) {
-    if (held) return stood(<Waiting page={page} label={said.current ?? 'Loading…'} />);
-    if (blocked !== undefined) return stood(<ShellLine tone="warn">{blocked}</ShellLine>);
+    // Still waiting for the machine is a wait, not a failure: nothing is reported to a host that replaced the page.
+    if (held) return fallback === undefined ? <Waiting page={page} label={said.current ?? 'Loading…'} /> : fallback;
+    if (blocked !== undefined) return stood(<ShellLine tone="warn">{blocked}</ShellLine>, blocked);
   }
   // ONE tree shape for ready and for blocked-after-drawn: the line is the fragment's first child (`null` when ready), so going
   // quiet and coming back never moves the view and React keeps it mounted. Where the view is drawn (S1): ITS daemon's
@@ -168,7 +204,13 @@ export function PluginView({ daemon, plugin, section, id, props, fallback, share
   const drawnView = (Rendered: (p: Record<string, unknown>) => ReactNode, line?: string): ReactNode => (
     <>
       {line === undefined ? null : <ShellLine tone="warn">{line}</ShellLine>}
-      <ViewBoundary title={title} fallback={fallback} page={page} shared={shared === true}>
+      <ViewBoundary
+        title={title}
+        fallback={fallback}
+        page={page}
+        shared={shared === true}
+        {...(onUnavailable === undefined ? {} : { onFailed: onUnavailable })}
+      >
         <WithPluginIdentity identity={identity}>
           <WithViewPlace place={runtime.place(daemon)}>
             <Rendered {...props} />
@@ -179,10 +221,13 @@ export function PluginView({ daemon, plugin, section, id, props, fallback, share
   );
   if (kept !== undefined && blocked !== undefined) return drawnView(kept, blocked);
   const half = runtime.half(daemon, plugin);
-  if (half === undefined || half.kind === 'skeleton') return stood(<ShellLine>{skeletonSentence(title)}</ShellLine>);
-  if (half.kind === 'failed') return stood(<ShellLine tone="warn">{title} could not start in this app.</ShellLine>);
+  if (half === undefined || half.kind === 'skeleton')
+    return stood(<ShellLine>{skeletonSentence(title)}</ShellLine>, `${title} is not built for this app yet`);
+  if (half.kind === 'failed')
+    return stood(<ShellLine tone="warn">{title} could not start in this app.</ShellLine>, `${title} could not start`);
   const view = half[section][id] as ((p: Record<string, unknown>) => ReactNode) | undefined;
-  if (view === undefined) return stood(<ShellLine>{skeletonSentence(title)}</ShellLine>);
+  if (view === undefined)
+    return stood(<ShellLine>{skeletonSentence(title)}</ShellLine>, `${title} has no such view here`);
   drawn.current = { at, view };
   return drawnView(view);
 }

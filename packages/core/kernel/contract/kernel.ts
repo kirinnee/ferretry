@@ -18,7 +18,7 @@ export const SessionModes = defineHook('session.modes', {
   mode: 'provide',
   key: SessionModeKeySchema,
   value: z.custom<SessionMode>(),
-  takers: ['access', 'catalogs', 'gate'],
+  takers: ['access', 'registry', 'gate'],
 });
 
 /** One `fy doctor` check. `run` reads only the plugin's own ports; never a secret in `detail`. */
@@ -184,4 +184,14 @@ export interface TailImplementation<Translator = unknown> {
   /** The plugin's id, as its manifest names it. */
   readonly plugin: string;
   readonly translator: Translator;
+  /**
+   * The file whose presence says this machine is signed in to the harness: what a linked host says of its own login without
+   * launching anything. `directory` is under the user's home unless the environment variable names another. Absent: the
+   * harness cannot be offered from a linked host yet.
+   */
+  readonly hostSignIn?: {
+    readonly directory: string;
+    readonly directoryVariable?: string;
+    readonly file: string;
+  };
 }

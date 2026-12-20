@@ -169,7 +169,7 @@ describe('C-79 the kernel feed', () => {
     const owner: Owner = { plugin: 'board' as PluginId, title: 'Board', serving: () => ({ kind: 'serving' }) };
     const route = {
       method: 'GET',
-      path: '/v1/catalogs/:id',
+      path: '/v1/registries/:id',
       minimum: 'authenticated',
       caller: 'any',
       audit: { skip: 'test' },
@@ -183,12 +183,12 @@ describe('C-79 the kernel feed', () => {
       { admission: () => recordingAdmission(), outputGuard: () => undefined, version: '5.0.0', work: feed },
       { routes: [], sockets: [], memberRoutes: [route as never] },
     );
-    const input = request('GET', '/v1/catalogs/abc');
+    const input = request('GET', '/v1/registries/abc');
     Object.assign(input, {
       principal: { kind: 'member', holder: 'm', session: 's', leaseUntil: '2026-11-07T10:00:00.000Z' },
     });
     await dispatcher.dispatch(input);
-    expect(heard.route.map(([r]) => r)).toEqual(['GET /v1/catalogs/:id']);
+    expect(heard.route.map(([r]) => r)).toEqual(['GET /v1/registries/:id']);
   });
 
   test('a failed child still has its exit heard, and nothing is measured with no observer', async () => {
