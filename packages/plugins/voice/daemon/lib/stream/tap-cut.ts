@@ -6,15 +6,23 @@
  */
 export class TapCut {
   private at: number | undefined;
+  private done = false;
 
   /** The tap came while a turn was open (`open`) at buffer offset `at`; with none open there is nothing to end. */
   mark(open: boolean, at: number): void {
     this.at = open ? at : undefined;
+    this.done = true;
   }
 
   /** The next turn opens: an earlier tap is no cut of it. */
   clear(): void {
     this.at = undefined;
+    this.done = false;
+  }
+
+  /** A tap came in this turn (open, or its last window still being embedded): every window that finishes now began before it, so it is the old turn's, never the new print's. */
+  get tapped(): boolean {
+    return this.done;
   }
 
   /** Where the open turn's speech ends: where the detector says (`end`), but no later than the tap. */

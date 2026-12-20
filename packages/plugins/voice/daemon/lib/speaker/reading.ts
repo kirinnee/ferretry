@@ -17,8 +17,9 @@ export interface ScoredWindow {
 }
 
 /** The windows of a turn once the print that labelled them is thrown away ("It's me"): none is the caller's now, whatever it scored. */
+export const DISOWNED = { label: 'other', score: 0 } as const;
 export const disowned = (windows: readonly ScoredWindow[]): ScoredWindow[] =>
-  windows.map(window => ({ ...window, label: 'other', score: 0 }));
+  windows.map(window => ({ ...window, ...DISOWNED }));
 
 /** `me`, `other` or `unsure` for a window of this score, against the bars in `meScore` and `otherScore`. */
 export function labelOf(score: number, t = SPEAKER_THRESHOLDS): WindowLabel {

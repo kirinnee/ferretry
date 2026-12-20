@@ -19,7 +19,7 @@ import { type Claim, DroppedTurns, type DroppedWindow } from '../speaker/dropped
 import { HeldShort, SHORT_HOLD } from '../speaker/held-short.ts';
 import { SpeakerLock } from '../speaker/lock.ts';
 import { thrownVoice } from '../speaker/thrown-voice.ts';
-import { callerEndMs, disowned, readTurn, type ScoredWindow, type TurnReading } from '../speaker/reading.ts';
+import { callerEndMs, DISOWNED, disowned, readTurn, type ScoredWindow, type TurnReading } from '../speaker/reading.ts';
 import { type StopSpan, stopCount, stopSpansOf, tiedToCaller } from '../speaker/stop-spans.ts';
 import { callerStretch, TurnAudio } from '../speaker/stretch.ts';
 import { EMBED_REST_BUDGET_MS, SPEAKER_THRESHOLDS } from '../speaker/thresholds.ts';
@@ -565,18 +565,19 @@ export class SpeakerGate {
   /** A window of the open turn is embedded: the lock labels it (and learns from it, or remembers another voice). */
   private windowDone(turn: number, window: EmbeddedWindow): void {
     if (this.lock === undefined || this.mode !== 'active' || turn !== this.turn) return;
-    const seen = this.lock.observe({
-      embedding: window.embedding,
-      seconds: window.seconds,
-      atMs: this.parts.clock.nowMs(),
-      levelDb: window.levelDb,
-      // THIS window was heard over or near the reply: it may be the machine's own voice coming back, which must teach the lock nothing.
-      overReply: this.nearTheReply(window),
-    });
+    const seen = this.tap.tapped
+      ? DISOWNED
+      : this.lock.observe({
+          embedding: window.embedding,
+          seconds: window.seconds,
+          atMs: this.parts.clock.nowMs(),
+          levelDb: window.levelDb,
+          // THIS window was heard over or near the reply: it may be the machine's own voice coming back, which must teach the lock nothing.
+          overReply: this.nearTheReply(window),
+        });
     this.windows.push({ startMs: window.startMs, endMs: window.endMs, score: seen.score, label: seen.label });
     this.embeds.push({ embedding: window.embedding, seconds: window.seconds });
-    // The verdict for barge-in follows the turn. The first full window gives it (an `unsure` one is decided at the lone bar): the
-    // early path, unchanged. A later `other` moves to `me` only where a window of the caller overlaps a stop word (`tie`).
+    // The barge-in verdict: the first full window gives it (`unsure` at the lone bar); a later `other` moves to `me` only in `tie`.
     const first = this.windows.length === 1;
     const me = seen.label === 'me' || (first && seen.label === 'unsure' && seen.score >= SPEAKER_THRESHOLDS.loneScore);
     if (first) this.verdict = { turn, verdict: me ? 'me' : 'other' };
