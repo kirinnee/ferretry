@@ -1,0 +1,111 @@
+import { describe, expect, it } from 'bun:test';
+import { useEffect } from 'react';
+import { interact, type Mounted, mount, must, RouterProvider, settleUntil, WithAppHooks } from '@ferretry/app/testing';
+import {
+  PROJECTS_NEEDS_ASKS_HOOK,
+  PROJECTS_NEEDS_CHECKS_HOOK,
+  type ProjectNeed,
+  type ProjectsNeedsSourceProps,
+} from '../../../contract/index.ts';
+import { type ProjectInfo, ProjectInfoSchema } from '../../../contract/index.ts';
+import type { ProjectsClient } from '../../../app/lib/client.ts';
+import { ProjectDetailPage } from '../../../app/views/project-detail.tsx';
+import { type Call, clickEvent, PROJECT, SWITCH_OFF, scripted } from './support/client.ts';
+import { answerFor, FILES, summaryOf } from './support/finder-fixtures.ts';
+
+const client = (project: ProjectInfo = PROJECT): ProjectsClient =>
+  scripted({
+    'GET /v1/projects': [project],
+    'GET /v1/ferrets': [],
+    'GET /v1/board/projects/:projectId/switch': SWITCH_OFF,
+    [FILES]: (call: Call) => answerFor(summaryOf(), call.query?.q, Number(call.query?.limit ?? 50)),
+  });
+
+const page = (hooks: Record<string, unknown>, project: ProjectInfo = PROJECT) => (
+  <WithAppHooks provided={hooks}>
+    <RouterProvider>
+      <ProjectDetailPage client={client(project)} daemon="workstation" projectId={PROJECT.id} />
+    </RouterProvider>
+  </WithAppHooks>
+);
+
+/** A source that says what it found as soon as it is drawn, as a store-backed one does on its first read. */
+const source = (need: ProjectNeed | null) => ({
+  source: function Source({ report }: ProjectsNeedsSourceProps) {
+    useEffect(() => {
+      report(need);
+    }, [report]);
+    return null;
+  },
+});
+
+const shown = async (mounted: Mounted): Promise<void> =>
+  await settleUntil(
+    () => mounted.container.querySelector(`[data-project-detail="${PROJECT.id}"]`) !== null,
+    'the project page',
+    interact,
+  );
+
+const press = async (element: Element): Promise<void> => {
+  await interact(() => element.dispatchEvent(clickEvent()));
+};
+
+describe('the header facts', () => {
+  it('states the account, the repositories and the age under the name', async () => {
+    const withFacts = ProjectInfoSchema.parse({
+      ...PROJECT,
+      accounts: ['github-adelphi'],
+      lastActivity: new Date(Date.now() - 3 * 3_600_000).toISOString(),
+    });
+    const mounted = await mount(page({}, withFacts));
+    await shown(mounted);
+    expect(mounted.container.querySelector('[data-project-header-account="@adelphi"]')?.textContent).toBe('@adelphi');
+    expect(mounted.container.querySelector('[data-project-repos]')).not.toBeNull();
+    expect(mounted.container.querySelector('[data-project-age]')?.textContent).toBe('active 3h ago');
+    await mounted.unmount();
+
+    const bare = await mount(page({}));
+    await shown(bare);
+    expect(bare.container.querySelector('[data-project-header-account="none"]')?.textContent).toBe('No account linked');
+    expect(bare.container.querySelector('[data-project-age]')?.textContent).toMatch(/^created /u);
+    await bare.unmount();
+  });
+});
+
+describe('the needs-you strip', () => {
+  it('says the asks and the red checks, and a tap goes to where each is', async () => {
+    const mounted = await mount(
+      page({
+        [PROJECTS_NEEDS_ASKS_HOOK]: source({ count: 2, to: '/d/workstation/agenda' }),
+        [PROJECTS_NEEDS_CHECKS_HOOK]: source({ count: 1, to: '/d/workstation/pulls' }),
+      }),
+    );
+    await settleUntil(() => mounted.container.querySelector('[data-project-needs]') !== null, 'the strip', interact);
+    expect([...mounted.container.querySelectorAll('[data-project-need]')].map(each => each.textContent)).toEqual([
+      '2 asks',
+      '1 red check',
+    ]);
+    await press(must(mounted.container.querySelector('[data-project-need="checks"]'), 'the checks'));
+    expect(window.location.pathname).toBe('/d/workstation/pulls');
+    await mounted.unmount();
+  });
+
+  it('is not on the page when nothing needs the owner, no source answers, or none is provided', async () => {
+    const quiet = await mount(
+      page({ [PROJECTS_NEEDS_ASKS_HOOK]: source({ count: 0, to: '/x' }), [PROJECTS_NEEDS_CHECKS_HOOK]: source(null) }),
+    );
+    await shown(quiet);
+    expect(quiet.container.querySelector('[data-project-needs]')).toBeNull();
+    await quiet.unmount();
+
+    const alone = await mount(page({ [PROJECTS_NEEDS_ASKS_HOOK]: source({ count: 1, to: '/x' }) }));
+    await settleUntil(() => alone.container.querySelector('[data-project-needs]') !== null, 'the strip', interact);
+    expect(alone.container.querySelector('[data-project-need="checks"]')).toBeNull();
+    await alone.unmount();
+
+    const none = await mount(page({}));
+    await shown(none);
+    expect(none.container.querySelector('[data-project-needs]')).toBeNull();
+    await none.unmount();
+  });
+});

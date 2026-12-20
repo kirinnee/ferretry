@@ -71,8 +71,40 @@ export const isProjectsInsights = (value: unknown): value is ProjectsInsights =>
   typeof (value as { title?: unknown }).title === 'string' &&
   typeof (value as { panel?: unknown }).panel === 'function';
 
+/** One kind of thing that needs the owner in a project, as its source counts it: how many, and where a tap goes. */
+export interface ProjectNeed {
+  readonly count: number;
+  /** An address in the app (the item itself when there is one, else the list that holds them). */
+  readonly to: string;
+}
+
+/** What the page gives a source: the project, its daemon, and where to say what it found (`null`: nothing needs you). */
+export interface ProjectsNeedsSourceProps {
+  readonly project: string;
+  readonly daemon: string;
+  readonly report: (need: ProjectNeed | null) => void;
+}
+
+/**
+ * `projects.needs-asks` (the Board's asks for the owner) and `projects.needs-checks` (red checks on this project's
+ * PRs): the two things the "needs you" strip counts. A source is a component that draws nothing and calls `report`
+ * whenever its count moves, so it can stay live from its own plugin's store. With no provider the strip leaves that
+ * kind out.
+ */
+export const PROJECTS_NEEDS_ASKS_HOOK = 'projects.needs-asks' as const;
+export const PROJECTS_NEEDS_CHECKS_HOOK = 'projects.needs-checks' as const;
+
+export interface ProjectsNeedsSource {
+  readonly source: (props: ProjectsNeedsSourceProps) => unknown;
+}
+
+export const isProjectsNeedsSource = (value: unknown): value is ProjectsNeedsSource =>
+  typeof value === 'object' && value !== null && typeof (value as { source?: unknown }).source === 'function';
+
 /** THE DECLARATION: every app hook Projects offers, with the narrowing that says a provided value has its shape. */
 export const PROJECTS_APP_HOOKS = {
   [PROJECTS_CONNECT_ACCOUNT_HOOK]: isProjectsConnectAccount,
   [PROJECTS_INSIGHTS_HOOK]: isProjectsInsights,
+  [PROJECTS_NEEDS_ASKS_HOOK]: isProjectsNeedsSource,
+  [PROJECTS_NEEDS_CHECKS_HOOK]: isProjectsNeedsSource,
 } as const;

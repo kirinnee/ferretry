@@ -41,6 +41,8 @@ import { useFolderPresence } from '../features/move-folder/use-folder-present.ts
 import { ProjectRepos } from '../features/clone-repo/project-repos.tsx';
 import { ProjectWorktrees } from '../features/worktrees/project-worktrees.tsx';
 import { ProjectBoardSwitch } from './project-board-switch.tsx';
+import { HeaderFacts } from '../features/project-page/header-facts.tsx';
+import { NeedsStrip } from '../features/project-page/needs-strip.tsx';
 import { ProjectSwitchHeading } from '../features/project-switch/project-switch-heading.tsx';
 import { ArchivedBanner } from '../features/archive/archived-banner.tsx';
 import { ProjectGone } from '../features/archive/project-gone.tsx';
@@ -146,6 +148,7 @@ function ProjectDetailView({
             onNavigate={onNavigate}
             className="m-0 font-display text-display font-bold tracking-display"
           />
+          <HeaderFacts project={project} />
         </div>
         <div className="flex flex-wrap items-start gap-md">
           <button
@@ -182,6 +185,8 @@ function ProjectDetailView({
           </div>
         </div>
       </div>
+
+      <NeedsStrip key={project.id} daemon={daemon} project={project.id} onNavigate={onNavigate} />
 
       {/* Computed from the folder, never stored: a project that already is the home folder says so every time it is opened. */}
       {isBroadRootSpelling(project.path) && <HomeFolderWarning />}

@@ -56,6 +56,19 @@ const projectSection = (client: ListClient) => {
   return { title: 'PRs & CI', panel: (props: SectionProps) => createElement(Section as never, props) };
 };
 
+/** The strip's red-checks source on a project's page (Projects' hook, given by name). */
+const CHECKS_HOOK = 'projects.needs-checks';
+
+const projectChecks = (client: ListClient) => {
+  const Source = lazyComponent<SectionProps & { report: unknown }>(async () => {
+    const { ProjectChecksSourceInShell } = (await loadList()) as {
+      ProjectChecksSourceInShell: AppComponent<SectionProps & { client: ListClient; report: unknown }>;
+    };
+    return props => createElement(ProjectChecksSourceInShell as never, { ...props, client });
+  });
+  return { source: (props: SectionProps & { report: unknown }) => createElement(Source as never, props) };
+};
+
 /**
  * PRs & CI (app half): the `pulls` screen (E3: every project's open PRs and its watch switch), the `pull` screen (E4:
  * one PR's page), the `ci-run` screen (E9), and the PRs section on a project's own page (E3, through Projects' hook).
@@ -77,5 +90,11 @@ export default provideToShell(
       },
     }),
   }),
-  { commands: pullsCommands, hooks: { [INSIGHTS_HOOK]: ({ client }) => projectSection(client) } },
+  {
+    commands: pullsCommands,
+    hooks: {
+      [INSIGHTS_HOOK]: ({ client }) => projectSection(client),
+      [CHECKS_HOOK]: ({ client }) => projectChecks(client),
+    },
+  },
 );
