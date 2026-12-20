@@ -1,3 +1,4 @@
+import type { Instant } from '@ferretry/std';
 import { fakeAsks } from '../../support/asks.ts';
 import type { FerretState, FerretSummary } from '@ferretry/core-ferrets/contract';
 import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
@@ -48,8 +49,9 @@ export function livenessHost(options: LivenessHostOptions = {}) {
     stateAt: START,
     ...options.ferret,
   } as never);
+  ferrets.setPrompt(FERRET, { turnState: options.state === 'idle' ? 'your-turn' : 'working' });
   const base = fakeConversation();
-  base.setEvents(FERRET, [{ kind: 'message', role: 'assistant', text: 'working', timestamp: START }]);
+  base.setEvents(FERRET, [{ kind: 'message', role: 'assistant', text: 'working', timestamp: START as Instant }]);
   const conversation =
     options.transcript === 'unreadable'
       ? {
