@@ -166,10 +166,22 @@ opencode: # what OpenCode is given
 - **Logins carries it.** The projection Runtimes and OpenCode read (`LoginsApi.environmentTemplates`) carries the `opencode:` half as
   written (a reference, never a value); a raw secret in it withholds the whole login, naming only its variables.
 - **OpenCode is handed that half alone.** Nothing of the `claude:`, `codex:` or `copilot:` half reaches it, and none of them ever sees
-  the `opencode:` variables. A login **without** the half keeps handing OpenCode the shared variables it always did.
-- **Inherited provider keys never leak in.** A launch strips every provider key variable the login does not give itself: a built-in
-  list of the common ones plus every `env` name models.dev lists (read from the same public catalog the model list uses; no Vault read).
-  OpenCode's own selectors are always stripped, whatever a login names.
+  the `opencode:` variables. A login **without** the half keeps handing OpenCode the shared variables it always did, plus — for a
+  preset that says its Claude (or Codex) key and OpenCode's provider key are the same one (`zai-glm`, `qwen-coding-plan`) — that one
+  key as the same whole `${secret:NAME}` reference the login already holds (`opencodeNativeEnv`). Nothing is mapped from a raw value,
+  a partial reference or another preset; a login that holds no such reference gives OpenCode no key, and the model list then offers
+  none of that provider's models, so a model listed is a model the launch can authenticate. The same function answers both, so the two
+  never disagree. To give a login its own key, add the `opencode:` half to it.
+- **Both routes, one policy.** The pane and the `opencode acp` route are launched with the same login-owned environment (the half
+  alone, never another half's), the same catalog-derived strip and the same `${secret:NAME}` references; the provider key is opaque on
+  both (`ChildEnvironment` names only), never in the argv.
+- **What is reserved and what is stripped.** _Reserved for the login_ (`Harness.loginOwnedEnv`, applied to launch parts, plugin pane
+  variables and shells): OpenCode's `OPENCODE_…` selectors and every key-shaped provider name. _Stripped from the inherited
+  environment_ (`env -u`): the selectors, a built-in list of the common provider keys (all key-shaped, so all reserved) and every `env`
+  name models.dev lists (read from the same public catalog the model list uses; no Vault read), except the names the login gives
+  itself. With no catalog read, the built-in list and the selectors still hold. Two declared residuals: a catalog name that is not
+  key-shaped (an account id, a region) is stripped but a launch part may still set it, and an inherited key-shaped name on no list
+  cannot be stripped by name.
 - **Models.** The runtime lists the models of the provider the login's preset names (`zai-glm` → `zai-coding-plan`, not the pay-as-you-go
   `zai`); a login with no preset is matched by the variable names of its `opencode:` half when exactly one provider uses them.
 - **A preset's `opencode:` half** has the same shape as its other halves (`env` with plain `value`s and `secretName`s, optional `docs`)
@@ -357,7 +369,8 @@ verified.
   over Entra an Azure token; Ferretry signs none of them. The preset says which CLI command checks it.
 - **No draft Test.** A login is tested once it is saved, so a key always goes where a saved login sends
   it; the app adds the login first, then offers Test.
-- **Clone does not carry a `copilot:` or `opencode:` half yet.** The clone bundle's login descriptor knows `claude:` and `codex:` only, so a z.ai login cloned to another machine arrives without its Copilot and OpenCode halves (Claude Code is unaffected, and OpenCode falls back to the shared variables it always had); add the half there by editing the file or adding the login again.
+- **Clone does not carry a `copilot:` or `opencode:` half yet.** The clone bundle's login descriptor knows `claude:` and `codex:` only, so a z.ai login cloned to another machine arrives without its Copilot and OpenCode halves (Claude Code is unaffected, and OpenCode falls back to the shared variables it always had, plus its preset's one mapped key); add the half there by editing the file or adding the login again. The clone preview does not yet name the omission (the source keeps its halves).
+- **The edit view lists a tool half's variables apart.** A tool half (`copilot:`, `opencode:`) is shown and edited as a half of its own (`login.env` `tools`, each variable tagged with its tool), never merged by name with the shared ones, so two halves may name one variable with two secrets and an edit of one half never moves another. A change that names no tool half leaves every tool half as it is; a probe (Test, derived model list) still reads the CLI halves only, so a key a tool half holds is never paired with an address another half sets.
 - **OpenCode on your own provider takes the provider's default address.** The half sets the key variable only: a provider models.dev does not know, or a different base URL for one it does, needs an OpenCode provider entry that Ferretry does not write yet (nothing writes a key or an address into `opencode.json`), so the `opencode:` half is offered for providers models.dev lists. The key variable names and the provider ids (`zai-coding-plan`, env `ZHIPU_API_KEY`) are read from models.dev (checked 2026-12-17); an earlier end-to-end OpenCode run reused another login's `ZHIPU_API_KEY`, and none has yet run through this half.
 - **GitHub Copilot on your own provider is verified against GitHub's documentation, not a running CLI.** The four variable names and the three provider types (`openai`, `azure`, `anthropic`) are read from GitHub's "Using your own LLM models in GitHub Copilot CLI" and its CLI reference (checked 2026-12-17); Z.ai's preset says it has had no live ferret run. The Test of a z.ai login checks the key against Z.ai, not against Copilot.
 - **Quota adapters are separate.** A preset names its quota source; reading it is the usage subsystem's —

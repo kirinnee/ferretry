@@ -32,7 +32,7 @@ import {
 import { KEY_TOOLS, keyToolEnv, keyToolOf } from './shared/key-tools.ts';
 import { COPILOT_TOOL, isCopilotName } from './shared/copilot-half.ts';
 import { OPENCODE_TOOL } from './shared/opencode-half.ts';
-import { isOpencodeProviderVariable } from '../../contract/opencode-provider.ts';
+import { isOpencodeProviderVariable, opencodeNativeEnv } from '../../contract/opencode-provider.ts';
 import {
   ANTHROPIC_SUBSCRIPTION_SENTENCE,
   ferretryHarnessKeys,
@@ -372,11 +372,8 @@ export function loginKinds(deps: LoginKindDeps): Readonly<Record<KindKey, LoginK
         if ((own === undefined ? variableOwner(name) === undefined : name === own) && !looksLikeRawSecret(name, value))
           out[name] = value;
       }
-      // This preset's Claude variable and OpenCode's native provider spend the same opaque reference.
-      if (harness === 'opencode' && file.preset === 'qwen-coding-plan') {
-        const reference = out.ALIBABA_CODING_PLAN_API_KEY ?? out.DASHSCOPE_API_KEY ?? out.ANTHROPIC_AUTH_TOKEN;
-        if (reference !== undefined) out.ALIBABA_CODING_PLAN_API_KEY = reference;
-      }
+      // A login made before the `opencode:` half existed: its preset's one provider key, as the same opaque reference.
+      if (harness === OPENCODE_TOOL) Object.assign(out, opencodeNativeEnv(file));
       return out;
     },
   });

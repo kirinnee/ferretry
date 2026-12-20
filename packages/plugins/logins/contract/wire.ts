@@ -261,7 +261,11 @@ export type CloudCredentialKind = z.infer<typeof CloudCredentialKindSchema>;
  * Which half of a login that drives both CLIs a variable belongs to (docs/provider-presets.md). Absent:
  * every CLI the login drives is given it.
  */
-const HALF_SHAPE = { harness: HarnessKindSchema.optional() };
+const HALF_SHAPE = {
+  harness: HarnessKindSchema.optional(),
+  /** A variable of a TOOL half (`copilot:`, `opencode:`), not of a CLI half: the tool that is given it. */
+  tool: z.enum(['copilot', 'opencode']).optional(),
+};
 
 /** One variable of an environment login, as it may travel: a value, or a secret's NAME and whether it is set. */
 export const LoginEnvironmentVariableSchema = z.discriminatedUnion('kind', [
@@ -708,6 +712,21 @@ export const LoginChangeSchema = z.discriminatedUnion('kind', [
     kind: z.literal('login.env'),
     id: NonEmptyStringSchema,
     env: loginEnvironment(z.union([z.string().max(MAX_ENVIRONMENT_VALUE), z.strictObject({ keep: z.literal(true) })])),
+    /**
+     * A tool half's variables, each half named: `copilot` and `opencode` are edited as a half of their own, never as a name
+     * among the shared ones (two halves may set one name to two different secrets). A half left out is left exactly as it is;
+     * one named replaces that half's variables, a `{ keep: true }` keeping the reference that half already holds.
+     */
+    tools: z
+      .strictObject({
+        copilot: loginEnvironment(
+          z.union([z.string().max(MAX_ENVIRONMENT_VALUE), z.strictObject({ keep: z.literal(true) })]),
+        ).optional(),
+        opencode: loginEnvironment(
+          z.union([z.string().max(MAX_ENVIRONMENT_VALUE), z.strictObject({ keep: z.literal(true) })]),
+        ).optional(),
+      })
+      .optional(),
     cloudCredential: NonEmptyStringSchema.max(512).nullable().optional(),
   }),
   z.strictObject({ kind: z.literal('login.label'), id: NonEmptyStringSchema, label: ChangeLabelSchema.nullable() }),

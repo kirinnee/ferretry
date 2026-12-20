@@ -55,7 +55,7 @@ export function copilotValueIssue(name: string, value: string): string | undefin
     case COPILOT_PROVIDER_ENV.type:
       return (COPILOT_PROVIDER_TYPES as readonly string[]).includes(value)
         ? undefined
-        : `${name} in "copilot:" is "${value}"; GitHub Copilot takes ${COPILOT_PROVIDER_TYPES.slice(0, -1).join(', ')} or ${COPILOT_PROVIDER_TYPES.at(-1)}`;
+        : `${name} in "copilot:" is not a provider type; GitHub Copilot takes ${COPILOT_PROVIDER_TYPES.slice(0, -1).join(', ')} or ${COPILOT_PROVIDER_TYPES.at(-1)}`;
     case COPILOT_PROVIDER_ENV.baseUrl: {
       const issue = baseUrlIssue(value);
       return issue === undefined ? undefined : `${name} in "copilot:" ${issue}`;

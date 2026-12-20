@@ -15,7 +15,7 @@ import { credentialFromPreset, presetLoginRefusal } from '../../daemon/lib/prese
 import { ProviderPresetFileSchema, presetFromFile } from '../../daemon/lib/presets/schema.ts';
 import { presetView } from '../../daemon/lib/provider-probe/presets.ts';
 import { credentialIssues, credentialOf } from '../../daemon/lib/shared/credential.ts';
-import { credentialHarnessKeys, credentialVariables } from '../../daemon/lib/shared/halves.ts';
+import { credentialEnvironments, credentialHarnessKeys, credentialVariables } from '../../daemon/lib/shared/halves.ts';
 import { builtInModelCatalogs } from '../../daemon/lib/catalog/catalog.ts';
 import { presetDefaultEnv } from '../support/preset-env.ts';
 
@@ -91,8 +91,10 @@ describe('the login file', () => {
     ).toEqual(['"opencode" belongs only to a login with store: environment — this one is store: ferretry']);
   });
 
-  test('its variables count as the login’s own, for the secrets it names', () => {
-    expect(credentialVariables(credentialOf(files.get('zai') as LoginFile))).toMatchObject(OPENCODE_HALF);
+  test('its variables are enumerated as a half of their own, for the secrets it names', () => {
+    expect(credentialEnvironments(credentialOf(files.get('zai') as LoginFile))).toContainEqual(OPENCODE_HALF);
+    // ...and never lent to a probe of a CLI half: the key a tool half holds is not paired with another half's address.
+    expect(credentialVariables(credentialOf(files.get('zai') as LoginFile))).not.toHaveProperty('ZHIPU_API_KEY');
   });
 });
 
@@ -118,10 +120,11 @@ describe('what OpenCode is handed', () => {
     });
   });
 
-  test('a login without an opencode half keeps handing OpenCode what it always did', async () => {
+  test('a login without an opencode half keeps handing OpenCode what it always did, plus its preset’s one key', async () => {
     expect(await kinds.endpoint.env('zai-claude-only', 'opencode')).toEqual({
       ANTHROPIC_BASE_URL: 'https://api.z.ai/api/anthropic',
       ANTHROPIC_AUTH_TOKEN: KEY,
+      ZHIPU_API_KEY: KEY,
     });
   });
 

@@ -15,6 +15,7 @@ import {
   credentialCodexProvider,
   credentialHalves,
   credentialHarnesses,
+  credentialEnvironments,
   credentialVariables,
   hasHalves,
 } from './halves.ts';
@@ -78,9 +79,11 @@ export function credentialIssues(credential: Credential): readonly string[] {
       issues.push('"codexProvider" points Codex at a model provider — it goes in "codex:", not "opencode:"');
     issues.push(...opencodeHalfIssues(credential.opencode.env));
   }
+  // Any half's variable authenticates it: a tool half (Copilot, OpenCode) counts as much as a CLI half.
   const all = credentialVariables(credential);
+  const sets = credentialEnvironments(credential);
   if (
-    Object.keys(all).length === 0 &&
+    !sets.some(env => Object.keys(env).length > 0) &&
     credentialCodexProvider(credential) === undefined &&
     credential.cloudCredential === undefined
   ) {

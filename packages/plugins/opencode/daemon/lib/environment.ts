@@ -24,8 +24,12 @@ export function isolatedEnvironment(home: string): Readonly<Record<string, strin
 
 /**
  * What Ferrets reserves for the login (`Harness.loginOwnedEnv`): OpenCode's own selectors (the login gives none, so the child gets
- * none) and every provider key variable (the login's value, or none) — the SAME names an `opencode:` half may set, one rule
- * (`@ferretry/plugin-logins/contract` `opencode-provider.ts`). No launch part, plugin variable or shell can add or outrank one.
+ * none) and every provider key variable the `opencode:` half may set (one rule, `@ferretry/plugin-logins/contract`
+ * `opencode-provider.ts`: a name shaped `…_API_KEY`, `…_AUTH_TOKEN` or `…_BEARER_TOKEN[_…]`). Every name on the built-in list below has
+ * that shape, so what a launch strips from the inherited environment by that list is always reserved too: no launch part, plugin
+ * variable or shell can add or outrank it. The catalog's own names (models.dev, read at launch) are stripped as well; a catalog
+ * name that does not have the shape (an account id, a region) is stripped but not reserved, and an inherited key-shaped name on
+ * NO list is reserved but cannot be stripped by name: the two declared residuals in docs/provider-presets.md.
  */
 export const isLoginOwned = (name: string): boolean => isOpencodeSelector(name) || isOpencodeProviderVariable(name);
 
@@ -49,7 +53,7 @@ const UNSET = [
  * into a ferret that was not given it. The catalog's own lists (`isolatedCommand`'s `known`) widen this to every provider models.dev
  * knows; this list is what still holds when no catalog was read.
  */
-const PROVIDER_ENVIRONMENT = [
+export const BUILT_IN_PROVIDER_ENVIRONMENT = [
   'ANTHROPIC_API_KEY',
   'ANTHROPIC_AUTH_TOKEN',
   'OPENAI_API_KEY',
@@ -76,9 +80,24 @@ const PROVIDER_ENVIRONMENT = [
 ] as const;
 
 /**
+ * Every variable a launch unsets: OpenCode's selectors (never left alone, whatever a login names) and every provider variable — the
+ * built-in list plus `known`, the catalog's — except the ones the login itself sets (`provided`, names only). With no catalog read
+ * (`known` empty) the built-in list still holds: an unreadable catalog never leaves more inherited provider keys in, only the ones
+ * no list names.
+ */
+export function unsetNames(provided: readonly string[] = [], known: readonly string[] = []): readonly string[] {
+  const keep = new Set(provided);
+  const selectors = new Set<string>(UNSET);
+  const providers = [...new Set([...BUILT_IN_PROVIDER_ENVIRONMENT, ...known])].filter(
+    name => !keep.has(name) && !selectors.has(name),
+  );
+  return [...UNSET, ...providers];
+}
+
+/**
  * Prefixing opaque Vault environments changes only public selectors; no credential is opened here. `provided` is the NAMES the
  * login's own environment sets (`ChildEnvironment.names`, never a value): those provider variables are left alone and every other
- * one — the built-in list and `known`, the catalog's — is unset. OpenCode's own selectors are never left alone, whatever a login names.
+ * one is unset ({@link unsetNames}).
  */
 export function isolatedCommand(
   home: string,
@@ -87,14 +106,9 @@ export function isolatedCommand(
   provided: readonly string[] = [],
   known: readonly string[] = [],
 ): readonly string[] {
-  const keep = new Set(provided);
-  const selectors = new Set<string>(UNSET);
-  const providers = [...new Set([...PROVIDER_ENVIRONMENT, ...known])].filter(
-    name => !keep.has(name) && !selectors.has(name),
-  );
   return [
     'env',
-    ...[...UNSET, ...providers].flatMap(name => ['-u', name]),
+    ...unsetNames(provided, known).flatMap(name => ['-u', name]),
     ...Object.entries(isolatedEnvironment(home)).map(([name, value]) => `${name}=${value}`),
     // The pinned program must not replace itself with a newer release (measured: the 2.4.5 binary reads this name).
     'OPENCODE_DISABLE_AUTOUPDATE=1',

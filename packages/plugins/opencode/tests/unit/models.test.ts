@@ -175,6 +175,33 @@ test('a z.ai login on its own provider key lists the Coding Plan provider’s mo
   });
 });
 
+test('a z.ai login made before the opencode half lists the Coding Plan models only while its one key can be mapped', async () => {
+  const f = fixture();
+  const login = (claude: Record<string, string>) =>
+    f.logins.setTemplates([
+      {
+        id: 'old',
+        kind: 'templates',
+        harness: HarnessKeySchema.parse('claude-code'),
+        preset: 'zai-glm',
+        claude: { env: claude },
+      },
+    ]);
+  f.sources.presets = [{ id: 'zai-glm', catalog: 'zai', variables: {} }];
+  f.sources.discovery!.providers = zaiProviders;
+  // The launch maps ZHIPU_API_KEY from this whole reference, so the list is offered...
+  login({ ANTHROPIC_AUTH_TOKEN: '${secret:ZAI_API_KEY}' });
+  expect((await opencodeModels(f.logins, 'old', now)).choices.map(choice => choice.id)).toEqual([
+    'zai-coding-plan/glm-5.4',
+    'zai-coding-plan/glm-5.3-flash',
+  ]);
+  // ...but a login holding no mappable key could not authenticate the child, so it lists nothing it cannot run.
+  login({ ANTHROPIC_BASE_URL: 'https://api.z.ai/api/anthropic' });
+  expect(await opencodeModels(f.logins, 'old', now)).toEqual({ choices: [] });
+  login({ ANTHROPIC_AUTH_TOKEN: 'Bearer ${secret:ZAI_API_KEY}' });
+  expect(await opencodeModels(f.logins, 'old', now)).toEqual({ choices: [] });
+});
+
 test('a login with an opencode half and no preset is matched by that half’s variable name', async () => {
   const f = fixture();
   f.logins.setTemplates([

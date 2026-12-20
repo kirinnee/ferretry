@@ -77,9 +77,12 @@ function toolHalfEnv(
   preset: ProviderPreset,
   tool: 'copilot' | 'opencode',
   given: Readonly<Record<string, string>>,
+  /** The CLI halves this login is made with: the sibling key is looked for in THESE, never in a half the person left out. */
+  selected: readonly HarnessKind[],
 ): { readonly env: Record<string, string>; readonly missing?: string; readonly raw?: string } {
   const half = preset[tool]?.env ?? {};
-  const spenders = Object.values(preset.halves).flatMap(other => Object.entries(other?.env ?? {}));
+  const pool = selected.length > 0 ? selected : (Object.keys(preset.halves) as HarnessKind[]);
+  const spenders = pool.flatMap(harness => Object.entries(preset.halves[harness]?.env ?? {}));
   const env: Record<string, string> = {};
   for (const [name, variable] of Object.entries(half)) {
     const own = given[name];
@@ -93,10 +96,14 @@ function toolHalfEnv(
       else if (variable.required) return { env, missing: name };
       continue;
     }
-    const sibling = spenders.find(([, other]) => other.secretName === variable.secretName)?.[0];
-    const reference = sibling === undefined ? undefined : given[sibling];
-    if (reference !== undefined && reference.length > 0) env[name] = reference;
-    else if (variable.required) return { env, missing: sibling ?? name };
+    // One provider, one key: the reference the person gave for ANY selected half's variable that spends the same secret. A
+    // two-CLI preset may name that variable differently in each half; the one the person filled in is the one used.
+    const siblings = spenders
+      .filter(([, other]) => other.secretName === variable.secretName)
+      .map(([sibling]) => sibling);
+    const supplied = siblings.find(sibling => (given[sibling]?.length ?? 0) > 0);
+    if (supplied !== undefined) env[name] = given[supplied] as string;
+    else if (variable.required) return { env, missing: siblings[0] ?? name };
   }
   return { env };
 }
@@ -144,7 +151,7 @@ export function presetLoginRefusal(preset: ProviderPreset, input: PresetLoginInp
   }
   for (const tool of ['copilot', 'opencode'] as const) {
     if (!(tool === 'copilot' ? wantsCopilot(preset, input) : wantsOpencode(preset, input))) continue;
-    const found = toolHalfEnv(preset, tool, input.env);
+    const found = toolHalfEnv(preset, tool, input.env, input.copilot === 'only' ? [] : halves);
     if (found.raw !== undefined)
       return `${found.raw} is a secret: store it in the secret store and write \${secret:NAME} here, never the value`;
     if (found.missing !== undefined) return `${found.missing} is needed for ${preset.label} — fill it in`;
@@ -188,8 +195,12 @@ export function credentialFromPreset(preset: ProviderPreset, input: PresetLoginI
   const harnesses = loginHalves(preset, input.copilot === 'only' ? [] : input.halves);
   // A Copilot-only login keeps none of the CLI halves' variables, so every one the preset declares is the person's to leave out.
   const declared = loginVariables(preset, input.copilot === 'only' ? undefined : input.halves);
-  const copilot = wantsCopilot(preset, input) ? { env: toolHalfEnv(preset, 'copilot', input.env).env } : undefined;
-  const opencode = wantsOpencode(preset, input) ? { env: toolHalfEnv(preset, 'opencode', input.env).env } : undefined;
+  const copilot = wantsCopilot(preset, input)
+    ? { env: toolHalfEnv(preset, 'copilot', input.env, harnesses).env }
+    : undefined;
+  const opencode = wantsOpencode(preset, input)
+    ? { env: toolHalfEnv(preset, 'opencode', input.env, harnesses).env }
+    : undefined;
   // A variable one of the tool halves declares is that half's, not a shared one.
   const toolNames = new Set([
     ...(copilot === undefined ? [] : Object.keys(preset.copilot?.env ?? {})),
