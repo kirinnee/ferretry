@@ -6,7 +6,6 @@
 import { afterEach, describe, it } from 'bun:test';
 import should from 'should';
 import { type CardPhase, type CardStage, type Task, type TaskId, type WorkBlock } from '../../../contract/index.ts';
-import { BoardUnavailableError } from '../../../daemon/lib/board/index.ts';
 import { WorkUnitsRead } from '../../../daemon/lib/work/units-read.ts';
 import { OTHER_PROJECT, PROJECT } from '../../support/board.ts';
 import { type BoardDbRig, boardDbRig } from '../../support/board-db-rig.ts';
@@ -120,7 +119,7 @@ describe('the work units read on board.sqlite', () => {
   });
 });
 
-it('refuses the W2 eligible set when a closed proven bridge is quarantined, instead of splitting its unit', async () => {
+it('answers the readable units with a quarantine notice when a closed proven bridge is unreadable', async () => {
   // Arrange: the broken bridge is outside the open board but belongs to W2's authoritative eligible set.
   const { rig, read } = await world([
     task('F1', 'proven', { files: ['a.ts', 'b.ts'] }),
@@ -133,7 +132,7 @@ it('refuses the W2 eligible set when a closed proven bridge is quarantined, inst
   });
 
   // Act / Assert
-  await should(read()).be.rejectedWith(new BoardUnavailableError('a Work row could not be read whole'), {
-    detail: 'a Work row could not be read whole',
-  });
+  const report = await read();
+  should(report.unreadable).deepEqual(['F1']);
+  should(report.units.map(unit => unit.tasks)).deepEqual([['F2'], ['F3']]);
 });

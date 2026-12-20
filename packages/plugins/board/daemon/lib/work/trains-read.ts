@@ -348,7 +348,13 @@ export class WorkTrainsRead {
     const prsOfUnit = (ids: readonly TaskId[]): ReadonlySet<WorkPrKey> =>
       new Set([...membersOf].filter(([, members]) => members.some(task => ids.includes(task.id))).map(([key]) => key));
     const oversize = new Map<WorkPrKey, number>();
-    for (const unit of deriveUnits(unitTasksOf(await this.ports.store.workAt(UNIT_READ_STAGES)))) {
+    const quarantined: TaskId[] = [];
+    const eligible = await this.ports.store.workAt(UNIT_READ_STAGES, {
+      onQuarantined: ids => quarantined.push(...ids),
+    });
+    if (quarantined.length > 0)
+      return { at, cap: this.cap, unreadable: [...new Set(quarantined)], trains: [], held: [] };
+    for (const unit of deriveUnits(unitTasksOf(eligible))) {
       const keys = prsOfUnit(unit.tasks);
       if (keys.size > this.cap) for (const key of keys) oversize.set(key, keys.size);
     }

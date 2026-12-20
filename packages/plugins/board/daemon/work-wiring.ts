@@ -128,10 +128,12 @@ export const workPlanner = (needs: WorkPlannerNeeds, dispatch?: WorkDispatchNeed
         const on = dispatch !== undefined && (needs.config()?.work ?? DEFAULT_WORK_CONFIG).dispatch === 'on';
         if (on && snapshot.quarantined.length > 0) throw new Error('the open board contains unreadable tasks');
         const completed = on
-          ? (await needs.store.workAt(['done'])).filter(task => task.assignee !== null && live.has(task.assignee))
+          ? (await needs.store.workAt(['done'], { requireWhole: true })).filter(
+              task => task.assignee !== null && live.has(task.assignee),
+            )
           : [];
         // Failed work with a live role needs stop reconciliation even when another holding represents its capacity.
-        const failed = on ? await needs.store.workAt(['failed']) : [];
+        const failed = on ? await needs.store.workAt(['failed'], { requireWhole: true }) : [];
         const target = task === undefined ? undefined : await needs.store.get(task);
         const whole = [
           ...new Map(
@@ -144,7 +146,12 @@ export const workPlanner = (needs: WorkPlannerNeeds, dispatch?: WorkDispatchNeed
           revision,
           dispatchMode: on ? ('on' as const) : ('off' as const),
           live,
-          ...(on ? { eligible: await needs.store.workAt(UNIT_READ_STAGES), roles: await readRoles(live) } : {}),
+          ...(on
+            ? {
+                eligible: await needs.store.workAt(UNIT_READ_STAGES, { requireWhole: true }),
+                roles: await readRoles(live),
+              }
+            : {}),
         };
       },
       'the board',

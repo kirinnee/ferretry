@@ -7,7 +7,9 @@
 import { afterEach, describe, it } from 'bun:test';
 import should from 'should';
 import type { Task, TaskId, WorkBlock } from '../../../contract/index.ts';
-import { NOW } from '../../support/board.ts';
+import { WorkUnitsRead } from '../../../daemon/lib/work/units-read.ts';
+import { WorkTrainsRead } from '../../../daemon/lib/work/trains-read.ts';
+import { FakeLanes, MACHINE, NOW } from '../../support/board.ts';
 import { HandOverSender } from '../../../daemon/adapters/hand-over-send.ts';
 import { workPlanner } from '../../../daemon/work-wiring.ts';
 import { child, clock, disposeRigs, roster, stored, top, world } from '../../support/work-dispatch-world.ts';
@@ -582,3 +584,41 @@ it('should replace an unreachable idle carrier after four durable retries even w
   should(replaced.dispatch?.started).deepEqual([{ task: 'F3', ferret: 'h-1' }]);
   should((await stored(rig, 'F3'))?.work?.launches).equal(1);
 });
+
+it.each(['off', 'on'] as const)(
+  'should keep units and trains readable with quarantine notices while dispatch is %s, and require whole data only for dispatch',
+  async mode => {
+    // Arrange: a quarantined proven bridge is invisible to the open board, but belongs to W2.
+    const w = await world(
+      [
+        top(),
+        child('F2', { stage: 'proven' }, { files: ['a.ts', 'b.ts'] }),
+        child('F3', {}, { files: ['a.ts'] }),
+        child('F4', {}, { files: ['b.ts'] }),
+      ],
+      { dispatch: mode },
+    );
+    await w.rig.db.mutate({
+      request: { caller: 'self', requestId: 'quarantine-bridge', digest: 'quarantine-bridge', result: 'null' },
+      statements: [{ sql: "UPDATE tasks SET body = '{}' WHERE id = 'F2'" }],
+    });
+
+    // Act: both owner reads answer instead of throwing; only the dispatcher refuses incomplete data.
+    const units = await new WorkUnitsRead({ store: w.rig.store, now: () => clock.now }).read();
+    const trains = await new WorkTrainsRead({
+      store: w.rig.store,
+      lanes: new FakeLanes(),
+      machineId: () => MACHINE,
+      now: () => clock.now,
+    }).read();
+    const tick = await w.planner.tick();
+
+    // Assert
+    should(units.unreadable).deepEqual(['F2']);
+    should(units.units.map(unit => unit.tasks)).deepEqual([['F3'], ['F4']]);
+    should(trains.unreadable).deepEqual(['F2']);
+    should(w.ferrets.calls.starts).deepEqual([]);
+    if (mode === 'on') should(tick.plan).equal(null);
+    else should(tick.dispatch?.held).equal('dispatch off');
+  },
+);
