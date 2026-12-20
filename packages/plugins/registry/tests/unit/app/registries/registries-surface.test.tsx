@@ -148,6 +148,29 @@ describe('RegistrySurface detail', () => {
     ...change,
   });
 
+  it('tells a tool publisher to prepare a fresh source file and never resends stored bytes', async () => {
+    const registry = ownedRegistry(
+      {},
+      {
+        kind: 'tool',
+        name: 'cloud-tools',
+        source: { kind: 'tool', name: 'cloud-tools', digest: DIGEST },
+        sourceState: 'changed',
+      },
+    );
+    const { fake, view } = await open({
+      'GET /v1/registries': () => ({ registries: [registry] }),
+      [`GET ${DETAIL}`]: () => ({ registries: [registry] }),
+    });
+    await tap('[data-registry-open]');
+    expect(q('[data-registry-tool-update]')?.textContent).toContain(
+      'Prepare a new source file with your ferret, then run fy registry add',
+    );
+    expect(q('[data-registry-publish="cloud-tools"]')).toBeNull();
+    expect(fake.calls.every(call => call.method === 'GET')).toBe(true);
+    await view.unmount();
+  });
+
   it('opens + Publish skills on this registry with the machine’s skills, and closes it', async () => {
     const { view } = await open(both(), {
       loadMachineSkills: async () => [

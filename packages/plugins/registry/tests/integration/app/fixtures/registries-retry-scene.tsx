@@ -10,7 +10,7 @@ import { createRoot } from 'react-dom/client';
 import { RegistrySurface } from '../../../../app/features/registries/registries-surface.tsx';
 import { daemonConnection } from '../../../../app/lib/machine.ts';
 import type { RegistryClient } from '../../../../app/lib/registry-client.ts';
-import { ownedRegistry } from '../../../unit/app/support/registry-views.ts';
+import { DIGEST, ownedRegistry } from '../../../unit/app/support/registry-views.ts';
 
 const params = new URLSearchParams(window.location.search);
 document.documentElement.dataset.theme = params.get('theme') ?? 'studio-light';
@@ -23,8 +23,21 @@ const client = {
     if (path === '/v1/registry-links') return { links: [], max: 50 };
     const pressed = init?.quiet === false;
     seen.__registryReads.push(pressed ? false : null);
-    if (!pressed) throw new DaemonCallError(500, 'unreadable', 'This machine did not answer the list of registries.');
-    return { registries: [ownedRegistry()] };
+    if (!pressed && !_path.includes('sourceState'))
+      throw new DaemonCallError(500, 'unreadable', 'This machine did not answer the list of registries.');
+    return {
+      registries: [
+        ownedRegistry(
+          {},
+          {
+            kind: 'tool',
+            name: 'cloud-tools',
+            source: { kind: 'tool', name: 'cloud-tools', digest: DIGEST },
+            sourceState: 'unchanged',
+          },
+        ),
+      ],
+    };
   },
 } as unknown as RegistryClient;
 

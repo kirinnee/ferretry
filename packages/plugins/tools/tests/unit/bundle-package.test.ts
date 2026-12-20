@@ -113,3 +113,37 @@ test('the copied ownership identity accepts exactly the registry owner’s ident
   for (const value of cases) expect(copied.safeParse(value).success).toBe(original.safeParse(value).success);
   expect(copied.parse(mark)).toEqual(original.parse(mark));
 });
+
+test('prose may describe ordinary paths while mappings and structured local commands are refused with a location', () => {
+  for (const content of [
+    'Save it to /tmp/out.json',
+    'Use /help',
+    '~/.aws/config',
+    'file: the name',
+    'output file: a.txt',
+    '/home/person/private',
+    'C:\\Users\\person\\docs',
+  ]) {
+    expect(
+      ToolBundleSchema.safeParse({ tools: [{ ...member(), skill: [{ path: 'SKILL.md', content }] }] }).success,
+    ).toBe(true);
+    expect(
+      ToolBundleSchema.safeParse({ tools: [{ ...member(), manifest: manifest({ describe: content }) }] }).success,
+    ).toBe(true);
+  }
+  const mapped = ToolBundleSchema.safeParse({
+    tools: [{ ...member(), skill: [{ path: 'SKILL.md', content: 'notes\nUse ${secret:PERSON_PROFILE}' }] }],
+  });
+  expect(mapped.success).toBe(false);
+  if (!mapped.success) expect(mapped.error.issues[0]?.message).toContain('SKILL.md:2');
+  expect(
+    ToolBundleSchema.safeParse({
+      tools: [{ ...member(), manifest: manifest({ flake: { ...manifest().flake, ref: 'path:/work/private' } }) }],
+    }).success,
+  ).toBe(false);
+  const command = ToolBundleSchema.safeParse({
+    tools: [{ ...member(), manifest: manifest({ timeLeft: { command: ['/home/person/check'] } }) }],
+  });
+  expect(command.success).toBe(false);
+  if (!command.success) expect(command.error.issues[0]?.message).toContain('manifest.timeLeft.command[0]:1');
+});

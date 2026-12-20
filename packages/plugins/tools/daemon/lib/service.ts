@@ -3,6 +3,7 @@ import type { Instant } from '@ferretry/std';
 import {
   CHANGED_SINCE,
   defaultSecretName,
+  pinnedFlake,
   installLabel,
   type ProjectToolsFile,
   secretReferenceTo,
@@ -147,6 +148,20 @@ export class ToolsService {
       if (read !== undefined) found.push(read.package);
     }
     return { project: project.id, wrappers: wrappersFor(found) };
+  }
+
+  /** Portable source bytes only: no project installs, secret references or machine storage paths. */
+  async packageFiles(tool: string, projectRef?: string) {
+    const found = await this.deps.packages.read(tool);
+    if (found === undefined) throw new ToolsRefused(404, `no tool ${tool}; \`fy tool ls\` lists the tools added`);
+    const project = projectRef === undefined ? undefined : await resolveProject(this.deps.projects, projectRef);
+    const entry = project === undefined ? undefined : this.deps.installs.all().get(project.id)?.tools[tool];
+    if (project !== undefined && entry === undefined)
+      throw new ToolsRefused(404, `${tool} is not installed in ${project.name}`);
+    return {
+      manifest: { ...found.package, flake: pinnedFlake(found.package, entry?.pin) },
+      skill: [...(await this.deps.packages.skill(tool))],
+    };
   }
 
   // ─── writes ────────────────────────────────────────────────────────────────────────────────────────────────────────

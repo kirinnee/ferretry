@@ -51,12 +51,18 @@ describe('fy registry install', () => {
   it('should show terminal controls and bidi marks visibly in the real install preview without changing its bytes', async () => {
     const { controller, gateway, out } = build();
     const content = 'safe\u001b[2J\rhidden\tname\u202Etxt\u2066end\nnext';
-    gateway.preview = previewOf({ review: [{ label: 'SKILL.md', text: content, document: true }] });
+    gateway.preview = previewOf({
+      review: [
+        { label: 'SKILL.md', text: content, document: true },
+        { label: 'Note\nSign?', text: 'one\ntwo', document: false },
+      ],
+    });
     const before = JSON.stringify(gateway.preview);
     await controller.install('cat.json', PROJECT);
     const review = out.reports[0] ?? '';
     should(review).containEql('safe⟨U+001B⟩[2J⟨U+000D⟩hidden⟨U+0009⟩name⟨U+202E⟩txt⟨U+2066⟩end');
     should(review).containEql('\n    | next');
+    should(review).containEql('Note⟨U+000A⟩Sign?: one⟨U+000A⟩two');
     should(JSON.stringify(gateway.preview)).equal(before);
   });
   it('should send an explicit whole-machine target and refuse mixing target levels', async () => {
