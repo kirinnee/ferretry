@@ -17,7 +17,7 @@ import type {
   AnalyticsStoredSession,
   AnalyticsStoreStatus,
 } from '../../../daemon/lib/analytics/store.ts';
-import { ANALYTICS_INDEX_SCHEMA_VERSION } from '../../../daemon/lib/analytics/store.ts';
+import { ANALYTICS_INDEX_SCHEMA_VERSION, CARRIED_SIGNATURE_PREFIX } from '../../../daemon/lib/analytics/store.ts';
 import { foldAnalyticsTurns, type TurnEvidence } from '../../../daemon/lib/analytics/turn-fold.ts';
 import type { TurnUsage } from '@ferretry/core-ferrets/contract';
 import { instantFromEpochMs } from '@ferretry/std';
@@ -1087,5 +1087,94 @@ describe('AnalyticsIngestionService documents of a stopped session', () => {
     // Assert
     should(summary.unchanged).equal(2);
     should(documentReads).equal(0);
+  });
+
+  it('should keep a row carried from schema 4 while its re-fold is refused, and replace it once the fold succeeds', async () => {
+    // A schema-4 row is the only evidence left of what the session cost; a transcript that is gone must not blank it.
+    // Arrange — a stored row whose signature carries the schema-4 mark, and a transcript that cannot be read.
+    let nowMs = Date.parse('2026-08-02T00:00:00.000Z');
+    let evidence: TurnEvidence = readEvidence([usageEvent('claude-opus-5', 1_000, 500)]);
+    const test = harness([candidate({ id: 's1' })], async () => evidence, {
+      clock: { now: () => new Date(nowMs).toISOString() },
+    });
+    await test.service.ingest();
+    const proven = test.store.saved.get('s1')!;
+    test.store.saved.set('s1', { ...proven, signature: `${CARRIED_SIGNATURE_PREFIX}${proven.signature}` });
+    evidence = readEvidence([]);
+
+    // Act
+    const refused = await test.service.ingest();
+    should(test.store.saved.get('s1')?.raw.equivalentApiCostUsdMicros).equal(proven.raw.equivalentApiCostUsdMicros);
+    should(test.store.saved.get('s1')?.pricing).deepEqual(proven.pricing);
+    nowMs += 60_000;
+    const waiting = await test.service.ingest();
+    nowMs += REFUSAL_RETRY_MS;
+    const again = await test.service.ingest();
+    evidence = readEvidence([usageEvent('claude-opus-5', 1_000, 500)]);
+    nowMs += REFUSAL_RETRY_MS;
+    const folded = await test.service.ingest();
+
+    // Assert
+    should(refused.ingested).equal(0);
+    should(refused.usageRefused).equal(0);
+    should(waiting.deferred).equal(1);
+    should(again.deferred).equal(0);
+    should(again.ingested).equal(0);
+    should(test.store.saved.get('s1')?.raw.equivalentApiCostUsdMicros).equal(proven.raw.equivalentApiCostUsdMicros);
+    should(test.store.saved.get('s1')?.pricing).deepEqual(proven.pricing);
+    should(folded.ingested).equal(1);
+    should(test.store.saved.get('s1')?.signature).equal(proven.signature);
+    should(test.store.saved.get('s1')?.raw.tokens).equal(1_500);
+    should(test.reads).deepEqual(['s1', 's1', 's1', 's1']);
+  });
+
+  for (const catalog of ['unchanged', 'changed', 'missing'] as const) {
+    it(`should refresh carried token evidence while preserving a known historical price and snapshot with a ${catalog} catalog`, async () => {
+      const test = harness([candidate({ id: 'historical', harness: 'claude-code' })], async () =>
+        readEvidence([{ ...usageEvent('claude-opus-5', 1_000, 500), cacheReadTokens: 400 }]),
+      );
+      await test.service.ingest();
+      const seeded = test.store.saved.get('historical')!;
+      if (seeded.pricing?.kind !== 'priced') throw new Error('expected priced fixture');
+      // Schema 4 charged (1,000 - 400) input, 400 cache reads and 500 output: 47,100, not 53,100.
+      const original = {
+        ...seeded,
+        raw: { ...seeded.raw, tokens: 1500, equivalentApiCostUsdMicros: 47_100 },
+        pricing: { ...seeded.pricing, equivalentApiCostUsdMicros: 47_100 },
+      };
+      const carried = { ...original, signature: `${CARRIED_SIGNATURE_PREFIX}${original.signature}` };
+      test.store.saved.set('historical', carried);
+      test.setPricing(
+        catalog === 'missing'
+          ? []
+          : catalog === 'unchanged'
+            ? RATES
+            : RATES.map(rate => ({ ...rate, rates: { ...rate.rates, input: 30_000_000 } })),
+      );
+
+      const result = await test.service.ingest();
+      const refreshed = test.store.saved.get('historical')!;
+      should(result.ingested).equal(1);
+      should(refreshed.raw.inputTokens).equal(1000);
+      should(refreshed.raw.tokens).equal(1900);
+      should(refreshed.raw.equivalentApiCostUsdMicros).equal(original.raw.equivalentApiCostUsdMicros);
+      should(refreshed.raw.pricingModel).equal(original.raw.pricingModel);
+      should(refreshed.pricing).deepEqual(original.pricing);
+      should(refreshed.signature.startsWith(CARRIED_SIGNATURE_PREFIX)).be.false();
+      should(test.store.fullReads).equal(0);
+    });
+  }
+
+  it('should fill a carried unknown price when the re-fold finds a rate', async () => {
+    const test = harness([candidate({ id: 'unpriced' })], async () =>
+      readEvidence([usageEvent('claude-opus-5', 1000, 500)]),
+    );
+    test.setPricing([]);
+    await test.service.ingest();
+    const original = test.store.saved.get('unpriced')!;
+    test.store.saved.set('unpriced', { ...original, signature: `${CARRIED_SIGNATURE_PREFIX}${original.signature}` });
+    test.setPricing(RATES);
+    await test.service.ingest();
+    should(test.store.saved.get('unpriced')?.raw.equivalentApiCostUsdMicros).equal(52_500);
   });
 });

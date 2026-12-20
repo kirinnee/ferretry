@@ -238,6 +238,7 @@ export class AsksWardenAgenda implements WardenAgendaPort {
         kind: 'permission',
         title: oneLine(words.title, 240),
         why: oneLine(words.why, 2_048),
+        ...(words.because === undefined ? {} : { context: oneLine(words.because, 2_048) }),
         recommendation: oneLine(words.recommendation, 2_048),
         howToResolve: oneLine(words.howToResolve, 2_048),
         raisedBy: 'daemon',
@@ -315,6 +316,8 @@ export class AsksWardenAgenda implements WardenAgendaPort {
       )
         approval = {
           askId: full.id,
+          raiseKey: full.raiseKey,
+          ...(full.context === undefined ? {} : { because: full.context }),
           at: full.at,
           from,
           trigger: proposal.trigger,

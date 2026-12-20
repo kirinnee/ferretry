@@ -26,8 +26,8 @@ export interface LinkPorts {
   /** How many of each, for the offers that come in numbers (`android` × 3). */
   readonly counts?: Counts;
   readonly now: () => number;
-  /** Called once the daemon has welcomed this worker. */
-  readonly onWelcome?: () => void;
+  /** Called once the daemon has welcomed this worker, with what it changed about the hello (a clipped count), if anything. */
+  readonly onWelcome?: (notes: readonly string[]) => void;
   /** The bytes the daemon sends after the welcome (channel frames), as the session delivered them. */
   readonly onBinary?: (bytes: Uint8Array) => void;
   /** Runs `run` after `delayMs`; the returned function cancels it. */
@@ -99,10 +99,11 @@ export function openLink(ports: LinkPorts): RunningLink {
       } catch {
         parsed = undefined;
       }
-      if (WelcomeSchema.safeParse(parsed).success) {
+      const welcome = WelcomeSchema.safeParse(parsed);
+      if (welcome.success) {
         welcomedAt = ports.now();
         cancelWait();
-        ports.onWelcome?.();
+        ports.onWelcome?.(welcome.data.notes ?? []);
       }
     },
     onClose: (reason, code) => finish(reason, code),
