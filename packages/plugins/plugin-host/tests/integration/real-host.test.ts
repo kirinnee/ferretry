@@ -62,6 +62,8 @@ async function boot(existing?: string) {
   const outcome = await bootHost({
     home,
     version: '5.0.0',
+    // What the generated registry says in the product: it lets the list describe these two built-in packages.
+    clientConsumes: id => ({ kernel: [], 'plugin-host': ['kernel'] })[id],
     implementations: [
       implementDaemon(gate, {
         build: () => ({ provides: { admission: new StandInAdmission(() => standing), gate: fakeGate } }),
@@ -150,6 +152,11 @@ describe('an added plugin, from starter to running process', () => {
     const list = PluginListSchema.parse(JSON.parse((await send(host, 'GET', '/v1/plugins/list')).body));
     const entry = list.entries.find(candidate => candidate.id === 'hello-there')!;
     expect(entry).toMatchObject({ origin: 'added', state: 'running' });
+    // A built-in package carries its declared bridges inside the signed document; an added one never does.
+    const own = list.entries.find(candidate => candidate.id === 'plugin-host')!;
+    expect(own.bridges?.consumes).toEqual(['kernel']);
+    expect(own.bridges?.routes).toContain('GET /v1/plugins/list');
+    expect(entry.bridges).toBeUndefined();
     const client = await send(host, 'GET', entry.client!.url);
     expect(client.status).toBe(200);
     expect(new TextDecoder().decode(client.bytes)).toContain('Hello from hello-there');

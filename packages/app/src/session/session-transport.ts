@@ -637,6 +637,7 @@ export class SessionTransport implements DaemonTransport {
         session?.sendStream(
           typeof frame === 'string' ? { kind: 'text', text: frame } : { kind: 'bytes', bytes: frame },
         ),
+      queued: () => session?.queuedBytes() ?? 0,
       close: (code, reason) => {
         if (closed) return;
         closed = true;
