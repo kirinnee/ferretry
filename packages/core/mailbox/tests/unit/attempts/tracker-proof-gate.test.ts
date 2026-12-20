@@ -167,6 +167,31 @@ test('untyped rows bypass withholding and take their normal first-typing path', 
   expect(w.retyped).toEqual(['a']);
 });
 
+test('withheld queue observations retain both queued fates and the earliest follow-up without retyping either', async () => {
+  const w = world(async () => ({
+    claimed: new Set(),
+    delivered: new Map([
+      ['a', null],
+      ['b', null],
+    ]),
+  }));
+  w.rows.set('a', row('a'));
+  w.rows.set('b', row('b', { message: 'Different invented words.', matchText: 'Different invented words.' }));
+  w.rows.set('tail', row('tail', { owner: 'tail' }));
+  w.reading({
+    readable: true,
+    inputs: [
+      { ...input, proof: 'native-queue-hold' },
+      { ...input, proof: 'native-queue-hold', proofKey: 'invented-second-hold', text: 'Different invented words.' },
+    ],
+  });
+  await w.tracker.check(id);
+  expect(w.rows.get('a')?.fate).toBe('queued');
+  expect(w.rows.get('b')?.fate).toBe('queued');
+  expect(w.scheduled.at(-1)).toBe(10);
+  expect(w.retyped).toEqual([]);
+});
+
 test('no record means the ordinary absence path, even when a Tail send is in the same cohort', async () => {
   const w = world(async () => ({ claimed: new Set(), delivered: new Map() }));
   w.rows.set('a', row('a'));
