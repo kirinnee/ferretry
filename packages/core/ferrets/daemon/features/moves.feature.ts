@@ -1,3 +1,4 @@
+import { harnessFrom } from '../lib/harnesses.ts';
 import { type CallContext, jsonResponse } from '@ferretry/kernel/contract';
 import { milliseconds } from '@ferretry/std';
 import {
@@ -5,7 +6,6 @@ import {
   type RunnerHandle,
   JobKeeper,
   type RuntimeStartResolution,
-  Harnesses,
   harnessKeyOfRecorded,
   RUNTIME_START_DEADLINE_MS,
   RUNTIME_START_KEY,
@@ -107,8 +107,7 @@ function register(f: FerretsContext): FeatureContribution | undefined {
       clientName: 'fy',
       // The facts of the harness a session records: a family word (`claude`) names its plugin key first.
       harnessFacts: harness => {
-        const found = hooks.provider(Harnesses, harnessKeyOfRecorded(harness));
-        return found === 'unavailable' ? undefined : found.facts;
+        return harnessFrom(hooks, harnessKeyOfRecorded(harness))?.facts;
       },
       move: {
         sessions: directory,
@@ -151,8 +150,7 @@ function register(f: FerretsContext): FeatureContribution | undefined {
           conversation: async id => {
             const record = registry.get(id as unknown as FerretId);
             if (record === undefined) return { id: undefined, present: undefined };
-            const found = hooks.provider(Harnesses, record.harness);
-            return await boundConversation(record, found === 'unavailable' ? undefined : found);
+            return await boundConversation(record, harnessFrom(hooks, record.harness));
           },
         },
       },
@@ -161,8 +159,7 @@ function register(f: FerretsContext): FeatureContribution | undefined {
       launch: relaunchSettings({
         harnessOf: ferret => registry.get(ferret)?.harness,
         harness: key => {
-          const found = hooks.provider(Harnesses, key);
-          return found === 'unavailable' ? undefined : found;
+          return harnessFrom(hooks, key);
         },
         after: (delayMs, fire) => kernel.clock.after(milliseconds(delayMs), fire),
       }),

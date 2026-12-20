@@ -140,10 +140,14 @@ describe('fy mcp serve (SIT)', () => {
     for (const name of ['signin_plan', 'task_plan', 'account_propose']) should(names).containEql(name);
     should(byId(3).result).match({ content: [{ type: 'text', text: 'Open: %terminal:dev' }] });
 
-    const call = seen.find(request => request.path === '/v1/agent/tools');
-    should(call?.method).equal('POST');
-    should(call?.headers).have.property('authorization', 'Bearer fys_pane-credential');
-    should(JSON.parse(call?.body ?? '')).eql({ tool: 'terminal_list', input: {} });
+    // The server also asks which tools the added plugins bring; every request carries this ferret's credential.
+    const calls = seen.filter(request => request.path === '/v1/agent/tools');
+    for (const call of calls) {
+      should(call.method).equal('POST');
+      should(call.headers).have.property('authorization', 'Bearer fys_pane-credential');
+    }
+    const asked = calls.map(call => JSON.parse(call.body) as { tool: string; input: unknown });
+    should(asked.filter(call => call.tool !== 'plugin_tools_list')).eql([{ tool: 'terminal_list', input: {} }]);
   });
 
   it('with the launch marker FERRETRY_CHANNEL=1 declares the claude/channel capability, says whose messages they are, and polls as a subscriber', async () => {

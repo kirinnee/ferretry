@@ -79,7 +79,7 @@ export class RunningVersion {
     else if (message.t === 'log') {
       this.#log.push(message.line);
       if (this.#log.length > this.#options.logLines) this.#log.splice(0, this.#log.length - this.#options.logLines);
-    } else {
+    } else if (message.t === 'res') {
       const settle = this.#pending.get(message.id);
       this.#pending.delete(message.id);
       settle?.({ status: message.status, headers: message.headers, body: message.body });
