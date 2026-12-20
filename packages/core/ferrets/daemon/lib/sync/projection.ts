@@ -50,7 +50,7 @@ export function ferretStatus(summary: FerretSummary): JsonValue {
 export const FLEET_WINDOW_MAX_BYTES = 24 * 1024;
 
 /** Once rows were left out, the window says so until what it holds is under this share of its size: the flag must not flap at the edge. */
-export const FLEET_WINDOW_RELEASE = 0.9;
+const FLEET_WINDOW_RELEASE = 0.9;
 
 export interface FleetWindow {
   /** The rows that fit, by ferret id. */

@@ -61,10 +61,7 @@ export class AgendaSummarySource implements SyncSource {
   #again = false;
   #retryAfter = RETRY_FIRST_MS;
   #warnedFirst = false;
-  #firstIn: () => void = () => undefined;
-  readonly #first = new Promise<void>(resolve => {
-    this.#firstIn = resolve;
-  });
+  readonly #first = Promise.withResolvers<void>();
 
   constructor(private readonly deps: AgendaSummaryDeps) {
     this.#objects = new VersionedObjects(id => (id === AGENDA_OBJECT ? this.#document : undefined), {
@@ -95,7 +92,7 @@ export class AgendaSummarySource implements SyncSource {
         try {
           this.#document = summaryDocument(await this.deps.count());
           this.#objects.refresh(AGENDA_OBJECT);
-          this.#firstIn();
+          this.#first.resolve();
         } catch (error) {
           const why = error instanceof Error ? error.message : String(error);
           if (this.#document === undefined) this.#retryFirst(why);
@@ -109,7 +106,7 @@ export class AgendaSummarySource implements SyncSource {
 
   /** Resolves once the first count is in; never rejects. */
   ready(): Promise<void> {
-    return this.#first;
+    return this.#first.promise;
   }
 
   #retryFirst(why: string): void {
