@@ -1,3 +1,6 @@
+import { StateBootRecovery } from './adapters/boot-recovery.ts';
+import type { AutoResumeDecideInput } from '@ferretry/core-ferrets/contract';
+import type { HookDecision } from '@ferretry/kernel/contract';
 import { MovePreflightRefusal } from './lib/move-retry.ts';
 import { recordCommittedDeclines } from './lib/lead-answer-feed.ts';
 import { StateLeadAnswerCursor } from './adapters/state-store.ts';
@@ -19,6 +22,7 @@ import type { TerminalsApi } from '@ferretry/plugin-terminals/contract';
 import type { LoginFactsApi, OwnerHoldApi, UsageHeadroomApi } from '../contract/others.ts';
 import { WARDEN_CONFIG, WardenActed, WardenConfigChanged, WardenFlagged } from '../contract/index.ts';
 import { AsksWardenAgenda, NoticeEntries } from './asks.ts';
+import { findAll, QUESTION_TYPES } from './ask-reads.ts';
 import { proposalOfKey, proposalWords } from './lib/move-proposal.ts';
 import { boardReader } from './board.ts';
 import {
@@ -39,6 +43,7 @@ import {
 } from './adapters/index.ts';
 import { WardenFleetFacts } from './adapters/fleet-facts.ts';
 import { harnessOfFerret, reviveMoveLogin } from './revive-move.ts';
+import { spendHeldReason } from './lib/revive-spend.ts';
 import {
   exchangeSends,
   limitedFerrets,
@@ -46,6 +51,7 @@ import {
   modelEvidence,
   readFleet,
   reviveEventsOf,
+  wardenFleetSession,
   statusOf,
   TurnOrdinals,
   transcriptDigest,
@@ -233,7 +239,10 @@ export interface WardenDialogs {
   learn(request: DialogLearnRequest): Promise<DialogLearnAnswer>;
 }
 
-export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { readonly dialogs: WardenDialogs } {
+export function createWardenSubsystem(host: WardenHost): WardenSubsystem & {
+  readonly dialogs: WardenDialogs;
+  takeBootRecovery(input: AutoResumeDecideInput): Promise<HookDecision>;
+} {
   const { kernel, ferrets, conversation, asks } = host;
   const nowMs = (): number => kernel.clock.nowMs();
   const turns = new TurnOrdinals();
@@ -251,6 +260,13 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
     return await maskedSummary(kernel.redaction, summary);
   });
   const configStore = new ConfigWardenConfigStore(kernel.config);
+  const bootRecovery = new StateBootRecovery(kernel.state, kernel.clock);
+  let bootId: string | undefined;
+  void Promise.resolve(ferrets.bootId?.())
+    .then(id => {
+      bootId = id;
+    })
+    .catch(() => undefined);
   /** Every settings answer says whether `warden.yaml` names the Jev key: a fact about a reference, never the key. */
   const naming = <View extends object>(view: View): View & { readonly jevKey: 'named' | 'not_named' } => ({
     ...view,
@@ -394,6 +410,40 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
     resume: automaticResume,
     // Ferrets owns the runner and refuses a resume it cannot start; there is no separate tmux server to wait for.
     tmuxReady: async () => true,
+    // The machine's restart, told from a crash by the boot id each of the ferret's own cause lines carries (Ferrets' read).
+    boot: {
+      bootId: async () => await ferrets.bootId?.(),
+      causes: async id => (await ferrets.causes?.(id as FerretId)) ?? { kind: 'unavailable' },
+    },
+    recovery: bootRecovery,
+    current: async id => {
+      const ferret = await ferrets.get(id as FerretId);
+      return ferret === undefined
+        ? (await ferrets.rosterComplete?.()) === true
+          ? 'gone'
+          : undefined
+        : wardenFleetSession(ferret, 0, undefined, '');
+    },
+    recoveryFault: async () => {
+      await machineNotices.raiseOrUpdate(
+        'warden-boot-recovery-unreadable',
+        {
+          subject: 'Warden cannot read its boot recovery ledger',
+          why: 'Boot recovery is paused. Core retains new restart recoveries; ordinary crash revival continues.',
+          howToResolve: 'Check boot-recovery.json in Warden state and repair the unreadable file.',
+        },
+        ['boot-recovery'],
+      );
+    },
+    startsHeld: () => kernel.loop?.machineHold?.().holdStarts === true,
+    // Spend cap first: a login past its budget starts nothing new, said before anything is started.
+    spendHeld: async login => spendHeldReason(await facts.facts(), login),
+    ownerHold: async id => {
+      if (host.accounts?.()?.ownerHold?.(id) !== false)
+        return 'a person holds it, or the owner-hold check is unavailable';
+      const open = await findAll(asks, { in: `ferret:${id}`, state: ['open'], type: [...QUESTION_TYPES] });
+      return open.length === 0 ? undefined : 'it has an open question or proposal';
+    },
     // A ferret's third death in a row on one login: the mover PROPOSES another login (its lock, hold read and cap apply).
     moveLogin: reviveMoveLogin({
       harnessOf: harnessOfFerret(id => ferrets.get(id), recordedFamilyOfKey),
@@ -1029,6 +1079,13 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
   });
 
   return {
+    takeBootRecovery: async input => {
+      const allowed = configStore.read().then(stored => {
+        const { config } = parseStoredWardenConfig(stored);
+        return config.enabled && config.revive.enabled && config.mayActAlone.resume;
+      });
+      return await bootRecovery.take(input, allowed, nowIso(), bootId);
+    },
     status: async scope => {
       const due = loop.nextDueAtMs();
       return await service.status(due === undefined ? undefined : isoFromMs(due), scope);

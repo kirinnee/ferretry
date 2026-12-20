@@ -1,3 +1,4 @@
+import type { BootRecoveryRow } from '../../contract/boot-recovery.ts';
 import { describe, it } from 'bun:test';
 import { DEFAULT_WARDEN_CONFIG, type WardenAction, type WardenConfig } from '../../daemon/lib/protocol.ts';
 import should from 'should';
@@ -6,6 +7,7 @@ import {
   REVIVE_TMUX_WAIT_TRIES,
   type ReviveEvent,
   type ReviveState,
+  type RebootRead,
   type LeadRequest,
   WARDEN_LABEL,
   type WardenFocusTask,
@@ -64,6 +66,8 @@ const gone = (time = ago(60)): ReviveEvent => ({
 });
 
 interface Harness {
+  readonly setFleet: (fleet: readonly WardenSessionView[]) => void;
+  readonly rows: Map<string, BootRecoveryRow>;
   readonly leads: LeadRequest[];
   readonly service: WardenReviveService;
   readonly resumed: { id: string; message: string }[];
@@ -87,6 +91,20 @@ const harness = (
     moveLogin?: (id: string, from: string) => WardenMoveAttempt | Error;
     /** What the journal says from the SECOND read of a ferret's end on (the read right before the resume): a change after the plan. */
     afterPlan?: (id: string) => readonly ReviveEvent[];
+    /** The machine's boot id now and each ferret's cause lines; a function that throws is a read that failed. */
+    boot?: {
+      now: () => string | undefined;
+      causes: (id: string) => RebootRead | readonly { act: string; bootId: string }[];
+    };
+    /** Why a login holds spend, or `undefined`; a throw is a failed ask. */
+    spendHeld?: (login: string) => string | undefined;
+    ownerHold?: (id: string) => string | undefined;
+    withoutGuard?: 'spend' | 'hold';
+    owed?: boolean;
+    owedIds?: Set<string>;
+    rows?: Map<string, BootRecoveryRow>;
+    autoResume?: () => boolean | undefined;
+    startsHeld?: () => boolean;
   } = {},
 ): Harness => {
   const leads: LeadRequest[] = [];
@@ -99,7 +117,34 @@ const harness = (
   const persisted: { revive: ReviveState; actions: readonly WardenAction[] }[] = [];
   let probes = 0;
   const reads = new Map<string, number>();
+  const owed =
+    options.owedIds ?? new Set(options.boot !== undefined && options.owed !== false ? Object.keys(events) : []);
+  const rows: Map<string, BootRecoveryRow> =
+    options.rows ??
+    new Map(
+      [...owed].map(ferret => [
+        ferret,
+        { ferret, askedAt: ago(60), bootId: 'boot-2', token: ferret, phase: 'owed' as const },
+      ]),
+    );
+  let currentFleet: readonly WardenSessionView[] = Object.keys(events).map(id => view(id, { agent: 'work' }));
   const service = new WardenReviveService({
+    current: async id => currentFleet.find(view => view.config.id === id) ?? 'gone',
+    startsHeld: options.startsHeld,
+    recovery: {
+      owed: async () => [...rows.values()].filter(row => owed.has(row.ferret)),
+      close: async row => {
+        if (rows.get(row.ferret)?.token === row.token) {
+          rows.delete(row.ferret);
+          owed.delete(row.ferret);
+        }
+      },
+      change: async (row, phase, word) => {
+        if (rows.get(row.ferret)?.token !== row.token) return false;
+        rows.set(row.ferret, { ...row, phase, ...(word === undefined ? {} : { word }) });
+        return true;
+      },
+    },
     lead: async request => {
       leads.push(request);
       return 'pending';
@@ -119,7 +164,7 @@ const harness = (
       return options.resume?.(id) ?? { ok: true };
     },
     tmuxReady: async () => options.tmux?.(++probes) ?? true,
-    autoResume: async () => true,
+    autoResume: async () => (options.autoResume === undefined ? true : options.autoResume()),
     sleep: async ms => {
       sleeps.push(ms);
     },
@@ -128,6 +173,19 @@ const harness = (
     },
     journal: { record: (type, data) => journal.push({ type, data }) },
     ...(options.focusCard === undefined ? {} : { focusCard: options.focusCard }),
+    ...(options.boot === undefined
+      ? {}
+      : {
+          boot: {
+            bootId: async () => options.boot?.now(),
+            causes: async (id: string) => {
+              const read = options.boot?.causes(id) ?? [];
+              return 'kind' in read ? read : { kind: 'read', causes: read };
+            },
+          },
+        }),
+    ...(options.withoutGuard === 'spend' ? {} : { spendHeld: async (login: string) => options.spendHeld?.(login) }),
+    ...(options.withoutGuard === 'hold' ? {} : { ownerHold: async (id: string) => options.ownerHold?.(id) }),
     ...(options.moveLogin === undefined
       ? {}
       : {
@@ -140,6 +198,10 @@ const harness = (
         }),
   });
   return {
+    setFleet: fleet => {
+      currentFleet = fleet;
+    },
+    rows,
     leads,
     service,
     resumed,
@@ -156,8 +218,10 @@ const harness = (
   };
 };
 
-const run = (h: Harness, fleet: readonly WardenSessionView[], revive?: ReviveState, cfg: WardenConfig = config()) =>
-  h.service.run({ fleet, config: cfg, revive, nowMs: NOW }, h.persist);
+const run = (h: Harness, fleet: readonly WardenSessionView[], revive?: ReviveState, cfg: WardenConfig = config()) => {
+  h.setFleet(fleet);
+  return h.service.run({ fleet, config: cfg, revive, nowMs: NOW }, h.persist);
+};
 
 describe('auto-revive of a session that died', () => {
   it('should start an auto session again, telling it why and to continue, and record the revive', async () => {
@@ -696,6 +760,249 @@ describe('auto-revive of a session that died', () => {
   });
 });
 
+const boot = { now: () => 'boot-2', causes: () => [{ act: 'start', bootId: 'boot-1' }] };
+const rebootView = (id: string, options: Parameters<typeof view>[1] = {}) => view(id, { agent: 'work', ...options });
+
+describe('the machine restarted', () => {
+  it('should revive a previously live ferret and say why, then never revive it twice after another daemon restart', async () => {
+    const h = harness({ a: [gone()] }, { boot, tmux: () => true });
+    const first = await run(h, [rebootView('a')]);
+    should(first.revived.has('a')).be.true();
+    should(h.resumed[0]?.message).containEql('the machine restarted');
+    should(h.tmuxProbes()).equal(1);
+    const restarted = harness({ a: [gone()] }, { boot, owed: false });
+    const again = await run(restarted, [rebootView('a')], first.revive);
+    should(again.revived.size).equal(0);
+    should(restarted.resumed).deepEqual([]);
+  });
+
+  it('should do nothing on a clean daemon restart during the same machine boot', async () => {
+    const h = harness({ a: [] }, { boot: { ...boot, causes: () => [{ act: 'start', bootId: 'boot-2' }] } });
+    await run(h, [rebootView('a', { status: 'running' })]);
+    should(h.resumed).deepEqual([]);
+  });
+
+  it('should retain ordinary crash recovery within the same known boot', async () => {
+    const h = harness(
+      { a: [gone()] },
+      { owed: false, boot: { ...boot, causes: () => [{ act: 'start', bootId: 'boot-2' }] } },
+    );
+    await run(h, [rebootView('a')]);
+    should(h.resumed[0]?.message).containEql('its terminal disappeared');
+  });
+
+  for (const actor of ['owner', 'lead', 'itself (signal done)'])
+    it('should leave a stop by ' + actor + ' stopped, even when an old terminal exit looks revivable', async () => {
+      const h = harness({ a: [gone()] }, { boot: { ...boot, causes: () => [{ act: 'stop', bootId: 'boot-1' }] } });
+      const first = await run(h, [rebootView('a')]);
+      await run(h, [rebootView('a')], first.revive);
+      should(h.resumed).deepEqual([]);
+      should(h.leads).have.length(0);
+    });
+
+  for (const evidence of [
+    { kind: 'absent' },
+    { kind: 'unavailable' },
+    { kind: 'damaged', causes: [{ act: 'start', bootId: 'boot-1' }], unreadable: 1 },
+    { kind: 'read', causes: [] },
+    { kind: 'read', causes: [{ act: 'start', bootId: 'unknown' }] },
+  ] satisfies RebootRead[])
+    it('should hold incomplete evidence and tell its lead once: ' + JSON.stringify(evidence), async () => {
+      const h = harness({ a: [gone()] }, { boot: { ...boot, causes: () => evidence } });
+      const first = await run(h, [rebootView('a')]);
+      await run(h, [rebootView('a')], first.revive);
+      should(h.resumed).deepEqual([]);
+      should(h.leads).have.length(1);
+    });
+
+  it('should hold when the current boot or the cause record cannot be read', async () => {
+    for (const unknown of [true, false]) {
+      const h = harness(
+        { a: [gone()] },
+        {
+          boot: {
+            now: () => (unknown ? undefined : 'boot-2'),
+            causes: () => {
+              if (!unknown) throw new Error('unreadable');
+              return boot.causes();
+            },
+          },
+        },
+      );
+      await run(h, [rebootView('a')]);
+      should(h.resumed).deepEqual([]);
+      should(h.leads).have.length(1);
+    }
+  });
+
+  it('should not revive a crash that predated the machine restart, or a finished ferret', async () => {
+    const h = harness(
+      { a: [{ type: 'session.exited', time: ago(60), data: { status: 'failed', exitCode: 2 } }] },
+      { boot, owed: false },
+    );
+    await run(h, [rebootView('a'), rebootView('finished', { status: 'completed' })]);
+    should(h.resumed).deepEqual([]);
+  });
+
+  it('should recheck a stop that lands after the reboot plan', async () => {
+    let reads = 0;
+    const h = harness(
+      { a: [gone()] },
+      { boot: { ...boot, causes: () => (++reads === 1 ? boot.causes() : [{ act: 'stop', bootId: 'boot-2' }]) } },
+    );
+    const first = await run(h, [rebootView('a')]);
+    await run(h, [rebootView('a')], first.revive);
+    should(h.resumed).deepEqual([]);
+    should(h.leads).have.length(0);
+  });
+
+  it('should bring five back in small waves, leads first, and preserve the breaker', async () => {
+    const ids = ['lead', 'b1', 'b2', 'b3', 'b4'];
+    const events = Object.fromEntries(ids.map(id => [id, [gone()]]));
+    const h = harness(events, { boot });
+    const fleet = ids.map(id => rebootView(id, id === 'lead' ? {} : { parent: 'lead' }));
+    const first = await run(h, fleet);
+    should(h.resumed.map(entry => entry.id)).deepEqual(ids);
+    should(h.sleeps).deepEqual([10_000, 10_000]);
+    // Every member of a revived wave dies again on the next sweep: the existing breaker must prevent a storm.
+    for (const id of ids) events[id] = [gone(new Date(NOW + 20_000).toISOString())];
+    const remount = harness(events, {
+      boot: { ...boot, causes: () => [{ act: 'revive', bootId: 'boot-2' }] },
+      owed: false,
+    });
+    const second = await remount.service.run(
+      {
+        fleet: ids.map(id => rebootView(id, { finishedAt: new Date(NOW + 20_000).toISOString() })),
+        config: config(),
+        revive: first.revive,
+        nowMs: NOW + 40_000,
+      },
+      h.persist,
+    );
+    should(second.revive.breaker).not.equal(undefined);
+    should(h.resumed).have.length(5);
+  });
+});
+
+const rebootHarness = (events: Parameters<typeof harness>[0], options: Parameters<typeof harness>[1] = {}) =>
+  harness(events, { boot, ...options });
+
+describe('the spend cap comes first', () => {
+  it('should refuse a revive onto a login over its budget, with the budget’s own reason, and say so once', async () => {
+    // Arrange
+    const h = rebootHarness({ a: [gone()] }, { spendHeld: () => 'its login work is over its daily budget' });
+
+    // Act
+    const first = await run(h, [rebootView('a', { agent: 'work' })]);
+    const second = await run(h, [rebootView('a', { agent: 'work' })], first.revive);
+
+    // Assert
+    should(h.resumed).deepEqual([]);
+    should(first.actions.map(action => [action.outcome, action.detail])).deepEqual([
+      ['held', 'Not started again after the machine restarted: its login work is over its daily budget.'],
+    ]);
+    should(second.actions[0]?.outcome).equal('held');
+    should(h.emitted.filter(entry => entry.type === 'warden.revive_refused')).deepEqual([
+      { id: 'a', type: 'warden.revive_refused', data: { why: 'refused:its login work is over its daily budget' } },
+    ]);
+  });
+
+  it('should ask once per login however many ferrets are on it', async () => {
+    // Arrange
+    const asked: string[] = [];
+    const h = rebootHarness(
+      { a: [gone()], b: [gone()] },
+      {
+        spendHeld: login => {
+          asked.push(login);
+          return undefined;
+        },
+      },
+    );
+
+    // Act
+    await run(h, [rebootView('a', { agent: 'work' }), rebootView('b', { agent: 'work' })]);
+
+    // Assert
+    should(asked).deepEqual(['work']);
+    should(h.resumed).have.length(2);
+  });
+
+  it('should refuse when the spend cap cannot be read', async () => {
+    // Arrange
+    const h = rebootHarness(
+      { a: [gone()] },
+      {
+        spendHeld: () => {
+          throw new Error('facts unreadable');
+        },
+      },
+    );
+
+    // Act
+    const result = await run(h, [rebootView('a', { agent: 'work' })]);
+
+    // Assert
+    should(result.revived.has('a')).equal(false);
+  });
+
+  it('should hold a ferret whose login is unknown', async () => {
+    // Arrange
+    const asked: string[] = [];
+    const h = rebootHarness(
+      { a: [gone()] },
+      {
+        spendHeld: login => {
+          asked.push(login);
+          return 'held';
+        },
+      },
+    );
+
+    // Act
+    await run(h, [view('a')]);
+
+    // Assert
+    should(asked).deepEqual([]);
+    should(h.resumed).have.length(0);
+  });
+
+  for (const why of ['a person holds it', 'an open question', 'an open proposal'])
+    it(`should refuse a reboot revive for ${why}`, async () => {
+      const h = rebootHarness({ a: [gone()] }, { ownerHold: () => why });
+      const first = await run(h, [rebootView('a')]);
+      await run(h, [rebootView('a')], first.revive);
+      should(h.resumed).deepEqual([]);
+      should(h.leads).have.length(1);
+    });
+
+  for (const withoutGuard of ['spend', 'hold'] as const)
+    it(`should hold an unavailable ${withoutGuard} check`, async () => {
+      const h = rebootHarness({ a: [gone()] }, { withoutGuard });
+      await run(h, [rebootView('a')]);
+      should(h.resumed).deepEqual([]);
+    });
+
+  it('should hold an owner-hold read that fails or changes just before resume', async () => {
+    for (const fails of [true, false]) {
+      let reads = 0;
+      const h = rebootHarness(
+        { a: [gone()] },
+        {
+          ownerHold: () => {
+            if (fails) throw new Error('unreadable');
+            return ++reads === 1 ? undefined : 'an owner question opened';
+          },
+        },
+      );
+      const first = await run(h, [rebootView('a')]);
+      await run(h, [rebootView('a')], first.revive);
+      should(h.resumed).deepEqual([]);
+      should(h.leads).have.length(1);
+    }
+  });
+});
+
 describe('a fleet-wide death', () => {
   const cascade = (): { events: Record<string, ReviveEvent[]>; fleet: WardenSessionView[] } => {
     const ids = ['a', 'b', 'c', 'd', 'e'];
@@ -945,4 +1252,199 @@ describe('the card a revived ferret carries on', () => {
     should([...result.revived]).eql(['a']);
     should(h.resumed[0]?.message).endWith('Re-read your last turn, then continue from where you stopped.');
   });
+});
+
+describe('durable reboot obligations, never timestamp guesses', () => {
+  for (const event of [gone(), { type: 'session.exited', time: ago(60), data: { status: 'failed', signal: 9 } }])
+    for (const rollback of [false, true])
+      it(
+        'ignores old deaths without a handoff even with a moved clock ' + JSON.stringify(event) + rollback,
+        async () => {
+          const h = harness({ a: [event] }, { boot, owed: false });
+          await h.service.run(
+            { fleet: [rebootView('a')], config: config(), nowMs: NOW - (rollback ? 3_600_000 : 0), revive: undefined },
+            h.persist,
+          );
+          should(h.resumed).deepEqual([]);
+        },
+      );
+
+  it('reconsiders a held spend cap after the candidate window, without retelling the lead', async () => {
+    let held = true;
+    const h = rebootHarness({ a: [gone()] }, { spendHeld: () => (held ? 'budget held' : undefined) });
+    const first = await run(h, [rebootView('a')]);
+    should(h.resumed).deepEqual([]);
+    held = false;
+    await h.service.run(
+      { fleet: [rebootView('a')], config: config(), nowMs: NOW + 3_600_000, revive: first.revive },
+      h.persist,
+    );
+    should(h.resumed).have.length(1);
+  });
+
+  it('asks load before a wave and each launch; a rising hold defers the remaining obligations', async () => {
+    let high = true;
+    let count = 0;
+    const h = rebootHarness(
+      { a: [gone()], b: [gone()] },
+      {
+        startsHeld: () => high,
+        resume: () => {
+          if (++count === 1) high = true;
+          return { ok: true };
+        },
+      },
+    );
+    const first = await run(h, [rebootView('a'), rebootView('b')]);
+    should(h.resumed).have.length(0);
+    high = false;
+    const second = await run(h, [rebootView('a'), rebootView('b')], first.revive);
+    should(h.resumed.map(row => row.id)).deepEqual(['a']);
+    high = false;
+    await run(h, [rebootView('a', { status: 'running' }), rebootView('b')], second.revive);
+    should(h.resumed.map(row => row.id)).deepEqual(['a', 'b']);
+  });
+
+  it('expires a held obligation after a day and never revives or tells again', async () => {
+    const h = rebootHarness({ a: [gone()] });
+    const first = await h.service.run(
+      { fleet: [rebootView('a')], config: config(), nowMs: NOW + 86_400_000, revive: undefined },
+      h.persist,
+    );
+    await h.service.run(
+      { fleet: [rebootView('a')], config: config(), nowMs: NOW + 86_400_001, revive: first.revive },
+      h.persist,
+    );
+    should(h.resumed).deepEqual([]);
+    should(h.leads).have.length(1);
+  });
+});
+
+it('rechecks machine load after the final read and keeps the obligation held', async () => {
+  let high = false;
+  const h = rebootHarness(
+    { a: [gone()] },
+    {
+      startsHeld: () => high,
+      focusCard: async () => {
+        high = true;
+        return undefined;
+      },
+    },
+  );
+  const first = await run(h, [rebootView('a')]);
+  should(h.resumed).have.length(0);
+  should(first.actions[0]?.detail).equal('machine load holds starts');
+});
+
+it('a daemon lost inside a launch cannot start that death twice or retell an earlier wave member', async () => {
+  const owedIds = new Set(['a', 'b', 'c']);
+  const events = { a: [gone()], b: [gone()], c: [gone()] };
+  const fleet = ['a', 'b', 'c'].map(id => rebootView(id));
+  const h = rebootHarness(events, {
+    owedIds,
+    resume: id => {
+      if (id === 'b') throw new Error('daemon died during launch');
+      return { ok: true };
+    },
+  });
+  await h.service.run({ fleet, config: config(), nowMs: NOW, revive: undefined }, h.persist).then(
+    () => {
+      throw new Error('launch should be interrupted');
+    },
+    () => undefined,
+  );
+  should(h.resumed.map(row => row.id)).deepEqual(['a', 'b']);
+  should([...owedIds]).deepEqual(['b', 'c']);
+  const state = h.persisted.at(-1)?.revive;
+  should(state?.sessions.b?.attempts).equal(1);
+  const restarted = rebootHarness(events, { owedIds, rows: h.rows });
+  await run(restarted, fleet, state);
+  should(restarted.resumed.map(row => row.id)).deepEqual(['c']);
+  should(restarted.leads.some(row => row.sessionId === 'a')).equal(false);
+  should(JSON.stringify(restarted.leads.find(row => row.sessionId === 'b'))).containEql('cannot tell whether it did');
+});
+
+it('an unreadable switch during a wave holds the row; an explicit off closes it', async () => {
+  for (const switched of [undefined, false]) {
+    const owedIds = new Set(['a']);
+    let reads = 0;
+    const h = rebootHarness({ a: [gone()] }, { owedIds, autoResume: () => (++reads === 1 ? true : switched) });
+    await run(h, [rebootView('a')]);
+    should(h.resumed).have.length(0);
+    should(owedIds.has('a')).equal(switched === undefined);
+  }
+});
+
+it('a persisted hourly cap and breaker hold the obligation until the limit frees', async () => {
+  for (const breaker of [false, true]) {
+    const h = rebootHarness({ a: [gone()] });
+    const before: ReviveState = {
+      ...EMPTY_REVIVE_STATE,
+      sessions: {
+        a: { revivedAt: ago(3600), attempts: 3, crashRevives: 0, recent: [ago(3500), ago(3400), ago(3300)] },
+      },
+      ...(breaker ? { breaker: { openedAt: ago(20), until: new Date(NOW + 30_000).toISOString(), why: 'pause' } } : {}),
+    };
+    const first = await run(h, [rebootView('a')], before);
+    should(h.resumed).have.length(0);
+    const restarted = h.service;
+    await restarted.run(
+      { fleet: [rebootView('a')], config: config(), nowMs: NOW + 3_600_000, revive: first.revive },
+      h.persist,
+    );
+    should(h.resumed).have.length(1);
+  }
+});
+
+it('closes an obligation whose ferret is archived or has ended again after the handoff', async () => {
+  const owedIds = new Set(['archived', 'a']);
+  const h = rebootHarness({ a: [gone(new Date(NOW + 1000).toISOString())] }, { owedIds });
+  await run(h, [rebootView('a')]);
+  should([...owedIds]).deepEqual([]);
+  should(h.resumed).have.length(0);
+});
+
+it('closes an obligation when a later launch is found on either checked cause read', async () => {
+  for (const final of [true, false]) {
+    let reads = 0;
+    const h = rebootHarness(
+      { a: [gone()] },
+      {
+        boot: {
+          ...boot,
+          causes: () => [{ act: 'start', bootId: 'boot-2', at: ago(final && ++reads === 1 ? 120 : 20) }],
+        },
+      },
+    );
+    const first = await run(h, [rebootView('a')]);
+    await run(h, [rebootView('a')], first.revive);
+    should(h.resumed).have.length(0);
+    should(h.leads).have.length(0);
+  }
+});
+
+it('closes a reboot obligation under a stopped ancestor, with one explanation', async () => {
+  const owedIds = new Set(['a']);
+  const h = rebootHarness({ a: [gone()] }, { owedIds });
+  await run(h, [rebootView('a', { parent: 'lead' }), view('lead', { status: 'stopped' })]);
+  should([...owedIds]).deepEqual([]);
+  should(h.resumed).have.length(0);
+});
+
+it('incomplete ordinary cause evidence is refused and recorded once, without a reboot obligation', async () => {
+  const h = harness({ a: [gone()] }, { owed: false, boot: { ...boot, causes: () => ({ kind: 'absent' }) } });
+  const first = await run(h, [rebootView('a')]);
+  await run(h, [rebootView('a')], first.revive);
+  should(h.resumed).have.length(0);
+  should(h.leads).have.length(1);
+});
+
+it('equal launch and handoff wall times never invent a later launch', async () => {
+  const h = rebootHarness(
+    { a: [gone()] },
+    { boot: { ...boot, causes: () => [{ act: 'start', bootId: 'boot-1', at: ago(60) }] } },
+  );
+  await run(h, [rebootView('a')]);
+  should(h.resumed).have.length(1);
 });
