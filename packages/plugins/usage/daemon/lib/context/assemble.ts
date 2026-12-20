@@ -11,7 +11,7 @@ import {
   type ContextTurn,
   type InputSourceRow,
 } from '../../../contract/index.ts';
-import type { FerretFold, TurnDraft } from './fold-state.ts';
+import type { FoldSnapshot, TurnDraft } from './fold-state.ts';
 import { estimatedTokens, serverOf } from './tool-kind.ts';
 
 /** The most turn rows one answer carries (the newest); `turnsTotal` counts them all. */
@@ -28,7 +28,7 @@ const ITEMS_SHOWN = 4;
 /** One ferret of the scope, with what its read made of it. */
 export interface Folded {
   readonly member: ContextMember;
-  readonly fold: FerretFold;
+  readonly fold: FoldSnapshot;
 }
 
 const instant = (ms: number): string => new Date(ms).toISOString();

@@ -8,7 +8,8 @@ import {
   type ContextAnalyzerDeps,
   packOf,
 } from '../../../daemon/lib/context/analyzer.ts';
-import type { FoldStore } from '../../../daemon/lib/context/fold-reads.ts';
+import { FoldReads, type FoldStore } from '../../../daemon/lib/context/fold-reads.ts';
+import { MemoryFoldCache } from '../../../daemon/lib/context/fold-cache.ts';
 import type { FerretFold } from '../../../daemon/lib/context/fold-state.ts';
 import { CATALOG, message, T0, usage } from '../../support/context-fixtures.ts';
 
@@ -85,6 +86,42 @@ const turnOf = (seconds: number, messageId: string): ContextEvent[] => [
 
 const analyze = (analyzer: ContextAnalyzer, root = 'lead', scope: 'pack' | 'self' = 'pack', fresh = false) =>
   analyzer.analyze(id(root), scope, { fresh, mayRead: () => true });
+
+test('a pack retains a completed snapshot while another reader extends the cached fold only part way', async () => {
+  // Arrange: hold a sibling open after the lead has finished its first read.
+  const h = new Harness();
+  h.ferrets = [summary('lead'), summary('held', 'lead')];
+  h.transcripts.set('lead', { file: 'f', pages: [turnOf(0, 'first')] });
+  h.transcripts.set('held', { file: 'held', pages: [] });
+  const gate = Promise.withResolvers<void>();
+  const started = Promise.withResolvers<void>();
+  const events = h.deps.events;
+  h.deps.events = async (ferret, options) => {
+    if (ferret === id('held')) {
+      started.resolve();
+      await gate.promise;
+    }
+    return events(ferret, options);
+  };
+  h.deps.store = new MemoryFoldCache();
+  const reads = new FoldReads({ ...h.deps, pageBytes: 100 });
+  const subject = new ContextAnalyzer(h.deps, reads);
+  const pack = analyze(subject);
+  await started.promise;
+  const initial = await reads.read(id('lead'), CATALOG, false, { bytes: 1000, deadline: T0 + 1 });
+  // Act: append two pages, but allow the concurrent reader just one.
+  h.transcripts.set('lead', { file: 'f', pages: [turnOf(0, 'first'), turnOf(10, 'second'), turnOf(20, 'third')] });
+  const partial = await reads.read(id('lead'), CATALOG, false, { bytes: 100, deadline: T0 + 1 });
+  gate.resolve();
+  const actual = await pack;
+  // Assert: the pack keeps the old figures and completion together; the newer partial snapshot stays separate.
+  expect(partial).toMatchObject({ status: 'partial', fold: { totals: { calls: 2 } } });
+  expect(initial.fold.totals.calls).toBe(1);
+  expect(initial.fold).not.toHaveProperty('requests');
+  expect(actual.kpis).toMatchObject({ calls: 1, cost: { usdMicros: initial.fold.totals.costMicros } });
+  expect(actual.members[0]).toMatchObject({ status: 'read', calls: 1 });
+  expect(actual.partial).toBeNull();
+});
 
 test('a fold at its accounting capacity stays partial and does not invent financial totals', async () => {
   const h = new Harness();

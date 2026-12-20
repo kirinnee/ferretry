@@ -147,13 +147,14 @@ async function boot(
   });
   const logins = fakeLogins([sampleLogin('work')]);
   logins.setModelPrices(CATALOGS);
+  const clock = fixedClock(stamp(100));
   const h = await testHost({
     plugins: [conversation, usage],
-    clock: fixedClock(stamp(100)),
+    clock,
     secrets,
     fakes: { ferrets, logins, vault: new FakeVault(), asks: new StubAsksV2(), mailbox: new FakeMailbox() },
   });
-  return { h, id, add, handles };
+  return { h, id, add, handles, clock };
 }
 
 const human = (n: number) => ({
@@ -637,6 +638,51 @@ test('the real Codex port masks settings, model, timestamps and all correlation 
       });
       for (const event of projected.value.events) expect(event).not.toHaveProperty('turnId');
     }
+  } finally {
+    await h.stop();
+  }
+});
+
+test('an incomplete named replacement across pages removes only its request until a complete record restores it', async () => {
+  // Arrange: prime the real reader and both consumers with two complete requests.
+  const records: object[] = [human(0), reply(1, 'replaced', 100, 900, 0, 20), reply(2, 'neighbor', 10, 0, 0, 5)];
+  const { h, id, add, clock } = await boot(records, 'claude', 0);
+  const context = async () =>
+    (await h.request('GET', `/v1/ferrets/${id}/context`, { query: { scope: 'self' } })).json<ContextAnalysis>();
+  try {
+    await assertSpend(h, id, await context());
+    const incomplete = reply(3, 'replaced', 100, 900, 0, 20);
+    records.push({
+      ...incomplete,
+      message: { ...incomplete.message, usage: { input_tokens: 1 } },
+    });
+    add(id, records, stamp(0), undefined, 0, 2);
+    // Act / Assert: the next page invalidates the named contribution, preserving its complete neighbor.
+    const floor = await context();
+    expect(floor.kpis).toMatchObject({ calls: 1, tokensIn: 10, tokensOut: 5, cost: { usdMicros: 105 } });
+    expect(floor.partial).not.toBeNull();
+    await clock.advance(10_001);
+    const api = h.provided(UsagePort);
+    let spend = (await api.sessionSpend([id])).get(id);
+    for (let n = 0; n < 200 && spend?.status !== 'partial'; n++) {
+      await new Promise<void>(resolve => setImmediate(resolve));
+      spend = (await api.sessionSpend([id])).get(id);
+    }
+    expect(spend).toMatchObject({
+      status: 'partial',
+      calls: 1,
+      inputTokens: 10,
+      outputTokens: 5,
+      cost: floor.kpis.cost,
+    });
+    // A complete later page restores the original request exactly once and clears its uncertainty.
+    records.push(reply(4, 'replaced', 1, 0, 0, 2));
+    add(id, records, stamp(0), undefined, 0, 3);
+    const restored = await context();
+    expect(restored.partial).toBeNull();
+    expect(restored.kpis).toMatchObject({ calls: 2, tokensIn: 11, tokensOut: 7, cost: { usdMicros: 138 } });
+    await clock.advance(10_001);
+    await assertSpend(h, id, restored);
   } finally {
     await h.stop();
   }

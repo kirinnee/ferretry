@@ -43,6 +43,7 @@ export interface LastCall {
 
 /** The financial contribution of a named request. Its latest record replaces it even after its turn row was evicted. */
 export interface CallContribution {
+  readonly uncertain?: boolean;
   readonly at: number;
   readonly offset: number;
   readonly context: number;
@@ -170,6 +171,46 @@ export interface FerretFold {
     after: number | null;
   }[];
 }
+
+/** A bounded answer owns its figures, never the mutable continuation or request index. */
+export type FoldSnapshot = Pick<
+  FerretFold,
+  | 'offset'
+  | 'size'
+  | 'incompleteUsage'
+  | 'totals'
+  | 'turns'
+  | 'firstAt'
+  | 'lastAt'
+  | 'peak'
+  | 'window'
+  | 'tools'
+  | 'sources'
+  | 'growth'
+  | 'misses'
+  | 'compactions'
+>;
+
+export const hasIncompleteUsage = (fold: FerretFold): boolean =>
+  fold.incompleteUsage || Object.values(fold.requests).some(call => call.uncertain);
+
+export const snapshotFold = (fold: FerretFold): FoldSnapshot =>
+  structuredClone({
+    offset: fold.offset,
+    size: fold.size,
+    incompleteUsage: hasIncompleteUsage(fold),
+    totals: fold.totals,
+    turns: fold.turns,
+    firstAt: fold.firstAt,
+    lastAt: fold.lastAt,
+    peak: fold.peak,
+    window: fold.window,
+    tools: fold.tools,
+    sources: fold.sources,
+    growth: fold.growth,
+    misses: fold.misses,
+    compactions: fold.compactions,
+  });
 
 export const emptyFold = (): FerretFold => ({
   offset: 0,

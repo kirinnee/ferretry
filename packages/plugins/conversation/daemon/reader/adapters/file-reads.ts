@@ -33,7 +33,12 @@ import { ClaudeTranscriptParser } from '../lib/transcript/claude.ts';
 import { CODEX_HEADER_BYTES, CodexTranscriptParser, codexConversationId } from '../lib/transcript/codex.ts';
 import type { TranscriptParser } from '../lib/transcript/types.ts';
 import { PacedTranscriptParser, type TranscriptParsePacing } from '../lib/transcript/sliced.ts';
-import { BytesTranscriptSource, DEFAULT_MAX_STEP_BYTES, type TranscriptClock } from './file-source.ts';
+import {
+  BytesTranscriptSource,
+  DEFAULT_MAX_STEP_BYTES,
+  type TranscriptClock,
+  type TranscriptFileRuntime,
+} from './file-source.ts';
 import { HarnessBytesRuntime } from './harness-bytes-runtime.ts';
 import { BytesRecordScanner } from './record-scan.ts';
 
@@ -70,7 +75,9 @@ async function prefixCheckpoint(
   handle: HarnessTranscriptBytes,
   offset: number,
   generation: number,
-): Promise<string | undefined> {
+): Promise<{ readonly value: string; readonly tail: Uint8Array } | 'replaced' | undefined> {
+  const stat = await handle.stat();
+  if (stat === undefined || stat.size < offset) return 'replaced';
   const start = Math.max(0, offset - CHECKPOINT_BYTES);
   const bytes =
     offset === 0
@@ -82,9 +89,9 @@ async function prefixCheckpoint(
           );
   if (bytes === undefined) return undefined;
   if (bytes === 'replaced' || bytes.byteLength !== offset - start) return 'replaced';
-  const stat = await handle.stat();
-  if (stat === undefined || stat.size < offset) return 'replaced';
-  return JSON.stringify([generation, stat.size, stat.mtimeMs, Bun.hash(bytes).toString(16)]);
+  const after = await handle.stat();
+  if (after === undefined || stat.size !== after.size || stat.mtimeMs !== after.mtimeMs) return 'replaced';
+  return { value: JSON.stringify([generation, stat.size, stat.mtimeMs, Bun.hash(bytes).toString(16)]), tail: bytes };
 }
 
 /** Only append growth may change a saved revision; same-size edits invalidate even outside the tail checkpoint. */
@@ -109,6 +116,7 @@ function appendRevision(previous: string, current: string): boolean {
 
 /** The byte sources (one per parser id) and the index over them. */
 interface Built {
+  readonly parsers: ReadonlyMap<TranscriptFormatId, TranscriptParser>;
   readonly sources: ReadonlyMap<TranscriptFormatId, BytesTranscriptSource>;
   readonly index: ConversationIndex;
 }
@@ -180,6 +188,7 @@ export class FileTranscriptReads
     const parsers = FileTranscriptReads.parsersById(this.extraParsers());
     const sources = [...parsers.values()].map(parser => new BytesTranscriptSource(parser, this.runtime, this.clock));
     this.#built = {
+      parsers,
       sources: new Map(sources.map(source => [source.harness, source])),
       index: new ConversationIndex(sources, this.runtime, this.clock.pacing),
     };
@@ -416,9 +425,10 @@ export class FileTranscriptReads
     if (query.file !== undefined && query.file !== where.token) return { kind: 'stale' };
     if (query.from > where.size) return { kind: 'stale' };
     const generation = this.runtime.generation(ferret);
-    const before = await prefixCheckpoint(where.handle, query.from, generation).catch(() => undefined);
-    if (before === 'replaced') return { kind: 'stale' };
-    if (before === undefined) return { kind: 'unreadable' };
+    const prefix = await prefixCheckpoint(where.handle, query.from, generation).catch(() => undefined);
+    if (prefix === 'replaced') return { kind: 'stale' };
+    if (prefix === undefined) return { kind: 'unreadable' };
+    const before = prefix.value;
     if (query.checkpoint !== undefined && !appendRevision(query.checkpoint, before)) return { kind: 'stale' };
     if (this.runtime.released(ferret, generation)) return { kind: 'stale' };
     if (query.validateOnly)
@@ -433,17 +443,57 @@ export class FileTranscriptReads
         ...(spendFromOffset === undefined ? {} : { spendFromOffset }),
         ...(where.handle.ownerCreatedAt === undefined ? {} : { ownerCreatedAt: where.handle.ownerCreatedAt }),
       };
-    const read = await readTranscriptEventsFrom(where.source, where.token, ferret, query.from, query.maxBytes).catch(
+    // Capture only the bounded suffix at whole-record boundaries from the bytes actually parsed.
+    let suffix = Buffer.from(prefix.tail);
+    let tail = Buffer.alloc(0);
+    let boundary = query.from;
+    let next = query.from;
+    const runtime: TranscriptFileRuntime = {
+      info: this.runtime.info.bind(this.runtime),
+      countNewlines: this.runtime.countNewlines.bind(this.runtime),
+      readTrailingLine: this.runtime.readTrailingLine.bind(this.runtime),
+      readRange: this.runtime.readRange.bind(this.runtime),
+      readFrom: async (file, offset, limit) => {
+        const read = await this.runtime.readFrom(file, offset, limit);
+        if (offset !== next) suffix = Buffer.from(prefix.tail);
+        const newline = read.bytes.lastIndexOf(0x0a) + 1;
+        if (newline > 0) {
+          tail = Buffer.concat([
+            suffix,
+            read.bytes.subarray(Math.max(0, newline - CHECKPOINT_BYTES), newline),
+          ]).subarray(-CHECKPOINT_BYTES);
+          boundary = offset + newline;
+        }
+        suffix = Buffer.concat([suffix, read.bytes.subarray(-CHECKPOINT_BYTES)]).subarray(-CHECKPOINT_BYTES);
+        next = offset + read.bytes.length;
+        return read;
+      },
+    };
+    const source = new BytesTranscriptSource(
+      this.#state().parsers.get(where.format) as TranscriptParser,
+      runtime,
+      this.clock,
+    );
+    const read = await readTranscriptEventsFrom(source, where.token, ferret, query.from, query.maxBytes).catch(
       () => 'unreadable' as const,
     );
     if (read === 'unreadable') return { kind: 'unreadable' };
     if (read === undefined) return { kind: 'stale' };
-    const after = await prefixCheckpoint(where.handle, query.from, generation).catch(() => undefined);
-    if (after === undefined || !appendRevision(before, after) || this.runtime.released(ferret, generation))
+    const after = await where.handle.stat().catch(() => undefined);
+    const revision = JSON.parse(before) as [number, number, number, string];
+    if (
+      after === undefined ||
+      after.size !== revision[1] ||
+      after.mtimeMs !== revision[2] ||
+      this.runtime.handle(where.token) !== where.handle ||
+      this.runtime.released(ferret, generation)
+    )
       return { kind: 'stale' };
-    const checkpoint = await prefixCheckpoint(where.handle, read.end, generation).catch(() => undefined);
-    if (checkpoint === 'replaced') return { kind: 'stale' };
-    if (checkpoint === undefined) return { kind: 'unreadable' };
+    if (read.end !== query.from && boundary !== read.end) return { kind: 'stale' };
+    const checkpoint =
+      read.end === query.from
+        ? before
+        : JSON.stringify([generation, revision[1], revision[2], Bun.hash(tail).toString(16)]);
     return {
       kind: 'read',
       ...read,
