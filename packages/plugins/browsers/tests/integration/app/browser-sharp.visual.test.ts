@@ -3,10 +3,10 @@
  * a fake display handing it one frame of a fake page, no daemon) on a 390 px phone whose screen has 2 device pixels per CSS pixel,
  * light and dark, shown twice: the frame the daemon draws today (scale 1, 390x700 pixels, stretched by the phone: soft) and the one
  * it draws for a scale-2 screen (780x1400 pixels, set at the same CSS size: sharp). The proof is on pixels the phone really painted:
- * the picture is the same CSS size either way (a sharp frame is not shown twice as big), and the 1 CSS px hairline is a black line
+ * the picture holds `scale` times the pixels and is the same CSS size either way (a sharp frame is not shown twice as big), and the 1 CSS px hairline is a black line
  * at scale 2 and a grey one at scale 1.
  *
- * Set `FY_BROWSER_SHARP_SHOTS_DIR` to keep `<scale>-<scheme>.png` (they are not committed).
+ * Set `FY_BROWSER_SHARP_SHOTS_DIR` to keep `<scale>x-<scheme>.jpg` and `<scale>x-<scheme>-zoom.png` (they are not committed).
  */
 import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
 import { mkdir } from 'node:fs/promises';
@@ -83,11 +83,13 @@ for (const scheme of ['light', 'dark'] as const) {
             return each !== null && each.complete && each.naturalWidth > 0;
           });
           await page.evaluate(async () => await document.fonts.ready);
-          const facts = await image.evaluate(each => {
+          const facts = await image.evaluate(async each => {
             const picture = each as HTMLImageElement;
             const box = picture.getBoundingClientRect();
+            const decoded = await createImageBitmap(await (await fetch(picture.currentSrc)).blob());
             return {
               natural: picture.naturalWidth,
+              pixels: decoded.width,
               shown: box.width,
               scrollX: document.documentElement.scrollWidth - document.documentElement.clientWidth,
             };
@@ -95,9 +97,27 @@ for (const scheme of ['light', 'dark'] as const) {
           // The picture holds `scale` times the pixels and is shown at the same CSS width: 2x is sharper, never bigger.
           expect(facts.shown).toBeCloseTo(390, 0);
           expect(facts.scrollX).toBeLessThanOrEqual(0);
-          expect(facts.natural).toBe(390 * scale);
+          expect(facts.pixels).toBe(390 * scale);
+          // An image described by its scale reports its size in CSS pixels, so it is laid out at 390 whichever it holds.
+          expect(facts.natural).toBe(390);
+          await page.evaluate(() => window.scrollTo(0, 0));
+          if (shotsDir !== '') {
+            const box = await image.boundingBox();
+            // The whole screen at CSS size, and the heading and hairline at DEVICE pixels, which is where soft and sharp differ.
+            await page.screenshot({
+              path: join(shotsDir, `${String(scale)}x-${scheme}.jpg`),
+              type: 'jpeg',
+              quality: 70,
+              scale: 'css',
+            });
+            if (box !== null)
+              await page.screenshot({
+                path: join(shotsDir, `${String(scale)}x-${scheme}-zoom.png`),
+                clip: { x: box.x + 10, y: box.y + 30, width: 200, height: 90 },
+              });
+          }
+          // Last: taking a picture of one element scrolls the page to it.
           const png = await image.screenshot();
-          if (shotsDir !== '') await page.screenshot({ path: join(shotsDir, `${String(scale)}x-${scheme}.png`) });
           // The hairline is at CSS y=100 and 300 CSS px wide from x=20: look at device pixels around row 200, column 150 CSS.
           lines[scale] = await darkest(png, 300, 194, 208);
         } finally {
