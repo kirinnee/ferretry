@@ -3018,11 +3018,11 @@ and says so.
 
 **Status: served (catalogs phase 2b-2).** A daemon's sequence-1 union is `auth`, `stream`, `pair`,
 `join` and `member`, on the direct carrier and the relay alike (plus `join-options`, below). The publisher half is built: the join
-gate (`catalog-members/join.ts`), the member route table (`catalog-members/shared-routes.ts`, mounted
-as `MemberDispatcher`), member passkeys and unlocks (`catalog-members/passkeys.ts`), and closing a revoked
+gate (`registry-members/join.ts`), the member route table (`registry-members/shared-routes.ts`, mounted
+as `MemberDispatcher`), member passkeys and unlocks (`registry-members/passkeys.ts`), and closing a revoked
 member's live sessions. The browser half is built in phase 2c (`join` and `member` modes of the client session); the end-to-end test is 2d. `join-options` and the optional `passkey` on `join` are built in the app too (`join-options` mode of the client session, `lib/relay-join.ts`).
 
-A catalog **member** is a person a publisher shared catalogs with ([catalogs.md](catalogs.md) § Members),
+A catalog **member** is a person a publisher shared registries with ([registry.md](registry.md) § Members),
 not a paired device. Their browser reaches the publisher through exactly the carriers a device uses —
 direct first, then the discovered rendezvous — and proves itself the same way, by signing this session's
 transcript with a key it made and cannot export. **A publisher that answers only on loopback is reachable
@@ -3052,7 +3052,7 @@ messages and parses both records; both ends use it.
 The daemon's two **catalog** signatures have labels of their own too, so neither can stand in for a member proof, for
 each other, or for anything above: `ferretry-catalog-manifest-v1` signs a catalog manifest and
 `ferretry-catalog-versions-v1` signs the version list of one item in it, each `label ‖ 0x00 ‖ SHA-256(canonical JSON)`.
-`ferretry-catalog-link-v1` signs one catalog link (`docs/catalogs.md` § Links) the same way, so a manifest or version-list
+`ferretry-catalog-link-v1` signs one catalog link (`docs/registry.md` § Links) the same way, so a manifest or version-list
 signature never verifies as a link and the reverse. A link store's requests are signed over length-prefixed transcripts
 under their own labels, `ferretry-link-store-upload-v1`, `ferretry-link-store-delete-v1` and
 `ferretry-link-store-status-v1`, and the sealed envelope binds `ferretry-link-envelope-v1` as its AAD; none of these
@@ -3157,7 +3157,7 @@ The publisher answers with exactly one sealed outcome, then `session-end` and `4
   sealed `join-refused` is final for that attempt.
 
 **`join-options` and the proof a later join carries.** A code that names a person who already has a passkey does
-not add a browser on its own ([catalogs.md](catalogs.md#joining-as-someone-who-is-already-here)). The browser
+not add a browser on its own ([registry.md](registry.md#joining-as-someone-who-is-already-here)). The browser
 first asks, in its own session, what joining with this code needs, spending nothing:
 
 ```
@@ -3245,9 +3245,9 @@ it does not hold. The answer is one sealed, padded outcome (the same `MEMBER_JOI
   | `POST /v1/shared/passkeys/options`, `POST /v1/shared/passkeys` | the key; inside its window with no passkey yet, or unlocked                                                                               |
   | `POST /v1/shared/unlock/options`, `POST /v1/shared/unlock`     | the key (and a registered passkey)                                                                                                        |
   | `GET /v1/shared/me`                                            | unlocked                                                                                                                                  |
-  | `GET /v1/shared/catalogs/:catalogId/manifest`                  | unlocked; `ETag` is the revision, `304` on a match                                                                                        |
-  | `GET /v1/shared/catalogs/:catalogId/items/:itemId/versions`    | unlocked; the signed version list, `ETag` is the revision, `304` on a match (no signing); `404 item_unknown` when withdrawn or not listed |
-  | `GET /v1/shared/catalogs/:catalogId/items/:itemId/:version`    | unlocked; `404 item_unknown` for a retired, withdrawn or not-servable version, with the same fixed body as `/versions`                    |
+  | `GET /v1/shared/registries/:registryId/manifest`               | unlocked; `ETag` is the revision, `304` on a match                                                                                        |
+  | `GET /v1/shared/registries/:registryId/items/:itemId/versions` | unlocked; the signed version list, `ETag` is the revision, `304` on a match (no signing); `404 item_unknown` when withdrawn or not listed |
+  | `GET /v1/shared/registries/:registryId/items/:itemId/:version` | unlocked; `404 item_unknown` for a retired, withdrawn or not-servable version, with the same fixed body as `/versions`                    |
   | `POST /v1/shared/redeem`                                       | unlocked                                                                                                                                  |
   | `DELETE /v1/shared/me/keys/self`                               | unlocked (a browser leaving)                                                                                                              |
 
@@ -3261,7 +3261,7 @@ it does not hold. The answer is one sealed, padded outcome (the same `MEMBER_JOI
   `/versions` with `404 item_unknown`, exactly as a daemon does for an item it does not offer, so the app reads the
   **signed manifest** first: an id in its `withdrawn[]` is withdrawn; an item it lists live whose `/versions` answers
   404 means "this machine offers no version list" (an old daemon, or a race with a withdrawal) and the app shows only the
-  manifest line. See [catalogs.md](catalogs.md).
+  manifest line. See [registry.md](registry.md).
 
   Answers are `Cache-Control: no-store`. The main dispatcher refuses any request that carries a member
   principal with `403` before it looks at a route, and the sweep test (`surface.test.ts`) walks every
@@ -4139,7 +4139,7 @@ rendezvous.
 
 ## 17. The hosted link store
 
-A **link** (`docs/catalogs.md` § Links) is a URL that carries one skill to someone who has no
+A **link** (`docs/registry.md` § Links) is a URL that carries one skill to someone who has no
 connection to the publisher's machine. The skill travels as a **sealed envelope** (`ferretry-link-envelope-v1`, 16 KiB
 padded, `src/lib/link-bundle.ts`); the key `k` that opens it lives only in the URL fragment, so the
 store holds ciphertext it cannot read. This section is the store: the Worker that keeps envelopes and hands one to whoever
@@ -4160,7 +4160,7 @@ reach it at the relay's own origin, which is the host a daemon signs. The store 
 (`workers_dev: false`). **Publishing the relay with the binding is a relay deploy and drops its sessions
 once** (§13 says what, for how long, and in what order to deploy). That deploy has happened: the binding
 merged at `f59c89df`, the relay deploy succeeded and `LINK_STORE` is bound
-([catalogs.md](catalogs.md)). Whether the store answers is a separate operator runtime control, the
+([registry.md](registry.md)). Whether the store answers is a separate operator runtime control, the
 `available` and `serving` switches (see "Operator routes and the kill switches"), so it can still be turned off.
 
 **Deployment is manual only.** The workflow `link-store-hosted.yaml` has `workflow_dispatch` and no
@@ -4201,7 +4201,7 @@ A stored upload answers `200 {"version":1,"sequence":N}`; a delete answers `200 
 
 A reservation is a **lease** that ends at the link's `notAfter` (§13, "Reservations are leases"), so
 a rollback that is itself lost costs quota only until then. Replace, delete, status, peek and fetch
-follow `docs/catalogs.md` § Links and the reducer; the reducer is the oracle the objects are held to.
+follow `docs/registry.md` § Links and the reducer; the reducer is the oracle the objects are held to.
 
 **One-time fetch is atomic.** Inside the bundle object's single handler the token is compared to the
 stored verifier in constant time, the state and the end are checked, and the chunks are read; then
@@ -4396,11 +4396,50 @@ The host owns reconnection. Each attempt owns its cancellation signal and deadli
 that returns a carrier later is closed before a handshake. Old attempts cannot clear a restarted walk's deadline.
 It walks the carriers in order, **direct first, then the relay**, gives each ten seconds to dial, handshake and be
 accepted, and after a failed walk waits 0.5 s, doubling to 30 s, before the next. A link that opens resets the wait.
+A walk that fails says why for each carrier that can tell. A link that is on the relay stays there until it drops (the
+twelve-hour cap at the latest); the next walk tries direct first again.
 
 Each connection is a **new session and a new bus** with the **same hello**: same identity, same epoch. The epoch is the process's, not the
 connection's, so a stream the daemon follows resumes from the last version it holds (`docs/process-bus.md`, "Streams"), a request replayed with
 its first id is answered from the daemon's ledger, and nothing is lost or repeated by the drop itself. A session never resumes: a bad tag, a gap
 or a replayed record ends it (§7), and the answer to every end is a new session.
+
+### Over a relay
+
+The host dials the rendezvous's client route (§5), `/v1/rendezvous/<daemonId>/client`: the same path and the same socket
+code as the direct carrier, so the handshake, the records and the Worker are unchanged. The daemon sees the arrival as
+`relay`. A link session carries bus bytes and builds no request, so a relayed link has no on-host standing to gain: it
+reaches the bus's table for `tails.link` and nothing else.
+
+**Where the rendezvous is.** `--relay <address>` names the owner's own (`https` or `wss`; plaintext only on loopback).
+Without it the host asks the hosted directory (§13) at **every** dial, so a relay its operator moves or switches off is
+followed. Only during the five-minute hold below does a dial ask nobody. No relay address is compiled in. No advertisement
+is said in a sentence and asked again on the backoff above.
+
+**What a discovered address may be.** The directory's fetch follows no redirect, and what it answers is dialled only when
+it is `https` or `wss` to a public host **name**: no plaintext, no IP literal, no `localhost`, `.local` or `.internal`.
+`--relay` is the owner's own word and keeps the wider rule. Declared gap: the name is not resolved before dialling, so a
+public name pointing inside is dialled; TLS still has to prove the name, and the advertisement is Ferretry's own.
+
+**Pairing** walks the same two carriers. The code is sent only on a session whose daemon proved the typed fingerprint, so a
+carrier that fails before that spends nothing; once sent, the answer is final. On the relay it spends §14's relay budget.
+
+**Liveness.** The host sends `fy-ping` every 15 s and drops a relayed socket that delivered nothing since the last one
+(`4408`), so a dead path is found within 30 s.
+
+**What a full bus frame costs.** A record carries at most 49,101 bytes of a frame, so a 1 MiB bus frame is **22 frames**,
+about **1.40 MB** on the wire (1.33 times). That fits one credit window (32), so it does not wait for credit. Against the
+hosted ceilings of §13, per daemon: 512 MiB a minute is about **380** such frames and 20 GiB a day about **15,300**, shared
+with everything the owner's own devices send.
+
+**What a linked host takes from the rendezvous.** One of its **8 session slots** and one of the hosted **16 sockets** for
+that daemon, for as long as it is linked. A host that cannot link arrives at most twice a minute once backed off, against
+30 client arrivals a minute (§9).
+
+**At a limit.** A full rendezvous (`4429`) is asked again on the backoff. At a hosted connection or byte ceiling
+(`4432`, `4433`) the relay ends **every** socket of that daemon, the owner's devices included (§13); the host then leaves
+the relay alone for five minutes, as it does when the relay is switched off (`4431`), and keeps trying direct. Its bus
+resumes on the next link as after any drop.
 
 ### Request ids across the link
 
@@ -4446,9 +4485,12 @@ more legible than a request session's; nothing about a frame's content, kind or 
 
 - **Built** — the `link` record and its proofs, the daemon's session mode (`link-opened`, lease, renewal, revocation, buffer bound), a Bun
   session client over the kernel's own wire, the host's side of opening a link, the host's reconnecting link and the direct carrier, the byte link and the forwarder.
-- **GAP — no relay dial.** The walk takes any carrier a caller supplies and tries them in order, and the direct carrier exists; a relay carrier
-  for a host (claim-less client side of §5) is not written, so today a link reaches the daemon only where the direct address does.
+- **Built — the relay dial.** A host that cannot reach the daemon's address pairs and links through the rendezvous the daemon
+  is on: the hosted one, found through the directory, or the owner's own, named with `--relay`. Proven against the real
+  rendezvous code in process; **never run against a deployed relay**.
 - **Built — who a host is.** Gate provides the `link` mode: a host is paired with a `--host` pairing code, holds `tails.link` only, is named
   `linked-host` in the audit, and a revoke ends its open links at once (docs/pairing.md "Pairing a host"). Its key is a `0600` file in a `0700`
   folder (a declared gap against a phone's non-extractable key).
+- **Built — consent on the linked machine** (docs/pairing.md "What the linked machine allows"): the folders and logins a
+  daemon may ask for with `tails.offer`. Starting a ferret there is not built.
 - **Built — the dispatch is mounted.** The kernel serves each accepted link with its own host-side bus (`host/link/lib/link-bus.ts`, docs/process-bus.md "A Tail host on another machine"), admitted by Gate through the kernel-bound `HostLinkPort`, and `fyd tails link <code>` runs the Tail host on the far machine. A link of a host Gate does not hold is refused like an unknown holder.

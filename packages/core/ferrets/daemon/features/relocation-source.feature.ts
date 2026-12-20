@@ -1,3 +1,4 @@
+import { harnessFrom } from '../lib/harnesses.ts';
 import type { FencedPath, FerretId, RootEntry, RootHandle } from '@ferretry/kernel/contract';
 import { posix } from 'node:path';
 import type { StatePort } from '@ferretry/kernel/contract';
@@ -7,7 +8,6 @@ import { RelocationStubsFile } from '../../contract/state/relocation-stubs.state
 import { resolveAgentAddress } from '../../contract/agent-address.ts';
 import {
   FERRET_READABLE_FOLDERS,
-  Harnesses,
   JobKeeper,
   type FerretsApi,
   type FerretSummary,
@@ -285,8 +285,8 @@ function register(f: FerretsContext): FeatureContribution | undefined {
       },
       conversation: async () => {
         const record = registry.get(ferret);
-        const found = record === undefined ? 'unavailable' : hooks.provider(Harnesses, record.harness);
-        if (found === 'unavailable' || found.packConversation === undefined)
+        const found = record === undefined ? undefined : harnessFrom(hooks, record.harness);
+        if (found === undefined || found.packConversation === undefined)
           return {
             ok: false,
             error: { reason: 'this ferret’s harness cannot pack its conversation to move it to another machine yet' },

@@ -7,7 +7,7 @@ import { bootRealDaemon, type RealDaemon } from './support/real-daemon.ts';
  * A device paired BEFORE a capability existed must still be a paired device after the capability ships.
  *
  * The P0 this pins: `voice` joined the capability list and every `devices.json` written without it failed its schema, so
- * Access refused to start, Catalogs (which needs Access) refused too, and the browser was told the machine no longer
+ * Access refused to start, Registry (which needs Access) refused too, and the browser was told the machine no longer
  * accepted it. Here the real `fyd` boots on a temp FY_HOME seeded with that exact file shape (every capability but
  * `voice`) under a synthetic identity, and the real `fy` reads the devices back. Fake ids and keys only.
  */
@@ -93,8 +93,8 @@ describe('a devices.json written before the newest capability', () => {
     });
   });
 
-  it('should leave Catalogs, which needs Access, running', async () => {
-    const ran = await daemon.fy('owner', ['catalog', 'ls']);
+  it('should leave Registry, which needs Access, running', async () => {
+    const ran = await daemon.fy('owner', ['registry', 'ls']);
     expect(ran.code, ran.err).toBe(0);
   });
 });

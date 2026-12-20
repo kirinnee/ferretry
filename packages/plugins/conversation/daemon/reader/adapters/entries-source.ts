@@ -79,6 +79,14 @@ const toolInput = (entry: TranscriptEntry): JsonValue => {
   }
 };
 
+/**
+ * Whose records name the tool call an entry belongs to by an explicit id (`tools.calls` / `tools.results`): Ferretry's own harnesses
+ * (their ACP ids) and Kiro (its own `toolCallId`, written on both the call and its result). This is only about pairing a result
+ * with its call: an MCP App marker still needs a Ferretry harness (`isFerretryHarness`, app-marker.ts), and no other harness
+ * reaches either.
+ */
+const namesCalls = (harness: string): boolean => isFerretryHarness(harness) || harness === 'kiro';
+
 /** The entry as one event, carrying the byte coordinate of its record in the reader's own stream. */
 const eventOf = (
   harness: TranscriptHarness,
@@ -95,10 +103,10 @@ const eventOf = (
     byteLength,
     blockIndex: 0,
   } as const;
-  // A Ferretry harness names each tool call by its ACP id (`tools.calls`), and an MCP App pairs with its call by that id, so its
+  // A Ferretry harness (or Kiro) names each tool call by its id (`tools.calls`), and an MCP App pairs with its call by that id, so its
   // call is a call event (the log says which call it is) rather than one more result.
   const call = entry.tools?.calls?.[0];
-  if (entry.role === 'tool' && call !== undefined && isFerretryHarness(harness))
+  if (entry.role === 'tool' && call !== undefined && namesCalls(harness))
     return {
       ...base,
       kind: 'tool-call',
@@ -112,7 +120,7 @@ const eventOf = (
       ...base,
       kind: 'tool-result',
       result: {
-        callId: answers !== undefined && isFerretryHarness(harness) ? answers : entry.id,
+        callId: answers !== undefined && namesCalls(harness) ? answers : entry.id,
         content: entry.data ?? entry.text ?? null,
         isError: false,
         text: entry.text ?? '',

@@ -779,7 +779,7 @@ const undepend = (
 // ---------------------------------------------------------------------------------------------------
 
 /** What another task already caches of the same PR (the freshest look), under this link's own spelling. */
-const cachedElsewhere = (url: string, index: BoardIndex): PrLink | null => {
+export const cachedElsewhere = (url: string, index: BoardIndex): PrLink | null => {
   const parts = prUrlParts(url);
   if (parts === null) return null;
   let freshest: PrLink | null = null;

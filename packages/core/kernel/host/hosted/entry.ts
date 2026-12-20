@@ -3,7 +3,9 @@ import { PLUGIN_CHILD_FLAG, runPluginChild } from '../plugin-child.ts';
 import { stdioLink } from '../../bus/index.ts';
 import type { GeneratedHosted } from '../generated-registry.ts';
 import { runHostedChild } from './lib/child.ts';
+import { runRealTailsConsent } from '../link/adapters/tails-consent-real.ts';
 import { runRealTailsLink } from '../link/adapters/tails-link-real.ts';
+import { CONSENT_WORDS } from '../link/lib/tails-consent.ts';
 import { hostedKindForWord } from './lib/kinds.ts';
 import { HOSTED_ENVIRONMENT } from './lib/launch.ts';
 import { programEnvironment, programFor } from './lib/program.ts';
@@ -34,6 +36,9 @@ async function runHostedWord(word: string | undefined): Promise<number> {
 /** `fyd tails link …`: the Tail host run on its own machine, linked to a daemon elsewhere (not one the daemon launched). */
 const isLinkWord = (argv: readonly string[]): boolean => argv[2] === 'tails' && argv[3] === 'link';
 
+/** `fyd tails allow | deny | allowed`: what the owner of a linked machine types there to say what a daemon may do. */
+const isConsentWord = (argv: readonly string[]): boolean => argv[2] === 'tails' && CONSENT_WORDS.has(argv[3] ?? '');
+
 /**
  * Is this command line a program the daemon runs rather than a daemon: a plugin's child (`--plugin-child`) or a hosted
  * process (`tails`, `work`)? `argv` is the whole command line. Any other word means `fyd` goes on to be a daemon.
@@ -48,6 +53,10 @@ export async function runChildWord(argv: readonly string[]): Promise<number> {
     // A literal path, as above: this host runs the program on its own, so it needs the generated registry too.
     const registry = (await import('../../src/generated/hosted.ts')) as unknown as GeneratedHosted;
     return await runRealTailsLink(argv.slice(4), registry);
+  }
+  if (isConsentWord(argv)) {
+    const registry = (await import('../../src/generated/hosted.ts')) as unknown as GeneratedHosted;
+    return await runRealTailsConsent(argv.slice(3), registry);
   }
   if (argv[2] === PLUGIN_CHILD_FLAG) return await runPluginChild(argv.slice(3));
   return await runHostedWord(argv[2]);
