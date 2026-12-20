@@ -100,16 +100,20 @@ export const buildWords = (build: Flake): readonly [string, string] => {
 
 /** What an Allow changes, whole: both versions and both programs, each with its full revision and hash. */
 export const updateLines = (tool: string, { from, to }: ToolApproval): readonly string[] => {
-  const [oldAt, oldHash] = buildWords(from);
-  const [newAt, newHash] = buildWords(to);
+  // The word stands outside the code, so selecting the code takes the value alone.
+  const program = (build: ToolBuild): readonly string[] =>
+    buildWords(build).map(words => {
+      const [kind, ...value] = words.split(' ');
+      return `- ${kind} \`${value.join(' ')}\``;
+    });
   return [
     `**${tool}: ${from.version ?? 'the version it runs now'} → ${to.version ?? 'a newer version'}**`,
     '',
-    `Now: \`${oldAt}\``,
-    `\`${oldHash}\``,
+    'Now:',
+    ...program(from),
     '',
-    `New: \`${newAt}\``,
-    `\`${newHash}\``,
+    'New:',
+    ...program(to),
     '',
     'Only the program changes: its skill, secrets and sign-in stay, and the new program is handed the same secrets. The version before keeps running until the new one has built, and undo goes back to it.',
   ];

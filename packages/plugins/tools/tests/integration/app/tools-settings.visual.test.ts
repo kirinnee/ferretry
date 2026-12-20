@@ -180,7 +180,7 @@ describe('Settings › Project tools', () => {
           await view('not-sent');
 
           await page.goto(`${address}&view=ask`);
-          await page.waitForSelector('[data-tools-ask] >> text=hash sha256-TmV3');
+          await page.waitForSelector('[data-tools-ask] >> text=sha256-TmV3');
           expect(await sideways(page), 'the whole revision and hashes wrap').toBeLessThanOrEqual(0);
           await view('ask');
         } finally {

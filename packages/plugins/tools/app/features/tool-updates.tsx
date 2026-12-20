@@ -69,12 +69,12 @@ export function ToolUpdates({
 
   /** One program, whole: its revision and hash wrap on a phone and copy with one press. */
   const program = (which: 'Now' | 'New', tool: string, from: ToolBuild): ReactNode => (
-    <span className="flex min-w-0 flex-col gap-1" data-tool-program={which}>
+    <span className="flex min-w-0 flex-col" data-tool-program={which}>
       {buildWords(from).map(words => {
         const [kind, ...rest] = words.split(' ');
         const value = rest.join(' ');
         return (
-          <span key={kind} className="flex min-w-0 items-start gap-2">
+          <span key={kind} className="flex min-w-0 items-center gap-2">
             <span className="min-w-0 flex-1 break-all">
               <span className="text-fg">
                 {which} {kind}
