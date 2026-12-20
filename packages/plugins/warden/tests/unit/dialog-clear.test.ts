@@ -665,7 +665,7 @@ describe('the dialog watch with a clearer', () => {
     const raised: DialogNotice[] = [];
     let memory: Record<string, readonly string[]> = {};
     const watch = new WardenDialogWatch({
-      dialogs: async () => [watched(screen)],
+      dialogs: async () => ({ dialogs: [watched(screen)], unreadable: [] }),
       memory: {
         read: async () => memory,
         write: async next => {
@@ -704,7 +704,7 @@ describe('the dialog watch with a clearer', () => {
       clear(dialogs: readonly WatchedDialog[]): Promise<{ readonly toTell: readonly WatchedDialog[] }>;
     }) =>
       new WardenDialogWatch({
-        dialogs: async () => [watched(screen)],
+        dialogs: async () => ({ dialogs: [watched(screen)], unreadable: [] }),
         memory: { read: async () => ({}), write: async () => undefined },
         notices: { raise: async () => 'created', clear: async () => undefined },
         clear: clearer,

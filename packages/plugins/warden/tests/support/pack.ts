@@ -37,7 +37,8 @@ export function runtime(
     wrapper: `${name}-wrapper`,
     harness,
     credential: { id: `${name}-login`, store: 'ferretry' },
-    modelSet: { source: 'harness-default' },
+    // Every fixture login lists the one model the fixture ferrets run on (a move keeps the model, on positive evidence).
+    modelSet: { source: 'model-set', models: [{ id: 'exact-model', available: true }] },
     ...(catalogId === undefined
       ? {}
       : { models: { catalog: { id: catalogId, customIds: customIds ?? false }, choices: choices ?? [] } }),

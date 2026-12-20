@@ -10,6 +10,8 @@ export {
   type AdmissionInput,
   AdmissionPort,
   type AdmissionTable,
+  type HostLinkAdmitter,
+  HostLinkPort,
   type SessionPrincipal,
 } from '@ferretry/kernel/contract';
 export * from './audit.ts';

@@ -29,6 +29,7 @@ export function planLines(report: WorkPlanReport): readonly string[] {
     ...report.kept.map(id => `${ref(id)} stays stalled: spend unknown`),
   ];
   return [
+    `dispatch: ${report.dispatchMode}${report.dispatchMode === 'off' ? ' (set work.dispatch: on in board.yaml to start, stop and order ferrets; this is what the scheduler would do)' : ''}`,
     ...(plan === null
       ? [`no plan: ${report.problem ?? 'the board could not be read'}`]
       : report.problem === undefined

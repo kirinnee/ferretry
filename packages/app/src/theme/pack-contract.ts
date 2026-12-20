@@ -272,6 +272,7 @@ const STYLE_ONLY_TOKENS = [
   'tab-underline',
   'tab-underline-width',
   'target-floor',
+  'target-min',
   'text-2xs',
   'text-base',
   'text-display',

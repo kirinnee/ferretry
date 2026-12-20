@@ -39,6 +39,31 @@ describe('what a push is about to change, read from the first thing git sends', 
     });
   });
 
+  test('while the default is unknown, only commands that CREATE a ref pass; an update or a delete is refused as existing', () => {
+    const create = command('refs/heads/new');
+    expect(scanPushCommands(bytes(create, command('refs/tags/v1', false), FLUSH), new Set(), true)).toEqual({
+      kind: 'clear',
+      bytes: (create + command('refs/tags/v1', false) + FLUSH).length,
+    });
+    for (const line of [command('refs/heads/old', true, NEW, NEW), command('refs/heads/old', false, NEW, OLD)])
+      expect(scanPushCommands(bytes(create, line, FLUSH), new Set(), true)).toEqual({
+        kind: 'refused',
+        ref: 'refs/heads/old',
+        existing: true,
+      });
+    // Without the rule an update is an ordinary command; shallow lines name no ref either way.
+    expect(scanPushCommands(bytes(command('refs/heads/old', true, NEW, NEW), FLUSH), new Set()).kind).toBe('clear');
+    expect(scanPushCommands(bytes(pkt(`shallow ${NEW}`), create, FLUSH), new Set(), true).kind).toBe('clear');
+  });
+
+  test('a protected ref wins over the create-only rule, and an unreadable list is still a refusal', () => {
+    expect(scanPushCommands(bytes(command('refs/heads/main'), FLUSH), PROTECT, true)).toEqual({
+      kind: 'refused',
+      ref: 'refs/heads/main',
+    });
+    expect(scanPushCommands(bytes('zzzz'), new Set(), true)).toEqual({ kind: 'refused' });
+  });
+
   test('only the exact ref is protected: a branch that merely contains the name, a tag and another case are not', () => {
     for (const ref of ['refs/heads/main2', 'refs/heads/feature/main', 'refs/tags/main', 'refs/heads/Main'])
       expect(scanPushCommands(bytes(command(ref), FLUSH), PROTECT).kind).toBe('clear');
@@ -100,3 +125,18 @@ describe('what a push is about to change, read from the first thing git sends', 
     expect(scanPushCommands(bytes('ffff', 'a'.repeat(100)), PROTECT)).toEqual({ kind: 'more' });
   });
 });
+
+test.each([40, 64])(
+  'create-only: a command with both ids zero (%i digits) is a delete to git, so it is refused',
+  digits => {
+    const zero = '0'.repeat(digits);
+    const scan = scanPushCommands(bytes(`${command('refs/heads/main', true, zero, zero)}0000`), new Set(), true);
+    expect(scan).toEqual({ kind: 'refused', ref: 'refs/heads/main', existing: true });
+    const created = scanPushCommands(
+      bytes(`${command('refs/heads/new', true, zero, 'a'.repeat(digits))}0000`),
+      new Set(),
+      true,
+    );
+    expect(created.kind).toBe('clear');
+  },
+);
