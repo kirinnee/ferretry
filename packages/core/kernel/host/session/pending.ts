@@ -16,6 +16,8 @@ export interface PendingRecord {
   readonly payload: boolean;
   readonly part?: true;
   readonly permit?: () => boolean;
+  /** When the permit says no: drop THIS record, run this, and carry on (a denial that belongs to one thing the stream shows). */
+  readonly onDenied?: () => void;
   readonly lazy?: AnswerCursor;
 }
 
