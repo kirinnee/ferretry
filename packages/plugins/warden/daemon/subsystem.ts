@@ -357,6 +357,12 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
     },
     // Spend cap first: a login past its budget starts nothing new, said before anything is started.
     spendHeld: async login => spendHeldReason(await facts.facts(), login),
+    cutCommand: async id => {
+      const pending = await conversation.pendingToolUse?.(id as FerretId);
+      const command = pending?.tool === 'Bash' ? pending.input.command : undefined;
+      if (typeof command !== 'string' || command.trim() === '') return undefined;
+      return { command: await maskedRedactor(kernel.redaction).batch(async scrub => await scrub.text(command)) };
+    },
     ownerHold: async id => {
       if (host.accounts?.()?.ownerHold?.(id) !== false)
         return 'a person holds it, or the owner-hold check is unavailable';

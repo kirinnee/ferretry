@@ -2,6 +2,8 @@ import { describe, expect, test } from 'bun:test';
 import type { CauseActor, FerretCausesRead } from '@ferretry/core-ferrets/contract';
 import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
 import { fakeConversation } from '@ferretry/plugin-conversation/contract/testing';
+import type { TranscriptEvent } from '@ferretry/plugin-conversation/contract';
+import type { KernelPorts } from '@ferretry/kernel/contract';
 import type { RuntimesApi } from '@ferretry/plugin-runtimes/contract';
 import { instantFromEpochMs } from '@ferretry/std';
 import { createWardenSubsystem } from '../../daemon/subsystem.ts';
@@ -13,7 +15,14 @@ const NOW = Date.parse('2026-11-07T12:00:00.000Z');
 const at = instantFromEpochMs(NOW - 60_000);
 const launch = { act: 'start' as const, bootId: 'boot-1', at, actor: { kind: 'owner' as const } };
 
-function world(options: { held?: boolean; budget?: 'over' | 'unreadable'; evidence?: FerretCausesRead } = {}) {
+function world(
+  options: {
+    held?: boolean;
+    budget?: 'over' | 'unreadable';
+    evidence?: FerretCausesRead;
+    redact?: (text: string) => string;
+  } = {},
+) {
   const fake = fakeKernel({ config: wardenConfig(), start: new Date(NOW).toISOString() });
   const ferrets = new FakeFerrets();
   ferrets.setBootId('boot-2');
@@ -28,9 +37,19 @@ function world(options: { held?: boolean; budget?: 'over' | 'unreadable'; eviden
   ferrets.setCauses(ferretId('dead'), options.evidence ?? { kind: 'read', causes: [launch] });
   const conversation = fakeConversation();
   const { store, asks } = wardenAsks();
+  const kernel =
+    options.redact === undefined
+      ? fake.kernel
+      : ({
+          ...fake.kernel,
+          redaction: {
+            read: async (work: (scope: { text(value: string): string }) => unknown) =>
+              await work({ text: options.redact }),
+          },
+        } as unknown as KernelPorts);
   const mount = () =>
     createWardenSubsystem({
-      kernel: fake.kernel,
+      kernel,
       ferrets,
       conversation,
       asks,
@@ -120,4 +139,70 @@ describe('reboot revival through the Warden subsystem', () => {
       const open = await w.asks.find({ in: 'ferret:dead', state: ['open'] });
       expect(open.rows.some(row => row.type === (kind === 'question' ? 'yesno' : 'permission'))).toBe(true);
     });
+});
+
+const call = (id: string, command: string, tool = 'Bash'): TranscriptEvent => ({
+  kind: 'tool-call',
+  role: 'assistant',
+  messageId: `message-${id}`,
+  call: { id, name: tool, input: { command } },
+});
+const result = (callId: string): TranscriptEvent => ({
+  kind: 'tool-result',
+  role: 'tool',
+  result: { callId, content: 'done', isError: false },
+});
+const prior = [call('prior', 'read', 'Read'), result('prior')];
+
+describe('the command cut off by a reboot, through the real pending-call reader', () => {
+  test('should tell only the revived ferret the masked command, with an instruction to check its effects', async () => {
+    const w = world({ redact: text => text.replaceAll('canary-value', '[masked]') });
+    w.conversation.setEvents(ferretId('dead'), [...prior, call('build', 'build --token canary-value')]);
+    await w.mount().run(false);
+    const message = w.ferrets.resumes[0]?.message;
+    expect(message).toContain('it was cut off: build --token [masked]');
+    expect(message).toContain('check what it already changed');
+    expect(message).not.toContain('canary-value');
+    expect(JSON.stringify([w.logged, w.published, await w.asks.find({ state: ['open'] })])).not.toContain(
+      'canary-value',
+    );
+    expect((await w.conversation.sends(ferretId('dead'))).sends).toEqual([]);
+  });
+
+  for (const events of [
+    [...prior, call('done', 'build'), result('done')],
+    [...prior, call('read', 'read', 'Read')],
+    [...prior, call('blank', '  ')],
+  ])
+    test('should say nothing when no open shell command is proved: ' + JSON.stringify(events.at(-1)), async () => {
+      const w = world();
+      w.conversation.setEvents(ferretId('dead'), events);
+      await w.mount().run(false);
+      expect(w.ferrets.resumes).toHaveLength(1);
+      expect(w.ferrets.resumes[0]?.message).not.toContain('cut off');
+    });
+
+  test('should omit a command whose mask fails and still revive safely', async () => {
+    const w = world({
+      redact: text => {
+        if (text.includes('canary-value')) throw new Error('redactor failed');
+        return text;
+      },
+    });
+    w.conversation.setEvents(ferretId('dead'), [...prior, call('build', 'build canary-value')]);
+    await w.mount().run(false);
+    expect(w.ferrets.resumes).toHaveLength(1);
+    expect(w.ferrets.resumes[0]?.message).not.toContain('canary-value');
+    expect(w.ferrets.resumes[0]?.message).not.toContain('cut off');
+  });
+
+  test('should recheck the stop after reading the interrupted command', async () => {
+    const w = world();
+    w.conversation.pendingToolUse = async () => {
+      w.ferrets.setCauses(ferretId('dead'), { kind: 'read', causes: [{ ...launch, act: 'stop' }] });
+      return { toolUseId: 'build', tool: 'Bash', input: { command: 'build' } };
+    };
+    await w.mount().run(false);
+    expect(w.ferrets.resumes).toEqual([]);
+  });
 });

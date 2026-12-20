@@ -34,6 +34,7 @@
 
 import type { LaunchOrigin } from '@ferretry/core-ferrets/contract';
 import type { WardenAction, WardenConfig } from './protocol.ts';
+import type { CutCommand } from './cut-command.ts';
 import { judgeCauses, mayBeReboot, type CauseJudgement, type RebootRead } from './reboot.ts';
 import { WARDEN_SWEEP_ORIGIN } from './remedy.ts';
 import { withRevive } from './revive-backoff.ts';
@@ -123,6 +124,8 @@ export interface WardenRevivePorts {
   spendHeld?(login: string): Promise<string | undefined>;
   /** A person, question or proposal holding this ferret. Unreadable holds; checked before proposing and again before resume. */
   ownerHold?(sessionId: string): Promise<string | undefined>;
+  /** The masked, still-open shell call from this ferret's own transcript. A failed or ambiguous read says nothing. */
+  cutCommand?(sessionId: string): Promise<CutCommand | undefined>;
   /**
    * A ferret's third death in a row on `from`: move it to another login, through the mover's own guard (its lock, the
    * owner-hold read, the hourly cap, the allowed logins). The move is PROPOSED to the owner and made on their Yes, so
@@ -651,6 +654,8 @@ export class WardenReviveService {
     }
     // Only an auto ferret is told what to carry on with: an interactive one gets the notice alone.
     const task = planned.mode === 'auto' ? await this.ports.focusCard?.(planned.id).catch(() => undefined) : undefined;
+    const cut =
+      planned.cause.kind === 'reboot' ? await this.ports.cutCommand?.(planned.id).catch(() => undefined) : undefined;
     const changed = await this.changedSincePlan(planned);
     if (changed !== undefined) {
       const why: ReviveRefusal = `refused:${changed}`;
@@ -668,7 +673,7 @@ export class WardenReviveService {
     }
     const outcome = await this.ports.resume(
       planned.id,
-      reviveMessage(planned.cause, planned.diedAt, planned.mode, task),
+      reviveMessage(planned.cause, planned.diedAt, planned.mode, task, cut),
       // Nobody asked for this revive: the Warden did, unattended, so it is an agent's launch.
       WARDEN_SWEEP_ORIGIN,
     );
