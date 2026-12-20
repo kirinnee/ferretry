@@ -28,7 +28,15 @@ describe('the port other plugins see of the registry', () => {
     registry.admit(a, () => undefined);
     const [view] = remotesApi(registry, channels).linked();
     expect(view).toBeDefined();
-    expect(Object.keys(view ?? {}).sort()).toEqual(['capabilities', 'endBadChannel', 'id', 'lane', 'linkedAt', 'name']);
+    expect(Object.keys(view ?? {}).sort()).toEqual([
+      'capabilities',
+      'endBadChannel',
+      'id',
+      'lane',
+      'linkToken',
+      'linkedAt',
+      'name',
+    ]);
     expect(view?.lane('phones')).toBe(a.lane('phones'));
     // The capabilities are a copy: a reader cannot widen what the worker offered.
     expect(view?.capabilities).toEqual(['android']);

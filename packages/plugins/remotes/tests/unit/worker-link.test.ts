@@ -46,6 +46,7 @@ describe('one link', () => {
     expect(JSON.parse(h.sent[0] ?? '')).toEqual({
       t: 'hello',
       protocol: REMOTES_PROTOCOL,
+      proxyGuard: 2,
       name: 'build box',
       capabilities: ['browser', 'proxy'],
     });

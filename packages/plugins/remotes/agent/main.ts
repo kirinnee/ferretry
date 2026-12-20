@@ -144,7 +144,6 @@ async function runCommand(args: readonly string[], env: Env): Promise<number> {
   const android = createAndroidDriver(androidSystem(env));
   const apple = createAppleDriver(appleSystem());
   // The machine's proxy switch the daemon pushes over the link (browser profiles only); held in memory, never written.
-  const proxy = new ProxySwitch();
   const stop = new AbortController();
   for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, () => stop.abort());
   const ended = await stayConnected({
@@ -175,7 +174,7 @@ async function runCommand(args: readonly string[], env: Env): Promise<number> {
           },
           say: line => console.log(line),
         }),
-      serve: pipe =>
+      serve: (pipe, proxyGuard) =>
         serveBrowserChannels(
           {
             command: () => browserProgram(env),
@@ -185,7 +184,7 @@ async function runCommand(args: readonly string[], env: Env): Promise<number> {
               return () => clearTimeout(handle);
             },
             say: line => console.log(line),
-            proxy,
+            proxy: new ProxySwitch(proxyGuard === 2),
           },
           pipe,
         ),

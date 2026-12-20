@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { FrameLink, HostFrameSchema, type HostFrame, type WorkerFrame } from '../../contract/index.ts';
 import { machine } from '../support/session-machine.ts';
 
-const LAUNCH = '{"v":1,"identity":"work"}';
+const LAUNCH = '{"proxy":"direct","v":1,"identity":"work"}';
 
 /** A far end that speaks the channel frames by hand: what the daemon sent it, and a way to answer. */
 async function scripted(m: Awaited<ReturnType<typeof machine>>) {

@@ -67,7 +67,7 @@ export interface DialConfig extends TransportConfig {
   /** The daemon welcomed this worker: a line for the log, and the notes it sent (what it changed about the hello). */
   readonly onLinked?: (daemonName: string, notes: readonly string[]) => void;
   /** Serves what the daemon sends on the link's `processes` lane (channels). Returns what to call when the link ends. */
-  readonly serve?: (lane: ByteLink) => () => void;
+  readonly serve?: (lane: ByteLink, proxyGuard?: 2) => () => void;
 }
 
 /**
@@ -103,7 +103,7 @@ export function linkDialer(config: DialConfig): () => Promise<RunningLink> {
       now: config.now,
       after: config.timer,
       ...(wire === undefined ? {} : { onBinary: wire.feed }),
-      onWelcome: notes => {
+      onWelcome: (notes, proxyGuard) => {
         if (lanes !== undefined) {
           const processes = lanes.lane('processes');
           // A lane that ends while the link is up ended on a fault (a frame nobody can read, an outbox the daemon will not
@@ -112,7 +112,7 @@ export function linkDialer(config: DialConfig): () => Promise<RunningLink> {
           processes.onClose(() => {
             if (!over) link.leave();
           });
-          stop = config.serve?.(processes) ?? stop;
+          stop = config.serve?.(processes, proxyGuard) ?? stop;
         }
         config.onLinked?.(identity.daemonName, notes);
       },

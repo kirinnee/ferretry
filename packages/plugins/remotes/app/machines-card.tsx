@@ -75,6 +75,11 @@ function MachineRow({
       )}
     >
       <div className="px-panel pb-3">
+        {machine.needsProxyUpdate === true ? (
+          <p className="text-meta text-warn">
+            Update this worker before starting a browser that inherits the machine proxy.
+          </p>
+        ) : null}
         {machine.online ? (
           <ul className="m-0 flex list-none flex-wrap gap-1 p-0" aria-label={`${machine.name} can run`}>
             {machine.capabilities.map(name => (

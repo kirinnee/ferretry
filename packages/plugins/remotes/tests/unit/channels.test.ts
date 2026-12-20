@@ -4,7 +4,7 @@ import { OPEN_DEADLINE_MS } from '../../daemon/lib/channels.ts';
 import { WorkerRegistry } from '../../daemon/lib/registry.ts';
 import { hubOver, linkedWorker, manualClock } from '../support/far-end.ts';
 
-const LAUNCH = '{"v":1}';
+const LAUNCH = '{"v":1,"proxy":"direct"}';
 const read = async (stream: ReadableStream<Uint8Array>): Promise<string> => await new Response(stream).text();
 
 function rig(name = 'mac-mini', capabilities?: Parameters<typeof linkedWorker>[3]) {
@@ -231,7 +231,7 @@ describe('channels to a worker machine', () => {
 
   describe('a worker that says it is another worker', () => {
     const X = 'fy_device_id_AAAAAAAAAAAAAAAAAAAAAA';
-    const LAUNCH_X = '{"v":1,"identity":"x"}';
+    const LAUNCH_X = '{"v":1,"identity":"x","proxy":"direct"}';
 
     test('is not reached by the id of one that is offline: state stays offline and nothing is sent', async () => {
       const registry = new WorkerRegistry();

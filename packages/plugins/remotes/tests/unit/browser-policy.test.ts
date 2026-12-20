@@ -18,8 +18,8 @@ const ON = {
 const flush = async () => {
   for (let n = 0; n < 15; n += 1) await Promise.resolve();
 };
-function rig() {
-  const proxy = new ProxySwitch();
+function rig(daemonGuard = true) {
+  const proxy = new ProxySwitch(daemonGuard);
   const [near, far] = pipePair();
   const children: { written: string[]; signals: string[] }[] = [];
   serveBrowserChannels(
@@ -121,4 +121,19 @@ test('a newly served link cannot inherit the previous link’s explicit off stat
   );
   expect(await proxy.prepare(LAUNCH)).toHaveProperty('refused');
   near.close();
+});
+
+test('a current worker refuses inherited launches from a daemon without the v2 guard, including a v2-shaped stale policy', async () => {
+  const w = rig(false);
+  w.open(1, 'proxy', JSON.stringify(ON));
+  w.open(2, 'browser', LAUNCH);
+  w.open(3, 'browser', '{"v":1,"identity":"own","proxy":{"url":"http://own.example","bypass":[]}}');
+  w.open(4, 'browser', '{"v":1,"identity":"direct","proxy":"direct"}');
+  await flush();
+  expect(w.heard.filter(frame => frame.t === 'refused')).toEqual([
+    { t: 'refused', ch: 1, sentence: expect.stringContaining('Update this daemon') },
+    { t: 'refused', ch: 2, sentence: expect.stringContaining('Update this daemon') },
+  ]);
+  expect(w.children).toHaveLength(2);
+  w.host.close();
 });

@@ -26,6 +26,9 @@ const SEEN_MAX = 256;
 interface Pending {
   readonly done: (answer: RemoteOpen) => void;
   readonly cancel: () => void;
+  readonly epoch: number;
+  readonly proxy: boolean;
+  readonly inherited: boolean;
 }
 interface Live {
   readonly output: ReadableStreamDefaultController<Uint8Array>;
@@ -42,6 +45,9 @@ class LinkChannels {
   readonly #live = new Map<number, Live>();
   #next = 1;
   #over = false;
+  #epoch = 0;
+  #policyReady: number | undefined;
+  readonly #policies = new Map<number, { ended: Promise<void>; done: () => void }>();
 
   constructor(
     readonly worker: LiveWorker,
@@ -53,6 +59,9 @@ class LinkChannels {
     this.#frames.onFrame(frame => this.#hear(frame));
     this.#frames.onEnd(why => {
       this.#over = true;
+      this.#policyReady = undefined;
+      for (const policy of this.#policies.values()) policy.done();
+      this.#policies.clear();
       onOver();
       const gone = `The link to "${worker.name}" ended: ${why}`;
       for (const [ch, entry] of [...this.#pending]) {
@@ -68,6 +77,21 @@ class LinkChannels {
 
   get count(): number {
     return this.#pending.size + this.#live.size;
+  }
+
+  async retireProxy(): Promise<void> {
+    this.#epoch += 1;
+    this.#policyReady = undefined;
+    const policies = [...this.#policies];
+    for (const [ch] of policies) this.#frames.send({ t: 'close', ch });
+    const cancel = this.clock.after(milliseconds(OPEN_DEADLINE_MS), () =>
+      this.worker.end({ code: 4400, reason: 'The worker did not acknowledge retirement of its proxy policy.' }),
+    );
+    try {
+      await Promise.all(policies.map(([, policy]) => policy.ended));
+    } finally {
+      cancel();
+    }
   }
 
   async open(
@@ -86,8 +110,31 @@ class LinkChannels {
       return { ok: false, sentence: `The machine "${name}" is already running as many ${kind}s as it may.` };
     if (launch.length > LAUNCH_MAX_CHARS)
       return { ok: false, sentence: `The ${kind} launch for "${name}" is larger than the link allows.` };
+    const epoch = this.#epoch;
+    const inherited = kind === 'browser' && inheritsProxy(launch);
+    if (kind === 'proxy' && this.worker.proxyGuard !== 2)
+      return { ok: false, sentence: `Update this worker ("${name}") before sharing the machine proxy sign-in.` };
+    const ready = () =>
+      !this.#over &&
+      (!inherited || (this.worker.proxyGuard === 2 && this.#policyReady !== undefined && this.#epoch === epoch));
+    if (inherited && this.worker.proxyGuard !== 2)
+      return {
+        ok: false,
+        sentence: `Update this worker ("${name}") before starting an inherited browser. Its own proxy or explicit direct choice can still be used.`,
+      };
+    if (!ready())
+      return {
+        ok: false,
+        sentence: `This link has not delivered and acknowledged its current machine proxy policy. Retry after the worker receives it.`,
+      };
     try {
       if (before !== undefined) await before(this.worker.id);
+      if (!ready() || (kind === 'proxy' && epoch !== this.#epoch))
+        return {
+          ok: false,
+          sentence:
+            'The machine proxy policy changed while this launch was waiting. Retry after its current acknowledgment.',
+        };
       if (current !== undefined && !current())
         return {
           ok: false,
@@ -100,13 +147,22 @@ class LinkChannels {
       };
     }
     const ch = this.#next++;
+    if (kind === 'proxy') {
+      let done!: () => void;
+      const ended = new Promise<void>(resolve => {
+        done = resolve;
+      });
+      this.#policies.set(ch, { ended, done });
+    }
     return await new Promise<RemoteOpen>(resolve => {
       const cancel = this.clock.after(milliseconds(OPEN_DEADLINE_MS), () => {
         this.#pending.delete(ch);
         this.#frames.send({ t: 'close', ch });
+        if (kind === 'proxy')
+          this.worker.end({ code: 4400, reason: 'The worker did not acknowledge its current proxy policy.' });
         resolve({ ok: false, sentence: `The machine "${name}" did not answer in time.` });
       });
-      this.#pending.set(ch, { done: resolve, cancel });
+      this.#pending.set(ch, { done: resolve, cancel, epoch, proxy: kind === 'proxy', inherited });
       if (!this.#over && this.#frames.send({ t: 'open', ch, kind, launch })) return;
       cancel();
       this.#pending.delete(ch);
@@ -115,13 +171,30 @@ class LinkChannels {
   }
 
   #hear(frame: WorkerFrame): void {
+    if (frame.t === 'ended' || frame.t === 'refused') {
+      if (this.#policyReady === frame.ch) this.#policyReady = undefined;
+      this.#policies.get(frame.ch)?.done();
+      this.#policies.delete(frame.ch);
+    }
     const pending = this.#pending.get(frame.ch);
     if (frame.t === 'opened' || frame.t === 'refused') {
       if (pending === undefined) return;
       pending.cancel();
       this.#pending.delete(frame.ch);
       if (frame.t === 'refused') pending.done({ ok: false, sentence: frame.sentence });
-      else pending.done({ ok: true, process: this.#adopt(frame.ch) });
+      else {
+        const channel = this.#adopt(frame.ch);
+        if ((pending.proxy || pending.inherited) && pending.epoch !== this.#epoch) {
+          channel.close();
+          pending.done({
+            ok: false,
+            sentence: 'The machine proxy policy ended before its acknowledgment. Retry.',
+          });
+        } else {
+          if (pending.proxy) this.#policyReady = frame.ch;
+          pending.done({ ok: true, process: channel });
+        }
+      }
       return;
     }
     if (pending !== undefined) {
@@ -231,7 +304,18 @@ export class RemoteChannels {
         ok: false,
         sentence: `Two workers call themselves "${machine}". Rename one (FYW_NAME), then try again.`,
       };
-    return await only.open(kind, launch, options.before, options.current);
+    const current = () =>
+      this.#links.get(only.worker.id) === only &&
+      (options.linkToken === undefined || options.linkToken === only.worker) &&
+      (options.current?.() ?? true);
+    if (!current()) return { ok: false, sentence: 'The worker link changed. Wait for its current policy, then retry.' };
+    return await only.open(kind, launch, options.before, current);
+  }
+
+  async retireProxy(worker: string, linkToken?: object): Promise<void> {
+    const link = this.#links.get(worker);
+    if (link === undefined || (linkToken !== undefined && link.worker !== linkToken)) return;
+    await link.retireProxy();
   }
 
   /** The links whose device id is exactly `machine`. */
@@ -246,5 +330,15 @@ export class RemoteChannels {
   #named(machine: string): LinkChannels[] {
     if (isDeviceIdShaped(machine)) return this.#withId(machine);
     return [...this.#links.values()].filter(link => link.worker.id === machine || link.worker.name === machine);
+  }
+}
+
+/** A more specific proxy choice is independent of the machine policy. Malformed launches remain guarded. */
+function inheritsProxy(launch: string): boolean {
+  try {
+    const body: unknown = JSON.parse(launch);
+    return typeof body !== 'object' || body === null || !('proxy' in body);
+  } catch {
+    return true;
   }
 }

@@ -14,7 +14,7 @@ import { daemonIdentity, enrol, FakeDeviceMode, sessionCrypto, WorkerClient } fr
  */
 const LINK = '/v1/remotes/link';
 const helloOf = (capabilities: readonly string[]) =>
-  JSON.stringify({ t: 'hello', protocol: REMOTES_PROTOCOL, name: 'mac-mini', capabilities });
+  JSON.stringify({ t: 'hello', protocol: REMOTES_PROTOCOL, name: 'mac-mini', proxyGuard: 2, capabilities });
 
 /** The worker's bytes as a pipe: what it writes goes up in `data` records, what the daemon sent is read after each pump. */
 function workerPipe(client: WorkerClient): { pipe: ByteLink; pump: () => Promise<void> } {

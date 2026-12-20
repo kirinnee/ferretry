@@ -5,7 +5,7 @@ import { serveBrowserChannels } from '../../agent/drivers/browser/driver.ts';
 import { machine } from '../support/session-machine.ts';
 
 const FAKE = fileURLToPath(new URL('../support/fake-browser-host.mjs', import.meta.url));
-const LAUNCH = '{"v":1,"identity":"work"}';
+const LAUNCH = '{"proxy":"direct","v":1,"identity":"work"}';
 const until = async (done: () => boolean, pump: () => Promise<void>): Promise<void> => {
   for (let round = 0; round < 80 && !done(); round += 1) {
     await pump();

@@ -33,6 +33,8 @@ export type RemoteOpen =
   | { readonly ok: false; readonly sentence: string };
 
 export interface RemoteOpenOptions {
+  /** Bind an open to the exact link seen by the policy producer, including across an awaited audit. */
+  readonly linkToken?: object;
   /**
    * Reach only the worker whose DEVICE ID is `machine`, never one that merely calls itself that. A name is text a worker chose;
    * the id is the identity its session proved. For a launch that carries a secret.
@@ -49,6 +51,7 @@ export interface RemoteOpenOptions {
 
 /** One worker whose link is up, with the way to talk to it. The id is the device id the session proved. */
 export interface LinkedWorker extends RemoteWorker {
+  readonly linkToken?: object;
   /**
    * One lane of this worker's link: a byte stream of its own that nothing else on the link can read or write (contract/lanes.ts).
    * A plugin takes the lane for what it runs and frames it as it likes.
@@ -81,6 +84,8 @@ export interface RemotesApi {
   state(machine: string): RemoteMachineState;
   /** Starts one process of `kind` on the machine. `launch` is the one text that kind's worker program reads. */
   open(machine: string, kind: ChannelKind, launch: string, options?: RemoteOpenOptions): Promise<RemoteOpen>;
+  /** Stop admitting inherited launches immediately; settle only once the old policy is retired on that link. */
+  retireProxy?(worker: string, linkToken?: object): Promise<void>;
 }
 
 export const RemotesPort = definePort<RemotesApi>('remotes');

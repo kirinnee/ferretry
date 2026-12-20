@@ -36,7 +36,7 @@ test('approval names one device in a held file edit, stays unapproved until conf
   await settle();
   expect(view.container.textContent).toContain('Mac mini');
   expect(view.container.textContent).not.toContain('Phone');
-  await click(view.container.querySelector('input[value="us1"]'), 'Choose the us1 sign-in');
+  await click(view.container.querySelector('input[type="radio"]'), 'Choose the us1 sign-in');
   await click(view.container.querySelector('button'), 'Approve worker');
   expect(change).toEqual({ machine: { via: 'off', onDown: 'stop', workerApprovals: [grant] } });
   expect(view.container.textContent).toContain('still not approved');

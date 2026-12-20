@@ -32,6 +32,7 @@ export interface ProxySwitchPort {
 }
 
 export class ProxySwitch implements ProxySwitchPort {
+  constructor(private readonly daemonGuard = true) {}
   #held: { switch: WorkerSwitch | undefined } | undefined;
   readonly #listeners = new Set<(generation: number) => void>();
 
@@ -54,6 +55,8 @@ export class ProxySwitch implements ProxySwitchPort {
   }
 
   accept(text: string): SwitchAccepted {
+    if (!this.daemonGuard)
+      return { ok: false, sentence: 'Update this daemon before sharing a machine proxy sign-in with this worker.' };
     let parsed: WorkerSwitch;
     try {
       parsed = WorkerSwitchSchema.parse(JSON.parse(text));
@@ -89,6 +92,8 @@ export class ProxySwitch implements ProxySwitchPort {
       const { proxy: _direct, ...direct } = body;
       return { launch: JSON.stringify(direct) };
     }
+    if (!this.daemonGuard)
+      return { refused: 'Update this daemon before starting an inherited browser on this worker.' };
     if (held === undefined)
       return {
         refused:

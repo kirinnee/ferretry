@@ -87,6 +87,7 @@ export class WorkerLink implements SocketHandler {
         id: this.deps.workerId,
         name: parsed.hello.name,
         capabilities: parsed.hello.capabilities,
+        ...(parsed.hello.proxyGuard === undefined ? {} : { proxyGuard: parsed.hello.proxyGuard }),
         ...(parsed.hello.counts === undefined ? {} : { counts: parsed.hello.counts }),
         linkedAt: String(this.deps.clock.now()),
         bytes: this.#stream,
@@ -98,6 +99,7 @@ export class WorkerLink implements SocketHandler {
         const welcome: Welcome = {
           t: 'welcome',
           protocol: REMOTES_PROTOCOL,
+          proxyGuard: 2,
           worker: this.deps.workerId,
           ...(parsed.notes === undefined ? {} : { notes: [...parsed.notes] }),
         };

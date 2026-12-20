@@ -27,7 +27,7 @@ export interface LinkPorts {
   readonly counts?: Counts;
   readonly now: () => number;
   /** Called once the daemon has welcomed this worker, with what it changed about the hello (a clipped count), if anything. */
-  readonly onWelcome?: (notes: readonly string[]) => void;
+  readonly onWelcome?: (notes: readonly string[], proxyGuard?: 2) => void;
   /** The bytes the daemon sends after the welcome (channel frames), as the session delivered them. */
   readonly onBinary?: (bytes: Uint8Array) => void;
   /** Runs `run` after `delayMs`; the returned function cancels it. */
@@ -58,6 +58,7 @@ const hello = (ports: LinkPorts): string =>
   JSON.stringify({
     t: 'hello',
     protocol: REMOTES_PROTOCOL,
+    proxyGuard: 2,
     name: ports.name,
     capabilities: ports.offers,
     ...(ports.counts === undefined || Object.keys(ports.counts).length === 0 ? {} : { counts: ports.counts }),
@@ -103,7 +104,13 @@ export function openLink(ports: LinkPorts): RunningLink {
       if (welcome.success) {
         welcomedAt = ports.now();
         cancelWait();
-        ports.onWelcome?.(welcome.data.notes ?? []);
+        ports.onWelcome?.(
+          [
+            ...(welcome.data.notes ?? []),
+            ...(welcome.data.proxyGuard === 2 ? [] : ['Update this daemon before starting an inherited browser.']),
+          ],
+          welcome.data.proxyGuard,
+        );
       }
     },
     onClose: (reason, code) => finish(reason, code),

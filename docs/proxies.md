@@ -230,3 +230,5 @@ pair. This is a narrow kernel widening of `kernel.secrets.resolve` and `send` on
 
 [browser-proxy.md](browser-proxy.md) keeps the fixed `PROXY_USER` / `PROXY_PASSWORD` of the one browser proxy; both
 sets of names start with `PROXY_`, so they never need the other's declaration.
+
+Inherited browser launches require an acknowledgment of the current policy on the current worker link. A switch or approval change closes admission immediately and retires the old worker policy before resolving or auditing its replacement. Reconnecting links share no policy state. Workers that omit the v2 proxy launch guard are shown as “Update this worker”; the daemon refuses inherited launches and sign-in sharing to them, while an own proxy or explicit direct choice remains usable. An older daemon cannot supply the new guard contract to a current worker.

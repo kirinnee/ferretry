@@ -347,3 +347,5 @@ fakes that record argv, so the real `simctl` JSON, `idb` flags and `describe-all
   flapping worker would flood the bounded log.
 - **Not exercised on a real service manager.** The unit and the LaunchAgent are rendered and driven through ports in tests; `systemctl --user`
   and `launchctl` themselves were not run in CI.
+
+Inherited browser launches require an acknowledgment of the current policy on the current worker link. A switch or approval change closes admission immediately and retires the old worker policy before resolving or auditing its replacement. Reconnecting links share no policy state. Workers that omit the v2 proxy launch guard are shown as “Update this worker”; the daemon refuses inherited launches and sign-in sharing to them, while an own proxy or explicit direct choice remains usable. An older daemon cannot supply the new guard contract to a current worker.

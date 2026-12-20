@@ -32,6 +32,8 @@ const NO_CONTROL_CHARACTERS = /^[^\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+$/u;
 export const HelloShape = z.strictObject({
   t: z.literal('hello'),
   protocol: z.literal(REMOTES_PROTOCOL),
+  /** Absence means an older worker without the inherited-launch guard. */
+  proxyGuard: z.literal(2).optional(),
   name: z.string().trim().min(1).max(WORKER_NAME_MAX).regex(NO_CONTROL_CHARACTERS),
   capabilities: z
     .array(z.string().max(64))
@@ -45,6 +47,7 @@ export const HelloShape = z.strictObject({
 });
 
 export interface Hello {
+  readonly proxyGuard?: 2;
   readonly name: string;
   readonly capabilities: readonly RemoteCapability[];
   readonly counts?: Counts;
@@ -111,7 +114,12 @@ export function parseHello(text: string): HelloParse {
   }
   return {
     ok: true,
-    hello: { name: parsed.data.name, capabilities: known, ...(Object.keys(counts).length === 0 ? {} : { counts }) },
+    hello: {
+      name: parsed.data.name,
+      capabilities: known,
+      ...(parsed.data.proxyGuard === undefined ? {} : { proxyGuard: parsed.data.proxyGuard }),
+      ...(Object.keys(counts).length === 0 ? {} : { counts }),
+    },
     ...(notes.length === 0 ? {} : { notes }),
   };
 }
@@ -120,6 +128,7 @@ export function parseHello(text: string): HelloParse {
 export const WelcomeSchema = z.strictObject({
   t: z.literal('welcome'),
   protocol: z.literal(REMOTES_PROTOCOL),
+  proxyGuard: z.literal(2).optional(),
   /** The worker's own id: its device id, as the owner's Machines list names it. */
   worker: z.string().min(1),
   /** Sentences for the worker's own log: what the daemon changed about its hello (a count clipped). Absent when nothing was. */
@@ -129,6 +138,7 @@ export type Welcome = z.infer<typeof WelcomeSchema>;
 
 /** One live worker, as `GET /v1/remotes` lists it. Names and ids only: nothing the worker can run is secret. */
 export const RemoteWorkerSchema = z.strictObject({
+  proxyGuard: z.literal(2).optional(),
   id: z.string().min(1),
   name: z.string().min(1),
   capabilities: z.array(z.enum(REMOTE_CAPABILITIES)),

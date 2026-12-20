@@ -125,6 +125,33 @@ describe('the machine proxy switch on a worker, over a real link', () => {
     const w = await world();
     const answer = await w.open('proxy', '{"v":1,"password":"hunter2-value"}');
     expect(answer).toEqual({ ok: false, sentence: 'This machine could not read the proxy switch the daemon sent.' });
+    expect(await w.open('browser', LAUNCH)).toMatchObject({ ok: false });
+    expect(w.launches).toEqual([]);
+    w.m.layer.close();
+  });
+
+  test('off to on requires the current acknowledgment over the real worker session', async () => {
+    const w = await world();
+    const worker = w.m.registry.live()[0]!;
+    const drive = async <T>(action: Promise<T>): Promise<T> => {
+      let done = false;
+      void action.finally(() => {
+        done = true;
+      });
+      await until(() => done, w.far.pump);
+      expect(done).toBe(true);
+      return await action;
+    };
+    await w.open('proxy', JSON.stringify({ v: 2, state: 'off', generation: 1, scope: ['browsers'] }));
+    expect((await w.open('browser', LAUNCH))?.ok).toBe(true);
+    const previousEnded = w.m.hub.retireProxy(worker.id, worker);
+    expect(await w.open('browser', LAUNCH)).toMatchObject({ ok: false });
+    await drive(previousEnded);
+    expect(await w.open('browser', LAUNCH)).toMatchObject({ ok: false });
+    const next = w.m.hub.open(worker.id, 'proxy', SWITCH.replace('"generation":1', '"generation":2'));
+    expect(await w.open('browser', LAUNCH)).toMatchObject({ ok: false });
+    expect((await drive(next)).ok).toBe(true);
+    expect((await w.open('browser', LAUNCH))?.ok).toBe(true);
     w.m.layer.close();
   });
 });

@@ -14,7 +14,7 @@ import {
 } from '../../contract/index.ts';
 
 export interface WorkerSwitchPorts {
-  readonly remotes: () => Pick<RemotesApi, 'linked' | 'open'> | undefined;
+  readonly remotes: () => Pick<RemotesApi, 'linked' | 'open' | 'retireProxy'> | undefined;
   readonly machine: () => MachineSwitch;
   readonly entry: (name: string) => PoolEntry | undefined;
   readonly resolve: (name: string) => Promise<ProxyResolution | undefined>;
@@ -26,7 +26,8 @@ export interface WorkerSwitchPorts {
 interface Held {
   readonly channel: RemoteProcess;
   /** The text it was opened with: a sign-in is held in memory a second time, so it is compared and never logged. */
-  readonly policy: string;
+  readonly source: string;
+  readonly linkToken?: object;
 }
 
 const scope = [...WORKER_SWITCH_SCOPES];
@@ -37,8 +38,8 @@ const scope = [...WORKER_SWITCH_SCOPES];
  * The channel IS the switch: closing it (switch off, a different proxy, the link dropping) takes the switch off that machine.
  *
  * It fails closed on the daemon's side: a proxy it cannot hand over (a secret missing, no way to record the sign-in's sending) is
- * pushed as `blocked`, which makes the worker refuse inherited browsers even with `onDown: direct`. A new switch is opened
- * BEFORE the old channel is closed, so a worker is never left without one between the two.
+ * pushed as `blocked`, which makes the worker refuse inherited browsers even with `onDown: direct`. Every changed policy
+ * first closes admission and retires the old policy on its exact link, before resolving or auditing a replacement.
  */
 export class WorkerSwitchPusher {
   readonly #held = new Map<string, Held>();
@@ -62,29 +63,34 @@ export class WorkerSwitchPusher {
     readonly id: string;
     readonly name?: string;
     readonly capabilities: readonly string[];
+    readonly linkToken?: object;
   }): Promise<void> {
     if (this.#closed) return;
     if (!worker.capabilities.includes('proxy')) return;
+    const snapshot = () => JSON.stringify([this.ports.machine(), this.ports.entry(this.ports.machine().via)]);
+    const machine = snapshot();
+    const held = this.#held.get(worker.id);
+    if (held?.source === machine && held.linkToken === worker.linkToken) return;
     const turn = (this.#turn.get(worker.id) ?? 0) + 1;
     this.#turn.set(worker.id, turn);
     const generation = this.#generation;
-    const snapshot = () => JSON.stringify([this.ports.machine(), this.ports.entry(this.ports.machine().via)]);
-    const machine = snapshot();
     const current = () =>
       !this.#closed && generation === this.#generation && this.#turn.get(worker.id) === turn && snapshot() === machine;
-    if (!this.#approved(worker.id)) this.#drop(worker.id);
+    // This call synchronously closes daemon admission; its acknowledgment proves the worker dropped the old policy too.
+    const previousEnded = this.ports.remotes()?.retireProxy?.(worker.id, worker.linkToken);
+    this.#drop(worker.id);
     try {
+      await previousEnded;
+      if (!current()) return;
       const wanted = await this.#switch(worker, turn);
-      if (this.#turn.get(worker.id) !== turn) return;
+      if (!current()) return;
       const { text, signsIn } = wanted;
-      const { generation: _serial, ...value } = JSON.parse(text) as WorkerSwitch;
-      const policy = JSON.stringify(value);
-      if (this.#held.get(worker.id)?.policy === policy) return;
       const audit = this.ports.audit();
       const remotes = this.ports.remotes();
       if (remotes === undefined) return;
       const opened: RemoteOpen = await remotes.open(worker.id, 'proxy', text, {
         byId: true,
+        ...(worker.linkToken === undefined ? {} : { linkToken: worker.linkToken }),
         current,
         ...(signsIn && audit !== undefined
           ? {
@@ -112,7 +118,11 @@ export class WorkerSwitchPusher {
         return;
       }
       const old = this.#held.get(worker.id);
-      const mine: Held = { channel, policy };
+      const mine: Held = {
+        channel,
+        source: machine,
+        ...(worker.linkToken === undefined ? {} : { linkToken: worker.linkToken }),
+      };
       this.#held.set(worker.id, mine);
       old?.channel.close();
       void channel.ended.then(() => {

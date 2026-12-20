@@ -31,6 +31,7 @@ export interface Machine {
   /** What the worker called itself when it registered. Untrusted text: render as text content only. */
   readonly name: string;
   readonly online: boolean;
+  readonly needsProxyUpdate?: boolean;
   /** What it said it can run when it linked. Empty while it is offline: the daemon keeps no list for a link that is down. */
   readonly capabilities: readonly RemoteCapability[];
   /** When the live link came up; absent offline. */
@@ -63,7 +64,7 @@ export function joinMachines(
         name: device.name,
         online: link !== undefined,
         capabilities: link?.capabilities ?? [],
-        ...(link === undefined ? {} : { linkedAt: link.linkedAt }),
+        ...(link === undefined ? {} : { linkedAt: link.linkedAt, needsProxyUpdate: link.proxyGuard !== 2 }),
         lastSeenAt: device.lastSeenAt,
       };
     })

@@ -29,6 +29,7 @@ export function linkedWorker(
   id: string,
   name: string,
   capabilities: LiveWorker['capabilities'] = ['browser'],
+  proxyGuard: 2 | null = 2,
 ) {
   const [daemonEnd, workerEnd] = pipePair();
   const ended: LinkClose[] = [];
@@ -40,6 +41,7 @@ export function linkedWorker(
       id,
       name,
       capabilities,
+      ...(proxyGuard === null ? {} : { proxyGuard }),
       linkedAt: '2026-12-19T09:00:00.000Z',
       bytes: daemonEnd,
       lane: () => daemonEnd,
