@@ -17,6 +17,8 @@ export interface AdvertisePorts {
     readonly counts: Readonly<Partial<Record<Apple, number>>>;
     readonly note?: string;
   }>;
+  /** Why this machine cannot run a browser for the daemon, or `undefined` when it can. */
+  readonly browserRefusal?: () => string | undefined;
   readonly say: (line: string) => void;
 }
 
@@ -32,6 +34,12 @@ export async function advertise(ports: AdvertisePorts): Promise<Advertisement> {
   const offers: RemoteCapability[] = [];
   let apple: Awaited<ReturnType<NonNullable<AdvertisePorts['appleCounts']>>> | undefined;
   for (const name of ports.requested) {
+    if (name === 'browser') {
+      const refusal = ports.browserRefusal?.();
+      if (refusal !== undefined) ports.say(`Not offering browser: ${refusal}`);
+      else offers.push(name);
+      continue;
+    }
     if (name === 'android') {
       const seen = await ports.androidCount();
       if (seen.count === 0) {
