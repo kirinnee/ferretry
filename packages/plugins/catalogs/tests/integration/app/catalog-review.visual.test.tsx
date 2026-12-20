@@ -1,6 +1,6 @@
 /** The catalog review at phone and desktop widths, light and dark: it never scrolls sideways and every warning says it in words. */
 import { afterAll, beforeAll, describe, it } from 'bun:test';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Browser } from 'playwright-core';
@@ -14,9 +14,10 @@ const packageRoot = import.meta.dir;
 
 const viewports = [
   { width: 390, height: 844 },
-  { width: 1_440, height: 900 },
+  { width: 1_280, height: 900 },
 ] as const;
 const themes = ['studio-light', 'studio-dark'] as const;
+const shotsDir = process.env.FY_CATALOG_SHOTS ?? '';
 
 let browser: Browser;
 let directory = '';
@@ -47,6 +48,7 @@ describe('catalog review', () => {
     // The process's one Chromium (`@ferretry/app/testing/browser`): this file never launches or closes its own.
     browser = await sharedChromium();
     const { css, js } = await build();
+    if (shotsDir !== '') await mkdir(shotsDir, { recursive: true });
     const page = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style></head><body class="bg-bg text-fg"><div id="root"></div><script type="module" src="/app.js"></script></body></html>`;
     server = Bun.serve({
       hostname: '127.0.0.1',
@@ -87,6 +89,11 @@ describe('catalog review', () => {
             should((await item.innerText()).trim().split('\n').length).be.aboveOrEqual(2);
           }
           should(await page.locator('[data-hidden-marker]').count()).be.aboveOrEqual(1);
+          if (shotsDir !== '')
+            await page.screenshot({
+              path: join(shotsDir, `package-review-${viewport.width}-${theme}.png`),
+              fullPage: true,
+            });
         } finally {
           await context.close();
         }
