@@ -44,51 +44,34 @@ export const RoundRoles = defineHook('board.round-roles', { mode: 'contribute', 
 
 /**
  * WHAT THE SCHEDULER ASKS OF THE ONE WHO RUNS A TASK'S WORK, when no single ferret does (a make task runs rounds, a watch task a
- * timer): start it, pause it, or stop it. Loops takes the orders; Board never imports Loops, so Board DECLARES this hook
- * (`board.work-dispatch`) and Loops contributes the taker.
- *
- * `key` names the start (`work:<task>:<starts>`): the same key twice is ONE start, so a taker must be idempotent by it (a
- * dispatch that crashed after its answer replays the same order). `pause` asks the work to stop at the end of its round; it never
- * touches a lead session. `for` is the emergency task a pause makes room for.
+ * timer): stop it when the task FAILED (its deadline passed). Loops takes the orders; Board never imports Loops, so Board DECLARES this
+ * hook (`board.work-dispatch`) and Loops contributes the taker. Nothing the scheduler asks starts rounds: they are the lead's own.
+ * (Emergency preemption, which pauses and resumes work, is the follow-up E6p and adds its orders then.)
  */
 export const WorkOrderSchema = z.strictObject({
-  action: z.enum(['start', 'pause', 'stop']),
+  action: z.literal('stop'),
   task: CardIdSchema,
   project: z.string().min(1),
   as: z.enum(['helper', 'lead']),
   kind: WorkKindSchema,
   key: z.string().min(1),
-  for: CardIdSchema.optional(),
   why: z.string().min(1),
 });
 export type WorkOrder = z.infer<typeof WorkOrderSchema>;
 
 /** A taker's answer: it took the order, or it says why it did not (another taker may). Parsed where the board reads it. */
 export const WorkOrderAnswerSchema = z.discriminatedUnion('taken', [
-  z.strictObject({
-    taken: z.literal(true),
-    /** A pause was taken but the work still runs until its round ends: the slot is not free yet. Absent: it is free. */
-    running: z.boolean().optional(),
-  }),
-  z.strictObject({
-    taken: z.literal(false),
-    why: z.string().min(1),
-    /** There was nothing for this order to do (a start with no run the scheduler ended): a statement of fact, never a refusal to tell anyone. */
-    idle: z.boolean().optional(),
-    /**
-     * The work was ended by someone's own stop (the lead, the owner, the Warden), not by the scheduler's pause: the scheduler NEVER starts it
-     * again, so the board parks the task instead of resuming it. Only a start can be answered so.
-     */
-    explicit: z.boolean().optional(),
-  }),
+  z.strictObject({ taken: z.literal(true) }),
+  z.strictObject({ taken: z.literal(false), why: z.string().min(1) }),
 ]);
 export type WorkOrderAnswer = z.infer<typeof WorkOrderAnswerSchema>;
 
 export interface WorkDispatchTaker {
   dispatch(order: WorkOrder): Promise<WorkOrderAnswer>;
   /**
-   * How many ferrets starting this task's work will run in all (the helper included), when the taker knows: a make task with a kept run
-   * starts its helper, its builder or fixer and its reviewers, and the plan counts every one of them (D6). `undefined`: the helper alone.
+   * How many ferrets this task's work holds or will launch in all (the helper included), when the taker knows: a make task with an active
+   * run holds its helper, its builder or fixer and its reviewers, and the plan reserves every one of them (D6) until the run ends.
+   * `undefined`: the helper alone.
    */
   startFerrets?(task: string): Promise<number | undefined>;
 }

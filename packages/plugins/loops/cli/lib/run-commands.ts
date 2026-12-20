@@ -8,7 +8,7 @@ type RunVerb = 'round start' | 'round stop' | 'round status';
 
 const renderRun = (row: RoundRunRow): string =>
   `${[
-    `${row.task}  ${row.state}${row.state === 'active' && row.pause !== 'none' ? ` (pausing for an emergency: ${row.pause})` : ''}${row.reason === null ? '' : `  (${row.reason})`}`,
+    `${row.task}  ${row.state}${row.reason === null ? '' : `  (${row.reason})`}`,
     `lead     ${row.lead}`,
     `folder   ${row.config.folder}`,
     `builder  ${row.config.runtimes.builder}   fixer ${row.config.runtimes.fixer ?? row.config.runtimes.builder}`,

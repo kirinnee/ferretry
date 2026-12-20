@@ -130,14 +130,14 @@ test('a project with no folder here, a project that is no id, or no Projects at 
   expect(out.dispatch?.started).toEqual([]);
 });
 
-test('the takers are read afresh from the hook each time, and a make task is ordered instead of started', async () => {
+test('the takers are read afresh from the hook each time, and a make task nobody holds is not started or ordered: its rounds are the lead’s own', async () => {
   const orders: unknown[] = [];
   const r = world([named('F1', { kind: 'make', topic: TOPIC })], {
     takers: () => [{ dispatch: async order => (orders.push(order), { taken: true as const }) }],
   });
   const out = await r.job.tick();
-  expect(orders).toHaveLength(1);
-  expect(out.dispatch?.ordered).toEqual([{ task: 'F1', action: 'start' }]);
+  expect(orders).toEqual([]);
+  expect(out.dispatch?.ordered).toEqual([]);
   expect(r.said.starts).toEqual([]);
 });
 
@@ -167,61 +167,37 @@ test('a lead is told through the board’s own words, and a helper’s stop goes
   expect(r.said.stops).toEqual([['h-1', 'polite', 'why']]);
 });
 
-test('an emergency waits while a round-roles source lists a live role of the make task it pauses, and starts once none is', async () => {
-  const project = 'unfiled';
-  let roles: { task: string; ferret: string; project: string }[] = [];
-  const tasks = [
-    ...tree(),
-    named('F3', { kind: 'make' }, { parent: { id: 'F1' } as never }),
-    named('F4', { emergency: true, priority: 'urgent' }, { parent: { id: 'F1' } as never }),
-  ].filter(task => task.id !== 'F2');
-  const r = world(tasks, {
-    live: ['lead', 'r-1'],
-    roles: [{ liveRoles: async () => roles as never }, { liveRoles: async () => [] }],
-    config: { capacity: { defaultProject: { maxRunning: 1 }, machine: { maxRunning: 12 } } },
-  });
-  roles = [{ task: 'F3', ferret: 'r-1', project: r.store.cards.get('F3')?.projectId ?? project }];
-  const waiting = await r.job.tick();
-  expect(waiting.dispatch?.started).toEqual([]);
-  expect(waiting.dispatch?.refused.some(each => each.task === 'F4' && each.why.includes('to stop'))).toBe(true);
-  roles = [];
-  const free = await r.job.tick();
-  expect(free.dispatch?.started.map(each => each.task)).toEqual(['F4']);
-});
-
-test('a role the plan counted that is gone by the dispatch no longer keeps the emergency waiting', async () => {
-  let reads = 0;
+test('a make task a helper holds is weighed by its taker every tick, so the roles it has not launched yet stay reserved (D6)', async () => {
+  const asked: string[] = [];
   const tasks = [
     ...tree().filter(task => task.id !== 'F2'),
-    named('F3', { kind: 'make' }, { parent: { id: 'F1' } as never }),
-    named('F4', { emergency: true, priority: 'urgent' }, { parent: { id: 'F1' } as never }),
+    named('F3', { kind: 'make' }, { parent: { id: 'F1' } as never, assignee: 'h-3' }),
+    named('F4', {}, { parent: { id: 'F1' } as never }),
   ];
   const r = world(tasks, {
-    live: ['lead', 'r-1'],
-    // the planner reads the role once; by the time the dispatch asks, the round has ended
-    roles: [
-      {
-        liveRoles: async () => {
-          reads += 1;
-          return reads === 1 ? [{ task: 'F3', ferret: 'r-1', project: tasks[2]?.projectId ?? '' }] : [];
-        },
-      },
+    live: ['lead', 'h-3'],
+    takers: () => [
+      { dispatch: async () => ({ taken: false, why: 'no' }), startFerrets: async task => (asked.push(task), 3) },
     ],
-    config: { capacity: { defaultProject: { maxRunning: 1 }, machine: { maxRunning: 12 } } },
+    config: { capacity: { defaultProject: { maxRunning: 3 }, machine: { maxRunning: 12 } } },
   });
-  const out = await r.job.tick();
-  expect(out.dispatch?.started.map(each => each.task)).toEqual(['F4']);
+  // F3 holds the cap of 3 (its helper and the two roles Loops has not launched yet): F4 is not started, on this tick or the next
+  for (let tick = 0; tick < 2; tick += 1) {
+    const out = await r.job.tick();
+    expect(out.dispatch?.started).toEqual([]);
+  }
+  expect(asked).toEqual(['F3', 'F3']);
 });
 
-test('the wired planner asks the takers how many ferrets a start runs, and the plan reserves them all (D6)', async () => {
+test('the wired planner asks the takers how many ferrets a task runs, and the plan reserves them all (D6)', async () => {
   const asked: string[] = [];
   const takers: WorkDispatchNeeds['takers'] = () => [
-    { dispatch: async () => ({ taken: false, why: 'no', idle: true }) },
+    { dispatch: async () => ({ taken: false, why: 'no' }) },
     {
-      dispatch: async () => ({ taken: false, why: 'no', idle: true }),
+      dispatch: async () => ({ taken: false, why: 'no' }),
       startFerrets: async task => (asked.push(task), task === 'F3' ? 4 : undefined),
     },
-    { dispatch: async () => ({ taken: false, why: 'no', idle: true }), startFerrets: async () => 2 },
+    { dispatch: async () => ({ taken: false, why: 'no' }), startFerrets: async () => 2 },
   ];
   const tasks = [
     ...tree().filter(task => task.id !== 'F2'),
@@ -232,7 +208,7 @@ test('the wired planner asks the takers how many ferrets a start runs, and the p
     config: { capacity: { defaultProject: { maxRunning: 3 }, machine: { maxRunning: 12 } } },
   });
   const out = await r.job.tick();
-  // the heaviest taker's figure wins (4 here, over the project's 3), so the start is stalled and nothing is launched
+  // the heaviest taker's figure wins (4 here, over the project's 3), so the task is stalled and nothing is launched
   expect(asked).toEqual(['F3']);
   expect(out.dispatch?.started).toEqual([]);
   expect(out.plan?.assign.map(each => each.card)).not.toContain('F3');

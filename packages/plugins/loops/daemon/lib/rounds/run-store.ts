@@ -3,10 +3,9 @@
  * run; a finished one is read, never edited back to `active` (a lead who wants more rounds starts the task again, which replaces
  * the finished row). A run ENDS only through the ledger's decision (`Ledger.decide`), together with the round's close and what it tells. The words of a round itself are the round store's (`round-store.ts`).
  */
-import { SELF_CALLER, type WorkerDb } from '@ferretry/kernel/worker-db';
+import type { WorkerDb } from '@ferretry/kernel/worker-db';
 import {
   type RoundRunConfig,
-  type RoundRunPause,
   RoundRunConfigSchema,
   type RoundRunRow,
   type RoundRunState,
@@ -18,7 +17,6 @@ interface Stored {
   readonly project: string;
   readonly lead: string;
   readonly state: RoundRunState;
-  readonly pause: RoundRunPause;
   readonly reason: string | null;
   readonly config: string;
   readonly startedAt: number;
@@ -26,9 +24,7 @@ interface Stored {
   readonly generation: number;
 }
 
-/** A run's pause is its row in `round_run_pauses` at its generation (no row: it goes on). */
-const PAUSE = `COALESCE((SELECT p.pause FROM round_run_pauses p WHERE p.task = round_runs.task AND p.generation = round_runs.generation), 'none')`;
-const COLUMNS = `task, project, lead, state, ${PAUSE} AS pause, reason, config, started_at AS startedAt, ended_at AS endedAt, generation`;
+const COLUMNS = `task, project, lead, state, reason, config, started_at AS startedAt, ended_at AS endedAt, generation`;
 /** The most runs one tick drives: a machine does not run more rounds than this at once (the ceiling is far lower). */
 const MAX_ACTIVE = 200;
 
@@ -41,7 +37,6 @@ export class RunStore {
   constructor(
     private readonly store: LoopsStore,
     private readonly db: WorkerDb,
-    private readonly nowMs: () => number,
   ) {}
 
   async get(task: string): Promise<RoundRunRow | undefined> {
@@ -57,39 +52,6 @@ export class RunStore {
       ),
     );
     return rows.map(rowOf);
-  }
-
-  /**
-   * Asks an active run to pause after the round it is in (idempotent). `false`: the run is not active at that generation.
-   * The pause is never kept: the round's end holds the run for one tick, and the next tick ENDS it (the runner's `step`).
-   */
-  async pauseAfterRound(run: { readonly task: string; readonly generation: number }): Promise<boolean> {
-    return await this.writePause(run, [
-      {
-        sql: `INSERT INTO round_run_pauses (task, generation, pause, at)
-                SELECT ?, ?, 'after-round', ? WHERE EXISTS (SELECT 1 FROM round_runs WHERE task = ? AND state = 'active' AND generation = ?)
-                ON CONFLICT (task, generation) DO NOTHING`,
-        params: [run.task, run.generation, this.nowMs(), run.task, run.generation],
-        expectChanges: 1,
-      },
-    ]);
-  }
-
-  /** One pause write, its own request each time. */
-  private async writePause(
-    run: { readonly task: string; readonly generation: number },
-    statements: Parameters<LoopsStore['write']>[1],
-  ): Promise<boolean> {
-    const stamped = await this.store.write(
-      {
-        caller: SELF_CALLER,
-        requestId: `run-pause:${run.task}:${String(run.generation)}:${crypto.randomUUID()}`,
-        payload: { task: run.task, generation: run.generation },
-      },
-      statements,
-      { entity: 'round', id: run.task },
-    );
-    return stamped.ok;
   }
 
   /**

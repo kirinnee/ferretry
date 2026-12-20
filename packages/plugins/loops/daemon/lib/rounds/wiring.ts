@@ -61,7 +61,7 @@ export function buildRounds(input: {
   const { kernel } = input;
   const warn = (what: string, detail: Readonly<Record<string, string | number | boolean | null | undefined>>): void =>
     kernel.log.warn(`loops: ${what}`, detail);
-  const runs = new RunStore(input.store, input.db, () => kernel.clock.nowMs());
+  const runs = new RunStore(input.store, input.db);
   const board = boardAdapter(input.board);
   const ferrets = ferretsAdapter(input.ferrets);
   const limits = limitsAdapter({

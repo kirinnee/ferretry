@@ -132,31 +132,6 @@ export class RunsService {
         ];
   }
 
-  /**
-   * The board's start of a run its scheduler's pause ended (the same holder resumed): the SAME checks as the lead's own start (who
-   * holds the task, its stage, its spec, the loop gate), with the folder, runtimes and branch the old run kept. Never throws a refusal:
-   * `why` says what to fix.
-   */
-  async restart(run: RoundRunRow): Promise<{ readonly ok: true } | { readonly ok: false; readonly why: string }> {
-    try {
-      await this.start(
-        { kind: 'ferret', ferret: run.lead },
-        `restart:${run.task}:${String(run.generation)}`,
-        run.task,
-        {
-          folder: run.config.folder,
-          runtimes: run.config.runtimes,
-          ...(run.config.repo === undefined ? {} : { repo: run.config.repo }),
-          ...(run.config.branch === undefined ? {} : { branch: run.config.branch }),
-        },
-      );
-      return { ok: true };
-    } catch (error) {
-      if (error instanceof ApiError) return { ok: false, why: error.message };
-      throw error;
-    }
-  }
-
   async stop(caller: LoopCaller, rawTask: string, request: RoundStopRequest): Promise<RoundRunRow> {
     const task = this.task(rawTask);
     const row = await this.deps.runs.get(task);

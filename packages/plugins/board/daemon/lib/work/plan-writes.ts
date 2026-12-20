@@ -83,7 +83,7 @@ export const resumeWrite = (task: WorkTask, now: string): PlanWrite => {
 
 /**
  * A task goes back to its LEAD (a helper that ended on purpose, or failed too often): parked, returning to the stage it left (the
- * move is Part A's, checked by `moveTo`), with NOBODY holding it and no pause mark. Parked is nobody's phase for capacity, so no plan
+ * move is Part A's, checked by `moveTo`), with NOBODY holding it. Parked is nobody's phase for capacity, so no plan
  * reads it as waiting for a slot and nothing starts on it; the lead moves it back to `work` (and the scheduler then starts a new
  * helper under the next key) or assigns a helper itself. Clearing the assignee is what stops the lead's own move back from handing
  * the task to the ended ferret's rule again at once.
@@ -96,11 +96,10 @@ export const handBackWrite = (task: WorkTask, note: string, now: string): PlanWr
   if (!move.ok) return { kind: 'refused', why: move.why };
   // `moveTo` allowed it, so the stage is one of the phases a task is parked from.
   const from = CardPhaseSchema.parse(work.stage);
-  const { paused: _paused, ...rest } = work;
   return {
     kind: 'write',
     task: withEvent(
-      { ...task, assignee: null, work: { ...rest, stage: 'parked', resumeTo: from } },
+      { ...task, assignee: null, work: { ...work, stage: 'parked', resumeTo: from } },
       { type: 'note', text: note },
       { now, actor: SCHEDULER_ACTOR },
     ),

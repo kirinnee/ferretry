@@ -19,10 +19,10 @@ const MAX_PASSES = 2;
 
 /**
  * One pipeline: the independent deadline sweep runs to completion, then the planner plans the board as the sweep left it.
- * `tick` runs it with the ports' own effects and then ACTS on the plan (the dispatcher: starts, pauses, stops). `preview` runs the
+ * `tick` runs it with the ports' own effects and then ACTS on the plan (the dispatcher: starts and stops). `preview` runs the
  * SAME pipeline with ONE {@link Recording} for both steps: the sweep's fails and the planner's stalls and resumes are decided and
  * kept, never written, and the planner reads the sweep's fails back, as it does after a real sweep. A preview is therefore the
- * report a tick on this clock and roster would return, and it starts, pauses and stops nothing.
+ * report a tick on this clock and roster would return, and it starts and stops nothing.
  */
 export class WorkPlanJob {
   constructor(
@@ -37,7 +37,7 @@ export class WorkPlanJob {
   }
 
   /**
-   * Plans, then dispatches. When dispatch stopped a ferret (a failed task's, or one paused for an emergency) the slot it held is
+   * Plans, then dispatches. When dispatch stopped a ferret (a failed task's) the slot it held is
    * free, so the plan is made again IN THE SAME TICK and dispatched once more; the second pass reads the roster afresh.
    */
   async tick(): Promise<TickReport> {
@@ -80,10 +80,8 @@ const merged = (first: DispatchReport, second: DispatchReport): DispatchReport =
   started: [...first.started, ...second.started],
   resumed: [...first.resumed, ...second.resumed],
   ordered: [...first.ordered, ...second.ordered],
-  paused: [...first.paused, ...second.paused],
   stopped: [...first.stopped, ...second.stopped],
   handedBack: [...first.handedBack, ...second.handedBack],
-  waiting: [...first.waiting, ...second.waiting],
   refused: [...first.refused, ...second.refused],
   freed: second.freed,
 });

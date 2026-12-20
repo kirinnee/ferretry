@@ -8,7 +8,6 @@ const ROW = {
   project: 'unfiled',
   lead: 'fy-lead',
   state: 'active',
-  pause: 'none',
   reason: null,
   config: CONFIG,
   startedAt: 1,
@@ -16,14 +15,14 @@ const ROW = {
   endedAt: null,
 };
 
-function rig(row: object = ROW) {
+function rig() {
   const sent: { route: string; init: { params?: Record<string, string>; body?: unknown } }[] = [];
   const out: string[] = [];
   const err: string[] = [];
   const client = {
     call: async (route: string, init: never) => {
       sent.push({ route, init });
-      return row;
+      return ROW;
     },
   } as unknown as PluginClient;
   const io: TerminalIo = { out: text => out.push(text), err: text => err.push(text), isTty: false };
@@ -69,18 +68,6 @@ describe('fy round start | stop | status', () => {
     expect(await r.run('round start', ['F12'], options as never)).toBe(2);
     expect(r.err.join('')).toContain(sentence);
     expect(r.sent).toEqual([]);
-  });
-
-  test('a run pausing for an emergency says so (a run that goes on, or one the pause already ended, does not)', async () => {
-    const held = rig({ ...ROW, pause: 'held' });
-    await held.run('round status', ['F12']);
-    expect(held.out[0]).toContain('F12  active (pausing for an emergency: held)');
-    const ended = rig({ ...ROW, state: 'stopped', pause: 'held' });
-    await ended.run('round status', ['F12']);
-    expect(ended.out[0]).not.toContain('pausing');
-    const going = rig();
-    await going.run('round status', ['F12']);
-    expect(going.out[0]).not.toContain('paused');
   });
 
   test('stop sends the reason, status reads, and both name the task', async () => {

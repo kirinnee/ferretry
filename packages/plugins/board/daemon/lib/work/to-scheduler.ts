@@ -226,7 +226,7 @@ export const toScheduleInput = (tasks: readonly Task[], facts: PlanFacts): Resul
   const parents = new Set(
     workTasks.flatMap(task => (task.parent !== null && index.isLocal(task.parent) ? [task.parent.id] : [])),
   );
-  const running: { card: TaskId; as: 'helper' | 'lead'; ferret: string }[] = [];
+  const running: { card: TaskId; as: 'helper' | 'lead'; ferret: string; ferrets?: number }[] = [];
   // A holding is placed in the project it works in (the round runner's, else its task's). Its task is a card when the board shows
   // that task in that project; otherwise (closed, archived, unmarked) the ferret still holds its slot there, as a stand-in card.
   const projectOf = new Map(workTasks.map(task => [task.id, task.projectId]));
@@ -244,10 +244,18 @@ export const toScheduleInput = (tasks: readonly Task[], facts: PlanFacts): Resul
     // build), one entry per ferret. The scheduler counts the DISTINCT ferrets of each project and of the machine, so a ferret on
     // two cards is one slot, and the slot belongs to the ferret until it stops, never to the stage of its task. A round ferret is a
     // worker (a helper, weight one) on a leaf or a parent alike; only an assignee of a parent is a lead that may lend its slot.
-    for (const holder of holders)
-      running.push({ card: task.id, as: leaf || holder.round ? 'helper' : 'lead', ferret: holder.ferret });
-    const topic = effectiveTopicOf(task, index);
+    // A make task's helper also holds the ferrets its rounds will launch: the reservation is the start weight less the round roles that
+    // already run, never less than the helper itself, so a role Loops has not launched yet is never handed to another task.
     const weight = startWeight(facts, task.id, leaf);
+    const roles = holders.filter(holder => holder.round).length;
+    for (const holder of holders)
+      running.push({
+        card: task.id,
+        as: leaf || holder.round ? 'helper' : 'lead',
+        ferret: holder.ferret,
+        ...(!holder.round && leaf && weight > roles + 1 ? { ferrets: weight - roles } : {}),
+      });
+    const topic = effectiveTopicOf(task, index);
     return {
       id: task.id,
       parent: task.parent !== null && index.isLocal(task.parent) ? task.parent.id : null,

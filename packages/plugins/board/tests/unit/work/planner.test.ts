@@ -35,29 +35,6 @@ describe('the plan, as a reading', () => {
   });
 });
 
-describe('the report names the tasks that carry the scheduler’s pause mark (the dispatch re-sends or takes back a pause by it)', () => {
-  test('only a task at work with the mark, whoever holds it', async () => {
-    const mark = { paused: { at: NOW, for: 'F9' } };
-    const r = rig([
-      named('F1', { kind: 'make', ...mark }, { assignee: 'h-1' }),
-      named('F2', { kind: 'make', ...mark }, { assignee: 'gone' }),
-      named('F3', { kind: 'watch' }, { assignee: 'h-3' }),
-      named('F4', { kind: 'make' }),
-      named('F5', { ...mark }),
-    ]);
-    r.set.live.add('h-1');
-    r.set.live.add('h-3');
-    const report = await r.planner.preview();
-    expect(report.marked).toEqual(['F1', 'F2', 'F5']);
-    expect(report.plan?.assign.map(each => each.card)).not.toContain('F1');
-  });
-
-  test('absent when none carries it', async () => {
-    const report = await rig([named('F1', { kind: 'make' })]).planner.preview();
-    expect('marked' in report).toBe(false);
-  });
-});
-
 describe('D6: the plan counts EVERY ferret a start launches (a make task that kept a run: the helper, the builder or fixer and its reviewers)', () => {
   const weighed = (weights: Record<string, number>, seen: string[][] = []) => ({
     startFerrets: async (tasks: readonly string[]) => {
@@ -85,7 +62,7 @@ describe('D6: the plan counts EVERY ferret a start launches (a make task that ke
     expect((await fits.planner.preview()).plan?.assign).toEqual([{ card: 'F1', to: 'helper' }]);
   });
 
-  test('only a READY make task at work is weighed: a held task, a watch, a parked one are not asked about', async () => {
+  test('only a make task at work (held or not), or stalled and going back to work, is weighed: a watch, a built or a parked one is not asked about', async () => {
     const seen: string[][] = [];
     const r = rig(
       [
@@ -102,7 +79,44 @@ describe('D6: the plan counts EVERY ferret a start launches (a make task that ke
     );
     r.set.live.add('h-1');
     await r.planner.preview();
-    expect(seen).toEqual([['F2', 'F5', 'F6']]);
+    expect(seen).toEqual([['F1', 'F2', 'F5', 'F6']]);
+  });
+
+  test('a make task a live helper holds keeps its WHOLE start weight reserved, tick after tick, until its run ends (cap 3 is never 4)', async () => {
+    const weights: Record<string, number> = { F1: 3 };
+    const r = rig(
+      [named('F1', { kind: 'make' }, { assignee: 'h-1' }), named('F2'), named('F3')],
+      { capacity: { defaultProject: { maxRunning: 3 } } },
+      weighed(weights),
+    );
+    r.set.live.add('h-1');
+    // the helper runs, its builder and reviewer are not launched yet: two ticks hand them to no other task
+    for (let tick = 0; tick < 2; tick += 1) {
+      const report = await r.planner.preview();
+      expect(report.plan?.assign).toEqual([]);
+      expect(report.plan?.stalled.map(each => each.card)).toEqual(['F2', 'F3']);
+    }
+    // the run ends: the taker no longer knows a weight, so the helper holds one slot and two tasks fit
+    delete weights.F1;
+    const after = await r.planner.preview();
+    expect(after.plan?.assign.map(each => each.card)).toEqual(['F2', 'F3']);
+  });
+
+  test('the roles that already run are part of the reservation, never added to it (helper + builder + reviewer is 3)', async () => {
+    const r = rig(
+      [named('F1', { kind: 'make' }, { assignee: 'h-1' }), named('F2')],
+      { capacity: { defaultProject: { maxRunning: 3 } } },
+      weighed({ F1: 3 }),
+    );
+    r.set.live.add('h-1');
+    // the builder runs, the reviewer is still to launch: 3 are held, so the cap of 3 is full
+    r.set.roles.set('F1', 1);
+    const one = await r.planner.preview();
+    expect(one.plan?.assign).toEqual([]);
+    expect(one.plan?.stalled.map(each => each.card)).toEqual(['F2']);
+    // both run: still 3, never 4
+    r.set.roles.set('F1', 2);
+    expect((await r.planner.preview()).plan?.stalled.map(each => each.card)).toEqual(['F2']);
   });
 
   test('nothing ready is no question, and no source at all is one ferret each', async () => {

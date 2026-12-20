@@ -135,8 +135,6 @@ export const loopsDaemon = (openDb: (kernel: KernelPorts) => Promise<WorkerDb>) 
               item: workDispatchTaker({
                 get: async task => await runner.runs.get(task),
                 stopRun: async (run, reason) => await runner.runner.stopRun(run, reason),
-                pauseAfterRound: async run => await runner.runner.pauseAfterRound(run),
-                restartRun: async run => await runner.service.restart(run),
               }),
             },
           ],

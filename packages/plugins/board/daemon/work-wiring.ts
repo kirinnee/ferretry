@@ -177,13 +177,6 @@ export const workPlanner = (needs: WorkPlannerNeeds, dispatch?: WorkDispatchNeed
       return project.success ? (await needs.projects()?.find(project.data))?.path : undefined;
     },
     takers: dispatch.takers,
-    // Whether a task's rounds still have a live role: read from every source with the live roster (a source that cannot answer throws).
-    roundsLive: async task => {
-      const live = new Set((await dispatch.ferrets.list({ live: true })).map(ferret => ferret.id as string));
-      for (const source of needs.roundRoles())
-        for (const row of await source.liveRoles(live)) if (RoundRoleSchema.parse(row).task === task) return true;
-      return false;
-    },
     ferrets: {
       startHelper: async job => await ferrets.startHelper(job),
       resume: async (ferret, message) => await ferrets.resume(ferret, message),
