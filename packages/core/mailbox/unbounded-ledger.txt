@@ -2,3 +2,4 @@
 # Format, rules and classes: scripts/validate/no-unbounded.ts. A line here names only a file of this package.
 
 2 packages/core/mailbox/manifest.ts::unmarked-write  # interrupt and send retry press keys into the pane on every call; their clients (conversation app, fy interrupt) send no request id
+1 packages/core/mailbox/daemon/adapters/attempt-store.ts::whole-read  # the ledger is read once at open, a piece at a time through the state port, and rewritten to the live sends past a bound (keepFinished, 2000 finished sends), so it never grows with history
