@@ -29,11 +29,10 @@ interface ContextUsageEvent extends ContextEventPlace {
   /** Parser family: cache semantics belong to the harness, never to the presence of a zero-valued field. */
   readonly harness?: string;
   readonly cachePolicy?: 'read-only' | 'write-ttl';
-  /** The harness's id of the reply this usage belongs to; records that share one are one request. */
+  /** An opaque numeric correlation handle, scoped to this reader; equal handles are one request. */
   readonly messageId?: string;
   /** The parser elided the exact request id; callers must refuse financial figures for this transcript. */
   readonly requestIdentityUnavailable?: boolean;
-  readonly turnId?: string;
   readonly model?: string;
   readonly input?: number;
   readonly output?: number;
@@ -95,7 +94,6 @@ interface ContextSettingsEvent extends ContextEventPlace {
 interface ContextTurnEvent extends ContextEventPlace {
   readonly kind: 'turn';
   readonly state: 'started' | 'completed' | 'aborted';
-  readonly turnId?: string;
 }
 
 export type ContextEvent =

@@ -201,28 +201,29 @@ async function assertSpend(h: Awaited<ReturnType<typeof boot>>['h'], id: FerretI
 }
 
 describe('real transcript records through Conversation and both Usage views', () => {
-  test('whole tool sources are masked before shaping in the real port, the answer and the persisted fold', async () => {
+  test('every display field is masked and bounded; correlation ids never leave the real port', async () => {
     // Invented secret crosses the former pre-redaction cut; no real transcript data is used.
     const secret = 'invented-private-value-crossing-the-old-boundary';
     const longBase = `${'a'.repeat(132)}${secret}-tail.txt`;
-    const assistant = reply(1, 'privacy-request', 1, 0, 0, 1);
+    const assistant = reply(1, secret, 1, 0, 0, 1);
     const records = [
       human(0),
       {
         ...assistant,
         message: {
           ...assistant.message,
+          model: `${secret}${'m'.repeat(200)}`,
           content: [
             {
               type: 'tool_use',
-              id: 'safe-file',
+              id: `${secret}-file`,
               name: 'Read',
               input: { file_path: '/invented/private/folder/safe.txt' },
             },
             { type: 'tool_use', id: 'long-file', name: 'Read', input: { file_path: `/invented/private/${longBase}` } },
             {
               type: 'tool_use',
-              id: 'command',
+              id: `${secret}-command`,
               name: 'Bash',
               input: { command: `printf --credential ${secret} discarded-argument` },
             },

@@ -7,6 +7,7 @@
  *  - that WHOLE source strings are masked before selecting or cutting a label, in one redaction read per page.
  * Message text, reasoning and result content are measured (bytes) and dropped; nothing else of them is carried.
  */
+import { createHmac, randomBytes } from 'node:crypto';
 import {
   CONTEXT_TARGET_MAX_CHARS,
   type ContextEvent,
@@ -129,7 +130,9 @@ const jsonBytes = (value: TranscriptJsonValue): number => bytesOf(JSON.stringify
 const placeOf = (event: TranscriptEvent): { offset: number; length: number; at?: string } => ({
   offset: event.byteOffset ?? 0,
   length: event.byteLength ?? 0,
-  ...(event.timestamp === undefined ? {} : { at: event.timestamp }),
+  ...(event.timestamp === undefined || !Number.isFinite(Date.parse(event.timestamp))
+    ? {}
+    : { at: new Date(event.timestamp).toISOString() }),
 });
 
 /** The context event for one transcript event, or none for a kind the analysis does not read. The target is masked by the caller. */
@@ -151,7 +154,6 @@ function projected(
           ...(event.messageId !== undefined && isLargeStringReferenceNote(event.messageId)
             ? { requestIdentityUnavailable: true }
             : {}),
-          ...(event.turnId === undefined ? {} : { turnId: event.turnId }),
           ...(usage.model === undefined ? {} : { model: usage.model }),
           ...(usage.inputTokens === undefined ? {} : { input: usage.inputTokens }),
           ...(usage.outputTokens === undefined ? {} : { output: usage.outputTokens }),
@@ -227,7 +229,6 @@ function projected(
           kind: 'turn',
           ...place,
           state: event.state,
-          ...(event.turnId === undefined ? {} : { turnId: event.turnId }),
         },
       };
     default:
@@ -237,9 +238,19 @@ function projected(
 
 /** The reader's context events, read a bounded page at a time and masked. */
 export class ContextEventReads {
+  readonly #correlationKey = randomBytes(32);
+
+  /** Numeric handles scoped to this read service; original ids never cross the port or become fold keys. */
+  #opaque(file: string, kind: string, id: string): string {
+    const digest = createHmac('sha256', this.#correlationKey)
+      .update(JSON.stringify([file, kind, id]))
+      .digest('hex');
+    return BigInt(`0x${digest}`).toString();
+  }
   constructor(
     private readonly stream: ContextEventStream,
     private readonly redactor: TranscriptReadRedactor,
+    private readonly yieldToLoop: () => Promise<void> = async () => undefined,
   ) {}
 
   async page(ferret: string, options: ContextEventsOptions = {}): Promise<ContextEventPage> {
@@ -273,11 +284,42 @@ export class ContextEventReads {
       );
     const events = await this.redactor.batch(async scrub => {
       const out: ContextEvent[] = [];
-      for (const item of read.events) {
+      const display = async (value: string | undefined): Promise<string | undefined> =>
+        value === undefined ? undefined : (await scrub.text(value)).slice(0, CONTEXT_TARGET_MAX_CHARS);
+      for (const [index, raw] of read.events.entries()) {
+        if (index > 0 && index % 64 === 0) await this.yieldToLoop();
+        let item = raw;
+        const namespace = JSON.stringify([ferret, read.file]);
+        if (raw.kind === 'usage')
+          item = {
+            ...raw,
+            ...(raw.messageId === undefined ? {} : { messageId: this.#opaque(namespace, 'request', raw.messageId) }),
+            usage: { ...raw.usage, model: await display(raw.usage.model) },
+          };
+        else if (raw.kind === 'settings')
+          item = {
+            ...raw,
+            settings: {
+              model: await display(raw.settings.model),
+              reasoningEffort: await display(raw.settings.reasoningEffort),
+              serviceTier: await display(raw.settings.serviceTier),
+            },
+          };
+        else if (raw.kind === 'tool-call')
+          item = { ...raw, call: { ...raw.call, id: this.#opaque(namespace, 'tool', raw.call.id) } };
+        else if (raw.kind === 'tool-result')
+          item = { ...raw, result: { ...raw.result, callId: this.#opaque(namespace, 'tool', raw.result.callId) } };
         const kept = projected(item, item.kind === 'tool-call' ? await labelOf(item.call, scrub) : undefined);
         if (kept === undefined) continue;
         if (kept.target === undefined || kept.event.kind !== 'tool-call') {
-          out.push(kept.event);
+          out.push(
+            raw.kind === 'usage' &&
+              raw.messageId !== undefined &&
+              isLargeStringReferenceNote(raw.messageId) &&
+              kept.event.kind === 'usage'
+              ? { ...kept.event, requestIdentityUnavailable: true }
+              : kept.event,
+          );
           continue;
         }
         out.push({ ...kept.event, target: kept.target });

@@ -56,7 +56,7 @@ export function registerReader(needs: ReaderNeeds) {
     entries,
     needs.parsers,
   );
-  const contextEvents = new ContextEventReads(files, needs.redactor);
+  const contextEvents = new ContextEventReads(files, needs.redactor, pacing.yieldToLoop);
   const reads = new TranscriptReadService(files, files, needs.codec, needs.redactor, files, files);
   // The image reader looks a parser up by id when it parses a record, so the declared parsers are asked for then (once).
   let paced: ReturnType<typeof FileTranscriptReads.pacedParsers> | undefined;
