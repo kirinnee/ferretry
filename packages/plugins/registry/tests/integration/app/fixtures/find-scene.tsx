@@ -5,7 +5,7 @@
  *   ?style=<style>&palette=<palette>&mode=light|dark
  *   ?case=results | many | first-run | no-match | indexing | offline | failed-list | live | partial | review
  *
- * `live`: registries this browser joined are read too (one answers, one is late). `partial`: rows beside "still indexing".
+ * `live`: registries this browser joined are read too (one answers, one is late), so their rows sit among the machine's. `partial`: rows beside "still indexing".
  * `review`: Download on an item of this machine's own registry, through the REAL open path (the owner's own signed export).
  *
  * `window.__shifts()` is the layout shift the page has seen since it first drew its rows: loading a page must add none.
@@ -26,7 +26,7 @@ html.dataset.mode = params.get('mode') ?? 'light';
 html.dataset.theme = `${html.dataset.palette}-${html.dataset.mode}`;
 
 const CASE = params.get('case') ?? 'results';
-const TOTAL = CASE === 'many' ? 5_000 : CASE === 'partial' ? 12 : 120;
+const TOTAL = CASE === 'many' ? 5_000 : CASE === 'partial' || CASE === 'live' ? 12 : 120;
 const SIZE = 50;
 
 const KINDS = ['skill', 'mcp', 'tool', 'plugin'] as const;
