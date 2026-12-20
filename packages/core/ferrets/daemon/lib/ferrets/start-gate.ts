@@ -39,7 +39,7 @@ interface GatedStart {
 }
 
 /** What a request id holds, read-only: its ferret, and whether that ferret was never recorded (`reserved`), is recorded and not stopped (`launched`) or is stopped or removed (`gone`). */
-export interface HeldStart {
+interface HeldStart {
   readonly requestId: string;
   readonly ferret: FerretId;
   readonly state: 'reserved' | 'launched' | 'gone';

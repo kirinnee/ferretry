@@ -35,11 +35,11 @@ export const backoffMs = (attempt: number): number => Math.min(30_000 * 2 ** Mat
 /** The key of the start `id` of `task`: the request id Ferrets reserves the helper under. */
 export const startKeyOf = (task: string, id: number): string => `${START_KEY_PREFIX}${task}:${String(id)}`;
 /** The key of the hand-over `id` of `task`: the Mailbox send id. */
-export const nextKeyOf = (task: string, id: number): string => `work-next:${task}:${String(id)}`;
+const nextKeyOf = (task: string, id: number): string => `work-next:${task}:${String(id)}`;
 /** The key of the lead hand-over `id` of `task`. */
-export const leadKeyOf = (task: string, id: number): string => `work-lead:${task}:${String(id)}`;
+const leadKeyOf = (task: string, id: number): string => `work-lead:${task}:${String(id)}`;
 /** The key of the stop `id` of `task`. */
-export const stopKeyOf = (task: string, id: number): string => `work-stop:${task}:${String(id)}`;
+const stopKeyOf = (task: string, id: number): string => `work-stop:${task}:${String(id)}`;
 
 /** The key an intent of `kind` and `id` on `task` carries. */
 export const keyOf = (kind: WorkIntent['kind'], task: string, id: number): string => {

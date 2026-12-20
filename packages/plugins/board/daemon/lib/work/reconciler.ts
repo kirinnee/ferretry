@@ -54,13 +54,16 @@ import { startAuthorityRefusal } from './start-authority.ts';
 import { isWorkTask, type WorkTask } from './to-scheduler.ts';
 
 /** The most steps one intent takes in one tick (a start is launch → commit): a bug cannot spin. */
-export const STEP_LIMIT = 4;
+const STEP_LIMIT = 4;
 
 /** The most orphans one pass stops: a plan that fits never leaves this many, so a bug cannot stop a crowd. */
-export const MAX_ORPHANS_PER_PASS = 8;
+const MAX_ORPHANS_PER_PASS = 8;
+
+/** The steps that may run with the switch off: they only take back what the scheduler already did (or do nothing). */
+const UNGATED: ReadonlySet<Step['step']> = new Set(['wait', 'undo', 'cancel']);
 
 /** What the Ferrets reservation of a key says (a slice of Ferrets' `reservationOf`). */
-export interface KeyHeld {
+interface KeyHeld {
   readonly requestId: string;
   readonly ferret: string;
   readonly state: 'reserved' | 'launched' | 'gone';
@@ -349,6 +352,9 @@ export class Reconciler {
     live: ReadonlySet<string>,
     tally: Tally,
   ): Promise<Went> {
+    // The switch is read AGAIN at the moment of the effect, after every await the facts took: a switch that went off while the roster, the ledger or
+    // the reservation was being read stops the step. Only an undo and a cancel (and a wait, which does nothing) may run with it off.
+    if (!UNGATED.has(step.step) && !this.ports.enabled()) return 'stop';
     try {
       switch (step.step) {
         case 'wait':

@@ -18,12 +18,12 @@ import {
   type WorkOrder,
 } from '../../contract/index.ts';
 import { workPlanner, type WorkDispatchNeeds, type WorkPlannerNeeds } from '../../daemon/work-wiring.ts';
-import { START_KEY_PREFIX, type Delivery, type HandOver } from '../../daemon/lib/work/intent.ts';
+import { type Delivery, type HandOver } from '../../daemon/lib/work/intent.ts';
 import { lanes, MACHINE, MemoryBoardStore, PROJECT } from './board.ts';
 import { TOPIC, workTask } from './work.ts';
 import { triage } from '../unit/work/fixtures.ts';
 
-export const START = '2026-12-20T10:00:00.000Z';
+const START = '2026-12-20T10:00:00.000Z';
 
 export const named = (id: string, work: Partial<WorkBlock> = {}, over: Partial<Task> = {}): Task => ({
   ...workTask({ kind: 'find-out', triage: triage(), discovery: { outcome: null, assumptions: [] }, ...work }, over),
@@ -34,8 +34,8 @@ export const child = (id: string, work: Partial<WorkBlock> = {}, over: Partial<T
   named(id, work, { parent: { id: 'F1' } as never, ...over });
 
 /** Thrown by a fault; a `Crash` also means the process is dead. */
-export class Fault extends Error {}
-export class Crash extends Error {}
+class Fault extends Error {}
+class Crash extends Error {}
 
 export type FaultMode = 'none' | 'throw' | 'before' | 'after';
 
@@ -60,7 +60,7 @@ export interface Call {
   readonly named: 'intent' | 'closed' | 'undo' | 'stop' | 'release' | 'orphan' | 'none';
 }
 
-export interface Seen {
+interface Seen {
   /** Every intent id a write ever stored, by task: `key → outcome kind or 'open'` as of the latest write. */
   readonly intents: Map<string, { task: string; id: number; kind: WorkIntent['kind']; outcome: string }>;
 }
@@ -396,5 +396,3 @@ export const buildWorld = (options: WorldOptions): World => {
   };
   return world;
 };
-
-export { START_KEY_PREFIX };

@@ -45,7 +45,7 @@ export interface SpendScopes {
 }
 
 /** One board reading: the tasks and the index they sit in, at ONE change counter, and (while dispatch is on) the W2 eligible set and the live round roles. */
-export interface WorkSnapshot {
+interface WorkSnapshot {
   readonly tasks: readonly Task[];
   readonly index: BoardIndex;
   readonly revision: number;
