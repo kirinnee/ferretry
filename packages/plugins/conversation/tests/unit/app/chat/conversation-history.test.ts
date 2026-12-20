@@ -135,7 +135,7 @@ describe('log history joined with the shared sync store', () => {
     history.accept(view(['z'], 100));
     for (let i = 0; i < 10; i++) await Promise.resolve();
     const live = view(['z'], 100);
-    history.accept({ ...live, status: 'held' });
+    history.accept({ ...live, status: 'stale' });
     history.accept(live);
     for (let i = 0; i < 10; i++) await Promise.resolve();
     expect(calls).toBe(2);

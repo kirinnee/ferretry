@@ -26,7 +26,7 @@ interface HistoryDeps {
   readonly page: (query: ConversationQuery, press?: ReadPress) => Promise<ConversationPage>;
   readonly around?: (identity: string, offset: number) => Promise<ConversationAround>;
 }
-export interface ConversationHoleState {
+interface ConversationHoleState {
   readonly loading: boolean;
   readonly error?: string;
 }

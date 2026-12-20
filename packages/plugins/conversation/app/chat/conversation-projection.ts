@@ -25,7 +25,7 @@ export class ConversationProjection {
     let same = 0;
     while (same < rows.length && rows[same] === this.#rows[same]) same++;
     if (same === rows.length && same === this.#rows.length) return this.#entries;
-    let cut = this.#pieces.findIndex((piece, index) => (this.#pieces[index + 1]?.start ?? Infinity) > same);
+    let cut = this.#pieces.findIndex((_, index) => (this.#pieces[index + 1]?.start ?? Infinity) > same);
     if (cut < 0) cut = 0;
     // Late results may amend a call in a settled piece. Reopen its piece rather than drawing an orphan.
     const keys = new Set(

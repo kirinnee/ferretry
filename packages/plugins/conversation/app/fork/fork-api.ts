@@ -74,7 +74,7 @@ export const readForkChoices = async (
 ): Promise<ForkChoices> => {
   if (at !== undefined && identity === undefined)
     throw new Error('That message has no proved source file, so it cannot be forked from.');
-  const source = identity === undefined ? {} : { identity };
+  const source: Record<string, string> = identity === undefined ? {} : { identity };
   const earlier = 'That message is in an earlier file of this conversation, so it cannot be forked from here.';
   const first = await readPage(client, ferretId, { tail: '1', limit: String(FORK_PICKER_MESSAGES), ...source });
   if (identity !== undefined && first.identity !== identity) throw new Error(earlier);

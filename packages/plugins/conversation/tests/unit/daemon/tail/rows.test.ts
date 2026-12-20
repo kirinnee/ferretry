@@ -9,8 +9,8 @@ const gap = (text: string | undefined) => record(3, { recordId: 'gap:reconnect:a
 
 describe('rowOf', () => {
   test('every live or paged row carries its exact log version, including a gap', () => {
-    expect(rowOf(record(1)).version).toEqual(record(1).version);
-    expect(pageOf([gap('gap:reconnect')], 1_000).rows[0]?.version).toEqual(gap('gap:reconnect').version);
+    expect(rowOf(record(1)).version).toEqual({ epoch: 1, seq: 1 });
+    expect(pageOf([gap('gap:reconnect')], 1_000).rows[0]?.version).toEqual({ epoch: 1, seq: 3 });
   });
   test('a record is a row with its id, kind, words, tool and time', () => {
     const at = InstantSchema.parse('2026-12-20T10:00:00.000Z');
@@ -281,7 +281,7 @@ describe('the send proof is for the daemon only', () => {
 
   test('a row, a page of rows and the whole record leave `sent` out: no device ever gets it', () => {
     const given = record(1, { kind: 'user', text: 'hi', sent });
-    expect(rowOf(given)).toStrictEqual({ id: 'r1', kind: 'user', text: 'hi' });
+    expect(rowOf(given)).toStrictEqual({ id: 'r1', version: { epoch: 1, seq: 1 }, kind: 'user', text: 'hi' });
     const page = pageOf([given, record(2, { kind: 'user', text: 'again', sent })], 1 << 20);
     expect(JSON.stringify(page)).not.toContain('send-secret-ish-key');
     expect(JSON.stringify(page)).not.toContain('sent');
