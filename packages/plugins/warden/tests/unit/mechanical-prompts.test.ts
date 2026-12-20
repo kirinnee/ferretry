@@ -24,7 +24,7 @@ const watched = (over: Partial<WatchedDialog> = {}): WatchedDialog => ({
   sessionId: 'f1',
   name: 'builder',
   harness: 'claude',
-  mode: 'interactive',
+  mode: 'auto',
   dialog: { id: 'trust-1', kind: 'directory-trust' },
   ...over,
 });
@@ -53,15 +53,18 @@ for (const [why, pane, item, own] of [
     expect(mechanicalKeys(item, frame(pane), own)).toBeUndefined();
   });
 
-test('the choice-free literal continuation gets only Enter', () => {
+test('the folder is compared literally: nothing folded, no pattern read from it', () => {
+  const hidden = (name: string) => claude.replace(folder, () => name);
+  for (const name of ['/home/dev/my  project', '/home/dev/proj\tect', ' /home/dev/project', '/home/dev/project '])
+    expect(mechanicalKeys(watched(), frame(hidden(name)), name)).toBeUndefined();
+  for (const name of ['/home/dev/$&project', "/home/dev/$'x", '/home/dev/$1']) {
+    expect(mechanicalKeys(watched(), frame(hidden(name)), name)).toEqual(['Down', 'Enter']);
+    expect(mechanicalKeys(watched(), frame(hidden('/home/dev/other')), name)).toBeUndefined();
+  }
+});
+test('the Press Enter screen is no longer answered: it needs a recorded frame first', () => {
   const item = watched({ dialog: { id: 'continue-1', kind: 'other' } });
-  expect(mechanicalKeys(item, frame('Press Enter to continue'))).toEqual(['Enter']);
-  expect(mechanicalKeys(item, frame('Press Enter to continue.'))).toEqual(['Enter']);
-  expect(
-    mechanicalKeys(item, { ...frame('Press Enter to continue'), dialog: { title: 'Choose', options: 1, footer: '' } }),
-  ).toBeUndefined();
-  expect(mechanicalKeys(item, frame('Unknown terms\nPress Enter to continue'))).toBeUndefined();
-  expect(mechanicalKeys(item, { ...frame('Press Enter to continue'), blocking: false })).toBeUndefined();
+  expect(mechanicalKeys(item, frame('Press Enter to continue'))).toBeUndefined();
 });
 
 function rig(over: Partial<MechanicalPromptPorts> = {}) {
@@ -72,6 +75,9 @@ function rig(over: Partial<MechanicalPromptPorts> = {}) {
   let own: string | undefined = folder;
   let current: { id: string; kind: string } | undefined = { id: 'trust-1', kind: 'directory-trust' };
   const keys: string[] = [];
+  let lag = 0;
+  let drawn: string | undefined;
+  const slept: number[] = [];
   let before: (() => void) | undefined;
   const ports: MechanicalPromptPorts = {
     memory: {
@@ -80,7 +86,16 @@ function rig(over: Partial<MechanicalPromptPorts> = {}) {
         memory = { ...rows };
       },
     },
-    frame: async () => ({ ...frame(visible), launch }),
+    frame: async () => {
+      if (drawn !== undefined && lag-- <= 0) {
+        visible = drawn;
+        drawn = undefined;
+      }
+      return { ...frame(visible), launch };
+    },
+    sleep: async ms => {
+      slept.push(ms);
+    },
     read: async () => current,
     folder: async () => own,
     live: async () => ['f1'],
@@ -91,7 +106,11 @@ function rig(over: Partial<MechanicalPromptPorts> = {}) {
       before?.();
       if (only?.launch !== launch || !(await only!.confirm()) || !matches(frame(visible))) return false;
       keys.push(key);
-      if (key === 'Down') visible = visible.replace('❯ No, exit\n   Yes', '  No, exit\n ❯ Yes');
+      if (key === 'Down') {
+        const next = visible.replace('❯ No, exit\n   Yes', '  No, exit\n ❯ Yes');
+        if (lag > 0) drawn = next;
+        else visible = next;
+      }
       return true;
     },
     ...over,
@@ -100,6 +119,10 @@ function rig(over: Partial<MechanicalPromptPorts> = {}) {
     ports,
     run: new MechanicalPrompts(ports),
     keys,
+    slept,
+    lag: (value: number) => {
+      lag = value;
+    },
     setState: (value: typeof state) => {
       state = value;
     },
@@ -197,4 +220,48 @@ test('unknown dialogs and unrecognized panes stay for the existing notice path',
   f.setVisible('unknown');
   expect((await f.run.clear([watched()])).toTell).toEqual([watched()]);
   expect(f.keys).toEqual([]);
+});
+
+test('an owner-driven ferret and a held or unknown screen keep their notice, and no dialog loses its card', async () => {
+  const f = rig();
+  const driven = watched({ mode: 'interactive' });
+  expect((await f.run.clear([driven])).toTell).toEqual([driven]);
+  f.setState('held');
+  expect((await f.run.clear([watched()])).toTell).toEqual([watched()]);
+  f.setState('unknown');
+  expect((await f.run.clear([watched()])).toTell).toEqual([watched()]);
+  expect(f.keys).toEqual([]);
+});
+
+test('an input box holding any draft blocks the key', async () => {
+  const f = rig();
+  f.setVisible(claude + '\n❯ half a sentence');
+  expect((await f.run.clear([watched()])).toTell).toEqual([watched()]);
+  expect(f.keys).toEqual([]);
+});
+
+test('receipts of ended launches are pruned whenever a complete live roster is read, with no key pressed', async () => {
+  const f = rig({ live: async () => ['f1'] });
+  await f.ports.memory.write({ gone: ['%9', 'old'], f1: ['%1', 'other-dialog'] });
+  f.setVisible('unknown');
+  await f.run.clear([watched()]);
+  expect(f.memory()).toEqual({ f1: ['%1', 'other-dialog'] });
+  expect(f.keys).toEqual([]);
+});
+
+test('Enter after Down waits for the redraw, and is checked again inside the key', async () => {
+  const f = rig();
+  f.lag(3);
+  expect(await f.run.clear([watched()])).toEqual({ toTell: [], cleared: 1 });
+  expect(f.keys).toEqual(['Down', 'Enter']);
+  expect(f.slept.length).toBeGreaterThan(0);
+  expect(f.slept.length).toBeLessThanOrEqual(10);
+});
+
+test('a redraw that never comes presses no Enter, after at most a second of waiting', async () => {
+  const f = rig();
+  f.lag(1_000);
+  expect((await f.run.clear([watched()])).toTell).toEqual([watched()]);
+  expect(f.keys).toEqual(['Down']);
+  expect(f.slept).toEqual(Array(10).fill(100));
 });

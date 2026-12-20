@@ -28,7 +28,7 @@ describe('the list', () => {
       '1:mechanical-prompt',
       '2:auto-move',
       '3:dialog-rules',
-      '4:mechanical-prompt',
+      '4:not-yet',
       '5:dialog-rules',
       '6:mailbox',
       '7:command-prompt',

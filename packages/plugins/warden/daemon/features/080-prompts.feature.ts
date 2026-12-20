@@ -89,6 +89,7 @@ function register({
     live: async () => (await ferrets.list({ live: true })).map(ferret => ferret.id),
     screenState: screenStateOf,
     memory: new StateMachineMembers(kernel.state, 'warden:mechanical-prompts'),
+    sleep: async ms => await kernel.clock.sleep(milliseconds(ms)),
   });
   const decisions = host.decisions;
   const overrules = commandOverrules(
