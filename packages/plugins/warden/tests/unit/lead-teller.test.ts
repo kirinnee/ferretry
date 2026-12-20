@@ -220,6 +220,25 @@ describe('who is told', () => {
     should(record).not.have.property('from');
   });
 
+  it('should tell a standing prompt to the lead as a plain notice that is not tracked to resolution', async () => {
+    // Arrange
+    const h = harness([view({ id: 'child', parent: 'boss' }), view({ id: 'boss' })]);
+    const stuck: LeadCause = { kind: 'prompt_stuck', why: { code: 'standing' } };
+
+    // Act
+    const outcome = await h.tell(request({ cause: stuck, causeKey: 'prompt:aaaaaaaaaaaaaaaa' }));
+    const again = await h.tell(request({ cause: stuck, causeKey: 'prompt:aaaaaaaaaaaaaaaa' }));
+
+    // Assert
+    should(outcome).equal('lead');
+    should(again).equal('already');
+    should(h.nudges.map(sent => sent.lead)).eql(['boss']);
+    const record = Object.values(h.stored())[0]?.payload;
+    should(record?.anomalyKind).equal('lead_prompt_stuck');
+    should(record?.unresolved).equal(false);
+    should(record).not.have.property('from');
+  });
+
   it('should tell a survivor of a stop as a plain notice that is not tracked to resolution, and carry no sender', async () => {
     // Arrange
     const h = harness([view({ id: 'child', status: 'running' })]);
@@ -237,6 +256,224 @@ describe('who is told', () => {
     should(record?.anomalyKind).equal('lead_stop_unfinished');
     should(record?.unresolved).equal(false);
     should(record).not.have.property('from');
+  });
+
+  describe('a standing prompt is for the lead only', () => {
+    const stuck: LeadCause = { kind: 'prompt_stuck', why: { code: 'standing' } };
+    const standing = (episode = '1') => request({ cause: stuck, causeKey: `prompt:aaaaaaaaaaaaaaaa:${episode}` });
+    const SWEEP = 5 * 60_000;
+
+    it('should never reach the owner when nobody leads the ferret: it stays pending and is tried at a bounded pace', async () => {
+      // Arrange
+      const h = harness([view({ id: 'child' })]);
+
+      // Act
+      await h.teller.tell(standing());
+      await h.teller.reconcile();
+      await h.teller.reconcile(); // too soon: not tried again
+      const early = Object.values(h.stored())[0];
+      h.advance(SWEEP);
+      await h.teller.reconcile();
+      const later = Object.values(h.stored())[0];
+
+      // Assert
+      should(h.notes).have.length(0);
+      should(early).containDeep({ pending: true, tries: 1 });
+      should(later).containDeep({ pending: true, tries: 2 });
+    });
+
+    it('should keep it pending when the send fails, and deliver it once a lead is there', async () => {
+      // Arrange
+      const failing = harness([view({ id: 'child', parent: 'boss' }), view({ id: 'boss' })], { nudgeFails: true });
+      const ok = harness([view({ id: 'child' })]);
+
+      // Act
+      await failing.teller.tell(standing());
+      await failing.teller.reconcile();
+      await ok.teller.tell(standing());
+      await ok.teller.reconcile();
+      ok.setFleet([view({ id: 'child', parent: 'boss' }), view({ id: 'boss' })]);
+      ok.advance(SWEEP);
+      await ok.teller.reconcile();
+
+      // Assert
+      should(failing.notes).have.length(0);
+      should(Object.values(failing.stored())[0]).containDeep({ pending: true, tries: 1 });
+      should(ok.notes).have.length(0);
+      should(ok.nudges.map(sent => sent.lead)).eql(['boss']);
+      should(Object.values(ok.stored())[0]?.pending).be.undefined();
+    });
+
+    it('should give up after a bounded number of tries, record it as unheard, and still never reach the owner', async () => {
+      // Arrange
+      const h = harness([view({ id: 'child' })]);
+
+      // Act
+      await h.teller.tell(standing());
+      for (let attempt = 0; attempt < 8; attempt += 1) {
+        await h.teller.reconcile();
+        h.advance(SWEEP);
+      }
+
+      // Assert
+      should(h.notes).have.length(0);
+      should(journalled(h, 'fleet.warden_lead_unheard')).have.length(1);
+      const record = Object.values(h.stored())[0];
+      should(record?.pending).be.undefined();
+      should(record?.payload?.unresolved).equal(false);
+      should(await h.teller.tell(standing())).equal('already');
+    });
+
+    it('should respect the pace and the cap after a restart between the send and its settlement', async () => {
+      // Arrange: the settlement write after the send is lost (a crash); the attempt was written first.
+      const h = harness([view({ id: 'child', parent: 'boss' }), view({ id: 'boss' })]);
+      const real = h.ports.memory.write;
+      let writes = 0;
+      h.ports.memory.write = async memory => {
+        writes += 1;
+        if (writes >= 3) throw new Error('crash');
+        await real(memory);
+      };
+      await h.teller.tell(standing());
+      await h.teller.reconcile();
+      const sentBefore = h.nudges.length;
+      const row = Object.values(h.stored())[0];
+
+      // Act: a restarted teller over the same memory
+      h.ports.memory.write = real;
+      const restarted = new WardenLeadTeller(h.ports);
+      await restarted.reconcile();
+      const tooSoon = h.nudges.length;
+      h.advance(SWEEP);
+      await restarted.reconcile();
+
+      // Assert: the attempt was counted before the send, so the restart waits out the pace, and the next one is attempt 2
+      should(sentBefore).equal(1);
+      should(row).containDeep({ pending: true, tries: 1 });
+      should(tooSoon).equal(1);
+      should(h.nudges).have.length(2);
+    });
+
+    it('should give up at the cap after a restart without sending again', async () => {
+      // Arrange: a row that already used every try before the restart
+      const first = harness([view({ id: 'child', parent: 'boss' }), view({ id: 'boss' })]);
+      await first.teller.tell(standing());
+      const [key, record] = Object.entries(first.stored())[0] ?? [];
+      const exhausted = {
+        [key ?? '']: {
+          ...record,
+          to: 'lead',
+          lead: 'boss',
+          pending: true,
+          tries: 6,
+          last: new Date(NOW - 99 * SWEEP).toISOString(),
+        },
+      };
+      const h = harness([view({ id: 'child', parent: 'boss' }), view({ id: 'boss' })], { memory: exhausted });
+
+      // Act
+      await h.teller.reconcile();
+
+      // Assert
+      should(h.nudges).have.length(0);
+      should(h.notes).have.length(0);
+      should(journalled(h, 'fleet.warden_lead_unheard')).have.length(1);
+      should(Object.values(h.stored())[0]?.pending).be.undefined();
+    });
+
+    it('should leave a pending row for the next sweep when the drain cannot read the fleet', async () => {
+      // Arrange
+      const h = harness([view({ id: 'child', parent: 'boss' }), view({ id: 'boss' })]);
+      await h.teller.tell(standing());
+      const realFleet = h.ports.fleet;
+      h.ports.fleet = async () => {
+        throw new Error('fleet unreadable');
+      };
+
+      // Act
+      await h.teller.reconcile();
+      const during = h.nudges.length;
+      h.ports.fleet = realFleet;
+      await h.teller.reconcile();
+
+      // Assert
+      should(during).equal(0);
+      should(h.nudges).have.length(1);
+    });
+
+    it('should not let one row whose masking throws stop the rest of the drain', async () => {
+      // Arrange: two incidents; the first one cannot be masked
+      const h = harness([view({ id: 'a', parent: 'boss' }), view({ id: 'b', parent: 'boss' }), view({ id: 'boss' })], {
+        mask: async text => {
+          if (text.includes('POISON')) throw new Error('masking failed');
+          return text;
+        },
+      });
+      await h.teller.tell(request({ sessionId: 'a', cause: stuck, causeKey: 'prompt:aaaaaaaaaaaaaaaa:1' }));
+      await h.teller.tell(request({ sessionId: 'b', cause: stuck, causeKey: 'prompt:bbbbbbbbbbbbbbbb:1' }));
+      const memory = h.stored();
+      const poisoned = Object.fromEntries(
+        Object.entries(memory).map(([key, record]) => [
+          key,
+          record.payload?.sessionId === 'a' && record.payload !== undefined
+            ? { ...record, payload: { ...record.payload, message: 'POISON' } }
+            : record,
+        ]),
+      );
+      const poisonedHarness = harness(
+        [view({ id: 'a', parent: 'boss' }), view({ id: 'b', parent: 'boss' }), view({ id: 'boss' })],
+        {
+          memory: poisoned,
+          mask: async text => {
+            if (text.includes('POISON')) throw new Error('masking failed');
+            return text;
+          },
+        },
+      );
+
+      // Act
+      await poisonedHarness.teller.reconcile();
+
+      // Assert: b was still told
+      should(poisonedHarness.nudges.map(sent => sent.message).some(message => message.includes('(b)'))).equal(true);
+      should(
+        journalled(poisonedHarness, 'fleet.warden_lead_unsent').some(entry => entry.data.why === 'delivery'),
+      ).equal(true);
+    });
+
+    it('should not probe a told lead for a read, so an unread notice never becomes an owner item', async () => {
+      // Arrange
+      const h = harness([view({ id: 'child', parent: 'boss' }), view({ id: 'boss' })]);
+      let probes = 0;
+      (h.ports as { passiveRead?: () => Promise<'unread'> }).passiveRead = async () => {
+        probes += 1;
+        return 'unread';
+      };
+
+      // Act
+      await h.teller.tell(standing());
+      await h.teller.reconcile();
+      h.advance(31 * 60_000);
+      await h.teller.reconcile();
+
+      // Assert
+      should(probes).equal(0);
+      should(h.notes).have.length(0);
+    });
+
+    it('should treat a new prompt with the very same words as a new incident, and the same episode as the same one', async () => {
+      // Arrange
+      const h = harness([view({ id: 'child', parent: 'boss' }), view({ id: 'boss' })]);
+
+      // Act
+      const first = await h.tell(standing('1'));
+      const replay = await h.tell(standing('1'));
+      const second = await h.tell(standing('2'));
+
+      // Assert
+      should([first, replay, second]).eql(['lead', 'already', 'lead']);
+      should(h.nudges).have.length(2);
+    });
   });
 
   it('should tell the next lead up the line when the nearest one has finished', async () => {
