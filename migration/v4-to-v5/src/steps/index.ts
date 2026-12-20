@@ -156,7 +156,7 @@ export const STEPS: readonly Step[] = [
   usageStep,
   wardenStep,
   catalogsStep,
-  // The folders the install records carried by Catalogs name.
+  // The folders the install records carried by Registry name.
   skillFoldersStep,
   settingsStep,
   daemonSettingsStep,

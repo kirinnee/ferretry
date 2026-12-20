@@ -8,6 +8,7 @@ import {
   ToolsRefused,
 } from '../../daemon/lib/ports.ts';
 import { ToolsService } from '../../daemon/lib/service.ts';
+import type { ToolMoves } from '../../daemon/lib/project-change.ts';
 
 /**
  * The service as most tests use it: an act answers its own result. An act the writer HOLDS answers `{ held, sentence }` at run
@@ -94,6 +95,8 @@ class FakeInstalls implements InstallFiles {
   heldProjects = new Set<string>();
   /** When set, every write waits for it first: the point at which two acts on one tool would interleave. */
   pause: Promise<void> | undefined;
+  /** The daemon dies at the next write, just before or just after it reaches the disk: the write never answers. */
+  crash: 'before' | 'after' | undefined;
   onChange(): () => void {
     return () => undefined;
   }
@@ -114,9 +117,13 @@ class FakeInstalls implements InstallFiles {
       this.heldProjects.add(project);
       return { kind: 'held', sentence: 'the change waits for the owner to confirm it (names a secret)' };
     }
+    const crash = this.crash;
+    this.crash = undefined;
+    if (crash === 'before') await new Promise(() => undefined);
     this.writes += 1;
     if (file === undefined) this.files.delete(project);
     else this.files.set(project, file);
+    if (crash === 'after') await new Promise(() => undefined);
     return { kind: 'written' };
   }
 }
@@ -124,13 +131,27 @@ class FakeInstalls implements InstallFiles {
 export function world(projects: readonly KnownProject[] | 'off' = PROJECTS) {
   const packages = new FakePackages();
   const installs = new FakeInstalls();
+  /** Set by a test that updates: `ToolUpdates` itself. */
+  const moves: { current?: ToolMoves } = {};
   const service = new ToolsService({
     packages,
     installs,
     projects: async () => (projects === 'off' ? undefined : projects),
     now: () => NOW,
+    moves: {
+      apply: async (project, entry, step) => await (moves.current as ToolMoves).apply(project, entry, step),
+      back: async (project, tool, entry) => await (moves.current as ToolMoves).back(project, tool, entry),
+    },
   });
-  return { packages, installs, service: service as unknown as AnsweringService };
+  /** The daemon started again: a new service over the same files. */
+  const restart = (): AnsweringService =>
+    new ToolsService({
+      packages,
+      installs,
+      projects: async () => (projects === 'off' ? undefined : projects),
+      now: () => NOW,
+    }) as unknown as AnsweringService;
+  return { packages, installs, moves, restart, service: service as unknown as AnsweringService };
 }
 
 export const addRequest = (over: Record<string, unknown> = {}) =>

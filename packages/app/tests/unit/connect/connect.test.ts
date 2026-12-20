@@ -92,11 +92,11 @@ describe('the providers the shell takes', () => {
     };
     const impostor = { ...carriers };
     const got = registeredConnect(
-      [entry('catalogs', { member: () => impostor }), entry('connections', { member: () => carriers })],
+      [entry('registry', { member: () => impostor }), entry('connections', { member: () => carriers })],
       ports(),
     );
     expect(got.member).toBe(carriers);
-    expect(registeredConnect([entry('catalogs', { member: () => impostor })], ports()).member).toBeUndefined();
+    expect(registeredConnect([entry('registry', { member: () => impostor })], ports()).member).toBeUndefined();
     expect(registeredConnect([], ports()).member).toBeUndefined();
   });
 
@@ -104,12 +104,12 @@ describe('the providers the shell takes', () => {
     const answer = async (): Promise<HostedRelayState> => ({ kind: 'available', relayUrl: 'https://relay.invalid' });
     const impostor = async (): Promise<HostedRelayState> => ({ kind: 'disabled' });
     const got = registeredConnect(
-      [entry('catalogs', { hostedRelay: () => impostor }), entry('connections', { hostedRelay: () => answer })],
+      [entry('registry', { hostedRelay: () => impostor }), entry('connections', { hostedRelay: () => answer })],
       ports(),
     );
     expect(got.hostedRelay).toBe(answer);
     expect(
-      registeredConnect([entry('catalogs', { hostedRelay: () => impostor })], ports()).hostedRelay,
+      registeredConnect([entry('registry', { hostedRelay: () => impostor })], ports()).hostedRelay,
     ).toBeUndefined();
     expect(registeredConnect([], ports()).hostedRelay).toBeUndefined();
   });
