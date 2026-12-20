@@ -2804,10 +2804,10 @@ is the whole state (`more`) and the gaps the source reported, written together i
 never newer than the value it stands for and a partial page is never drawn as complete after a reload. **Every row is sealed**
 with the held reads' own vault (AES-GCM, a non-extractable key per daemon; additional data = daemon id and the row's name),
 and the version, size and last use are the only clear fields; docs/security/sync-cache.md owns what that protects and what it
-does not. **A version never goes backwards by number alone:** the cache compares inside its transaction and an older reset
-replaces a newer held view only when the daemon said so explicitly, by answering a `from` with a reset at an earlier version
-or another epoch. A wipe of the machine's held store (unpair, refusal, standing change) wipes these rows, the in-memory values
-and the echo texts, starts a new generation (a load or a write across it is dropped) and asks every followed object again as
+does not. **A version never goes backwards by number alone:** an older reset replaces a newer held view only when the daemon
+explicitly answers its `from` with an earlier version or another epoch. Inside the cache transaction an ordinary older write is
+dropped; an older reset deletes the saved copy, which the next save fills. A held-store wipe (unpair, refusal, standing change)
+removes these rows, values and echo texts, drops loads and writes across its new generation, and asks every followed object as
 new. A stream refused with `unlock_required` is not redialled on a clock: it waits for a wake or a retry. The device's bounds
 are in `packages/app/src/sync/limits.ts`.
 
