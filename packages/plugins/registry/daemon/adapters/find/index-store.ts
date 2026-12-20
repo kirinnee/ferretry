@@ -49,6 +49,7 @@ const SCHEMA = [
   'CREATE INDEX IF NOT EXISTS items_id ON items (item_id)',
   'CREATE INDEX IF NOT EXISTS items_public_sort ON items (sort, item_id) WHERE private = 0',
   'CREATE INDEX IF NOT EXISTS items_public_name ON items (name_fold) WHERE private = 0',
+  'CREATE INDEX IF NOT EXISTS items_public_text ON items (haystack) WHERE private = 0',
   'CREATE TABLE IF NOT EXISTS admitted (id TEXT PRIMARY KEY) WITHOUT ROWID',
   'CREATE TABLE IF NOT EXISTS installed (match TEXT PRIMARY KEY, version TEXT NOT NULL) WITHOUT ROWID',
 ];
@@ -140,7 +141,11 @@ export function openFindStore(db: SqliteHandle): FindStore {
     if (search.sources !== undefined)
       add("(l.type <> 'public' OR l.id IN (SELECT value FROM json_each(?)))", JSON.stringify(search.sources));
     if (search.kind !== undefined) add(`${hold}i.kind = ?`, search.kind);
-    if (search.list !== undefined) add('l.display_id = ?', search.list);
+    if (search.list !== undefined)
+      add(
+        `${hold}i.list_id IN (SELECT id FROM lists WHERE display_id = ? LIMIT ${REGISTRY_FIND_MAX_LISTS})`,
+        search.list,
+      );
     if (after !== undefined) add('(i.sort, i.item_id) > (?, ?)', after.sort, after.id);
     return where;
   };
@@ -165,7 +170,11 @@ export function openFindStore(db: SqliteHandle): FindStore {
         if (tier === TIERS.prefix) add('i.sort >= ? AND i.sort < ?', q, q + END);
         else {
           add('NOT (i.sort >= ? AND i.sort < ?)', q, q + END);
-          for (const word of q.split(' ')) add('instr(i.haystack, ?) > 0', word);
+          // Test text from the public-only index before fetching the rest of a non-matching row.
+          for (const word of q.split(' ')) {
+            where.sql.unshift('instr(i.haystack, ?) > 0');
+            where.params.unshift(word);
+          }
         }
       }
     }
@@ -179,7 +188,7 @@ export function openFindStore(db: SqliteHandle): FindStore {
       group === 0
         ? 'installed n CROSS JOIN items i INDEXED BY items_match ON i.match = n.match'
         : !search.includeYours
-          ? `items i INDEXED BY ${q !== '' && tier === TIERS.exact ? 'items_public_name' : 'items_public_sort'}`
+          ? `items i INDEXED BY ${q !== '' && tier === TIERS.exact ? 'items_public_name' : q !== '' && tier === TIERS.text ? 'items_public_text' : 'items_public_sort'}`
           : `items i${scan ? '' : ` INDEXED BY ${index}`}`;
     if (group === 1) where.sql.push('NOT EXISTS (SELECT 1 FROM installed n WHERE n.match = i.match)');
     const order = group === 0 || scan ? '+i.sort, +i.item_id' : 'i.sort, i.item_id';

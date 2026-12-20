@@ -436,6 +436,14 @@ describe('review regressions', () => {
     ];
     await service.refresh();
     slow = true;
+    world.sources = [
+      {
+        id: MINE,
+        name: 'Private refresh',
+        type: 'yours',
+        page: async () => await new Promise(() => undefined),
+      },
+    ];
     const refreshing = service.refresh();
     await settled();
     const facts = async () => {
@@ -573,4 +581,12 @@ test('fleet readiness at boot does not wait for a private list that never answer
   expect(answer.items.map(item => item.name)).toEqual(['visible']);
   expect(answer.indexing).toBe(false);
   await service.close();
+});
+
+test('a failed boot discovery is owed again and succeeds on the next search', async () => {
+  const { service, world, names } = rig();
+  world.ownFails = true;
+  await service.refresh();
+  world.ownFails = false;
+  expect(await names()).toEqual(['notes']);
 });

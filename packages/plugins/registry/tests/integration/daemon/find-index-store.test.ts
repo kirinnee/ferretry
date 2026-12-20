@@ -320,11 +320,13 @@ describe('review storage regressions', () => {
     const pages = () => db.query<{ page_count: number }>('PRAGMA page_count')[0]?.page_count;
     let warmed: number | undefined;
     for (let n = 0; n < 50; n += 1) {
-      const id = `list-${String(n).padStart(3, '0')}`;
-      store.retain([id]);
+      const retired = { ...PUBLIC, id: `retired-${String(n).padStart(3, '0')}` };
+      store.retain([PUBLIC.id, retired.id]);
+      fill(store, retired, []);
+      store.retain([PUBLIC.id]);
       fill(
         store,
-        { ...PUBLIC, id },
+        PUBLIC,
         Array.from({ length: 100 }, (_, i) => row(`row-${i}`)),
       );
       while (store.sweep());
@@ -338,4 +340,15 @@ describe('review storage regressions', () => {
     while (store.sweep());
     expect(db.query('SELECT count(*) AS lists FROM lists')).toEqual([{ lists: 0 }]);
   });
+});
+
+test('query-time source visibility hides cached rows and chips before retention cleanup', () => {
+  const store = storeAt();
+  fill(store, PUBLIC, [row('visible')]);
+  const id = ask(store).hits[0]?.id as string;
+  expect(ask(store, { sources: [] }).hits).toEqual([]);
+  expect(ask(store, { sources: [] }).lists).toEqual([]);
+  expect(store.row(id, false, [])).toBeUndefined();
+  expect(names(store, { sources: [PUBLIC.id], includeYours: false })).toEqual(['visible']);
+  expect(store.row(id, false, [PUBLIC.id])?.key).toBe('visible');
 });
