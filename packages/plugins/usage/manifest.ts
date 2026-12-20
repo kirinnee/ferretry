@@ -1,4 +1,5 @@
 import {
+  ACTIONS_ROW_SLOT,
   COMPACTION_HISTORY_KEY,
   CompactionHistoryHook,
   FerretsPort,
@@ -227,6 +228,9 @@ export default definePlugin({
       panel('ferret.side', { id: 'insights', order: 70 }),
       // Info › Usage (context, turns, tokens, cost and the login's quota), and the machine home's "Spend today" tile.
       panel('ferret.side', { id: 'usage', order: 65 }),
+      // Context: where a ferret's, or its pack's, tokens went, turn by turn; an instance tab from "+" and the ferret menu's "Open Context".
+      panel('ferret.side', { id: 'context', order: 66 }),
+      panel(ACTIONS_ROW_SLOT, { id: 'context-row', order: 66 }),
       panel('daemon.status', { id: 'spend-today', order: 70 }),
       // Under a login's quota bars in Logins' Sign-ins tab: where it stands against its spend budget (`logins.login-meter`).
       panel(LOGIN_METER_SLOT, { id: 'login-budget', order: 10 }),
