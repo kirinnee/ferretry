@@ -47,6 +47,13 @@ describe('the homes of ferrets on a linked machine', () => {
     expect(await homes.list()).toEqual([]);
   });
 
+  test('say so, never "none", when the folder cannot be looked at', async () => {
+    const state = await stateFolder();
+    await writeFile(join(state, 'a-file'), 'x');
+
+    await expect(linkedHomes(join(state, 'a-file')).list()).rejects.toThrow('ENOTDIR');
+  });
+
   test('never leave the folder of homes, by a name or by a link', async () => {
     const state = await stateFolder();
     const homes = linkedHomes(state);
