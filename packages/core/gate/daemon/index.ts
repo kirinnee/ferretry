@@ -21,6 +21,7 @@ import {
   type GateApi,
   type GateConfig,
   GateConfigFile,
+  type HostLinkAdmitter,
   type HostsApi,
   type HolderKind,
   GatePolicyChanged,
@@ -230,6 +231,8 @@ export default implementDaemon(manifest, {
       enroll: input => hostRegistry.enroll(input),
       admission: options => linkAdmission({ registry: hostRegistry, ...options }),
     };
+    // The kernel builds each link's bus from the same admission (it cannot import Gate's own port).
+    const hostLink: HostLinkAdmitter = { admission: hosts.admission };
     const hostHandlers = hostRoutes(hostRegistry);
     /** A save the config writer did not make answers 503 with its sentence; nothing was applied. */
     const savingConfig =
@@ -255,7 +258,7 @@ export default implementDaemon(manifest, {
         'DELETE /v1/hosts/:id': hostHandlers['DELETE /v1/hosts/:id'],
         'POST /v1/hosts/local': hostHandlers['POST /v1/hosts/local'],
       },
-      provides: { gate, admission, hosts },
+      provides: { gate, admission, hosts, hostLink },
       hooks: { 'session.modes:link': linkMode(hostRegistry) },
     };
   },

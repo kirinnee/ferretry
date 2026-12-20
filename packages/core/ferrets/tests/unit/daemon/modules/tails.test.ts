@@ -1,0 +1,121 @@
+import { describe, expect, test } from 'bun:test';
+import { fixedClock } from '@ferretry/kernel/testing';
+import { type TailsDeps, wireTails } from '../../../../daemon/modules/tails.ts';
+
+type HostState = Parameters<Parameters<TailsDeps['kernel']['hosted']['onState']>[1]>[0];
+
+/** The daemon's wiring over a driven clock, a hosted port that records, and two ferrets (one stopped). */
+function world() {
+  const clock = fixedClock();
+  const calls: string[] = [];
+  const asked: string[] = [];
+  const state: { listener?: (state: HostState) => void } = {};
+  const stops: (() => void | Promise<void>)[] = [];
+  const closed = { ok: false, error: { code: 'closed', sentence: 'closed' } };
+  const peer = {
+    call: async (_id: string, method: string) => {
+      calls.push(method);
+      return closed;
+    },
+    cancel: () => undefined,
+    onEvent: () => () => undefined,
+    open: () => () => undefined,
+  };
+  const ferrets = [
+    { id: 'live', state: 'running', harness: 'fake' },
+    { id: 'gone', state: 'stopped', harness: 'fake' },
+  ];
+  const tails = wireTails({
+    kernel: {
+      clock,
+      hosted: {
+        peer: () => peer as never,
+        onState: (_kind, listener) => {
+          state.listener = listener;
+          return () => void delete state.listener;
+        },
+      },
+      lifecycle: { onStop: stop => void stops.push(stop) } as TailsDeps['kernel']['lifecycle'],
+    },
+    registry: {
+      list: () => ferrets as never,
+      get: id => ferrets.find(ferret => ferret.id === id) as never,
+    },
+    harnessOf: () => ({
+      transcriptStamp: async ferret => {
+        asked.push(ferret);
+        return { file: `/h/${ferret}.jsonl` };
+      },
+    }),
+  });
+  return { clock, tails, state, stops, asked, calls };
+}
+
+const settled = (): Promise<void> => new Promise(resolve => setTimeout(resolve, 0));
+
+describe('the tails wiring', () => {
+  test('publishes the mirror to the ferrets port', () => {
+    const { tails } = world();
+    expect(tails.port.tailFeed).toBeDefined();
+    expect(tails.port.tailView?.('live' as never)).toBeUndefined();
+  });
+
+  test('asks the harness of every ferret that is not stopped, on a refresh and when the host comes up', async () => {
+    // Arrange
+    const { tails, state, asked } = world();
+
+    // Act
+    tails.refresh('live');
+    await settled();
+    state.listener?.('up');
+    await settled();
+
+    // Assert
+    expect(asked).toEqual(['live', 'live']);
+  });
+
+  test('sweeps only while the host is up: none before, one timer while up, none after it leaves', async () => {
+    // Arrange
+    const { clock, state, asked } = world();
+    const sweeps = async (): Promise<number> => {
+      const before = asked.length;
+      await clock.advance(5_000);
+      await settled();
+      return asked.length - before;
+    };
+
+    // Act
+    const beforeUp = await sweeps();
+    state.listener?.('up');
+    state.listener?.('up');
+    await settled();
+    const whileUp = await sweeps();
+    state.listener?.('stopped');
+    const afterwards = await sweeps();
+    state.listener?.('up');
+    await settled();
+    const again = await sweeps();
+
+    // Assert
+    expect([beforeUp, whileUp, afterwards, again]).toEqual([0, 1, 0, 1]);
+  });
+
+  test('speaks to the Tail host once it is up, and a daemon stop ends the sweep and the listening', async () => {
+    // Arrange
+    const { tails, clock, state, stops, asked, calls } = world();
+    tails.refresh('live');
+    await settled();
+
+    // Act
+    state.listener?.('up');
+    await settled();
+    for (const stop of stops) await stop();
+    const before = asked.length;
+    await clock.advance(60_000);
+
+    // Assert
+    expect(calls.length).toBeGreaterThan(0);
+    expect(state.listener).toBeUndefined();
+    expect(asked).toHaveLength(before);
+  });
+});

@@ -65,6 +65,15 @@ describe('the hosted registry', () => {
   });
 });
 
+describe('the hosted registry: who owns a kind', () => {
+  test('names the owner of a registered kind, and nobody for one that is not', () => {
+    const registry = new HostedRegistry();
+    registry.register(KIND, OWNER, supervisor().subject);
+    expect(registry.ownerOf(KIND)).toBe(OWNER);
+    expect(registry.ownerOf('work' as ProcessKind)).toBeUndefined();
+  });
+});
+
 /** A supervisor whose process can come and go: each `up` is a new engine-like peer that records what it was asked. */
 function restartable() {
   const peers: Array<{
