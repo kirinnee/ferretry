@@ -10,7 +10,7 @@ test.each(['inventory', 'view'] as const)(
     const updates = compiledRegistry.plugins.find(plugin => plugin.id === 'updates');
     if (updates === undefined) throw new Error('Updates must be in the generated registry');
     const registry = registryOf(
-      entry(updates.manifest, 'updates-hash', async () => {
+      entry(await updates.manifest(), 'updates-hash', async () => {
         throw new Error('the shell must not load the plugin half');
       }),
     );

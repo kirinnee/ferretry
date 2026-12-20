@@ -948,15 +948,14 @@ describe('labels and combined delivery', () => {
     should(reply.handed).eql(['r']);
   });
 
-  it('should keep an FYI-only delivery from reviving a stopped session, saying why', async () => {
+  it('should hand an FYI to a stopped session at once, to be refused there and sent back, never held for a blocker', async () => {
     const world = new World(fyi('f', 0));
     world.target = { ...world.target, status: 'stopped' };
     world.nowMs = T0 + 600_000;
 
     await world.deliverer.look(ID);
 
-    should(world.handed).be.empty();
-    should(world.state('f')).containEql({ state: 'queued', waitReason: 'stopped' });
+    should(world.deliveries.map(entry => entry.delivery.members.map(member => member.id))).eql([['f']]);
   });
 
   it('should split a long wait at the batch limit and deliver the rest under the normal rules', async () => {
@@ -1118,18 +1117,11 @@ describe('lanes, the compacting wait and the 1 s look', () => {
     should(world.scheduled.at(-1)).equal(1_000);
   });
 
-  it('should not look every second for a screen it cannot read or a stopped session', async () => {
+  it('should not look every second for a screen it cannot read', async () => {
     const unreadable = new World(lane('o', 'owner'));
     unreadable.pane = 'unreadable';
     await unreadable.deliverer.enqueued(ID);
     should(unreadable.scheduled.at(-1)).equal(5_000);
-
-    const stopped = new World(lane('f', 'fyi'));
-    stopped.target = { ...stopped.target, status: 'stopped' };
-    stopped.nowMs = T0 + 600_000;
-    await stopped.deliverer.look(ID);
-    should(stopped.state('f')?.waitReason).equal('stopped');
-    should(stopped.scheduled.at(-1)).equal(5_000);
   });
 
   it('should set no timer when nothing waits, and hold an action to the end of its window, not every second', async () => {
