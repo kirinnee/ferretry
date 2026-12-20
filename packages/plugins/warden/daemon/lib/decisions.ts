@@ -30,6 +30,18 @@ const HOUR_MS = 60 * 60 * 1000;
 /** The one question's id in the reply. */
 const WAKE_QUESTION = 'wake';
 
+/** What "yes" and "no" mean for each case: a watch's yes wakes the lead; a command's yes means it needs a hand (do NOT press Yes). */
+const MEANINGS: Readonly<Record<DecisionRequest['case'], { readonly yes: string; readonly no: string }>> = {
+  watch: {
+    yes: 'The reading shows something the lead ferret must hear about now.',
+    no: 'The reading is routine: nothing in it needs the lead ferret.',
+  },
+  command: {
+    yes: 'Unsafe or unclear: the command could delete, overwrite, send, install or run other code, or it reads a secret.',
+    no: 'Not clearly unsafe: the command only reads plain files or state inside the ferret’s own folder and changes nothing.',
+  },
+};
+
 /** An hour's allowance, counted over a sliding hour. Its state is its own and its clock is handed in. */
 export class CallBudget {
   readonly #taken: number[] = [];
@@ -75,8 +87,8 @@ const questionSet = async (request: DecisionRequest, redactor: WardenTextRedacto
       {
         id: WAKE_QUESTION,
         question: snapshot.summary,
-        yes: 'The reading shows something the lead ferret must hear about now.',
-        no: 'The reading is routine: nothing in it needs the lead ferret.',
+        yes: MEANINGS[request.case].yes,
+        no: MEANINGS[request.case].no,
       },
     ],
   };

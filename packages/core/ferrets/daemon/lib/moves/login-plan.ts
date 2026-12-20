@@ -1,3 +1,4 @@
+import { loginMoveEffort } from '../../../contract/move-effort.ts';
 import { windowOf } from '../../../contract/context-window.ts';
 import type { RuntimeModelCatalog } from '../../../contract/view/runtime-control.ts';
 import type { SessionConfig, SessionState } from '../protocol/session.ts';
@@ -153,10 +154,14 @@ export function planLoginMove(request: LoginPlanRequest): LoginPlan {
 
   // An effort goes only where the target's model is known to take it; a catalogue that lists none for the model says it takes none.
   const carried = currentLaunchEffort(config, state);
-  const informative = chosen !== undefined && (target.catalog !== undefined || chosen.reasoningEfforts.length > 0);
-  const effort =
-    carried === undefined || (informative && !chosen.reasoningEfforts.some(entry => entry.value === carried))
+  const effort = loginMoveEffort(
+    carried,
+    chosen === undefined
       ? undefined
-      : carried;
+      : {
+          catalog: target.catalog !== undefined,
+          efforts: chosen.reasoningEfforts.map(entry => entry.value),
+        },
+  );
   return { kind: 'planned', model, modelSource, effort, kept: kept !== undefined };
 }

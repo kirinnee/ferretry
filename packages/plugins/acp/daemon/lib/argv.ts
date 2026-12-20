@@ -51,7 +51,7 @@ const LAUNCH_SHAPES: readonly LaunchShape[] = [
       { flag: '--no-ask-user', form: 'bare' },
       { flag: '--yolo', form: 'bare' },
       { flag: '--secret-env-vars', form: 'joined', pattern: SECRET_NAMES },
-      { flag: '--model', form: 'next', pattern: /^[A-Za-z0-9][A-Za-z0-9._:-]{0,80}$/u },
+      { flag: '--model', form: 'next', pattern: /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,100}$/u },
       { flag: '--effort', form: 'next', pattern: /^(?:low|medium|high|xhigh|max)$/u },
     ],
   },

@@ -19,6 +19,7 @@ import {
   QuestionOpen,
   SitrepLines,
 } from '@ferretry/core-ferrets/contract';
+import { SyncObjects } from '@ferretry/kernel/contract';
 import {
   MAILBOX_HOST_KEY,
   MailboxHosts,
@@ -60,6 +61,8 @@ export default fragment({
       // A start that names a past conversation: this plugin's index knows where its transcript is and stages it into the
       // harness's pool (a security-path provide hook naming only `conversation` as its taker).
       { hook: ConversationStage, key: CONVERSATION_STAGE_KEY },
+      // A ferret's conversation as a Device Sync object (`conversation:<ferretId>`), served from the Tail mirror (FT-14).
+      { hook: SyncObjects },
     ],
     offers: [
       { hook: MessageBeforeSend },

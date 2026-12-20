@@ -1,4 +1,5 @@
-import type { Instant } from '@ferretry/std';
+import { type Instant, InstantSchema } from '@ferretry/std';
+import { z } from 'zod';
 import type { FerretId } from '../ids.ts';
 import type { TailVersion } from './feed.ts';
 import type { DeliverRequest, Unsubscribe } from './send.ts';
@@ -60,16 +61,28 @@ export interface HeldSend {
   readonly heldAt: Instant;
 }
 
-/** What one try to hand an attempt to a host came to: it went, or it was held until the link returns (`since`: the instant it was held). */
-export type HandOutcome = { readonly outcome: 'handed' } | { readonly outcome: 'held'; readonly since: Instant };
+/**
+ * What one try to hand an attempt to a host came to: it went, it was held until the link returns (`since`: the instant it
+ * was held), or it was refused with nothing left (the host's hold is full, or the host was removed) and the ledger settles
+ * it `refused`.
+ */
+export type HandOutcome =
+  | { readonly outcome: 'handed' }
+  | { readonly outcome: 'held'; readonly since: Instant }
+  | { readonly outcome: 'refused'; readonly reason: string };
 
 /**
  * The chip on a ferret's row. `none` for a ferret on this machine or whose host is reachable; `unreachable` says since
  * when and how many sends wait (the app writes "Machine unreachable since 3:42 PM" in the owner's zone).
  */
-export type LinkChip =
-  | { readonly show: 'none' }
-  | { readonly show: 'unreachable'; readonly since: Instant; readonly held: number };
+export const LinkChipSchema = z.discriminatedUnion('show', [
+  z.strictObject({ show: z.literal('none') }),
+  z.strictObject({ show: z.literal('unreachable'), since: InstantSchema, held: z.number().int().nonnegative() }),
+]);
+export type LinkChip = z.infer<typeof LinkChipSchema>;
+
+/** A host id's shape: the id a host key is registered under (1 to 64 of `A-Z a-z 0-9 _ . -`; never `/`, so `tails@<host>` is one name). */
+export const TailHostIdSchema = z.string().regex(/^[A-Za-z0-9_.-]{1,64}$/u, 'not a host id');
 
 export interface LinkStatePort {
   /** The host's link now. A host the daemon has not heard from is `down` since the daemon started. */
@@ -80,6 +93,8 @@ export interface LinkStatePort {
   deliver(host: TailHostId, ferretId: FerretId, request: DeliverRequest): Promise<HandOutcome>;
   /** The sends waiting on a host, oldest first (every host's when none is named). */
   held(host?: TailHostId): readonly HeldSend[];
+  /** The host was revoked: its held sends are settled `refused` and dropped, its chip goes, and it is handed nothing more. */
+  forget(host: TailHostId): Promise<void>;
   /** Hears each link change, once per change. */
   onChange(listener: (reach: HostReach) => void): Unsubscribe;
 }
