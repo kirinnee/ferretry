@@ -9,7 +9,7 @@ import type {
 import { runHostedChild } from '../../../host/hosted/lib/child.ts';
 import { HOSTED_ENVIRONMENT } from '../../../host/hosted/lib/launch.ts';
 import { PROGRAM_ENVIRONMENT_PREFIX, programEnvironment, programFor } from '../../../host/hosted/lib/program.ts';
-import { HostedSupervisor } from '../../../host/hosted/lib/supervisor.ts';
+import { HostedSupervisor, type SupervisorOptions } from '../../../host/hosted/lib/supervisor.ts';
 import { BUILD, clockAt, FakeSpawn, INSTANCE, OWNER, planFor, settle, TAILS } from './rig.ts';
 
 const word = 'tails';
@@ -37,7 +37,12 @@ function factory(over: Partial<HostedProgram> = {}, refuse?: string) {
   return { program, seen };
 }
 
-function rig(program: HostedProgramFactory | undefined, said: string[] = [], granted = false) {
+function rig(
+  program: HostedProgramFactory | undefined,
+  said: string[] = [],
+  granted = false,
+  extra: Partial<SupervisorOptions> = {},
+) {
   const clock = clockAt();
   const exits: number[] = [];
   const spawn = new FakeSpawn(started => {
@@ -65,6 +70,7 @@ function rig(program: HostedProgramFactory | undefined, said: string[] = [], gra
     declaration: () => (granted ? { hostMethods: ['config.read'] } : {}),
     methods: { 'config.read': { effect: 'none' } },
     handlers: { 'config.read': async body => ({ ok: true, value: { read: body } as never }) },
+    ...extra,
   });
   return { clock, spawn, supervisor, exits };
 }
@@ -197,5 +203,86 @@ describe('picking the program and its environment', () => {
         HOME: '/h',
       }),
     ).toEqual({ STATE: '/s' });
+  });
+});
+
+describe('the order of a start and of a stop (review round 1)', () => {
+  test('a stop waits for the program to save what it holds: the process ends only after its stop has ended, once', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => (release = resolve));
+    const counts = { stopping: 0, stopped: 0 };
+    const { program } = factory({
+      stop: async () => {
+        counts.stopping += 1;
+        await gate;
+        counts.stopped += 1;
+      },
+    });
+    const { supervisor, exits } = rig(program);
+    await supervisor.start();
+    await settle();
+    let ended = false;
+    const stopping = supervisor.stop().then(() => {
+      ended = true;
+    });
+    await settle(12);
+    expect(counts).toEqual({ stopping: 1, stopped: 0 });
+    expect(ended).toBe(false);
+    expect(exits).toEqual([]);
+    release();
+    await stopping;
+    await settle();
+    expect(counts).toEqual({ stopping: 1, stopped: 1 });
+    expect(exits).toHaveLength(1);
+  });
+
+  test('a request made from the up notice reaches the process: up is told after the welcome', async () => {
+    const answers: unknown[] = [];
+    const { program } = factory();
+    let supervisor: HostedSupervisor | undefined;
+    const made = rig(program, [], false, {
+      onState: state => {
+        if (state === 'up')
+          void supervisor
+            ?.peer({ caller: OWNER, principal: { kind: 'owner' } })
+            .call('up1' as BusRequestId, 'echo' as never, 'hi' as never)
+            .then(answer => answers.push(answer));
+      },
+    });
+    supervisor = made.supervisor;
+    await supervisor.start();
+    await settle(12);
+    expect(answers).toEqual([{ ok: true, value: 'hi' }]);
+    await supervisor.stop();
+  });
+
+  test('the program is started only once the host has welcomed the process, never before', async () => {
+    const seen: { stateAtStart?: string; answer?: unknown } = {};
+    let supervisor: HostedSupervisor | undefined;
+    const { program } = factory();
+    const built = program.build;
+    const waiting: HostedProgramFactory = {
+      word,
+      build: async context => {
+        const made = await built(context);
+        if ('refused' in made) return made;
+        return {
+          ...made,
+          start: () => {
+            seen.stateAtStart = supervisor?.status().state;
+            void context.host('s1' as BusRequestId, 'config.read', { key: 'x' } as never).then(answer => {
+              seen.answer = answer;
+            });
+          },
+        };
+      },
+    };
+    const made = rig(waiting, [], true);
+    supervisor = made.supervisor;
+    await supervisor.start();
+    await settle(12);
+    expect(seen.stateAtStart).toBe('up');
+    expect(seen.answer).toEqual({ ok: true, value: { read: { key: 'x' } } });
+    await supervisor.stop();
   });
 });

@@ -1,10 +1,53 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { mkdir } from 'node:fs/promises';
+import { basename, dirname } from 'node:path';
 import type { BuildHash } from '../../../contract/bus/index.ts';
 import { PRODUCT_BINARIES } from '../../binaries.ts';
+import { nodeFs } from '../../adapters/node-fs.ts';
 import type { HostedAdapters } from '../lib/mount.ts';
 import { scopePlanner } from './scope.ts';
 import { nodeHostedSpawn } from './spawn.ts';
+
+/**
+ * The folder a hosted process keeps its state in, made THROUGH its held parent (`openChild`: `mkdir` and `O_NOFOLLOW` by
+ * descriptor, never a path a link could redirect) and proven private: a parent or a folder that is not this user's and `0700`,
+ * or a link, is refused by sentence and never chmodded, so nothing is narrowed or used behind the owner's back. The state home
+ * above it is made private if it is missing, as the daemon makes it at boot.
+ */
+async function makePrivateFolder(path: string): Promise<void> {
+  const uid = process.getuid?.();
+  const parentPath = dirname(path);
+  await mkdir(parentPath, { recursive: true, mode: 0o700 });
+  const disk = nodeFs(randomUUID);
+  const parent = await disk.openDirectory(parentPath);
+  try {
+    const private0700 = (identity: { readonly owner: number; readonly mode: number }): boolean =>
+      uid !== undefined && identity.owner === uid && (identity.mode & 0o7777) === 0o700;
+    if (!private0700(parent.identity))
+      throw new Error(
+        `${parentPath} is not a private folder (owned by this user, mode 0700), so the Tail host's state is not made in it`,
+      );
+    const made = await parent.openChild(basename(path), { mode: 0o700 });
+    try {
+      if (!private0700(made.folder.identity))
+        throw new Error(
+          `${path} is not a private folder (owned by this user, mode 0700), so the Tail host will not use it`,
+        );
+      if (made.created) await parent.sync();
+    } finally {
+      await made.folder.close();
+    }
+  } finally {
+    await parent.close();
+  }
+}
+
+/**
+ * What a launch from SOURCE runs: `bun` on its own entry file with no `.env` and no `bunfig.toml` of the working directory
+ * read (a cwd `.env` would rewrite the process's environment, a cwd `bunfig` preload would run that directory's code inside
+ * it): the same two things the release build turns off (`autoloadDotenv`, `autoloadBunfig`).
+ */
+const SOURCE_LAUNCH_FLAGS = ['--no-env-file', '--config=/dev/null'] as const;
 
 /**
  * What the daemon runs a hosted process with, from the facts of THIS process: its own executable (or `bun` and its entry
@@ -26,15 +69,13 @@ export function realHostedAdapters(options: {
         product: PRODUCT_BINARIES.daemon,
         platform: process.platform,
         // The program to start before the kind's word: this binary, or `bun` and its entry file from source.
-        executable: compiled ? [process.execPath] : [process.execPath, Bun.main],
+        executable: compiled ? [process.execPath] : [process.execPath, ...SOURCE_LAUNCH_FLAGS, Bun.main],
         environment: { ...options.environment, ...environment },
       }),
     transcriptRoots: options.transcriptRoots,
     build: createHash('sha256')
       .update(options.release ?? 'source')
       .digest('hex') as BuildHash,
-    makeFolder: async path => {
-      await mkdir(path, { recursive: true, mode: 0o700 });
-    },
+    makeFolder: makePrivateFolder,
   };
 }

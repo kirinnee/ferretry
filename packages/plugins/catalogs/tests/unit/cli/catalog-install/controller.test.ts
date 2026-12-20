@@ -48,6 +48,16 @@ function build(
 }
 
 describe('fy catalog install', () => {
+  it('should send an explicit whole-machine target and refuse mixing target levels', async () => {
+    const subject = build();
+    await subject.controller.install('cat.json', { machine: true, bind: [], unbound: [], yes: true });
+    should(subject.gateway.previews[0]?.request.target).eql({ scope: 'machine' });
+    should(subject.gateway.applies[0]?.scope).equal('machine');
+    const mixed = build();
+    await mixed.controller.install('cat.json', { ...PROJECT, machine: true });
+    should(mixed.out.errors[0]).containEql('cannot be combined');
+    should(mixed.gateway.previews).have.length(0);
+  });
   it('should preview a project install, print the whole review and apply it with --yes', async () => {
     const { controller, gateway, out } = build();
     gateway.preview = previewOf({ warnings: [{ code: 'first-publisher', text: 'first one' }] });

@@ -1,8 +1,34 @@
+/** Numeric machine counters without process identities or paths. */
+export interface MachinePressure {
+  readonly loadPerCpu: number;
+  readonly freeMemoryRatio: number;
+  readonly daemonRssBytes: number;
+}
+
 /**
- * The event loop's own account of its lateness, from the 250 ms tick that also feeds `GET /healthz`. Read-only: there is
- * no write, no restart lever and no way to reach the meter's detail from here, so it needs no permission.
+ * The shared decision, updated at most once a second. Unknown sheds optional work; it never freezes starts.
+ * A healthy sample releases both flags immediately, with no hysteresis.
  */
+export interface MachineHold {
+  readonly shedOptional: boolean;
+  readonly holdStarts: boolean;
+  readonly reason: 'healthy' | 'delay' | 'memory' | 'load' | 'unknown';
+}
+
+/** The event loop's read-only account of its lateness and sampled machine pressure. No write or restart lever. */
 export interface LoopPort extends WorkPort {
+  /**
+   * Last sampled, validated numeric pressure, read-only. Total: undefined explicitly means the sample is missing
+   * or invalid, never a zero-load reading. Absent on older test hosts. No process identities or paths.
+   */
+  pressure?(): MachinePressure | undefined;
+  /**
+   * Kernel's single pressure decision: Warden sheds optional investigations, Ferrets/Conversation hold new starts
+   * and low-priority turns. Consumers queue, never kill or discard work. No write/restart authority. Absent only
+   * on a host without metrics (older test doubles). An unreadable real sample answers reason `unknown`,
+   * shedOptional true and holdStarts false; Warden names the missing reading once as a machine notice.
+   */
+  machineHold?(): MachineHold;
   /**
    * The total milliseconds the loop has been unable to run anything since this daemon started, through NOW (a late tick
    * that has not fired yet is counted). Never decreasing, so the blocked time over a window is the difference of two

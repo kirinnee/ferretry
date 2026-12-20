@@ -82,7 +82,7 @@ function world(mode: 'auto' | 'interactive', initial: 'working' | 'stopped' = 'w
 }
 
 describe('a person message that revives a stopped ferret says whether it was queued', () => {
-  it('should revive a queued delivery as queued: it is never the owner act of the moment, so a stop made since holds', async () => {
+  it('should never revive for a delivery that waited in the queue: it is not the owner act of the moment, so a stop made since holds', async () => {
     const { send, resumes, stop } = world('auto');
 
     // The owner's message waits behind a dialog; the owner then stops the ferret; the queue looks and finds it stopped.
@@ -90,7 +90,7 @@ describe('a person message that revives a stopped ferret says whether it was que
     stop();
     await send.deliverer.changed(ID);
 
-    should(resumes).deepEqual([{ origin: PERSON, queued: true }]);
+    should(resumes).deepEqual([]);
   });
 
   it('should revive a direct send to a stopped ferret as the person own act, not queued', async () => {

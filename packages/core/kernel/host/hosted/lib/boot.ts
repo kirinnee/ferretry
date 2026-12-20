@@ -9,7 +9,10 @@ import { HostedRegistry } from './registry.ts';
 /** What the host's boot holds of the hosted processes: who may reach which, and the two moments it starts and ends them. */
 export interface HostedAtBoot {
   readonly registry: HostedRegistry;
+  /** Boot is done: starts the process if its owner is serving. */
   start(): void;
+  /** The owner's standing may have changed: starts the process when it serves and has none, stops it when it no longer serves. */
+  reconcile(): void;
   stop(): Promise<void>;
 }
 
@@ -37,6 +40,8 @@ export function hostedAtBoot(
   clock: Clock,
   log: { warn(sentence: string): void },
   redaction: Pick<Redaction, 'read'>,
+  /** Whether a plugin is serving NOW (accepted into the graph and running): a plugin that is off, refused or left out owns nothing. */
+  serving: (plugin: string) => boolean = () => true,
 ): HostedAtBoot {
   const options = { adapters, manifests, home, clock, warn: (sentence: string) => log.warn(sentence) };
   const registry = new HostedRegistry();
@@ -57,12 +62,31 @@ export function hostedAtBoot(
       redaction,
       stateFolder: `${options.home}/state/tails`,
     });
+  let booted = false;
+  let running = false;
+  const failed = (error: unknown): void =>
+    options.warn(`the Tail host could not start or stop cleanly: ${String(error)}`);
+  const reconcile = (): void => {
+    if (mounted === undefined || owner === undefined || !booted) return;
+    const should = serving(owner.id);
+    if (should && !running) {
+      running = true;
+      void mounted.start().catch(failed);
+    } else if (!should && running) {
+      running = false;
+      void mounted.stop().catch(failed);
+    }
+  };
   return {
     registry,
     start: () => {
-      void mounted?.start().catch(error => options.warn(`the Tail host could not start: ${String(error)}`));
+      booted = true;
+      reconcile();
     },
+    reconcile,
     stop: async () => {
+      booted = false;
+      running = false;
       await mounted?.stop();
     },
   };

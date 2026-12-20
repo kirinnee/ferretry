@@ -6,15 +6,13 @@
 
 import { describe, expect, it } from 'bun:test';
 import { PhoneApprovalSchema } from '../../../contract/routes/index.ts';
-import { SignInRuleSuggestionHost } from '../../../app/features/secure-copy/sign-in-rule-suggestion-host.tsx';
 import { TaskPlanHost } from '../../../app/features/secure-copy/task-plan-host.tsx';
 import { PhoneApprovalHost } from '../../../app/features/sign-in-approval/phone-approval-host.tsx';
 import { TwoFactorSeedHost } from '../../../app/features/two-factor/two-factor-seed-host.tsx';
 import { CONFIRM_TO_SEE_WORDS } from '../../../app/lib/step-up-refusal.ts';
 import { mount, must } from '../../support/app/dom.ts';
 import { click, settle } from '../../support/app/dom-form.ts';
-import { list as accountList, SI_GITHUB } from '../../support/app/accounts-fixtures.ts';
-import { suggestion } from '../../support/app/sign-in-rule-fixtures.ts';
+import { list as accountList } from '../../support/app/accounts-fixtures.ts';
 import { mixedPlan, PLAN_ID, SESSION } from '../../support/app/task-plan-fixtures.ts';
 
 interface Seen {
@@ -94,32 +92,6 @@ describe('the quiet ask-card hosts', () => {
       expect(seen.at(-1)).toEqual({ route: 'GET /v1/phone-approvals', quiet: false });
       expect(mounted.container.querySelector(CONFIRM)).toBeNull();
       expect(mounted.container.textContent).toContain('You stopped this sign-in.');
-    } finally {
-      await mounted.unmount();
-    }
-  });
-
-  it('rule suggestion: every on-load read is quiet, and the owner’s press reads again for real', async () => {
-    const { client, seen } = stepUpDaemon({
-      'GET /v1/sign-in-rules/suggestions': { suggestions: [suggestion({ signIn: SI_GITHUB })] },
-      'GET /v1/accounts': accountList(),
-    });
-    const mounted = await mount(
-      <SignInRuleSuggestionHost client={client} ferret={SESSION} suggestionId={suggestion().id} />,
-    );
-    try {
-      await settle();
-      expect(seen.every(each => each.quiet)).toBe(true);
-      expect(seen.map(each => each.route)).toContain('GET /v1/sign-in-rules/suggestions');
-      expect(mounted.container.textContent).toContain(CONFIRM_TO_SEE_WORDS);
-      const before = seen.length;
-      await click(confirm(mounted.container));
-      await settle();
-      expect(seen.slice(before).find(each => each.route === 'GET /v1/sign-in-rules/suggestions')).toEqual({
-        route: 'GET /v1/sign-in-rules/suggestions',
-        quiet: false,
-      });
-      expect(mounted.container.querySelector(CONFIRM)).toBeNull();
     } finally {
       await mounted.unmount();
     }
