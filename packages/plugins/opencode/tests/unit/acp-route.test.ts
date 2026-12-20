@@ -653,10 +653,18 @@ describe('one ownership policy: the pane, the ACP route and the reservation agre
   const unsetOf = (command: readonly string[]): string[] =>
     command.flatMap((word, index) => (command[index - 1] === '-u' ? [word] : []));
   const none = emptyChildEnvironment();
-  /** Starts on both routes and returns each route's unset names. */
-  async function unsetOnBoth(f: Awaited<ReturnType<typeof fixture>>, env: ReturnType<typeof emptyChildEnvironment>) {
+  /** A start decision for `ferret` (its OWN launch snapshot is taken here, and it also grows the shared catalog). */
+  const decideFor = (f: Awaited<ReturnType<typeof fixture>>, ferret: string = f.spec.ferret) =>
+    f.probe.decide({ ferret, harness: 'opencode', login: 'key' } as never);
+  /** Starts on both routes (each its own launch, so each after its own decision unless `decided` is false) and returns each route's unset names. */
+  async function unsetOnBoth(
+    f: Awaited<ReturnType<typeof fixture>>,
+    env: ReturnType<typeof emptyChildEnvironment>,
+    decided = true,
+  ) {
     const out: Record<string, string[]> = {};
     for (const route of ['acp', 'tmux'] as const) {
+      if (decided) await decideFor(f);
       const runner = route === 'acp' ? acpRunner() : new FakeRunner();
       const seen: RunSpec[] = [];
       const original = runner.start.bind(runner);
@@ -700,7 +708,7 @@ describe('one ownership policy: the pane, the ACP route and the reservation agre
 
   test('a catalog that lists tool variables (GITHUB_TOKEN, GH_TOKEN) never reserves or strips them, on both routes', async () => {
     const f = await fixture({ catalogEnv: ['GITHUB_TOKEN', 'GH_TOKEN', 'FAKECO_API_KEY'] });
-    await f.probe.decide({ harness: 'opencode', login: 'key' } as never);
+    await decideFor(f);
     for (const name of ['GITHUB_TOKEN', 'GH_TOKEN']) expect(f.harness.loginOwnedEnv?.(name)).toBe(false);
     expect(f.harness.loginOwnedEnv?.('FAKECO_API_KEY')).toBe(true);
     const out = await unsetOnBoth(f, none);
@@ -710,28 +718,46 @@ describe('one ownership policy: the pane, the ACP route and the reservation agre
     await f.host.stop();
   });
 
-  test('a catalog refresh between the start decision and the launch changes neither the reservation nor the strip', async () => {
+  test('the catalog grows between the reservation and the launch (another ferret’s decision): the launch keeps its own snapshot, on both routes', async () => {
     const f = await fixture({ catalogEnv: ['FAKECO_API_KEY', 'FAKECO_TENANT_CODE'] });
-    await f.probe.decide({ harness: 'opencode', login: 'key' } as never);
-    const reserved = f.harness.loginOwnedEnv?.('LATECO_TENANT_CODE');
-    expect(reserved).toBe(false);
-    f.setCatalog(['FAKECO_API_KEY', 'FAKECO_TENANT_CODE', 'LATECO_TENANT_CODE']); // models.dev moves before the launch
-    const out = await unsetOnBoth(f, none);
-    expect(out['acp']).toEqual(out['tmux']);
-    expect(out['acp']).toContain('FAKECO_TENANT_CODE'); // the decision's snapshot, on both routes
-    expect(out['acp']).not.toContain('LATECO_TENANT_CODE'); // the launch never reads a newer one
-    expect(f.harness.loginOwnedEnv?.('LATECO_TENANT_CODE')).toBe(reserved);
-    // The next decision is a new launch decision: it reads again, and then the reservation and the strip move together.
-    await f.probe.decide({ harness: 'opencode', login: 'key' } as never);
-    expect(f.harness.loginOwnedEnv?.('LATECO_TENANT_CODE')).toBe(true);
-    expect((await unsetOnBoth(f, none))['acp']).toContain('LATECO_TENANT_CODE');
+    for (const route of ['acp', 'tmux'] as const) {
+      const late = `LATECO_${route.toUpperCase()}_TENANT_CODE`; // the shared catalog only grows, so each launch brings its own newcomer
+      f.setCatalog(['FAKECO_API_KEY', 'FAKECO_TENANT_CODE']);
+      await decideFor(f); // this ferret's start decision: ITS snapshot
+      expect(f.harness.loginOwnedEnv?.(late)).toBe(false); // the reservation, before the growth
+      f.setCatalog(['FAKECO_API_KEY', 'FAKECO_TENANT_CODE', late]);
+      await decideFor(f, 'f-other'); // ANOTHER ferret's decision grows the shared catalog before this launch
+      // A launch contribution put the newly recognized name into the environment (the reservation had passed it through).
+      const env = Object.freeze({ names: ['FAKECO_API_KEY', late] }) as unknown as typeof none;
+      const runner = route === 'acp' ? acpRunner() : new FakeRunner();
+      const seen: RunSpec[] = [];
+      const original = runner.start.bind(runner);
+      runner.start = async spec => (seen.push(spec), original(spec));
+      expect((await f.harness.start(f.spec, runner, env)).ok).toBe(true);
+      const unset = unsetOf((seen[0] as RunSpec).command);
+      expect(unset).toContain('FAKECO_TENANT_CODE'); // its own snapshot
+      expect(unset).not.toContain('FAKECO_API_KEY'); // the login's own, still exempt
+      expect(unset).not.toContain(late); // never read from the shared catalog, so never judged here
+      // The grown shared catalog only makes the reservation more conservative (a superset of every snapshot).
+      expect(f.harness.loginOwnedEnv?.(late)).toBe(true);
+    }
+    await f.host.stop();
+  });
+
+  test('a launch no decision preceded, or one whose snapshot is already spent, reads no catalog: the built-in strip and the shape hold', async () => {
+    const f = await fixture({ catalogEnv: ['FAKECO_TENANT_CODE'] });
+    await decideFor(f);
+    const first = await unsetOnBoth(f, none, false); // acp spends the snapshot, the pane then has none
+    expect(first['acp']).toContain('FAKECO_TENANT_CODE');
+    expect(first['tmux']).not.toContain('FAKECO_TENANT_CODE');
+    for (const route of ['acp', 'tmux'] as const) expect(first[route]).toContain('OPENAI_API_KEY');
     await f.host.stop();
   });
 
   test('the start decision warms the catalog, so the reservation is complete before the launch environment is built', async () => {
     const f = await fixture({ catalogEnv: ['FAKECO_TENANT_CODE'] });
     expect(f.harness.loginOwnedEnv?.('FAKECO_TENANT_CODE')).toBe(false);
-    await f.probe.decide({ harness: 'opencode', login: 'key' } as never);
+    await decideFor(f);
     expect(f.harness.loginOwnedEnv?.('FAKECO_TENANT_CODE')).toBe(true);
     // A start for another harness reads nothing of OpenCode's.
     expect((await f.probe.decide({ harness: 'claude-code', login: 'key' } as never)).allow).toBe(true);

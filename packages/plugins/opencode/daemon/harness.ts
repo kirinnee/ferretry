@@ -68,11 +68,10 @@ export function opencodeHarness(
 ): Harness {
   const acp = () => acpOf?.();
   /**
-   * The catalog's provider variables for this launch: the snapshot the start decision left, the one the reservation read too. Only a
-   * launch no decision preceded (nothing read yet) reads for itself; an unreadable catalog never fails a launch and never forgets a name.
+   * The catalog's provider variables for THIS launch: the one snapshot its own start decision took (spent here), never a read of the
+   * shared catalog, so a decision of another ferret between the reservation and this launch cannot change what the launch strips.
    */
-  const knownProviders = async (): Promise<readonly string[]> =>
-    providers.settled() ? providers.names() : await providers.refresh();
+  const knownProviders = (spec: LaunchSpec): readonly string[] => providers.launchSnapshot(spec.ferret);
   const homes = opencodeHomes(kernel);
   const acpReaders = acpHarnessReaders(kernel, acp);
   /** The ferrets this process started on the ACP runner (a ferret the runner holds records for is one too, so a restart forgets nothing). */
@@ -144,7 +143,7 @@ export function opencodeHarness(
     await homes.prepareHome(spec);
     const run: RunSpec = {
       ferret: spec.ferret,
-      command: isolatedAcpCommand(spec.home, installed.binary, env.names, await knownProviders()),
+      command: isolatedAcpCommand(spec.home, installed.binary, env.names, knownProviders(spec)),
       cwd: spec.folder,
       env,
       harness: 'opencode',
@@ -183,7 +182,7 @@ export function opencodeHarness(
     const args = ['--session', session, ...(config().permissionMode === 'skip' ? ['--auto'] : [])];
     const run: RunSpec = {
       ferret: spec.ferret,
-      command: isolatedCommand(spec.home, installed.binary, args, env.names, await knownProviders()),
+      command: isolatedCommand(spec.home, installed.binary, args, env.names, knownProviders(spec)),
       cwd: spec.folder,
       env,
       harness: 'opencode',

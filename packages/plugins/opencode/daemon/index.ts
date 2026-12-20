@@ -34,7 +34,7 @@ export default implementDaemon(manifest, {
         ),
         'start.decide': async input => {
           if (input.harness !== 'opencode') return { allow: true };
-          await providers.refresh(); // Ferrets reserves the login's variables next, by what the catalog lists now
+          await providers.decide(input.ferret); // this launch's ONE snapshot; Ferrets reserves by the shared set (a superset of it) next
           const logins = ctx.uses.logins.current();
           if (input.login === undefined || logins === undefined)
             return { allow: false, reason: 'Choose an API-key or endpoint login for OpenCode' };
