@@ -86,14 +86,13 @@ test('a genuinely separate compaction needs strong work after the exhausted grac
   expect(w.monitor.isCompacting('f')).toBe(true);
   expect(w.monitor.inGrace('f')).toBe(true);
 });
-test.each(['held', 'waiting', 'working', 'grace', 'late', 'clock'] as const)(
+test.each(['waiting', 'working', 'grace', 'late', 'clock'] as const)(
   'a %s look never teaches the ferret a pace',
   async kind => {
     const { w, step, pace } = subject();
     for (let tick = 0; tick <= 20; tick++) await step(true);
     const before = pace();
     expect(before?.samples).toBe(19);
-    if (kind === 'held') w.held = true;
     if (kind === 'waiting') w.target.waiting = true;
     if (kind === 'working') w.target.workingUntil = new Date(w.now + 3600000).toISOString();
     if (kind === 'grace') w.monitor.compacted('f', 'done');

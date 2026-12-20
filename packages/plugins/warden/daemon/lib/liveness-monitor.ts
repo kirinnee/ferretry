@@ -329,9 +329,9 @@ export class WardenLivenessMonitor {
       this.paces.delete(id);
       this.marks.delete(id);
     }
-    // One bounded hold snapshot for the WHOLE look, including episodes that left the active fleet.
-    const holdIds = [...new Set([...present, ...(interrupted?.keys() ?? [])])];
-    const holds = new Map(await Promise.all(holdIds.map(async id => [id, await this.held(id)] as const)));
+    // Reflex messages/frozen marks are the parent's. Holds protect only open ladder episodes.
+    const episodeSteps = new Map<string, () => void>();
+    const holdIds = new Set<string>();
     const events: (ReflexEvent | LadderEvent)[] = [];
     const blind: string[] = [];
     for (const target of targets) {
@@ -347,7 +347,6 @@ export class WardenLivenessMonitor {
       // their conversation. (Its helpers used to look like a live subprocess and hid this.)
       const handedBack = target.waiting || target.mode === 'interactive';
       let grace = this.inGrace(target.id);
-      const ownerHeld = holds.get(target.id) === true;
       const lookWall = this.ports.nowMs() - nowMs;
       const lookMono = (this.ports.monotonicMs?.() ?? this.ports.nowMs()) - mono;
       const timely = lookWall >= 0 && lookMono >= 0 && lookWall < LIVENESS_LAG_MS && lookMono < LIVENESS_LAG_MS;
@@ -381,7 +380,7 @@ export class WardenLivenessMonitor {
               value > previous
             );
           });
-        if (timely && !late && !clockJumped && !ownerHeld && (modelWork || countersWork)) {
+        if (timely && !late && !clockJumped && (modelWork || countersWork)) {
           this.marks.set(target.id, {
             ...(marks.launchedAtMs === undefined ? {} : { launchedAtMs: marks.launchedAtMs }),
           });
@@ -406,8 +405,7 @@ export class WardenLivenessMonitor {
         handedBack ||
         waitingOnOwner(target.turnState, false) ||
         declaredLongWork(target, nowMs) ||
-        grace ||
-        ownerHeld;
+        grace;
       const normal =
         !suspended && !clockJumped && (sample.paneHash !== undefined || sample.transcriptHash !== undefined);
       this.paces.set(target.id, foldPace(this.paces.get(target.id), anchored.ledger, target.turn, normal));
@@ -432,69 +430,66 @@ export class WardenLivenessMonitor {
         this.receipts.delete(target.id);
         this.delivered.set(target.id, nowMs);
       }
-      // Only open episodes pay for another bounded hold read, after every awaited look/receipt.
       const watch = interrupted?.get(target.id);
-      if (
-        ownerHeld ||
-        ((watch?.phase === 'pressed' || watch?.phase === 'intended' || before?.nudgedAt !== undefined) &&
-          (await this.held(target.id)))
-      ) {
-        this.silent.delete(target.id);
-        continue;
-      }
       if (settled.nudge) events.push({ sessionId: target.id, kind: 'nudge', assessment: settled.assessment });
       if (settled.frozen) events.push({ sessionId: target.id, kind: 'frozen', assessment: settled.assessment });
       if (interrupted !== undefined) {
-        // Step 3 is for a ferret CONFIRMED frozen AFTER a nudge that was DELIVERED to this launch, not suspended, and read this tick.
-        const deliveredAt = this.delivered.get(target.id);
-        const frozenMs = instantMs(settled.track.frozenAt);
-        const read = sample.paneHash !== undefined && sample.model !== undefined;
-        const due =
-          options.nudgeAllowed &&
-          !suspended &&
-          read &&
-          deliveredAt !== undefined &&
-          frozenMs !== undefined &&
-          frozenMs >= deliveredAt;
-        // The window belongs to a confirmed Escape that is being counted; in any other state there is none.
-        if (watch?.phase !== 'pressed' || watch.pressedAt === undefined) this.silent.delete(target.id);
-        if (watch === undefined || watch.phase === 'intended') {
-          if (due) events.push({ sessionId: target.id, kind: 'interrupt' });
-          // An intended Escape that was never confirmed is not a step the ferret took: once it shows life it is forgotten.
-          else if (watch !== undefined && read && settled.track.nudgedAt === undefined)
-            events.push({ sessionId: target.id, kind: 'answered' });
-          continue;
-        }
-        if (watch.phase !== 'pressed' || watch.pressedAt === undefined) continue;
-        // After a CONFIRMED Escape the ferret is judged only on what it does next. A turn that is over is no reason to let it go:
-        // only a declared wait, an interactive pane (the owner's), a question, or a relaunch since is.
-        const pressedMs = Date.parse(watch.pressedAt);
-        const left = handedBack || target.turnState === 'needs-input' || this.launchedSince(target.id, pressedMs);
-        // Silence is observed time only: an unreadable look, a late tick or a first look adds none (and starts the count again).
-        // Only time after the resume words were DELIVERED, and never time the owner held it (a hold, or one that cannot be read, restarts it).
-        const before = this.silent.get(target.id);
-        const counting =
-          watch.messaged === 'delivered' && read && !late && !ownerHeld && !grace && !declaredLongWork(target, nowMs);
-        const same = before !== undefined && before.key === watch.pressedAt;
-        const counted = counting && same ? before.ms + Math.max(0, mono - before.lastMono) : 0;
-        this.silent.set(target.id, { key: watch.pressedAt, ms: counted, lastMono: mono });
-        const look = left ? 'answered' : lookAfterInterrupt(watch.pressedAt, settled.track, sample, counted);
-        if (look !== 'waiting') events.push({ sessionId: target.id, kind: look });
+        if (watch?.phase === 'pressed' || watch?.phase === 'intended' || before?.nudgedAt !== undefined)
+          holdIds.add(target.id);
+        episodeSteps.set(target.id, () => {
+          // Step 3 is for a ferret CONFIRMED frozen AFTER a nudge that was DELIVERED to this launch, not suspended, and read this tick.
+          const deliveredAt = this.delivered.get(target.id);
+          const frozenMs = instantMs(settled.track.frozenAt);
+          const read = sample.paneHash !== undefined && sample.model !== undefined;
+          const due =
+            options.nudgeAllowed &&
+            !suspended &&
+            read &&
+            deliveredAt !== undefined &&
+            frozenMs !== undefined &&
+            frozenMs >= deliveredAt;
+          // The window belongs to a confirmed Escape that is being counted; in any other state there is none.
+          if (watch?.phase !== 'pressed' || watch.pressedAt === undefined) this.silent.delete(target.id);
+          if (watch === undefined || watch.phase === 'intended') {
+            if (due) events.push({ sessionId: target.id, kind: 'interrupt' });
+            // An intended Escape that was never confirmed is not a step the ferret took: once it shows life it is forgotten.
+            else if (watch !== undefined && read && settled.track.nudgedAt === undefined)
+              events.push({ sessionId: target.id, kind: 'answered' });
+            return;
+          }
+          if (watch.phase !== 'pressed' || watch.pressedAt === undefined) return;
+          // After a CONFIRMED Escape the ferret is judged only on what it does next. A turn that is over is no reason to let it go:
+          // only a declared wait, an interactive pane (the owner's), a question, or a relaunch since is.
+          const pressedMs = Date.parse(watch.pressedAt);
+          const left = handedBack || target.turnState === 'needs-input' || this.launchedSince(target.id, pressedMs);
+          // Silence is observed time only: an unreadable look, a late tick or a first look adds none (and starts the count again).
+          // Only time after the resume words were DELIVERED, and never time the owner held it (a hold, or one that cannot be read, restarts it).
+          const before = this.silent.get(target.id);
+          const counting =
+            watch.messaged === 'delivered' && read && !late && !grace && !declaredLongWork(target, nowMs);
+          const same = before !== undefined && before.key === watch.pressedAt;
+          const counted = counting && same ? before.ms + Math.max(0, mono - before.lastMono) : 0;
+          this.silent.set(target.id, { key: watch.pressedAt, ms: counted, lastMono: mono });
+          const look = left ? 'answered' : lookAfterInterrupt(watch.pressedAt, settled.track, sample, counted);
+          if (look !== 'waiting') events.push({ sessionId: target.id, kind: look });
+        });
       }
     }
-    // An interrupted ferret that is no longer there to watch — it answered and ended its turn, finished, or the owner stopped it.
     if (interrupted !== undefined)
-      for (const id of interrupted.keys()) {
-        const phase = interrupted.get(id)?.phase;
-        if (
-          targets.some(target => target.id === id) ||
-          holds.get(id) === true ||
-          ((phase === 'pressed' || phase === 'intended') && (await this.held(id)))
-        )
-          continue;
-        this.silent.delete(id);
-        events.push({ sessionId: id, kind: 'answered' });
+      for (const [id, watch] of interrupted) {
+        if (present.has(id)) continue;
+        if (watch.phase === 'pressed' || watch.phase === 'intended') holdIds.add(id);
+        episodeSteps.set(id, () => {
+          this.silent.delete(id);
+          events.push({ sessionId: id, kind: 'answered' });
+        });
       }
+    // All bounded reads start together, after samples and receipts, immediately before episode transitions.
+    const holds = new Map(await Promise.all([...holdIds].map(async id => [id, await this.held(id)] as const)));
+    for (const [id, advance] of episodeSteps) {
+      if (holds.get(id) === true) this.silent.delete(id);
+      else advance();
+    }
     // A tick blind to EVERY ferret of several failed as a whole: the monitor's (or the host's) fault, not
     // any one ferret's — `stalled` says it once if it lasts. A tick that started late or ran long saw a
     // starved host, so its blind looks are counted against no ferret either.
