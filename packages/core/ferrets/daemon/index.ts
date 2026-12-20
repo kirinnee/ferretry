@@ -166,7 +166,13 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     summary => relocations.mark(summary),
   );
   // Device Sync's fleet objects, told of every registry change.
-  const fleetSync = ferretSyncSources({ registry, isArchived: ferret => isArchived(ferret), clock: kernel.clock });
+  const fleetSync = ferretSyncSources({
+    registry,
+    isArchived: ferret => isArchived(ferret),
+    clock: kernel.clock,
+    pinnedAt: () => agentPins.pinnedAt(),
+    warn: message => log.warn(message),
+  });
 
   const tokens = new FerretTokenDirectory();
   const relocations = new RelocationFence(kernel.state, () => registry.list());
@@ -1095,7 +1101,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
   /** A wake-up for views (the ferret list re-reads): a change the registry does not carry (a pin) says so. */
   const publishChanged = (ferret: string): void => {
     generation += 1;
-    fleetSync.changed(ferret);
+    fleetSync.pinChanged(ferret);
     kernel.events.publish(FerretsChanged, { ferret, generation });
   };
 

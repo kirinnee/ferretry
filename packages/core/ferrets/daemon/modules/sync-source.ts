@@ -1,6 +1,7 @@
 import type { Clock } from '@ferretry/kernel/contract';
 import { milliseconds } from '@ferretry/std';
 import type { FerretId, FerretSummary } from '../../contract/index.ts';
+import { pinMarker } from '../lib/agent-pins/view.ts';
 import { FerretSyncSources } from '../lib/sync/sources.ts';
 import { hiddenFromLiveList } from './archive.ts';
 
@@ -16,20 +17,75 @@ export interface FerretSyncWiring {
   readonly isArchived: (ferret: string) => boolean;
   /** Its reading when the sources are built is the epoch: when the daemon began this history of its records. */
   readonly clock: Pick<Clock, 'nowMs' | 'after'>;
+  /** The owner's pins (ferret id → when pinned), as `GET /v1/ferrets` stamps them. First asked when an object is first read. */
+  readonly pinnedAt: () => Promise<ReadonlyMap<string, string>>;
+  /** Told once when the pins cannot be read: the last good ones stay in force. */
+  readonly warn: (message: string) => void;
 }
 
-/** Ferrets' Device Sync objects over the registry: the live ones only, the same set `GET /v1/ferrets` lists. */
-export function ferretSyncSources(wiring: FerretSyncWiring): FerretSyncSources {
+/** The sources and the one change the registry does not carry: a pin (read the pins again, then say the ferret changed). */
+export type PinnedFerretSyncSources = FerretSyncSources & { readonly pinChanged: (ferret: string) => void };
+
+/**
+ * Ferrets' Device Sync objects over the registry: the live ones only, the same set `GET /v1/ferrets` lists, each with the
+ * owner's pin stamped by the same marker `withPinned` uses (one way to stamp, identity kept per summary and pin).
+ *
+ * THE PINS COME FIRST. Until they have been read nothing is answered (the fleet is empty and no ferret exists), so the first
+ * row a device gets after a start never says "not pinned" for a ferret that is. The first read of an object asks for them;
+ * the objects are told once they are in. A pin that changes is read again BEFORE the ferret is told changed; two quick ones
+ * end on the last; a read that fails keeps the last good pins and is said once.
+ */
+export function ferretSyncSources(wiring: FerretSyncWiring): PinnedFerretSyncSources {
   const live = (summary: FerretSummary): boolean => !hiddenFromLiveList(summary.state, wiring.isArchived(summary.id));
-  return new FerretSyncSources({
-    live: () => wiring.registry.list().filter(live),
+  const mark = pinMarker();
+  let pins: ReadonlyMap<string, string> | undefined;
+  let asked = 0;
+  let current = 0;
+  let warned = false;
+  const waiting = new Set<string>();
+  const stamped = (summary: FerretSummary): FerretSummary => mark(summary, pins ?? new Map()) as FerretSummary;
+  const load = (ferret?: string): void => {
+    if (ferret !== undefined) waiting.add(ferret);
+    asked += 1;
+    const mine = asked;
+    void wiring.pinnedAt().then(
+      next => settle(mine, next),
+      () => {
+        if (!warned) {
+          warned = true;
+          wiring.warn('the pins could not be read: Device Sync keeps the last good ones');
+        }
+        settle(mine, pins ?? new Map());
+      },
+    );
+  };
+  const settle = (mine: number, next: ReadonlyMap<string, string>): void => {
+    // A read that began before the one that answered last is older news.
+    if (mine < current) return;
+    current = mine;
+    pins = next;
+    const told = ferretsToTell();
+    for (const ferret of told) sources.changed(ferret);
+  };
+  const ferretsToTell = (): readonly string[] => {
+    const told = [...new Set([...waiting, ...wiring.registry.list().map(summary => summary.id)])];
+    waiting.clear();
+    return told;
+  };
+  const ready = (): boolean => {
+    if (asked === 0) load();
+    return pins !== undefined;
+  };
+  const sources = new FerretSyncSources({
+    live: () => (ready() ? wiring.registry.list().filter(live).map(stamped) : []),
     summary: ferret => {
-      const found = wiring.registry.summary(ferret as FerretId);
-      return found !== undefined && live(found) ? found : undefined;
+      const found = ready() ? wiring.registry.summary(ferret as FerretId) : undefined;
+      return found !== undefined && live(found) ? stamped(found) : undefined;
     },
     epoch: wiring.clock.nowMs(),
     defer: run => void wiring.clock.after(milliseconds(COALESCE_MS), run),
   });
+  return Object.assign(sources, { pinChanged: (ferret: string) => load(ferret) });
 }
 
 /** Ferrets' `sync.objects` contribution: the fleet rows and each ferret's status, for a device that follows them. */
