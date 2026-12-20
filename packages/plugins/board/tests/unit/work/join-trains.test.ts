@@ -19,7 +19,7 @@ const green: PrLink = {
   mergedAt: null,
   mergeSha: null,
   releasedIn: null,
-  polledAt: null,
+  polledAt: '2026-12-20T09:00:00.000Z',
 };
 const task = (id: string, files: string[], over: Partial<Task> = {}): Task =>
   workTask(
