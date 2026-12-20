@@ -1379,10 +1379,13 @@ ACTIVE in this session … the add button is too overloaded").
     3c-4)](#the-app-registries-3c-4)), or **Publish in a registry…**, which opens the Add to registry sheet. Once a registry
     here holds the item, **Publish in another registry…** too. Only for items this machine could share, never for what
     someone else's registry installed;
+  - **Share…**, for this machine's own items: **Send a copy** makes a download link; where a registry holds it,
+    **Invite** opens that registry's existing invitation. Neither choice gives access until the owner confirms it;
   - **Uninstall**, for registry installs only, with the same confirm ("Uninstall ‹item› from ‹place›?"). With several
     installs there is one per registry, "Uninstall (from ‹registry›)". The daemon removes exactly the files the install
     recorded and refuses one changed since, so a skill somebody wrote by hand never gets the item.
-- **Sharing a registry with people and its versions live in Sharing › My registries**, not on the row.
+- **Registry versions live in Sharing › My registries**. The row's Share choice can also open an invitation to a
+  registry that holds it; an invitation grants every item in that registry, which the choice says before opening it.
 - **Show details** (MCP) opens a few plain lines under the row from the inventory the list already read: what it runs
   or its address, where it is declared, its project, the harness, and which runtimes see it with their approval. The
   address has no query and the program no arguments by construction, and hidden characters are marked.
