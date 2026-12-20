@@ -10,6 +10,7 @@ interface Seen {
     query?: unknown;
     body?: unknown;
     signal?: AbortSignal;
+    quiet?: boolean;
   }[];
   readonly listening: string[];
   readonly stopped: string[];
@@ -52,7 +53,7 @@ const handlers = (log: string[] = []): FrameHandlers => ({
 const settle = () => new Promise(resolve => setTimeout(resolve, 0));
 
 describe('a frame gate', () => {
-  test('caller headers are filtered by the parent; quiet reads retain their flag', async () => {
+  test('caller headers are filtered by the parent; every read from a frame is quiet', async () => {
     const a = portFor('A');
     const gate = new DaemonWall('d', a.port).open('hello', () => undefined, handlers());
     gate.receive({
@@ -115,7 +116,14 @@ describe('a frame gate', () => {
     gate.receive({ kind: 'request', id: 7, method: 'GET', path: '/v1/hello/time', query: { x: '1' } });
     await settle();
     expect(a.seen.sent).toEqual([
-      { pluginId: 'hello', method: 'GET', path: '/v1/hello/time', query: { x: '1' }, signal: expect.any(AbortSignal) },
+      {
+        pluginId: 'hello',
+        method: 'GET',
+        path: '/v1/hello/time',
+        query: { x: '1' },
+        quiet: true,
+        signal: expect.any(AbortSignal),
+      },
     ]);
     expect(sent).toEqual([{ kind: 'response', id: 7, status: 200, body: { ok: 'A' } }]);
   });

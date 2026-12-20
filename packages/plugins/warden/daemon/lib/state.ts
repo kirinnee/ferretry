@@ -126,6 +126,9 @@ const LedgerSchema = z.object({
   lastSubprocessAt: Instant.optional(),
   lastPaneChangeAt: Instant.optional(),
   lastMeaningfulPaneAt: Instant.optional(),
+  lastActiveWorkAt: Instant.optional(),
+  lastFooterOnlyAt: Instant.optional(),
+  lastRealChildAt: Instant.optional(),
   subprocessSince: Instant.optional(),
   subprocessKey: z.string().min(1).optional(),
 });
@@ -398,6 +401,8 @@ export interface WardenRuntimeState {
   readonly interrupted?: Readonly<Record<string, InterruptEpisode>>;
   /** How many times each ferret was launched, as this Warden heard it: an episode belongs to ONE launch (`launch` in the record). */
   readonly launches?: Readonly<Record<string, number>>;
+  /** The stuck flags (`session|kind`) the last sweep saw: one must stand on two sweeps before the owner is told (`second-look.ts`). */
+  readonly susSeen?: readonly string[];
   /** How many times in a row each flag on a ferret was cleared, so the next clear lasts longer. */
   readonly clearStreaks?: ClearStreakStore;
   /** The flags Jev passed on that still stand (`passedOnKey` in `triage.ts`), so it is not asked about them again. */
@@ -488,12 +493,15 @@ const ReviveStateSchema = z.object({
         revivedAt: Instant,
         attempts: z.number().int().min(0),
         crashRevives: z.number().int().min(0),
+        streak: z.object({ login: z.string().min(1).optional(), times: z.array(Instant) }).optional(),
         recent: z.array(Instant).optional(),
         capNoticedAt: Instant.optional(),
       }),
     )
     .default({}),
-  batches: z.array(z.object({ at: Instant, ids: z.array(z.string().min(1)) })).default([]),
+  batches: z
+    .array(z.object({ at: Instant, ids: z.array(z.string().min(1)), again: z.array(z.string().min(1)).optional() }))
+    .default([]),
   breaker: z.object({ openedAt: Instant, until: Instant, why: z.string() }).optional(),
   refused: z.record(z.string(), Instant).default({}),
   offSince: Instant.optional(),
@@ -528,6 +536,7 @@ const RuntimeStateSchema = z.object({
   failover: FailoverStateSchema.optional(),
   interrupted: z.record(z.string(), InterruptEpisodeSchema).optional(),
   launches: z.record(z.string(), z.number().int().nonnegative()).optional(),
+  susSeen: z.array(z.string()).optional(),
   triageDay: TriageDaySchema.optional(),
   investigations: z.array(InvestigationRecordSchema).optional(),
   costAverage: CostAverageSchema.optional(),

@@ -100,14 +100,17 @@ export const ghCheck = (spec: CheckSpec) => ({
 
 const BASE = '/repos/octo/hello';
 
-/** Serves the PR's head, the commit's runs and check runs, and each run's latest jobs. */
+/** Serves the PR's head, the commit's runs and check runs, and each run's latest jobs (and, for a re-run, all its attempts' jobs). */
 export function seedCi(
   github: FakeGithub,
   seed: {
     readonly pr?: number;
     readonly branch?: string;
     readonly runs: readonly ReturnType<typeof ghRun>[];
-    readonly jobs?: Readonly<Record<number, readonly ReturnType<typeof ghJob>[]>>;
+    /** What `filter=latest` lists; `run_attempt` is open, so a test can serve one GitHub never would. */
+    readonly jobs?: Readonly<Record<number, readonly (ReturnType<typeof ghJob> & { run_attempt?: unknown })[]>>;
+    /** What `filter=all` lists for a re-run: every attempt's jobs (a job says its `run_attempt`); default, the latest jobs under the listed attempt. */
+    readonly allJobs?: Readonly<Record<number, readonly (ReturnType<typeof ghJob> & { run_attempt?: number })[]>>;
     readonly checks?: readonly ReturnType<typeof ghCheck>[];
   },
 ): void {
@@ -126,5 +129,8 @@ export function seedCi(
     github.set(`${BASE}/actions/runs/${run.id}`, run);
     const jobs = seed.jobs?.[run.id] ?? [];
     github.set(`${BASE}/actions/runs/${run.id}/jobs?filter=latest`, { total_count: jobs.length, jobs });
+    // A re-run is read with `filter=all`, where GitHub names every job's attempt.
+    const all = seed.allJobs?.[run.id] ?? jobs.map(job => ({ ...job, run_attempt: run.run_attempt }));
+    github.set(`${BASE}/actions/runs/${run.id}/jobs?filter=all`, { total_count: all.length, jobs: all });
   }
 }

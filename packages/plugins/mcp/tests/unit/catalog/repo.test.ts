@@ -99,6 +99,9 @@ describe('a repository server in the harness’s own format', () => {
     expect(seen.get('HOME')).toBe('/home/fake');
     expect(REPO_PROGRAM_SCRIPT).toContain('exec env -i');
     expect(REPO_PROGRAM_ENVIRONMENT).not.toContain('FY_MCP_GH_0123456789ABCDEF_TOKEN');
+    // A proxy URL can carry a credential, and `env -i`'s argv is readable until the program starts.
+    expect(REPO_PROGRAM_ENVIRONMENT.filter(name => /proxy/iu.test(name))).toEqual([]);
+    expect(REPO_PROGRAM_SCRIPT).not.toMatch(/proxy/iu);
   });
 
   test('a Claude program with arguments keeps them in order, after the program', () => {

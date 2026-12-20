@@ -93,6 +93,16 @@ ok.` came back as 1 chunk and `end_turn`.
 **Why ACP is the default.** The real kernel-path private-HOME proof below completed an authenticated turn through the
 host sign-in link, with no token copy. Combined with the streaming measurement, this enables `HOST_LOGIN_LINKED`.
 
+## On the ferret tail (FT-18)
+
+`tail/` is Antigravity's `tail` half: a pure `Translator<AgyEvent>`, not mounted in the daemon yet (FT-7b composes it).
+
+- **`protocol`** (an `agy acp` the tail follows): `foldFrame` folds agy's JSON-RPC lines into events (merged message text, tool calls and results, permission asks, the prompt's end); the translator turns them into records, a `partial` register, approvals, turn and usage, and ONE send proof per prompt (`protocol-echo`). **Every id carries its run**: an agent process numbers its requests from 1 and agy names its messages `step-N` afresh, and the tail log drops a repeated record id, so the fold starts from `freshFrames(run)` (one bounded token per agent child, the same when the same output is read again) and the proof's key, the turn id and the prompt's records are built from `promptKey(run, requestId)`: the channel that sends the prompt answers the same key. A message, a tool and a permission request are named inside their prompt or run. Thoughts, `usage_update`, `session_info_update` and a load's `user_message_chunk` replay are not conversation. Tool, permission and thought frames are hand-built from the ACP shapes: S6 measured only a plain prompt.
+- **`pane`** (`channel: typed`): agy parked on a question panel (`waiting_approval`), and the first look after one that no longer shows it (`working`: with no transcript, nothing else could clear it). agy keeps its prompt box while working, so a look says nothing else.
+- **`transcript`**: nothing. agy's own store is SQLite holding protobuf, undocumented (S6); a typed agy has no records.
+
+**agy's row for the generic ACP quirk table (R-acp builds the table; spike S6, agy 1.5.32).** Launch `<absolute agy> acp`; resume `session/resume` first (no replay), then `session/load`; `session/list` is machine-wide (filter by our ids); `session/new` writes an empty `.db` even if unused. **Stop = record the pid and SIGTERM** (exit 0 in 18 ms): SIGHUP is ignored and `tmux kill-session` leaves agy running (~260 MB orphaned). Held on pipes it costs ~260 MB PSS per ferret, not 0. It opens a loopback HTTP listener on a random port that no flag turns off. Its MCP transport is http only. Personal plan: interactive use only, no automated loops.
+
 ## Sharing the host login: the spec (measured live, agy 1.5.32 on Linux, 2026-12-18)
 
 Nothing below copied or printed a credential: only names, sizes, inodes and `strace` of `openat`/`rename` calls were looked at, and a

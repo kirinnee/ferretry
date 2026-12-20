@@ -19,6 +19,7 @@ const REASON_WORDS: Readonly<Record<string, string>> = {
   invalid_created_at: 'start time unreadable',
   incomplete_token_counts: 'token counts incomplete',
   invalid_token_counts: 'token counts invalid',
+  // Kept for rows an older daemon stored: a cache count over the input is no longer a refusal.
   negative_uncached_input: 'token counts inconsistent',
   missing_anthropic_cache_write_split: 'cache-write split missing',
   inconsistent_anthropic_cache_write_split: 'cache-write split inconsistent',

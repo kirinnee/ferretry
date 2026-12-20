@@ -117,13 +117,31 @@ export interface BoundTranscriptReader {
   find(entry: string): Promise<TranscriptEntry | undefined>;
 }
 
+/**
+ * What one model call spent. THE ONE MEANING OF "INPUT" (every reader, fold, price and display agrees with this):
+ *
+ * - `inputTokens` is the UNCACHED input only: tokens read at the full input rate.
+ * - `cacheReadTokens` and `cacheWriteTokens` are SEPARATE counts, never inside `inputTokens`; either may be larger.
+ * - What was sent is the three added; pricing charges each count at its own rate and subtracts nothing.
+ * - A reader whose vendor counts the cache INSIDE its input (OpenAI and Codex `input_tokens` with
+ *   `cached_input_tokens`) subtracts it when it builds the record. A vendor that already excludes it (Anthropic and
+ *   Claude Code, OpenCode) passes its figure through. A harness that states no cache split leaves the cache counts
+ *   off, and its input is then simply everything it sent.
+ * - Only an impossible value (negative, fractional, unsafe) is refused, never a cache count larger than the input.
+ *
+ * The transcript usage events (`TranscriptUsageEvent`, the harness tail's usage record) state their `inputTokens` and
+ * `cachedInputTokens` / `cacheCreationInputTokens` the same way.
+ */
 export interface TurnUsage {
   readonly turn: number;
   readonly at: Instant;
   readonly model?: string;
+  /** UNCACHED input only; see the type's note. */
   readonly inputTokens: number;
   readonly outputTokens: number;
+  /** Tokens read from the cache, apart from `inputTokens`. */
   readonly cacheReadTokens?: number;
+  /** Tokens written to the cache, apart from `inputTokens`. */
   readonly cacheWriteTokens?: number;
 }
 
