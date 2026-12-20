@@ -379,6 +379,7 @@ describe('FleetCredentialsService — listing', () => {
         view: async subject => statusOf(subject.id, subject.id === 'codex-team' ? 'ready' : 'needs_sign_in'),
         observe: async subject => statusOf(subject.id),
         checkNow: async subject => statusOf(subject.id),
+        renewCodex: async () => 'unchanged',
       },
     });
     const list = await service.list();
