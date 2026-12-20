@@ -10,7 +10,8 @@
  *
  * A row only takes a notice while its panel is ON SCREEN. On a phone the chat stays mounted behind another tab with
  * `display: none`; a line drawn into it then would be invisible where the person is (Options → Actions → Fork from the Files
- * tab), so a hidden row is no host and the line stands where the piece does, on the page's floating surface.
+ * tab), so a hidden row is no host: {@link useNoticeHostHidden} says so, and the line is a card fixed to the bottom of the
+ * screen where the person is. (Where the piece stands is the page's floating surface, below the app's non-scrolling frame.)
  *
  * The host is found by the ferret it belongs to, not by being an ancestor: the header's menu is NOT inside the chat's
  * column in the React tree. A piece with no host (a suite, a screen that is not a chat) draws its line where it stands.
@@ -39,6 +40,13 @@ const rowOf = (ferret: string | undefined): HTMLElement | null => {
   const row = ferret === undefined ? undefined : hosts.get(ferret);
   return row !== undefined && shown(row) ? row : null;
 };
+
+/** Whether the chat of `ferret` has a row that is not on screen (its panel is behind another tab). */
+export const useNoticeHostHidden = (ferret: string | undefined): boolean =>
+  useSyncExternalStore(subscribe, () => {
+    const row = ferret === undefined ? undefined : hosts.get(ferret);
+    return row !== undefined && !shown(row);
+  });
 
 /** The row of the chat of `ferret` a failed dialog says so in, while that chat is on screen; else `null`. */
 export const useNoticeHost = (ferret: string | undefined): HTMLElement | null =>

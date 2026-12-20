@@ -189,7 +189,7 @@ describe('lazyPiece', () => {
     );
   });
 
-  test('a notice row in a panel that is not on screen takes no notice: the line stands where the piece does', async () => {
+  test('a notice row in a panel that is not on screen takes no notice: the line is a card fixed on screen', async () => {
     const piece = make({ notice: () => 'zoe' });
     failing(piece, { n: 0 });
     const Piece = piece;
@@ -209,7 +209,9 @@ describe('lazyPiece', () => {
     await settle();
 
     const line = must(view.container.querySelector<HTMLElement>('[data-lazy-piece-failed]'), 'the failure line');
-    expect(line.dataset.lazyPiecePlace).toBe('inline');
+    expect(line.dataset.lazyPiecePlace).toBe('floating');
+    expect(line.className).toContain('fixed');
+    expect(line.textContent).toContain('Reload');
     expect(view.container.querySelector('[data-where="piece"] [data-lazy-piece-failed]')).not.toBeNull();
     expect(view.container.querySelector('[data-lazy-notices] [data-lazy-piece-failed]')).toBeNull();
   });

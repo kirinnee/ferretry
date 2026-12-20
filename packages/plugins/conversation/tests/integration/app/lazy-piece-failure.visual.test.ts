@@ -12,7 +12,7 @@
  *  - so does an ordinary reload of the page (pagehide);
  *  - on a phone's Files tab (the chat is mounted behind it with `display: none`), the same Options → Actions → Fork by pointer
  *    shows the failure where the person is: Reload and Dismiss are on screen and reached by `elementFromPoint`, the line is
- *    NOT in the hidden chat's row, and Dismiss takes it away.
+ *    NOT in the hidden chat's row (a card fixed to the bottom), and Dismiss takes it away.
  */
 import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
@@ -213,8 +213,8 @@ describe('a fork form that fails to load, beside the real chat controls', () => 
       ).toBe('none');
       expect(
         await tab.evaluate(card => document.querySelector(card)?.getAttribute('data-lazy-piece-place'), CARD),
-        'the line stands where the piece does',
-      ).toBe('inline');
+        'the line is a card fixed on screen',
+      ).toBe('floating');
       expect(await tab.evaluate(card => document.querySelector(`[data-phone-chat] ${card}`) === null, CARD)).toBe(true);
       const box = await tab.evaluate(
         query => document.querySelector(query)?.getBoundingClientRect().toJSON() as DOMRect,
