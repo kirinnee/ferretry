@@ -7,6 +7,7 @@ import { BrowserWorkerClient } from '../../../daemon/worker/client.ts';
 import type { BrowserScreencastFrame } from '../../../contract/wire/browser.ts';
 import { REAL_WORKER } from '../../support/process-workers.ts';
 import { wallClock } from '../../support/wall-clock.ts';
+import { cdpTap } from '../../support/cdp-tap.ts';
 
 /**
  * A PHONE WATCHING THE PAGE SHARPLY, AGAINST A REAL CHROME AND THE REAL WORKER.
@@ -57,6 +58,7 @@ let client: BrowserWorkerClient;
 let site: ReturnType<typeof Bun.serve>;
 let pageId = '';
 let raw: Page;
+let wire: Awaited<ReturnType<typeof cdpTap>>;
 
 function viewer() {
   const frames: BrowserScreencastFrame[] = [];
@@ -148,9 +150,20 @@ describe('a screen that watches the page sharply', () => {
       hostname: '127.0.0.1',
       port: 0,
       fetch: request =>
-        new Response({ '/secret': SECRET_PAGE, '/moving': MOVING_PAGE }[new URL(request.url).pathname] ?? PAGE, {
-          headers: { 'content-type': 'text/html' },
-        }),
+        new Response(
+          {
+            '/secret': SECRET_PAGE,
+            '/empty-secret': SECRET_PAGE.replace(/<script>[\s\S]*?<\/script>/u, ''),
+            '/moving': MOVING_PAGE,
+            '/guarded-moving': MOVING_PAGE.replace(
+              '<script>',
+              '<input id=secret type=password style="position:absolute;left:30px;top:40px;width:240px;height:40px;border:0;padding:0"><script>',
+            ),
+          }[new URL(request.url).pathname] ?? PAGE,
+          {
+            headers: { 'content-type': 'text/html' },
+          },
+        ),
     });
     const args = ['--no-sandbox', '--no-proxy-server', '--disable-background-networking'];
     context = await chromium.launchPersistentContext(join(root, 'profile'), {
@@ -162,10 +175,11 @@ describe('a screen that watches the page sharply', () => {
     const cdp = Number((await Bun.file(join(root, 'profile', 'DevToolsActivePort')).text()).split('\n')[0]);
     decodingBrowser = await chromium.launch({ executablePath, headless: true, args });
     decoder = await decodingBrowser.newPage();
+    wire = await cdpTap(cdp);
     client = await BrowserWorkerClient.connect({
       start: REAL_WORKER().start,
       clock: wallClock(),
-      endpoint: `http://127.0.0.1:${String(cdp)}`,
+      endpoint: wire.endpoint,
       stageDirectory: join(root, 'stage'),
       environment: { HOME: process.env.HOME, PATH: process.env.PATH },
       frameIntervalMs: 0,
@@ -175,6 +189,7 @@ describe('a screen that watches the page sharply', () => {
   afterAll(async () => {
     if (pageId) await client?.closePage(pageId).catch(() => undefined);
     await client?.close();
+    wire?.close();
     await context?.close();
     await decodingBrowser?.close();
     site?.stop(true);
@@ -431,7 +446,7 @@ describe('a screen that watches the page sharply', () => {
         await Bun.sleep(offset);
         const t1 = performance.now() - t0;
         await placeBox(at);
-        await Bun.sleep(1_000);
+        await Bun.sleep(1_600);
         const arrivals = seen.arrivals;
         const last = seen.latest.frame;
         if (last === undefined) throw new Error('no frame arrived');
@@ -521,6 +536,73 @@ describe('a screen that watches the page sharply', () => {
     }
   }, 60_000);
 
+  it('reconciles A -> B -> A across a real screenshot and becomes silent after confirmation', async () => {
+    await open('/moving');
+    const seen = timed();
+    await client.startScreencast(pageId, PHONE, seen.listener);
+    try {
+      await client.resize(pageId, { ...PHONE, scale: 2 });
+      await seen.base.next(each => scaleOf(each) === 2, 'initial sharp picture', 0);
+      await Bun.sleep(1_600);
+      const nextShot = wire.state.shots + 1;
+      const place = async (x: number) =>
+        await raw.evaluate(at => (window as unknown as { place(x: number): void }).place(at), x);
+      // A is sent natively. The next REAL capture sees transient B; while its reply is held, the page returns to A.
+      wire.state.onShot = async (stage, index) => {
+        if (index === nextShot) await place(stage === 'before' ? 220 : 60);
+      };
+      await place(60);
+      await Bun.sleep(3_000);
+      wire.state.onShot = undefined;
+      const last = seen.latest.frame;
+      if (!last) throw new Error('no final picture');
+      expect(scaleOf(last)).toBe(2);
+      const final = await inspect(last.dataBase64, 'image/jpeg', { x: 160, from: 610, to: 670 });
+      const transient = await inspect(last.dataBase64, 'image/jpeg', { x: 480, from: 610, to: 670 });
+      expect(final.ink / 60).toBeGreaterThan(0.8);
+      expect(transient.ink / 60).toBeLessThan(0.2);
+      const frames = seen.arrivals.length;
+      const shots = wire.state.shots;
+      await Bun.sleep(1_200);
+      expect(seen.arrivals.length - frames).toBe(0);
+      expect(wire.state.shots - shots).toBe(0);
+    } finally {
+      wire.state.onShot = undefined;
+      await client.stopScreencast(pageId, seen.listener);
+      await client.closePage(pageId);
+      pageId = '';
+    }
+  }, 30_000);
+
+  it('a change once a second reaches the final sharp position and stops taking shots', async () => {
+    await open('/moving');
+    const seen = timed();
+    await client.startScreencast(pageId, PHONE, seen.listener);
+    try {
+      await client.resize(pageId, { ...PHONE, scale: 2 });
+      await seen.base.next(each => scaleOf(each) === 2, 'initial sharp picture', 0);
+      for (const x of [60, 140, 220]) {
+        const mark = seen.base.mark();
+        await raw.evaluate(at => (window as unknown as { place(x: number): void }).place(at), x);
+        await seen.base.next(each => scaleOf(each) === 1, 'native once a second change', mark);
+        const frame = await seen.base.next(each => scaleOf(each) === 2, 'sharp once a second change', mark);
+        const picture = await inspect(frame.dataBase64, 'image/jpeg', { x: (x + 20) * 2, from: 610, to: 670 });
+        expect(picture.ink / 60).toBeGreaterThan(0.8);
+        await Bun.sleep(1_000);
+      }
+      await Bun.sleep(1_500);
+      const shots = wire.state.shots;
+      const frames = seen.arrivals.length;
+      await Bun.sleep(1_200);
+      expect(wire.state.shots - shots).toBe(0);
+      expect(seen.arrivals.length - frames).toBe(0);
+    } finally {
+      await client.stopScreencast(pageId, seen.listener);
+      await client.closePage(pageId);
+      pageId = '';
+    }
+  }, 30_000);
+
   // LAST: a filled password field marks its whole browser context sensitive for good, and every page in it is then drawn from the guard's own
   // screenshots (the slow, safe path), so the tests above must not run after it.
   it('paints a filled password field over in a sharp frame, as in any other', async () => {
@@ -550,6 +632,101 @@ describe('a screen that watches the page sharply', () => {
       }
     } finally {
       await client.stopScreencast(pageId, seen.listener);
+      await client.closePage(pageId);
+      pageId = '';
+    }
+  }, 60_000);
+  for (const filled of [false, true]) {
+    for (const scale of [1, 2]) {
+      it(`an idle ${filled ? 'filled' : 'empty'} password page at ${String(scale)}x sends zero frames and takes zero shots over five seconds`, async () => {
+        await open(filled ? '/secret' : '/empty-secret');
+        const seen = timed();
+        await client.startScreencast(pageId, { ...PHONE, scale }, seen.listener);
+        try {
+          await seen.base.next(each => scaleOf(each) === scale, 'guarded first picture', 0);
+          await Bun.sleep(1_500);
+          const frames = seen.arrivals.length;
+          const shots = wire.state.shots;
+          await Bun.sleep(5_000);
+          expect({ frames: seen.arrivals.length - frames, shots: wire.state.shots - shots }).toEqual({
+            frames: 0,
+            shots: 0,
+          });
+        } finally {
+          await client.stopScreencast(pageId, seen.listener);
+          await client.closePage(pageId);
+          pageId = '';
+        }
+      }, 30_000);
+    }
+  }
+
+  it('a real final change inside a guarded shot reaches the viewer at both scales, then goes quiet', async () => {
+    for (const scale of [1, 2]) {
+      await open('/guarded-moving');
+      const seen = timed();
+      await client.startScreencast(pageId, { ...PHONE, scale }, seen.listener);
+      try {
+        await seen.base.next(each => scaleOf(each) === scale, 'initial guarded picture', 0);
+        await Bun.sleep(1_000);
+        const shot = wire.state.shots + 1;
+        wire.state.onShot = async (stage, index) => {
+          if (stage === 'after' && index === shot)
+            await raw.evaluate(() => (window as unknown as { place(x: number): void }).place(220));
+        };
+        await raw.evaluate(() => (window as unknown as { place(x: number): void }).place(100));
+        await Bun.sleep(1_500);
+        wire.state.onShot = undefined;
+        const last = seen.latest.frame;
+        if (!last) throw new Error('no final guarded picture');
+        const final = await inspect(last.dataBase64, 'image/jpeg', {
+          x: 240 * scale,
+          from: 305 * scale,
+          to: 335 * scale,
+        });
+        expect(final.ink / (30 * scale)).toBeGreaterThan(0.8);
+        const frames = seen.arrivals.length;
+        const shots = wire.state.shots;
+        await Bun.sleep(1_000);
+        expect(seen.arrivals.length - frames).toBe(0);
+        expect(wire.state.shots - shots).toBe(0);
+      } finally {
+        wire.state.onShot = undefined;
+        await client.stopScreencast(pageId, seen.listener);
+        await client.closePage(pageId);
+        pageId = '';
+      }
+    }
+  }, 30_000);
+
+  it('typing in a password field remains masked in EVERY sent frame, with truthful decoded sizes through rapid resizes', async () => {
+    await open('/secret');
+    const frames: BrowserScreencastFrame[] = [];
+    const listener = (frame: BrowserScreencastFrame) => {
+      frames.push(frame);
+    };
+    await client.startScreencast(pageId, PHONE, listener);
+    try {
+      await raw.locator('#secret').focus();
+      // This used to race a pre-resize guarded shot against the new scale label.
+      for (const scale of [2, 1, 3, 2, 1, 2]) {
+        await client.resize(pageId, { ...PHONE, scale });
+        for (const text of ['a', 'b', 'c']) await client.dispatchInput(pageId, { kind: 'insertText', text });
+      }
+      await Bun.sleep(1_000);
+      expect(frames.length).toBeGreaterThan(0);
+      for (const frame of frames) {
+        const scale = scaleOf(frame);
+        const picture = await inspect(frame.dataBase64, 'image/jpeg', {
+          x: 150 * scale,
+          from: 50 * scale,
+          to: 70 * scale,
+        });
+        expect([picture.width, picture.height]).toEqual([PHONE.width * scale, PHONE.height * scale]);
+        expect(picture.ink / (20 * scale)).toBeGreaterThan(0.9);
+      }
+    } finally {
+      await client.stopScreencast(pageId, listener);
       await client.closePage(pageId);
       pageId = '';
     }
