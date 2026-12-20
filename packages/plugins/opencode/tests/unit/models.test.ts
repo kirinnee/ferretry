@@ -393,3 +393,92 @@ test('a preset login whose OpenCode half sets a variable its provider does not r
   f.sources.discovery!.providers = zaiProviders;
   expect(await opencodeModels(f.logins, 'zai', now)).toEqual({ choices: [] });
 });
+
+/** A login whose OpenCode half is valid but holds only `names`, as whole references. */
+const holding = (preset: string, ...names: string[]) =>
+  [
+    {
+      id: 'zai-key',
+      kind: 'templates' as const,
+      harness: HarnessKeySchema.parse('claude-code'),
+      preset,
+      opencode: { env: Object.fromEntries(names.map(name => [name, '${secret:SOME_KEY}'])) },
+    },
+  ] as never;
+
+test('with no discovery a valid half that holds only ANOTHER provider’s key lists nothing for the selected provider', async () => {
+  const f = hostedFixture();
+  f.setTemplates(holding('zai-glm', 'DEEPSEEK_API_KEY'));
+  expect(await opencodeModels(f, 'zai-key', now)).toEqual({ choices: [] });
+  // The provider's own key (with another one beside it) lists.
+  f.setTemplates(holding('zai-glm', 'DEEPSEEK_API_KEY', 'ZHIPU_API_KEY'));
+  expect((await opencodeModels(f, 'zai-key', now)).choices.length).toBeGreaterThan(0);
+});
+
+/** A hosted fixture (no discovery) whose preset names `catalog`, which holds `halves`. */
+function hostedWith(preset: string, catalog: string, halves: Record<string, unknown>) {
+  const logins = fakeLogins();
+  logins.setModelSources(
+    ModelCatalogSourcesSchema.parse({
+      catalogs: {
+        [catalog]: {
+          id: catalog,
+          origin: 'built-in',
+          label: catalog,
+          docs: 'https://example.test/m',
+          verified: '2026-12-01',
+          ...halves,
+        },
+      },
+      presets: [{ id: preset, catalog, variables: {} }],
+    }),
+  );
+  return logins;
+}
+
+test('with no discovery every preset-backed hosted half needs ITS provider’s key, and a provider we cannot name a key for lists nothing', async () => {
+  const half = { opencode: { models: [{ id: 'm', label: 'M', tier: 'best', efforts: [], default: true }] } };
+  const cases = [
+    ['xai', 'xai', 'XAI_API_KEY', 'xai/m'],
+    ['mistral', 'mistral', 'MISTRAL_API_KEY', 'mistral/m'],
+    ['google-gemini', 'google-gemini', 'GEMINI_API_KEY', 'google/m'],
+    ['google-gemini', 'google-gemini', 'GOOGLE_GENERATIVE_AI_API_KEY', 'google/m'],
+    ['qwen-coding-plan', 'qwen', 'ALIBABA_CODING_PLAN_API_KEY', 'alibaba-coding-plan/m'],
+  ] as const;
+  for (const [preset, catalog, variable, id] of cases) {
+    const f = hostedWith(preset, catalog, half);
+    f.setTemplates(holding(preset, variable));
+    expect((await opencodeModels(f, 'zai-key', now)).choices.map(choice => choice.id)).toEqual([id]);
+    f.setTemplates(holding(preset, 'OTHER_API_KEY'));
+    expect(await opencodeModels(f, 'zai-key', now)).toEqual({ choices: [] });
+  }
+  // No key list for the provider (a gateway the table does not know): nothing is offered rather than a guess.
+  const unknown = hostedWith('litellm', 'gateway', half);
+  unknown.setTemplates(holding('litellm', 'GATEWAY_API_KEY'));
+  expect(await opencodeModels(unknown, 'zai-key', now)).toEqual({ choices: [] });
+});
+
+test('with discovery a catalog-backed login that holds only another provider’s key lists nothing (the preset-free path too)', async () => {
+  const f = fixture();
+  f.logins.setTemplates([
+    {
+      id: 'key',
+      kind: 'templates',
+      harness: HarnessKeySchema.parse('opencode'),
+      preset: 'deepseek',
+      opencode: { env: { OTHER_API_KEY: '${secret:OTHER_API_KEY}' } },
+    },
+  ]);
+  expect(await opencodeModels(f.logins, 'key', now)).toEqual({ choices: [] });
+  // The same login with the provider's own key lists.
+  f.logins.setTemplates([
+    {
+      id: 'key',
+      kind: 'templates',
+      harness: HarnessKeySchema.parse('opencode'),
+      preset: 'deepseek',
+      opencode: { env: { OTHER_API_KEY: '${secret:OTHER_API_KEY}', DEEPSEEK_API_KEY: '${secret:DEEPSEEK_API_KEY}' } },
+    },
+  ]);
+  expect((await opencodeModels(f.logins, 'key', now)).choices.length).toBeGreaterThan(0);
+});

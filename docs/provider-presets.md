@@ -254,6 +254,9 @@ opencode: # what OpenCode is given
   cannot be stripped by name.
 - **Models.** The runtime lists the models of the provider the login's preset names (`zai-glm` → `zai-coding-plan`, not the pay-as-you-go
   `zai`); a login with no preset is matched by the variable names of its `opencode:` half when exactly one provider uses them.
+  A model list needs the key of the SELECTED provider on every path: with discovery, a variable models.dev lists for that provider; with
+  no discovery (the hosted catalog alone), one of the provider's key variables from a short table in `opencode/daemon/lib/models.ts`.
+  A valid half that holds only another provider's key lists nothing, and a hosted provider the table does not name lists nothing.
 - **A preset's `opencode:` half** has the same shape as its other halves (`env` with plain `value`s and `secretName`s, optional `docs`)
   with no `codexProvider`. Its key must be a secret **another half of the same preset spends** — a provider has one key — so the form
   asks for it once and the login carries it in every half. A login made from the preset gets the half unless it is asked for fewer

@@ -28,6 +28,30 @@ type ModelHalf = {
 };
 
 /**
+ * The key variables OpenCode reads for each provider the HOSTED catalog can name (models.dev's `env` of that provider), for the
+ * path with no discovery to read them from. A login lists a hosted provider's models only when it holds one of THESE: a variable
+ * that merely exists (another provider's key) authenticates nothing for this provider. A provider not named here lists nothing.
+ */
+const HOSTED_PROVIDER_KEYS: Readonly<Record<string, readonly string[]>> = {
+  'zai-coding-plan': ['ZHIPU_API_KEY'],
+  'alibaba-coding-plan': ['ALIBABA_CODING_PLAN_API_KEY'],
+  alibaba: ['DASHSCOPE_API_KEY'],
+  anthropic: ['ANTHROPIC_API_KEY'],
+  openai: ['OPENAI_API_KEY'],
+  google: ['GOOGLE_GENERATIVE_AI_API_KEY', 'GEMINI_API_KEY'],
+  deepseek: ['DEEPSEEK_API_KEY'],
+  openrouter: ['OPENROUTER_API_KEY'],
+  mistral: ['MISTRAL_API_KEY'],
+  xai: ['XAI_API_KEY'],
+  moonshotai: ['MOONSHOT_API_KEY'],
+  minimax: ['MINIMAX_API_KEY'],
+};
+
+/** Whether the variables a login hands OpenCode include one of `names`. */
+const holdsKey = (given: Readonly<Record<string, string>>, names: readonly string[] | undefined): boolean =>
+  names?.some(name => Object.hasOwn(given, name)) === true;
+
+/**
  * Presets whose Claude or Codex half names the SAME ids OpenCode's provider serves (checked against models.dev): only
  * these may borrow another harness's half. Any other preset's Claude/Codex ids are the harness's own spelling
  * (`claude-code/anthropic/claude-opus-5.5` on Vercel, where OpenCode's id is `anthropic/claude-opus-5.5`), so they are
@@ -113,7 +137,7 @@ export async function opencodeModels(
   if (sources.discovery === undefined) {
     const named =
       presetProvider ?? (catalogId === undefined ? undefined : (PROVIDER_OF_CATALOG[catalogId] ?? catalogId));
-    return named === undefined || catalogId === undefined
+    return named === undefined || catalogId === undefined || !holdsKey(given, HOSTED_PROVIDER_KEYS[named])
       ? { choices: [] }
       : hostedChoices(sources.catalogs[catalogId], named, template.preset);
   }
@@ -130,13 +154,9 @@ export async function opencodeModels(
       : (PROVIDER_OF_CATALOG[catalogId] ?? catalogId));
   const provider = providerId === undefined ? undefined : providers[providerId];
   if (provider === undefined || providerId === undefined) return { choices: [] };
-  // A preset's provider is named by the preset, not by a variable: it still needs the key its provider reads.
-  if (
-    template.preset !== undefined &&
-    PROVIDER_OF_PRESET[template.preset] !== undefined &&
-    !provider.env?.some(name => Object.hasOwn(given, name))
-  )
-    return { choices: [] };
+  // Whatever named the provider (a preset, a catalog or a variable), the login must hold the key THIS provider reads: another provider's
+  // key, or a variable that merely exists, authenticates nothing here.
+  if (!holdsKey(given, provider.env)) return { choices: [] };
   const today = new Date(nowMs).toISOString().slice(0, 10);
   const choices = Object.entries(provider.models).flatMap(([id, model]) => {
     if (
