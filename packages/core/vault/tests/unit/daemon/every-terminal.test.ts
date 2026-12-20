@@ -12,6 +12,7 @@ import {
 } from '@ferretry/kernel/contract';
 import { type TestHost, testHost } from '@ferretry/kernel/testing';
 import { EVERY_TERMINAL_READER, type SecretName, SecretListSchema, VaultPort } from '../../../contract/index.ts';
+import { ConfigSecretLimits } from '../../../daemon/adapters/secrets/config-secret-limits.ts';
 import vault from '../../../daemon/index.ts';
 import manifest from '../../../manifest.ts';
 import { secretRouteHandlers } from '../../../daemon/lib/runtime/mounts/secrets.ts';
@@ -22,7 +23,13 @@ import { SecretUseService } from '../../../daemon/lib/secrets/use.ts';
 import { NO_REFERENCES } from '../../../daemon/lib/secrets/view.ts';
 import { SecretDirectory, SecretVault } from '../../../daemon/lib/secrets/vault.ts';
 import { WebCryptoCloneCrypto } from '@ferretry/std/sealing';
-import { EchoSecretChildRunner, FakeSecretCipher, MemoryEveryTerminalStore, MemorySecretDocuments } from './support.ts';
+import {
+  EchoSecretChildRunner,
+  FakeSecretCipher,
+  fakeLimitsConfig,
+  MemoryEveryTerminalStore,
+  MemorySecretDocuments,
+} from './support.ts';
 
 /**
  * "IN EVERY TERMINAL" (docs/secrets.md): who may mark a secret, what the mark is (names in their own file, never a
@@ -48,6 +55,7 @@ function world(store = new MemoryEveryTerminalStore()) {
     imports: new SecretImportService({ crypto, identity, directory, clock: CLOCK }),
     exports: new SecretExportService({ crypto, identity, vault: secretVault, clock: CLOCK }),
     everyTerminal: marks,
+    limits: new ConfigSecretLimits(fakeLimitsConfig().config),
     changed: () => {
       changes += 1;
     },

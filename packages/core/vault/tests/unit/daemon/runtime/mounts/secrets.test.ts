@@ -747,6 +747,10 @@ describe('the secret routes: per-secret limits', () => {
         refusals: { refused: () => undefined },
       }),
       imports: undefined as never,
+      everyTerminal: new EveryTerminalMarks(
+        new MemoryEveryTerminalStore(),
+        async name => await new SecretVault(documents, cipher).openEntry(name),
+      ),
       exports: undefined as never,
       limits,
       changed: () => undefined,
