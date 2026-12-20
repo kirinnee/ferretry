@@ -359,9 +359,10 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
     const { fresh, merged } = conversation.classify(masked, via);
     let stored = 0;
     let duplicates = 0;
-    // Keep the writer's batching: no row carries the new cursor or offset. Even a later successful batch cannot
-    // checkpoint past an earlier failed batch; every acknowledgement is checked before submitting the checkpoint.
-    const written = await Promise.allSettled(fresh.map(async record => deps.log.append(entryOf(record))));
+    // Keep batching, but fence every row of this ingest together: once one batch fails, the writer refuses its
+    // later batches too. What is committed is always a prefix, and a replay fills its suffix in file order.
+    const group = {};
+    const written = await Promise.allSettled(fresh.map(async record => deps.log.append(entryOf(record), group)));
     // The signal is this ingest's token. Late completions cannot checkpoint or publish state/proofs.
     if (signal.aborted) return timedOut();
     for (const write of written) {

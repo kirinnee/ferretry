@@ -61,7 +61,7 @@ describe('review fixes through the real writer transaction', () => {
     expect(head.ok && JSON.parse(head.value!.cursors).transcriptOffset).toBe(110);
   });
 
-  test('an accepted later batch carries only the old checkpoint when an earlier batch fails', async () => {
+  test('a failed batch prevents every later row in the ingest from committing out of order', async () => {
     // Arrange
     const subject = rig();
     subject.db.fail.push({ kind: 'failed', message: 'disk' });
@@ -75,10 +75,12 @@ describe('review fixes through the real writer transaction', () => {
     const head = await subject.reader.head(ferret('oak'));
     // Assert
     expect(actual.ok).toBe(false);
-    expect(resume).toMatchObject({ ok: true, value: { sourceOffset: 0 } });
-    expect(head.ok && head.value?.cursors).toBe('{}');
+    expect(resume).toEqual({ ok: true, value: undefined });
+    expect(head).toEqual({ ok: true, value: undefined });
     expect((await runtime.ingest(input('transcript'))).ok).toBe(true);
     expect(await subject.reader.resume(ferret('oak'))).toMatchObject({ ok: true, value: { sourceOffset: 110 } });
+    const page = await subject.reader.page(ferret('oak'), 1, 0);
+    expect(page.ok && page.value.rows.map(row => row.recordId)).toEqual(['first', 'last']);
   });
 
   test('checkpoint failure rolls back provenance, register snapshot and progress together', async () => {
@@ -108,5 +110,19 @@ describe('review fixes through the real writer transaction', () => {
     const page = await subject.reader.page(ferret('oak'), 1, 0);
     expect(page.ok && JSON.parse(page.value.rows[0]!.body).seenVia).toEqual(['protocol']);
     expect(await subject.reader.resume(ferret('oak'))).toMatchObject({ ok: true, value: { sourceOffset: 0 } });
+  });
+
+  test('a receipt conflict proves only its own batch durable and does not skip the unwritten suffix', async () => {
+    const subject = rig();
+    await subject.runtime.ingest(input('protocol'));
+    const runtime = createTailRuntime({
+      ...subject.deps,
+      resumeAt: 20,
+      translator: { harness: 'fake', translate: () => out(['same', 'after']) },
+    });
+    expect((await runtime.ingest(input('transcript'))).ok).toBe(true);
+    const page = await subject.reader.page(ferret('oak'), 1, 0);
+    expect(page.ok && page.value.rows.map(row => row.recordId)).toEqual(['same', 'after']);
+    subject.db.raw.close();
   });
 });

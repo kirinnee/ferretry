@@ -75,7 +75,7 @@ export interface TailCheckpoint {
 
 export interface TailLogWriter {
   /** Queues one entry; answers when its batch is committed (or failed: the whole batch fails together). */
-  append(entry: TailEntry): Promise<DbResult<TailAppended>>;
+  append(entry: TailEntry, group?: object): Promise<DbResult<TailAppended>>;
   /** Atomically saves contiguous source progress, registers and later sightings on existing rows. Adds no row. */
   checkpoint(checkpoint: TailCheckpoint): Promise<DbResult<void>>;
   /** Writes what is queued now and answers when it is done. */
@@ -92,6 +92,8 @@ export interface TailLogWriterDeps {
 
 interface Pending {
   readonly entry: TailEntry;
+  /** All rows of one ingest: after its first failed batch, no later batch may store its rows. */
+  readonly group?: object;
   readonly settle: (result: DbResult<TailAppended>) => void;
 }
 
@@ -222,6 +224,7 @@ export function createTailLogWriter(deps: TailLogWriterDeps): TailLogWriter {
   let stopped = false;
   // One batch in flight at a time: the worker answers in order anyway, and a later batch never overtakes an earlier one.
   let writing: Promise<void> = Promise.resolve();
+  const failures = new WeakMap<object, DbFailure>();
 
   const mutate = async (mutation: Mutation): Promise<DbResult<MutationAnswer>> => {
     let result = await deps.db.mutate(mutation);
@@ -236,11 +239,22 @@ export function createTailLogWriter(deps: TailLogWriterDeps): TailLogWriter {
     return result;
   };
 
-  const commit = async (batch: readonly Pending[]): Promise<void> => {
+  const commit = async (pendingBatch: readonly Pending[]): Promise<void> => {
+    const batch = pendingBatch.filter(pending => {
+      const failure = pending.group === undefined ? undefined : failures.get(pending.group);
+      if (failure === undefined) return true;
+      pending.settle(err(failure));
+      return false;
+    });
+    if (batch.length === 0) return;
     const { mutation, inserts, heads } = batchOf(batch.map(pending => pending.entry));
     const result = await mutate(mutation);
     if (!result.ok) {
-      for (const pending of batch) pending.settle(err(result.error));
+      for (const pending of batch) {
+        // A conflicting receipt proves this batch's ids are already durable. Its unseen suffix still needs writing.
+        if (pending.group !== undefined && result.error.kind !== 'conflict') failures.set(pending.group, result.error);
+        pending.settle(err(result.error));
+      }
       return;
     }
     const answer = result.value;
@@ -264,12 +278,12 @@ export function createTailLogWriter(deps: TailLogWriterDeps): TailLogWriter {
   };
 
   return {
-    append: entry => {
+    append: (entry, group) => {
       if (stopped) return Promise.resolve(err(failed('the tail log is stopped')));
       const size = sizeOf(entry.body);
       if (size > MAX_BODY_BYTES) return Promise.resolve(err({ kind: 'too-large', bytes: size, cap: MAX_BODY_BYTES }));
       return new Promise(settle => {
-        queue.push({ entry, settle });
+        queue.push({ entry, settle, group });
         queued += size;
         if (queue.length >= limits.events || queued >= limits.bytes) void flushNow();
         else timer ??= deps.clock.after(milliseconds(limits.delayMs), () => void flushNow());
