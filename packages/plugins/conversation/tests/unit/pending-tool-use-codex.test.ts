@@ -366,3 +366,149 @@ describe('a compaction inside a turn keeps that turn (Codex 0.170/0.174 thread-s
     expect(pendingToolUseIn(await eventsOf(rollout(checkpoint) + unproved + '\n'))).toBeUndefined();
   });
 });
+
+/**
+ * ONE invariant, one table: a Codex shell call is the pending command only with POSITIVE proof that it belongs to the live
+ * turn; everything else fails closed (`undefined`: no auto-decision). Each row names the proof that makes it eligible, or the
+ * reason it fails closed. This rule circled twice (r1 compaction, r2 cold resume): a new case is a new row here, not a new branch.
+ */
+describe('a pending Codex call needs positive proof it is in the live turn (every other case fails closed)', () => {
+  const line = (type: string, payload: object) => JSON.stringify({ type, payload });
+  const start = (turn?: string) =>
+    line('event_msg', { type: 'task_started', ...(turn === undefined ? {} : { turn_id: turn }) });
+  const context = (turn?: string) =>
+    line('turn_context', { ...(turn === undefined ? {} : { turn_id: turn }), model: 'fake-model' });
+  const checkpoint = line('event_msg', {
+    type: 'thread_settings_applied',
+    thread_settings: { model: 'fake-model', reasoning_effort: 'high' },
+  });
+  const compacted = line('compacted', { message: 'summary' });
+  const call = (id: string) =>
+    line('response_item', {
+      type: 'function_call',
+      call_id: id,
+      name: 'exec_command',
+      arguments: JSON.stringify({ cmd: 'rm -rf build' }),
+    });
+  const answer = (id: string) => line('response_item', { type: 'function_call_output', call_id: id, output: 'ok' });
+  /** A finished earlier turn: what proves the live turn began inside the window the Warden reads. */
+  const earlier = [
+    line('event_msg', { type: 'task_started', turn_id: 'turn-before' }),
+    line('response_item', { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'ok' }] }),
+    line('event_msg', { type: 'task_complete', turn_id: 'turn-before' }),
+  ];
+  const eventsOf = async (lines: readonly string[], prior = true) => {
+    const text = [...(prior ? earlier : []), ...lines].join('\n') + '\n';
+    const parsed = new CodexTranscriptParser().parse({ text, source: 'rollout.jsonl', sessionId: 's1' });
+    expect(parsed.issues).toEqual([]);
+    const tail = await new TranscriptReadService(
+      { tail: async () => ({ kind: 'read', events: parsed.events }) },
+      { read: async () => ({ kind: 'unreadable' }) },
+      { tag: async (input: Uint8Array) => input, matches: async () => true },
+      {
+        redact: async (value: string) => value,
+        batch: async <T>(work: (scope: never) => Promise<T>) =>
+          await work({ text: async (value: string) => value, data: async (value: unknown) => value } as never),
+      } as never,
+    ).transcriptEvents('s1', undefined);
+    return tail.events;
+  };
+
+  const rows: readonly { name: string; because: string; lines: readonly string[]; prior?: false; eligible: boolean }[] =
+    [
+      {
+        name: 'plain open turn',
+        because:
+          "proof: the call follows the live turn's own start and context, and no later record ends or replaces that turn",
+        lines: [start('T'), context('T'), call('c')],
+        eligible: true,
+      },
+      {
+        name: 'compaction mid-turn',
+        because:
+          "proof: the checkpoint directly follows the live turn's own compaction record, with no unanswered call before it",
+        lines: [start('T'), context('T'), compacted, checkpoint, call('c')],
+        eligible: true,
+      },
+      {
+        name: 'compaction mid-turn after an ANSWERED call',
+        because:
+          'proof: as above; the call before the compaction was answered, so nothing of the old process is left open',
+        lines: [start('T'), context('T'), call('old'), answer('old'), compacted, checkpoint, call('c')],
+        eligible: true,
+      },
+      {
+        name: 'checkpoint straight after the turn context',
+        because: "proof: the checkpoint directly follows the live turn's own context (compaction writes it there)",
+        lines: [start('T'), context('T'), checkpoint, call('c')],
+        eligible: true,
+      },
+      {
+        name: 'cold resume checkpoint after an unanswered old call',
+        because:
+          "fails closed: the checkpoint follows a call, not the turn's context or compaction, so nothing proves it is inside the turn; the dead process's call is stale",
+        lines: [start('T'), context('T'), call('old'), checkpoint],
+        eligible: false,
+      },
+      {
+        name: 'cold resume checkpoint after an answered call, then a new call',
+        because:
+          'fails closed: a checkpoint after any other record ends the turn, so the later call has no proved turn',
+        lines: [start('T'), context('T'), call('old'), answer('old'), checkpoint, call('c')],
+        eligible: false,
+      },
+      {
+        name: 'compaction after an UNANSWERED call, then a checkpoint',
+        because:
+          'fails closed: an unanswered call sits before the compaction, so the compaction proves nothing about it',
+        lines: [start('T'), context('T'), call('old'), compacted, checkpoint],
+        eligible: false,
+      },
+      {
+        name: 'a new turn (task_started of another id)',
+        because: 'fails closed: a start of another turn ends the earlier turn, whose call is therefore stale',
+        lines: [start('T'), context('T'), call('old'), start('U')],
+        eligible: false,
+      },
+      {
+        name: 'a new turn (turn_context of another id)',
+        because: 'fails closed: a context of another turn replaces the turn, so the earlier call is stale',
+        lines: [start('T'), context('T'), call('old'), context('U')],
+        eligible: false,
+      },
+      {
+        name: 'an unknown turn (a context that names no turn)',
+        because: 'fails closed: a marker with no id cannot be proved to be the same turn, so it ends it',
+        lines: [start('T'), context('T'), call('old'), context()],
+        eligible: false,
+      },
+      {
+        name: 'an unknown turn (a start that names no turn)',
+        because: 'fails closed: a start with no id cannot be proved to be the same turn, so it ends it',
+        lines: [start('T'), context('T'), call('old'), start()],
+        eligible: false,
+      },
+      {
+        name: 'a same-id restart',
+        because:
+          'fails closed: the turn restarted under the same id (a revive), so a call before the restart belongs to the dead process',
+        lines: [start('T'), context('T'), call('old'), start('T')],
+        eligible: false,
+      },
+      {
+        name: 'a checkpoint before any turn',
+        because: 'fails closed: no turn marker was read, so the call names no turn at all',
+        lines: [checkpoint, call('c')],
+        prior: false,
+        eligible: false,
+      },
+    ];
+
+  for (const row of rows) {
+    test(`${row.name}: ${row.eligible ? 'eligible' : 'fails closed'} — ${row.because}`, async () => {
+      const pending = pendingToolUseIn(await eventsOf(row.lines, row.prior));
+      if (row.eligible) expect(pending).toMatchObject({ toolUseId: 'c' });
+      else expect(pending).toBeUndefined();
+    });
+  }
+});
