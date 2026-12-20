@@ -10,6 +10,8 @@
  * half may not import them (`contract-consumes`); `tools-limits.test.ts` pins each number to its owner's constant.
  */
 
+import { ADDED_BRIDGE_TOOLS } from './added-bridges.ts';
+
 export interface McpToolDefinition {
   readonly name: string;
   readonly description: string;
@@ -1129,6 +1131,7 @@ const CREATE_TOOLS: readonly McpToolDefinition[] = [
 
 /** Every tool this server lists, in the order a model reads them. */
 export const MCP_TOOLS: readonly McpToolDefinition[] = [
+  ...ADDED_BRIDGE_TOOLS,
   ...TERMINAL_AND_BROWSER_TOOLS,
   ...CONFIG_TOOLS,
   ...LESSON_TOOLS,

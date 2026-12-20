@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { HookDeclsSchema } from '../hooks/decls.ts';
 import type { FrameView } from '../plugin-kit/frame-view.ts';
 
 /**
@@ -26,6 +27,8 @@ const DescribedSchema = z.strictObject({
       }),
     )
     .max(20),
+  /** What the half offers as P3 hooks: data only, parsed here, drawn by the app. */
+  hooks: HookDeclsSchema.optional(),
 });
 export type Described = z.infer<typeof DescribedSchema>;
 
@@ -82,6 +85,8 @@ export const FromFrameSchema = z.discriminatedUnion('kind', [
     reason: z.string().max(123).optional(),
   }),
   // The shared context a frame may hear: whether this daemon's event feed is live.
+  // A hook host's answer to a request the app made (`ToFrame` 'hook'). Its shape is checked by the caller, per hook.
+  z.strictObject({ kind: z.literal('hook-result'), id: z.number().int().nonnegative(), result: z.unknown() }),
   z.strictObject({ kind: z.literal('feed-listen') }),
   z.strictObject({ kind: z.literal('feed-unlisten') }),
 ]);
@@ -128,4 +133,18 @@ export type ToFrame =
       readonly code?: number;
       readonly refusal?: { readonly status: number; readonly body: unknown };
     }
-  | { readonly kind: 'feed'; readonly live: boolean };
+  | { readonly kind: 'feed'; readonly live: boolean }
+  | {
+      readonly kind: 'hook';
+      readonly id: number;
+      readonly hook: 'post-process';
+      readonly decl: string;
+      readonly text: string;
+    }
+  | {
+      readonly kind: 'hook';
+      readonly id: number;
+      readonly hook: 'menu-select';
+      readonly decl: string;
+      readonly subject?: string;
+    };
