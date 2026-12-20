@@ -47,7 +47,9 @@ describe('the facts one agent per unit needs: the unit of a step, the busy units
   });
 
   test('the agent of a FINISHED predecessor (which is in no unit) is a candidate too', () => {
-    const steps = unitStepsOf([step('F2', ['a.ts'])], live('h1'), { predecessors: new Map([['F2', ['h1']]]) });
+    const steps = unitStepsOf([step('F2', ['a.ts'])], live('h1'), {
+      all: [step('F1', ['a.ts'], { stage: 'done' }, { assignee: 'h1' }), step('F2', ['a.ts'])],
+    });
     expect(entries(steps.candidates)).toEqual([['F2', ['h1']]]);
     expect(
       entries(unitStepsOf([step('F2', ['a.ts'])], live(), { predecessors: new Map([['F2', ['h1']]]) }).candidates),

@@ -105,44 +105,56 @@ export const workPlanner = (needs: WorkPlannerNeeds, dispatch?: WorkDispatchNeed
     const project = ProjectIdSchema.safeParse(task.projectId);
     return project.success ? (await needs.projects()?.find(project.data))?.path : undefined;
   };
+  const readRoles = async (live: ReadonlySet<string>): Promise<readonly RoundRole[]> => {
+    const roles: RoundRole[] = [];
+    for (const source of needs.roundRoles())
+      for (const row of await source.liveRoles(live)) roles.push(RoundRoleSchema.parse(row));
+    return roles;
+  };
+  const snapshot = async (live: ReadonlySet<string>) =>
+    // The open board and the roster's holdings are ONE snapshot: no card was written while they were read (a board that keeps
+    // changing is refused, and the planner then plans nothing). The snapshot is named by the board's change counter, which a
+    // write the plan makes must still find the board at.
+    await readAtOneRevision(
+      async () => await needs.store.version(),
+      async revision => {
+        const snapshot = await openWorking(needs.store);
+        // Capacity counts the LIVE ROSTER (the one snapshot the tick took): a ferret keeps its slot until it stops, whatever
+        // became of its task (failed, dropped, finished, archived), in every project it holds Work in. A live ferret's project
+        // the open board does not show stands in by one Work task it is assigned there, read by assignee alone. A read that
+        // cannot answer for the whole roster throws, and the planner then plans nothing.
+        const cards = [...snapshot.cards, ...(await rosterHolds(needs.store, live, snapshot.cards))];
+
+        const on = dispatch !== undefined && (needs.config()?.work ?? DEFAULT_WORK_CONFIG).dispatch === 'on';
+        const completed = on
+          ? (await needs.store.workAt(['done'])).filter(task => task.assignee !== null && live.has(task.assignee))
+          : [];
+        const whole = [...new Map([...cards, ...completed].map(task => [task.id, task])).values()];
+        return {
+          tasks: whole,
+          index: new BoardIndex(whole, needs.machineId() ?? ''),
+          revision,
+          live,
+          ...(on ? { eligible: await needs.store.workAt(UNIT_READ_STAGES), roles: await readRoles(live) } : {}),
+        };
+      },
+      'the board',
+    );
+
   const planner = new WorkPlanner({
     ...shared,
-    board: async live =>
-      // The open board and the roster's holdings are ONE snapshot: no card was written while they were read (a board that keeps
-      // changing is refused, and the planner then plans nothing). The snapshot is named by the board's change counter, which a
-      // write the plan makes must still find the board at.
-      await readAtOneRevision(
-        async () => await needs.store.version(),
-        async revision => {
-          const snapshot = await openWorking(needs.store);
-          // Capacity counts the LIVE ROSTER (the one snapshot the tick took): a ferret keeps its slot until it stops, whatever
-          // became of its task (failed, dropped, finished, archived), in every project it holds Work in. A live ferret's project
-          // the open board does not show stands in by one Work task it is assigned there, read by assignee alone. A read that
-          // cannot answer for the whole roster throws, and the planner then plans nothing.
-          const cards = [...snapshot.cards, ...(await rosterHolds(needs.store, live, snapshot.cards))];
-          const index = new BoardIndex(cards, needs.machineId() ?? '');
-          return { tasks: cards, index, revision };
-        },
-        'the board',
-      ),
+    board: snapshot,
     laneSets: async projects => await needs.service.laneSetsFor(projects),
     live: async () => new Set((await needs.ferrets.list({ live: true })).map(ferret => ferret.id as string)),
     // The live round ferrets, one row each, read from every source with the tick's ONE roster. A source that throws (or answers
     // a row that is no `{task, ferret, project}`) is not skipped: it throws here, and the planner then takes capacity as unknown.
-    roles: async live => {
-      const roles: RoundRole[] = [];
-      for (const source of needs.roundRoles())
-        for (const row of await source.liveRoles(live)) roles.push(RoundRoleSchema.parse(row));
-      return roles;
-    },
+    roles: readRoles,
     // What starting a ready make task runs in all, asked of the takers of the scheduler's orders (a task they cannot weigh counts one).
     ...(dispatch === undefined
       ? {}
       : {
           dispatching: true,
           // The units of the plan are W2's own: its eligible set, read on the same store (dropped and archived tasks left out).
-          eligible: async () => await needs.store.workAt(UNIT_READ_STAGES),
-          taskById: async id => await needs.store.get(id),
           // The unit's idle agent may take the next step only as a live helper, never the topic's lead (Ferrets' lineage proves a helper).
           mayContinue: async (step, ferret) =>
             ferret !== (await leadOfTask(step)) && (await new ScheduledFerrets(dispatch.ferrets).isHelper(ferret)),
@@ -199,6 +211,8 @@ export const workPlanner = (needs: WorkPlannerNeeds, dispatch?: WorkDispatchNeed
   const dispatcher = new WorkDispatcher({
     now: shared.now,
     task: async id => await needs.store.get(id),
+    snapshot: async () =>
+      await snapshot(new Set((await dispatch.ferrets.list({ live: true })).map(ferret => ferret.id as string))),
     live: async () => new Set((await dispatch.ferrets.list({ live: true })).map(ferret => ferret.id as string)),
     leadOf: leadOfTask,
     folderOf: folderOfTask,
@@ -213,7 +227,7 @@ export const workPlanner = (needs: WorkPlannerNeeds, dispatch?: WorkDispatchNeed
     told: dispatch.tell,
     ...(dispatch.handOver === undefined ? {} : { delivery: dispatch.handOver }),
     focus: dispatch.focus,
-    write: async (id, decide) => await needs.store.write(id, decide),
+    write: async (id, decide, guard) => await needs.store.write(id, decide, undefined, undefined, guard),
     changed: shared.changed,
     diagnostics,
     bin: dispatch.bin,

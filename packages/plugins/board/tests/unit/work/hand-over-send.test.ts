@@ -89,11 +89,17 @@ describe('the hand-over message of a unit’s next step (E6h item 7)', () => {
   });
 
   test('with Conversation off the message is held, said, and read as failed: it is retried when Conversation is back', async () => {
-    const off = sender(undefined);
-    expect(await off.sender.send(FERRET, 'm', KEY)).toBe('failed');
-    expect(off.said[0]).toContain('Conversation is off');
-    expect(await off.sender.fateOf(FERRET, KEY)).toBe('none');
-    expect(await off.sender.retry(FERRET, KEY)).toBe('failed');
+    let api: unknown;
+    const send = new HandOverSender(
+      () => api as never,
+      () => AT,
+      { warn: () => undefined },
+    );
+    expect(await send.send(FERRET, 'm', KEY)).toBe('failed');
+    const restored = conversation();
+    api = restored.api;
+    expect(await send.retry(FERRET, KEY, { message: 'm', beforeEffect: async () => true })).toBe('pending');
+    expect(restored.calls.sends.map(each => each.request)).toEqual([{ message: 'm', sendId: KEY }]);
   });
 
   test('a retry waits out its backoff, then asks the Mailbox once; a delivered or pending send is never retried', async () => {

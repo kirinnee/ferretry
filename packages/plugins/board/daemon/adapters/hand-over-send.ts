@@ -60,19 +60,23 @@ export class HandOverSender implements HandOverDelivery {
     return FAILED.has(record.fate) ? 'failed' : 'pending';
   }
 
-  async retry(ferret: string, key: string): Promise<DeliveryFate> {
+  async retry(ferret: string, key: string, intent?: Parameters<HandOverDelivery['retry']>[2]): Promise<DeliveryFate> {
     const api = this.conversation();
     const id = FerretIdSchema.safeParse(ferret);
     if (api === undefined || !id.success) return 'failed';
     const sendId = sendIdOf(key);
     const record = await api.sendRecord(id.data, sendId).catch(() => undefined);
-    if (record === undefined) return 'failed';
+    if (record === undefined) {
+      if (intent === undefined || !(await intent.beforeEffect())) return 'failed';
+      return await this.send(ferret, intent.message, key);
+    }
     if (record.fate === 'delivered') return 'delivered';
     if (!FAILED.has(record.fate)) return 'pending';
     const attempt = record.attempt ?? 1;
     if (attempt >= MAX_ATTEMPTS) return 'gone';
     const last = Date.parse(record.attemptAt ?? record.fateAt ?? record.acceptedAt);
     if (this.now() < last + backoffMs(attempt)) return 'failed';
+    if (intent !== undefined && !(await intent.beforeEffect())) return 'failed';
     const again = await api.retrySend(id.data, sendId).catch(() => undefined);
     if (again === undefined || !again.ok) return again?.error.code === 'not_found' ? 'gone' : 'failed';
     return again.value.fate === 'delivered' ? 'delivered' : FAILED.has(again.value.fate) ? 'failed' : 'pending';

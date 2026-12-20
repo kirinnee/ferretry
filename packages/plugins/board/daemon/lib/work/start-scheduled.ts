@@ -11,8 +11,10 @@ import type { WorkTask } from './to-scheduler.ts';
 
 /** The name of one start of one task: the same name twice is ONE ferret (the F0 crash-safe start), the next hand-over is a new one. */
 export const startKeyOf = (
-  task: Pick<Task, 'id'> & { readonly work?: { readonly starts?: number | undefined } },
-): string => `work:${task.id}:${task.work?.starts ?? 0}`;
+  task: Pick<Task, 'id'> & {
+    readonly work?: { readonly starts?: number | undefined; readonly startGeneration?: number | undefined };
+  },
+): string => `work:${task.id}:${task.work?.startGeneration ?? task.work?.starts ?? 0}`;
 
 /**
  * The first turn of a helper the scheduler starts. STABLE for a start key: the task's id and how to read it, and nothing that

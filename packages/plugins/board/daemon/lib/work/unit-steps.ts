@@ -11,7 +11,7 @@
  *   a task it waits for (a finished predecessor, which is in no unit, so the unit alone would lose its agent), and are busy on no step at
  *   `work` anywhere. The caller keeps the ones it can hand the step to (a live helper, never the lead).
  */
-import type { Task, TaskId } from '../../../contract/index.ts';
+import type { RoundRole, Task, TaskId } from '../../../contract/index.ts';
 import { isOrderedKind } from './holder-action.ts';
 import { isWorkTask, type WorkTask } from './to-scheduler.ts';
 import { deriveUnits, unitTasksOf } from './units.ts';
@@ -30,7 +30,7 @@ export interface UnitContext {
   /** Every Work task (the parents the leaf test needs, whatever their stage). Default: the eligible tasks. */
   readonly all?: readonly Task[];
   /** The assignees of the tasks a ready step waits for (a finished predecessor holds no unit), by the step. */
-  readonly predecessors?: ReadonlyMap<TaskId, readonly string[]>;
+  readonly roles?: readonly RoundRole[];
 }
 
 /** The stage a task stands at for the scheduler: a stalled task stands where it resumes to. */
@@ -62,9 +62,29 @@ export function unitStepsOf(
   const byId = new Map(work.map(task => [task.id, task]));
   const parents = parentsOf(context.all ?? eligible);
   // A ferret that works a step at `work` anywhere is busy: it can take no other.
-  const busy = new Set(
-    work.filter(task => working(task, live, parents)).flatMap(task => (task.assignee === null ? [] : [task.assignee])),
-  );
+  const all = (context.all ?? eligible).filter(isWorkTask);
+  const busy = new Set([
+    ...all
+      .filter(
+        task =>
+          task.dropped === null &&
+          task.assignee !== null &&
+          !['built', 'proven', 'done', 'superseded'].includes(stageOf(task)),
+      )
+      .flatMap(task => (task.assignee === null ? [] : [task.assignee])),
+    ...(context.roles ?? []).map(role => role.ferret).filter(ferret => live.has(ferret)),
+  ]);
+  // Finished holdings keep their former file/wait relationship through W2's own rule. They never widen the eligible units.
+  const completed = all.filter(task => task.work.stage === 'done' && task.dropped === null);
+  const continuity = new Map<TaskId, readonly WorkTask[]>();
+  for (const unit of deriveUnits(
+    unitTasksOf([...work, ...completed]).map(task =>
+      task.stage === 'done' ? { ...task, stage: 'proven' as const } : task,
+    ),
+  )) {
+    const sources = completed.filter(task => unit.tasks.includes(task.id));
+    for (const id of unit.tasks) continuity.set(id, sources);
+  }
   const units = new Map<TaskId, string>();
   const active = new Set<string>();
   const candidates = new Map<TaskId, readonly string[]>();
@@ -78,9 +98,8 @@ export function unitStepsOf(
         : [task.assignee],
     );
     for (const step of members.filter(task => isReadyStep(task, live, parents))) {
-      const found = [...new Set([...idle, ...(context.predecessors?.get(step.id) ?? [])])]
-        .filter(ferret => live.has(ferret) && !busy.has(ferret))
-        .sort();
+      const previous = (continuity.get(step.id) ?? []).flatMap(task => (task.assignee === null ? [] : [task.assignee]));
+      const found = [...new Set([...idle, ...previous])].filter(ferret => live.has(ferret) && !busy.has(ferret)).sort();
       if (found.length > 0) candidates.set(step.id, found);
     }
   }

@@ -17,6 +17,7 @@ import {
   CardSchema,
   projectUsdPerDay,
 } from '../../../contract/index.ts';
+import type { WorkSnapshot } from './act-gate.ts';
 import { BoardIndex } from '../board/graph.ts';
 import { BoardError, type BoardDiagnostics, type WriteGuard } from '../board/index.ts';
 import { type Effects, liveEffects } from './effects.ts';
@@ -47,11 +48,7 @@ export interface PlannerPorts {
    * `revision` is the board's change counter the snapshot was read at: a stall or a resume commits only while the board is
    * still at it.
    */
-  readonly board: (live: ReadonlySet<string>) => Promise<{
-    readonly tasks: readonly Task[];
-    readonly index: BoardIndex;
-    readonly revision: number;
-  }>;
+  readonly board: (live: ReadonlySet<string>) => Promise<WorkSnapshot>;
   /** The lane sets of these projects. It may throw for a damaged one: the planner asks ONE project at a time and leaves a project it cannot read alone. */
   readonly laneSets: (projects: readonly BoardProjectId[]) => Promise<PlanFacts['laneSets']>;
   /** The ferrets that are not stopped: read ONCE per tick, and a read that fails makes capacity unknown for that tick. */
@@ -114,6 +111,8 @@ export interface PlanRefusal {
 /** What one planning pass saw and did. */
 export interface WorkPlanReport {
   readonly at: string;
+  /** Internal act guard after this plan’s own reversible writes. */
+  readonly actRevision?: number;
   /** The plan, or `null` when the board could not be read as a schedule (the reason is in `problem`). */
   readonly plan: Plan | null;
   readonly problem?: string;
@@ -274,6 +273,7 @@ interface Wrote {
 /** What one pass reports besides what it wrote, and whether a board that moved cut it short. */
 interface Pass {
   readonly moved: boolean;
+  readonly revision: number;
   readonly kept: readonly TaskId[];
   readonly refused: readonly PlanRefusal[];
 }
@@ -324,6 +324,7 @@ export class WorkPlanner {
     }
     return {
       at,
+      actRevision: pass.revision,
       plan: computed.plan,
       ...(problem === undefined ? {} : { problem }),
       ...(anyUnread(computed.unread) ? { spendUnread: true as const } : {}),
@@ -367,7 +368,7 @@ export class WorkPlanner {
     for (const each of decided.stall)
       await reversible(each.card, (task, now) => stallWrite(task, each.why, now), wrote.stalled);
     for (const id of decided.resume) await reversible(id, resumeWrite, wrote.resumed);
-    return { moved, kept: decided.kept, refused };
+    return { moved, revision: counter.at, kept: decided.kept, refused };
   }
 
   /**
@@ -422,7 +423,7 @@ export class WorkPlanner {
     // A dependency waits on its TARGET's lane, so the lane set of the project a target is in is needed whatever that project is
     // (a legacy task in a project with no Work included); only spend stays scoped to the Work projects.
     const targets = workTasks.flatMap(task => targetsOf(task, index).flatMap(id => index.get({ id })?.projectId ?? []));
-    const roles = await this.readRoles(live, say);
+    const roles = board.roles ?? (await this.readRoles(live, say));
     if ('problem' in roles) return roles;
     const mode = this.modeOf(work);
     const dispatching = mode === 'on';
@@ -434,7 +435,9 @@ export class WorkPlanner {
     ]);
     const spent = await this.spentIn(scopes, say);
     // The ONE occupancy list: who works what, from the roster and the rounds. The plan, the resume rule and a task's state all read it.
-    const units = dispatching ? await this.readUnits(tasks, workTasks, live, effects, say) : undefined;
+    const units = dispatching
+      ? await this.readUnits(tasks, workTasks, live, effects, board.eligible, roles)
+      : undefined;
     // The ONE occupancy list: who works what, from the roster and the rounds. The plan, the resume rule and a task's state all read it.
     const holdings = occupancyOf(tasks, roles, live);
     const held = new Set(holdings.map(row => row.task));
@@ -446,7 +449,7 @@ export class WorkPlanner {
       startFerrets: weights,
       ...(dispatching ? { dispatching: true } : {}),
       ...(units === undefined ? {} : { units }),
-      ...(dispatching ? { cannotStart: await this.cannotStart(workTasks, refused, say) } : {}),
+      ...(dispatching ? { cannotStart: await this.cannotStart(workTasks, refused, say, live, parentIds) } : {}),
       keep: mustStayStalled(workTasks, held, work, spent.unread),
       asks,
       work,
@@ -506,30 +509,16 @@ export class WorkPlanner {
     workTasks: readonly WorkTask[],
     live: ReadonlySet<string>,
     effects: Effects,
-    say: BoardDiagnostics,
+    snapshotEligible: readonly Task[] | undefined,
+    roles: readonly RoundRole[],
   ): Promise<{ of: ReadonlyMap<TaskId, string>; active: ReadonlySet<string>; carriers: ReadonlyMap<TaskId, string> }> {
-    let eligible: readonly Task[] = tasks;
-    try {
-      if (this.ports.eligible !== undefined) eligible = effects.seen(await this.ports.eligible());
-    } catch (error) {
-      say.warn(`the planner could not read the eligible set of the units: ${wordsOf(error)}`);
-    }
+    // An unreadable W2 set aborts dispatch planning; no weaker open-board fallback.
+    const eligible = effects.seen(
+      snapshotEligible ?? (this.ports.eligible === undefined ? tasks : await this.ports.eligible()),
+    );
     const parents = parentsOf(tasks);
     const ready = workTasks.filter(task => isReadyStep(task, live, parents));
-    const predecessors = new Map<TaskId, readonly string[]>();
-    if (this.ports.taskById !== undefined) {
-      for (const step of ready) {
-        const holders: string[] = [];
-        for (const dependency of step.dependsOn.filter(
-          each => each.task.machineId === undefined || each.task.machineId === step.machineId,
-        )) {
-          const before = await this.ports.taskById(dependency.task.id).catch(() => undefined);
-          if (before?.assignee != null) holders.push(before.assignee);
-        }
-        if (holders.length > 0) predecessors.set(step.id, holders);
-      }
-    }
-    const steps = unitStepsOf(eligible, live, { all: tasks, predecessors });
+    const steps = unitStepsOf(eligible, live, { all: tasks, roles });
     const carriers = new Map<TaskId, string>();
     const ask = this.ports.mayContinue;
     for (const step of ready) {
@@ -551,12 +540,19 @@ export class WorkPlanner {
     workTasks: readonly WorkTask[],
     refused: ReadonlyMap<TaskId, string>,
     say: BoardDiagnostics,
+    live: ReadonlySet<string>,
+    parents: ReadonlySet<TaskId>,
   ): Promise<ReadonlyMap<TaskId, string>> {
     const found = new Map(refused);
     const ask = this.ports.startability;
     if (ask === undefined) return found;
     const candidates = workTasks.filter(
-      task => task.work.stage === 'work' && task.assignee === null && !isOrderedKind(task.work.kind),
+      task =>
+        isReadyStep(task, live, parents) ||
+        ((task.work.stage === 'work' || (task.work.stage === 'stalled' && task.work.resumeTo === 'work')) &&
+          task.assignee !== null &&
+          !live.has(task.assignee) &&
+          !parents.has(task.id)),
     );
     try {
       for (const [id, why] of await ask(candidates)) found.set(id, why);

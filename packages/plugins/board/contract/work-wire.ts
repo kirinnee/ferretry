@@ -149,6 +149,19 @@ export const WorkBlockSchema = z
      * that crashed before it was recorded replays as the SAME start (one ferret), and a later start is a new one.
      */
     starts: NonNegativeIntegerSchema.optional(),
+    /** Request generation is independent of real helper launches (a failed reservation is retired without spending the cap). */
+    startGeneration: NonNegativeIntegerSchema.optional(),
+    launches: NonNegativeIntegerSchema.optional(),
+    /** Durable hand-over intent, including attempts made while Conversation is unavailable. */
+    delivery: z
+      .object({
+        key: z.string(),
+        ferret: z.string(),
+        message: z.string(),
+        retries: NonNegativeIntegerSchema,
+        attemptedAt: BoardInstantSchema,
+      })
+      .optional(),
   })
   .superRefine((work, context) => {
     if (work.proof !== undefined && work.stage !== 'built')
