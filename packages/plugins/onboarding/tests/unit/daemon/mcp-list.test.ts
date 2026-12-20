@@ -6,7 +6,6 @@ import {
   keyAlsoIn,
   keyNamesOf,
   listServers,
-  normalizedAddress,
   suggestedLayer,
 } from '../../../daemon/lib/mcp-list.ts';
 
@@ -18,43 +17,48 @@ const harness = (_name: string, file = '~/.claude.json', harnessId = 'claude-cod
 const repo = (file: string, repoName: string) => ({ harness: 'repo', file, scope: 'repo', repo: repoName }) as const;
 
 describe('dedupeKey', () => {
-  test('an address is one spelling', () => {
-    expect(normalizedAddress('HTTPS://Mcp.Example.com/sse/#top')).toBe('https://mcp.example.com/sse');
-    expect(normalizedAddress('not a url ')).toBe('not a url');
-    expect(dedupeKey({ name: 'a', url: 'https://x.test/', where: harness('a') })).toBe('url:https://x.test');
-  });
-  test('a command is its program and its arguments', () => {
-    expect(dedupeKey({ name: 'a', command: 'npx', args: ['-y', 'pkg'], where: harness('a') })).toBe(
-      'cmd:npx\u0000-y\u0000pkg',
-    );
-    expect(dedupeKey({ name: 'a', command: 'npx', where: harness('a') })).toBe('cmd:npx');
-  });
-  test('a server with neither has no key', () => {
-    expect(dedupeKey({ name: 'a', where: harness('a') })).toBeUndefined();
+  test('uses the full MCP identity and ignores a declaration without a target', () => {
+    const identity = 'a'.repeat(64);
+    expect(dedupeKey({ name: 'a', command: 'npx', identity, where: harness('a') })).toBe(identity);
+    expect(dedupeKey({ name: 'a', identity, where: harness('a') })).toBeUndefined();
   });
 });
 
 describe('keyNamesOf', () => {
   test('names the variables that hold a key, never a pointer or a plain value', () => {
     const server: FoundServer = {
+      identity: 'a'.repeat(64),
       name: 'a',
       command: 'x',
       env: { API_KEY: fakeKey(), TOKEN: '${secret:GITHUB_TOKEN}', MODE: 'fast' },
       where: harness('a'),
     };
     expect(keyNamesOf(server)).toEqual(['API_KEY']);
-    expect(keyNamesOf({ name: 'b', command: 'x', where: harness('b') })).toEqual([]);
+    expect(keyNamesOf({ identity: '4'.repeat(64), name: 'b', command: 'x', where: harness('b') })).toEqual([]);
   });
 });
 
 describe('listServers', () => {
   const found: readonly FoundServer[] = [
-    { name: 'github', command: 'npx', args: ['gh-mcp'], env: { GH_KEY: fakeKey() }, where: harness('github') },
-    { name: 'gh', command: 'npx', args: ['gh-mcp'], where: harness('gh', '~/.codex/config.toml', 'codex') },
-    { name: 'grafana', url: 'https://g.test/mcp/', where: repo('infra/.mcp.json', 'infra') },
-    { name: 'grafana', url: 'https://G.test/mcp', where: repo('infra/.mcp.json', 'infra') },
-    { name: 'broken', where: harness('broken') },
-    { name: 'github', command: 'npx', args: ['gh-mcp'], where: harness('github') },
+    {
+      identity: '1'.repeat(64),
+      name: 'github',
+      command: 'npx',
+      args: ['gh-mcp'],
+      env: { GH_KEY: fakeKey() },
+      where: harness('github'),
+    },
+    {
+      identity: '1'.repeat(64),
+      name: 'gh',
+      command: 'npx',
+      args: ['gh-mcp'],
+      where: harness('gh', '~/.codex/config.toml', 'codex'),
+    },
+    { identity: '2'.repeat(64), name: 'grafana', url: 'https://g.test/mcp/', where: repo('infra/.mcp.json', 'infra') },
+    { identity: '2'.repeat(64), name: 'grafana', url: 'https://G.test/mcp', where: repo('infra/.mcp.json', 'infra') },
+    { identity: '3'.repeat(64), name: 'broken', where: harness('broken') },
+    { identity: '1'.repeat(64), name: 'github', command: 'npx', args: ['gh-mcp'], where: harness('github') },
   ];
   const rows = listServers(found);
 
@@ -85,6 +89,6 @@ describe('listServers', () => {
     for (const row of rows) expect(McpListRowSchema.safeParse(row).success).toBe(true);
     expect(new Set(rows.map(row => row.id)).size).toBe(rows.length);
     expect(listServers(found).map(row => row.id)).toEqual(rows.map(row => row.id));
-    expect(listServers([{ name: '!!', command: 'x', where: harness('a') }])[0]?.id).toMatch(/^server-/u);
+    expect(rows[0]?.id).toBe('1'.repeat(64));
   });
 });

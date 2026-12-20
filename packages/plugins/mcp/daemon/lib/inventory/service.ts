@@ -15,6 +15,7 @@
  * arguments, environment and headers stay in the {@link ResolvedMcpServer} a check uses.
  */
 import { posix } from 'node:path';
+import { createHmac } from 'node:crypto';
 import {
   MCP_SCOPE_PRECEDENCE,
   type McpInventory,
@@ -105,6 +106,8 @@ export class McpDocumentUnreadable extends Error {
 }
 
 export interface McpInventoryDeps {
+  /** Private, random key held for one daemon process, injected by the composition root. Never returned or logged. */
+  readonly definitionKey: Uint8Array;
   accounts(): Promise<readonly McpInventoryAccount[]>;
   components(): Promise<readonly McpInventoryComponent[]>;
   /** Which project a folder is in: the same source the project sign-in list and a launch read. */
@@ -233,12 +236,18 @@ const projectSettingsPaths = (root: string): readonly string[] => [
   posix.join(root, '.claude', 'settings.local.json'),
 ];
 
-const toWire = (server: ResolvedMcpServer, connections: readonly McpOAuthConnection[]): McpInventoryServer => {
+const toWire = (
+  server: ResolvedMcpServer,
+  connections: readonly McpOAuthConnection[],
+  definitionKey: Uint8Array,
+): McpInventoryServer => {
   const connection =
     server.signIn === undefined ? undefined : connections.find(entry => entry.component === server.signIn?.subject);
   return {
     id: server.id,
-    ...(server.declaration === null ? {} : { definitionId: sha256Hex(sameServerKey(server.declaration)) }),
+    ...(server.declaration === null
+      ? {}
+      : { definitionId: createHmac('sha256', definitionKey).update(sameServerKey(server.declaration)).digest('hex') }),
     name: server.catalog?.name ?? server.declaration?.name ?? FERRETRY_TOOLS_SERVER,
     scope: server.scope,
     harness: server.harness,
@@ -325,7 +334,7 @@ export class McpInventoryService {
   /** `GET /v1/mcp`: every declaration on this machine, once, with every runtime that sees it. */
   async machine(): Promise<McpInventory> {
     const [servers, connections, problems] = await this.#machine();
-    return { servers: servers.map(server => toWire(server, connections)), problems };
+    return { servers: servers.map(server => toWire(server, connections, this.deps.definitionKey)), problems };
   }
 
   /** Every declaration on this machine with what a conversion needs (the catalogs publisher reads it). */
@@ -336,7 +345,7 @@ export class McpInventoryService {
   /** `GET /v1/ferrets/:id/mcp/servers`: exactly what one ferret sees. */
   async ferret(sessionId: string): Promise<McpInventory> {
     const [servers, connections, problems] = await this.#session(sessionId);
-    return { servers: servers.map(server => toWire(server, connections)), problems };
+    return { servers: servers.map(server => toWire(server, connections, this.deps.definitionKey)), problems };
   }
 
   /** The declaration behind an id, from the session's view when one is named, else the machine's. */

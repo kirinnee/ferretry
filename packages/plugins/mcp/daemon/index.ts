@@ -67,6 +67,9 @@ import { HttpChallengeProbe } from './lib/probe-challenge.ts';
 import { SessionMcpService } from './lib/session/service.ts';
 import { inventoryRoutes, oauthRoutes, repoFilesRoutes, sessionRoutes } from './routes.ts';
 
+/** One private inventory identity key per daemon process; never persisted or included in a response. */
+const INVENTORY_DEFINITION_KEY = randomBytes(32);
+
 /** Why the seams MCP may not fill itself refuse. Each says what is missing, in words. */
 const NOT_YET = (what: string): never => {
   throw new Error(`${what} is not available on this machine yet.`);
@@ -325,6 +328,7 @@ export default implementDaemon(manifest, {
 
     // ── inventory and check ────────────────────────────────────────────────────────────────────────────────────────
     const inventory = new McpInventoryService({
+      definitionKey: INVENTORY_DEFINITION_KEY,
       ...harnessFacts({ claudeCode, kiro }),
       catalog: { servers: async (ferret, harness) => await catalog.servers(ferret, harness) },
       accounts,

@@ -171,7 +171,7 @@ export type McpSwitches = z.infer<typeof McpSwitchesSchema>;
 /** NO SECRET VALUE CROSSES THIS CONTRACT: `target` is a web origin, or a program without its arguments. */
 export const McpInventoryServerSchema = z.strictObject({
   id: z.string().min(1).max(128),
-  /** Opaque catalog-definition identity, computed before display redaction; absent for Ferretry's synthetic row. */
+  /** Keyed, opaque catalog-definition identity, stable only while this daemon process runs; absent for its synthetic row. */
   definitionId: z
     .string()
     .regex(/^[a-f0-9]{64}$/u)

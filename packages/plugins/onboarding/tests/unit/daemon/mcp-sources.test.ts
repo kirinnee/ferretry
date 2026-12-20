@@ -75,6 +75,7 @@ describe('scanFromInventory', () => {
     expect(actual.rows).toHaveLength(1);
     expect(actual.rows[0]?.otherNames).toEqual(['renamed']);
     expect(actual.rows[0]?.id).toBe(reversed.rows[0]?.id);
+    expect(actual.rows[0]?.id).toBe(servers[0]?.definitionId);
     expect(actual.rows[0]?.foundIn).toHaveLength(2);
   });
   test('remote definitions with the same displayed origin remain separate', () => {

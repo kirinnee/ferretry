@@ -17,7 +17,7 @@ export interface FoundServer {
   /** Environment variables (stdio) and headers (web), values as written. */
   readonly env?: Readonly<Record<string, string>>;
   /** MCP's opaque definition identity, computed before display redaction: replaces the displayed command or origin. */
-  readonly identity?: string;
+  readonly identity: string;
   readonly where: Omit<McpFoundWhere, 'keyInFile'>;
 }
 
@@ -27,27 +27,9 @@ export const keyNamesOf = (server: FoundServer): readonly string[] =>
     .filter(([key, value]) => looksLikeRawSecret(key, value))
     .map(([key]) => key);
 
-/** A web address as one spelling: scheme and host in lower case, no fragment, no trailing slash. */
-export function normalizedAddress(url: string): string {
-  const parsed = URL.parse(url);
-  if (parsed === null) return url.trim();
-  parsed.hash = '';
-  return parsed.toString().replace(/\/+$/u, '');
-}
-
-/** What makes two servers one: the address, or the command and its arguments. `undefined` when the server names neither. */
+/** MCP owns definition matching and supplies the full opaque identity. A declaration with no target is left out. */
 export function dedupeKey(server: FoundServer): string | undefined {
-  if (server.identity !== undefined) return `id:${server.identity}`;
-  if (server.url !== undefined) return `url:${normalizedAddress(server.url)}`;
-  if (server.command !== undefined) return `cmd:${[server.command, ...(server.args ?? [])].join('\u0000')}`;
-  return undefined;
-}
-
-/** 32-bit FNV-1a as 8 hex digits: a short, stable digest for a row id (it is not a security boundary). */
-function digest(text: string): string {
-  let hash = 0x811c9dc5;
-  for (let i = 0; i < text.length; i++) hash = Math.imul(hash ^ text.charCodeAt(i), 0x01000193) >>> 0;
-  return hash.toString(16).padStart(8, '0');
+  return server.url === undefined && server.command === undefined ? undefined : server.identity;
 }
 
 /** The layer a pick lands in unless the person chooses another. */
@@ -74,7 +56,7 @@ export function listServers(found: readonly FoundServer[]): readonly McpListRow[
     for (const name of keys) row.keys.add(name);
   }
   return [...rows.entries()].map(([key, row]) => ({
-    id: `server-${digest(key)}`,
+    id: key,
     name: row.first.name,
     otherNames: row.names,
     kind: row.first.url === undefined ? ('command' as const) : ('address' as const),
