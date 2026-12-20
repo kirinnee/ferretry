@@ -31,6 +31,8 @@ interface ContextUsageEvent extends ContextEventPlace {
   readonly cachePolicy?: 'read-only' | 'write-ttl';
   /** The harness's id of the reply this usage belongs to; records that share one are one request. */
   readonly messageId?: string;
+  /** The parser elided the exact request id; callers must refuse financial figures for this transcript. */
+  readonly requestIdentityUnavailable?: boolean;
   readonly turnId?: string;
   readonly model?: string;
   readonly input?: number;

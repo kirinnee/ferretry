@@ -3,7 +3,7 @@ import type { FerretId } from '@ferretry/core-ferrets/contract';
 import { err, ok } from '@ferretry/std';
 import { FoldReads } from '../../../daemon/lib/context/fold-reads.ts';
 import { CANONICAL_BYTES } from '../../../daemon/lib/context/call-accounting.ts';
-import type { FerretFold } from '../../../daemon/lib/context/fold-state.ts';
+import { emptyFold, type FerretFold } from '../../../daemon/lib/context/fold-state.ts';
 import { CATALOG, usage } from '../../support/context-fixtures.ts';
 
 describe('a resumed fold validates its prefix checkpoint', () => {
@@ -95,3 +95,20 @@ for (const refusal of ['doubt', 'capacity']) {
     expect(stored?.totals.calls).toBe(1);
   });
 }
+
+test('an unreadable source cannot return cached figures whose prefix was not validated', async () => {
+  const cached = emptyFold();
+  Object.assign(cached, { offset: 100, size: 100, file: 'invented', checkpoint: 'old-prefix' });
+  Object.assign(cached.totals, { calls: 2, costMicros: 100 });
+  const subject = new FoldReads({
+    events: async () => err({ code: 'transcript_unreadable', message: 'invented disk refusal' }),
+    store: { read: async () => cached, write: async () => undefined },
+    nowMs: () => 0,
+    yieldToLoop: async () => undefined,
+    pageBytes: 100,
+  });
+  const result = await subject.read('invented' as FerretId, CATALOG, false, { bytes: 100, deadline: 1 });
+  expect(result.status).toBe('unreadable');
+  expect(result.fold.totals).toMatchObject({ calls: 0, costMicros: 0 });
+  expect(result.note).toContain('could not be read');
+});

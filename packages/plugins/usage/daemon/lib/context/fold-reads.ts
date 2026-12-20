@@ -123,7 +123,7 @@ export class FoldReads {
       status: 'unreadable',
       limited: false,
       unavailable: true,
-      note: 'Usage is unknown: this transcript exceeds the bounded request-accounting index. No partial financial figures are shown.',
+      note: 'Usage is unknown: an exact request identity or the bounded accounting index is unavailable. No partial financial figures are shown.',
     });
     if (fold.accountingOverflow) return unavailable();
     const unknown = (): Read => ({
@@ -159,7 +159,7 @@ export class FoldReads {
             fold = emptyFold();
             continue;
           }
-          return { fold, status: 'unreadable', note: refusalSentence(page.error), limited: false };
+          return { fold: emptyFold(), status: 'unreadable', note: refusalSentence(page.error), limited: false };
         }
         const read = page.value;
         const spendFromOffset = read.spendFromOffset;

@@ -13,6 +13,7 @@ import {
   type ContextEventPage,
   type ContextEventsOptions,
 } from '../../../contract/index.ts';
+import { isLargeStringReferenceNote } from './transcript/large-strings.ts';
 import type { TranscriptEvent, TranscriptJsonValue } from './transcript/types.ts';
 import type { TranscriptReadRedactor } from './reads.ts';
 
@@ -116,6 +117,9 @@ function projected(event: TranscriptEvent): { readonly event: ContextEvent; read
           ...(event.cachePolicy === undefined ? {} : { cachePolicy: event.cachePolicy }),
           ...place,
           ...(event.messageId === undefined ? {} : { messageId: event.messageId }),
+          ...(event.messageId !== undefined && isLargeStringReferenceNote(event.messageId)
+            ? { requestIdentityUnavailable: true }
+            : {}),
           ...(event.turnId === undefined ? {} : { turnId: event.turnId }),
           ...(usage.model === undefined ? {} : { model: usage.model }),
           ...(usage.inputTokens === undefined ? {} : { input: usage.inputTokens }),

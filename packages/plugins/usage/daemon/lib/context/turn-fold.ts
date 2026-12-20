@@ -173,6 +173,10 @@ function replacementContext(fold: FerretFold): void {
 }
 
 function onUsage(fold: FerretFold, raw: Usage, catalog: readonly AnalyticsPricingRate[]): void {
+  if (raw.requestIdentityUnavailable) {
+    fold.accountingOverflow = true;
+    return;
+  }
   const event = { ...raw, model: raw.model ?? fold.settings.model, harness: raw.harness ?? fold.settings.harness };
   const inherited = inheritedCall(fold, event);
   if (fold.accountingDoubt !== undefined) return;
@@ -243,7 +247,7 @@ function onUsage(fold: FerretFold, raw: Usage, catalog: readonly AnalyticsPricin
   accountCall(fold, contribution, canonical);
   if (canonical !== undefined) {
     // Records can be interleaved across requests and pages. Their original turn owns the replacement, never the open turn.
-    if (previous?.messageId === event.messageId)
+    if (previous !== undefined && previous.messageId === event.messageId)
       fold.last = {
         ...previous,
         input,

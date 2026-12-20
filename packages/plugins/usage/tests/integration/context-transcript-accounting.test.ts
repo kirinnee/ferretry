@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { type Instant, instantFromEpochMs } from '@ferretry/std';
 import type { FerretId, HarnessTranscriptBytes } from '@ferretry/core-ferrets/contract';
 import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
 import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
@@ -14,7 +15,7 @@ import usage from '../../daemon/index.ts';
 
 // Invented records with the keys observed in local rollouts. No real text, paths or identifiers are fixtures.
 // Prices are deliberately invented too: they make every token category independently checkable.
-const stamp = (n: number) => new Date(Date.UTC(2026, 11, 20, 9) + n * 1_000).toISOString();
+const stamp = (n: number) => instantFromEpochMs(Date.UTC(2026, 11, 20, 9) + n * 1_000);
 const record = (n: number, type: string, payload: object) => ({ timestamp: stamp(n), ordinal: n, type, payload });
 const tokens = (n: number, cached: number, total: number) =>
   record(n, 'event_msg', {
@@ -101,7 +102,7 @@ async function boot(records: readonly object[], format = 'codex', spendFromOffse
   const add = (
     name: FerretId,
     lines: readonly object[],
-    ownerCreatedAt: string,
+    ownerCreatedAt: Instant,
     parent?: FerretId,
     offset?: number,
   ) => {
@@ -314,27 +315,27 @@ describe('real transcript records through Conversation and both Usage views', ()
     }
   });
 
-  test('capacity is explicit unknown in both views, never partial money', async () => {
-    const { h, id } = await boot(
-      [human(0), reply(1, 'kept', 1, 0, 0, 1), reply(2, 'x'.repeat(600_000), 1, 0, 0, 1)],
-      'claude',
-    );
-    try {
-      const response = await h.request('GET', `/v1/ferrets/${id}/context`, { query: { scope: 'self' } });
-      expect(response.status).toBe(503);
-      const api = h.provided(UsagePort);
-      let spend = (await api.sessionSpend([id])).get(id);
-      for (let n = 0; n < 200 && spend?.status !== 'unreadable'; n += 1) {
-        await new Promise<void>(resolve => setImmediate(resolve));
-        spend = (await api.sessionSpend([id])).get(id);
+  test.each(['x'.repeat(600_000), 'x:'.repeat(300_000)])(
+    'capacity or an elided identity is explicit unknown in both views, never partial money',
+    async requestId => {
+      const { h, id } = await boot([human(0), reply(1, 'kept', 1, 0, 0, 1), reply(2, requestId, 1, 0, 0, 1)], 'claude');
+      try {
+        const response = await h.request('GET', `/v1/ferrets/${id}/context`, { query: { scope: 'self' } });
+        expect(response.status).toBe(503);
+        const api = h.provided(UsagePort);
+        let spend = (await api.sessionSpend([id])).get(id);
+        for (let n = 0; n < 200 && spend?.status !== 'unreadable'; n += 1) {
+          await new Promise<void>(resolve => setImmediate(resolve));
+          spend = (await api.sessionSpend([id])).get(id);
+        }
+        expect(spend).toMatchObject({ status: 'unreadable' });
+        expect(spend).not.toHaveProperty('cost');
+        expect(spend).not.toHaveProperty('inputTokens');
+      } finally {
+        await h.stop();
       }
-      expect(spend).toMatchObject({ status: 'unreadable' });
-      expect(spend).not.toHaveProperty('cost');
-      expect(spend).not.toHaveProperty('inputTokens');
-    } finally {
-      await h.stop();
-    }
-  });
+    },
+  );
 
   test('Codex settings price calls once and a model switch uses Codex cache-read semantics despite zero writes', async () => {
     const { h, id } = await boot(CODEX);

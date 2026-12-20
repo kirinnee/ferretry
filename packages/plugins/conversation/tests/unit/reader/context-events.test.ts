@@ -374,3 +374,16 @@ describe('what each kind of transcript event is reduced to', () => {
     expect(asked[0]?.maxBytes).toBe(CONTEXT_PAGE_BYTES);
   });
 });
+
+test('the projection warns when a parser note replaced an exact request identity', async () => {
+  const { page } = await projecting([
+    at({
+      kind: 'usage',
+      messageId: '[base64 data: 600000 bytes at byte 100 of the transcript]',
+      usage: { inputTokens: 1 },
+    }),
+    at({ kind: 'usage', messageId: 'ordinary-request', usage: { inputTokens: 1 } }),
+  ]);
+  expect(page.events[0]).toMatchObject({ requestIdentityUnavailable: true });
+  expect(page.events[1]).not.toHaveProperty('requestIdentityUnavailable');
+});

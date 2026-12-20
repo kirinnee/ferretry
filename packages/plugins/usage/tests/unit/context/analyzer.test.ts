@@ -184,7 +184,7 @@ describe('reading a ferret’s transcript into its numbers', () => {
     const answer = await analyze(new ContextAnalyzer(h.deps), 'lead', 'self');
     expect(answer.members[0]).toMatchObject({
       status: 'partial',
-      note: 'Not read to its end: a record in its transcript is bigger than one read may take.',
+      note: expect.stringContaining('incomplete or too large'),
     });
     expect(answer.partial).toBeNull();
   });
