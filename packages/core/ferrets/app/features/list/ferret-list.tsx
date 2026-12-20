@@ -16,7 +16,7 @@
 
 import { useAppHook, useDeviceControls, useOptionalRouter } from '@ferretry/app';
 import { Loading, StaleMark } from '@ferretry/app/ui';
-import { type ReactNode, useEffect, useState } from 'react';
+import { type ReactNode, useEffect, useMemo, useState } from 'react';
 import {
   FERRETS_LIST_SCOPE_HOOK,
   FERRETS_NEEDS_YOU_HOOK,
@@ -34,6 +34,8 @@ import { useListScope } from './use-list-scope.ts';
 import { useNeedsYou } from './use-needs-you.ts';
 import { ferretOfRoute } from '../header/header-paths.ts';
 import { useListDaemon } from './use-list-daemon.ts';
+import { useListFreeze, useSettledRows } from './settled-rows.ts';
+import { useListExtras } from './use-list-extras.ts';
 import { NewFerretButton } from '../new-ferret/new-machine-menu.tsx';
 import { ListOptions } from '../restart-outdated/restart-outdated-menu.tsx';
 import { restartFerrets } from '../restart-outdated/restart-outdated-api.ts';
@@ -89,17 +91,24 @@ export function FerretListBody({
   const router = useOptionalRouter();
   const daemon = useListDaemon();
   const openFerret = router === null ? undefined : ferretOfRoute(router.route);
-  const { read, retry, press } = useFerretList(client);
+  const wanted = useMemo(
+    () => [...(openFerret === undefined ? [] : [openFerret]), ...needing.keys()],
+    [openFerret, needing],
+  );
+  const { read, retry, press, reread } = useFerretList(client, wanted);
+  const extras = useListExtras(client, read);
+  const freeze = useListFreeze();
+  const ferrets = useSettledRows(extras.ferrets, freeze.frozen);
   const { device, set } = useDeviceControls();
   const showStopped = device.showStopped;
   // The branches the reader flipped from how they would open by themselves (`openByDefault`). Kept while the list lives.
   const [flipped, setFlipped] = useState<ReadonlySet<string>>(() => new Set());
   const [pinFailure, setPinFailure] = useState<string | null>(null);
-  const restart = useRestartOutdated(client, read.kind === 'ready' ? read.ferrets : null, request =>
+  const restart = useRestartOutdated(client, read.kind === 'ready' ? ferrets : null, request =>
     restartFerrets(client, request),
   );
   // A focus on a folder that is gone is dropped once the list is read, so the list never sits empty under a stale scope.
-  const stale = read.kind === 'ready' && scope !== undefined && scopeIsStale(read.ferrets, scope.snapshot);
+  const stale = read.kind === 'ready' && scope !== undefined && scopeIsStale(ferrets, scope.snapshot);
   useEffect(() => {
     if (stale) scope?.hook.recover();
   }, [stale, scope?.hook]);
@@ -123,12 +132,12 @@ export function FerretListBody({
   const filter: FerretListFilter = openingFilter(
     device.sessionsMode,
     showStopped,
-    read.ferrets,
+    ferrets,
     ferret => ferret.id === openFerret,
     needing,
   );
   const view = ferretListView(
-    read.ferrets,
+    ferrets,
     filter,
     ferret => ferret.id === openFerret,
     { needing, group: device.groupNeedsYou },
@@ -137,7 +146,7 @@ export function FerretListBody({
   const focused = scope?.snapshot.scope ?? null;
   const pin = (ferret: ListedFerret) => (pinned: boolean) => {
     setPinFailure(null);
-    setFerretPinned(client, ferret.id, pinned).then(retry, (reason: unknown) =>
+    setFerretPinned(client, ferret.id, pinned).then(reread, (reason: unknown) =>
       setPinFailure(reason instanceof Error ? reason.message : String(reason)),
     );
   };
@@ -197,10 +206,12 @@ export function FerretListBody({
           ))}
         </fieldset>
         <ListOptions
+          onOpen={extras.readMarks}
           restart={restart}
           toggles={{
             showStopped,
-            hiddenStopped: view.hiddenStopped,
+            // A window that left stopped ferrets out cannot say how many: no number, and the line below offers the rest.
+            hiddenStopped: read.more && !extras.olderLoaded ? 0 : view.hiddenStopped,
             onShowStopped: on => set({ showStopped: on }),
             groupNeedsYou: device.groupNeedsYou,
             onGroupNeedsYou: on => set({ groupNeedsYou: on }),
@@ -221,7 +232,7 @@ export function FerretListBody({
           </button>
         </div>
       )}
-      <div className="fy-sbar__list scroll-thin">
+      <div className="fy-sbar__list scroll-thin" {...freeze.handlers}>
         {empty ? (
           <div className="fy-sbar__empty">
             <p className="m-0">{emptyMessage(filter, view.hiddenStopped)}</p>
@@ -287,6 +298,27 @@ export function FerretListBody({
       {read.heldAt === undefined ? null : (
         <StaleMark className="fy-sbar__empty" now={Date.now()} refreshed={false} savedAt={read.heldAt} />
       )}
+      {read.link === 'lost' ? (
+        <p className="fy-sbar__empty" data-sbar-link="lost" role="status">
+          Can’t reach this machine. Retrying.
+        </p>
+      ) : null}
+      {read.link === 'locked' ? (
+        <p className="fy-sbar__empty" data-sbar-link="locked" role="status">
+          Locked. Unlock to update.
+          <button className="kt-btn ml-2" data-sbar-link-retry="" onClick={retry} type="button">
+            Try again
+          </button>
+        </p>
+      ) : null}
+      {showStopped && extras.olderOffered ? (
+        <p className="fy-sbar__empty" data-sbar-older="">
+          Older stopped ferrets are not shown.
+          <button className="kt-btn ml-2" data-sbar-load-older="" onClick={extras.loadOlder} type="button">
+            Show all
+          </button>
+        </p>
+      ) : null}
       {read.stale ? (
         <p className="fy-sbar__empty" data-sbar-stale="" role="status">
           {STALE_LIST}

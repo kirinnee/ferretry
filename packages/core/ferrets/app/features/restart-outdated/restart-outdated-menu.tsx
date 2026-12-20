@@ -23,9 +23,12 @@ export interface ListToggles {
 export function ListOptions({
   restart,
   toggles,
+  onOpen,
 }: {
   readonly restart: RestartOutdated;
   readonly toggles: ListToggles;
+  /** The menu was opened: what only a read can say (the outdated marks) is asked for now. */
+  readonly onOpen?: () => void;
 }) {
   const trigger = useRef<HTMLButtonElement | null>(null);
   const [anchor, setAnchor] = useState<MenuAnchor | null>(null);
@@ -72,6 +75,7 @@ export function ListOptions({
         onClick={() => {
           const rect = trigger.current?.getBoundingClientRect();
           setAnchor({ x: rect?.left ?? 0, y: rect?.bottom ?? 0 });
+          onOpen?.();
         }}
         ref={trigger}
         title={outdated > 0 ? `${outdated} outdated — open to restart` : 'List options'}

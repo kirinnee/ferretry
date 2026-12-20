@@ -13,7 +13,7 @@
 
 import { PanelSlot } from '@ferretry/app';
 import { ChevronDown, ChevronRight, Pin } from 'lucide-react';
-import { type ReactNode, useContext, useRef, useState } from 'react';
+import { type ReactNode, useContext, useRef, useState, memo } from 'react';
 import {
   FERRET_LIST_ROW_MARK_SLOT,
   type FerretListRowMarkSlotProps,
@@ -49,7 +49,7 @@ export interface FerretRowProps {
 /** What a count badge says aloud: "3 open Inbox items". */
 const waitingWords = (count: number): string => `${count} open Inbox ${count === 1 ? 'item' : 'items'}`;
 
-export function FerretRow({
+function FerretRowView({
   ferret,
   daemon,
   active,
@@ -187,3 +187,27 @@ export function FerretRow({
     </li>
   );
 }
+
+/**
+ * Whether a row would draw what it drew: the ferret (the SAME object while its values are the same: `stableRows`), where it
+ * stands, what waits on the owner, and the branch. The functions it is handed are made anew on every render of the list and
+ * do the same thing each time, so only whether there is one is compared. A parent row (it holds its sub-ferrets' rows as
+ * children) always draws again: its children are made anew too.
+ */
+export function sameRow(before: FerretRowProps, after: FerretRowProps): boolean {
+  return (
+    before.children === undefined &&
+    after.children === undefined &&
+    before.ferret === after.ferret &&
+    before.daemon === after.daemon &&
+    before.active === after.active &&
+    before.needsYou === after.needsYou &&
+    before.overlayKey === after.overlayKey &&
+    (before.onPin === undefined) === (after.onPin === undefined) &&
+    (before.onNavigate === undefined) === (after.onNavigate === undefined) &&
+    before.branch?.count === after.branch?.count &&
+    before.branch?.open === after.branch?.open
+  );
+}
+
+export const FerretRow = memo(FerretRowView, sameRow);

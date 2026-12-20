@@ -1,0 +1,177 @@
+/**
+ * THE LIST ON SCREEN, FROM DEVICE SYNC: the quiet "as of" line over a copy, the lines for a lost or locked link, the offer of
+ * the older stopped ferrets, the outdated marks read when the menu opens, and the order that holds still under a hand.
+ */
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { RouterProvider, WithAppHooks, WithViewPlace } from '@ferretry/app/testing';
+import { deviceControls, type ScreenRef } from '@ferretry/app';
+import { FerretList } from '../../../../app/features/list/ferret-list.tsx';
+import { sameRow } from '../../../../app/features/list/ferret-row.tsx';
+import { stableRows } from '../../../../app/features/list/fleet-rows.ts';
+import { AFTER_KEY_MS, AFTER_POINTER_MS } from '../../../../app/features/list/settled-rows.ts';
+import { listedOf } from '../../../../contract/index.ts';
+import { interact, type Mounted, mount, must } from '../support/dom.ts';
+import { type FakeSync, fakeSync } from './fake-sync.ts';
+import { type ListDaemon, listDaemon, summary } from './support.ts';
+
+const SCREENS: readonly ScreenRef[] = [
+  { plugin: 'ferrets', id: 'ferrets', path: 'ferrets', label: 'Ferrets' },
+  { plugin: 'conversation', id: 'chat', path: 'ferrets/:ferret/chat', label: 'Chat' },
+];
+const now = Date.now();
+const F = (id: string, over: Record<string, unknown> = {}) =>
+  summary(id, { state: 'working', folder: '/work/app', stateAt: new Date(now - 60_000).toISOString(), ...over });
+
+let mounted: Mounted | undefined;
+beforeEach(() => {
+  localStorage.clear();
+  deviceControls().setDeviceControls({ sessionsMode: 'all', showStopped: false, density: null });
+});
+afterEach(async () => {
+  await mounted?.unmount();
+  mounted = undefined;
+  window.history.pushState(null, '', '/');
+});
+const settle = async (): Promise<void> => {
+  await interact(async () => {
+    for (let turn = 0; turn < 8; turn += 1) await new Promise(resolve => setTimeout(resolve, 0));
+  });
+};
+const draw = async (fake: FakeSync, daemon: ListDaemon, path = '/d/alpha/ferrets'): Promise<HTMLElement> => {
+  window.history.pushState(null, '', path);
+  mounted = await mount(
+    <WithAppHooks provided={{}} sync={() => fake.sync}>
+      <RouterProvider screens={SCREENS}>
+        <WithViewPlace place={{ daemon: 'alpha', machine: 'Laptop' } as never}>
+          <FerretList client={daemon.client} />
+        </WithViewPlace>
+      </RouterProvider>
+    </WithAppHooks>,
+  );
+  await settle();
+  return mounted.container;
+};
+const fire = (target: EventTarget, type: string): void => {
+  target.dispatchEvent(new Event(type, { bubbles: true }));
+};
+const ids = (root: ParentNode): (string | null)[] =>
+  [...root.querySelectorAll('[data-sbar-session]')].map(node => node.getAttribute('data-sbar-session'));
+const click = async (element: Element | null, what: string): Promise<void> => {
+  await interact(() => (must(element, what) as HTMLElement).click());
+  await settle();
+};
+
+describe('the list over a copy', () => {
+  it('draws the rows with no wait, says how old the copy is, and asks for nothing', async () => {
+    const fake = fakeSync();
+    fake.setFleet([F('a-1'), F('b-1')], { status: 'stale', asOf: now - 3_600_000 });
+    const daemon = listDaemon([]);
+    const root = await draw(fake, daemon);
+    expect(ids(root)).toEqual(['a-1', 'b-1']);
+    expect(root.textContent).toContain('As of');
+    expect(root.querySelector('[role="progressbar"]')).toBeNull();
+    expect(daemon.reads).toBe(0);
+    await interact(() => fake.setFleet([F('a-1'), F('b-1'), F('c-1')]));
+    expect(ids(root)).toEqual(['a-1', 'b-1', 'c-1']);
+    expect(root.textContent).not.toContain('As of');
+  });
+
+  it('says plainly when the machine cannot be reached, or is locked, and keeps the rows', async () => {
+    const fake = fakeSync();
+    fake.setFleet([F('a-1')], { status: 'stale', asOf: now - 3_600_000 });
+    const root = await draw(fake, listDaemon([]));
+    await interact(() => fake.setLink('waiting'));
+    expect(root.querySelector('[data-sbar-link="lost"]')?.textContent).toBe('Can’t reach this machine. Retrying.');
+    await interact(() => fake.setLink('locked'));
+    expect(root.querySelector('[data-sbar-link="locked"]')?.textContent).toContain('Locked. Unlock to update.');
+    await click(root.querySelector('[data-sbar-link-retry]'), 'the Try again button');
+    expect(fake.calls.retry).toBe(1);
+    expect(ids(root)).toEqual(['a-1']);
+  });
+
+  it('says the older stopped ferrets are not shown, and reads them only when asked', async () => {
+    const fake = fakeSync();
+    fake.setFleet([F('a-1'), F('s-1', { state: 'stopped' })], { more: true });
+    const daemon = listDaemon([F('a-1'), F('s-1', { state: 'stopped' }), F('s-old', { state: 'stopped' })]);
+    deviceControls().setDeviceControls({ showStopped: true });
+    const root = await draw(fake, daemon);
+    expect(root.querySelector('[data-sbar-older]')?.textContent).toContain('Older stopped ferrets are not shown.');
+    expect(ids(root)).toEqual(['a-1', 's-1']);
+    expect(daemon.reads).toBe(0);
+    await click(root.querySelector('[data-sbar-load-older]'), 'Show all');
+    expect(daemon.reads).toBe(1);
+    expect(ids(root)).toEqual(['a-1', 's-1', 's-old']);
+    expect(root.querySelector('[data-sbar-older]')).toBeNull();
+  });
+
+  it('offers nothing about older ferrets while stopped ones are hidden', async () => {
+    const fake = fakeSync();
+    fake.setFleet([F('a-1'), F('s-1', { state: 'stopped' })], { more: true });
+    const root = await draw(fake, listDaemon([]));
+    expect(root.querySelector('[data-sbar-older]')).toBeNull();
+  });
+
+  it('reads the outdated marks once the ⋯ menu is opened, and not before', async () => {
+    const fake = fakeSync();
+    fake.setFleet([F('a-1'), F('b-1')]);
+    const daemon = listDaemon([F('a-1', { outdated: { sections: ['tools'] } }), F('b-1')]);
+    const root = await draw(fake, daemon);
+    expect(daemon.reads).toBe(0);
+    await click(root.querySelector('[data-sbar-options]'), 'the ⋯ button');
+    expect(daemon.reads).toBe(1);
+    expect(root.querySelector('[data-sbar-options-badge]')?.textContent).toBe('1');
+  });
+
+  it('keeps the order under a hand, then lets the list move once', async () => {
+    const fake = fakeSync();
+    const first = F('a-1', { stateAt: new Date(now - 120_000).toISOString() });
+    const second = F('b-1', { stateAt: new Date(now - 60_000).toISOString() });
+    fake.setFleet([first, second]);
+    const root = await draw(fake, listDaemon([]));
+    const before = ids(root);
+    const list = must(root.querySelector('.fy-sbar__list'), 'the list');
+    await interact(() => fire(list, 'pointerdown'));
+    await interact(() => fake.setFleet([F('a-1', { stateAt: new Date(now).toISOString() }), second]));
+    expect(ids(root)).toEqual(before);
+    await interact(() => fire(list, 'pointerup'));
+    await new Promise(resolve => setTimeout(resolve, AFTER_POINTER_MS + 100));
+    await settle();
+    expect(ids(root)).toEqual([...before].reverse());
+  });
+});
+
+describe('rows that did not change are not drawn again', () => {
+  const one = listedOf(F('a-1'));
+  const props = { ferret: one, daemon: 'alpha', active: false } as const;
+
+  it('stableRows keeps the same object for a row whose values are the same, and the same array for no change at all', () => {
+    const rows = [listedOf(F('a-1')), listedOf(F('b-1'))];
+    const same = stableRows(rows, [listedOf(F('a-1')), listedOf(F('b-1'))]);
+    expect(same).toBe(rows);
+    const moved = stableRows(rows, [listedOf(F('a-1')), listedOf(F('b-1', { state: 'idle' }))]);
+    expect(moved[0]).toBe(rows[0] as never);
+    expect(moved[1]).not.toBe(rows[1] as never);
+    expect(stableRows(rows, [...rows, listedOf(F('c-1'))])).toHaveLength(3);
+  });
+
+  it('sameRow compares what a row draws, and not the functions made anew on every render', () => {
+    expect(sameRow(props, { ...props })).toBe(true);
+    expect(sameRow({ ...props, onPin: () => undefined }, { ...props, onPin: () => undefined })).toBe(true);
+    expect(sameRow(props, { ...props, active: true })).toBe(false);
+    expect(sameRow(props, { ...props, ferret: listedOf(F('a-1')) })).toBe(false);
+    expect(sameRow(props, { ...props, onPin: () => undefined })).toBe(false);
+    expect(sameRow(props, { ...props, onNavigate: () => undefined })).toBe(false);
+    expect(sameRow(props, { ...props, daemon: 'beta' })).toBe(false);
+    expect(
+      sameRow(
+        { ...props, branch: { count: 1, open: true, toggle: () => undefined } },
+        { ...props, branch: { count: 1, open: false, toggle: () => undefined } },
+      ),
+    ).toBe(false);
+    expect(sameRow({ ...props, children: <li /> }, { ...props, children: <li /> })).toBe(false);
+  });
+
+  it('the key hold is longer than the pointer hold', () => {
+    expect(AFTER_KEY_MS).toBeGreaterThan(AFTER_POINTER_MS);
+  });
+});

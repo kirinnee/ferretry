@@ -1,121 +1,114 @@
 /**
- * THE FERRET LIST, KEPT CURRENT: read on mount, re-read whenever `ferrets.changed` is heard.
+ * THE FERRET LIST, FROM WHERE IT CAN BE READ BEST. One choice, made here and nowhere else:
  *
- * KEYED BY THE CLIENT, NOT THE ROUTE. The list sits in the side column, which re-renders on every navigation (the open
- * ferret is route-driven); reading in an effect keyed by the route would re-read `GET /v1/ferrets` on every click.
+ * - SYNC. The machine's `fleet:rows` over Device Sync: the list opens from the sealed copy on this device with its "as of"
+ *   time, then follows every change. No request is made for the rows.
+ * - POLLED. Today's reads (`use-polled-list.ts`): an older daemon, a stream the machine refuses (a limited device), a
+ *   screen that waited too long for the stream with nothing to draw, and a machine that runs more ferrets than the sync window
+ *   holds (a running ferret may never be missing from the list, so that list is asked for whole until the window has had
+ *   room for a stopped one for a minute).
  *
- * HELD FIRST. The device's own copy of the list (the route is `keep: true`) is drawn the moment it is read, before any
- * request answers; the live read then confirms it (a `304`) or replaces it, and a failed read leaves the held rows drawn
- * under the stale sentence.
- *
- * COALESCED: at most one read in flight and one queued, however many events arrive. A `gone` event drops its row at
- * once, without waiting for the read. A failed re-read keeps the rows on screen and says they may be stale.
+ * Whether the machine serves the stream is `DeviceSync.mode`, decided once by the shell; this hook only reads it.
  */
 
-import { type ReadPress, readPress } from '@ferretry/app/ui';
-import { isGrantRefusal } from '@ferretry/kernel/manifest';
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { FerretsChanged, type FerretSummary } from '../../../contract/index.ts';
+import { useDeviceSync } from '@ferretry/app';
+import { useCallback, useRef, useSyncExternalStore } from 'react';
+import type { DeviceSync } from '@ferretry/app';
 import type { LiveFerretsClient } from '../../lib/client.ts';
-import { peekFerretList, readFerretList } from './list-wire.ts';
+import type { ListedFerret } from '../../../contract/index.ts';
+import { useFleetRows } from './use-fleet-rows.ts';
+import { usePolledList } from './use-polled-list.ts';
+import { useListDaemon } from './use-list-daemon.ts';
+import { type Timers, useAfter, useLatched } from './use-timed.ts';
 
-/** What the list says when a re-read failed but earlier rows are still drawn. */
-export const STALE_LIST = 'the ferret list could not be refreshed — these ferrets may be out of date';
+export { STALE_LIST } from './use-polled-list.ts';
 
-type FerretListState =
+/** How long the running ferrets must have fitted the window, without a break, before the list trusts the window again. */
+export const OVERFLOW_CALM_MS = 60_000;
+
+/** How long the list waits for the stream with nothing to draw before it asks the old way. */
+export const SYNC_SLOW_MS = 8_000;
+
+export type FerretListRead =
   | { readonly kind: 'loading' }
   | { readonly kind: 'failed'; readonly sentence: string }
-  /** `heldAt`: the rows are the ones this device held (saved at that epoch ms) and the daemon has not yet answered. */
   | {
       readonly kind: 'ready';
-      readonly ferrets: readonly FerretSummary[];
+      readonly ferrets: readonly ListedFerret[];
       readonly stale: boolean;
+      /** The rows are a copy the machine has not confirmed since: when this device last saw it say they were current. */
       readonly heldAt?: number;
+      readonly via: 'sync' | 'polled';
+      /** The window left ferrets out (sync only): the stopped ones it ranks last. */
+      readonly more: boolean;
+      readonly link: 'live' | 'lost' | 'locked';
     };
 
 export interface UseFerretList {
-  readonly read: FerretListState;
-  /** Reads again now (the Retry button). */
+  readonly read: FerretListRead;
+  /** The Retry button, and the line's "Try again": reads again, from the stream or the old way. */
   readonly retry: () => void;
-  /** The Retry button: reads again as the person's own press, so the passkey prompt can open. */
+  /** The Retry button as the person's own press, so the passkey prompt can open. */
   readonly press: () => void;
+  /** A row just changed by a person's act: the old way reads again now; a stream brings the change itself. */
+  readonly reread: () => void;
 }
 
-const sentenceOf = (reason: unknown): string => (reason instanceof Error ? reason.message : String(reason));
+const noMode = (): (() => void) => () => undefined;
+const useMode = (sync: DeviceSync | undefined): 'sync' | 'polled' =>
+  useSyncExternalStore(
+    sync?.subscribeMode ?? noMode,
+    () => sync?.mode() ?? 'polled',
+    () => 'polled',
+  );
 
-export function useFerretList(client: LiveFerretsClient): UseFerretList {
-  const [read, setRead] = useState<FerretListState>({ kind: 'loading' });
-  const refresh = useRef<((press: ReadPress) => void) | undefined>(undefined);
-  useEffect(() => {
-    let alive = true;
-    let inFlight = false;
-    let queued = false;
-    let answered = false;
-    let nextPress: ReadPress = {};
-    const run = async (press: ReadPress = {}): Promise<void> => {
-      if (inFlight) {
-        queued = true;
-        if (press.quiet === false) nextPress = press;
-        return;
-      }
-      nextPress = press;
-      inFlight = true;
-      while (alive) {
-        queued = false;
-        try {
-          const spent = nextPress;
-          nextPress = {};
-          const ferrets = await readFerretList(client, spent);
-          if (!alive) break;
-          answered = true;
-          setRead({ kind: 'ready', ferrets, stale: false });
-        } catch (reason) {
-          if (!alive) break;
-          // A refusal of the grant is not a dropped connection: the held rows were dropped from the store, so drop them here.
-          setRead(previous =>
-            previous.kind === 'ready' && !isGrantRefusal(reason)
-              ? { ...previous, stale: true }
-              : { kind: 'failed', sentence: sentenceOf(reason) },
-          );
-        }
-        if (!queued) break;
-      }
-      inFlight = false;
+/**
+ * `wanted`: ferrets the list must show whether or not the window holds them (the open one, the ones that wait on the owner).
+ * `timers`: a test turns time by hand.
+ */
+export function useFerretList(
+  client: LiveFerretsClient,
+  wanted: readonly string[] = [],
+  timers?: Timers,
+): UseFerretList {
+  const sync = useDeviceSync(useListDaemon());
+  const mode = useMode(sync);
+  const syncOn = sync !== undefined && mode === 'sync';
+  const fleet = useFleetRows(sync, syncOn, wanted);
+  const overflow = syncOn && fleet.kind === 'ready' && !fleet.holdsLive;
+  const gated = useLatched(overflow, OVERFLOW_CALM_MS, timers);
+  const slow = useAfter(syncOn && fleet.kind === 'loading', SYNC_SLOW_MS, timers);
+  const fromSync = syncOn && !gated;
+  const polled = usePolledList(client, !fromSync || slow);
+  const retry = useCallback(() => (fromSync ? sync?.retry() : polled.retry()), [fromSync, sync, polled.retry]);
+  const press = useCallback(() => (fromSync ? sync?.retry() : polled.press()), [fromSync, sync, polled.press]);
+  // One function for the life of the list (a row keeps the one it was given): it does what is right when it is called.
+  const rereadNow = useRef<() => void>(() => undefined);
+  rereadNow.current = () => {
+    if (!fromSync) polled.retry();
+  };
+  const reread = useCallback(() => rereadNow.current(), []);
+  if (fromSync && fleet.kind === 'ready')
+    return {
+      read: {
+        kind: 'ready',
+        ferrets: fleet.ferrets,
+        stale: false,
+        ...(fleet.heldAt === undefined ? {} : { heldAt: fleet.heldAt }),
+        via: 'sync',
+        more: fleet.more,
+        link: fleet.link,
+      },
+      retry,
+      press,
+      reread,
     };
-    refresh.current = press => void run(press);
-    // Draw what the device holds the moment it is read; a live answer that got there first is never overwritten by it.
-    void peekFerretList(client).then(held => {
-      if (!alive || answered || held === undefined) return;
-      setRead(previous =>
-        previous.kind === 'ready'
-          ? previous
-          : { kind: 'ready', ferrets: held.ferrets, stale: false, heldAt: held.savedAt },
-      );
-    });
-    void run();
-    const stop = client.subscribe?.(FerretsChanged, change => {
-      if (change.gone === true) {
-        // The row goes now; the re-read follows (the daemon's list has moved, so it answers a new body).
-        setRead(previous =>
-          previous.kind === 'ready'
-            ? { ...previous, ferrets: previous.ferrets.filter(ferret => ferret.id !== change.ferret) }
-            : previous,
-        );
-      }
-      void run();
-    });
-    return () => {
-      alive = false;
-      stop?.();
-    };
-  }, [client]);
-  const retry = useCallback(() => {
-    setRead(previous => (previous.kind === 'failed' ? { kind: 'loading' } : previous));
-    refresh.current?.({});
-  }, []);
-  const press = useCallback(() => {
-    setRead(previous => (previous.kind === 'failed' ? { kind: 'loading' } : previous));
-    refresh.current?.(readPress(true));
-  }, []);
-  return { read, retry, press };
+  if (fromSync && !slow) return { read: { kind: 'loading' }, retry, press, reread };
+  const read = polled.read;
+  return {
+    read: read.kind === 'ready' ? { ...read, via: 'polled', more: false, link: 'live' } : read,
+    retry,
+    press,
+    reread,
+  };
 }
