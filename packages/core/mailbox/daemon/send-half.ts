@@ -322,7 +322,10 @@ export function buildSendHalf(deps: SendHalfDeps) {
    * record. Without this a delivered message would be proven "absent" and typed a second time. Writes pass through untouched.
    */
   const trackedLedger: Pick<typeof ledger, 'list' | 'settle'> = {
-    settle: async (id, sendId, patch) => await ledger.settle(id, sendId, patch),
+    settle: async (id, sendId, patch) => {
+      const record = await ledger.settle(id, sendId, patch);
+      return record === undefined ? undefined : (await maskedRecords(kernel.redaction, [record]))[0];
+    },
     list: async id => {
       const records = await ledger.list(id);
       return await maskedRecords(kernel.redaction, records);

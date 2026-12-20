@@ -910,6 +910,36 @@ describe('BG-052 / BG-053 what a look cannot prove, it does not claim', () => {
     await host.stop();
   });
 
+  test('B13 returned words are masked after settlement while the original ledger words are kept', async () => {
+    const secret = 'FIXTURE_RETURN_SECRET';
+    const { host, ferrets, api, stored, advance } = await conversation(undefined, undefined, [secret]);
+    try {
+      ferrets.transcript = [otherEntry];
+      await api().send(
+        F1,
+        { kind: 'ferret', ferret: F2 },
+        {
+          message: `FIXTURE peer lost ${secret}`,
+          sendId: 's-peer-masked',
+        },
+      );
+      await advance(200_000, 5_000);
+      const told = ferrets.typed.filter(text => text.startsWith('Ferretry returned your message to f1'));
+      expect(told).toHaveLength(1);
+      expect(told[0]).toContain('FIXTURE peer lost');
+      expect(told[0]).not.toContain(secret);
+      const original = ferrets.typed[0];
+      expect(original).toContain(secret);
+      const after = await stored('s-peer-masked');
+      expect(after?.message).toContain(secret);
+      expect(after?.message).toBe(original);
+      expect(after?.matchText).toBe(original);
+      expect(JSON.stringify(host.logs)).not.toContain(secret);
+    } finally {
+      await host.stop();
+    }
+  });
+
   test('B13 a notice that cannot be delivered ends there: it is never itself notified, and never typed twice', async () => {
     const { host, ferrets, api, advance } = await conversation();
     ferrets.transcript = [otherEntry];
@@ -1354,19 +1384,46 @@ describe('M4 a turn that started after a send holds it off the retype', () => {
 
 describe('m1 the pane is asked about a send by its own words', () => {
   test('m1 a send that carried a secret is looked for in the pane by the words it was typed with, not the masked ones', async () => {
-    const { host, ferrets, api, advance } = await conversation(
+    const { host, ferrets, api, stored, advance } = await conversation(
       f => {
         f.transcript = [otherEntry];
       },
       undefined,
       ['FIXTURE-TOKEN'],
     );
-    await api().send(F1, { kind: 'owner' }, { message: 'FIXTURE-TOKEN go on', sendId: 's-secret' });
+    const message = 'FIXTURE-TOKEN go on';
+    await api().send(F1, { kind: 'owner' }, { message, sendId: 's-secret' });
+    // A transcript enqueue settles it BEFORE paneHold: the settle's returned row is masked, and
+    // trackedPane must still recover its original words rather than call this held copy absent.
+    ferrets.transcript = [
+      {
+        id: 'queue-hold',
+        role: 'system',
+        at: PROOF_AT,
+        text: message.replace('FIXTURE-TOKEN', '*'.repeat('FIXTURE-TOKEN'.length)),
+        data: { proof: 'queue-operation', operation: 'enqueue' },
+      },
+    ];
+    const real = ferrets.harness.bind(ferrets);
+    ferrets.harness = async id => {
+      const harness = await real(id);
+      return harness === undefined
+        ? undefined
+        : {
+            ...harness,
+            heldAt: async text => {
+              ferrets.heldAtAsked.push(text);
+              return ok(text === message ? ('queue' as const) : undefined);
+            },
+          };
+    };
 
-    await advance(3_000);
+    await advance(200_000, 5_000);
 
     expect(ferrets.heldAtAsked.length).toBeGreaterThan(0);
-    expect(ferrets.heldAtAsked.every(text => text === 'FIXTURE-TOKEN go on')).toBe(true);
+    expect(ferrets.heldAtAsked.every(text => text === message)).toBe(true);
+    expect(ferrets.typed).toEqual([message]);
+    expect(await stored('s-secret')).toMatchObject({ fate: 'queued', attempt: 1, message, matchText: message });
     await host.stop();
   });
 });
