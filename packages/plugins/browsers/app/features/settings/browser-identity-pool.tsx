@@ -60,6 +60,7 @@ export function BrowserIdentityPool({
       <SegmentedChoice
         label={`Proxy pool for the ${identity} identity`}
         layout="fit"
+        className="self-start"
         value={mode ?? ('' as BrowserProxyMode)}
         onChange={choose}
         options={(['rotate', 'sticky'] as const).map(value => ({ value, label: LABEL[value] }))}

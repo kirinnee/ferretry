@@ -12,7 +12,7 @@ import { CODEX_FACTS } from '../../daemon/lib/facts.ts';
 import { codexHarness } from '../../daemon/adapters/codex-harness.ts';
 import { realClock } from '../support/ports.ts';
 import { codexCompactPrompt, tomlString, tomlTables } from '../../daemon/lib/index.ts';
-import { CODEX_LAUNCH_SETTINGS, CODEX_SETTINGS } from '../../contract/index.ts';
+import { CODEX_LAUNCH_SETTINGS, CODEX_SETTINGS, CodexLaunchSettingsRecordSchema } from '../../contract/index.ts';
 import { CODEX_QUESTIONS_FEATURE, CODEX_QUESTIONS_OFF, codexFixedArguments } from '../../daemon/lib/fixed-layer.ts';
 import { selectEverything } from '../support/selected.ts';
 import { fastLaunchVerified } from '../../daemon/lib/fast-mode.ts';
@@ -573,8 +573,15 @@ describe('the Codex harness', () => {
       it(`a ${call} records the same launch settings whatever the mode, so no ferret reads as outdated for it`, async () => {
         const interactive = await launch('interactive');
         const auto = await launch('auto');
-        should(interactive.records).eql(auto.records);
         should(interactive.records.length).equal(1);
+        should(auto.records.length).equal(1);
+        const { launchId: interactiveId, ...interactiveSettings } = CodexLaunchSettingsRecordSchema.parse(
+          interactive.records[0],
+        );
+        const { launchId: autoId, ...autoSettings } = CodexLaunchSettingsRecordSchema.parse(auto.records[0]);
+        should(interactiveSettings).eql(autoSettings);
+        should(typeof interactiveId).equal('string');
+        should(interactiveId).not.equal(autoId);
       });
     }
 

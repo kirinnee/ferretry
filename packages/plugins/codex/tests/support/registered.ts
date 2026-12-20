@@ -2,13 +2,13 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Harness, LaunchSpec, Runner, RunSpec } from '@ferretry/core-ferrets/contract';
-import type { FencedPath, KernelPorts, RootHandle } from '@ferretry/kernel/contract';
+import type { FencedPath, KernelPorts, RootHandle, SpawnPort } from '@ferretry/kernel/contract';
 import { err, instantFromEpochMs, ok } from '@ferretry/std';
 import { catalogSpawn, type Started } from './catalog-child.ts';
 import daemon from '../../daemon/index.ts';
 import manifest from '../../manifest.ts';
 
-export function registeredCodex() {
+export function registeredCodex(proxyStart?: SpawnPort['start'], clock?: KernelPorts['clock']) {
   const home = mkdtempSync(join(tmpdir(), 'fy-codex-r1-'));
   const oldHome = process.env.FY_HOME;
   process.env.FY_HOME = home;
@@ -25,6 +25,11 @@ export function registeredCodex() {
   /** Every folder made (or narrowed) private through a root, as the kernel's ensurePrivateDirectory would. */
   const privateDirectories: string[] = [];
   let permissionMode = 'auto';
+  let launchChannel = 'typed';
+  let streaming = true;
+  let live = true;
+  let heldRead: { entered: () => void; release: Promise<void> } | undefined;
+  const stopping: (() => void | Promise<void>)[] = [];
   let redactionFails = false;
   let sleepAction: (() => void) | undefined;
   let sleepFree = false;
@@ -88,6 +93,12 @@ export function registeredCodex() {
         return text;
       },
       readBytes: async (path, limit) => {
+        const held = heldRead;
+        heldRead = undefined;
+        if (held !== undefined) {
+          held.entered();
+          await held.release;
+        }
         if (typeof limit !== 'object') throw new Error('discovery reads only windows');
         windows.push({ path, ...limit });
         const text = files.get(path);
@@ -136,7 +147,11 @@ export function registeredCodex() {
   const warnings: string[] = [];
   const warningFields: unknown[] = [];
   const kernel = {
-    lifecycle: { signal: new AbortController().signal },
+    lifecycle: {
+      signal: new AbortController().signal,
+      onStop: (fn: () => void | Promise<void>) => stopping.push(fn),
+    },
+    plugins: { inventory: () => [{ id: 'streaming', on: streaming }] },
     roots: {
       root,
       // Absent unless pooled, as before: a launch then goes on unpooled.
@@ -168,7 +183,10 @@ export function registeredCodex() {
       collection: () => new Map(),
     },
     spawn: {
-      start: childSpawn.start,
+      start: (program: string, args: readonly string[], options: Parameters<SpawnPort['start']>[2]) =>
+        proxyStart !== undefined && args[0] === 'app-server' && args[1] === 'proxy'
+          ? proxyStart(program, args, options)
+          : childSpawn.start(program, args, options),
       run: async (program: string, args: string[], options?: { timeout?: unknown; env?: unknown }) => {
         // A missing Codex is missing from the built-in install folders too: `test -x` finds no file there.
         if (program === 'test' && codexMissing) return { exitCode: 1, signal: null, stderr: '', stdout: '' };
@@ -203,7 +221,7 @@ export function registeredCodex() {
         return await fn({ text: s => s.replaceAll('fixture-sensitive', '[redacted]') });
       },
     },
-    clock: {
+    clock: clock ?? {
       now: () => at,
       nowMs: () => nowMs,
       after: () => () => undefined,
@@ -217,7 +235,16 @@ export function registeredCodex() {
     },
   } as unknown as KernelPorts;
   const buildHalf = () => {
-    const half = daemon.build?.({ manifest, kernel, uses: { runtimes: { current: () => undefined } } } as never);
+    const half = daemon.build?.({
+      manifest,
+      kernel,
+      uses: {
+        ferrets: { current: () => ({ get: async () => ({ state: live ? 'working' : 'stopped' }) }) },
+        runtimes: {
+          current: () => ({ catalog: async () => [{ id: 'runtime', channel: { resolved: launchChannel } }] }),
+        },
+      },
+    } as never);
     if (half === undefined) throw new Error('missing daemon half');
     return half;
   };
@@ -231,6 +258,7 @@ export function registeredCodex() {
       commands.push(spec);
       return ok({ handle: '%1', startedAt: at });
     },
+    stop: async () => undefined,
   } as unknown as Runner;
   const spec = (ferret = 'f1'): LaunchSpec =>
     ({
@@ -244,6 +272,24 @@ export function registeredCodex() {
       parts: [],
     }) as unknown as LaunchSpec;
   return {
+    holdNextRead: () => {
+      const entered = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      heldRead = { entered: entered.resolve, release: release.promise };
+      return { entered: entered.promise, release: release.resolve };
+    },
+    live: (value: boolean) => {
+      live = value;
+    },
+    channel: (channel: 'typed' | 'protocol') => {
+      launchChannel = channel;
+    },
+    streaming: (on: boolean) => {
+      streaming = on;
+    },
+    stopDaemon: async () => {
+      for (const stop of stopping.splice(0)) await stop();
+    },
     build,
     buildHalf,
     jobs,

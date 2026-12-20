@@ -14,6 +14,7 @@ import { archivedAccess, revivingService } from './lib/registry/archived-access.
 import { afterLineageReconcile, retryLineage } from './lib/registry/lineage-retry.ts';
 import { BootAnnouncements } from './lib/registry/boot-announcements.ts';
 import { loadRoster } from './lib/registry/roster-load.ts';
+import { wireTails } from './modules/tails.ts';
 import { archivedSummaryReader, ferretReviver } from './lib/registry/ferret-disk.ts';
 import { lineageArchive } from './lib/registry/archive-membership.ts';
 import { durableLineage, gatedLineageReads, lazyLineageStore, revivalAnnouncer } from './lib/registry/lineage-store.ts';
@@ -91,6 +92,7 @@ import { LaunchEnvironmentStore, switchesOfRecord } from './lib/agent-control/la
 import { agentControlReader } from './lib/agent-control/reader.ts';
 import { RegistryWorkFolders } from './lib/work-folders/work-folders.ts';
 import { ferretsAgendaContext } from './modules/agenda-context.ts';
+import { ferretSyncObjects, ferretSyncSources } from './modules/sync-source.ts';
 import { SessionFilesystem } from './lib/session/filesystem/index.ts';
 import { KernelGitRunner } from './adapters/git/runner.ts';
 import {
@@ -159,10 +161,14 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     [],
     change => {
       generation += 1;
+      fleetSync.changed(change.ferret);
       announcements.push({ ...change, generation });
     },
     summary => relocations.mark(summary),
   );
+  // Device Sync's fleet objects, told of every registry change.
+  const fleetSync = ferretSyncSources({ registry, isArchived: ferret => isArchived(ferret), clock: kernel.clock });
+
   const tokens = new FerretTokenDirectory();
   const relocations = new RelocationFence(kernel.state, () => registry.list());
   const workFolders = new RegistryWorkFolders(registry);
@@ -176,6 +182,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     const found = hooks.provider(Harnesses, key);
     return found === 'unavailable' ? undefined : found;
   };
+  const tails = wireTails({ kernel, registry, harnessOf });
   // Sync answers fail closed until records load. A roster missing any record or details file is not whole.
   // `hydrated` answers immediately: never clear a ferret's state on the strength of an incomplete roster.
   let hydrated = false;
@@ -798,8 +805,13 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     // The folder the ferret will really work in, judged by the kernel's identity fence (a work folder or a link swapped
     // in after the route's check lands here).
     stateHomeHolding: async path => await kernel.paths.stateHomeHolding(path),
-    delivered: ferret => late.wakeTurnWatch?.(ferret),
+    delivered: ferret => {
+      late.wakeTurnWatch?.(ferret);
+      tails.refresh(ferret);
+    },
     changed: payload => {
+      // Also a turn that began (idle -> working, seen by the turn watch): a /clear or a resume typed in the terminal makes a new transcript.
+      tails.refresh(payload.ferret);
       followStatus(payload.ferret, payload.state, 'lifecycle');
       if (payload.state === 'stopped') {
         transcripts.forget(payload.ferret);
@@ -813,6 +825,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     lastSnapshot: async (ferret, runner, handle, deadPane) =>
       await lastSnapshots.capture(ferret, runner, handle, deadPane),
     started: payload => {
+      tails.refresh(payload.ferret);
       hooks.observe(FerretStarted, payload);
     },
     saveDetails: async (ferret, details) => await kernel.state.write(FerretDetailsFile, details, ferret),
@@ -858,6 +871,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
         allowContextDowngrade: options.allowContextDowngrade ?? false,
         forceInflight: options.forceInflight ?? false,
         ...(options.expectedAgent === undefined ? {} : { expectedAgent: options.expectedAgent }),
+        ...(options.keep === undefined ? {} : { keep: options.keep }),
         ...(options.conversation === undefined ? {} : { conversation: options.conversation }),
         ...(options.note === undefined ? {} : { note: options.note }),
         ...(options.actor === undefined ? {} : { actor: options.actor }),
@@ -1090,6 +1104,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
   /** A wake-up for views (the ferret list re-reads): a change the registry does not carry (a pin) says so. */
   const publishChanged = (ferret: string): void => {
     generation += 1;
+    fleetSync.changed(ferret);
     kernel.events.publish(FerretsChanged, { ferret, generation });
   };
 
@@ -1154,6 +1169,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     provides: {
       ferrets: perNeeder(needer => ({
         ...ferretsPort(service, needer.id, startGate),
+        ...tails.port,
         // What the features add to the port (a read each owns, `lastAutoResume` among them).
         ...forkPortFor(needer.id, worktreePortFor(needer.id, relocationPortFor(needer.id, served.port))),
         displayModel: displayModelOf,
@@ -1184,6 +1200,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     hooks: {
       // Lineage for the agenda: who exists and who started whom (Asks refuses a helper's item on it).
       'agenda.context:ferrets': ferretsAgendaContext(registry, ready, archivedSummaryReader(kernel.state, registry)),
+      'sync.objects': ferretSyncObjects(fleetSync),
       'bearers:ferret': {
         mutationReady: () => relocations.available,
         mutationRefusal: reference => relocations.refusal(reference),
@@ -1197,6 +1214,10 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
         },
         generation: () => tokens.generation(),
       },
+    },
+    subscribers: {
+      // A revoked host's ferrets cannot be reached again: its held sends are refused, its chip goes (remote-machines feature).
+      'gate.host-revoked': async ({ host }) => await late.hostRevoked?.(host),
     },
     sockets: served.sockets as NonNullable<DaemonHalf<typeof manifest>['sockets']>,
     routes: served.routes as NonNullable<DaemonHalf<typeof manifest>['routes']>,

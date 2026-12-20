@@ -428,7 +428,7 @@ describe('the analytics store on disk', () => {
     first.store.upsert([storedSession()]);
     await closeStore(first.store);
     const database = new Database(paths.analyticsIndex, { strict: true });
-    database.exec(`PRAGMA user_version = ${ANALYTICS_INDEX_SCHEMA_VERSION + 1}`);
+    database.exec(`UPDATE analytics_metadata SET schema_version = ${ANALYTICS_INDEX_SCHEMA_VERSION + 1} WHERE id = 1`);
     database.close();
 
     // Act

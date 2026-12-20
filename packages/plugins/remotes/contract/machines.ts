@@ -20,6 +20,8 @@ export const MACHINE_ROUTES = {
   linked: 'GET /v1/remotes',
   registered: 'GET /v1/pair/devices',
   mint: 'POST /v1/pair/code',
+  /** Ends a minted code early, by its pairing id (never the code). Idempotent: a code already redeemed or expired answers as it was. */
+  revokeCode: 'DELETE /v1/pair/code/:pairingId',
   revoke: 'DELETE /v1/pair/devices/:deviceId',
 } as const;
 

@@ -683,6 +683,7 @@ describe('the cli half', () => {
     expect(Object.keys(verbs(terminal(false).io, daemon({}).client)).sort()).toEqual([
       'daemon setup',
       'onboard',
+      'onboard mcp scan',
       'onboard reset',
       'onboard status',
     ]);

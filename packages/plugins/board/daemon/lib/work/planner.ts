@@ -59,6 +59,19 @@ export interface PlannerPorts {
    * roster. It throws when any source cannot answer for all its roles: capacity is then UNKNOWN for the tick, never "no rounds".
    */
   readonly roles: (live: ReadonlySet<string>) => Promise<readonly RoundRole[]>;
+  /**
+   * How many ferrets each of these tasks' work runs in all (D6: the plan counts every ferret a start launches or will launch: the helper, and for a
+   * make task with an active run its builder or fixer and its reviewers). A task a taker cannot weigh is absent (one ferret). It throws
+   * when a source cannot answer: capacity is then UNKNOWN for the tick, like the round roles. Absent: nobody weighs, every start is one.
+   */
+  readonly startFerrets?: (tasks: readonly TaskId[]) => Promise<ReadonlyMap<TaskId, number>>;
+  /**
+   * Whether a dispatcher is WIRED to act on the plan this planner makes (it acts only while `work.dispatch` is on). Then the plan is made for what the dispatcher can do: it pauses nothing
+   * (emergency preemption is the follow-up E6p) and a make or watch task nobody holds waits (its rounds are the lead's own until the
+   * wave starter), so no start counts on a place that never frees and no task holds a place nothing will use. Absent: the plan is a
+   * plain reading.
+   */
+  readonly dispatching?: boolean;
   /** The open ask of each task that has one. */
   readonly asks: () => Promise<ReadonlyMap<string, string>>;
   readonly spent: (scopes: SpendScopes) => Promise<SpentToday>;
@@ -97,6 +110,8 @@ export interface WorkPlanReport {
   readonly refused: readonly PlanRefusal[];
   /** Projects this pass left alone (nothing started, stalled or resumed there) and why: one project never stops the others. */
   readonly closed: readonly { readonly project: string; readonly why: string }[];
+  /** Whether a dispatcher acts on this plan: `work.dispatch` is on AND one is wired. */
+  readonly dispatchMode: 'off' | 'on';
 }
 
 const EMPTY: Pick<WorkPlanReport, 'stalled' | 'resumed' | 'refused' | 'kept'> = {
@@ -233,6 +248,14 @@ interface Pass {
 export class WorkPlanner {
   constructor(private readonly ports: PlannerPorts) {}
 
+  /**
+   * Whether the plan is made FOR a dispatcher: one is wired AND `work.dispatch` is on. Off, the plan is a plain reading exactly as it was
+   * before dispatch existed: nothing asks the takers, nothing is reserved for a run, nothing waits on a lead, an emergency names its victim.
+   */
+  private dispatchMode(): 'off' | 'on' {
+    return this.ports.dispatching === true && this.ports.work().dispatch === 'on' ? 'on' : 'off';
+  }
+
   /** The effects of a tick: this planner's own write and wake-up. */
   get live(): Effects {
     return liveEffects(this.ports);
@@ -247,7 +270,8 @@ export class WorkPlanner {
     const at = this.ports.now();
     const wrote: Wrote = { stalled: new Set(), resumed: new Set() };
     let computed = await this.compute(at, effects);
-    if ('problem' in computed) return { at, plan: null, problem: computed.problem, closed: [], ...EMPTY };
+    if ('problem' in computed)
+      return { at, plan: null, problem: computed.problem, closed: [], dispatchMode: this.dispatchMode(), ...EMPTY };
     let pass = await this.pass(computed, wrote, effects);
     let problem: string | undefined;
     for (let again = 1; pass.moved && again < REPLANS; again += 1) {
@@ -270,6 +294,7 @@ export class WorkPlanner {
       resumed: [...wrote.resumed],
       refused: pass.refused,
       closed: closedList(computed.closed),
+      dispatchMode: this.dispatchMode(),
     };
   }
 
@@ -353,6 +378,9 @@ export class WorkPlanner {
     const targets = workTasks.flatMap(task => targetsOf(task, index).flatMap(id => index.get({ id })?.projectId ?? []));
     const roles = await this.readRoles(live, say);
     if ('problem' in roles) return roles;
+    const dispatching = this.dispatchMode() === 'on';
+    const weights = dispatching ? await this.readStartFerrets(workTasks, say) : new Map<TaskId, number>();
+    if ('problem' in weights) return weights;
     const [lanes, asks] = await Promise.all([
       this.readLanes([...new Set([...projects, ...targets])]),
       this.ports.asks(),
@@ -365,6 +393,8 @@ export class WorkPlanner {
       index,
       laneSets: lanes.sets,
       holdings,
+      startFerrets: weights,
+      ...(dispatching ? { dispatching: true } : {}),
       keep: mustStayStalled(workTasks, held, work, spent.unread),
       asks,
       work,
@@ -394,6 +424,36 @@ export class WorkPlanner {
       unread: spent.unread,
       closed,
     };
+  }
+
+  /**
+   * What each make task at work (or stalled and waiting for a slot) runs in all: its helper, its builder or fixer and its reviewers, for
+   * the tasks whose rounds a taker KNOWS (an active run). The plan keeps every one of them that is not live yet reserved, by RUN, until
+   * the run ends: the roles Loops has not launched yet (between two Board ticks, or between two rounds) are never handed to another task. A source that cannot answer leaves the tick with no figure to plan on: nothing is assigned on a
+   * guess of one ferret.
+   */
+  private async readStartFerrets(
+    workTasks: readonly WorkTask[],
+    say: BoardDiagnostics,
+  ): Promise<ReadonlyMap<TaskId, number> | { readonly problem: string }> {
+    const ask = this.ports.startFerrets;
+    if (ask === undefined) return new Map();
+    const makes = workTasks
+      .filter(
+        task =>
+          task.work.kind === 'make' &&
+          // a task waiting for a slot (stalled, going back to work) is weighed like one at work: the plan resumes it by the same fit
+          (task.work.stage === 'work' || (task.work.stage === 'stalled' && task.work.resumeTo === 'work')),
+      )
+      .map(task => task.id);
+    if (makes.length === 0) return new Map();
+    try {
+      return await ask(makes);
+    } catch (error) {
+      const why = wordsOf(error);
+      say.warn(`the planner could not read how many ferrets a task's rounds run: ${why}`);
+      return { problem: `start weights unknown, so nothing was planned: ${why}` };
+    }
   }
 
   /**

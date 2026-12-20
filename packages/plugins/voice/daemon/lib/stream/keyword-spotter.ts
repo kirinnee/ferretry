@@ -65,6 +65,14 @@ const NEAR_LEAD_UNITS = 2;
 
 type Phase = 'loading' | 'idle' | 'hearing' | 'working';
 
+/**
+ * How long a hit waits for its own speaker windows (ms). It covers the worst window delay under load: the final decode's deadline
+ * (5 s) plus the window's own round trip, doubled. Only age drops a hit that is still waiting, never how many others followed it.
+ */
+const HIT_MAX_AGE_MS = 10_000;
+/** A memory guard only (a television's hits never reach it in practice): past it the NEWEST unvouched hit goes, never the oldest. */
+const HITS_GUARD = 32;
+
 /** What the spotter needs from the stream that owns it. */
 export interface KeywordHost {
   readonly clock: Pick<Clock, 'nowMs'>;
@@ -79,6 +87,8 @@ export interface KeywordHost {
   readonly began: () => number | undefined;
   /** Whether the speaker lock is locked on the caller: a voice nobody has judged yet is not allowed to cut on its own. */
   readonly speakerLocked: () => boolean;
+  /** Whether a window of the caller covers the audio of a stop heard from uplink unit `onsetUnit` to `endUnit` (exclusive): only then may it cut. */
+  readonly vouches: (onsetUnit: number, endUnit: number) => boolean;
   /**
    * While a turn is open ('hearing'): the uplink unit (fractional, as the stream places a sample) of the last sample of the audio that belongs
    * to it now: its last speech plus the margin the recogniser is given. A keyword that began after it is not the turn's. `undefined` when
@@ -90,6 +100,17 @@ export interface KeywordHost {
    * words now; with none open they are a turn of their own (a bare stop).
    */
   readonly keyword: (words: string, onsetUnit: number) => void;
+}
+
+interface Hit {
+  readonly turn: number;
+  readonly words: string;
+  readonly onsetUnit: number;
+  readonly endUnit: number;
+  /** When the hit was heard (the host's clock, ms): it ages out of the list. */
+  readonly at: number;
+  /** A locked stream shows a hit's words only once a window of the caller covers it. */
+  vouched: boolean;
 }
 
 /** Whether the recogniser's words are a message (not nothing, a backchannel, a lone stop word or a fragment): then they are the person's own. */
@@ -109,7 +130,10 @@ export class ReplyKeywords {
   private quietUntil = 0;
   /** Where the newest turn's audio ended (EXCLUSIVE, an uplink unit, as the session cut it): a keyword that began there or later is not that turn's. */
   private end: { readonly turn: number; readonly unit: number } | undefined;
-  private hit: { readonly turn: number; readonly words: string; readonly onsetUnit: number } | undefined;
+  /** The current turn's hits, oldest first: EVERY one stays until its own windows judge it (a later voice's hit never replaces an earlier one). */
+  private hits: Hit[] = [];
+  /** The hit the final words were taken from (a stop the recogniser wrote nothing for), whose window must vouch for it. */
+  private used: Hit | undefined;
 
   constructor(
     private readonly port: KeywordPort,
@@ -120,6 +144,7 @@ export class ReplyKeywords {
   onUnit(samples: Int16Array, unit: number): void {
     const { host } = this;
     if (host.ended()) return;
+    this.vouch();
     const at = host.capture.at(unit);
     const live = at !== undefined && (host.replyOut.playingAt(at) || host.replyOut.playingAt(at - TAIL_MS));
     if (!live) {
@@ -141,7 +166,8 @@ export class ReplyKeywords {
   turnEnded(turn: number, unit: number | undefined): void {
     this.end = { turn, unit: unit === undefined ? Number.NEGATIVE_INFINITY : Math.floor(unit) + 1 };
     // A hit recorded while the turn was open (bounded by its speech then) is dropped when it now lies past the audio the turn ended with.
-    if (this.hit?.turn === turn && this.hit.onsetUnit >= this.end.unit) this.hit = undefined;
+    const { unit: end } = this.end;
+    this.hits = this.hits.filter(hit => hit.turn !== turn || hit.onsetUnit < end);
   }
 
   /**
@@ -150,14 +176,50 @@ export class ReplyKeywords {
    * recogniser never wrote is no message, so it stays nothing (only the interim words the page cuts on may show it).
    */
   withKeyword(text: string, final = false): string {
-    const hit = this.hit;
-    return hit === undefined ||
-      hit.turn !== this.host.turn() ||
-      hasStopWord(text) ||
-      carriesMessage(text) ||
-      (final && !isStopWordOnly(hit.words))
-      ? text
-      : hit.words;
+    // While locked a hit is words (live or final) only once a window of the caller covers it: the newest hit that one covers.
+    const hit = this.hits.findLast(
+      item =>
+        item.turn === this.host.turn() &&
+        (item.vouched || (final && this.host.vouches(item.onsetUnit, item.endUnit))) &&
+        !(final && !isStopWordOnly(item.words)),
+    );
+    return hit === undefined || hasStopWord(text) || carriesMessage(text) ? text : this.take(hit, final);
+  }
+
+  /** The hit's words are the turn's; a final read records it, so the gate can ask a window to vouch for it. */
+  private take(hit: Hit, final: boolean): string {
+    if (final) {
+      this.used = hit;
+      if (!hit.vouched) {
+        hit.vouched = true; // a window of the caller covered it at the final read
+        this.quietUntil = this.host.clock.nowMs() + QUIET_MS;
+      }
+    }
+    return hit.words;
+  }
+
+  /** The hit the final words of `turn` were taken from: where the stop was said (uplink units), or `undefined` when none was. */
+  usedFor(turn: number): { readonly onsetUnit: number; readonly endUnit: number } | undefined {
+    return this.used?.turn === turn ? this.used : undefined;
+  }
+
+  /** A hit kept while locked is shown once a window of the caller covers it. */
+  private vouch(): void {
+    const now = this.host.clock.nowMs();
+    this.hits = this.hits.filter(hit => hit.vouched || now - hit.at <= HIT_MAX_AGE_MS); // a pending hit no window judged in time is let go
+    if (this.host.phase() !== 'hearing') return;
+    const covered = this.hits.filter(
+      hit => !hit.vouched && hit.turn === this.host.turn() && this.host.vouches(hit.onsetUnit, hit.endUnit),
+    );
+    for (const hit of covered) hit.vouched = true;
+    const newest = covered.at(-1); // one word is one cut: the hits covered together are accepted once
+    if (newest !== undefined) this.accept(newest.words, newest.onsetUnit);
+  }
+
+  /** A hit that is accepted (the page may see its words) starts the quiet window, so one word is one cut. */
+  private accept(words: string, onsetUnit: number): void {
+    this.quietUntil = this.host.clock.nowMs() + QUIET_MS;
+    this.host.keyword(words, onsetUnit);
   }
 
   close(): void {
@@ -187,12 +249,18 @@ export class ReplyKeywords {
     if (!quiet.loud || echo) return;
     // A turn finishing ('working') takes the keyword too: its final words are read through withKeyword after the decode.
     if (phase === 'hearing' || phase === 'working') {
-      // While the speaker lock is locked a spotter-only stop is not published at all: the page cuts on words before the gate has judged
-      // the voice, and base lets only the caller's own recognised words do that.
-      if (host.speakerLocked() || !this.inTurn(onsetUnit, unit)) return;
-      this.quietUntil = host.clock.nowMs() + QUIET_MS;
-      this.hit = { turn: host.turn(), words, onsetUnit };
-      host.keyword(words, onsetUnit);
+      // Locked, only a stop-class hit is kept (a "no" is ignored and starts no quiet window), and it is shown as live words only once a
+      // window of the caller covers it (the page cuts on words before the gate has judged the voice).
+      const locked = host.speakerLocked();
+      if ((locked && !isStopWordOnly(words)) || !this.inTurn(onsetUnit, unit)) return;
+      // Only an accepted hit starts the quiet window: a voice no window of the caller covers must not mute the owner's own stop after it.
+      const now = host.clock.nowMs();
+      this.hits = this.guarded([
+        ...this.hits.filter(item => item.turn === host.turn() && now - item.at <= HIT_MAX_AGE_MS),
+        { turn: host.turn(), words, onsetUnit, endUnit: unit + 1, at: now, vouched: !locked },
+      ]);
+      if (locked) this.vouch();
+      else this.accept(words, onsetUnit);
       return;
     }
     // With none open only a stop-class word is a turn of its own ("no" is an answer, never a cut by itself), never while the speaker
@@ -202,6 +270,20 @@ export class ReplyKeywords {
     this.quietUntil = host.clock.nowMs() + QUIET_MS;
     host.replyOut.spotted(onsetMs);
     host.keyword(words, onsetUnit);
+  }
+
+  /** Keeps the list within the memory guard: the newest unvouched hit goes first (an older one may still be the owner's), else the oldest. */
+  private guarded(hits: Hit[]): Hit[] {
+    const kept = [...hits];
+    while (kept.length > HITS_GUARD)
+      kept.splice(
+        Math.max(
+          0,
+          kept.findLastIndex(hit => !hit.vouched),
+        ),
+        1,
+      );
+    return kept;
   }
 
   /**

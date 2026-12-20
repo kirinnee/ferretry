@@ -12,6 +12,8 @@ subject; the pages it links own their own facts.
 | The agenda and its items        | [agenda.md](agenda.md)                         |
 | Who may call the board's routes | [grants.md](grants.md)                         |
 
+The skill every ferret gets for planning and splitting work is [planning-skill.md](planning-skill.md).
+
 Where the board is on, most of it is automatic: a start makes the task, a PR and a release move it. The sections
 below are the whole contract; the last ones are the part a ferret must do itself, and the backstop that catches it
 when it does not.
@@ -1445,11 +1447,28 @@ PR, and every ten minutes otherwise, and after `gh` is missing or signed out. Ev
 and reconciles the task against it, PRs that can no longer change included, so a lane set that gains a lane (the
 boot migrations) moves its tasks on the first tick after boot, with no call to GitHub.
 
+A tick that writes many tasks costs by what it writes, not by the size of the board: each write judges its task by its neighbourhood (the
+task, its parents, children and dependencies; never the whole open board), and the clash queue is settled ONCE per tick instead of once per
+write, which read the whole open board once per task. The GitHub reads come first; the writes then run as ONE critical section
+(`BoardService.githubBatch`: the board's dependency section, which every queue-dependent write takes), so no other write can be admitted
+between the first cache write and the settle that stores its waits. A Work stage move into a stage that needs every wait cleared
+(`work`, `built`, `proven`, `done`) takes the same section and, when a write there left the queue owed (the service's `pending` flag: a cache
+write that moved what the queue judges, a settle that failed), settles FIRST and is refused `blocked-by` if the queue holds it back. The
+ORDER keeps every wait a stored row before a stage move reads it: every changed task is written CACHE-ONLY first (it caches what GitHub said
+and never moves a stage or runs a build check), the queue is settled ONCE and only when a write moved what it judges or a settle is owed (a
+tick that moved nothing there reads the open board no more, a blocked build included), and only after a settle that SUCCEEDED does the watcher
+ask the tasks that may build (a make task at work whose PRs are all merged and green), each on the live row its cache write answered. A build
+that moves the queue settles it before the next is asked. A settle that fails runs no build check that tick and is owed: the next tick settles
+again, whether or not it writes. Known cost: a build that moves the queue settles the whole board (a unit-scoped settle is a later perf item). A query asks about at most 50
+PRs of a repository and a tick polls at most 8 repositories, so a tick POLLS at most 400 PRs; that is a query window, not a write cap (several
+tasks may link one PR, and a cached lane move or a build writes without a poll). The perf rigs (`tests/perf/github`) answer only the PRs a query
+names, as GitHub does.
+
 ## The `work` block: a task's stage, and the lane that follows it
 
 A task may carry one optional `work` block (Work 5.0). It holds the facts the task model decides: `kind`
 (`find-out`, `make`, `act`, `watch`), `stage`, `triage`, `discovery`, the current `spec` and the yes it holds, `priority`,
-`emergency`, `deadline`, `milestones`, a live `proof` and `topic`. A task with a block is a feature: it keeps the old kind
+`emergency`, `deadline`, `milestones`, a live `proof`, `topic`, and the `starts` count (the scheduler's, E6). A task with a block is a feature: it keeps the old kind
 `feature` and its `F…` id, and a block on any other kind is refused (a bug stored with no block stays valid).
 
 - **A task stored before the block reads as an unmarked Work task, and nothing is written for it.** Its lane comes from the
@@ -1742,7 +1761,7 @@ Owner decision (17 Dec): **each task merges into the branch its spec names under
 ## The scheduler: who would run, who waits (Work wiring E5)
 
 The board looks at its Work tasks every 30 seconds, and at once on any board write or ferret start or stop, and asks the
-scheduler who could run. **This build starts nothing.** The plan is written down and shown (`fy board plan`,
+scheduler who could run. **Dispatch is OFF by default** (`work.dispatch: off`, see [Dispatch](#dispatch-the-board-acts-on-its-plan-work-wiring-e6)): the tick plans, reports and sweeps and starts nothing. The plan is written down and shown (`fy board plan`,
 `GET /v1/board/work/plan`), so it can be watched on a real board before a ferret is ever started from it (that is the next Work
 piece). Two things ARE written onto the tasks, both only by this job:
 
@@ -1823,6 +1842,7 @@ work:
     projects:
       <board project id>: { maxRunning: 4, usdPerDay: 10 }
   minCostUsd: 0.5 # what a task is expected to cost, read only where a limit is set
+  dispatch: off # off (the default) | on: whether the planning tick starts, stops and orders ferrets from its plan
 ```
 
 **One bound on every money figure.** A spend limit and `minCostUsd` may be at most `MAX_USD_FIGURE` (1,000,000,000 USD; defined once in
@@ -1839,7 +1859,7 @@ cost (not a bill). **Money is whole micro-dollars from Usage to the scheduler** 
 mapping), so sums are exact and a total exactly at the limit is not over it (three tasks of $0.10 fit a $0.30 limit). A task's expected cost
 is `minCostUsd` while no per-task estimate exists. When Usage cannot say what was spent, the plan is made without that figure and says
 **spend unknown** (`spendUnread`): a stall under a limit that applies is KEPT, never cleared on a guess (`kept` in the report), while
-deadlines and capacity are still decided. Dispatch must refuse to start on it.
+deadlines and capacity are still decided. Dispatch refuses to start on it (E6, below).
 
 **How the spend is read.** Board writes no Usage query. It asks ONE typed question per scope, `UsageApi.spentToday({ folders?, tz })`, and Usage
 answers whole micros (`{ micros, unpriced }`, `unpriced` the matched sessions with no cost, so `micros` is then a lower bound) or `{ unknown: reason }`
@@ -1851,15 +1871,132 @@ scope, keep the last spend stall and say **spend unknown**. Zero is reserved for
 machine, each project) is read and fails on its own, and the report's `spendUnread` and `kept` follow the scope a task's limit applies to (the machine
 limit survives a project read error). A task a live ferret works is never kept: it runs.
 
-**Declared gap: Usage undercounts today's spend.** Usage's Insights hold one row per STOPPED ferret and put a session's whole cost on the day it
-was created, so `spentUsdToday` leaves out every running lead and helper, spend after midnight in an older session, and sessions it could not
-price. That is harmless while this job starts nothing; the job that starts ferrets (E6) must add the running sessions' live cost before it
-enforces a limit on this figure. The day is read in the host's zone; a zone set in Usage's own budget is a second owner of "the owner's day"
-that is not yet reconciled.
+**Usage undercounts today's spend, so running ferrets are held at the minimum cost (E6).** Usage's Insights hold one row per STOPPED
+ferret and put a session's whole cost on the day it was created, so `spentUsdToday` leaves out every running lead and helper, spend after
+midnight in an older session, and sessions it could not price. A job that starts ferrets cannot enforce a limit on that figure alone, so the
+mapping adds to each scope's spent figure `minCostUsd` for every DISTINCT live ferret of that scope (a ferret on two tasks is one) until it
+stops and Usage prices it. **Only in a plan a dispatcher acts on (`work.dispatch: on`)**: with dispatch off the figure is the recorded spend alone, as before. That is the safe direction (a limit stops starting sooner, never later), it is read only where a limit applies,
+and the sum stays within the one money bound. Still declared: sessions Usage could not price, and a zone set in Usage's own budget, which is a
+second owner of "the owner's day" that is not yet reconciled (the day is read in the host's zone).
 
 **Who may loosen it** (docs/config-files.md): setting or lowering a limit, or lowering a cap, is a tightening and applies at once.
-Raising a cap, raising or removing a spend limit, or lowering `minCostUsd` is a loosening and is held until the owner confirms it; the tighter value
-stays in force meanwhile.
+Raising a cap, raising or removing a spend limit, lowering `minCostUsd`, or **turning `dispatch` on** is a loosening and is held until the owner confirms it; the tighter
+value stays in force meanwhile (so `dispatch: off` stays in force until the owner says yes). Turning dispatch off applies at once.
+
+## Dispatch: the board acts on its plan (Work wiring E6)
+
+The planning tick PLANS, and then a tick (never a preview) ACTS on the plan (`daemon/lib/work/dispatch.ts`) **only while `work.dispatch` is `on`**. It is the
+one place the scheduler starts ferrets, so every start is bounded:
+
+- **THE SWITCH: `work.dispatch: off | on` in `config/board.yaml`, OFF by default** (breaker #4: eight review rounds each found new edge cases in LIVE dispatch, so
+  it ships dark and is hardened behind the switch). **Off:** the plan job plans, reports and runs the deadline sweep exactly as it did before dispatch
+  existed (a plain reading: nothing asks the takers, nothing is reserved for a run, an unheld make task is assigned in the plan, an emergency names
+  its victim), and the dispatcher starts, stops, orders and resumes NOTHING, whatever the plan says; each tick logs one line, `dispatch off`, and
+  its report says `held: dispatch off`. **On:** everything below. Turning it on starts ferrets and spends money, so it is a **loosening: held for the
+  owner's confirmation** like a higher cap (docs/config-files.md), and `off` stays in force meanwhile; turning it off applies at once. The switch is read
+  afresh every tick. `fy board plan` and `GET /v1/board/work/plan` say `dispatch: off|on` (`dispatchMode`) first, and show what the scheduler
+  would do either way.
+
+- **A start is only ever the plan's** (`plan.assign`), from a plan the board was read for. **Nothing starts** when the plan has a `problem`
+  (the board or the roster could not be read), when `spendUnread` is set (a start costs money and the figure is unknown), for a task in `kept`
+  (stalled because its limit cannot be read) or in a project the pass left `closed`. A deadline fail, a stall and a resume never wait on this.
+- **The task is read again at the start** and must still be at `work`, not dropped, not past its deadline and not held by a live ferret.
+  The write that hands it over re-checks the row, so a close that raced the start wins (the new ferret is stopped).
+- **A start is named `work:<task>:<starts>`** (`work.starts`, how many times the scheduler has handed the task to a ferret). Ferrets makes
+  the same name ONE ferret, so a daemon that dies between the start and the write that records it replays as the same start; a later hand-over
+  (after that ferret is gone for good) is a new name. The brief and the title of a start are STABLE for a key (the task's ref and how to read it,
+  `fy task show <id>`; never its title, summary, spec or lead), because Ferrets binds a key to a digest of the whole request: a replay after the
+  task was edited must be byte-identical. A hand-over that fails, or a key that names the very ferret that stopped, spends the key
+  (`work.starts` moves on), so a start never replays into a stopped ferret.
+- **What becomes of a task's holder is ONE pure decision** (`holderAction`, `daemon/lib/work/holder-action.ts`); the dispatcher only executes it
+  and keeps no rule about a holder in `startHelper`. Its inputs are the holder (none, live — a lead or not —, ended) and `work.starts`, and
+  **nothing about the task's rounds**; it answers exactly one of `keep`, `replace`, `hand-to-lead`. The table test lists every cell.
+  - **A make task's rounds are never started or paused by the scheduler** (round 6). The only order the scheduler gives Loops is `stop`, for a
+    task that FAILED. A make or watch task nobody holds is not started here either: its rounds or timer are the lead's own (`fy round start`) until
+    the wave starter, so the plan says so and **gives it no place**. It stays in the plan, stalled with its reason ("its rounds or timer are the
+    lead's own: nothing starts it here yet"; code `lead`), its deadline and any run reservation unchanged, and the tasks behind it start (round 7:
+    under a cap of 1 an unheld urgent make task no longer starves a normal one behind it). This is set only when a dispatcher acts on the plan;
+    a planner with none is a plain reading.
+  - **ONE capacity rule, keyed by the RUN** (round 7, replacing the per-holder weights of round 6). `used` in a project, and on the machine, is
+    (the deduplicated LIVE ferrets the cap counts, by session id) + (for every ACTIVE make run, its start weight less its ferrets that are live: the
+    holder and the roles already running) + this tick's starts. `startFerrets` (the taker's answer, `2 + reviewers` for an active run, nothing
+    for no run or one that ended) is the weight; the pending part is `ScheduleInput.rounds`, one row per run, keyed by the run's task and
+    independent of who holds the task and of whether it has children. So a role Loops has not launched yet (between two Board ticks, or between two
+    rounds) is never handed to another task, three ready children under an active run never start past the cap, and two runs that share one holder
+    each keep their own places. A lead that holds a run's task is working (it runs the rounds): it lends no slot. Nothing else adds or frees a
+    place: no hypothetical pause, no unheld assignment, no assignee slot, no parent/child shape. A taker that cannot answer makes capacity unknown for
+    the tick ("start weights unknown, so nothing was planned").
+  - **An end somebody CHOSE is never undone.** A helper's own `fy signal done` and the owner's stop (Ferrets' `endedOnPurpose`: cause
+    `completed` or `stopped`) go to the lead ONCE: the task is PARKED through Part A's `moveTo`, returning to the stage it left (`work`; a parked task
+    is nobody's phase for capacity, so no plan reads it as waiting for a slot and nothing starts on it), **nobody holds it** (the assignee clears, so
+    the lead's own move back to `work` is not read as the ended helper's end again and handed straight back), the task gets
+    a note and the lead ONE message ("assign a helper to restart its rounds", or move it back to work and the scheduler starts a new helper).
+    The lead cannot restart the rounds itself: nobody holds the task, so a real `fy round start` by the lead is refused unless it is the task's owner.
+    The old behaviour replaced every ended helper, so a helper that finished the way its brief says started a new paid ferret on the same task
+    for ever.
+  - **A crash is replaced, at most 3 times** (`MAX_REPLACEMENTS`): the scheduler starts a new helper under the next key, hands the task over and
+    writes ONE note (`<old> ended without anyone choosing it; <new> took the task`). The fourth crash goes to the lead ("failed 4 times").
+    The old ferret, if the Warden revives it, is no longer the assignee, so every board write of it is refused by authority; until it notices,
+    **two ferrets work the task** (the revived one still runs and spends): accepted, because the owner ruled replace over refuse.
+- **The board sweep leaves a Work task alone only at the stages the scheduler owns** (`work` and `stalled`) **and only while dispatch is on**. There the
+  scheduler owns the holder, so a gone helper never reads as "helper finished": `helperEnded`, `returnLead` and `helperCloseReason` answer none, and
+  `closeEndedHelper` refuses it. **While dispatch is off (the default) nothing is the scheduler's**: the sweep, `closeEndedHelper`, the return to the lead
+  and the close on `fy signal done` behave exactly as they did before dispatch existed. The switch is read afresh at every decision (`schedulerOwns`). At `spec`, `discovery`, `built` and every other stage the scheduler starts nothing, so the sweep's return-to-lead and close rules
+  apply as for any task. A task without a `work` block keeps today's sweep.
+- **A helper is always started with its topic's lead as `parent`** (the lead is the ferret of the topic its TOP task carries). Part M's lineage
+  rule reads `parent` alone, so a helper with no parent would read as a lead: a task with no lead is refused and nothing starts on it. It is
+  started `by: 'board'`, for its lead (an agent's origin: fenced out of the state home), in the task's project folder, under the machine's
+  default runtime, with a brief built from the task (`start-scheduled.ts`). The task is assigned to it and it takes its focus.
+- **A parent task goes to its lead.** A lead that is not running is RESUMED (an agent's resume); a live one is told. A lead session is never
+  started anew and never stopped for one task.
+- **A failed make or watch task is ordered to stop.** No single ferret holds it: the one who runs its rounds or its timer takes the order through
+  Board's hook `board.work-dispatch` (Board declares it, Loops contributes the taker; Board never imports Loops). The order is
+  `{action: stop, task, project, as, kind, key, why}` and the taker must be idempotent by `key`. Loops takes it for a make task: it ends the
+  active rounds at once (every role stopped) with the board's words as the reason. A stop with no taker, or no active rounds, is not taken; a live
+  non-lead helper that holds the task is stopped like any other.
+- **EMERGENCY PREEMPTION is NOT built here (follow-up E6p).** The owner's model line is "may pause (never kill) one lower running task", but the
+  plan the board APPLIES pauses nothing (`ScheduleInput.preemption: false`, set when a dispatcher acts on it): no task is paused, stopped or resumed
+  for an emergency, an emergency waits for a free slot like any task of its rank, and no start counts on a place a pause that never happens would free
+  (round 7: both caps, a victim heavier than the emergency). `fy board plan` with no dispatcher still names who WOULD be paused. Pausing a make task is
+  two halves that are never one write (the board's helper, Loops' rounds); it ships as its own change with ONE durable pause record per task. The code
+  of the earlier rounds is kept on the branch `work/c65-e6p-preempt`.
+- **A task the sweep failed has its work stopped** (a make or watch task through the hook; a HELPER politely), and the plan is made again IN THE
+  SAME TICK (once more), so an emergency does not wait a beat behind a failed task (B12). **A session is stopped ONLY when Ferrets' lineage proves it
+  is a helper** (it has a parent) and it is not the topic's own lead; a lead, a session Ferrets cannot read and a holder nothing can classify get a
+  mailbox note and are never stopped, whether or not the task has a topic ("a lead session is never stopped for one task"). Every task a sweep fails
+  in the tick, the second sweep's included, is stopped by the pass that sees it: the bound on replanning never drops a stop.
+- **A pass starts at most 8**; the rest wait for the next plan.
+- **Kicks are debounced.** A board write, a ferret start and a ferret change each ask for a run; a burst is ONE run, two seconds after the
+  first (`kick-gate.ts`), so the job never reads the open board twice back to back. The 30-second beat still runs when nobody asks.
+
+### Must fix before dispatch defaults on (E6h)
+
+The reviews of rounds 8 and 9 (GPT, at 110d15900f and 1b69c0cadb) found five more edge cases in LIVE dispatch. None blocks while dispatch is OFF (nothing starts, stops or orders, and every other behaviour is the base's), so they are
+listed here, not fixed in E6; they are the inputs of **E6h** (the hardening that turns the default on, built with the wave starter W1, by the same author). Each has a
+named probe in the review (`reviews/3752-r8-gpt.md`, `reviews/3752-r9-gpt.md`):
+
+1. **Closed-round reviewers still count against the reservation (r8 2).** Live reviewers of a CLOSED round are subtracted from the run's weight as if they filled the
+   next round's places, so another task starts and the next round's roles then make more workers than the cap. Count earlier live roles toward occupancy and
+   deduct only the roles that fill the active round's reservation (Loops supplies the run and seat facts, or enforces the shared cap at role admission).
+2. **Ended helpers of make and watch tasks never reach holder recovery (r8 3).** A make or watch task whose stored assignee is not live reads as "unheld" and waits on
+   its lead, so a completed helper is never handed back and a crashed one is never replaced. The wait must apply only to genuinely unassigned ordered tasks.
+3. **Assignments that cannot start can still starve eligible work (r8 4).** A task the dispatcher refuses (no topic lead, no folder) or whose start Ferrets refuses with
+   a terminal `start_failed` reservation keeps getting the only assignment while startable work waits. Keep ineligible work visible without taking a place, let the same
+   tick consider the next eligible task, and reconcile or retire a terminal start key.
+4. **A transient stop failure drops the stop for ever (r8 5).** A deadline-failed task's stop that throws once is not retried on later ticks (and a daemon exit between
+   the failed write and the dispatch loses it). Persist the stop intent with the failure, or reconcile failed work that still needs stopping on later ticks, re-checking
+   the holder and its lineage so a retry never stops a lead.
+
+5. **Switching the mode during a tick (r9 1).** The planner reads the config for the plan and again for the report, and the dispatcher reads the switch again before each start, so
+   turning dispatch on or off while a tick runs can apply a plan made under the other mode (a plan made off, with no reservations, applied on; or a second start sent after
+   the switch went off). Capture the config used for the applied plan together with its reported mode, replan if the effective mode changed before application, and recheck the
+   mode before each start, stop, resume or order after an async read.
+
+Declared gaps: a task handed back after the crash cap ("failed 4 times") that the lead moves back to `work` WITHOUT assigning a helper is parked again at once (the lead is told once per start count: assign a helper instead); an unheld make or watch task with no taker that can start it (the lead's round plan, E11) is refused in words on every tick
+until E11 lands; a failed task whose ferret could not be stopped is not retried (it still holds its slot, and the next sweep does not list it);
+the live roster read at the start is
+the one the plan counted, so a start the owner makes by hand between the plan and the dispatch can exceed a cap by that one ferret until the
+next plan sees it. Realworld note: this needs a real harness, so there is no SIT; the dispatch is proved against a real store with a fake roster.
 
 ## Dependencies
 
@@ -2071,7 +2208,7 @@ Every `fy task` verb takes `--session <id>` (act as that session instead of the 
 | `fy task skip "<why>"`                            | record that this work needs no task                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `fy task block` / `unblock`                       | mark or clear a block; `--kind`, `--on`, `--freed-by`, `--nudge` (Work block kinds)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `fy task depend` / `undepend`                     | add or remove a dependency; `--until <kind>`, `--freed-by`, `--override <why>` (owner)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
-| `fy board plan`                                   | what the scheduler would start, pause or leave waiting now; reads only, `--json` ([The scheduler](#the-scheduler-who-would-run-who-waits-work-wiring-e5))                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `fy board plan`                                   | what the scheduler would start or leave waiting now, and whether dispatch is on or off; reads only, `--json` ([The scheduler](#the-scheduler-who-would-run-who-waits-work-wiring-e5))                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | `fy task merge-gate <pr-url>`                     | whether a PR may merge as far as the queue goes: exit 0 free, 1 a task it ships waits on another, 2 cannot tell ([Clashing claims](#clashing-claims-queue-the-later-task))                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `fy task drop --reason`                           | drop a task                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | `fy task reopen <id> --to <lane> --ask "<words>"` | reopen a finished task with the owner's new ask                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
