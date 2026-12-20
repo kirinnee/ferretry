@@ -252,6 +252,47 @@ describe('a masker that asks elsewhere is told every word a row stores', () => {
     expect(JSON.parse(entries[0]!.body).sent).toEqual({ key: 'send-key-1', via: 'protocol-echo' });
   });
 
+  test('a tool call id is masked like text: told first, never stored with a secret in it, and one stable id pairs the call, its result and its app', async () => {
+    const { masker, told } = asking(() => true);
+    const raw = 'call-sk-x-1';
+    const { runtime, entries } = rig(
+      masker,
+      output({
+        records: [
+          { recordId: 'a', kind: 'tool-call', tool: { name: 'run', id: raw } },
+          { recordId: 'b', kind: 'tool-result', tool: { name: 'run', id: raw } },
+          {
+            recordId: 'c',
+            kind: 'tool-result',
+            tool: { name: 'chart', id: raw },
+            app: { server: 's', tool: 'chart', resourceUri: 'ui://s/chart', sha256: 'a'.repeat(64), bytes: 3 },
+          },
+          { recordId: 'd', kind: 'tool-call', tool: { name: 'run', id: 'plain' } },
+        ],
+      }),
+    );
+    expect((await runtime.ingest(input)).ok).toBe(true);
+    expect(told.flat()).toContain(raw);
+    const ids = entries.map(entry => (JSON.parse(entry.body) as { tool?: { id: string } }).tool?.id);
+    expect(JSON.stringify(entries.map(entry => entry.body))).not.toContain('sk-x');
+    // The three rows of the one call carry ONE id, which is neither the raw one nor the masked words; an id nothing hid stays as it was.
+    expect(new Set(ids.slice(0, 3)).size).toBe(1);
+    expect(ids[0]).not.toBe(raw);
+    expect(ids[0]).toMatch(/^[0-9a-f]{16,}$/u);
+    expect(ids[3]).toBe('plain');
+  });
+
+  test('an id masked on a LATER read than the one that wrote the call still never shows the secret', async () => {
+    // The secret was registered after the call row was written: the result of the same call, read now, is the one the masker changes.
+    const { masker } = asking(() => true);
+    const { runtime, entries } = rig(
+      masker,
+      output({ records: [{ recordId: 'later', kind: 'tool-result', tool: { name: 'run', id: 'call-sk-x-9' } }] }),
+    );
+    expect((await runtime.ingest(input)).ok).toBe(true);
+    expect(entries[0]!.body).not.toContain('sk-x');
+  });
+
   test('every word of an app is prepared, so the app stays and is masked word by word', async () => {
     const { masker, told } = asking(() => true);
     const app = {

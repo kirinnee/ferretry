@@ -255,7 +255,7 @@ function textsToMask(out: TranslatorOutput, next: string, unreadable = false): s
   if (unreadable) texts.push(SOURCE_UNREADABLE_TEXT);
   for (const record of out.records) {
     if (record.text !== undefined) texts.push(record.text);
-    if (record.tool !== undefined) texts.push(record.tool.name);
+    if (record.tool !== undefined) texts.push(record.tool.name, record.tool.id);
     // The words an app's reference stores, and the key of each send proof, are masked too: a masker that must be told first is told them.
     const app = recordFieldsOf({ app: record.app }).app;
     if (app !== undefined) texts.push(...appWords(app));
@@ -591,7 +591,7 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
     ].map(record =>
       shorten(
         withSent(
-          maskRecord(deps.masker, withPlace(record, identity, source.source === 'transcript')),
+          maskRecord(deps.masker, withPlace(record, identity, source.source === 'transcript'), deps.ferret),
           proofOf.get(record.recordId),
         ),
         record.text === undefined ? undefined : deps.masker.cutLength?.(record.text),

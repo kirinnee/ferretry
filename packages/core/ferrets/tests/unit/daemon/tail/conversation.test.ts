@@ -24,14 +24,26 @@ const record = (recordId: string, over: Partial<UnifiedRecord> = {}): UnifiedRec
 describe('masking', () => {
   test('transcript tool display names are masked like record text', () => {
     expect(
-      maskRecord(masker, record('tool', { kind: 'tool-call', tool: { name: 'run-sk-secret', id: 'call' } })),
+      maskRecord(masker, record('tool', { kind: 'tool-call', tool: { name: 'run-sk-secret', id: 'call' } }), 'oak'),
     ).toMatchObject({ tool: { name: 'run-***', id: 'call' } });
+  });
+  test('a tool call id with a secret in it becomes one opaque id on every row of the call, per ferret; one nothing hides is kept', () => {
+    const raw = { name: 'run', id: 'call-sk-secret-1' };
+    const call = maskRecord(masker, record('a', { kind: 'tool-call', tool: raw }), 'oak');
+    const result = maskRecord(masker, record('b', { kind: 'tool-result', tool: raw }), 'oak');
+    expect(call.tool?.id).toBe(result.tool?.id);
+    expect(call.tool?.id).toMatch(/^[0-9a-f]{32}$/u);
+    expect(JSON.stringify(call)).not.toContain('secret');
+    expect(maskRecord(masker, record('c', { kind: 'tool-call', tool: raw }), 'elm').tool?.id).not.toBe(call.tool?.id);
+    expect(
+      maskRecord(masker, record('d', { kind: 'tool-call', tool: { name: 'run', id: 'call-2' } }), 'oak').tool?.id,
+    ).toBe('call-2');
   });
   test('a record text is masked and nothing else about it changes', () => {
     const tool = { name: 'bash', id: 't1' };
-    const masked = maskRecord(masker, record('r', { text: 'key sk-secret ok', tool, kind: 'tool-result' }));
+    const masked = maskRecord(masker, record('r', { text: 'key sk-secret ok', tool, kind: 'tool-result' }), 'oak');
     expect(masked).toEqual({ recordId: 'r', kind: 'tool-result', text: 'key *** ok', tool });
-    expect(maskRecord(masker, record('r', { text: undefined }))).toEqual({
+    expect(maskRecord(masker, record('r', { text: undefined }), 'oak')).toEqual({
       recordId: 'r',
       kind: 'assistant-text',
       text: undefined,
