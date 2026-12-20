@@ -114,6 +114,8 @@ export interface ContextEventsOptions {
   readonly checkpoint?: string;
   /** The most bytes one page reads; the daemon's own bound when absent, and never more than it. */
   readonly maxBytes?: number;
+  /** Validate the saved revision without parsing another record (warm backoff/budget checks). */
+  readonly validateOnly?: boolean;
 }
 
 /** One page of context events, oldest first. */

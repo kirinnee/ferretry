@@ -46,13 +46,13 @@ class World {
 
   readonly reads = new FoldReads({
     events: async (ferret, options) => {
-      this.log.push(`read:${ferret}:${String(options.from)}`);
+      this.log.push(`${options.validateOnly ? 'probe' : 'read'}:${ferret}:${String(options.from)}`);
       const refusal = this.refused.get(ferret);
       if (refusal !== undefined) return err({ code: refusal, message: refusal });
       const size = this.sizes.get(ferret);
       if (size === undefined) return err({ code: 'not_found', message: 'none' });
       const from = options.from ?? 0;
-      const end = this.stalled ? from : Math.min(size, from + (options.maxBytes ?? 0));
+      const end = this.stalled || options.validateOnly ? from : Math.min(size, from + (options.maxBytes ?? 0));
       const page = Math.floor(from / (4 * MiB));
       return ok({
         v: 1,
@@ -369,5 +369,48 @@ describe('session spend, answered from memory', () => {
     reader.spend(['a']);
     for (let rounds = 0; rounds < 200 && reader.busy; rounds += 1) await new Promise(resolve => setTimeout(resolve, 0));
     expect(reader.spend(['a']).get('a')).toMatchObject({ status: 'read' });
+  });
+});
+
+test('a persistent cache admission refusal lets the spend worker go idle without replaying a prefix', async () => {
+  // Arrange
+  let pages = 0;
+  const reads = new FoldReads({
+    events: async (_ferret, options) => {
+      const from = options.from ?? 0;
+      if (options.validateOnly)
+        return ok({ v: 1, spendFromOffset: 0, file: 'f', from, end: from, size: 1024 * MiB, events: [] });
+      pages++;
+      return ok({
+        v: 1,
+        spendFromOffset: 0,
+        file: 'f',
+        from,
+        end: from + 4 * MiB,
+        size: 1024 * MiB,
+        events: [usage(pages)],
+      });
+    },
+    store: { read: async () => undefined, write: async () => false },
+    nowMs: () => 0,
+    yieldToLoop: async () => undefined,
+    pageBytes: 4 * MiB,
+  });
+  const reader = new SessionSpendReader({
+    reads,
+    list: async () => [],
+    rates: async () => CATALOG,
+    nowMs: () => 0,
+    yieldToLoop: async () => undefined,
+  });
+  // Act
+  reader.spend(['refused']);
+  for (let n = 0; n < 200 && reader.busy; n++) await new Promise(resolve => setTimeout(resolve, 0));
+  // Assert
+  expect(reader.busy).toBe(false);
+  expect(pages).toBe(8);
+  expect(reader.spend(['refused']).get('refused')).toMatchObject({
+    status: 'partial',
+    note: expect.stringContaining('memory share'),
   });
 });

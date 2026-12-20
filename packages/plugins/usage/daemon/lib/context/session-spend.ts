@@ -51,7 +51,9 @@ export class SessionSpendReader {
   #draining = false;
   #reading: { readonly session: string; cancelled: boolean } | undefined;
 
-  constructor(private readonly deps: SessionSpendDeps) {}
+  constructor(private readonly deps: SessionSpendDeps) {
+    deps.reads.onInvalidated?.(session => this.#entries.delete(session));
+  }
 
   forget(session: string): void {
     if (this.#reading?.session === session) this.#reading.cancelled = true;

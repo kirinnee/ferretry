@@ -68,12 +68,17 @@ const capacityNote =
 /** One serialized read per ferret, regardless of caller or fresh flag. Answers are assembled separately per caller. */
 export class FoldReads {
   readonly #inflight = new Map<string, Promise<Read>>();
-  readonly #stalled = new Map<string, number>();
+  readonly #stalled = new Map<string, { at: number; note: string | undefined }>();
+  readonly #invalidated = new Set<(ferret: string) => void>();
+  onInvalidated(listener: (ferret: string) => void): void {
+    this.#invalidated.add(listener);
+  }
   constructor(private readonly deps: FoldReadsDeps) {}
 
   forget(ferret: string): void {
     this.#stalled.delete(ferret);
     this.deps.store.remove?.(ferret);
+    for (const listener of this.#invalidated) listener(ferret);
   }
 
   async read(
@@ -91,7 +96,7 @@ export class FoldReads {
         else if ((await this.deps.store.write(ferret, read.fold)) === false) read = paused(read.fold, capacityNote);
         if (read.stalled) {
           this.#stalled.delete(ferret);
-          this.#stalled.set(ferret, this.deps.nowMs());
+          this.#stalled.set(ferret, { at: this.deps.nowMs(), note: read.note });
           if (this.#stalled.size > 2_000) this.#stalled.delete(this.#stalled.keys().next().value as string);
         } else this.#stalled.delete(ferret);
         return read;
@@ -112,20 +117,22 @@ export class FoldReads {
   ): Promise<Read> {
     let fold = (fresh ? undefined : await this.deps.store.read(ferret)) ?? emptyFold();
     const stalledAt = this.#stalled.get(ferret);
-    const backoff = !fresh && stalledAt !== undefined && this.deps.nowMs() - stalledAt < STALLED_RETRY_MS;
+    const backoff = !fresh && stalledAt !== undefined && this.deps.nowMs() - stalledAt.at < STALLED_RETRY_MS;
     const exhausted = (): boolean => budget.bytes <= 0 || this.deps.nowMs() >= budget.deadline;
     let restarted = false;
+    let progressed = false;
     for (;;) {
       // Validate even paused/exhausted warm folds before serving any old figures.
       const probe = exhausted() || backoff || fold.accountingOverflow || fold.accountingDoubt !== undefined;
       const page = await this.deps.events(ferret, {
         from: fold.offset,
         maxBytes: probe ? 1 : this.deps.pageBytes,
+        ...(probe ? { validateOnly: true } : {}),
         ...(fold.file === '' ? {} : { file: fold.file }),
         ...(fold.checkpoint === undefined ? {} : { checkpoint: fold.checkpoint }),
       });
       if (!page.ok) {
-        this.deps.store.remove?.(ferret);
+        this.forget(ferret);
         if (page.error.code === 'log_cursor_stale' && !restarted) {
           restarted = true;
           fold = emptyFold();
@@ -153,13 +160,13 @@ export class FoldReads {
           note: `${fold.accountingDoubt} Its financial figures are omitted.`,
         };
       if (fold.accountingOverflow) return paused(fold, capacityNote);
-      if (backoff && !restarted) return paused(fold);
+      if (backoff && !restarted) return paused(fold, stalledAt?.note);
       if (exhausted())
         return {
           fold,
           status: 'partial',
           limited: true,
-          stalled: read.end <= fold.offset,
+          stalled: !progressed,
           note: 'Not read to its end: the read limit was reached. Open Context again to read on.',
         };
       fold.spendFromOffset = read.spendFromOffset;
@@ -168,6 +175,7 @@ export class FoldReads {
       foldEvents(fold, read.events, catalog);
       const moved = read.end - read.from;
       budget.bytes -= moved;
+      progressed ||= moved > 0;
       fold.offset = read.end;
       fold.file = read.file;
       fold.checkpoint = read.checkpoint;
@@ -190,7 +198,7 @@ export class FoldReads {
             ? 'Some requests have incomplete usage records. Figures are a floor for complete requests.'
             : fold.carriedCalls === 0
               ? undefined
-              : `${String(fold.carriedCalls)} earlier calls came with this conversation and are not counted as tokens or cost spent by this ferret.`,
+              : `${String(fold.carriedCalls)} earlier call${fold.carriedCalls === 1 ? '' : 's'} came with this conversation and ${fold.carriedCalls === 1 ? 'is' : 'are'} not counted as tokens or cost spent by this ferret.`,
         };
       if (moved === 0) return paused(fold);
       await this.deps.yieldToLoop();

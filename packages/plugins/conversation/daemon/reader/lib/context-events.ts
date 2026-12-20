@@ -43,7 +43,13 @@ export type ContextStreamResult =
 export interface ContextEventStream {
   events(
     ferret: string,
-    query: { readonly from: number; readonly file?: string; readonly checkpoint?: string; readonly maxBytes: number },
+    query: {
+      readonly from: number;
+      readonly file?: string;
+      readonly checkpoint?: string;
+      readonly maxBytes: number;
+      readonly validateOnly?: boolean;
+    },
   ): Promise<ContextStreamResult>;
 }
 
@@ -260,6 +266,7 @@ export class ContextEventReads {
     const read = await this.stream.events(ferret, {
       from,
       maxBytes,
+      ...(options.validateOnly ? { validateOnly: true } : {}),
       ...(options.file === undefined ? {} : { file: options.file }),
       ...(options.checkpoint === undefined ? {} : { checkpoint: options.checkpoint }),
     });

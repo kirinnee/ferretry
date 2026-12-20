@@ -59,7 +59,7 @@ describe('a resumed fold validates its prefix checkpoint', () => {
 });
 
 for (const refusal of ['doubt', 'capacity']) {
-  test(`a ${refusal} generation is not cached, so an in-place repair recovers without Recompute`, async () => {
+  test(`a ${refusal} generation is discarded or paused until an explicit repair`, async () => {
     // Arrange: uncertainty and capacity failures must not turn into permanent warm-cache refusals.
     let event =
       refusal === 'doubt' ? usage(1, { at: undefined }) : usage(1, { messageId: 'x'.repeat(CANONICAL_BYTES) });
@@ -73,7 +73,7 @@ for (const refusal of ['doubt', 'capacity']) {
           end: 100,
           size: 100,
           checkpoint: 'generation',
-          spendFromOffset: 0,
+          ...(refusal === 'doubt' ? { ownerCreatedAt: '2026-01-01T00:00:00Z' } : { spendFromOffset: 0 }),
           events: [event],
         }),
       store: {
@@ -87,11 +87,15 @@ for (const refusal of ['doubt', 'capacity']) {
       pageBytes: 100,
     });
     const read = () => subject.read('invented' as FerretId, CATALOG, false, { bytes: 1_000, deadline: 1 });
-    expect((await read()).status).toBe('unreadable');
-    expect(stored).toBeUndefined();
+    expect((await read()).status).toBe(refusal === 'doubt' ? 'unreadable' : 'partial');
+    if (refusal === 'doubt') expect(stored).toBeUndefined();
+    else expect(stored?.accountingOverflow).toBe(true);
     // Act / Assert: repaired bytes are read from the last valid prefix, without a fresh request.
     event = usage(1);
-    expect(await read()).toMatchObject({ status: 'read', fold: { totals: { calls: 1 } } });
+    expect(await subject.read('invented' as FerretId, CATALOG, true, { bytes: 1000, deadline: 1 })).toMatchObject({
+      status: 'read',
+      fold: { totals: { calls: 1 } },
+    });
     expect(stored?.totals.calls).toBe(1);
   });
 }

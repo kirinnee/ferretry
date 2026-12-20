@@ -104,6 +104,7 @@ async function boot(
 ) {
   const id = ferretId('accounting-fixture');
   const handles = new Map<FerretId, HarnessTranscriptBytes>();
+  const data = new Map<FerretId, { bytes: Uint8Array; mtimeMs: number }>();
   const fake = new FakeFerrets();
   const add = (
     name: FerretId,
@@ -111,19 +112,24 @@ async function boot(
     ownerCreatedAt: Instant,
     parent?: FerretId,
     offset?: number,
+    mtimeMs = 1,
   ) => {
     const bytes = new TextEncoder().encode(
       `${lines.map(r => (typeof r === 'string' ? r : JSON.stringify(r))).join('\n')}\n`,
     );
+    data.set(name, { bytes, mtimeMs });
     handles.set(name, {
       format,
       file: `invented-file-${name}`,
       size: bytes.length,
-      mtimeMs: 1,
+      mtimeMs,
       ownerCreatedAt,
       ...(offset === undefined ? {} : { spendFromOffset: offset }),
-      read: async (offset, length) => bytes.slice(offset, offset + length),
-      stat: async () => ({ size: bytes.length, mtimeMs: 1 }),
+      read: async (offset, length) => (data.get(name)?.bytes ?? bytes).slice(offset, offset + length),
+      stat: async () => ({
+        size: data.get(name)?.bytes.length ?? bytes.length,
+        mtimeMs: data.get(name)?.mtimeMs ?? mtimeMs,
+      }),
       close: async () => undefined,
     });
     fake.add({
@@ -147,7 +153,7 @@ async function boot(
     secrets,
     fakes: { ferrets, logins, vault: new FakeVault(), asks: new StubAsksV2(), mailbox: new FakeMailbox() },
   });
-  return { h, id, add };
+  return { h, id, add, handles };
 }
 
 const human = (n: number) => ({
@@ -520,6 +526,35 @@ test('an undated copied request with a trusted byte receipt never becomes spend'
     expect(view.kpis).toMatchObject({ calls: 0, tokensIn: 0, tokensOut: 0, cost: { usdMicros: 0 } });
     expect(view.growth.series[0]?.points).toHaveLength(1);
     expect(view.members[0]?.note).toContain('2 earlier calls');
+    await assertSpend(h, id, view);
+  } finally {
+    await h.stop();
+  }
+});
+
+test('a same-size early edit outside the tail checkpoint invalidates both views through the real byte reader', async () => {
+  // Arrange
+  const source = [
+    human(0),
+    reply(1, 'edited', 100, 900, 0, 20),
+    human(2),
+    { ...human(3), message: { role: 'user', content: 'padding'.repeat(2000) } },
+  ];
+  const { h, id, add } = await boot(source, 'claude', 0);
+  try {
+    const initial = (
+      await h.request('GET', `/v1/ferrets/${id}/context`, { query: { scope: 'self' } })
+    ).json<ContextAnalysis>();
+    await assertSpend(h, id, initial);
+    // Same inode token, length and tail bytes; only a leading counter and mtime change.
+    add(id, [human(0), reply(1, 'edited', 100, 900, 0, 10), ...source.slice(2)], stamp(0), undefined, 0, 2);
+    // Act
+    const response = await h.request('GET', `/v1/ferrets/${id}/context`, { query: { scope: 'self' } });
+    const view = response.json<ContextAnalysis>();
+    // Assert
+    expect(response.status).toBe(200);
+    expect(view.kpis.tokensOut).toBe(10);
+    expect(view.kpis.cost.usdMicros).toBeLessThan(initial.kpis.cost.usdMicros);
     await assertSpend(h, id, view);
   } finally {
     await h.stop();
