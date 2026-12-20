@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
+import { RegistryInstallSummarySchema } from '@ferretry/plugin-registry/contract';
 import {
   catalogsStep,
   V5_CATALOG_BLOBS,
@@ -271,6 +272,13 @@ const landed = <T extends { schemaVersion: number }>(v4: T) => {
   return { format: 1, schemaVersion: 1, ...body };
 };
 
+const registryDocument = (version = 3) => {
+  const { defaultCatalogId, catalogs: registries, ...body } = catalogs(version);
+  return { ...landed(body), defaultRegistryId: defaultCatalogId, registries };
+};
+const { catalogId, catalogName, ...sourceProvenance } = provenance;
+const installedProvenance = { ...sourceProvenance, registryId: catalogId, registryName: catalogName };
+
 test('the step takes the catalogs slot after Warden, with the skill folders its install records name right after', () => {
   const ids = STEPS.map(step => step.id);
   expect(ids.indexOf('catalogs')).toBe(ids.indexOf('warden') + 1);
@@ -279,27 +287,37 @@ test('the step takes the catalogs slot after Warden, with the skill folders its 
   expect(STEPS.find(step => step.id === 'catalogs')).toBe(catalogsStep);
 });
 
-test('every catalog file keeps every value; only the envelope changes and the blobs are the same bytes', async () => {
+test('v4 fields become registry fields while values and frozen blob bytes are preserved', async () => {
   await fullHome();
   const report = await catalogsStep.run(f.ctx());
   expect(report.status).toBe('converted');
 
-  expect(await written(V5_CATALOGS)).toEqual(landed(catalogs()));
+  expect(await written(V5_CATALOGS)).toEqual(registryDocument());
   expect(await written(V5_CATALOG_LINKS)).toEqual(landed(links));
-  expect(await written(V5_CATALOG_MEMBERS)).toEqual(landed(members()));
-  expect(await written(V5_CATALOG_SHARES)).toEqual(landed(shares));
+  expect(await written(V5_CATALOG_MEMBERS)).toEqual({
+    ...landed(members()),
+    members: members().members.map(({ catalogIds, ...member }) => ({ ...member, registryIds: catalogIds })),
+  });
+  expect(await written(V5_CATALOG_SHARES)).toEqual({
+    ...landed(shares),
+    shares: shares.shares.map(({ catalogIds, ...share }) => ({ ...share, registryIds: catalogIds })),
+  });
   expect(await written(V5_CATALOG_MEMBER_PASSKEYS)).toEqual(landed(memberPasskeys));
   expect(await readFile(join(f.to, V5_CATALOG_BLOBS, `${BLOB_HEX}.json`), 'utf8')).toBe(BLOB_TEXT);
   // The pins, publishers and revisions are kept: nothing auto-updates; a former runtime name is the current one.
   expect(await written(V5_CATALOG_INSTALLS)).toEqual({
     ...landed(catalogInstalls),
     installs: [
-      { ...catalogInstalls.installs[0], target: { scope: 'runtime', runtime: 'new-name', profile: 'default' } },
+      {
+        ...catalogInstalls.installs[0],
+        provenance: installedProvenance,
+        target: { scope: 'runtime', runtime: 'new-name', profile: 'default' },
+      },
     ],
   });
 
   // Not carried: live member unlocks, the hold/skip choices and the backups.
-  for (const name of ['member-unlocks.json', 'catalogs.v2.json', 'catalog-install-prefs.json'])
+  for (const name of ['member-unlocks.json', 'catalogs.v2.json', 'registry-install-prefs.json'])
     expect(await exists(join('state/catalogs', name))).toBe(false);
   expect(report.notCarried.map(item => item.what).join('\n')).toContain('member-unlocks.json');
   // The local skill copies file is named in the report with its plain reason, and is not written to v5.
@@ -328,6 +346,35 @@ test('every catalog file keeps every value; only the envelope changes and the bl
   expect(JSON.stringify(report)).not.toContain('FAKE-');
 });
 
+test('a real v4 catalog-installs.json input keeps its catalogId and writes a valid 5.0 registry install', async () => {
+  await f.put('state/catalog-installs.json', catalogInstalls);
+  const input = await readFile(join(f.from, 'state/catalog-installs.json'), 'utf8');
+  const report = await catalogsStep.run(f.ctx());
+  expect(report.status).toBe('converted');
+  expect(V5_CATALOG_INSTALLS).toBe('state/registry/installs.json');
+  const output = await written('state/registry/installs.json');
+  const installs = output.installs as readonly { installId: string; provenance: unknown }[];
+  expect(installs).toHaveLength(1);
+  expect(installs[0]!.installId).toBe(INSTALL);
+  const converted = installs[0]!.provenance as Record<string, unknown>;
+  expect(converted.registryId).toBe(CAT);
+  expect(converted.registryName).toBe('Fake catalog');
+  expect(
+    RegistryInstallSummarySchema.parse({
+      id: installs[0]!.installId,
+      registry: converted.registryId,
+      item: converted.itemId,
+      kind: converted.kind,
+      digest: converted.digest,
+    }).digest,
+  ).toBe(BOUND);
+  expect(installs[0]!.provenance).not.toHaveProperty('catalogId');
+  expect(installs[0]!.provenance).not.toHaveProperty('catalogName');
+  expect(await exists('state/catalogs')).toBe(false);
+  expect(await readFile(join(f.from, 'state/catalog-installs.json'), 'utf8')).toBe(input);
+  expect(JSON.parse(input).installs[0].provenance.catalogId).toBe(CAT);
+});
+
 test('every converted catalogs file is read by v5’s own state port and daemon schemas (the converted home is usable)', async () => {
   await fullHome();
   expect((await vaultStep.run(f.ctx())).status).toBe('converted');
@@ -350,7 +397,7 @@ const { StatePasskeyStore } = await import(repo + '/packages/plugins/registry/da
 const defs = Object.fromEntries(manifest.data.state.map(def => [def.name, def]));
 const port = state.createStatePort({ home, pluginId: 'registry', fs: state.createNodeHostFs(), files: manifest.data.state });
 const schemas = {
-  catalogs: RegistryDocumentSchema,
+  registries: RegistryDocumentSchema,
   links: LinksDocumentSchema,
   members: members.MembersDocumentSchema,
   shares: members.SharesDocumentSchema,
@@ -371,7 +418,7 @@ console.log(JSON.stringify(out));
   const [text, error] = [await new Response(child.stdout).text(), await new Response(child.stderr).text()];
   expect({ code: await child.exited, error }).toEqual({ code: 0, error: '' });
   expect(JSON.parse(text)).toEqual({
-    catalogs: 'ok',
+    registries: 'ok',
     links: 'ok',
     members: 'ok',
     shares: 'ok',
@@ -460,7 +507,7 @@ test('catalogs.json version 2 is upgraded as v4 does; version 1 is refused with 
   await f.put('state/catalogs/catalogs.json', catalogs(2));
   const report = await catalogsStep.run(f.ctx());
   expect(report.status).toBe('converted');
-  expect(await written(V5_CATALOGS)).toEqual(landed(catalogs(2)));
+  expect(await written(V5_CATALOGS)).toEqual(registryDocument(2));
   expect(report.note).toContain('schema version 2');
 
   await f.clean();

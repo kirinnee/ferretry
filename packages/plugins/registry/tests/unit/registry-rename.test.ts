@@ -89,11 +89,50 @@ const ${word}Id = source.${plural}[id];`;
     expect(actual).toBe(input);
   });
 
+  test('keeps the harness runtime model inventory indexed-access key', () => {
+    // Arrange
+    const input = `type Models = HarnessRuntimeSwitch['${plural}'];`;
+    // Act
+    const actual = renameCode(
+      'packages/core/ferrets/daemon/lib/session/runtime-control/ferret-control.ts',
+      input,
+      false,
+      new Set(),
+    );
+    // Assert
+    expect(actual).toBe(input);
+  });
+
   test('preserves a signing prefix in a template as well as a complete literal', () => {
     // Arrange
     const input = `const label = \`ferretry-${word}-\${kind}-v1\`;`;
     // Act
     const actual = renameCode('contract.ts', input, true, new Set());
+    // Assert
+    expect(actual).toBe(input);
+  });
+
+  test('preserves sealing AAD and every signed domain label during an owning rename', () => {
+    // Arrange
+    const input = `const seal = '${word}-link:';
+const prefix = \`ferretry-${word}-\${kind}-v1\`;
+const labels = ['ferretry-${word}-manifest-v1', 'ferretry-${word}-item', 'ferretry-${word}-link-v1'];`;
+    // Act
+    const actual = renameCode('contract.ts', renameWords('contract.ts', input, true), true, new Set());
+    // Assert
+    expect(actual).toBe(input);
+  });
+
+  test('keeps converter input paths, JSON keys and provenance accesses in the v4 vocabulary', () => {
+    // Arrange
+    const input = `const file = 'state/${word}-installs.json';
+const prefs = 'state/${word}-install-prefs.json';
+const pattern = 'state/${plural}, ${word}-install*.json';
+const provenance = { ${word}Id: 'one', ${word}Name: 'Mine' };
+const source = install.provenance.${word}Id;
+const summary = { ${plural}: [] };`;
+    // Act
+    const actual = renameCode('migration/v4-to-v5/tests/unit/inputs.test.ts', input, false, new Set());
     // Assert
     expect(actual).toBe(input);
   });

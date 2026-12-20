@@ -1,4 +1,4 @@
-# Registries: sharing skills and MCP setups, signed
+# Registry: sharing skills and MCP setups, signed
 
 ## Package parts (RG-0 / RG-0b)
 
@@ -52,7 +52,7 @@ come, is [design/catalogs.md](design/catalogs.md); the Sharing page, skill rows,
 
 **Where it is in the app.** The **Sharing** page, `/d/<machine>/sharing/<tab>`, works like a marketplace (&B131) with
 three tabs: **Subscriptions** (`shared`, the first and default tab: what you subscribe to and can install), **My
-registries** (`catalogs`: what this machine publishes) and **People** (`people`). The old **Skills** tab is gone; an
+registries** (`registries`: what this machine publishes) and **People** (`people`). The old **Skills** tab is gone; an
 address naming it opens Subscriptions. Phone: **More › Sharing**. Desktop: the top bar, the sidebar footer and the
 narrow rail. The palette also finds **Sharing**, **Subscriptions** and **Publish skills…** (which opens My registries).
 Settings › Machine › Registries is only a link to Sharing › My registries. `/shared` stays for a browser
@@ -61,10 +61,9 @@ Which parts are live is the [phase table](#what-is-built) at the end. The machin
 [the publisher side](#the-publisher-side).
 
 The wire contract is `packages/plugins/registry/contract/wire/shared-registry.ts` (items, manifests, files),
-`shared-catalog-review.ts` (the review and its warnings) and the other `shared-catalog-*.ts` files beside them. Signing and
+`shared-registry-review.ts` (the review and its warnings) and the other `shared-registry-*.ts` files beside them. Signing and
 checking are `packages/core/kernel/host/session/wire/registry-signature.ts`, beside the identity they use (the app and the
-relay worker carry their own copies under `packages/plugins/registry/app/lib/` and `packages/plugins/registry/worker/src/lib/`). In code everything is `SharedCatalog*`, because "registry" already names four
-other things (design §1).
+relay worker carry their own copies under `packages/plugins/registry/app/lib/` and `packages/plugins/registry/worker/src/lib/`). Published items use `SharedRegistry*` in code.
 
 ## The one rule
 
@@ -199,7 +198,7 @@ before it shows anything, but the installer always runs them again.
 
 ## The review
 
-The installer answers a preview from one module, `shared-catalog-review.ts`, so what a person reads and
+The installer answers a preview from one module, `shared-registry-review.ts`, so what a person reads and
 what gets written can never disagree:
 
 - **Every file in full**: `SKILL.md` first, then every other file by path. Each invisible or
@@ -253,10 +252,10 @@ What exists on the machine that makes a registry. Everything here needs the **`s
 > governed by a device grant and work at once. See [grants.md](grants.md#changing-a-devices-grants).
 
 ```text
-fy registry create "Team skills"                       # an empty catalog, revision 1
+fy registry create "Team skills"                       # an empty registry, revision 1
 fy registry add "Team skills" --skill review-pr        # shows ALL of it, then asks y/N
 fy registry add "Team skills" --mcp docs --summary "Search our docs"
-fy registry export "Team skills" --out team.catalog.json
+fy registry export "Team skills" --out team.registry.json
 ```
 
 - `ls`, `create`, `rename`, `describe`, `rm` manage registries. `add`, `publish`, `withdraw` manage items.
@@ -264,11 +263,11 @@ fy registry export "Team skills" --out team.catalog.json
   several sources is never guessed: the command lists them and stops.
 - `add` and `publish` print the full review and the warnings the installer will see, then ask `y/N`.
   `--yes` skips the question, not the printing. `rm` and `withdraw` ask too.
-- `publish <catalog> <item>` freezes the source again as the item's **next version**. If the source
-  has not changed it says "nothing to publish". It prints [what changed](#what-changed-catalogs-3d-1) from the
+- `publish <registry> <item>` freezes the source again as the item's **next version**. If the source
+  has not changed it says "nothing to publish". It prints [what changed](#what-changed-registries-3d-1) from the
   version installers get now, then the full review, and only then asks `y/N`.
-- `versions <catalog> <item>` lists every version the item has, oldest first, with the current one marked. It only reads.
-- `export` writes `<catalog-name>.catalog.json` (or `--out`) and refuses to overwrite without `--force`
+- `versions <registry> <item>` lists every version the item has, oldest first, with the current one marked. It only reads.
+- `export` writes `<registry-name>.registry.json` (or `--out`) and refuses to overwrite without `--force`
   (before asking the daemon to sign anything). Before it signs, it **prints every live item with its
   version and digest and asks `y/N`** (`--yes` skips the ask, not the printing), and after the daemon
   answers it checks that what was signed is exactly what was printed, writing nothing if it is not. The
@@ -328,11 +327,11 @@ between them are byte-identical**. A reader that saw revision 7 refuses a signed
 
 Exactly one registry's revision rises for a rename, a description, an add (new or existing), a withdrawal or a relist. A new version raises the revision of **every registry that lists the item live** (one write carries all of them, whichever route published it), and leaves a registry that withdrew the item alone. Making a registry the default changes no manifest, so no revision rises.
 
-A registry serves the versions from the one it joined at (or was relisted at) onward: the entry's optional `sinceVersion` (absent means 1, so registries made before 3c-2 serve every version) is set to the item's current version when an existing item is added or relisted, and `frozenItem` refuses any older version as `item_unknown`, so **a registry never serves a version below its `sinceVersion`**. Publishing a new version leaves `sinceVersion` alone. `sinceVersion` is a floor, not a ceiling: when an item is added or relisted while newer versions already exist (the current version was rolled back), the entry also stores `joinedAtMax`, the newest version that existed then, because the person who added it reviewed `sinceVersion` and was never shown the ones between. **A registry may serve its `sinceVersion`, its current version, and any version after `joinedAtMax`; never one in between.** `joinedAtMax` is absent (no gap) unless a newer version existed, so entries from before 3d-2 carry none; see the declared gap below. A live entry's `sinceVersion` can never be newer than the item's current version: the document is refused as damaged if it is. Only the current version is exported. The first call on a 3d-2 daemon raises the file to **`schemaVersion: 3`** (same shape, nothing else changes) and keeps the old file as `catalogs.v2.json`, so a 3c-1 or 3d-1 daemon, which only reads versions it knows, refuses it (`store_damaged`) and never writes. A downgrade needs the file restored: stop the daemon, `mv catalogs.v2.json catalogs.json` ([Going back from version 3](#upgrading-from-version-2)). Without that, a 3d-1 build would have read the file, ignored `joinedAtMax` and retirement, and written entries back without them.
+A registry serves the versions from the one it joined at (or was relisted at) onward: the entry's optional `sinceVersion` (absent means 1, so registries made before 3c-2 serve every version) is set to the item's current version when an existing item is added or relisted, and `frozenItem` refuses any older version as `item_unknown`, so **a registry never serves a version below its `sinceVersion`**. Publishing a new version leaves `sinceVersion` alone. `sinceVersion` is a floor, not a ceiling: when an item is added or relisted while newer versions already exist (the current version was rolled back), the entry also stores `joinedAtMax`, the newest version that existed then, because the person who added it reviewed `sinceVersion` and was never shown the ones between. **A registry may serve its `sinceVersion`, its current version, and any version after `joinedAtMax`; never one in between.** `joinedAtMax` is absent (no gap) unless a newer version existed, so entries from before 3d-2 carry none; see the declared gap below. A live entry's `sinceVersion` can never be newer than the item's current version: the document is refused as damaged if it is. Only the current version is exported. The first call on a 3d-2 daemon raises the file to **`schemaVersion: 3`** (same shape, nothing else changes) and keeps the old file as `registries.v2.json`, so a 3c-1 or 3d-1 daemon, which only reads versions it knows, refuses it (`store_damaged`) and never writes. A downgrade needs the file restored: stop the daemon, `mv registries.v2.json registries.json` ([Going back from version 3](#upgrading-from-version-2)). Without that, a 3d-1 build would have read the file, ignored `joinedAtMax` and retirement, and written entries back without them.
 
 The publisher name the manifest carries is **stored with the registry** when it is made (the machine's
 name then: the owner's, set with `fy daemon name`, else the host name) and signed from the store at every export, so renaming the machine does not change the bytes
-of a revision. `PATCH` may set it, which is a change like a rename. Restoring `catalogs.json` from a
+of a revision. `PATCH` may set it, which is a change like a rename. Restoring `registries.json` from a
 backup can **reuse revision numbers**: an installer that saw a newer revision of this registry refuses
 the restored older one, and the fix is to publish something new so the revision passes theirs.
 
@@ -362,8 +361,8 @@ All are `sharing`/`use`, `noStore`, and the writes answer a ferret 403 `owner_on
 | `POST /v1/registry-items/quick-add/undo`             | take that add back with its token (single use, 60 s)                                                                                           | refused      |
 | `POST /v1/registries/:id/export`                     | sign and return the registry file                                                                                                              | refused      |
 
-Refusals keep their code: 404 `catalog_unknown` / `item_unknown` / `source_unknown`; 409 `item_withdrawn`,
-`name_taken`, `catalog_full`, `catalogs_full` (256 registries), `items_full` (4,096 items, or 1,000 versions of one item), `version_current`, `version_retired`, `version_before_join`, `item_listed`, `current_changed`, `source_ambiguous`, `changed_since_preview`, `nothing_to_publish`, `same_as_version`; 404 `version_unknown`; 400
+Refusals keep their code: 404 `registry_unknown` / `item_unknown` / `source_unknown`; 409 `item_withdrawn`,
+`name_taken`, `registry_full`, `registries_full` (256 registries), `items_full` (4,096 items, or 1,000 versions of one item), `version_current`, `version_retired`, `version_before_join`, `item_listed`, `current_changed`, `source_ambiguous`, `changed_since_preview`, `nothing_to_publish`, `same_as_version`; 404 `version_unknown`; 400
 `public_unavailable`; 410 `undo_expired`; 413 `export_too_big` (the file would be over 32 MiB: export fewer items); 422
 `source_refused`; 503 `signing_unavailable`; 500 `store_damaged` / `export_failed`.
 
@@ -409,20 +408,20 @@ the current version, is the owner's and answers a ferret 403 `forbidden` (older 
 not something an agent needs). The `changes` and the version reads are the same bytes whoever asks. A version read reads the kept copy, and
 refuses a copy that no longer matches its digest.
 
-The feature flag is `catalogs.versions.1`: a daemon reports it when it answers the item routes above (making a version current and retiring one are `catalogs.versions.2`, see 3d-2 below), so the app
+The feature flag is `registries.versions.1`: a daemon reports it when it answers the item routes above (making a version current and retiring one are `registries.versions.2`, see 3d-2 below), so the app
 dials them only where the machine says it can.
 
 ### Making a version current, retiring one, and the signed version list (registries 3d-2)
 
 Publishing always makes the new version current. This slice adds the other two things an owner does with versions
-already kept, and a signed list of what a registry offers. The owner's screens for it are [catalogs 3d-4](#the-owners-versions-in-the-app-catalogs-3d-4); there is no installer for the list yet.
+already kept, and a signed list of what a registry offers. The owner's screens for it are [registries 3d-4](#the-owners-versions-in-the-app-registries-3d-4); there is no installer for the list yet.
 
 - **`PUT /v1/registry-items/:itemId/current` `{version, from}`** makes a kept version the one every live registry
   serves. `from` must still be the current version (409 `current_changed` otherwise). It bumps **every live
   registry that lists the item in one write** and leaves each `sinceVersion` alone. Making the version that is
   already current is 409 `nothing_to_publish`.
 - **`PATCH /v1/registry-items/:itemId/versions/:version` `{retired}`** retires a version (it stops being offered)
-  or brings it back. The answer is `{itemId, version, retiredAt?, catalogs:[{catalogId, revision}]}`; `retiredAt`
+  or brings it back. The answer is `{itemId, version, retiredAt?, registries:[{registryId, revision}]}`; `retiredAt`
   is absent once it is back in use. Retiring or unretiring bumps every live registry in one write. Asking for the
   state it already has writes nothing.
 - **Version numbers are never reused.** Retiring does not free a number: the next publish is still the next number.
@@ -449,14 +448,14 @@ current cannot widen who sees what:
 signed manifest can ask "what else is there" without trusting the transport.
 
 - It is `{versions, spki, sig}`. `versions` is `format: "ferretry-catalog-versions"`, `version: 1`, then the
-  `publisher`, `catalogId`, `itemId`, `revision`, `issuedAt`, `current` and `offered[]`
+  `publisher`, `registryId`, `itemId`, `revision`, `issuedAt`, `current` and `offered[]`
   (`version`, `digest`, `size`, `publishedAt`, `summary`), oldest first.
 - It **offers only versions the registry may serve (see the audience rule) that are not retired, and the current
   version is always offered.** A registry that joined at version 3 is never offered 1 or 2.
 - The signature covers the label `ferretry-catalog-versions-v1`, one `0x00` byte and the SHA-256 of the list's
   canonical JSON. The manifest's label is different, so **a manifest signature never verifies as a list and the
   reverse**.
-- A reader proves the list belongs to a manifest it holds: `publisher`, `catalogId`, `itemId`, `revision` and
+- A reader proves the list belongs to a manifest it holds: `publisher`, `registryId`, `itemId`, `revision` and
   `issuedAt` equal the manifest's, `spki` is the same key, and `current` and the digest of the current entry equal the
   manifest line, including its size and summary (`verifyRegistryItemAgainstVersions` in `packages/plugins/registry/worker/src/lib/registry-signature.ts`); an item
   read from the list must also match the entry's digest, size and summary. Any difference is refused.
@@ -485,19 +484,19 @@ The decision is a pure function of the manifest and the status; the member app t
 owns its unit test. Nothing in this slice builds that app model.
 
 **Who may.** Both writes are the owner's (`sharing.use`, a person, not a ferret: 403 `owner_only`) and ask for no new
-passkey. The audit records ids only: a `catalog.changed` entry with action `make-current`, `retire` or `unretire`,
+passkey. The audit records ids only: a `registry.changed` entry with action `make-current`, `retire` or `unretire`,
 the item id, the version and the registries and revisions it raised. A retire or unretire is recorded only when it changed
 something: the answer carries `changed`, and asking for the state a version is already in (`changed: false`, nothing
 written, no revision raised) is not an audit entry. The action comes from the request's `retired` flag, so a refused
 unretire is recorded as an `unretire` that did not succeed, never as a retire; a body that cannot be read is recorded
 as `retirement`.
 
-The feature flag is `catalogs.versions.2`: a daemon reports it when it answers these three routes, so an owner app
+The feature flag is `registries.versions.2`: a daemon reports it when it answers these three routes, so an owner app
 dials the two owner routes only where the machine says it can. A member app has no flag to read and uses the 404 rule
 above.
 
 **For 3d-3 (recorded, not built).** An install chosen from the version list must keep the existing
-`catalog_revision_older` pin: an install chosen from a version list is checked against the manifest the list was
+`registry_revision_older` pin: an install chosen from a version list is checked against the manifest the list was
 verified with, and a manifest older than the revision of that registry the app has already seen is refused, so a stale or
 replayed list cannot install an older version.
 
@@ -505,7 +504,7 @@ replayed list cannot install an older version.
 invent one. That is safe because the window needs a rollback, no released build could roll an item back, and so such an
 entry never sat below a newer version. The one way to open it is to run a 3d-1 build on a file that a 3d-2 build had
 already rolled back (3d-1 would add entries without `joinedAtMax`). The version 3 file stops that: a 3d-1 build refuses
-it (`store_damaged`) and never writes. It happens only if the owner restores `catalogs.v2.json` over a file that holds a
+it (`store_damaged`) and never writes. It happens only if the owner restores `registries.v2.json` over a file that holds a
 rollback, which the downgrade note above warns against.
 
 ### One item in many registries, and the default (registries 3c-2)
@@ -518,10 +517,10 @@ the frozen current version and reads no source. That preview is open to a ferret
 registry that lists the item live.
 
 `PATCH` with `role: "default"` makes a registry the default **without a revision** (it is not in any manifest). There is
-no demoting to none: another registry replaces it, and deleting the default clears it. `role` and `defaultCatalogId` are
-optional response fields. The CLI: `fy registry ls` marks the default, `fy registry default <catalog>` sets it, and
-`fy registry add <catalog> --item <itemId>` prints the frozen review and asks y/N. The feature flag is
-`catalogs.items.1`. The app's use of these is [The app (catalogs 3c-4)](#the-app-catalogs-3c-4).
+no demoting to none: another registry replaces it, and deleting the default clears it. `role` and `defaultRegistryId` are
+optional response fields. The CLI: `fy registry ls` marks the default, `fy registry default <registry>` sets it, and
+`fy registry add <registry> --item <itemId>` prints the frozen review and asks y/N. The feature flag is
+`registries.items.1`. The app's use of these is [The app (registries 3c-4)](#the-app-registries-3c-4).
 
 ### One-tap Add, and Undo (registries 3c-3)
 
@@ -539,7 +538,7 @@ the daemon decides.
   **`already` (200)** is a double tap: the item is live in the default registry and nothing is written.
 - **The default registry is made lazily**, in the same single write as the item: "<this machine's label>'s skills", the label
   cut so the name is at most 80 characters, then "… 2" to "… 9" when the name is taken (`name_taken` after nine). A refusal
-  (`catalogs_full`, `catalog_full`, `items_full`) leaves nothing written. A source is matched to a kept item by that
+  (`registries_full`, `registry_full`, `items_full`) leaves nothing written. A source is matched to a kept item by that
   item's **current** version; when two or more kept items are the same source (the sheet made one per registry) the tap is
   409 `source_ambiguous`, naming the item ids, and the caller names one by `itemId`. Whether the item is already live,
   or needs review, is decided before the default registry is made or checked. A kept item joins through the same step as
@@ -555,14 +554,14 @@ the daemon decides.
   alongside it.
 - Declared gap: **the undo record is in memory.** A restart forgets every token, so Undo then answers 410 and the person
   must withdraw the item the ordinary way (nothing does it for them); it also forgets which revisions were signed, which is why no add survives a restart as
-  retractable. The feature flag is `catalogs.quick-add.1`. Audit: `catalog.changed`, `publish` or `undo`, ids only
+  retractable. The feature flag is `registries.quick-add.1`. Audit: `registry.changed`, `publish` or `undo`, ids only
   ([audit.md](audit.md)); a `review` or `already` answer changed nothing and is not recorded.
 
 ### The app (registries 3c-4)
 
-The skill and MCP rows (`features/catalogs/catalog-item-row.tsx`) use the two routes above. The app ships before the
+The skill and MCP rows (`features/registries/registry-item-row.tsx`) use the two routes above. The app ships before the
 daemon, so it asks `GET /v1/health` once per read and uses a route only when the matching flag is there:
-`catalogs.quick-add.1` for one-tap Add, `catalogs.items.1` for the default registry, **Make default** and **Add to another
+`registries.quick-add.1` for one-tap Add, `registries.items.1` for the default registry, **Make default** and **Add to another
 registry…**. A machine that cannot be asked (the read fails) offers neither, and every row keeps the sheet it had before.
 
 - **Publish is one tap** when the machine says it can: the row's ⋯ item says where it goes, "Publish in ‹default
@@ -583,25 +582,25 @@ registry…**. A machine that cannot be asked (the read fails) offers neither, a
   preselected; with no default yet, the sheet offers the machine’s default name as the new registry and makes it the
   default once the add lands (the **Make default** step is best effort: the add has already succeeded). A
   `needs-summary` answer carries no preview, so the sheet starts from Preview.
-- **A refused tap** (`catalogs_full`, `items_full`, `source_ambiguous`, `source_refused` and the rest) opens the same
+- **A refused tap** (`registries_full`, `items_full`, `source_ambiguous`, `source_refused` and the rest) opens the same
   sheet with the refusal in one sentence, so the person can pick a registry by hand.
 - **Sharing › My registries** marks the default registry with a **default** badge, in the list and on the detail. On the
   detail of any other registry, **⋯ › Make default** (`PATCH role: "default"`) makes it the default and says so; it is
-  shown only when the machine has `catalogs.items.1`.
+  shown only when the machine has `registries.items.1`.
 - **Add to another registry…** (the row's ⋯, for an item already in a registry) reads `GET /v1/registry-items`, finds the
   item by source, and opens the sheet in **add-existing** mode: the registries that already list the item live are
   left out of the picker; the sheet opens already showing the **frozen current version** (a preview by `{itemId}`, no source read; Preview re-reads it); Add sends
   `{itemId, version}` with the version that was reviewed. If the item moved on (409 `current_changed`, or
   `changed_since_preview`) the sheet reads the frozen version again, shows it, and says so, and the person adds
-  again. Without `catalogs.items.1` the entry opens the ordinary sheet.
+  again. Without `registries.items.1` the entry opens the ordinary sheet.
 
 Versions are in the next section.
 
 ### The owner's versions in the app (registries 3d-4)
 
 The owner sees, compares, rolls back and retires versions from the app. It is built only where the machine
-advertises the flag: `catalogs.versions.1` for reading (the sheet, the changes, the changes in Publish update) and
-`catalogs.versions.2` for the three buttons that write. Without them today's screens stay as they were. Everything is
+advertises the flag: `registries.versions.1` for reading (the sheet, the changes, the changes in Publish update) and
+`registries.versions.2` for the three buttons that write. Without them today's screens stay as they were. Everything is
 the owner's: it appears only on the surfaces that already show owner actions (the row's ⋯ on the skill and MCP rows,
 and Sharing › My registries), never to a member.
 
@@ -636,7 +635,7 @@ and Sharing › My registries), never to a member.
   buttons the daemon would accept are drawn: the current version offers neither, a retired one only Bring back, an
   ordinary one Make current and Retire.
 
-The frames are `harness/catalogs-versions-screenshot.tsx` (`harness/out/catalogs-versions-*.png`).
+The frames are `harness/registries-versions-screenshot.tsx` (`harness/out/registries-versions-*.png`).
 
 ### Why a ferret may only list
 
@@ -648,16 +647,16 @@ every route above except the two reads. Governed remote callers also need a pass
 
 ### Storage
 
-Under `<FY_HOME>/state/catalogs/`, directory `0700`, files `0600`, written atomically:
+Under `<FY_HOME>/state/registry/`, directory `0700`, files `0600`, written atomically:
 
-- `catalogs.json` (**schema version 3**): one shared **item table** and the registries that list its items.
+- `registries.json` (**schema version 3**): one shared **item table** and the registries that list its items.
   An item holds its kind, name, source and a line per version. A registry holds its own settings, its
   `revision` and an ordered list of `entries` (`itemId`, `addedAt`, `withdrawnAt` once withdrawn). A
   version carries two digests:
   - `contentDigest`: the digest of the version with the three fields that name a registry
-    (`catalogId`, `itemId`, `itemVersion`) replaced by fixed placeholders, so the same content has the
+    (`registryId`, `itemId`, `itemVersion`) replaced by fixed placeholders, so the same content has the
     **same** `contentDigest` in every registry. This is the **shared copy**.
-  - `bindings[catalogId] = { digest, size }`: the digest and size of the item **as that registry signs
+  - `bindings[registryId] = { digest, size }`: the digest and size of the item **as that registry signs
     it**. A signed item names its registry, so the digest differs per registry and the signed format
     cannot change.
 
@@ -670,9 +669,9 @@ Under `<FY_HOME>/state/catalogs/`, directory `0700`, files `0600`, written atomi
   in the file name), once per version. Reading it for a
   registry sets the three placeholder fields back (a pure step), and **every read checks both**: the
   shared copy against its `contentDigest`, and the re-identified item against that registry's
-  `bindings[catalogId].digest`. A blob is written before the document that lists it.
-- `catalogs.v1.json`: the version 1 file as it was, kept by the upgrade (see below). Nothing reads it.
-- `catalogs.v2.json`: the version 2 file as it was, kept by the 2→3 upgrade (see below). Nothing reads it.
+  `bindings[registryId].digest`. A blob is written before the document that lists it.
+- `registries.v1.json`: the version 1 file as it was, kept by the upgrade (see below). Nothing reads it.
+- `registries.v2.json`: the version 2 file as it was, kept by the 2→3 upgrade (see below). Nothing reads it.
 
 Mutations are serialised, so two requests never interleave a read-modify-write. A new version of an item
 raises the `revision` of **every** registry that lists it live, in one document write; a registry where it
@@ -683,7 +682,7 @@ shared copies); the route still answers as before. Nothing yet removes an item n
 
 #### Upgrading from version 1
 
-A version 1 `catalogs.json` listed items inside each registry, with one blob per registry version. The
+A version 1 `registries.json` listed items inside each registry, with one blob per registry version. The
 first call that finds one upgrades it, **inside the write queue**, so two first calls upgrade once. The
 steps run in this order and each is safe to run again:
 
@@ -692,8 +691,8 @@ steps run in this order and each is safe to run again:
    digest stops the upgrade with `store_damaged` naming `blobs/<hex>.json`. **Nothing is written.** The
    next call tries again; restore the file, or install the previous Ferretry version.
 2. Write the shared copies (`blobs/<hex of contentDigest>.json`, no `sha256:` prefix).
-3. Write `catalogs.v1.json` with the exact text of the old file.
-4. Write the version 2 `catalogs.json`.
+3. Write `registries.v1.json` with the exact text of the old file.
+4. Write the version 2 `registries.json`.
 
 A crash between any two steps leaves the version 1 file in place, and the next call repeats the upgrade
 to the same bytes. The upgrade is pure and deterministic: a version 2 file is left alone. It changes
@@ -707,37 +706,37 @@ preview taken before the upgrade and sent back after it is therefore answered `4
 take a new preview and send that. Nothing is published by the refusal.
 
 **Going back.** A previous daemon only reads `schemaVersion: 1`; it refuses the version 2 file and never
-writes to it (`store_damaged`). To go back: stop the daemon, move `catalogs.v1.json` over `catalogs.json`
-(`mv catalogs.v1.json catalogs.json`), then start the previous version. **Caveat:** everything changed
+writes to it (`store_damaged`). To go back: stop the daemon, move `registries.v1.json` over `registries.json`
+(`mv registries.v1.json registries.json`), then start the previous version. **Caveat:** everything changed
 since the upgrade is lost, and revision numbers may be **reused**, which an installer that saw the newer
 revision refuses ([the revision rule](#the-revision-rule)). The refusal's advice to "move the file
 aside" is the wrong way back: the previous daemon then starts with no registries, and the next upgrade
-would write a new `catalogs.v1.json` over the backup.
+would write a new `registries.v1.json` over the backup.
 
 **If the version 2 file was already moved aside** and the previous daemon has run since, stop the daemon
-first. Copy `catalogs.v1.json` somewhere safe if it is the backup you want to keep. Then either put the
-moved-aside file back as `catalogs.json` (it is a whole, valid version 2 file, so the newer daemon reads
+first. Copy `registries.v1.json` somewhere safe if it is the backup you want to keep. Then either put the
+moved-aside file back as `registries.json` (it is a whole, valid version 2 file, so the newer daemon reads
 it as it was, with every shared copy still in `blobs/`), or, to go back to version 1, move your saved
-`catalogs.v1.json` over `catalogs.json` as above. Anything the previous daemon published in between is in
+`registries.v1.json` over `registries.json` as above. Anything the previous daemon published in between is in
 the file it wrote and is lost either way; keep that file too if you need it.
 
 #### Upgrading from version 2
 
 Version 3 has the same shape as version 2. It exists so that a build that does not know `joinedAtMax` or retirement
 cannot read the file and write it back without them. The first call that finds a version 2 file, inside the write
-queue, writes `catalogs.v2.json` with the exact text of the old file, then writes the version 3 `catalogs.json`. A
+queue, writes `registries.v2.json` with the exact text of the old file, then writes the version 3 `registries.json`. A
 crash between the two leaves the version 2 file in place and the next call repeats both to the same bytes. A version 3
 file is left alone.
 
 **Going back from version 3.** A 3c-1 or 3d-1 daemon refuses the version 3 file and never writes to it
-(`store_damaged`). To go back: stop the daemon, `mv catalogs.v2.json catalogs.json`, then start the previous version.
+(`store_damaged`). To go back: stop the daemon, `mv registries.v2.json registries.json`, then start the previous version.
 Everything changed since the upgrade is lost and revision numbers may be reused, as for version 1. Copy
-`catalogs.v2.json` somewhere safe first if you want to keep it: a later upgrade writes a new one over it.
+`registries.v2.json` somewhere safe first if you want to keep it: a later upgrade writes a new one over it.
 
 ### Audit
 
-Ids only, never what an item holds ([audit.md](audit.md)): `catalog.changed` (`create`, `update` (a rename, or a role change, which records `role`), `delete`, `publish` (a new item, a new version or an existing item listed in another registry) and `withdraw`,
-with item id, version, digest and revision; `make-current`, `retire` and `unretire` with item id, version and the registries and revisions raised) and `catalog.exported` (revision and
+Ids only, never what an item holds ([audit.md](audit.md)): `registry.changed` (`create`, `update` (a rename, or a role change, which records `role`), `delete`, `publish` (a new item, a new version or an existing item listed in another registry) and `withdraw`,
+with item id, version, digest and revision; `make-current`, `retire` and `unretire` with item id, version and the registries and revisions raised) and `registry.exported` (revision and
 item ids). Both are **kept** events.
 
 ## Installing from a file
@@ -768,11 +767,11 @@ Installing is two steps and every route has exactly one capability. A project wr
   target; another publisher's item of the same name is never replaced.
 - **Previews live in memory** only, for 600 seconds, up to 8 per caller. A preview is bound to the item's
   digest, the target **and the caller that reviewed it** (a paired device by its id, the machine's own
-  shell as the host, a ferret as an agent): another caller's apply is `catalog_preview_unknown`, and one
+  shell as the host, a ferret as an agent): another caller's apply is `registry_preview_unknown`, and one
   caller can never push another's preview out. An apply consumes it.
 - **The apply** takes `{previewId, secretBindings}`. The bindings name **exactly** the preview's
   placeholders. Each maps to one of B's own secrets (it must exist) or to `null` (unbound). Nothing is
-  bound silently, so a mismatch is `catalog_bindings_invalid`. **`null` leaves the variable OUT** of what is
+  bound silently, so a mismatch is `registry_bindings_invalid`. **`null` leaves the variable OUT** of what is
   written (the project `.mcp.json` and the runtime component alike), the install records it as unbound,
   and the apply's notes say "NAME is not set by this install. The program runs without it unless its own
   environment already has a variable of that name." An unbound placeholder is never filled by a secret of the same name. A bound project
@@ -781,8 +780,8 @@ Installing is two steps and every route has exactly one capability. A project wr
 - **It writes only through existing paths**: the project `.mcp.json` compare-and-swap, a project skill
   folder (a new port that never follows a symbolic link and refuses one on the path), and for a runtime
   the plugin that owns the item's kind (MCP for a server, Skills for a skill). The installer, after its checks,
-  hands that owner an INTERNAL `catalog.install` change (the component, its skill files and the profile entry)
-  through the `registry.items` hook's `runtime.installCatalogItem`. It is Registries' own shape, not a Runtimes change:
+  hands that owner an INTERNAL `registry.install` change (the component, its skill files and the profile entry)
+  through the `registry.items` hook's `runtime.installRegistryItem`. It is Registries' own shape, not a Runtimes change:
   Runtimes' change kinds (`component.put`, `profile.put` and the rest of `POST /v1/runtimes/proposals`) do not
   include it, so no route can submit one; only the installer produces it. The owner must resolve every
   file path and refuse any write outside the skill's own folder in the assets directory. **Skills and MCP each
@@ -795,11 +794,11 @@ Installing is two steps and every route has exactly one capability. A project wr
   install as `config/mcp/<name>.yaml` and one `mcp/<name>` layer. Both write the item through the kernel's config
   writer as the caller and the layer through Runtimes' `changeProfileLayers`, which judges the caller; a refusal after the
   first write takes back what that call wrote. While the owner of a kind is off, publishing or installing that kind
-  answers `503 catalog_kind_unavailable` and writes nothing (the artifact kind has no owner yet: a declared GAP in
+  answers `503 registry_kind_unavailable` and writes nothing (the artifact kind has no owner yet: a declared GAP in
   `ports-pending.json`). Anything already at the destination that B's install record did not write is
-  `catalog_install_conflict`. An update replaces an install only when every file it wrote still has the
+  `registry_install_conflict`. An update replaces an install only when every file it wrote still has the
   hash B recorded (files are compared by exact relative path); a file edited by hand is refused as
-  `catalog_install_edited` (see [Updating an install](#updating-an-install-catalogs-3d-3)). A runtime component is compared by a hash of what it holds, recorded at install, so a hand
+  `registry_install_edited` (see [Updating an install](#updating-an-install-registries-3d-3)). A runtime component is compared by a hash of what it holds, recorded at install, so a hand
   edit is found even when its provenance is kept. B records the resolved project folder and root, so a
   removal needs no re-derivation from the spelling the install used.
 - **A passkey for every install.** An apply from a governed caller needs a fresh step-up for the act
@@ -812,14 +811,14 @@ Installing is two steps and every route has exactly one capability. A project wr
 - **A ferret may preview and list, but never install or remove**: it is refused with `403 forbidden`
   , because an install is code that will run.
 - **What "pinned" means.** The first install from a registry records the publisher's fingerprint, and
-  later installs of that registry from any other fingerprint are `catalog_publisher_changed`. B also
+  later installs of that registry from any other fingerprint are `registry_publisher_changed`. B also
   records the highest manifest revision it has installed from, and an older revision is
-  `catalog_revision_older`. The pin, the revision and the install are recorded **only when an apply
+  `registry_revision_older`. The pin, the revision and the install are recorded **only when an apply
   succeeds**, never by a preview. Nothing updates itself: a newer version is a new preview and a new yes.
 - **Storage.** `<FY_HOME>/state/registry-installs.json`, mode `0600`, written by temp file and rename,
   with a `schemaVersion` and checked on read. It holds each install with the SHA-256 of every file it
   wrote, the publishers, the pin per registry and the highest revision seen. A damaged file stops every
-  install route with `500 catalog_installs_unreadable` instead of starting afresh.
+  install route with `500 registry_installs_unreadable` instead of starting afresh.
 
 ### Updating an install (registries 3d-3)
 
@@ -829,15 +828,15 @@ is automatic: an update is always a new preview and a new yes (and, from a gover
 `registry-install` passkey).
 
 - **Move to any offered version.** The preview request may carry `signedVersions`, the publisher's signed
-  version list ([above](#making-a-version-current-retiring-one-and-the-signed-version-list-catalogs-3d-2)).
+  version list ([above](#making-a-version-current-retiring-one-and-the-signed-version-list-registries-3d-2)).
   When `item.itemVersion` is **not** the version the manifest lists as current it is **required**, and the
   installer checks it with `verifyRegistryItemAgainstVersions`: the list must be signed by the pinned
   publisher, be for this registry, this item and this manifest revision, and offer that version with the
   digest of the bytes sent. A list lifted from another registry, item or revision is refused
-  (`catalog_signature_invalid` / `catalog_item_mismatch`). A version the publisher retired is not on the
+  (`registry_signature_invalid` / `registry_item_mismatch`). A version the publisher retired is not on the
   list and so is refused. The provenance records the version moved to and its digest. A move below the
   installed version still needs `allowOlder` and shows the older-version warning. The
-  `catalog_revision_older` pin applies to an install chosen from the list exactly as to the current one.
+  `registry_revision_older` pin applies to an install chosen from the list exactly as to the current one.
   Installs already on a retired version are untouched.
 - **See what changes.** When the preview `replaces` an install it also answers `changes`: the diff from
   **the copy on this machine, as installed now, local edits included** to the offered version
@@ -876,15 +875,15 @@ offered, budget?)`, with `mayHoldSecret`) is what any other install path that sh
   the full `review` is the offered item, the publisher's own text.
 - **Keep my edits, or replace them.** If the place is held by this install and the only differences are
   files it wrote whose hash changed (a stored component, or the server's `.mcp.json` entry), the preview is
-  refused with **`catalog_install_edited`** (409), naming the paths. Nothing is changed. **Keep** is
+  refused with **`registry_install_edited`** (409), naming the paths. Nothing is changed. **Keep** is
   doing nothing. **Replace** is the same preview with `replaceEdited: true`: it lists `edited` with an
   `edited-locally` warning and **saves the hashes it saw**. The apply re-reads the place and compares it with those
-  hashes (`sameEdits`), so a file edited again after the review is refused `catalog_install_edited` again; an
+  hashes (`sameEdits`), so a file edited again after the review is refused `registry_install_edited` again; an
   edit **undone** after the review is no edit, and the write is guarded by what is on disk at the apply, not by the
   hash once reviewed. A project server's `.mcp.json` entry is checked again at the write, against the entry the
-  check saw, so a file that moves between the two is `catalog_install_conflict`. A file the
+  check saw, so a file that moves between the two is `registry_install_conflict`. A file the
   install has no hash for, or anything another install holds, is never overwritten or deleted: that stays
-  `catalog_install_conflict`, and it wins over `edited`.
+  `registry_install_conflict`, and it wins over `edited`.
 - **Stay or skip.** `PATCH …/:installId` with `{hold?: boolean, skippedVersion?: int | null}` records the
   person's choice about future versions and answers the install (with `hold` / `skippedVersion` when set).
   `hold: false` and `skippedVersion: null` clear. It touches no file and asks for no passkey, but it is the
@@ -895,7 +894,7 @@ offered, budget?)`, with `mayHoldSecret`) is what any other install path that sh
   install is removed or replaced. Neither choice ever updates, or stops, anything on its own.
 - **Declared gap: the revision a machine has seen rises only on an apply.** A machine that never installed from
   revision r+1 accepts a cached (manifest r, version list r) pair, exactly as the current-version path does:
-  `catalog_revision_older` is judged against what this machine has installed from, not against what it has
+  `registry_revision_older` is judged against what this machine has installed from, not against what it has
   merely been shown.
 - **Feature flag.** `GET /v1/health` lists `registry-installs.updates.1` once the daemon does all of this, so
   an app can tell a daemon that answers `changes` from one that does not.
@@ -924,7 +923,7 @@ as JSON on stderr, so a script never skips the review a person would have read.
 
 **Status: the contract (2a) is written; 2b-1 and 2b-2 serve the publisher's half of it.** The relay's `join`
 and `member` records, the member route table, member passkeys and closing a revoked member's live sessions
-are built in 2b-2; the app is built in 2c ([Built in 2c](#built-in-2c-the-app-for-members)) and the end-to-end test is built in 2d (`tests/e2e/catalogs-members.e2e.test.ts`). The wire is `packages/plugins/registry/contract/wire/` and
+are built in 2b-2; the app is built in 2c ([Built in 2c](#built-in-2c-the-app-for-members)) and the end-to-end test is built in 2d (`tests/e2e/registries-members.e2e.test.ts`). The wire is `packages/plugins/registry/contract/wire/` and
 `packages/plugins/registry/daemon/lib/registry-members/member-session.ts`; the session records are
 [relay-protocol.md](relay-protocol.md) §14 "Member sessions", which also fixes the exact order of a join's
 checks.
@@ -1041,20 +1040,20 @@ still the `label` of a member and the `name` of a person in a mint, so nothing a
 - **Rename keeps the person.** `PATCH /v1/registry-members/:memberId` needs an ID nobody else holds or has
   reserved (`409 member_exists`); a person may change the case or spacing of their own. The `memberId` keeps
   every browser, registry and passkey, and codes already minted still reach them. The rename is audited as
-  `catalog.member.renamed` (member id only; the old and new names are the owner's own text).
+  `registry.member.renamed` (member id only; the old and new names are the owner's own text).
 - **Asking first.** `GET /v1/registry-members?name=Alice` also answers `match`, the `memberId` that holds or
   has reserved that ID (nothing else, no name), so a share sheet can say "Alice is already in" before it mints.
   The same capability as the list; any other query parameter is a `400`.
 - **Upgrading a machine that already has twins.** A `members.json` written before names were IDs may hold two
   people of one name. It is not damaged: the first read keeps the **oldest** member's name and makes the later
   ones "‹name› (2)", "(3)", … (within 80 characters). Nobody is merged, and no browser, registry or passkey moves.
-  The original file is kept as `state/catalogs/members.before-unique-names.json`, then the new one is written
+  The original file is kept as `state/registry/members.before-unique-names.json`, then the new one is written
   atomically, once; a crash before that leaves the old file and the next boot does it again. A name that was
   already unique never changes, and no one is given an ID someone already held (so a file with "Alice", "alice" and
   "Alice (2)" becomes "Alice", "alice (3)" and "Alice (2)": the second is renamed to the first number nobody holds).
   The backup is never replaced: when the plain name is taken by a different file, the next is numbered
   (`members.before-unique-names.2.json`). The upgrade runs in the same queue as every other write, and only
-  after its write succeeded is each rename audited (`catalog.member.renamed`, `reason: "duplicate-name"`, IDs
+  after its write succeeded is each rename audited (`registry.member.renamed`, `reason: "duplicate-name"`, IDs
   only) and the owner told once; if it cannot write, the members file is refused as unreadable, with nothing
   half-done and nothing audited, and the next boot tries again. The notice: "2 people had the same user ID, so the later one was renamed: alice → alice (2). Each still signs in with
   their passkeys. Rename or remove whichever is wrong in Sharing › People." (for several people: "Several people had the
@@ -1073,7 +1072,7 @@ still the `label` of a member and the `name` of a person in a mint, so nothing a
 
 ### Joining as someone who is already here
 
-**Feature flag: `catalogs.join-proof.1`**, reported on `/v1/health`, so the app knows this machine asks. An older
+**Feature flag: `registries.join-proof.1`**, reported on `/v1/health`, so the app knows this machine asks. An older
 daemon does not, and the app then joins as it always did.
 
 A share code for a person who already has a passkey is **not enough** to add a browser to them: whoever held a
@@ -1157,17 +1156,17 @@ even though the person exists; the browser then registers its own passkey as usu
   challenges per share, 1,024 in all.
 - **Passkeys do not move between people or browsers.** Joining by proof proves the person; it does not copy anything.
 
-**Audit** ([audit.md](audit.md)): `catalog.member.join-proved`, `catalog.member.new-passkey-used`,
-`catalog.member.join-proof-refused` (at most one a minute per share), `catalog.share.new-passkey-marked` and
-`catalog.share.new-passkey-cleared`. IDs only; never the code, the challenge or the assertion.
+**Audit** ([audit.md](audit.md)): `registry.member.join-proved`, `registry.member.new-passkey-used`,
+`registry.member.join-proof-refused` (at most one a minute per share), `registry.share.new-passkey-marked` and
+`registry.share.new-passkey-cleared`. IDs only; never the code, the challenge or the assertion.
 
 ### Built in 2b-1: shares and members on the publisher
 
-The publisher daemon keeps two files, `state/catalogs/members.json` and `shares.json` (directory 0700, files
+The publisher daemon keeps two files, `state/registry/members.json` and `shares.json` (directory 0700, files
 0600, atomic writes, a `schemaVersion`, zod-checked on read; a damaged file is an error, never reset). Only the
 SHA-256 of a code is stored.
 
-- **Admission** (`catalog-members/admission.ts`) is relay-protocol §14 step 2 as one synchronous function:
+- **Admission** (`registry-members/admission.ts`) is relay-protocol §14 step 2 as one synchronous function:
   constant-time find against every share and a dummy, live/expired/ended, room (128 members, 512 keys, 200 per
   member), the share's hourly count (60), burn or count a use, reserve a key slot. Room and hourly refusals
   leave the code live. `commit` and `release` finish a reservation; a failed persist leaves the code spent.
@@ -1186,7 +1185,7 @@ SHA-256 of a code is stored.
   sweep, the stored list holds at most 500, and a mint past that is refused with a sentence.
 - **Redeem rules (owner decision Q5).** A single-use code burns before it is compared with the redeeming
   browser's member; another member, or a code made for a new member, is refused and the owner is told
-  (`catalog.share.cross-member`). A multi-use code counts a use only when the redeem adds a registry, and a
+  (`registry.share.cross-member`). A multi-use code counts a use only when the redeem adds a registry, and a
   different member's browser is refused without counting.
 - **Sweep.** Passkey-less keys are removed when their 600 s window closes and idle keys after 90 days; a timer
   adapter calls the pure sweep every minute.
@@ -1196,7 +1195,7 @@ SHA-256 of a code is stored.
   registry of a member. A ferret may list and nothing else. Minting needs a fresh `share-registry` passkey from a
   governed caller, claimed atomically. The code and link appear ONLY in the mint's answer. Minting is refused
   (`share_link_unavailable`, 503) only when **no carrier** reaches the daemon from another person's browser:
-  no address another device can dial and no rendezvous it can discover (`catalog-members/link-target.ts`, fed
+  no address another device can dial and no rendezvous it can discover (`registry-members/link-target.ts`, fed
   the same `discoverableRelayUrl` that decides whether pairing draws a QR, so the two cannot disagree). The
   sentence says that and what to set — turn on the hosted relay (`{ "kind": "relay", "source": "discovery" }`,
   not switched off), or bind and set `publicUrl` — so no code is spent on a link nobody else could open. Two
@@ -1205,7 +1204,7 @@ SHA-256 of a code is stored.
   (pairing's declared GAP, mirrored rather than widened).
 - **Revoke writes first** and is idempotent. Closing a removed member's live sessions is built in 2b-2 (below).
   Deleting a registry also removes it from every member and share.
-- **CLI.** `fy registry share <catalog...> (--member <name> | --to <person>) --expires 15m|1h|3h|8h|1d
+- **CLI.** `fy registry share <registry...> (--member <name> | --to <person>) --expires 15m|1h|3h|8h|1d
 [--multi [--cap N]]` prints the link once with a locally drawn QR; `fy registry shares`, `fy registry unshare`,
   `fy member ls|rename|revoke|forget-key|take`. `--json` prints one payload; the code is in the mint's only. `--to` warns what the link opens BEFORE it
   makes one and asks y/N; `--yes` skips the question and is required off a terminal.
@@ -1215,7 +1214,7 @@ SHA-256 of a code is stored.
 The browser reaches the publisher on the same carriers a device does; the relay's sequence-1 union
 now has `join` and `member` ([relay-protocol.md](relay-protocol.md) §14 "Member sessions").
 
-- **Join** (`catalog-members/join.ts`) is a record, never a request. The order is contract: the per-peer
+- **Join** (`registry-members/join.ts`) is a record, never a request. The order is contract: the per-peer
   budget of FAILED joins (10 a minute, direct carrier only), the stateless checks (code, member key, box key,
   client name, the proof over this session's transcript), then the 2b-1 admission, then AWAIT the write of
   the burn, then `commit`, then the sealed `joined`. A reservation is committed or released in a `finally`.
@@ -1224,18 +1223,18 @@ now has `join` and `member` ([relay-protocol.md](relay-protocol.md) §14 "Member
 - **A member session** proves the filed key. An unknown, revoked or idle key, or a bad proof, is the one
   `4403`. Accepted, it answers `authenticated` and serves requests from the **member route table**
   only.
-- **The member route table** (`/v1/shared/*`, `catalog-members/shared-routes.ts`) is a separate table
+- **The member route table** (`/v1/shared/*`, `registry-members/shared-routes.ts`) is a separate table
   the main router never contains. A member principal meets no minimum of the main table, the main
   dispatcher refuses it `403` before routing, and a test sweeps every route of the main table to prove
   it (and that no device credential reaches `/v1/shared/*`). Ten routes: passkey options and register,
   unlock options and unlock, then `GET /v1/shared/me`, a registry's manifest (`ETag` is the revision,
   `304` on a match), an item's signed version list (3d-2), an item, `POST /v1/shared/redeem` and `DELETE /v1/shared/me/keys/self`.
   Every request re-checks the member's current grants, so a revoke applies to the very next request.
-- **Member passkeys** (`catalog-members/passkeys.ts`): before the first unlock a key may register ONE
+- **Member passkeys** (`registry-members/passkeys.ts`): before the first unlock a key may register ONE
   passkey, and only in its own ten-minute window; after an unlock it may add more. One assertion unlocks a
-  browser for `catalogs.memberUnlockDays` (default 30, range 1–90; read at start, set in the daemon's
-  config file), kept in `state/catalogs/member-unlocks.json` so a restart does not ask everyone again.
-  Member passkeys live in `state/catalogs/member-passkeys.json`, apart from the devices' file. A not-unlocked
+  browser for `registries.memberUnlockDays` (default 30, range 1–90; read at start, set in the daemon's
+  config file), kept in `state/registry/member-unlocks.json` so a restart does not ask everyone again.
+  Member passkeys live in `state/registry/member-passkeys.json`, apart from the devices' file. A not-unlocked
   member reaches only unlock and, in the window, passkey registration.
 - **Redeem** awaits the write of the burn before it answers anything — a Q5 refusal and a redeem that
   adds nothing included — and commits or releases its reservation in a `finally`.
@@ -1244,8 +1243,8 @@ now has `join` and `member` ([relay-protocol.md](relay-protocol.md) §14 "Member
   gets its `200` first and then `4440` (concluded), never `4403`, so it can tell "I left" from "I was refused";
   the key's other sessions end with `4403`. The idle and passkey-less sweep that 2b-1 built runs in the
   daemon and now has sessions to close.
-- **Audit** ([audit.md](audit.md)): `catalog.member.joined`, `catalog.member.passkey-added` (both kept),
-  `catalog.member.unlocked` and `catalog.member.join-refused` (general; at most one a minute per carrier, with a `count`). Never the code, a key or a proof.
+- **Audit** ([audit.md](audit.md)): `registry.member.joined`, `registry.member.passkey-added` (both kept),
+  `registry.member.unlocked` and `registry.member.join-refused` (general; at most one a minute per carrier, with a `count`). Never the code, a key or a proof.
 - **Not in 2b-2:** the app (built in 2c) and the end-to-end test with a real browser (built in 2d). Known limit: after a
   revoke the member's rows in `member-passkeys.json` are not removed when the member is (the closer is not told
   key ids), which is harmless because every request re-checks the key.
@@ -1336,7 +1335,7 @@ the machine that holds the install through the installer's own `/preview` and ap
 this): the machine answers what changes and the app shows it; the one button that writes (**Update · confirm with
 passkey** or **Move · confirm with passkey**) asks for a fresh passkey exactly where the installer requires one. A
 version other than the listed one travels with the publisher's signed version list, and an older one is sent with
-`allowOlder`. If the install was edited on the machine, the preview answers `catalog_install_edited` and the sheet
+`allowOlder`. If the install was edited on the machine, the preview answers `registry_install_edited` and the sheet
 shows one neutral notice ("Not updated. You edited SKILL.md.", not an error: nothing failed) and offers **Keep my edits** (nothing changes) or **Replace my edits** (the same preview again with `replaceEdited`). If the
 machine reads the version as something other than the one the publisher listed, the sheet refuses it in one sentence.
 Nothing here ever runs on its own. **Unsubscribe** (was Leave) stops showing the publisher; what you installed stays and
@@ -1355,7 +1354,7 @@ verifies them again. The offline library is phase 3 and is not built.
 ### The skill and MCP rows (registries 3b, reworked by &B131 A1)
 
 The context rail's **Skills** list and its **MCP** list draw every item with **one** row
-(`features/catalogs/catalog-item-row.tsx`). Since &B131 the side panel lists **what this session can use** and nothing
+(`features/registries/registry-item-row.tsx`). Since &B131 the side panel lists **what this session can use** and nothing
 on a row publishes: a list of what an agent has is not a shop (owner, 2026-11-02: "the side panel should show skills
 ACTIVE in this session … the add button is too overloaded").
 
@@ -1376,8 +1375,8 @@ ACTIVE in this session … the add button is too overloaded").
   The ⋯ holds, in order:
   - **Open SKILL.md** or, on an MCP row, **Show details** / **Hide details** (so
     every MCP row has a ⋯);
-  - **Publish in ‹default registry›**, one tap with Undo, on a machine with `catalogs.quick-add.1` ([The app (catalogs
-    3c-4)](#the-app-catalogs-3c-4)), or **Publish in a registry…**, which opens the Add to registry sheet. Once a registry
+  - **Publish in ‹default registry›**, one tap with Undo, on a machine with `registries.quick-add.1` ([The app (registries
+    3c-4)](#the-app-registries-3c-4)), or **Publish in a registry…**, which opens the Add to registry sheet. Once a registry
     here holds the item, **Publish in another registry…** too. Only for items this machine could share, never for what
     someone else's registry installed;
   - **Uninstall**, for registry installs only, with the same confirm ("Uninstall ‹item› from ‹place›?"). With several
@@ -1395,15 +1394,15 @@ ACTIVE in this session … the add button is too overloaded").
 
 ### + Add skills, the page (&B131 A2)
 
-In 5.0 the page is Registries' (`plugins/catalogs/app/features/add-skills/`, screen `add-skills` at
+In 5.0 the page is Registries' (`plugins/registries/app/features/add-skills/`, screen `add-skills` at
 `/d/<daemon>/ferrets/<id>/add-skills`). Skills' panel offers the slot `skills.add` beside its "N active" line and
 Registries contributes the **+ Add skills** button to it; the ferret's folder, harness, runtime and where its skills come
 from ride in the query. The page below is otherwise as it was, less the "from this machine" group.
 
 Skills also offers the slot `skills.row` at the end of each skill's first line (after **Open**), with that skill's name,
 invocation, SKILL.md path and scope. Registries contributes there the "from Ines · v2" chip and a **⋯** with Publish and
-Uninstall (`CatalogItemRow` in its `controls` form; `app/views/skills-row.tsx`). Every row of one daemon shares one read
-of the installs and registries (`catalog-rows-store.ts`), so a Skills tab asks the daemon twice, not twice per skill.
+Uninstall (`RegistryItemRow` in its `controls` form; `app/views/skills-row.tsx`). Every row of one daemon shares one read
+of the installs and registries (`registry-rows-store.ts`), so a Skills tab asks the daemon twice, not twice per skill.
 
 MCP's servers panel offers two slots the same way (`@ferretry/plugin-mcp/contract`, `contract/slots.ts`): `mcp.row` at the
 end of each server's status line (after Check and Sign in), with the server's inventory id, name and scope, and
@@ -1543,7 +1542,7 @@ Four things the document follow still leaves, declared:
 ## Links (registries 3f)
 
 > **PARTLY BUILT.** The libraries below (3f-1), the store Worker (3f-2) and the daemon's owner side (3f-4 and 3f-5,
-> [The daemon](#the-daemon-3f-4)) exist, and the daemon reports `catalogs.links.1`. The Worker is bound behind the
+> [The daemon](#the-daemon-3f-4)) exist, and the daemon reports `registries.links.1`. The Worker is bound behind the
 > hosted relay (3f-3, merged at `f59c89df`; its relay deploy succeeded and `LINK_STORE` is bound), and no built-in app or CLI flow
 > exists yet (3f-6 is the installer, 3f-8 the app), though an authorized owner API client can mint a link. Whether the store answers is a separate operator runtime control (the
 > `available` and `serving` switches, [relay-protocol.md](relay-protocol.md#operator-routes-and-the-kill-switches)),
@@ -1571,18 +1570,18 @@ https://<app>/get#v1;b=<bundleId>;k=<key>;fp=<fy_daemon_…>[;s=<store origin>]
   fetcher or `Referer` sees it. `b` is the bundle id (16 random bytes), `fp` the publisher the signature must be from.
 - `s` is written only for a self-hosted store, and must be a pure `https:` origin (no path, no user name). Without it
   the app uses the store it discovers itself.
-- `formatLinkFragment`, `parseLinkFragment` and `registryLinkUrl` (`catalog-link.ts`) write and read it with the same
+- `formatLinkFragment`, `parseLinkFragment` and `registryLinkUrl` (`registry-link.ts`) write and read it with the same
   field reader as pairing and share links. The `/get` reader **refuses** `code`, `share` and `url`; the pairing and
   share readers refuse `k`. A fragment that is two kinds of link is read by neither.
 
 ### The signed document and the bundle
 
-`shared-catalog-link.ts`. The publisher signs `SharedRegistryLink`: publisher, name, `linkId`, `bundleId`, kind,
+`shared-registry-link.ts`. The publisher signs `SharedRegistryLink`: publisher, name, `linkId`, `bundleId`, kind,
 `sequence`, `issuedAt`, `notAfter` (`min(expiresAt, issuedAt + 30 days)`), optional `expiresAt` and the item line
 (id, kind, name, summary, version, digest, size). The signature covers
 `"ferretry-catalog-link-v1" ‖ 0x00 ‖ SHA-256(canonical JSON)`. The install cap is **not** signed: the store enforces it
 and changing it needs no re-sign. A one-time link has sequence 1 and an end within a day; an artifact is not a link
-item. The bundle is the signed document plus the one item, whose `catalogId` is `LINK_ITEM_REGISTRY_ID`
+item. The bundle is the signed document plus the one item, whose `registryId` is `LINK_ITEM_REGISTRY_ID`
 (`cat_` and 22 `A`s, the id every shared copy is stored under, so a link item is never mistaken for a registry item).
 
 `verifyLinkBundle` (`registry-signature.ts`) checks, in order, that the key hashes to the publisher the URL named, the
@@ -1641,7 +1640,7 @@ with `,`). The labels are `ferretry-link-store-upload-v1`, `-delete-v1` and `-st
 
 ### The owner's wire
 
-`catalog-link.ts` holds the schemas for `/v1/registry-links` (create, preview, move, update, list, copy, store status) and
+`registry-link.ts` holds the schemas for `/v1/registry-links` (create, preview, move, update, list, copy, store status) and
 their refusals. An owned link carries **no URL, no key, no bundle id and no store address**; the URL appears only in the
 create answer (once; a one-time URL is never shown again) and in a public link's Copy answer. Making, moving and
 widening a link want a passkey proved for the act `share-link` alone, so a `share-registry` proof never buys a link and
@@ -1650,7 +1649,7 @@ the reverse. Copying needs only the unlock; turning a link off never asks.
 ### The daemon (3f-4)
 
 `packages/plugins/registry/daemon/lib/registry-links/` is the domain, `packages/plugins/registry/daemon/adapters/` the file store, the sealed key vault,
-the store client and the store locator, and `lib/runtime/mounts/catalog-links.ts` the routes. Every route is
+the store client and the store locator, and `lib/runtime/mounts/registry-links.ts` the routes. Every route is
 `sharing`/`use`, `noStore`, minimum `operator`.
 
 | Route                                    | Caller | What it does                                                                                                              |
@@ -1669,7 +1668,7 @@ A ferret holds the admin token and may only read (`GET`). Preview, mint, copy an
 (`ownerOnly`): a prompt-injected agent that could mint could hand a stranger a skill from this machine, and one that
 could Copy would read a public link's key.
 
-**Where the store is.** `catalogs.linkStore` in `catalogs.yaml` is `{ "source": "discovery" }` (default: the origin the
+**Where the store is.** `registries.linkStore` in `registries.yaml` is `{ "source": "discovery" }` (default: the origin the
 relay advertisement names), `{ "url": "https://…" }` (a self-hosted store; links then carry `s=`) or
 `{ "enabled": false }`. The daemon signs only for the **host of the origin it discovered or was configured with**; the
 client uses `redirect: "error"`, `cache: "no-store"` and a 20 s timeout, and reports no store body: a closed refusal
@@ -1693,20 +1692,20 @@ answers `500 links_store_damaged`; the link keeps working for anyone who holds t
 **Turning a link off under another identity.** A store answers `404 link_unknown` to a delete from anyone but the
 uploader, exactly as it does for a bundle it never had. So `link_unknown` counts as "already gone" only while the
 daemon id that uploaded the link (`publisher` in `links.json`) is still this machine's. If the identity has changed
-(pairing state was reset, or `state/catalogs/` was restored onto a fresh machine), Turn off keeps the link and its key,
+(pairing state was reset, or `state/registry/` was restored onto a fresh machine), Turn off keeps the link and its key,
 answers `503 signing_unavailable` with "made under this machine's previous identity, so it cannot be turned off from
 here. It stops working by ‹end›", and retries only slowly. The link is marked `expired` once its own end has passed.
 
 **Hostile or broken stores.** The address the daemon signs for must be `https:` (an `http:` address only for this
-computer itself), whether it comes from `catalogs.linkStore.url` or from the relay directory origin; a stored link's
+computer itself), whether it comes from `registries.linkStore.url` or from the relay directory origin; a stored link's
 `storeOrigin` is held to the same rule. A store's answer is read through a 64 KiB cap and the 20 s deadline: more than
 that, or too slow, is `unreachable`. A store that fails a status call is not asked again for a minute, so a reader that
 polls the list cannot hold up Mint or Turn off. A mint whose upload answer never came says "the link may have been
 made", not "no link was made": the pending record stays and reconciliation settles it.
 
-**Audit.** `catalog.link.minted` (link id, item id, version, kind, expiry, install cap, and `created` when the link
-made a new item), `catalog.link.copied`, `catalog.link.ended`, `catalog.link.moved` (`from`, `to`, `sequence`),
-`catalog.link.changed` (the new end and cap) and `catalog.link.revived` (written by the daemon itself, with the
+**Audit.** `registry.link.minted` (link id, item id, version, kind, expiry, install cap, and `created` when the link
+made a new item), `registry.link.copied`, `registry.link.ended`, `registry.link.moved` (`from`, `to`, `sequence`),
+`registry.link.changed` (the new end and cap) and `registry.link.revived` (written by the daemon itself, with the
 sequence) ([audit.md](audit.md)). Never the URL, the key, the token or the bundle id.
 
 **Move (3f-5).** `PUT /v1/registry-links/:linkId/version` points a **live public** link at another kept version of the
@@ -1729,7 +1728,7 @@ live public link with less than 23 days of lease left (a week after its last sig
 up to the new lease, never past its own end. A link the store reports **lapsed** (this machine was off past the lease,
 or the store no longer knows the bundle) stays `live`, shows `storeState: lapsed` and a sentence in the list, and is
 **revived**: uploaded again with action `create` at `sequence + 1`, under the same id and key, then `revivedAt` is set
-and `catalog.link.revived` is written. A lapsed **one-time** link becomes `expired` instead (it cannot be revived: a
+and `registry.link.revived` is written. A lapsed **one-time** link becomes `expired` instead (it cannot be revived: a
 spent or lost one-time link is never put back). A store that cannot be reached leaves everything as it was.
 
 **Identity rotation (3f-5).** The store takes a link's owner only from the daemon id that uploaded it. When the
@@ -1741,7 +1740,7 @@ the list sentence says how many are stranded. Turning one off remains the slow r
 route answers `409 version_linked`. `usedBy.linkIds` on the item's versions lists those links. The retire check sees a
 version whose link is still `pending`, so a Mint cannot race a retire either.
 
-**Reported.** The feature `catalogs.links.1` is reported by the daemon (`NOT_YET_REPORTED` is empty). There is no built-in app
+**Reported.** The feature `registries.links.1` is reported by the daemon (`NOT_YET_REPORTED` is empty). There is no built-in app
 or CLI flow for links yet (3f-6 is the installer, 3f-8 the app). The Worker is bound behind the hosted relay (`LINK_STORE` in `packages/plugins/connections/worker/wrangler.hosted.json`); the operator `available` and
 `serving` switches are a separate runtime control that can still turn the store off. **The daemon side cannot use it on the 5.0 branch** (declared gap "Link fetches fail closed" below).
 
@@ -1795,7 +1794,7 @@ What this does **not** protect against, said plainly (more in design §4.8):
 - **Look-alike names.** A publisher may name itself with letters that look like another's. The reader's
   own label and the fingerprint are what tell two publishers apart.
 - **Files left behind.** If B's state file cannot be written after the files were, they stay on disk
-  with no record, and the next install there is a `catalog_install_conflict`. Nothing is deleted
+  with no record, and the next install there is a `registry_install_conflict`. Nothing is deleted
   that B has no hash for.
 - **A folder swapped for a link mid-install** (the installer side). The write refuses a link on the path when it checks and
   again for each file, but a folder swapped for a link in the instant between the two is not caught.
@@ -1808,7 +1807,7 @@ What this does **not** protect against, said plainly (more in design §4.8):
 - **The ferret refusal is an honest-client guard, and the export's printout is the check.** "A ferret may
   only list" reads who is asking from the session header `fy` sends from inside a ferret. A ferret holds
   the same admin token and runs as the same user, so it can send raw HTTP without that header, or write
-  `state/catalogs/` itself. Either way a program running as the owner on the publisher can change what
+  `state/registry/` itself. Either way a program running as the owner on the publisher can change what
   the **next export signs**. `fy registry export` therefore prints every item it will sign (name, version,
   digest) and asks first, and refuses to write a file that differs from what it printed; read that list.
   A per-session credential would close this and is not built (the same limit as
@@ -1835,9 +1834,9 @@ What this does **not** protect against, said plainly (more in design §4.8):
 
 ## What is built
 
-| Phase                                                                                                        | State                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| ------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| **0. The contract**: items, manifests, files, canonical JSON, signing and checking, the review, the warnings | **Built.**                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
-| **1. Signed registry files**: make registries, export a file, install it on another machine with the review  | **Built**: the publisher side (`fy registry`, the owner routes, the `sharing` capability), the installer side (`fy registry install`, the install routes, a passkey per install), and the app screens (Add to registry, Sharing › My registries, Install from a file). The next phase is 2 (members, live), once decided.                                                                                                                                                                                                                                                                                                                                                                              |
-| **2. Members, live**: shares and codes, joining, member passkeys, the member route table, revoke             | **2a contract written** ([Members](#members-phase-2), relay-protocol §14 "Member sessions"). **2b-1 built**: shares, members, the owner routes and `fy registry share` / `fy member` ([Built in 2b-1](#built-in-2b-1-shares-and-members-on-the-publisher)). **2b-2 built**: relay `join`/`member` records, the member route table, member passkeys, closing sessions on revoke ([Built in 2b-2](#built-in-2b-2-join-and-member-sessions-on-the-publisher)). **2c built**: the app for owners and members ([Built in 2c](#built-in-2c-the-app-for-members)). **2d built**: the end-to-end test of join, passkey, install, join again and revoke in Chromium (`tests/e2e/catalogs-members.e2e.test.ts`). |
-| 3–7. The offline library, public registries, revoke clean-up, hosted artifacts, passkey-locked ones          | Designed ([design/catalogs.md](design/catalogs.md) §6), not started. **Download links (3f)**: the daemon side is built ([The daemon](#the-daemon-3f-4)), no Worker deploy or app yet.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| Phase                                                                                                        | State                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| ------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **0. The contract**: items, manifests, files, canonical JSON, signing and checking, the review, the warnings | **Built.**                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| **1. Signed registry files**: make registries, export a file, install it on another machine with the review  | **Built**: the publisher side (`fy registry`, the owner routes, the `sharing` capability), the installer side (`fy registry install`, the install routes, a passkey per install), and the app screens (Add to registry, Sharing › My registries, Install from a file). The next phase is 2 (members, live), once decided.                                                                                                                                                                                                                                                                                                                                                                                |
+| **2. Members, live**: shares and codes, joining, member passkeys, the member route table, revoke             | **2a contract written** ([Members](#members-phase-2), relay-protocol §14 "Member sessions"). **2b-1 built**: shares, members, the owner routes and `fy registry share` / `fy member` ([Built in 2b-1](#built-in-2b-1-shares-and-members-on-the-publisher)). **2b-2 built**: relay `join`/`member` records, the member route table, member passkeys, closing sessions on revoke ([Built in 2b-2](#built-in-2b-2-join-and-member-sessions-on-the-publisher)). **2c built**: the app for owners and members ([Built in 2c](#built-in-2c-the-app-for-members)). **2d built**: the end-to-end test of join, passkey, install, join again and revoke in Chromium (`tests/e2e/registries-members.e2e.test.ts`). |
+| 3–7. The offline library, public registries, revoke clean-up, hosted artifacts, passkey-locked ones          | Designed ([design/catalogs.md](design/catalogs.md) §6), not started. **Download links (3f)**: the daemon side is built ([The daemon](#the-daemon-3f-4)), no Worker deploy or app yet.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
