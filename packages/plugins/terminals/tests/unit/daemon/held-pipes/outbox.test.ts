@@ -5,6 +5,19 @@ import { Outbox } from '../../../../daemon/lib/held-pipes/outbox.ts';
 const limits = { maxBytes: 100, maxMessages: 3, maxMessageBytes: 60 };
 
 describe('Outbox', () => {
+  it('should keep undrained bytes reserved and release only bytes the writer confirms', () => {
+    const outbox = new Outbox(limits);
+    outbox.offer(60);
+    outbox.offer(40);
+    const draining = outbox as unknown as { drain(bytes: number): void };
+    draining.drain(10);
+    should(outbox.pendingBytes).equal(90);
+    should(outbox.offer(11)).equal('busy');
+    should(outbox.pendingMessages).equal(2);
+    draining.drain(50);
+    should(outbox.pendingBytes).equal(40);
+    should(outbox.pendingMessages).equal(1);
+  });
   it('should accept messages until the bound, then refuse busy without waiting', () => {
     const outbox = new Outbox(limits);
 

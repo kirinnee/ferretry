@@ -55,6 +55,10 @@ describe('launchLine', () => {
 });
 
 describe('heldSessionName', () => {
+  it('should distinguish case and the whole id, including a long common prefix', () => {
+    should(heldSessionName('Case')).not.equal(heldSessionName('case'));
+    should(heldSessionName(`${'a'.repeat(100)}x`)).not.equal(heldSessionName(`${'a'.repeat(100)}y`));
+  });
   it('should make a lowercase tmux name that a ferret session can never share', () => {
     should(heldSessionName('Abc_9.x')).equal('held-abc_9.x');
     should(heldSessionName('a b/c')).equal('held-a-b-c');

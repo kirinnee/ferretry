@@ -6,6 +6,13 @@ const bytes = (text: string): Uint8Array => new TextEncoder().encode(text);
 const text = (data: Uint8Array): string => new TextDecoder().decode(data);
 
 describe('LineCursor', () => {
+  it('should reject an oversized complete line and a line whose final chunk crosses the limit', () => {
+    should(new LineCursor(0, 4).push(bytes('abcde\n')).tooLong).be.true();
+    const cursor = new LineCursor(0, 4);
+    cursor.push(bytes('abc'));
+    should(cursor.push(bytes('de\n')).tooLong).be.true();
+    should(new LineCursor(0, 4).push(bytes('abcd\n')).tooLong).be.false();
+  });
   it('should hand on only whole lines and count only those in its offset', () => {
     const cursor = new LineCursor(10, 100);
 

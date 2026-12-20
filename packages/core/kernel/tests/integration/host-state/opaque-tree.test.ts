@@ -20,6 +20,16 @@ async function fixture() {
   return { home, port, path: (name: string) => port.pathOf(Tree, name) };
 }
 
+test('opaque removal refuses linked parents before touching the outside file', async () => {
+  const { home, port, path } = await fixture();
+  await port.createPrivateDirectory(Tree, 'seed');
+  await mkdir(`${home}/outside`);
+  await writeFile(`${home}/outside/kept`, 'invented sentinel');
+  await symlink(`${home}/outside`, path('alias'));
+  await expect(port.remove(Tree, 'alias/kept')).rejects.toThrow();
+  expect(await readFile(`${home}/outside/kept`, 'utf8')).toBe('invented sentinel');
+});
+
 test('P106 opaque tree stat uses lstat and removal refuses nonempty directories and links', async () => {
   const { port, path } = await fixture();
   expect(await port.stat(Tree, 'missing')).toBeUndefined();
