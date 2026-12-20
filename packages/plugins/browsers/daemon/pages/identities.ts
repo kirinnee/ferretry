@@ -284,6 +284,11 @@ export class IdentityBrowsers implements BrowserSubsystem {
     await this.pageService(sessionId, key).closePage(sessionId, key, guard);
   }
 
+  personActedOn(sessionId: string, key: string): void {
+    // Only the browser that holds the page: a person's use of one identity's Chrome says nothing of another's.
+    this.pageService(sessionId, key).personActedOn(sessionId, key);
+  }
+
   async releaseSession(sessionId: string, guard?: BrowserPageGuard): Promise<void> {
     for (const service of [...this.services.values()]) await service.releaseSession(sessionId, guard);
     this.last.delete(sessionId);

@@ -283,7 +283,11 @@ export function buildBrowsers(
         const change = PAGE_CHANGES[type];
         const page = (data as { readonly id?: unknown }).id;
         // A person taking a page over withdraws every ferret's permission to watch it, before anything else happens.
-        if (type === 'surface.takeover' && typeof page === 'string') viewerScope.revoke(sessionId, page);
+        if (type === 'surface.takeover' && typeof page === 'string') {
+          viewerScope.revoke(sessionId, page);
+          // A take-over is a person using this browser, for good: handing the page back must not re-arm a ferret's close.
+          pages.personActedOn(sessionId, page);
+        }
         if (change !== undefined && typeof page === 'string')
           kernel.events.publish(PageChanged, { ferret: sessionId, page, change });
       },
@@ -324,6 +328,8 @@ export function buildBrowsers(
         closedPages,
         identity,
         quota,
+        // The hold journal of the ferret that owns a page, asked before the idle clock closes a browser.
+        async (owner, pageId) => (await control.takeoverOf(owner, { surface: 'browser', id: pageId })) !== undefined,
       ),
     maxRunning: () => config()?.maxRunning ?? DEFAULT_MAX_RUNNING_IDENTITIES,
     configured: identity => isConfiguredIdentity(config(), identity),
@@ -642,8 +648,9 @@ export function buildBrowsers(
         if (keepsNoPages(payload))
           await pages.endSession(payload.ferret, {
             // Asked of the journal of takeovers, not of the page list: an ended ferret's record may already be gone.
-            held: async pageId =>
-              (await control.takeoverOf(payload.ferret, { surface: 'browser', id: pageId })) !== undefined,
+            // Every page in the browser is asked, of the journal of the ferret that owns it (live or ended).
+            held: async (pageId, owner) =>
+              (await control.takeoverOf(owner ?? payload.ferret, { surface: 'browser', id: pageId })) !== undefined,
           });
       },
       'launch.parts': () => [{ id: 'browsers', item: browserLaunchPart(config) }],

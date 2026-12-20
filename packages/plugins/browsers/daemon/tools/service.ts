@@ -183,6 +183,8 @@ export interface BrowserToolPorts {
     BrowserSubsystem,
     'status' | 'openPage' | 'actOnPage' | 'filesOnPage' | 'scriptOnPage' | 'closePage' | 'lifecycleOnPage' | 'adoptPage'
   > &
+    /** Marks the browser holding a page as used by a person (a person's tool call): a ferret's end and the idle clock leave it. */
+    Partial<Pick<BrowserSubsystem, 'personActedOn'>> &
     /** Which sites a page and its frames are on now, for a listing's metadata: without it the address alone is asked. */
     Partial<Pick<BrowserSubsystem, 'pageHosts' | 'pageLifetime' | 'admission'>>;
   readonly control: SurfaceControl;
@@ -831,6 +833,9 @@ export class BrowserTools {
       default: {
         const surface = await this.resolve(sessionId, call.name);
         seen.surface = surface;
+        // A person's call on a page (every named tool, `browser.navigate` included) is a person using this browser: marked
+        // before anything runs, in this one place every such call passes through.
+        if (caller.kind === 'person') this.ports.browser.personActedOn?.(sessionId, surface.id);
         if (caller.kind === 'agent') {
           await this.assertAgentMay(sessionId, surface);
           await this.assertSealedOpen(caller, call.tool, surface, undefined, call);

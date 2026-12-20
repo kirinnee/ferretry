@@ -394,6 +394,67 @@ describe('the browsers daemon half', () => {
     should(tabs.calls).not.containEql('close');
   });
 
+  /** The daemon half with its `ferret.changed` hook, a browser one ferret opened, and the owner's own credential. */
+  async function endedFerretWorld() {
+    const tabs = new Tabs();
+    let changed: ((payload: FerretChangedPayload) => unknown) | undefined;
+    const half = implementDaemon(daemon.manifest, {
+      build: ctx => {
+        const made = buildBrowsers(ctx, { launcher: { launch: async () => tabs.automation } });
+        changed = made.hooks?.['ferret.changed'] as typeof changed;
+        return made;
+      },
+    });
+    host = await testHost({
+      plugins: [half],
+      uses: { ferrets: FERRETS, agentControl: ALL_ON },
+      fakes: { vault: new FakeVault(), gate: new FakeGate() },
+      gate: new StandInAdmission(request =>
+        request.arrival.kind === 'local' && request.arrival.privileged ? ferretStanding(calling) : ownerStanding(),
+      ),
+    });
+    await host.tool('browser_open', { name: 'app', url: 'https://example.test/' }, as('f1'));
+    const end = async (): Promise<void> => {
+      await changed?.({ ferret: 'f1' as FerretId, state: 'stopped', change: 'stopped' });
+    };
+    return { tabs, host, end };
+  }
+
+  it('should keep the whole browser when the owner drove a ferret’s page through the browser tools route, with no viewer or take-over', async () => {
+    const { tabs, host: running, end } = await endedFerretWorld();
+    const navigated = await running.request('POST', '/v1/ferrets/f1/surfaces/browser/tools', {
+      body: { tool: 'browser.navigate', name: 'app', url: 'https://owner.example.test/' },
+    });
+    should(navigated.status).equal(200);
+
+    await end();
+
+    should(tabs.calls).not.containEql('close');
+  });
+
+  it('should keep the whole browser when the owner opened a page through the browser tools route', async () => {
+    const { tabs, host: running, end } = await endedFerretWorld();
+    const opened = await running.request('POST', '/v1/ferrets/f1/surfaces/browser/tools', {
+      body: { tool: 'browser.open', name: 'mine', url: 'https://owner.example.test/' },
+    });
+    should(opened.status).equal(200);
+
+    await end();
+
+    should(tabs.calls).not.containEql('close');
+  });
+
+  it('should keep the whole browser when a person took a page over and handed it back without driving it', async () => {
+    const { tabs, host: running, end } = await endedFerretWorld();
+    const control = '/v1/ferrets/f1/surfaces/browser/control';
+    should((await running.request('POST', control, { body: { action: 'takeover', key: 'app' } })).status).equal(200);
+    should((await running.request('POST', control, { body: { action: 'handback', key: 'app' } })).status).equal(200);
+
+    await end();
+
+    should(tabs.calls).not.containEql('close');
+  });
+
   it('should publish PageChanged closed when a ferret closes its page, and for every page its session ends with', async () => {
     // Arrange
     const world = await built();

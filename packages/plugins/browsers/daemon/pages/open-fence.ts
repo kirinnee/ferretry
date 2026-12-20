@@ -1,11 +1,11 @@
 /**
  * The fence between a page open and the end of the session that asked for it.
  *
- * A ferret that stops closes its pages; an open that was asked for before may still be waiting for its turn, launching
- * Chrome or waiting for its page, and would register a page for a session that has ended — a page nobody would ever
- * close. So a request is ADMITTED when it arrives ({@link OpenFence.admit}) and asked again when it is about to make its
+ * A ferret that stops may close its whole browser (never one page of it); an open that was asked for before may still be
+ * waiting for its turn, launching Chrome or waiting for its page, and would register a page for a session that has ended —
+ * a page nobody would ever close. So a request is ADMITTED when it arrives ({@link OpenFence.admit}) and asked again when it is about to make its
  * page: a session that ended in between refuses it, however long it waited. An open already past that point registers
- * here ({@link OpenFence.begin}), and an end waits for it before it closes the pages. A request admitted after the end is
+ * here ({@link OpenFence.begin}), and an end waits for it before it judges the browser. A request admitted after the end is
  * over is judged by the session itself (a stopped ferret opens nothing until it is brought back).
  */
 

@@ -154,12 +154,16 @@ export type BrowserPageGuard = (pageId: string, page: BrowserGuardPage) => Promi
 
 /**
  * What a ferret's END (stopped, archived or removed) asks of the person's side: `held` says whether a person holds a page
- * now (a take-over the journal still records). The end closes NO page; at most it closes the ferret's whole browser, and
- * only when nobody but ferrets ever used it (`BrowserSubsystem.endSession`).
+ * now (a take-over the journal still records), asked of the journal of the ferret that OWNS the page (any ferret's, live
+ * or ended; absent, the ending one's). The end closes NO page; at most it closes the whole browser, and only when nobody
+ * but ferrets ever used it (`BrowserSubsystem.endSession`).
  */
 export interface FerretEnd {
-  readonly held: (pageId: string) => Promise<boolean>;
+  readonly held: (pageId: string, owner?: string) => Promise<boolean>;
 }
+
+/** Whether a person holds a page of an owner's now: a take-over the hold journal still records (any ferret's, ended or not). */
+export type BrowserHolds = (owner: string, pageId: string) => Promise<boolean>;
 
 /** What a toolbar act may carry besides the action: a ferret's guard, and the page its caller already resolved. */
 export interface BrowserActOptions {
@@ -381,6 +385,11 @@ export interface BrowserSubsystem {
   /** Closes this session's page with this name (or id). An incognito page's whole context goes with it. */
   closePage(sessionId: string, key: string, guard?: BrowserActGuard): Promise<void>;
   /**
+   * A person used the browser that holds this session's page `key` (a person's browser-tools call, a take-over landing):
+   * the browser's persistent person mark is set, and no ferret's end or idle clock closes it. Never reset within a run.
+   */
+  personActedOn(sessionId: string, key: string): void;
+  /**
    * Admission to open a page, taken as a request arrives and before anything it waits for (`BrowserOpenOptions.admitted`):
    * it refuses once the session has ended since, however late the open gets its turn.
    */
@@ -432,10 +441,16 @@ export class BrowserSessionService implements BrowserSubsystem {
     /** The identity whose ONE browser this service runs (`./identities.ts` holds one service per identity). */
     private readonly identity: string = DEFAULT_BROWSER_IDENTITY,
     private readonly quota?: BrowserPageQuota,
+    /** Whether a person holds a page of an owner's (the hold journal): asked before an idle close, as an end asks it. */
+    private readonly holds?: BrowserHolds,
   ) {}
 
   admission(sessionId: string): PageAdmission {
     return this.fence.admit(sessionId);
+  }
+
+  personActedOn(_sessionId: string, _key: string): void {
+    if (this.run !== undefined && !this.run.closed) this.run.personActed = true;
   }
 
   /** Whether this session has a page with this name or id in this identity's running browser. */
@@ -594,6 +609,9 @@ export class BrowserSessionService implements BrowserSubsystem {
     this.opening += 1;
     try {
       const run = await this.ensure();
+      // A person's browser-tools call names a local or device opener: that is a person using this browser, marked before
+      // the page opens (a ferret's own open names its own session, or nobody).
+      if (options.openedBy !== undefined && options.openedBy.by !== 'agent') run.personActed = true;
       if (this.page(run, sessionId, name) !== undefined)
         throw new BrowserSessionError('conflict', `this session already has a browser page named ${name}`);
       const opened = await this.openIn(run, sessionId, { ...options, admitted });
@@ -705,8 +723,9 @@ export class BrowserSessionService implements BrowserSubsystem {
       this.touch(run);
       return { reply: answered.lifecycle, ...(answered.dialog === undefined ? {} : { dialog: answered.dialog }) };
     };
+    // Not queued behind the page's other work, but still work in the browser: counted like any act, for the idle clock.
     if (request.op === 'dialog' || request.op === 'console' || request.op === 'network')
-      return await this.guarded(guard, run, page.id, perform);
+      return await this.counted(async () => await this.guarded(guard, run, page.id, perform));
     return await this.exclusive(page.id, async () => await this.guarded(guard, run, page.id, perform));
   }
 
@@ -715,6 +734,7 @@ export class BrowserSessionService implements BrowserSubsystem {
     const run = this.requireRunning();
     await this.refresh(run);
     const page = this.requirePage(run, sessionId, key);
+    if (openedBy !== undefined && openedBy.by !== 'agent') run.personActed = true;
     const named = run.names.get(page.id);
     if (named !== undefined) throw new BrowserSessionError('conflict', `that page already has the name ${named}`);
     if (this.page(run, sessionId, name) !== undefined)
@@ -847,10 +867,42 @@ export class BrowserSessionService implements BrowserSubsystem {
       );
       if (live) return;
     }
-    for (const id of mine) if (await (ending?.held(id) ?? Promise.resolve(false)).catch(() => true)) return;
-    // Everything above waited: nothing may have changed, and no session may have arrived, since it was read.
-    if (!quiet() || this.otherOwners(run, sessionId).some(other => !others.includes(other))) return;
+    // EVERY page in the browser is asked, whoever owns it (a ferret that has itself ended included): a person who holds
+    // another ferret's page keeps the browser from this one's end. A hold that cannot be read counts as held.
+    const asked = new Set<string>();
+    for (const { id, owner } of this.everyPage(run, sessionId)) {
+      asked.add(id);
+      if (await (ending?.held(id, owner) ?? Promise.resolve(false)).catch(() => true)) return;
+    }
+    // Everything above waited: nothing may have changed, no session may have arrived and no page may have appeared since.
+    if (
+      !quiet() ||
+      this.otherOwners(run, sessionId).some(other => !others.includes(other)) ||
+      this.everyPage(run, sessionId).some(page => !asked.has(page.id))
+    )
+      return;
     await this.stop();
+  }
+
+  /** Every page the browser has open now, with the session whose journal records a hold on it (`fallback` when unattributed). */
+  private everyPage(run: Running, fallback: string): readonly { readonly id: string; readonly owner: string }[] {
+    return run.snapshot.pages
+      .filter(page => !run.closedPages.has(page.id))
+      .map(page => ({ id: page.id, owner: this.ownerOf(run, page) ?? fallback }));
+  }
+
+  /** Whether a person holds any page of this browser (the hold journal of every owner; a hold that cannot be read counts). */
+  private async anyHeld(run: Running): Promise<boolean> {
+    const holds = this.holds;
+    if (holds === undefined) return false;
+    const sessions = new Set([...run.owners.values(), ...run.closedOwners.values()]);
+    for (const page of run.snapshot.pages) {
+      if (run.closedPages.has(page.id)) continue;
+      const owner = this.ownerOf(run, page);
+      for (const candidate of owner === undefined ? sessions : [owner])
+        if (await holds(candidate, page.id).catch(() => true)) return true;
+    }
+    return false;
   }
 
   /** The sessions other than `sessionId` that own a page here now (a popup counts for its opener's session). */
@@ -1558,13 +1610,32 @@ export class BrowserSessionService implements BrowserSubsystem {
     if (this.idle === undefined) return;
     const idle = this.idle;
     run.idle?.cancel();
-    run.idle = idle.after(idle.timeoutMs, () => {
+    const timer = idle.after(idle.timeoutMs, () => {
       if (this.run !== run) return;
       // A screen, an act in flight (or waiting for its page's turn), an open or a close still answering: the browser is in
       // use, so the idle interval starts again instead of the browser stopping under it.
-      if (run.viewers.size > 0 || this.acting > 0 || this.opening > 0 || run.closingPages > 0) this.touch(run);
-      else void this.stop();
+      if (this.inUse(run)) this.touch(run);
+      // A browser a person ever used or holds is never closed by the clock (J-0130 keeps only a browser nobody but ferrets
+      // used): its pages are the person's to close.
+      else if (!run.personActed) void this.reclaimIdle(run, timer);
     });
+    run.idle = timer;
+  }
+
+  private inUse(run: Running): boolean {
+    return run.viewers.size > 0 || this.acting > 0 || this.opening > 0 || run.closingPages > 0;
+  }
+
+  /** The idle deadline of a browser no person is known to have used: closed unless the hold journal says a person holds a page. */
+  private async reclaimIdle(run: Running, timer: BrowserIdleTimer): Promise<void> {
+    const held = await this.anyHeld(run);
+    if (this.run !== run || run.closed) return;
+    // A hold found is a person using the browser: it stays for good, even after the page is handed back.
+    if (held) run.personActed = true;
+    // Anything that happened while the journal was read restarted the clock (`run.idle` is another timer) or marked the run.
+    if (run.personActed || run.idle !== timer) return;
+    if (this.inUse(run)) this.touch(run);
+    else await this.stop();
   }
 
   /** A stopped ferret opens no page: nothing would ever close it. */
@@ -1584,12 +1655,19 @@ export class BrowserSessionService implements BrowserSubsystem {
 
   /** Work on one page runs in order; work on different pages runs side by side. `''` is the browser. */
   private async exclusive<T>(key: string, work: () => Promise<T>): Promise<T> {
-    // Admitted: from here until it settles this work is in use of the browser, so an idle clock that runs out meanwhile
-    // does not stop it, and the clock starts again when it ends (every act touches it).
+    return await this.counted(async () => await this.queued(key, work));
+  }
+
+  /**
+   * Admitted: from here until it settles this work is in use of the browser, so an idle clock that runs out meanwhile
+   * does not stop it, and the clock starts again when it ends (every act touches it). Whether it waits for a page's queue
+   * (a dialog answer must not) is not the question.
+   */
+  private async counted<T>(work: () => Promise<T>): Promise<T> {
     this.acting += 1;
     if (this.run !== undefined) this.touch(this.run);
     try {
-      return await this.queued(key, work);
+      return await work();
     } finally {
       this.acting -= 1;
       if (this.run !== undefined && !this.run.closed) this.touch(this.run);

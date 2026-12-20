@@ -54,8 +54,10 @@ export interface Running {
   /** Page id → viewport. */
   readonly viewports: Map<string, BrowserViewport>;
   /**
-   * Whether a person has EVER acted in this browser (any input in a live view, an address-bar or toolbar act that was not a
-   * ferret's). Never reset within a run: a ferret's end closes only a browser nobody but ferrets used.
+   * Whether a person has EVER used or held this browser: any input in a live view, an address-bar or toolbar act, a person's
+   * browser-tools call (open, or any named action), a take-over landing, or a hold the journal showed. Set in one place per
+   * entry, never reset within a run: neither a ferret's end nor the idle clock closes a browser a person used (J-0130 keeps
+   * only the close of one nobody but ferrets used).
    */
   personActed: boolean;
   idle?: BrowserIdleTimer;
