@@ -58,16 +58,20 @@ function register(f: FerretsContext): FeatureContribution | undefined {
   late.linkMarks = linkMark({ chip: summary => remote.chip(summary.id) });
   // The records name the machines: look once they are loaded. A host is registered by the kernel the first time it links and its
   // peer and listeners then live as long as the daemon, so each is subscribed to once; only a machine that never linked since
-  // boot is looked for (every second), and with none left there is no timer.
-  void f.ready().then(async () => {
-    remote.look();
-    await settleUnknownHosts({
-      machines: machinesNamed,
-      known: () => f.needs.gate.knownHosts?.(),
-      revoked: remote.revoked,
-      say: line => log.warn(line),
-    });
-  });
+  // boot is looked for (every second), and with none left there is no timer. Records that do not load name no machine: that is
+  // said, and nobody's rejection is left unhandled (why they did not load is the registry's own line).
+  void f.ready().then(
+    async () => {
+      remote.look();
+      await settleUnknownHosts({
+        machines: machinesNamed,
+        known: () => f.needs.gate.knownHosts?.(),
+        revoked: remote.revoked,
+        say: line => log.warn(line),
+      });
+    },
+    () => log.warn('the ferrets on other machines were not looked for: the ferret records did not load'),
+  );
   kernel.lifecycle.onStop(async () => remote.close());
   return undefined;
 }
