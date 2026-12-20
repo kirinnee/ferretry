@@ -16,6 +16,18 @@ import { answer, harness, HOUR, NOW, server, type Harness } from './support.ts';
 
 const signal = new AbortController().signal;
 
+test('public review availability follows the current added choice without reading the network or cache', () => {
+  const h = harness();
+  const list = new McpRegistryList(h.deps);
+  expect(list.active()).toBe(true);
+  h.added = false;
+  expect(list.active()).toBe(false);
+  h.added = true;
+  expect(list.active()).toBe(true);
+  expect(h.urls).toEqual([]);
+  expect(h.saved).toEqual([]);
+});
+
 /** Reads the whole list the way Find does: page after page from the first. */
 async function readAll(list: McpRegistryList): Promise<RegistryFindEntry[]> {
   const entries: RegistryFindEntry[] = [];
