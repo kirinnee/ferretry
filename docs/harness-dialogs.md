@@ -279,9 +279,8 @@ makes, so it is a separate, narrowly typed path and not a dialog rule: the three
   unknown, is **not safe**. A prompt whose body is more than ONE line (Ferrets records the last line as a description, which could
   itself be command text) is never approved, and neither is one with no record of the cursor on row 1 as a plain allow. A decision
   API plugs in through `CommandPromptPorts.later`, asked only where the rules refuse as "other", and it can only REFUSE: its "safe" is
-  no opinion, so **no model ever presses Yes**. What it is shown is a bounded form built locally (`command-decide.ts`): only words of a
-  fixed local vocabulary, each word in ONE position only (a known program as word 0, a built-in subcommand right after its own program, a known
-  boolean flag before the first word whose role is not proven), every other word a placeholder of its kind (`<flag>`, `<number>`, `<path>`, `<value>`, `<assign>`) even when it spells a
+  no opinion, so **no model ever presses Yes**. What it is shown is a bounded form built locally (`command-decide.ts`): at most two
+  words of a fixed local vocabulary (a known program as the first word, a subcommand built in to it as the second), every other word, flags included, a placeholder of its kind (`<flag>`, `<number>`, `<path>`, `<value>`, `<assign>`) even when it spells a
   vocabulary word (the value of `--password`, an operand); the ferret's own task text is never sent.
 - **Provenance: Yes only on a transcript command.** The command carries where it came from (`pane` or `transcript`). A Yes is pressed
   only for `transcript`: the exact input of Claude's own `tool_use`. A command read off the pane can forge itself, so even one that

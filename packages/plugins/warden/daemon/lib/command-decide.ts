@@ -10,7 +10,7 @@
  *   refused. Silence is a refusal, never a Yes.
  *
  * What leaves the machine is a BOUNDED FORM built here ({@link commandForm}), never the raw command: only words from a FIXED LOCAL
- * VOCABULARY (known program names, subcommands and flags, tested by membership, never by shape); every other word is replaced by a
+ * VOCABULARY (a known program name and its own built-in subcommand, tested by position and membership, never by shape); every other word is replaced by a
  * placeholder of its kind. The ferret's free task text is not sent at all.
  *
  * Pure but for its one port.
@@ -35,19 +35,15 @@ export interface CommandDecidePorts {
 const WORD_CAP = 24;
 
 /**
- * THE FIXED LOCAL VOCABULARY: the only words that ever leave the machine, each in ONE position only.
+ * THE FIXED LOCAL VOCABULARY: the only words that ever leave the machine. At most TWO of a command's words are sent:
  *
- * - the PROGRAM (word 0) is sent when it is a known program name;
- * - a SUBCOMMAND is sent only as the word right after the program it is BUILT IN to (`make build` names a target): a flag between could be one that takes a value there (`npm --workspace test`);
- * - a known BOOLEAN FLAG (one that takes no value) is sent while nothing but these three came before it, the program first.
+ * - the FIRST, when it is a known program name;
+ * - the SECOND, when it is a subcommand BUILT IN to that program (`make build` names a target, so it is not).
  *
- * THE FIRST WORD WHOSE ROLE IS NOT PROVEN ENDS IT: an operand, an unknown flag (its value may be next), `--`, or any word with a character
- * the shell reads specially (a quote, an escape, an expansion, a separator: splitting on spaces no longer finds the real words). From there
- * on every word is a placeholder, flag-shaped ones included.
- *
- * Every other word is replaced by a placeholder for its KIND, whatever it looks like or spells: whatever follows a flag that may take a
- * value (any flag not in the boolean list), and every operand, is a placeholder even when it spells a known word. So a short credential
- * in any position (a positional, an option value, an assignment) cannot pass for a name: the test is position and membership, never shape.
+ * Every other word is replaced by a placeholder for its KIND, whatever it looks like or spells. Flags are never sent by name: a flag may
+ * take a value, be a value, or be handed on to a program the project wrote, and only each program's own grammar could tell. So a short
+ * credential in any position (an operand, an option value, an assignment) cannot pass for a name: the test is position and membership,
+ * never shape.
  */
 const PROGRAMS = new Set(
   'ls cat head tail wc grep rg find sort uniq diff echo printf test env which tsc biome eslint prettier knip task just make cmake git cargo go npm pnpm yarn bun deno node python pytest jq docker kubectl terraform gradle mvn dotnet'.split(
@@ -55,13 +51,13 @@ const PROGRAMS = new Set(
   ),
 );
 /**
- * Each program's OWN built-in subcommands. A program whose first word may be a name somebody chose (a make, task, just, gradle or mvn target,
+ * Each program's OWN built-in subcommands (`cargo fmt` and `cargo clippy` are programs of their own, found on the path). A program whose first word may be a name somebody chose (a make, task, just, gradle or mvn target,
  * a cmake folder, a yarn script) lists none, or only its built-in ones.
  */
 const SUBCOMMANDS: ReadonlyMap<string, ReadonlySet<string>> = new Map(
   Object.entries({
     git: 'status diff log show add init fetch pull push clone checkout branch commit merge rebase tag stash version help config',
-    cargo: 'build test run check fmt clippy install add remove init fetch version help',
+    cargo: 'build test run check install add remove init fetch version help',
     go: 'build test run fmt list get install version help',
     npm: 'install run test start stop ls init version help config',
     pnpm: 'install run test add remove list init fetch',
@@ -74,69 +70,30 @@ const SUBCOMMANDS: ReadonlyMap<string, ReadonlySet<string>> = new Map(
     dotnet: 'build test run add remove list help',
   }).map(([program, words]) => [program, new Set(words.split(' '))]),
 );
-/** Programs whose words are all text to print, flag-shaped ones included. */
-const PRINTS = new Set(['echo', 'printf']);
-/** Flags that take NO value. A flag not in this list may take one, so the word after it is never sent as a name. */
-const BOOLEAN_FLAGS = new Set(
-  '-h --help -v --version -q --quiet --verbose -a --all -l -r -R --force --dry-run --release --debug --watch --frozen-lockfile --no-color --json --short --stat --oneline --cached --staged --check --fix --write --noEmit --offline --workspace'.split(
-    ' ',
-  ),
-);
-
-/** A character the shell reads specially: from a word that holds one, words split on spaces are not the command's words. */
-const SHELL_SPECIAL = /[\s"'`\\$;|&<>(){}[\]*?!#^]/u;
-
 /** The placeholder a word that is not in its position's vocabulary becomes, by KIND. Total. */
 function placeholder(word: string): string {
-  if (word.startsWith('-')) return '<flag>';
+  if (word.startsWith('-')) return word.includes('=') ? '<flag>=<value>' : '<flag>';
+  if (word.indexOf('=') > 0) return '<assign>';
   if (/^\+?\d+$/u.test(word)) return '<number>';
   if (/[/\\]|^[.~]/u.test(word)) return '<path>';
   return '<value>';
 }
 
 /**
- * The bounded form of a command that is shown to a decider: its words, each from the fixed vocabulary IN ITS POSITION or replaced by a
- * placeholder of its kind (`<flag>`, `<number>`, `<path>`, `<value>`, `<assign>`), joined by a single space. Built locally and total.
+ * The bounded form of a command that is shown to a decider: its program and built-in subcommand, when they are known, and a placeholder of
+ * its kind (`<flag>`, `<number>`, `<path>`, `<value>`, `<assign>`) for every other word, joined by a single space. Built locally and total.
+ *
+ * Words are split where the shell splits them (a space or a tab), so a word with anything else in it stays whole, and is never a name.
  */
 export function commandForm(command: string): string {
   const words = command
-    .trim()
     .split(/[ \t]+/u)
+    .filter(word => word !== '')
     .slice(0, WORD_CAP);
-  // 'program': the next word may be a program; 'sub': a subcommand may come; 'flags': only boolean flags; 'closed': nothing is sent any more.
-  let at: 'program' | 'sub' | 'flags' | 'closed' = 'program';
-  let program = '';
-  return words
-    .map((token): string => {
-      const eq = token.indexOf('=');
-      if (SHELL_SPECIAL.test(token)) at = 'closed';
-      if (token.startsWith('-')) {
-        if ((at === 'sub' || at === 'flags') && BOOLEAN_FLAGS.has(token)) {
-          at = 'flags';
-          return token;
-        }
-        at = 'closed';
-        return eq > 0 ? '<flag>=<value>' : '<flag>';
-      }
-      if (eq > 0) {
-        // A leading plain assignment (`NAME=value cargo test`) keeps nothing, and the program may still come after it.
-        if (at !== 'program') at = 'closed';
-        return '<assign>';
-      }
-      if (at === 'program') {
-        if (PROGRAMS.has(token)) {
-          program = token;
-          at = PRINTS.has(token) ? 'closed' : 'sub';
-          return token;
-        }
-      } else if (at === 'sub' && SUBCOMMANDS.get(program)?.has(token) === true) {
-        at = 'flags';
-        return token;
-      }
-      at = 'closed';
-      return placeholder(token);
-    })
-    .join(' ');
+  const [program = '', subcommand = ''] = words;
+  const named = PROGRAMS.has(program) ? 1 : 0;
+  const sent = named + (SUBCOMMANDS.get(program)?.has(subcommand) === true ? 1 : 0);
+  return words.map((word, index) => (index < sent ? word : placeholder(word))).join(' ');
 }
 
 /** The one question every ask carries. "Yes" (wake) means NOT safe. */

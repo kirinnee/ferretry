@@ -27,80 +27,69 @@ function rig(reply: Reply) {
 }
 
 describe('what leaves the machine: only words of a fixed local vocabulary', () => {
-  test('keeps known programs, subcommands and flags, exactly spelled', () => {
-    expect(commandForm('cargo test --release')).toBe('cargo test --release');
-    expect(commandForm('  git   status -a  ')).toBe('git status -a');
-    expect(commandForm('bun test --frozen-lockfile')).toBe('bun test --frozen-lockfile');
+  test('keeps a known program and its own built-in subcommand, exactly spelled', () => {
+    expect(commandForm('cargo test')).toBe('cargo test');
+    expect(commandForm('  git \t status  ')).toBe('git status');
+    expect(commandForm('cat')).toBe('cat');
+    expect(commandForm('')).toBe('');
   });
 
   test('replaces everything else by its kind, whatever it looks like: a short unknown credential is never a name', () => {
     // A short credential as a positional, as an option value, as an unknown option, as an assignment, as a path-looking word.
     expect(commandForm('cargo hunter2')).toBe('cargo <value>');
-    expect(commandForm('cargo test --release hunter2')).toBe('cargo test --release <value>');
+    expect(commandForm('cargo test --release hunter2')).toBe('cargo test <flag> <value>');
     expect(commandForm('cargo --key hunter2')).toBe('cargo <flag> <value>');
     expect(commandForm('cargo --key=hunter2')).toBe('cargo <flag>=<value>');
-    expect(commandForm('cargo --release=hunter2')).toBe('cargo <flag>=<value>');
-    expect(commandForm('TOKEN=abc123 cargo test')).toBe('<assign> cargo test');
     expect(commandForm('cat abc/def ~/x ./y ..\\z')).toBe('cat <path> <path> <path> <path>');
     expect(commandForm('head -n 5 pin1234')).toBe('head <flag> <number> <value>');
     expect(commandForm('acme_prod_9f3k')).toBe('<value>');
   });
 
-  test('a word that spells a vocabulary word is still a placeholder after a flag that may take a value, and as an operand', () => {
-    // The outbound request, not just the form: a credential that spells a known word, as the value of a credential flag.
-    const outbound = commandRequest({ command: 'cargo --password status' });
-    expect(outbound.text).toBe('Command: cargo <flag> <value>');
-    expect(outbound.text).not.toContain('status');
-    expect(commandForm('cargo --token build')).toBe('cargo <flag> <value>');
-    expect(commandForm('cargo --key=test')).toBe('cargo <flag>=<value>');
-    expect(commandForm('cat status')).toBe('cat <value>');
-    expect(commandForm('git log status')).toBe('git log <value>');
-    expect(commandForm('head -n 5 pin1234')).toBe('head <flag> <number> <value>');
-    expect(commandForm('git -C status log')).toBe('git <flag> <value> <value>');
-  });
-
-  test('after the first word whose role is not proven nothing is sent any more, a known flag or subcommand included', () => {
+  test('a word that spells a vocabulary word is a placeholder everywhere but in its own position', () => {
+    // The outbound request, not just the form.
     const outbound = (command: string) => commandRequest({ command }).text;
-    // Inside quotes, after an escape or an expansion: the words split on spaces are not the command's words
+    // The value of a flag, whatever the flag is
+    expect(outbound('cargo --password status')).toBe('Command: cargo <flag> <value>');
+    expect(outbound('npm --workspace test run')).toBe('Command: npm <flag> <value> <value>');
+    expect(outbound('kubectl -l build get')).toBe('Command: kubectl <flag> <value> <value>');
+    // An operand
+    expect(outbound('cat status')).toBe('Command: cat <value>');
+    expect(outbound('git log status')).toBe('Command: git log <value>');
+    expect(outbound('status cargo')).toBe('Command: <value> <value>');
+    // Inside quotes, after an escape, an expansion or a separator: the words split on spaces are not the command's words
     expect(outbound('cargo "build status --release"')).toBe('Command: cargo <value> <value> <flag>');
-    expect(outbound("KEY='x cargo test' bun test")).toBe('Command: <assign> <value> <value> <value> <value>');
     expect(outbound('cargo\\ test build')).toBe('Command: <path> <value> <value>');
     expect(outbound('cargo $(cat pin) --release')).toBe('Command: cargo <value> <value> <flag>');
-    // After the end of the options, and as the value of a flag that may take one
-    expect(outbound('cargo test -- --release --json')).toBe('Command: cargo test <flag> <flag> <flag>');
-    expect(outbound('cargo --password --help')).toBe('Command: cargo <flag> <flag>');
-    // A flag where the program should be, a new line and a space the shell does not split on
-    expect(outbound('--release cargo test')).toBe('Command: <flag> <value> <value>');
-    expect(outbound('cargo test\nstatus --json')).toBe('Command: cargo <value> <flag>');
-    expect(outbound('cargo\u00a0test build')).toBe('Command: <value> <value>');
-    // After an operand, and after a separator
-    expect(outbound('cargo test mine --release')).toBe('Command: cargo test <value> <flag>');
     expect(outbound('git status; cargo test')).toBe('Command: git <value> <value> <value>');
+    expect(outbound('cargo test\nstatus --json')).toBe('Command: cargo <value> <flag>');
+    // A space the shell does not split on is part of the word
+    expect(outbound('cargo\u00a0test build')).toBe('Command: <value> <value>');
+    expect(outbound('yarn version\u00a0')).toBe('Command: yarn <value>');
   });
 
-  test('a subcommand is sent only right after the program: after any flag it may be that flag’s value', () => {
-    expect(commandForm('cargo --release test')).toBe('cargo --release <value>');
-    expect(commandForm('npm --workspace test run')).toBe('npm --workspace <value> <value>');
-    expect(commandForm('kubectl -l build get')).toBe('kubectl -l <value> <value>');
-    expect(commandForm('cargo test run')).toBe('cargo test <value>');
-    expect(commandForm('status cargo')).toBe('<value> <value>');
+  test('a flag is never sent by name: it may be a value, text to print, or the project’s own', () => {
+    for (const command of [
+      'rg -r --watch a',
+      'echo --release build',
+      'test -h --watch',
+      'go test --release',
+      'pytest --release',
+      'cargo test -- --json',
+      '--help cargo',
+    ])
+      expect(commandRequest({ command }).text).not.toMatch(/ --?[a-z]/u);
+  });
+
+  test('after a leading assignment nothing is named: it can choose which program the name finds', () => {
+    expect(commandForm('TOKEN=abc123 cargo test')).toBe('<assign> <value> <value>');
+    expect(commandForm("KEY='x cargo test' bun test")).toBe('<assign> <value> <value> <value> <value>');
   });
 
   test('a name the project chose is never a subcommand, however ordinary it reads', () => {
-    for (const command of [
-      'make build',
-      'task test',
-      'just lint',
-      'gradle build',
-      'mvn test',
-      'cmake build',
-      'yarn test',
-      'git build',
-    ])
-      expect(commandRequest({ command }).text).toBe(`Command: ${command.split(' ')[0]} <value>`);
+    for (const program of ['make', 'task', 'just', 'gradle', 'mvn', 'cmake', 'yarn', 'git'])
+      expect(commandRequest({ command: `${program} build` }).text).toBe(`Command: ${program} <value>`);
     expect(commandForm('npm run build')).toBe('npm run <value>');
-    expect(commandForm('echo --release build')).toBe('echo <flag> <value>');
-    expect(commandForm('make --dry-run build')).toBe('make --dry-run <value>');
+    expect(commandForm('cargo clippy')).toBe('cargo <value>');
   });
 
   test('a word that merely contains a vocabulary word is not one', () => {
