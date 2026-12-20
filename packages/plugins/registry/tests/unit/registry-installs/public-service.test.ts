@@ -30,6 +30,41 @@ const item: RegistryReviewItem = {
 const publicLocator = { type: 'list' as const, list: 'example', key: 'weather', version: '1.2.3' };
 const machine = { scope: 'machine' as const };
 
+test('an unavailable public reader or a mismatched route scope refuses before a preview or write', async () => {
+  const absent = rig();
+  await expect(absent.service.previewPublic('machine', { public: publicLocator, target: machine })).rejects.toThrow(
+    'Public downloads are unavailable',
+  );
+  const r = rig({ publicReader: { read: async () => ({ kind: 'public', item, provenance: origin() }) } });
+  await expect(r.service.previewPublic('project', { public: publicLocator, target: machine })).rejects.toThrow(
+    'The review and its target must have the same scope.',
+  );
+  expect(r.previews.size).toBe(0);
+  expect(r.store.writes).toBe(0);
+});
+
+test.each(['name', 'kind'] as const)('an earlier public identity cannot silently change its %s', async change => {
+  const r = rig({ publicReader: { read: async () => ({ kind: 'public', item, provenance: origin() }) } });
+  const preview = await r.service.previewPublic('machine', { public: publicLocator, target: machine });
+  await r.service.apply('machine', { previewId: preview.previewId, secretBindings: { WEATHER_KEY: null } }, GOVERNANCE);
+  const record = r.store.state.installs[0];
+  if (record === undefined) throw Error('missing install');
+  r.store.state = {
+    ...r.store.state,
+    installs: [
+      {
+        ...record,
+        provenance: { ...origin(), ...(change === 'name' ? { name: 'earlier-name' } : { kind: 'skill' as const }) },
+      },
+    ],
+  };
+  const writes = r.store.writes;
+  await expect(r.service.previewPublic('machine', { public: publicLocator, target: machine })).rejects.toThrow(
+    'An installed public item cannot change its kind or installed name',
+  );
+  expect(r.store.writes).toBe(writes);
+});
+
 test('opening selection facts delegates to the guarded reader without creating a preview or writing', async () => {
   const answer = {
     locator: publicLocator,

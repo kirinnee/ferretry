@@ -22,6 +22,7 @@ import { posix } from 'node:path';
 import type { RegistryPartInstalls } from './parts.ts';
 import { judgeProvenance, rememberOrigin } from './provenance.ts';
 import { removalNotes } from './removal-notes.ts';
+import { runtimeInstallChange } from './runtime-change.ts';
 import { priorComponentOrigins } from './component-origin.ts';
 import { sourceAddress, sourceQueryNotice, type RegistryPublicReader } from './public-read.ts';
 import type {
@@ -1338,12 +1339,7 @@ export class RegistryInstallService {
       installedFrom: held.provenance,
       replace: replaces !== undefined,
     };
-    const change =
-      target.scope === 'runtime'
-        ? { ...base, component, profile: target.profile }
-        : component.kind === 'mcp'
-          ? { ...base, component, storeOnly: true as const }
-          : refuse('registry_not_installable', 'Only an MCP setup may be stored without a profile.');
+    const change = runtimeInstallChange(base, component, target);
     const { component: stored } = await this.deps.fleet.installRegistryItem(change, governance);
     if (item.kind === 'skill') {
       const next = new Set(item.skill.files.map(file => file.path));

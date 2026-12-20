@@ -34,6 +34,7 @@ function world(
     finalUrl?: string;
     githubCommit?: () => string;
     githubFail?: Error;
+    bodyBytes?: Uint8Array;
   } = {},
 ) {
   const calls: { url: string; limits: PublicWebLimits }[] = [];
@@ -65,7 +66,7 @@ function world(
           url: options.finalUrl ?? url,
           status: options.status ?? 200,
           headers: { 'content-type': options.mime ?? 'text/plain' },
-          body: new TextEncoder().encode(options.body ?? '# Instructions\nRead everything.'),
+          body: options.bodyBytes ?? new TextEncoder().encode(options.body ?? '# Instructions\nRead everything.'),
         };
       },
     },
@@ -133,6 +134,52 @@ test('opening a GitHub name returns its full resolved commit for the later revie
     path: 'example',
   });
   expect(result.locator).toMatchObject({ ref: full });
+});
+
+test('malformed source facts, non-UTF-8 bytes and invalid installed names are refused without writes', async () => {
+  if (setup.kind !== 'setup') throw Error('expected setup fixture');
+  await expect(
+    world({ read: { ...setup, source: { ...setup.source, namespace: '' } } }).intake.read(locator),
+  ).rejects.toThrow('This public item does not carry a valid source and full pin.');
+  await expect(
+    world({ bodyBytes: new Uint8Array([0xc3, 0x28]) }).intake.read({
+      type: 'https',
+      url: 'https://example.org/example/SKILL.md',
+    }),
+  ).rejects.toThrow('This address did not return a text item.');
+  for (const type of ['https', 'github'] as const) {
+    const request =
+      type === 'https'
+        ? { type, url: 'https://example.org/example/SKILL.md', name: 'bad name' }
+        : { type, owner: 'example', repo: 'project', ref: full, path: 'example', name: 'bad name' };
+    await expect(world().intake.read(request)).rejects.toThrow(
+      'Choose a short name using letters, digits, dashes or underscores for this skill.',
+    );
+  }
+  await expect(
+    world().intake.read({ type: 'github', owner: 'example', repo: 'project', ref: 'HEAD', path: 'example' }),
+  ).rejects.toThrow('Choose a GitHub repository, skill folder and named ref or full commit.');
+  await expect(
+    world({ githubFail: new Error('internal details') }).intake.read({
+      type: 'github',
+      owner: 'example',
+      repo: 'project',
+      ref: 'main',
+      path: 'example',
+    }),
+  ).rejects.toThrow('This GitHub folder could not be read completely at its full commit; nothing changed.');
+});
+
+test('a valid signed export carrying no item still grants no install', async () => {
+  const identity = await newIdentity();
+  const signed = await publish(identity, []);
+  const file = { format: 'ferretry-catalog-file', version: 1, exportedAt: '2026-12-01T00:00:00Z', ...signed };
+  await expect(
+    world({ body: JSON.stringify(file), mime: 'application/json' }).intake.read({
+      type: 'https',
+      url: 'https://example.org/export.json',
+    }),
+  ).rejects.toThrow('Choose one item from this signed export before reviewing an install.');
 });
 
 test('a pasted branch moving after open and again after preview installs only the first commit bytes', async () => {

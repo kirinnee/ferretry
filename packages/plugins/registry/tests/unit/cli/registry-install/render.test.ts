@@ -4,6 +4,11 @@ import { renderInstalls, renderPreview } from '../../../../cli/lib/registry-inst
 import { installOf, previewOf } from './support.ts';
 
 describe('registry install rendering', () => {
+  it('reads an older signed preview without optional publisher details', () => {
+    const text = renderPreview({ ...previewOf(), publisher: undefined });
+    should(text).containEql('pdf-tools');
+    should(text).not.containEql('Published by');
+  });
   it('prints the full public GitHub pin in both the review and the installed list without naming a publisher', () => {
     const commit = 'a'.repeat(40);
     const origin = {
