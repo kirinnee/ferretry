@@ -35,7 +35,6 @@ import {
   McpSignInChanged,
   SIGN_IN_SECRET_NAME,
 } from './contract/index.ts';
-
 /**
  * MCP (§2.3): MCP servers as items. Routes are today's mounts (`mcp-inventory.ts`, `mcp-oauth.ts`, `session-mcp.ts`),
  * descriptor fields copied exactly. Paths follow §3.2/§1.4: `/v1/fleet/mcp-auth…` → `/v1/mcp/auth…`;
@@ -54,14 +53,11 @@ export default definePlugin({
   core: false,
   kinds: ['item', 'command', 'view'],
   words: MCP_WORDS,
-
   // The wrapper (`mcp-wrapper`): one child process per signed-in remote server, started as `fyd --plugin-child mcp-wrapper`.
   // `fyd --check` starts it, so a binary without it is seen at once.
   workers: ['mcp-wrapper'],
-
   // `sealed`: the sign-in's own refresh tokens and client secrets (MCP_OAUTH_SECRETS), never another plugin's.
   needs: { ferrets: FerretsPort, vault: VaultPort, sealed: SealedDocumentsPort, asks: AsksPortV2 },
-
   // Optional (lead ruling): Claude Code answers which project servers it approved for a ferret, read from its OWN
   // home (MCP has no root there); Projects answers the registered roots a launch folder belongs to. Off = fail closed
   // (no project server bound) and each folder its own project. Codex is not asked: its answer is always `not-taken`
@@ -80,7 +76,6 @@ export default definePlugin({
     runtimes: RuntimesPort,
     usage: UsagePort,
   },
-
   provides: { mcp: McpPort },
 
   actions: {

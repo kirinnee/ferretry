@@ -1205,21 +1205,21 @@ R689	kept	connections	-	`scripts/release/smoke.sh`	relay-protocol	R689
 R690	kept	connections	-	`WEBRTC_ENGINE_LINGER_MS`, `cleanup`	relay-protocol	R690
 R691	kept	connections	-	`packages/daemon/tests/realworld/runtime/shutdown-time.test.ts`	relay-protocol	R691
 R692	kept	connections	-	`WebRtcCarrier`, `webrtc-carrier.test.ts`, `WebRtcDialer`, `CarrierDialers.webrtc`, `useCarrierRtt`	relay-protocol	R692
-R693	kept	registry	worker:catalogs-link-store	`ferretry-link-envelope-v1`, `src/lib/link-bundle.ts`, `link-store.ts`, `link-store-reducer.ts`, `link-store-worker.ts`	relay-protocol	R693
-R694	kept	registry	worker:catalogs-link-store	`wrangler.link-store.hosted.json`, `workers_dev: false`	relay-protocol	R694
-R695	kept	registry	worker:catalogs-link-store	`LINK_STORE_DEPLOY_UNATTENDED=1`	relay-protocol	R695
-R696	kept	registry	worker:catalogs-link-store	`LINK_ENVELOPE_MAX_BYTES`	relay-protocol	R696
-R697	kept	registry	worker:catalogs-link-store	`link_bad_request`	relay-protocol	R697
-R698	kept	registry	worker:catalogs-link-store	behaviour as written	relay-protocol	R698
-R699	kept	registry	worker:catalogs-link-store	behaviour as written	relay-protocol	R699
-R700	kept	registry	worker:catalogs-link-store	behaviour as written	relay-protocol	R700
-R701	kept	registry	worker:catalogs-link-store	behaviour as written	relay-protocol	R701
-R702	kept	registry	worker:catalogs-link-store	behaviour as written	relay-protocol	R702
-R703	kept	registry	worker:catalogs-link-store	`LINK_STORE_DAEMON_IDS`	relay-protocol	R703
-R704	kept	registry	worker:catalogs-link-store	`DEFAULT_LINK_STORE_LIMITS`, `LINK_WINDOW_MAX_KEYS`	relay-protocol	R704
-R705	kept	registry	worker:catalogs-link-store	behaviour as written	relay-protocol	R705
-R706	kept	registry	worker:catalogs-link-store	`LINK_STORE_OPERATOR_TOKEN`	relay-protocol	R706
-R707	kept	registry	worker:catalogs-link-store	behaviour as written	relay-protocol	R707
-R708	kept	registry	worker:catalogs-link-store	behaviour as written	relay-protocol	R708
-R709	kept	registry	worker:catalogs-link-store	behaviour as written	relay-protocol	R709
-R710	kept	registry	worker:catalogs-link-store	behaviour as written	relay-protocol	R710
+R693	kept	registry	worker:registries-link-store	`ferretry-link-envelope-v1`, `src/lib/link-bundle.ts`, `link-store.ts`, `link-store-reducer.ts`, `link-store-worker.ts`	relay-protocol	R693
+R694	kept	registry	worker:registries-link-store	`wrangler.link-store.hosted.json`, `workers_dev: false`	relay-protocol	R694
+R695	kept	registry	worker:registries-link-store	`LINK_STORE_DEPLOY_UNATTENDED=1`	relay-protocol	R695
+R696	kept	registry	worker:registries-link-store	`LINK_ENVELOPE_MAX_BYTES`	relay-protocol	R696
+R697	kept	registry	worker:registries-link-store	`link_bad_request`	relay-protocol	R697
+R698	kept	registry	worker:registries-link-store	behaviour as written	relay-protocol	R698
+R699	kept	registry	worker:registries-link-store	behaviour as written	relay-protocol	R699
+R700	kept	registry	worker:registries-link-store	behaviour as written	relay-protocol	R700
+R701	kept	registry	worker:registries-link-store	behaviour as written	relay-protocol	R701
+R702	kept	registry	worker:registries-link-store	behaviour as written	relay-protocol	R702
+R703	kept	registry	worker:registries-link-store	`LINK_STORE_DAEMON_IDS`	relay-protocol	R703
+R704	kept	registry	worker:registries-link-store	`DEFAULT_LINK_STORE_LIMITS`, `LINK_WINDOW_MAX_KEYS`	relay-protocol	R704
+R705	kept	registry	worker:registries-link-store	behaviour as written	relay-protocol	R705
+R706	kept	registry	worker:registries-link-store	`LINK_STORE_OPERATOR_TOKEN`	relay-protocol	R706
+R707	kept	registry	worker:registries-link-store	behaviour as written	relay-protocol	R707
+R708	kept	registry	worker:registries-link-store	behaviour as written	relay-protocol	R708
+R709	kept	registry	worker:registries-link-store	behaviour as written	relay-protocol	R709
+R710	kept	registry	worker:registries-link-store	behaviour as written	relay-protocol	R710

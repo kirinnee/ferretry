@@ -216,3 +216,32 @@ describe('an add whose secret names are exact', () => {
     });
   });
 });
+
+describe('the staged default choice', () => {
+  test('chooses and clears a default in the one project write, and refuses a missing tool or install', async () => {
+    const w = await withJq();
+    await w.service.add({ project: ID_A, tool: 'jq', as: 'work' });
+    const writes = w.installs.writes;
+    await w.service.change(ID_A, async tx => {
+      await expect(tx.use('missing', undefined)).rejects.toThrow('not installed');
+      await expect(tx.use('jq', 'missing')).rejects.toThrow('not installed');
+      await tx.use('jq', 'work');
+      await tx.use('jq', undefined);
+    });
+    expect(w.installs.writes).toBe(writes + 1);
+    expect(w.installs.files.get(ID_A)!.tools['jq']!.default).toBeUndefined();
+  });
+
+  test('a later failure leaves the person’s default unchanged', async () => {
+    const w = await withJq();
+    const writes = w.installs.writes;
+    await expect(
+      w.service.change(ID_A, async tx => {
+        await tx.use('jq', undefined);
+        throw new Error('later bundle part failed');
+      }),
+    ).rejects.toThrow('later bundle part failed');
+    expect(w.installs.writes).toBe(writes);
+    expect(w.installs.files.get(ID_A)!.tools['jq']!.default).toBe('main');
+  });
+});

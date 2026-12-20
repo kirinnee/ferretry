@@ -19,8 +19,8 @@ import { interact, type Mounted, mount } from '../../support/dom.ts';
  */
 
 const screens = new Map<string, ScreenRef>([
-  ['catalogs.join', { plugin: 'registry', id: 'join', path: '/join', label: 'Join' }],
-  ['catalogs.sharing', { plugin: 'registry', id: 'sharing', path: 'sharing', label: 'Sharing' }],
+  ['registry.join', { plugin: 'registry', id: 'join', path: '/join', label: 'Join' }],
+  ['registry.sharing', { plugin: 'registry', id: 'sharing', path: 'sharing', label: 'Sharing' }],
   ['other.join', { plugin: 'other', id: 'join', path: '/other-join', label: 'Join' }],
 ]);
 const screenOf = (plugin: string, screen: string) => screens.get(`${plugin}.${screen}`);
