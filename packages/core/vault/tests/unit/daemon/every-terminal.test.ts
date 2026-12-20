@@ -509,6 +509,47 @@ describe('who is handed the marked environment: Terminals alone', () => {
     expect(rows.filter(row => row[0] === 'STRIPE_KEY')).toEqual([['STRIPE_KEY', 'refused', 'every-terminal-paused']]);
   });
 
+  test('a limit that takes effect between the Vault read and the outer final check: the withheld name has exactly ONE pause record and NO success record; the other keeps its success', async () => {
+    // The overlap is made deterministic: a third name (PAUSED_AT_START) is paused by the inner check, whose pause record is
+    // written synchronously from inside `environment()`, AFTER the inner check has passed STRIPE_KEY and BEFORE the outer
+    // `settle()`. The gate stand-in saves STRIPE_KEY's limit at that very record (config in effect at once, no await).
+    let host: TestHost | undefined;
+    const limit = { hosts: [], programs: ['curl'] };
+    class OverlapGate extends FakeGate {
+      override async audit(draft: Parameters<FakeGate['audit']>[0]): Promise<void> {
+        await super.audit(draft);
+        if (draft.subject === 'PAUSED_AT_START')
+          host?.setConfig('vault-limits', { PAUSED_AT_START: limit, STRIPE_KEY: limit });
+      }
+    }
+    const gate = new OverlapGate();
+    host = await testHost({ plugins: [vault, tenant(EVERY_TERMINAL_READER)], fakes: { asks: new StubAsksV2(), gate } });
+    hosts.push(host);
+    await host.runJob('inputs-restore');
+    const core = host.provided(VaultPort);
+    await core.put('STRIPE_KEY' as SecretName, 'stripe-value-0123456789');
+    await core.put('GITHUB_TOKEN' as SecretName, TOKEN);
+    await core.put('PAUSED_AT_START' as SecretName, 'paused-value-0123456789');
+    for (const name of ['STRIPE_KEY', 'GITHUB_TOKEN', 'PAUSED_AT_START'])
+      await host.request('PUT', `/v1/secrets/${name}/every-terminal`);
+    expect(
+      (await host.request('PUT', '/v1/secrets/PAUSED_AT_START/limits', { body: { programs: ['curl'] } })).status,
+    ).toBe(200);
+    gate.audits.length = 0;
+
+    const outcome = await host.provided(VaultPort, EVERY_TERMINAL_READER).everyTerminalEnvironment?.();
+    await new Promise(resolve => setTimeout(resolve, 0));
+
+    expect(outcome).toEqual({ ok: true, value: { GITHUB_TOKEN: TOKEN } });
+    const rows = gate.audits.map(audit => [audit.subject, audit.outcome, audit.detail?.['action']]);
+    expect(rows.filter(row => row[0] === 'STRIPE_KEY')).toEqual([['STRIPE_KEY', 'refused', 'every-terminal-paused']]);
+    expect(rows.filter(row => row[0] === 'PAUSED_AT_START')).toEqual([
+      ['PAUSED_AT_START', 'refused', 'every-terminal-paused'],
+    ]);
+    expect(rows.filter(row => row[0] === 'GITHUB_TOKEN')).toEqual([['GITHUB_TOKEN', 'succeeded', 'every-terminal']]);
+    expect(rows.filter(row => row[1] === 'succeeded').map(row => row[0])).toEqual(['GITHUB_TOKEN']);
+  });
+
   test('a security log that never answers neither holds nor decides the open', async () => {
     class StuckGate extends FakeGate {
       override async audit(): Promise<void> {
