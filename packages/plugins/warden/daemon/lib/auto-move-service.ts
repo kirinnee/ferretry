@@ -1487,6 +1487,8 @@ export class WardenAutoMoveService {
     askId?: string,
     approved = false,
   ): Promise<Considered> {
+    if (retryPending(memory, subject, nowMs))
+      return { memory, moved: false, refused: 'The move will be checked again after the normal sweep pause.' };
     // The approval path owns its one report. Carry structured refusals back instead of sending a second one here.
     const heldCause = async (reason: string, detail: string, cause: LeadCause, owner: boolean): Promise<Considered> => {
       if (!approved)
@@ -1550,8 +1552,6 @@ export class WardenAutoMoveService {
     const late = await this.holdNow(subject.id);
     if (late !== undefined)
       return this.hold(subject, memory, nowMs, 'owner', `Not moved although ${because}: ${late}.`);
-    if (retryPending(memory, subject, nowMs))
-      return { memory, moved: false, refused: 'The move will be checked again after the normal sweep pause.' };
     const gate = await this.finalGate(subject, target.wrapper, config, memory, askId).catch(error => ({
       kind: 'hold' as const,
       why: `the live move checks could not be read (${failureMessage(error)}). The Warden will check again.`,

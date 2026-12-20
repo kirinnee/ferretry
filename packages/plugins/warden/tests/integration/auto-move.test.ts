@@ -729,12 +729,12 @@ describe('composed move effort eligibility and typed preflight recovery', () => 
     catalogId: 'anthropic',
     choices: [{ id: 'exact-model', label: 'Exact', available: true, efforts }],
   });
-  const readyLogins = () => ({
+  const readyLogins = (at = '2026-11-07T12:00:00.000Z') => ({
     list: async () => ({
       logins: ['a', 'b', 'c'].map(id =>
         credential('claude-' + id + '-login', {
           allowAutoMove: true,
-          usage: { at: '2026-11-07T12:00:00.000Z', fiveHour: { usedPercent: 5 }, weekly: {} },
+          usage: { at, fiveHour: { usedPercent: 5 }, weekly: {} },
         }),
       ),
     }),
@@ -760,9 +760,10 @@ describe('composed move effort eligibility and typed preflight recovery', () => 
 
   for (const code of ['keep_changed', 'unusable']) {
     it('preserves typed ' + code + ' across the core port and retries after the normal pause', async () => {
+      let readAt = '2026-11-07T12:00:00.000Z';
       const w = world({
         runtimes: [runtime('claude-a'), runtime('claude-b', exact(['high']))],
-        logins: readyLogins,
+        logins: () => readyLogins(readAt),
         live: { launchFacts: async () => ({ model: 'exact-model', effort: 'high' }) },
       });
       w.ferrets.refusal = 'preflight documents changed';
@@ -773,6 +774,7 @@ describe('composed move effort eligibility and typed preflight recovery', () => 
       should(w.ferrets.moves).have.length(1);
       w.restart();
       await w.clock.advance(10 * 60_000);
+      readAt = '2026-11-07T12:10:00.000Z';
       await w.sweep();
       should(w.ferrets.moves).have.length(2);
       should((await w.ferrets.get(ferretId('f1')))?.runtime).equal('claude-b-wrapper');
@@ -799,7 +801,7 @@ describe('composed move effort eligibility and typed preflight recovery', () => 
         const notices = await Promise.all((await daemonNotices(w.asks)).map(n => w.asks.show(n.id as AskRef)));
         const reports = notices.filter(n => JSON.stringify(n).includes('three checks'));
         should(reports).have.length(1);
-        should(JSON.stringify(reports[0])).not.containEql('\"ping\":true');
+        should(JSON.stringify(reports[0])).not.containEql('"ping":true');
       }
       readable = true;
       await w.sweep();
