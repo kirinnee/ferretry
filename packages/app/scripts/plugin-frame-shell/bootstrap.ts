@@ -20,11 +20,14 @@
  *
  * INTRINSICS ARE CAPTURED FIRST, while they are still the platform's.
  */
+import '../../src/security/zod-jitless.ts';
+import type { AppImplementation, Manifest } from '@ferretry/kernel/manifest';
 import * as React from 'react';
-import { type ComponentType, Component, createElement, type ReactNode } from 'react';
+import { Component, createElement, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { admittedFyRenderHtmlTokens } from '../../src/fy-render/html-kit.ts';
 import type { Described } from '../../src/loading/wall-wire.ts';
+import { buildClientHalf, createPortClient } from '../../src/plugin-kit/index.ts';
 
 type Paint = { readonly scheme: 'dark' | 'light'; readonly tokens: Readonly<Record<string, string>> };
 type Load = {
@@ -43,16 +46,7 @@ type Incoming =
   | { readonly kind: 'response'; readonly id: number; readonly status: number; readonly body: unknown }
   | { readonly kind: 'event'; readonly event: string; readonly payload: unknown };
 
-interface Half {
-  readonly manifest: {
-    readonly title?: string;
-    readonly ui?: { readonly panels?: readonly { id: string; slot: string; order: number }[] };
-  };
-  readonly build?: (context: { manifest: unknown; client: unknown }) => {
-    readonly panels?: Readonly<Record<string, ComponentType<{ subject?: string }>>>;
-  };
-  readonly skeleton?: boolean;
-}
+type Half = AppImplementation<Manifest>;
 
 (() => {
   const parentWindow: Window = window.parent;
@@ -78,9 +72,6 @@ interface Half {
 
   let port: MessagePort | null = null;
   let consumed = false;
-  let nextRequest = 0;
-  const pending = new Map<number, (answer: { status: number; body: unknown }) => void>();
-  const listeners = new Map<string, Set<(payload: unknown) => void>>();
   let subjectListener: ((subject: string | undefined) => void) | undefined;
   let announcer: ReturnType<typeof setInterval> | null = null;
 
@@ -94,95 +85,8 @@ interface Half {
     for (const [name, value] of admittedFyRenderHtmlTokens(paint.tokens)) setRootProperty(`--${name}`, value);
   };
 
-  const fillPath = (template: string, params: Readonly<Record<string, string>> = {}): string =>
-    template.replace(/:([A-Za-z][A-Za-z0-9_]*)/gu, (_, name: string) => {
-      const value = params[name];
-      if (value === undefined) throw new TypeError(`route ${template} needs the parameter "${name}"`);
-      if (value === '.' || value === '..' || value.includes('/'))
-        throw new TypeError(`route ${template}: bad parameter "${name}"`);
-      return encodeURIComponent(value);
-    });
-
-  /** One request over the port; the PARENT decides whether it goes. */
-  const request = (
-    method: string,
-    path: string,
-    init: { query?: unknown; body?: unknown },
-  ): Promise<{ status: number; body: unknown }> =>
-    new Promise(resolve => {
-      const id = nextRequest++;
-      pending.set(id, resolve);
-      send({
-        kind: 'request',
-        id,
-        method,
-        path,
-        ...(init.query === undefined ? {} : { query: init.query }),
-        ...(init.body === undefined ? {} : { body: init.body }),
-      });
-    });
-
-  class CallError extends Error {
-    constructor(
-      readonly status: number,
-      readonly code: string,
-      message: string,
-    ) {
-      super(message);
-      this.name = 'DaemonCallError';
-    }
-  }
-
-  /** The `PluginClient` the half is built with: the port is the whole of what it can reach. */
-  const client = {
-    call: async (route: string, init: { params?: Record<string, string>; query?: unknown; body?: unknown } = {}) => {
-      const space = route.indexOf(' ');
-      const answer = await request(route.slice(0, space), fillPath(route.slice(space + 1), init.params), init);
-      if (answer.status >= 400 || answer.status === 0) {
-        const detail = (answer.body ?? {}) as { code?: unknown; error?: unknown };
-        throw new CallError(
-          answer.status,
-          typeof detail.code === 'string' ? detail.code : `http_${answer.status}`,
-          typeof detail.error === 'string' ? detail.error : 'The request did not complete.',
-        );
-      }
-      return answer.body;
-    },
-    callWithStatus: async (
-      route: string,
-      init: { params?: Record<string, string>; query?: unknown; body?: unknown } = {},
-    ) => {
-      const space = route.indexOf(' ');
-      const answer = await request(route.slice(0, space), fillPath(route.slice(space + 1), init.params), init);
-      if (answer.status >= 400 || answer.status === 0)
-        throw new CallError(answer.status, `http_${answer.status}`, 'The request did not complete.');
-      return answer;
-    },
-    subscribe: (
-      event: { name: string; schema?: { safeParse?: (value: unknown) => { success: boolean; data?: unknown } } },
-      listener: (payload: unknown) => void,
-    ) => {
-      const heard = (payload: unknown): void => {
-        const parsed = event.schema?.safeParse?.(payload);
-        if (parsed === undefined) listener(payload);
-        else if (parsed.success) listener(parsed.data);
-      };
-      let set = listeners.get(event.name);
-      if (set === undefined) {
-        set = new Set();
-        listeners.set(event.name, set);
-        send({ kind: 'listen', event: event.name });
-      }
-      set.add(heard);
-      return () => {
-        set.delete(heard);
-        if (set.size === 0) {
-          listeners.delete(event.name);
-          send({ kind: 'unlisten', event: event.name });
-        }
-      };
-    },
-  };
+  let portClient = createPortClient(send);
+  listen('pagehide', () => portClient.close());
 
   class Boundary extends Component<{ children: ReactNode }, { failed: boolean }> {
     override state = { failed: false };
@@ -202,6 +106,9 @@ interface Half {
   const fail = (reason: string): void => send({ kind: 'failed', reason: reason.slice(0, 300) });
 
   const run = async (load: Load): Promise<void> => {
+    portClient.close();
+    portClient = createPortClient(send);
+    const client = portClient.client;
     apply(load.paint);
     // The host's own React, for halves that draw with hooks. Set BEFORE the half is imported.
     Reflect.set(globalThis, 'fyFrame', Object.freeze({ react: Object.freeze({ ...React }) }));
@@ -225,11 +132,9 @@ interface Half {
     } finally {
       revoke(url);
     }
-    let built: ReturnType<NonNullable<Half['build']>>;
-    try {
-      built = half.build?.({ manifest: half.manifest, client }) ?? {};
-    } catch (error) {
-      fail(error instanceof Error ? error.message : 'The client half did not start.');
+    const built = buildClientHalf(half, half.manifest, client);
+    if (built.kind !== 'built') {
+      fail(built.kind === 'failed' ? built.reason : 'The client half did not start.');
       return;
     }
     if (load.mode === 'describe') {
@@ -240,7 +145,7 @@ interface Half {
       send({ kind: 'described', described });
       return;
     }
-    const View = built.panels?.[load.panel ?? ''];
+    const View = built.panels[load.panel ?? ''];
     if (View === undefined) {
       fail('This plugin has no such panel.');
       return;
@@ -289,11 +194,10 @@ interface Half {
         subjectListener?.(message.subject);
         return;
       case 'response':
-        pending.get(message.id)?.({ status: message.status, body: message.body });
-        pending.delete(message.id);
+        portClient.receive(message);
         return;
       case 'event':
-        for (const heard of listeners.get(message.event) ?? []) heard(message.payload);
+        portClient.receive(message);
         return;
     }
   };
