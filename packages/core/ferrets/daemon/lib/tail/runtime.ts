@@ -22,7 +22,13 @@ import type {
   TranslatorOutput,
   UnifiedRecord,
 } from '../../../contract/index.ts';
-import { RECORD_IDENTITY, RecordSentSchema, RecordSourceSchema, recordFieldsOf } from '../../../contract/index.ts';
+import {
+  RECORD_IDENTITY,
+  type RecordApp,
+  RecordSentSchema,
+  RecordSourceSchema,
+  recordFieldsOf,
+} from '../../../contract/index.ts';
 import type { TailEntry, TailLogWriter } from '../tail-log/writer.ts';
 import { MAX_BODY_BYTES, bodyBytes } from '../tail-log/schema.ts';
 import { type Masker, createConversation, gapRecord, maskOps, maskRecord } from './conversation.ts';
@@ -225,6 +231,18 @@ async function prepared(masker: Masker, texts: readonly string[]): Promise<boole
   }
 }
 
+/** The strings of an app reference that the masker sees (the numbers and flags carry no words). */
+function appWords(app: RecordApp): string[] {
+  return [
+    app.server,
+    app.tool,
+    app.resourceUri,
+    ...(app.serverDigest === undefined ? [] : [app.serverDigest]),
+    ...(app.csp?.connectDomains ?? []),
+    ...(app.csp?.resourceDomains ?? []),
+  ];
+}
+
 /** Every text one translator output sends through the masker: record and gap texts, approval summaries, partials, cursors. */
 function textsToMask(out: TranslatorOutput, next: string, unreadable = false): string[] {
   const texts: string[] = [];
@@ -232,7 +250,11 @@ function textsToMask(out: TranslatorOutput, next: string, unreadable = false): s
   for (const record of out.records) {
     if (record.text !== undefined) texts.push(record.text);
     if (record.tool !== undefined) texts.push(record.tool.name);
+    // The words an app's reference stores, and the key of each send proof, are masked too: a masker that must be told first is told them.
+    const app = recordFieldsOf({ app: record.app }).app;
+    if (app !== undefined) texts.push(...appWords(app));
   }
+  texts.push(...out.proofs.map(proof => proof.key));
   for (const [index, gap] of out.gaps.entries()) texts.push(gapRecord(gap, '', index).text ?? '');
   for (const op of out.registers) {
     if (op.register === 'approvals' && op.upsert !== undefined) texts.push(op.upsert.summary);
