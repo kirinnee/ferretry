@@ -233,13 +233,15 @@ export function AskPage({ runtime, ask: id, onBack }: AskPageProps) {
         </section>
       ) : null}
       {agenda && open ? (
-        <AgendaRoundView
-          disabled={!sendable}
-          id={id}
-          onChoose={(held, reply) => void choose(held, reply)}
-          pressed={pressed}
-          read={round}
-        />
+        <AskReferences ferret={subject.from} runtime={runtime}>
+          <AgendaRoundView
+            disabled={!sendable}
+            id={id}
+            onChoose={(held, reply) => void choose(held, reply)}
+            pressed={pressed}
+            read={round}
+          />
+        </AskReferences>
       ) : null}
       {phase.kind === 'sending' ? <p role="status">Sending…</p> : null}
       {phase.kind === 'sent' ? (
