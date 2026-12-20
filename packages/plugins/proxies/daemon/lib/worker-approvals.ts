@@ -63,6 +63,9 @@ export class WorkerProxyApprovals {
       this.approvals = [];
       this.unresolved = true;
       this.problem = 'Worker approvals could not be saved. No proxy sign-in is approved; check Settings › Proxies.';
+      // Consent was just cleared: a launch that already resolved an approved pair must not send its sign-in on the old revision.
+      this.revision = randomUUID();
+      for (const listener of this.listeners) listener();
       throw new Error(this.problem);
     }
   }

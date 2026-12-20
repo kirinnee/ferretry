@@ -25,6 +25,7 @@ export interface HostChild {
   /** What the child wrote, as text, in order; ends when it does. */
   readonly output: AsyncIterable<string>;
   write(text: string): void;
+  /** Settles when the child has ended AND, for one that leads a process group, when no process of that group is left. */
   readonly exited: Promise<number | null>;
   kill(signal: 'SIGTERM' | 'SIGKILL'): void;
 }
