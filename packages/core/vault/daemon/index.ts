@@ -409,6 +409,8 @@ export default implementDaemon(manifest, {
       );
       if (!request.success || !placed.success) return { kind: 'refused' };
       const secret = String(name);
+      // A name the needer only CREATED (`putNew`) is never placed: it may add and take back such a key, not use it.
+      if (!isMintedSecret(needer, secret)) return { kind: 'refused' };
       let parsed: URL;
       try {
         parsed = new URL(request.data.url);
