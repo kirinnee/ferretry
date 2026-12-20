@@ -197,6 +197,7 @@ async function liveWorld() {
   launchHosts.push(h);
   const state = h.state('ferrets');
   const config = {
+    format: 1,
     id: 'f1',
     incarnation: 'f1-1',
     runtimeGeneration: 1,
@@ -222,7 +223,7 @@ async function liveWorld() {
     maxSnapshots: 10,
     retry: { transientAttempts: 0, stalledAttempts: 0, waitForQuotaReset: false, allowAccountFailover: false },
   };
-  const initial = { id: 'f1', status: 'running', turn: 1, lastActivityAt: config.createdAt };
+  const initial = { format: 1, id: 'f1', status: 'running', turn: 1, lastActivityAt: config.createdAt };
   state.plant(FerretConfigFile, JSON.stringify(config), 'f1');
   state.plant(FerretStateFile, JSON.stringify(initial), 'f1');
   const port = h.provided(FerretsPort, 'warden');
