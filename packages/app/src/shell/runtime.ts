@@ -844,7 +844,11 @@ export class ShellRuntime {
     // grants, the first read included.
     this.#grants.attach(paired.daemon, client, remembered.inventory === undefined ? undefined : remembered.grants);
     // A read nobody caused was refused for a passkey, or the confirm cleared it: the press the shell offers moves.
-    client.onUnasked(() => this.#changed());
+    client.onUnasked(() => {
+      this.#changed();
+      // The need going away is a confirmed unlock: only then does a stream that waited on it dial again.
+      if (client.unaskedNeed() === undefined) this.#syncs.get(paired.daemon)?.unlocked();
+    });
     // Seeded from what the client draws NOW (the remembered list, or unread): the first live answer that says the same
     // keeps every half and hook the first draw built, so a reload that changed nothing remounts nothing.
     let drawnStandings = standingsKey(this.surfaces, id => client.standing(id));
@@ -922,7 +926,6 @@ export class ShellRuntime {
       this.#handlerWatched = true;
       handler.subscribe(() => {
         this.#grants.refreshLocked();
-        for (const sync of this.#syncs.values()) sync.unlocked();
       });
     }
     this.#connections.set(paired.daemon, { kind: 'connected', client, transport });

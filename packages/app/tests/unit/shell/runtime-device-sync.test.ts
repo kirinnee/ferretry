@@ -28,7 +28,12 @@ const settle = async (): Promise<void> => {
 const live = (request: TransportRequest) =>
   request.path === '/v1/plugins' ? json(inventoryOf(surfaces)) : json({ protocol: 1, version: '5.0.0' });
 
-function rig(answer: ConstructorParameters<typeof FakeTransport>[0] = live, withSync = true) {
+function rig(
+  answer: ConstructorParameters<typeof FakeTransport>[0] = live,
+  withSync = true,
+  passkey?: ConstructorParameters<typeof ShellRuntime>[0]['passkey'],
+) {
+  const timers = new ManualTimers();
   const held = new HeldStores(new MemoryHeldBacking(), () => 1);
   const transport = new FakeTransport(answer);
   const daemons = new DaemonList({ storage: memoryStore(), now: () => 1 });
@@ -39,11 +44,12 @@ function rig(answer: ConstructorParameters<typeof FakeTransport>[0] = live, with
     daemons,
     connect: async () => transport,
     held,
+    ...(passkey === undefined ? {} : { passkey }),
     ...(withSync
       ? {
           sync: {
             cache: new MemorySyncCache(),
-            timers: new ManualTimers(),
+            timers,
             wake: new ManualWake(),
             now: () => 1,
             random: () => 1,
@@ -51,7 +57,7 @@ function rig(answer: ConstructorParameters<typeof FakeTransport>[0] = live, with
         }
       : {}),
   });
-  return { held, transport, daemons, runtime };
+  return { held, transport, daemons, runtime, timers };
 }
 const syncSockets = (transport: FakeTransport) => transport.sockets.filter(socket => socket.path === '/v1/sync');
 
@@ -133,4 +139,47 @@ test("a locked list's Unlock press is the shell's own passkey step for that mach
   await settle();
   // No passkey handler and no unasked need: the step has nothing to confirm, and says so.
   expect(await runtime.deviceSync('d1')?.unlock()).toBe(false);
+});
+
+test('a locked machine left alone dials ONCE; cancelling the unlock dials nothing; only a confirmed unlock dials again', async () => {
+  let confirmed = false;
+  let settled: (() => void) | undefined;
+  const handler = {
+    need: (refusal: { status: number; body: unknown }) =>
+      refusal.status === 401 ? ({ kind: 'unlock' } as const) : undefined,
+    confirm: async () => confirmed,
+    ask: async () => false,
+    focus: () => undefined,
+    locked: () => [],
+    subscribe: (listener: () => void) => {
+      settled = listener;
+      return () => undefined;
+    },
+  };
+  const { runtime, transport, timers } = rig(live, true, () => ({ handler, Prompts: () => null }) as never);
+  runtime.connection('d1');
+  await settle();
+  const sync = runtime.deviceSync('d1');
+  sync?.acquire();
+  await settle();
+  expect(syncSockets(transport)).toHaveLength(1);
+  syncSockets(transport)[0]?.listeners.onClose('locked', undefined, { status: 401, body: { code: 'unlock_required' } });
+  await settle();
+  expect(sync?.store.link()).toBe('locked');
+  expect(runtime.unaskedNeed('d1')).toEqual({ kind: 'unlock' });
+  // Left alone, however long: no clock redials it, and the bar being raised redials nothing.
+  timers.advance(10 * 60_000);
+  await settle();
+  expect(syncSockets(transport)).toHaveLength(1);
+  // A prompt that settles without a confirm (the person cancelled) dials nothing either.
+  settled?.();
+  expect(await sync?.unlock()).toBe(false);
+  await settle();
+  expect(syncSockets(transport)).toHaveLength(1);
+  // The confirm clears the need, and the stream dials again once.
+  confirmed = true;
+  expect(await sync?.unlock()).toBe(true);
+  await settle();
+  expect(runtime.unaskedNeed('d1')).toBeUndefined();
+  expect(syncSockets(transport)).toHaveLength(2);
 });
