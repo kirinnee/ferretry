@@ -93,7 +93,12 @@ test('E: a stopped state without Warden own-cause proof cannot be called Warden 
   expect(pass.acts[0]?.detail).toContain('Unknown');
 });
 
-test.each(['refused', 'unknown'] as const)('E: a %s final stop is never called a confirmed Warden stop', async kind => {
+test.each([
+  ['refused', 'stop'],
+  ['unknown', 'stop'],
+  ['refused', 'restart'],
+  ['unknown', 'restart'],
+] as const)('E: a %s %s is never called a confirmed Warden stop', async (kind, act) => {
   let state: WardenRuntimeState = {
     recoveryEpisodes: {
       f: { at: AT, episode: AT, launch: '%0', phase: 'pressed', pressedAt: AT, messaged: 'delivered' },
@@ -129,21 +134,24 @@ test.each(['refused', 'unknown'] as const)('E: a %s final stop is never called a
   const ladder = new WardenStuckLadder(ports),
     config = {
       ...DEFAULT_WARDEN_CONFIG,
-      mayActAlone: { ...DEFAULT_WARDEN_CONFIG.mayActAlone, restart: false, kill: true },
+      mayActAlone: { ...DEFAULT_WARDEN_CONFIG.mayActAlone, restart: act === 'restart', kill: act === 'stop' },
     };
   const first = await ladder.run([{ sessionId: 'f', kind: 'unanswered' }], config, state, async next => {
     state = next;
   });
   state = first.state;
+  expect(first.acts[0]?.action).toBe(act);
   expect(first.acts[0]?.outcome).toBe(kind === 'refused' ? 'held' : 'failed');
   expect(first.acts[0]?.detail).toContain(kind === 'refused' ? 'Refused' : 'Unknown');
   const later = await ladder.run([], config, state, async next => {
     state = next;
   });
-  expect(later.acts.some(act => act.action === 'stop' && act.outcome === 'done')).toBe(false);
+  expect(later.acts.some(action => action.action === act && action.outcome === 'done')).toBe(false);
   if (kind === 'unknown')
     expect(told).toEqual([
-      { kind: 'unanswered', stopped: false, stopUnknown: true, stopWhy: 'stop acknowledgement lost' },
+      act === 'stop'
+        ? { kind: 'unanswered', stopped: false, stopUnknown: true, stopWhy: 'stop acknowledgement lost' }
+        : { kind: 'unanswered', stopped: false, restart: 'unknown', restartWhy: 'stop acknowledgement lost' },
     ]);
   expect(stops).toBe(1);
 });

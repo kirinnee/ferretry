@@ -354,11 +354,11 @@ export class WardenStuckLadder {
     if (!config.mayActAlone.kill || (row.stopAttempts ?? 0) >= 2)
       return { state: await this.tell(state, id, row, 'kept', write) };
     const early = await this.guard(id, 'stop', row);
-    if (early !== undefined) return await this.refused(state, id, 'stop', `Not stopped: ${early}.`, write);
+    if (early !== undefined) return await this.refused(state, id, 'stop', `Refused stop: ${early}.`, write);
     const requested = await this.put(state, id, { ...row, phase: 'stop-requested' }, write);
     const late = await this.guard(id, 'stop', row);
     if (late !== undefined)
-      return await this.refused(await this.put(requested, id, row, write), id, 'stop', `Not stopped: ${late}.`, write);
+      return await this.refused(await this.put(requested, id, row, write), id, 'stop', `Refused stop: ${late}.`, write);
     try {
       if (!(await this.ports.stop(id, LADDER_STOP_REASON, row, 'stop')))
         return await this.refused(
@@ -435,7 +435,7 @@ export class WardenStuckLadder {
     if (preflight !== undefined)
       return { state: await this.tell(state, id, { ...row, restartWhy: preflight }, 'restart-refused', write) };
     const early = await this.guard(id, 'restart', row);
-    if (early !== undefined) return await this.refused(state, id, 'restart', `Not restarted: ${early}.`, write);
+    if (early !== undefined) return await this.refused(state, id, 'restart', `Refused restart: ${early}.`, write);
     const at = isoFromMs(this.ports.nowMs()),
       oldCounts = state.recoveryRestarts;
     const intent: InterruptEpisode = { ...row, phase: 'restarting', restartAt: at, lastActAt: at };
@@ -451,7 +451,12 @@ export class WardenStuckLadder {
     } catch (error) {
       return {
         state: await this.tell(recorded, id, { ...intent, restartWhy: reasonOf(error) }, 'restart-unknown', write),
-        act: this.act(id, 'restart', 'failed', 'The conditional stop was unconfirmed; no start is attempted.'),
+        act: this.act(
+          id,
+          'restart',
+          'failed',
+          'Unknown restart outcome: the conditional stop was unconfirmed; no start is attempted.',
+        ),
       };
     }
     if (!stopped) {
@@ -465,7 +470,7 @@ export class WardenStuckLadder {
         rollback,
         id,
         'restart',
-        `Not restarted: ${late ?? 'the conditional stop was refused'}.`,
+        `Refused restart: ${late ?? 'the conditional stop was refused'}.`,
         write,
       );
     }
