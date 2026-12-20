@@ -9,7 +9,7 @@
 import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import type { BusPayload, BusRequestId, HostedProgramFactory } from '@ferretry/kernel/contract/bus';
+import type { BusPayload, BusRequestId, HostedHandler, HostedProgramFactory } from '@ferretry/kernel/contract/bus';
 import { openLocalWorkerDb } from '@ferretry/kernel/worker-db';
 import { TAIL_LOG_SCHEMA } from '../daemon/lib/tail-log/schema.ts';
 import { nodeTranscriptFiles } from './adapters/transcript-files.ts';
@@ -76,7 +76,7 @@ const program: HostedProgramFactory = {
     });
     return {
       methods: { ...services.methods, ...host.methods },
-      handlers: { ...services.handlers, ...(host.handlers as never) },
+      handlers: { ...services.handlers, ...(host.handlers as unknown as Record<string, HostedHandler>) },
       sources: host.sources as never,
       start: () => {
         try {
