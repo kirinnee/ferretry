@@ -42,10 +42,10 @@ const tenant = (id: string, permissions: Permissions) =>
 
 type Reply = (bearer: string, url: URL) => Response;
 
-async function world(echo: boolean | Reply = false) {
+async function world(echo: boolean | Reply = false, permissions: Permissions = MINTING) {
   const seen: { host: string; headers: Record<string, string>; redirect: string | undefined }[] = [];
   const host = await testHost({
-    plugins: [vault, tenant('mcp', MINTING), tenant('other', MINTING)],
+    plugins: [vault, tenant('mcp', permissions), tenant('other', MINTING)],
     fakes: { asks: new StubAsksV2(), gate: new FakeGate() },
     fetch: (url, init) => {
       seen.push({
@@ -109,6 +109,16 @@ describe('a plugin places only a secret it minted, and never holds it', () => {
     expect(body).toContain('[redacted]');
     // the echo header is not on the allowlist, so it is not passed on at all
     if (outcome.kind === 'response') expect(outcome.headers['x-echo']).toBeUndefined();
+  });
+
+  test('a key the plugin only created is never placed on a request: its name is not one it mints', async () => {
+    const { of, seen } = await world(false, { ...MINTING, createSecrets: true });
+    const api = of('mcp');
+    const key = 'MCPKEY_SERVER_TOKEN' as SecretName;
+    await api.putNew?.(key, FAKE_TOKEN);
+
+    expect(await api.fetchMinted?.(key, exchange())).toEqual({ kind: 'refused' });
+    expect(seen).toEqual([]);
   });
 
   test('a value the OWNER put under a name the minted pattern matches is refused, and nothing is sent', async () => {

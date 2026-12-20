@@ -14,6 +14,7 @@ import {
   sweepIntervalMs,
   unattendedWindowMs,
   type WardenConfig,
+  unreadKeyWarnings,
   wardenConfigWarnings,
   wardenDetectOptions,
 } from '../../daemon/lib/index.ts';
@@ -26,6 +27,7 @@ describe('the shipped warden defaults', () => {
     should(defaultWardenConfig.enabled).be.true();
     should(defaultWardenConfig.layers).deepEqual({ jev: false, llm: false });
     should(defaultWardenConfig.mayActAlone.stop).be.false();
+    should(defaultWardenConfig.mayActAlone.kill).be.true();
   });
 
   it('should name no login at all, so the machine default decides at read time', () => {
@@ -240,6 +242,16 @@ describe('which login an investigation runs on', () => {
     // Assert
     should(actual.login.unknown).be.empty();
     should(actual.usable).be.true();
+  });
+});
+
+describe('the settings no longer read', () => {
+  it('should word each key no longer read once, and say nothing of a key nobody stopped reading', () => {
+    // Act / Assert
+    should(unreadKeyWarnings(['revive.cooldownMinutes'])).have.length(1);
+    should(unreadKeyWarnings(['revive.cooldownMinutes'])[0]).containEql('a third death in a row moves the ferret');
+    should(unreadKeyWarnings(['revive.windowMinutes'])).deepEqual([]);
+    should(unreadKeyWarnings([])).deepEqual([]);
   });
 });
 

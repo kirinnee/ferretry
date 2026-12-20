@@ -16,3 +16,7 @@ route	POST /v1/:pluginId/*rest	added	new in 5.0 (plugin wave P1a): a call to an 
 route	PUT /v1/:pluginId/*rest	added	new in 5.0 (plugin wave P1a): a call to an approved added plugin's own route; served only when its manifest declared it
 route	PATCH /v1/:pluginId/*rest	added	new in 5.0 (plugin wave P1a): a call to an approved added plugin's own route; served only when its manifest declared it
 route	DELETE /v1/:pluginId/*rest	added	new in 5.0 (plugin wave P1a): a call to an approved added plugin's own route; served only when its manifest declared it
+route	GET /v1/plugins/commands	added	P4 discovers only the commands of approved live added processes
+route	POST /v1/plugins/added/:id/command	added	P4 invokes an approved live command through fixed conservative governance
+tool	plugin_tools_list	added	P4 fixed bridge discovers approved added tools as data
+tool	plugin_tool_call	added	P4 fixed bridge rechecks the approved live version for each call

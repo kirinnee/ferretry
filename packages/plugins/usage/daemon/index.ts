@@ -32,6 +32,7 @@ import { StatePricingConfiguration } from './adapters/pricing/pricing-state.ts';
 import { CachedUsageFeed } from './adapters/usage/cached-usage-feed.ts';
 import { StateCompactionHistory } from './adapters/usage/state-compaction-history.ts';
 import { StateReminderZone } from './adapters/usage/state-reminder-zone.ts';
+import { StateProviderQuotas } from './adapters/usage/provider-quota/state.ts';
 import { AnalyticsTranscriptSpend } from './adapters/usage/provider-quota/analytics-spend.ts';
 import { endedStatus, type WatchedOutcome } from './lib/analytics/ended-status.ts';
 import { JscStackSampler } from './adapters/performance/jsc-stack-sampler.ts';
@@ -65,6 +66,8 @@ import { performanceHandlers } from './routes/performance.ts';
 import { deviceTimeZoneHandler } from './routes/time-zone.ts';
 import { pricingHandlers } from './routes/pricing.ts';
 import { insightsAnswer, insightsForPort } from './routes/insights.ts';
+import { spentToday } from './lib/analytics/spent-today.ts';
+import { steadyUsageReadings } from './jobs/steady-reads.ts';
 
 const PROMETHEUS_CONTENT_TYPE = 'text/plain; version=0.0.4; charset=utf-8';
 
@@ -245,7 +248,7 @@ export default implementDaemon(manifest, {
       told,
     });
 
-    // ── quotas: read only while somebody watches, at most once a minute per login, through the Vault ──────────────────────
+    // ── quotas: watchers and the steady-read job share provider reads through the Vault ─────────────────────────────────
     const quota = new ProviderQuotaService({
       logins: async () => providerQuotaLogins(await needs.logins.list(), await needs.logins.presets()),
       authorizer: {
@@ -253,8 +256,10 @@ export default implementDaemon(manifest, {
           await needs.logins.authorizeFetch(loginId as LoginId, variable, hosts, request, placement),
       },
       spend: new AnalyticsTranscriptSpend(ingestion, nowMs),
+      saved: new StateProviderQuotas(kernel.state),
       clock: { nowMs },
     });
+    const readings = steadyUsageReadings(kernel, needs.logins, quota);
 
     // ── the limits live panes prove: read from Ferrets' session documents each time, kept nowhere ────────────────────────────
     // A Ferrets that cannot say (the member is optional, or the read fails) proves no limit: the pane evidence only ever
@@ -522,12 +527,17 @@ export default implementDaemon(manifest, {
             const stored = await kernel.state.read(QUOTAS_STATE, login);
             return stored.ok ? stored.value?.reading : undefined;
           },
+          readings,
           insights: async request =>
             insightsForPort(
               { index: () => ingestion.read() },
               request,
               (await needs.logins.list().catch(() => undefined))?.machine ?? null,
             ),
+          spentToday: async request => {
+            const read = ingestion.read();
+            return spentToday(read.rows, request, read.now);
+          },
           pricing: async () => await pricing.view(),
           patchPricing: async patch => await pricing.patch(patch),
           previewPricing: async request => await pricing.preview(request),

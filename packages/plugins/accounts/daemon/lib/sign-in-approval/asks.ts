@@ -2,13 +2,13 @@
  * THE `accounts` ASKS (AsksApi v2): every question Accounts puts to the owner is an ask raised by the DAEMON only, under a
  * raise key `accounts.<kind>:<ids>` (contract/sign-in-approval-keys.ts) that names an id and never an account or a value.
  *
- * Today these were agenda cards with a daemon-only ref (`signInRuleSuggestion`, a recipe proposal's `task`);
- * `packages/daemon/src/lib/sign-in-rules/agenda-adapter.ts` and `RecipeAgendaAdapter` raised them.
+ * Today these were agenda cards with a daemon-only ref (a recipe proposal's
+ * `task`); `RecipeAgendaAdapter` raised them.
  * Here the same ports are answered through `AsksApiV2`, so:
  *
  * - a ferret can never raise one: every raise here is `raisedBy: 'daemon'`, and the key namespace is this plugin's;
- * - THE ASK APPROVES NOTHING. Asks' generic answer is owner-only and is never read as an approval here: a rule suggestion only opens the create sheet with nothing ticked,
- *   and a recipe proposal is approved only by the owner-only proposal route (I140).
+ * - THE ASK APPROVES NOTHING. Asks' generic answer is owner-only and is never read as an approval here: a
+ *   recipe proposal is approved only by the owner-only proposal route (I140).
  */
 import { createHash } from 'node:crypto';
 import {
@@ -20,10 +20,11 @@ import {
 } from '@ferretry/core-asks/contract/v2';
 import { signInApprovalKey } from '../../../contract/index.ts';
 import { LoginRecipeProposalIdSchema, PhoneApprovalIdSchema, SignInIdSchema } from '../../../contract/routes/index.ts';
+import { DeviceCodeIdSchema } from '../../../contract/wire.ts';
 import type { JustInTimeAsksPort, JustInTimeCard } from '../just-in-time/service.ts';
 import type { PhoneApprovalAsksPort, PhoneApprovalCard, PhoneApprovalClose } from '../phone-approval/ports.ts';
 import type { RecipeAgendaPort } from '../secrets/login-recipes.ts';
-import type { SignInRuleSuggestionAgendaPort, SignInRuleSuggestionCard } from '../sign-in-rules/suggestions.ts';
+import type { SignInStopAskCard, SignInStopAsksPort } from '../sign-in-stop/service.ts';
 
 /** One raise: the daemon's words only; the ferret this ask is about, so its sitrep shows it. */
 interface Raise {
@@ -148,6 +149,13 @@ export class JustInTimeGrantAsksAdapter implements JustInTimeAsksPort {
       );
   }
 
+  async read(id: string): Promise<{ readonly revision: number; readonly raisedAt: string } | undefined> {
+    const parsed = AskIdSchema.safeParse(id);
+    if (!parsed.success) return undefined;
+    const full = await this.reads.show(parsed.data).catch(() => undefined);
+    return full?.state === 'open' ? { revision: full.version, raisedAt: full.at } : undefined;
+  }
+
   async isOpen(id: string): Promise<boolean> {
     const parsed = AskIdSchema.safeParse(id);
     if (!parsed.success) return false;
@@ -173,25 +181,6 @@ export class JustInTimeGrantAsksAdapter implements JustInTimeAsksPort {
       cursor = page.next;
     }
     return found;
-  }
-}
-
-/** A ferret's standing-rule suggestion: opens the owner's create sheet with nothing ticked; the daemon closes it. */
-export class SignInRuleSuggestionAsksAdapter implements SignInRuleSuggestionAgendaPort {
-  constructor(private readonly asks: SignInApprovalAsks) {}
-
-  async raise(sessionId: string, card: SignInRuleSuggestionCard): Promise<Raised> {
-    return await this.asks.raise(sessionId, {
-      key: signInApprovalKey({ kind: 'rule-suggestion', suggestion: card.suggestionId }),
-      kind: 'permission',
-      subject: card.ask,
-      context: card.context,
-      howToResolve: card.howToResolve,
-    });
-  }
-
-  async close(_sessionId: string, id: string, note: string): Promise<void> {
-    await this.asks.close(id, 'expired', note);
   }
 }
 
@@ -299,44 +288,102 @@ export class PhoneApprovalAsksAdapter implements PhoneApprovalAsksPort {
   }
 }
 
-/** The raise-key prefixes a task plan's ask (and an old paste plan's) was raised under. */
-const LEFTOVER_PLAN_KEY_PREFIXES = ['accounts.task-plan:', 'accounts.copy-plan:'] as const;
+/** The key every stopped-sign-in ask is raised under (W1-17), so a restart can find the ones nobody can answer any more. */
+const STOP_KEY_PREFIX = 'accounts.sign-in-stop:';
 
-/**
- * TASK PLANS ARE GONE (owner ruling 17 Dec: a grant covers what a plan pre-approved). An ask a plan raised before that,
- * still open in Asks, can never be answered: it is closed as source-gone, and the count is returned so the daemon can
- * name it once. Nothing is migrated and nothing is approved by closing it.
- */
-export class LeftoverPlanAsks {
+/** A stopped sign-in's ask (W1-17): one task per stop; the daemon's own words, never the page's. */
+export class SignInStopAsksAdapter implements SignInStopAsksPort {
   constructor(
     private readonly asks: SignInApprovalAsks,
     private readonly reads: Pick<AsksApiV2, 'find' | 'show'>,
   ) {}
 
-  async closeAll(): Promise<number> {
-    let closed = 0;
+  async raise(ferret: string, card: SignInStopAskCard): Promise<Raised> {
+    return await this.asks.raise(ferret, {
+      key: signInApprovalKey({ kind: 'sign-in-stop', stop: card.id }),
+      kind: 'task',
+      subject: card.subject,
+      context: card.context,
+      howToResolve: card.howToResolve,
+    });
+  }
+
+  async close(id: string, reason: CloseReason, note: string): Promise<void> {
+    await this.asks.close(id, reason, note);
+  }
+
+  async openStops(): Promise<readonly { readonly id: string }[]> {
+    const found: { id: string }[] = [];
     let cursor: string | undefined;
     for (let pages = 0; pages < MAX_OPEN_NOTICE_PAGES; pages += 1) {
       const page = await this.reads.find({
-        type: ['permission'],
+        type: ['task'],
         state: ['open'],
         limit: 200,
         ...(cursor === undefined ? {} : { cursor }),
       });
       for (const row of page.rows) {
         const full = await this.reads.show(row.id);
-        if (LEFTOVER_PLAN_KEY_PREFIXES.some(prefix => full?.raiseKey?.startsWith(prefix) === true)) {
-          await this.asks.close(
-            row.id,
-            'source-gone',
-            'Task plans were dropped: a grant covers what a plan pre-approved.',
-          );
-          closed += 1;
-        }
+        if (full?.raiseKey?.startsWith(STOP_KEY_PREFIX) === true) found.push({ id: full.id });
       }
       if (page.next === null) break;
       cursor = page.next;
     }
-    return closed;
+    return found;
+  }
+}
+
+/** Where the device-code asks raised under this plugin's key namespace are found again. */
+const DEVICE_CODE_KEY_PREFIX = 'accounts.device-code:';
+
+/**
+ * A device-code request's ask (W3-2): a notice carrying the request's key, worded by the daemon from what it observed. It names
+ * the ferret, the terminal, the proved program and the service; never the code, the address or the account (agenda text is
+ * every ferret's to read). THE ASK APPROVES NOTHING: the owner approves on their phone, at the service.
+ */
+export class DeviceCodeAsksAdapter {
+  private readonly base: SignInApprovalAsks;
+
+  constructor(private readonly asks: Pick<AsksApiV2, 'raise' | 'close' | 'find' | 'show'>) {
+    this.base = new SignInApprovalAsks(asks);
+  }
+
+  async raise(
+    ferret: string,
+    card: { readonly id: string; readonly subject: string; readonly context: string; readonly howToResolve: string },
+  ): Promise<Raised> {
+    return await this.base.raise(ferret, {
+      key: signInApprovalKey({ kind: 'device-code', id: DeviceCodeIdSchema.parse(card.id) }),
+      kind: 'notice',
+      subject: card.subject,
+      why: card.subject,
+      context: card.context,
+      howToResolve: card.howToResolve,
+    });
+  }
+
+  async close(id: string, reason: CloseReason, note: string): Promise<void> {
+    await this.base.close(id, reason, note);
+  }
+
+  /** The open device-code asks (no request outlives a restart), paged like the phone cards: only this key prefix is read. */
+  async open(): Promise<readonly { readonly id: string }[]> {
+    const found: { id: string }[] = [];
+    let cursor: string | undefined;
+    for (let pages = 0; pages < MAX_OPEN_NOTICE_PAGES; pages += 1) {
+      const page = await this.asks.find({
+        type: ['notice'],
+        state: ['open'],
+        limit: 200,
+        ...(cursor === undefined ? {} : { cursor }),
+      });
+      for (const row of page.rows) {
+        const full = await this.asks.show(row.id);
+        if (full?.raiseKey?.startsWith(DEVICE_CODE_KEY_PREFIX) === true) found.push({ id: full.id });
+      }
+      if (page.next === null) break;
+      cursor = page.next;
+    }
+    return found;
   }
 }

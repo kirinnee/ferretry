@@ -10,6 +10,9 @@ import {
 } from '@ferretry/kernel/contract';
 import type { FerretsApi } from '@ferretry/core-ferrets/contract';
 import type { AcpApi, AcpRecord } from '@ferretry/plugin-acp/contract';
+import type { AppRef } from '@ferretry/plugin-acp/contract';
+import type { McpApi } from '@ferretry/plugin-mcp/contract';
+import { MCP_SCREEN_CHANGED } from '@ferretry/plugin-mcp/contract';
 import type { JsonValue } from '@ferretry/std';
 import {
   APP_CALL_DEADLINE_MS,
@@ -33,7 +36,7 @@ const REFUSALS: Readonly<
   mismatch: {
     status: 422,
     code: 'app_hash_mismatch',
-    sentence: 'the stored app does not match its hash, so it is not served',
+    sentence: MCP_SCREEN_CHANGED,
   },
   'not-text': { status: 422, code: 'app_not_text', sentence: 'the stored app is not text, so it is not served' },
 };
@@ -77,6 +80,7 @@ const asJson = (value: unknown): JsonValue | undefined => {
 };
 
 export interface RouteDeps {
+  readonly mcp?: () => Pick<McpApi, 'allowScreen'> | undefined;
   readonly kernel: Pick<KernelPorts, 'roots' | 'redaction'>;
   readonly ferrets: () => Pick<FerretsApi, 'get'> | undefined;
   readonly acp: () => AcpApi | undefined;
@@ -98,6 +102,19 @@ export interface RouteDeps {
  *   sentence, never the agent's own text.
  */
 export function appRoutes(deps: RouteDeps) {
+  const approved = async (ferretId: string, app: AppRef, html: string): Promise<void> => {
+    let reason = 'Screen approval could not be checked. Review it in Settings › MCP.';
+    try {
+      const decision = await deps
+        .mcp?.()
+        ?.allowScreen?.({ ferretId, server: app.server, resourceUri: app.resourceUri, sha256: app.sha256, html });
+      if (decision?.allowed === true) return;
+      if (decision?.allowed === false) reason = decision.reason;
+    } catch {
+      /* A missing, broken or refusing policy never releases screen bytes or a tool call. */
+    }
+    throw new ApiError(409, reason, 'mcp_screen_refused');
+  };
   const target = (call: CallContext): { readonly ferret: FerretId; readonly sha256: string } => {
     const raw = decodeParameter(call.params.get('ferretId') ?? '');
     const sha256 = decodeParameter(call.params.get('sha256') ?? '');
@@ -129,7 +146,10 @@ export function appRoutes(deps: RouteDeps) {
       }
       // The digest of the config of the server that served this app, from THIS ferret's own record of it (absent when the
       // agent did not write one); a grant is keyed on it.
-      const { serverDigest } = appOf(await recordsOf(ferret), sha256) ?? {};
+      const app = appOf(await recordsOf(ferret), sha256);
+      if (app === undefined) throw new ApiError(404, REFUSALS.missing.sentence, REFUSALS.missing.code);
+      await approved(ferret, app, read.html);
+      const { serverDigest } = app;
       return jsonResponse(
         serverDigest === undefined ? { html: read.html } : { html: read.html, serverDigest },
         200,
@@ -153,9 +173,15 @@ export function appRoutes(deps: RouteDeps) {
       const parsed = AppCallRequestSchema.safeParse(body);
       if (!parsed.success) throw new ApiError(400, 'the call is not one an app may make', 'invalid_request');
       const request = parsed.data;
-      await exists(ferret);
+      const key = await exists(ferret);
       const app = appOf(await recordsOf(ferret), sha256);
       if (app === undefined) throw new ApiError(404, REFUSALS.missing.sentence, REFUSALS.missing.code);
+      const read = await readStoredApp(ferretryHomes(deps.kernel, key).root(ferret), sha256);
+      if (!read.ok) {
+        const refusal = REFUSALS[read.refusal];
+        throw new ApiError(refusal.status, refusal.sentence, refusal.code);
+      }
+      await approved(ferret, app, read.html);
       const acp = deps.acp();
       if (acp?.request === undefined)
         throw new ApiError(503, 'this ferret’s agent cannot take an app’s calls here', 'app_calls_unavailable');

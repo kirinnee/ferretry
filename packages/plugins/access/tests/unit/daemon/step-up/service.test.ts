@@ -700,13 +700,13 @@ describe('StepUpService', () => {
       registry.forgetDevice(phone.deviceId);
 
       // Act
-      await service.stepUpOptions(remote(), ORIGIN, STEP_UP_ACTS.catalogInstall);
+      await service.stepUpOptions(remote(), ORIGIN, STEP_UP_ACTS.registryInstall);
       await service.stepUp(remote(), await assertionBody(authenticator));
 
       // Assert
       should(service.claimFresh(phone, STEP_UP_ACTS.loosenConfig)).be.false();
-      should(service.claimFresh(phone, STEP_UP_ACTS.catalogInstall)).be.true();
-      should(service.claimFresh(phone, STEP_UP_ACTS.catalogInstall)).be.false();
+      should(service.claimFresh(phone, STEP_UP_ACTS.registryInstall)).be.true();
+      should(service.claimFresh(phone, STEP_UP_ACTS.registryInstall)).be.false();
     });
 
     it('should leave a proof asked for no act unstamped, so no named act claims it', async () => {
@@ -721,7 +721,7 @@ describe('StepUpService', () => {
       await service.stepUp(remote(), await assertionBody(authenticator));
 
       // Assert
-      should(service.claimFresh(phone, STEP_UP_ACTS.catalogInstall)).be.false();
+      should(service.claimFresh(phone, STEP_UP_ACTS.registryInstall)).be.false();
       should(service.claimFresh(phone)).be.true();
     });
 
@@ -1066,6 +1066,34 @@ describe('StepUpService unlock on opening (B6)', () => {
     should(service.unlockRequired(phone)).be.false();
   });
 
+  it('should ask nobody for an unlock when THIS device has its unlock off, on a machine that asks (owner ruling 2026-12-17)', async () => {
+    // Arrange — a phone: the machine asks for the unlock, and this device's own setting says no.
+    const { service } = await enrolled({ settings: { unlockOnOpen: true }, unlockOn: () => false });
+
+    // Act / Assert — never confirmed, yet nothing asks, and it holds the step-up the unlock stands in for.
+    should(service.unlockRequired(phone)).be.false();
+    should(service.held(phone)).be.true();
+    // The unlock being off never makes the fresh-proof acts easier: no per-act proof is held.
+    should(service.claimFresh(phone, STEP_UP_ACTS.widenDevice)).be.false();
+  });
+
+  it('should still ask a device whose unlock is on, and one the machine says nothing of, until it confirms', async () => {
+    // Arrange
+    const asked = await enrolled({ settings: { unlockOnOpen: true }, unlockOn: id => id === phone.deviceId });
+    const unsaid = await enrolled({ settings: { unlockOnOpen: true } });
+
+    // Act / Assert — only the named device asks; an unwired reading asks every device (the safe default).
+    should(asked.service.unlockRequired(phone)).be.true();
+    should(asked.service.unlockRequired({ deviceId: deviceId('b'), appSession: 'tab-one' })).be.false();
+    should(unsaid.service.unlockRequired(phone)).be.true();
+  });
+
+  it('should ask nobody when the machine-wide switch is off, whatever a device’s own setting says', async () => {
+    const { service } = fixture({ settings: { unlockOnOpen: false }, unlockOn: () => true });
+
+    should(service.unlockRequired(phone)).be.false();
+  });
+
   it('should ask nobody for an unlock when the machine does not ask for it on opening', async () => {
     // Arrange
     const { service } = fixture({ settings: { unlockOnOpen: false } });
@@ -1084,7 +1112,7 @@ describe('StepUpService unlock on opening (B6)', () => {
 
     // Assert
     should(service.held(phone)).be.true();
-    should(service.claimFresh(phone, STEP_UP_ACTS.catalogInstall)).be.false();
+    should(service.claimFresh(phone, STEP_UP_ACTS.registryInstall)).be.false();
     should(service.claimFresh(phone)).be.false();
   });
 
@@ -2020,7 +2048,7 @@ describe('StepUpService stored proofs (approve-sign-in-rule: a derived challenge
       await ask(remote(), ORIGIN, STEP_UP_ACTS.approveSignInRule, STAGE, new Uint8Array(33)),
       await ask(remote(), ORIGIN, STEP_UP_ACTS.addTwoFactorKey, BOUND, DERIVED),
       await ask(remote(), ORIGIN, STEP_UP_ACTS.approvePasteRule, BOUND, DERIVED),
-      await ask(remote(), ORIGIN, STEP_UP_ACTS.catalogInstall, undefined, DERIVED),
+      await ask(remote(), ORIGIN, STEP_UP_ACTS.registryInstall, undefined, DERIVED),
       await ask(remote(), ORIGIN, undefined, undefined, DERIVED),
     ];
 

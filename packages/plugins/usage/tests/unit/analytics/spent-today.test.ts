@@ -1,0 +1,149 @@
+/**
+ * What the Board's scheduler asks Usage once: today's cost in some folders (`contract/spend.ts`). The folder match is by whole
+ * path segment, in code, so every hostile name below is only a name.
+ */
+import { describe, it } from 'bun:test';
+import should from 'should';
+import {
+  type AnalyticsRawSession,
+  SPENT_TODAY_MAX_FOLDERS,
+  type SpentToday,
+  type SpentTodayRequest,
+} from '../../../contract/index.ts';
+import { isUnderFolder, segmentsOf, spentToday } from '../../../daemon/lib/analytics/spent-today.ts';
+import { storedSession } from '../../support/analytics-fixtures.ts';
+
+const ZONE = 'America/Los_Angeles';
+/** 2026-12-16 10:00 in Los Angeles. */
+const NOW = '2026-12-16T18:00:00.000Z';
+
+const session = (
+  id: string,
+  cwd: string | null,
+  micros: number | null,
+  createdAt: string | null = NOW,
+): AnalyticsRawSession => ({
+  ...storedSession().raw,
+  id,
+  cwd,
+  day: '2026-12-16',
+  createdAt,
+  equivalentApiCostUsdMicros: micros,
+});
+
+const ask = (rows: readonly AnalyticsRawSession[], request: Partial<SpentTodayRequest> = {}): SpentToday =>
+  spentToday(rows, { tz: ZONE, ...request }, NOW);
+
+describe('the segments of a path', () => {
+  it('should split an absolute path and refuse a relative one', () => {
+    should(segmentsOf('/a/b/')).eql(['a', 'b']);
+    should(segmentsOf('/')).eql([]);
+    should(segmentsOf('a/b')).equal(null);
+  });
+
+  it('should hold a folder and what lies below it, and nothing that only shares a prefix', () => {
+    should(isUnderFolder('/work/p', '/work/p')).equal(true);
+    should(isUnderFolder('/work/p/', '/work/p')).equal(true);
+    should(isUnderFolder('/work/p/.worktrees/w1', '/work/p/')).equal(true);
+    should(isUnderFolder('/work/project2', '/work/p')).equal(false);
+    should(isUnderFolder('/work', '/work/p')).equal(false);
+    should(isUnderFolder('/anything', '/')).equal(true);
+    should(isUnderFolder('relative/p', '/work/p')).equal(false);
+    should(isUnderFolder('/work/p', 'work/p')).equal(false);
+  });
+});
+
+describe('what was spent today in some folders', () => {
+  it('should add the folder and 101 worktrees exactly, and leave out a sibling that shares the prefix', () => {
+    const rows = [
+      ...Array.from({ length: 101 }, (_, n) => session(`w${n}`, `/work/p/.worktrees/w${n}`, 10_000)),
+      session('self', '/work/p', 20_000),
+      session('sibling', '/work/project2', 9_000_000),
+      session('dash', '/work/p-x/sub', 7_000_000),
+    ];
+    should(ask(rows, { folders: ['/work/p'] })).eql({ micros: 1_030_000, unpriced: 0 });
+    should(ask(rows)).eql({ micros: 1_030_000 + 9_000_000 + 7_000_000, unpriced: 0 });
+  });
+
+  it('should count a folder whose own name holds * as itself, and not the sibling a glob would reach', () => {
+    const rows = [
+      session('real', '/work/q*/sub', 30_000),
+      ...Array.from({ length: 100 }, (_, n) => session(`a${n}`, `/work/qa/w${n}`, 1_000)),
+      session('other', '/work/qb', 5_000),
+    ];
+    should(ask(rows, { folders: ['/work/q*'] })).eql({ micros: 30_000, unpriced: 0 });
+  });
+
+  it('should count a folder whose name holds ? or a line break as itself', () => {
+    const rows = [
+      session('q', '/work/p?/x', 3_000),
+      session('plain', '/work/pa/x', 100_000),
+      session('nl', '/work/p/line\nbreak', 30_000),
+      session('top', '/work/p', 1_000),
+    ];
+    should(ask(rows, { folders: ['/work/p?'] })).eql({ micros: 3_000, unpriced: 0 });
+    should(ask(rows, { folders: ['/work/p'] })).eql({ micros: 31_000, unpriced: 0 });
+  });
+
+  it('should not let activity in a sibling folder change a project figure', () => {
+    const rows = [
+      session('mine', '/work/p/a', 40_000),
+      ...Array.from({ length: 500 }, (_, n) => session(`s${n}`, `/work/s/w${n}`, 7)),
+    ];
+    should(ask(rows, { folders: ['/work/p'] })).eql({ micros: 40_000, unpriced: 0 });
+  });
+
+  it('should count a session once when several named folders hold it', () => {
+    const rows = [session('a', '/work/p/a', 40_000), session('b', '/work/r', 2_000)];
+    should(ask(rows, { folders: ['/work/p', '/work/p/a', '/work/r'] })).eql({ micros: 42_000, unpriced: 0 });
+  });
+
+  it('should read today in the zone asked for, not in UTC', () => {
+    const late = session('late', '/w', 5, '2026-12-16T07:30:00.000Z');
+    const early = session('early', '/w', 11, '2026-12-17T07:30:00.000Z');
+    should(ask([late, early], { folders: ['/w'] })).eql({ micros: 11, unpriced: 0 });
+    should(spentToday([late, early], { folders: ['/w'], tz: 'UTC' }, NOW)).eql({ micros: 5, unpriced: 0 });
+  });
+
+  it('should use the stored day of a session with no creation instant', () => {
+    should(ask([session('old', '/w', 8, null)], { folders: ['/w'] })).eql({ micros: 8, unpriced: 0 });
+  });
+
+  it('should skip a session with no folder when folders were named, and count it for the machine', () => {
+    const rows = [session('none', null, 9)];
+    should(ask(rows, { folders: ['/w'] })).eql({ micros: 0, unpriced: 0 });
+    should(ask(rows)).eql({ micros: 9, unpriced: 0 });
+  });
+
+  it('should say how many matched sessions have no cost, and add the rest as a lower bound', () => {
+    const rows = [session('a', '/w', 12.4), session('b', '/w', null), session('c', '/elsewhere', null)];
+    should(ask(rows, { folders: ['/w'] })).eql({ micros: 12, unpriced: 1 });
+  });
+});
+
+describe('what Usage cannot say is unknown, never zero', () => {
+  const rows = [session('a', '/w', 1)];
+  const unknown = (request: Partial<SpentTodayRequest>): string => {
+    const answer = ask(rows, request);
+    if (!('unknown' in answer)) throw new Error(`expected unknown, got ${JSON.stringify(answer)}`);
+    return answer.unknown;
+  };
+
+  it('should refuse a zone that is no zone', () => {
+    should(unknown({ tz: 'EST' })).containEql('EST');
+  });
+
+  it('should refuse no folder at all, a relative folder and too many folders', () => {
+    should(unknown({ folders: [] })).containEql('no folder');
+    should(unknown({ folders: ['/ok', 'rel/x'] })).containEql('rel/x');
+    should(unknown({ folders: Array.from({ length: SPENT_TODAY_MAX_FOLDERS + 1 }, (_, n) => `/f${n}`) })).containEql(
+      'more than',
+    );
+  });
+
+  it('should refuse a clock that is no instant', () => {
+    should(spentToday(rows, { tz: ZONE }, 'not-an-instant')).eql({
+      unknown: 'the clock gave no instant to read today at',
+    });
+  });
+});

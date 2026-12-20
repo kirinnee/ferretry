@@ -1,5 +1,6 @@
-import type { PageFieldFacts } from '@ferretry/core-vault/contract';
+import { isCodeBox, type PageFieldFacts } from '@ferretry/core-vault/contract';
 import { recogniseBrowserChallenge } from '../../challenges/recognise.ts';
+import { codeBoxes } from './code-boxes.ts';
 import { boundedAction } from './form-action.ts';
 import {
   BROWSER_INPUT_SHOT_MARGIN,
@@ -443,8 +444,11 @@ export async function describeInputDocument(subject: InputSubject): Promise<Brow
   const navigationId =
     (await unlessFrozen(subject, async () => await navigationIdOf(await subject.cdp.page()))) ?? FROZEN_NAVIGATION_ID;
   let host: string | undefined;
+  let origin: string | undefined;
   try {
-    host = new URL(subject.page.url()).host.toLowerCase() || undefined;
+    const url = new URL(subject.page.url());
+    host = url.host.toLowerCase() || undefined;
+    origin = url.protocol === 'https:' || url.protocol === 'http:' ? url.origin : undefined;
   } catch {
     host = undefined;
   }
@@ -458,6 +462,7 @@ export async function describeInputDocument(subject: InputSubject): Promise<Brow
   return {
     navigationId,
     ...(host === undefined ? {} : { host }),
+    ...(origin === undefined ? {} : { origin }),
     ...(frameHosts.length === 0 ? {} : { frameHosts }),
     ...(unreadable ? { framesUnreadable: true as const } : {}),
     ...(pairing.marked ? { pairingScreen: true } : {}),
@@ -986,7 +991,17 @@ async function refindField(
   want: PageFieldFacts,
   pointer: BrowserInputFieldPointer | undefined,
 ): Promise<Refound | 'missing'> {
-  const { matches, disturbed } = await lookAlikes(subject, want);
+  const exact = await lookAlikes(subject, want);
+  const { matches, disturbed } =
+    exact.matches.length === 0 && isCodeBox(want.field)
+      ? await codeBoxes({
+          inputs: subject.page.locator('css=input:not([type="hidden"])'),
+          want,
+          maxCandidates: INPUT_REFIND_MAX_CANDIDATES,
+          observe: input => observeLocated(subject, want.fieldId, input),
+          sameNode: sameNodeAs,
+        })
+      : exact;
   const approved = matches.find(found => sameNodeAs(found, want));
   if (approved !== undefined) return { field: approved, ambiguous: disturbed };
   const [first, ...more] = matches;
@@ -1013,7 +1028,8 @@ async function refindField(
  * form and frame the browser read — so the identity is proved the same way. None is `missing`. Several, a search the page
  * disturbed, or two fields landing on one node is `ambiguous`: the facts are one candidate to SHOW, flagged, and nothing is
  * chosen to be written. It never types: the card is redrawn (or, for exactly one proved candidate, the Vault decides) and the
- * owner sends again.
+ * owner sends again. A CODE box with no look-alike (the page redrew it with other attributes) is found by what it is for
+ * (`codeBoxes`, in `code-boxes.ts`): the best score wins, and two equally good boxes are `ambiguous`.
  */
 export async function refindInputFields(
   subject: InputSubject,

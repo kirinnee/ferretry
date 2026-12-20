@@ -9,23 +9,11 @@
 import { useDocumentVisible } from '@ferretry/app';
 import { readPress } from '@ferretry/app/ui';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { PullsChanged, type WatchOverview } from '../../../contract/index.ts';
-import { type ListClient, type ProjectFacts, readOverview, readProjects } from './api.ts';
+import { PullsChanged } from '../../../contract/index.ts';
+import { type ListClient, readOverview, readProjects } from './api.ts';
+import { REFRESH_MS, type Reading } from './overview-store.ts';
 
-/** Under E2's `viewedWithinMs` (150 s), so one screen keeps the watch at its 60-second pace. */
-const REFRESH_MS = 60_000;
-
-export type Reading =
-  | { readonly status: 'loading' }
-  | { readonly status: 'failed'; readonly message: string }
-  | {
-      readonly status: 'ready';
-      readonly overview: WatchOverview;
-      /** What the project records say, by project id (a name; whether the folder holds no repository). */
-      readonly projects: ReadonlyMap<string, ProjectFacts>;
-      /** A refresh that failed after one that worked: what is drawn is the last good read. */
-      readonly stale?: string;
-    };
+export type { Reading } from './overview-store.ts';
 
 const reasonOf = (cause: unknown): string => (cause instanceof Error ? cause.message : String(cause));
 

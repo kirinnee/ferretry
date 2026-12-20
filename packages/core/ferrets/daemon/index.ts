@@ -14,6 +14,7 @@ import { archivedAccess, revivingService } from './lib/registry/archived-access.
 import { afterLineageReconcile, retryLineage } from './lib/registry/lineage-retry.ts';
 import { BootAnnouncements } from './lib/registry/boot-announcements.ts';
 import { loadRoster } from './lib/registry/roster-load.ts';
+import { wireTails } from './modules/tails.ts';
 import { archivedSummaryReader, ferretReviver } from './lib/registry/ferret-disk.ts';
 import { lineageArchive } from './lib/registry/archive-membership.ts';
 import { durableLineage, gatedLineageReads, lazyLineageStore, revivalAnnouncer } from './lib/registry/lineage-store.ts';
@@ -37,10 +38,10 @@ import {
   type HarnessKey,
   LimitsConfigFile,
   FerretLaunchSectionsFiles,
-  Harnesses,
   LAUNCH_ROOTS_KEY,
   LaunchRoots,
   Logins,
+  MachineCredentials,
   type LoginKind,
   LaunchParts,
   OPENING_ATTACHMENTS_KEY,
@@ -60,6 +61,7 @@ import {
   FerretWaitFiles,
 } from '../contract/index.ts';
 import manifest from '../manifest.ts';
+import { harnessFrom, harnessKeysFrom } from './lib/harnesses.ts';
 import { archivedNameClaims } from './lib/names/session-names.ts';
 import { ferretsPort } from './lib/ferrets/port.ts';
 import { turnWatchFailureFields } from './modules/turn-watch.ts';
@@ -90,6 +92,7 @@ import { LaunchEnvironmentStore, switchesOfRecord } from './lib/agent-control/la
 import { agentControlReader } from './lib/agent-control/reader.ts';
 import { RegistryWorkFolders } from './lib/work-folders/work-folders.ts';
 import { ferretsAgendaContext } from './modules/agenda-context.ts';
+import { ferretSyncObjects, ferretSyncSources } from './modules/sync-source.ts';
 import { SessionFilesystem } from './lib/session/filesystem/index.ts';
 import { KernelGitRunner } from './adapters/git/runner.ts';
 import {
@@ -158,10 +161,21 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     [],
     change => {
       generation += 1;
+      fleetSync.changed(change.ferret);
       announcements.push({ ...change, generation });
     },
     summary => relocations.mark(summary),
   );
+  // Device Sync's fleet objects, told of every registry change.
+  const fleetSync = ferretSyncSources({
+    registry,
+    isArchived: ferret => isArchived(ferret),
+    clock: kernel.clock,
+    pinnedAt: () => agentPins.pinnedAt(),
+    linkMark: summary => late.linkMark?.(summary) ?? summary,
+    warn: message => log.warn(message),
+  });
+
   const tokens = new FerretTokenDirectory();
   const relocations = new RelocationFence(kernel.state, () => registry.list());
   const workFolders = new RegistryWorkFolders(registry);
@@ -171,10 +185,8 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     const found = key === undefined ? 'unavailable' : hooks.provider(Runners, key);
     return found === 'unavailable' ? undefined : found;
   };
-  const harnessOf = (key: HarnessKey) => {
-    const found = hooks.provider(Harnesses, key);
-    return found === 'unavailable' ? undefined : found;
-  };
+  const harnessOf = (key: HarnessKey) => harnessFrom(hooks, key);
+  const tails = wireTails({ kernel, registry, harnessOf });
   // Sync answers fail closed until records load. A roster missing any record or details file is not whole.
   // `hydrated` answers immediately: never clear a ferret's state on the strength of an incomplete roster.
   let hydrated = false;
@@ -621,6 +633,8 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
       forget: async ferret => await kernel.state.remove(FerretLaunchSectionsFiles, ferret),
     },
     ready,
+    // Every start asks it (secure-browser.ts), so no caller of `FerretsApi.start` can skip a project's secure default.
+    projectSecureBrowser: async folder => await projectSecureBrowser(folder),
     wholeRoster: () => hydrated && !missingRecord,
     archived: archivedSummaryReader(kernel.state, registry),
     archivedAddress: reference => {
@@ -652,7 +666,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
       return id !== undefined && stopUnconfirmedIn(await sessionStore.readState(id));
     },
     harness: harnessOf,
-    harnessKeys: () => [...hooks.providers(Harnesses).keys()] as HarnessKey[],
+    harnessKeys: () => [...harnessKeysFrom(hooks)],
     runner: runnerOf,
     decide: async input => {
       relocations.assert(input.ferret, input.realFolder ?? input.folder);
@@ -751,6 +765,19 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
         };
       }
     },
+    machineCredential: async harness => {
+      const unavailable = {
+        kind: 'unavailable' as const,
+        sentence: `the machine sign-in for ${harness} could not be checked, so the ferret was not started`,
+      };
+      const source = hooks.provider(MachineCredentials, harness);
+      if (source === 'unavailable') return unavailable;
+      try {
+        return await source.credential();
+      } catch {
+        return unavailable;
+      }
+    },
     openingAttachments: () => {
       const found = hooks.provider(OpeningAttachments, OPENING_ATTACHMENTS_KEY);
       return found === 'unavailable' ? undefined : found;
@@ -782,8 +809,13 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     // The folder the ferret will really work in, judged by the kernel's identity fence (a work folder or a link swapped
     // in after the route's check lands here).
     stateHomeHolding: async path => await kernel.paths.stateHomeHolding(path),
-    delivered: ferret => late.wakeTurnWatch?.(ferret),
+    delivered: ferret => {
+      late.wakeTurnWatch?.(ferret);
+      tails.refresh(ferret);
+    },
     changed: payload => {
+      // Also a turn that began (idle -> working, seen by the turn watch): a /clear or a resume typed in the terminal makes a new transcript.
+      tails.refresh(payload.ferret);
       followStatus(payload.ferret, payload.state, 'lifecycle');
       if (payload.state === 'stopped') {
         transcripts.forget(payload.ferret);
@@ -797,6 +829,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     lastSnapshot: async (ferret, runner, handle, deadPane) =>
       await lastSnapshots.capture(ferret, runner, handle, deadPane),
     started: payload => {
+      tails.refresh(payload.ferret);
       hooks.observe(FerretStarted, payload);
     },
     saveDetails: async (ferret, details) => await kernel.state.write(FerretDetailsFile, details, ferret),
@@ -833,6 +866,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     },
     // The registry the worktrees module keeps (built below); read only, through its own lifecycle chain.
     managedWorktrees: async () => await lateOf(late.worktrees, 'worktrees').service.records(),
+    relocateWorktrees: async (from, to) => await lateOf(late.worktrees, 'worktrees').service.relocate(from, to),
     // Bound below, once the moves are built (the moves resume through this very service).
     move: async (ferret, runtime, options) =>
       await lateOf(late.moves, 'moves').move.move(ferret, {
@@ -841,6 +875,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
         allowContextDowngrade: options.allowContextDowngrade ?? false,
         forceInflight: options.forceInflight ?? false,
         ...(options.expectedAgent === undefined ? {} : { expectedAgent: options.expectedAgent }),
+        ...(options.keep === undefined ? {} : { keep: options.keep }),
         ...(options.conversation === undefined ? {} : { conversation: options.conversation }),
         ...(options.note === undefined ? {} : { note: options.note }),
         ...(options.actor === undefined ? {} : { actor: options.actor }),
@@ -889,8 +924,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
   const transcripts = new HarnessTranscript(
     ferret => {
       const key = registry.get(ferret)?.harness;
-      const found = key === undefined ? 'unavailable' : hooks.provider(Harnesses, key);
-      return found === 'unavailable' ? undefined : found;
+      return key === undefined ? undefined : harnessOf(key);
     },
     ferret => registry.get(ferret)?.harness,
   );
@@ -980,6 +1014,18 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     return managedRoot === undefined ? projects : [...projects, managedRoot];
   };
 
+  /**
+   * Whether the project holding `folder` wants secure browsing by default. The folder is asked as spelled AND as it really
+   * is (a symlink or `..` must not step out of a project's default); with Projects off, or a folder that cannot be bound, nothing is asked.
+   */
+  const projectSecureBrowser = async (folder: string): Promise<boolean> => {
+    const found = hooks.provider(LaunchRoots, LAUNCH_ROOTS_KEY);
+    if (found === 'unavailable' || found.secureBrowser === undefined) return false;
+    const bound = await kernel.paths.bindDirectory(folder).catch(() => undefined);
+    const real = bound?.ok === true ? [bound.value.realPath] : [];
+    return await found.secureBrowser([folder, ...real]);
+  };
+
   /** S47: an agent reaches only its own ferret and its helpers'; a person is unaffected. */
   const agentMayReach = (call: CallContext, target: FerretId): void => {
     if (!callerIsAgent(call)) return;
@@ -1061,6 +1107,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
   /** A wake-up for views (the ferret list re-reads): a change the registry does not carry (a pin) says so. */
   const publishChanged = (ferret: string): void => {
     generation += 1;
+    fleetSync.pinChanged(ferret);
     kernel.events.publish(FerretsChanged, { ferret, generation });
   };
 
@@ -1099,6 +1146,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     displayModelOf,
     ingestEvidenceOf,
     outdated: { sections: outdatedFor, marks: outdatedMarks },
+    linkChanged: ferret => fleetSync.changed(ferret),
     resolveFerret,
     reviveForWrite,
     // Reads its own writes: what the index holds in memory is committed before the database is asked who is due.
@@ -1125,6 +1173,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     provides: {
       ferrets: perNeeder(needer => ({
         ...ferretsPort(service, needer.id, startGate),
+        ...tails.port,
         // What the features add to the port (a read each owns, `lastAutoResume` among them).
         ...forkPortFor(needer.id, worktreePortFor(needer.id, relocationPortFor(needer.id, served.port))),
         displayModel: displayModelOf,
@@ -1155,6 +1204,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     hooks: {
       // Lineage for the agenda: who exists and who started whom (Asks refuses a helper's item on it).
       'agenda.context:ferrets': ferretsAgendaContext(registry, ready, archivedSummaryReader(kernel.state, registry)),
+      'sync.objects': ferretSyncObjects(fleetSync),
       'bearers:ferret': {
         mutationReady: () => relocations.available,
         mutationRefusal: reference => relocations.refusal(reference),
@@ -1168,6 +1218,10 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
         },
         generation: () => tokens.generation(),
       },
+    },
+    subscribers: {
+      // A revoked host's ferrets cannot be reached again: its held sends are refused, its chip goes (remote-machines feature).
+      'gate.host-revoked': async ({ host }) => await late.hostRevoked?.(host),
     },
     sockets: served.sockets as NonNullable<DaemonHalf<typeof manifest>['sockets']>,
     routes: served.routes as NonNullable<DaemonHalf<typeof manifest>['routes']>,

@@ -119,7 +119,7 @@ All five are a **person's** (`caller: 'person'`: a ferret, the warden and the co
 | `POST /v1/connector/grants/:id/revoke`    | `pairing.use` (narrowing)                                 | end a grant, off or on; idempotent                               |
 
 - **Approving** adds access, so a governed caller (a phone, a browser — even one on the host) must prove a fresh passkey
-  FOR THIS ACT, claimed atomically so one confirmation approves one sign-in; a `catalog-install` or `add-device` proof, or
+  FOR THIS ACT, claimed atomically so one confirmation approves one sign-in; a `registry-install` or `add-device` proof, or
   the unlock, never buys a connector. The host's own admin token over loopback (`fy connector approve`) is ungoverned and
   needs no passkey. The first refusal names the act to confirm (`403 grant_step_up_required`).
 - **Denying and revoking** only take access away, so they ask no proof of their own, as a device revocation does.

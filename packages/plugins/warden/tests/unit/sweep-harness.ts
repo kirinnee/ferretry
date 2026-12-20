@@ -12,6 +12,7 @@ import {
   type AgendaBoardInput,
   defaultWardenConfig,
   type JevJudgementNode,
+  type LadderLook,
   type WardenAgendaWrite,
   WardenAutoMoveService,
   type WardenAnomalyKind,
@@ -24,6 +25,7 @@ import {
   type WardenExchangeReader,
   type WardenLeftoverClose,
   type WardenStuckInboxPort,
+  type WardenStuckLadder,
   type WardenStuckInputPort,
   type WardenFleetSession,
   WardenReviveService,
@@ -224,7 +226,10 @@ function noticed<Port extends { add(notice: { readonly sessionId: string }): Pro
 
 export function harness(
   options: {
+    readonly investigationsHeld?: () => boolean;
     readonly config?: unknown;
+    /** The settings no longer read the file in effect still states. */
+    readonly unread?: readonly string[];
     readonly state?: unknown;
     readonly fleet?: readonly WardenFleetSession[];
     readonly settings?: Partial<WardenSweepSettings>;
@@ -278,8 +283,12 @@ export function harness(
       sessionId: string,
     ) => Promise<{ readonly recentTurns: readonly string[]; readonly paneTail?: string }>;
     readonly redact?: (text: string) => string;
+    /** The stuck ladder (steps 3 and 4), when a test is about one. */
+    readonly ladder?: WardenStuckLadder;
     /** Make one remedy throw. */
     readonly remedyFails?: string;
+    /** What Mailbox says of a reflex nudge; `false`: the remedy has no receipt to give (the plain nudge is used). */
+    readonly receipt?: { readonly delivered: boolean; readonly sendId?: string } | false;
     /** What a leftover close does; one closed, none left alone, by default. */
     readonly closeLeftoverBrowsers?: (sessionId: string) => Promise<WardenLeftoverClose>;
     readonly cost?: (wardenId: string) => Promise<number | undefined>;
@@ -290,6 +299,8 @@ export function harness(
     readonly jevChecksFail?: 'append' | 'recent';
     /** Whether the liveness monitor has stopped seeing. The port is absent unless a test sets it. */
     readonly monitorStalled?: () => boolean;
+    /** Where the reflex stands with one ferret, as the status route reads it. */
+    readonly ladderStep?: (sessionId: string) => LadderLook | undefined;
     /** The owner-path sink to record into, when a second harness continues a scenario; a new one otherwise. */
     readonly sink?: OwnerSink;
   } = {},
@@ -333,12 +344,14 @@ export function harness(
   const jevChecks: WardenJevCheck[] = [];
   const remedies: { readonly action: string; readonly sessionId: string; readonly detail: string }[] = [];
   let guardCall = 0;
+  const receipt = options.receipt;
   const remedy = (action: string, sessionId: string, detail: string): void => {
     if (options.remedyFails === action) throw new Error(`${action} refused`);
     remedies.push({ action, sessionId, detail });
   };
 
   const ports: WardenSweepPorts = {
+    ...(options.investigationsHeld === undefined ? {} : { investigationsHeld: options.investigationsHeld }),
     guard: settings => {
       guardSettings.push(settings);
       return {
@@ -365,9 +378,21 @@ export function harness(
     },
     remedies: {
       nudge: async (sessionId, message) => remedy('nudge', sessionId, message),
+      ...(receipt === false
+        ? {}
+        : {
+            nudgeReceipt: async (sessionId: string, message: string) => {
+              await remedy('nudge', sessionId, message);
+              return receipt ?? { delivered: true, sendId: 'send-1' };
+            },
+          }),
       resume: async (sessionId, message) => remedy('resume', sessionId, message ?? ''),
       restart: async (sessionId, message) => remedy('restart', sessionId, message ?? ''),
       stop: async (sessionId, reason) => remedy('stop', sessionId, reason),
+      interrupt: async sessionId => {
+        await remedy('interrupt', sessionId, '');
+        return { pressed: true };
+      },
       closeLeftoverBrowsers: async sessionId => {
         remedy('close_leftover', sessionId, '');
         return await (options.closeLeftoverBrowsers?.(sessionId) ?? Promise.resolve({ closed: 1, leftAlone: [] }));
@@ -402,6 +427,7 @@ export function harness(
     fleet: {
       fleet: async () => fleet,
       ...(options.monitorStalled === undefined ? {} : { monitorStalled: options.monitorStalled }),
+      ...(options.ladderStep === undefined ? {} : { ladderStep: options.ladderStep }),
     },
     spawner: {
       spawn: async request => {
@@ -437,6 +463,7 @@ export function harness(
     },
     config: {
       read: async () => configDocument,
+      unreadKeys: () => options.unread ?? [],
       write: async (value, patch) => {
         configDocument = JSON.parse(JSON.stringify(value));
         return options.held?.(patch) ?? [];
@@ -524,6 +551,7 @@ export function harness(
           .slice(0, limit);
       },
     },
+    ...(options.ladder === undefined ? {} : { ladder: options.ladder }),
     nowMs: () => options.now?.() ?? NOW,
     capabilities: () => {
       capability += 1;

@@ -49,6 +49,12 @@ export interface RuleGrantPorts {
   readonly ledger: SignInGrantLedger;
   readonly keys: (account: AccountId) => Promise<AccountKey | undefined>;
   /**
+   * THE ACCOUNT SWITCH, read at every look and at the last check before typing (W1-12): a PAGE rule fills only while its
+   * account reads Use automatically. Ask first or Never (also a file edited by hand) fail closed; the rule itself stays on
+   * disk. A terminal rule (sudo, su, doas) is no switch's and is never asked. Absent: no page rule fills.
+   */
+  readonly switchAuto?: (account: AccountId) => boolean;
+  /**
    * Whether terminal rules are offered (`terminalRulesOffered`: `sign-in-rules-terminal.1` beside `sign-in-rules.1`):
    * until they are, no terminal rule (sudo, su, doas) is offered to the matcher or holds at the write, whatever the
    * rules file says. Absent: none is.
@@ -156,6 +162,7 @@ export class RuleSignInGrants implements SignInGrantSource {
         return { ok: false, reason: 'expired' };
       case 'suspended':
       case 'store-write-failed':
+      case 'unused':
         return { ok: false, reason: 'suspended' };
       case 'passkey-removed':
         return { ok: false, reason: 'proof-invalid' };
@@ -238,7 +245,12 @@ export class RuleSignInGrants implements SignInGrantSource {
   /** The rules a fill may read: every page rule, and terminal ones only while `sign-in-rules-terminal.1` is reported. */
   #offered(): readonly SignInRuleRecord[] {
     const terminal = this.ports.terminal?.() === true;
-    return this.ports.rules.fillable().filter(record => terminal || record.body.surface !== 'terminal');
+    const auto = this.ports.switchAuto;
+    return this.ports.rules
+      .fillable()
+      .filter(record =>
+        record.body.surface === 'terminal' ? terminal : auto !== undefined && auto(record.body.pins.account),
+      );
   }
 
   /** One rule as the matcher reads it: what is in force after the owner's narrowing, and what the passkey approved. */

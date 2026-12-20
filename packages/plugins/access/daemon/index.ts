@@ -1,6 +1,6 @@
 import { CORE_IDS } from '@ferretry/kernel/contract';
 import { implementDaemon, perNeeder } from '@ferretry/kernel/manifest';
-import { HOSTED_APP_ORIGIN, StepUpStages } from '../contract/index.ts';
+import { HOSTED_APP_ORIGIN, StepUpStages, WORKER_KEY_ROTATION_ROUTE } from '../contract/index.ts';
 import manifest from '../manifest.ts';
 import { type AccessHost, AccessRuntime } from './runtime.ts';
 import { pairingRedirectBoot } from './adapters/pairing/boot-redirect-sweep.ts';
@@ -36,6 +36,9 @@ export default implementDaemon(manifest, {
     const access = new AccessRuntime({
       kernel: ctx.kernel,
       gate: ctx.needs.gate,
+      hosts: {
+        enroll: async input => (await ctx.uses.hosts.current()?.enroll(input)) ?? { ok: false, refusal: 'not-saved' },
+      },
       connections: () => ctx.uses.connections.current(),
       host: pendingHost,
       stages: act => {
@@ -59,6 +62,7 @@ export default implementDaemon(manifest, {
         'GET /v1/pair/devices': route('GET /v1/pair/devices'),
         'DELETE /v1/pair/devices/:deviceId': route('DELETE /v1/pair/devices/:deviceId'),
         'PATCH /v1/pair/devices/:deviceId/grants': route('PATCH /v1/pair/devices/:deviceId/grants'),
+        'PATCH /v1/pair/devices/:deviceId/unlock': route('PATCH /v1/pair/devices/:deviceId/unlock'),
         'GET /v1/pair/identity': route('GET /v1/pair/identity'),
         'POST /v1/pair/redirect': route('POST /v1/pair/redirect'),
         'GET /v1/passkeys': route('GET /v1/passkeys'),
@@ -71,6 +75,7 @@ export default implementDaemon(manifest, {
         'DELETE /v1/push/subscriptions/:pushId': route('DELETE /v1/push/subscriptions/:pushId'),
         'GET /v1/push/vapid': route('GET /v1/push/vapid'),
         'POST /v1/step-up': route('POST /v1/step-up'),
+        [WORKER_KEY_ROTATION_ROUTE]: route(WORKER_KEY_ROTATION_ROUTE),
         'POST /v1/step-up/options': route('POST /v1/step-up/options'),
         'POST /v1/unlock': route('POST /v1/unlock'),
         'POST /v1/unlock/options': route('POST /v1/unlock/options'),

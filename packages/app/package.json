@@ -10,14 +10,17 @@
   ],
   "exports": {
     ".": "./src/index.ts",
+    "./plugin-kit": "./src/plugin-kit/index.ts",
     "./ui": "./src/ui/index.ts",
     "./testing": "./src/testing/index.ts",
     "./testing/router": "./src/testing/router.tsx",
+    "./testing/shell": "./src/testing/shell.ts",
     "./worker-facts": "./src/worker/facts.ts",
     "./fy-render": "./src/fy-render/index.ts",
     "./references/grammar": "./src/references/grammar.ts",
     "./testing/browser": "./tests/support/browser/index.ts",
-    "./testing/settings-shell": "./tests/support/browser/settings-shell.tsx"
+    "./testing/settings-shell": "./tests/support/browser/settings-shell.tsx",
+    "./pair-client": "./src/connect/pair-client.ts"
   },
   "scripts": {
     "dev": "bun run build:fy-render-shell && vite",

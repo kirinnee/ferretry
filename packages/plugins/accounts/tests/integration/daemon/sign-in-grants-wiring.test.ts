@@ -28,6 +28,8 @@ async function composed() {
     ledger,
     keys,
     terminal: () => true,
+    // W1-12: a page rule fills only while its account reads Use automatically; this world has that switch on.
+    switchAuto: () => true,
     stampedProject: async () => undefined,
     clock: { now: () => w.clock.now },
   });

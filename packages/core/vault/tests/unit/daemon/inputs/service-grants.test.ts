@@ -1,9 +1,10 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
-import { identityOf } from '../../../../daemon/lib/inputs/login-observer.ts';
+import { HeardActs } from '../../../../daemon/adapters/inputs/holds.ts';
+import { identityOf, LoginObserver } from '../../../../daemon/lib/inputs/login-observer.ts';
 import { MachineScripts } from '../../../../daemon/lib/inputs/machine-scripts.ts';
-import { account, NOW, page, pageField, grant, SESSION, site } from './grant-fixtures.ts';
-import { PAGE_LOGIN, PASSWORD, ruleLine, USERNAME, world } from './world.ts';
+import { account, grant, NOW, page, pageField, SESSION, site } from './grant-fixtures.ts';
+import { OWNER, PAGE_LOGIN, PASSWORD, ruleLine, USERNAME, world } from './world.ts';
 
 /**
  * A sign-in the owner approved in advance with a standing rule (docs/input-requests.md, "Standing rule
@@ -95,6 +96,30 @@ const proven = () => ({
       ],
     }),
   ],
+});
+
+describe('a page with no shared profile gets no saved sign-in (secure browser mode)', () => {
+  it('should offer the owner a saved sign-in on an ordinary page and none on a throwaway one', async () => {
+    const shared = world({ facts: page(), accounts: github() });
+    const throwaway = world({ facts: page(), accounts: github(), noSavedSignIns: true });
+
+    await shared.service.raise(SESSION, PAGE_LOGIN);
+    await throwaway.service.raise(SESSION, PAGE_LOGIN);
+
+    should((await shared.pending()).saved?.offers.length ?? 0).be.above(0);
+    should((await throwaway.pending()).saved?.offers.length ?? 0).equal(0);
+  });
+
+  it('should leave a standing rule unused on a throwaway page: nothing is typed and no use is spent', async () => {
+    const rule = grant();
+    const w = world({ facts: page(), grants: [rule], accounts: github(), noSavedSignIns: true });
+
+    const view = await w.service.raise(SESSION, PAGE_LOGIN);
+
+    should(view.state).equal('pending');
+    should(w.writes).eql([]);
+    should(w.grantLog.used).eql([]);
+  });
 });
 
 describe('the cleanup deadline of a grant fill is independent of what the ferret reads', () => {
@@ -344,5 +369,205 @@ describe('a page script that lands between the last look and the write stops a s
 
     should(view.state).equal('pending');
     should(w.writes).eql([]);
+  });
+});
+
+/**
+ * THE ONE TAP ON A FORM'S PICTURE (W1-12c): a Use-automatically rule meets a form it has never filled, so the card asks
+ * ONCE on the machine's picture. Yes records the form as seen and fills; no types nothing; the form never asks again.
+ */
+describe('a standing rule asks once, on a picture, before it fills a form it has never filled', () => {
+  const SHOT = { pngBase64: 'iVBORw0KGgo=', clip: { x: 0, y: 0, w: 400, h: 300 } };
+  /** A rule with no tapped history: the switch turned on with no hand sign-ins. */
+  const noHistory = () => grant({ pins: { placeKeys: ['github.com'], recipeVersion: undefined, identities: [] } });
+  /** The accounts as they stand; saying yes to the picture writes the form into the sign-in's facts, as Accounts does. */
+  const store = () => {
+    const accounts = { accounts: [account()], signIns: [site()] };
+    const keep = (): void => {
+      accounts.signIns = [
+        site({
+          observed: [
+            {
+              at: 'github.com',
+              surface: 'page',
+              identity: identityOf(page(), 'github.com') as string,
+              since: '2026-12-01T00:00:00.000Z',
+              shown: [identityOf(page(), 'github.com') as string],
+            },
+          ],
+        }),
+      ];
+    };
+    return { accounts, keep };
+  };
+
+  it('should ask once, with the machine’s picture and the fields to outline, and type nothing', async () => {
+    const { accounts } = store();
+    const w = world({ facts: page(), grants: [noHistory()], accounts });
+    w.state.shot = SHOT;
+
+    const view = await w.service.raise(SESSION, PAGE_LOGIN);
+    const request = await w.pending();
+
+    should(view.state).equal('pending');
+    should(w.writes).eql([]);
+    should(request.pictured).be.true();
+    should(request.preapproval).match({ by: 'rule', outcome: 'did-not-apply', reason: 'form-unseen' });
+    should(w.service.shot(OWNER, SESSION, request.id)).eql(SHOT);
+    // Not a suspension: the rule is in force and the switch is not touched.
+    should(w.grantLog.stopped).eql([]);
+    should(w.shownLog).eql([]);
+  });
+
+  it('should keep no secret in the picture or the card: the picture is taken before anything is typed', async () => {
+    const { accounts } = store();
+    const w = world({ facts: page(), grants: [noHistory()], accounts });
+    w.state.shot = SHOT;
+
+    await w.service.raise(SESSION, PAGE_LOGIN);
+    const request = await w.pending();
+
+    // The card never holds the password; the picture holds neither value (it is the page before anything was typed).
+    should(JSON.stringify(request)).not.containEql(PASSWORD);
+    const picture = JSON.stringify(w.service.shot(OWNER, SESSION, request.id));
+    should(picture).not.containEql(PASSWORD);
+    should(picture).not.containEql(USERNAME);
+  });
+
+  it('should record the form and fill when the owner says yes, and drop the picture once it settles', async () => {
+    const { accounts, keep } = store();
+    const w = world({ facts: page(), grants: [noHistory()], accounts });
+    w.state.shot = SHOT;
+    w.state.onShown = keep;
+    await w.service.raise(SESSION, PAGE_LOGIN);
+    const asked = await w.pending();
+
+    const after = await w.service.approveForm(SESSION, asked.id, OWNER);
+
+    should(after.state).equal('delivered');
+    should(w.shownLog).eql([{ signIn: site().id, matchKey: 'github.com' }]);
+    should(w.writes.map(write => write.values)).eql([[USERNAME, PASSWORD]]);
+    should(() => w.service.shot(OWNER, SESSION, asked.id)).throw();
+  });
+
+  it('should type nothing and record nothing while the owner has not said yes (no is nothing sent)', async () => {
+    const { accounts } = store();
+    const w = world({ facts: page(), grants: [noHistory()], accounts });
+    w.state.shot = SHOT;
+    await w.service.raise(SESSION, PAGE_LOGIN);
+
+    const still = await w.pending();
+
+    should(still.state).equal('pending');
+    should(w.writes).eql([]);
+    should(w.shownLog).eql([]);
+    should(w.grantLog.stopped).eql([]);
+  });
+
+  it('should never ask again about a form that was said yes to: the next fill goes straight through', async () => {
+    const { accounts, keep } = store();
+    const w = world({ facts: page(), grants: [noHistory()], accounts });
+    w.state.shot = SHOT;
+    w.state.onShown = keep;
+    await w.service.raise(SESSION, PAGE_LOGIN);
+    await w.service.approveForm(SESSION, (await w.pending()).id, OWNER);
+    w.writes.length = 0;
+
+    const second = await w.service.raise(SESSION, PAGE_LOGIN);
+
+    should(second.state).equal('delivered');
+    should(w.writes.map(write => write.values)).eql([[USERNAME, PASSWORD]]);
+    should(w.shownLog).have.length(1);
+  });
+
+  it('should record the yes through the production observer view, so the next fill goes through without asking', async () => {
+    const { accounts } = store();
+    const sink = {
+      // What Accounts does with a form the owner said yes to: it keeps it in the sign-in's facts as `shown`.
+      observeSignIn: async (_id: string, seen: { at?: string; identity?: string; shown?: boolean }) => {
+        if (seen.shown !== true || seen.identity === undefined || seen.at === undefined) return;
+        accounts.signIns = [
+          site({
+            observed: [
+              {
+                at: seen.at,
+                surface: 'page',
+                identity: seen.identity,
+                since: '2026-12-01T00:00:00.000Z',
+                shown: [seen.identity],
+              },
+            ],
+          }),
+        ];
+      },
+    };
+    const observer = new LoginObserver({
+      sink,
+      probe: { where: async () => undefined, shows: async () => undefined },
+      now: () => NOW,
+      sleep: async () => undefined,
+    });
+    const view = new HeardActs(observer, () => []).view(observer);
+    const w = world({ facts: page(), grants: [noHistory()], accounts, observerPort: view });
+    w.state.shot = SHOT;
+
+    const first = await w.service.raise(SESSION, PAGE_LOGIN);
+    should(first.state).equal('pending');
+    should(w.writes).eql([]);
+    await w.service.approveForm(SESSION, (await w.pending()).id, OWNER);
+    should(w.writes.map(write => write.values)).eql([[USERNAME, PASSWORD]]);
+    w.writes.length = 0;
+
+    const second = await w.service.raise(SESSION, PAGE_LOGIN);
+
+    should(second.state).equal('delivered');
+    should(w.writes.map(write => write.values)).eql([[USERNAME, PASSWORD]]);
+  });
+
+  it('should record nothing when the page is no longer the form the owner was shown', async () => {
+    const { accounts, keep } = store();
+    let facts = page();
+    const w = world({ facts: () => facts, grants: [noHistory()], accounts });
+    w.state.shot = SHOT;
+    w.state.onShown = keep;
+    await w.service.raise(SESSION, PAGE_LOGIN);
+    const asked = await w.pending();
+    facts = page({}, [pageField('user'), pageField('pass', {}, { name: 'pwd' })]);
+
+    const refused = await w.service.approveForm(SESSION, asked.id, OWNER).catch((error: unknown) => error);
+
+    should(refused).be.instanceOf(Error);
+    should(w.shownLog).eql([]);
+    should(w.writes).eql([]);
+  });
+
+  it('should answer not_found to a yes on a request that does not exist or belongs to another session', async () => {
+    const w = world({ facts: page(), grants: [], accounts: github() });
+    await w.service.raise(SESSION, PAGE_LOGIN);
+    const asked = await w.pending();
+
+    const missing = await w.service.approveForm(SESSION, 'no-such-request', OWNER).catch((error: unknown) => error);
+    const foreign = await w.service.approveForm('another-session', asked.id, OWNER).catch((error: unknown) => error);
+
+    should((missing as { code?: string }).code).equal('not_found');
+    should((foreign as { code?: string }).code).equal('not_found');
+    should(w.shownLog).eql([]);
+    should(w.writes).eql([]);
+  });
+
+  it('should refuse a yes on a request that asked nothing', async () => {
+    const w = world({
+      facts: page(),
+      grants: [grant({ scope: { kind: 'session', session: 'someone-else' } })],
+      accounts: github(),
+    });
+    await w.service.raise(SESSION, PAGE_LOGIN);
+
+    const refused = await w.service
+      .approveForm(SESSION, (await w.pending()).id, OWNER)
+      .catch((error: unknown) => error);
+
+    should(refused).be.instanceOf(Error);
+    should(w.shownLog).eql([]);
   });
 });

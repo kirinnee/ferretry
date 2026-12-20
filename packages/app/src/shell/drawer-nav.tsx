@@ -1,3 +1,5 @@
+import { useRef } from 'react';
+import { useBottomNavHeight } from './bottom-nav-height.ts';
 import { DevicePanels, NavCount, type NavForm } from './device-panels.tsx';
 import { Icon } from './icons.tsx';
 import { type NavTarget, useNavTargets } from './nav-targets.ts';
@@ -96,8 +98,11 @@ export function DrawerDock({ daemon, rail }: { readonly daemon: string | undefin
 export function BottomNav({ daemon }: { readonly daemon: string | undefined }) {
   const { plan } = useShell();
   const targets = useNavTargets(daemon);
+  const bar = useRef<HTMLElement>(null);
+  useBottomNavHeight(bar);
   return (
     <nav
+      ref={bar}
       className={`fy-nav fy-nav--bottom fy-nav--${plan.nav.style}`}
       data-slot="bottom"
       // THE PHONE'S BOTTOM BAR STEPS ASIDE FOR THE KEYBOARD (design-system.css `[data-kb-hide]`): it is stateless links, so it

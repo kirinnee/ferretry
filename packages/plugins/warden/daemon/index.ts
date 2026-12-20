@@ -1,12 +1,17 @@
 import { implementDaemon } from '@ferretry/kernel/manifest';
 import { HARNESS_DIALOG_RULES_KEY, WardenDialogRulesClaude, WardenDialogRulesCodex } from '../contract/dialog-rules.ts';
+import { WARDEN_CONFIG } from '../contract/state.ts';
+import { type WardenFile, wardenNamesJevKey } from '../contract/wire.ts';
 import manifest from '../manifest.ts';
 import { isLaunchChange } from './lib/launch-change.ts';
 import { wardenSignalTrigger } from './lib/triggers.ts';
 import { wardenFlags } from './lib/protocol.ts';
 import { toWireBlessing, toWireFlag, toWireLeave, toWireRun } from './lib/wire-map.ts';
 import { wardenRoutes } from './routes.ts';
-import { createWardenSubsystem } from './subsystem.ts';
+import { kernelSecretSender } from './adapters/index.ts';
+import { CallBudget, WardenDecisions } from './lib/decisions.ts';
+import { maskedRedactor } from './lib/masked-redactor.ts';
+import { createWardenSubsystem, stopwatch } from './subsystem.ts';
 
 /**
  * Warden (§2.3): the sweep that watches ferrets, flags trouble and applies the remedies the owner allowed.
@@ -54,8 +59,19 @@ export default implementDaemon(manifest, {
   build(ctx) {
     const { kernel } = ctx;
     const { ferrets, conversation, asks } = ctx.needs;
+    // One decision API for the Warden's own command prompts and for the plugins that ask through the `decisions` port.
+    const decisions = new WardenDecisions({
+      config: () => ((kernel.config.file(WARDEN_CONFIG) ?? {}) as WardenFile).decisionApi,
+      jevKeyNamed: () => wardenNamesJevKey((kernel.config.file(WARDEN_CONFIG) ?? {}) as WardenFile),
+      authorizer: kernelSecretSender(kernel.secrets),
+      stopwatch,
+      redactor: maskedRedactor(kernel.redaction),
+      budget: new CallBudget(() => kernel.clock.nowMs()),
+      warn: (what, detail) => kernel.log.warn(`warden: ${what}`, detail),
+    });
     const subsystem = createWardenSubsystem({
       kernel,
+      decisions,
       ferrets,
       conversation,
       asks,
@@ -88,6 +104,7 @@ export default implementDaemon(manifest, {
     return {
       routes: wardenRoutes(subsystem, ferrets, subsystem.dialogs),
       provides: {
+        decisions,
         warden: {
           flags: async () => wardenFlags(await subsystem.status()).map(toWireFlag),
           config: async () => (await subsystem.config()).config,
@@ -105,6 +122,10 @@ export default implementDaemon(manifest, {
         },
       },
       hooks: {
+        'auto-resume.decide': input => subsystem.takeBootRecovery(input),
+        // A stop of a ferret was attempted (anyone's, a whole tree's one by one): the stop check looks again after its grace. It reads
+        // the intent, so a move's or a restart's release (which can fail with the old ferret still live) is never taken for a stop.
+        'ferret.stop_intent': payload => subsystem.stopping(payload.ferret, payload.intent, payload.launch),
         'ferret.changed': payload => {
           if (payload.state === 'stopped') subsystem.nudgeSweep('paneDied');
           // A launch writes the ferret `starting` (a fresh start says `started`, an attach comes back `working` from

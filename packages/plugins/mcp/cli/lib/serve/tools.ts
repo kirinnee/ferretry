@@ -10,6 +10,8 @@
  * half may not import them (`contract-consumes`); `tools-limits.test.ts` pins each number to its owner's constant.
  */
 
+import { ADDED_BRIDGE_TOOLS } from './added-bridges.ts';
+
 export interface McpToolDefinition {
   readonly name: string;
   readonly description: string;
@@ -237,7 +239,7 @@ const TERMINAL_AND_BROWSER_TOOLS: readonly McpToolDefinition[] = [
   },
   {
     name: 'terminal_request_input',
-    description: `Ask the owner to type ONE value into a terminal as an input: secret (a password; ALWAYS for sudo), code (a 2FA, email, SMS or device code; you see it), private (shows, not one-time) or plain (you see it). Returns ${INPUT_CARD}; then input_wait.`,
+    description: `Ask the owner to type ONE value into a terminal as an input: secret (a password; ALWAYS for sudo), code (a 2FA, email, SMS or device code; typed for you, never shown to you), private (shows, not one-time) or plain (you see it). Returns ${INPUT_CARD}; then input_wait.`,
     inputSchema: object(
       {
         name: NAME,
@@ -273,14 +275,40 @@ const TERMINAL_AND_BROWSER_TOOLS: readonly McpToolDefinition[] = [
     inputSchema: object({ name: NAME, site: { type: 'string', description: 'Or a host or URL.' } }),
   },
   {
+    name: 'sign_in',
+    description:
+      'Sign in to a site or a tool by name. You never name or see a username or password. Answers: signed in (account, profile), waiting on the owner (request id), or stopped (login, step, why). 10 calls an hour.',
+    inputSchema: object({
+      site: { type: 'string', description: 'A host like github.com, or a URL.' },
+      tool: { type: 'string', description: 'Or the program at a prompt, like sudo or gh.' },
+      terminal: {
+        type: 'string',
+        description:
+          'With a tool that signs in with a device code (aws, gcloud, az): the terminal it runs in. Its code goes to the owner, never to you.',
+      },
+      words: {
+        type: 'string',
+        maxLength: 80,
+        description:
+          'Optional: a word or two like "work" to choose among accounts that are on. The owner\'s own default always wins.',
+      },
+    }),
+  },
+  {
     name: 'account_propose',
     description:
-      'After a sign-in, propose its recipe (Markdown steps, no values; [[ID]] names another account), preapprove: suggest a standing rule, and/or name the browser identity it lives in (saved for the owner to decide later). The owner decides.',
+      'After a sign-in, propose its recipe (Markdown steps, no values; [[ID]] names another account) and/or name the browser identity it lives in (saved for the owner to decide later). The owner decides.',
     inputSchema: object(
       {
         signIn: { type: 'string', description: 'Its id from account_hint, like si_3f2a….' },
         recipe: { type: 'string', maxLength: LOGIN_RECIPE_MAX_LENGTH, description: 'The whole new recipe.' },
-        preapprove: { type: 'boolean', description: 'Also suggest a standing rule.' },
+        hosts: {
+          type: 'array',
+          maxItems: 8,
+          items: { type: 'string', maxLength: 300 },
+          description:
+            'The exact origins (scheme, host, port, like https://accounts.google.com) the recipe may run on. A host the recipe is not bound to yet waits for the owner; it is never applied at once.',
+        },
         identity: {
           type: 'string',
           pattern: IDENTITY_KEY_PATTERN,
@@ -720,7 +748,7 @@ const TERMINAL_AND_BROWSER_TOOLS: readonly McpToolDefinition[] = [
   {
     name: 'browser_request_input',
     description:
-      'Ask the owner for a login form in ONE input; the daemon types each field: plain (an e-mail you see), secret (a password) or code (a 2FA, email or SMS code). Then input_wait. Next page: a new input with chain.',
+      'Ask the owner for a login form in ONE input; the daemon types each field: plain (an e-mail you see), secret (a password) or code (a 2FA, email or SMS code; typed for you, never shown to you). Then input_wait. Next page: a new input with chain.',
     inputSchema: object(
       {
         name: NAME,
@@ -1083,6 +1111,7 @@ const CREATE_TOOLS: readonly McpToolDefinition[] = [
 
 /** Every tool this server lists, in the order a model reads them. */
 export const MCP_TOOLS: readonly McpToolDefinition[] = [
+  ...ADDED_BRIDGE_TOOLS,
   ...TERMINAL_AND_BROWSER_TOOLS,
   ...CONFIG_TOOLS,
   ...LESSON_TOOLS,

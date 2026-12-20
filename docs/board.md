@@ -11,6 +11,9 @@ subject; the pages it links own their own facts.
 | `&F412` and `^A48` references   | [reference-standard.md](reference-standard.md) |
 | The agenda and its items        | [agenda.md](agenda.md)                         |
 | Who may call the board's routes | [grants.md](grants.md)                         |
+| Joining a shaped intent         | [work-join.md](work-join.md)                   |
+
+The skill every ferret gets for planning and splitting work is [planning-skill.md](planning-skill.md).
 
 Where the board is on, most of it is automatic: a start makes the task, a PR and a release move it. The sections
 below are the whole contract; the last ones are the part a ferret must do itself, and the backstop that catches it
@@ -1445,11 +1448,28 @@ PR, and every ten minutes otherwise, and after `gh` is missing or signed out. Ev
 and reconciles the task against it, PRs that can no longer change included, so a lane set that gains a lane (the
 boot migrations) moves its tasks on the first tick after boot, with no call to GitHub.
 
+A tick that writes many tasks costs by what it writes, not by the size of the board: each write judges its task by its neighbourhood (the
+task, its parents, children and dependencies; never the whole open board), and the clash queue is settled ONCE per tick instead of once per
+write, which read the whole open board once per task. The GitHub reads come first; the writes then run as ONE critical section
+(`BoardService.githubBatch`: the board's dependency section, which every queue-dependent write takes), so no other write can be admitted
+between the first cache write and the settle that stores its waits. A Work stage move into a stage that needs every wait cleared
+(`work`, `built`, `proven`, `done`) takes the same section and, when a write there left the queue owed (the service's `pending` flag: a cache
+write that moved what the queue judges, a settle that failed), settles FIRST and is refused `blocked-by` if the queue holds it back. The
+ORDER keeps every wait a stored row before a stage move reads it: every changed task is written CACHE-ONLY first (it caches what GitHub said
+and never moves a stage or runs a build check), the queue is settled ONCE and only when a write moved what it judges or a settle is owed (a
+tick that moved nothing there reads the open board no more, a blocked build included), and only after a settle that SUCCEEDED does the watcher
+ask the tasks that may build (a make task at work whose PRs are all merged and green), each on the live row its cache write answered. A build
+that moves the queue settles it before the next is asked. A settle that fails runs no build check that tick and is owed: the next tick settles
+again, whether or not it writes. Known cost: a build that moves the queue settles the whole board (a unit-scoped settle is a later perf item). A query asks about at most 50
+PRs of a repository and a tick polls at most 8 repositories, so a tick POLLS at most 400 PRs; that is a query window, not a write cap (several
+tasks may link one PR, and a cached lane move or a build writes without a poll). The perf rigs (`tests/perf/github`) answer only the PRs a query
+names, as GitHub does.
+
 ## The `work` block: a task's stage, and the lane that follows it
 
 A task may carry one optional `work` block (Work 5.0). It holds the facts the task model decides: `kind`
 (`find-out`, `make`, `act`, `watch`), `stage`, `triage`, `discovery`, the current `spec` and the yes it holds, `priority`,
-`emergency`, `deadline`, `milestones`, a live `proof` and `topic`. A task with a block is a feature: it keeps the old kind
+`emergency`, `deadline`, `milestones`, a live `proof`, `topic`, and the `starts` count (the scheduler's, E6). A task with a block is a feature: it keeps the old kind
 `feature` and its `F…` id, and a block on any other kind is refused (a bug stored with no block stays valid).
 
 - **A task stored before the block reads as an unmarked Work task, and nothing is written for it.** Its lane comes from the
@@ -1524,8 +1544,121 @@ A task may carry one optional `work` block (Work 5.0). It holds the facts the ta
   lane shows the daemon's unfiltered number. A dropped task stays stored under the lane it was dropped from and reads as
   Done: while the state shows dropped tasks (`dropped`, `all`) a Done chip and "Show more" read every stored lane, and under
   `dropped` the counts (which leave dropped tasks out) add nothing to any lane, and a lane with another page marks Done.
-- A `work` block that does not parse quarantines the task, like any other damaged field. Nothing yet writes the block:
-  triage, stage moves and the spec arrive in the next Work pieces.
+- A `work` block that does not parse quarantines the task, like any other damaged field. Triage and stage moves write the
+  block ([next section](#triage-and-stage-moves)); the spec arrives in the next Work piece.
+
+### Triage and stage moves
+
+Two writes give a task its Work shape and move it. Both call part A's rules and copy none of them
+(`daemon/lib/work/stage-rules.ts`), and both go through the board's one task write, so a retried request id answers the
+first write, the board's lane-move hook is asked of every lane change, and the change feed is told.
+
+| Write                   | CLI                                        | Route                                 |
+| ----------------------- | ------------------------------------------ | ------------------------------------- |
+| write the triage record | `fy task triage <id> --kind … \| --file f` | `POST /v1/board/tasks/:taskId/triage` |
+| move to another stage   | `fy task stage <id> <stage> [--reason]`    | `POST /v1/board/tasks/:taskId/stage`  |
+
+- **Who may.** The board's own `move` standings: the owner, the task's owner ferret, a lead above it, and the ferret holding
+  it. A helper never triages (that is its lead's call); it moves only a task it holds.
+- **Triage** (`TriageRecordSchema`) gives a task with no block its first one: `kind`, stage `triage`, the record, and discovery's
+  tracked assumption list started from triage's. It is written while the task stands at `triage` and refused past it (a change
+  of mind is a new spec version), for a dropped task, a task in a closed lane, and a task that is not a feature (a bug, infra or
+  chore keeps its lanes). The task **stays at `triage`**: the answer says where it goes next (`route`: `spec`, `discovery`,
+  `scoping-with-owner` or `mitigate-first`, from `routeAfterTriage`), and the move is its own call.
+  - **An emergency** (`mitigate-first`) makes an `act` child "Mitigate: …" marked emergency and urgent, and the parent waits
+    on it. The child stores its origin (`work.origin`: a mitigation of the parent): its own triage **keeps the emergency** and
+    **its kind (`act`)** whatever the record says and routes by clarity alone, so it never makes a mitigation of its own (one
+    child, not a chain). The parent does not leave `triage` for `discovery` or the spec until that mitigation is **done**
+    (mitigate first, then investigate): the hold is read from the ids stored on the PARENT (below) and the child's stored origin, so `undepend`, `reparent` and a build cannot release it.
+  - **A vague task** (`scoping-with-owner`) makes a `find-out` child "Scope: …" whose brief names the inquiry `scoping`, owned
+    by the same lead; the parent waits on it. The child stores its origin (a scoping of the parent) and stays a `find-out`; the
+    parent neither records a `clear` discovery nor reaches the spec until that child is **done**.
+  - **A hold is a recorded fact** (`daemon/lib/work/holds.ts`), never a dependency edge or the child's parent pointer: the
+    mitigation and scoping children by the ids the triage stored on the parent's block (`work.made`, written by the same
+    write that made them, kept only if the child's stored origin names the parent), a fanned-out discovery by the task ids stored
+    in its outcome. Moving the child elsewhere (`reparent`) changes neither. Dropping the mitigation does release the emergency
+    (declared: a dropped child never finishes), so `fy task drop` on it skips "mitigate first". A child that ended without being done
+    (dropped, failed, superseded) no longer holds; a `make` child that is only built does.
+  - **The record, the child and the parent's wait on it are ONE store transaction** (`write(..., { creates })`: the parent's
+    row, the new task's row, the id counter and the request row commit together), after every check (the record against what the
+    task holds, the lane-move hook, the dependency limit, the schema, the tree depth) has run. A refusal, or a crash, leaves no
+    child. The generated title is fitted to the title schema (five words, 200 characters, cut at a word boundary) and the
+    parent's full title is in the child's brief. The parent also gets a wait of the block kind **`done-after`** (`until: done-after`, with `since`),
+    freed when the child is **done** and written as the block path writes a row, so the stored row, `blockedBy` and the merge
+    gate agree. It is not `build-after` (what `shipped` reads as): a mitigation (an `act`) and a scoping find-out are never
+    built, so a `build-after` wait on one would read DANGLING and never free the parent.
+  - A task triaged once is triaged again only while it is at `triage` and nothing live was made under it (a live task its triage
+    made counts wherever it sits now).
+  - **One assumption text is one assumption**: a triage that raises the same text twice is refused with a sentence. A stored
+    list that holds one text twice (written before this rule) is read per text, so one blocking entry makes the text blocking
+    and such a task still moves and can still be triaged again.
+- **A stage move** is `moveTo` over a context that `phaseContextOf` derives from the stored triage record and the stored
+  discovery facts, never from the caller (so the assumptions fed to it are always the full tracked list). It refuses what the
+  table refuses, with the table's code in the sentence (`discovery-required`, `discovery-open`, `plans-required`, …), and these
+  three by name: **`failed`** (written only by the scheduler when a deadline passes), **`superseded`** (a new spec version) and
+  **`dropped`** (`fy task drop`, which keeps the reason). `parked` and `stalled` remember the stage they left (`work.resumeTo`),
+  and a task returns only there. Entering `built` records `milestones.builtAt`, `proven` records `provenAt`, and a make task is
+  done only by `isDone`. A move into `work` or later is refused while a dependency of the task is not done (`blocked-by`): ONE
+  rule (`daemon/lib/work/dependencies.ts`), asked inside the write of the task the write holds, shared by this move and the
+  GitHub move. A tracked list that was never written starts from triage's assumptions, and a move never drops one; a stored
+  list that lacks one triage raised, or tracks one with another `blocking` flag than triage raised it with, is refused with a sentence.
+- **Replay is bound to the stamped write.** The write builds its response INSIDE itself (the task as the view reads it with the
+  write's own tasks in place, the route and the tasks it made) and stores it in the request's row in the SAME transaction as the
+  mutation (`BoardWrite.answer`); there is no later step that keeps it. Every answer is that stored response: the first
+  request's own, a sequential replay's and a concurrent one's, never a read of a task a later write has moved. A retried
+  request id is answered BEFORE any check that can change after the commit (standing, dependencies, children); a twin that
+  commits between the probe and the checks is answered by probing again. A row whose answer holds no readable response is
+  `unavailable`, never rebuilt from the task as it stands. Another body under the same id is refused.
+- **Discovery is recorded through the same call.** While a task stands in `discovery`, `fy task stage <id> discovery --clear
+--settle "<assumption>"` (or `--discovery-file`) settles assumptions by their exact text, adds ones it found and records how
+  it ended (`clear`, `inconclusive` with what was learned and the options, or `fanned-out` into tasks that exist). `clear` is
+  refused while any blocking assumption is open, **triage's included**. The same stage with a discovery record writes the
+  record and moves nothing, so a fanned-out discovery stays where it is until the lead records `clear` or `inconclusive`. Each
+  task it fans out into must be one of THIS task's own live children, and the same write adds a `done-after` wait (the kind the triage waits use, freed
+  when that child is done: a find-out child is never built) on each under the board's dependency lock, which the write is told it
+  holds (a write that takes the section it is in waits forever) and after which the queue settles once, checking the whole dependency graph for a loop: `clear` and `inconclusive` are refused
+  (`blocked-by`) until every stored child is done (or ended), whatever the edges say. A second fan-out adds to the first.
+- **History.** A triage writes a `triaged` event (kind, size, risk, route, what it made, the lane it landed in) and a move a
+  `staged` event (from, to, why, lane). They are their own events because `moved` is a lane move and refuses one that changes
+  no lane, while two stages share a lane. Both set the task's landing fact like any move.
+- **A merged pull request moves a make task** from `work` to `built` in the watcher's own write
+  (`daemon/lib/work/github-moves.ts`) when the spec's `Built check` is "merged green" and two readers agree on it (the rule is `asksMergedGreen`
+  in `github-moves.ts`; the automatic move is a convenience, the safe default is a human move). The first reader is the **CommonMark tree**
+  (`mdast-util-from-markdown`, with `mdast-util-to-string`), the same tree a reader of the rendered page sees, not a hand-written line reader
+  (a line reader was fooled seven times: fences, comments, setext underlines in list items). The spec is parsed with its line endings
+  normalised to LF. The move needs ALL of: exactly **one** heading in the whole tree, at any depth and in any nesting (a list item, a
+  blockquote), reads "built check" (NFKC, lowercase, whitespace collapsed; emphasis and entities are already resolved by the tree), and no
+  other block (heading, paragraph, code, HTML that is not one pure comment) has text whose letters-only fold contains `builtcheck`; that
+  heading is a child of the root and of depth 2; the root nodes after it, up to the next root heading of depth 2 or less, are **exactly one
+  paragraph** whose text is "merged green" (any case, an optional final full stop), ignoring only HTML nodes that are one pure comment (the
+  hints `specTemplate` leaves in a section); and the shared reader `specSection(markdown, 'Built check')` finds those same words. Anything
+  else (a second Built check, a fence, an indented example or a continuation line under it, a negation) leaves the move to a person. And every
+  pull request the task still has (one closed without merging is let go) is merged with its checks passing **on the head** (the checks rollup
+  is of the PR's head commit, carried as `checksRevision`; a rollup of another commit, or none, is not green), and the task waits on nothing
+  (the shared dependency rule). The watcher judges a Work task at `work` on a stable cache too, and keeps polling a merged pull request of a
+  make task until it leaves `work`. A repository with more pull requests than one query holds is asked in turns, round and round, so none is
+  starved. The old lane triggers never move a Work task.
+- **An archived board is read-only to a person and a ferret, not to the daemon's own upkeep.** `BoardService.write` takes
+  `archived: 'refuse' | 'maintain'` (default `refuse`): a person's or a ferret's write (`act`, `create`, a triage or a stage move) is refused,
+  and the watcher's PR-cache and stage writes skip the board quietly (a later poll tries again, and an archived project's tasks are left
+  out of the watch so its repositories stop being polled). The clash settler, a lane relocation and a return to the lead say `maintain`: they keep the queue
+  and the roster consistent on any board, so a write on one project never answers 403 about another and the queue is never wedged at an
+  archived task. A recorded Work hold whose holder is at a terminal stage holds nothing.
+- **A quiet watch window proves a make task (Work wiring E14).** A watch is a `watch` task, usually a child of the `make` task it
+  guards. When its window ends (the window passes, or somebody stops it) the loops daemon tells the board HOW it ended
+  (`BoardApi.work.windowEnded`: the state, Part D's `canProve`, the checks made and the checks the schedule held), and the BOARD decides
+  (`daemon/lib/work/prove-service.ts`; a watch never moves a task itself). It does at most two things: the watch task goes `work → done`,
+  and, only when the window **passed quiet and covered** (not one wake, and at least 80% of the grid's checks: `windowState`), the watch's
+  parent is a make task at `built` (or `proven`, a call that stopped half way) whose **approved** spec's `Proven check` names the watch as
+  `&F12`, the parent goes `built → proven → done` through the same stage table as any move (`stagedWork`), so a wait it still holds on another
+  task refuses it. The watch is finished first, so a wait the parent holds on its own watch is already freed. Every other end (a stop, a
+  wake, short coverage, a spec that names another watch, a parent not at `built`) proves nothing and the lead is told why in a sentence.
+  Each move is idempotent by the task's own stage, so a repeated call moves nothing twice. The end is written with the watch's own end
+  (loops table `window_ends`) and delivered until the board has answered, then the lead is messaged once (an hour of a board out of reach
+  is the limit; the lead is then told it could not be). `hasProvenCheck` for the stage table is read from the spec's `Proven check`
+  (a section that says only `none` has none). **One probe error voids the proof**: a failed or timed-out check always wakes (`probe-error`,
+  or `probe-broken` after `brokenAfter` in a row), and one wake makes the window `passed-with-wakes`, so a transient failure means no
+  proof even when the fix held. The lead can still move the task by hand.
 
 ## Block kinds (Work wiring E4)
 
@@ -1548,6 +1681,7 @@ blocks on the world per task).
 | `done-after`    | `done`     | `event`        | a person  |
 | `release-after` | `released` | `access`       | a person  |
 | `conflict`      | `merged`   | `approval`     | a person  |
+| `stack-after`   | `merged`   |                |           |
 
 Two homes, one meaning: a block on another task is a `dependsOn` entry (so "who waits on X" stays one indexed lookup; the stored
 words `shipped` and `released` read as `build-after` and `release-after`, nothing is rewritten), and a block on the world is a
@@ -1561,13 +1695,358 @@ its Work facts, any other from the category of its lane). A task with an open bl
 (spec-after): unblock it first`) and the existing wait stays; `shipped` may still swap for `released`.
 - **The old external wait** (`blocked`) reads as a `someone-else` block, and `unblock --kind someone-else` frees it; nothing is rewritten
   until that write. `shipped` and `released` are the older spellings of kinds that wait on a task, so they are not kinds of the world.
-- **Cycles.** A block on a task is judged on every write that leaves it open, and a loop of open blocks is refused, naming the loop
+- **Cycles.** ONE rule, `cycleCheck` (`blockCycle` is one question of it) over `effectiveBlocks` (`work/holds.ts`), judges EVERY write that can add or revive an edge: `depend` (either
+  spelling), a fan-out, the clash queue (the wait it would add, and the shipping-unit walk) and `reopen`. A loop of open blocks is refused, naming the loop
   (`&F1 -> &F2 -> &F1`). Only an edge a person or the owner freed (`freedAt`, an override) is history: one freed by a DERIVED event
-  (built, done, a release, an approval) still counts, because that event can un-happen (a task moved back out of Merged). A loop through `spec-after` is refused too, though it need not deadlock; say what is waited for with
-  another kind or `--freed-by`. The older `shipped`/`released` spelling keeps its walk over every dependency.
+  (built, done, a release, an approval) still counts, because that event can un-happen (a task moved back out of Merged). A recorded Work hold
+  (a fan-out, a mitigation, a scoping task) stays an edge when its visible wait was deleted and when its child is closed, because closing is
+  reversible; it leaves the graph only when the parent replaces the outcome or the child is dropped or ended unbuilt (a Work child at `done` is terminal). Deleting, freeing or overriding the visible wait does NOT release it (an owner's reverse wait passes because `depend --override` skips the check, not because the hold went).
+  The graph is a LAZY view built once per judgement (once per `planClashes`, once per fan-out or reopen): a question walks from its target and reads a task's blocks the first time it is reached, so a settle scan over a 1000-task board stays far inside the 200 ms event-loop budget (bound in `tests/perf/work/clash-settle.perf.test.ts`; 75-150 ms at load 50).
+  A `reopen` of a dropped fan-out child brings its hold back, so it is refused with the same sentence as `depend` when that would close a loop. A loop
+  through `spec-after` is refused too, though it need not deadlock; say what is waited for with another kind or `--freed-by`.
 - **CLI.** `fy task block <id> <why…> --kind <k> [--on <task>] [--freed-by <event>] [--nudge <iso>]` (with `--on` it is the same
   as `fy task depend <id> <task> --until <k>`; without it, a block on the world), `fy task unblock <id> --kind <k> [--on <task>]`.
   One open block of a kind per task on the world. With no `--kind` the old external wait is untouched.
+
+### Stacked work merges bottom up (Work wiring E23)
+
+Owner decision (17 Dec): **each task merges into the branch its spec names under `Repos`, and a stack merges bottom up.**
+
+- **The `Repos` section** has one line per repository: `<repo> into <branch>`, or a plain `<repo>` (the project's integration
+  branch). A list mark is allowed. A spec written before the `into` form has only plain lines and reads as it did. A line the
+  parser cannot read is refused with a sentence naming it (`parseRepos`, `reposProblem`); the stack is never guessed from a typo.
+  **Today the SWEEP is the only caller**: no spec save path exists yet (E3 builds it and will call the keeper), so nothing is refused
+  at a save. The keeper writes the row, and warns of an unreadable line, an ambiguous base or a refused cycle (once per task and
+  problem until it changes), within a minute. A spec with no `Repos` section names no repos.
+- **Stacked** means a repo line's branch is the recorded work branch (`links.branch`) of ANOTHER open task of the same project, or the
+  head (`headRefName`, which the watcher keeps on the PR link) of its OPEN PR in that repo (not dropped, failed, done or merged; the
+  head of a merged or closed PR is no base). A branch two open tasks hold is refused with a sentence naming both: say which is the
+  base. **Never a base:** a shared branch (`main`, `master`, `trunk`, `develop`) and a task above this one in the tree (a child merging
+  into its parent's epic branch is not stacked on the parent).
+- **One predicate decides it** (`stackedOn`, `daemon/lib/work/stack.ts`): the open lower tasks the base branches of the task's OWN spec
+  name. Only the keeper calls it (the sweep and the merge gate's reconcile, add and remove) and nothing else decides "is stacked", so they cannot
+  disagree. A row is taken out only when no repo line names a branch its lower task works on any more (a lower task found by its PR head
+  only is taken out the same way it was put in; a linked branch that differs from the PR head stays while either is named); one whose
+  lower task merged is the retarget note's, not removed here.
+- **The stack is a stored block**, not a second rule: a `stack-after` dependency on the lower task, freed by the event `merged`
+  (the lower task's PR merged). The spec owns it: the keeper (`daemon/lib/work/stack-keeper.ts`) writes it on
+  every sweep tick, and takes it out when the spec stops naming the base. A `stack-after` a person wrote (no `stack:` note) is never
+  touched. **One wait per (task, target)** is the board's rule, so the row cannot sit beside another wait on the same target: the
+  daemon's **claim-time wait** on it is REPLACED by the stack wait (merged is the stronger event, and the gate derives the clash
+  order live anyway), while a wait a person wrote (a `build-after`, `release-after` or `conflict`) stays, is reported once as
+  standing in the way, and the stack wait is written as soon as it is freed, which includes a wait whose own event already happened
+  (a `build-after` once the task below is `built`): the sweep frees it and writes the stack wait in its place. (A typed block of a kind replaces a claim-time wait on its
+  target for anyone; `unblock` of one is still refused.) `blockedBy` shows it, `undepend` waives it (and a later save never writes a waived wait back), and a lower task that
+  is dropped, superseded or failed leaves it **dangling**, never silently open.
+- **The merge gate holds only what the board stores.** `BoardService.mergeGate` first runs `StackKeeper.reconcile` for every task of the PR's
+  merge unit (idempotent: the same `stackedOn` predicate, the keeper's filters, make work that is live, and the graph's cycle refusal), and
+  THEN derives every wait from STORED rows only, so a person freeing a wait by hand, a `build-after` freed by `built` or a row the sweep has
+  not written yet can never open a stacked PR early, and a stack of any depth merges only bottom up. What the keeper refuses stores nothing
+  and so holds nothing: a loop of stacks (the keeper's warning stays), or a lower task that is not make work. Every wait the gate holds is
+  a row `blockedBy` shows and `undepend` waives, and a dropped lower task leaves the row dangling (E4 rule), never silently open. A row the
+  spec stopped naming keeps holding until the next reconcile takes it out (the safe direction). The gate is therefore a write path for the
+  stack rows, and stays safe to repeat.
+- **When the lower task merges** the stacked task's lead gets one note on the task, `Retarget <PR> onto <base>: &F1 merged.`
+  (once per merge, keyed by the merge). The base is decided **when the note is sent**, never kept in the row (the row's note is a
+  marker): the merged PR's real base (`baseRefName`, which the watcher keeps on the PR link), else the base the lower task's
+  current spec names, else the integration branch. So the top task of a three-task stack is told the base the middle one was
+  retargeted to, not the branch that already merged. **Nothing retargets automatically in this part.** The ferret's start brief also
+  tells the lead where each repo merges, and what merges first, with the same live base.
+- **The daemon may `block`, `unblock` and `depend`** (it writes this wait); it still may not `undepend`. Its `stack-after` write is
+  **not a claim-time wait**: only a SHIP wait the daemon wrote counts as one (`claimWaits`).
+- **Declared gaps.** A project's own integration branch is not recorded on the board, so a base equal to it is ignored only when it
+  is one of the shared names above. A branch name is told apart by repo for a PR head but not for `links.branch`: two repos of one
+  project that use one branch name need distinct names. The wait is per task, not per repo: a two-repo lower task is stacked (and
+  retargeted) as one task. A lead and a helper that link the same PR head make the base ambiguous, so no stack is written.
+
+## The scheduler: who would run, who waits (Work wiring E5)
+
+The board looks at its Work tasks every 30 seconds, and at once on any board write or ferret start or stop, and asks the
+scheduler who could run. **Dispatch is OFF by default** (`work.dispatch: off`, see [Dispatch](#dispatch-the-board-acts-on-its-plan-work-wiring-e6)): the tick plans, reports and sweeps and starts nothing. The plan is written down and shown (`fy board plan`,
+`GET /v1/board/work/plan`), so it can be watched on a real board before a ferret is ever started from it (that is the next Work
+piece). Two things ARE written onto the tasks, both only by this job:
+
+**Deadline sweep.** Before any planning read, the same job reads the open Work rows once and fails each overdue task in triage, discovery, spec, plans, work or stalled (whatever its resume target). Built, proven, done, parked, failed, dropped and superseded tasks stay unchanged. Each independent write rechecks the current row and its deadline, uses the shared move table without requiring triage, and records `Deadline <deadline> passed; failed as of <now>.` A finished task or postponed deadline is skipped; one write error is reported and the sweep continues. Roster, asks, lanes, holdings and spend cannot delay these commits. The stage route still refuses `failed`.
+
+**An overdue task plans nothing.** The plan still reads each task's deadline: the scheduler (Part D) owns "an overdue row plans nothing" and lists the task in `plan.failed` (`deadline passed`), so a task past its deadline is never assigned, stalled or resumed, even when the sweep's fail was refused or the deadline lapsed between the sweep's clock and the planner's. The planner writes no fail. A stall or a resume also re-checks the CURRENT row at write time and refuses an overdue one. **The preview IS the tick**, run with a recording instead of a store (`GET /v1/board/work/plan`, `fy board plan`): the same pipeline (the deadline sweep, then the plan with its stalls and resumes) on the same clock and roster, its writes kept in memory and read back by the plan that follows, so it returns exactly the report the next tick would: the sweep's fails in `failed` (the plan then sees them as finished, so `plan.failed` lists only an overdue row the sweep did not fail), the stalls and resumes it would write in `stalled` and `resumed`, and the stalls it would leave under unknown spend in `kept`. `fy board plan` prints every one of those lists whether or not the capacity plan exists, and the capacity problem beside them (a plan that hides a fail or starts a task the tick keeps stalled would be a lie).
+
+- **`stalled`** when a ready task does not fit: the project or the machine is at capacity, or a spend limit would be passed. A note says
+  why (`waiting for a slot: project is at capacity (6 of 6 running)`). It keeps its place in the queue and returns to `work` the moment
+  it fits again, or is blocked (a stalled task is never held by anything but a slot). A late (overdue) stalled task is never resumed: the deadline sweep fails it. Waiting is not a fault. Only a stall that returns to
+  `work` is this job's to clear.
+
+**Stalls and resumes are reversible, so one counter guards them.** Each commits only while the board's ONE change counter (the `changes`
+sequence the worker bumps inside every board commit) still equals the counter its plan was read at: a single predicate, tested by the same transaction
+that stores the write, so any other commit in between (a block, a dependency, a drop, a started ferret's assignment) writes nothing. The board, the
+roster's holdings and that counter are one snapshot (read between two looks at the counter; a board that keeps changing is refused, `problem`: roster
+unknown). Writes in one pass are chained: each stands on the counter the one before left. A write the board moved under is reported ("the board
+changed under it") and the pass is planned again from the board as it now is, up to three passes a tick, then the next tick takes over. Nothing
+else guards them: a ferret that starts or stops, a lane file that is edited or a spend figure that moves between the read and the commit can at worst
+make a decision that the NEXT tick corrects (a task resumed into a slot a ferret has since taken is stalled again). The fails are written BEFORE the
+stalls and resumes and take no part in the counter; the board is then read again, at the counter they left, for the writes that do.
+
+**One project never stops the planner.** Lane sets are read ONE PROJECT AT A TIME. A damaged lane file, or a money figure the scheduler cannot
+hold (a spend figure from Usage that is no whole number of micro-dollars), leaves THAT project alone for the pass: nothing starts, stalls or
+resumes there, a dependency on one of its tasks waits (whatever kind of task it is, a lane-only legacy task included), a warning names the
+project once, and the report lists it (`closed`, with why; `fy board plan` prints it). **Left alone is never "its slots are free":** its running
+tasks still hold their slots in the project and machine ceilings, and the scheduler is told they are not preemptible (an input set, not a filter
+on the plan), so an emergency never takes a slot from a project the pass could not read. A lead of such a project holds its slot and **lends none of it**: it
+counts as working, so a helper of another project (an emergency under a parent reparented across projects) cannot ride on it, while a waiting lead of an
+open project lends its slot to the helpers of its own tree as before. A deadline is still the task's own fact: an overdue task fails there too. Every other project plans on.
+
+Both are idempotent: a second tick over the same board writes nothing, and a reason is a note written when the wait began, not on every
+tick. A stall or resume still requires a triage record; a missing record is reported. Deadline failures do not require triage. A task with no `work` block (an
+unmarked legacy task) is not in the plan.
+
+**What a task is to the scheduler** (`daemon/lib/work/to-scheduler.ts`, one pure mapping): its state is derived from its stage and is
+never `blocked` (the blocks themselves decide, so a stored flag cannot drift); an emergency flag on a finished task counts for nothing;
+a decision block waits on its ask (`ask:<ferret>/<id>`), so one question that gates several tasks is one decision; its topic is the one
+stored on the top task; its project has a capacity of its own or the default. A task is a parent only when a task of THIS machine names it
+(a parent reference to another machine's task, which may share the id, makes nothing here a parent). **ONE RULE: capacity is the LIVE FERRET ROSTER.** A slot is one live ferret (a session) working in the project. It
+counts from the roster of live ferrets, mapped to tasks to learn the project, never from tasks to assignees: a ferret assigned to two tasks
+holds ONE slot, and a ferret whose task was closed, failed, dropped, finished or even ARCHIVED still holds its slot until it stops. The open
+board shows every ferret assigned an open task; a live ferret it does not show stands in by one Work task it is assigned, read by assignee alone
+(`tasks_work_assignee`, one task per ferret PER PROJECT it holds Work in, archived and failed rows included), so a ferret that owns thousands of finished
+tasks costs nothing and cannot hide another's slot, and a ferret in two projects fills a slot in each. The pick of each representative and its row are
+ONE statement (one snapshot), so a reassignment between the two can never drop a live ferret from the roster; a roster of more than one statement
+(over 25 ferrets, or a read halved because it was too large) is answered only when the board's change counter did not move across all of them (else it
+is read again, and refused after three tries). The roster is read ONCE per tick and every
+capacity read (who holds a slot, who runs) comes from that one snapshot. A roster that cannot be read whole, or a ferret whose projects do not fit one
+bounded read (more than 64), makes capacity unknown for that tick: nothing is assigned, resumed or stalled (`problem`: roster unknown) and
+none of those is written; a deadline fail does not wait for capacity and is still written. The stage LABEL is separate: a task with a live assigned ferret reads as running whatever else is true, a spend outage included, so a
+stalled task a ferret was started on returns to `work` in the same tick. A long-lived lead assigned a finished task is a live ferret and holds one
+slot until it stops. A running task is never one an emergency may pause unless it is really running. A topic shared across projects counts as a new lead in each project (accepted,
+B14). A dependency cycle is refused when it is written (E4), so the plan has no cycle badge to show.
+
+**Capacity counts every ferret, from ONE occupancy list.** Each tick builds one list of `{ferret, task, project}` rows from the tick's ONE roster:
+every live ferret that works a task, that is the task's assignee (a lead or a helper, whatever state its task is in) and each live ferret of a round
+(the builder or fixer and the reviewers). The rounds are read from the board's own hook `board.round-roles` (Board declares it, Loops contributes it
+from the roles its round runner has not seen end; Board never imports Loops): the source is handed the roster and answers `{task, ferret, project}`
+rows for the role ferrets in it, never a bare count. The scheduler counts the DISTINCT ferrets of the list: a ferret in two projects counts once on the
+machine and once in each project, a ferret named by two sources, or by an assignment and a round, counts once. Then `usage(tree) = max(L, H + W)`: L
+the leads in the tree (two different ferrets are two leads), H the ferrets its helpers run, W the leads that are working. **A round ferret is a
+worker (weight 1, a helper) on a leaf or a parent alike; only the assignee of a parent is a lead that may lend its slot.** A task with ANY live
+holder in the list is running (a leaf or a parent, whatever its assignee's state), and a stalled task that holder works RESUMES even when spend is unknown
+(one fact, read by the plan, the stage label and the resume rule). **A holder of a closed or archived task counts** (placed in the project the hook's
+row names; fix-8: a live holder counts whatever state its project is in). **Capacity is UNKNOWN for the tick** (`problem`: nothing assigned,
+stalled or resumed; the weight never falls back to 1) only when a source throws or answers a row that is no `{task, ferret, project}`. Loops' own
+`concurrentRuns` stays an extra ceiling. Every end in `UNBUILT_ENDS` (failed, dropped, superseded) counts as finished, so an emergency flag on a
+failed ancestor lifts nothing. A stalled task that must STAY stalled (a spend limit applies, today's spend is unknown, and nobody works it) is read as
+absent before any task is assigned or paused for: it reserves no slot and nominates no victim.
+
+```yaml
+# config/board.yaml
+work:
+  capacity:
+    machine: { maxRunning: 12 } # usdPerDay: optional
+    defaultProject: { maxRunning: 6 } # every project without an entry holds this
+    projects:
+      <board project id>: { maxRunning: 4, usdPerDay: 10 }
+  minCostUsd: 0.5 # what a task is expected to cost, read only where a limit is set
+  dispatch: off # off (the default) | on: whether the planning tick starts, stops and orders ferrets from its plan
+```
+
+**One bound on every money figure.** A spend limit and `minCostUsd` may be at most `MAX_USD_FIGURE` (1,000,000,000 USD; defined once in
+`contract/work-config.ts`, read by the schema and by the conversion to micros): the config refuses a larger figure with a sentence, so a figure the file
+accepts is always one the scheduler can hold, and sums of many figures stay exact.
+
+**Spend is unlimited by default.** `usdPerDay` is optional on the machine and on each project, and absent means no limit: it is never filled
+in with a number, Usage is not asked, and nothing stalls for money. Over a set limit the project's tasks stall with `spend limit: $X of
+$Y today` (X is what the day would hold once the task's cost is in); when the machine's and the project's are both passed, the lower
+limit is the one named. "Today" is the calendar day in the machine's own zone, as Usage reads it; a project's spend is the cost of the
+sessions whose folder is the project's folder or lies under `folder/` (never a sibling that only shares the prefix, such as `/work/p` and
+`/work/project2`), the machine's is every session's, and the cost is Usage's equivalent API
+cost (not a bill). **Money is whole micro-dollars from Usage to the scheduler** (the config's dollars are turned into micros once, at the
+mapping), so sums are exact and a total exactly at the limit is not over it (three tasks of $0.10 fit a $0.30 limit). A task's expected cost
+is `minCostUsd` while no per-task estimate exists. When Usage cannot say what was spent, the plan is made without that figure and says
+**spend unknown** (`spendUnread`): a stall under a limit that applies is KEPT, never cleared on a guess (`kept` in the report), while
+deadlines and capacity are still decided. Dispatch refuses to start on it (E6, below).
+
+**How the spend is read.** Board writes no Usage query. It asks ONE typed question per scope, `UsageApi.spentToday({ folders?, tz })`, and Usage
+answers whole micros (`{ micros, unpriced }`, `unpriced` the matched sessions with no cost, so `micros` is then a lower bound) or `{ unknown: reason }`
+(`packages/plugins/usage/contract/spend.ts`). **Usage owns the match**, in code and bounded (at most 64 folders, one pass over the rows, no grouped
+read and so no group cap): a session counts when its folder's path SEGMENTS start with the project's, so a sibling that shares a prefix, a folder
+holding `*`, `?` or a line break, and a hundred worktrees below it are all read exactly. **Unknown is never zero**: a Usage that is off, an answer of
+`unknown`, a project whose folder the Projects lookup cannot give (the port is absent or the project is not registered) are each `unread` for that
+scope, keep the last spend stall and say **spend unknown**. Zero is reserved for the Unfiled board, which deliberately has no folder. Every scope (the
+machine, each project) is read and fails on its own, and the report's `spendUnread` and `kept` follow the scope a task's limit applies to (the machine
+limit survives a project read error). A task a live ferret works is never kept: it runs.
+
+**Usage undercounts today's spend, so running ferrets are held at the minimum cost (E6).** Usage's Insights hold one row per STOPPED
+ferret and put a session's whole cost on the day it was created, so `spentUsdToday` leaves out every running lead and helper, spend after
+midnight in an older session, and sessions it could not price. A job that starts ferrets cannot enforce a limit on that figure alone, so the
+mapping adds to each scope's spent figure `minCostUsd` for every DISTINCT live ferret of that scope (a ferret on two tasks is one) until it
+stops and Usage prices it. **Only in a plan a dispatcher acts on (`work.dispatch: on`)**: with dispatch off the figure is the recorded spend alone, as before. That is the safe direction (a limit stops starting sooner, never later), it is read only where a limit applies,
+and the sum stays within the one money bound. Still declared: sessions Usage could not price, and a zone set in Usage's own budget, which is a
+second owner of "the owner's day" that is not yet reconciled (the day is read in the host's zone).
+
+**Who may loosen it** (docs/config-files.md): setting or lowering a limit, or lowering a cap, is a tightening and applies at once.
+Raising a cap, raising or removing a spend limit, lowering `minCostUsd`, or **turning `dispatch` on** is a loosening and is held until the owner confirms it; the tighter
+value stays in force meanwhile (so `dispatch: off` stays in force until the owner says yes). Turning dispatch off applies at once.
+
+## Dispatch: the board acts on its plan (Work wiring E6)
+
+The planning tick PLANS, and then a tick (never a preview) ACTS on the plan (`daemon/lib/work/dispatch.ts`) **only while `work.dispatch` is `on`**. It is the
+one place the scheduler starts ferrets, so every start is bounded:
+
+- **THE SWITCH: `work.dispatch: off | on` in `config/board.yaml`, OFF by default** (breaker #4: eight review rounds each found new edge cases in LIVE dispatch, so
+  it ships dark and is hardened behind the switch). **Off:** the plan job plans, reports and runs the deadline sweep exactly as it did before dispatch
+  existed (a plain reading: nothing asks the takers, nothing is reserved for a run, an unheld make task is assigned in the plan, an emergency names
+  its victim), and the dispatcher starts, stops, orders and resumes NOTHING, whatever the plan says; each tick logs one line, `dispatch off`, and
+  its report says `held: dispatch off`. **On:** everything below. Turning it on starts ferrets and spends money, so it is a **loosening: held for the
+  owner's confirmation** like a higher cap (docs/config-files.md), and `off` stays in force meanwhile; turning it off applies at once. The switch is read
+  afresh every tick. `fy board plan` and `GET /v1/board/work/plan` say `dispatch: off|on` (`dispatchMode`) first, and show what the scheduler
+  would do either way.
+
+- **A start is only ever the plan's** (`plan.assign`), from a plan the board was read for. **Nothing starts** when the plan has a `problem`
+  (the board or the roster could not be read), when `spendUnread` is set (a start costs money and the figure is unknown), for a task in `kept`
+  (stalled because its limit cannot be read) or in a project the pass left `closed`. A deadline fail, a stall and a resume never wait on this.
+- **The task is read again at the start** and must still be at `work`, not dropped, not past its deadline and not held by a live ferret.
+  The write that hands it over re-checks the row, so a close that raced the start wins (the new ferret is stopped).
+- **A start is named `work:<task>:<starts>`** (`work.starts`, how many times the scheduler has handed the task to a ferret). Ferrets makes
+  the same name ONE ferret, so a daemon that dies between the start and the write that records it replays as the same start; a later hand-over
+  (after that ferret is gone for good) is a new name. The brief and the title of a start are STABLE for a key (the task's ref and how to read it,
+  `fy task show <id>`; never its title, summary, spec or lead), because Ferrets binds a key to a digest of the whole request: a replay after the
+  task was edited must be byte-identical. A hand-over that fails, or a key that names the very ferret that stopped, spends the key
+  (`work.starts` moves on), so a start never replays into a stopped ferret.
+- **What becomes of a task's holder is ONE pure decision** (`holderAction`, `daemon/lib/work/holder-action.ts`); the dispatcher only executes it
+  and keeps no rule about a holder in `startHelper`. Its inputs are the holder (none, live — a lead or not —, ended) and `work.starts`, and
+  **nothing about the task's rounds**; it answers exactly one of `keep`, `replace`, `hand-to-lead`. The table test lists every cell.
+  - **A make task's rounds are never started or paused by the scheduler** (round 6). The only order the scheduler gives Loops is `stop`, for a
+    task that FAILED. A make or watch task nobody holds is not started here either: its rounds or timer are the lead's own (`fy round start`) until
+    the wave starter, so the plan says so and **gives it no place**. It stays in the plan, stalled with its reason ("its rounds or timer are the
+    lead's own: nothing starts it here yet"; code `lead`), its deadline and any run reservation unchanged, and the tasks behind it start (round 7:
+    under a cap of 1 an unheld urgent make task no longer starves a normal one behind it). This is set only when a dispatcher acts on the plan;
+    a planner with none is a plain reading.
+  - **ONE capacity rule, keyed by the RUN** (round 7, replacing the per-holder weights of round 6). `used` in a project, and on the machine, is
+    (the deduplicated LIVE ferrets the cap counts, by session id) + (for every ACTIVE make run, its start weight less its ferrets that are live: the
+    holder and the roles already running) + this tick's starts. `startFerrets` (the taker's answer, `2 + reviewers` for an active run, nothing
+    for no run or one that ended) is the weight; the pending part is `ScheduleInput.rounds`, one row per run, keyed by the run's task and
+    independent of who holds the task and of whether it has children. So a role Loops has not launched yet (between two Board ticks, or between two
+    rounds) is never handed to another task, three ready children under an active run never start past the cap, and two runs that share one holder
+    each keep their own places. A lead that holds a run's task is working (it runs the rounds): it lends no slot. Nothing else adds or frees a
+    place: no hypothetical pause, no unheld assignment, no assignee slot, no parent/child shape. A taker that cannot answer makes capacity unknown for
+    the tick ("start weights unknown, so nothing was planned").
+  - **An end somebody CHOSE is never undone.** A helper's own `fy signal done` and the owner's stop (Ferrets' `endedOnPurpose`: cause
+    `completed` or `stopped`) go to the lead ONCE: the task is PARKED through Part A's `moveTo`, returning to the stage it left (`work`; a parked task
+    is nobody's phase for capacity, so no plan reads it as waiting for a slot and nothing starts on it), **nobody holds it** (the assignee clears, so
+    the lead's own move back to `work` is not read as the ended helper's end again and handed straight back), the task gets
+    a note and the lead ONE message ("assign a helper to restart its rounds", or move it back to work and the scheduler starts a new helper).
+    The lead cannot restart the rounds itself: nobody holds the task, so a real `fy round start` by the lead is refused unless it is the task's owner.
+    The old behaviour replaced every ended helper, so a helper that finished the way its brief says started a new paid ferret on the same task
+    for ever.
+  - **A crash is replaced, at most 3 times** (`MAX_REPLACEMENTS`): the scheduler starts a new helper under the next key, hands the task over and
+    writes ONE note (`<old> ended without anyone choosing it; <new> took the task`). The fourth crash goes to the lead ("failed 4 times").
+    The old ferret, if the Warden revives it, is no longer the assignee, so every board write of it is refused by authority; until it notices,
+    **two ferrets work the task** (the revived one still runs and spends): accepted, because the owner ruled replace over refuse.
+- **The board sweep leaves a Work task alone only at the stages the scheduler owns** (`work` and `stalled`) **and only while dispatch is on**. There the
+  scheduler owns the holder, so a gone helper never reads as "helper finished": `helperEnded`, `returnLead` and `helperCloseReason` answer none, and
+  `closeEndedHelper` refuses it. **While dispatch is off (the default) nothing is the scheduler's**: the sweep, `closeEndedHelper`, the return to the lead
+  and the close on `fy signal done` behave exactly as they did before dispatch existed. The switch is read afresh at every decision (`schedulerOwns`). At `spec`, `discovery`, `built` and every other stage the scheduler starts nothing, so the sweep's return-to-lead and close rules
+  apply as for any task. A task without a `work` block keeps today's sweep.
+- **A helper is always started with its topic's lead as `parent`** (the lead is the ferret of the topic its TOP task carries). Part M's lineage
+  rule reads `parent` alone, so a helper with no parent would read as a lead: a task with no lead is refused and nothing starts on it. It is
+  started `by: 'board'`, for its lead (an agent's origin: fenced out of the state home), in the task's project folder, under the machine's
+  default runtime, with a brief built from the task (`start-scheduled.ts`). The task is assigned to it and it takes its focus.
+- **A parent task goes to its lead.** A lead that is not running is RESUMED (an agent's resume); a live one is told. A lead session is never
+  started anew and never stopped for one task.
+- **A failed make or watch task is ordered to stop.** No single ferret holds it: the one who runs its rounds or its timer takes the order through
+  Board's hook `board.work-dispatch` (Board declares it, Loops contributes the taker; Board never imports Loops). The order is
+  `{action: stop, task, project, as, kind, key, why}` and the taker must be idempotent by `key`. Loops takes it for a make task: it ends the
+  active rounds at once (every role stopped) with the board's words as the reason. A stop with no taker, or no active rounds, is not taken; a live
+  non-lead helper that holds the task is stopped like any other.
+- **EMERGENCY PREEMPTION is NOT built here (follow-up E6p).** The owner's model line is "may pause (never kill) one lower running task", but the
+  plan the board APPLIES pauses nothing (`ScheduleInput.preemption: false`, set when a dispatcher acts on it): no task is paused, stopped or resumed
+  for an emergency, an emergency waits for a free slot like any task of its rank, and no start counts on a place a pause that never happens would free
+  (round 7: both caps, a victim heavier than the emergency). `fy board plan` with no dispatcher still names who WOULD be paused. Pausing a make task is
+  two halves that are never one write (the board's helper, Loops' rounds); it ships as its own change with ONE durable pause record per task. The code
+  of the earlier rounds is kept on the branch `work/c65-e6p-preempt`.
+- **A task the sweep failed has its work stopped** (a make or watch task through the hook; a HELPER politely), and the plan is made again IN THE
+  SAME TICK (once more), so an emergency does not wait a beat behind a failed task (B12). **A session is stopped ONLY when Ferrets' lineage proves it
+  is a helper** (it has a parent) and it is not the topic's own lead; a lead, a session Ferrets cannot read and a holder nothing can classify get a
+  mailbox note and are never stopped, whether or not the task has a topic ("a lead session is never stopped for one task"). Every task a sweep fails
+  in the tick, the second sweep's included, is stopped by the pass that sees it: the bound on replanning never drops a stop.
+- **A pass starts at most 8**; the rest wait for the next plan.
+- **Kicks are debounced.** A board write, a ferret start and a ferret change each ask for a run; a burst is ONE run, two seconds after the
+  first (`kick-gate.ts`), so the job never reads the open board twice back to back. The 30-second beat still runs when nobody asks.
+
+### Must fix before dispatch defaults on (E6h)
+
+The reviews of rounds 8 and 9 of E6 and of round 1 of W1 (GPT) found these edge cases in LIVE dispatch. None blocks while dispatch is OFF (nothing starts, stops or orders, and every other behaviour is the base's), so they are
+listed here, not fixed in E6; they are the inputs of **E6h** (the hardening that turns the default on, built with the wave starter W1, by the same author). Each has a
+named probe in the review (`reviews/3752-r8-gpt.md`, `reviews/3752-r9-gpt.md`):
+
+1. **Closed-round reviewers still count against the reservation (r8 2).** Live reviewers of a CLOSED round are subtracted from the run's weight as if they filled the
+   next round's places, so another task starts and the next round's roles then make more workers than the cap. Count earlier live roles toward occupancy and
+   deduct only the roles that fill the active round's reservation (Loops supplies the run and seat facts, or enforces the shared cap at role admission).
+2. **Ended helpers of make and watch tasks never reach holder recovery (r8 3).** A make or watch task whose stored assignee is not live reads as "unheld" and waits on
+   its lead, so a completed helper is never handed back and a crashed one is never replaced. The wait must apply only to genuinely unassigned ordered tasks.
+3. **Assignments that cannot start can still starve eligible work (r8 4).** A task the dispatcher refuses (no topic lead, no folder) or whose start Ferrets refuses with
+   a terminal `start_failed` reservation keeps getting the only assignment while startable work waits. Keep ineligible work visible without taking a place, let the same
+   tick consider the next eligible task, and reconcile or retire a terminal start key.
+4. **A transient stop failure drops the stop for ever (r8 5).** A deadline-failed task's stop that throws once is not retried on later ticks (and a daemon exit between
+   the failed write and the dispatch loses it). Persist the stop intent with the failure, or reconcile failed work that still needs stopping on later ticks, re-checking
+   the holder and its lineage so a retry never stops a lead.
+
+5. **Switching the mode during a tick (r9 1).** The planner reads the config for the plan and again for the report, and the dispatcher reads the switch again before each start, so
+   turning dispatch on or off while a tick runs can apply a plan made under the other mode (a plan made off, with no reservations, applied on; or a second start sent after
+   the switch went off). Capture the config used for the applied plan together with its reported mode, replan if the effective mode changed before application, and recheck the
+   mode before each start, stop, resume or order after an async read.
+6. **Who may lead the scheduler to start a ferret (train 10 security check).** With dispatch on, the tick starts a helper for a ready make task, and
+   a device holding only `fleet.use` can create a task or move one to `work`. Today the only governed door is the owner-held switch
+   (`work.dispatch`, a held loosening), so the scheduler's starter (`adapters/scheduled-ferrets.ts`) is named in the fleet-write STARTERS
+   table with no route. Before the default turns on, decide and enforce how a start is authorized per task (for example: the scheduler starts
+   only for a task whose move into `work` was made by the owner, a ferret, or a caller holding `fleet.configure`, as `POST /v1/rounds/:task/start` asks).
+
+7. **The hand-over to a unit's agent does not reach it, and a failed delivery is not retried (W1 r1 1; `reviews/3939-r1-gpt.md`).** The next-step message goes through `boardTell`, whose
+   Conversation adapter redirects a board nudge to the helper's LEAD, so the agent is focused but never told; and a `told` that throws still reports the step as continued and persists the
+   assignee, so no later plan retries. Use an authorized direct-to-helper delivery seam with a durable, idempotent pending delivery (or a reconcile after a failed or held one), and test the
+   production adapter path, the retry, and Conversation being unavailable.
+8. **A continuation bypasses scheduler readiness and the owner's limits (W1 r1 2).** The agent is added to the plan as a holder BEFORE the scheduler judges the step, so a step with an open block,
+   a scope with `maxRunning: 0` or a spent `usdPerDay` is still handed over, and a blocked first step suppresses a genuinely ready one behind it. Choose the unit's front from the scheduler's
+   own ready candidates (dependencies, world blocks, closed, deadline) and let the scheduler admit a named existing holder with the right incremental slot and spend accounting; dispatch only
+   accepted continuations and re-check eligibility at the hand-over.
+9. **A continuation skips E6's chosen-end and replacement-cap rule (W1 r1 3).** A step whose previous holder ended by its own `signal done`, by the owner's stop, or after the replacement cap is
+   handed to the unit's agent instead of going through `holderAction` (hand to the lead, or replace at most 3 times). Apply `holderAction` to the step's current holder and start count first, honour
+   the hand-to-lead path, and continue only when a replacement is allowed.
+10. **The scheduler's unit membership differs from W2's (W1 r1 4).** The planner derives units from the open Work tasks plus roster stand-ins, while W2's read uses the eligible set (`workAt`: plans,
+    work, built, proven and stalled; dropped and archived left out). A proven file-only bridge task joins F2 and F3 into one unit in W2 and in none for the plan, so both are assigned. Read W2's
+    authoritative eligible set on the same guarded snapshot, keep occupancy and unit membership distinct, and test the proven bridge, dropped and archived exclusions and several rows of one live ferret.
+11. **Agent continuity does not survive a real completion, and the agent is not picked from real availability (W1 r1 5).** A find-out or act task completes `work -> done`, which is in no unit, so its
+    live agent is never found and the next step starts a NEW ferret; the rule only matches `built`/`proven` (make milestones). A built make step held by the lead yields a continuation the dispatcher
+    refuses every tick and never falls back from; a `plans`-stage holder is treated as idle; one agent holding built steps of two disjoint units gets BOTH continuations in one pass. Keep the unit
+    agent across completion without changing W2's eligibility, select it from live-helper and idle facts (role and work occupancy), reserve it once per pass, and fall back to a start for a non-helper.
+
+Declared gaps: a task handed back after the crash cap ("failed 4 times") that the lead moves back to `work` WITHOUT assigning a helper is parked again at once (the lead is told once per start count: assign a helper instead); an unheld make or watch task with no taker that can start it (the lead's round plan, E11) is refused in words on every tick
+until E11 lands; a failed task whose ferret could not be stopped is not retried (it still holds its slot, and the next sweep does not list it);
+the live roster read at the start is
+the one the plan counted, so a start the owner makes by hand between the plan and the dispatch can exceed a cap by that one ferret until the
+next plan sees it. Realworld note: this needs a real harness, so there is no SIT; the dispatch is proved against a real store with a fake roster.
+
+### One agent per unit: the wave starter (Work wiring W1)
+
+With dispatch on, every **ready unit** ([work units](#work-units-work-wiring-w2)) gets its agent each tick, up to the project and machine caps (E5': every ferret counts, round roles
+included), and **a unit has ONE agent**: the pure rule is `daemon/lib/work/unit-steps.ts`.
+
+- A **step** is a leaf Work task at `work` (or stalled on its way back to it) that no live ferret holds. A make or watch task nobody holds is no step (see the declared gap below).
+- Of the ready steps of ONE unit only the **first in the unit's build order** runs; the others wait with the stalled code `unit` ("its unit's step &F2 is built first, by the unit's
+  one agent") and take no place. While a live ferret holds a step of the unit at `work`, every ready step of it waits for that one.
+- When the unit's agent has **finished its step and is still alive** (its steps are built or proving, it holds nothing at `work`), the SAME agent takes the next step: the tick hands
+  the task over (the same write, `assigned` event and `starts` + 1 as a start), tells the agent ("the next step of your unit") and focuses it, and **starts no ferret**. The plan
+  holds the step as that agent's, so it adds no place: a unit's next step never waits behind a cap its own agent is already counted in. The agent must be a live helper (Ferrets'
+  lineage) and not the topic's lead; anything else is refused in words and the step stays unstarted.
+- When the agent is gone, the next step starts a new helper like any ready task. `fy board plan` shows the hand-over as "would continue &F3 with <agent>" and the report's `continues`
+  and the dispatch report's `continued` carry it. With dispatch off none of this exists: the plan is the plain reading, so two ready steps of a unit are both assigned.
+
+**Declared gap: the scheduler does not start a make task's rounds or a watch; a default round plan per project would be an owner setting, not designed yet.** Starting rounds needs the
+runtimes of a builder and two reviewers of different makers, the task's folder and a lead; a watch needs the owner's approved spec. None is on the task, so make and watch rounds stay the
+lead's own (`fy round start`) until E11, and such a task waits with the stalled code `lead` and takes no place.
+
+## Work units (Work wiring W2)
+
+Tasks that share a claimed file or a wait are ONE unit, built by one agent on one branch: [work-units.md](work-units.md) owns the rule, `GET /v1/board/work/units` and `fy board units`.
+
+Ready units then merge together in trains: [work-trains.md](work-trains.md) owns the rule, `GET /v1/board/work/trains` and `fy board trains`.
 
 ## Dependencies
 
@@ -1605,7 +2084,7 @@ for that feature to be built before merging."_ (&I38; the design is
 - **Never queued:** a task in the same shipping unit — the same shipping task, an umbrella lead and the tasks under
   it, or a PR in flight they both link (an old merged PR they both kept does not count, and a child with its own PR
   is a separate merge from its lead's) — a task it already depends on, one it took out of its queue with
-  `fy task undepend`, and a wait that would close a cycle between tasks or between two PRs' units (that clash leaves
+  `fy task undepend`, and a wait that would close a cycle between tasks (the one `blockCycle` rule, recorded Work holds included) or between two PRs' units (that clash leaves
   a note instead). The rule is `ShippingUnits` in `packages/daemon/src/lib/board/shipping-unit.ts`.
 - **One invariant, enforced at the end of every write that changed what the queue judges.** There is ONE view of a task,
   `queueView` in `queue-view.ts`: the task with only what is known to be unread taken out (its event window, its prose, its display
@@ -1779,6 +2258,9 @@ Every `fy task` verb takes `--session <id>` (act as that session instead of the 
 | `fy task skip "<why>"`                            | record that this work needs no task                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `fy task block` / `unblock`                       | mark or clear a block; `--kind`, `--on`, `--freed-by`, `--nudge` (Work block kinds)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `fy task depend` / `undepend`                     | add or remove a dependency; `--until <kind>`, `--freed-by`, `--override <why>` (owner)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| `fy board plan`                                   | what the scheduler would start or leave waiting now, and whether dispatch is on or off; reads only, `--json` ([The scheduler](#the-scheduler-who-would-run-who-waits-work-wiring-e5))                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `fy board units`                                  | which tasks one agent builds on one branch (a shared file or a wait joins them); reads only, `--json` ([Work units](work-units.md))                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| `fy board trains`                                 | which ready units merge together in each train, and why a unit waits; reads only, `--json` ([Work trains](work-trains.md))                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `fy task merge-gate <pr-url>`                     | whether a PR may merge as far as the queue goes: exit 0 free, 1 a task it ships waits on another, 2 cannot tell ([Clashing claims](#clashing-claims-queue-the-later-task))                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `fy task drop --reason`                           | drop a task                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | `fy task reopen <id> --to <lane> --ask "<words>"` | reopen a finished task with the owner's new ask                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
@@ -1797,26 +2279,27 @@ Every `fy task` verb takes `--session <id>` (act as that session instead of the 
 The routes behind them, all needing the `fleet` capability at operator minimum for a caller off this host
 ([grants.md](grants.md)):
 
-| Route                                           | Does                                                                          |
-| ----------------------------------------------- | ----------------------------------------------------------------------------- |
-| `GET /v1/board`                                 | the board view; `visibility=public\|private\|all` (default `all`)             |
-| `GET /v1/board/find`                            | one page of tasks (a lane, a parent, ferrets), or `since=N`: what changed     |
-| `GET /v1/board/counts`                          | the header's counts and each lane's count                                     |
-| `GET /v1/board/tasks/:taskId/history`           | a task's history behind its window, newest first                              |
-| `GET /v1/board/ids`                             | every task id on the machine, ids only: what `&F12` is proved against         |
-| `GET /v1/board/merge-gate?pr=`                  | whether a PR may merge as far as the queue goes, from one read of the board   |
-| `POST /v1/board/tasks`                          | create a task                                                                 |
-| `GET /v1/board/tasks?legacyRef=`                | find the task an imported task became                                         |
-| `GET, POST /v1/board/tasks/:taskId`             | read a task, or apply one action to it                                        |
-| `POST /v1/board/tasks/:taskId/start`            | the owner's start of a NEW ferret on the task (or the live one that holds it) |
-| `POST /v1/board/skip`                           | record `fy task skip`                                                         |
-| `POST /v1/board/import`                         | run the import                                                                |
-| `GET /v1/board/projects`                        | list projects                                                                 |
-| `GET, POST /v1/board/projects/:projectId/lanes` | read, propose or edit a lane set                                              |
-| `GET, PUT /v1/board/projects/:projectId/switch` | read whether the project uses the board; set it (the owner only)              |
-| `GET /v1/search`                                | find tasks and agenda items by any words ([work-search.md](work-search.md))   |
-| `POST /v1/search/related`                       | the related check before filing                                               |
-| `POST /v1/tidy/plan`                            | the calling ferret's tidy plan: what to drop, close and keep (read-only)      |
+| Route                                           | Does                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /v1/board`                                 | the board view; `visibility=public\|private\|all` (default `all`)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `GET /v1/board/find`                            | one page of tasks (a lane, a parent, ferrets), or `since=N`: what changed                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `GET /v1/board/counts`                          | the header's counts and each lane's count                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `GET /v1/board/tasks/:taskId/history`           | a task's history behind its window, newest first                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| `GET /v1/board/ids`                             | every task id on the machine, ids only: what `&F12` is proved against                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| `GET /v1/board/merge-gate?pr=`                  | whether a PR may merge as far as the queue goes, from one read of the board                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| `POST /v1/board/tasks`                          | create a task                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `GET /v1/board/tasks?legacyRef=`                | find the task an imported task became                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| `GET, POST /v1/board/tasks/:taskId`             | read a task, or apply one action to it                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `POST /v1/board/tasks/:taskId/start`            | the owner's start of a NEW ferret on the task (or the live one that holds it)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `POST /v1/board/skip`                           | record `fy task skip`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| `POST /v1/board/import`                         | run the import                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| `GET /v1/board/projects`                        | list projects                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `GET, POST /v1/board/projects/:projectId/lanes` | read, propose or edit a lane set                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| `GET /v1/board/projects/:projectId/needs`       | what waits on the owner in a project, as two parts the app adds up: `tasks` (the board's indexed counts of the project's to-test lanes, Work's Proving included; the one task's id; the first lane that holds one) and `asks` (the owner's open asks on the boards of the ferrets at work in the project, by the board's own rule, that no counted task stands for; the one ask), `asks: null` when the caller may not read the owner's asks (a ferret). Asks `fleet.use`; 404 for a project the registry does not know; 503 with a sentence when the count could not be made in full |
+| `GET, PUT /v1/board/projects/:projectId/switch` | read whether the project uses the board; set it (the owner only)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| `GET /v1/search`                                | find tasks and agenda items by any words ([work-search.md](work-search.md))                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| `POST /v1/search/related`                       | the related check before filing                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `POST /v1/tidy/plan`                            | the calling ferret's tidy plan: what to drop, close and keep (read-only)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 
 A write that fails answers with one of these codes: `invalid`, `not-found`, `forbidden`, `reason-required`,
 `owner-gate`, `blocked-by`, `cycle`, `unknown-lane`, `no-lane-set`, `version-conflict`.

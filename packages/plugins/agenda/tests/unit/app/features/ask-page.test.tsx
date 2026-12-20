@@ -9,6 +9,7 @@ import type { ReactNode } from 'react';
 import { RouterProvider } from '@ferretry/app/testing/router';
 import { INPUT_LIST_SUBJECT, INPUT_LIST_WHY } from '@ferretry/core-asks/contract/v2';
 import { AskPage } from '../../../../app/features/agenda/ask-page.tsx';
+import { descriptionTextTarget } from '../../../../app/lib/ask-answer.ts';
 import { AGENDA_QUERY } from '../../../../app/lib/ask-find.ts';
 import { pacificMoment } from '../../../../app/lib/ask-time.ts';
 import { askWorld, full, page, row } from '../../../support/app/ask-world.ts';
@@ -30,6 +31,7 @@ const shellWithInputOwner = (drawn: Record<string, unknown>[], plugin = 'vault',
   ({
     runtime: {
       surfaces: [{ id: plugin, manifest: { ui: { renderers: [{ key }] } } }],
+      uiHidden: () => false,
       appHook: (): unknown => undefined,
       subscribe: () => () => undefined,
       version: () => 0,
@@ -65,6 +67,26 @@ const open = async (table: ReturnType<typeof tableOf>, id = 'A1', onBack: () => 
 
 const labels = (root: ParentNode): string[] =>
   [...root.querySelectorAll('.fy-ask-page__answers button')].map(b => b.textContent ?? '');
+
+describe('which asks plugins may change the description of', () => {
+  const TYPES = [
+    'notice',
+    'yesno',
+    'permission',
+    'choice',
+    'review',
+    'input',
+    'reply',
+    'form',
+    'plan',
+    'something-new',
+  ];
+  it('only a notice, whether it is open or closed, and no other kind', () => {
+    for (const state of ['open', 'closed'] as const)
+      for (const type of TYPES)
+        expect(descriptionTextTarget(type), `${type} ${state}`).toBe(type === 'notice' ? 'agenda-text' : undefined);
+  });
+});
 
 describe('reading an ask', () => {
   it('says it is reading, then draws the whole ask: title, ref, who it is from, its age and its why', async () => {

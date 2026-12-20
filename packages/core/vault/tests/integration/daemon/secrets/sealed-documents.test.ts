@@ -80,7 +80,7 @@ sealedDocumentsConformance('KernelSealedDocuments', () => {
   return {
     port: w.port,
     mine: w.plugin('mcp', MCP_SECRETS),
-    theirs: w.plugin('catalogs', MCP_SECRETS),
+    theirs: w.plugin('registry', MCP_SECRETS),
     document: MCP_SECRETS,
   };
 });
@@ -94,7 +94,7 @@ describe('sealed documents: scope', () => {
 
   test("another plugin's document is refused by the kernel: a plugin can only name what it declared", async () => {
     const w = world();
-    const catalogs = w.plugin('catalogs', LINK_KEYS);
+    const catalogs = w.plugin('registry', LINK_KEYS);
     await w.port.open(catalogs, LINK_KEYS).put('lnk_one' as SealedName, 'link-key-of-catalogs');
     const mcp = w.plugin('mcp', MCP_SECRETS);
     const intruder = w.port.open(mcp, LINK_KEYS);
@@ -204,7 +204,7 @@ describe('sealed documents: D16 bytes are today’s', () => {
     },
     {
       title: 'catalogs/link-keys.json',
-      plugin: 'catalogs',
+      plugin: 'registry',
       document: LINK_KEYS,
       today: linkKeys,
       name: 'lnk_AAAAAAAAAAAAAAAAAAAAAA',

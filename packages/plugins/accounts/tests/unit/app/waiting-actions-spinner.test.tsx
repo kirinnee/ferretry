@@ -147,6 +147,8 @@ describe('Accounts: waiting actions show a spinner (B5-24)', () => {
           why: 'The page changed.',
           base: undefined,
           recipe: 'Click Sign in.',
+          hosts: undefined,
+          steps: undefined,
           pin: 'a'.repeat(64),
         }}
         onDecide={async (_model, decision) => {

@@ -1,5 +1,6 @@
 /** Panel vocabulary and open actions. These describe what may be opened; WorkspaceInstances owns the open tabs. */
 
+import type { PanelInstanceState } from '@ferretry/kernel/manifest';
 import type { PanelRef } from '../layout/engine.ts';
 
 /** The chat's own chip: always first, always there. */
@@ -10,6 +11,19 @@ export interface PhoneTab {
   /** `chat`, or a panel's `<plugin>.<id>`. */
   readonly key: string;
   readonly label: string;
+  /** Who opened it, whether it ended and whether a ferret or job is using it: set only on instance tabs. */
+  readonly opener?: string;
+  readonly state?: PanelInstanceState;
+  readonly inUse?: boolean;
+}
+
+/** What a tab says besides its name, as one line for its tooltip and the grid: "Opened by Kit · in use · ended". */
+export function tabNote(tab: PhoneTab): string {
+  const parts: string[] = [];
+  if (tab.opener !== undefined) parts.push(`Opened by ${tab.opener}`);
+  if (tab.inUse === true) parts.push('in use');
+  if (tab.state === 'ended') parts.push('ended');
+  return parts.join(' · ');
 }
 
 /** A panel's key: the plugin that provides it and its id, as `PanelSlot` marks it (`data-panel`). */
@@ -195,7 +209,7 @@ export const addressNamesFile = (search: string): boolean => (new URLSearchParam
  * layout's order. Console is first, so it is still the tab the column opens on.
  */
 const GROUPS: readonly { readonly label: string; readonly panels: readonly string[] }[] = [
-  { label: 'Live', panels: ['console', 'processes', 'terminals', 'browser', 'files'] },
+  { label: 'Live', panels: ['console', 'processes', 'terminals', 'browser', 'files', 'phones'] },
   { label: 'Work', panels: ['ferret-agenda', 'cards-of-ferret', 'queue', 'helpers'] },
   {
     label: 'Setup',

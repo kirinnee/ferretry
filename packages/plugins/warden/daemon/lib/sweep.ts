@@ -122,6 +122,7 @@ import {
   applyWardenConfigPatch,
   assignedCooldownMs,
   parseStoredWardenConfig,
+  unreadKeyWarnings,
   type ResolvedWardenLogin,
   resolveWardenLogin,
   type StoredWardenConfig,
@@ -175,8 +176,11 @@ import {
 import { JEV_JUDGEMENT_QUESTIONS, jevFactScalars, jevFactsOf, reachableJudgements, treeResponse } from './jev-tree.ts';
 import { leftoverBrowserCandidates } from './leftovers.ts';
 import { leadGoneFrom, leadNoticeMessage, leadOf } from './lead.ts';
-import { REFLEX_NUDGE_MESSAGE } from './liveness.ts';
-import type { ReflexEvent } from './liveness-monitor.ts';
+import { sendToLead } from './lead-teller.ts';
+import { type LadderLook, ladderRows } from './ladder-steps.ts';
+import type { InterruptWatch, LadderEvent, ReflexEvent } from './liveness-monitor.ts';
+import { ladderWatches, type ReflexResult, runReflex, withLaunch } from './stuck-ladder-sweep.ts';
+import type { WardenStuckLadder } from './stuck-ladder.ts';
 import { type OrphanItem, orphanItem } from './orphan-item.ts';
 import {
   detectOrphanedTasks,
@@ -267,7 +271,8 @@ import {
 } from './state.ts';
 import { scannedAfter, sweptField } from './scanned.ts';
 import { changedFields, type WardenSaveOptions } from './save-options.ts';
-import { DEFAULT_TICK_SECONDS } from './sus.ts';
+import { secondLook } from './second-look.ts';
+import { DEFAULT_TICK_SECONDS, type HostLoad, loadFactor } from './sus.ts';
 import { instantMs } from './time.ts';
 import {
   effectiveLayers,
@@ -319,6 +324,10 @@ interface WardenFleetReader {
    * never. While it is, every unwatched ferret is ONE daemon fault ({@link collapseUnwatchedFleet}).
    */
   monitorStalled?(): boolean;
+  /** Where the reflex stands with one ferret (`WardenLivenessMonitor.ladderStep`), for the status route. Absent: no step is said. */
+  ladderStep?(sessionId: string): LadderLook | undefined;
+  /** The host's load now, for the load-aware sus thresholds. Absent: the host is not loaded. */
+  hostLoad?(): HostLoad | undefined;
 }
 
 export interface WardenSpawnRequest {
@@ -383,6 +392,8 @@ export interface WardenStateStore {
 
 export interface WardenConfigStore {
   read(): Promise<unknown>;
+  /** The settings no longer read the file in effect still states (`revive.cooldownMinutes`): accepted, ignored, and told to the owner. */
+  unreadKeys?(): readonly string[];
   /**
    * Persist `config` — the settings in effect with the owner's `patch` applied. The patch travels too, so only
    * the changed keys are written. While the file holds an edit the owner has not confirmed yet, the store REFUSES
@@ -569,6 +580,8 @@ interface WardenOrphanList {
 }
 
 export interface WardenSweepPorts {
+  /** Host pressure pauses optional triage and starts; durable queues remain intact. */
+  readonly investigationsHeld?: () => boolean;
   readonly orphans: WardenOrphanList;
   /** The Jev guard, built for the guard settings in effect. It holds no key: see `speedups/jev.ts`. */
   readonly guard: (settings: WardenGuardConfig) => TriageGuardPort;
@@ -607,6 +620,8 @@ export interface WardenSweepPorts {
   readonly stuckInput?: WardenStuckInputPort;
   /** Ferrets whose messages wait in Ferretry's queue far past due. Absent: none is looked for. */
   readonly stuckInbox?: WardenStuckInboxPort;
+  /** Steps 3 and 4 of the stuck ladder (`stuck-ladder.ts`). Absent: a frozen ferret is only reported, as before. */
+  readonly ladder?: WardenStuckLadder;
   /** Jev's checks, one record each, kept beside the reports (`jev-checks.ts`). */
   readonly jevChecks: WardenJevCheckLog;
   /** Wall-clock milliseconds. */
@@ -872,7 +887,11 @@ export class WardenSweepService {
     return {
       config: stored.config,
       accounts: [...resolved.accounts],
-      warnings: [...stored.warnings, ...wardenConfigWarnings(stored.config, resolved)],
+      warnings: [
+        ...stored.warnings,
+        ...wardenConfigWarnings(stored.config, resolved),
+        ...unreadKeyWarnings(this.ports.config.unreadKeys?.() ?? []),
+      ],
       login: resolved.login,
     };
   }
@@ -920,6 +939,12 @@ export class WardenSweepService {
     const resolved = await this.resolveLogin(stored.config);
     const budget = this.budget(stored.config, state, nowMs, resolved.usable);
     const history = wardenHistory(state, nowMs);
+    const ladder = ladderRows(
+      state,
+      fleet.map(session => session.config.id),
+      id => this.ports.fleet.ladderStep?.(id),
+      id => scope === undefined || scope.mayRead(id),
+    );
     // A scoped reader's checks are narrowed to its lineage BEFORE the newest-N cut (see `WardenJevCheckLog.recent`).
     const jevChecks = await this.ports.jevChecks
       .recent(JEV_CHECKS_SHOWN, scope === undefined ? undefined : check => scope.mayRead(check.sessionId))
@@ -985,6 +1010,7 @@ export class WardenSweepService {
       history: [...history],
       actionTotals: [...sumActionTallies(history)],
       reviveTotals: sumReviveResults(history),
+      ...(ladder.length === 0 ? {} : { ladder }),
       // A record that cannot be read is left out — unknown, as from an older daemon — never shown as none.
       ...(jevChecks === undefined ? {} : { jevChecks: [...jevChecks] }),
     };
@@ -1248,7 +1274,12 @@ export class WardenSweepService {
     const at = new Date(nowMs).toISOString();
 
     const scannable = fleet.filter(session => isWardenScannableStatus(session.state.status));
-    const raw = detectAnomalies(scannable, nowMs, wardenDetectOptions(config), fleet);
+    const raw = detectAnomalies(
+      scannable,
+      nowMs,
+      { ...wardenDetectOptions(config), loadFactor: loadFactor(this.ports.fleet.hostLoad?.()) },
+      fleet,
+    );
     const unwatched = !this.settings.supervisesMonitors
       ? 'unsupervised'
       : this.ports.fleet.monitorStalled?.() === true
@@ -1403,51 +1434,22 @@ export class WardenSweepService {
   }
 
   /**
-   * Act on what one liveness tick found. A quiet ferret is nudged only while the Warden is on and the
-   * owner lets it nudge alone, and every nudge is listed under Recent actions. A frozen one is NOT acted
-   * on here: it is journalled, and the next sweep raises it as a flag that goes through the layers like
-   * any other. Answers whether anything froze, so the caller can bring that sweep forward.
+   * Act on what one liveness tick found (`stuck-ladder-sweep.ts`): a quiet ferret is nudged only while the Warden is on and
+   * the owner lets it nudge alone, a frozen one is only journalled. Answers whether anything froze and each nudge it typed.
    */
-  async reflex(events: readonly ReflexEvent[]): Promise<{ readonly frozen: boolean }> {
-    if (events.length === 0) return { frozen: false };
-    const config = parseStoredWardenConfig(await this.ports.config.read()).config;
-    let state = parseWardenRuntimeState(await this.ports.state.read());
-    const at = new Date(this.ports.nowMs()).toISOString();
-    for (const event of events) {
-      const quiet = Math.floor(event.assessment.quietSeconds / 60);
-      if (event.kind === 'frozen') {
-        this.ports.journal.record('fleet.warden_frozen', {
-          sessionId: event.sessionId,
-          quietSeconds: Math.floor(event.assessment.strongQuietSeconds),
-        });
-        continue;
-      }
-      if (!config.enabled || !config.mayActAlone.nudge) continue;
-      const base = {
-        at,
-        sessionId: event.sessionId,
-        action: 'nudge' as const,
-        by: 'warden' as const,
-        actor: 'auto' as const,
-      };
-      try {
-        await this.ports.remedies.nudge(event.sessionId, REFLEX_NUDGE_MESSAGE);
-        state = this.recordAction(state, {
-          ...base,
-          outcome: 'done',
-          detail: `Nudged: no output, screen change or subprocess for ${quiet} min.`,
-        });
-        this.ports.journal.record('fleet.warden_reflex_nudged', { sessionId: event.sessionId, quietMinutes: quiet });
-      } catch (error) {
-        state = this.recordAction(state, {
-          ...base,
-          outcome: 'failed',
-          detail: `The nudge did not take: ${failureMessage(error)}.`,
-        });
-      }
-    }
-    await this.ports.state.write(state);
-    return { frozen: events.some(event => event.kind === 'frozen') };
+  async reflex(events: readonly (ReflexEvent | LadderEvent)[]): Promise<ReflexResult> {
+    return await runReflex(this.ports, (state, action) => this.recordAction(state, action), events);
+  }
+
+  /** The ladder's episodes (id → where each stands): the monitor's next tick watches the ones that wait for an answer. */
+  async interrupted(): Promise<ReadonlyMap<string, InterruptWatch>> {
+    return ladderWatches(parseWardenRuntimeState(await this.ports.state.read()));
+  }
+
+  /** One more launch of a ferret, as this Warden heard it: an episode that began before it is for a ferret that is gone. */
+  async noteLaunch(sessionId: string): Promise<void> {
+    const state = parseWardenRuntimeState(await this.ports.state.read());
+    await this.ports.state.write(withLaunch(state, sessionId));
   }
 
   /**
@@ -1690,6 +1692,7 @@ export class WardenSweepService {
     // in their place.
     const waiting = investigating ? [] : queued.filter(anomaly => anomaly.kind !== 'owner_request');
     const decision = decideAssignedWardens({
+      startsHeld: this.ports.investigationsHeld?.() === true,
       maxConcurrent: input.config.maxAssignedWardens,
       live: this.liveWardens(input.fleet, state),
       candidates: candidates.map(anomaly => anomaly.sessionId),
@@ -1716,6 +1719,10 @@ export class WardenSweepService {
     let nextCooldowns = { ...cooldowns };
     let records = state.investigations ?? [];
     for (const targetId of spawnNow) {
+      if (this.ports.investigationsHeld?.() === true) {
+        deferred.push(targetId);
+        continue;
+      }
       const anomaly = anomalyById.get(targetId);
       const target = byId.get(targetId);
       if (anomaly === undefined || target === undefined) continue;
@@ -1739,7 +1746,7 @@ export class WardenSweepService {
       );
       state = result.state;
       if (result.started === undefined) {
-        if (result.exhausted) {
+        if (result.exhausted || result.held === true) {
           deferred.push(targetId);
           continue;
         }
@@ -1810,7 +1817,7 @@ export class WardenSweepService {
     for (const targetId of decision.dropped) delete meta[targetId];
 
     const carried = [
-      ...[...heldBack, ...decision.queue, ...deferred]
+      ...[...deferred, ...heldBack, ...decision.queue]
         .map(targetId => anomalyById.get(targetId))
         .filter((anomaly): anomaly is WardenAnomaly => anomaly !== undefined),
       ...waiting,
@@ -1853,11 +1860,13 @@ export class WardenSweepService {
     byId: ReadonlyMap<string, WardenFleetSession>,
     investigating: boolean,
   ): Promise<{ readonly state: WardenRuntimeState; readonly passed: readonly WardenAnomaly[] }> {
+    if (this.ports.investigationsHeld?.() === true) return { state, passed: [] };
     let next = state;
     const passed: WardenAnomaly[] = [];
     let capped = false;
     const nowMs = this.ports.nowMs();
     for (const anomaly of anomalies) {
+      if (this.ports.investigationsHeld?.() === true) break;
       const key = passedOnKey(anomaly);
       const tried = jevActStanding(next.backoff ?? {}, anomaly, nowMs);
       if (tried?.standing === 'landing') continue;
@@ -3170,23 +3179,17 @@ export class WardenSweepService {
   }): Promise<{ readonly state: WardenRuntimeState; readonly told: boolean; readonly lead?: string }> {
     const lead = leadOf(input.sessionId, new Map(input.fleet.map(session => [session.config.id, session])));
     if (lead === undefined) return { state: input.state, told: false };
-    const typed = await this.ports.remedies.nudge(lead, input.message).then(
-      () => true,
-      () => false,
+    // The one send path (`lead-teller.ts`): the same one the revive and the mover tell a lead through.
+    const typed = await sendToLead(
+      {
+        nudge: async (to, message) => {
+          await this.ports.remedies.nudge(to, message, 'live-lead');
+        },
+        journal: this.ports.journal,
+      },
+      { sessionId: input.sessionId, lead, message: input.message, anomalyKind: input.anomalyKind },
     );
-    if (!typed) {
-      this.ports.journal.record('fleet.warden_lead_unreached', {
-        sessionId: input.sessionId,
-        lead,
-        anomalyKind: input.anomalyKind,
-      });
-      return { state: input.state, told: false };
-    }
-    this.ports.journal.record('fleet.warden_lead_told', {
-      sessionId: input.sessionId,
-      lead,
-      anomalyKind: input.anomalyKind,
-    });
+    if (!typed) return { state: input.state, told: false };
     return {
       state: this.recordAction(input.state, {
         at: input.at,
@@ -3323,6 +3326,8 @@ export class WardenSweepService {
     readonly force: boolean;
   }): Promise<{ readonly state: WardenRuntimeState; readonly outcome: EscalationOutcome }> {
     const { config, force } = input;
+    if (this.ports.investigationsHeld?.() === true)
+      return { state: input.state, outcome: { message: 'machine pressure holds investigations' } };
     let state = input.state;
     if (!force && !config.enabled) return { state, outcome: { message: 'the Warden is off (enabled=false)' } };
     const nowMs = this.ports.nowMs();
@@ -3348,6 +3353,8 @@ export class WardenSweepService {
       const askable = unblessed.filter(anomaly => !investigated.has(anomaly.sessionId));
       const jev = await this.passThroughJev(askable, config, state, byId, investigating);
       state = jev.state;
+      if (this.ports.investigationsHeld?.() === true)
+        return { state, outcome: { message: 'machine pressure holds investigations' } };
       anomalies = [...unblessed.filter(anomaly => investigated.has(anomaly.sessionId)), ...jev.passed];
       if (anomalies.length === 0)
         return { state, outcome: { message: 'Jev settled every flag; nothing to investigate' } };
@@ -3387,6 +3394,7 @@ export class WardenSweepService {
     );
     state = result.state;
     if (result.started === undefined) {
+      if (result.held === true) return { state, outcome: { message: 'machine pressure holds investigations' } };
       if (result.exhausted)
         return { state, outcome: { message: 'every configured warden account is currently ineligible (exhausted)' } };
       // A FAILED launch still consumes the spawn gap, so a persistently broken
@@ -3467,6 +3475,7 @@ export class WardenSweepService {
     nowMs: number,
     force: boolean,
   ): string | undefined {
+    if (this.ports.investigationsHeld?.() === true) return 'machine pressure holds investigations';
     const live = this.liveWardens(fleet, state);
     if (wardenSlotsFree(config.maxAssignedWardens, live.length) <= 0)
       return `warden concurrency cap reached (${live.length}/${Math.max(1, config.maxAssignedWardens)} live)`;
@@ -3515,7 +3524,7 @@ export class WardenSweepService {
    * first, outside; retire second.
    */
   private async reconcileEscalations(
-    anomalies: readonly WardenAnomaly[],
+    flagged: readonly WardenAnomaly[],
     fleet: readonly WardenFleetSession[],
     sweep: {
       readonly config: WardenConfig;
@@ -3527,7 +3536,13 @@ export class WardenSweepService {
       readonly spawned: readonly string[];
     },
   ): Promise<void> {
+    // THE SECOND LOOK: a stuck flag is told to the owner only when the sweep before saw it too (`second-look.ts`).
+    const looked = secondLook(flagged, sweep.state.susSeen);
+    const anomalies = looked.confirmed;
     const verdicts = await this.ports.verdicts.recent();
+    // What this sweep saw is remembered whether or not the reports could be read: a sighting stands on its own.
+    if (JSON.stringify(looked.seen) !== JSON.stringify(sweep.state.susSeen ?? []))
+      await this.ports.state.write({ ...sweep.state, susSeen: looked.seen });
     if (verdicts === undefined) {
       // Blind, and said out loud. Reconciling from a partial verdict list would
       // clear live escalations on the strength of reports nobody could read.
@@ -3659,8 +3674,9 @@ export class WardenSweepService {
         change: write,
       });
     }
-    if (state !== sweep.state || JSON.stringify(notified) !== JSON.stringify(sweep.state.notified ?? {}))
-      await this.ports.state.write({ ...state, notified });
+    const seenChanged = JSON.stringify(looked.seen) !== JSON.stringify(sweep.state.susSeen ?? []);
+    if (state !== sweep.state || seenChanged || JSON.stringify(notified) !== JSON.stringify(sweep.state.notified ?? {}))
+      await this.ports.state.write({ ...state, notified, susSeen: looked.seen });
   }
 
   // ─── accounts ───────────────────────────────────────────────────────────────
@@ -3690,12 +3706,14 @@ export class WardenSweepService {
       readonly investigator: string;
     };
     readonly exhausted: boolean;
+    readonly held?: true;
     readonly error?: unknown;
   }> {
     const tried = new Set<string>();
     const attempts = Math.min(MAX_SPAWN_ATTEMPTS, Math.max(1, accounts.length));
     let next = state;
     let error: unknown;
+    if (this.ports.investigationsHeld?.() === true) return { state: next, exhausted: false, held: true };
     // One name per spawn, kept across the accounts it is tried on: a login that fails to start has not
     // used it, so the sequence has no gaps for a refused start.
     const issued = await this.issueInvestigator(next);
@@ -3705,6 +3723,7 @@ export class WardenSweepService {
     for (let attempt = 0; attempt < attempts; attempt += 1) {
       const picked = await this.pickAccount(accounts, config, next, tried);
       next = picked.state;
+      if (this.ports.investigationsHeld?.() === true) return { state: next, exhausted: false, held: true };
       if (picked.account === undefined) return { state: next, exhausted: attempt === 0, error };
       const start = (teammate: string): Promise<{ readonly facts?: WardenSpawnFacts; readonly error?: unknown }> =>
         this.spawn({
@@ -3726,6 +3745,7 @@ export class WardenSweepService {
         const taken = wardenInvestigatorSequence(investigator);
         const again = await this.issueInvestigator(next, taken === undefined ? [] : [taken]);
         next = again.state;
+        if (this.ports.investigationsHeld?.() === true) return { state: next, exhausted: false, held: true };
         if (again.name !== undefined) {
           investigator = again.name;
           result = await start(investigator);

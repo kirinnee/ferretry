@@ -51,14 +51,14 @@ describe('warden', () => {
 
 describe('download links', () => {
   test('G66 a ferret may list and read download links but never preview, make, copy, move, change or turn one off', async () => {
-    const reads = ['GET /v1/catalog-links', 'GET /v1/catalog-links/:linkId'];
+    const reads = ['GET /v1/registry-links', 'GET /v1/registry-links/:linkId'];
     const writes = [
-      'POST /v1/catalog-links/preview',
-      'POST /v1/catalog-links',
-      'POST /v1/catalog-links/:linkId/copy',
-      'PUT /v1/catalog-links/:linkId/version',
-      'PATCH /v1/catalog-links/:linkId',
-      'DELETE /v1/catalog-links/:linkId',
+      'POST /v1/registry-links/preview',
+      'POST /v1/registry-links',
+      'POST /v1/registry-links/:linkId/copy',
+      'PUT /v1/registry-links/:linkId/version',
+      'PATCH /v1/registry-links/:linkId',
+      'DELETE /v1/registry-links/:linkId',
     ];
     const w = world();
     for (const key of reads) {

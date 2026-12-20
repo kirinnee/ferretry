@@ -205,7 +205,7 @@ each name the resolved path AND the rule that produced it, and **nothing is ever
 out**. It is discovery only: a start still launches the absolute wrapper the manifest publishes.
 
 `packages/core/gate` also decides **what every caller but the owner may do**, per capability
-(the nine: `fleet`, `terminal`, `browser`, `filesystem`, `warden`, `pairing`, `secrets`, `sharing`, `voice`; `CAPABILITY_NAMES` in
+(the ten: `fleet`, `terminal`, `browser`, `filesystem`, `warden`, `pairing`, `secrets`, `sharing`, `voice`, `device`; `CAPABILITY_NAMES` in
 `packages/core/gate/contract/policy.ts`) and per axis (_use_ /
 _configure_), and **per device**: a governed device gets the daemon-wide grant AND its own record's, and a
 newly paired device holds every capability unless its code was minted `fy pair --limited` (`fleet.use` only). **Only
@@ -214,7 +214,7 @@ governed device, because a tunnel or proxy to `127.0.0.1` is indistinguishable f
 how the request ARRIVED, decided from the carrier: the relay terminates on the host it serves, so any check
 reading a peer address, a `Host` header or a URL would hand a remote phone full control. Every "at the
 machine" decision calls `arrivedOnHost`. **A governed device does nothing until it UNLOCKS the machine with a
-passkey** (owner decision 2026-10-14; on by default, 8 h per device), and while unlocked it may do anything
+passkey** (owner decision 2026-10-14; 8 h per device; a per-device setting since owner ruling 2026-12-17: on for a laptop, off for a phone, chosen by whoever mints the pairing code), and while unlocked it may do anything
 its grants allow with no further prompt — the unlock is the step-up that guards configure and the
 terminal/browser/pairing/secrets uses, unless the owner turns on a per-act step-up. A grant can only
 ever narrow what a credential could already do, a device can only pass on what it holds, and an
@@ -273,11 +273,11 @@ reader, never persisted — except a ≤10 s owner-only (`0600`, in a `0700` dir
 Minting is governed by the `pairing` capability rather than by an admin-token minimum, because a browser is
 always a paired device and could otherwise never add a second one.
 
-**Catalogs** share skills and MCP setups with people who are NOT your devices, and every one is
+**Registries** share skills and MCP setups with people who are NOT your devices, and every one is
 **signed by the publisher's daemon identity** over RFC 8785 canonical JSON, so the installer's own daemon
 checks it whatever carried it. Installing is a trust step: every file and command shown in full, every
 `${secret:NAME}` placeholder mapped by the installer to their own secret, and a pin that never
-auto-updates. The contract and what is built are [docs/catalogs.md](docs/catalogs.md); the approved
+auto-updates. The contract and what is built are [docs/registry.md](docs/registry.md); the approved
 design is [docs/design/catalogs.md](docs/design/catalogs.md).
 
 The hosted PWA is a **signed release**: CI signs a list of every file's SHA-256 with an Ed25519 key that

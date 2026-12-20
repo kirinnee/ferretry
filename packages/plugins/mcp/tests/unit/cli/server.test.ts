@@ -95,7 +95,7 @@ describe('McpServer — the tools', () => {
     ])
       should(names).containEql(name);
     for (const name of ['secure_copy', 'secure_list', 'secure_discard', 'secure_paste']) should(names).containEql(name);
-    should(names).containEql('account_propose');
+    for (const name of ['account_propose', 'sign_in']) should(names).containEql(name);
     for (const name of ['signin_plan', 'task_plan']) should(names).not.containEql(name);
     should(new Set(names).size).equal(names.length);
     should(answer.result.tools).have.length(MCP_TOOLS.length);
@@ -304,7 +304,7 @@ describe('McpServer — the work switch', () => {
       asked.push(plugin);
       return true;
     });
-    should([...asked].sort()).eql(['board', 'create', 'search']);
+    should([...asked].sort()).eql(['board', 'create', 'plugin-host', 'search']);
     should(JSON.stringify((await harness().request('tools/list')) as object)).not.containEql('"plugin"');
   });
 });
@@ -344,6 +344,8 @@ describe('McpServer — a slow plugin inventory never stalls tool discovery', ()
     const names = await list(slow(5, false, 1000));
     should(names).not.containEql('task_progress');
     should(names).not.containEql('web_search');
+    should(names).not.containEql('plugin_tools_list');
+    should(names).not.containEql('plugin_tool_call');
     for (const tool of [
       'generate_image',
       'generate_speech',
@@ -355,6 +357,6 @@ describe('McpServer — a slow plugin inventory never stalls tool discovery', ()
       'avatar_video_status',
     ])
       should(names).not.containEql(tool);
-    should(names).have.length(MCP_TOOLS.length - 11);
+    should(names).have.length(MCP_TOOLS.length - 13);
   });
 });

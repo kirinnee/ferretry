@@ -13,6 +13,7 @@ import {
   type WorkFolders,
 } from '@ferretry/kernel/contract';
 import { err, type Instant, instantFromEpochMs, ok, type Result } from '@ferretry/std';
+import type { FerretCausesRead } from '../causes.ts';
 import type { LoginStartResolution, RuntimeStartResolution, RuntimeStartSource } from '../hooks.ts';
 import { type CompactAt, CompactAtSchema } from '../view/compact-at.ts';
 import {
@@ -87,7 +88,9 @@ import type {
   Sitrep,
   StartFailure,
   StartRequest,
+  StopOnly,
 } from '../port.ts';
+import { STOP_DECLINED, STOP_LAUNCH_MOVED } from '../port.ts';
 import { type AgentControl, DEFAULT_AGENT_CONTROL, NO_AGENT_CONTROL } from '../state.ts';
 
 /** 2026-11-07T12:00:00Z. */
@@ -976,6 +979,12 @@ export class FakeFerrets implements FerretsApi {
   async get(ferret: FerretId) {
     return this.#ferrets.get(ferret);
   }
+  async launchFacts(ferret: FerretId) {
+    const found = await this.get(ferret);
+    return found?.model === undefined
+      ? undefined
+      : { model: found.model, ...(found.effort === undefined ? {} : { effort: found.effort }) };
+  }
   /** An exact id, else the one ferret holding the name (case-insensitive, a leading `:` dropped); two holders are ambiguous. */
   async resolve(reference: string): Promise<FerretAddress> {
     const exact = reference.trim();
@@ -1059,8 +1068,38 @@ export class FakeFerrets implements FerretsApi {
     this.#queues.set(ferret, result);
     return await result;
   }
-  async stop(ferret: FerretId, how: 'polite' | 'now' = 'polite', reason?: string) {
+  /** Each ferret's launch identity (the pane it holds): a relaunch is a new one. */
+  readonly #launches = new Map<FerretId, number>();
+  /** How many of a ferret's next stops fail the way a real one does: the harness stop throws and the ferret stays live. */
+  readonly #failing = new Map<FerretId, number>();
+  /** TEST ONLY: the launch the ferret is in now (what `ferret.stop_intent` carries as `launch`). */
+  launchOf(ferret: FerretId): string {
+    return `pane-${ferret}-${this.#launches.get(ferret) ?? 0}`;
+  }
+  /** TEST ONLY: a relaunch completed: the ferret is live again in a NEW launch. */
+  relaunch(ferret: FerretId): void {
+    this.#launches.set(ferret, (this.#launches.get(ferret) ?? 0) + 1);
+    this.setState(ferret, 'working');
+  }
+  /** TEST ONLY: the next `times` stops of this ferret reject, as Ferrets does when its harness stop fails, leaving it live. */
+  failStops(ferret: FerretId, times: number): void {
+    this.#failing.set(ferret, times);
+  }
+  async stop(ferret: FerretId, how: 'polite' | 'now' = 'polite', reason?: string, only?: StopOnly) {
+    const current = this.#ferrets.get(ferret);
+    if (only !== undefined) {
+      // The real conditional stop's order: a stopped ferret is left alone, then the launch, then the caller's own check.
+      if (current === undefined || current.state === 'stopped') return;
+      if (only.launch !== this.launchOf(ferret)) throw new ApiError(409, 'no longer in that launch', STOP_LAUNCH_MOVED);
+      if (only.confirm !== undefined && (await only.confirm().catch(() => false)) !== true)
+        throw new ApiError(409, 'the stop was called off', STOP_DECLINED);
+    }
     this.stops.push({ ferret, how, ...(reason === undefined ? {} : { reason }) });
+    const failing = this.#failing.get(ferret) ?? 0;
+    if (failing > 0) {
+      this.#failing.set(ferret, failing - 1);
+      throw new Error('the harness could not stop the ferret');
+    }
     this.setState(ferret, 'stopped');
   }
   async resume(
@@ -1107,6 +1146,26 @@ export class FakeFerrets implements FerretsApi {
   async workBranch(ferret: FerretId): Promise<FerretWorkBranch | undefined> {
     return this.#ferrets.has(ferret) ? (this.#workBranches.get(ferret) ?? { state: 'not-git' }) : undefined;
   }
+  readonly #causes = new Map<FerretId, FerretCausesRead>();
+  #bootId: string | undefined;
+  /**
+   * TEST ONLY: what `causes(ferret)` answers for a ferret: a clean read, a damaged one, no file, or no ledger. A ferret that is
+   * known and was never set reads clean and empty; an unknown one is `absent`.
+   */
+  setCauses(ferret: FerretId, causes: FerretCausesRead): void {
+    this.#causes.set(ferret, causes);
+  }
+  /** TEST ONLY: the machine boot id `bootId()` answers (unset: the host cannot say). */
+  setBootId(bootId: string | undefined): void {
+    this.#bootId = bootId;
+  }
+  async causes(ferret: FerretId): Promise<FerretCausesRead> {
+    if (!this.#ferrets.has(ferret)) return { kind: 'absent' };
+    return this.#causes.get(ferret) ?? { kind: 'read', causes: [] };
+  }
+  async bootId(): Promise<string | undefined> {
+    return this.#bootId;
+  }
   #worktrees: readonly ManagedWorktreeSummary[] = [];
   /** TEST ONLY: the managed worktree registry `managedWorktrees()` answers. */
   setManagedWorktrees(rows: readonly ManagedWorktreeSummary[]): void {
@@ -1114,6 +1173,11 @@ export class FakeFerrets implements FerretsApi {
   }
   async managedWorktrees(): Promise<readonly ManagedWorktreeSummary[]> {
     return this.#worktrees;
+  }
+  /** TEST ONLY: every `relocateWorktrees(from, to)` asked, in order. */
+  readonly relocations: { readonly from: string; readonly to: string }[] = [];
+  async relocateWorktrees(from: string, to: string): Promise<void> {
+    this.relocations.push({ from, to });
   }
   readonly #prompts = new Map<FerretId, FerretPrompt>();
   /** TEST ONLY: what a ferret's pane is asking, as the real service serves it (already masked). */

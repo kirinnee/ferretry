@@ -27,8 +27,16 @@ import {
 } from '../../../contract/index.ts';
 import { CodexRollouts } from '../../adapters/rollouts.ts';
 import type { HarnessLocation, HarnessProbe, HarnessUpdateSubsystem } from '../../lib/update/index.ts';
+import type { CodexProtocolThreads } from '../../../contract/protocol-route.ts';
+import type { CodexEvent } from '../../lib/app-server/events.ts';
+import type { CodexView } from '../../lib/app-server/view.ts';
 
 export interface CodexHarnessOptions {
+  /** Shared app-server connections; the global switch suppresses drafts without changing an explicit protocol launch. */
+  readonly protocol?: {
+    readonly threads: CodexProtocolThreads<CodexEvent, CodexView>;
+    readonly liveReplies: () => boolean;
+  };
   readonly kernel: Pick<KernelPorts, 'roots' | 'log' | 'clock' | 'redaction' | 'state'> &
     Partial<{
       readonly config: Pick<KernelPorts['config'], 'collection'>;
@@ -62,6 +70,12 @@ export interface CodexHarnessOptions {
   readonly fastVerified?: (model: string | undefined) => Promise<boolean>;
   /** The `fy` Ferretry's tools server runs as in every launch (default `fy`, found on the ferret's PATH). */
   readonly fyCommand?: string;
+  /**
+   * The channel a launch on this runtime runs on, read FRESH at every start, resume and revive (`resolveChannel`, decision D1):
+   * `protocol` runs an app-server in the pane with the TUI joined to it. Absent, or an answer that fails or is not one of the
+   * two words: `typed`, today's launch, to the byte.
+   */
+  readonly channel?: (runtime: string | undefined) => Promise<'typed' | 'protocol'>;
 }
 
 export type CodexHarness = Harness & { readonly credentials: CodexCredentialLinks };

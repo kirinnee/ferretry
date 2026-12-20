@@ -1,7 +1,6 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
 import * as api from '../../../app/features/accounts/accounts-api.ts';
-import { SignInRuleSuggestionHost } from '../../../app/features/secure-copy/sign-in-rule-suggestion-host.tsx';
 import { PhoneApprovalHost } from '../../../app/features/sign-in-approval/phone-approval-host.tsx';
 import { RecipeProposalHost } from '../../../app/features/sign-in-approval/recipe-proposal-host.tsx';
 import { TwoFactorSeedHost } from '../../../app/features/two-factor/two-factor-seed-host.tsx';
@@ -103,12 +102,10 @@ describe('the app half', () => {
         type: unknown;
         props: Record<string, unknown>;
       };
-    // A task plan or a paste plan is gone: a leftover ask that names one has no card of its own.
-    should(drawn({ kind: 'task-plan', planId: PLAN }).type).equal('section');
+    // A paste plan is gone: a leftover ask that names one has no card of its own.
     should(drawn({ kind: 'copy-plan', planId: PLAN }).type).equal('section');
-    const suggestion = drawn({ kind: 'rule-suggestion', suggestion: 'srg_dddddddddddddddd' });
-    should(suggestion.type).equal(SignInRuleSuggestionHost);
-    should(suggestion.props).match({ suggestionId: 'srg_dddddddddddddddd', ferret: 'sess-1' });
+    // A rule suggestion has no card any more (W1-12b): an old one draws plain, saying where to answer.
+    should(drawn({ kind: 'rule-suggestion', suggestion: 'srg_dddddddddddddddd' }).type).equal('section');
     const phone = drawn({ kind: 'phone-approval', id: `pa_${'0'.repeat(23)}1` });
     should(phone.type).equal(PhoneApprovalHost);
     should(phone.props).match({ approvalId: `pa_${'0'.repeat(23)}1`, ferret: 'sess-1' });

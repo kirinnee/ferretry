@@ -25,19 +25,26 @@ export interface MailboxRefusal {
  * other consumer naming it is refused `forbidden` before anything is read or typed.
  * `warden` (additive, D2 #19) is Ferretry's own watchdog speaking: its words are typed bare, recorded as the DAEMON's
  * (`senderKind: 'daemon'`, `by` Ferretry's Warden), never as the owner's own message and never as a ferret's:
- * a notice is not kept, retried or counted as the owner's.
+ * a notice is not kept, retried or counted as the owner's. `delivery: 'live-lead'` is a courtesy checked again inside the
+ * recipient's lifecycle lock: live and autonomous, held surfaces refused. It writes a passive inbox receipt in the send
+ * ledger in one append: never a harness key, queue or tracker retry. The next independently requested turn carries it.
  * `agenda` is the same for Agenda's turn-end check (its nudge words, built inside Agenda from fixed text): accepted only
  * from the Agenda's plugin, typed bare and recorded as the DAEMON's (`senderKind: 'daemon'`, by Ferretry's Agenda).
  * `loops` is the same for the loops runner (a wake or nudge built inside the loops plugin from fixed text): accepted only
  * from the loops plugin, typed bare and recorded as the DAEMON's (`senderKind: 'daemon'`, by Ferretry's Loops). Like
  * Agenda's words, it never revives a stopped ferret.
+ * `terminals` is the terminals plugin's one notice to a ferret ("The owner closed your terminal …", fixed text built inside
+ * Terminals): accepted only from the terminals plugin, sent on the daemon-notice path
+ * (the failed-send notice's) and recorded as the DAEMON's (`senderKind: 'daemon'`; its chip reads Terminals). Unlike `agenda` and `loops` it does NOT refuse a stopped ferret itself, so it would revive one: the terminals plugin
+ * asks only for a live ferret.
  */
 export type MailboxCaller =
   | { readonly kind: 'owner' }
   | { readonly kind: 'ferret'; readonly ferret: FerretId }
-  | { readonly kind: 'warden' }
+  | { readonly kind: 'warden'; readonly delivery?: 'live-lead' }
   | { readonly kind: 'agenda' }
-  | { readonly kind: 'loops' };
+  | { readonly kind: 'loops' }
+  | { readonly kind: 'terminals' };
 
 /**
  * What other plugins and the app ask of the Mailbox (§2.3): every message to a ferret, the queue it waits in, the send
@@ -54,10 +61,23 @@ export interface MailboxQueueApi {
   cancelQueued(ferret: FerretId, message: string): Promise<Result<QueuedMessage, MailboxRefusal>>;
 }
 
+/** What an interrupt did: whether the stop key was really pressed. */
+export interface InterruptOutcome {
+  readonly pressed: boolean;
+}
+
 /** The whole of the Mailbox's API: the queue's half ({@link MailboxQueueApi}) and the send path's. */
 export interface MailboxApi extends MailboxQueueApi {
   send(ferret: FerretId, caller: MailboxCaller, request: SendRequest): Promise<Result<SendResult, MailboxRefusal>>;
-  interrupt(ferret: FerretId, request: InterruptRequest): Promise<Result<void, MailboxRefusal>>;
+  /**
+   * Presses the harness's stop key, and says whether it WAS pressed: `ok` with `pressed: false` means the harness's own rule
+   * withheld the key (an idle pane, an open question, a prompt) and nothing happened. `refuseOverPrompt` is an unattended caller's:
+   * nothing is pressed at a pane showing a blocking prompt or a startup wait, read at the moment of the press.
+   */
+  interrupt(
+    ferret: FerretId,
+    request: InterruptRequest & { readonly refuseOverPrompt?: true },
+  ): Promise<Result<InterruptOutcome, MailboxRefusal>>;
   sends(ferret: FerretId, cursor?: string): Promise<SendListResponse>;
   sendRecord(ferret: FerretId, sendId: string): Promise<SendRecord | undefined>;
   retrySend(ferret: FerretId, sendId: string, force?: boolean): Promise<Result<SendRecord, MailboxRefusal>>;
@@ -101,6 +121,11 @@ export interface MailboxApi extends MailboxQueueApi {
    * that fails answers nothing. The Warden's `inbox_stuck` sweep asks it before it judges a queue.
    */
   deliveryLook?(ferret: FerretId): Promise<void>;
+  /**
+   * Additive: whether a ferret has read a passive inbox notice (see {@link MailboxCaller}): `read` once a turn that landed
+   * carried it, `unread` while none did, `absent` when there is no such notice. A pure read of the send ledger: no pane, no key.
+   */
+  passiveRead?(ferret: FerretId, sendId: string): Promise<'read' | 'unread' | 'absent'>;
 }
 
 /** What the Mailbox serves: its queue and the send path. */

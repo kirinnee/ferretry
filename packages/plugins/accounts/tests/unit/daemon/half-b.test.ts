@@ -8,14 +8,16 @@ import manifest from '../../../manifest.ts';
 
 const built = halfB({
   rules: {} as never,
-  suggestions: {} as never,
+  prepareAuto: async () => undefined,
   phone: {} as never,
+  deviceCodes: {} as never,
   copies: {} as never,
   pasteRules: {} as never,
   pasteRuleStages: {} as never,
   secureCopyHook: {} as never,
   secureCopyTools: {} as never,
   proposalTools: {} as never,
+  signInTools: {} as never,
   sessionEnded: () => undefined,
 });
 

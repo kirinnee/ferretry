@@ -38,14 +38,11 @@ import {
   type SignInRuleStaged,
   SignInRuleStagedSchema,
   type SignInRuleStageId,
-  type SignInRuleSuggestionList,
-  SignInRuleSuggestionListSchema,
   type SignInRuleSurface,
   type SignInRuleView,
   SignInRuleViewSchema,
   SignInRuleRevokedSchema,
   SignInRuleStageDroppedSchema,
-  SignInRuleSuggestionDismissedSchema,
   signInRuleDayChoices,
   signInRuleLifetime,
   signInRuleScopeWords,
@@ -151,16 +148,6 @@ export async function revokeAccountRules(client: RuleClient, account: AccountId)
   return answer.revoked;
 }
 
-export async function listSuggestions(client: RuleClient, read: ReadMode = {}): Promise<SignInRuleSuggestionList> {
-  return await ask(client, 'GET /v1/sign-in-rules/suggestions', SignInRuleSuggestionListSchema, quietInit(read));
-}
-
-export async function dismissSuggestion(client: RuleClient, suggestion: string): Promise<void> {
-  await ask(client, 'DELETE /v1/sign-in-rules/suggestions/:sid', SignInRuleSuggestionDismissedSchema, {
-    params: { sid: suggestion },
-  });
-}
-
 // ── Words (the daemon's closed lists; nothing here comes from a ferret) ──────────────────────────────
 
 /** On every rule card, sheet and Settings group, verbatim. */
@@ -217,6 +204,10 @@ export function ruleFailureWords(cause: unknown): string {
       return INELIGIBLE_WORDS['tool-not-covered'];
     case SIGN_IN_RULE_ERROR_CODES.terminalOff:
       return INELIGIBLE_WORDS['terminal-off'];
+    case SIGN_IN_RULE_ERROR_CODES.useSwitch:
+      return INELIGIBLE_WORDS['use-switch'];
+    case 'switch_is_never':
+      return 'This account is set to Never. Change it to Ask first, then to Use automatically.';
     default:
       return failureWords(cause);
   }
@@ -449,17 +440,16 @@ export interface RuleTicks {
 
 /**
  * Where the sheet was opened from: an owner-opened sheet starts with the usual ticks, and so does `offer` (the owner's
- * own tap of "Don't ask again" on the input card they just settled with a saved account). Only a ferret's `suggestion`
- * starts with nothing ticked.
+ * own tap of "Don't ask again" on the input card they just settled with a saved account).
  */
-export type RuleOrigin = 'owner' | 'offer' | 'suggestion' | 'resume' | 'renew' | 'widen';
+export type RuleOrigin = 'owner' | 'offer' | 'resume' | 'renew' | 'widen';
 
 export const lifetimeDaysOptions = signInRuleDayChoices;
 
 export const defaultDays = (surface: SignInRuleSurface): number =>
   signInRuleLifetime(surface).defaultSeconds / DAY_SECONDS;
 
-/** The sheet's first ticks. A ferret's suggestion ticks NOTHING; a terminal rule is the password alone. */
+/** The sheet's first ticks. A terminal rule is the password alone. */
 export function initialRuleTicks(input: {
   readonly surface: SignInRuleSurface;
   readonly origin: RuleOrigin;
@@ -482,7 +472,7 @@ export function initialRuleTicks(input: {
       totp: false,
       scope: before.scope,
     };
-  // Replacing an active rule from elsewhere (a suggestion, the offer): it starts from what that rule allows now, never
+  // Replacing an active rule from elsewhere (the offer): it starts from what that rule allows now, never
   // from wider defaults, and the code is ticked again as on a renewal.
   if (before !== undefined)
     return {
@@ -493,7 +483,6 @@ export function initialRuleTicks(input: {
       scope: before.scope,
       uses: before.uses,
     };
-  if (origin === 'suggestion') return { ...base, username: false, password: false, totp: false };
   return {
     ...base,
     username: surface === 'page' && hasUsername,
@@ -584,6 +573,22 @@ export async function runRuleApproval(ports: RulePorts, draft: SignInRuleDraft):
   try {
     ports.report?.('staging');
     return await confirmRuleStage(ports, await stageRule(ports.client, draft));
+  } catch (cause) {
+    return { kind: 'failed', words: ruleFailureWords(cause) };
+  }
+}
+
+/**
+ * THE SWITCH TURNED ON (W1-12): the daemon builds the account's one page rule itself (nothing is ticked here), then it is
+ * the same passkey bound to the staged bytes and the same commit as any rule: one prompt, never two.
+ */
+export async function runSwitchApproval(ports: RulePorts, account: AccountId): Promise<RuleOutcome> {
+  try {
+    ports.report?.('staging');
+    const staged = await ask(ports.client, 'POST /v1/accounts/:id/switch/stage', SignInRuleStagedSchema, {
+      params: { id: account },
+    });
+    return await confirmRuleStage(ports, staged);
   } catch (cause) {
     return { kind: 'failed', words: ruleFailureWords(cause) };
   }

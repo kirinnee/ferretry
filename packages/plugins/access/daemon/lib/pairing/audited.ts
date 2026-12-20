@@ -89,7 +89,22 @@ export class AuditedPairingService extends PairingService {
    * is recorded as `device.expired`. A route's revocation is recorded by the route table instead.
    */
   override async revokeDevice(id: string, actor?: string): Promise<boolean> {
+    // Read BEFORE the grant goes: afterwards there is no record left to say what it was.
+    const worker = this.isWorker(id);
     const removed = await super.revokeDevice(id, actor);
+    // A worker's end is its own kind, whoever ended it (the owner, or the idle expiry): the log answers "which
+    // machines were let in, and when did they stop being" without reading device lines for a second meaning.
+    if (removed && worker) {
+      await this.#audit.log({
+        event: AUDIT_KINDS['worker.revoked'],
+        // The machine writes it; WHO asked is on the route's own `device.revoked` line beside it.
+        actor: { kind: 'host' },
+        subject: id,
+        outcome: 'succeeded',
+        detail: { reason: actor === undefined ? 'idle-expiry' : 'revoked' },
+      });
+      return removed;
+    }
     if (removed && actor === undefined)
       await this.#audit.log({
         event: AUDIT_KINDS['device.expired'],
@@ -102,22 +117,25 @@ export class AuditedPairingService extends PairingService {
 }
 
 async function granted(audit: PairingAuditOptions, grant: PairingGrant): Promise<void> {
-  await audit.log({
-    event: AUDIT_KINDS['device.paired'],
-    actor: { kind: 'device', deviceId: grant.deviceId, deviceName: grant.deviceName },
-    subject: grant.deviceId,
-    outcome: 'succeeded',
-    detail: { carrier: grant.carrier },
-  });
+  // A host's `host.paired` row is Gate's own, written when its registry enrolled the key: only the alert is ours.
+  if (grant.kind !== 'host')
+    await audit.log({
+      event: AUDIT_KINDS[grant.kind === 'worker' ? 'worker.registered' : 'device.paired'],
+      actor: { kind: 'device', deviceId: grant.deviceId, deviceName: grant.deviceName },
+      subject: grant.deviceId,
+      outcome: 'succeeded',
+      detail: { carrier: grant.carrier },
+    });
   void audit.alert.newDevicePaired(grant).catch((error: unknown) => {
     audit.failures(
-      `the other devices could not be told that a device was paired: ${error instanceof Error ? error.message : String(error)}`,
+      `the other devices could not be told that a ${grant.kind === 'host' ? 'host' : 'device'} was paired: ${error instanceof Error ? error.message : String(error)}`,
     );
   });
 }
 
 const DEVICE_PAIRED_EVENT_PREFIX = 'device-paired:';
 const DEVICE_PAIRED_TITLE = 'A new device was paired';
+const HOST_PAIRED_TITLE = 'A new host was linked';
 
 /**
  * What every other enrolled device reads when a new one is paired.
@@ -138,12 +156,13 @@ const DEVICE_PAIRED_TITLE = 'A new device was paired';
  */
 function newDeviceAlert(device: PairingGrant, machineName: string): PushNotificationPayload {
   const over = device.carrier === 'relay' ? 'over the relay' : 'on the local network';
+  const host = device.kind === 'host';
   return PushNotificationPayloadSchema.parse({
     version: 1,
     eventKey: `${DEVICE_PAIRED_EVENT_PREFIX}${device.deviceId}`,
     kind: 'device-paired',
-    title: DEVICE_PAIRED_TITLE,
-    body: `A device calling itself “${device.deviceName}” (${auditShortId(device.deviceId)}) was paired with ${machineName} ${over} at ${device.createdAt}. If that was not you, remove it in Settings.`,
+    title: host ? HOST_PAIRED_TITLE : DEVICE_PAIRED_TITLE,
+    body: `A ${host ? 'host' : 'device'} calling itself “${device.deviceName}” (${auditShortId(device.deviceId)}) was paired with ${machineName} ${over} at ${device.createdAt}. If that was not you, ${host ? 'revoke it in Settings › Linked hosts' : 'remove it in Settings'}.`,
     tag: `${DEVICE_PAIRED_EVENT_PREFIX}${device.deviceId}`,
     url: '/',
     count: 1,

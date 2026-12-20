@@ -12,6 +12,7 @@
  */
 import { definePort } from '@ferretry/kernel/contract';
 import { z } from 'zod';
+import type { CiRunsRead, CiRunsTarget } from './ci-read.ts';
 import type { PokeAnswer, PokeRequest } from './poke.ts';
 import { PULLS_CODES, type PullsCode } from './policy.ts';
 import { CI_STATES, PULL_STATES, RepoRefSchema } from './wire.ts';
@@ -121,6 +122,20 @@ export interface PullsApi {
    */
   checksOn(project: string, repo: { readonly owner: string; readonly name: string }, sha: string): Promise<ChecksRead>;
   /**
+   * The timing of every check on a head (a pull request's, a branch's or one commit's), newest run per check name, as a
+   * tagged {@link CiRunsRead}: status, start, end, queued and running time (a running check's time ends at the answer).
+   * Read live through the one GitHub client (ETag reads, one rate budget): no new poller, no stored history, so a
+   * "usual time" is NOT in it. A head that cannot be named, a project, repository or account it cannot resolve, a paused
+   * budget, a read that did not answer and one that answered LESS than the whole (a list without its total, an entry that does
+   * not parse, a page or a limit that cut it) are `unknown`, never a shorter `read`; a complete, empty list is an empty
+   * `read`. `read`/`checks`/`runMs` and `unknown`/`why` are the names Warden builds on. Never throws.
+   */
+  ciRuns(
+    project: string,
+    repo: { readonly owner: string; readonly name: string },
+    target: CiRunsTarget,
+  ): Promise<CiRunsRead>;
+  /**
    * What branch protection requires on `branch`, as a tagged {@link RequiredChecks} (never a bare list): `required`
    * (the names, sorted, each once; never truncated), `unprotected` (only GitHub's own "not protected" 404),
    * `unreadable` (a 403 or a permission 404: use the spec's names and say so) or `unknown` (no answer: do not judge).
@@ -138,5 +153,11 @@ export interface PullsApi {
    * per repository (one real look per 5 s), so a caller may poke on every action without counting.
    */
   poke(request: PokeRequest): Promise<PokeAnswer>;
+  /**
+   * The project's repo order at merge time (owner, #3576): a sentence naming the earlier repo's PR of the same card that
+   * is still open, when this pull request must wait for it, else `undefined`. A merge path that is not the owner's asks
+   * it before any merge goes out. It REJECTS when the board cannot be read, and the caller treats that as "not now".
+   */
+  mergeOrder(repo: { readonly owner: string; readonly name: string }, number: number): Promise<string | undefined>;
 }
 export const PullsPort = definePort<PullsApi>('pulls');

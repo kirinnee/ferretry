@@ -19,12 +19,14 @@ export * from './compaction-text.ts';
 export * from './context-window.ts';
 export * from './agent-address.ts';
 export * from './file-reference.ts';
+export * from './fleet-row.ts';
 export * from './instructions-report.ts';
 export * from './history.ts';
 export * from './job-keeping.ts';
 export * from './hooks.ts';
 export * from './ids.ts';
 export * from './last-words.ts';
+export * from './new-ferret-handoff.ts';
 export * from './pinned-archive.ts';
 export * from './pinned-program.ts';
 export * from './harness-fallback.ts';
@@ -50,6 +52,7 @@ export * from './tree-index.ts';
 export * from './fork.ts';
 export * from './handover.ts';
 export * from './move.ts';
+export * from './move-effort.ts';
 export * from './sessions-root.ts';
 
 /**

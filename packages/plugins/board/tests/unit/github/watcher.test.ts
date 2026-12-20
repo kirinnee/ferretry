@@ -1,7 +1,8 @@
 import { describe, it } from 'bun:test';
-import { type Task, type PrLink, type ReleasedIn, UNFILED_PROJECT_ID } from '../../../contract/index.ts';
+import { type Task, type PrLink, type ReleasedIn, UNFILED_PROJECT_ID, workSpecOf } from '../../../contract/index.ts';
 import should from 'should';
-import { BoardService } from '../../../daemon/lib/board/index.ts';
+import { actorOf, BoardError, BoardService, type PrBatch, requireValidTask } from '../../../daemon/lib/board/index.ts';
+import { WorkService } from '../../../daemon/lib/work/stage-service.ts';
 import {
   GH_MISSING_WARNING,
   type GhOutcome,
@@ -9,6 +10,7 @@ import {
   type GitHubWatcherPorts,
   ghSignedOutWarning,
   MAX_COMPARES_PER_TICK,
+  MAX_PRS_PER_QUERY,
   POLL_IDLE_MS,
   POLL_OPEN_MS,
   UnfiledRefiler,
@@ -27,7 +29,8 @@ import {
   withHistory,
   world,
 } from '../board/support.ts';
-import { answer, prNode, prUrl, REPO, SHA } from './support.ts';
+import { triage } from '../work/fixtures.ts';
+import { answer, HEAD_SHA, prNode, prUrl, REPO, SHA } from './support.ts';
 
 const RELEASE: ReleasedIn = { version: '4.110.0', tag: 'v4.110.0', at: '2026-10-30T09:30:00Z' };
 
@@ -89,12 +92,18 @@ interface Rig {
   readonly nudges: { ferret: string; reason: string; message: string }[];
   readonly clock: { ms: number };
   readonly stored: (id?: string) => Task;
+  /** The board service's own ports (its keyed serial included), for a test that builds a second writer on the same board. */
+  readonly ports: ReturnType<typeof world>;
   /** What the ferrets' transcripts and worker folder (`/w`) were asked: tail reads and `git` spawns. */
   readonly asked: { tails: number; git: number };
 }
 
 interface RigOptions {
   readonly cards: readonly Task[];
+  /** The store the board is read from, built from the cards (a counting one, say). */
+  readonly makeStore?: (cards: readonly Task[]) => MemoryBoardStore;
+  /** The board's serial sections really exclude each other, as the daemon's do (the default runs every section at once). */
+  readonly exclusive?: boolean;
   readonly gh?: FakeGh;
   readonly folders?: Readonly<Record<string, { readonly repo: string | null; readonly branch: string | null }>>;
   readonly cwds?: Readonly<Record<string, string>>;
@@ -109,12 +118,16 @@ interface RigOptions {
   readonly failingNudges?: boolean;
   readonly board?: (service: BoardService) => GitHubWatcherPorts['board'];
   readonly lanes?: FakeLanes;
+  /** The host's turn for the event loop, when it lends one. */
+  readonly yieldToLoop?: () => Promise<void>;
   /** The board each session's folder names, for the Unfiled refile; absent is none. */
   readonly sessionBoards?: Readonly<Record<string, string>>;
+  /** The archived boards (a name for an archived project's board, else `undefined`): the watcher leaves their tasks out of the watch. */
+  readonly archived?: GitHubWatcherPorts['archived'];
 }
 
 const rig = (options: RigOptions): Rig => {
-  const store = new MemoryBoardStore(options.cards);
+  const store = options.makeStore?.(options.cards) ?? new MemoryBoardStore(options.cards);
   const boardLanes =
     options.lanes ??
     new FakeLanes(
@@ -124,12 +137,16 @@ const rig = (options: RigOptions): Rig => {
         [UNFILED_PROJECT_ID, lanes(UNFILED_PROJECT_ID, 'quick')],
       ]),
     );
-  const service = new BoardService(
-    world({
-      store,
-      lanes: boardLanes,
-    }),
-  );
+  const ports = world({ store, lanes: boardLanes });
+  if (options.exclusive === true) {
+    const tails = new Map<string, Promise<unknown>>();
+    ports.serial.run = async (key, work) => {
+      const run = (tails.get(key) ?? Promise.resolve()).catch(() => undefined).then(work);
+      tails.set(key, run);
+      return await run;
+    };
+  }
+  const service = new BoardService(ports);
   const gh = options.gh ?? new FakeGh();
   const warnings: string[] = [];
   const nudges: { ferret: string; reason: string; message: string }[] = [];
@@ -171,7 +188,11 @@ const rig = (options: RigOptions): Rig => {
         nudges.push({ ferret: task.assignee ?? task.owner, reason, message });
       },
     },
-    clock: { now, random: () => 0.5 },
+    clock: {
+      now,
+      random: () => 0.5,
+      ...(options.yieldToLoop === undefined ? {} : { yieldToLoop: options.yieldToLoop }),
+    },
     diagnostics,
     unfiled: new UnfiledRefiler({
       board,
@@ -183,6 +204,7 @@ const rig = (options: RigOptions): Rig => {
       diagnostics,
     }),
     version: options.version ?? '4.114.0',
+    ...(options.archived === undefined ? {} : { archived: options.archived }),
   });
   return {
     watcher,
@@ -192,6 +214,7 @@ const rig = (options: RigOptions): Rig => {
     nudges,
     clock,
     asked,
+    ports,
     stored: (id = 'F1') => store.cards.get(id) as Task,
   };
 };
@@ -334,6 +357,46 @@ describe('GitHubWatcher: polling', () => {
   });
 });
 
+describe('GitHubWatcher: an archived board is not watched (round 11)', () => {
+  it('should leave an archived project out of the poll, so its repository stops being asked about', async () => {
+    // Arrange: one open PR on the archived project's board, another on a board that is not archived
+    const subject = rig({
+      cards: [withLinks([link(940)], { projectId: OTHER_PROJECT }), withLinks([link(941)], { id: 'F2' })],
+      gh: new FakeGh(repoAnswer({ prs: { 941: prNode(941) } })),
+      archived: async projectId => (projectId === OTHER_PROJECT ? 'Old project' : undefined),
+    });
+
+    // Act
+    const report = await subject.watcher.tick();
+
+    // Assert: the repository is asked about the live board's PR only, and the archived task is not written
+    should(report.written).deepEqual(['F2']);
+    const query = subject.gh.calls
+      .filter(args => args[1] === 'graphql')
+      .flat()
+      .join(' ');
+    should(query).containEql('941');
+    should(query).not.containEql('940');
+    should(subject.stored('F1').links.prs[0]?.state).equal('unknown');
+  });
+
+  it('should poll no repository at all when every watched board is archived, and keep watching a board it cannot ask about', async () => {
+    // Arrange
+    const archivedAll = rig({ cards: [withLinks([link(940)])], archived: async () => 'Old project' });
+    const unaskable = rig({
+      cards: [withLinks([link(940)])],
+      gh: new FakeGh(repoAnswer({ prs: { 940: prNode(940) } })),
+      archived: async () => {
+        throw new Error('projects are unreadable');
+      },
+    });
+
+    // Act / Assert
+    should((await archivedAll.watcher.tick()).polled).deepEqual([]);
+    should((await unaskable.watcher.tick()).polled).deepEqual([REPO]);
+  });
+});
+
 describe('GitHubWatcher: auto-link', () => {
   it("should link an open PR from the card's branch, and a merge newer than the card, but not an old or closed one", async () => {
     const subject = rig({
@@ -388,6 +451,41 @@ describe('GitHubWatcher: auto-link', () => {
     });
     await shared.watcher.tick();
     should(shared.gh.calls).be.empty();
+  });
+
+  it("should not link the holder's branch to a card made from an issue, and keep the holder's own card linkable", async () => {
+    const answerWith = repoAnswer({ branches: [[prNode(960, { head: 'feat/w' })]] });
+    const issue = withLinks([], {
+      id: 'F9',
+      assignee: 'worker',
+      ask: { text: 'Look at GitHub issue o/r#40', source: 'https://github.com/o/r/issues/40' },
+    });
+    const subject = rig({
+      cards: [withLinks([], { assignee: 'worker' }), issue],
+      cwds: { worker: '/w' },
+      folders: { '/p': { repo: REPO, branch: 'main' }, '/w': { repo: REPO, branch: 'feat/w' } },
+      gh: new FakeGh(answerWith),
+    });
+    await subject.watcher.tick();
+    // The holder has two cards, yet only the real one counts: its PR is linked, the issue card gets nothing.
+    should(subject.stored().links.prs.map(pr => pr.number)).deepEqual([960]);
+    should(subject.stored('F9').links.prs).be.empty();
+  });
+
+  it('should look at no work for a card made from an issue even when it is its holder’s only card', async () => {
+    const subject = rig({
+      cards: [
+        withLinks([], {
+          assignee: 'worker',
+          ask: { text: 'Look at GitHub issue o/r#40', source: 'https://github.com/o/r/issues/40' },
+        }),
+      ],
+      cwds: { worker: '/w' },
+      folders: { '/p': { repo: REPO, branch: 'main' }, '/w': { repo: REPO, branch: 'feat/w' } },
+    });
+    await subject.watcher.tick();
+    should(subject.gh.calls).be.empty();
+    should(subject.asked).deepEqual({ tails: 0, git: 0 });
   });
 
   it('should look for no branch where the session sits on a shared branch, has no folder, or cannot be read', async () => {
@@ -1052,5 +1150,586 @@ describe('GitHubWatcher: forward only, on an edge (&F6753)', () => {
     });
     await ticks(subject, 3);
     should(subject.stored().laneId).equal('implement');
+  });
+});
+
+describe('GitHubWatcher: a Work task whose build waits on a green merge', () => {
+  const SPEC = workSpecOf({ version: 1, markdown: '## Goal\n\nShip it.\n\n## Built check\n\nmerged green\n' });
+  const mergedLink = (overrides: Partial<PrLink> = {}): PrLink =>
+    link(940, {
+      state: 'merged',
+      checks: 'passing',
+      mergedAt: '2026-10-30T09:00:00Z',
+      mergeSha: SHA,
+      polledAt: NOW,
+      createdAt: '2026-10-30T08:00:00Z',
+      ...overrides,
+    });
+  const work = (prs: readonly PrLink[], overrides: Partial<Task> = {}): Task =>
+    withLinks(prs, {
+      laneId: 'doing',
+      work: { kind: 'make', stage: 'work', triage: triage(), spec: SPEC },
+      ...overrides,
+    });
+  const mergedGreen = repoAnswer({ prs: { 940: prNode(940, { state: 'MERGED', rollup: 'SUCCESS' }) }, releases: [] });
+
+  it('should build the task from a cache that already shows the merge green, though the poll changed nothing', async () => {
+    // Arrange
+    const subject = rig({ cards: [work([mergedLink()])], gh: new FakeGh(mergedGreen) });
+
+    // Act
+    const report = await subject.watcher.tick();
+
+    // Assert
+    should(report.written).deepEqual(['F1']);
+    should(subject.stored().work?.stage).equal('built');
+  });
+
+  it('should keep asking about a merged PR of a task at work even after its release was seen, until the checks decide', async () => {
+    // Arrange: merged with a release, checks still pending in the cache; GitHub now says they passed
+    const pending = mergedLink({ checks: 'pending', releasedIn: RELEASE });
+    const subject = rig({ cards: [work([pending])], gh: new FakeGh(mergedGreen) });
+
+    // Act
+    const report = await subject.watcher.tick();
+
+    // Assert
+    should(subject.gh.polls()).equal(1);
+    should(report.written).deepEqual(['F1']);
+    should(subject.stored().links.prs[0]?.checks).equal('passing');
+    should(subject.stored().work?.stage).equal('built');
+  });
+
+  it('should leave a task alone whose spec asks for more, and one that is not at work, without writing', async () => {
+    // Arrange
+    const more = workSpecOf({ version: 1, markdown: '## Built check\n\nmerged green and the smoke test\n' });
+    const subject = rig({
+      cards: [
+        work([mergedLink()], { work: { kind: 'make', stage: 'work', triage: triage(), spec: more } }),
+        work([mergedLink({ url: prUrl(941), number: 941 })], {
+          id: 'F2',
+          work: { kind: 'make', stage: 'spec', triage: triage(), spec: SPEC },
+        }),
+      ],
+      gh: new FakeGh(mergedGreen),
+    });
+
+    // Act
+    const report = await subject.watcher.tick();
+
+    // Assert
+    should(report.written).not.containEql('F2');
+    should(subject.stored().work?.stage).equal('work');
+    should(subject.stored('F2').work?.stage).equal('spec');
+  });
+
+  it('should ask for a write once for a merged-green task whose spec does not ask for the build, then not again until the task changes', async () => {
+    // Arrange
+    const more = workSpecOf({ version: 1, markdown: '## Built check\n\nmerged green and the smoke test\n' });
+    const asked: string[] = [];
+    const subject = rig({
+      cards: [
+        work([mergedLink({ checksRevision: HEAD_SHA, headRefName: 'feat/pr-940' })], {
+          work: { kind: 'make', stage: 'work', triage: triage(), spec: more },
+        }),
+      ],
+      gh: new FakeGh(mergedGreen),
+      board: service => ({
+        snapshot: async () => await service.snapshot(),
+        act: async (...parameters) => await service.act(...parameters),
+        recordPullRequests: async (id, ...parameters) => {
+          asked.push(id);
+          return await service.recordPullRequests(id, ...parameters);
+        },
+      }),
+    });
+
+    // Act
+    for (let index = 0; index < 3; index++) {
+      subject.clock.ms += POLL_OPEN_MS * 2;
+      await subject.watcher.tick();
+    }
+
+    // Assert: the first tick's write read the spec; the next two skipped it
+    should(asked).deepEqual(['F1']);
+    should(subject.stored().work?.stage).equal('work');
+  });
+});
+
+describe('GitHubWatcher: more PRs than one query asks about (G9)', () => {
+  const merged = (number: number): PrLink =>
+    link(number, {
+      state: 'merged',
+      checks: 'passing',
+      mergedAt: '2026-10-30T09:00:00Z',
+      mergeSha: SHA,
+      releasedIn: RELEASE,
+      polledAt: NOW,
+      createdAt: '2026-10-30T08:00:00Z',
+    });
+  const asked = (args: readonly string[]): number[] =>
+    [...(field(args, 'query') ?? '').matchAll(/: pullRequest\(number: (\d+)\)/gu)].map(each => Number(each[1]));
+
+  it('should reach an open PR behind fifty released PRs of Work tasks at work within a few polls, and every one of them', async () => {
+    // Arrange: 50 merged and released PRs of make tasks at work (each polled until the task leaves work), then one open PR
+    const cards = [
+      ...Array.from({ length: MAX_PRS_PER_QUERY }, (_, index) =>
+        withLinks([merged(index + 1)], {
+          id: `F${String(index + 100)}`,
+          laneId: 'doing',
+          work: { kind: 'make', stage: 'work', triage: triage() },
+        }),
+      ),
+      withLinks([link(MAX_PRS_PER_QUERY + 1, { state: 'open', polledAt: NOW })], { id: 'F1' }),
+    ];
+    const seen: number[][] = [];
+    const subject = rig({
+      cards,
+      gh: new FakeGh((repo, args) => {
+        seen.push(asked(args));
+        return repoAnswer({ prs: {}, releases: [] })(repo);
+      }),
+    });
+
+    // Act
+    for (let tick = 0; tick < 3; tick++) {
+      subject.clock.ms += POLL_IDLE_MS * 2;
+      await subject.watcher.tick();
+    }
+
+    // Assert: each query is bounded, PR 51 was asked in the first three, and so was every other one
+    should(seen.every(numbers => numbers.length <= MAX_PRS_PER_QUERY)).equal(true);
+    should(seen.flat()).containEql(MAX_PRS_PER_QUERY + 1);
+    should(new Set(seen.flat()).size).equal(MAX_PRS_PER_QUERY + 1);
+  });
+
+  it('should ask a find-out task’s merged and released PR no more: only a make task at work waits on its checks', async () => {
+    // Arrange
+    const subject = rig({
+      cards: [withLinks([merged(7)], { laneId: 'doing', work: { kind: 'find-out', stage: 'work', triage: triage() } })],
+      gh: new FakeGh(repoAnswer({ prs: {}, releases: [] })),
+    });
+
+    // Act
+    const report = await subject.watcher.tick();
+
+    // Assert
+    should(report.polled).be.empty();
+  });
+});
+
+/** What a test may watch or change in the watcher's batch: each cache or build write, and the settle (given the real one). */
+interface BatchHooks {
+  readonly record?: (id: string, cacheOnly: boolean) => void | Promise<void>;
+  /** Called once a write has landed, still inside the batch. */
+  readonly recorded?: (id: string, cacheOnly: boolean) => void;
+  readonly settle?: (real: () => Promise<void>) => Promise<void>;
+}
+
+/** The board the watcher sees, with its batch on the real service's critical section; `hooks` look at every write and settle. */
+const batching = (service: BoardService, hooks: BatchHooks = {}) => ({
+  snapshot: async () => await service.snapshot(),
+  act: async (...parameters: Parameters<BoardService['act']>) => await service.act(...parameters),
+  recordPullRequests: async (...parameters: Parameters<BoardService['recordPullRequests']>) =>
+    await service.recordPullRequests(...parameters),
+  batch: async <T>(work: (batch: PrBatch) => Promise<T>): Promise<T> =>
+    await service.githubBatch(
+      async batch =>
+        await work({
+          recordPullRequests: async (id, update, seen, cacheOnly) => {
+            await hooks.record?.(id, cacheOnly);
+            const outcome = await batch.recordPullRequests(id, update, seen, cacheOnly);
+            hooks.recorded?.(id, cacheOnly);
+            return outcome;
+          },
+          settle: async () => await (hooks.settle ?? (async real => await real()))(batch.settle),
+        }),
+    ),
+});
+
+describe('GitHubWatcher: the clash queue is settled once a tick, not once a task', () => {
+  const numbers = [940, 941, 942, 943];
+  const cards = (): Task[] => numbers.map(number => withLinks([link(number)], { id: `F${number}` }));
+  const answers = repoAnswer({ prs: Object.fromEntries(numbers.map(number => [number, prNode(number)])) });
+  const offering = (
+    calls: { settles: number; deferred: boolean[] },
+    failure?: Error,
+    failFirst = Number.POSITIVE_INFINITY,
+  ) => ({
+    board: (service: BoardService) =>
+      batching(service, {
+        record: (_id, cacheOnly) => void calls.deferred.push(cacheOnly),
+        settle: async real => {
+          calls.settles += 1;
+          if (failure !== undefined && calls.settles <= failFirst) throw failure;
+          await real();
+        },
+      }),
+  });
+
+  it('should write every changed task without settling and settle ONCE after the last write', async () => {
+    const calls = { settles: 0, deferred: [] as boolean[] };
+    const subject = rig({ cards: cards(), gh: new FakeGh(answers), ...offering(calls) });
+    const report = await subject.watcher.tick();
+    should(report.written).have.length(numbers.length);
+    should(calls.deferred).deepEqual(numbers.map(() => true));
+    should(calls.settles).equal(1);
+  });
+
+  it('should hand the event loop a turn every few changed tasks while it decides, and run without a host that lends one', async () => {
+    const many = Array.from({ length: MAX_PRS_PER_QUERY }, (_, at) => 1000 + at);
+    const everything = repoAnswer({ prs: Object.fromEntries(many.map(number => [number, prNode(number)])) });
+    const tasks = (): Task[] => many.map(number => withLinks([link(number)], { id: `F${number}` }));
+    let turns = 0;
+    const lent = rig({
+      cards: tasks(),
+      gh: new FakeGh(everything),
+      yieldToLoop: async () => {
+        turns += 1;
+      },
+    });
+    should((await lent.watcher.tick()).written).have.length(many.length);
+    should(turns).equal(1);
+    const bare = rig({ cards: tasks(), gh: new FakeGh(everything) });
+    should((await bare.watcher.tick()).written).have.length(many.length);
+  });
+
+  it('should not settle a tick that wrote nothing', async () => {
+    const calls = { settles: 0, deferred: [] as boolean[] };
+    const subject = rig({ cards: [], ...offering(calls) });
+    should((await subject.watcher.tick()).written).be.empty();
+    should(calls.settles).equal(0);
+  });
+
+  it('should report a settle that failed once, and still report the writes it made', async () => {
+    const calls = { settles: 0, deferred: [] as boolean[] };
+    const subject = rig({ cards: cards(), gh: new FakeGh(answers), ...offering(calls, new Error('queue locked')) });
+    should((await subject.watcher.tick()).written).have.length(numbers.length);
+    should(subject.warnings).deepEqual(['GitHub watcher: could not settle the clash queue: queue locked']);
+  });
+
+  it('should leave each write to settle itself when the board offers no batch', async () => {
+    const written: string[] = [];
+    const subject = rig({
+      cards: cards(),
+      gh: new FakeGh(answers),
+      board: service => ({
+        snapshot: async () => await service.snapshot(),
+        act: async (...parameters) => await service.act(...parameters),
+        recordPullRequests: async (...parameters) => {
+          written.push(parameters[0]);
+          return await service.recordPullRequests(...parameters);
+        },
+      }),
+    });
+    should((await subject.watcher.tick()).written).have.length(numbers.length);
+    should(written).deepEqual(numbers.map(number => `F${String(number)}`));
+  });
+
+  it('should retry a settle that failed on the next tick, though that tick writes nothing', async () => {
+    const calls = { settles: 0, deferred: [] as boolean[] };
+    const subject = rig({ cards: cards(), gh: new FakeGh(answers), ...offering(calls, new Error('busy'), 1) });
+    should((await subject.watcher.tick()).written).have.length(numbers.length);
+    should(calls.settles).equal(1);
+    should(subject.warnings).have.length(1);
+    subject.clock.ms += POLL_OPEN_MS * 2;
+    should((await subject.watcher.tick()).written).be.empty();
+    should(calls.settles).equal(2);
+    subject.clock.ms += POLL_OPEN_MS * 2;
+    await subject.watcher.tick();
+    should(calls.settles).equal(2);
+    should(subject.warnings).have.length(1);
+  });
+});
+
+describe('GitHubWatcher: a build waits for the settled clash queue', () => {
+  const x = (overrides: Partial<Task>): Task =>
+    withLinks([link(940)], {
+      laneId: 'doing',
+      files: ['x.ts'],
+      work: {
+        kind: 'make',
+        stage: 'work',
+        triage: triage(),
+        spec: workSpecOf({ version: 1, markdown: '## Built check\n\nmerged green\n' }),
+      },
+      ...overrides,
+    });
+  const settling = (service: BoardService) => batching(service);
+
+  /** GPT r3 probe: F1 (earlier) holds #940 and #941, F2 holds #940 only; GitHub merges #940 green, #941 stays open: F2 must wait on F1. */
+  const pair = (second: Partial<Task> = {}): Task[] => [
+    x({
+      id: 'F1',
+      createdAt: '2026-10-30T07:00:00Z',
+      links: { prs: [link(940), link(941)], branch: null, commits: [], docs: [] },
+    }),
+    x({ id: 'F2', createdAt: '2026-10-30T07:30:00Z', ...second }),
+  ];
+  const half = repoAnswer({
+    prs: { 940: prNode(940, { state: 'MERGED', rollup: 'SUCCESS' }), 941: prNode(941) },
+    releases: [],
+  });
+  const waitsOnF1 = (subject: Rig): void => {
+    should(subject.stored('F2').work?.stage).equal('work');
+    should(subject.stored('F2').dependsOn.map(dependency => dependency.task.id)).deepEqual(['F1']);
+    should(subject.stored('F1').work?.stage).equal('work');
+  };
+
+  it('should keep a later task that claims the same file at work, waiting on the earlier one, when both merge in one tick', async () => {
+    const subject = rig({ cards: pair(), gh: new FakeGh(half), board: settling });
+    await subject.watcher.tick();
+    waitsOnF1(subject);
+  });
+
+  it('should run no build check in a tick whose settle failed, and keep the wait once a later tick settles', async () => {
+    let failures = 1;
+    const subject = rig({
+      cards: pair(),
+      gh: new FakeGh(half),
+      board: service =>
+        batching(service, {
+          settle: async real => {
+            if (failures-- > 0) throw new Error('temporary error');
+            await real();
+          },
+        }),
+    });
+    await subject.watcher.tick();
+    should(subject.stored('F2').work?.stage).equal('work');
+    should(subject.warnings).have.length(1);
+    subject.clock.ms += POLL_OPEN_MS * 2;
+    await subject.watcher.tick();
+    waitsOnF1(subject);
+  });
+
+  it('should judge a build on the live row: a task moved to work after the snapshot still waits', async () => {
+    const early = x({
+      id: 'F1',
+      createdAt: '2026-10-30T07:00:00Z',
+      links: { prs: [link(940), link(941)], branch: null, commits: [], docs: [] },
+    });
+    const late = x({
+      id: 'F2',
+      createdAt: '2026-10-30T07:30:00Z',
+      work: {
+        kind: 'make',
+        stage: 'spec',
+        triage: triage(),
+        spec: workSpecOf({ version: 1, markdown: '## Built check\n\nmerged green\n' }),
+      },
+    });
+    const subject = rig({
+      cards: [early, late],
+      gh: new FakeGh(half),
+      board: service =>
+        batching(service, {
+          record: id => {
+            // a concurrent write moves F2 to work after the tick read the board, before F1's cache write
+            if (id === 'F1') subject.store.cards.set('F2', x({ id: 'F2', createdAt: late.createdAt }));
+          },
+        }),
+    });
+    await subject.watcher.tick();
+    waitsOnF1(subject);
+  });
+
+  it('should write every changed task cache-only first, settle, then ask the one that may build', async () => {
+    const order: string[] = [];
+    const subject = rig({
+      cards: [x({ id: 'F1' }), withLinks([link(941)], { id: 'F2' })],
+      gh: new FakeGh(
+        repoAnswer({
+          prs: { 940: prNode(940, { state: 'MERGED', rollup: 'SUCCESS' }), 941: prNode(941) },
+          releases: [],
+        }),
+      ),
+      board: service =>
+        batching(service, {
+          record: (id, cacheOnly) => void order.push(`write ${id}${cacheOnly ? ' (cache-only)' : ''}`),
+          settle: async real => {
+            order.push('settle');
+            await real();
+          },
+        }),
+    });
+    await subject.watcher.tick();
+    should(order).deepEqual(['write F1 (cache-only)', 'write F2 (cache-only)', 'settle', 'write F1', 'settle']);
+    should(subject.stored('F1').work?.stage).equal('built');
+  });
+});
+
+describe('GitHubWatcher: no other write is admitted between its cache writes and its settle', () => {
+  const OWNER = { kind: 'owner' } as const;
+  const x = (overrides: Partial<Task>): Task =>
+    withLinks([link(940)], {
+      laneId: 'doing',
+      files: ['x.ts'],
+      work: {
+        kind: 'make',
+        stage: 'work',
+        triage: triage(),
+        spec: workSpecOf({ version: 1, markdown: '## Built check\n\nmerged green\n' }),
+      },
+      ...overrides,
+    });
+  /** F1 (earlier) holds #940 and #941, F2 holds #940: GitHub merges #940 green and leaves #941 open, so F2 must wait on F1. */
+  const pair = (): Task[] => [
+    x({
+      id: 'F1',
+      createdAt: '2026-10-30T07:00:00Z',
+      links: { prs: [link(940), link(941)], branch: null, commits: [], docs: [] },
+    }),
+    x({ id: 'F2', createdAt: '2026-10-30T07:30:00Z' }),
+  ];
+  const half = repoAnswer({
+    prs: { 940: prNode(940, { state: 'MERGED', rollup: 'SUCCESS' }), 941: prNode(941) },
+    releases: [],
+  });
+  const waitsOnF1 = (subject: Rig): void => {
+    should(subject.stored('F2').work?.stage).equal('work');
+    should(subject.stored('F2').dependsOn.map(dependency => dependency.task.id)).deepEqual(['F1']);
+  };
+  /** The Work service on the same board and the same sections as the rig's board service. */
+  const workOn = (subject: Rig, service: BoardService) =>
+    new WorkService(
+      {
+        store: subject.store,
+        lanes: subject.ports.lanes,
+        clock: subject.ports.clock,
+        names: subject.ports.names,
+        machineId: subject.ports.machineId,
+        serial: subject.ports.serial,
+        valid: requireValidTask,
+        actorOf: caller => actorOf(caller, subject.ports.names),
+      },
+      service,
+    );
+  const refusalOf = async (move: Promise<unknown>): Promise<string> => {
+    try {
+      await move;
+    } catch (error) {
+      return error instanceof BoardError ? error.code : String(error);
+    }
+    return 'accepted';
+  };
+
+  it('should refuse a Work move to built, made right after the first cache write, while the queue still owes the wait', async () => {
+    let moving: Promise<string> | undefined;
+    let service: BoardService | undefined;
+    const work = (): WorkService => workOn(subject, service as BoardService);
+    const subject: Rig = rig({
+      cards: pair(),
+      gh: new FakeGh(half),
+      exclusive: true,
+      board: held => {
+        service = held;
+        return batching(held, {
+          recorded: id => {
+            // the owner's ordinary move arrives the moment F1's PR write has returned, before F2 is looked at
+            if (id === 'F1' && moving === undefined)
+              moving = refusalOf(work().move('F2', { stage: 'built', reason: 'Manual check passed' }, OWNER));
+          },
+        });
+      },
+    });
+    await subject.watcher.tick();
+    should(await moving).equal('blocked-by');
+    waitsOnF1(subject);
+  });
+
+  it('should settle first, and refuse, a Work move that arrives while a failed settle is still owed', async () => {
+    let failures = 1;
+    let service: BoardService | undefined;
+    const work = (): WorkService => workOn(subject, service as BoardService);
+    const subject: Rig = rig({
+      cards: pair(),
+      gh: new FakeGh(half),
+      exclusive: true,
+      board: held => {
+        service = held;
+        return batching(held, {
+          settle: async real => {
+            if (failures-- > 0) throw new Error('temporary error');
+            await real();
+          },
+        });
+      },
+    });
+    await subject.watcher.tick();
+    should(subject.warnings).have.length(1);
+    should(subject.stored('F2').dependsOn).be.empty();
+    should(await refusalOf(work().move('F2', { stage: 'built', reason: 'Manual check passed' }, OWNER))).equal(
+      'blocked-by',
+    );
+    waitsOnF1(subject);
+  });
+
+  it('should admit a Work move that nothing holds back, inside the same section', async () => {
+    let service: BoardService | undefined;
+    const work = (): WorkService => workOn(subject, service as BoardService);
+    const subject: Rig = rig({
+      cards: [x({ id: 'F1', files: [] })],
+      exclusive: true,
+      board: held => {
+        service = held;
+        return batching(held);
+      },
+    });
+    should(await refusalOf(work().move('F1', { stage: 'built', reason: 'Manual check passed' }, OWNER))).equal(
+      'accepted',
+    );
+    should(subject.stored('F1').work?.stage).equal('built');
+  });
+});
+
+describe('GitHubWatcher: a tick that changes nothing the clash queue judges reads the open board no more', () => {
+  class CountingStore extends MemoryBoardStore {
+    reads = 0;
+    override async read(...parameters: Parameters<MemoryBoardStore['read']>): ReturnType<MemoryBoardStore['read']> {
+      this.reads += 1;
+      return await super.read(...parameters);
+    }
+  }
+  const make = (overrides: Partial<Task>): Task =>
+    withLinks([link(940)], {
+      laneId: 'doing',
+      work: {
+        kind: 'make',
+        stage: 'work',
+        triage: triage(),
+        spec: workSpecOf({ version: 1, markdown: '## Built check\n\nmerged green\n' }),
+      },
+      ...overrides,
+    });
+  const merged = repoAnswer({ prs: { 940: prNode(940, { state: 'MERGED', rollup: 'SUCCESS' }) }, releases: [] });
+  const idleTickReads = async (cards: Task[]): Promise<number> => {
+    const stores: CountingStore[] = [];
+    const subject = rig({
+      cards,
+      gh: new FakeGh(merged),
+      makeStore: held => {
+        const store = new CountingStore(held);
+        stores.push(store);
+        return store;
+      },
+      board: service => batching(service),
+    });
+    await subject.watcher.tick();
+    subject.clock.ms += 1;
+    const before = (stores[0] as CountingStore).reads;
+    await subject.watcher.tick();
+    return (stores[0] as CountingStore).reads - before;
+  };
+
+  it('should read no more for a make task that merged green and waits on a dependency than for a board with none', async () => {
+    const helper = make({ id: 'F1', links: { prs: [link(941)], branch: null, commits: [], docs: [] } });
+    const waiting = make({
+      id: 'F2',
+      dependsOn: [{ task: { id: 'F1' }, kind: 'blocked-by', until: 'done-after' }] as never,
+    });
+    const alone = await idleTickReads([helper]);
+    const withWaiting = await idleTickReads([helper, waiting]);
+    should(withWaiting).equal(alone);
   });
 });

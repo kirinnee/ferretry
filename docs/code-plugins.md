@@ -106,6 +106,8 @@ an added plugin cannot take a built-in id.
 `whatChanged`, `osLimits` (default false), `loadsCodeAtRunTime` (default false) and `programs` (programs it may start; naming any is a red flag and lets the build keep `Bun.spawn` and `child_process`). `plugin.yaml` is **generated** from the manifest after every
 approval (a listing for the registry, written next to the folder, left out of the hash); it is never hand-written.
 
+Two more optional fields belong to **built-in** plugins only, because only they can be in simple mode's fixed chat set ([simple-mode.md](simple-mode.md)): `chatSet: true` keeps the plugin on when simple mode turns every other plugin off, and `simpleModeUi: 'hidden'` (with `chatSet`) leaves its **UI** out of the app on a machine in simple mode: every screen, panel, settings tab and renderer its manifest's `ui` section declares, while its daemon half, its routes and the shell parts its app half gives the app (the carriers, the pairing walk) are untouched. The daemon says it booted in simple mode on `GET /v1/plugins` (`simpleMode: true`), and the app's one listing of what a person is offered (`ShellRuntime.listedSurfaces`) does the leaving out. An added plugin's manifest is read for its known fields only, so neither means anything there: an added plugin is never in the chat set.
+
 ## The folder
 
 ```text
@@ -143,7 +145,7 @@ while a bundle is made. The barriers are that every build runs in a sealed child
 [The built files](#the-principle-everything-here-holds-to)), not that the review notices the spelling.
 
 The manifest is refused when: its id is not the folder's name or is kebab-case-invalid; the id belongs to a built-in plugin or
-to a core or security-path plugin (kernel, gate, vault, ferrets, mailbox, asks, access, connections, catalogs); it claims
+to a core or security-path plugin (kernel, gate, vault, ferrets, mailbox, asks, access, connections, registry); it claims
 `core`, or a kind only core and security-path plugins have (`carrier`, `session-mode`, `credential-provider`, `login`); a route
 is outside `/v1/<id>/`, public, unlock-exempt or declared twice; it declares sockets or member routes, or `needs`, `uses`,
 `provides` or `hooks` (they wire a plugin into the daemon's own process); `title`, `author` or `describe` is missing; or, on
@@ -209,9 +211,15 @@ nothing has proven itself yet, the approved version is simply tried, and a failu
 
 ## Own process
 
-A daemon half runs as **its own Bun process** (`kernel.spawn.start`, never a worker thread), started on the **built daemon file**
-(`<hash>.daemon.js`, checked against the hash the approval recorded) through a small host program Plugin Host writes into its own
-state folder at start, with the approved copy as its working directory. It leads its own process
+A daemon half runs as **its own Bun process** (`kernel.spawn.start`, never a worker thread). The host rereads approval and checks
+the **built daemon file** (`<hash>.daemon.js`) against its recorded hash before releasing a private byte snapshot. Bun runs the
+daemon's embedded host program directly with `--eval`, never a runner read from disk, in an empty daemon-owned working folder.
+Explicit `--config=/dev/null`, `--tsconfig-override=/dev/null` and `--no-env-file` disable implicit bunfig, preload, tsconfig and
+dotenv loading from that folder and its ancestors. The entry imports through a data URL containing only the checked snapshot;
+it has no filesystem identity and cannot fall back to an entry on disk. Static dependencies are bundled. Files the plugin
+loads itself at run time are **outside this snapshot guarantee**; relative module paths no longer name the approved copy.
+Everything still runs as the **same operating-system user**: daemon-owned folders and read-only modes are not a boundary
+against another program with that user's rights (see [Declared gaps](#declared-gaps)). It leads its own process
 group, sees only the sealed environment (`PATH`, `HOME`, …: no credential the daemon holds), and speaks **JSON lines over
 stdio** behind a `PluginChannel` port, so it can move to the process bus (`docs/process-bus.md`) later. Its default export is
 `{ routes: { 'GET /v1/<id>/x': handler } }`; a handler gets `{ method, path, query, params, headers, body, json() }` and
@@ -220,6 +228,8 @@ answers `{ status?, headers?, json? | text? }`. Its console is its log (`fy plug
 - **Live reload.** An approved new version starts **beside** the old one; only when it says `ready` (within 10 s) is it switched in and
   the old one stopped (3 s to end, then killed). A version that fails to start leaves the old one running, with the error on the
   row and no crash counted (see [Approved is not running](#approved-is-not-running)).
+  If the proven child dies while a replacement waits and that replacement fails, the retained proven launch specification
+  is retried through the same durable approval and byte-snapshot gate, including publication of its routes and client bytes.
 - **Crashes.** A process that ends by itself restarts after a second. The third end in ten minutes **parks** the plugin with a
   sentence and a `plugin.parked` audit entry; it stays parked until the owner approves a newer version or removes it.
 - **At boot** every copy that will start (the proven one, then the approved one) is read back and must still hash to its name, hold
@@ -253,8 +263,8 @@ that refusal rather than a 404; and a built-in path of the shape `/v1/<id>/<rest
 inventory). It is `{ daemonId, signedAt, entries, publicKey, signature }`: the entries are
 `{ id, version, origin: 'in-tree'|'added', core, chatSet, state: 'running'|'pending-approval'|'parked'|'stopped', reason?, client?: { hash, url } }`,
 `signature` is Ed25519 (base64url) over `ferretry-plugin-list-v1 ‖ 0x00 ‖ SHA-256(canonical)` where `canonical` is the RFC 8785
-form of `{ daemonId, signedAt, entries }`, and `publicKey` is the identity's SPKI (base64url). It reuses the catalog signer
-(`kernel.signer.signCatalog`, kind `plugin-list`); the kernel lets only Plugin Host ask for that kind, and Plugin Host for
+form of `{ daemonId, signedAt, entries }`, and `publicKey` is the identity's SPKI (base64url). It reuses the registry signer
+(`kernel.signer.signRegistry`, kind `plugin-list`); the kernel lets only Plugin Host ask for that kind, and Plugin Host for
 nothing else. `chatSet` is always false until the wave that owns it. Each entry's `version` and `client` are the **running**
 version's (see [Approved is not running](#approved-is-not-running)).
 
@@ -271,13 +281,40 @@ security-path plugin. A built-in plugin's entry carries the hash of its client h
 generator, `scripts/gen/lib/client-hashes.ts`, writes it), so an app that holds that hash uses it at once.
 `PluginListChanged` (`plugin-host.list-changed`) is published whenever the list changes.
 
+**The client-capability descriptor.** A built-in entry may also carry `bridges: { consumes, routes, sockets, events }`: what the
+**running** version of that package declares in its own manifest, and the ids of the packages whose contracts it consumes. An app
+built before that version has no manifest for it; because `bridges` is inside the signed document, the app can open exactly those
+declared bridges to the fetched half. A half's authority is its own package's keys plus those of every id in `consumes`, each read
+from that id's entry; an id with no `bridges` means none at all. It grants nothing on the daemon, which still checks the device's
+grants on every call. An added plugin never carries it: its calls stay under its own `/v1/<id>/` prefix.
+
 ## Security log
 
 `plugin.approved`, `plugin.rejected`, `plugin.removed` (each route's own record) and `plugin.parked` (written by Plugin Host)
 are in [audit.md](audit.md): plugin ids only, never source.
 
+## Hooks: where they are shown today
+
+A plugin may register menu rows and text changes for any target the contract names. The app draws them only where a call site exists;
+a registration for any other target is accepted and shown nowhere, and Settings › Plugins says so on that plugin's row ("not shown
+anywhere yet"). `packages/app/src/hooks/wired.ts` is the one list.
+
+| Hook            | Target                                                 | Shown today | Where                                                                              |
+| --------------- | ------------------------------------------------------ | ----------- | ---------------------------------------------------------------------------------- |
+| menu row        | `ferret`                                               | yes         | the ferret's Actions menu and its row menu, under the app's "From plugins" heading |
+| menu row        | `task`, `ask`, `page`, `terminal`, `project`, `daemon` | no          | no menu of that kind exists yet                                                    |
+| text change     | `ferret-message`                                       | yes         | the prose of a finished assistant message that has been on screen                  |
+| text change     | `agenda-text`                                          | yes         | a notice's description (open or closed), no other kind of ask                      |
+| text change     | `terminal-output`                                      | no          | needs its own design (the terminal draws coloured runs)                            |
+| overlay, layout | home machine only                                      | yes         | see the home machine contract                                                      |
+
+A plugin's text change never changes what is stored or copied (a copy of the drawing puts the original on the clipboard), is never
+applied to approval text, never reaches code, a link's address or a part (`fy-render` included), and is never run on a message still
+arriving or on a row nobody has scrolled to. A message or notice a plugin changed carries ONE line under its prose, drawn by the app ("Changed by notes", "Changed by notes and emoji", "Changed by notes and 2 more"), never inside a sentence; it is named only for a plugin that really changed a run, is not part of copied text, and takes no room while nothing changed.
+
 ## Declared gaps
 
+- **A same-user program can change scope limits through systemd at any time.** The cap protects against a runaway plugin, not an attacker already running as the same user; that needs a root-owned scope, which Ferretry does not install.
 - **No jail.** An approved daemon half runs with the owner's rights: it can read any file the owner can, **the secret store's
   files included**. Approving means trusting the code; the ask says so. A client half sees what the app shows it.
 - **`osLimits` is recorded and enforced nowhere** in this build (a request for cgroups or namespaces is shown on the ask).

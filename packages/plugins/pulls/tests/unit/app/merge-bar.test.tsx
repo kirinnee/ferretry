@@ -5,6 +5,7 @@ import { MergeBar } from '../../../app/features/merge/merge-bar.tsx';
 import {
   canOfferMerge,
   modeOf,
+  orderOf,
   queueSpotWords,
   rememberedMethod,
   rememberMethod,
@@ -419,5 +420,104 @@ describe('the method remembered per repository', () => {
     expect(rememberedMethod('octo/demo', blocked)).toBe('squash');
     expect(() => rememberMethod('octo/demo', 'merge', blocked)).not.toThrow();
     expect(rememberedMethod('octo/demo', undefined)).toBe('squash');
+  });
+});
+
+const ORDER = {
+  waitsOn: ['octo/argon#12'],
+  words: "Not yet: this pull request ships after octo/argon#12 (the project's repo order). Merge that one first.",
+};
+const HELD_STATE = { ...PLAIN_STATE, order: ORDER };
+const orderNote = (mounted: Mounted) => mounted.container.querySelector('[data-merge-order]');
+const cancelButton = (mounted: Mounted) => mounted.container.querySelector<HTMLButtonElement>('[data-merge-cancel]');
+
+describe('the project’s repo order (#3576)', () => {
+  it('says which earlier pull request it waits for, and the button no longer says plain Merge', async () => {
+    const { client, calls } = scripted(() => ({ kind: 'merged', replayed: false }), 'octo-fake', HELD_STATE);
+    const mounted = await open(client);
+    await ready(mounted);
+    expect(orderNote(mounted)?.textContent).toContain('octo/argon#12');
+    expect(button(mounted).textContent).toContain('Merge anyway as @octo-fake…');
+    expect(button(mounted).getAttribute('data-variant')).toBeNull();
+    expect(calls).toHaveLength(0);
+    await mounted.unmount();
+  });
+
+  it('the first tap only asks; "Not now" puts it back; the second tap merges anyway and says so', async () => {
+    const { client, calls } = scripted(() => ({ kind: 'merged', replayed: false }), 'octo-fake', HELD_STATE);
+    const mounted = await open(client);
+    await ready(mounted);
+    await tap(mounted);
+    expect(calls).toHaveLength(0);
+    expect(orderNote(mounted)?.getAttribute('data-merge-order-asking')).toBe('');
+    expect(orderNote(mounted)?.textContent).toContain('Merge it anyway?');
+    expect(button(mounted).textContent).toContain('Merge anyway as @octo-fake');
+    expect(button(mounted).textContent).not.toContain('…');
+    await interact(() => cancelButton(mounted)?.click());
+    expect(calls).toHaveLength(0);
+    expect(cancelButton(mounted)).toBeNull();
+    expect(orderNote(mounted)?.getAttribute('data-merge-order-asking')).toBeNull();
+    await tap(mounted);
+    await tap(mounted);
+    await settleUntil(() => phase(mounted) === 'merged', 'merged', interact);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.body).toEqual({
+      method: 'squash',
+      sha: HEAD,
+      account: { id: 'github-4242', login: 'octo-fake' },
+      anyway: true,
+    });
+    await mounted.unmount();
+  });
+
+  it('on a branch with a merge queue the same two steps join the queue anyway', async () => {
+    const state = { ...HELD_STATE, queue: { enabled: true } };
+    const { client, calls } = scripted(() => ({ kind: 'queued', position: 1, replayed: false }), 'octo-fake', state);
+    const mounted = await open(client);
+    await ready(mounted);
+    expect(button(mounted).textContent).toContain('Join the queue anyway as @octo-fake…');
+    await tap(mounted);
+    await tap(mounted);
+    await settleUntil(() => phase(mounted) === 'queued', 'queued', interact);
+    expect(calls[0]?.route).toBe('POST /v1/pulls/:project/:repo/:number/enqueue');
+    expect(calls[0]?.body).toEqual({ sha: HEAD, account: { id: 'github-4242', login: 'octo-fake' }, anyway: true });
+    await mounted.unmount();
+  });
+
+  it('a pull request nothing holds back sends no override, and shows no wait', async () => {
+    const { client, calls } = scripted(() => ({ kind: 'merged', replayed: false }));
+    const mounted = await open(client);
+    await ready(mounted);
+    expect(orderNote(mounted)).toBeNull();
+    await tap(mounted);
+    await settleUntil(() => phase(mounted) === 'merged', 'merged', interact);
+    expect(calls[0]?.body).not.toHaveProperty('anyway');
+    await mounted.unmount();
+  });
+
+  it('the daemon’s own refusal of a held merge is shown, and the person can still choose to go on', async () => {
+    const { client } = scripted(
+      () => {
+        throw refusal('pulls_merge_repo_order', ORDER.words);
+      },
+      'octo-fake',
+      HELD_STATE,
+    );
+    const mounted = await open(client);
+    await ready(mounted);
+    await tap(mounted);
+    await tap(mounted);
+    await settleUntil(() => phase(mounted) === 'failed', 'failed', interact);
+    expect(mounted.container.querySelector('[data-merge-result="failed"]')?.textContent).toContain('octo/argon#12');
+    await mounted.unmount();
+  });
+});
+
+describe('what holds a merge back, as data', () => {
+  it('reads the order from a state, and nothing from an unread one', () => {
+    expect(orderOf(HELD_STATE as never)).toEqual(ORDER);
+    expect(orderOf(PLAIN_STATE as never)).toBeUndefined();
+    expect(orderOf(null)).toBeUndefined();
+    expect(orderOf(undefined)).toBeUndefined();
   });
 });

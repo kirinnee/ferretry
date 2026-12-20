@@ -22,11 +22,13 @@ import type { RouteDecl } from '@ferretry/kernel/manifest';
 import { DaemonReachCache } from './every-daemon.ts';
 import { GrantsCache } from './grants-cache.ts';
 import type { HeldStores } from '../storage/held-store.ts';
+import { type DeviceSync, deviceSyncOver, type SyncPorts } from './device-sync.ts';
 import { ShapeMemory } from './shape-memory.ts';
 import type { PluginReach } from './plugin-identity.tsx';
 import type { Authority, Axis, CapabilityName, ViewPlace } from './view-place.tsx';
 import { type BuiltHalf, HalfCache } from '../surfaces/halves.ts';
 import { indexSurfaces, type SurfaceEntry } from '../surfaces/registry.ts';
+import { hidesUi, withoutUi } from '../surfaces/simple-mode-ui.ts';
 import { DaemonLayouts } from '../layout/daemon-layout.ts';
 import { noteClientDaemon } from '../connect/daemon-of.ts';
 import type { PasskeyNeed, PasskeyProvision } from '../passkey/passkey.ts';
@@ -63,11 +65,15 @@ import type { View } from '../surfaces/halves.ts';
 import { bundledHashes, isSecurityPath, PluginListChanged, takenNames } from '../loading/claims.ts';
 import { IndexedDbHalfStore } from '../loading/half-store.ts';
 import { LoadingHub } from '../loading/hub.ts';
+import { HookBus } from '../hooks/bus.ts';
+import { HomeMachine } from '../hooks/home-machine.ts';
+import { compiledAccess } from '../loading/compiled-access.ts';
 import { verifyPluginList } from '../loading/plugin-list.ts';
 import type { HalfBytesCache } from '../loading/resolver.ts';
 import { WebCryptoRelayCrypto } from '../session/webcrypto.ts';
 import { toHex } from '../loading/hex.ts';
 import type { RelayCrypto } from '../session/wire/crypto.ts';
+import type { KeyValueStore } from '../storage/records.ts';
 
 /**
  * THE SHELL'S RUNTIME: one generated client per paired daemon, started on first use; the halves built against it;
@@ -97,6 +103,8 @@ export interface ShellRuntimeOptions {
   readonly appBuild?: number;
   readonly surfaces: readonly SurfaceEntry[];
   readonly daemons: DaemonList;
+  /** Where this device keeps its home-machine choice; absent, it is kept in memory only. */
+  readonly homeStorage?: KeyValueStore | null;
   readonly connect: TransportFactory;
   /**
    * Access's passkey provision, read per connection (`passkey/passkey.ts`): its handler is what every daemon call
@@ -143,6 +151,8 @@ export interface ShellRuntimeOptions {
    * changes. Absent (no IndexedDB), every held read lives in memory for the page alone.
    */
   readonly held?: HeldStores | null;
+  /** What Device Sync runs on (`shell/device-sync.ts`). Absent, no machine has one and every screen asks the way it always did. */
+  readonly sync?: SyncPorts | null;
   /**
    * Where a client half fetched from a daemon is kept, and the crypto its signed plugin list is verified with
    * (`loading/`). Absent, this browser's IndexedDB keeps them (nothing is kept where it is refused) and the platform's
@@ -191,6 +201,8 @@ export class ShellRuntime {
   readonly #grants: GrantsCache;
   readonly #shape: ShapeMemory | undefined;
   readonly #held: HeldStores | undefined;
+  readonly #syncPorts: SyncPorts | undefined;
+  readonly #syncs = new Map<string, DeviceSync>();
   /** Every route a compiled manifest declares, by key: what `authorityOf` reads a capability from. */
   readonly #routes: ReadonlyMap<string, RouteDecl>;
   readonly #places = new Map<string, { readonly version: number; readonly place: ViewPlace }>();
@@ -223,12 +235,20 @@ export class ShellRuntime {
   #version = 0;
   /** Every daemon's signed plugin list, what each entry resolved to, and the wall its fetched halves run behind (`loading/`). */
   readonly loading: LoadingHub;
+  /** The one place a plugin's P3 hooks (menus, post-processing, overlays) are asked, each with a time limit. */
+  readonly hooks = new HookBus();
+  /** The one machine this device lets change the whole app (an overlay, a layout), and its plugin-layout switch. */
+  readonly home: HomeMachine;
 
   constructor(options: ShellRuntimeOptions) {
     this.#shape = options.shape ?? new ShapeMemory(options.daemons.store);
     this.#held = options.held ?? undefined;
+    this.#syncPorts = options.sync ?? undefined;
     this.#grants = new GrantsCache(
-      () => this.#changed(),
+      () => {
+        this.#changed();
+        for (const [daemon, sync] of this.#syncs) sync.fleetUse(this.#grants.authority(daemon, 'fleet', 'use'));
+      },
       (daemon, rows) => {
         const connection = this.#connections.get(daemon);
         const inventory = connection?.kind === 'connected' ? connection.client.inventory : undefined;
@@ -245,6 +265,11 @@ export class ShellRuntime {
     this.surfaces = options.surfaces;
     this.byId = indexSurfaces(options.surfaces);
     this.daemons = options.daemons;
+    this.home = new HomeMachine(options.homeStorage ?? null, () =>
+      options.daemons.snapshot().daemons.map(paired => paired.daemon),
+    );
+    // A machine unpaired or revoked takes its home choice with it, even while nothing is drawing the home machine.
+    options.daemons.subscribe(() => this.home.get());
     this.#connect = options.connect;
     this.#activation = options.personActing ?? browserActivation;
     this.#now = options.now ?? Date.now;
@@ -260,6 +285,7 @@ export class ShellRuntime {
     this.loading = new LoadingHub({
       resolver: {
         bundled: bundledHashes(options.surfaces),
+        versions: new Map(options.surfaces.map(entry => [entry.id, entry.manifest.version])),
         shipped: takenNames(options.surfaces),
         isSecurityPath,
         cache: options.loading?.cache ?? new IndexedDbHalfStore(globalThis.indexedDB, this.#now),
@@ -385,6 +411,10 @@ export class ShellRuntime {
    * second list). With `daemon`, that machine's say; without, a surface stays while ANY paired machine has it on. Only a
    * positive `off` hides: unread, a different build or a refusal keeps it, so nothing blinks away while a machine
    * answers. A deep link still reaches an off surface and says so (`blockedLine`). Opens no connection.
+   *
+   * SIMPLE MODE: a chat-set plugin that asks (`simpleModeUi: 'hidden'`) is listed WITHOUT its `ui` when every machine asked
+   * about says it runs in simple mode (`hidesUi`), so no slot, route, settings tab or panel of it is offered; the plugin
+   * itself stays listed and running (its client and shell parts are what pairing and the carriers need). Unread machines hide nothing.
    */
   listedSurfaces(daemon?: string): readonly SurfaceEntry[] {
     const ids = daemon === undefined ? this.daemons.snapshot().daemons.map(paired => paired.daemon) : [daemon];
@@ -395,7 +425,20 @@ export class ShellRuntime {
       const standing = connection.client.standing(id);
       return standing.state === 'blocked' && standing.reason === 'off';
     };
-    return this.surfaces.filter(entry => ids.some(machine => !off(machine, entry.id)));
+    const hidden = (machine: string, entry: SurfaceEntry): boolean => {
+      const connection = this.#connections.get(machine);
+      return connection?.kind === 'connected' && hidesUi(entry, connection.client.inventory);
+    };
+    return this.surfaces
+      .filter(entry => ids.some(machine => !off(machine, entry.id)))
+      .map(entry => (ids.every(machine => hidden(machine, entry)) ? withoutUi(entry) : entry));
+  }
+
+  /** Whether `daemon` says it runs in simple mode and `packageId` asked to show none of its UI there (`hidesUi`): a deep link does not bring it back. */
+  uiHidden(daemon: string, packageId: string): boolean {
+    const connection = this.#connections.get(daemon);
+    const entry = this.byId.get(packageId);
+    return connection?.kind === 'connected' && entry !== undefined && hidesUi(entry, connection.client.inventory);
   }
 
   /** The pull request `daemon` says it is a TRY build for (`GET /v1/health`), or `undefined` when it is an ordinary daemon. */
@@ -479,6 +522,11 @@ export class ShellRuntime {
   half(daemon: string, packageId: string): BuiltHalf | undefined {
     if (this.standing(daemon, packageId).state !== 'allowed') return undefined;
     return this.#halves.get(daemon, packageId);
+  }
+
+  /** The machine's one Device Sync, or `undefined` while it is not connected or none was configured. */
+  deviceSync(daemon: string): DeviceSync | undefined {
+    return this.#syncs.get(daemon);
   }
 
   /**
@@ -783,13 +831,25 @@ export class ShellRuntime {
       ...(this.#held === undefined ? {} : { heldStore: this.#held.for(paired.daemon) }),
       personActing: () => this.#personActing(),
     });
+    if (this.#syncPorts !== undefined) {
+      void this.#syncs.get(paired.daemon)?.dispose();
+      this.#syncs.set(
+        paired.daemon,
+        deviceSyncOver(this.#syncPorts, paired.daemon, client, this.#held?.for(paired.daemon), () =>
+          this.confirmUnasked(paired.daemon),
+        ),
+      );
+    }
     // An inventory change (start, a reconnect, `kernel.plugins-changed`) rebuilds the halves and hooks ONLY when some
     // package's standing moved: a re-read that answered the same keeps them, so no view remounts (a rebuilt half is a
     // new component type to React). The clients stay either way. It is also a re-read trigger for the machine's
     // grants, the first read included.
     this.#grants.attach(paired.daemon, client, remembered.inventory === undefined ? undefined : remembered.grants);
     // A read nobody caused was refused for a passkey, or the confirm cleared it: the press the shell offers moves.
-    client.onUnasked(() => this.#changed());
+    client.onUnasked(() => {
+      this.#changed();
+      this.#syncs.get(paired.daemon)?.unlocked(client.unaskedNeed() === undefined);
+    });
     // Seeded from what the client draws NOW (the remembered list, or unread): the first live answer that says the same
     // keeps every half and hook the first draw built, so a reload that changed nothing remounts nothing.
     let drawnStandings = standingsKey(this.surfaces, id => client.standing(id));
@@ -817,6 +877,12 @@ export class ShellRuntime {
       readHalf: url => client.readClientHalf(url),
       running: ids => client.setFetched(ids),
       port: client.fetchedPort(),
+      compiled: entry =>
+        compiledAccess(
+          entry,
+          this.surfaces,
+          client.forPackage(entry.id, { origin: this.#personActing() ? 'ordinary' : 'background' }),
+        ),
       onListChanged: listener => client.forPackage('plugin-host').subscribe(PluginListChanged, () => listener()),
     });
     client.onChange(() => {
@@ -836,6 +902,7 @@ export class ShellRuntime {
       }
       if (live !== drawnStandings) {
         drawnStandings = live;
+        this.#syncs.get(paired.daemon)?.standingChanged();
         this.#halves.clearDaemon(paired.daemon);
         this.#hooks.clearDaemon(paired.daemon);
       }
@@ -881,6 +948,7 @@ export class ShellRuntime {
     this.#shape?.clear(daemon);
     // A refusal (`4403`, or "not the daemon paired") is not proof of an unpair, but what this machine said is not drawn again.
     void this.#held?.for(daemon).wipe();
+    void this.#syncs.get(daemon)?.stop();
     this.#grants.drop(daemon);
     this.#places.delete(daemon);
     this.loading.detach(daemon);
@@ -917,6 +985,8 @@ export class ShellRuntime {
       connection.transport.close?.();
     }
     this.#connections.delete(daemon);
+    void this.#syncs.get(daemon)?.forget();
+    this.#syncs.delete(daemon);
     this.#shape?.clear(daemon);
     // Unpair, forget, remove, eviction by the machine limit, and a re-pair (before the new pairing is visible).
     void this.#held?.forget(daemon);

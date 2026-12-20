@@ -288,6 +288,13 @@ describe('typedRequestOf', () => {
     should(board).not.have.property('monitor');
   });
 
+  it('should keep a Terminals notice’s chip, as a notice that never names a ferret', () => {
+    const closed = typedRequestOf(one(message({ sender: 'daemon', by: { kind: 'ferretry', feature: 'Terminals' } })));
+
+    should(closed).containEql({ notice: true, by: { kind: 'ferretry', feature: 'Terminals' } });
+    should(closed).not.have.property('senderSessionId');
+  });
+
   it('should leave a combined delivery’s sender to its first part, and an unnamed first part to none', () => {
     const unnamed = typedRequestOf({
       sendId: 'q-1',

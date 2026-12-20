@@ -35,6 +35,7 @@ import {
   type IdentityAnswer,
   type IdentityLink,
   type IdentityLinksView,
+  type SignInTreesView,
   IdentityKeySchema,
   LinkAgainRequestSchema,
   type AccountId,
@@ -60,6 +61,7 @@ import {
   PutSignInRequestSchema,
   RemovedTwoFactorKeySchema,
   RenameAccountRequestSchema,
+  type RecipeStep,
   type SignInId,
   SignInIdSchema,
   StageTwoFactorSeedRequestSchema,
@@ -78,11 +80,12 @@ import {
   AccountDefaultNotUsable,
   type AccountDefaults,
   AccountDefaultsFileBroken,
+  AccountSwitchNeedsRule,
   AccountSwitchUnknown,
 } from '../lib/account-defaults.ts';
 import { type AccountDirectory, type AccountListing, type AccountVault, LoginEntryError } from '../lib/accounts.ts';
 import { parseBody } from '../lib/body.ts';
-import { resolveIdentity } from '../lib/identity-graph.ts';
+import { resolveIdentity, signInTrees } from '../lib/identity-graph.ts';
 import { IdentityLinkError, identityLinkRows } from '../lib/identity-links.ts';
 import { SecretStoreError } from '../lib/seal.ts';
 import type { SignInChoicePort } from '../lib/sign-in-context.ts';
@@ -106,6 +109,15 @@ type Handler = (call: Call) => Promise<ApiResponse>;
 export interface RecipeMasking {
   assertNoValue(recipe: string): Promise<void>;
   scrubbedAccounts(listing: AccountListing): Promise<AccountListing>;
+  /** Files a recipe proposal for the owner (the machine's own, for the order of steps it read: W1-16). */
+  propose?(
+    sessionId: string,
+    target: { readonly signIn: SignInId },
+    recipe: string,
+    why: string,
+    hosts?: readonly string[],
+    steps?: readonly RecipeStep[],
+  ): Promise<unknown>;
 }
 
 /** Everything these routes need, already built. */
@@ -352,9 +364,6 @@ function accountDefaultSubject(change: PutAccountDefaultRequest): `ad_${string}`
   return subjectOf([change.scope, change.within ?? null, change.key, change.account]);
 }
 
-/** Turning ONE account to Use automatically is the same lasting act (one gate, never a second): its proof is bound to that account. */
-const accountSwitchSubject = (account: AccountId): `ad_${string}` => subjectOf(['switch', account, 'auto']);
-
 function subjectOf(parts: readonly unknown[]): `ad_${string}` {
   return `ad_${createHash('sha256').update(JSON.stringify(parts)).digest('hex').slice(0, 24)}`;
 }
@@ -486,6 +495,14 @@ export function accountRoutes(deps: AccountRoutesDeps) {
         forgotten: (await links.forgotten?.()) ?? [],
       } satisfies IdentityLinksView;
     }),
+    // THE SIGN-IN TREE OF EACH PROFILE (W1-7): the same edges, read as Google → GitHub → another site, one tree per
+    // browser profile. The owner's view, read-only. Ids, names, places and times: no value.
+    'GET /v1/accounts/sign-in-trees': owned('see the sign-in trees', async () => {
+      const links = deps.links;
+      if (links === undefined) throw new ApiError(503, 'this daemon does not keep the identity graph', 'unavailable');
+      const list = await servedAccounts(accounts, deps.recipes);
+      return { v: 1, trees: signInTrees(await links.links(), list) } satisfies SignInTreesView;
+    }),
     // "FORGET THIS LINK": takes the edge and ONLY the edge. The account, its sign-in and the login inside the browser
     // identity stay. A later sign-in there asks; only Link again below can restore this edge.
     'DELETE /v1/accounts/sign-ins/:signIn/identity-links/:identity': owned(
@@ -584,9 +601,10 @@ export function accountRoutes(deps: AccountRoutesDeps) {
               return reraise(error);
             }
           }) satisfies Handler),
-    // THE ACCOUNT SWITCH (W1-10): what ferrets may do with each account. Reading it is the owner's; setting it to Use
-    // automatically claims the SAME `approve-account-default` passkey as a default line, bound to this one account, and is
-    // refused to the machine's admin token; Ask first and Never only narrow and ask the grant alone.
+    // THE ACCOUNT SWITCH (W1-10): what ferrets may do with each account. Reading it is the owner's. Use automatically
+    // is NOT written here (W1-12): it is the account's standing rule, staged and approved with its one passkey
+    // (`POST /v1/accounts/:id/switch/stage`), so this route refuses it. Ask first and Never only narrow: they end the
+    // account's rule at once and ask no passkey.
     'GET /v1/accounts/switches':
       defaults === undefined
         ? unavailable('cannot read account switches yet')
@@ -600,17 +618,17 @@ export function accountRoutes(deps: AccountRoutesDeps) {
             const { switch: value } = await parseBody(call.request, PutAccountSwitchRequestSchema);
             const now = await defaults.switches();
             // Already in effect (an account the owner marked "always use" before the switch existed): nothing changes, so no passkey.
-            if (value === now.switches[id]) return jsonResponse(now satisfies AccountSwitchesView);
-            const refused =
-              value === 'auto'
-                ? (widenRefusal(call.governance) ??
-                  proofRefusal(call, accountSwitchSubject(id), 'using an account automatically'))
-                : undefined;
-            if (refused !== undefined) return refused;
+            if (value === 'auto' && value === now.switches[id]) return jsonResponse(now satisfies AccountSwitchesView);
             try {
+              // Ask first or Never that already reads so (a PAUSED rule reads Ask first) still ends the leftover rule.
+              if (value === now.switches[id]) {
+                await defaults.endRule(id);
+                return jsonResponse((await defaults.switches()) satisfies AccountSwitchesView);
+              }
               return jsonResponse((await defaults.setSwitch(id, value)) satisfies AccountSwitchesView);
             } catch (error) {
               if (error instanceof AccountSwitchUnknown) throw new ApiError(404, error.message, 'unknown_login');
+              if (error instanceof AccountSwitchNeedsRule) throw new ApiError(409, error.message, 'rule_required');
               if (error instanceof AccountDefaultsFileBroken)
                 throw new ApiError(409, error.message, 'defaults_file_invalid');
               if (error instanceof AccountDefaultsNotWritten)

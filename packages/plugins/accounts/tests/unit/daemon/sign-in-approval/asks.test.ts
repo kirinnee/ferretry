@@ -4,11 +4,9 @@ import { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
 import should from 'should';
 import { signInApprovalKey, signInApprovalRefOfKey } from '../../../../contract/index.ts';
 import {
-  LeftoverPlanAsks,
   PhoneApprovalAsksAdapter,
   RecipeAsksAdapter,
   SignInApprovalAsks,
-  SignInRuleSuggestionAsksAdapter,
 } from '../../../../daemon/lib/sign-in-approval/asks.ts';
 
 /**
@@ -16,7 +14,6 @@ import {
  * one key namespace, names an id only, and approves nothing.
  */
 
-const PLAN = 'a'.repeat(32);
 const SUGGESTION = `srg_${'b'.repeat(16)}`;
 const SIGN_IN = `si_${'c'.repeat(16)}`;
 const PROPOSAL = `rp_${'d'.repeat(16)}`;
@@ -44,7 +41,7 @@ const card = {
   context: 'The ferret says: deploy',
   howToResolve: 'Open it',
 };
-const suggestion = { suggestionId: SUGGESTION as never, expiresAt: '2026-11-01T14:00:00.000Z', ...card };
+const recipe = { sourceRef: PROPOSAL, signIn: SIGN_IN, ...card, subject: card.ask };
 const approvalCard = (approvalId: string) => ({
   approvalId,
   title: 't',
@@ -72,9 +69,6 @@ describe('the accounts ask keys', () => {
     for (const key of [
       undefined,
       'board.gate:A1',
-      'accounts.task-plan:nope',
-      `accounts.task-plan:${PLAN}`,
-      `accounts.copy-plan:${PLAN}`,
       'accounts.phone-approval:pa_1',
       `accounts.recipe-proposal:${SIGN_IN}`,
       'accounts.account:GITHUB_WORK',
@@ -86,26 +80,26 @@ describe('the accounts ask keys', () => {
 describe('the accounts asks', () => {
   it('I206 should be raised by the daemon alone, under its own key namespace, about the ferret', async () => {
     const { store, asks } = world();
-    await new SignInRuleSuggestionAsksAdapter(new SignInApprovalAsks(asks)).raise('s1', suggestion);
+    await new RecipeAsksAdapter(new SignInApprovalAsks(asks)).raise('s1', recipe);
     should(store.asks.size).equal(1);
     const [held] = [...store.asks.values()];
     should(held?.raiser).equal('accounts');
     should(held?.full).match({
-      raiseKey: `accounts.rule-suggestion:${SUGGESTION}`,
+      raiseKey: `accounts.recipe-proposal:${SIGN_IN}:${PROPOSAL}`,
       raisedBy: 'daemon',
       from: 's1',
       about: { kind: 'ferret', ref: 's1' },
-      type: 'permission',
+      type: 'task',
       title: card.ask,
     });
   });
 
-  it('I206 should raise one ask per key: the same suggestion raised again, even reworded, is the first ask', async () => {
+  it('I206 should raise one ask per key: the same recipe proposal raised again, even reworded, is the first ask', async () => {
     const { store, asks } = world();
-    const adapter = new SignInRuleSuggestionAsksAdapter(new SignInApprovalAsks(asks));
-    const first = await adapter.raise('s1', suggestion);
-    const again = await adapter.raise('s1', suggestion);
-    const reworded = await adapter.raise('s1', { ...suggestion, ask: 'A different sentence?' });
+    const adapter = new RecipeAsksAdapter(new SignInApprovalAsks(asks));
+    const first = await adapter.raise('s1', recipe);
+    const again = await adapter.raise('s1', recipe);
+    const reworded = await adapter.raise('s1', { ...recipe, subject: 'A different sentence?' });
     if (!first.ok || !again.ok || !reworded.ok) throw new Error('not raised');
     should(again.id).equal(first.id);
     should(reworded.id).equal(first.id);
@@ -139,20 +133,6 @@ describe('the accounts asks', () => {
     });
     should(raised).match({ ok: false });
     should(store.asks.size).equal(0);
-  });
-
-  it('S131 should raise a rule suggestion as one ask and close it as expired when it lapses', async () => {
-    const { store, asks, closed } = world();
-    const adapter = new SignInRuleSuggestionAsksAdapter(new SignInApprovalAsks(asks));
-    const raised = await adapter.raise('s1', {
-      suggestionId: SUGGESTION as never,
-      expiresAt: '2026-11-01T14:00:00.000Z',
-      ...card,
-    });
-    should([...store.asks.values()][0]?.full.raiseKey).equal(`accounts.rule-suggestion:${SUGGESTION}`);
-    if (!raised.ok) throw new Error('not raised');
-    await adapter.close('s1', raised.id, 'The suggestion lapsed.');
-    should(closed.map(each => each.reason)).eql(['expired']);
   });
 
   it('should raise an approve-on-phone card as a daemon notice naming the approval id only', async () => {
@@ -293,7 +273,7 @@ describe('the accounts asks', () => {
     });
 
     const raised = await asks.raise('s1', {
-      key: `accounts.rule-suggestion:${SUGGESTION}`,
+      key: `accounts.phone-approval:${APPROVAL}`,
       kind: 'permission',
       subject: 's',
       context: 'c',
@@ -309,41 +289,7 @@ describe('the accounts asks', () => {
       find: async () => ({ rows: [] }) as never,
       close: async () => undefined,
     };
-    const raised = await new SignInRuleSuggestionAsksAdapter(new SignInApprovalAsks(refusing)).raise('s1', suggestion);
+    const raised = await new RecipeAsksAdapter(new SignInApprovalAsks(refusing)).raise('s1', recipe);
     should(raised).eql({ ok: false, message: 'Asks is paused' });
-  });
-});
-
-describe('task plans are gone: a leftover plan ask is closed, nothing else is', () => {
-  const raiseUnder = async (asks: Pick<AsksApiV2, 'raise' | 'find' | 'show' | 'close'>, key: string) =>
-    await new SignInApprovalAsks(asks).raise('s1', {
-      key,
-      kind: 'permission',
-      subject: 's',
-      context: 'c',
-      howToResolve: 'h',
-    });
-
-  it('should close an open task-plan or copy-plan ask as source-gone, and count it', async () => {
-    const { asks, closed } = world();
-    await raiseUnder(asks, `accounts.task-plan:${PLAN}`);
-    await raiseUnder(asks, `accounts.copy-plan:${'9'.repeat(32)}`);
-
-    const count = await new LeftoverPlanAsks(new SignInApprovalAsks(asks), asks).closeAll();
-
-    should(count).equal(2);
-    should(closed.map(each => each.reason)).eql(['source-gone', 'source-gone']);
-  });
-
-  it('should leave every other ask of Accounts open', async () => {
-    const { store, asks, closed } = world();
-    await raiseUnder(asks, `accounts.rule-suggestion:${SUGGESTION}`);
-    await raiseUnder(asks, `accounts.phone-approval:${APPROVAL}`);
-
-    const count = await new LeftoverPlanAsks(new SignInApprovalAsks(asks), asks).closeAll();
-
-    should(count).equal(0);
-    should(closed).eql([]);
-    should(store.asks.size).equal(2);
   });
 });

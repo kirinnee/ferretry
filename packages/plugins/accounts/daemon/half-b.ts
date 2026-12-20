@@ -9,14 +9,17 @@ import type { ToolHandler } from '@ferretry/kernel/manifest';
 import { routeHandlers } from './lib/http/routes.ts';
 import { type CopyListing, type RuleProgramHomes, secureCopyRoutes } from './lib/runtime/mounts/secure-copy.ts';
 import { phoneApprovalRoutes } from './lib/runtime/mounts/phone-approvals.ts';
+import { deviceCodeRoutes } from './lib/runtime/mounts/device-codes.ts';
+import type { DeviceCodeService } from './lib/device-codes/service.ts';
 import { signInRuleRoutes } from './lib/runtime/mounts/sign-in-rules.ts';
 import { PhoneApprovalHook } from './lib/phone-approval/provider.ts';
 import type { PhoneApprovalService } from './lib/phone-approval/service.ts';
 import type { PasteRuleService, PasteRuleStages, SecureCopyHook } from './lib/secure-copy/index.ts';
-import type { SignInRuleService, SignInRuleSuggestions } from './lib/sign-in-rules/index.ts';
+import type { SignInRuleService } from './lib/sign-in-rules/index.ts';
 import { type DevicesChangedPayload, onDevicesChanged } from './lib/sign-in-rules/wiring.ts';
 import type { StagedStepUp } from '@ferretry/plugin-access/contract';
 import { type AccountsStagedAct, stepUpStages } from './lib/step-up-stages.ts';
+import type { AccountId } from '../contract/routes/index.ts';
 
 /** What Ferrets says of a ferret that changed (`ferrets.changed`): only the part an approval reads. */
 interface FerretsChangedPayload {
@@ -28,9 +31,12 @@ interface FerretsChangedPayload {
 /** The services half b serves, built by the composition root. */
 export interface HalfBServices {
   readonly rules: SignInRuleService;
-  readonly suggestions: SignInRuleSuggestions;
+  /** `AccountsCore.prepareAuto`: what the switch's stage route does before it stages an account's rule. */
+  readonly prepareAuto: (account: AccountId) => Promise<void>;
   /** Approve on your phone (docs/input-requests.md): the RAM store, its watch and its owner routes. */
   readonly phone: PhoneApprovalService;
+  /** Device codes for any terminal program (W3-2): the RAM store and its owner routes. */
+  readonly deviceCodes: DeviceCodeService;
   readonly copies: CopyListing;
   /** What the Vault's input bridge reads of the copies and rules (`input.secure-copy:copy`). */
   readonly secureCopyHook: SecureCopyHook;
@@ -45,6 +51,8 @@ export interface HalfBServices {
   readonly proposalTools: {
     readonly account_propose: ToolHandler;
   };
+  /** The agent's `sign_in` tool (W1-13): a site or a tool and a few words in; signed in, waiting or stopped out. */
+  readonly signInTools: { readonly sign_in: ToolHandler };
   /** A ferret ended: whatever it held (copies, page records) is let go. */
   readonly sessionEnded: (ferret: string) => void;
   readonly pasteRules: PasteRuleService;
@@ -63,7 +71,7 @@ export interface HalfB {
     /** The Vault's paste: the copies it draws from, the owner's rules, and the takeover check. */
     readonly 'input.secure-copy:copy': SecureCopyHook;
   };
-  readonly tools: HalfBServices['secureCopyTools'] & HalfBServices['proposalTools'];
+  readonly tools: HalfBServices['secureCopyTools'] & HalfBServices['proposalTools'] & HalfBServices['signInTools'];
   readonly subscribers: {
     readonly 'access.devices-changed': (payload: DevicesChangedPayload) => Promise<void>;
     /** A ferret that ended takes its waiting approvals with it. */
@@ -76,15 +84,16 @@ export interface HalfB {
 export function halfB(services: HalfBServices): HalfB {
   return {
     routes: routeHandlers([
-      ...signInRuleRoutes(services.rules, services.suggestions),
+      ...signInRuleRoutes(services.rules, services.prepareAuto),
       ...phoneApprovalRoutes(services.phone),
+      ...deviceCodeRoutes(services.deviceCodes),
       ...secureCopyRoutes(services.copies, services.pasteRules, services.pasteRuleStages, services.homes),
     ]),
     hooks: {
       'input.phone-approval:phone': new PhoneApprovalHook(services.phone),
       'input.secure-copy:copy': services.secureCopyHook,
     },
-    tools: { ...services.secureCopyTools, ...services.proposalTools },
+    tools: { ...services.secureCopyTools, ...services.proposalTools, ...services.signInTools },
     subscribers: {
       'access.devices-changed': onDevicesChanged(services.rules, services.purgeFailed),
       'ferrets.changed': async ({ ferret, state, gone }) => {
@@ -92,6 +101,7 @@ export function halfB(services: HalfBServices): HalfB {
         if (gone === true || state === 'stopped') {
           services.sessionEnded(ferret);
           await services.phone.ferretEnded(ferret);
+          await services.deviceCodes.ferretEnded(ferret);
         }
       },
     },

@@ -745,6 +745,29 @@ describe('A555 r7 follow-up: the unlock, the body, and a read that came back', (
     expect(client.unaskedNeed()).toEqual({ kind: 'unlock' });
   });
 
+  test("a stream refused for the unlock raises the shell's one Unlock line, like any read nobody caused; another refusal raises nothing", async () => {
+    const { fake } = handler([]);
+    const { client } = daemon([OK], fake, { personActing: false });
+    await client.start();
+    let changes = 0;
+    client.onUnasked(() => {
+      changes += 1;
+    });
+    expect(client.streamLocked({ status: 403, body: { code: 'grant_forbidden' } })).toBe(false);
+    expect(client.streamLocked({ status: 403, body: { code: 'grant_step_up_required' } })).toBe(false);
+    expect(client.unaskedNeed()).toBeUndefined();
+    expect(client.streamLocked({ status: 401, body: { code: 'unlock_required' } })).toBe(true);
+    expect(client.unaskedNeed()).toEqual({ kind: 'unlock' });
+    expect(changes).toBe(1);
+    client.noteConfirmed();
+    expect(client.unaskedNeed()).toBeUndefined();
+  });
+
+  test('without a passkey handler a locked stream raises nothing', async () => {
+    const { client } = daemon([OK], undefined, { personActing: false });
+    expect(client.streamLocked({ status: 401, body: { code: 'unlock_required' } })).toBe(false);
+  });
+
   test('the unasked passkey the shell offers is the unlock before a step-up, and a confirm clears it', async () => {
     const { fake } = handler([]);
     const transport = new FakeTransport(request => {

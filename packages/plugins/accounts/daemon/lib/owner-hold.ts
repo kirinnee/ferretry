@@ -14,12 +14,14 @@ export interface OwnerHoldReads {
   readonly inputCardOpen: (ferret: string) => boolean | undefined;
   readonly phoneApprovalOpen: (ferret: string) => boolean;
   readonly heldSecrets: (ferret: string) => number;
+  /** A stopped sign-in's request (W1-17) waits for the owner: a move would close the window it holds. */
+  readonly signInStopOpen?: (ferret: string) => boolean;
 }
 
 export function holdsOwner(reads: OwnerHoldReads, ferret: string): boolean {
   try {
     if (reads.inputCardOpen(ferret) !== false) return true;
-    return reads.phoneApprovalOpen(ferret) || reads.heldSecrets(ferret) > 0;
+    return reads.phoneApprovalOpen(ferret) || reads.heldSecrets(ferret) > 0 || reads.signInStopOpen?.(ferret) === true;
   } catch {
     return true;
   }

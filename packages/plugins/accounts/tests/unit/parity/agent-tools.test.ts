@@ -72,6 +72,10 @@ describe("today's secure-copy agent tools", () => {
     await proves('account_propose', true);
   });
 
+  test('W1-13 sign_in is declared and answered by the daemon half (a call with nothing in it is stopped at the call, in its own words)', async () => {
+    await proves('sign_in', true);
+  });
+
   test.each(['account_propose'])('%s asks for a ferret only: a person’s call is refused in a sentence', async name => {
     // Arrange
     host = await built();

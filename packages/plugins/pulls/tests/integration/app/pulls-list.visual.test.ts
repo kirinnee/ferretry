@@ -66,10 +66,12 @@ const WAIT_FOR: Record<string, string> = {
   running: '[data-pull-ci="running"]',
   paused: '[data-pulls-paused]',
   long: '[data-pull-row]',
+  failing: '[data-pull-row]',
+  'tab-failing': '[data-pull-row]',
 };
 
 describe('PRs & CI screen', () => {
-  for (const kind of ['empty', 'mixed', 'running', 'paused', 'long'] as const) {
+  for (const kind of ['empty', 'mixed', 'running', 'paused', 'long', 'failing', 'tab-failing'] as const) {
     for (const variant of VARIANTS) {
       it(`${kind} at ${variant.name}: draws, never scrolls sideways, no stray errors`, async () => {
         const context = await browser.newContext({
@@ -82,7 +84,9 @@ describe('PRs & CI screen', () => {
         const tab = await context.newPage();
         const problems: string[] = [];
         tab.on('pageerror', error => problems.push(error.message));
-        await tab.goto(`${server?.url.origin ?? ''}/?theme=studio-${variant.scheme}&case=${kind}`);
+        // `failing` and `tab-failing` open on the red count's link: the Failing filter, in the address.
+        const filter = kind === 'failing' || kind === 'tab-failing' ? '&filter=failing' : '';
+        await tab.goto(`${server?.url.origin ?? ''}/?theme=studio-${variant.scheme}&case=${kind}${filter}`);
         await tab.waitForSelector(WAIT_FOR[kind] as string);
         if (kind === 'mixed' || kind === 'long') await tab.locator('[data-pulls-filter="all"]').click();
         const sideways = await tab.evaluate(() => {
@@ -96,6 +100,16 @@ describe('PRs & CI screen', () => {
         if (kind === 'long') {
           // 24 routine PRs and two odd ones are folded to a page, and the rest is one press away.
           expect(await tab.locator('[data-pull-row]').count()).toBe(20);
+        }
+        if (kind === 'failing' || kind === 'tab-failing') {
+          // Two old red PRs behind 25 newer healthy ones: exactly the red ones are drawn, the chip says so, and All brings the rest.
+          expect(await tab.locator('[data-pull-row]').count()).toBe(2);
+          expect(await tab.locator('[data-pull-ci="failing"]').count()).toBe(2);
+          expect(await tab.locator('[data-pulls-filter="failing"]').getAttribute('aria-pressed')).toBe('true');
+          await tab.locator('[data-pulls-filter="all"]').click();
+          expect(await tab.locator('[data-pull-row]').count()).toBe(20);
+          await tab.locator('[data-pulls-filter="failing"]').click();
+          expect(await tab.locator('[data-pull-row]').count()).toBe(2);
         }
         if (shotsDir !== '') {
           await tab.setViewportSize({ width: variant.width, height: variant.phone ? 2600 : 1600 });

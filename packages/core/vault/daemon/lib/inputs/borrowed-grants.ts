@@ -700,9 +700,15 @@ export function matchSignInGrant(
   if (identity === undefined) return miss('form-changed');
   const fieldSet = fieldSetOf(roles);
   if (rule) {
-    const known = grant.pins.identities;
-    if (known === undefined || known.length === 0) return miss('no-history');
+    // The forms it may fill: the owner's tapped history it pinned, and (a page) every form the owner said yes to on
+    // the daemon's picture. A page form outside both asks ONCE, with the picture; it never suspends the rule.
+    const keys = new Set(placeKeys(signIn.place));
+    const shown = (signIn.observed ?? []).filter(fact => keys.has(fact.at)).flatMap(fact => fact.shown ?? []);
+    const known = [...(grant.pins.identities ?? []), ...(grant.surface === 'page' ? shown : [])];
+    if (known.length === 0) return miss(grant.surface === 'page' ? 'form-unseen' : 'no-history');
     if (!known.includes(identity)) {
+      if (grant.surface === 'page' && !(roles.length === 1 && roles[0] === 'totp' && seen.fields.length === 1))
+        return miss('form-unseen');
       if (roles.length === 1 && roles[0] === 'totp' && seen.fields.length === 1)
         return {
           ok: true,

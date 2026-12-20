@@ -25,9 +25,9 @@ const stepUpCases: SchemaCase[] = [
   {
     name: 'step-up options request naming its act',
     schema: stepUp.StepUpOptionsRequestSchema,
-    value: { origin: ORIGIN, act: 'catalog-install' },
+    value: { origin: ORIGIN, act: 'registry-install' },
   },
-  { name: 'step-up act', schema: stepUp.StepUpActSchema, value: 'catalog-install' },
+  { name: 'step-up act', schema: stepUp.StepUpActSchema, value: 'registry-install' },
   {
     name: 'registration options',
     schema: stepUp.PasskeyRegistrationOptionsSchema,
@@ -325,7 +325,7 @@ describe('the passkey step-up wire', () => {
       {
         name: 'a stage on another act',
         schema: stepUp.StepUpOptionsRequestSchema,
-        value: { origin: ORIGIN, act: 'catalog-install', subject: stage },
+        value: { origin: ORIGIN, act: 'registry-install', subject: stage },
       },
       {
         name: 'a stage with no act',
@@ -453,7 +453,7 @@ describe('the passkey step-up wire', () => {
     const ruleStage = gate.SignInRuleStageIdSchema.parse(`srs_${'c'.repeat(24)}`);
     const unparsed: string = `tps_${'b'.repeat(24)}`;
     const challenge = new Uint8Array();
-    const { approveSignInRule, addTwoFactorKey, catalogInstall } = stepUp.STEP_UP_ACTS;
+    const { approveSignInRule, addTwoFactorKey, registryInstall } = stepUp.STEP_UP_ACTS;
 
     // Act / Assert
     should(claim(approveSignInRule, ruleStage, challenge)).be.undefined();
@@ -465,7 +465,7 @@ describe('the passkey step-up wire', () => {
     // @ts-expect-error — nor a 2FA seed's
     should(claim(addTwoFactorKey, `st_${'a'.repeat(24)}`, challenge)).be.undefined();
     // @ts-expect-error — nor an ordinary act's
-    should(claim(catalogInstall, ruleStage, challenge)).be.undefined();
+    should(claim(registryInstall, ruleStage, challenge)).be.undefined();
     // @ts-expect-error — a stored proof is always claimed for its one subject
     should(claim(approveSignInRule)).be.undefined();
     // @ts-expect-error — and never by a bare string

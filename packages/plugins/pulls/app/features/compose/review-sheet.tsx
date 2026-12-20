@@ -107,7 +107,7 @@ export function ReviewSheet({
             const off = own && each !== 'COMMENT';
             return (
               <label
-                className={`flex items-start gap-xs rounded-panel border border-border-soft p-xs ${off ? 'opacity-60' : ''}`}
+                className={`flex min-h-control items-center gap-xs rounded-panel border border-border-soft p-xs ${off ? 'opacity-60' : ''}`}
                 key={each}
               >
                 <input

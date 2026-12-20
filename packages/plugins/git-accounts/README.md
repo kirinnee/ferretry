@@ -43,6 +43,29 @@ An org may also restrict classic tokens by policy; then only an org owner can al
 - **Disconnect does not delete the token on GitHub.** Ferretry has no call for that. It removes the keys it registered and forgets
   the token here; delete the token at [github.com/settings/tokens](https://github.com/settings/tokens) too.
 
+## What a ferret may merge, and where it may push
+
+- **A merge waits for the project's repo order.** A task that ships PRs in several repos merges them in the project's order.
+  A ferret's `gh pr merge` for a later repo's PR is refused, with a sentence naming the earlier open PR, whatever consent it
+  holds (Pulls asks Board's merge gate). The owner's Merge bar shows the wait and asks "Merge anyway?"; only the person may
+  go on, and the audit line says the order was overridden. If Pulls is off nothing here knows the order (a declared gap).
+- **A push to the default branch is a merge with no pull request**, so it needs the same owner grant. For a set-up project
+  the push check tells the `fy git-ssh` helper which refs a ferret may not change (the repository's default branch as
+  GitHub names it). The helper reads the command list git sends first, before ssh sends a byte, and ends a push that names
+  one: nothing reaches GitHub. A command list it cannot read is refused too, and so is `git push --signed` (a signed push
+  carries a certificate the helper does not read), always. A lead holding the owner's merge grant is told nothing to protect.
+  - **The default branch is read fast and kept.** The read waits 3 seconds, and an answer is kept 3 minutes per repository
+    and account (simultaneous pushes share one read). A default branch renamed on GitHub is protected under its new name
+    from the next read, up to 3 minutes later; until then the old name stays protected.
+  - **When GitHub cannot say, a push may only create branches.** A read that fails or runs out of time lets a ferret's push
+    without the grant go on only if every command creates a ref (its old id is all zeros and its new one is not): a new branch cannot be the
+    current default. An update or a delete of an existing ref is ended with a sentence. A 401, 403 or 404 is permanent (the
+    token expired or cannot see the repository), so that sentence says to reconnect the account; any other failure says to
+    try again. Nothing is guessed (guessing main, master, trunk and develop left a repository with another default open).
+    Fetches and a granted lead's pushes are not affected. Like the repository fence, this is the one
+    place the check can stand; it is not a defence against a ferret that runs ssh itself with the project's agent socket. The
+    repository's own branch protection is the second lock.
+
 ## Never
 
 - Ferretry **never reads the GitHub CLI's token** and never borrows its client id.

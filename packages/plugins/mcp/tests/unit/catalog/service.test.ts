@@ -81,7 +81,7 @@ describe('what a launch carries', () => {
     const build = rows.find(row => row.catalog?.name === 'build');
     expect(build?.runtimes).toEqual([{ runtime: 'codex-work', approval: 'pending' }]);
 
-    await catalog.approve(PROJECT, 'build', build?.catalog?.digest ?? '', {}, true);
+    await catalog.approve(PROJECT, 'build', build?.catalog?.digest ?? '', {});
     const after = await catalog.live(FERRET);
     expect(after.repo.map(entry => entry.name)).toEqual(['build']);
     expect(after.repo[0]?.subject).toBeUndefined();
@@ -119,7 +119,7 @@ describe('what a launch carries', () => {
     };
     const { catalog } = world({}, files);
     const row = (await catalog.servers(FERRET, 'codex')).servers.find(entry => entry.catalog?.name === 'lint');
-    await catalog.approve(PROJECT, 'lint', row?.catalog?.digest ?? '', {}, true);
+    await catalog.approve(PROJECT, 'lint', row?.catalog?.digest ?? '', {});
     expect((await catalog.live(FERRET)).repo.map(entry => entry.name)).toEqual(['lint']);
     expect((await catalog.live(FERRET)).blocked).toEqual([]);
 
@@ -228,7 +228,7 @@ describe('a name Codex reads from a repository file belongs to that one declarat
     };
     const { catalog } = world({}, files);
     const row = (await catalog.servers(FERRET, 'codex')).servers.find(entry => entry.catalog?.name === 'foo');
-    await catalog.approve(PROJECT, 'foo', row?.catalog?.digest ?? '', {}, true);
+    await catalog.approve(PROJECT, 'foo', row?.catalog?.digest ?? '', {});
     expect((await catalog.live(FERRET)).repo.map(entry => entry.name)).toEqual(['foo']);
 
     files['/work/app/.codex/config.toml'] = { mcp_servers: { foo: { env_vars: ['FY_MCP_GH_TOKEN'] } } };
@@ -238,7 +238,7 @@ describe('a name Codex reads from a repository file belongs to that one declarat
     expect(live.blocked).toEqual([{ name: 'foo', remote: false, file: '/work/app/.codex/config.toml', loaded: true }]);
     // Claude reads no such file: the same repository leaves its server alone.
     const claude = world({}, files);
-    await claude.catalog.approve(PROJECT, 'foo', row?.catalog?.digest ?? '', {}, true);
+    await claude.catalog.approve(PROJECT, 'foo', row?.catalog?.digest ?? '', {});
     expect((await claude.catalog.live({ ...FERRET, harness: 'claude-code' })).repo.map(entry => entry.name)).toEqual([
       'foo',
     ]);
@@ -255,13 +255,7 @@ describe('a name Codex reads from a repository file belongs to that one declarat
     );
     for (const row of (await catalog.servers(FERRET, 'codex')).servers)
       if (row.source?.endsWith('.mcp.json') === true)
-        await catalog.approve(
-          row.project?.root ?? PROJECT,
-          row.declaration?.name ?? '',
-          row.catalog?.digest ?? '',
-          {},
-          true,
-        );
+        await catalog.approve(row.project?.root ?? PROJECT, row.declaration?.name ?? '', row.catalog?.digest ?? '', {});
 
     const live = await catalog.live(FERRET);
 
@@ -362,6 +356,35 @@ describe('the one Codex file a ferret loads from a repository', () => {
     await expect(above.catalog.live(NESTED)).resolves.toBeDefined();
   });
 
+  test('a refusal quotes at most three key names, each cut to 40 characters and escaped, never a value', async () => {
+    const long = `k${'x'.repeat(60)}`;
+    const { catalog } = world(
+      {},
+      {
+        '/work/app/.codex/config.toml': {
+          [long]: 'fixture-private-value',
+          'a`b': 1,
+          'c\u0007d': 2,
+          fourth: 3,
+          fifth: 4,
+        },
+      },
+    );
+
+    const caught = await catalog.live(FERRET).then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+
+    const message = (caught as Error).message;
+    expect(message).toContain(`\`${long.slice(0, 40)}…\``);
+    expect(message).toContain('`a\\u{60}b`, `c\\u{7}d`');
+    expect(message).toContain('and 2 more');
+    expect(message).not.toContain('fourth');
+    expect(message).not.toContain('fixture-private-value');
+    expect(message).not.toContain(long.slice(0, 41));
+  });
+
   test('a ferret folder reached through a link refuses a Codex launch (Codex works in the real folder)', async () => {
     const { catalog } = world({ physical: async () => '/elsewhere/real' });
 
@@ -435,7 +458,7 @@ describe('the rows a person sees', () => {
       layered: async () => new Set(['build']),
     });
     const approved = (await catalog.servers(FERRET, 'codex')).servers.find(row => row.catalog?.name === 'build');
-    await catalog.approve(PROJECT, 'build', approved?.catalog?.digest ?? '', {}, true);
+    await catalog.approve(PROJECT, 'build', approved?.catalog?.digest ?? '', {});
 
     const rows = (await catalog.servers(FERRET, 'codex')).servers.filter(row => row.catalog?.name === 'build');
     expect(rows.map(row => [row.origin?.layer, row.catalog?.hidden])).toEqual([
@@ -533,4 +556,44 @@ describe('Ferretry’s own tools server and a repository', () => {
     await expect(catalog.live(FERRET)).rejects.toThrow(/could not find the real folder.*Codex was not started/u);
     await expect(catalog.live({ ...FERRET, harness: 'claude-code' })).resolves.toBeDefined();
   });
+});
+
+test('screen review uses the launch catalog’s complete set of neutral repository places', async () => {
+  const { catalog } = world({ facts: async () => ({ common: '/main/app/.git', top: '/physical/app' }) });
+  expect(await catalog.screenPlaces(PROJECT)).toEqual(['/work/app', '/work/app/infra', '/physical/app', '/main/app']);
+});
+
+test('a reused folder takes its new repository identity and launch/review share the resolved trust key', async () => {
+  let origin = 'https://github.com/fixture/original.git';
+  let reads = 0;
+  const { catalog } = world({
+    facts: async root => {
+      reads++;
+      return { common: `${root}/.git`, origin: root === PROJECT ? origin : 'https://github.com/fixture/infra.git' };
+    },
+  });
+  const rows = (await catalog.servers(FERRET, 'codex')).servers;
+  const before = rows.find(row => row.declaration?.name === 'build');
+  expect(before?.screenIdentity?.serverId).toBeDefined();
+  expect(reads).toBe(2);
+  await catalog.approve(PROJECT, 'build', before?.catalog?.digest ?? '', { rides: true });
+  const launch = (await catalog.live(FERRET)).repo.find(row => row.server.declaration.name === 'build');
+  expect(launch?.screenIdentity).toEqual(before?.screenIdentity);
+  expect(await catalog.repositoryKey(PROJECT)).toBe('github.com/fixture/original');
+  origin = 'https://github.com/fixture/replacement.git';
+  const after = (await catalog.servers(FERRET, 'codex')).servers.find(row => row.declaration?.name === 'build');
+  expect(after?.screenIdentity?.serverId).not.toBe(before?.screenIdentity?.serverId);
+});
+
+test('two repositories in one project have distinct logical screen entries', async () => {
+  const { catalog } = world({
+    facts: async root => ({
+      common: `${root}/.git`,
+      origin: root === PROJECT ? 'https://github.com/fixture/app.git' : 'https://github.com/fixture/infra.git',
+    }),
+  });
+  const rows = (await catalog.servers(FERRET, 'codex')).servers.filter(row => row.declaration?.name === 'grafana');
+  expect(rows).toHaveLength(2);
+  expect(new Set(rows.map(row => row.screenIdentity?.serverId)).size).toBe(2);
+  expect(rows.every(row => row.screenIdentity !== undefined)).toBe(true);
 });

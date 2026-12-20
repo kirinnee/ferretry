@@ -11,7 +11,7 @@ import { signInRuleOfferPanel } from '../../../app/surfaces.tsx';
 import { mount, must } from '../../support/app/dom.ts';
 import { click, settle } from '../../support/app/dom-form.ts';
 import { type RuleWorld, refused, ruleClient } from '../../support/app/sign-in-rule-client.ts';
-import { SITE_SIGN_IN } from '../../support/app/sign-in-rule-fixtures.ts';
+import { SI_GITHUB, SI_SUDO } from '../../support/app/accounts-fixtures.ts';
 
 const q = <T extends Element>(root: ParentNode, selector: string): T => must(root.querySelector<T>(selector), selector);
 
@@ -19,9 +19,9 @@ const q = <T extends Element>(root: ParentNode, selector: string): T => must(roo
 const SLOT = {
   ferret: 'fy_ferret_pip',
   request: 'ir_0123456789abcdef',
-  entry: 'GITHUB',
-  signIn: SITE_SIGN_IN,
-  place: 'github.com',
+  entry: 'SUDO_BOX',
+  signIn: SI_SUDO,
+  place: 'sudo@kirin-box',
   subject: 'fy_ferret_pip',
 } as const;
 
@@ -47,7 +47,7 @@ describe('the "Don’t ask again" offer after a saved sign-in', () => {
       expect(q(mounted.container, '[data-rule-offer]').getAttribute('data-rule-offer')).toBe('idle');
       expect(q(mounted.container, '[data-rule-offer-open]').textContent).toBe('Don’t ask again…');
       expect(mounted.container.textContent).not.toContain('kirinnee');
-      expect(mounted.container.textContent).not.toContain('github.com');
+      expect(mounted.container.textContent).not.toContain('kirin-box');
     } finally {
       await mounted.unmount();
     }
@@ -80,7 +80,7 @@ describe('the "Don’t ask again" offer after a saved sign-in', () => {
       await click(q(mounted.container, '[data-rule-approve]'));
       await settle();
       const staged = fake.calls.find(call => call.key === 'POST /v1/sign-in-rules/stages');
-      expect(staged?.body).toMatchObject({ signIn: SITE_SIGN_IN, fields: ['username', 'password'] });
+      expect(staged?.body).toMatchObject({ signIn: SI_SUDO, fields: ['password'] });
       expect(JSON.stringify(staged?.body)).not.toContain('evil.example');
       expect(fake.keys().some(key => key.endsWith('/commit'))).toBe(true);
       expect(q(mounted.container, '[data-rule-offer]').getAttribute('data-rule-offer')).toBe('done');
@@ -110,6 +110,18 @@ describe('the "Don’t ask again" offer after a saved sign-in', () => {
       await settle();
       expect(mounted.container.innerHTML).toBe('');
       expect(fake.keys().filter(key => key === 'GET /v1/accounts')).toEqual([]);
+    } finally {
+      await mounted.unmount();
+    }
+  });
+
+  it('draws nothing for a website sign-in: its one automatic fill is the account switch (W1-12b)', async () => {
+    const { fake, element } = offer({}, { ...SLOT, entry: 'GITHUB', signIn: SI_GITHUB, place: 'github.com' });
+    const mounted = await mount(element);
+    try {
+      await settle();
+      expect(mounted.container.innerHTML).toBe('');
+      expect(fake.keys()).not.toContain('POST /v1/sign-in-rules/stages');
     } finally {
       await mounted.unmount();
     }

@@ -13,6 +13,7 @@ import {
   type GateApi,
   type GateConfig,
   LIMITED_DEVICE_GRANTS,
+  NO_DEVICE_GRANTS,
   STEP_UP_ACTS,
 } from '@ferretry/core-gate/contract';
 import { stepUpWitnessConformance } from '@ferretry/core-gate/contract/testing';
@@ -101,6 +102,8 @@ function world(
     readonly request?: (init: { readonly headers: Headers }) => Response;
     /** What the Connections port answers WHEN ASKED (a live read, so a test may provide it after the runtime is built). */
     readonly connections?: () => ConnectionsApi | undefined;
+    /** What Gate's host registry answers to an enrolment (a code minted for a host); absent refuses every one. */
+    readonly hosts?: AccessRuntimeDeps['hosts'];
   } = {},
 ): World {
   const folder = options.folder ?? new MemoryStateFolder();
@@ -150,6 +153,7 @@ function world(
   const runtime = new AccessRuntime({
     kernel,
     gate,
+    hosts: options.hosts ?? { enroll: async () => ({ ok: false, refusal: 'not-saved' }) },
     connections: options.connections ?? (() => undefined),
     host,
     ...(options.stages === undefined ? {} : { stages: options.stages }),
@@ -182,7 +186,7 @@ test('runtime wiring logs a damaged unlock ledger notice once and keeps devices 
 });
 
 /** Mints a code at the machine (the owner's `fy pair`) and hands it back; never printed. */
-async function mint(w: World, grants?: 'full' | 'limited'): Promise<string> {
+async function mint(w: World, grants?: 'full' | 'limited' | 'host'): Promise<string> {
   const response = await w.runtime.handler('POST /v1/pair/code')(
     call({
       host: true,
@@ -355,6 +359,27 @@ describe('the pair session mode', () => {
     expect((outcome.fields.response as { carriers: unknown }).carriers).toEqual([]);
   });
 
+  test('a HOST code answers its redemption flagged as a host, and a device code does not', async () => {
+    const w = world({
+      hosts: {
+        enroll: async () => ({
+          ok: true,
+          host: {
+            id: `fy_device_id_${'h'.repeat(22)}`,
+            name: 'build box',
+            pairedAt: '2026-11-06T09:00:00.000Z' as never,
+            local: false,
+          },
+        }),
+      },
+    });
+    const host = await redeem(w, { code: await mint(w, 'host'), deviceKey: await newDeviceKey() });
+    const device = await redeem(w, { code: await mint(w), deviceKey: await newDeviceKey() });
+    if (host === 'refused' || device === 'refused') throw new Error('refused');
+    expect(host.fields.host).toBe(true);
+    expect(Object.keys(device.fields)).toEqual(['response']);
+  });
+
   test('P6 no bearer value exists: the paired outcome holds no token and the device record holds only the public key', async () => {
     const w = world();
     const key = await newDeviceKey();
@@ -517,6 +542,22 @@ describe('the pair session mode', () => {
       kind: 'device',
       holder: deviceId as HolderId,
       grants: FULL_DEVICE_GRANTS,
+      platform: 'browser',
+    });
+  });
+
+  test('W2 a registered worker is answered as platform worker with every grant off, so Gate admits it only on a worker route', async () => {
+    const w = world();
+    const { pairing } = await w.runtime.ready();
+    const key = await newDeviceKey();
+    const outcome = await redeem(w, { code: pairing.mint('full', undefined, 'worker').code, deviceKey: key });
+    if (outcome === 'refused') throw new Error('the worker registration was refused');
+    const { deviceId } = PairingResponseSchema.parse(outcome.fields.response);
+    expect(w.runtime.credentials.standing(deviceId as HolderId, w.clock.now())).toEqual({
+      kind: 'device',
+      holder: deviceId as HolderId,
+      grants: NO_DEVICE_GRANTS,
+      platform: 'worker',
     });
   });
 

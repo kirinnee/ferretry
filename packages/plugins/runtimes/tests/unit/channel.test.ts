@@ -18,6 +18,18 @@ const NO_STREAM_WITH_PANE: HarnessProtocolFact = {
 };
 
 describe('resolveChannel', () => {
+  test('an offered protocol can keep the normal route as default until consumers are wired', () => {
+    const protocol = { ...CODEX, defaultChannel: 'typed' as const };
+    for (const asked of [undefined, 'default'] as const) {
+      for (const liveRepliesOn of [false, true]) {
+        expect(resolveChannel(asked, protocol, liveRepliesOn)).toEqual({ channel: 'typed' });
+        expect(
+          channelViewOf({ asked, protocol, liveRepliesOn, harnessKey: 'codex', displayName: 'Codex' }).replies,
+        ).toEqual({ control: 'choice', protocol: 'app-server', defaultsTo: 'typed', liveRepliesOn });
+      }
+    }
+    expect(resolveChannel('protocol', protocol, false)).toEqual({ channel: 'protocol' });
+  });
   test('typed is always typed where the harness has a normal route', () => {
     expect(resolveChannel('typed', CODEX, true)).toEqual({ channel: 'typed' });
     expect(resolveChannel('typed', CODEX, false)).toEqual({ channel: 'typed' });
@@ -134,6 +146,44 @@ describe('channelViewOf', () => {
     expect(view({ protocol: ACP_COARSE, harnessKey: 'dsh', displayName: 'DeepSeek dsh' }).replies).toEqual({
       control: 'line',
       line: 'dsh sends its reply when it is finished.',
+    });
+  });
+
+  test('says Live is the default only when the workspace is trusted for a harness that gates it (Kiro), and nothing for the rest', () => {
+    const KIRO: HarnessProtocolFact = { ...CODEX, kind: 'acp' };
+    const kiro = view({ harnessKey: 'kiro', displayName: 'Kiro', protocol: KIRO });
+    // The launch still resolves `default` to the protocol (Kiro's own guard applies the trust gate after it); only the words are conditional.
+    expect(kiro.resolved).toBe('protocol');
+    expect(kiro.replies).toEqual({
+      control: 'choice',
+      protocol: 'acp',
+      defaultsTo: 'protocol',
+      liveRepliesOn: true,
+      defaultCondition:
+        'Kiro starts Live by default only when its workspace is trusted (trustWorkspace); otherwise it stays Normal.',
+      newAgentsOnly: true,
+    });
+    // Nothing to qualify when the default is Normal anyway, or when the harness has no such gate.
+    expect(view({ harnessKey: 'kiro', displayName: 'Kiro', protocol: KIRO, liveRepliesOn: false }).replies).toEqual({
+      control: 'choice',
+      protocol: 'acp',
+      defaultsTo: 'typed',
+      liveRepliesOn: false,
+      newAgentsOnly: true,
+    });
+    expect(view({ harnessKey: 'opencode', displayName: 'OpenCode', protocol: KIRO }).replies).toEqual({
+      control: 'choice',
+      protocol: 'acp',
+      defaultsTo: 'protocol',
+      liveRepliesOn: true,
+      newAgentsOnly: true,
+    });
+    // Codex fixes nothing at creation: its launch follows the channel at every start, so it carries none of these words.
+    expect(view({ harnessKey: 'codex', displayName: 'Codex', protocol: KIRO }).replies).toEqual({
+      control: 'choice',
+      protocol: 'acp',
+      defaultsTo: 'protocol',
+      liveRepliesOn: true,
     });
   });
 

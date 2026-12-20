@@ -1,5 +1,10 @@
-import { Loading } from '@ferretry/app/ui';
-import { useWorkspaceInstanceList, useWorkspaceInstances } from '@ferretry/app';
+import {
+  type CloseAskRequest,
+  useCloseSurfaceAsk,
+  useWorkspaceInstanceList,
+  useWorkspaceInstances,
+} from '@ferretry/app';
+import { Button, Loading } from '@ferretry/app/ui';
 /**
  * BACKGROUND JOBS, under the Processes list (docs/jobs.md): the commands the keeper runs for this ferret — name, state, age, exit
  * code — and, opened, the tail of each one's log. A job is not a process of the agent's: it lives in the daemon-owned tmux
@@ -16,7 +21,8 @@ import {
   JobOutputViewSchema,
   type JobView,
 } from '../../../contract/index.ts';
-import type { ProcessCalls } from '../../lib/session-processes.ts';
+import { jobInstance } from '../../lib/instance-tabs.ts';
+import { type ProcessCalls, stopJob } from '../../lib/session-processes.ts';
 import type { DaemonSessionScope } from '../../shell.ts';
 
 const JOB_ROUTES = {
@@ -44,6 +50,13 @@ export function jobStateText(job: JobView): string {
     : `exit ${String(job.exitCode ?? '?')} (${job.signal})`;
 }
 
+/** Who stopped an ended job, in the owner's words: "stopped by you", "stopped by its ferret", "stopped by the Warden". */
+export function jobStoppedText(job: JobView): string | undefined {
+  if (job.stoppedBy === undefined) return undefined;
+  if (job.stoppedBy.by === 'owner') return 'stopped by you';
+  return job.stoppedBy.by === 'warden' ? 'stopped by the Warden' : 'stopped by its ferret';
+}
+
 /** The job's age in the coarsest sensible unit. */
 export function jobAgeText(job: JobView, nowMs: number): string {
   const seconds = Math.max(0, Math.round((nowMs - Date.parse(job.startedAt)) / 1_000));
@@ -51,6 +64,25 @@ export function jobAgeText(job: JobView, nowMs: number): string {
   if (seconds < 5_400) return `${String(Math.round(seconds / 60))}m`;
   if (seconds < 172_800) return `${String(Math.round(seconds / 3_600))}h`;
   return `${String(Math.round(seconds / 86_400))}d`;
+}
+
+/**
+ * WHEN STOPPING A JOB ASKS (owner ruling, 18 Dec 2026: ask ONCE, only when something is using it): a running job with a
+ * live attachment (a ferret is waiting on its output) or one a ferret started. A job a person started that nobody waits on,
+ * and one that already ended, stops (or needs no stop) without a question.
+ */
+export function jobStopAsk(job: JobView): CloseAskRequest | undefined {
+  if (job.state !== 'running') return undefined;
+  const waiting = job.attachments > 0;
+  if (!waiting && job.startedBy.by !== 'agent') return undefined;
+  return {
+    key: `job:${job.id}`,
+    title: `Stop ${job.name}?`,
+    message: waiting
+      ? 'A ferret is waiting on this job. Stopping it ends its command.'
+      : 'A ferret started this job. Stopping it ends its command.',
+    confirmLabel: 'Stop',
+  };
 }
 
 function JobLog({
@@ -119,6 +151,32 @@ export function JobsSection({ client, scope, now = Date.now, pollMs = JOBS_POLL_
   const [list, setList] = useState<JobListView | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [openId, setOpenId] = useState<string | null>(null);
+  // Bumped after a stop so the list is read again at once, not at the next poll.
+  const [reads, setReads] = useState(0);
+  const [stopping, setStopping] = useState<ReadonlySet<string>>(new Set());
+  const [stopProblem, setStopProblem] = useState<string | null>(null);
+  const closeAsk = useCloseSurfaceAsk();
+  /** THE ONE STOP of this section: asks only when a ferret is using the job, then calls the daemon's stop route once. */
+  const requestStop = async (job: JobView): Promise<boolean> => {
+    const request = jobStopAsk(job);
+    if (request !== undefined && !(await closeAsk.ask(request))) return false;
+    setStopping(current => new Set(current).add(job.id));
+    setStopProblem(null);
+    try {
+      const stopped = await stopJob(client, scope, job.id);
+      setList(current =>
+        current === null
+          ? current
+          : { ...current, jobs: current.jobs.map(one => (one.id === stopped.id ? stopped : one)) },
+      );
+    } catch (error) {
+      setStopProblem(error instanceof Error ? error.message : 'the job could not be stopped');
+    } finally {
+      setStopping(current => new Set([...current].filter(id => id !== job.id)));
+      setReads(count => count + 1);
+    }
+    return true;
+  };
   const [opened, setOpened] = useState<readonly string[]>(
     () =>
       owner
@@ -128,7 +186,7 @@ export function JobsSection({ client, scope, now = Date.now, pollMs = JOBS_POLL_
   );
   const workspace = useWorkspaceInstanceList(
     'terminals.processes',
-    (list?.jobs ?? []).filter(job => opened.includes(job.id)).map(job => ({ id: job.id, label: job.name })),
+    (list?.jobs ?? []).filter(job => opened.includes(job.id)).map(jobInstance),
     {
       select: setOpenId,
       close: id => {
@@ -138,6 +196,7 @@ export function JobsSection({ client, scope, now = Date.now, pollMs = JOBS_POLL_
     },
     list !== null,
   );
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `reads` is only a trigger — a stop reads the list again at once
   useEffect(() => {
     let live = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -160,7 +219,7 @@ export function JobsSection({ client, scope, now = Date.now, pollMs = JOBS_POLL_
       live = false;
       if (timer !== undefined) clearTimeout(timer);
     };
-  }, [client, scope.sessionId, pollMs]);
+  }, [client, scope.sessionId, pollMs, reads]);
 
   if (list === null || list.jobs.length === 0) return null;
   const nowMs = now();
@@ -174,34 +233,64 @@ export function JobsSection({ client, scope, now = Date.now, pollMs = JOBS_POLL_
           Showing the last answer — {problem}
         </p>
       )}
+      {stopProblem === null ? null : (
+        <p className="fy-proc-banner text-meta" role="alert">
+          Could not stop the job — {stopProblem}
+        </p>
+      )}
       <ul className="fy-proc-list">
         {list.jobs.map(job => (
-          <li className="fy-proc-job" data-job={job.id} data-state={job.state} key={job.id}>
-            <button
-              aria-expanded={openId === job.id}
-              className="fy-proc-job__row"
-              onClick={() => {
-                if (workspace !== null && openId === job.id) {
-                  void workspace.close(`terminals.processes:${job.id}`);
-                  return;
-                }
-                setOpenId(openId === job.id ? null : job.id);
-                if (workspace !== null) {
-                  setOpened(current => (current.includes(job.id) ? current : [...current, job.id]));
-                  workspace.select(`terminals.processes:${job.id}`);
-                }
-              }}
-              type="button"
-            >
-              <span className="fy-proc-job__name">{job.name}</span>
-              <span className="fy-proc-job__state text-meta">{jobStateText(job)}</span>
-              <span className="fy-proc-job__age text-meta">{jobAgeText(job, nowMs)}</span>
-              <span className="fy-proc-job__command text-muted">{job.command}</span>
-            </button>
+          <li
+            className="fy-proc-job"
+            data-job={job.id}
+            data-state={job.state}
+            data-stopped-by={job.stoppedBy?.by}
+            key={job.id}
+          >
+            <div className="fy-proc-job__head">
+              <button
+                aria-expanded={openId === job.id}
+                className="fy-proc-job__row"
+                onClick={() => {
+                  if (workspace !== null && openId === job.id) {
+                    void workspace.close(`terminals.processes:${job.id}`);
+                    return;
+                  }
+                  setOpenId(openId === job.id ? null : job.id);
+                  if (workspace !== null) {
+                    setOpened(current => (current.includes(job.id) ? current : [...current, job.id]));
+                    workspace.select(`terminals.processes:${job.id}`);
+                  }
+                }}
+                type="button"
+              >
+                <span className="fy-proc-job__name">{job.name}</span>
+                <span className="fy-proc-job__state text-meta">
+                  {[jobStateText(job), jobStoppedText(job)].filter(Boolean).join(' · ')}
+                </span>
+                <span className="fy-proc-job__age text-meta">{jobAgeText(job, nowMs)}</span>
+                <span className="fy-proc-job__command text-muted">{job.command}</span>
+              </button>
+              {job.state === 'running' && (
+                <Button
+                  aria-label={`Stop job ${job.name}`}
+                  className="fy-proc-job__stop min-h-[44px]"
+                  data-job-stop={job.id}
+                  disabled={stopping.has(job.id)}
+                  onClick={() => void requestStop(job)}
+                  size="sm"
+                  type="button"
+                  variant="ghost"
+                >
+                  {stopping.has(job.id) ? 'Stopping…' : 'Stop'}
+                </Button>
+              )}
+            </div>
             {openId === job.id ? <JobLog client={client} job={job} pollMs={JOB_LOG_POLL_MS} scope={scope} /> : null}
           </li>
         ))}
       </ul>
+      {closeAsk.element}
     </section>
   );
 }

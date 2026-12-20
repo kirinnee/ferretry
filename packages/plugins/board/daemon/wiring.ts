@@ -72,11 +72,15 @@ import {
 import { lazyBoardDb } from './adapters/store/lazy-db.ts';
 import { SqliteTaskStore } from './adapters/store/sqlite-task-store.ts';
 import { TaskSearch } from './adapters/store/task-search.ts';
+import { WaitingTasks } from './adapters/store/waiting-tasks.ts';
 import { CountsReader, FindReader } from './find/index.ts';
 import { KernelSweepMemory } from './adapters/store/sweep-memory.ts';
 import {
+  actorOf,
   BoardService,
+  type BoardCaller,
   BoardSweep,
+  requireValidTask,
   TaskAskLinks,
   type TaskObligations,
   TaskStartRefused,
@@ -99,6 +103,7 @@ import {
   BoardIndex,
   isOpenOnBoard,
   taskCategory,
+  storedCategory,
   stillBuilding,
   ownerDelegation,
   BoardGateCheck,
@@ -108,8 +113,12 @@ import {
   type GateCheckItem,
   type TranscriptEvent,
 } from './lib/board/index.ts';
+import type { ArchivedBoards } from './lib/board/archived.ts';
 import { prOf } from './lib/board/task-pr.ts';
 import { writeStamp } from './lib/board/working-index.ts';
+import { ProveService } from './lib/work/prove-service.ts';
+import { StackKeeper } from './lib/work/index.ts';
+import { WorkService } from './lib/work/stage-service.ts';
 import { githubWatchJob, type GithubWatch } from './lib/github/index.ts';
 import {
   BoardSwitchService,
@@ -118,6 +127,7 @@ import {
   InferredLaneProposer,
   KeyedSerial,
   LaneSetService,
+  SCRATCH_ROOTS,
   ProjectAdoption,
   expandProjectRoots,
   LANE_PROPOSAL_SOURCE,
@@ -146,11 +156,18 @@ export interface BoardWiringNeeds {
   readonly product: string;
   readonly version: string;
   readonly defs: BoardDefs;
+  /** Told after every board write that published `board.changed`: the planner is kicked to look again. */
+  readonly onChanged?: () => void;
 }
 
 /** Everything the plugin assembles, so `index.ts` stays a table of what is provided. */
 export interface BoardWorld {
   readonly service: BoardService;
+  readonly store: import('./lib/board/index.ts').BoardStore;
+  /** Triage and stage moves of a Work task. */
+  readonly work: WorkService;
+  /** What the end of a watch window does to a task (E14). */
+  readonly prove: ProveService;
   /** The board's Find (pages, deltas, history) and its counts: what the app paints from. */
   readonly find: FindReader;
   readonly counts: CountsReader;
@@ -161,6 +178,14 @@ export interface BoardWorld {
   /** Stops the search index job's retry timer and waits for the job in flight, on shutdown. */
   readonly closeSearchIndex: () => Promise<void>;
   readonly lanes: LaneSetService;
+  /** Asks' link from an ask to its task, and what a ferret's project is resolved from: what the project-needs read shares. */
+  readonly askLinks: TaskAskLinks;
+  readonly waiting: WaitingTasks;
+  readonly laneFacts: {
+    readonly ferrets: FerretsProjectFacts;
+    readonly registry: UsedProjects;
+    readonly probe: GitRepositoryProbe;
+  };
   readonly switches: BoardSwitchService;
   readonly gates: GateItems;
   readonly obligations: TaskObligations;
@@ -248,8 +273,9 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   const probe = new GitRepositoryProbe(kernel.spawn);
   const gitFacts = new GitProjectFacts(kernel.spawn, probe);
   const registry = new UsedProjects(needs.projects);
-  const ferretProjects = new FerretProjects(facts, registry, probe, ['/tmp', '/var/tmp', '/private/tmp']);
-  const archived = async (projectId: BoardProjectId): Promise<string | undefined> => {
+  const ferretProjects = new FerretProjects(facts, registry, probe, SCRATCH_ROOTS);
+  // An archived project's board is read-only (Projects, "Archived"): the project record says so. The board, Work, the switch and the refiler all ask it.
+  const archived: ArchivedBoards = async projectId => {
     const found = await needs.projects()?.find(projectId as unknown as ProjectId);
     return found?.archivedAt === undefined ? undefined : found.name;
   };
@@ -280,11 +306,9 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     diagnostics,
     machineId,
     now: clock.now,
-    // The lane's category is stored with the card so a lane page reads it from an index (B4 re-reads it on a lane edit).
-    categoryOf: async task => {
-      const laneSet = await lanes.laneSet(task.projectId);
-      return laneSet === null ? undefined : taskCategory(task, new Map([[task.projectId, laneSet]]));
-    },
+    // The lane's category is stored with the card so a lane page reads it from an index (B4 re-reads it on a lane edit). A Work
+    // card's comes from its stage alone: a damaged lane file never stops a write to one (a deadline fail among them).
+    categoryOf: async task => await storedCategory(task, async project => await lanes.laneSet(project)),
   });
   const proposer = new InferredLaneProposer(lanes, gitFacts);
   const adoption = new ProjectAdoption({
@@ -300,7 +324,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
       return {
         projectRoots: expandProjectRoots(roots, '/'),
         home: '/',
-        scratchRoots: ['/tmp', '/var/tmp', '/private/tmp'],
+        scratchRoots: SCRATCH_ROOTS,
       };
     },
     serial,
@@ -342,13 +366,16 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   };
   // gates are told after every committed write of a task; bound late for the same reason as the lanes.
   let gateItems: GateItems | undefined;
+  // the stack keeper writes through the service, so the service reaches it late (the merge gate asks it before it answers).
+  let stackKeeper: StackKeeper | undefined;
   const askLinks = new TaskAskLinks(new AsksTaskAskReader(obligations, asks), diagnostics);
   const activity = new LivenessActivityDeriver({ sessions: liveness, clock });
+  const names = new FerretsNames(ferrets);
   const service = new BoardService({
     store,
     lanes,
     parents,
-    names: new FerretsNames(ferrets),
+    names,
     focus,
     reopen,
     done,
@@ -360,6 +387,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
         // The job is started first: a publication that fails must not leave a written task unindexed.
         indexed();
         kernel.events.publish(BoardChanged, event);
+        needs.onChanged?.();
       },
     },
     clock,
@@ -375,10 +403,27 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     gates: { written: async id => await gateItems?.written(id) },
     moving: needs.moving,
     moved: needs.moved,
-    // An archived project's board is read-only (Projects, "Archived"): the project record says so.
     archived,
+    stack: { reconcile: async (id, index) => await stackKeeper?.reconcile(id, index) },
+    schedulerOwns: () => kernel.config.file(defs.config)?.work.dispatch === 'on',
   });
   board = service;
+  // Work (E2): triage and stage moves, over the same ports and the board service's own task write.
+  const workPorts = {
+    store,
+    lanes,
+    clock,
+    names,
+    machineId,
+    helpers,
+    serial,
+    archived,
+    valid: requireValidTask,
+    actorOf: (caller: BoardCaller) => actorOf(caller, names),
+  };
+  const work = new WorkService(workPorts, service);
+  // E14: what a watch window's end does to a task (the loops plugin tells it through the board port).
+  const prove = new ProveService(workPorts, service);
 
   // ── gates: the card's entry into a gate lane is an obligation Asks shows; answering it moves the task ─────────
   const gateTask = async (stored: Task, view?: TaskView): Promise<GateTask> => {
@@ -450,9 +495,17 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   gateItems = gates;
 
   // ── starting a ferret on a task ───────────────────────────────────────────────────────────────────────────────
+  const stack = new StackKeeper({
+    store,
+    machineId: () => machineId() ?? '',
+    act: async (id, request, requestId) => await service.act(id, request, { kind: 'daemon' }, undefined, requestId),
+    diagnostics,
+  });
+  stackKeeper = stack;
   const startResults = new Map<string, import('../contract/index.ts').TaskStartResponse>();
   const startPorts: StartOnTaskPorts = {
     card: async id => await service.card(id),
+    mergeTargetOf: async id => await stack.mergeTarget(id),
     folderOf: async task => {
       const project = ProjectIdSchema.safeParse(task.projectId);
       return project.success ? (await needs.projects()?.find(project.data))?.path : undefined;
@@ -543,9 +596,11 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
       diagnostics,
     },
     watcher: {
+      archived,
       board: {
         snapshot: async scope => await service.snapshot(scope),
-        recordPullRequests: async (id, update, seen) => await service.recordPullRequests(id, update, seen),
+        recordPullRequests: async (...parameters) => await service.recordPullRequests(...parameters),
+        batch: async work => await service.githubBatch(work),
         act: async (id, request, caller) => await service.act(id, request, caller),
       },
       gh: new GhSpawnRunner(kernel.spawn, kernel.clock),
@@ -567,7 +622,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
       transcripts: messages,
       version: needs.version,
     },
-    clock: { now: clock.now, random },
+    clock: { now: clock.now, random, yieldToLoop: async () => await kernel.clock.sleep(milliseconds(0)) },
     diagnostics,
   });
 
@@ -575,6 +630,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     board: service,
     sessions: liveness,
     guard: liveness,
+    stack,
     memory: sweepMemory,
     nudges: {
       send: async (ferret, message) => {
@@ -816,6 +872,9 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
 
   return {
     service,
+    store,
+    work,
+    prove,
     find,
     counts,
     kickSearchIndex: indexed,
@@ -827,6 +886,9 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
       laneSets: async projects => await service.laneSetsFor(projects as readonly BoardProjectId[]),
     }),
     lanes,
+    askLinks,
+    waiting: new WaitingTasks(cardsDb, () => kernel.clock.nowMs()),
+    laneFacts: { ferrets: facts, registry, probe },
     switches,
     gates,
     obligations,

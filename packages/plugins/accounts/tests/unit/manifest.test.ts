@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { AUDIT, CONFIGURE, NARROW_CONFIGURE, SKIP_READ, USE } from '../../contract/index.ts';
+import { STEP_UP_ACTS } from '@ferretry/core-gate/contract';
 import manifest from '../../manifest.ts';
 
 const routes = manifest.actions.routes;
@@ -7,8 +8,19 @@ const oneOf = (given: unknown, allowed: readonly unknown[]): boolean =>
   allowed.some(each => JSON.stringify(each) === JSON.stringify(given));
 
 describe('accounts manifest', () => {
-  test("declares today's account, rule, secure-copy and phone-approval routes", () => {
-    expect(routes).toHaveLength(57);
+  test("declares today's account, rule, secure-copy and phone-approval routes, the two just-in-time grant routes and the two stopped-sign-in routes", () => {
+    expect(routes).toHaveLength(63);
+  });
+  test('no route suggests a standing rule (W1-12b)', () => {
+    expect(routes.some(entry => entry.key.includes('suggestion'))).toBe(false);
+  });
+  test("the just-in-time grant's yes needs secrets use and its own fresh passkey act; reading its cards never does (W1-9)", () => {
+    const read = routes.find(entry => entry.key === 'GET /v1/sign-in-grants');
+    const answer = routes.find(entry => entry.key === 'POST /v1/sign-in-grants/:ask/answer');
+    expect(read?.capability).toEqual(USE.secrets);
+    expect(read?.caller).toBe('person');
+    expect(answer?.capability).toEqual({ ...USE.secrets, act: STEP_UP_ACTS.approveSignInGrant });
+    expect(answer?.caller).toBe('person');
   });
   test('the removed saved-login routes and secret entry verbs are not declared (S84)', () => {
     expect(routes.some(entry => entry.key.includes('/v1/secrets/logins'))).toBe(false);
@@ -20,7 +32,12 @@ describe('accounts manifest', () => {
     for (const entry of routes) expect(entry.minimum).toBe('operator');
   });
   test('I178 login routes need secrets use to list and secrets configure to change, and each change is a kept secrets.changed', () => {
-    const login = routes.filter(entry => entry.key.includes(' /v1/accounts') && !entry.key.includes('/sign-in-rules/'));
+    const login = routes.filter(
+      entry =>
+        entry.key.includes(' /v1/accounts') &&
+        !entry.key.includes('/sign-in-rules/') &&
+        !entry.key.includes('/switch/stage'),
+    );
     expect(login.length).toBeGreaterThan(20);
     const list = login.find(entry => entry.key === 'GET /v1/accounts');
     expect(list?.capability).toEqual(USE.secrets);
@@ -36,9 +53,10 @@ describe('accounts manifest', () => {
       }
     }
   });
-  test('lists the agent tools (account_hint, the four secure-copy tools and the asking tool), none showing a value', () => {
+  test('lists the agent tools (account_hint, sign_in, the four secure-copy tools and the asking tool), none showing a value', () => {
     expect(manifest.actions.agentTools.map(entry => entry.name)).toEqual([
       'account_hint',
+      'sign_in',
       'secure_copy',
       'secure_list',
       'secure_discard',

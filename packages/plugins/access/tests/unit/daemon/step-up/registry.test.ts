@@ -144,8 +144,8 @@ describe('StepUpRegistry fresh proof (acts that add access)', () => {
     const registry = openRegistry();
     registry.grant(phone, NOW, true, STEP_UP_ACTS.loosenConfig);
 
-    // Act / Assert — a leftover proof for another act is not a catalog-install proof, and is kept.
-    should(registry.claimFresh(phone, NOW, STEP_UP_ACTS.catalogInstall)).be.false();
+    // Act / Assert — a leftover proof for another act is not a registry-install proof, and is kept.
+    should(registry.claimFresh(phone, NOW, STEP_UP_ACTS.registryInstall)).be.false();
     should(registry.freshlyHeld(phone, NOW)).be.true();
     should(registry.claimFresh(phone, NOW, STEP_UP_ACTS.loosenConfig)).be.true();
     should(registry.claimFresh(phone, NOW, STEP_UP_ACTS.loosenConfig)).be.false();
@@ -158,20 +158,20 @@ describe('StepUpRegistry fresh proof (acts that add access)', () => {
     registry.grant(laptop, NOW, false);
 
     // Act / Assert
-    should(registry.claimFresh(phone, NOW, STEP_UP_ACTS.catalogInstall)).be.false();
-    should(registry.claimFresh(laptop, NOW, STEP_UP_ACTS.catalogInstall)).be.false();
+    should(registry.claimFresh(phone, NOW, STEP_UP_ACTS.registryInstall)).be.false();
+    should(registry.claimFresh(laptop, NOW, STEP_UP_ACTS.registryInstall)).be.false();
     should(registry.claimFresh(phone, NOW)).be.true();
   });
 
   it('should hand a proof for an act to exactly one of two claims that race for it', () => {
     // Arrange
     const registry = openRegistry();
-    registry.grant(phone, NOW, true, STEP_UP_ACTS.catalogInstall);
+    registry.grant(phone, NOW, true, STEP_UP_ACTS.registryInstall);
 
     // Act
     const claims = [
-      registry.claimFresh(phone, NOW, STEP_UP_ACTS.catalogInstall),
-      registry.claimFresh(phone, NOW, STEP_UP_ACTS.catalogInstall),
+      registry.claimFresh(phone, NOW, STEP_UP_ACTS.registryInstall),
+      registry.claimFresh(phone, NOW, STEP_UP_ACTS.registryInstall),
     ];
 
     // Assert
@@ -181,13 +181,13 @@ describe('StepUpRegistry fresh proof (acts that add access)', () => {
   it('should replace the act a proof was stamped for when the next passkey is proved for another', () => {
     // Arrange
     const registry = openRegistry();
-    registry.grant(phone, NOW, true, STEP_UP_ACTS.catalogInstall);
+    registry.grant(phone, NOW, true, STEP_UP_ACTS.registryInstall);
 
     // Act
     registry.grant(phone, NOW + 1, true, STEP_UP_ACTS.loosenConfig);
 
     // Assert
-    should(registry.claimFresh(phone, NOW + 1, STEP_UP_ACTS.catalogInstall)).be.false();
+    should(registry.claimFresh(phone, NOW + 1, STEP_UP_ACTS.registryInstall)).be.false();
     should(registry.claimFresh(phone, NOW + 1, STEP_UP_ACTS.loosenConfig)).be.true();
   });
 
@@ -331,13 +331,13 @@ describe('ChallengeLedger', () => {
   it('should hand back the act a challenge was issued for, once', () => {
     // Arrange
     const ledger = new ChallengeLedger();
-    ledger.issue(phone, 'step-up', bytes(1), NOW, undefined, { kind: 'act', act: STEP_UP_ACTS.catalogInstall });
+    ledger.issue(phone, 'step-up', bytes(1), NOW, undefined, { kind: 'act', act: STEP_UP_ACTS.registryInstall });
     ledger.issue(laptop, 'step-up', bytes(2), NOW);
 
     // Act / Assert
     const first = ledger.takeWithAct(phone, 'step-up', NOW);
     should(first?.bytes).eql(bytes(1));
-    should(first?.stamp).eql({ kind: 'act', act: STEP_UP_ACTS.catalogInstall });
+    should(first?.stamp).eql({ kind: 'act', act: STEP_UP_ACTS.registryInstall });
     should(ledger.takeWithAct(phone, 'step-up', NOW)).be.undefined();
     const plain = ledger.takeWithAct(laptop, 'step-up', NOW);
     should(plain?.bytes).eql(bytes(2));
@@ -477,7 +477,7 @@ describe('StepUpRegistry bound proof (an act every caller must prove)', () => {
     should(registry.held(phone, NOW)).be.false();
     should(registry.claimFresh(phone, NOW)).be.false();
     should(registry.claimFresh(phone, NOW, STEP_UP_ACTS.addDevice)).be.false();
-    should(registry.claimFresh(phone, NOW, STEP_UP_ACTS.catalogInstall)).be.false();
+    should(registry.claimFresh(phone, NOW, STEP_UP_ACTS.registryInstall)).be.false();
     // …and it is still there for the save it was proved for.
     should(registry.claimFresh(phone, NOW, STEP_UP_ACTS.addTwoFactorKey, STAGE_A)).be.true();
   });

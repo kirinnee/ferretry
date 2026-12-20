@@ -43,7 +43,7 @@ import type { CapabilityGrantView, GrantsPatch, GrantsView } from '../../contrac
  * secret to type: it is a touch on this device, it lasts a short while, and it never widens.
  */
 export const STEP_UP_NOTE =
-  'Changing how a capability behaves, or opening a terminal, the browser, a pairing code, a stored secret or sharing a catalog, asks you to confirm with your passkey on this device. It covers this open copy of the app for a short while and never turns anything on that was switched off.';
+  'Changing how a capability behaves, or opening a terminal, the browser, a pairing code, a stored secret or sharing a registry, asks you to confirm with your passkey on this device. It covers this open copy of the app for a short while and never turns anything on that was switched off.';
 
 /**
  * The capability as an operator reads it, so a refusal names a thing rather than a key.
@@ -61,8 +61,9 @@ const CAPABILITY_NOUNS: Readonly<Record<CapabilityName, string>> = {
   warden: 'fleet supervision',
   pairing: 'device pairing',
   secrets: 'the secret store',
-  sharing: 'catalog sharing',
+  sharing: 'registry sharing',
   voice: 'speech and voice',
+  device: 'phone screens on workers',
 };
 
 export const capabilityNoun = (capability: CapabilityName): string => CAPABILITY_NOUNS[capability];
@@ -78,6 +79,7 @@ const CAPABILITY_LABELS: Readonly<Record<CapabilityName, string>> = {
   secrets: 'Secrets',
   sharing: 'Sharing',
   voice: 'Voice',
+  device: 'Phone screens',
 };
 
 export const capabilityLabel = (capability: CapabilityName): string => CAPABILITY_LABELS[capability];
@@ -97,8 +99,9 @@ const USE_ACTS: Readonly<Record<CapabilityName, string>> = {
   warden: 'use fleet supervision',
   pairing: 'add or manage a paired device',
   secrets: 'run a command with a stored secret',
-  sharing: 'manage or export a shared catalog',
+  sharing: 'manage or export a shared registry',
   voice: 'use speech on this machine',
+  device: 'view or drive a phone screen',
 };
 
 /**
@@ -108,13 +111,14 @@ const USE_ACTS: Readonly<Record<CapabilityName, string>> = {
  */
 const ACCESS_ACTS: Readonly<Record<NonNullable<StepUpDemand['act']>, string>> = {
   'add-device': 'add a device',
+  'register-worker': 'register a worker machine',
   'widen-device': 'give another device more access',
   'enable-agent-control': 'let agents control that again',
   'loosen-config': 'put a configuration change into effect',
   'clone-secrets': 'copy secrets to another machine',
   'loosen-security': 'make this machine ask for your passkey less often',
-  'catalog-install': 'install something from a shared catalog',
-  'share-catalog': 'share a catalog with someone',
+  'registry-install': 'install something from a shared registry',
+  'share-registry': 'share a registry with someone',
   'share-link': 'publish one item as a link anyone holding it can install',
   'add-2fa-key': 'save automatic 2FA codes for an account',
   'allow-profile-targets': 'let paste rules paste into programs in your own profile',
@@ -125,6 +129,7 @@ const ACCESS_ACTS: Readonly<Record<NonNullable<StepUpDemand['act']>, string>> = 
   'show-terminals': 'show open terminals',
   'test-browser-proxy': 'test the browser proxy',
   'approve-connector': 'approve a Claude connector',
+  'approve-sign-in-grant': 'let a ferret sign in',
   'approve-plugin': 'approve a plugin to run with your rights, exactly as you read it',
   'approve-account-default': 'use this account automatically',
   'relocate-ferret': 'move a ferret to another machine',
@@ -163,9 +168,11 @@ const CAPABILITY_REACH: Readonly<Record<CapabilityName, string>> = {
   secrets:
     'Runs a command with a stored secret in its environment — code on this machine; and sets or deletes stored secrets.',
   sharing:
-    'Making catalogs of this machine’s skills and MCP setups and exporting them as signed files, which makes this machine vouch for what they hold. Sharing with named people comes in a later update.',
+    'Making registries of this machine’s skills and MCP setups and exporting them as signed files, which makes this machine vouch for what they hold. Sharing with named people comes in a later update.',
   voice:
     'Installing and removing the speech engine on this machine (a download of about 700 MB), and turning speech into text and finding voice in audio with it.',
+  device:
+    'Seeing a worker’s phone screen, tapping and typing on it, and (configure) managing the phones a worker offers. A phone can hold signed-in apps, so this is as broad as the browser.',
 };
 
 export const capabilityReach = (capability: CapabilityName): string => CAPABILITY_REACH[capability];
@@ -281,7 +288,7 @@ const POSTURE_COPY = {
     badge: 'Governed',
     headline: 'The operator’s limits apply to this browser, even when it runs on the machine itself.',
     detail:
-      'Every capability below is open only because the operator allowed it, and changing one, or opening a terminal, the browser, a pairing code, a stored secret or sharing a catalog, asks you to confirm with your passkey.',
+      'Every capability below is open only because the operator allowed it, and changing one, or opening a terminal, the browser, a pairing code, a stored secret or sharing a registry, asks you to confirm with your passkey.',
     tone: 'disclosure',
   },
   unknown: {
@@ -361,6 +368,8 @@ const CAPABILITY_WEIGHTS: Readonly<Record<CapabilityName, AccessWeight>> = {
   sharing: 'moderate',
   // Downloads a large pinned model onto the host disk and holds about 2 GB of memory while it runs, but reaches nothing else.
   voice: 'narrow',
+  // Drives a real phone on a worker, which holds whatever apps and sign-ins that phone holds: the same tier as the browser.
+  device: 'moderate',
 };
 
 export const capabilityWeight = (capability: CapabilityName): AccessWeight => CAPABILITY_WEIGHTS[capability];

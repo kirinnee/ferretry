@@ -31,6 +31,9 @@
 
 import {
   MAX_SECRET_USE_OUTPUT_BYTES,
+  optionalSecretReferenceOf,
+  secretReferencePattern,
+  secretReferencesIn,
   type SecretName,
   type SecretUseCommand,
   type SecretUseResult,
@@ -42,6 +45,16 @@ import type { SecretChildRunner } from './types.ts';
 import { MaskSourceUnavailableError } from './mask-source.ts';
 import { namedMasks, NO_REDACTION, type Scrub, type TextRedactor } from './redaction.ts';
 import type { SecretVault } from './vault.ts';
+import {
+  admitUse,
+  IGNORE_REFUSALS,
+  type LimitRefusals,
+  NO_LIMITS,
+  NO_PROOF,
+  type ProgramProof,
+  type SecretLimitsSource,
+} from './limits.ts';
+import { secretsNamedBy } from './reach.ts';
 
 /** Why a use was refused before anything ran. */
 import type { SecretUseRefusal } from '../../../contract/index.ts';
@@ -66,6 +79,56 @@ export interface SecretRecipes {
 /** No recipes configured: every child gets exactly the secrets its own request named. */
 export const NO_RECIPES: SecretRecipes = { read: async () => ({}) };
 
+/** What limits a use: each secret's own program limit, how a program is proven, and where a refusal is recorded. */
+export interface UseLimits {
+  readonly limits: SecretLimitsSource;
+  readonly proof: ProgramProof;
+  readonly refusals: LimitRefusals;
+}
+
+/** No limits, nothing to prove: every secret behaves as it did before limits existed. */
+const NO_USE_LIMITS: UseLimits = { limits: NO_LIMITS, proof: NO_PROOF, refusals: IGNORE_REFUSALS };
+
+/**
+ * What a run of a PROVEN program may set besides the secrets it asked for: locale and terminal presentation, nothing
+ * else. Proving which file runs says nothing once the caller can make it load other code (a loader library, a shell's
+ * `BASH_ENV`, `NODE_OPTIONS`, `PYTHONPATH`, a different `PATH` for a `#!/usr/bin/env` script), and the list of such
+ * variables never ends, so the environment is an ALLOWLIST: every other caller-set key refuses the run.
+ */
+const SAFE_VARIABLE = /^(?:LANG|LC_[A-Z_]+|TZ|TERM|NO_COLOR|COLUMNS|LINES)$/u;
+
+/** A locale or terminal VALUE: no `/`, because glibc reads a `LANG`/`LC_*` value that starts with one as a directory the caller wrote. */
+const SAFE_TEXT = /^[A-Za-z0-9_.@:+-]*$/u;
+const SAFE_NUMBER = /^[0-9]*$/u;
+const safeValue = (key: string, value: string): boolean =>
+  (key === 'COLUMNS' || key === 'LINES' ? SAFE_NUMBER : SAFE_TEXT).test(value);
+
+/** Keys that are never allowed, not even by name or carrying a reference: they make a program load code. */
+const INJECTION_VARIABLE =
+  /^(?:ENV|BASH_ENV|BASH_FUNC_.*|LD_.*|DYLD_.*|GCONV_PATH|LOCPATH|NLSPATH|GLIBC_TUNABLES|NODE_OPTIONS|NODE_PATH|PYTHON.*|PERL.*|RUBY.*|HOME)$/u;
+
+/** Whether a value is nothing but REQUIRED `${secret:NAME}` references (an optional `${secret?:NAME}` is never expanded by a use). */
+const onlyRequiredReferences = (value: string): boolean =>
+  secretReferencesIn(value).length > 0 && value.replace(secretReferencePattern(), '') === '';
+
+/**
+ * Every key of `env` a PROVEN program may NOT be given, failing closed. `requested` is exactly the names the run lists in
+ * `secrets` (the ones that must exist and are exported). Allowed, and never an injection variable: a requested secret by
+ * name, a variable carrying only required references, or a locale/terminal variable with a safe value. Any optional
+ * `${secret?:…}` refuses (it names nothing real, so it would only vouch for a key), and `PATH` is never the caller's:
+ * the child inherits the daemon's own, the one the program was proven against. NAMES only, never a value.
+ */
+function unsafeVariables(env: Readonly<Record<string, string>>, requested: ReadonlySet<string>): readonly string[] {
+  const allowed = (key: string, value: string): boolean =>
+    key !== 'PATH' &&
+    !INJECTION_VARIABLE.test(key) &&
+    optionalSecretReferenceOf(value) === undefined &&
+    (requested.has(key) || (SAFE_VARIABLE.test(key) && safeValue(key, value)) || onlyRequiredReferences(value));
+  return Object.entries(env)
+    .filter(([key, value]) => !allowed(key, value))
+    .map(([key]) => key);
+}
+
 /**
  * Runs one command with secrets in its environment and returns its scrubbed output.
  *
@@ -81,6 +144,7 @@ export class SecretUseService {
     private readonly environments: ChildEnvironments,
     private readonly recipes: SecretRecipes = NO_RECIPES,
     private readonly masks?: TextRedactor,
+    private readonly limited: UseLimits = NO_USE_LIMITS,
   ) {}
 
   /** Opens the masks for one run; an unavailable declared source is a typed refusal, not a raw failure. */
@@ -99,13 +163,33 @@ export class SecretUseService {
     // state home. Refused rather than resolved: guessing here means running the caller's command
     // somewhere they did not name.
     if (!isAbsolute(request.cwd)) throw new SecretUseError('invalid_cwd', 'cwd must be an absolute path');
+    // EACH SECRET'S OWN LIMIT, before the vault is opened or anything spawns: every secret the run names (listed, or
+    // referenced in its env) is asked, and one that names programs makes the command PROVEN (the canonical file it will
+    // run, never the argv string), which is then what runs. A refusal names the secret, the program and the rule.
+    const admission = await admitUse(
+      this.limited.limits,
+      this.limited.proof,
+      this.limited.refusals,
+      secretsNamedBy(request),
+      request.command[0] ?? '',
+    );
+    if (admission.kind === 'refused') throw new SecretUseError('secret_limited', admission.why);
+    const command =
+      admission.proven === undefined ? request.command : [admission.proven.path, ...request.command.slice(1)];
     const values = await this.vault.values();
     const named: readonly SecretName[] = request.secrets;
-    const environment = resolveChildEnvironment(
-      named,
-      { ...earnedRecipes(await this.recipes.read(), named), ...request.env },
-      values,
-    );
+    const asked = { ...earnedRecipes(await this.recipes.read(), named), ...request.env };
+    // A PROVEN program is only the program the owner listed while the caller cannot make it run other code: the run's
+    // environment (the recipes merged in first, so one cannot smuggle a variable in either) is an allowlist, and PATH is
+    // always the daemon's own (the one the program was proven against), never the caller's.
+    const unsafe = admission.proven === undefined ? [] : unsafeVariables(asked, new Set<string>(request.secrets));
+    if (unsafe.length > 0) {
+      const why = `${unsafe.join(', ')} cannot be set for a program-limited secret: only the secrets asked for, required secret references and plain locale variables may be, because anything else can make the program run code the caller chose, so nothing was run`;
+      for (const secret of admission.limited ?? [])
+        this.limited.refusals.refused({ secret, kind: 'program', target: unsafe[0] ?? '', why });
+      throw new SecretUseError('secret_limited', why);
+    }
+    const environment = resolveChildEnvironment(named, asked, values);
     // Keep the injected snapshot even if the vault rotates during the child. It joins current,
     // contributed and typed values BEFORE any of them can rewrite the original output.
     const injected = namedMasks(values);
@@ -113,8 +197,11 @@ export class SecretUseService {
     // provider that cannot open refuses here (S19) — after a spawn the command's side effects would be done and its
     // output lost, and every retry would run it again.
     const { outcome, masked } = await this.openMasks(async scrub => {
+      // The identity proven above is rechecked at the last moment before it runs.
+      if (admission.proven !== undefined && !(await admission.proven.verify()))
+        throw new SecretUseError('secret_limited', 'the program changed after it was proven, so nothing was run');
       const outcome = await this.runner.run({
-        command: request.command,
+        command,
         cwd: request.cwd,
         env: this.environments.mint(environment),
         ...(environment.PATH === undefined ? {} : { path: environment.PATH }),

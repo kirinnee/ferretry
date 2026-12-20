@@ -17,6 +17,8 @@ import { RoundsService } from './lib/rounds-service.ts';
 import { LoopsStore } from './lib/store.ts';
 import { loopRoutes } from './routes.ts';
 import { buildRounds } from './lib/rounds/wiring.ts';
+import { roundRolesSource } from './lib/rounds/round-roles-source.ts';
+import { workDispatchTaker } from './lib/rounds/work-dispatch-taker.ts';
 import { roundRoutes } from './routes-rounds.ts';
 import { roundRunRoutes } from './routes-round-runs.ts';
 import { watchRoutes } from './routes-watch.ts';
@@ -51,6 +53,7 @@ export const loopsDaemon = (openDb: (kernel: KernelPorts) => Promise<WorkerDb>) 
         authority: new RoundAuthority({
           roleOf: (task, round, ferret) => rounds.roleOf(task, round, ferret),
           parentOf: async ferret => (await needs.ferrets.get(ferret as FerretId))?.parent,
+          issueOf: (task, finding) => rounds.findingIssue(task, finding),
         }),
       });
       const reconciler = new Reconciler(store, kernel.config, nowMs);
@@ -94,6 +97,7 @@ export const loopsDaemon = (openDb: (kernel: KernelPorts) => Promise<WorkerDb>) 
         ferrets: needs.ferrets,
         reconciler,
         board: () => uses.board.current(),
+        asks: () => uses.asks.current(),
         pulls: () => uses.pulls.current(),
         conversation: () => uses.conversation.current(),
         placement: () => uses.placement.current(),
@@ -106,6 +110,8 @@ export const loopsDaemon = (openDb: (kernel: KernelPorts) => Promise<WorkerDb>) 
         ferrets: needs.ferrets,
         conversation: () => uses.conversation.current(),
         placement: () => uses.placement.current(),
+        decisions: () => uses.decisions.current(),
+        board: () => uses.board.current(),
       });
 
       const api = createLoopsApi(service, store, nowMs);
@@ -122,6 +128,18 @@ export const loopsDaemon = (openDb: (kernel: KernelPorts) => Promise<WorkerDb>) 
           ...watchRoutes(watches.service),
         },
         provides: { loops: api },
+        hooks: {
+          'board.round-roles': () => [{ id: 'loops', item: roundRolesSource(rounds) }],
+          'board.work-dispatch': () => [
+            {
+              id: 'loops',
+              item: workDispatchTaker({
+                get: async task => await runner.runs.get(task),
+                stopRun: async (run, reason) => await runner.runner.stopRun(run, reason),
+              }),
+            },
+          ],
+        },
         beforeListen: async () => {
           await opening;
           await reconciler.all();
