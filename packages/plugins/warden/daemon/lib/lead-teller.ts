@@ -428,7 +428,14 @@ export class WardenLeadTeller {
         }
         if (budget === 0) continue;
         budget--;
-        await this.deliver(key, next.payload, next.memory, fleet, next.probe);
+        // One row whose delivery throws (a masking failure, say) never stops the rest of the drain; its attempt was written first.
+        await this.deliver(key, next.payload, next.memory, fleet, next.probe).catch(() => {
+          this.ports.journal.record('fleet.warden_lead_unsent', {
+            sessionId: next.payload.sessionId,
+            anomalyKind: next.payload.anomalyKind,
+            why: 'delivery',
+          });
+        });
       }
     } catch {
       // The durable pending rows remain available to the next sweep.
@@ -485,9 +492,21 @@ export class WardenLeadTeller {
         return false;
       }
     };
+    // A lead-only report counts THIS attempt (its number and time) BEFORE any recipient I/O, so a crash in between respects the pace and
+    // the cap on the next sweep; past the cap it is given up on, unheard, and nothing is sent.
+    const attempt = leadOnly(payload) ? (previous?.tries ?? 0) + 1 : undefined;
+    if (attempt !== undefined && attempt > LEAD_ONLY_TRIES) {
+      this.ports.journal.record('fleet.warden_lead_unheard', {
+        sessionId: payload.sessionId,
+        anomalyKind: payload.anomalyKind,
+        tries: String(attempt - 1),
+      });
+      await remember({ at, to: 'unsent', payload: { ...payload, unresolved: false } });
+      return 'unsent';
+    }
+    const attempts = attempt === undefined ? {} : { tries: attempt, last: at };
     // The attempt is durable BEFORE the side effect. A crash retries the SAME Mailbox id, never a fresh send.
     if (lead !== undefined) {
-      const attempts = previous?.tries === undefined ? {} : { tries: previous.tries, last: previous.last ?? at };
       if (!(await remember({ at, to: 'lead', lead, pending: true, ...attempts, payload }))) return 'unsent';
       const sendId = leadSendId(key, lead);
       const message = await this.ports.mask(payload.message);
@@ -506,15 +525,7 @@ export class WardenLeadTeller {
     }
     // A lead-only report is kept for the lead: no live lead, or a send that failed, is another try later and never an owner item.
     if (leadOnly(payload)) {
-      const tries = (previous?.tries ?? 0) + 1;
-      if (tries >= LEAD_ONLY_TRIES) {
-        this.ports.journal.record('fleet.warden_lead_unheard', {
-          sessionId: payload.sessionId,
-          anomalyKind: payload.anomalyKind,
-          tries: String(tries),
-        });
-        await remember({ at, to: 'unsent', payload: { ...payload, unresolved: false } });
-      } else await remember({ at: previous?.at ?? at, to: 'unsent', pending: true, tries, last: at, payload });
+      await remember({ at, to: 'unsent', pending: true, ...attempts, payload });
       return 'unsent';
     }
     // A caller's boolean is not evidence that the owner actually has an item for this exact cause. The notice's
