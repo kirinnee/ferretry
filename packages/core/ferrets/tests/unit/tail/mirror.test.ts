@@ -1223,3 +1223,15 @@ test('an open empty window sees its first row committed during detach', async ()
   expect(event.done ? 'done' : event.value.type).toBe('record');
   await rig.host.stop();
 });
+
+test('successful stops retire detached IDs without requiring another resume', async () => {
+  const via = fakePeer({ 'tails.resume': resumed() });
+  const mirror = createTailMirror({ newId: nextId, clock: fixedClock() });
+  await mirror.link(via.peer);
+  for (let n = 0; n < 100; n += 1) {
+    await mirror.attach(`oak-${n}`, 'fake', `/h/${n}`);
+    await mirror.detach(`oak-${n}`);
+  }
+  await settle();
+  expect(mirror.retained()).toEqual({ following: 0, detached: 0, parked: 0, lanes: 0 });
+});

@@ -189,6 +189,14 @@ export function createTailMirror(deps: TailMirrorDeps): TailMirror {
    * (and told again if it still does).
    */
   const gone = new Map<string, Gone>();
+  /** Only snapshots still in flight can name a successfully detached ferret. */
+  const snapshots = new Set<number>();
+  const retireGone = (): void => {
+    for (const [ferret, token] of gone) {
+      const sealed = token.sealed;
+      if (token.told && sealed !== undefined && ![...snapshots].some(asked => asked <= sealed)) gone.delete(ferret);
+    }
+  };
   /** Requests about one ferret's attachment, one at a time in the order they were made (an attach and a detach never cross). */
   const lanes = new Map<string, Promise<unknown>>();
   let current: Link | undefined;
@@ -471,42 +479,51 @@ export function createTailMirror(deps: TailMirrorDeps): TailMirror {
   /** Asks the host what it holds and catches every ferret up to it. */
   const resyncAll = async (link: Link): Promise<boolean> => {
     const asked = ++tick;
-    const resumed = await rpc(link, 'tails.resume', null, RESUME_DEADLINE_MS);
-    if (current !== link) return false;
-    if (!resumed.ok) {
-      retryResume(link);
-      return false;
+    snapshots.add(asked);
+    try {
+      const resumed = await rpc(link, 'tails.resume', null, RESUME_DEADLINE_MS);
+      if (current !== link) return false;
+      if (!resumed.ok) {
+        retryResume(link);
+        return false;
+      }
+      // Nothing below waits until the whole answer is applied: what it says is as of when it was asked, and the checks that follow an
+      // await are made again by whatever awaits.
+      hostBoot = resumed.value.boot;
+      const heads = new Map<string, HeadWire>();
+      for (const item of resumed.value.ferrets) {
+        // The host still tails what the daemon let go (a detach that never reached it): it is told again below, never kept.
+        if (gone.has(item.ferretId)) continue;
+        const entry = entryOf(item.ferretId);
+        // Resume names no file: only an attach can confirm the desired transcript on this link.
+        if (entry.attach === undefined) entry.confirmed = link;
+        learn(item.ferretId, entry, item.registers, true);
+        heads.set(item.ferretId, { epoch: item.epoch, seq: item.seq });
+      }
+      const unreadable = resumed.value.unreadable ?? [];
+      const named = new Set([...resumed.value.ferrets.map(item => item.ferretId), ...unreadable]);
+      const skipped = new Set(unreadable);
+      const detaches: Promise<void>[] = [];
+      for (const [ferret, detached] of gone) {
+        // Over for good once the host answered it and a resume asked for after that no longer names the ferret.
+        if (detached.told && detached.sealed !== undefined && detached.sealed < asked && !named.has(ferret))
+          gone.delete(ferret);
+        else if (!detached.told || named.has(ferret)) detaches.push(sendDetach(link, ferret, detached));
+      }
+      await Promise.all(detaches);
+      if (current !== link) return false;
+      // A ferret whose log did not answer is neither empty nor lost: the link is not whole, and the resume is asked again.
+      if (unreadable.length === 0) resumeFailures = 0;
+      else retryResume(link);
+      const whole = await forEach(
+        [...ferrets].filter(([ferret]) => !skipped.has(ferret)),
+        ([ferret, entry]) => converge(link, ferret, entry, heads.get(ferret)),
+      );
+      return whole && unreadable.length === 0 && current === link;
+    } finally {
+      snapshots.delete(asked);
+      retireGone();
     }
-    // Nothing below waits until the whole answer is applied: what it says is as of when it was asked, and the checks that follow an
-    // await are made again by whatever awaits.
-    hostBoot = resumed.value.boot;
-    const heads = new Map<string, HeadWire>();
-    for (const item of resumed.value.ferrets) {
-      // The host still tails what the daemon let go (a detach that never reached it): it is told again below, never kept.
-      if (gone.has(item.ferretId)) continue;
-      const entry = entryOf(item.ferretId);
-      // Resume names no file: only an attach can confirm the desired transcript on this link.
-      if (entry.attach === undefined) entry.confirmed = link;
-      learn(item.ferretId, entry, item.registers, true);
-      heads.set(item.ferretId, { epoch: item.epoch, seq: item.seq });
-    }
-    const unreadable = resumed.value.unreadable ?? [];
-    const named = new Set([...resumed.value.ferrets.map(item => item.ferretId), ...unreadable]);
-    const skipped = new Set(unreadable);
-    for (const [ferret, detached] of gone) {
-      // Over for good once the host answered it and a resume asked for after that no longer names the ferret.
-      if (detached.told && detached.sealed !== undefined && detached.sealed < asked && !named.has(ferret))
-        gone.delete(ferret);
-      else if (!detached.told || named.has(ferret)) void sendDetach(link, ferret, detached);
-    }
-    // A ferret whose log did not answer is neither empty nor lost: the link is not whole, and the resume is asked again.
-    if (unreadable.length === 0) resumeFailures = 0;
-    else retryResume(link);
-    const whole = await forEach(
-      [...ferrets].filter(([ferret]) => !skipped.has(ferret)),
-      ([ferret, entry]) => converge(link, ferret, entry, heads.get(ferret)),
-    );
-    return whole && unreadable.length === 0 && current === link;
   };
 
   /** One catch-up of everything at a time; a request that arrives while one runs is one more run after it. */
@@ -585,6 +602,8 @@ export function createTailMirror(deps: TailMirrorDeps): TailMirror {
     // one must not be what the next link's request is joined to.
     resyncing = undefined;
     resyncAgain = false;
+    snapshots.clear();
+    retireGone();
     for (const entry of ferrets.values()) {
       quiet(entry);
       entry.failures = 0;
@@ -657,6 +676,7 @@ export function createTailMirror(deps: TailMirrorDeps): TailMirror {
       await sendDetach(link, ferret, token);
       // The host settled the tap and flushed before it answered: its last rows are in the log, not on the stream any more.
       if (token.told && window.followed()) await lastWords(link, ferret, window, token.head);
+      retireGone();
     },
     registers: ferret => ferrets.get(ferret)?.registers,
     linked: () => current !== undefined,
