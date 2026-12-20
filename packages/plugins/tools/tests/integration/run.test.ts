@@ -69,7 +69,7 @@ beforeEach(async () => {
   await chmod(join(out, 'bin', 'aws2'), 0o755);
   await writeFile(
     join(bin, 'nix'),
-    `#!/bin/sh\necho "$@" >> ${nixLog}\nwhile [ -e ${nixGate} ]; do sleep 0.05; done\necho ${out}\n`,
+    `#!/bin/sh\nif [ "$1" = build ] && [ "$2" = --offline ]; then for selected; do :; done; ln -sfn "$selected" "$4"; echo "$selected"; exit 0; fi\necho "$@" >> ${nixLog}\nwhile [ -e ${nixGate} ]; do sleep 0.05; done\necho ${out}\n`,
   );
   await chmod(join(bin, 'nix'), 0o755);
 

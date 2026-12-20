@@ -60,7 +60,10 @@ async function boot(store: StubAsksV2Store) {
   await mkdir(join(out, 'bin'), { recursive: true });
   await writeFile(join(out, 'bin', 'aws'), '#!/bin/sh\necho "ran $*"\n');
   await chmod(join(out, 'bin', 'aws'), 0o755);
-  await writeFile(join(bin, 'nix'), `#!/bin/sh\necho ${out}\n`);
+  await writeFile(
+    join(bin, 'nix'),
+    `#!/bin/sh\nif [ "$1" = build ] && [ "$2" = --offline ]; then for selected; do :; done; ln -sfn "$selected" "$4"; echo "$selected"; exit 0; fi\necho ${out}\n`,
+  );
   await chmod(join(bin, 'nix'), 0o755);
   const outcome = await bootHost({
     home,

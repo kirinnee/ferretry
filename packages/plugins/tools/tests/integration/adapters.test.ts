@@ -24,8 +24,11 @@ const programsOf = (...[spawn, kept]: ConstructorParameters<typeof NixPrograms>)
   new NixPrograms(
     {
       run: async (program, args, options) => {
-        if (program === 'nix') return await spawn.run(program, args, options);
-        const child = Bun.spawn([program, ...args], { stdout: 'pipe', stderr: 'pipe' });
+        if (program === 'nix' && !args.includes('--offline')) return await spawn.run(program, args, options);
+        // The fixture store is a temporary directory, so its Nix stand-in roots the already-present path with ln.
+        const command =
+          program === 'nix' ? ['ln', '-sfn', args.at(-1) as string, args[3] as string] : [program, ...args];
+        const child = Bun.spawn(command, { stdout: 'pipe', stderr: 'pipe' });
         const [stdout, stderr, exitCode] = await Promise.all([
           new Response(child.stdout).text(),
           new Response(child.stderr).text(),

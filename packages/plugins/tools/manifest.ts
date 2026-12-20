@@ -326,7 +326,8 @@ export default definePlugin({
     // The Nix channel: its revision and package list (TL-1), read once per pin.
     network: [CHANNEL_HOST, CHANNEL_RELEASE_HOST],
     // `nix` builds a tool's pinned flake; the program of a run is allowed only while it runs (`tool-programs`).
-    spawn: ['nix', { resolver: 'tool-programs' }],
+    // test checks the declared executable with fixed -f/-x arguments; Nix itself registers the chosen GC root.
+    spawn: ['nix', 'test', { resolver: 'tool-programs' }],
     secrets: [],
   },
 });

@@ -68,6 +68,7 @@ const channel = async (url: string | URL): Promise<Response> => {
 /** The stand-in `nix`. `$root` holds its store, its log of calls, and the flags `offline`, `slow` and `crashed`. */
 const nix = (root: string) => `#!/bin/sh
 root='${root}'
+if [ "$1" = build ] && [ "$2" = --offline ]; then for selected; do :; done; ln -sfn "$selected" "$4"; echo "$selected"; exit 0; fi
 printf '%s\\n' "$*" >> "$root/nix.log"
 for last; do :; done
 version=1.0.0

@@ -151,7 +151,7 @@ export class NixPrograms implements ToolPrograms {
 
   async #executable(path: string): Promise<boolean> {
     try {
-      const checked = await this.spawn.run('sh', ['-c', '[ -f "$1" ] && [ -x "$1" ]', 'tools-output', path], {
+      const checked = await this.spawn.run('test', ['-f', path, '-a', '-x', path], {
         sealed: true,
         timeout: milliseconds(10_000),
       });
@@ -193,13 +193,18 @@ export class NixPrograms implements ToolPrograms {
       }
       if (out === undefined) return { sentence: `its built outputs contain no executable bin/${name}` };
       // Nix roots every output during the build. Its primary link may point at a manual, so point the same
-      // registered indirect root at the executable output before recording that path. This never builds again.
+      // registered indirect root at the executable output before recording that path. A store path already present
+      // is only realised offline; no derivation is built again and no network is used.
       if (link !== undefined) {
         try {
-          const rooted = await this.spawn.run('ln', ['-sfn', out, link], {
-            sealed: true,
-            timeout: milliseconds(10_000),
-          });
+          const rooted = await this.spawn.run(
+            'nix',
+            ['build', '--offline', '--out-link', link, '--extra-experimental-features', 'nix-command flakes', out],
+            {
+              sealed: true,
+              timeout: milliseconds(10_000),
+            },
+          );
           if (rooted.exitCode !== 0) throw new Error('root refused');
         } catch {
           return { sentence: 'its built program could not be kept: the GC root could not point to its program' };
