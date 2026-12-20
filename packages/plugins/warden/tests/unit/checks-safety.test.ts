@@ -139,3 +139,31 @@ test('a failed sample leaves no invented progress in the three checks', async ()
   expect(await monitor.tick({ nudgeAllowed: true })).toEqual([]);
   expect(monitor.checks('f').progress).toEqual({ hung: false });
 });
+
+test('an unreadable queued-nudge receipt cannot advance the ladder', async () => {
+  let now = NOW;
+  const monitor = new WardenLivenessMonitor(
+    {
+      targets: async () => [target],
+      sample: async () => ({ paneHash: 'same', transcriptHash: 'same', model: {} }),
+      receipt: async () => {
+        throw new Error('receipt unreadable');
+      },
+      nowMs: () => now,
+    },
+    30,
+  );
+  for (let tick = 0; tick <= 10; tick++) {
+    await monitor.tick({ nudgeAllowed: true });
+    now += 30000;
+  }
+  monitor.nudgeSent('f', 'queued', false);
+  const events = [];
+  for (let tick = 11; tick <= 40; tick++) {
+    events.push(...(await monitor.tick({ nudgeAllowed: true, interrupted: new Map() })));
+    now += 30000;
+  }
+  expect(events.some(event => event.kind === 'interrupt')).toBe(false);
+  expect(monitor.ladderStep('f')).toBeUndefined();
+  expect(monitor.checks('f').started.state).toBe('not-started');
+});
