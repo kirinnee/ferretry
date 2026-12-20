@@ -443,7 +443,7 @@ Owner counts above are Appendix D's owner column after normalisation (REMOVED ro
   .filter(r => r.owner === 'repo-tooling')
   .map(r => r.id)
   .join(', ')}.
-- Workers are recorded in \`with\` as \`worker:<name>\` and mapped to their package: \`worker:relay\` ("relay Worker", "hosted relay Worker") = the Cloudflare Worker package, which §2.3 gives to **Connections** (${workerRows('worker:relay').length} rows); \`worker:catalogs-link-store\` ("Registry link-store Worker (\`packages/plugins/registry/worker\`)") = **Registry** (${workerRows('worker:catalogs-link-store').length} rows). Old files: \`packages/relay\` link-store files -> catalogs, the rest of the Worker -> connections.
+- Workers are recorded in \`with\` as \`worker:<name>\` and mapped to their package: \`worker:relay\` ("relay Worker", "hosted relay Worker") = the Cloudflare Worker package, which §2.3 gives to **Connections** (${workerRows('worker:relay').length} rows); \`worker:registries-link-store\` ("Registry link-store Worker (\`packages/plugins/registry/worker\`)") = **Registry** (${workerRows('worker:registries-link-store').length} rows). Old files: \`packages/relay\` link-store files -> catalogs, the rest of the Worker -> connections.
 - **REMOVED rows name no owner** in the table. I assigned each by the subject of the row (override list \`REMOVED_OWNER\` in \`guarantees.ts\`): access: G69-G72, G142, G168, P129; gate: G104, P67, S55, S56; accounts: I181, I189, I194, I209, I219, S69, S71, S72, S74, S75, S133; connections: R175-R181, R191; catalogs: R611. I194 ("older daemon refuses \`push: true\`", phone approval) is the least certain (Accounts vs Access).
 
 ## Non-port buckets (declared, not unplaced)

@@ -119,10 +119,10 @@ export const FORWARDED_ENVIRONMENT = [
 ] as const;
 
 /** What tells a worker it drives a stealth identity's Chrome: it then connects through patchright-core (`worker/main.ts`). */
-const STEALTH_WORKER_ENVIRONMENT = { FY_BROWSER_WORKER_STEALTH: '1' } as const;
+export const STEALTH_WORKER_ENVIRONMENT = { FY_BROWSER_WORKER_STEALTH: '1' } as const;
 
 /** What gives a worker's page ids a prefix of its own, so two identities' Chromes can never mint the same id (`worker/main.ts`). */
-const PAGE_PREFIX_ENVIRONMENT = 'FY_BROWSER_PAGE_PREFIX';
+export const PAGE_PREFIX_ENVIRONMENT = 'FY_BROWSER_PAGE_PREFIX';
 
 /**
  * Starts the worker PROCESS with these arguments and exactly this environment: `kernel.spawn.start` of the worker
@@ -150,6 +150,8 @@ export interface WorkerClientOptions {
   readonly stealth?: boolean;
   /** Put before every page id this worker mints (a non-default identity's), so page ids are unique across identities. */
   readonly pagePrefix?: string;
+  /** What a request waiting on the worker is told when the worker is lost, instead of the generic line (a worker on another machine). */
+  readonly lostSentence?: string;
   readonly readyTimeoutMs?: number;
   readonly requestTimeoutMs?: number;
   readonly shutdownTimeoutMs?: number;
@@ -230,7 +232,7 @@ async function drain(stream: ReadableStream<Uint8Array>): Promise<void> {
   }
 }
 
-function workerEnvironment(source: Readonly<Record<string, string | undefined>>): Record<string, string> {
+export function workerEnvironment(source: Readonly<Record<string, string | undefined>>): Record<string, string> {
   const environment: Record<string, string> = {};
   for (const key of FORWARDED_ENVIRONMENT) {
     const value = source[key];
@@ -303,6 +305,7 @@ export class BrowserWorkerClient implements BrowserAutomation {
   private readonly assembler: WorkerLineAssembler;
   private readonly requestTimeoutMs: number;
   private readonly shutdownTimeoutMs: number;
+  private readonly lostSentence: string | undefined;
   readonly unexpectedExit = this.exit.promise;
 
   private constructor(
@@ -314,6 +317,7 @@ export class BrowserWorkerClient implements BrowserAutomation {
     this.shutdownTimeoutMs = options.shutdownTimeoutMs ?? SHUTDOWN_TIMEOUT_MS;
     this.clock = new KernelFrameClock(options.clock);
     this.frameIntervalMs = options.frameIntervalMs;
+    this.lostSentence = options.lostSentence;
     this.readOutput();
     void this.child.exited.then(code => this.onExit(code));
   }
@@ -854,10 +858,12 @@ export class BrowserWorkerClient implements BrowserAutomation {
     this.closed = true;
     if (this.readyState === 'pending') {
       this.readyState = 'failed';
-      this.ready.reject(new BrowserTransportError('launch_failed', 'browser worker exited during launch', 503));
+      this.ready.reject(
+        new BrowserTransportError('launch_failed', this.lostSentence ?? 'browser worker exited during launch', 503),
+      );
     }
     if (unexpected) this.exit.resolve(code);
-    this.rejectPending(new BrowserTransportError('upstream_failed', 'browser worker exited', 502));
+    this.rejectPending(new BrowserTransportError('upstream_failed', this.lostSentence ?? 'browser worker exited', 502));
   }
 
   private rejectPending(error: BrowserTransportError): void {

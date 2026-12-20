@@ -61,6 +61,17 @@ describe('one link', () => {
     });
   });
 
+  test('says how many bytes the session still holds, and none when the socket cannot say', () => {
+    const h = harness();
+    const link = openLink(h.ports);
+    expect(link.queued()).toBe(0);
+    const counted = openLink({
+      ...h.ports,
+      transport: { socket: () => ({ send: () => undefined, close: () => undefined, queued: () => 4_096 }) },
+    });
+    expect(counted.queued()).toBe(4_096);
+  });
+
   test('a daemon that never welcomes is left after the wait', async () => {
     const h = harness();
     const link = openLink(h.ports);

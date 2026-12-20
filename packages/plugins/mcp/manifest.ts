@@ -35,7 +35,6 @@ import {
   McpSignInChanged,
   SIGN_IN_SECRET_NAME,
 } from './contract/index.ts';
-
 /**
  * MCP (§2.3): MCP servers as items. Routes are today's mounts (`mcp-inventory.ts`, `mcp-oauth.ts`, `session-mcp.ts`),
  * descriptor fields copied exactly. Paths follow §3.2/§1.4: `/v1/fleet/mcp-auth…` → `/v1/mcp/auth…`;
@@ -54,14 +53,11 @@ export default definePlugin({
   core: false,
   kinds: ['item', 'command', 'view'],
   words: MCP_WORDS,
-
   // The wrapper (`mcp-wrapper`): one child process per signed-in remote server, started as `fyd --plugin-child mcp-wrapper`.
   // `fyd --check` starts it, so a binary without it is seen at once.
   workers: ['mcp-wrapper'],
-
   // `sealed`: the sign-in's own refresh tokens and client secrets (MCP_OAUTH_SECRETS), never another plugin's.
   needs: { ferrets: FerretsPort, vault: VaultPort, sealed: SealedDocumentsPort, asks: AsksPortV2 },
-
   // Optional (lead ruling): Claude Code answers which project servers it approved for a ferret, read from its OWN
   // home (MCP has no root there); Projects answers the registered roots a launch folder belongs to. Off = fail closed
   // (no project server bound) and each folder its own project. Codex is not asked: its answer is always `not-taken`
@@ -80,7 +76,6 @@ export default definePlugin({
     runtimes: RuntimesPort,
     usage: UsagePort,
   },
-
   provides: { mcp: McpPort },
 
   actions: {
@@ -491,7 +486,12 @@ export default definePlugin({
   permissions: {
     // `work`: a ferret's own folder. `imports`: ONLY the `.mcp.json` of a registered project root or a live managed
     // worktree, read-only (lead ruling (B); `daemon/adapters/project-root-files.ts`).
-    roots: ['work', 'imports', 'project-files'],
+    roots: ['work', 'imports', 'project-files', 'downloads'],
+    // `downloads`: the neutral folders a riding server is started in (`daemon/adapters/neutral-folder.ts`), emptied and narrowed to `0500`.
+    setMode: true,
+    // The daemon's own PATH, which a riding server is given (without an entry in a repository), the absolute `env` and the daemon's
+    // ordinary variables (user, locale and certificates, never proxies) the neutral launch passes (`hostFacts.neutralLaunch()`), and nothing else of it.
+    hostFacts: true,
     // A catalog install adds a server to a project's `.mcp.json` (the root of a project or worktree the daemon knows) and nothing else there.
     projectFiles: ['.mcp.json'],
     // `fy mcp serve` reads whether the launch gave Claude the channel flag (the Claude channel, docs/claude-channel.md).

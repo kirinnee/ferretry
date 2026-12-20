@@ -12,6 +12,21 @@ describe('verifyPluginList', () => {
     if (verdict.ok) expect(verdict.list.entries.map(e => e.id)).toEqual(['notes']);
   });
 
+  test('a built-in package’s declared bridges are read, and are covered by the signature', async () => {
+    const daemon = await makeDaemon();
+    const bridges = { consumes: ['kernel'], routes: ['GET /v1/notes'], sockets: [], events: ['notes.changed'] };
+    const body = (await daemon.list([entry('notes', { ...withClient('notes', HASH_A), bridges })])) as {
+      entries: { bridges: { routes: string[] } }[];
+    };
+    const verdict = await verifyPluginList(body, daemon.daemonId, crypto);
+    expect(verdict.ok && verdict.list.entries[0]?.bridges).toEqual(bridges);
+    (body.entries[0] as { bridges: { routes: string[] } }).bridges.routes.push('POST /v1/pair');
+    expect(await verifyPluginList(body, daemon.daemonId, crypto)).toEqual({
+      ok: false,
+      why: 'the plugin list signature does not verify',
+    });
+  });
+
   test('a list signed by ANOTHER key is refused even though it carries its own matching key', async () => {
     const paired = await makeDaemon();
     const stranger = await makeDaemon();

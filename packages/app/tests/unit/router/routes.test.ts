@@ -106,7 +106,7 @@ describe('a trailing optional parameter', () => {
       params: { tab: 'shared' },
     });
     expect(optional.href(board, {}, 'd1')).toBe('/d/d1/board');
-    expect(optional.href(sharing, { tab: 'registry' }, 'd1')).toBe('/d/d1/sharing/catalogs');
+    expect(optional.href(sharing, { tab: 'registries' }, 'd1')).toBe('/d/d1/sharing/registries');
     expect(needsSubject(board.path)).toBe(false);
     expect(needsSubject(sharing.path)).toBe(false);
   });

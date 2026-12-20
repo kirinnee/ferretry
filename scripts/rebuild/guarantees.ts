@@ -71,7 +71,7 @@ const WORDS: [RegExp, string][] = [
   [/\bAccounts\b/, 'accounts'],
   [/\bConversation\b/, 'conversation'],
   [/\bAgenda\b/, 'agenda'],
-  [/\bCatalogs\b/, 'registry'],
+  [/\bRegistry\b/, 'registry'],
   [/\bMCP\b/, 'mcp'],
   [/\bSkills\b/, 'skills'],
   [/\bVoice\b/, 'voice'],
@@ -84,7 +84,7 @@ const WORDS: [RegExp, string][] = [
 
 export function normaliseOwner(raw: string): { owner: string; with: string[]; workers: string[] } {
   const workers: string[] = [];
-  if (/link-store Worker/.test(raw)) workers.push('worker:catalogs-link-store');
+  if (/link-store Worker/.test(raw)) workers.push('worker:registries-link-store');
   else if (/relay Worker/.test(raw)) workers.push('worker:relay');
   const cleaned = raw; // the design counts "on the Kernel session layer" and "+ relay Worker" as a second named package (411 fixture rows)
   const hits: { at: number; ids: string[] }[] = [];
