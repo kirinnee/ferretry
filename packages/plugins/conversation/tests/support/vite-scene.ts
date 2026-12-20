@@ -82,9 +82,10 @@ export const buildWorkerChunk = async (entry: string): Promise<string> => {
 const noVoiceEngine = {
   name: 'scene-no-voice-engine',
   enforce: 'pre' as const,
-  resolveId: (source: string) => (source === 'sherpa-glue' ? '\0sherpa-glue-stub' : null),
+  // The engines' own specifiers (the speech and audio-codec packages the voice workers import) are an empty module.
+  resolveId: (source: string) => (/^(sherpa-|@mediapipe\/|opusscript\/)/u.test(source) ? '\0voice-engine-stub' : null),
   load: (id: string) =>
-    id === '\0sherpa-glue-stub' || id.includes('/plugins/voice/app/worker/') ? 'export default {};' : null,
+    id === '\0voice-engine-stub' || id.includes('/plugins/voice/app/worker/') ? 'export default {};' : null,
 };
 
 export interface ViteScene {
