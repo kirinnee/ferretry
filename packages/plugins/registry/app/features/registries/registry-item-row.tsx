@@ -221,7 +221,12 @@ export function RegistryItemRow({
     setBusy(true);
     setFailure(null);
     try {
-      await removeRegistryInstall(await createClient(host.connection), install.target.scope, install.installId);
+      const removed = await removeRegistryInstall(
+        await createClient(host.connection),
+        install.target.scope,
+        install.installId,
+      );
+      if (removed.notes?.length) showToast({ sentence: removed.notes.join(' '), lifetimeMs: NOTE_TOAST_MS });
       setRemoving(null);
       read?.reload();
     } catch (error) {

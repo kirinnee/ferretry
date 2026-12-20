@@ -58,6 +58,25 @@ const input = { repository: REPOSITORY, commit: COMMIT, kind: 'skills' as const 
 const readInput = { repository: REPOSITORY, commit: COMMIT, kind: 'skill' as const, path: 'skills/helper' };
 
 describe('GitHub pinned intake', () => {
+  test('the full review names each source executable and keeps every file whole', async () => {
+    const executable = 'echo reviewed-example\n';
+    const { subject, documents } = fixture([
+      regular('skills/helper/SKILL.md'),
+      { ...regular('skills/helper/run.sh', executable), mode: '100755' },
+    ]);
+    documents.set(`${raw}/skills/helper/run.sh`, executable);
+    const folder = await subject.read(readInput);
+    expect(folder.files).toEqual([
+      { path: 'SKILL.md', content: skillText },
+      { path: 'run.sh', content: executable },
+    ]);
+    expect(folder.review).toContainEqual({
+      label: 'Skill file run.sh (executable in source)',
+      text: executable,
+      document: true,
+    });
+    expect(folder.source.revision).toBe(COMMIT);
+  });
   test('resolves a default branch once with its date, then uses only the full commit', async () => {
     // Arrange
     const { subject, documents, seen } = fixture();

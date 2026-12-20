@@ -1,3 +1,4 @@
+import { provenanceVersion, publicOriginWords } from '../../../contract/wire/provenance-words.ts';
 /**
  * "Install from a file…": open a signed registry file, pick one item and a place, read the review the
  * machine wrote, choose what every secret becomes, and confirm with a passkey.
@@ -108,7 +109,7 @@ const NO_PROJECTS: readonly Project[] = [];
  * The projects registered on the machine being installed onto: read through that machine's own client when the host
  * can (`readProjects`), else the list the host names. A machine whose list cannot be read offers none.
  */
-function useTargetProjects(host: InstallHost | undefined, connection: DaemonConnection): readonly Project[] {
+export function useTargetProjects(host: InstallHost | undefined, connection: DaemonConnection): readonly Project[] {
   const read = host?.readProjects;
   const [fetched, setFetched] = useState<{ readonly daemonId: string; readonly projects: readonly Project[] } | null>(
     null,
@@ -141,7 +142,7 @@ function useTargetProjects(host: InstallHost | undefined, connection: DaemonConn
  * wins when it names one. A machine that cannot answer offers none, so a project install stays possible. An answer read for
  * another machine is never offered for this one.
  */
-function useTargetRuntimes(
+export function useTargetRuntimes(
   host: InstallHost | undefined,
   connection: DaemonConnection,
   createClient: RegistryClientFactory,
@@ -333,7 +334,7 @@ function InstallSheetBody({
         <section className="flex min-w-0 flex-col gap-xs" role="status" data-registry-installed="">
           <p className="m-0 flex items-start gap-2 break-words text-cell font-semibold text-ok">
             <CircleCheck size={16} aria-hidden="true" className="mt-0.5 shrink-0" />
-            {landed.install.provenance.name} · version {landed.install.provenance.version}
+            {landed.install.provenance.name} · version {provenanceVersion(landed.install.provenance)}
           </p>
           <p className="m-0 break-all text-cell text-fg" data-registry-destination="">
             Put into {landed.install.destination}
@@ -572,7 +573,7 @@ function Field({
   );
 }
 
-function TargetPicker({
+export function TargetPicker({
   draft,
   onDraft,
   options,
@@ -765,23 +766,38 @@ export function Confirm({
     <section className="flex min-w-0 flex-col gap-sm" aria-label="Confirm" data-registry-confirm="">
       <WarningList warnings={preview.warnings.filter(warning => warning.code !== 'first-publisher')} />
       <div className="flex min-w-0 flex-col">
-        <Fact label="From">
-          {revealHidden(preview.provenance.registryName)} · {revealHidden(preview.publisher.name)} ·{' '}
-          <TapToExpand
-            label="Publisher fingerprint"
-            short={fingerprintStart(preview.publisher.daemonId)}
-            full={preview.publisher.daemonId}
-          />
+        <Fact label={preview.provenance.source === 'public' ? 'Source' : 'From'}>
+          {preview.provenance.source === 'public' ? (
+            publicOriginWords(preview.provenance)
+          ) : (
+            <>
+              {revealHidden(preview.provenance.registryName)} · {revealHidden(preview.provenance.publisherName)} ·{' '}
+              <TapToExpand
+                label="Publisher fingerprint"
+                short={fingerprintStart(preview.provenance.publisher)}
+                full={preview.provenance.publisher}
+              />
+            </>
+          )}
         </Fact>
-        {preview.publisher.firstSeen ? (
+        {preview.publisher?.firstSeen ? (
           <p className="m-0 py-xs text-cell font-semibold text-warn" data-registry-first-seen="">
             {FIRST_INSTALL_NOTE}
           </p>
         ) : null}
         <Fact label="Into">{preview.destination}</Fact>
         <Fact label="Version">
-          {preview.provenance.name} · version {preview.provenance.version}
-          {preview.replaces === undefined ? null : ` · replaces version ${preview.replaces.version}`}
+          {preview.provenance.name} ·{' '}
+          {preview.provenance.source === 'public' &&
+          preview.provenance.kind === 'skill' &&
+          /^[0-9a-f]{40}$/u.test(preview.provenance.revision)
+            ? `commit ${preview.provenance.revision.slice(0, 7)}`
+            : `version ${provenanceVersion(preview.provenance)}`}
+          {preview.replaces === undefined
+            ? null
+            : typeof preview.replaces.version === 'string' && /^[0-9a-f]{40}$/u.test(preview.replaces.version)
+              ? ` · replaces commit ${preview.replaces.version.slice(0, 7)}`
+              : ` · replaces version ${preview.replaces.version}`}
         </Fact>
         <Fact label="Digest">
           <TapToExpand label="Digest" short={shortDigest(preview.provenance.digest)} full={preview.provenance.digest} />
