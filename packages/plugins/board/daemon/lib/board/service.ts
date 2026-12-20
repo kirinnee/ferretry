@@ -66,7 +66,7 @@ import { settleBoard } from './clash-settler.ts';
 import { queueMoved } from './queue-view.ts';
 import { relocationTarget } from './relocation-target.ts';
 import { deriveView, gatherDerivation, neighbourhoodOf, type SweepScope } from './derive.ts';
-import { mergeGateOf, repoOrdersOf } from './merge-gate.ts';
+import { gateAfterReconcile, readMergeGate, type GateReads, type StackReconciler } from './merge-gate.ts';
 import { BoardError, BoardUnavailableError } from './errors.ts';
 import { gateEntry, nothingToTryReason, stageGateLanes, tryItVerdict } from './gate-policy.ts';
 import { BoardIndex, blockedBy, taskCategory, type LaneSets, stillBuilding } from './graph.ts';
@@ -191,6 +191,7 @@ export interface BoardServiceDependencies {
   readonly moved?: (input: Omit<TaskMoveInput, 'by'>) => void;
   /** Which boards are archived, so read-only (`archived.ts`). */
   readonly archived?: ArchivedBoards;
+  readonly stack?: StackReconciler;
 }
 
 /** One lane change, as `card.moving` is asked about it: the task, the lanes and who moves it. */
@@ -554,20 +555,10 @@ export class BoardService {
     return { ids: tasks.map(task => task.id) };
   }
 
-  /**
-   * Whether a PR may merge as far as the queue goes (`mergeGateOf`, docs/design/clash-queue.md), from one read of
-   * the board: the tasks it could not read are named, since any of them might link the PR.
-   */
+  /** Whether a PR may merge as far as the queue goes (`mergeGateOf`, docs/design/clash-queue.md): one read of the open board (a shipped or dropped task holds nothing), unreadable tasks named. */
   async mergeGate(pr: string): Promise<BoardMergeGateResponse> {
-    // The open board and what it reaches: a task that shipped holds nothing, and a dropped one never held a merge.
-    const snapshot = await openWorking(this.ports.store);
-    const laneSets = await this.laneSetsOf(snapshot.cards.map(task => task.projectId));
-    const index = new BoardIndex(snapshot.cards, this.requireMachine());
-    const unreadable = snapshot.quarantined.map(task => task.id);
-    const repoOrders = await repoOrdersOf(snapshot.cards, async project => await this.ports.lanes.repoOrder(project));
-    const answer = mergeGateOf(pr, { index, laneSets, unreadable, repoOrders });
-    if (answer === null) throw new BoardError('invalid', `not a GitHub pull request URL: ${pr}`);
-    return answer;
+    const reads: GateReads = { ...this.ports, machineId: this.requireMachine(), laneSetsOf: p => this.laneSetsOf(p) };
+    return await gateAfterReconcile(async () => await readMergeGate(pr, reads), this.ports.stack);
   }
 
   /** One task, in full, with its board's lanes. */

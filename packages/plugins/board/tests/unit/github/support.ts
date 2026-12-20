@@ -12,6 +12,8 @@ export interface NodeOptions {
   readonly draft?: boolean;
   readonly rollup?: string | null;
   readonly head?: string;
+  /** The branch it merges into; a node with none leaves the base unread. */
+  readonly base?: string | null;
   readonly createdAt?: string | null;
   readonly mergedAt?: string | null;
   readonly sha?: string | null;
@@ -36,6 +38,7 @@ export const prNode = (number: number, options: NodeOptions = {}) => {
     mergeCommit:
       options.sha === undefined ? (merged ? { oid: SHA } : null) : options.sha === null ? null : { oid: options.sha },
     headRefName: options.head ?? `feat/pr-${String(number)}`,
+    ...(options.base === undefined ? {} : { baseRefName: options.base }),
     ...(options.headOid === null ? {} : { headRefOid: options.headOid ?? HEAD_SHA }),
     commits: {
       nodes: [

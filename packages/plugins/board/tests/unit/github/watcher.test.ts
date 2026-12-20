@@ -1211,7 +1211,7 @@ describe('GitHubWatcher: a Work task whose build waits on a green merge', () => 
     const asked: string[] = [];
     const subject = rig({
       cards: [
-        work([mergedLink({ checksRevision: HEAD_SHA })], {
+        work([mergedLink({ checksRevision: HEAD_SHA, headRefName: 'feat/pr-940' })], {
           work: { kind: 'make', stage: 'work', triage: triage(), spec: more },
         }),
       ],

@@ -8,3 +8,4 @@ route	POST /v1/tools/installs	added	new in 5.0 (Registry 4a, tools): a person ad
 route	POST /v1/tools/use	added	new in 5.0 (Registry 4a, tools): a person chooses a project's default install of a tool; fleet configure
 route	DELETE /v1/tools/installs/:tool/:install	added	new in 5.0 (Registry 4a, tools): a person removes one install; the tool goes with its last install; fleet configure
 route	POST /v1/tools/run	added	new in 5.0 (Registry 4b, tools): the wrapper on a ferret's path asks the daemon to run a tool with one install's secrets in that one process; secrets use
+route	POST /v1/tools/need	added	new in 5.0 (Registry 4b, tools): a ferret asks the owner for a tool its project lacks; raises one ask and installs nothing; the owner's answer installs it
