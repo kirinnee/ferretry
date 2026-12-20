@@ -466,11 +466,15 @@ async function probeSse(ports: ProbePorts, secrets: ProbeSecrets | undefined, sp
   }
   const body = stream.pieces();
   let text = '';
+  let receivedBytes = 0;
   let endpoint: string | undefined;
   const messages: unknown[] = [];
   const pump = async (): Promise<boolean> => {
     const piece = await body.next();
     if (piece === undefined) return false;
+    receivedBytes += Buffer.byteLength(piece, 'utf8');
+    if (spec.purpose === 'screens' && receivedBytes > MAX_BODY_BYTES * 4)
+      throw new McpProbeFailure('protocol', 'The screen review response exceeded its byte limit.');
     text += piece;
     const parsed = sseEvents(text);
     text = parsed.rest;

@@ -398,6 +398,31 @@ it('reads screens over the real HTTP transport and advertises an empty app host'
   });
 });
 
+it('reads screens over the real legacy SSE transport', async () => {
+  let push: ((text: string) => void) | undefined;
+  const origin = serve(async request => {
+    if (request.method === 'GET') {
+      return new Response(
+        new ReadableStream<Uint8Array>({
+          start(controller) {
+            push = text => controller.enqueue(new TextEncoder().encode(text));
+            push('event: endpoint\ndata: /messages\n\n');
+          },
+        }),
+        { headers: { 'content-type': 'text/event-stream' } },
+      );
+    }
+    const reply = screenAnswer((await request.json()) as Rpc);
+    if (reply !== undefined) queueMicrotask(() => push?.(`event: message\ndata: ${JSON.stringify(reply)}\n\n`));
+    return new Response('Accepted', { status: 202 });
+  });
+  const result = await probe.probe(
+    { transport: 'sse', url: `${origin}/sse`, headers: {}, purpose: 'screens' },
+    deadline(),
+  );
+  should(result.screens?.[0]?.html).equal('\uFEFF<h1>Chart</h1>');
+});
+
 it('stops a screen read at its raw byte budget before parsing an unbounded stdio response', async () => {
   const file = await script(`process.stdout.write('x'.repeat(17*1024*1024)); process.stdin.resume();`);
   const failure = await failureOf(
@@ -405,6 +430,20 @@ it('stops a screen read at its raw byte budget before parsing an unbounded stdio
       { transport: 'stdio', command: process.execPath, args: [file], env: {}, purpose: 'screens' },
       deadline(),
     ),
+  );
+  should(failure.kind).equal('protocol');
+  should(failure.message).match(/byte limit/u);
+});
+
+it('stops a screen read at its raw byte budget before accumulating an unbounded SSE response', async () => {
+  const origin = serve(
+    () =>
+      new Response('x'.repeat(17 * 1024 * 1024), {
+        headers: { 'content-type': 'text/event-stream' },
+      }),
+  );
+  const failure = await failureOf(
+    probe.probe({ transport: 'sse', url: `${origin}/sse`, headers: {}, purpose: 'screens' }, deadline(20_000)),
   );
   should(failure.kind).equal('protocol');
   should(failure.message).match(/byte limit/u);
