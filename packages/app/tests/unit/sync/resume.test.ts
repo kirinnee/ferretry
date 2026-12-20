@@ -179,3 +179,25 @@ test('only a readable frame resets the backoff', () => {
   timers.advance(1);
   expect(link.state).toBe('connecting');
 });
+
+test('a structured client refusal (the daemon has no such stream, or will not have this device) is waited on, not retried by the clock', () => {
+  for (const status of [403, 404, 405]) {
+    const { transport, timers, link } = keeper();
+    link.start();
+    transport.last.drop('refused', undefined, { status, body: {} });
+    expect(link.state).toBe('refused');
+    timers.advance(60_000);
+    expect(transport.links).toHaveLength(1);
+  }
+});
+
+test('any other refusal (a 401 that is no unlock, a "too soon", a "slow down", a server fault) is retried on the backoff like a dropped link', () => {
+  for (const status of [400, 401, 408, 429, 500, 503]) {
+    const { transport, timers, link } = keeper();
+    link.start();
+    transport.last.drop('refused', undefined, { status, body: {} });
+    expect(link.state).toBe('waiting');
+    timers.advance(1000);
+    expect(transport.links).toHaveLength(2);
+  }
+});

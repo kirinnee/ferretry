@@ -25,6 +25,14 @@ export const WAKE_PROBE_MS = 5000;
 /** Close codes that mean "this daemon will not have you": never retried by the clock, only by a person or a wake. */
 const REFUSALS: ReadonlySet<number> = new Set([1008, 4401, 4403]);
 
+/**
+ * A structured refusal that no retry changes: the daemon has no such stream (an older daemon: 404, 405) or will not have
+ * this device on it (403, a grant that does not hold `fleet.use`). It is waited on like a close code of {@link REFUSALS}:
+ * dialled again only by a wake or a person, never by the clock. Any other refusal (a 401 that is not an unlock, a 408, 429
+ * or a server fault) keeps the backoff, which is how a credential that comes back or a daemon that restarts is found again.
+ */
+const refusesFor = (status: number): boolean => status === 403 || status === 404 || status === 405;
+
 /** `locked`: the machine wants its unlock (a structured `401 unlock_required` on the stream): no clock redials it. */
 export type LinkState = 'stopped' | 'connecting' | 'open' | 'waiting' | 'refused' | 'locked';
 
@@ -171,7 +179,10 @@ export class LinkKeeper {
           this.deps.onDown(reason, true);
           return;
         }
-        this.#lost(reason, code !== undefined && REFUSALS.has(code));
+        this.#lost(
+          reason,
+          (code !== undefined && REFUSALS.has(code)) || (refusal !== undefined && refusesFor(refusal.status)),
+        );
       },
     });
   }

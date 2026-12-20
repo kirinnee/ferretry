@@ -5,7 +5,7 @@ import { type HeldObject, olderThan, type SyncCache } from './cache.ts';
 import { EchoLedger } from './echo.ts';
 import { type DaemonFrame, parseDaemonFrame, subscribeText, unsubscribeText } from './frames.ts';
 import { FLUSH_AFTER_MS, MAX_APPEND_ITEMS, MAX_FOLLOWED, MAX_GAPS, MAX_IDLE_ENTRIES } from './limits.ts';
-import { LinkKeeper, type SyncTransport, type TimerPort, type WakePort } from './resume.ts';
+import { LinkKeeper, type LinkState, type SyncTransport, type TimerPort, type WakePort } from './resume.ts';
 
 /**
  * How one KIND of object (the text before the first `:` of its id) shows the acts a person made: given a row the daemon
@@ -253,6 +253,16 @@ export class SyncStore {
 
   connection(): Connection {
     return this.#connection;
+  }
+
+  /** Why the link is not live, for a screen that says it: `refused` and `locked` wait for a person or a wake, `waiting` retries. */
+  link(): LinkState {
+    return this.#keeper.state;
+  }
+
+  /** The screen proved a document it holds is not one it can read: the link is lost and redialled on the backoff. */
+  dropLink(reason: string): void {
+    this.#keeper.fail(reason);
   }
 
   /** Every change to anything, for `useSyncExternalStore`: the snapshot (`get`, `connection`) is stable between calls. */
