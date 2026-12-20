@@ -200,6 +200,14 @@ describe('archive', () => {
       archived: async () =>
         new Set((await directory.listAll()).accounts.filter(each => each.archived === true).map(each => each.id)),
     });
+    // Use automatically is a live rule in this model (W1-12); the file entry alone grants nothing.
+    const live = new Set<string>(['HOME', 'WORK']);
+    defaults.bindRules({
+      state: account => (live.has(account) ? { kind: 'auto' } : undefined),
+      retire: async account => {
+        live.delete(account);
+      },
+    });
     should(await defaults.switchOf('HOME')).equal('auto');
 
     // Archive: the switch is stepped down first, and the account reads Never whatever the file says.
@@ -253,6 +261,8 @@ describe('archive', () => {
     const refused = await h.request('PUT', '/v1/accounts/HOME/switch', { body: { switch: 'ask-first' } });
     should(refused.status).equal(409);
 
+    // The standing rules load at boot; unarchive must end the account's rule, so it needs them loaded.
+    await h.runJob('accounts.sign-in-rules');
     should((await h.request('POST', '/v1/accounts/HOME/unarchive', { body: {} })).status).equal(200);
     should((await ids()).map(each => each.id)).eql(['HOME']);
     should(await hints()).have.length(1);
@@ -397,7 +407,7 @@ describe('the switch of an account the store cannot be read for', () => {
       writer,
       listing: async () => ({ accounts: [], signIns: [] }),
     });
-    should(await plain.switchOf('HOME')).equal('auto');
+    should(await plain.switchOf('HOME')).equal('ask-first'); // a bare auto entry with no rule reads Ask first
     should((await plain.switches()).switches).eql({});
     // An unreadable file is Ask first, as it always was.
     const broken = new AccountDefaults({

@@ -204,7 +204,7 @@ export function buildRules(ctx: AccountsContext, core: AccountsCore): RulesHalf 
       ledger,
       keys: keyOf,
       // A page rule fills only while its account's switch reads Use automatically (W1-12).
-      switchAuto: account => core.switchOf(account) === 'auto',
+      switchAuto: account => core.ruleInForce(account),
       terminal: terminalRules,
       stampedProject: async sessionId => await stampedProjectOfFerret(ctx.uses.ferrets, sessionId),
       clock,

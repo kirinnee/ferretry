@@ -274,13 +274,13 @@ describe('the switch reads the account’s rule (W1-12)', () => {
   };
 
   it('reads Use automatically from a rule in force, and Ask first with no rule', async () => {
-    should(ruled({ kind: 'auto' }).defaults.switchOf('GITHUB')).equal('auto');
-    should(ruled(undefined).defaults.switchOf('GITHUB')).equal('ask-first');
+    should(await ruled({ kind: 'auto' }).defaults.switchOf('GITHUB')).equal('auto');
+    should(await ruled(undefined).defaults.switchOf('GITHUB')).equal('ask-first');
   });
 
   it('lets the owner’s own Never beat a rule, and Ask first beat it too (a file edited by hand fails closed)', async () => {
-    should(ruled({ kind: 'auto' }, { switches: { GITHUB: 'never' } }).defaults.switchOf('GITHUB')).equal('never');
-    should(ruled({ kind: 'auto' }, { switches: { GITHUB: 'ask-first' } }).defaults.switchOf('GITHUB')).equal(
+    should(await ruled({ kind: 'auto' }, { switches: { GITHUB: 'never' } }).defaults.switchOf('GITHUB')).equal('never');
+    should(await ruled({ kind: 'auto' }, { switches: { GITHUB: 'ask-first' } }).defaults.switchOf('GITHUB')).equal(
       'ask-first',
     );
   });
@@ -290,7 +290,7 @@ describe('the switch reads the account’s rule (W1-12)', () => {
       { kind: 'paused', because: 'factor-changed' },
       { sites: { 'github.com': 'GITHUB' }, switches: { GITHUB: 'auto' } },
     );
-    should(defaults.switchOf('GITHUB')).equal('ask-first');
+    should(await defaults.switchOf('GITHUB')).equal('ask-first');
     const view = await defaults.switches();
     should(view.switches['GITHUB']).equal('ask-first');
     should(view.paused?.['GITHUB']).startWith('Paused: ');
@@ -315,7 +315,7 @@ describe('the switch reads the account’s rule (W1-12)', () => {
     });
     await defaults.setSwitch('GITHUB', 'never').catch(() => undefined);
     should(held.asked).eql([]);
-    should(defaults.switchOf('GITHUB')).equal('auto');
+    should(await defaults.switchOf('GITHUB')).equal('auto');
   });
 
   it('stages Use automatically: refuses Never and WRITES NOTHING (the stage proves nothing yet)', async () => {
@@ -343,7 +343,7 @@ describe('the switch reads the account’s rule (W1-12)', () => {
 
   it('reads a bare auto entry with no rule as Ask first, and says what turns it on', async () => {
     const { defaults } = ruled(undefined, { switches: { GITHUB: 'auto' } });
-    should(defaults.switchOf('GITHUB')).equal('ask-first');
+    should(await defaults.switchOf('GITHUB')).equal('ask-first');
     const view = await defaults.switches();
     should(view.switches['GITHUB']).equal('ask-first');
     should(view.paused?.['GITHUB']).containEql('needs your passkey');
@@ -363,7 +363,7 @@ describe('the switch reads the account’s rule (W1-12)', () => {
     // A ferret's config_write removes the entry: the judge sees never -> ask-first, no loosening, and nothing is held.
     held.file = {};
     await defaults.retireTurnedDown();
-    should(defaults.switchOf('GITHUB')).equal('ask-first');
+    should(await defaults.switchOf('GITHUB')).equal('ask-first');
   });
 
   it('keeps an account noted until its rule has ended, even if the entry is removed before the retire could write', async () => {
@@ -383,7 +383,7 @@ describe('the switch reads the account’s rule (W1-12)', () => {
     broken = false;
     await defaults.retireTurnedDown();
     should(rule).be.undefined();
-    should(defaults.switchOf('GITHUB')).equal('ask-first');
+    should(await defaults.switchOf('GITHUB')).equal('ask-first');
   });
 
   it('ends a paused rule left behind when the same value is chosen again, writing nothing to the file', async () => {
@@ -398,25 +398,25 @@ describe('the switch reads the account’s rule (W1-12)', () => {
     const { defaults, ended } = ruled({ kind: 'auto' }, { switches: { GITLAB: 'never' } });
     await defaults.retireTurnedDown();
     should(ended).eql(['GITLAB']);
-    should(defaults.switchOf('GITHUB')).equal('auto');
+    should(await defaults.switchOf('GITHUB')).equal('auto');
   });
 });
 
 describe('the switch in effect for one account (what the just-in-time matcher consults)', () => {
-  it('answers the owner entry, and Ask first for an account with no entry', () => {
+  it('answers the owner entry, and Ask first for an account with no entry', async () => {
     const { defaults } = world({ file: { switches: { GITHUB: 'never', GITLAB: 'auto' } } });
 
-    should(defaults.switchOf('GITHUB' as never)).equal('never');
+    should(await defaults.switchOf('GITHUB' as never)).equal('never');
     // A bare `auto` entry is no rule (W1-12): it reads Ask first until a rule in force says otherwise.
-    should(defaults.switchOf('GITLAB' as never)).equal('ask-first');
-    should(defaults.switchOf('VERCEL' as never)).equal('ask-first');
+    should(await defaults.switchOf('GITLAB' as never)).equal('ask-first');
+    should(await defaults.switchOf('VERCEL' as never)).equal('ask-first');
 
     defaults.bindRules({ state: () => ({ kind: 'auto' }), retire: async () => undefined });
-    should(defaults.switchOf('GITLAB' as never)).equal('auto');
-    should(defaults.switchOf('GITHUB' as never)).equal('never');
+    should(await defaults.switchOf('GITLAB' as never)).equal('auto');
+    should(await defaults.switchOf('GITHUB' as never)).equal('never');
   });
 
-  it('is Ask first, never a throw, when the file in effect cannot be read', () => {
+  it('is Ask first, never a throw, when the file in effect cannot be read', async () => {
     const defaults = new AccountDefaults({
       inEffect: () => {
         throw new Error('the file does not check');
@@ -425,7 +425,7 @@ describe('the switch in effect for one account (what the just-in-time matcher co
       listing: async () => list(),
     });
 
-    should(defaults.switchOf('GITHUB' as never)).equal('ask-first');
+    should(await defaults.switchOf('GITHUB' as never)).equal('ask-first');
   });
 });
 

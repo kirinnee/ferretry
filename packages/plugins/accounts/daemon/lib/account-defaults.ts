@@ -272,6 +272,8 @@ export class AccountDefaults {
     const switches = Object.fromEntries(
       await Promise.all(handles.map(async handle => [handle, await this.switchOf(handle)] as const)),
     );
+    // An archived account is not listed but still reads Never.
+    for (const handle of await this.archivedSet()) switches[handle] = 'never';
     const file = this.#fileOrUndefined();
     const paused = Object.fromEntries(
       handles.flatMap(handle => {
@@ -285,6 +287,19 @@ export class AccountDefaults {
       }),
     );
     return { switches, ...(Object.keys(paused).length === 0 ? {} : { paused }) };
+  }
+
+  /**
+   * Whether the account's rule is in force RIGHT NOW (synchronous, for the fill's offer list): an active, unpaused rule and
+   * no Ask first / Never entry. Archiving ends the account's rule ({@link stepDown}), so an archived account has none.
+   */
+  ruleInForce(account: AccountId): boolean {
+    try {
+      const entry = this.deps.inEffect()?.switches?.[account];
+      return this.#rules?.state(account)?.kind === 'auto' && entry !== 'ask-first' && entry !== 'never';
+    } catch {
+      return false;
+    }
   }
 
   /**

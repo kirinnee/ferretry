@@ -80,6 +80,8 @@ export interface AccountsCore {
   readonly signInApproval: () => SignInApprovalStrength;
   /** What the owner set for an account (W1-10), read on each use: Never refuses a fill, Use automatically asks nothing. */
   readonly switchOf: (account: AccountId) => Promise<AccountSwitch>;
+  /** Whether the account's rule reads Use automatically right now (synchronous; the fill's offer list reads it). */
+  readonly ruleInForce: (account: AccountId) => boolean;
   /** The rule service, bound once it exists: the switch reads Use automatically from an account's rule and ends it (W1-12). */
   readonly bindSwitchRules: (rules: SwitchRulePort) => void;
   /** Before a rule is staged for Use automatically: refuses Never. Writes nothing. */
@@ -362,6 +364,7 @@ export function buildAccounts(
     identities,
     signInApproval: () => signInApprovalStrength(inEffect()),
     switchOf: async account => await defaults.switchOf(account),
+    ruleInForce: account => defaults.ruleInForce(account),
     bindSwitchRules: rules => defaults.bindRules(rules),
     prepareAuto: async account => await defaults.prepareAuto(account),
     settleAuto: async account => await defaults.settleAuto(account),
