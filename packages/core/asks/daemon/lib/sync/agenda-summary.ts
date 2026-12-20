@@ -38,13 +38,19 @@ export interface AgendaSummaryDeps {
   /** Runs a function soon, once the changes of this moment have all been told (a timer). */
   readonly defer: (run: () => void) => void;
   readonly warn: (message: string) => void;
+  /** Runs a function after a wait (a timer): a first count that failed is tried again by itself, with a growing wait. */
+  readonly after: (run: () => void, ms: number) => void;
 }
+
+const RETRY_FIRST_MS = 1_000;
+const RETRY_CAP_MS = 15_000;
 
 /**
  * The agenda summary as a Device Sync object (`agenda:summary`). The store answers counts asynchronously and Sync reads
  * synchronously, so the document is kept: loaded once ({@link load}), then reloaded after every change the store announces,
- * a burst of them as one reload. Until the first load the object does not exist (a device is told so and asks again); a
- * reload that fails leaves the last good document and says so.
+ * a burst of them as one reload. Until the first load the kernel waits on {@link ready} and says nothing of the object (a
+ * device keeps it loading; it is never told the object is gone); a first count that fails is tried again by itself and said
+ * once; a reload that fails leaves the last good document and says so.
  */
 export class AgendaSummarySource implements SyncSource {
   readonly kind = 'agenda';
@@ -53,6 +59,12 @@ export class AgendaSummarySource implements SyncSource {
   #queued = false;
   #running = false;
   #again = false;
+  #retryAfter = RETRY_FIRST_MS;
+  #warnedFirst = false;
+  #firstIn: () => void = () => undefined;
+  readonly #first = new Promise<void>(resolve => {
+    this.#firstIn = resolve;
+  });
 
   constructor(private readonly deps: AgendaSummaryDeps) {
     this.#objects = new VersionedObjects(id => (id === AGENDA_OBJECT ? this.#document : undefined), {
@@ -83,15 +95,31 @@ export class AgendaSummarySource implements SyncSource {
         try {
           this.#document = summaryDocument(await this.deps.count());
           this.#objects.refresh(AGENDA_OBJECT);
+          this.#firstIn();
         } catch (error) {
-          this.deps.warn(
-            `the agenda summary could not be read: ${error instanceof Error ? error.message : String(error)}`,
-          );
+          const why = error instanceof Error ? error.message : String(error);
+          if (this.#document === undefined) this.#retryFirst(why);
+          else this.deps.warn(`the agenda summary could not be read: ${why}`);
         }
       } while (this.#again);
     } finally {
       this.#running = false;
     }
+  }
+
+  /** Resolves once the first count is in; never rejects. */
+  ready(): Promise<void> {
+    return this.#first;
+  }
+
+  #retryFirst(why: string): void {
+    if (!this.#warnedFirst) {
+      this.#warnedFirst = true;
+      this.deps.warn(`the agenda summary could not be read yet: ${why}`);
+    }
+    const wait = this.#retryAfter;
+    this.#retryAfter = Math.min(this.#retryAfter * 2, RETRY_CAP_MS);
+    this.deps.after(() => void this.load(), wait);
   }
 
   allows(id: string, request: ApiRequest): boolean {

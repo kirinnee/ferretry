@@ -14,6 +14,8 @@ export interface FerretSyncDeps {
   readonly epoch: number;
   /** Runs a function soon, once the changes of this moment have all been told (a timer); refreshes ride it. */
   readonly defer: (run: () => void) => void;
+  /** Resolves once the first read of what the objects depend on is in; the kernel asks nothing of them before. Never rejects. */
+  readonly ready?: () => Promise<void>;
 }
 
 /**
@@ -102,6 +104,7 @@ export class FerretSyncSources {
     const objects = this.#objects;
     return {
       kind,
+      ...(this.deps.ready === undefined ? {} : { ready: this.deps.ready }),
       // An object that is not there answers no, so a caller cannot tell "absent" from "not yours".
       allows: (object: string, request: ApiRequest): boolean => deviceAudience(request) && this.#exists(object),
       head: (object: string): SyncVersion | undefined => {

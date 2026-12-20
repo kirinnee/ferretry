@@ -11,6 +11,7 @@ const PIN = '2026-12-01T09:00:00.000Z';
 
 function rig() {
   const timers: (() => void)[] = [];
+  const delays: number[] = [];
   const alpha = ferretSummary({ id: 'alpha' });
   const beta = ferretSummary({ id: 'beta' });
   const loads: { resolve: (pins: Map<string, string>) => void; reject: (error: Error) => void }[] = [];
@@ -20,7 +21,8 @@ function rig() {
     isArchived: () => false,
     clock: {
       nowMs: () => 7,
-      after: (_delay, run) => {
+      after: (delay, run) => {
+        delays.push(Number(delay));
         timers.push(run);
         return () => undefined;
       },
@@ -36,7 +38,7 @@ function rig() {
     for (const run of timers.splice(0)) run();
     await Promise.resolve();
   };
-  return { sources, rows, status, loads, warnings, tick };
+  return { sources, rows, status, loads, warnings, tick, delays };
 }
 
 describe('pins in the synced objects', () => {
@@ -110,5 +112,42 @@ describe('pins in the synced objects', () => {
     await tick();
     expect(rows().alpha?.pinnedAt).toBe(PIN);
     expect(warnings).toHaveLength(1);
+  });
+
+  test('the kernel is told to wait: ready holds until the pins are in, however long that takes', async () => {
+    const { sources, loads } = rig();
+    let ready = false;
+    void sources.fleet.ready?.().then(() => {
+      ready = true;
+    });
+    void sources.ferret.ready?.();
+    for (let turn = 0; turn < 5; turn += 1) await Promise.resolve();
+    // 5 s later, and 5 s after that: still nothing was said.
+    expect(ready).toBe(false);
+    expect(loads).toHaveLength(1);
+    loads[0]?.resolve(new Map());
+    for (let turn = 0; turn < 5; turn += 1) await Promise.resolve();
+    expect(ready).toBe(true);
+  });
+
+  test('a first read that fails is tried again by itself with a growing wait, said once, and ready follows the first success', async () => {
+    const { sources, loads, warnings, delays, tick } = rig();
+    let ready = false;
+    void sources.fleet.ready?.().then(() => {
+      ready = true;
+    });
+    loads[0]?.reject(new Error('disk'));
+    for (let turn = 0; turn < 5; turn += 1) await Promise.resolve();
+    await tick();
+    loads[1]?.reject(new Error('disk'));
+    for (let turn = 0; turn < 5; turn += 1) await Promise.resolve();
+    await tick();
+    expect(loads).toHaveLength(3);
+    expect(delays.slice(0, 2)).toEqual([1000, 2000]);
+    expect(warnings).toHaveLength(1);
+    expect(ready).toBe(false);
+    loads[2]?.resolve(new Map([['alpha', PIN]]));
+    for (let turn = 0; turn < 5; turn += 1) await Promise.resolve();
+    expect(ready).toBe(true);
   });
 });

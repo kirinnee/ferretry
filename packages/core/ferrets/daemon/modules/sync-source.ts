@@ -8,6 +8,10 @@ import { hiddenFromLiveList } from './archive.ts';
 /** A burst of registry changes is one read of the objects, this long after the first. */
 const COALESCE_MS = 25;
 
+/** A first read of the pins that failed is tried again after this long, doubling up to the cap. */
+const RETRY_FIRST_MS = 1_000;
+const RETRY_CAP_MS = 15_000;
+
 /** What the module reads of the daemon, each at every use. */
 export interface FerretSyncWiring {
   readonly registry: {
@@ -30,10 +34,9 @@ export type PinnedFerretSyncSources = FerretSyncSources & { readonly pinChanged:
  * Ferrets' Device Sync objects over the registry: the live ones only, the same set `GET /v1/ferrets` lists, each with the
  * owner's pin stamped by the same marker `withPinned` uses (one way to stamp, identity kept per summary and pin).
  *
- * THE PINS ARE READ AT THE FIRST USE, and no answer is ever EMPTY or ABSENT for want of them: a device that asks before they are in
- * gets every row as the registry holds it (a running ferret is never missing), and each ferret is told changed the moment they
- * arrive, so a pinned one gains its pin as one small change. (Answering nothing until then would confirm an empty fleet, or end
- * a ferret's object for good, and the list would believe it.) A pin that changes is read again BEFORE the ferret is told
+ * THE PINS ARE READ AT THE FIRST USE, and the kernel asks nothing of these objects until they are in (`ready`): not an empty
+ * fleet, not a ferret that is "gone", so the first row a device gets after a start never says "not pinned" for a ferret that is.
+ * A first read that fails is tried again (1 s, doubling to 15 s) and said once; the device sees the object loading until then. A pin that changes is read again BEFORE the ferret is told
  * changed; two quick ones end on the last; a read that fails keeps the last good pins and is said once.
  */
 export function ferretSyncSources(wiring: FerretSyncWiring): PinnedFerretSyncSources {
@@ -44,6 +47,12 @@ export function ferretSyncSources(wiring: FerretSyncWiring): PinnedFerretSyncSou
   let current = 0;
   let warned = false;
   const waiting = new Set<string>();
+  /** Resolved the first time the pins are in: the kernel asks nothing of these objects before it. It never rejects. */
+  let firstIn: () => void = () => undefined;
+  const first = new Promise<void>(resolve => {
+    firstIn = resolve;
+  });
+  let retryAfter = RETRY_FIRST_MS;
   const stamped = (summary: FerretSummary): FerretSummary => mark(summary, pins ?? new Map()) as FerretSummary;
   const load = (ferret?: string): void => {
     if (ferret !== undefined) waiting.add(ferret);
@@ -52,11 +61,22 @@ export function ferretSyncSources(wiring: FerretSyncWiring): PinnedFerretSyncSou
     void wiring.pinnedAt().then(
       next => settle(mine, next),
       () => {
+        if (pins === undefined) {
+          // Never read yet: nothing is answered (the kernel waits on `ready`), and it is tried again, not settled on none.
+          if (!warned) {
+            warned = true;
+            wiring.warn('the pins could not be read yet: Device Sync waits and tries again');
+          }
+          const wait = retryAfter;
+          retryAfter = Math.min(retryAfter * 2, RETRY_CAP_MS);
+          wiring.clock.after(milliseconds(wait), () => load());
+          return;
+        }
         if (!warned) {
           warned = true;
           wiring.warn('the pins could not be read: Device Sync keeps the last good ones');
         }
-        settle(mine, pins ?? new Map());
+        settle(mine, pins);
       },
     );
   };
@@ -65,6 +85,7 @@ export function ferretSyncSources(wiring: FerretSyncWiring): PinnedFerretSyncSou
     if (mine < current) return;
     current = mine;
     pins = next;
+    firstIn();
     const told = ferretsToTell();
     for (const ferret of told) sources.changed(ferret);
   };
@@ -89,6 +110,10 @@ export function ferretSyncSources(wiring: FerretSyncWiring): PinnedFerretSyncSou
     },
     epoch: wiring.clock.nowMs(),
     defer: run => void wiring.clock.after(milliseconds(COALESCE_MS), run),
+    ready: () => {
+      ensureLoading();
+      return first;
+    },
   });
   return Object.assign(sources, { pinChanged: (ferret: string) => load(ferret) });
 }

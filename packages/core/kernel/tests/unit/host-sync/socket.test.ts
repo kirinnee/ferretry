@@ -358,3 +358,84 @@ test('a denied frame in a stale feed (already replaced) says nothing; the curren
   expect(down.of('sync-gone')).toHaveLength(1);
   expect(JSON.stringify(down.frames)).not.toContain('secret');
 });
+
+/** A source that is not ready until the test says so. */
+function slowSource() {
+  const source = new FakeSource();
+  let open: () => void = () => undefined;
+  const ready = new Promise<void>(resolve => {
+    open = resolve;
+  });
+  return Object.assign(source, { ready: () => ready, open });
+}
+const settle = async (): Promise<void> => {
+  for (let turn = 0; turn < 5; turn += 1) await Promise.resolve();
+};
+
+test('a source that is not ready is neither asked nor answered: no frame, then the reset once it is', async () => {
+  const source = slowSource();
+  source.push(append('a'));
+  const { down, send } = await attach({ sources: () => [source] });
+  send(sub('thing:1'));
+  await settle();
+  expect(down.frames).toEqual([]);
+  expect(source.asked).toEqual([]);
+  source.open();
+  await settle();
+  expect(down.frames.map(frame => (frame as { t: string }).t)).toEqual(['sync-reset']);
+  expect(source.asked.length).toBeGreaterThan(0);
+});
+
+test('the guard is asked with the grants of the moment the source is ready: a grant lost while waiting is gone', async () => {
+  const source = slowSource();
+  const { down, send } = await attach({ sources: () => [source] });
+  send(sub('thing:1'));
+  source.allowed = false;
+  source.open();
+  await settle();
+  expect(down.frames).toEqual([{ t: 'sync-gone', object: 'thing:1' }]);
+});
+
+test('an unsubscribe, a re-subscribe or a close while waiting leaves nothing behind', async () => {
+  const source = slowSource();
+  const { handler, down, send } = await attach({ sources: () => [source] });
+  send(sub('thing:1'));
+  send({ t: 'sync-unsubscribe', objects: ['thing:1'] });
+  send(sub('thing:2'));
+  send(sub('thing:2'));
+  send(sub('thing:3'));
+  handler.close();
+  source.open();
+  await settle();
+  expect(down.frames).toEqual([]);
+});
+
+test('an unsubscribe alone drops only that wait', async () => {
+  const source = slowSource();
+  const { down, send } = await attach({ sources: () => [source] });
+  send(sub('thing:1'));
+  send(sub('thing:2'));
+  send({ t: 'sync-unsubscribe', objects: ['thing:1'] });
+  source.open();
+  await settle();
+  expect(down.frames.map(frame => (frame as { object: string }).object)).toEqual(['thing:2']);
+});
+
+test('a source whose ready fails is asked after all, as a source that is ready (it is not to reject)', async () => {
+  const source = Object.assign(new FakeSource(), {
+    ready: async (): Promise<void> => {
+      throw new Error('boom');
+    },
+  });
+  const { down, send } = await attach({ sources: () => [source] });
+  send(sub('thing:1'));
+  await settle();
+  expect(down.frames.map(frame => (frame as { t: string }).t)).toEqual(['sync-reset']);
+});
+
+test('waiting objects count against the most one socket may follow', async () => {
+  const source = slowSource();
+  const { down, send } = await attach({ sources: () => [source] });
+  for (let at = 0; at <= SYNC_MAX_OBJECTS; at += 1) send(sub(`thing:${at}`));
+  expect(down.closes[0]?.code).toBe(SYNC_CLOSES.tooMany.code);
+});
