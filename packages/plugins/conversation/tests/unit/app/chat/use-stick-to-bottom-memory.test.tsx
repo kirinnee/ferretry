@@ -184,6 +184,23 @@ const api = (probe: Probe): StickToBottom => {
 };
 
 describe('opening without a memory', () => {
+  it('pins again after a virtual layout settles on the next frame, without taking a detached reader away', async () => {
+    const probe = freshProbe();
+    const box: Box = { scrollHeight: 1000, clientHeight: 400 };
+    view = await mount(<Surface box={box} probe={probe} />);
+    await interact(() => seams.runFrames());
+    await interact(() => api(probe).layoutChanged());
+    box.scrollHeight = 1004;
+    await interact(() => seams.runFrames());
+    expect(viewportOf(view).scrollTop).toBe(1004);
+    api(probe).following.current = false;
+    viewportOf(view).scrollTop = 400;
+    await interact(() => api(probe).layoutChanged());
+    box.scrollHeight = 1200;
+    await interact(() => seams.runFrames());
+    expect(viewportOf(view).scrollTop).toBe(400);
+  });
+
   it('lands at the latest, follows, and pins again next frame', async () => {
     // Arrange
     const probe = freshProbe();

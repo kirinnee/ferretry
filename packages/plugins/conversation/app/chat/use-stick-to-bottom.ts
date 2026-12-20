@@ -114,6 +114,7 @@ export function useStickToBottom({ resetKey, contentKeys, onFollow, memory }: St
   /** A saved reading position still waiting for content tall enough to hold it. */
   const pendingRestore = useRef<number | null>(opening.current?.top ?? null);
   const writeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const layoutFrame = useRef<number | undefined>(undefined);
 
   /** Writes where the reader is, once the movement settles. */
   const record = useCallback((element: HTMLElement) => {
@@ -346,7 +347,20 @@ export function useStickToBottom({ resetKey, contentKeys, onFollow, memory }: St
   const layoutChanged = useCallback(() => {
     if (following.current) pin();
     else restore(false);
+    // A virtual piece's measured spacer can settle after this commit's first layout. As on opening,
+    // pin once more next frame, checking the gesture and follow guards at that time.
+    if (layoutFrame.current !== undefined) globalThis.cancelAnimationFrame(layoutFrame.current);
+    layoutFrame.current = globalThis.requestAnimationFrame?.(() => {
+      layoutFrame.current = undefined;
+      if (following.current) pin();
+    });
   }, [pin, restore]);
+  useEffect(
+    () => () => {
+      if (layoutFrame.current !== undefined) globalThis.cancelAnimationFrame(layoutFrame.current);
+    },
+    [],
+  );
   return {
     viewportRef,
     contentRef,
