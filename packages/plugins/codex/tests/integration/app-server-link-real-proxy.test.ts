@@ -1,5 +1,5 @@
 import { afterEach, describe, it } from 'bun:test';
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdtempSync, readFileSync, readlinkSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import should from 'should';
@@ -38,6 +38,59 @@ afterEach(async () => {
 });
 
 describe('the app-server link on a real proxy child', () => {
+  it.skipIf(process.platform !== 'linux')(
+    'should release retired stderr readers across reconnects when descendants keep the real pipe open',
+    async () => {
+      const dir = mkdtempSync(join(tmpdir(), 'fyl-retired-'));
+      const pids = join(dir, 'holders');
+      const holder = join(dir, 'holder.ts');
+      writeFileSync(holder, 'setInterval(() => {}, 1000);');
+      const bridge = join(dir, 'bridge.ts');
+      writeFileSync(
+        bridge,
+        `import { appendFileSync } from 'node:fs';
+const holder = Bun.spawn([process.execPath, ${JSON.stringify(holder)}], { stdin: 'ignore', stdout: 'ignore', stderr: 'inherit' });
+appendFileSync(${JSON.stringify(pids)}, holder.pid + '\\n');
+process.exit(0);
+`,
+      );
+      const wrapper = join(dir, 'codex');
+      writeFileSync(wrapper, `#!/bin/sh\nexec '${process.execPath}' '${bridge}' "$@"\n`, { mode: 0o755 });
+      const spawned = realSpawn();
+      const link = new CodexAppServerLink({
+        spawn: spawned.port,
+        clock: realClock(),
+        binary: wrapper,
+        socketPath: join(dir, 'unused.sock'),
+        threadId: THREAD,
+        clientName: 'ferretry',
+        clientVersion: '5.0.0',
+        backoff: { baseMs: 10, capMs: 10 },
+      });
+      cleanups.push(async () => {
+        await link.stop();
+        const holders = existsSync(pids) ? readFileSync(pids, 'utf8').trim().split('\n').map(Number) : [];
+        for (const pid of holders) {
+          if (!existsSync(`/proc/${pid}/cwd`)) continue;
+          should(readlinkSync(`/proc/${pid}/cwd`)).equal(process.cwd());
+          process.kill(pid, 'SIGTERM');
+        }
+        rmSync(dir, { recursive: true, force: true });
+      });
+      const until = async (condition: () => boolean): Promise<void> => {
+        for (let i = 0; i < 2000 && !condition(); i += 1) await new Promise(resolve => setTimeout(resolve, 5));
+        should(condition()).equal(true);
+      };
+      link.start();
+      await until(() => existsSync(pids) && readFileSync(pids, 'utf8').trim().split('\n').length >= 3);
+      await link.stop();
+      await Promise.all(spawned.children.map(child => child.exited));
+      // The holders are still alive: an EOF from their stderr cannot be what releases these readers.
+      await until(() => spawned.children.every(child => !(child.stderr as ReadableStream<Uint8Array>).locked));
+      should(readFileSync(pids, 'utf8').trim().split('\n').length).be.aboveOrEqual(3);
+    },
+  );
+
   it('should drain warnings and a large stderr burst before handshake, then stream and stop only the proxy', async () => {
     // Arrange
     const dir = mkdtempSync(join(tmpdir(), 'fyl-real-'));
