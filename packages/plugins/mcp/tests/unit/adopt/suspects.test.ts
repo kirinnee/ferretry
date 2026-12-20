@@ -56,6 +56,8 @@ describe('which part of an address may hold a key', () => {
     [`https://h.example.test/mcp?${RANDOM}=1`, 'a query value of its address'],
     [`https://h.example.test/${RANDOM}/mcp`, 'a part of its address path'],
     [`https://h.example.test/${UUID}`, 'a part of its address path'],
+    // Broken "%" escapes cannot be decoded; the part is judged as written.
+    [`https://h.example.test/%zz${RANDOM}/mcp`, 'a part of its address path'],
     [`https://h.example.test/#${RANDOM}`, 'the part of its address after “#”'],
   ])('%s', (url, field) => {
     expect(addressField(new URL(url))).toBe(field);

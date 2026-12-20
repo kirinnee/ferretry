@@ -56,6 +56,15 @@ function readBefore(h: Harness, over: Partial<NonNullable<Harness['cache']>> = {
   };
 }
 
+test('an empty kept list is empty, but a cursor past its parts reports an interrupted read', async () => {
+  const h = harness();
+  readBefore(h, { rows: [], checkedAt: NOW });
+  const list = new McpRegistryList(h.deps);
+  expect(await list.page(undefined, signal)).toEqual({ entries: [] });
+  await expect(list.page('k:0:1', signal)).rejects.toThrow('The read was interrupted; it starts again next time.');
+  expect(h.urls).toEqual([]);
+});
+
 describe('the MCP Registry list, read in full', () => {
   test('reads every page, newest versions only, pausing between pages, and keeps the rows when the last arrives', async () => {
     // Arrange
