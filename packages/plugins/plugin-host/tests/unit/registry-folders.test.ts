@@ -60,6 +60,7 @@ test('approved-copy publication uses held strict reads and refuses a named unsaf
   const original = files({ 'manifest.ts': 'source' });
   await new RootSourceFolders(root).create('plugins/standup/hash', original);
   expect(await copies.read('standup', 'hash', { strict: true })).toEqual(original);
+  expect(await copies.read('standup', 'hash')).toEqual(original);
   expect(await copies.read('standup', 'missing', { strict: true })).toBeUndefined();
   const unsafe = wrapper(root, { openBytes: undefined });
   await expect(new RootApprovedCopies(unsafe).read('standup', 'hash', { strict: true })).rejects.toThrow('held');
