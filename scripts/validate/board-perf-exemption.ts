@@ -1,13 +1,17 @@
 import type { ImportEdge } from '../gen/lib/imports.ts';
 import { boardDispatchLoopsExemption } from './board-dispatch-loops-exemption.ts';
 
-/** The board tests that drive Work search over BOTH real indexed stores (Work wiring E22), and its related check over the real agenda. */
+/**
+ * The board tests that drive Work search over BOTH real indexed stores (Work wiring E22), and its related check over the real agenda;
+ * and the one that drives the split gate over Asks' real topics and agendas (E7b), where the owner's yes is the reply Asks itself records.
+ */
 const SEARCH_TESTS: readonly string[] = [
   'packages/plugins/board/tests/integration/board/work-search-real.test.ts',
   'packages/plugins/board/tests/perf/work/work-search.perf.test.ts',
   'packages/plugins/board/tests/integration/board/work-search-vault.test.ts',
   'packages/plugins/board/tests/integration/board/work-related-deadline.test.ts',
   'packages/plugins/board/tests/realworld/board/work-related-deadline.test.ts',
+  'packages/plugins/board/tests/integration/daemon/topics-real-asks.test.ts',
 ];
 
 /**

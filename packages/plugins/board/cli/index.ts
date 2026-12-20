@@ -8,6 +8,8 @@ import { boardTrains } from './lib/trains-command.ts';
 import { extrasOf, filesOf, ownFerretOf } from './lib/context.ts';
 import { CliInputError } from './lib/errors.ts';
 import { ClientBoardGateway, ClientLaneGateway } from './lib/gateway.ts';
+import { ClientTopicsGateway } from './lib/topics-gateway.ts';
+import { TopicsController } from './lib/topics-controller.ts';
 import { list, listOrUndefined, on, text, wantsJson } from './lib/invocation.ts';
 import { LaneController } from './lib/lane-controller.ts';
 import type { BoardOutput } from './lib/ports.ts';
@@ -64,6 +66,7 @@ export default implementCli(manifest, {
       environment: extras.env !== undefined,
       related: new RelatedCheck(gateway, output, own),
     });
+    const topics = new TopicsController(new ClientTopicsGateway(client), output, BINARY);
     const work = new WorkController({
       gateway: new ClientWorkGateway(client),
       output,
@@ -93,6 +96,26 @@ export default implementCli(manifest, {
             query: text(invocation, 'query'),
             json: json(invocation),
             md: on(invocation, 'md'),
+          });
+        }),
+        'board decisions': verb(async invocation => {
+          await topics.decisions(text(invocation, 'topic'), json(invocation));
+        }),
+        'topic tasks': verb(async invocation => {
+          await topics.tasks(first(invocation), json(invocation));
+        }),
+        'topic split': verb(async invocation => {
+          await topics.split(first(invocation), rest(invocation), {
+            title: text(invocation, 'title'),
+            why: text(invocation, 'why'),
+            json: json(invocation),
+          });
+        }),
+        'topic move': verb(async invocation => {
+          await topics.move(first(invocation), rest(invocation), {
+            to: text(invocation, 'to'),
+            agenda: text(invocation, 'agenda'),
+            json: json(invocation),
           });
         }),
         'board status': verb(async invocation => {

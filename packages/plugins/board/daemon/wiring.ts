@@ -43,7 +43,8 @@ import {
   isGateEffect,
 } from './adapters/asks.ts';
 import { AnswerFeed, type FeedOutcome } from './adapters/answer-feed.ts';
-import { type BoardTopics, topicAttached, topicsWiring } from './topics-wiring.ts';
+import { assembleTopics, type BoardTopics, topicAttached, topicsWiring } from './topics-wiring.ts';
+import type { TopicsService } from './lib/work/topics-service.ts';
 import { KernelAnswerLog } from './adapters/store/answer-log.ts';
 import { FerretsHelpers, FerretsLiveness, FerretsNames, FerretsParents } from './adapters/ferrets.ts';
 import { GhSpawnRunner, GitSpawnCopies } from './adapters/github.ts';
@@ -161,7 +162,9 @@ export interface BoardWiringNeeds {
 
 /** Everything the plugin assembles, so `index.ts` stays a table of what is provided. */
 export interface BoardWorld {
-  readonly topics: BoardTopics;
+  /** The board's topics: a topic's tree and to-do list, a split's move and the ranked decisions (Work wiring E7b). */
+  readonly topics: TopicsService;
+  readonly topicHooks: BoardTopics;
   readonly service: BoardService;
   readonly store: import('./lib/board/index.ts').BoardStore;
   /** Triage and stage moves of a Work task. */
@@ -864,7 +867,18 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   });
 
   return {
-    topics: topicsWiring(cardsDb, store),
+    topics: assembleTopics({
+      asks,
+      db: cardsDb,
+      store,
+      lanes,
+      names: new FerretsNames(ferrets),
+      changed: event => kernel.events.publish(BoardChanged, event),
+      clock,
+      machineId,
+      diagnostics,
+    }),
+    topicHooks: topicsWiring(cardsDb, store),
     service,
     store,
     work,

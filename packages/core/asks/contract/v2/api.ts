@@ -16,7 +16,7 @@ import type { AskSearchAnswer, AskSearchQuery } from './search.ts';
 import type { AskRef, RaiseMeta, RequestMeta } from './ids.ts';
 import type { AskSourceV2 } from './sources.ts';
 import type { AnswerInput, CloseInput, OwnerAction, RaiseInput, SnoozeInput } from './input.ts';
-import type { OneOffInput, OneOffRef } from './topics.ts';
+import type { AgendaRead, OneOffInput, OneOffRef, TopicRead } from './topics.ts';
 
 /** What a notice is: a raise without a question's shape (no kind, options or fields). */
 export type NoticeInput = Omit<RaiseInput, 'kind' | 'options' | 'fields'>;
@@ -109,6 +109,13 @@ export interface AsksApiV2 {
    * other topic, or an id that is no topic, is left as it is. Owners of work call it AFTER the thing is stored. Absent on a build with no topics.
    */
   touchTopic?(topic: AskRef): Promise<void>;
+  /**
+   * A topic as Asks reads it (its words, lead, state and agendas), or `undefined` when the id is no topic. Read-only: a plugin that
+   * lays work out by topic (Board's topic page and its ranked decisions) asks here and writes nothing. Absent on a build with no topics.
+   */
+  readTopic?(topic: AskRef): Promise<TopicRead | undefined>;
+  /** An agenda as Asks reads it (its tasks, thread and replies), or `undefined` when the id is no agenda. Read-only. Absent on a build with no topics. */
+  readAgenda?(agenda: AskRef): Promise<AgendaRead | undefined>;
   /** The owner's (or a lead's, over its sub-ferret's ask) answer, applied once by `requestId`; the raiser's `apply` runs first. */
   answer(ref: AskRef, answer: AnswerInput, meta: RequestMeta): Promise<void>;
   /** Closes without an answer (`dismissed` is the owner's own clear, or a lead's over its sub-ferret). Owner or raiser only. A closed ask closes again as a no-op. */
