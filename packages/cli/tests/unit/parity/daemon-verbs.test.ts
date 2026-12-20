@@ -32,7 +32,7 @@ function daemonWorld(probe: 'up' | 'down' = 'up', exitCode = 0) {
   } as unknown as DaemonController;
   const world = {
     ...made.world,
-    daemon: (_reads: DaemonControlReads) => ({ controller, exitCode: () => exitCode }),
+    daemon: async (_reads: DaemonControlReads) => ({ controller, exitCode: () => exitCode }),
   };
   return { ...made, world, calls };
 }
