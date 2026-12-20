@@ -427,6 +427,8 @@ export class SharedRegistryService {
     const document = await this.#document();
     if ('itemId' in selection) {
       const item = findItem(document, selection.itemId);
+      if (item.kind === 'tool')
+        throw new RegistryRefusal('source_refused', 'Share tool bundles as a signed registry file.');
       const stored = this.#versionOfItem(item, selection.version);
       if (stored.retiredAt !== undefined)
         throw new RegistryRefusal('version_retired', `${item.name} version ${stored.version} was retired.`);
@@ -450,6 +452,8 @@ export class SharedRegistryService {
     const reference = await this.#resolve(selection.source);
     const kept = document.items.filter(candidate => sameSource(currentVersion(candidate).source, reference));
     const prepared = await this.#prepare({ reference, summary });
+    if (prepared.body.kind === 'tool')
+      throw new RegistryRefusal('source_refused', 'Share tool bundles as a signed registry file.');
     const frozen = freezeItem(this.#input(identity, NORMALISED_REGISTRY_ID, prepared, NORMALISED_ITEM_ID, 1));
     const print = await fingerprint(this.deps.crypto, frozen);
     const same = kept.filter(candidate => currentVersion(candidate).contentDigest === print.contentDigest);

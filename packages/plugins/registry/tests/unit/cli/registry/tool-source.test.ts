@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import { readToolSource } from '../../../../cli/lib/registry/tool-source.ts';
+import type { RegistryItemSource } from '../../../../contract/wire/index.ts';
 
 const source = {
   kind: 'tool',
@@ -16,7 +17,7 @@ const source = {
     license: 'MIT',
     parts: [{ id: 'tools', kind: 'tool', name: 'Cloud', payload: { tools: [] } }],
   },
-};
+} satisfies Extract<RegistryItemSource, { kind: 'tool' }>;
 
 test('reads bounded tool source bytes and sends no machine path', async () => {
   const text = JSON.stringify(source);

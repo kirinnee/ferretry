@@ -34,6 +34,26 @@ const provider = (check: RegistryPartProvider['check']): RegistryPartProvider =>
 });
 
 describe('portable tool publisher source', () => {
+  test('tool bundles use signed registry files and refuse download links without writing', async () => {
+    const subject = await rig({ parts: () => provider(async () => {}) });
+    const input = RegistryItemSourceSchema.parse(source());
+    const before = subject.documents.writes;
+    await expect(subject.service.linkSubject({ source: input }, 'Cloud tools')).rejects.toThrow('signed registry file');
+    expect(subject.documents.writes).toBe(before);
+    const registry = await subject.service.create({ name: 'Team' });
+    const preview = await subject.service.previewItem(registry.id, { source: input, summary: 'Cloud tools' });
+    const published = await subject.service.addItem(registry.id, {
+      source: input,
+      digest: preview.digest,
+      summary: 'Cloud tools',
+    });
+    const writes = subject.documents.writes;
+    await expect(subject.service.linkSubject({ itemId: published.itemId, version: 1 })).rejects.toThrow(
+      'signed registry file',
+    );
+    expect(subject.documents.writes).toBe(writes);
+  });
+
   test('runs the owner check before preview, freezes the exact reviewed bytes and checks again before signing', async () => {
     const checked: unknown[] = [];
     let on = true;
