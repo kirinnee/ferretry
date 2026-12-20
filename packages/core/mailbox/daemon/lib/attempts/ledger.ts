@@ -24,6 +24,10 @@ export interface BufferedProof extends SendProof {
   readonly position?: number;
 }
 
+interface CachedProof extends BufferedProof {
+  readonly receivedAt: number;
+}
+
 /** The durable side of the ledger: whole entries, replaced in one write. A `put` resolves only once it is on disk. */
 export interface AttemptStore {
   put(entry: SendEntry): Promise<void>;
@@ -116,7 +120,7 @@ const COHORT_LIMIT = 256;
 export class AttemptLedger {
   private readonly timers = new Map<string, Cancel>();
   /** Proofs that came before the ack that makes them matchable, oldest first. */
-  private readonly seen: BufferedProof[] = [];
+  private readonly seen: CachedProof[] = [];
   /** Acked sends waiting for the harness to show them, oldest first. */
   private readonly awaited = new Map<string, string | undefined>();
   /** Every proof key an attempt has carried lately, so a second send in one Codex turn is known (S-5). */
@@ -417,7 +421,7 @@ export class AttemptLedger {
       return;
     const seenOrder = prior?.seenOrder ?? (restored ? (proof.seenOrder ?? 0) : ++this.sequence);
     this.sequence = Math.max(this.sequence, seenOrder);
-    this.seen.push({ ...cached, seenOrder });
+    this.seen.push({ ...cached, seenOrder, receivedAt: prior?.receivedAt ?? this.deps.clock.nowMs() });
     if (this.seen.length > SEEN_LIMIT) this.seen.shift();
     this.dirty = true;
   }
@@ -490,7 +494,8 @@ export class AttemptLedger {
       if (proof.words === undefined || proof.words !== entry.words) continue;
       const source = this.source(proof);
       if (source !== undefined && source.processId !== lastAttempt(entry)?.processId) continue;
-      distinct.set(proof.recordId, proof);
+      const { receivedAt: _receivedAt, ...persistable } = proof;
+      distinct.set(proof.recordId, persistable);
     }
     return [...distinct.values()];
   }
@@ -521,6 +526,17 @@ export class AttemptLedger {
   }
 
   private async closeOvertaken(entry: SendEntry, proof: SendProof): Promise<void> {
+    // A proof heard before its mirrored words may still be the older send's own receipt.
+    if (
+      this.seen.some(
+        candidate =>
+          candidate.words === undefined &&
+          !this.keys.has(candidate.key) &&
+          !this.records.has(candidate.recordId) &&
+          this.deps.clock.nowMs() - candidate.receivedAt < this.deps.proofWindowMs,
+      )
+    )
+      return;
     const last = lastAttempt(entry) as StoredAttempt;
     const source = this.source(proof);
     if (
@@ -630,8 +646,10 @@ export class AttemptLedger {
     const pending = await this.deps.store.pending();
     const handed = pending.some(entry => lastAttempt(entry)?.phase === 'handed');
     for (let at = this.seen.length - 1; at >= 0; at -= 1) {
-      const proof = this.seen[at] as BufferedProof;
-      if (this.records.has(proof.recordId) || (!handed && !this.relevant(proof, pending))) this.seen.splice(at, 1);
+      const proof = this.seen[at] as CachedProof;
+      const stale = proof.words === undefined && this.deps.clock.nowMs() - proof.receivedAt >= this.deps.proofWindowMs;
+      if (stale || this.records.has(proof.recordId) || (!handed && !this.relevant(proof, pending)))
+        this.seen.splice(at, 1);
     }
     const wanted = new Map<string, BufferedProof>();
     if (this.wordsUntrusted === null) {
