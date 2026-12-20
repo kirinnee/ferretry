@@ -107,11 +107,12 @@ export class IndexedDbSavedCopyDatabase implements SavedCopyDatabase {
               copy => copy.items?.flatMap(item => (typeof item.key === 'string' ? [item.key] : [])) ?? [],
             ) ?? [],
           );
-          const cursor = tx.objectStore('bodies').openCursor();
+          const bodies = tx.objectStore('bodies');
+          const cursor = bodies.openKeyCursor();
           cursor.onsuccess = () => {
             const row = cursor.result;
             if (row === null) return;
-            if (!live.has(String(row.key))) row.delete();
+            if (!live.has(String(row.key))) bodies.delete(row.primaryKey);
             row.continue();
           };
         };

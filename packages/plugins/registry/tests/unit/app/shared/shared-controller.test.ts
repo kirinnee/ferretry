@@ -1011,7 +1011,7 @@ describe('saved copies through the member lifecycle', () => {
     const needs = {
       kind: 'failed',
       problem: { kind: 'unreachable', sentence: 'Needs Studio. Older versions are not saved on this browser.' },
-    };
+    } as const;
     expect(await scene.controller.versions(scene.sub, offline, entry.itemId)).toEqual(needs);
     expect(await scene.controller.openVersion(scene.sub, offline, entry, 2)).toEqual(needs);
   });

@@ -42,7 +42,7 @@ class Database {
               delete: (id: string) => {
                 pending.get(key)!.delete(id);
               },
-              openCursor: () => {
+              openKeyCursor: () => {
                 const rows = [...pending.get(key)!];
                 let offset = 0;
                 const req = { onsuccess: undefined, result: null as unknown };
@@ -52,7 +52,14 @@ class Database {
                     req.result =
                       row === undefined
                         ? null
-                        : { key: row[0], delete: () => pending.get(key)!.delete(row[0]), continue: next };
+                        : {
+                            key: row[0],
+                            primaryKey: row[0],
+                            delete: () => {
+                              throw new DOMException('a key-only cursor cannot delete', 'InvalidStateError');
+                            },
+                            continue: next,
+                          };
                     (req.onsuccess as unknown as () => void)?.();
                   });
                 };

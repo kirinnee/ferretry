@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Browser } from 'playwright-core';
 import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
+import { databaseName } from '@ferretry/app';
 import { RegistryInstallPreviewRequestSchema, registryItemReview } from '../../../contract/wire/index.ts';
 import {
   verifyRegistryItem,
@@ -165,6 +166,33 @@ describe('signed saved registry copies in a browser', () => {
       const first = await context.newPage();
       await first.goto(server?.url.origin ?? '');
       await first.waitForSelector('[data-saved-copy]');
+      const orphan = async (name: string, write: boolean): Promise<number> =>
+        await first.evaluate(
+          async ({ name, write }) => {
+            const db = await new Promise<IDBDatabase>((resolve, reject) => {
+              const request = indexedDB.open(name);
+              request.onsuccess = () => resolve(request.result);
+              request.onerror = () => reject(request.error);
+            });
+            try {
+              const tx = db.transaction('bodies', write ? 'readwrite' : 'readonly');
+              const bodies = tx.objectStore('bodies');
+              if (write) bodies.put({ partial: true }, 'orphan');
+              const count = bodies.count('orphan');
+              await new Promise<void>((resolve, reject) => {
+                tx.oncomplete = () => resolve();
+                tx.onabort = () => reject(tx.error);
+              });
+              return count.result;
+            } finally {
+              db.close();
+            }
+          },
+          { name, write },
+        );
+      expect(await orphan(databaseName('registry-copies'), true)).toBe(1);
+      await first.evaluate('window.__savedCopies.list()');
+      expect(await orphan(databaseName('registry-copies'), false)).toBe(0);
       const second = await context.newPage();
       await second.goto(`${server?.url.origin}/?warm=0`);
       await second.waitForSelector('[data-saved-copy]');
