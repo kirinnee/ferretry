@@ -8,6 +8,18 @@ const plural = `${word}s`;
 const oldPackage = `@ferretry/plugin-${plural}`;
 
 describe('registry rename invariants', () => {
+  test('keeps guarantee owner words, override ids and worker annotations aligned', () => {
+    const file = 'scripts/rebuild/guarantees.ts';
+    const input = `const words = [[/\\b${cap}s\\b/, '${plural}']];
+const OWNER_OVERRIDE = { G66: { owner: '${plural}' } };
+const worker = 'worker:${plural}-link-store';`;
+    const actual = renameCode(file, input, false, new Set());
+    expect(actual).toContain("[[/\\bRegistry\\b/, 'registry']]");
+    expect(actual).toContain("G66: { owner: 'registry' }");
+    expect(actual).toContain("'worker:registries-link-store'");
+    expect(renameCode(file, actual, false, new Set())).toBe(actual);
+  });
+
   test('moves shell screen map keys, command ids and sharing addresses together', () => {
     const file = 'packages/app/tests/unit/shell/hand-off.test.tsx';
     const input = `const screens = { '${plural}.join': { plugin: '${plural}' } };

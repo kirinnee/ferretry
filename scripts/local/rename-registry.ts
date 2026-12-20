@@ -25,6 +25,8 @@ const CONSUMER_FIXTURES = new Set([
   'packages/core/kernel/tests/unit/host-session/signer.test.ts',
   'packages/core/kernel/tests/unit/host-session/layer.test.ts',
   'packages/core/vault/tests/unit/daemon/per-needer.test.ts',
+  'scripts/rebuild/guarantees.ts',
+  'scripts/rebuild/ports.ts',
 ]);
 const REFERENCE_FILES = [
   'catalog-signature.ts',
@@ -407,6 +409,9 @@ export function renameCode(file: string, source: string, owned: boolean, names: 
     source = source.replaceAll('catalogs.yaml', 'registries.yaml');
   if (file === 'packages/core/vault/tests/unit/daemon/per-needer.test.ts')
     source = source.replace(/\bcatalogs(?=\s*:)/gu, 'registry');
+  if (file === 'scripts/rebuild/guarantees.ts') source = source.replaceAll('\\bCatalogs\\b', '\\bRegistry\\b');
+  if (file.startsWith('scripts/rebuild/') || file.startsWith('docs/'))
+    source = source.replaceAll('worker:catalogs-link-store', 'worker:registries-link-store');
   if (
     file === 'packages/core/kernel/tests/unit/host-session/signer.test.ts' ||
     file === 'packages/core/kernel/tests/unit/host-session/layer.test.ts'
