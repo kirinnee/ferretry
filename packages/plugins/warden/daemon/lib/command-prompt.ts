@@ -293,6 +293,9 @@ function showsClaudePrompt(frame: ClearFrame, read: CommandPromptRead, approve: 
   const body = commandLines(at.shown.slice(at.titleAt + 1, at.questionAt));
   if (approve && body.length !== 1) return false;
   if (read.detail !== undefined) return squash(body.join('')) === squash(`${read.command}${read.detail}`);
+  // A Yes is bound to the EXACT command: byte for byte, no whitespace folded inside its arguments (`ls  a` is not `ls a`).
+  // Only a decline, which needs no more than "that prompt is up", reads the line with its whitespace folded.
+  if (approve) return body[0] === read.command;
   return collapse(body.join(' ')) === collapse(read.command);
 }
 
@@ -344,8 +347,9 @@ const sameSource = (fresh: CommandPromptRead, read: CommandPromptRead): boolean 
 /** Ferrets' own record must agree: the cursor on row 1 and row 1 a plain allow. Silence is a no. */
 const recordSaysYes = (read: CommandPromptRead): boolean => read.selected === 1 && read.firstKind === 'allow';
 
+/** `held`: a person may have the pane (or whether one does could not be read): nothing is pressed, whatever the ferret's mode. */
 /** `unproven`: the very prompt is up, but a Yes cannot be proved safe on this frame (the approve checks fail): it is declined. */
-type Pressed = 'sent' | 'failed' | 'stale' | 'unproven';
+type Pressed = 'sent' | 'failed' | 'stale' | 'unproven' | 'held';
 
 export class WardenCommandPrompts {
   private readonly queue = new SerialQueue();
@@ -474,16 +478,16 @@ export class WardenCommandPrompts {
   ): Promise<{ readonly tell: boolean; readonly pressed: number }> {
     const { sessionId } = watched;
     let judged: CommandJudgement & { readonly by?: 'jev' } = verdict;
-    let result = await this.press(sessionId, read, judged.safe, driven);
+    let result = await this.press(sessionId, read, judged.safe);
     // A command the rules judged safe, on a frame that fails only the Yes checks (a rule or a `Bash command` line in the
     // scrollback, a tall command): left alone it would be parked on in silence every look until Claude's timer refuses it.
     // It is declined the gentle way instead (Esc and the `untrusted` hint), which blames nobody.
     if (result === 'unproven' && driven) return this.theOwners(sessionId, episode, next);
     if (result === 'unproven') {
       judged = UNTRUSTED;
-      result = await this.press(sessionId, read, false, driven);
+      result = await this.press(sessionId, read, false);
     }
-    if (result === 'stale' || result === 'unproven') return { tell: false, pressed: 0 };
+    if (result === 'stale' || result === 'unproven' || result === 'held') return { tell: false, pressed: 0 };
     const action = judged.safe ? 'approve_command' : 'refuse_command';
     const kind: RefusalKind | 'safe' = judged.safe ? 'safe' : judged.kind;
     if (result === 'failed') {
@@ -520,7 +524,7 @@ export class WardenCommandPrompts {
    * One guarded key; then the pane is read again: still the same prompt means the key did not take. The ferret's record is
    * read again first and must be the SAME prompt (same id, same episode): a record that moved on is stale and nothing is pressed.
    */
-  private async press(sessionId: string, read: CommandPromptRead, approve: boolean, driven: boolean): Promise<Pressed> {
+  private async press(sessionId: string, read: CommandPromptRead, approve: boolean): Promise<Pressed> {
     const fresh = await this.ports.read(sessionId);
     if (
       fresh === undefined ||
@@ -534,8 +538,21 @@ export class WardenCommandPrompts {
     const before = await this.ports.frame(sessionId);
     if (before === undefined) return 'stale';
     if (!stillOn(before)) return approve && showsPrompt(before, fresh) ? 'unproven' : 'stale';
-    // The gate is asked again immediately before the key of a ferret the owner drives.
-    if (driven && stateAllows(await this.screenStateOf(sessionId)) !== 'press') return 'stale';
+    // The hold is asked again immediately before the key, of EVERY ferret, the autonomous ones included: a pane a person is viewing
+    // or typing in, or whose hold cannot be read, is never typed into.
+    if (stateAllows(await this.screenStateOf(sessionId)) !== 'press') return 'held';
+    // The record is read ONCE MORE, as close to the key as it can be: the prompt, its episode and its tool call must be the very
+    // ones judged, so a changed approval can never inherit the earlier verdict. Then the write path re-reads the pane itself.
+    const last = await this.ports.read(sessionId);
+    if (
+      last === undefined ||
+      last.id !== read.id ||
+      (await episodeOf(last, this.ports.fingerprint)) !== (await episodeOf(read, this.ports.fingerprint)) ||
+      !sameSource(last, read) ||
+      last.command !== read.command ||
+      last.detail !== read.detail
+    )
+      return 'stale';
     if (!(await this.ports.key(sessionId, approve ? 'Enter' : 'Escape', stillOn))) return 'failed';
     await this.ports.sleep(SETTLE_MS);
     const after = await this.ports.frame(sessionId);

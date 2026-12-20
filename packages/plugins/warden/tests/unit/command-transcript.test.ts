@@ -109,6 +109,8 @@ interface World {
   screen: string;
   gone: boolean;
   events: readonly TranscriptEvent[];
+  /** The hold cannot be read (the owner's ferret, or no reader): the screen is unknown. */
+  unread?: boolean;
   /** Conversation offers no pending call at all (a pane-only read). */
   blind?: boolean;
   /** The window is handed as it is: no earlier message is put before it (a window that may begin inside the assistant's own run). */
@@ -143,6 +145,7 @@ function stand(over: Partial<World> = {}, consumer: string = WARDEN_PLUGIN) {
   const prompts = new WardenCommandPrompts({
     ...ferretCommandPrompt(ferrets as never, world.blind === true ? {} : conversation),
     fingerprint,
+    screenState: async () => (world.unread === true ? 'unknown' : 'idle'),
     frame: async () => frame(),
     key: async (_session, key, stillOn) => {
       if (!stillOn(frame())) return false;
@@ -188,10 +191,16 @@ describe('a command read from the transcript is approved end to end', () => {
     });
   });
 
-  it('compares with whitespace folded: a double space in the call is the single line shown', async () => {
-    const run = stand({ screen: pane('git  status'), events: [call('toolu_1', 'git status')] });
-    await run.prompts.handle([run.watched]);
-    should(run.pressed).eql(['Enter']);
+  it('compares EXACTLY for a Yes: a double space in the call is not the single line shown, nor the other way', async () => {
+    // A tab, a no-break space or a doubled space in the pane's one line that folding would have read as the call's single space.
+    for (const shown of ['git\tstatus', 'git\u00a0status', 'git  status']) {
+      const run = stand({ screen: pane(shown), events: [call('toolu_1', 'git status')] });
+      await run.prompts.handle([run.watched]);
+      should(run.pressed).not.containEql('Enter');
+    }
+    const same = stand({ screen: pane('git status'), events: [call('toolu_1', 'git status')] });
+    await same.prompts.handle([same.watched]);
+    should(same.pressed).eql(['Enter']);
   });
 });
 
@@ -440,7 +449,7 @@ describe('a safe command on a frame that fails only the Yes checks is declined, 
 
 describe('an interactive ferret is never typed into without a screen it can prove idle', () => {
   it('hands the prompt back untouched: no Yes, no Esc, no hint', async () => {
-    const run = stand();
+    const run = stand({ unread: true });
     for (const over of [{ mode: 'interactive' }, { mode: undefined }, { harness: 'codex' }] as const) {
       const out = await run.prompts.handle([{ ...run.watched, ...over } as WatchedDialog]);
       should(out.toTell).have.length(1);

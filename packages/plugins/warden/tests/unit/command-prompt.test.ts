@@ -200,6 +200,8 @@ function stand(over: Partial<Setup> = {}, extra: Partial<ConstructorParameters<t
       nudges.push({ sessionId, text });
     },
     fingerprint,
+    // Nobody holds the pane unless a test says so: every ferret, the autonomous ones too, is asked.
+    screenState: async () => 'idle',
     sleep: async () => undefined,
     nowMs: () => setup.now,
     memory: {
@@ -627,7 +629,7 @@ describe('a ferret the owner drives is never typed into', () => {
     ['an unreadable prompt', undefined],
   ] as const)
     it(`presses, declines and nudges nothing on ${name}, and hands it to the notice path unchanged`, async () => {
-      const run = stand({ command });
+      const run = stand({ command }, { screenState: async () => 'unknown' });
       for (const dialog of [owner(), unknown]) {
         const result = await run.prompts.handle([dialog]);
         should(result).eql({ toTell: [dialog], pressed: 0 });
@@ -771,13 +773,58 @@ describe('a ferret the owner drives gets a Yes on a safe command while idle, and
     for (const run of [codex, edit]) should(run.pressed).eql([]);
   });
 
-  it('never asks the gate for an autonomous ferret, which is answered as before', async () => {
-    const held = gate('held');
-    const run = stand({ command: 'rm -rf build' }, { screenState: held.screenState });
-    const result = await run.prompts.handle([watched()]);
-    should(result).eql({ toTell: [], pressed: 1 });
-    should(run.pressed).eql(['Escape']);
-    should(held.asked).eql([]);
+  it('asks the gate for an autonomous ferret too: a pane a person holds is never typed into, Yes or Esc', async () => {
+    for (const command of ['rm -rf build', 'ls -la']) {
+      for (const state of ['held', 'typing', 'unknown'] as const) {
+        const seen = gate(state);
+        const run = stand({ command }, { screenState: seen.screenState });
+        const result = await run.prompts.handle([watched()]);
+        should(result).eql({ toTell: [], pressed: 0 });
+        should(run.pressed).eql([]);
+        should(run.nudges).eql([]);
+        should(seen.asked).not.eql([]);
+      }
+    }
+  });
+
+  it('presses nothing when no hold reader is wired at all: an unread hold is a held pane', async () => {
+    const run = stand({ command: 'ls -la' }, { screenState: undefined } as never);
+    should((await run.prompts.handle([watched()])).pressed).equal(0);
+    should(run.pressed).eql([]);
+  });
+
+  it('presses once an autonomous pane is idle, and re-asks the hold right before the key', async () => {
+    const seen = gate('idle');
+    const run = stand({ command: 'ls -la' }, { screenState: seen.screenState });
+    await run.prompts.handle([watched()]);
+    should(run.pressed).eql(['Enter']);
+    should(seen.asked.length).be.aboveOrEqual(1);
+  });
+
+  it('presses nothing when the record moved between the judge and the key: another command, another call', async () => {
+    let reads = 0;
+    const run = stand(
+      { command: 'ls -la' },
+      {
+        read: async () => {
+          reads += 1;
+          const base = {
+            provenance: 'transcript' as const,
+            id: ID,
+            tool: 'Bash',
+            question: QUESTION,
+            selected: 1,
+            firstKind: 'allow',
+          };
+          // The 1st read judges 'ls -la', the 2nd is the press's own; the 3rd (right before the key) says the call is another.
+          return reads >= 3
+            ? { ...base, command: 'ls -lah', toolUseId: 'b' }
+            : { ...base, command: 'ls -la', toolUseId: 'a' };
+        },
+      },
+    );
+    await run.prompts.handle([watched()]);
+    should(run.pressed).eql([]);
   });
 });
 
