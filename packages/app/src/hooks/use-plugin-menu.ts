@@ -7,7 +7,7 @@ import type { HookBus } from './bus.ts';
 import { menuEntries } from './menu-entries.ts';
 
 /** The group label the app draws above every plugin's rows in one of its menus. */
-export const PLUGIN_GROUP = 'From plugins';
+const PLUGIN_GROUP = 'From plugins';
 
 const NEVER = () => () => undefined;
 const ZERO = () => 0;
