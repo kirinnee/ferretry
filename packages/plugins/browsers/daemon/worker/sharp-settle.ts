@@ -46,6 +46,8 @@ interface Page {
   tookAt: number | undefined;
   /** The sharp picture is what the viewer shows now: a frame that repeats the last 1x one changes nothing. */
   shown: boolean;
+  /** The cast the last shot belonged to: the look it owes is for that cast only. */
+  shotEpoch: number | undefined;
   /** The window dropped at least one frame since the last shot: one look at the last of them is owed when it ends. */
   held: boolean;
   /** The look owed after the window. */
@@ -76,8 +78,15 @@ export class SharpSettle {
    */
   arrived(id: string): boolean {
     const page = this.of(id);
-    if (page.taking || (page.tookAt !== undefined && this.ports.now() - page.tookAt < SHARP_ECHO_MS)) {
+    if (page.taking) {
       page.held = true;
+      return true;
+    }
+    if (page.tookAt !== undefined && this.ports.now() - page.tookAt < SHARP_ECHO_MS) {
+      // After the shot, inside its window: the look is owed from here (the shot's own ending found nothing held yet).
+      page.held = true;
+      if (page.checkTimer === undefined && page.shotEpoch !== undefined)
+        this.arrangeCheck(id, page.shotEpoch, page, page.tookAt);
       return true;
     }
     page.changes += 1;
@@ -139,6 +148,7 @@ export class SharpSettle {
       shown: false,
       held: false,
       checkTimer: undefined,
+      shotEpoch: undefined,
     };
     this.pages.set(id, page);
     return page;
@@ -193,6 +203,7 @@ export class SharpSettle {
     } finally {
       page.taking = false;
       page.tookAt = page.changes === asked ? this.ports.now() : undefined;
+      page.shotEpoch = epoch;
       if (page.tookAt === undefined) this.forgetHeld(page);
       else if (page.held) {
         if (page.checkTimer !== undefined) this.ports.timers.clear(page.checkTimer as never);

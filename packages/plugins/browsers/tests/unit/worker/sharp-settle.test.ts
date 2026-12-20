@@ -308,6 +308,27 @@ describe('SharpSettle', () => {
       should(live()).have.length(0);
     });
 
+    it('should owe the look when the only frame the window dropped arrived after the shot had ended', async () => {
+      // Arrange: the shot is taken and sent with nothing dropped yet
+      const { settle, live, fire, rechecks, clock } = await shotWithEcho(0);
+      should(live()).have.length(0);
+
+      // Act: the page's own update lands 3 ms after the shot, inside the window
+      clock.now += 3;
+      const dropped = settle.arrived('p1');
+      should(live()).have.length(1);
+      should(live()[0]?.milliseconds).equal(SHARP_ECHO_MS - 3);
+      // A second one in the same window does not owe a second look
+      settle.arrived('p1');
+      clock.now += SHARP_ECHO_MS;
+      fire(live()[0]);
+
+      // Assert
+      should(dropped).be.true();
+      should(live()).have.length(0);
+      should(rechecks).deepEqual([{ id: 'p1', epoch: 1 }]);
+    });
+
     it('should owe no look when the window dropped nothing', async () => {
       // Arrange + Act
       const { live, rechecks } = await shotWithEcho(0);
