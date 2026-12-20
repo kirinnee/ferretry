@@ -36,7 +36,9 @@ describe('tiedSpawn', () => {
 
 describe('the manifest and the tie', () => {
   test('holds no shell grant: the watcher is the kernel’s, never a program this plugin may run', () => {
-    const spawned = (manifest.permissions?.spawn ?? []).filter((entry): entry is string => typeof entry === 'string');
+    const spawned = (manifest.permissions?.spawn ?? []).flatMap((entry): string[] =>
+      typeof entry === 'string' ? [entry] : [],
+    );
     expect(spawned).not.toContain('sh');
     expect(spawned.filter(entry => /(^|\/)(ba|z|da|k)?sh$/u.test(entry))).toEqual([]);
   });
