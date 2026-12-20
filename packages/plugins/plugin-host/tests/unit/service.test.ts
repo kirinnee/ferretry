@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, test } from 'bun:test';
-import { catalogSignedBytes } from '@ferretry/kernel/wire';
+import { registrySignedBytes } from '@ferretry/kernel/wire';
 import { canonicalJson } from '@ferretry/std';
 import { PLUGIN_ERROR_CODES } from '../../contract/index.ts';
 import type { FileSet } from '../../daemon/lib/files.ts';
@@ -613,7 +613,7 @@ describe('the signed list', () => {
     const canonical = canonicalJson({ daemonId: list.daemonId, signedAt: list.signedAt, entries: list.entries });
     expect(canonical.ok).toBe(true);
     expect(new TextDecoder().decode(w.signer.signed[0])).toBe((canonical as { text: string }).text);
-    const label = catalogSignedBytes('plugin-list', await sha256(w.signer.signed[0]!));
+    const label = registrySignedBytes('plugin-list', await sha256(w.signer.signed[0]!));
     expect(new TextDecoder().decode(label)).toContain('ferretry-plugin-list-v1');
   });
 

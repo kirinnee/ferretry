@@ -101,7 +101,7 @@ const ZAI_CODING_PLAN_IDS: ReadonlySet<string> = new Set(['glm-5.3', 'glm-5.3-fl
  * OpenCode half, then a borrowed half only when the preset's mapping is verified.
  */
 function hostedChoices(
-  catalog: ModelCatalogSourcesView['catalogs'][string] | undefined,
+  catalog: ModelCatalogSourcesView['registry'][string] | undefined,
   providerId: string,
   preset: string | undefined,
 ): HarnessRuntimeModels {

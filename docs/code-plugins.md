@@ -145,7 +145,7 @@ while a bundle is made. The barriers are that every build runs in a sealed child
 [The built files](#the-principle-everything-here-holds-to)), not that the review notices the spelling.
 
 The manifest is refused when: its id is not the folder's name or is kebab-case-invalid; the id belongs to a built-in plugin or
-to a core or security-path plugin (kernel, gate, vault, ferrets, mailbox, asks, access, connections, catalogs); it claims
+to a core or security-path plugin (kernel, gate, vault, ferrets, mailbox, asks, access, connections, registry); it claims
 `core`, or a kind only core and security-path plugins have (`carrier`, `session-mode`, `credential-provider`, `login`); a route
 is outside `/v1/<id>/`, public, unlock-exempt or declared twice; it declares sockets or member routes, or `needs`, `uses`,
 `provides` or `hooks` (they wire a plugin into the daemon's own process); `title`, `author` or `describe` is missing; or, on
@@ -263,8 +263,8 @@ that refusal rather than a 404; and a built-in path of the shape `/v1/<id>/<rest
 inventory). It is `{ daemonId, signedAt, entries, publicKey, signature }`: the entries are
 `{ id, version, origin: 'in-tree'|'added', core, chatSet, state: 'running'|'pending-approval'|'parked'|'stopped', reason?, client?: { hash, url } }`,
 `signature` is Ed25519 (base64url) over `ferretry-plugin-list-v1 ‖ 0x00 ‖ SHA-256(canonical)` where `canonical` is the RFC 8785
-form of `{ daemonId, signedAt, entries }`, and `publicKey` is the identity's SPKI (base64url). It reuses the catalog signer
-(`kernel.signer.signCatalog`, kind `plugin-list`); the kernel lets only Plugin Host ask for that kind, and Plugin Host for
+form of `{ daemonId, signedAt, entries }`, and `publicKey` is the identity's SPKI (base64url). It reuses the registry signer
+(`kernel.signer.signRegistry`, kind `plugin-list`); the kernel lets only Plugin Host ask for that kind, and Plugin Host for
 nothing else. `chatSet` is always false until the wave that owns it. Each entry's `version` and `client` are the **running**
 version's (see [Approved is not running](#approved-is-not-running)).
 

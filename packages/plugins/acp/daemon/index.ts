@@ -75,7 +75,7 @@ export default implementDaemon(manifest, {
       hooks: {
         'runners:acp': runner,
         'harnesses.acp:acp': directory,
-        'catalog.parts:harness': harnessPartProvider(new AcpEntryInstaller(entries), read => {
+        'registry.parts:harness': harnessPartProvider(new AcpEntryInstaller(entries), read => {
           approvals.bind(read);
           if (booting) void load().catch(() => undefined);
         }),

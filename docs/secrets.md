@@ -1758,7 +1758,7 @@ route, command or API still returns one, and `SecretDirectory` still has no gett
 
 **The download-link key file is the seventh vault holder.** `link-keys.json` seals each public link's key
 (AES-256-GCM under the vault's own `FileSecretKey`, AAD `catalog-link:<linkId>`) so the owner can Copy the link
-again ([catalogs.md](catalogs.md#the-daemon-3f-4)). It keeps the rule: it is not a secret _value_ of the vault, no
+again ([registry.md](registry.md#the-daemon-3f-4)). It keeps the rule: it is not a secret _value_ of the vault, no
 route returns a key but the owner's own Copy answer for their own public link, a one-time link's key is never
 written, and the file is 0600. A ferret is refused Copy. `links.json`, the audit and every list answer hold no key,
 URL or fetch token. `links.json` DOES hold each link's bundle id (the store names a link by it, so a link cannot be

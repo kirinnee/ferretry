@@ -5,18 +5,18 @@ import { definePort } from '@ferretry/kernel/contract';
 import { definePlugin, implementDaemon } from '@ferretry/kernel/manifest';
 import { testHost, fixedClock, type TestHost } from '@ferretry/kernel/testing';
 import {
-  CatalogParts,
-  CatalogsPort,
-  CatalogApprovedPartSchema,
-  type CatalogApprovedPart,
-  type CatalogPartProvider,
-  type CatalogPartReceipt,
-} from '@ferretry/plugin-catalogs/contract';
+  RegistryParts,
+  RegistryPort,
+  RegistryApprovedPartSchema,
+  type RegistryApprovedPart,
+  type RegistryPartProvider,
+  type RegistryPartReceipt,
+} from '@ferretry/plugin-registry/contract';
 import { err, milliseconds } from '@ferretry/std';
 import { AcpPort } from '../../contract/index.ts';
 import daemon from '../../daemon/index.ts';
 
-const Probe = definePort<{ provider(): CatalogPartProvider }>('registry-acp-probe');
+const Probe = definePort<{ provider(): RegistryPartProvider }>('registry-acp-probe');
 const target = { scope: 'machine' as const };
 const part = {
   id: 'agent',
@@ -30,11 +30,11 @@ const part = {
     quirk: 'standard',
   },
 };
-const provenance = CatalogApprovedPartSchema.shape.provenance.parse({
+const provenance = RegistryApprovedPartSchema.shape.provenance.parse({
   publisher: `fy_daemon_${'a'.repeat(43)}`,
   publisherName: 'Fixture',
-  catalogId: `cat_${'c'.repeat(22)}`,
-  catalogName: 'Fixture',
+  registryId: `cat_${'c'.repeat(22)}`,
+  registryName: 'Fixture',
   itemId: `itm_${'i'.repeat(22)}`,
   kind: 'tool',
   name: 'example',
@@ -45,7 +45,7 @@ const provenance = CatalogApprovedPartSchema.shape.provenance.parse({
 test.each([false, true])(
   'the mounted provider reloads approval in either wiring order (ACP first and delayed: %s)',
   async acpFirst => {
-    let approved: readonly CatalogApprovedPart[] = [];
+    let approved: readonly RegistryApprovedPart[] = [];
     const clock = fixedClock();
     let scheduled: () => void = () => undefined;
     const boot = async (make: () => Promise<TestHost>): Promise<TestHost> => {
@@ -71,19 +71,19 @@ test.each([false, true])(
     );
     const registry = implementDaemon(
       definePlugin({
-        id: 'catalogs',
+        id: 'registry',
         title: 'Registry authority',
         version: '5.0.0',
         api: 5,
         core: false,
         kinds: [],
-        hooks: { offers: [{ hook: CatalogParts }] },
-        provides: { catalogs: CatalogsPort, probe: Probe },
+        hooks: { offers: [{ hook: RegistryParts }] },
+        provides: { catalogs: RegistryPort, probe: Probe },
       }),
       {
         build({ hooks, kernel }) {
           const wire = () => {
-            const provider = hooks.provider(CatalogParts, 'harness');
+            const provider = hooks.provider(RegistryParts, 'harness');
             if (provider !== 'unavailable')
               provider.approvedReader?.(async () => approved.filter(row => row.part.kind === 'harness'));
           };
@@ -101,7 +101,7 @@ test.each([false, true])(
               },
               probe: {
                 provider() {
-                  const found = hooks.provider(CatalogParts, 'harness');
+                  const found = hooks.provider(RegistryParts, 'harness');
                   if (found === 'unavailable') throw new Error('provider missing');
                   return found;
                 },
@@ -131,7 +131,7 @@ test.each([false, true])(
       });
       expect(directory.keys()).toEqual([]);
       const state = await prepared.apply({ bindings: {}, provenance, governance: undefined });
-      const receipt: CatalogPartReceipt = { part, target, state };
+      const receipt: RegistryPartReceipt = { part, target, state };
       const retained = directory.resolve('acp:example');
       if (retained === undefined) throw new Error('harness missing');
       const spec = { ...sampleLaunchSpec('acp:example'), home: await retained.homeFor(sampleLaunchSpec().ferret) };
@@ -146,7 +146,7 @@ test.each([false, true])(
       // Calling the provider directly only wrote a receipt. It did not grant approval.
       await expect(retained.start(spec, runner, emptyChildEnvironment())).rejects.toThrow('no longer approved');
       expect(launches).toBe(0);
-      approved = [CatalogApprovedPartSchema.parse({ installId: `cin_${'i'.repeat(22)}`, part, target, provenance })];
+      approved = [RegistryApprovedPartSchema.parse({ installId: `cin_${'i'.repeat(22)}`, part, target, provenance })];
       expect(await retained.start(spec, runner, emptyChildEnvironment())).toEqual(err('failed'));
       expect(launches).toBe(1);
       host = await boot(() => host.restart());

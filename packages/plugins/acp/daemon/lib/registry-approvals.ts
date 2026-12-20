@@ -1,4 +1,4 @@
-import type { CatalogApprovedPart } from '@ferretry/plugin-catalogs/contract';
+import type { RegistryApprovedPart } from '@ferretry/plugin-registry/contract';
 import { LaunchRefusal } from '@ferretry/core-ferrets/contract';
 import type { Clock } from '@ferretry/kernel/contract';
 import { milliseconds } from '@ferretry/std';
@@ -11,7 +11,7 @@ export class AcpApprovalNotReady extends LaunchRefusal {
 
 /** Receives a kind-scoped reader from the registry. Missing authority never becomes an approval. */
 export class AcpRegistryApprovals {
-  #reader: (() => Promise<readonly CatalogApprovedPart[]>) | undefined;
+  #reader: (() => Promise<readonly RegistryApprovedPart[]>) | undefined;
   #resolve: () => void = () => undefined;
   readonly #wired = new Promise<void>(resolve => {
     this.#resolve = resolve;
@@ -20,14 +20,14 @@ export class AcpRegistryApprovals {
     private readonly clock: Pick<Clock, 'after'>,
     private readonly waitMs = 2000,
   ) {}
-  bind(read: () => Promise<readonly CatalogApprovedPart[]>): void {
+  bind(read: () => Promise<readonly RegistryApprovedPart[]>): void {
     this.#reader = read;
     this.#resolve();
   }
   isBound(): boolean {
     return this.#reader !== undefined;
   }
-  async read(): Promise<readonly CatalogApprovedPart[]> {
+  async read(): Promise<readonly RegistryApprovedPart[]> {
     if (this.#reader === undefined) {
       let cancel: () => void = () => undefined;
       const timeout = new Promise<void>(resolve => {

@@ -278,7 +278,7 @@ first, as the kernel does. The passive `fleet/credentials/<login>/usage.json` re
 carried: v5's `quotas/<login>.json` holds a provider-endpoint reading with no statusline source. None of these files
 holds a runtime uuid; the analytics index that does is a cache.
 
-Catalogs (`src/steps/catalogs.ts`) writes `state/catalogs/`: `catalogs.json`, `links.json`, `members.json`,
+Registry (`src/steps/catalogs.ts`) writes `state/catalogs/`: `catalogs.json`, `links.json`, `members.json`,
 `shares.json` and `member-passkeys.json` keep every v4 value under `format: 1` AND `schemaVersion: 1` (the kernel's stamp plus the key the daemon's strict
 document schemas still require; v4's catalogs.json said 3; a version-2
 `catalogs.json` is upgraded as v4 does, a version-1 one or a members file with two people of one name fails with
@@ -286,7 +286,7 @@ document schemas still require; v4's catalogs.json said 3; a version-2
 install stays at its pinned version), and each `blobs/<sha256>.json` is copied as the same bytes (its name re-checked
 as the hash). The test reads every converted file back through the real kernel state port and the daemon's own document schemas (a
 subprocess, so the converter imports nothing from the daemon); the landing check is every joining id and
-digest through the contract's id schemas, and each install must read as `CatalogInstallSummarySchema`. Nothing signed
+digest through the contract's id schemas, and each install must read as `RegistryInstallSummarySchema`. Nothing signed
 is stored: the signed manifest is rebuilt from unchanged fields and blobs with the unchanged identity key, so nothing
 is re-signed. The sealed `link-keys.json` (AAD `catalog-link:<linkId>`, unstamped, under the vault key) is re-labelled
 with `rewrapSealed` (`v` → `format`, entries unchanged), and a test opens it with v5's own `KernelSealedDocuments`
