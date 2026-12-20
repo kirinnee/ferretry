@@ -1,7 +1,7 @@
 import type { StatePort } from '@ferretry/kernel/contract';
 import type { TailDeliveryRequest } from '@ferretry/core-ferrets/contract';
 import { AttemptsFile } from '../../contract/attempts.state.ts';
-import type { AttemptStore, BufferedProof } from '../lib/attempts/ledger.ts';
+import type { AttemptStore, BufferedProof, WordBarrier } from '../lib/attempts/ledger.ts';
 import { type SendEntry, isFinished } from '../lib/attempts/rules.ts';
 
 /** What the store needs of the kernel's state: one JSONL file, appended to, read in pieces and replaced whole. */
@@ -44,6 +44,7 @@ export class AttemptStateStore implements AttemptStore {
     private readonly keepFinished: number,
     private readonly slackLines: number,
     private wordsUntrusted: number | null,
+    private wordBarrier: WordBarrier | null,
     private proofs: readonly BufferedProof[],
     private readonly consumedRecords: Set<string>,
   ) {}
@@ -56,12 +57,14 @@ export class AttemptStateStore implements AttemptStore {
     const entries = new Map<string, SendEntry>();
     let lines = 0;
     let wordsUntrusted: number | null = null;
+    let wordBarrier: WordBarrier | null = null;
     const proofs = new Map<string, BufferedProof>();
     const consumedRecords = new Set<string>();
     for await (const line of state.lines(AttemptsFile, ferret)) {
       lines += 1;
       if ('entries' in line && line.wordsUntrusted !== undefined) wordsUntrusted = line.wordsUntrusted;
       if ('entries' in line) {
+        if (line.wordBarrier !== undefined) wordBarrier = line.wordBarrier;
         if (line.consumedRecords !== undefined) {
           consumedRecords.clear();
           for (const recordId of line.consumedRecords) rememberRecord(consumedRecords, recordId);
@@ -87,6 +90,7 @@ export class AttemptStateStore implements AttemptStore {
       options.keepFinished ?? KEEP_FINISHED,
       options.slackLines ?? SLACK_LINES,
       wordsUntrusted,
+      wordBarrier,
       [...proofs.values()],
       consumedRecords,
     );
@@ -162,12 +166,14 @@ export class AttemptStateStore implements AttemptStore {
   snapshot(): Promise<{
     readonly entries: readonly SendEntry[];
     readonly wordsUntrusted: number | null;
+    readonly wordBarrier: WordBarrier | null;
     readonly proofs: readonly BufferedProof[];
     readonly consumedRecords: readonly string[];
   }> {
     return Promise.resolve({
       entries: [...this.entries.values()],
       wordsUntrusted: this.wordsUntrusted,
+      wordBarrier: this.wordBarrier,
       proofs: this.proofs,
       consumedRecords: [...this.consumedRecords],
     });
@@ -185,7 +191,11 @@ export class AttemptStateStore implements AttemptStore {
     });
   }
 
-  putGroup(entries: readonly SendEntry[], wordsUntrusted?: number | null): Promise<void> {
+  putGroup(
+    entries: readonly SendEntry[],
+    wordsUntrusted?: number | null,
+    wordBarrier?: WordBarrier | null,
+  ): Promise<void> {
     return this.serial(async () => {
       entries = entries.map(entry => this.withExecution(entry));
       await this.state.append(
@@ -193,6 +203,7 @@ export class AttemptStateStore implements AttemptStore {
         {
           entries: [...entries],
           ...(wordsUntrusted === undefined ? {} : { wordsUntrusted }),
+          ...(wordBarrier === undefined ? {} : { wordBarrier }),
         },
         this.ferret,
       );
@@ -202,6 +213,7 @@ export class AttemptStateStore implements AttemptStore {
         rememberEntry(this.consumedRecords, entry);
       }
       if (wordsUntrusted !== undefined) this.wordsUntrusted = wordsUntrusted;
+      if (wordBarrier !== undefined) this.wordBarrier = wordBarrier;
       this.lines += 1;
       await this.compact();
     });
@@ -226,6 +238,7 @@ export class AttemptStateStore implements AttemptStore {
         {
           entries: [],
           wordsUntrusted: this.wordsUntrusted,
+          wordBarrier: this.wordBarrier,
           proofs: this.proofs,
           consumedRecords: [...this.consumedRecords],
         },

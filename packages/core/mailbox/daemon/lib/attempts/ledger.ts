@@ -32,6 +32,11 @@ interface CachedProof extends BufferedProof {
   readonly receivedAt: number;
 }
 
+export interface WordBarrier {
+  readonly processIdentity?: string;
+  readonly at: Instant;
+}
+
 /** The durable side of the ledger: whole entries, replaced in one write. A `put` resolves only once it is on disk. */
 export interface AttemptStore {
   put(entry: SendEntry): Promise<void>;
@@ -42,11 +47,16 @@ export interface AttemptStore {
   snapshot(): Promise<{
     readonly entries: readonly SendEntry[];
     readonly wordsUntrusted: number | null;
+    readonly wordBarrier?: WordBarrier | null;
     readonly proofs: readonly BufferedProof[];
     readonly consumedRecords?: readonly string[];
   }>;
   /** One durable line for the whole cohort and optional word-trust barrier. */
-  putGroup(entries: readonly SendEntry[], wordsUntrusted?: number | null): Promise<void>;
+  putGroup(
+    entries: readonly SendEntry[],
+    wordsUntrusted?: number | null,
+    wordBarrier?: WordBarrier | null,
+  ): Promise<void>;
   updateProofs(add: readonly BufferedProof[], remove: readonly string[]): Promise<void>;
 }
 
@@ -153,6 +163,7 @@ export class AttemptLedger {
   private restored = false;
   private sequence = 0;
   private wordsUntrusted: number | null = null;
+  private wordBarrier: WordBarrier | null = null;
   private dirty = false;
   private readonly persistedProofs = new Map<string, BufferedProof>();
   private readonly unsubscribe: readonly (() => void)[];
@@ -263,6 +274,38 @@ export class AttemptLedger {
     return this.run(async () => this.rememberIdle(processIdentity, await this.deps.store.pending(), facts));
   }
 
+  /** Called only after one positive whole-empty idle look of this process; its old empty PTY frame never suffices. */
+  resetWordsAfterIdle(witness: {
+    readonly processIdentity: string;
+    readonly at: Instant;
+    readonly queueEmpty: true;
+  }): Promise<boolean> {
+    return this.run(async () => {
+      if (
+        this.wordsUntrusted === null ||
+        this.wordBarrier?.processIdentity === undefined ||
+        this.wordBarrier.processIdentity === witness.processIdentity ||
+        witness.queueEmpty !== true ||
+        !Number.isFinite(epochMs(witness.at)) ||
+        !Number.isFinite(epochMs(this.wordBarrier.at)) ||
+        epochMs(witness.at) > epochMs(this.now()) ||
+        epochMs(witness.at) <= epochMs(this.wordBarrier.at)
+      )
+        return false;
+      const pending = await this.deps.store.pending();
+      await this.rememberIdle(
+        witness.processIdentity,
+        pending,
+        pending.map(entry => ({ sendId: entry.sendId, at: witness.at })),
+      );
+      await this.deps.store.putGroup([], null, null);
+      this.wordsUntrusted = null;
+      this.wordBarrier = null;
+      this.dirty = true;
+      return true;
+    });
+  }
+
   private async rememberIdle(
     processIdentity: string,
     entries: readonly SendEntry[],
@@ -359,14 +402,30 @@ export class AttemptLedger {
       }
     }
     const groups = new Set(
-      pending.flatMap(item => (item.sendId === entry.sendId || item.words === undefined ? [] : [item.words])),
+      (await this.deps.store.pending()).flatMap(item => {
+        if (item.sendId === entry.sendId || item.words === undefined) return [];
+        const last = lastAttempt(item);
+        const fence = last?.idleFences?.find(fence => fence.processIdentity === processIdentity);
+        // Old records keep their claims. A positively fenced process consumes no capacity for future records here.
+        if (
+          processIdentity !== undefined &&
+          last?.processIdentity !== undefined &&
+          last.processIdentity !== processIdentity &&
+          fence !== undefined &&
+          Number.isFinite(epochMs(fence.at)) &&
+          epochMs(fence.at) <= epochMs(this.now())
+        )
+          return [];
+        return [item.words];
+      }),
     );
     if (
       this.wordsUntrusted !== null ||
       (!groups.has(words) && groups.size >= (this.deps.cohortLimit ?? COHORT_LIMIT))
     ) {
       this.wordsUntrusted = order;
-      await this.deps.store.putGroup([], order); // Persist loss of word attribution BEFORE bytes may leave.
+      this.wordBarrier = { at: this.now(), ...(processIdentity === undefined ? {} : { processIdentity }) };
+      await this.deps.store.putGroup([], order, this.wordBarrier); // Persist loss of word attribution BEFORE bytes may leave.
     }
     const handed = await this.move(entry, n, 'handed', {
       handedOrder: order,
@@ -775,6 +834,7 @@ export class AttemptLedger {
       if (!this.restored) {
         const snapshot = await this.deps.store.snapshot();
         this.wordsUntrusted = snapshot.wordsUntrusted;
+        this.wordBarrier = snapshot.wordBarrier ?? null;
         for (const recordId of snapshot.consumedRecords ?? []) this.noteRecord(recordId);
         for (const entry of snapshot.entries) {
           for (const recordId of entry.discardedRecords ?? []) this.noteRecord(recordId);

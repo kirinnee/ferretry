@@ -16,6 +16,7 @@ import {
   type BufferedProof,
   type Evidence,
   type RecordTexts,
+  type WordBarrier,
   type SendEntry,
   isFinished,
 } from '../../../daemon/lib/attempts/index.ts';
@@ -27,6 +28,7 @@ export class MemoryStore implements AttemptStore {
   readonly entries = new Map<string, SendEntry>();
   readonly writes: SendEntry[] = [];
   wordsUntrusted: number | null = null;
+  wordBarrier: WordBarrier | null = null;
   proofs: readonly BufferedProof[] = [];
   proofWrites = 0;
   put(entry: SendEntry): Promise<void> {
@@ -44,11 +46,13 @@ export class MemoryStore implements AttemptStore {
   snapshot(): Promise<{
     readonly entries: readonly SendEntry[];
     readonly wordsUntrusted: number | null;
+    readonly wordBarrier: WordBarrier | null;
     readonly proofs: readonly BufferedProof[];
   }> {
     return Promise.resolve({
       entries: [...this.entries.values()],
       wordsUntrusted: this.wordsUntrusted,
+      wordBarrier: this.wordBarrier,
       proofs: this.proofs,
     });
   }
@@ -60,9 +64,14 @@ export class MemoryStore implements AttemptStore {
     this.proofs = [...next.values()];
     return Promise.resolve();
   }
-  async putGroup(entries: readonly SendEntry[], wordsUntrusted?: number | null): Promise<void> {
+  async putGroup(
+    entries: readonly SendEntry[],
+    wordsUntrusted?: number | null,
+    wordBarrier?: WordBarrier | null,
+  ): Promise<void> {
     for (const entry of entries) await this.put(entry);
     if (wordsUntrusted !== undefined) this.wordsUntrusted = wordsUntrusted;
+    if (wordBarrier !== undefined) this.wordBarrier = wordBarrier;
   }
 }
 

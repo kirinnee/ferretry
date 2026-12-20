@@ -59,6 +59,7 @@ const AttemptLineSchema = z.union([
   z.object({
     entries: z.array(SendEntrySchema).readonly(),
     wordsUntrusted: z.number().int().positive().nullable().optional(),
+    wordBarrier: z.object({ processIdentity: z.string().optional(), at: InstantSchema }).nullable().optional(),
     /** Only compaction writes the snapshot; live proof writes are deltas. */
     proofs: z.array(BufferedProofSchema).readonly().optional(),
     addProofs: z.array(BufferedProofSchema).readonly().optional(),
