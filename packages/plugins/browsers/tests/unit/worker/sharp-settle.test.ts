@@ -480,4 +480,48 @@ describe('one cast frame state machine', () => {
     expect(r.shots).toHaveLength(3);
     expect(r.timers.size).toBe(0);
   });
+  it('learns fresh echoes after a masked input whose guarded output did not change', async () => {
+    // Arrange
+    const r = rig(true);
+    r.subject.arrived('A', 'A');
+    await r.shot('masked A');
+    r.fire(SHARP_ECHO_MS);
+    r.fire(SHARP_CONFIRM_MS);
+    await r.shot('masked A');
+    r.fire(SHARP_ECHO_MS);
+    // Act: masked typing changes no shown pixels, but revokes the preceding echo authority
+    r.subject.touched();
+    r.subject.changed();
+    await r.shot('masked A');
+    r.fire(SHARP_ECHO_MS);
+    r.subject.arrived('late redraw', 'X');
+    await r.shot('masked A');
+    r.fire(SHARP_ECHO_MS);
+    r.subject.arrived('A', 'A');
+    r.subject.arrived('late redraw', 'X');
+    // Assert
+    expect(r.sends).toHaveLength(1);
+    expect(r.shots).toHaveLength(4);
+    expect(r.timers.size).toBe(0);
+  });
+
+  it('counts an input once when its following native redraw is unchanged', async () => {
+    // Arrange
+    const r = rig(true);
+    r.subject.arrived('A', 'A');
+    await r.shot('masked A');
+    r.fire(SHARP_ECHO_MS);
+    r.fire(SHARP_CONFIRM_MS);
+    await r.shot('masked A');
+    r.fire(SHARP_ECHO_MS);
+    // Act
+    r.subject.touched();
+    r.subject.changed();
+    r.subject.arrived('A', 'A');
+    await r.shot('masked A');
+    r.fire(SHARP_ECHO_MS);
+    // Assert: the input itself caused the third shot; its echo cannot cause a fourth
+    expect(r.shots).toHaveLength(3);
+    expect(r.timers.size).toBe(0);
+  });
 });

@@ -73,6 +73,7 @@ export class SharpSettle<T> {
     if (!this.live()) return;
     this.cancel();
     this.pending = { forced: true, echo: false };
+    this.force = false;
     this.drain();
   }
 
@@ -149,17 +150,17 @@ export class SharpSettle<T> {
     try {
       const pixels = await this.ports.take();
       if (!this.live() || generation !== this.generation) return;
-      const equal = this.lastShotPixels === pixels;
+      const equal = this.lastShotPixels === pixels || (this.shown?.sharp === true && this.shown.pixels === pixels);
       if (equal) {
         // Equality is against the preceding screenshot, even when a late redraw put a native image on screen in between. That image
         // still needs its sharp replacement, but its validated redraw hashes must not keep postponing the confirmation forever.
         for (const hash of this.contentRedraws) this.echo(hash);
         if (this.previousNative !== undefined) this.echo(this.previousNative);
       }
+      this.lastShotPixels = pixels;
       if (this.shown?.sharp !== true || pixels !== this.shown.pixels) {
         this.ports.send(pixels, true);
         this.shown = { pixels, sharp: true };
-        this.lastShotPixels = pixels;
         if (!equal) this.contentRedraws = this.redraws;
         this.arm(SHARP_CONFIRM_MS);
       }
