@@ -56,11 +56,11 @@ describe('one record proves one send', () => {
 
   test('all cached keys of a consumed record are discarded', async () => {
     const r = rig();
+    await send(r, 'keyed', ['app-server'], 'yes');
     r.texts.set('record-1', 'yes');
     r.port.proof(proofOf('client-1', 'record-1'));
     r.port.proof(proofOf('turn-1', 'record-1'));
     await flush();
-    await send(r, 'keyed', ['app-server'], 'yes');
     r.port.settle(r.port.requests[0]!, { result: 'acked', key: 'client-1' });
     await flush();
     await send(r, 'typed', ['typed'], 'yes');
@@ -146,7 +146,12 @@ describe('one record proves one send', () => {
       r.port.proof(proofOf('uuid-1', 'record-1'));
       await flush();
       expect((await r.ledger.status('typed'))?.state).toBe('awaiting-proof');
-      r.port.settle(r.port.requests[1]!, { result, reason: 'not confirmed by channel' });
+      const answer = {
+        result,
+        reason: 'not confirmed by channel',
+        ...(result === 'unknown' ? { key: 'protocol-id' } : {}),
+      };
+      r.port.settle(r.port.requests[1]!, answer);
       await flush();
       expect((await r.ledger.status('typed'))?.state).toBe('proven');
     });

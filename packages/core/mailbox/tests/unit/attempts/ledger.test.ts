@@ -106,6 +106,7 @@ describe('S-5 acked is never sent again; no proof in the window is unconfirmed',
   test('a proof that arrives before the ack is held and proves the send when the ack comes', async () => {
     const r = rig();
     await send(r, 's1');
+    r.texts.set('rec-send-1', 'words of s1');
     r.port.proof(proofOf('send-1'));
     r.port.settle(last(r.port.requests[0]), { result: 'acked', key: 'send-1' });
     await flush();

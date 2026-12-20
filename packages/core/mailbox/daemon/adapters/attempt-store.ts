@@ -1,7 +1,6 @@
 import type { StatePort } from '@ferretry/kernel/contract';
-import type { SendProof } from '@ferretry/core-ferrets/contract';
 import { AttemptsFile } from '../../contract/attempts.state.ts';
-import type { AttemptStore } from '../lib/attempts/ledger.ts';
+import type { AttemptStore, BufferedProof } from '../lib/attempts/ledger.ts';
 import { type SendEntry, isFinished } from '../lib/attempts/rules.ts';
 
 /** What the store needs of the kernel's state: one JSONL file, appended to, read in pieces and replaced whole. */
@@ -14,8 +13,19 @@ export interface AttemptStoreOptions {
   readonly slackLines?: number;
 }
 
-const KEEP_FINISHED = 2_000;
-const SLACK_LINES = 2_000;
+const KEEP_FINISHED = 200;
+const SLACK_LINES = 200;
+const RECORDS_LIMIT = 1024;
+
+const rememberRecord = (records: Set<string>, recordId: string): void => {
+  records.add(recordId);
+  if (records.size > RECORDS_LIMIT) records.delete(records.values().next().value as string);
+};
+const rememberEntry = (records: Set<string>, entry: SendEntry): void => {
+  for (const recordId of entry.discardedRecords ?? []) rememberRecord(records, recordId);
+  for (const attempt of entry.attempts)
+    if (attempt.phase === 'proven' && attempt.recordId !== undefined) rememberRecord(records, attempt.recordId);
+};
 
 /**
  * The attempt ledger's disk, on the kernel's state port: one JSON line per move, each the whole send, appended before the
@@ -27,36 +37,57 @@ export class AttemptStateStore implements AttemptStore {
 
   private constructor(
     private readonly state: AttemptState,
+    private readonly ferret: string,
     private readonly entries: Map<string, SendEntry>,
     private lines: number,
     private readonly keepFinished: number,
     private readonly slackLines: number,
     private wordsUntrusted: number | null,
-    private proofs: readonly SendProof[],
+    private proofs: readonly BufferedProof[],
+    private readonly consumedRecords: Set<string>,
   ) {}
 
-  static async open(state: AttemptState, options: AttemptStoreOptions = {}): Promise<AttemptStateStore> {
+  static async open(
+    state: AttemptState,
+    ferret: string,
+    options: AttemptStoreOptions = {},
+  ): Promise<AttemptStateStore> {
     const entries = new Map<string, SendEntry>();
     let lines = 0;
     let wordsUntrusted: number | null = null;
-    let proofs: readonly SendProof[] = [];
-    for await (const line of state.lines(AttemptsFile)) {
+    const proofs = new Map<string, BufferedProof>();
+    const consumedRecords = new Set<string>();
+    for await (const line of state.lines(AttemptsFile, ferret)) {
       lines += 1;
       if ('entries' in line && line.wordsUntrusted !== undefined) wordsUntrusted = line.wordsUntrusted;
-      if ('entries' in line && line.proofs !== undefined) proofs = line.proofs;
+      if ('entries' in line) {
+        if (line.consumedRecords !== undefined) {
+          consumedRecords.clear();
+          for (const recordId of line.consumedRecords) rememberRecord(consumedRecords, recordId);
+        }
+        if (line.proofs !== undefined) {
+          proofs.clear();
+          for (const proof of line.proofs) proofs.set(proof.recordId, proof);
+        }
+        for (const recordId of line.removeProofs ?? []) proofs.delete(recordId);
+        for (const proof of line.addProofs ?? []) proofs.set(proof.recordId, proof);
+      }
       for (const entry of 'entries' in line ? line.entries : [line]) {
         entries.delete(entry.sendId);
         entries.set(entry.sendId, entry as SendEntry);
+        rememberEntry(consumedRecords, entry as SendEntry);
       }
     }
     const store = new AttemptStateStore(
       state,
+      ferret,
       entries,
       lines,
       options.keepFinished ?? KEEP_FINISHED,
       options.slackLines ?? SLACK_LINES,
       wordsUntrusted,
-      proofs,
+      [...proofs.values()],
+      consumedRecords,
     );
     await store.serial(() => store.compact());
     return store;
@@ -64,9 +95,10 @@ export class AttemptStateStore implements AttemptStore {
 
   put(entry: SendEntry): Promise<void> {
     return this.serial(async () => {
-      await this.state.append(AttemptsFile, entry);
+      await this.state.append(AttemptsFile, entry, this.ferret);
       this.entries.delete(entry.sendId);
       this.entries.set(entry.sendId, entry); // only what is on disk is believed
+      rememberEntry(this.consumedRecords, entry);
       this.lines += 1;
       await this.compact();
     });
@@ -83,20 +115,24 @@ export class AttemptStateStore implements AttemptStore {
   snapshot(): Promise<{
     readonly entries: readonly SendEntry[];
     readonly wordsUntrusted: number | null;
-    readonly proofs: readonly SendProof[];
+    readonly proofs: readonly BufferedProof[];
+    readonly consumedRecords: readonly string[];
   }> {
     return Promise.resolve({
       entries: [...this.entries.values()],
       wordsUntrusted: this.wordsUntrusted,
       proofs: this.proofs,
+      consumedRecords: [...this.consumedRecords],
     });
   }
 
-  putProofs(proofs: readonly SendProof[]): Promise<void> {
-    const snapshot = [...proofs];
+  updateProofs(add: readonly BufferedProof[], remove: readonly string[]): Promise<void> {
     return this.serial(async () => {
-      await this.state.append(AttemptsFile, { entries: [], proofs: snapshot });
-      this.proofs = snapshot;
+      await this.state.append(AttemptsFile, { entries: [], addProofs: add, removeProofs: remove }, this.ferret);
+      const next = new Map(this.proofs.map(proof => [proof.recordId, proof]));
+      for (const recordId of remove) next.delete(recordId);
+      for (const proof of add) next.set(proof.recordId, proof);
+      this.proofs = [...next.values()];
       this.lines += 1;
       await this.compact();
     });
@@ -104,13 +140,18 @@ export class AttemptStateStore implements AttemptStore {
 
   putGroup(entries: readonly SendEntry[], wordsUntrusted?: number | null): Promise<void> {
     return this.serial(async () => {
-      await this.state.append(AttemptsFile, {
-        entries: [...entries],
-        ...(wordsUntrusted === undefined ? {} : { wordsUntrusted }),
-      });
+      await this.state.append(
+        AttemptsFile,
+        {
+          entries: [...entries],
+          ...(wordsUntrusted === undefined ? {} : { wordsUntrusted }),
+        },
+        this.ferret,
+      );
       for (const entry of entries) {
         this.entries.delete(entry.sendId);
         this.entries.set(entry.sendId, entry);
+        rememberEntry(this.consumedRecords, entry);
       }
       if (wordsUntrusted !== undefined) this.wordsUntrusted = wordsUntrusted;
       this.lines += 1;
@@ -131,10 +172,19 @@ export class AttemptStateStore implements AttemptStore {
     const drop = finished.slice(0, Math.max(0, finished.length - this.keepFinished));
     const kept = [...this.entries.values()].filter(entry => !drop.includes(entry));
     // A JSONL file is replaced with an ARRAY of its lines (the port's own rule), whatever one line's shape is.
-    await this.state.write(AttemptsFile, [
-      { entries: [], wordsUntrusted: this.wordsUntrusted, proofs: this.proofs },
-      ...kept,
-    ] as never);
+    await this.state.write(
+      AttemptsFile,
+      [
+        {
+          entries: [],
+          wordsUntrusted: this.wordsUntrusted,
+          proofs: this.proofs,
+          consumedRecords: [...this.consumedRecords],
+        },
+        ...kept,
+      ] as never,
+      this.ferret,
+    );
     for (const gone of drop) this.entries.delete(gone.sendId);
     this.lines = kept.length + 1;
   }

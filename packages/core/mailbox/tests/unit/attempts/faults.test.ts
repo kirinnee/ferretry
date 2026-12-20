@@ -131,7 +131,7 @@ for (const seed of [13, 29, 71]) {
       const status = await r.ledger.status(id);
       const took = physical.get(id) ?? 0;
       expect([0, 1]).toContain(took);
-      expect(['proven', 'refused', 'unconfirmed']).toContain(status?.state);
+      expect(['proven', 'refused', 'unconfirmed']).toContain(status?.state ?? 'missing');
       if (status?.state === 'proven') expect(took).toBe(1);
       if (status?.state === 'refused') expect(took).toBe(0);
       const reason = status?.attempts.at(-1)?.reason ?? '';

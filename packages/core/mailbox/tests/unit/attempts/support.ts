@@ -13,6 +13,7 @@ import {
   type AttemptEvidence,
   type AttemptLedgerDeps,
   type AttemptStore,
+  type BufferedProof,
   type Evidence,
   type SendEntry,
   isFinished,
@@ -23,7 +24,8 @@ export class MemoryStore implements AttemptStore {
   readonly entries = new Map<string, SendEntry>();
   readonly writes: SendEntry[] = [];
   wordsUntrusted: number | null = null;
-  proofs: readonly SendProof[] = [];
+  proofs: readonly BufferedProof[] = [];
+  proofWrites = 0;
   put(entry: SendEntry): Promise<void> {
     this.writes.push(entry);
     this.entries.delete(entry.sendId);
@@ -39,7 +41,7 @@ export class MemoryStore implements AttemptStore {
   snapshot(): Promise<{
     readonly entries: readonly SendEntry[];
     readonly wordsUntrusted: number | null;
-    readonly proofs: readonly SendProof[];
+    readonly proofs: readonly BufferedProof[];
   }> {
     return Promise.resolve({
       entries: [...this.entries.values()],
@@ -47,8 +49,12 @@ export class MemoryStore implements AttemptStore {
       proofs: this.proofs,
     });
   }
-  putProofs(proofs: readonly SendProof[]): Promise<void> {
-    this.proofs = [...proofs];
+  updateProofs(add: readonly BufferedProof[], remove: readonly string[]): Promise<void> {
+    this.proofWrites += 1;
+    const next = new Map(this.proofs.map(proof => [proof.recordId, proof]));
+    for (const recordId of remove) next.delete(recordId);
+    for (const proof of add) next.set(proof.recordId, proof);
+    this.proofs = [...next.values()];
     return Promise.resolve();
   }
   async putGroup(entries: readonly SendEntry[], wordsUntrusted?: number | null): Promise<void> {

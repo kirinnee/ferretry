@@ -6,6 +6,7 @@ import { AttemptsFile } from '../../../contract/attempts.state.ts';
 import { AttemptStateStore } from '../../../daemon/adapters/attempt-store.ts';
 import { moveAttempt, newEntry, startAttempt, type SendEntry } from '../../../daemon/lib/attempts/index.ts';
 
+const subject = 'ferret-a';
 const at = instantFromEpochMs(1_000);
 const open = (sendId: string, text = 'words'): SendEntry => {
   const started = startAttempt(newEntry(sendId, text, ['mcp-channel', 'typed']), at);
@@ -29,16 +30,16 @@ const world = () => {
   return { folder, state: folder.port([AttemptsFile]) };
 };
 const lineCount = (folder: MemoryStateFolder): number =>
-  (folder.raw(AttemptsFile) ?? '').split('\n').filter(line => line.length > 0).length;
+  (folder.raw(AttemptsFile, subject) ?? '').split('\n').filter(line => line.length > 0).length;
 
 describe('AttemptStateStore', () => {
   it('should keep what was put and read it back after a reopen', async () => {
     const { state } = world();
-    const store = await AttemptStateStore.open(state);
+    const store = await AttemptStateStore.open(state, subject);
 
     await store.put(open('s1'));
     await store.put(proven('s2'));
-    const reopened = await AttemptStateStore.open(state);
+    const reopened = await AttemptStateStore.open(state, subject);
 
     should((await reopened.get('s1'))?.attempts[0]?.phase).equal('prepared');
     should((await reopened.get('s2'))?.attempts[0]).containEql({ phase: 'proven', key: 'k-s2' });
@@ -50,7 +51,7 @@ describe('AttemptStateStore', () => {
 
   it('should list only the sends that are not finished', async () => {
     const { state } = world();
-    const store = await AttemptStateStore.open(state);
+    const store = await AttemptStateStore.open(state, subject);
 
     await store.put(open('s1'));
     await store.put(proven('s2'));
@@ -60,12 +61,12 @@ describe('AttemptStateStore', () => {
 
   it('should retain record identities through compaction and reopen, while accepting older entries without one', async () => {
     const { state } = world();
-    const store = await AttemptStateStore.open(state, { keepFinished: 2, slackLines: 0 });
+    const store = await AttemptStateStore.open(state, subject, { keepFinished: 2, slackLines: 0 });
     const legacy = proven('legacy');
     await store.put({ ...legacy, attempts: legacy.attempts.map(({ recordId: _recordId, ...attempt }) => attempt) });
     await store.put(proven('recent'));
     await store.put(proven('recent'));
-    const reopened = await AttemptStateStore.open(state);
+    const reopened = await AttemptStateStore.open(state, subject);
     should(
       (await reopened.snapshot()).entries.flatMap(entry =>
         entry.attempts.flatMap(attempt => (attempt.recordId === undefined ? [] : [attempt.recordId])),
@@ -75,7 +76,7 @@ describe('AttemptStateStore', () => {
 
   it('should restore pending sends in the order of their latest durable move', async () => {
     const { state } = world();
-    const store = await AttemptStateStore.open(state);
+    const store = await AttemptStateStore.open(state, subject);
     await store.put(open('handed-first'));
     await store.put(open('acked-first'));
     for (const sendId of ['acked-first', 'handed-first']) {
@@ -87,31 +88,31 @@ describe('AttemptStateStore', () => {
       }
       await store.put(entry);
     }
-    const reopened = await AttemptStateStore.open(state);
+    const reopened = await AttemptStateStore.open(state, subject);
     should((await reopened.pending()).map(entry => entry.sendId)).eql(['acked-first', 'handed-first']);
   });
 
   it('should append a whole proven cohort as one line and ignore a torn group entirely', async () => {
     const { folder, state } = world();
-    const store = await AttemptStateStore.open(state);
+    const store = await AttemptStateStore.open(state, subject);
     await store.put(open('a'));
     await store.put(open('b'));
-    const before = folder.raw(AttemptsFile) ?? '';
+    const before = folder.raw(AttemptsFile, subject) ?? '';
     await store.putGroup([proven('a'), proven('b')]);
     should(lineCount(folder)).equal(3);
-    const group = (folder.raw(AttemptsFile) ?? '').slice(before.length).trim();
+    const group = (folder.raw(AttemptsFile, subject) ?? '').slice(before.length).trim();
     should(JSON.parse(group).entries.length).equal(2);
-    folder.plant(AttemptsFile, before + group.slice(0, group.length - 4));
-    const torn = await AttemptStateStore.open(state);
+    folder.plant(AttemptsFile, before + group.slice(0, group.length - 4), subject);
+    const torn = await AttemptStateStore.open(state, subject);
     should((await torn.pending()).map(entry => entry.sendId)).eql(['a', 'b']);
     await torn.putGroup([proven('a'), proven('b')]);
-    const reopened = await AttemptStateStore.open(state);
+    const reopened = await AttemptStateStore.open(state, subject);
     should((await reopened.snapshot()).entries.map(entry => entry.attempts[0]?.phase)).eql(['proven', 'proven']);
   });
 
   it('should preserve unresolved candidates, proof buffers and the trust barrier through compaction and reopen', async () => {
     const { state } = world();
-    const store = await AttemptStateStore.open(state, { keepFinished: 0, slackLines: 1 });
+    const store = await AttemptStateStore.open(state, subject, { keepFinished: 0, slackLines: 1 });
     const unresolved = {
       ...proven('pending'),
       words: 'a-fingerprint',
@@ -120,21 +121,51 @@ describe('AttemptStateStore', () => {
     await store.put(unresolved);
     await store.putGroup([], 19);
     const proofs = [{ key: 'key-1', recordId: 'record-1', via: 'transcript' as const }];
-    await store.putProofs(proofs);
+    await store.updateProofs(proofs, []);
     await store.put(proven('finished'));
     await store.put(proven('finished'));
-    let reopened = await AttemptStateStore.open(state);
+    let reopened = await AttemptStateStore.open(state, subject);
     should((await reopened.pending()).map(entry => entry.sendId)).eql(['pending']);
     should((await reopened.snapshot()).wordsUntrusted).equal(19);
     should((await reopened.snapshot()).proofs).eql(proofs);
     await reopened.putGroup([], null);
-    reopened = await AttemptStateStore.open(state);
+    reopened = await AttemptStateStore.open(state, subject);
     should((await reopened.snapshot()).wordsUntrusted).equal(null);
+  });
+
+  it('should keep consumed record ids after their finished rows are compacted away', async () => {
+    const { state } = world();
+    const store = await AttemptStateStore.open(state, subject, { keepFinished: 1, slackLines: 0 });
+    await store.put(proven('older'));
+    await store.put(proven('newer'));
+    await store.put(proven('newer'));
+    const reopened = await AttemptStateStore.open(state, subject);
+    should(await reopened.get('older')).equal(undefined);
+    should((await reopened.snapshot()).consumedRecords).containEql('r-older');
+  });
+
+  it('should isolate proof deltas, trust barriers and compaction by ferret', async () => {
+    const { state } = world();
+    const a = await AttemptStateStore.open(state, 'ferret-a', { keepFinished: 0, slackLines: 0 });
+    const b = await AttemptStateStore.open(state, 'ferret-b');
+    const proof = { key: 'key-1', recordId: 'record-1', via: 'transcript' as const, seenOrder: 2 };
+    await b.put(open('b-only'));
+    await b.updateProofs([proof], []);
+    await b.putGroup([], 19);
+    await a.put(proven('a-only'));
+    await a.put(proven('a-only'));
+    should((await (await AttemptStateStore.open(state, 'ferret-b')).snapshot()).proofs).eql([proof]);
+    should((await (await AttemptStateStore.open(state, 'ferret-a')).snapshot()).proofs).eql([]);
+    await b.updateProofs([], ['record-1']);
+    const reopened = await AttemptStateStore.open(state, 'ferret-b');
+    should((await reopened.snapshot()).proofs).eql([]);
+    should((await reopened.snapshot()).wordsUntrusted).equal(19);
+    should((await reopened.pending()).map(entry => entry.sendId)).eql(['b-only']);
   });
 
   it('should let the last line of a send win', async () => {
     const { state } = world();
-    const store = await AttemptStateStore.open(state);
+    const store = await AttemptStateStore.open(state, subject);
     const first = open('s1');
     const handed = moveAttempt(first, 1, 'handed', at);
     if (!handed.ok) throw new Error(handed.error);
@@ -142,16 +173,20 @@ describe('AttemptStateStore', () => {
     await store.put(first);
     await store.put(handed.value);
 
-    should((await (await AttemptStateStore.open(state)).get('s1'))?.attempts[0]?.phase).equal('handed');
+    should((await (await AttemptStateStore.open(state, subject)).get('s1'))?.attempts[0]?.phase).equal('handed');
   });
 
   it('should skip a line a crash tore and a line of another shape, and keep the rest', async () => {
     const { folder, state } = world();
-    await (await AttemptStateStore.open(state)).put(open('s1'));
-    const good = folder.raw(AttemptsFile) ?? '';
+    await (await AttemptStateStore.open(state, subject)).put(open('s1'));
+    const good = folder.raw(AttemptsFile, subject) ?? '';
 
-    folder.plant(AttemptsFile, `not json\n{"sendId":"x"}\n${good}{"sendId":"s9","order":["typed"],"attempts":[{"n":1`);
-    const reopened = await AttemptStateStore.open(state);
+    folder.plant(
+      AttemptsFile,
+      `not json\n{"sendId":"x"}\n${good}{"sendId":"s9","order":["typed"],"attempts":[{"n":1`,
+      subject,
+    );
+    const reopened = await AttemptStateStore.open(state, subject);
 
     should((await reopened.pending()).map(entry => entry.sendId)).eql(['s1']);
   });
@@ -159,7 +194,7 @@ describe('AttemptStateStore', () => {
   it('should open with nothing when there is no file yet', async () => {
     const { state } = world();
 
-    should(await (await AttemptStateStore.open(state)).pending()).eql([]);
+    should(await (await AttemptStateStore.open(state, subject)).pending()).eql([]);
   });
 
   it('should refuse a write the state could not make, believe nothing of it, and take the next one', async () => {
@@ -170,7 +205,7 @@ describe('AttemptStateStore', () => {
       append: ((...args: Parameters<typeof state.append>) =>
         broken ? Promise.reject(new Error('disk full')) : state.append(...args)) as typeof state.append,
     };
-    const store = await AttemptStateStore.open(flaky);
+    const store = await AttemptStateStore.open(flaky, subject);
 
     await store.put(open('s1')).then(
       () => should.fail(true, false, 'it wrote'),
@@ -180,18 +215,18 @@ describe('AttemptStateStore', () => {
     broken = false;
     await store.put(open('s2'));
 
-    should((await (await AttemptStateStore.open(state)).pending()).map(entry => entry.sendId)).eql(['s2']);
+    should((await (await AttemptStateStore.open(state, subject)).pending()).map(entry => entry.sendId)).eql(['s2']);
   });
 
   it('should rewrite the file from the live sends once it has grown far past them, keeping every unfinished send', async () => {
     const { folder, state } = world();
-    const store = await AttemptStateStore.open(state, { keepFinished: 2, slackLines: 20 });
+    const store = await AttemptStateStore.open(state, subject, { keepFinished: 2, slackLines: 20 });
     await store.put(open('live'));
     for (let at = 0; at < 5; at += 1) await store.put(proven(`done-${at}`));
     const before = lineCount(folder);
     for (let round = 0; round < 40; round += 1) await store.put(proven('done-0'));
 
-    const reopened = await AttemptStateStore.open(state);
+    const reopened = await AttemptStateStore.open(state, subject);
 
     should(before).equal(6);
     should(lineCount(folder)).be.below(40);
@@ -208,7 +243,7 @@ describe('AttemptStateStore', () => {
       write: ((...args: Parameters<typeof state.write>) =>
         broken ? Promise.reject(new Error('disk full')) : state.write(...args)) as typeof state.write,
     };
-    const store = await AttemptStateStore.open(flaky, { keepFinished: 1, slackLines: 2 });
+    const store = await AttemptStateStore.open(flaky, subject, { keepFinished: 1, slackLines: 2 });
     await store.put(proven('a'));
     await store.put(proven('b'));
 
@@ -226,10 +261,10 @@ describe('AttemptStateStore', () => {
 
   it('should serialise writes that overlap, so every one reaches the file whole', async () => {
     const { state } = world();
-    const store = await AttemptStateStore.open(state);
+    const store = await AttemptStateStore.open(state, subject);
 
     await Promise.all(Array.from({ length: 20 }, (_, at) => store.put(open(`s${at}`))));
 
-    should((await (await AttemptStateStore.open(state)).pending()).length).equal(20);
+    should((await (await AttemptStateStore.open(state, subject)).pending()).length).equal(20);
   });
 });
