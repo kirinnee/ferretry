@@ -750,8 +750,11 @@ export function SessionTerminalDeck({
   );
   const solo = single || workspace !== null;
   const focusTerminalId = requestedTerminalId ?? (workspace === null ? undefined : (activeId ?? undefined));
-  // A solo body shows its one shell or nothing; it never falls back to whichever shell is first.
-  const terminals = solo ? listed.filter(terminal => terminal.id === focusTerminalId) : listed;
+  // A SINGLE body (a host that asked for one shell) shows that shell or nothing; it never falls back to whichever shell is
+  // first. In the workspace (one tab per shell) every shell stays mounted and only the focused one is shown, so a switch
+  // between two terminals never remounts a canvas (no xterm rebuild, no stream re-attach, no blink in the row below).
+  const terminals = single ? listed.filter(terminal => terminal.id === focusTerminalId) : listed;
+  const shownId = solo ? focusTerminalId : (activeId ?? undefined);
 
   // A tab opened FOR one terminal selects that terminal — once the listing has
   // proved it exists. Before the listing lands there is nothing to prove it
@@ -1135,13 +1138,13 @@ export function SessionTerminalDeck({
               <div
                 aria-labelledby={`web-terminal-tab-${terminal.id}`}
                 className="kt-webterm__panel"
-                hidden={terminal.id !== activeId}
+                hidden={terminal.id !== shownId}
                 id={`web-terminal-panel-${terminal.id}`}
                 key={terminal.id}
                 role="tabpanel"
               >
                 <TerminalCanvas
-                  active={streaming && terminal.id === activeId}
+                  active={streaming && terminal.id === shownId}
                   connection={connection}
                   dependencies={dependencies}
                   interceptInput={interceptInput}
