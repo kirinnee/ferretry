@@ -305,11 +305,41 @@ describe('the search over an agenda with its own index', () => {
     expect(seen[0]?.options).toMatchObject({ deadline: expect.anything() });
   });
 
+  test('an ordinary raised ask (a choice, as `fy agenda add` files it) is found by kind agenda, through the route and the tool', async () => {
+    seen.length = 0;
+    const route = await indexed.routes['GET /v1/search'](get({ q: 'backend', kind: 'agenda' }));
+    expect((JSON.parse(route.body) as { hits: { id: string }[] }).hits.map(h => h.id)).toEqual(['A12']);
+    expect(seen[0]?.query).toMatchObject({ q: 'backend', kind: 'agenda' });
+    const tool = await indexed.tools.search_work({}, { query: 'backend', kind: 'agenda' });
+    expect(tool.text).toContain('^A12');
+    expect(seen[1]?.query).toMatchObject({ kind: 'agenda' });
+  });
+
   test('a bare topic is resolved against the asks store: the item’s own ferret makes the qualified key', async () => {
     seen.length = 0;
     await indexed.routes['GET /v1/search'](get({ q: 'backend', topic: '^A12' }));
     expect(seen[0]?.query).toMatchObject({ q: 'A12', named: 'A12', state: 'all', limit: 1 });
     expect(seen[1]?.query).toMatchObject({ q: 'backend', topic: 'lead/A12' });
+  });
+
+  test('an owner-raised item (no ferret) used as a topic host resolves to its bare key, not to a missing topic', async () => {
+    const mine: unknown[] = [];
+    const owner = buildSearch({
+      asks: {
+        find: async () => page([]),
+        show: async () => undefined,
+        search: async (request: Record<string, unknown>) => {
+          mine.push(request);
+          const { from: _from, ...own } = row;
+          return { hits: [{ ...hit, ask: { ...own, type: 'yesno' } }], more: false, partial: false };
+        },
+      } as never,
+      redaction: { read: async fn => await fn({ text: s => s, cells: g => g, lines: l => l }) },
+      now: () => NOW_MS,
+      warn: () => undefined,
+    });
+    await owner.routes['GET /v1/search'](get({ q: 'backend', topic: '^A12' }));
+    expect(mine[1]).toMatchObject({ q: 'backend', topic: 'A12' });
   });
 
   test('a ferret’s search carries the ferret to Asks, whose visibility and projection decide what it reads', async () => {

@@ -128,7 +128,9 @@ one number per task id, so no two ids ever share a row.
 
 - **Kinds and state.** `kind` is `task`, `ask`, `topic` or `agenda`. `ask` is every ask, as it always was.
   `topic` and `agenda` read the ask row's own kind (E22b: the two objects of [Topics](topics.md), asks of kind `topic` / `agenda`), so
-  `--kind topic` finds topics only and `--kind agenda` finds agendas only; a hit still says `ask`. `state` is `open`, `closed`
+  `--kind topic` finds topics only; `--kind agenda` finds every ask that is not a topic (the items `fy agenda add` raises and the agenda
+  objects, so it answers as it did before topics existed). `--kind topic` is by the row's real kind: an old item used as a topic host is an
+  `agenda` hit and is found by `--topic`. A hit still says `ask`. `state` is `open`, `closed`
   (closed, dropped, addressed) or `all`; `open=true` is the older spelling of `state=open`. `project`, `topic`, `all` (the 30-day
   window) and the paging below are the other filters. `--topic A12` finds the topic itself AND every agenda written on it
   (`ask_objects.topic_id`); `lead/A12` also names the ferret whose board holds the topic.

@@ -40,7 +40,10 @@ export const AskSearchQuerySchema = z.strictObject({
     .optional(),
   /** Only this topic: the item itself (on that ferret's board, when the key names one) and the agendas written on it. */
   topic: AskTopicSchema.optional(),
-  /** Only the asks of this real kind (`topic` or `agenda`): the row's own `kind`, never a guess from its words. Absent: every kind. */
+  /**
+   * `topic`: only the topic rows (by the row's own `kind`, never a guess from its words). `agenda`: every ask that is not a topic, so an
+   * item `fy agenda add` raised (yesno, choice, ...) is found as it always was and the agenda objects are found with it. Absent: every ask.
+   */
   kind: z.enum(ASK_OBJECT_KINDS).optional(),
   /** The FERRET asking, when one is: its visibility and projection apply. Absent for the owner and a device, who read every ask whole. */
   caller: z.string().min(1).max(128).optional(),

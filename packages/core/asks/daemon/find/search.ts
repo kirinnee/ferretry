@@ -141,8 +141,11 @@ export function searchPlans(
       params.push(...(at < 0 ? [id] : [id, board, board]), id);
     }
     if (query.kind !== undefined) {
-      where.push('EXISTS (SELECT 1 FROM asks k WHERE k.id = asks_fts.rowid AND k.kind = ?)');
-      params.push(query.kind);
+      // `topic` is the topic rows; `agenda` is every ask that is NOT a topic: the items `fy agenda add` raises keep answering `agenda`
+      // as they did before topics existed, and the agenda objects are added to them.
+      where.push(
+        `EXISTS (SELECT 1 FROM asks k WHERE k.id = asks_fts.rowid AND k.kind ${query.kind === 'topic' ? '=' : '<>'} 'topic')`,
+      );
     }
     if (audience !== undefined) {
       where.push(ON_BOARDS_OF('?'));

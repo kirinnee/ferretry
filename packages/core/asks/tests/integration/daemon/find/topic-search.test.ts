@@ -125,7 +125,7 @@ describe('the kind and topic filters, over topics and agendas', () => {
     expect(await ids('newtabword', { kind: 'topic' })).toEqual([t.id]);
   });
 
-  test('the other kinds are untouched: an ask is not a topic or an agenda', async () => {
+  test('an ask raised the ordinary way is no topic, and is still found as an agenda (E22 answered so)', async () => {
     const raised = await rig
       .service()
       .view('owner-probe')
@@ -135,6 +135,6 @@ describe('the kind and topic filters, over topics and agendas', () => {
       );
     expect(await ids('pangolin')).toEqual([String(raised)]);
     expect(await ids('pangolin', { kind: 'topic' })).toEqual([]);
-    expect(await ids('pangolin', { kind: 'agenda' })).toEqual([]);
+    expect(await ids('pangolin', { kind: 'agenda' })).toEqual([String(raised)]);
   });
 });

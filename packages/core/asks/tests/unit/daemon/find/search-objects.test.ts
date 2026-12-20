@@ -58,8 +58,9 @@ describe('the plans', () => {
     searchPlans(AskSearchQuerySchema.parse({ q: 'tapir', ...query }), ['tapir']).page;
   test('a kind is the row’s own kind, a bare topic is the item or an agenda on it, a qualified one also names the board', () => {
     const kind = plan({ kind: 'agenda' });
-    expect(kind.sql).toContain('k.kind = ?');
-    expect(kind.params).toContain('agenda');
+    // `agenda` is every ask that is not a topic (the items `fy agenda add` raises included); `topic` is the topic rows.
+    expect(kind.sql).toContain("k.kind <> 'topic'");
+    expect(plan({ kind: 'topic' }).sql).toContain("k.kind = 'topic'");
     const bare = plan({ topic: 'A12' });
     expect(bare.sql).toContain('o.topic_id = ?');
     expect(bare.sql).not.toContain('board = ?');
