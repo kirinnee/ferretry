@@ -1,6 +1,6 @@
 import type { PublicWebLimits, PublicWebPort, PublicWebResponse } from '@ferretry/kernel/contract';
 
-export interface Asked {
+interface Asked {
   readonly url: string;
   readonly limits: PublicWebLimits;
 }
