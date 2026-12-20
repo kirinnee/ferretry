@@ -124,3 +124,18 @@ test('renewed sign-in/compaction grace is wired onto the internal subsystem port
   });
   expect(() => subsystem.compacted('f')).not.toThrow();
 });
+
+test('a failed sample leaves no invented progress in the three checks', async () => {
+  const monitor = new WardenLivenessMonitor(
+    {
+      targets: async () => [target],
+      sample: async () => {
+        throw new Error('unreadable transcript');
+      },
+      nowMs: () => NOW,
+    },
+    30,
+  );
+  expect(await monitor.tick({ nudgeAllowed: true })).toEqual([]);
+  expect(monitor.checks('f').progress).toEqual({ hung: false });
+});
