@@ -50,7 +50,7 @@ const withEvents = (client: FakeClient) => {
 };
 
 const synced = new WeakMap<FakeClient, { readonly sync: DeviceSync; readonly publish: () => void }>();
-const daemon = (log: () => string) => {
+const daemon = (log: () => string, gone = false) => {
   const client = fakeClient(
     {
       [VIEW]: call => ferretSummary(call.params['ferretId'] ?? ''),
@@ -80,8 +80,8 @@ const daemon = (log: () => string) => {
     value = {
       id: 'conversation:shared',
       generation: 0,
-      status: 'live',
-      value: rows,
+      status: gone ? 'gone' : 'live',
+      value: gone ? undefined : rows,
       version: { epoch: 1, seq: rows.length },
       asOf: Date.now(),
       more: false,
@@ -160,6 +160,33 @@ const open = async (client: FakeClient, ferret: string | undefined) => {
 };
 
 describe('the chat screen', () => {
+  test('opens an ended ferret from the log when it has no live window', async () => {
+    const client = daemon(() => '', true);
+    client.on(VIEW, () => ({ ...ferretSummary('shared'), state: 'stopped', finishedAt: '2026-12-20T18:00:00.000Z' }));
+    client.on('GET /v1/ferrets/:ferretId/conversation-rows', () => ({
+      rows: [
+        {
+          id: 'ended:1',
+          version: { epoch: 1, seq: 1 },
+          kind: 'assistant-text',
+          text: 'Invented finished conversation',
+        },
+      ],
+      next: '1.1',
+      below: 'start',
+      head: { epoch: 1, seq: 1 },
+    }));
+    const view = await open(client, 'shared');
+    await waitFor(
+      () => view.container.textContent?.includes('Invented finished conversation') === true,
+      'ended log to draw',
+      () => view.container.textContent ?? '',
+    );
+    expect(client.callsTo('GET /v1/ferrets/:ferretId/conversation-rows')).toHaveLength(1);
+    expect(client.callsTo(LOG_PAGE)).toHaveLength(0);
+    expect(view.container.textContent).not.toContain('this conversation log is unavailable');
+  });
+
   test('says the link names no ferret when it has none, and reads nothing', async () => {
     const client = daemon(() => '');
     const view = await open(client, undefined);

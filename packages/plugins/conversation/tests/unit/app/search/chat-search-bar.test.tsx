@@ -153,6 +153,14 @@ describe('the chat search bar', () => {
     expect(count(mounted)).toBe('2 of 2');
   });
 
+  test('a missing exact coordinate never highlights a neighbouring message', async () => {
+    mounted = await mount(<Scene search={port(() => found([250]))} />);
+    await type(box(mounted), 'parser');
+    await settle();
+    await settle(40);
+    expect(currentRow(mounted)).toBeNull();
+  });
+
   test('searches again for whose words and for tools', async () => {
     const asked: Asked[] = [];
     mounted = await mount(<Scene search={port(() => found([100]), asked)} />);

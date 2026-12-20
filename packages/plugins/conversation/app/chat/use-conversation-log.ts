@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useSyncExternalStore } from 'react';
 import type { DeviceSync } from '@ferretry/app';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { ConversationHistory } from './conversation-history.ts';
-import { readConversationPage, readConversationRecord } from './conversation-reads.ts';
+import { readConversationAround, readConversationPage, readConversationRecord } from './conversation-reads.ts';
 import { ConversationBodies } from './conversation-bodies.ts';
 import { readConversationRows } from './conversation-rows.ts';
 import { ConversationProjection } from './conversation-projection.ts';
@@ -11,7 +11,11 @@ import { ConversationProjection } from './conversation-projection.ts';
 export function useConversationLog(sync: DeviceSync | undefined, client: PluginClient, ferretId: string) {
   const id = `conversation:${ferretId}`;
   const history = useMemo(
-    () => new ConversationHistory({ page: (query, press) => readConversationPage(client, ferretId, query, press) }),
+    () =>
+      new ConversationHistory({
+        page: (query, press) => readConversationPage(client, ferretId, query, press),
+        around: (identity, offset) => readConversationAround(client, ferretId, identity, offset),
+      }),
     [client, ferretId],
   );
   const view = useSyncExternalStore(history.subscribe, history.get, history.get);

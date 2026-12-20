@@ -11,7 +11,6 @@ import {
   matchLabel,
   occurrences,
   rowAnchors,
-  rowForOffset,
   stepMatch,
   withResults,
 } from './chat-search-model.ts';
@@ -194,7 +193,7 @@ export function ChatSearch({ port, transcript, agentName, onClose, focusSignal =
         const look = (): void => {
           if (!live) return;
           const rows = placedRows(root, file);
-          const drawn = reached && (rows[0]?.offset ?? Number.POSITIVE_INFINITY) <= match.offset;
+          const drawn = reached && rows.some(row => row.offset === match.offset);
           if (!drawn && reached && frames < ROW_WAIT_FRAMES) {
             // A page held back until its rows are read (`transcript-staging.ts`) is waited for without counting: it is shown
             // within its own patience.
@@ -202,7 +201,7 @@ export function ChatSearch({ port, transcript, agentName, onClose, focusSignal =
             requestAnimationFrame(look);
             return;
           }
-          const row = rowForOffset(rows, match.offset);
+          const row = reached ? rows.find(row => row.offset === match.offset)?.row : undefined;
           const scroller = root.querySelector<HTMLElement>('.fy-transcript');
           if (row !== undefined && scroller !== null) reveal(scroller, row);
           paint(root, state.query.trim(), row);

@@ -28,6 +28,81 @@ const page = (ids: string[], next: string | null = null) => ({
 });
 
 describe('log history joined with the shared sync store', () => {
+  test('an ended ferret opens from the newest log page without a live window', async () => {
+    const queries: unknown[] = [];
+    const history = new ConversationHistory({
+      page: async query => {
+        queries.push(query);
+        return page(['a', 'b']);
+      },
+    });
+    history.accept({ ...view([], 0), status: 'gone', value: undefined });
+    await history.loadOlder();
+    expect(queries).toEqual([{}]);
+    expect(history.get()).toMatchObject({ status: 'live', history: 'start' });
+    expect(history.get().rows.map(row => row.id)).toEqual(['a', 'b']);
+  });
+
+  test('an earlier page arriving after a search jump stays in its own place', async () => {
+    let finish!: (value: ReturnType<typeof page>) => void;
+    const source = { via: 'transcript' as const, identity: '0123456789abcdef', offset: 40, length: 10 };
+    const history = new ConversationHistory({
+      page: async () =>
+        await new Promise(resolve => {
+          finish = resolve;
+        }),
+      around: async () => ({
+        ...page([]),
+        rows: [{ ...row('b'), source }],
+        first: '1.98',
+        last: '1.98',
+        hit: 'b',
+        above: 'more' as const,
+      }),
+    });
+    history.accept(view(['z'], 122));
+    const pending = history.loadOlder();
+    await history.reach(40, source.identity);
+    finish(page(['y'], '1.121'));
+    await pending;
+    expect(
+      history
+        .get()
+        .rows.filter(row => row.kind !== 'gap')
+        .map(row => row.id),
+    ).toEqual(['b', 'y', 'z']);
+  });
+
+  test('a distant search uses one around read and a forward-filled hole, not a backward walk', async () => {
+    let pages = 0,
+      jumps = 0;
+    const source = { via: 'transcript' as const, identity: '0123456789abcdef', offset: 40, length: 10 };
+    const hit = { ...row('b'), source };
+    const history = new ConversationHistory({
+      page: async query => {
+        pages++;
+        expect(query).toEqual({ afterId: 'b' });
+        return page(['c', 'z']);
+      },
+      around: async (identity, offset) => {
+        jumps++;
+        expect(identity).toBe(source.identity);
+        expect(offset).toBe(40);
+        return { ...page([]), rows: [hit], first: '1.98', last: '1.98', hit: 'b', above: 'more' as const };
+      },
+    });
+    history.accept(view(['z'], 122));
+    expect(await history.reach(40, source.identity)).toBe(true);
+    expect(jumps).toBe(1);
+    expect(pages).toBe(0);
+    expect(history.get().rows.map(row => row.kind)).toEqual(['assistant-text', 'gap', 'assistant-text']);
+    expect(await history.reach(40, source.identity)).toBe(true);
+    expect(jumps).toBe(1);
+    await history.fillGap(history.get().rows[1]!.id);
+    expect(pages).toBe(1);
+    expect(history.get().rows.map(row => row.id)).toEqual(['b', 'c', 'z']);
+  });
+
   test('a sleeping chat loads at most ten pages and continues at its remembered hole', async () => {
     let calls = 0;
     const history = new ConversationHistory({

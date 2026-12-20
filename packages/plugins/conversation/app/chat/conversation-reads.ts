@@ -2,7 +2,7 @@ import { z } from 'zod';
 import type { ReadPress } from '@ferretry/app/ui';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { ChatLogRowSchema, readConversationRows, type ChatLogRow } from './conversation-rows.ts';
-import type { ConversationPage, ConversationQuery } from './conversation-history.ts';
+import type { ConversationAround, ConversationPage, ConversationQuery } from './conversation-history.ts';
 
 const WholeSchema = z.strictObject({
   row: ChatLogRowSchema,
@@ -18,6 +18,13 @@ const PageSchema = z.strictObject({
     .strictObject({ epoch: z.number().int().nonnegative().safe(), seq: z.number().int().nonnegative().safe() })
     .nullable(),
 });
+const DownSchema = PageSchema.omit({ below: true }).extend({ above: z.enum(['more', 'head']) });
+const AroundSchema = PageSchema.omit({ next: true }).extend({
+  hit: z.string().min(1),
+  first: PageSchema.shape.next.unwrap(),
+  last: PageSchema.shape.next.unwrap(),
+  above: z.enum(['more', 'head']),
+});
 
 /** Older rows come from the same log as Device Sync, never the retired transcript page reader. */
 export async function readConversationPage(
@@ -26,13 +33,34 @@ export async function readConversationPage(
   query: ConversationQuery,
   press: ReadPress = {},
 ): Promise<ConversationPage> {
-  return PageSchema.parse(
-    await client.call('GET /v1/ferrets/:ferretId/conversation-rows', {
-      params: { ferretId },
-      query: { ...query, max: '50' },
-      ...press,
-    }),
-  );
+  const raw = await client.call('GET /v1/ferrets/:ferretId/conversation-rows', {
+    params: { ferretId },
+    query: { ...query, max: '50' },
+    ...press,
+  });
+  if (query.after !== undefined || query.afterId !== undefined) {
+    const page = DownSchema.parse(raw);
+    return { rows: page.rows, next: page.next, head: page.head, below: page.above === 'more' ? 'more' : 'start' };
+  }
+  return PageSchema.parse(raw);
+}
+
+/** A proved place is one nearby piece, not a walk through every page before the live window. */
+export async function readConversationAround(
+  client: Pick<PluginClient, 'call'>,
+  ferretId: string,
+  identity: string,
+  offset: number,
+): Promise<ConversationAround> {
+  return {
+    ...AroundSchema.parse(
+      await client.call('GET /v1/ferrets/:ferretId/conversation-around', {
+        params: { ferretId },
+        query: { identity, offset: String(offset), before: '10', after: '10' },
+      }),
+    ),
+    next: null,
+  };
 }
 
 /** A row's full text, with an honest size limit when the host had to shorten even its stored record. */

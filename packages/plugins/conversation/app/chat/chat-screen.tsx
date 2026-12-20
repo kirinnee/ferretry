@@ -144,6 +144,14 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
   const readingPosition = useChatScrollSlot(daemonFerretKey(scope));
   const [view, setView] = useState<ChatSession | null>(null);
   const log = useConversationLog(useDeviceSync(daemonId), client, ferretId);
+  useEffect(() => {
+    if (
+      (view?.state.status === 'stopped' || view?.state.status === 'completed') &&
+      log.status === 'gone' &&
+      log.history === 'unavailable'
+    )
+      void log.control.loadOlder();
+  }, [view?.state.status, log.status, log.history, log.control]);
   const entries = log.entries;
   /** The ferret's send ledger — where each message the reader (or a teammate) sent actually went. */
   const [sends, setSends] = useState<readonly LedgerSendRecord[]>([]);

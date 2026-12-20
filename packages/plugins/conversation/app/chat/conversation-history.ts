@@ -2,6 +2,7 @@ import type { ObjectView } from '@ferretry/app';
 import type { ReadPress } from '@ferretry/app/ui';
 import type { ChatLogRow } from './conversation-rows.ts';
 import { readConversationRows } from './conversation-rows.ts';
+import { insertConversationPiece } from './conversation-pieces.ts';
 
 export interface ConversationPage {
   readonly rows: readonly ChatLogRow[];
@@ -12,9 +13,22 @@ export interface ConversationPage {
 export interface ConversationQuery {
   readonly before?: string;
   readonly beforeId?: string;
+  readonly after?: string;
+  readonly afterId?: string;
+}
+export interface ConversationAround extends ConversationPage {
+  readonly hit: string;
+  readonly first: string;
+  readonly last: string;
+  readonly above: 'more' | 'head';
 }
 interface HistoryDeps {
   readonly page: (query: ConversationQuery, press?: ReadPress) => Promise<ConversationPage>;
+  readonly around?: (identity: string, offset: number) => Promise<ConversationAround>;
+}
+export interface ConversationHoleState {
+  readonly loading: boolean;
+  readonly error?: string;
 }
 export interface ConversationHistoryView {
   readonly generation: number;
@@ -23,11 +37,12 @@ export interface ConversationHistoryView {
   readonly error: string | null;
   readonly heldAt: number | undefined;
   readonly status: ObjectView['status'];
-  readonly holes: ReadonlyMap<string, { readonly loading: boolean; readonly error?: string }>;
+  readonly holes: ReadonlyMap<string, ConversationHoleState>;
 }
 
 interface Hole {
   query: ConversationQuery;
+  readonly direction?: 'down';
   pending?: Promise<void>;
 }
 
@@ -81,6 +96,19 @@ export class ConversationHistory {
       history: 'unavailable',
       error: null,
     };
+  }
+
+  #insert(rows: readonly ChatLogRow[]): Pick<ConversationHistoryView, 'rows' | 'holes'> {
+    const inserted = insertConversationPiece(this.#view.rows, new Set(this.#holes.keys()), rows);
+    const holes = new Map<string, ConversationHoleState>();
+    const next = new Map<string, Hole>();
+    for (const gap of inserted.holes) {
+      next.set(gap.row.id, this.#holes.get(gap.row.id) ?? { query: { afterId: gap.afterId }, direction: 'down' });
+      holes.set(gap.row.id, this.#view.holes.get(gap.row.id) ?? { loading: false });
+    }
+    this.#holes.clear();
+    for (const [id, hole] of next) this.#holes.set(id, hole);
+    return { rows: inserted.rows, holes };
   }
 
   accept(object: ObjectView): void {
@@ -166,19 +194,28 @@ export class ConversationHistory {
         if (at < 0) return;
         const left = this.#view.rows.slice(0, at);
         const incoming = new Set(page.rows.map(row => row.id));
-        const overlap = left.findIndex(row => incoming.has(row.id));
         const right = this.#view.rows.slice(at + 1);
+        const down = hole.direction === 'down';
+        const overlap = (down ? right : left).findIndex(row => incoming.has(row.id));
         if (overlap >= 0) {
           this.#holes.delete(id);
           const holes = new Map(this.#view.holes);
           holes.delete(id);
-          this.#say({ rows: join(left.slice(0, overlap), page.rows, right), holes });
+          this.#say({
+            rows: down ? join(left, page.rows, right.slice(overlap)) : join(left.slice(0, overlap), page.rows, right),
+            holes,
+          });
           return;
         }
-        this.#say({ rows: join(left, [this.#view.rows[at]!], page.rows, right) });
+        this.#say({
+          rows: down
+            ? join(left, page.rows, [this.#view.rows[at]!], right)
+            : join(left, [this.#view.rows[at]!], page.rows, right),
+        });
         if (page.below !== 'more' || page.next === null) return;
-        if (hole.query.before === page.next) throw new Error('The conversation page did not advance.');
-        hole.query = { before: page.next };
+        if ((down ? hole.query.after : hole.query.before) === page.next)
+          throw new Error('The conversation page did not advance.');
+        hole.query = down ? { after: page.next } : { before: page.next };
       }
     } catch (reason) {
       if (!this.#stopped && generation === this.#generation)
@@ -207,8 +244,14 @@ export class ConversationHistory {
         if (this.#stopped || generation !== this.#generation) return;
         if (page.head !== null && this.#epoch !== undefined && page.head.epoch !== this.#epoch)
           throw new Error('The conversation log changed while older rows were loading.');
-        this.#cursor = page.next === null ? undefined : { before: page.next };
-        this.#say({ rows: join(page.rows, this.#view.rows), history: page.below, error: null });
+        const sameAnchor = this.#view.rows[0]?.id === first?.id;
+        if (sameAnchor) this.#cursor = page.next === null ? undefined : { before: page.next };
+        this.#say({
+          ...this.#insert(page.rows),
+          ...(sameAnchor ? { history: page.below } : {}),
+          error: null,
+          ...(this.#view.status === 'gone' ? { status: 'live' as const } : {}),
+        });
       })
       .catch((reason: unknown) => {
         if (!this.#stopped && generation === this.#generation)
@@ -221,14 +264,25 @@ export class ConversationHistory {
   };
 
   async reach(offset: number, identity: string): Promise<boolean> {
-    for (;;) {
-      if (this.#stopped) return false;
-      if (this.#view.rows.some(row => row.source?.identity === identity && row.source.offset === offset)) return true;
-      if (this.#view.history !== 'more' && this.#view.history !== 'loading') return false;
-      const first = this.#view.rows[0]?.id;
-      await this.loadOlder();
-      if (this.#view.rows[0]?.id === first) return false;
-    }
+    if (this.#stopped) return false;
+    const matches = (row: ChatLogRow): boolean => row.source?.identity === identity && row.source.offset === offset;
+    if (this.#view.rows.some(matches)) return true;
+    if (this.deps.around === undefined) return false;
+    const generation = this.#generation;
+    const page = await this.deps.around(identity, offset);
+    if (this.#stopped || generation !== this.#generation || !page.rows.some(matches)) return false;
+    if (page.head !== null && this.#epoch !== undefined && page.head.epoch !== this.#epoch) return false;
+    const before = this.#view.rows[0];
+    const inserted = this.#insert(page.rows);
+    const first = inserted.rows[0];
+    const earlier =
+      first !== undefined &&
+      (before === undefined ||
+        first.version.epoch < before.version.epoch ||
+        (first.version.epoch === before.version.epoch && first.version.seq < before.version.seq));
+    if (earlier) this.#cursor = { before: page.first };
+    this.#say({ ...inserted, ...(earlier ? { history: page.below } : {}) });
+    return true;
   }
 
   start(): void {
