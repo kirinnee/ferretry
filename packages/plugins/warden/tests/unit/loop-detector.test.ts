@@ -152,3 +152,42 @@ test.each(['success', 'other', 'error'] as const)(
     ).toBe('clear');
   },
 );
+
+test.each(['input', 'error', 'content', 'tool-cap', 'base64'] as const)(
+  'a clipped %s gives no loop opinion even when five prefixes match',
+  kind => {
+    const events = pairs();
+    for (let i = 0; i < 5; i++) {
+      if (kind === 'input') events[i * 2] = call(`c${i}`, { command: 'same prefix\n[truncated: 100 more characters]' });
+      else if (kind === 'content')
+        events[i * 2 + 1] = {
+          kind: 'tool-result',
+          role: 'tool',
+          timestamp: stamp(NOW - 5000),
+          result: {
+            callId: `c${i}`,
+            isError: true,
+            content: { nested: ['same prefix\n[truncated: 100 more characters]'] },
+          },
+        };
+      else
+        events[i * 2 + 1] = result(
+          `c${i}`,
+          kind === 'error'
+            ? 'same prefix\n[truncated: 100 more characters]'
+            : kind === 'tool-cap'
+              ? 'Warning: truncated output (original token count: 9999)'
+              : '[base64 data: 65536 bytes at byte 123 of the transcript]',
+        );
+    }
+    expect(read(events).kind).toBe('unknown');
+  },
+);
+test('masking markers are equal data; the ordinary word truncated is not a clipping receipt', () => {
+  for (const text of ['[REDACTED] failed', 'the database truncated the table']) {
+    const events = pairs();
+    for (let i = 0; i < 5; i++) events[i * 2 + 1] = result(`c${i}`, text);
+    expect(read(events).kind).toBe('loop');
+    expect(read(events).latest?.error).toBe(text);
+  }
+});

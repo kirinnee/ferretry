@@ -53,6 +53,8 @@ export function inspectToolLoop(
     const stamp = event.timestamp === undefined ? NaN : Date.parse(event.timestamp);
     if (!Number.isFinite(stamp) || stamp > nowMs) return { kind: 'unknown' };
     if (stamp < sinceMs) continue;
+    if (clipped(event.kind === 'tool-call' ? event.call.input : [event.result.text, event.result.content]))
+      return { kind: 'unknown' };
     if (event.kind === 'tool-call') {
       if (event.role !== 'assistant' || pending.has(event.call.id)) return { kind: 'unknown' };
       const call: Call = {
@@ -105,4 +107,11 @@ export function inspectToolLoop(
     calls: calls.slice(calls.length - repeats).map(call => ({ id: call.id, atMs: call.atMs })),
   };
   return { kind: repeats >= LOOP_REPEATS ? 'loop' : 'collecting', latest, trace };
+}
+
+/** Known whole-value omission markers: a shared prefix cannot prove equality of the original value. */
+function clipped(value: unknown): boolean {
+  return /\[truncated: \d+ more characters\]|\[base64 data: \d+ bytes at byte \d+ of the transcript\]|Warning: truncated output|\d+ (?:characters|tokens) truncated|\[(?:output |input |error )?(?:truncated|clipped)\]/i.test(
+    JSON.stringify(value),
+  );
 }
