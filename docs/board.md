@@ -1991,6 +1991,11 @@ named probe in the review (`reviews/3752-r8-gpt.md`, `reviews/3752-r9-gpt.md`):
    turning dispatch on or off while a tick runs can apply a plan made under the other mode (a plan made off, with no reservations, applied on; or a second start sent after
    the switch went off). Capture the config used for the applied plan together with its reported mode, replan if the effective mode changed before application, and recheck the
    mode before each start, stop, resume or order after an async read.
+6. **Who may lead the scheduler to start a ferret (train 10 security check).** With dispatch on, the tick starts a helper for a ready make task, and
+   a device holding only `fleet.use` can create a task or move one to `work`. Today the only governed door is the owner-held switch
+   (`work.dispatch`, a held loosening), so the scheduler's starter (`adapters/scheduled-ferrets.ts`) is named in the fleet-write STARTERS
+   table with no route. Before the default turns on, decide and enforce how a start is authorized per task (for example: the scheduler starts
+   only for a task whose move into `work` was made by the owner, a ferret, or a caller holding `fleet.configure`, as `POST /v1/rounds/:task/start` asks).
 
 Declared gaps: a task handed back after the crash cap ("failed 4 times") that the lead moves back to `work` WITHOUT assigning a helper is parked again at once (the lead is told once per start count: assign a helper instead); an unheld make or watch task with no taker that can start it (the lead's round plan, E11) is refused in words on every tick
 until E11 lands; a failed task whose ferret could not be stopped is not retried (it still holds its slot, and the next sweep does not list it);
