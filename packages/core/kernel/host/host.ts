@@ -47,6 +47,7 @@ import type { ConfigDef, PortToken } from '../contract/define.ts';
 import { ApiError, type ApiRequest, type ApiResponse, errorResponse } from '../contract/http.ts';
 import { BUILD_TIME } from '../contract/build-time.ts';
 import { bootBuild } from './build-identity.ts';
+import { hostLinksAtBoot } from './link/lib/boot.ts';
 import type { ConfigStatus } from './config/service.ts';
 import { type ConfigFileMove, configChangedPayload } from './config/state-change.ts';
 import { CONFIG_FILE_READ, configFrameShown } from './config/bus-frame.ts';
@@ -1701,6 +1702,7 @@ async function bootLocked(
     identity,
     modes: mode => liveMode(hooks, mode),
     linkMode: () => liveMode(hooks, 'link'),
+    ...hostLinksAtBoot(adapters.hosted, hosted.registry, clock, redaction, boundValue, own),
     dispatch: request => dispatcher.dispatch(request),
     sockets: {
       upgrade: request => dispatcher.upgrade(request),

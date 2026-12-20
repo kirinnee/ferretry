@@ -523,6 +523,8 @@ describe('Claude pane', () => {
 describe('Claude tail half', () => {
   it('offers one translator for the claude-code harness and consumes nothing from a protocol', () => {
     expect<unknown>(claudeTailImplementation).toMatchObject({ half: 'tail', plugin: 'claude-code' });
+    // The order a send tries them: the MCP server's push first, typing second.
+    expect<unknown>(claudeTailImplementation.channels).toEqual(['mcp-channel', 'typed']);
     expect<unknown>(translator.harness).toBe('claude-code');
     const out = translator.translate({ input: { source: 'protocol', events: [] } });
     expect<unknown>([out.consumed, out.cursor, out.records]).toEqual([0, '', []]);

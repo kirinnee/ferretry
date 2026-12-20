@@ -382,6 +382,32 @@ zod where the host receives them; an unreadable one is refused as a value.
 - **Declared gaps.** The send lane of a tail has no channel yet (a send is refused: provably nothing left, S-3); the pane and protocol taps and the
   attempt ledger come with FT-13 and the harness channels; transcript paths are fenced by the host's own guard, which the composition supplies.
 
+## A Tail host on another machine (FT-7b, part 3)
+
+A host that ran `fyd tails link <code> --url <daemon address> --fingerprint <daemon id>` on its own machine reaches the daemon over a host link
+(docs/relay-protocol.md §18), and the daemon runs the SAME bus over it. The kernel builds it (`host/link/lib/link-bus.ts`); Gate decides who may
+(`HostLinkPort`, bound by Gate: the kernel cannot import Gate's contract).
+
+- **One host-side engine per link.** Two hosts share no id space, no caps and no credit window, a stalled link overflows only its own bus, and a refused
+  hello closes only its own. The shared-outer forwarder (`host/link/lib/forward.ts`) stays in the library and is not used here: one engine for every
+  link would hold each host's requests apart only by a name rewrite. It is for the day something must share ONE bus across links.
+- **What a linked host may ask: `tails.link`, and no more.** The welcome says `hostMethods: ['redaction.mask']` and every grant empty. The engine answers
+  every other host method `not-granted` (its handler never runs) and any other name `unknown-method`.
+- **Who it is.** Gate's verdict names the principal `{ kind: 'host', hostId }` from the host KEY. The kernel refuses a verdict that names anything else, a
+  hello of another kind or owner, and a build that is not this daemon's (`host-build-mismatch`: "update that machine").
+- **A peer per host, one for the daemon's life.** Each linked host is registered in the hosted registry as `tails@<hostId>`, under the owner of the local
+  `tails`, the first time it is admitted, and stays. A plugin keeps ONE peer for it: while the host is away, or not yet welcomed, every call is refused
+  `closed` at once and never queued; the link's streams end with it and the caller opens them again when it hears `up`; event listeners move to the
+  next link by themselves. A peer is always stamped with that host principal. `up` is said after the welcome is sent; a link that ends, a revoke (Gate's
+  `watch.revoked()`) and a daemon stop say `stopped`. A host that links again replaces its own earlier link. GAP: a plugin can subscribe only once a host
+  has linked at least once since the daemon started.
+- **Declared GAP.** The ferrets mirror follows the LOCAL `tails` only. No ferret is placed on a linked host until FT-24, so a linked host's tails are
+  reachable through its peer and read by nobody yet.
+- **The host's end.** `fyd tails link` makes the host key (a `0600` file in a `0700` folder under `$FY_HOME/state/tails-link`), redeems the code, keeps the id
+  and the daemon's address, and runs the Tail host program under `$FY_HOME/state/tails-link/tails` (never `state/tails`, which the machine's own daemon's Tail host holds) with its bus on the link. It builds the program once; each connection
+  gets a fresh process end that says the same hello (same identity, same epoch). A drop does not end it: the link walks again with a backoff, which starts over only after a welcome, so a refused hello (another build, say) climbs to 30 s; the host says the refusal once and Gate records an equal one once. With no code, a
+  host that paired before links again from what it kept. It reads transcripts only from the harness homes of its own machine (`~/.claude`, `~/.codex`, `$FY_HOME/fleet/homes`): the daemon names none for it. `fy pair --host` prints that command whole when another machine could dial the daemon; today none can (GAP, [pairing](pairing.md#pairing-a-host): no relay dial). GAP: it takes the two flags, not a pairing link (the grammar is Access's).
+
 ## What CORE-30 builds
 
 - The engine: parsing every inbound frame, ids, answer memory, cancel, credit, beats, drain.

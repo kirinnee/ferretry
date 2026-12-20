@@ -1,12 +1,15 @@
-import type { BusPeer, ProcessKind, ProcessState, SendableApi } from '../../../contract/bus/index.ts';
+import type { BusPeer, ProcessKind, ProcessState, ProcessStatus, SendableApi } from '../../../contract/bus/index.ts';
 import type { PluginId } from '../../../contract/ids.ts';
 import type { Cancel } from '../../../contract/ports/clock.ts';
 import type { HostedPort } from '../../../contract/ports/hosted.ts';
 import { ForwardingPeer } from './forwarding-peer.ts';
 import type { HostedSupervisor } from './supervisor.ts';
 
-/** What the registry asks of a supervisor: a peer, and the state it is in. */
-export type RegisteredSupervisor = Pick<HostedSupervisor, 'peer' | 'status'>;
+/** What the registry asks of a process: a peer, and the state it is in. A supervisor is one; so is a Tail host linked from another machine. */
+export interface RegisteredSupervisor {
+  peer: HostedSupervisor['peer'];
+  status(): Pick<ProcessStatus, 'state'>;
+}
 
 interface Entry {
   readonly owner: PluginId;
@@ -30,6 +33,11 @@ export class HostedRegistry {
     );
     if (supervisor.status().state === 'up') forwarding.attach();
     this.entries.set(kind, { owner, supervisor, listeners: new Set(), forwarding });
+  }
+
+  /** The plugin that owns `kind`, or nothing when no process of that kind is registered. */
+  ownerOf(kind: ProcessKind): PluginId | undefined {
+    return this.entries.get(kind)?.owner;
   }
 
   /** The state of `kind` moved: tells whoever listens. A listener that throws never stops the others. */

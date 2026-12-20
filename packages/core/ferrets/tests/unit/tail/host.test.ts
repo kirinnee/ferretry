@@ -1,8 +1,9 @@
 import { describe, expect, test } from 'bun:test';
 import type { BusError, BusPeer } from '@ferretry/kernel/contract/bus';
 import type { LiveWire, TailsApi } from '../../../tail/lib/api.ts';
-import { NO_CHANNEL, RETENTION_MS, SWEEP_MS } from '../../../tail/lib/host.ts';
+import { RETENTION_MS, SWEEP_MS } from '../../../tail/lib/host.ts';
 import { instantFromEpochMs } from '@ferretry/std';
+import { DELIVER_DEADLINE_MS } from '../../../tail/lib/channels.ts';
 import { line, nextId, settle, tailRig } from './support.ts';
 
 const FILE = '/h/oak.jsonl';
@@ -125,18 +126,6 @@ describe('the Tail host over the bus', () => {
     await attach(again.peer, 'oak', next);
     await catchUp();
     expect(ids()).toEqual(['a1', 'b1', 'b2', 'b3']);
-  });
-
-  test('until a harness supplies a way to send, a tail refuses every send: provably nothing left (S-3)', async () => {
-    const request = {
-      sendId: 's1',
-      attempt: { n: 1, channel: 'typed', phase: 'handed', at: instantFromEpochMs(1) },
-      text: 'hi',
-    } as const;
-    expect(await NO_CHANNEL.deliver(request as never)).toEqual({
-      result: 'refused',
-      reason: 'this tail has no way to send yet',
-    });
   });
 
   test('detach stops the tail and its stream; a ferret never attached is a no-op', async () => {
@@ -327,6 +316,16 @@ describe('the Tail host: sending', () => {
     expect(errorOf(await peer.call(nextId(), 'tails.send', { ferretId: 'oak' } as never))).toBe('refused:bad-request');
   });
 
+  test('a tail whose harness names no channel settles every attempt refused, and announces nothing to the daemon', async () => {
+    const { rig, peer } = await connected();
+    await attach(peer);
+    expect(await send(peer)).toEqual({ ok: true, value: null });
+    await catchUp();
+    expect(rig.deliveries).toEqual([]);
+    expect(rig.settled).toHaveLength(1);
+    expect(rig.settled[0]?.result.result).toBe('refused');
+  });
+
   test('an attempt is handed to the tail and answered at once; what the channel made of it comes as one settled event naming the ferret', async () => {
     const { rig, peer } = await connected();
     await attach(peer);
@@ -352,5 +351,86 @@ describe('the Tail host: sending', () => {
     rig.files.append(FILE, line('b', 'again', undefined, 'uuid-2'));
     await catchUp();
     expect(rig.proofs).toHaveLength(1);
+  });
+});
+
+describe('the Tail host: its channels', () => {
+  const attempt = (n: number, channel: 'mcp-channel' | 'typed') =>
+    ({ n, channel, phase: 'prepared', at: instantFromEpochMs(1_000) }) as const;
+  const send = (peer: BusPeer<TailsApi>, n: number, channel: 'mcp-channel' | 'typed', sendId = 's1') =>
+    peer.call(nextId(), 'tails.send', { ferretId: 'oak', sendId, attempt: attempt(n, channel), text: 'hello' });
+  const answer = (peer: BusPeer<TailsApi>, n: number, channel: 'mcp-channel' | 'typed', result: object) =>
+    peer.call(nextId(), 'tails.delivered', { ferretId: 'oak', sendId: 's1', n, channel, result } as never);
+  const rigged = async () => {
+    const rig = tailRig({ channelsOf: () => ['mcp-channel', 'typed'] });
+    const { peer } = await connected(rig);
+    await attach(peer);
+    return { rig, peer };
+  };
+
+  test('a send is announced to the daemon, and the daemon answer settles it: a channel send is acked with the send id', async () => {
+    const { rig, peer } = await rigged();
+    expect(await send(peer, 1, 'mcp-channel')).toEqual({ ok: true, value: null });
+    await catchUp();
+    expect(rig.deliveries).toEqual([{ ferretId: 'oak', sendId: 's1', n: 1, channel: 'mcp-channel', text: 'hello' }]);
+    expect(rig.settled).toEqual([]);
+    expect(await answer(peer, 1, 'mcp-channel', { result: 'acked' })).toEqual({ ok: true, value: null });
+    await catchUp();
+    expect(rig.settled).toEqual([{ ferretId: 'oak', sendId: 's1', n: 1, result: { result: 'acked', key: 's1' } }]);
+  });
+
+  test('a refused channel send falls to typed only because the ledger sends a second attempt; a typed send is acked with no key', async () => {
+    const { rig, peer } = await rigged();
+    await send(peer, 1, 'mcp-channel');
+    await answer(peer, 1, 'mcp-channel', { result: 'refused', reason: 'nobody is listening' });
+    await catchUp();
+    expect(rig.deliveries.map(event => event.channel)).toEqual(['mcp-channel']);
+    await send(peer, 2, 'typed');
+    await catchUp();
+    expect(rig.deliveries.map(event => [event.n, event.channel])).toEqual([
+      [1, 'mcp-channel'],
+      [2, 'typed'],
+    ]);
+    await answer(peer, 2, 'typed', { result: 'acked' });
+    await catchUp();
+    expect(rig.settled.map(event => [event.n, event.result.result])).toEqual([
+      [1, 'refused'],
+      [2, 'acked'],
+    ]);
+    expect(rig.settled[1]?.result).toEqual({ result: 'acked' });
+  });
+
+  test('no answer is unknown after the deadline, and a delivered attempt is never announced on another channel', async () => {
+    const { rig, peer } = await rigged();
+    await send(peer, 1, 'mcp-channel');
+    await catchUp();
+    await rig.time.advance(DELIVER_DEADLINE_MS);
+    await catchUp();
+    expect(rig.settled.map(event => event.result.result)).toEqual(['unknown']);
+    await answer(peer, 1, 'mcp-channel', { result: 'acked' });
+    await catchUp();
+    expect(rig.settled).toHaveLength(1);
+    expect(rig.deliveries.map(event => event.channel)).toEqual(['mcp-channel']);
+  });
+
+  test('a detach, or a host that stops, leaves what waits unknown; a body that does not parse settles nothing', async () => {
+    const { rig, peer } = await rigged();
+    await send(peer, 1, 'typed');
+    await catchUp();
+    expect(await peer.call(nextId(), 'tails.delivered', { ferretId: 'oak' } as never)).toEqual({
+      ok: true,
+      value: null,
+    });
+    await catchUp();
+    expect(rig.settled).toEqual([]);
+    await peer.call(nextId(), 'tails.detach', { ferretId: 'oak' });
+    await catchUp();
+    expect(rig.settled.map(event => event.result.result)).toEqual(['unknown']);
+    await attach(peer);
+    await send(peer, 2, 'typed');
+    await catchUp();
+    await rig.host.stop();
+    await catchUp();
+    expect(rig.settled.map(event => event.result.result)).toEqual(['unknown', 'unknown']);
   });
 });
