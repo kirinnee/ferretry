@@ -22,6 +22,16 @@ describe('the tail wire shapes', () => {
     expect(fromWire(toWire(bare))).toEqual(bare);
   });
 
+  test('an error record crosses and comes back the same', () => {
+    const failed: TailRecord = {
+      recordId: 'e1',
+      version: { epoch: 1, seq: 3 },
+      kind: 'error',
+      text: 'rate limit reached',
+    };
+    expect(fromWire(WireRecordSchema.parse(JSON.parse(JSON.stringify(toWire(failed)))))).toEqual(failed);
+  });
+
   test('a wire record with a bad kind or a negative version is refused', () => {
     expect(WireRecordSchema.safeParse({ recordId: 'a', epoch: 1, seq: -1, kind: 'turn' }).success).toBe(false);
     expect(WireRecordSchema.safeParse({ recordId: 'a', epoch: 1, seq: 1, kind: 'nope' }).success).toBe(false);

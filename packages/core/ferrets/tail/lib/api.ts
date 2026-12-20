@@ -35,6 +35,7 @@ const KINDS = [
   'tool-result',
   'user',
   'turn',
+  'error',
 ] as const satisfies readonly TailRecordKind[];
 
 const FerretNameSchema = z.string().min(1).max(64);

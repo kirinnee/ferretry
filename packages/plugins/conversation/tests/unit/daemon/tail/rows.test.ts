@@ -19,6 +19,14 @@ describe('rowOf', () => {
     });
   });
 
+  test('an error record is a row of its own kind with the words kept', () => {
+    expect(rowOf(record(1, { kind: 'error', text: 'rate limit reached' }))).toStrictEqual({
+      id: 'r1',
+      kind: 'error',
+      text: 'rate limit reached',
+    });
+  });
+
   test('a record without words, tool or time has none of those keys', () => {
     expect(rowOf(record(1, { text: undefined }))).toStrictEqual({ id: 'r1', kind: 'assistant-text' });
   });

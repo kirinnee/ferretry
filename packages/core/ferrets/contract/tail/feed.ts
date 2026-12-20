@@ -15,8 +15,8 @@ export interface TailVersion {
   readonly seq: number;
 }
 
-/** What a record is: one of the five things a conversation is made of. */
-export type TailRecordKind = 'assistant-text' | 'tool-call' | 'tool-result' | 'user' | 'turn';
+/** What a record is: one of the six things a conversation is made of (`error` is the harness's own failure words). */
+export type TailRecordKind = 'assistant-text' | 'tool-call' | 'tool-result' | 'user' | 'turn' | 'error';
 
 /** The tool a `tool-call` or `tool-result` is about; the pair share an `id`. */
 export interface TailTool {
