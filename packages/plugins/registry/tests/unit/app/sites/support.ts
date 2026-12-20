@@ -43,8 +43,10 @@ export function memoryFolder(name = 'market-site', seed: Readonly<Record<string,
   const writes: { path: string; text: string }[] = [];
   const creates: string[] = [];
   const closed: string[] = [];
+  const aborted: string[] = [];
   let failRead = '';
   let failWrite = '';
+  let failAbort = false;
   const file = (path: string): SiteFileHandle => ({
     kind: 'file',
     getFile: async () => {
@@ -59,6 +61,10 @@ export function memoryFolder(name = 'market-site', seed: Readonly<Record<string,
       },
       close: async () => {
         closed.push(path);
+      },
+      abort: async () => {
+        aborted.push(path);
+        if (failAbort) throw new Error('abort fixture failure');
       },
     }),
   });
@@ -91,11 +97,15 @@ export function memoryFolder(name = 'market-site', seed: Readonly<Record<string,
     writes,
     creates,
     closed,
+    aborted,
     failReading: (path: string) => {
       failRead = path;
     },
     failWriting: (path: string) => {
       failWrite = path;
+    },
+    failAborting: () => {
+      failAbort = true;
     },
   };
 }

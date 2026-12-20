@@ -228,6 +228,26 @@ describe('Make a site sheet', () => {
     expect(text()).not.toContain('private fixture');
     await view.unmount();
   });
+  it('clears an earlier copy success when a later copy is refused, and can retry', async () => {
+    let refused = false;
+    const { view } = await open({
+      copyText: async () => {
+        if (refused) throw new Error('clipboard fixture');
+      },
+    });
+    await review();
+    await click(q('[data-site-copy]'));
+    expect(text()).toContain('Command copied.');
+    refused = true;
+    await click(q('[data-site-copy]'));
+    expect(text()).toContain('Select it and copy it.');
+    expect(text()).not.toContain('Command copied.');
+    refused = false;
+    await click(q('[data-site-copy]'));
+    expect(text()).toContain('Command copied.');
+    expect(q('[role="alert"]')).toBeNull();
+    await view.unmount();
+  });
   it('disables repeat review while the preview is pending', async () => {
     const pending = deferred<Awaited<ReturnType<typeof sitePreview>>>();
     const fake = fakeClient({ 'POST /v1/registry-site/preview': () => pending.promise });

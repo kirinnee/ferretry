@@ -17,7 +17,7 @@ import { reviewFiles } from './sites-model.ts';
 export interface SiteFileHandle {
   readonly kind: 'file';
   getFile(): Promise<{ text(): Promise<string> }>;
-  createWritable(): Promise<{ write(text: string): Promise<void>; close(): Promise<void> }>;
+  createWritable(): Promise<{ write(text: string): Promise<void>; close(): Promise<void>; abort(): Promise<void> }>;
 }
 
 export interface SiteDirectoryHandle {
@@ -83,8 +83,14 @@ export async function writeSiteFolder(
         ? await version.getFileHandle('servers', { create: true })
         : await directory.getFileHandle(file.path, { create: true });
     const writer = await handle.createWritable();
-    await writer.write(file.text);
-    await writer.close();
+    try {
+      await writer.write(file.text);
+      await writer.close();
+    } catch (error) {
+      // Release the browser's file lock; an abort refusal must not hide the original write failure.
+      await writer.abort().catch(() => undefined);
+      throw error;
+    }
   }
   return plan;
 }

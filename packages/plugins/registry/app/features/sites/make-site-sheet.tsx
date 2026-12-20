@@ -109,6 +109,8 @@ export function MakeSiteSheet({
   };
   const copy = async (): Promise<void> => {
     if (preview === null) return;
+    setNotice(null);
+    setFailure(null);
     try {
       await (copyText ?? (text => navigator.clipboard.writeText(text)))(siteCommand(registry.name, preview.namespace));
       setNotice('Command copied. Replace <folder> with an empty folder’s path.');

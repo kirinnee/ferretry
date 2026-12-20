@@ -29,7 +29,7 @@ describe('Marketplace sites', () => {
     await typeInto(q('[data-site-address]'), 'https://market.example.org');
     await click(q('[data-site-add]'));
     await interact(() => q('form')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })));
-    expect(text()).toContain('Reading site…');
+    expect(text()).toContain('Adding…');
     expect(fake.calls[1]?.body).toEqual({ address: 'https://market.example.org' });
     added = true;
     pending.resolve(site());

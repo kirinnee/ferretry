@@ -124,7 +124,7 @@ export function MarketplaceSites({
             type="submit"
             variant="primary"
             busy={busy === 'add'}
-            busyLabel="Reading site…"
+            busyLabel="Adding…"
             disabled={busy !== null || address.trim() === ''}
             data-site-add=""
           >

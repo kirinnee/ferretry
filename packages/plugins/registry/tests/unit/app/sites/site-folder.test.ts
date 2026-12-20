@@ -86,5 +86,15 @@ describe('device folder port', () => {
     await expect(writeSiteFolder(folder.handle, preview.files)).rejects.toThrow('unwritable fixture');
     expect(folder.writes).toEqual(preview.files.slice(0, 1));
     expect(folder.data.has('.ferretry-site.json')).toBe(false);
+    expect(folder.aborted).toEqual(['ferretry-registry.json']);
+  });
+  it('preserves the write failure even when releasing the failed stream also fails', async () => {
+    const preview = await sitePreview();
+    const folder = memoryFolder();
+    folder.failWriting('v0.1/servers');
+    folder.failAborting();
+    await expect(writeSiteFolder(folder.handle, preview.files)).rejects.toThrow('unwritable fixture');
+    expect(folder.aborted).toEqual(['v0.1/servers']);
+    expect(folder.writes).toEqual([]);
   });
 });
