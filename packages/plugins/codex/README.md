@@ -23,7 +23,12 @@ A Codex ferret follows its runtime's `channel` at **every** launch (a start, a r
   ends the draft; an item whose start was missed is left to the rollout. Typed launches keep the pane draft. Live replies
   off reads neither source. Relaunch, stop, credential release and daemon shutdown dispose only the daemon's proxy.
 - `CodexHarnessOptions.protocol.threads` is the shared link/view seam for drafts and protocol turn operations; the route
-  types live in `contract/protocol-route.ts`. Send/stop integration remains a separate step; Codex still defaults to Normal.
+  types live in `contract/protocol-route.ts`. Idle sends use `turn/start`, proved by its returned turn id; busy sends use
+  `thread/queue/add` for a separate next turn. A stale expected turn is unavailable, and a lost acknowledgement is uncertain
+  so the message is never typed twice. Typed launches keep their existing `codex queue` hand-over.
+- The Codex-specific `protocolTurns` / `stopProtocol` port interrupts the exact active turn through `turn/interrupt`.
+  It accepts a proved turn-started event before the separate active-status notification. The shared harness Stop action
+  still sends Escape; no core harness or facade hook changes in this step.
 - Remote resumes take approval/sandbox settings from the server: Codex 0.174 refuses permission overrides on a resumed remote TUI.
 
 ## Measured
@@ -34,11 +39,14 @@ A Codex ferret follows its runtime's `channel` at **every** launch (a start, a r
 | ---------- | ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 2026-12-17 | codex-cli 0.174.0 | A fake model, 3.7k characters at 25 ms: 628 `item/agentMessage/delta` over 16.6 s, the first 126 ms after `turn/start`.                                                                                                                                                                                                                       |
 | 2026-12-18 | codex-cli 0.174.0 | The protocol launch in a private tmux server: `codex queue` lands for a `--remote` TUI (160 deltas at the link, reply in the rollout); Escape interrupts the shared turn; the link reconnects on the same socket (automatic TUI recovery varied across repeats); no `app-server-daemon/` folder; no process left when the pane dies mid-turn. |
+| 2026-12-20 | codex-cli 0.170.0 | M15, fake model and private tmux: busy `thread/queue/add` waits for the first turn to finish, then starts a different turn; a stale interrupt is refused and the exact active turn interrupts. Joining mid-turn reissued the first model request before queue/add; the test gates every attempt of that turn, not a fixed HTTP request count. |
 
 Re-run it: `CODEX_SIT_BINARY=<the pinned codex> bun test packages/plugins/codex/tests/realworld/protocol-launch.test.ts`
 (needs `tmux`; nothing but a loopback model stub is involved).
 
 ## Not built
 
-Send and stop over the protocol (P7) (they still use `codex queue` and Escape). macOS (the
-socket path, the `sh` launcher, the proxy) is unmeasured. The claim that a turn cut by server death reads `interrupted` is also unmeasured; the restart SIT kills an idle server. `default` stays typed; selecting `protocol` enables protocol drafts.
+The shared harness Stop action still uses Escape; protocol interruption is available through the Codex-specific port.
+macOS (the socket path, the `sh` launcher, the proxy) is unmeasured. The claim that a turn cut by server death reads
+`interrupted` is also unmeasured; the restart SIT kills an idle server. `default` stays typed; selecting `protocol`
+enables protocol drafts and send.

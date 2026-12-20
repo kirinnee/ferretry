@@ -40,17 +40,15 @@ test.skipIf(binary === undefined)(
       async fetch(request) {
         const body = (await request.json()) as { input?: unknown[] };
         const n = prompts.length;
-        prompts.push(JSON.stringify(body.input));
-        console.log(
-          'M15 model request',
-          JSON.stringify({
-            n,
-            path: new URL(request.url).pathname,
-            hasFirst: prompts[n]?.includes('FIRST_P7_SYNTHETIC'),
-            hasQueued: prompts[n]?.includes('QUEUED_P7_SYNTHETIC'),
-            keys: Object.keys(body),
-          }),
-        );
+        const prompt = JSON.stringify(body.input ?? []);
+        prompts.push(prompt);
+        // Joining the live thread with thread/resume can reissue its model request before queue/add runs.
+        // Gate the semantic turn, including every attempt, rather than assuming one HTTP request per turn.
+        const gate = prompt.includes('IDLE_P7_SYNTHETIC')
+          ? gates[2]!
+          : prompt.includes('QUEUED_P7_SYNTHETIC')
+            ? gates[1]!
+            : gates[0]!;
         const id = `msg-${n}`;
         const item = {
           type: 'message',
@@ -89,7 +87,7 @@ test.skipIf(binary === undefined)(
                   content_index: 0,
                   delta: 'synthetic reply',
                 });
-                await gates[n]?.promise;
+                await gate.promise;
                 emit({ type: 'response.output_item.done', output_index: 0, item });
                 emit({ type: 'response.completed', response });
                 controller.close();
@@ -187,7 +185,11 @@ trust_level = "trusted"
         'fake-model',
         'FIRST_P7_SYNTHETIC',
       );
-      await until('first model request from the shared TUI', () => prompts.length === 1, 45_000);
+      await until(
+        'first model request from the shared TUI',
+        () => prompts.some(prompt => prompt.includes('FIRST_P7_SYNTHETIC')),
+        45_000,
+      );
       const rollouts = readdirSync(join(home, 'sessions'), { recursive: true })
         .map(String)
         .filter(file => file.endsWith('.jsonl'));
@@ -250,28 +252,21 @@ trust_level = "trusted"
       );
       const thread = { threadId, link, view: () => view };
       const firstTurn = threadView(view, threadId)!.activeTurnId!;
+      const preQueueModelRequests = prompts.length;
       const sent = await sendProtocol(thread, { text: 'QUEUED_P7_SYNTHETIC', expectedTurnId: firstTurn });
-      console.log(
-        'M15 pre-completion',
-        JSON.stringify({
-          firstTurn,
-          currentTurn: threadView(view, threadId)?.activeTurnId,
-          modelRequests: prompts.length,
-          requestsWithQueuedText: prompts.map(prompt => prompt.includes('QUEUED_P7_SYNTHETIC')),
-          turnStarts: events.filter(event => event.type === 'turn-started'),
-        }),
-      );
       expect(sent.kind).toBe('queued');
       expect(threadView(view, threadId)?.activeTurnId).toBe(firstTurn);
-      expect(prompts).toHaveLength(1);
+      expect(prompts.filter(prompt => prompt.includes('QUEUED_P7_SYNTHETIC'))).toHaveLength(0);
       gates[0]!.resolve();
-      await until('queued message to start a separate model request', () => prompts.length === 2);
+      await until('queued message to start a separate model request', () =>
+        prompts.some(prompt => prompt.includes('QUEUED_P7_SYNTHETIC')),
+      );
       await until('second active turn', () => {
         const id = threadView(view, threadId)?.activeTurnId;
         return id !== undefined && id !== firstTurn;
       });
       const secondTurn = threadView(view, threadId)!.activeTurnId!;
-      expect(prompts[1]).toContain('QUEUED_P7_SYNTHETIC');
+      expect(prompts.at(-1)).toContain('QUEUED_P7_SYNTHETIC');
       expect(await sendProtocol(thread, { text: 'STALE_P7_SYNTHETIC', expectedTurnId: firstTurn })).toMatchObject({
         kind: 'unavailable',
         reason: 'stale-turn',
@@ -288,7 +283,7 @@ trust_level = "trusted"
       expect(started.kind).toBe('started');
       gates[1]!.resolve();
       gates[2]!.resolve();
-      await until('idle turn reaches model', () => prompts.length === 3);
+      await until('idle turn reaches model', () => prompts.some(prompt => prompt.includes('IDLE_P7_SYNTHETIC')));
       console.log(
         'M15',
         JSON.stringify({
@@ -299,6 +294,7 @@ trust_level = "trusted"
           secondTurn,
           wrongInterruptRefused: !wrong.ok,
           idle: started,
+          preQueueModelRequests,
           modelRequests: prompts.length,
           turnStarts: events.filter(event => event.type === 'turn-started').length,
         }),
