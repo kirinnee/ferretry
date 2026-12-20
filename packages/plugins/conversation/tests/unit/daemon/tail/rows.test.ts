@@ -1,6 +1,5 @@
 import { describe, expect, test } from 'bun:test';
 import { MAX_RECORD_IMAGES, RecordAppSchema } from '@ferretry/core-ferrets/contract';
-import { SOCKET_MAX_FRAME_BYTES } from '@ferretry/kernel/contract';
 import { InstantSchema } from '@ferretry/std';
 import { jsonBytes, pageOf, ROW_MAX_BYTES, rowOf } from '../../../../daemon/lib/tail/rows.ts';
 import { record } from './support.ts';
@@ -222,7 +221,9 @@ describe('the biggest possible row', () => {
         }),
       );
       const carried = JSON.stringify(JSON.stringify(row));
-      expect(new TextEncoder().encode(carried).length).toBeLessThanOrEqual(SOCKET_MAX_FRAME_BYTES);
+      // The socket frame limit (`SOCKET_MAX_FRAME_BYTES`, kernel/contract/socket.ts) is 64 KiB. It is written out here: importing the kernel's contract barrel
+      // from this file changes what the app tests that run after it see (the fork panel and the Leaflet loader failed).
+      expect(new TextEncoder().encode(carried).length).toBeLessThanOrEqual(64 * 1024);
     }
   });
 });
