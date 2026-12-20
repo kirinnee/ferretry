@@ -69,6 +69,8 @@ export interface TailMirrorDeps {
   readonly window?: WindowLimits;
   /** A ferret's registers changed (or were first learned on a return). */
   readonly onRegisters?: (ferret: string, registers: RegisterSnapshot) => void;
+  /** The file was read through its final EOF and the followed log answered empty. The consumer also proves process exit. */
+  readonly onDrained?: (ferret: string, file: string | undefined) => void;
 }
 
 export interface TailMirror {
@@ -104,7 +106,9 @@ interface Gone {
   head?: HeadWire | null;
   unread?: true;
   readonly window: TailWindow;
+  readonly file?: string;
   drained?: boolean;
+  notified?: boolean;
   retry?: Cancel;
   running?: Promise<void>;
   failures: number;
@@ -371,6 +375,10 @@ export function createTailMirror(deps: TailMirrorDeps): TailMirror {
       token.sealed = ++tick;
       if (token.told && token.window.followed()) token.drained = await lastWords(link, ferret, token);
       if (!wanted()) return;
+      if (token.told && token.drained === true && token.unread !== true && token.window.followed() && !token.notified) {
+        token.notified = true;
+        deps.onDrained?.(ferret, token.file);
+      }
       if (finished(token)) {
         token.failures = 0;
         quietGone(token);
@@ -723,7 +731,7 @@ export function createTailMirror(deps: TailMirrorDeps): TailMirror {
       ferrets.delete(ferret);
       // A window somebody follows is parked at once (before any await), so a revive that comes meanwhile goes on with it.
       const { window } = entry;
-      const token: Gone = { told: false, window, failures: 0 };
+      const token: Gone = { told: false, window, file: entry.attach?.file, failures: 0 };
       gone.set(ferret, token);
       if (window.followed()) {
         const release = window.whenUnfollowed(() => {
