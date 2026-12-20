@@ -187,7 +187,7 @@ Quick and label-triggered Full sets replace that shape; PR CI runs supply the ne
   `parallel.sh` is a POOL: the next part starts the moment any running part ends, so parts are listed longest
   first. The contention rule still holds - no test budget is raised to make room for other work - and is now met by
   RUNNER, not by ordering: the static parts (format/gates/build, `nice -n 10`) run in their own `Static Checks` job,
-  so Quick's 8x16 runs only the unit groups and the scripts tests, four at a time (six OOM-killed a unit group on 2026-12-20). Static
+  so Quick's 8x16 runs only the unit groups and the scripts tests, three at a time (six, then four, OOM-killed a unit group on 2026-12-20; the `ferrets` unit group alone peaks near 7.9 GB). Static
   Checks is an 8x16 with three parts and four gates at a time, as on Quick's runner before (on a 4x8 the TypeScript 7
   tsc was OOM-killed with four gates and with two). The first 8x16
   run doubled the archive unit test from 3.819 to 8.371 seconds when gates shared its cores; that is why they moved

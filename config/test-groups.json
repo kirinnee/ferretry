@@ -27,6 +27,10 @@
       ]
     },
     {
+      "name": "ferrets-daemon",
+      "prefixes": ["packages/core/ferrets/tests/unit/daemon/"]
+    },
+    {
       "name": "ferrets",
       "prefixes": ["packages/core/ferrets/"]
     },

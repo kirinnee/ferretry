@@ -174,7 +174,7 @@ jobs:
           # once; measured, six and four at a time ran the kernel-heavy groups equally fast (252-283 s), so four costs no time;
           # the CPU is not oversubscribed; the board watcher-stall budget miss seen in both was heap state, not cores
           # (see config/test-groups.json's board placement in docs/standards/ci-cd).
-          FY_CI_QUICK_PARALLEL: ${{ (github.event_name == 'workflow_dispatch' && inputs.quick_shape == '4x8') && '3' || '4' }}
+          FY_CI_QUICK_PARALLEL: ${{ (github.event_name == 'workflow_dispatch' && inputs.quick_shape == '4x8') && '3' || '3' }}
           # The tsc cache is the Static Checks job's (typecheck runs there); quick.sh still empties a local one on main.
           FY_CI_MAIN: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && '1' || '' }}
           FY_CI_CACHE_HIT: ${{ steps.cache.outputs.cache-hit }}
