@@ -103,9 +103,9 @@ export async function moveToLogin(
   if (
     keep !== undefined &&
     (currentLaunchModel(config, state, () => true) !== keep.model ||
-      currentLaunchEffort(config, state) !== keep.effort ||
+      (keep.effort !== undefined && currentLaunchEffort(config, state) !== keep.effort) ||
       plan.model !== keep.model ||
-      plan.effort !== keep.effort)
+      (keep.effort !== undefined && plan.effort !== keep.effort))
   )
     throw new SessionMoveError(
       'keep_changed',

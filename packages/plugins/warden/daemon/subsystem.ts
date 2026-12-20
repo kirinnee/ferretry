@@ -1,3 +1,4 @@
+import { MovePreflightRefusal } from './lib/move-retry.ts';
 import { recordCommittedDeclines } from './lib/lead-answer-feed.ts';
 import { StateLeadAnswerCursor } from './adapters/state-store.ts';
 import { posix } from 'node:path';
@@ -543,7 +544,7 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
         model: request.keep.model,
         keep: request.keep,
       });
-      if (!moved.ok) throw new Error(moved.error.reason);
+      if (!moved.ok) throw new MovePreflightRefusal(moved.error);
     },
     // The same guarded resume every Warden act makes (`remedies.resume`: it refuses where today's authorizeResume does).
     resume: async (sessionId, message) => {

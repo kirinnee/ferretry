@@ -1,6 +1,7 @@
 import { SessionConfigSchema, SessionStateSchema } from '../protocol/session.ts';
 import { currentLaunchEffort, currentLaunchModel } from '../session/launch/index.ts';
-import type { SessionId } from '../session-id.ts';
+import { parseSessionId, type SessionId } from '../session-id.ts';
+import { FerretIdSchema } from '../../../contract/ids.ts';
 import type { FerretId } from '../../../contract/index.ts';
 import type { FerretsCore } from './core.ts';
 
@@ -38,9 +39,12 @@ export async function launchFacts(
     readConfig(id: SessionId): Promise<unknown>;
     readState(id: SessionId): Promise<unknown>;
   },
-  id: SessionId,
+  ferret: string,
 ): Promise<{ readonly model: string; readonly effort?: string } | undefined> {
   try {
+    // Public ids are path-safe too, but may contain uppercase letters unlike legacy stored ids.
+    const publicId = FerretIdSchema.safeParse(ferret);
+    const id = publicId.success ? (publicId.data as string as SessionId) : parseSessionId(ferret);
     const config = SessionConfigSchema.safeParse(await storage.readConfig(id));
     const state = SessionStateSchema.safeParse(await storage.readState(id));
     if (!config.success || !state.success) return undefined;

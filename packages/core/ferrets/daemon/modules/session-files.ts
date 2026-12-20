@@ -198,7 +198,7 @@ export class SessionFiles {
       write: async (id, environment) => await this.environmentStore(id).write(id, environment),
     };
     this.port = {
-      launchFacts: ferret => launchFacts(this.deps.storage, parseSessionId(ferret)),
+      launchFacts: ferret => launchFacts(this.deps.storage, ferret),
       prepare: async ferret => await this.prepare(ferret),
       stamp: async request => await this.stampAtStart(request),
       carry: async ferret => await this.carryOnResume(ferret),

@@ -33,6 +33,7 @@ import { credential, runtime, tool } from '../support/pack.ts';
 class MovingFerrets extends FakeFerrets {
   readonly moves: { readonly ferret: string; readonly runtime: string; readonly options: MoveOptions }[] = [];
   refusal: string | undefined;
+  refusalCode = 'refused';
   async move(
     ferret: FerretId,
     target: string,
@@ -41,7 +42,7 @@ class MovingFerrets extends FakeFerrets {
     this.moves.push({ ferret, runtime: target, options });
     const found = await this.get(ferret);
     if (found === undefined) return err({ code: 'not_found', reason: 'no such ferret' });
-    if (this.refusal !== undefined) return err({ code: 'in_flight', reason: this.refusal });
+    if (this.refusal !== undefined) return err({ code: this.refusalCode, reason: this.refusal });
     return ok(this.add({ ...found, runtime: target }));
   }
 }
@@ -721,4 +722,88 @@ describe('owner-held surfaces protecting moves', () => {
     await w.approve(proposal!.ref, 'approve-after-release');
     should(w.ferrets.moves).have.length(1);
   });
+});
+
+describe('composed move effort eligibility and typed preflight recovery', () => {
+  const exact = (efforts: readonly string[]) => ({
+    catalogId: 'anthropic',
+    choices: [{ id: 'exact-model', label: 'Exact', available: true, efforts }],
+  });
+  const readyLogins = () => ({
+    list: async () => ({
+      logins: ['a', 'b', 'c'].map(id =>
+        credential('claude-' + id + '-login', {
+          allowAutoMove: true,
+          usage: { at: '2026-11-07T12:00:00.000Z', fiveHour: { usedPercent: 5 }, weekly: {} },
+        }),
+      ),
+    }),
+  });
+
+  it('passes live effort to ranking, final gate and failure-notice candidates through the real subsystem', async () => {
+    const w = world({
+      runtimes: [runtime('claude-a'), runtime('claude-b', exact(['low'])), runtime('claude-c', exact(['high']))],
+      logins: readyLogins,
+      live: { launchFacts: async () => ({ model: 'exact-model', effort: 'high' }) },
+    });
+    w.ferrets.refusal = 'temporary';
+    await w.sweep();
+    should(w.ferrets.moves.map(m => m.runtime)).eql(['claude-c-wrapper']);
+    should(w.ferrets.moves[0]?.options.keep).eql({ model: 'exact-model', effort: 'high' });
+    w.ferrets.setState(ferretId('f1'), 'idle');
+    await w.sweep();
+    const notices = (await daemonNotices(w.asks)).filter(item => item.key === 'warden:auto-move-failed');
+    const details = JSON.stringify(await Promise.all(notices.map(item => w.asks.show(item.id as AskRef))));
+    should(details).containEql('fy move f1 -a claude-c-wrapper');
+    should(details).not.containEql('fy move f1 -a claude-b-wrapper');
+  });
+
+  for (const code of ['keep_changed', 'unusable']) {
+    it('preserves typed ' + code + ' across the core port and retries after the normal pause', async () => {
+      const w = world({
+        runtimes: [runtime('claude-a'), runtime('claude-b', exact(['high']))],
+        logins: readyLogins,
+        live: { launchFacts: async () => ({ model: 'exact-model', effort: 'high' }) },
+      });
+      w.ferrets.refusal = 'preflight documents changed';
+      w.ferrets.refusalCode = code;
+      await w.sweep();
+      w.ferrets.refusal = undefined;
+      await w.sweep();
+      should(w.ferrets.moves).have.length(1);
+      w.restart();
+      await w.clock.advance(10 * 60_000);
+      await w.sweep();
+      should(w.ferrets.moves).have.length(2);
+      should((await w.ferrets.get(ferretId('f1')))?.runtime).equal('claude-b-wrapper');
+    });
+  }
+
+  for (const lead of [true, false]) {
+    it('tells the ' + (lead ? 'lead' : 'owner quietly') + ' once after three unreadable looks', async () => {
+      let readable = false;
+      const w = world({ lead, live: { launchFacts: async () => (readable ? { model: 'exact-model' } : undefined) } });
+      await w.sweep();
+      await w.sweep();
+      should(await w.typedTo('boss')).eql([]);
+      const before = JSON.stringify(
+        await Promise.all((await daemonNotices(w.asks)).map(n => w.asks.show(n.id as AskRef))),
+      );
+      should(before).not.containEql('three checks');
+      w.restart();
+      await w.sweep();
+      await w.sweep();
+      if (lead) {
+        should((await w.typedTo('boss')).filter(line => line.includes('three checks'))).have.length(1);
+      } else {
+        const notices = await Promise.all((await daemonNotices(w.asks)).map(n => w.asks.show(n.id as AskRef)));
+        const reports = notices.filter(n => JSON.stringify(n).includes('three checks'));
+        should(reports).have.length(1);
+        should(JSON.stringify(reports[0])).not.containEql('\"ping\":true');
+      }
+      readable = true;
+      await w.sweep();
+      should(await w.proposals()).have.length(1);
+    });
+  }
 });

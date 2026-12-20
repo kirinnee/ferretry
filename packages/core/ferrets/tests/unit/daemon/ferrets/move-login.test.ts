@@ -622,7 +622,6 @@ describe('a move that must keep the model and the effort (MoveOptions.keep), ove
       { model: OPUS, effort: 'high' },
       { model: `${SONNET}[1m]`, effort: 'high' },
       { model: SONNET, effort: 'low' },
-      { model: SONNET },
     ])
       expect(await via(ctx, keep)).toMatchObject({ ok: false, error: { code: 'keep_changed' } });
     expect(documents(ctx.h, ctx.id)).toEqual(before);
@@ -646,6 +645,13 @@ describe('a move that must keep the model and the effort (MoveOptions.keep), ove
       error: { code: 'keep_changed' },
     });
     expect(ctx.runner.starts).toBe(0);
+    await ctx.h.stop();
+  });
+
+  test('a keep without a reported effort compares only the exact model', async () => {
+    const ctx = await boot({ warden: true, start: { model: SONNET, effort: 'high' } });
+    const moved = await via(ctx, { model: SONNET }, { model: SONNET });
+    expect(moved?.ok).toBe(true);
     await ctx.h.stop();
   });
 });

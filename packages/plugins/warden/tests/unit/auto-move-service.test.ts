@@ -1,3 +1,4 @@
+import { MovePreflightRefusal } from '../../daemon/lib/move-retry.ts';
 import { describe, it } from 'bun:test';
 import { DEFAULT_WARDEN_CONFIG, type WardenConfig } from '../../daemon/lib/protocol.ts';
 import should from 'should';
@@ -2487,5 +2488,141 @@ describe('keeping the exact model when moving logins', () => {
       )
       .catch(() => undefined);
     should(unknown.recorded.proposed).be.empty();
+  });
+});
+
+describe('effort eligibility and recoverable move refusals', () => {
+  const catalog = (efforts: readonly string[]) => ({
+    catalogId: 'anthropic',
+    choices: [{ id: 'exact-model', label: 'Exact', efforts, available: true }],
+  });
+  const eligible = (allow = true, bEfforts: readonly string[] = ['low']) =>
+    facts({
+      ...fleetFacts,
+      runtimes: [runtime('claude-a'), runtime('claude-b', catalog(bEfforts)), runtime('claude-c', catalog(['high']))],
+      credentials: fleetFacts.credentials.map(row => ({ ...row, ...(allow ? { allowAutoMove: true as const } : {}) })),
+    });
+
+  it('chooses the second exact-model login when the first plan drops high, including notice candidates and verdicts', async () => {
+    const it_ = subject({
+      facts: async () => eligible(),
+      launchOf: async () => ({ model: 'exact-model', effort: 'high' }),
+    });
+    should((await it_.service.moveCandidates([limited()], config()))[0]?.candidates).deepEqual(['claude-c-wrapper']);
+    await it_.sweep();
+    should(it_.recorded.moves[0]?.agent).equal('claude-c-wrapper');
+    should(it_.recorded.keeps).deepEqual([{ model: 'exact-model', effort: 'high' }]);
+    const verdict = subject({
+      facts: async () => eligible(false),
+      launchOf: async () => ({ model: 'exact-model', effort: 'high' }),
+    });
+    await verdict.service.failover(
+      { sessionId: 's1', source: { agent: 'claude-a-wrapper', harness: 'claude' }, named: 'claude-b' },
+      config(),
+      NOW,
+    );
+    should(verdict.recorded.proposed[0]?.to).equal('claude-c-wrapper');
+  });
+
+  it('does not compare effort when none was reported', async () => {
+    const it_ = subject({ facts: async () => eligible(), launchOf: async () => ({ model: 'exact-model' }) });
+    await it_.sweep();
+    should(it_.recorded.moves[0]?.agent).equal('claude-b-wrapper');
+  });
+
+  it('rechecks effort on an old approval and permits the same approval when the plan can keep it again', async () => {
+    let effort = 'low';
+    const it_ = subject({
+      facts: async () => eligible(false),
+      launchOf: async () => ({ model: 'exact-model', effort }),
+    });
+    await it_.sweep();
+    should(it_.recorded.proposed[0]?.to).equal('claude-b-wrapper');
+    effort = 'high';
+    should(await it_.approve()).have.property('refused');
+    should(it_.recorded.moves).be.empty();
+    effort = 'low';
+    should(await it_.approve()).equal('moved');
+  });
+
+  it('holds an effort changed at the final gate, then ranks the next look using the new effort', async () => {
+    let reads = 0;
+    const it_ = subject({
+      facts: async () => eligible(),
+      launchOf: async () => ({ model: 'exact-model', effort: ++reads === 1 ? 'low' : 'high' }),
+    });
+    await it_.sweep();
+    should(it_.recorded.moves).be.empty();
+    await it_.sweep(NOW + 10 * MINUTE);
+    should(it_.recorded.moves[0]?.agent).equal('claude-c-wrapper');
+  });
+
+  for (const code of ['keep_changed', 'unusable', 'refused']) {
+    it('retries typed ' + code + ' after the normal pause and survives a ledger reload', async () => {
+      let attempts = 0;
+      const it_ = subject({
+        facts: async () => eligible(),
+        move: () => {
+          if (++attempts === 1) throw new MovePreflightRefusal({ code, reason: 'temporarily unreadable or changed' });
+        },
+      });
+      await it_.sweep();
+      await it_.sweep(NOW + 1);
+      should(attempts).equal(1);
+      const restarted = subject({ facts: async () => eligible(), ledger: it_.ledger() });
+      await restarted.sweep(NOW + 1);
+      should(restarted.recorded.moves).be.empty();
+      await restarted.sweep(NOW + 10 * MINUTE);
+      should(restarted.recorded.moves).have.length(1);
+    });
+  }
+
+  it('leaves an immutable typed refusal held for the episode', async () => {
+    let attempts = 0;
+    const it_ = subject({
+      facts: async () => eligible(),
+      move: () => {
+        ++attempts;
+        throw new MovePreflightRefusal({ code: 'harness_mismatch', reason: 'different harness' });
+      },
+    });
+    await it_.sweep();
+    await it_.sweep(NOW + 10 * MINUTE);
+    should(attempts).equal(1);
+  });
+
+  it('tells a standing unreadable launch once after three looks, clears on recovery and counts a new outage', async () => {
+    let readable = false;
+    const it_ = subject({
+      facts: async () => eligible(false),
+      launchOf: async () => (readable ? { model: 'exact-model' } : undefined),
+    });
+    await it_.sweep();
+    await it_.sweep(NOW + MINUTE);
+    should(it_.recorded.leads).be.empty();
+    await it_.sweep(NOW + 2 * MINUTE);
+    await it_.sweep(NOW + 3 * MINUTE);
+    should(it_.recorded.leads).have.length(1);
+    should(it_.recorded.leads[0]?.ownerFallback).not.equal(false);
+    readable = true;
+    // Hold the owner surface so recovery clears the read hold without proposing a move.
+    const recovered = subject({
+      facts: async () => eligible(false),
+      ledger: it_.ledger(),
+      hold: 'owner input',
+      launchOf: async () => ({ model: 'exact-model' }),
+    });
+    await recovered.sweep(NOW + 4 * MINUTE);
+    should(recovered.ledger().sessions.s1?.launchReadHold).be.undefined();
+    const again = subject({
+      facts: async () => eligible(false),
+      ledger: recovered.ledger(),
+      launchOf: async () => undefined,
+    });
+    await again.sweep(NOW + 5 * MINUTE);
+    await again.sweep(NOW + 6 * MINUTE);
+    await again.sweep(NOW + 7 * MINUTE);
+    should(again.recorded.leads).have.length(1);
+    should(again.recorded.leads[0]?.causeKey).not.equal(it_.recorded.leads[0]?.causeKey);
   });
 });

@@ -1,3 +1,8 @@
+import { FakeFerrets } from '../../../../contract/testing/index.ts';
+import { FerretIdSchema, FerretConfigFile, FerretStateFile, type FerretId } from '../../../../contract/index.ts';
+import { SessionFiles } from '../../../../daemon/modules/session-files.ts';
+import { diskPaths } from '@ferretry/kernel/testing';
+import { memoryStorage } from '../../../support/daemon/storage.ts';
 import { describe, expect, test } from 'bun:test';
 import { launchFacts } from '../../../../daemon/lib/ferrets/launch-facts.ts';
 import { parseSessionId } from '../../../../daemon/lib/session-id.ts';
@@ -63,3 +68,65 @@ describe('current launch facts', () => {
     ).toBeUndefined();
   });
 });
+
+// One public-read contract, run against both the production session-file port and the contract fake.
+for (const implementation of ['session-files', 'fake'] as const) {
+  describe(implementation + ' launch-facts contract', () => {
+    const setup = async () => {
+      if (implementation === 'fake') {
+        const fake = new FakeFerrets();
+        return {
+          read: (id: string) => fake.launchFacts(id as FerretId),
+          put: (id: string, model: string | undefined, effort?: string) => {
+            fake.add({
+              id: FerretIdSchema.parse(id),
+              ...(model === undefined ? {} : { model }),
+              ...(effort === undefined ? {} : { effort }),
+            });
+          },
+        };
+      }
+      const { storage, folder } = await memoryStorage();
+      const files = new SessionFiles({
+        storage,
+        roots: {
+          root: () => {
+            throw new Error('unused');
+          },
+        },
+        clock: { now: () => LATER },
+        sleep: async () => undefined,
+        paths: diskPaths(),
+        fleet: () => [],
+        log: { warn: () => {} },
+      });
+      return {
+        read: (id: string) => files.port.launchFacts!(id as FerretId),
+        put: (id: string, model: string | undefined, effort?: string) => {
+          folder.plant(
+            FerretConfigFile,
+            JSON.stringify({ format: 1, ...launchConfig({ id, model, launchReasoningEffort: effort }) }),
+            id,
+          );
+          folder.plant(FerretStateFile, JSON.stringify({ format: 1, ...launchState({ id }) }), id);
+        },
+      };
+    };
+    test('reads public ids including uppercase and boundary length, model and optional effort', async () => {
+      const api = await setup();
+      for (const id of ['F1', 'A_b-9', 'X'.repeat(128), 'f1']) {
+        expect(FerretIdSchema.safeParse(id).success).toBe(true);
+        api.put(id, 'model[1m]', 'high');
+        expect(await api.read(id)).toEqual({ model: 'model[1m]', effort: 'high' });
+        api.put(id, 'model');
+        expect(await api.read(id)).toEqual({ model: 'model' });
+        api.put(id, undefined);
+        expect(await api.read(id)).toBeUndefined();
+      }
+    });
+    test('is total for absent and invalid ids', async () => {
+      const api = await setup();
+      for (const id of ['unknown', '../escape', '', 'X'.repeat(129)]) expect(await api.read(id)).toBeUndefined();
+    });
+  });
+}
