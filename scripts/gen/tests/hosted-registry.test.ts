@@ -53,6 +53,17 @@ describe('hosted registry', () => {
     expect(text).toContain('export const tailHalves');
   });
 
+  test('lists a relay directory reader by the file that holds it', async () => {
+    const reader = 'export const linkRelayDirectory = () => async () => ({ kind: "none", sentence: "x" });\n';
+    const text = render(await buildModel(ws({ 'tail/link-relay.ts': reader }, {}).root, false));
+    expect(text).toMatch(
+      /^import \{ linkRelayDirectory as linkRelay_alpha \} from '.*plugins\/alpha\/tail\/link-relay\.ts';$/mu,
+    );
+    expect(text).toMatch(
+      /linkRelayDirectories: readonly LinkRelayDirectoryFactory\[\] = \[\s+linkRelay_alpha,?\s*\];/u,
+    );
+  });
+
   test('a workspace with no tail folder lists nothing but still says so', async () => {
     const f = ws({}, {});
     const text = render(await buildModel(f.root, false));

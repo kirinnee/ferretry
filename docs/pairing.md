@@ -672,12 +672,20 @@ A **Tail host** on another machine is paired with the same two-minute, single-us
 a code that, when redeemed, registers the redeemer's key as a **linked host** with Gate instead of adding a device. Minting needs
 what `full` needs: the machine, or a device that holds every capability (with its passkey step-up).
 
-1. **Mint.** `fy pair --host` prints a command and a code. The command carries this daemon's address, the code and its fingerprint (the QR's facts), so
-   the host can find and PIN the daemon; there is no QR, because nobody can point a camera at a server. **GAP: another machine cannot link yet.** The
-   host link has no relay dial, and the daemon takes direct connections from its own machine only, so with such an address the command says that in one
-   sentence, shows no code and exits with a failure. The command and code are printed when the daemon publishes an address another machine can dial.
-   A tunnel or a port forward to this daemon is not a supported way: neither has been tried.
-2. **Redeem.** On the other machine that command (`fyd tails link <code> --url … --fingerprint …`) makes the host generate an Ed25519 key, then sends the ordinary `pair` record (§14) with its PUBLIC half. The
+1. **Mint.** `fy pair --host` prints a command and a code to paste on the other machine. The command carries the code and the
+   daemon's fingerprint, so the host can PIN the daemon; there is no QR, because nobody can point a camera at a server. How the
+   host finds the daemon:
+   - `--url` is printed only when the daemon publishes an address another machine may dial (a loopback one would dial the host
+     itself).
+   - On the hosted relay nothing more is printed: the host reads the same directory the daemon read.
+   - On a relay the owner wrote into this daemon's carriers, `--relay <address>` is printed, only when no hosted relay
+     address came with the code. A relay on the daemon's own loopback is of use to a host on that same machine only.
+   - With none of the three, the command says so in one sentence, shows no code and exits with a failure.
+     A tunnel or a port forward to this daemon is not a supported way: neither has been tried.
+2. **Redeem.** On the other machine that command (`fyd tails link <code> --fingerprint …`) makes the host generate an Ed25519 key, then
+   tries the daemon's address and then the relay (relay-protocol §18), proves the daemon holds the fingerprint, and sends the
+   ordinary `pair` record (§14) with its PUBLIC half. A new code is a new pairing: only the flags typed with it count, and they
+   replace what an earlier pairing kept. The
    daemon keeps only that half and answers a host id. A reserved name, a key already paired, too many hosts (16) or a failed save are the
    same refusal a wrong code gets. A host name longer than 64 characters (a pairing name may be 100) is refused **before** the code is
    spent, so a corrected name still redeems it. A host never names this machine: a `machineName` sent beside a host code is ignored.
@@ -686,6 +694,25 @@ what `full` needs: the machine, or a device that holds every capability (with it
    sentence that tells the owner to update that machine; there is one build, never a negotiation.
 4. **Revoke.** Settings › Devices › Linked hosts, or `DELETE /v1/hosts/:id`. The host is removed and **every open link of it ends at once**
    (`4403`); it cannot renew a lease it no longer holds.
+
+### What the linked machine allows
+
+Nothing is allowed on a linked machine until its owner types it **there**:
+
+- `fyd tails allow <folder> --harness claude-code [--auto] [--name <name>]`: a ferret may be started in that folder. `--auto`
+  also allows unattended ferrets. The folder's real path is kept; it is refused inside the Ferretry home or a harness home,
+  **and as a parent of one** (so not `~` and not `/`). Allowing the same folder again replaces what was allowed for it.
+- `fyd tails deny <folder or name>` takes it back; `fyd tails allowed` shows the list and the logins.
+
+The list is `allow.json`, `0600` beside the host key, and it is given to **one daemon**: `allow` needs a pairing first, and
+after pairing with another daemon the old list allows nothing, and a link still running to the earlier daemon ends itself
+the next time it is asked what is offered. Two commands at once take turns. No bus method writes it, and a file anybody else could have written
+allows nothing. The daemon can ask what is offered (`tails.offer`): folder **names** and login **names** (with whether they
+look signed in), never a path or a credential.
+
+**What this does not protect.** An allowed folder is where an agent starts, not a sandbox: a ferret there can do what the
+host's user can, including editing `allow.json`. A separate OS user for the host is the boundary. Starting ferrets on a
+linked machine is not built yet, and nothing on the daemon asks `tails.offer` yet.
 
 The Tail host on **this** machine is paired by the admin token over the local listener (`POST /v1/hosts/local`, decided only by
 `arrivedOnHost`: how the call arrived, never a peer address or a header). The same key answers the host already paired.
