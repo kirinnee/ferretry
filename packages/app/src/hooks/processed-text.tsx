@@ -135,7 +135,7 @@ export function useSeenOnScreen(active: boolean): readonly [RefCallback<HTMLElem
  * `undefined` for the original. The original is drawn first and at every moment a plugin has not answered: a slow or broken
  * plugin never delays it.
  */
-export function usePostProcessedBy(
+function usePostProcessedBy(
   daemon: string | undefined,
   target: PostProcessingTarget,
   text: string,

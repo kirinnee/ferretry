@@ -12,7 +12,7 @@ const PLUGIN_TEXT_INLINE = 'fy-plugin-text';
  * it made of them with the app's own "(plugin)" mark beside (`ProcessedText`). The original is what the message holds, what Copy
  * copies and what a selection copies; a plugin that is slow, silent or fails leaves these words exactly where they are.
  */
-export function PluginRun({ text, data }: { readonly text: string; readonly data?: unknown }) {
+function PluginRun({ text, data }: { readonly text: string; readonly data?: unknown }) {
   const daemon = useViewPlace()?.daemon;
   const target = (data as { readonly target?: PostProcessingTarget } | undefined)?.target;
   if (target === undefined) return <>{text}</>;
