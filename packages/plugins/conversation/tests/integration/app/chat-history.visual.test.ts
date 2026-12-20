@@ -2,7 +2,7 @@
  * SCROLLING A LONG CHAT ALL THE WAY BACK TO ITS FIRST MESSAGE, in a real browser, on a phone and a desktop.
  *
  * The scene (`tests/integration/fixtures/chat-history-scene.tsx`) is the real `Transcript` and the real chat
- * refresh over a daemon that pages a 1,500-record conversation the way `log-page` does. The reader wheels up:
+ * log history over a daemon that pages 1,500 current-format records. The reader wheels up:
  * older pages load by themselves before the reader reaches them, a page arriving never moves the message
  * under the reader, and the walk ends at the conversation's first message with every message on screen once.
  *
@@ -13,7 +13,7 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
-import type { TranscriptHistoryStatus } from '../../../app/chat/transcript-history.ts';
+import type { TranscriptHistoryStatus } from '../../../app/chat/transcript-history-row.tsx';
 import { sceneBuilder, sharedChromium } from '@ferretry/app/testing/browser';
 
 /** This file's folder: the scene paths below are relative to it, and the builder runs here. */
@@ -126,9 +126,7 @@ const markTopRow = async (tab: Page): Promise<number> =>
   await tab.evaluate(() => {
     const viewport = document.querySelector('.fy-transcript') as HTMLElement;
     const top = viewport.getBoundingClientRect().top;
-    const rows = [
-      ...document.querySelectorAll('.fy-transcript-content > :not(.fy-transcript-history)'),
-    ] as HTMLElement[];
+    const rows = [...document.querySelectorAll('.fy-transcript-content [data-transcript-kind]')] as HTMLElement[];
     const row = rows.find(candidate => candidate.getBoundingClientRect().bottom > top + 40) as HTMLElement;
     (window as unknown as { __row: HTMLElement }).__row = row;
     return row.getBoundingClientRect().top;
@@ -139,7 +137,7 @@ const markedRowTop = async (tab: Page): Promise<number> =>
 
 const VIEWPORTS = [
   { name: 'phone', viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 },
-  { name: 'desktop', viewport: { width: 1_440, height: 900 }, deviceScaleFactor: 1 },
+  { name: 'desktop', viewport: { width: 1_280, height: 900 }, deviceScaleFactor: 1 },
 ] as const;
 
 describe('a pending older page has a visible loading indicator', () => {
@@ -255,11 +253,16 @@ describe('scrolling a long chat back to its first message', () => {
           await tab.waitForFunction(() => document.body.innerText.includes('Beginning of the conversation'));
           await shoot(tab, `${name}-${scheme}-start`);
 
-          // Every question of the conversation is on screen exactly once, first to last.
+          // Every question was retained exactly once. Far settled pieces now have measured placeholders;
+          // the first question is actually drawn at the top, and drawn questions never duplicate.
           const questions = await tab.evaluate(() =>
             [...document.body.innerText.matchAll(/Question (\d+):/g)].map(match => Number(match[1])),
           );
-          expect(questions).toEqual(Array.from({ length: 150 }, (_, index) => index * 10));
+          expect(await tab.evaluate(() => window.__historyQuestions())).toEqual(
+            Array.from({ length: 150 }, (_, index) => index * 10),
+          );
+          expect(questions).toContain(0);
+          expect(new Set(questions).size).toBe(questions.length);
         } finally {
           await context.close();
         }
@@ -387,6 +390,7 @@ declare global {
     __holdOlder: () => void;
     __releaseOlder: () => void;
     __historyStatus: TranscriptHistoryStatus;
+    __historyQuestions: () => readonly number[];
     __failOlder: () => void;
     __olderPresses: (false | null)[];
   }

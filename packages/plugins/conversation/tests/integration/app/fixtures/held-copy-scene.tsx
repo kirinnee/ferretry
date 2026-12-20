@@ -10,7 +10,8 @@
 
 import { useMemo } from 'react';
 import { createRoot } from 'react-dom/client';
-import { transcriptEntriesFromLog } from '../../../../app/chat/chat-refresh.ts';
+import { conversationEntries } from '../../../../app/chat/conversation-rows.ts';
+import { timedRow } from '../../../support/chat-log-rows.ts';
 import { Transcript } from '../../../../app/chat/transcript.tsx';
 import { daemonConnection } from '../../../../app/composer/seam.ts';
 import { placeLedgerRows } from '../../../../app/chat/ledger-placement.ts';
@@ -25,14 +26,12 @@ const daemon = daemonConnection('daemon-held-copy');
 /** 2026-11-12T09:00:00Z. */
 const NOW = Date.UTC(2026, 10, 12, 9, 0, 0);
 const MINUTE = 60_000;
-const clock = (at: number): string => new Date(at).toISOString().slice(11, 19);
-const logLine = (at: number, role: string, text: string): string => `[${clock(at)}] ${role}/message: ${text}`;
 const iso = (at: number): string => new Date(at).toISOString();
 
 const LOG = [
-  logLine(NOW - 30 * MINUTE, 'user', 'Why is the build red?'),
-  logLine(NOW - 29 * MINUTE, 'assistant', 'Two tests time out on CI. The retry flag should stabilise them.'),
-].join('\n');
+  timedRow(1, 'user', 'Why is the build red?', NOW - 30 * MINUTE),
+  timedRow(2, 'assistant-text', 'Two tests time out on CI. The retry flag should stabilise them.', NOW - 29 * MINUTE),
+];
 
 const base = {
   attachmentIds: [] as string[],
@@ -65,7 +64,7 @@ const answered = async (): Promise<boolean> => true;
 function Scene() {
   const entries = useMemo(
     () =>
-      placeLedgerRows(transcriptEntriesFromLog(LOG, NOW), [...RECORDS], NOW, {
+      placeLedgerRows(conversationEntries(LOG), [...RECORDS], NOW, {
         dismissed: new Set<string>(),
         expanded: new Set<string>(),
       }),

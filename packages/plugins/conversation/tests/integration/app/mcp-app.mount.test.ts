@@ -13,7 +13,9 @@ import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from '
 import { AppRefSchema } from '@ferretry/plugin-acp/contract';
 import type { Browser, Frame, Page } from 'playwright-core';
 import { sharedChromium } from '@ferretry/app/testing/browser';
-import { formatAppMarker, formatCallMarker } from '../../../contract/index.ts';
+import { formatAppMarker } from '../../../contract/index.ts';
+import { logRow } from '../../support/chat-log-rows.ts';
+import type { ChatLogRow } from '../../../app/chat/conversation-rows.ts';
 import { fyRenderIntegrationFixture } from './support/fy-render-integration-fixture.ts';
 import { mcpAppSceneBytes } from './support/mcp-app-scene-fixture.ts';
 
@@ -62,14 +64,18 @@ const REF = AppRefSchema.parse({
   sha256: createHash('sha256').update(PAGE, 'utf8').digest('hex'),
   tool: 'show_chart',
 });
-const CALL = `[10:00:00] tool/tool-call: chart__show_chart({"quarter":"Q3"})\n    ${formatCallMarker('c1')}`;
-// What a real turn writes (`ferretry-harness/tests/unit/call-result-chain.test.ts`): a permission ask between the call and its
-// results, the `in_progress` update, then the real output, each result naming its call by id.
-const ASK = '[10:00:00] system/message: Asked to allow: chart: show_chart';
-const STARTED = `[10:00:01] tool/tool-result: in_progress\n    ${formatCallMarker('c1')}`;
-const RESULT = `[10:00:01] tool/tool-result: The chart has three bars.\n    ${formatCallMarker('c1')}`;
-const APP = `[10:00:01] tool/tool-result: App from chart: show_chart\n    ${formatAppMarker(REF, 'c1')}`;
-const LOG = [CALL, ASK, STARTED, RESULT, APP].join('\n');
+const CALL = logRow(1, 'tool-call', JSON.stringify({ quarter: 'Q3' }), {
+  tool: { id: 'c1', name: 'chart__show_chart' },
+});
+// Permission and progress records can stand between a call and its final app-bearing result.
+const ASK = logRow(2, 'note', 'Asked to allow: chart: show_chart', { by: 'harness' });
+const STARTED = logRow(3, 'tool-result', 'in_progress', { tool: { id: 'c1', name: 'chart__show_chart' } });
+const RESULT = logRow(4, 'tool-result', 'The chart has three bars.', { tool: { id: 'c1', name: 'chart__show_chart' } });
+const APP = logRow(5, 'tool-result', 'App from chart: show_chart', {
+  tool: { id: 'c1', name: 'chart__show_chart' },
+  app: REF,
+});
+const LOG = [CALL, ASK, STARTED, RESULT, APP];
 
 const newPage = async (): Promise<Page> => {
   const page = await browser.newPage();
@@ -81,7 +87,10 @@ const newPage = async (): Promise<Page> => {
   return page;
 };
 
-const show = async (page: Page, config: { log?: string; config?: string; state?: string }): Promise<void> => {
+const show = async (
+  page: Page,
+  config: { log?: readonly ChatLogRow[]; config?: string; state?: string },
+): Promise<void> => {
   await page.evaluate(value => window.__mount.show(value as never), { config: '', html: PAGE, log: LOG, ...config });
 };
 
@@ -209,8 +218,11 @@ describe('MCP App mounted in the chat', () => {
         log: [
           CALL,
           RESULT,
-          `[10:00:01] tool/tool-result: App from chart: show_chart\n    ${formatAppMarker(REF, 'c9')}`,
-        ].join('\n'),
+          logRow(6, 'tool-result', 'App from chart: show_chart', {
+            tool: { id: 'c9', name: 'chart__show_chart' },
+            app: REF,
+          }),
+        ],
       });
       const frame = await ready(page);
       await Bun.sleep(300);
@@ -233,9 +245,9 @@ describe('MCP App mounted in the chat', () => {
         config: 'mcpApps: true\n',
         log: [
           CALL,
-          `[10:00:01] tool/tool-result: before\n    ${marker}\n    after`,
-          `[10:00:02] assistant/message: ${marker}`,
-        ].join('\n'),
+          logRow(6, 'tool-result', `before\n${marker}\nafter`, { tool: { id: 'c1', name: 'chart__show_chart' } }),
+          logRow(7, 'assistant-text', marker),
+        ],
       });
       await Bun.sleep(600);
       expect(await page.locator('iframe').count()).toBe(0);
