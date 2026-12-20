@@ -7,6 +7,7 @@ import type { PublicDoorPermission, RootName, RouteKey } from '../contract/ports
 import type { MemberRouteDescriptor, RouteDescriptor, ScopedRoute } from '../contract/route.ts';
 import type { SocketDescriptor } from '../contract/socket.ts';
 import type { InstructionWhen, Word } from '../contract/snapshot.ts';
+import type { PluginKind } from './kinds.ts';
 import type { SettingsGroupId } from './settings-groups.ts';
 import type { ReadOnlySpawnEntry } from './read-only-spawn.ts';
 import type { TailHalfDecl } from './tail.ts';
@@ -15,35 +16,7 @@ import type { ContextMenuDecl, LayoutDataDecl, OverlayDecl, PostProcessingDecl }
 export type { ReadOnlySpawnEntry } from './read-only-spawn.ts';
 import type { WritePinPermission } from '../contract/root-write.ts';
 
-/** What a plugin can add (§4). Each kind brings its contract and conformance suite. */
-export type PluginKind =
-  | 'command'
-  | 'instruction'
-  | 'harness'
-  | 'login'
-  | 'runtime'
-  | 'runner'
-  | 'tool'
-  | 'carrier'
-  | 'item'
-  | 'view'
-  | 'layout'
-  | 'theme'
-  | 'onboarding'
-  | 'session-mode'
-  | 'credential-provider';
-
-/** The kinds a data plugin may carry (§3.1). */
-export const DATA_KINDS = [
-  'instruction',
-  'runtime',
-  'login',
-  'item',
-  'layout',
-  'theme',
-  'command',
-  'onboarding',
-] as const;
+export { DATA_KINDS, type PluginKind } from './kinds.ts';
 
 // actions ──────────────────────────────────────────────────────────────────────────────────────────────────────────
 

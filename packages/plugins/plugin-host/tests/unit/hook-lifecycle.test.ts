@@ -22,6 +22,46 @@ const settle = async () => {
 };
 
 describe('approved hook lifecycle follows the process supervisor', () => {
+  test('replacement jobs wait until the previous child has finished draining', async () => {
+    const clock = new TestClock();
+    const live = new LiveDaemonHooks(clock, quietLog);
+    const launcher = new FakeLauncher();
+    launcher.plan.push(channel => {
+      channel.autoStop = false;
+    });
+    const subject = new Supervisor({
+      clock,
+      hooks: live,
+      launcher,
+      log: quietLog,
+      changed: () => {},
+      parked: () => {},
+    });
+    await subject.activate(spec('a'));
+    clock.tick(1000);
+    await settle();
+    const previous = launcher.started[0]!.channel;
+    expect(previous.sent.filter(message => message.t === 'req')).toHaveLength(1);
+
+    const switching = subject.activate(spec('b'));
+    await settle();
+    expect(subject.status('standup').running?.hash).toBe('b');
+    const next = launcher.started[1]!.channel;
+    clock.tick(1000);
+    await settle();
+    expect(next.sent.filter(message => message.t === 'req')).toHaveLength(0);
+
+    previous.answerNext(200, 'null');
+    previous.end('stopped');
+    await switching;
+    await settle();
+    clock.tick(1000);
+    await settle();
+    expect(next.sent.filter(message => message.t === 'req')).toHaveLength(1);
+    next.answerNext(200, 'null');
+    await subject.stopAll();
+  });
+
   test('rechecks approval on each call and refuses a replaced version after the check completes', async () => {
     const clock = new TestClock();
     const live = new LiveDaemonHooks(clock, quietLog);

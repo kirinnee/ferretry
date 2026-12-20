@@ -26,7 +26,7 @@ export class LiveDaemonHooks {
     private readonly log: Pick<Log, 'warn'>,
   ) {}
 
-  replace(id: string, hooks: AddedDaemonHooks, invoke: Invoke): void {
+  replace(id: string, hooks: AddedDaemonHooks, invoke: Invoke, jobsAfter?: Promise<unknown>): void {
     const otherNames = new Set(
       [...this.#live].filter(([owner]) => owner !== id).flatMap(([, live]) => live.hooks.tools.map(tool => tool.name)),
     );
@@ -35,23 +35,28 @@ export class LiveDaemonHooks {
     this.remove(id);
     const live: Live = { hooks, invoke, timers: [] };
     this.#live.set(id, live);
-    for (const job of hooks.jobs) {
-      const schedule = (): void => {
-        if (this.#live.get(id) !== live) return;
-        const cancel = this.clock.after(milliseconds(job.everyMs), () => {
-          const index = live.timers.indexOf(cancel);
-          live.timers.splice(index, 1);
+    const startJobs = (): void => {
+      for (const job of hooks.jobs) {
+        const schedule = (): void => {
           if (this.#live.get(id) !== live) return;
-          void this.#invoke(live, { kind: 'job', name: job.id })
-            .catch(() => {
-              this.log.warn('added plugin job failed', { plugin: id, job: job.id });
-            })
-            .finally(schedule);
-        });
-        live.timers.push(cancel);
-      };
-      schedule();
-    }
+          const cancel = this.clock.after(milliseconds(job.everyMs), () => {
+            const index = live.timers.indexOf(cancel);
+            live.timers.splice(index, 1);
+            if (this.#live.get(id) !== live) return;
+            void this.#invoke(live, { kind: 'job', name: job.id })
+              .catch(() => {
+                this.log.warn('added plugin job failed', { plugin: id, job: job.id });
+              })
+              .finally(schedule);
+          });
+          live.timers.push(cancel);
+        };
+        schedule();
+      }
+    };
+    // Commands/tools switch now; replacement jobs wait for the old child's in-flight work to end.
+    if (jobsAfter === undefined) startJobs();
+    else void jobsAfter.then(startJobs, startJobs);
   }
 
   remove(id: string): void {

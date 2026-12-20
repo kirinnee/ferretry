@@ -142,12 +142,17 @@ export class Supervisor {
       await candidate.ready();
       if (!candidate.running) throw new Error('the plugin ended as it became ready');
       const ready = candidate;
-      this.#deps.hooks?.replace(spec.id, spec.hooks ?? { commands: [], tools: [], jobs: [] }, async request => {
-        const approved = await spec.approved?.();
-        if (approved !== true || slot.current?.version !== ready)
-          throw new Error('the plugin is no longer the approved running version');
-        return await ready.request(request);
-      });
+      this.#deps.hooks?.replace(
+        spec.id,
+        spec.hooks ?? { commands: [], tools: [], jobs: [] },
+        async request => {
+          const approved = await spec.approved?.();
+          if (approved !== true || slot.current?.version !== ready)
+            throw new Error('the plugin is no longer the approved running version');
+          return await ready.request(request);
+        },
+        slot.current?.version.ended,
+      );
     } catch (error) {
       candidate?.kill();
       const message = error instanceof Error ? error.message : String(error);
