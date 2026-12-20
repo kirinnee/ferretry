@@ -98,7 +98,7 @@ export function observedSiteRules(signIns: readonly SignInSummary[]): {
 }
 
 /** What the site's own field says (its `maxlength` and `passwordrules`), as the owner can type or paste it from the page. */
-export const SITE_RULES_MAX = 500;
+const SITE_RULES_MAX = 500;
 const siteMaxlength = (text: string | undefined): number | undefined => {
   const trimmed = text?.trim() ?? '';
   return /^\d{1,4}$/u.test(trimmed) ? Math.min(1024, Math.max(4, Number(trimmed))) : undefined;
