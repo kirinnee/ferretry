@@ -26,6 +26,7 @@ export interface StartupDialogAction {
     | 'resume-menu'
     | 'auto-default-nudge'
     | 'dev-channels'
+    | 'model-switch'
     | 'codex-update';
   readonly keys: readonly string[];
 }
@@ -164,6 +165,74 @@ export function devChannelsAction(pane: string): StartupDialogAction | undefined
   if (!after.every(line => DEV_CHANNELS_FOOTER.test(line))) return undefined;
   return { kind: 'dev-channels', keys: ['Enter'] };
 }
+
+/** The exact title of Claude Code's confirm after a model change, matched as a whole trimmed line. */
+const MODEL_SWITCH_TITLE = 'Switch model?';
+const MODEL_SWITCH_LEAD = 'Your next response will be slower and use more tokens';
+const MODEL_SWITCH_YES = /^Yes, switch to (\S.*)$/u;
+const MODEL_SWITCH_NO = 'No, go back';
+/** What the harness's own hint line says, in either case. */
+const MODEL_SWITCH_FOOTER = DEV_CHANNELS_FOOTER;
+
+/** A model as one comparable word: no `claude-` prefix, no `[1m]` selector, no case, no dots, dashes or spaces. */
+function modelWord(model: string): string {
+  return model
+    .trim()
+    .toLowerCase()
+    .replace(/\[[a-z0-9]{1,8}\]$/u, '')
+    .replace(/^claude-/u, '')
+    .replace(/[^a-z0-9]/gu, '');
+}
+
+/**
+ * What tmux itself must still find on screen in the write that answers this confirm: the title and the first row, selected.
+ * The model's own spelling is proved by `modelSwitchAction` on the frame just read; the write re-proves the dialog and its
+ * selection, so a redraw that replaced it between the frame and the key is answered with nothing.
+ */
+// tmux's own format cannot carry a comma or a question mark in the text it searches (write-guard.ts), so the title is
+// searched without its "?" and the row as far as its first word.
+export const MODEL_SWITCH_ON_SCREEN: readonly string[] = ['Switch model', '❯ 1. Yes'];
+
+/**
+ * Claude Code's "Switch model?" confirm (`1. Yes, switch to <model>` over `2. No, go back`), which it draws after a
+ * `/model` on a conversation whose prompt cache would be lost. Answered Yes, with Enter on the highlighted row, ONLY for the
+ * model `requested` — the one a Ferretry-sent `/model` asked for — and ONLY when this dialog IS the bottom of the screen:
+ * from the title on, every line is the lead sentence and its body, the two rows (selection on row 1 alone), the hint and box
+ * edges. A different model on screen, a moved selection, a different second row or anything after the hint answers nothing.
+ * The caller decides there WAS a Ferretry-sent switch; this function never answers a screen nobody asked for.
+ */
+export function modelSwitchAction(pane: string, requested: string): StartupDialogAction | undefined {
+  const wanted = modelWord(requested);
+  if (wanted === '') return undefined;
+  const lines = pane
+    .trimEnd()
+    .split('\n')
+    .map(line => line.replace(BOX_SIDES, ''));
+  const title = lines.findLastIndex(line => line === MODEL_SWITCH_TITLE);
+  if (title === -1) return undefined;
+  const rest = lines.slice(title + 1).filter(line => line !== '' && !BOX_EDGE.test(line));
+  const firstRow = rest.findIndex(line => NUMBERED_ROW.test(line));
+  if (firstRow === -1 || !(rest[0] ?? '').startsWith(MODEL_SWITCH_LEAD)) return undefined;
+  const [yes, no] = rest.slice(firstRow, firstRow + 2).map(line => NUMBERED_ROW.exec(line));
+  if (yes === null || yes === undefined || no === null || no === undefined) return undefined;
+  const named = MODEL_SWITCH_YES.exec((yes[3] ?? '').trim());
+  const rowsRight =
+    yes[1] !== undefined &&
+    yes[2] === '1' &&
+    no[1] === undefined &&
+    no[2] === '2' &&
+    (no[3] ?? '').trim() === MODEL_SWITCH_NO;
+  if (named === null || !rowsRight || modelWord(named[1] ?? '') !== wanted) return undefined;
+  if (!rest.slice(firstRow + 2).every(line => MODEL_SWITCH_FOOTER.test(line))) return undefined;
+  return { kind: 'model-switch', keys: ['Enter'] };
+}
+
+/** Whether the "Switch model?" confirm is on screen at all, for whatever model: a watch for ITS model ends on another's. */
+export const modelSwitchShown = (pane: string): boolean =>
+  pane
+    .trimEnd()
+    .split('\n')
+    .some(line => line.replace(BOX_SIDES, '') === MODEL_SWITCH_TITLE);
 
 /** `❯ No, keep bypass permissions` — the auto-default nudge draws its rows with no numbers. */
 const AUTO_NUDGE_ROW = /^\s*[│|]?\s*([>›❯»])?\s*(yes, set auto mode as my default permission mode|no, keep \S.*)$/iu;

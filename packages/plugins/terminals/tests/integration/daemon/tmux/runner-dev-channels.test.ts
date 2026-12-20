@@ -80,3 +80,28 @@ describe('answering the development-channels confirm when the pane cannot be ans
     expect(enters(world)).toBe(0);
   });
 });
+
+describe('answering the "Switch model?" confirm, through the same guarded binding', () => {
+  it('presses one Enter for the requested model, and the write asks tmux to find the dialog and its first row', async () => {
+    const world = subject();
+    world.server.modalReplacesComposer = true;
+    world.server.modal = await dialog('claude-2.1.353-model-switch.txt');
+
+    expect(await world.runner.answerModelSwitch(world.handle, 'claude-sonnet-5-5')).toBe('answered');
+
+    expect(enters(world)).toBe(1);
+    expect(world.guards).toHaveLength(1);
+    expect(world.guards[0]?.[4]).toContain('#{C:Switch model}');
+    expect(world.guards[0]?.[4]).toContain('#{C:❯ 1. Yes}');
+  });
+
+  it('presses nothing for another model', async () => {
+    const world = subject();
+    world.server.modalReplacesComposer = true;
+    world.server.modal = await dialog('claude-2.1.353-model-switch.txt');
+
+    expect(await world.runner.answerModelSwitch(world.handle, 'claude-opus-5-5')).toBe('absent');
+
+    expect(enters(world)).toBe(0);
+  });
+});

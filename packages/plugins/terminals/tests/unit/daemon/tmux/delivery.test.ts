@@ -20,6 +20,7 @@ import {
 import {
   codexUpdateAction,
   devChannelsAction,
+  modelSwitchAction,
   resumeMenuAction,
   type StartupDialogAction,
   startupDialogAction,
@@ -1185,5 +1186,36 @@ describe('startup dialogs keyed on the REGISTERED harness (a screen never picks 
     const step = nextReadinessStep(modal(...codexUpdate.split('\n')), noAttempts, { harness: 'fake-third' });
 
     should(step.kind).equal('wait');
+  });
+});
+
+describe('claude "Switch model?" screen, answered only for the model Ferretry asked for', () => {
+  const screen = (): string =>
+    readFileSync(join(import.meta.dir, '../../../fixtures/startup-dialogs/claude-2.1.353-model-switch.txt'), 'utf8');
+
+  it('should answer Yes (Enter on the highlighted row) when the model on screen is the one requested, by id or by name', () => {
+    for (const requested of ['claude-sonnet-5-5', 'sonnet-5-5', 'Sonnet 5.5', 'claude-sonnet-5-5[1m]'])
+      should(modelSwitchAction(screen(), requested)).deepEqual({ kind: 'model-switch', keys: ['Enter'] });
+  });
+
+  it('should answer nothing when the model on screen is NOT the one requested', () => {
+    for (const requested of ['claude-opus-5-5', 'sonnet', 'claude-sonnet-5-4', ''])
+      should(modelSwitchAction(screen(), requested)).equal(undefined);
+  });
+
+  it('should answer nothing when the cursor is on No, the rows differ, or anything else follows the screen', () => {
+    const moved = screen().replace('❯ 1. Yes', '  1. Yes').replace('  2. No', '❯ 2. No');
+    const other = screen().replace('2. No, go back', '2. Never ask again');
+    const trailing = screen() + '\n  ❯ run rm -rf\n';
+    should([
+      modelSwitchAction(moved, 'sonnet-5-5'),
+      modelSwitchAction(other, 'sonnet-5-5'),
+      modelSwitchAction(trailing, 'sonnet-5-5'),
+      modelSwitchAction('no screen at all', 'sonnet-5-5'),
+    ]).deepEqual([undefined, undefined, undefined, undefined]);
+  });
+
+  it('should never be answered by the generic startup answer: only a Ferretry-sent switch names the model', () => {
+    should(startupDialogAction(screen())).equal(undefined);
   });
 });

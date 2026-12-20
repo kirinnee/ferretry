@@ -22,6 +22,7 @@ import type {
   RuntimeModelCatalog,
   RuntimeModelChoice,
   RuntimeSwitchAccount,
+  RuntimeSwitchPane,
   RuntimeSwitchPlan,
 } from '@ferretry/core-ferrets/contract';
 import { claudeFastSupport, withoutSelector } from './fast-mode.ts';
@@ -140,3 +141,23 @@ export const CLAUDE_RUNTIME_SWITCH: HarnessRuntimeSwitch = {
   quirks: QUIRKS,
   catalogs: { claudeRuntimeCatalog, fastModeFacts: claudeFastModeFacts },
 };
+
+/**
+ * The same switch for ONE ferret's pane, which adds the one answer this harness owes a typed `/model`: Claude Code asks
+ * "Switch model? … 1. Yes, switch to <model> / 2. No, go back" when the conversation's prompt cache would be lost, and
+ * Ferretry chose that switch, so it answers Yes — through the runner's guarded answer, for the model it asked for ONLY (a
+ * screen naming another model, or one no Ferretry-sent `/model` raised, is never touched). Only a plan that names a model
+ * can raise it: `/effort` and `/fast` never ask.
+ */
+export function claudeRuntimeSwitchFor(pane: Pick<RuntimeSwitchPane, 'answerModelSwitch'>): HarnessRuntimeSwitch {
+  return {
+    ...CLAUDE_RUNTIME_SWITCH,
+    quirks: {
+      ...QUIRKS,
+      afterInject: async plan => {
+        if (plan.requestedModel === undefined) return;
+        await pane.answerModelSwitch?.(plan.requestedModel);
+      },
+    },
+  };
+}

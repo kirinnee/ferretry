@@ -55,7 +55,7 @@ import type { ProcessTreeRead } from '../../lib/session/processes/ports.ts';
 import { isTmuxServerAbsent } from '../../lib/tmux/server-absent.ts';
 import { scriptLine } from '../../lib/tmux/script.ts';
 import { guardedWriteArguments, GUARD_REFUSED } from '../../lib/tmux/write-guard.ts';
-import { DEV_CHANNELS_ON_SCREEN } from '../../lib/tmux/startup.ts';
+import { DEV_CHANNELS_ON_SCREEN, MODEL_SWITCH_ON_SCREEN } from '../../lib/tmux/startup.ts';
 import { TERMINAL_TMUX_PREFIX } from '../../lib/terminal/runtime-policy.ts';
 import { paneBlockingDialog, readDialogFrame } from '../../lib/tmux/harness-dialog.ts';
 import { paneBlockingPermission } from '../../lib/tmux/permission-prompt.ts';
@@ -745,6 +745,25 @@ export class TmuxRunner implements Runner {
       return await new TmuxPaneDelivery(this.controller(pane.port, handle), pane.sleep).answerDevChannels(pane.session);
     } catch (error) {
       // The pane is the same but the screen is not the dialog any more: nothing was pressed, and nothing is answered.
+      if (pane.written().blocked === 'moved') return 'absent';
+      throw error;
+    }
+  }
+
+  /**
+   * `Runner.answerModelSwitch`: Claude Code's "Switch model?" confirm, answered Yes through the SAME guarded binding the
+   * development-channels answer uses (one key, acted on under `kernel.act(terminal %n, 'keys')`), and only for the model
+   * `requested` — the one a Ferretry-sent `/model` named. No second key-presser exists for it.
+   */
+  async answerModelSwitch(handle: RunnerHandle, requested: string, ferret?: FerretId): Promise<'answered' | 'absent'> {
+    // The key is written only if tmux still finds the dialog and its selected first row on screen IN the write.
+    const pane = await this.guardedPane(handle, ferret, MODEL_SWITCH_ON_SCREEN);
+    try {
+      return await new TmuxPaneDelivery(this.controller(pane.port, handle), pane.sleep).answerModelSwitch(
+        pane.session,
+        requested,
+      );
+    } catch (error) {
       if (pane.written().blocked === 'moved') return 'absent';
       throw error;
     }

@@ -18,6 +18,8 @@ import {
   classifySubmit,
   composerHoldsOtherText,
   devChannelsAction,
+  modelSwitchAction,
+  modelSwitchShown,
   composerInput,
   composerLanding,
   countlessPasteOf,
@@ -294,6 +296,39 @@ export class TmuxPaneDelivery {
         return 'answered';
       }
       if (frame.promptReady && !blockedByDialog(frame.visible)) return 'absent';
+      await this.sleep(delay);
+    }
+    return 'absent';
+  }
+
+  /**
+   * Claude Code's "Switch model?" confirm, answered Yes ONLY for `requested`, the model a Ferretry-sent `/model` just asked
+   * for (`Runner.answerModelSwitch`). The watch ends when that exact screen took its one Enter (`answered`), when the
+   * screen names ANOTHER model (left alone), or when the harness is idle at its prompt on two looks a settle apart (the
+   * confirm is drawn a moment after the command, so one idle look is not proof it will not come); it is bounded by the
+   * readiness attempts. Any other dialog is waited out with nothing pressed; a pane that dies first rejects.
+   */
+  // read-scoped: none — it reads the pane only to find that one dialog; no pane text leaves it or is kept
+  async answerModelSwitch(session: string, requested: string): Promise<'answered' | 'absent'> {
+    let idle = false;
+    for (const delay of retryDelays(this.settings.readinessAttempts)) {
+      const frame = await captureFrame(this.tmux, session);
+      if (!frame.alive || frame.dead)
+        throw new PaneNotReadyError(`the ferret pane exited before its prompt; tmux session ${session}`, 'exited');
+      const action = modelSwitchAction(frame.visible, requested);
+      if (action !== undefined) {
+        for (const key of action.keys) await this.tmux.sendKey(session, key);
+        await this.sleep(this.settings.dialogSettleMs);
+        return 'answered';
+      }
+      if (modelSwitchShown(frame.visible)) return 'absent';
+      if (frame.promptReady && !blockedByDialog(frame.visible)) {
+        if (idle) return 'absent';
+        idle = true;
+        await this.sleep(this.settings.dialogSettleMs);
+        continue;
+      }
+      idle = false;
       await this.sleep(delay);
     }
     return 'absent';
