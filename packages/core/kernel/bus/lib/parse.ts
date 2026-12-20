@@ -53,11 +53,13 @@ const result = z.union([
 ]);
 
 const version = z.strictObject({ epoch: count, seq: count });
-const principal = z.strictObject({
-  kind: z.enum(['owner', 'device', 'agent']),
-  deviceId: word(128).optional(),
-  ferretId: word(128).optional(),
-});
+// The same union as `HostPrincipal`: a kind names exactly its own id, so a `host` without a host id does not parse.
+const principal = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('owner') }),
+  z.strictObject({ kind: z.literal('device'), deviceId: word(128) }),
+  z.strictObject({ kind: z.literal('agent'), ferretId: word(128) }),
+  z.strictObject({ kind: z.literal('host'), hostId: word(64) }),
+]);
 const fence = z.strictObject({ target: word(256), generation: count });
 
 const request = {

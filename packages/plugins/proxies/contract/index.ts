@@ -3,3 +3,4 @@ export * from './config-loosens.ts';
 export * from './config.ts';
 export * from './port.ts';
 export * from './wire.ts';
+export * from './forwarder.ts';

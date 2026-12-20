@@ -1,0 +1,4 @@
+# Descriptor-parity changes for packages/plugins/devices. One record per line: table<TAB>key<TAB>change<TAB>reason, or for a moved route
+# table<TAB>old key<TAB>moved<TAB>new key<TAB>reason. A record lives only in the file of the package that owns it; the rules are in
+# scripts/validate/descriptor-parity.ts.
+socket	GET /v1/devices/:worker/:phone/stream	added	new in 5.0 (surfaces W8): the newest picture of an opened phone down, touch/keys/text up; device.use, person-only; pictures cannot be masked (declared gap)

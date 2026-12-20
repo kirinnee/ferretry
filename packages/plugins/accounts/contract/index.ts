@@ -1,7 +1,10 @@
 /** `@ferretry/plugin-accounts/contract` (§2.1): wire schemas, port + token, events, policy refs, words. */
+export * from './account-switch.ts';
 export * from './policy.ts';
 export * from './port.ts';
 export * from './sign-in-approval-keys.ts';
+export * from './sign-in-strength.ts';
+export * from './sign-in-tool.ts';
 export * from './slots.ts';
 export * from './wire.ts';
 export * from './words.ts';

@@ -1139,7 +1139,12 @@ export function readerDoorFindings(packageJsonText: string): readonly string[] {
 }
 
 function main(root: string): number {
-  const listed = spawnSync('git', ['ls-files', '-z', '--', 'packages'], { cwd: root, encoding: 'utf8' });
+  const listed = spawnSync('git', ['ls-files', '-z', '--', 'packages'], {
+    cwd: root,
+    encoding: 'utf8',
+    // The listing of `packages` passed spawnSync's default 1 MiB buffer (a merge of two big branches did it), and a killed read reads as "failed".
+    maxBuffer: 256 * 1024 * 1024,
+  });
   if (listed.status !== 0) {
     console.error('❌ git ls-files failed');
     return 2;

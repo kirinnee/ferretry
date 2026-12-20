@@ -32,9 +32,21 @@ export function WhereSurface({ open, title, onClose, children }: WhereSurfacePro
         open={open}
         panelClassName="gap-sm p-md"
       >
-        <h2 className="m-0 text-ui font-semibold text-fg" id={headingId}>
-          {title}
-        </h2>
+        <header className="flex min-w-0 items-center justify-between gap-sm">
+          <h2 className="m-0 min-w-0 flex-1 truncate text-ui font-semibold text-fg" id={headingId}>
+            {title}
+          </h2>
+          <button
+            aria-label={`Close ${title}`}
+            className="kt-btn h-11 w-11 shrink-0 p-0"
+            data-variant="ghost"
+            data-where-close=""
+            onClick={onClose}
+            type="button"
+          >
+            <X aria-hidden="true" size={16} />
+          </button>
+        </header>
         <div className="min-h-0 flex-1 overflow-y-auto" data-where-surface="sheet">
           {children}
         </div>
