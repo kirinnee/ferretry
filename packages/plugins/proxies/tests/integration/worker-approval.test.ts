@@ -17,6 +17,8 @@ async function world() {
     vault: { PROXY_U: 'fixture-user', PROXY_P: 'fixture-password' },
     fakes: {
       vault: new FakeVault(),
+    },
+    uses: {
       access: fakeAccess({
         devices: [
           PairedDeviceSchema.parse({
