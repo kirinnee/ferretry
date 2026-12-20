@@ -7,10 +7,14 @@ import { copilotScreen } from '../../../../plugins/copilot/daemon/lib/screen.ts'
 const SESSION = 'fy-copilot-1';
 const TASK = 'Read the ticket and open a draft pull request';
 
-/** The production controller and pane delivery over a modelled pane that draws Copilot's synthetic composer. */
+/**
+ * The production controller and pane delivery over a modelled pane that draws Copilot's synthetic composer. The model draws
+ * the PRE-1.0 layout (a v0.x banner, an unframed composer): 1.0's frame (rules around the composer and an idle footer) is
+ * read from the recorded tui-1.0.121-*.txt fixtures in the plugin's unit tests, and a 1.x banner without it is unreadable.
+ */
 function pane() {
   const server = new FakeTmuxServer();
-  server.transcript = 'GitHub Copilot v1.0.114';
+  server.transcript = 'GitHub Copilot v0.0.403';
   const controller = new TmuxController(server, undefined, copilotScreen);
   const delivery = new TmuxPaneDelivery(controller, async ms => server.advance(ms), {
     windowMs: 1,
@@ -64,6 +68,13 @@ test('a person’s draft already in the composer is never typed over or submitte
 test('a frame the reader cannot place types nothing', async () => {
   const { server, delivery } = pane();
   server.transcript = 'something else entirely';
+  await expect(delivery.deliver(SESSION, TASK)).rejects.toThrow('did not become ready');
+  expect(server.calls.some(call => call.includes('-l'))).toBe(false);
+});
+
+test('a 1.x banner without the 1.0 frame around the composer types nothing', async () => {
+  const { server, delivery } = pane();
+  server.transcript = 'GitHub Copilot v1.0.114';
   await expect(delivery.deliver(SESSION, TASK)).rejects.toThrow('did not become ready');
   expect(server.calls.some(call => call.includes('-l'))).toBe(false);
 });

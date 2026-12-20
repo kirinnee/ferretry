@@ -110,6 +110,7 @@ import type {
 } from './lib/protocol.ts';
 import { wardenFlags } from './lib/protocol.ts';
 import { isoFromMs } from './lib/time.ts';
+import { MachineReadingNotice } from './lib/machine-load-notice.ts';
 
 /** The reports folder inside the warden's own state; a report's path is `reports/<stamp>.md`. */
 const REPORTS_DIRECTORY = 'reports';
@@ -198,6 +199,7 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
   const entries = new NoticeEntries();
   const agenda = new AsksWardenAgenda(asks, entries);
   const machineNotices = agenda.machineNotices(new StateListedNotices(kernel.state));
+  const machineReadingNotice = new MachineReadingNotice(machineNotices);
   const nowIso = (): string => new Date(kernel.clock.nowMs()).toISOString();
   const files = new StateWardenReportFiles(kernel.state);
   const reader = new WardenReportReader(files, REPORTS_DIRECTORY);
@@ -363,7 +365,6 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
     // A ferret's third death in a row on one login: the mover PROPOSES another login (its lock, hold read and cap apply).
     moveLogin: reviveMoveLogin({
       harnessOf: harnessOfFerret(id => ferrets.get(id), recordedFamilyOfKey),
-      facts: async () => await facts.facts(),
       mover: () => autoMoveService,
     }),
     // The machine's "Auto-resume after restart" switch, Runtimes' to answer (no per-ferret switch exists). Runtimes off, or
@@ -590,7 +591,9 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
   });
 
   // What the sweep and the stuck ladder's model step (`stuck-asker.ts`) share: one guard, one redactor, one state.
+  const investigationsHeld = (): boolean => kernel.loop?.machineHold?.().shedOptional === true;
   const stuckPorts: StuckAskerPorts = {
+    investigationsHeld,
     guard: () => new JevTriageGuard(kernelSecretSender(kernel.secrets), stopwatch),
     redactor: maskedRedactor(kernel.redaction),
     state: new StateWardenStateStore(kernel.state, leadMemory),
@@ -663,6 +666,7 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
   });
   const service = new WardenSweepService(
     {
+      investigationsHeld,
       orphans: {
         // Every orphaned card nobody can be messaged about is a row of ONE item on the machine board, as v4 listed
         // them (a standing raise): the same item while the list changes, nothing written when it is the same,
@@ -859,6 +863,7 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
   const loop = new WardenSweepLoop(
     {
       run: async options => {
+        await machineReadingNotice.sync(kernel.loop?.machineHold?.()).catch(() => undefined);
         const view = await service.run(options);
         void drainLeadReports();
         announce(view);

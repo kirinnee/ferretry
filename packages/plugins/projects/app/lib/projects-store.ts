@@ -10,6 +10,7 @@
  * new client and so a new store. A store never outlives the credential it read under.
  */
 import type { ProjectInfo } from '../../contract/index.ts';
+import { reasonOf } from './client.ts';
 
 type ProjectsLoadStatus = 'idle' | 'loading' | 'ready' | 'error';
 
@@ -35,7 +36,7 @@ const IDLE_SLICE: ProjectsSlice = Object.freeze({ projects: null, status: 'idle'
 /** A shared empty identity, so an unhydrated store does not re-render readers. */
 export const NO_PROJECTS: readonly ProjectInfo[] = Object.freeze([]);
 
-const failureMessage = (reason: unknown): string => (reason instanceof Error ? reason.message : String(reason));
+const failureMessage = reasonOf;
 
 export class ProjectsStore {
   readonly #reader: ProjectsReader;

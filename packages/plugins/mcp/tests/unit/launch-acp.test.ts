@@ -98,7 +98,6 @@ describe('the production wiring: the MCP daemon half asks the harness what it ta
         usage: { current: () => undefined },
         claudeCode: { current: () => undefined },
         conversation: { current: () => undefined },
-        kiro: { current: () => undefined },
         logins: { current: () => undefined },
         projects: { current: () => undefined },
         runtimes: { current: () => runtimes },

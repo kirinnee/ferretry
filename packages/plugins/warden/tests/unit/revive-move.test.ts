@@ -1,6 +1,13 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
 import { harnessOfFerret, reviveMoveLogin } from '../../daemon/revive-move.ts';
+import {
+  EMPTY_REVIVE_STATE,
+  type ReviveEvent,
+  type ReviveState,
+  type WardenSessionView,
+  WardenReviveService,
+} from '../../daemon/lib/index.ts';
 import { DEFAULT_WARDEN_CONFIG, type WardenConfig } from '../../daemon/lib/protocol.ts';
 import {
   type AutoMoveMemory,
@@ -32,14 +39,23 @@ const alone = facts({
 
 /** The REAL mover, with ports that keep what a restart would keep (the ledger) and lose what it would lose (nothing else). */
 function mover(
-  options: { readonly hold?: string; readonly ledger?: { current: unknown }; readonly asks?: { open: number } } = {},
+  options: {
+    readonly hold?: string;
+    readonly ledger?: { current: unknown };
+    readonly asks?: { open: number };
+    /** The logins the mover sees now (default: A and B). */
+    readonly facts?: typeof fleet;
+    /** The login the ferret is on now, as Ferrets records it. */
+    readonly on?: string;
+    readonly ambiguousApproval?: boolean;
+  } = {},
 ) {
   const ledger = options.ledger ?? { current: undefined };
   const asks = options.asks ?? { open: 0 };
   const proposals: unknown[] = [];
   const because: string[] = [];
   const service = new WardenAutoMoveService({
-    facts: async () => fleet,
+    facts: async () => options.facts ?? fleet,
     ownerHold: async () => options.hold,
     blockingJobs: async () => [],
     stopJobs: async () => ({ stopped: [], survivors: [] }),
@@ -51,7 +67,7 @@ function mover(
       return 'raised';
     },
     resume: async () => undefined,
-    agentOf: async () => 'claude-a-wrapper',
+    agentOf: async () => options.on ?? 'claude-a-wrapper',
     ledger: {
       read: async () => ledger.current,
       write: async memory => {
@@ -64,7 +80,7 @@ function mover(
     approvals: async () => ({
       open: asks.open,
       rejected: false,
-      ...(asks.open === 0
+      ...(asks.open === 0 || options.ambiguousApproval
         ? {}
         : {
             approval: {
@@ -79,10 +95,9 @@ function mover(
   return { service, proposals, because, ledger, asks };
 }
 
-const moveLogin = (m: Pick<ReturnType<typeof mover>, 'service'>, source = fleet) =>
+const moveLogin = (m: Pick<ReturnType<typeof mover>, 'service'>) =>
   reviveMoveLogin({
     harnessOf: async () => 'claude',
-    facts: async () => source,
     mover: () => m.service,
   });
 
@@ -108,10 +123,10 @@ describe('the revive asking for another login, through the real mover', () => {
 
   it('should be NONE only when no login of the machine can take it, and ask nothing', async () => {
     // Arrange
-    const m = mover();
+    const m = mover({ facts: alone });
 
     // Act
-    const attempt = await moveLogin(m, alone)('s1', 'claude-a-wrapper', config, NOW, 'x');
+    const attempt = await moveLogin(m)('s1', 'claude-a-wrapper', config, NOW, 'x');
 
     // Assert
     should(attempt.kind).equal('none');
@@ -149,10 +164,11 @@ describe('the revive asking for another login, through the real mover', () => {
 
   it('should be HELD when the approval could not be raised, or the logins could not be read', async () => {
     // Arrange
-    const unread = reviveMoveLogin({
-      harnessOf: async () => 'claude',
-      facts: async () => Promise.reject(new Error('the usage cache is gone')),
-      mover: () => mover().service,
+    const unread = moveLogin({
+      service: new WardenAutoMoveService({
+        ...(mover().service as unknown as { ports: ConstructorParameters<typeof WardenAutoMoveService>[0] }).ports,
+        facts: async () => Promise.reject(new Error('the usage cache is gone')),
+      }),
     });
     const refused = mover();
     const broken = new WardenAutoMoveService({
@@ -165,7 +181,8 @@ describe('the revive asking for another login, through the real mover', () => {
     const noAsk = await moveLogin({ service: broken })('s1', 'claude-a-wrapper', config, NOW, 'x');
 
     // Assert
-    should(noFacts).deepEqual({ kind: 'held', reason: 'the logins could not be read (the usage cache is gone)' });
+    should(noFacts.kind).equal('held');
+    should((noFacts as { reason: string }).reason).containEql('the usage cache is gone');
     should(noAsk.kind).equal('held');
     should((noAsk as { reason: string }).reason).containEql('the board is full');
   });
@@ -174,12 +191,10 @@ describe('the revive asking for another login, through the real mover', () => {
     // Arrange
     const noHarness = reviveMoveLogin({
       harnessOf: async () => undefined,
-      facts: async () => fleet,
       mover: () => mover().service,
     });
     const noMover = reviveMoveLogin({
       harnessOf: async () => 'claude',
-      facts: async () => fleet,
       mover: () => undefined,
     });
 
@@ -192,7 +207,6 @@ describe('the revive asking for another login, through the real mover', () => {
     // Arrange
     const throwing = reviveMoveLogin({
       harnessOf: async () => 'claude',
-      facts: async () => fleet,
       mover: () => ({ failover: async () => Promise.reject('the mover is down') }),
     });
 
@@ -201,6 +215,113 @@ describe('the revive asking for another login, through the real mover', () => {
       kind: 'held',
       reason: 'the mover is down',
     });
+  });
+});
+
+describe('the revive end to end: a login that cannot be moved to never means a resume while an approval may be open', () => {
+  const diedAt = new Date(NOW - 60_000).toISOString();
+  const gone: ReviveEvent = { type: 'session.exited', time: diedAt, data: { status: 'failed', pane: 'gone' } };
+  const streak = {
+    login: 'claude-a-wrapper',
+    times: [new Date(NOW - 360_000).toISOString(), new Date(NOW - 120_000).toISOString()],
+  };
+  const third: ReviveState = {
+    ...EMPTY_REVIVE_STATE,
+    sessions: {
+      s1: { revivedAt: streak.times[1] as string, attempts: 2, crashRevives: 0, streak, recent: streak.times },
+    },
+  };
+
+  /** Runs one revive sweep of the ferret's third death against `move`, and counts the resumes. */
+  async function sweep(move: ReturnType<typeof mover>) {
+    const resumed: string[] = [];
+    const service = new WardenReviveService({
+      events: { read: async () => [gone], emit: async () => undefined },
+      resume: async id => {
+        resumed.push(id);
+        return { ok: true };
+      },
+      tmuxReady: async () => true,
+      autoResume: async () => true,
+      sleep: async () => undefined,
+      notifyOwner: async () => undefined,
+      moveLogin: moveLogin(move),
+      journal: { record: () => undefined },
+    });
+    const view = {
+      config: { id: 's1', mode: 'auto', agent: 'claude-a-wrapper' },
+      state: { status: 'failed', finishedAt: diedAt },
+      hasLiveMonitor: false,
+    } as unknown as WardenSessionView;
+    const result = await service.run(
+      { fleet: [view], config: { ...config, revive: { ...config.revive } }, revive: third, nowMs: NOW },
+      async () => undefined,
+    );
+    return { resumed, result };
+  }
+
+  it('should resume nothing after a restart when the approval is open and B is no longer eligible', async () => {
+    // Arrange: A->B was proposed and raised; the daemon restarted before the revive saved; B is no longer a login that can take it.
+    const ledger: { current: unknown } = { current: undefined };
+    const asks = { open: 0 };
+    await moveLogin(mover({ ledger, asks }))('s1', 'claude-a-wrapper', config, NOW - 90_000, 'x');
+    const restarted = mover({ ledger, asks, facts: alone });
+
+    // Act
+    const { resumed, result } = await sweep(restarted);
+
+    // Assert
+    should(resumed).deepEqual([]);
+    should(result.revived.size).equal(0);
+    should(result.actions.map(action => action.outcome)).deepEqual(['held']);
+    should(restarted.proposals).have.length(0);
+  });
+
+  it('should resume nothing while the owner holds the ferret, though no login could take it', async () => {
+    // Act
+    const { resumed, result } = await sweep(mover({ facts: alone, hold: 'you are typing in it' }));
+
+    // Assert
+    should(resumed).deepEqual([]);
+    should(result.actions.map(action => action.outcome)).deepEqual(['held']);
+  });
+
+  it('should resume nothing when the ferret is no longer on the login it died on', async () => {
+    // Act
+    const { resumed } = await sweep(mover({ facts: alone, on: 'claude-b-wrapper' }));
+
+    // Assert
+    should(resumed).deepEqual([]);
+  });
+
+  it('should resume where it was only when every guard passed and no login can take it', async () => {
+    // Act
+    const { resumed, result } = await sweep(mover({ facts: alone }));
+
+    // Assert
+    should(resumed).deepEqual(['s1']);
+    should(result.revived.has('s1')).equal(true);
+  });
+
+  it('should resume nothing when Ferrets names A but the runtime catalog has no A', async () => {
+    // Arrange: the session identity still matches, but nothing establishes its source login.
+    const unknown = facts({ runtimes: [], credentials: [], tools: [tool('claude', true)] });
+
+    // Act
+    const { resumed, result } = await sweep(mover({ facts: unknown }));
+
+    // Assert
+    should(resumed).deepEqual([]);
+    should(result.actions.map(action => action.outcome)).deepEqual(['held']);
+  });
+
+  it('should resume nothing when no target exists and an approval has an ambiguous identity', async () => {
+    // Act
+    const { resumed, result } = await sweep(mover({ facts: alone, asks: { open: 1 }, ambiguousApproval: true }));
+
+    // Assert
+    should(resumed).deepEqual([]);
+    should(result.actions[0]?.detail).containEql('could not be checked');
   });
 });
 

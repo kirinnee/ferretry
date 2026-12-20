@@ -1,7 +1,7 @@
 /**
  * A ferret's repository harness files — `.claude/settings.json`, `.claude/settings.local.json` (in its folder and in the main
  * checkout of a linked worktree), the plain files of its folder its commands name, and the `.codex/rules/*.rules` — read
- * through the ferret's own `work` root (the main checkout, which is outside it, through the kernel's `imports` root scoped to
+ * and Kiro's executable `.kiro/` configuration, through the ferret's own `work` root (the main checkout, which is outside it, through the kernel's `imports` root scoped to
  * that folder, and only the two settings names), which resolves links before every read and refuses one that leaves the folder, a device
  * file and a name outside the fence. Read-only. FAIL CLOSED: a file that is there and cannot be read the way the harness reads it
  * (a link, not a regular file, too large, not JSON, a folder inside the rules folder) is {@link McpDocumentUnreadable}, never taken
@@ -65,20 +65,46 @@ export class RootRepoFilesReader implements RepoFilesReader {
   }
 
   async rules(ferret: string, folder: string): Promise<readonly { readonly name: string; readonly text: string }[]> {
-    const directory = `${folder.replace(/\/+$/u, '')}/${CODEX_RULES_DIRECTORY}`;
+    return await this.#files(ferret, folder, CODEX_RULES_DIRECTORY, [RULES_SUFFIX]);
+  }
+
+  async documents(
+    ferret: string,
+    folder: string,
+    directory: string,
+    suffixes: readonly string[] = ['.json', '.md'],
+  ): Promise<readonly { file: string; document: unknown }[]> {
+    const files = await this.#files(ferret, folder, directory, suffixes);
+    return await Promise.all(
+      files.map(async ({ name, text }) => ({
+        file: directory + '/' + name,
+        document: name.endsWith('.json') ? await this.json(ferret, folder, directory + '/' + name) : text,
+      })),
+    );
+  }
+
+  async #files(
+    ferret: string,
+    folder: string,
+    relative: string,
+    suffixes: readonly string[],
+  ): Promise<readonly { name: string; text: string }[]> {
+    const directory = folder.replace(/\/+$/u, '') + '/' + relative;
     try {
       const held = this.open(ferret, folder);
-      const at = this.#resolve(held, folder, CODEX_RULES_DIRECTORY, directory);
+      const at = this.#resolve(held, folder, relative, directory);
       const leaf = await held.root.lstat(at);
       if (leaf === undefined) return [];
       if (leaf.kind === 'symlink') throw new McpDocumentUnreadable(`${directory} is a link.`);
       if (leaf.kind !== 'directory') throw new McpDocumentUnreadable(`${directory} is not a folder.`);
-      const listed = (await held.root.entries(at, { strict: true })).filter(entry => entry.name.endsWith(RULES_SUFFIX));
+      const listed = (await held.root.entries(at, { strict: true })).filter(entry =>
+        suffixes.some(suffix => entry.name.endsWith(suffix)),
+      );
       if (listed.length > MAX_RULE_FILES) throw new McpDocumentUnreadable(`${directory} holds too many rule files.`);
       const files: { name: string; text: string }[] = [];
       for (const entry of [...listed].sort((a, b) => (a.name < b.name ? -1 : 1))) {
         const file = `${directory}/${entry.name}`;
-        const resolved = this.#resolve(held, folder, `${CODEX_RULES_DIRECTORY}/${entry.name}`, file);
+        const resolved = this.#resolve(held, folder, `${relative}/${entry.name}`, file);
         files.push({ name: entry.name, text: (await this.#text(held.root, resolved, file)) ?? '' });
       }
       return files;

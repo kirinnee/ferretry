@@ -119,12 +119,20 @@ class FakePairMode implements SessionMode {
   readonly principalKind = 'none' as const;
   readonly attempts: ModeRedemption[] = [];
   answer: 'paired' | 'refused' = 'paired';
+  /** The mode says a HOST key redeemed the code (its fields carry `host: true`). */
+  host = false;
 
   async redeem(attempt: ModeRedemption): Promise<ModeRedeemed | 'refused'> {
     this.attempts.push(attempt);
     if (!(await attempt.prove())) return 'refused';
     return this.answer === 'paired'
-      ? { outcome: 'paired', fields: { response: { deviceId: 'fy_device_id_new', daemonName: 'host-box' } } }
+      ? {
+          outcome: 'paired',
+          fields: {
+            response: { deviceId: 'fy_device_id_new', daemonName: 'host-box' },
+            ...(this.host ? { host: true } : {}),
+          },
+        }
       : 'refused';
   }
 }

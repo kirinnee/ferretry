@@ -350,7 +350,16 @@ release-helpers)
   mkdir -p "${helpers_tmp}/prebuilt" "${helpers_tmp}/dist" "${helpers_tmp}/stub"
   # The shim swaps every compiled executable, the worker included, over GoReleaser's stub.
   while IFS= read -r executable_name; do
-    printf '#!/bin/sh\necho %s\n' "${executable_name}" >"${helpers_tmp}/prebuilt/${executable_name}-linux-x64-baseline"
+    # A stand-in answers what the smoke asks of a real binary: --version, --help (the usage line) and `status`
+    # with no id (the usage refusal, exit 2).
+    cat >"${helpers_tmp}/prebuilt/${executable_name}-linux-x64-baseline" <<STUB
+#!/bin/sh
+case "\$1" in
+  --help) echo "Usage: ${executable_name} [options] [command]" ;;
+  status) echo "missing the ferret id: status <id>" >&2; exit 2 ;;
+  *) echo ${executable_name} ;;
+esac
+STUB
     PREBUILT_DIR="${helpers_tmp}/prebuilt" ./scripts/release/goreleaser-shim.sh "${helpers_tmp}/stub/${executable_name}" linux amd64 >/dev/null
     # sha256sum, not cmp: the hook's validator PATH has coreutils and no diffutils.
     [ "$(sha256sum <"${helpers_tmp}/prebuilt/${executable_name}-linux-x64-baseline")" = "$(sha256sum <"${helpers_tmp}/stub/${executable_name}" 2>/dev/null)" ] ||

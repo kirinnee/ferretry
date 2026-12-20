@@ -6,6 +6,7 @@ import {
   REVIVE_TMUX_WAIT_TRIES,
   type ReviveEvent,
   type ReviveState,
+  type LeadRequest,
   WARDEN_LABEL,
   type WardenFocusTask,
   type WardenMoveAttempt,
@@ -63,6 +64,7 @@ const gone = (time = ago(60)): ReviveEvent => ({
 });
 
 interface Harness {
+  readonly leads: LeadRequest[];
   readonly service: WardenReviveService;
   readonly resumed: { id: string; message: string }[];
   readonly moved: { id: string; from: string }[];
@@ -93,6 +95,7 @@ const harness = (
     cutCommand?: (id: string) => { command: string } | undefined;
   } = {},
 ): Harness => {
+  const leads: LeadRequest[] = [];
   const resumed: { id: string; message: string }[] = [];
   const moved: { id: string; from: string }[] = [];
   const emitted: { id: string; type: string; data: unknown }[] = [];
@@ -103,6 +106,10 @@ const harness = (
   let probes = 0;
   const reads = new Map<string, number>();
   const service = new WardenReviveService({
+    lead: async request => {
+      leads.push(request);
+      return 'pending';
+    },
     events: {
       read: async id => {
         const count = (reads.get(id) ?? 0) + 1;
@@ -149,6 +156,7 @@ const harness = (
         }),
   });
   return {
+    leads,
     service,
     resumed,
     moved,
@@ -599,6 +607,48 @@ describe('auto-revive of a session that died', () => {
         should(h.resumed).deepEqual([]);
         should(result.revived.size).equal(0);
       }
+    });
+
+    it('should not start it when the end at the same instant was altered: another cause is another death', async () => {
+      // Arrange: planned as a vanished terminal; read again, the same instant now says the agent crashed.
+      const crashedAtSameTime: ReviveEvent[] = [
+        { type: 'session.exited', time: gone().time, data: { status: 'failed', exitCode: 2 } },
+      ];
+      const h = harness({ a: [gone()] }, { afterPlan: () => crashedAtSameTime });
+
+      // Act
+      const result = await run(h, [view('a')]);
+
+      // Assert
+      should(h.resumed).deepEqual([]);
+      should(result.revived.size).equal(0);
+
+      // Act again: the replacement cause must be judged instead of silently sharing the stale plan's refusal.
+      const next = await run(h, [view('a')], result.revive);
+
+      // Assert
+      should(next.revived.has('a')).equal(true);
+      should(h.resumed).have.length(1);
+      should(h.resumed[0]?.message).containEql('agent crashed');
+    });
+
+    it('should tell the lead once when the replacement crash must stay stopped', async () => {
+      // Arrange: the replacement crash reaches the resume guard, which must leave it stopped.
+      const crash: ReviveEvent = { type: 'session.exited', time: gone().time, data: { status: 'failed', exitCode: 2 } };
+      const h = harness(
+        { a: [gone()] },
+        { afterPlan: () => [crash], resume: () => ({ ok: false, reason: 'spend cap' }) },
+      );
+
+      // Act: stale plan, replacement crash, then a further sweep.
+      const first = await run(h, [view('a')]);
+      const second = await run(h, [view('a')], first.revive);
+      await run(h, [view('a')], second.revive);
+
+      // Assert
+      should(h.resumed).have.length(1);
+      should(h.leads).have.length(1);
+      should(JSON.stringify(h.leads[0]?.cause)).containEql('spend cap');
     });
 
     it('should start it when the death is still the one that was planned', async () => {

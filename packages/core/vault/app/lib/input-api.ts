@@ -23,6 +23,7 @@ const LIST_ROUTE = 'GET /v1/ferrets/:ferretId/input-requests';
 const DELIVER_ROUTE = 'POST /v1/ferrets/:ferretId/input-requests/:requestId/deliver';
 const SHOT_ROUTE = 'GET /v1/ferrets/:ferretId/input-requests/:requestId/shot';
 const CANCEL_ROUTE = 'POST /v1/ferrets/:ferretId/input-requests/:requestId/cancel';
+const APPROVE_FORM_ROUTE = 'POST /v1/ferrets/:ferretId/input-requests/:requestId/approve-form';
 
 /** A listed request this build can read, or one it cannot (a newer daemon's), kept apart so the owner is told to update. */
 export type ListedRequest =
@@ -58,6 +59,16 @@ export async function deliverInput(
 ): Promise<InputDeliverResult> {
   return InputDeliverResultSchema.parse(
     await client.call(DELIVER_ROUTE, { params: { ferretId: request.sessionId, requestId: request.id }, body }),
+  );
+}
+
+/**
+ * Yes to a form's picture (W1-12c): the machine records the form as seen and runs the fill again. Sends no value; the
+ * answer is the request as the card reads it now (gone from the list when the fill went through).
+ */
+export async function approveForm(client: VaultClient, request: Ids): Promise<InputRequest> {
+  return InputRequestSchema.parse(
+    await client.call(APPROVE_FORM_ROUTE, { params: { ferretId: request.sessionId, requestId: request.id }, body: {} }),
   );
 }
 
