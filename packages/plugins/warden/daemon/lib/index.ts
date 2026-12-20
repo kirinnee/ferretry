@@ -55,6 +55,7 @@ export * from './revive-watch.ts';
 export * from './runtime.ts';
 export * from './scanned.ts';
 export * from './state.ts';
+export * from './second-look.ts';
 export * from './sus.ts';
 export * from './machine-notices.ts';
 export * from './input-stuck-list.ts';
