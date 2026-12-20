@@ -278,6 +278,7 @@ describe('MCP launch renewal through the daemon half', () => {
         projects: { current: () => undefined },
         // The launch's runtime carries both items, so the sign-in is renewed.
         runtimes: { current: () => runtimes },
+        hostMcp: { current: () => undefined },
       },
       hooks: {} as never,
       kernel: {

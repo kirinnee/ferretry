@@ -35,6 +35,7 @@ import { McpProjectApproval } from './lib/inventory/approve.ts';
 import { StateMcpCatalogStore } from './adapters/catalog-store.ts';
 import { gitRepoFacts } from './adapters/git-repo-facts.ts';
 import { repoFilesFeature } from './features/repo-files/index.ts';
+import { adoptRoutes, withAddedServers } from './features/adopt/index.ts';
 import { harnessFacts } from './features/harness-facts/index.ts';
 import { neutralMachine } from './features/neutral-launch/index.ts';
 import { ConfigTrustOrgs } from './adapters/trust-orgs.ts';
@@ -127,7 +128,7 @@ export default implementDaemon(manifest, {
   build(ctx) {
     const { kernel } = ctx;
     const { asks, ferrets, vault, sealed } = ctx.needs;
-    const { claudeCode, projects, runtimes } = ctx.uses;
+    const { claudeCode, projects, runtimes, hostMcp } = ctx.uses;
     const published = (): PublishedHomes | undefined => runtimes.current();
 
     // ── what a ferret's folder is: these folders are inventory read roots, never project registrations ────────────
@@ -366,7 +367,7 @@ export default implementDaemon(manifest, {
       return (await vault.has(names.access)) ? { secret: names.access, variable: names.variable } : undefined;
     };
     const check = new McpCheckService({
-      inventory,
+      inventory: withAddedServers(inventory, items),
       neutral: neutralMachine(kernel),
       screenItem: name => items().get(name),
       screenPlaces: root => catalog.screenPlaces(root),
@@ -590,6 +591,7 @@ export default implementDaemon(manifest, {
           switchRow: (ferret, request) => catalog.switch(ferret, request.id, request.scope, request.on),
         }),
         ...repoFilesRoutes(repoFiles.subsystem),
+        ...adoptRoutes({ kernel, vault, runtimes, hostMcp, reach, inventory, documents, folders, realFolder, catalog }),
         ...oauthRoutes({
           connections,
           start: (component, request) => oauth.start(component, request),

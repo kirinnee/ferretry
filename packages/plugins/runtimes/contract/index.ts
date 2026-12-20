@@ -40,6 +40,7 @@ export * from './component-source.ts';
 export * from './harness-kit.ts';
 export * from './harness-words.ts';
 export * from './homes.ts';
+export * from './host-mcp.ts';
 export * from './layers.ts';
 export * from './profile-stack.ts';
 export * from './slots.ts';
