@@ -913,7 +913,7 @@ describe('round 3: registers across a host restart', () => {
     two.events.get('tails.registers')?.({ ferretId: 'oak', registers: '{}' });
     expect(mirror.registers('oak')?.turn?.version).toEqual({ boot: 'b', n: 5 });
     two.events.get('tails.registers')?.({ ferretId: 'oak', registers: JSON.stringify(turn('idle', 2, 'c')) });
-    expect(mirror.registers('oak')).toEqual(turn('idle', 2, 'c'));
+    expect(mirror.registers('oak') as unknown).toEqual(turn('idle', 2, 'c'));
   });
 
   test('an older version of the same start never wins, and an update of another start than the resume named is ignored', async () => {
@@ -922,6 +922,6 @@ describe('round 3: registers across a host restart', () => {
     await mirror.link(host.peer);
     host.events.get('tails.registers')?.({ ferretId: 'oak', registers: JSON.stringify(turn('idle', 3, 'c')) });
     host.events.get('tails.registers')?.({ ferretId: 'oak', registers: JSON.stringify(turn('idle', 99, 'b')) });
-    expect(mirror.registers('oak')).toEqual(turn('working', 4, 'c'));
+    expect(mirror.registers('oak') as unknown).toEqual(turn('working', 4, 'c'));
   });
 });
