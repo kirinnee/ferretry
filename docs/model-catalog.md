@@ -284,6 +284,15 @@ provider lists nothing), so the picker's existing "New from <provider>, not revi
 feed list is never complete, so it never marks a curated model "not offered to this key"; a keyed list the login holds wins.
 A build without the Feed plugin behaves as it always did.
 
+**A login with no list of its own, in the built-in agent and OpenCode.** A login whose Test is not a model list (z.ai's is a quota
+read) records none, so its catalog answers instead, and only where the catalog describes what the login really reaches. The
+built-in agent lends a tied preset's catalog (today `zai-glm`) to a login only while the login's resolved address is that
+preset's own host (`api.z.ai`, over https); a login pointed at another endpoint offers its live list and the plan's default and nothing
+else. The catalog's own default stays the default when the plan names none. OpenCode, with no models.dev discovery, offers the
+hosted catalog's models as `<provider>/<id>` only to a login that gives OpenCode its own provider key (its `opencode:` half, or the
+one whole reference its preset maps); a login without one lists nothing, with or without discovery. Ids that normalise to the same
+`<provider>/<id>` are one choice.
+
 **A build with no key.** Until the script below has run and the key pull request is merged, the daemon says
 "model feed not set up on this build: no key compiled in", asks nobody, and keeps the curated lists. It never accepts an unsigned feed.
 

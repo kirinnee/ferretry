@@ -1090,19 +1090,34 @@ describe('the app-server link: a proxy that fails in ways a pipe can', () => {
     should(w.log.find(entry => entry.event === 'lost')?.why).equal('the proxy closed its output');
   });
 
-  it('should carry on when the proxy error stream cannot be released', async () => {
+  it('should carry on when reading the proxy error stream fails', async () => {
     // Arrange / Act
     const w = await faulty(child => ({
       ...child,
       stderr: new ReadableStream<Uint8Array>({
-        cancel: () => {
-          throw new Error('already closed');
-        },
+        start: controller => controller.error(new Error('the error pipe broke')),
       }),
     }));
 
     // Assert
     await until(() => w.link.state === 'ready', 'ready');
+  });
+
+  it('should release a retired error reader even when its cancellation rejects', async () => {
+    let cancellations = 0;
+    const stderr = new ReadableStream<Uint8Array>({
+      cancel: () => {
+        cancellations += 1;
+        throw new Error('the retired pipe could not be cancelled');
+      },
+    });
+    const w = await faulty(child => ({ ...child, stderr, exited: Promise.resolve(0) }));
+    await until(() => w.log.some(entry => entry.event === 'retry'), 'the proxy exit');
+    await w.link.stop();
+    should(stderr.locked).equal(true);
+    await w.clock.advance(250);
+    should(cancellations).equal(1);
+    should(stderr.locked).equal(false);
   });
 
   it('should carry on when signalling the proxy throws', async () => {
@@ -1149,6 +1164,101 @@ describe('the app-server link: defaults', () => {
 });
 
 describe('the app-server link: ordering at the start', () => {
+  it('should apply the reconnect gap before a new-socket item start on either side of the snapshot', async () => {
+    // Arrange: a new item begins before resume answers, and its first delta follows the reply in the same read.
+    const w = await world();
+    await ready(w);
+    const thread = w.server.threads.get(FERRET_THREAD)!;
+    thread.status = 'active';
+    thread.turns = [{ id: 'active-turn', status: 'inProgress' }];
+    w.server.beforeReplies.set('thread/resume', () =>
+      w.server.notify('item/started', {
+        threadId: FERRET_THREAD,
+        turnId: 'active-turn',
+        item: { type: 'agentMessage', id: 'new-item', text: '' },
+      }),
+    );
+    w.server.followUps.set('thread/resume', () =>
+      w.server.notify('item/agentMessage/delta', {
+        threadId: FERRET_THREAD,
+        turnId: 'active-turn',
+        itemId: 'new-item',
+        delta: 'fresh words',
+      }),
+    );
+
+    // Act
+    w.server.dropClients();
+    await until(() => w.link.state === 'down', 'the old socket to close');
+    await w.clock.advance(100);
+    await until(() => w.seen.some(event => event.type === 'agent-delta'), 'the new-socket delta');
+
+    // Assert: the snapshot stays between the start and delta, and the gap never erases that fresh item.
+    should(w.seen.map(event => event.type)).deepEqual([
+      'thread-snapshot',
+      'reconnected',
+      'item-started',
+      'thread-snapshot',
+      'agent-delta',
+    ]);
+    const actual = threadView(reduceAll(emptyView, w.seen), FERRET_THREAD);
+    should(actual?.drafts.map(draft => ({ id: draft.itemId, text: draft.text }))).deepEqual([
+      { id: 'new-item', text: 'fresh words' },
+    ]);
+    should(actual?.missedDeltas).equal(0);
+  });
+
+  it('should let the authoritative resume snapshot replace older status and turn notifications', async () => {
+    const w = await world({ start: false });
+    w.server.beforeReplies.set('thread/resume', () => {
+      w.server.notify('thread/status/changed', {
+        threadId: FERRET_THREAD,
+        status: { type: 'active', activeFlags: [] },
+      });
+      w.server.notify('turn/started', {
+        threadId: FERRET_THREAD,
+        turn: { id: 'old-turn', status: 'inProgress', items: [], error: null },
+      });
+    });
+    w.link.start();
+    await until(() => w.seen.some(event => event.type === 'thread-snapshot'), 'the authoritative snapshot');
+    should(w.seen.map(event => event.type)).deepEqual(['thread-status', 'turn-started', 'thread-snapshot']);
+    const thread = threadView(reduceAll(emptyView, w.seen), FERRET_THREAD);
+    should(thread?.status).equal('idle');
+    should(thread?.activeTurnId).equal(undefined);
+  });
+
+  it('should keep notifications newer than the snapshot after it, even in the same socket read', async () => {
+    const w = await world({ start: false });
+    w.server.beforeReplies.set('thread/resume', () =>
+      w.server.notify('thread/status/changed', {
+        threadId: FERRET_THREAD,
+        status: { type: 'active', activeFlags: [] },
+      }),
+    );
+    w.server.followUps.set('thread/resume', () => {
+      w.server.notify('turn/started', {
+        threadId: FERRET_THREAD,
+        turn: { id: 'new-turn', status: 'inProgress', items: [], error: null },
+      });
+      w.server.notify('thread/status/changed', {
+        threadId: FERRET_THREAD,
+        status: { type: 'active', activeFlags: [] },
+      });
+    });
+    w.link.start();
+    await until(() => w.seen.length === 4, 'both sides of the snapshot boundary');
+    should(w.seen.map(event => event.type)).deepEqual([
+      'thread-status',
+      'thread-snapshot',
+      'turn-started',
+      'thread-status',
+    ]);
+    const thread = threadView(reduceAll(emptyView, w.seen), FERRET_THREAD);
+    should(thread?.status).equal('active');
+    should(thread?.activeTurnId).equal('new-turn');
+  });
+
   it('should put the snapshot before an event that arrived in the same read as the resume reply', async () => {
     // Arrange: the server writes the resume reply and the first delta in ONE socket write.
     const w = await world({ start: false });

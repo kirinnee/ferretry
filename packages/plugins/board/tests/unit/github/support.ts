@@ -83,3 +83,7 @@ export const answer = (fields: {
       },
     },
   });
+
+/** The PR numbers one poll's `gh` arguments ask about (`p<n>: pullRequest(number: <n>)`): GitHub answers only those, never a PR nobody named. */
+export const askedNumbers = (args: readonly string[]): readonly number[] =>
+  [...args.join('\n').matchAll(/p\d+: pullRequest\(number: (\d+)\)/gu)].map(match => Number(match[1]));

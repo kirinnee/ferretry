@@ -398,6 +398,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     moved: needs.moved,
     archived,
     stack: { reconcile: async (id, index) => await stackKeeper?.reconcile(id, index) },
+    schedulerOwns: () => kernel.config.file(defs.config)?.work.dispatch === 'on',
   });
   board = service;
   // Work (E2): triage and stage moves, over the same ports and the board service's own task write.
@@ -591,7 +592,8 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
       archived,
       board: {
         snapshot: async scope => await service.snapshot(scope),
-        recordPullRequests: async (id, update, seen) => await service.recordPullRequests(id, update, seen),
+        recordPullRequests: async (...parameters) => await service.recordPullRequests(...parameters),
+        batch: async work => await service.githubBatch(work),
         act: async (id, request, caller) => await service.act(id, request, caller),
       },
       gh: new GhSpawnRunner(kernel.spawn, kernel.clock),
@@ -613,7 +615,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
       transcripts: messages,
       version: needs.version,
     },
-    clock: { now: clock.now, random },
+    clock: { now: clock.now, random, yieldToLoop: async () => await kernel.clock.sleep(milliseconds(0)) },
     diagnostics,
   });
 

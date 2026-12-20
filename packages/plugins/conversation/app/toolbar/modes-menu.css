@@ -159,18 +159,18 @@
   z-index: 36;
 }
 
-/* On a phone the button is the sliders icon alone (its word stays for screen readers): the ferret's name beside it gets the
-   room, so a 4-5 word title reads in two lines instead of "Give Me …". It stays a 44px square. */
+/* On a phone the button is the sliders icon alone (its word stays for screen readers), a GHOST icon button (no border, no
+   fill, no margin of its own): the ferret's name beside it gets the room. It is a square of the chat header's own height. */
 @media (max-width: 767.98px) {
   .fy-modes {
     padding-right: 0;
   }
   .fy-modes [data-modes-trigger] {
     justify-content: center;
-    width: 44px;
-    height: 44px;
-    min-height: 44px;
-    min-width: 44px;
+    width: var(--chat-head-h, var(--control-h-desktop));
+    height: var(--chat-head-h, var(--control-h-desktop));
+    min-height: 0;
+    min-width: 0;
     padding: 0;
     position: relative;
   }

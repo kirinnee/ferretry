@@ -101,6 +101,11 @@ const OUTSIDE_FERRETS: Readonly<Record<string, { readonly capability: string; re
  */
 const STARTERS: Readonly<Record<string, readonly string[]>> = {
   'packages/plugins/board/daemon/wiring.ts': ['POST /v1/board/cards/:cardId/start'],
+  // E6's dispatcher (the planning tick) starts and resumes helpers. No route reaches it: a tick acts on its plan only while
+  // work.dispatch is on in config/board.yaml, OFF by default, and turning it on is a loosening HELD for the owner's
+  // confirmation (docs/board.md#dispatch-the-board-acts-on-its-plan-work-wiring-e6). The door is that owner-held switch.
+  // Which task moves may lead to a start once it is on is E6h item 6 (must fix before dispatch defaults on).
+  'packages/plugins/board/daemon/adapters/scheduled-ferrets.ts': [],
   'packages/plugins/lessons/daemon/adapters/miner.ts': ['POST /v1/lessons/run', 'POST /v1/lessons/scan'],
   'packages/plugins/loops/daemon/lib/rounds/adapters.ts': ['POST /v1/rounds/:task/start'],
   'packages/plugins/loops/daemon/lib/rounds/runner.ts': ['POST /v1/rounds/:task/start'],
