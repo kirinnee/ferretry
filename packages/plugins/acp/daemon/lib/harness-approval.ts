@@ -1,9 +1,11 @@
-import type { CatalogApprovedPart, CatalogInstallTarget } from '@ferretry/plugin-catalogs/contract';
+import type { CatalogApprovedPart, CatalogPartProvider } from '@ferretry/plugin-catalogs/contract';
 import { canonicalJson } from '@ferretry/std';
 import type { AcpInstalledHarness } from '../../contract/harness-directory.ts';
 import { AcpHarnessEntrySchema } from '../../contract/harness-entry.ts';
 
-export const harnessScope = (target: CatalogInstallTarget): AcpInstalledHarness['scope'] =>
+type RegistryTarget = Parameters<CatalogPartProvider['prepare']>[0]['target'];
+
+export const harnessScope = (target: RegistryTarget): AcpInstalledHarness['scope'] =>
   target.scope === 'machine'
     ? { kind: 'machine' }
     : target.scope === 'project'

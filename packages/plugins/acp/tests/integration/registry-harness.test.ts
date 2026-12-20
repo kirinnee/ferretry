@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import type { KernelPorts, RootHandle } from '@ferretry/kernel/contract';
+import type { LaunchSpec } from '@ferretry/core-ferrets/contract';
+import { PluginIdSchema, type KernelPorts, type RootHandle } from '@ferretry/kernel/contract';
 import { definePlugin, implementDaemon } from '@ferretry/kernel/manifest';
 import { testHost, type TestHost } from '@ferretry/kernel/testing';
 import { emptyChildEnvironment, fenced, ferretId, sampleLaunchSpec } from '@ferretry/core-ferrets/contract/testing';
@@ -56,15 +57,15 @@ describe('registry ACP home and program adapters', () => {
     const k = await kernel();
     const homes = registryAcpHomes(k, 'new-agent');
     const home = await homes.homeFor(FERRET);
-    const spec = {
+    const spec: LaunchSpec = {
       ...sampleLaunchSpec('new-agent'),
       ferret: FERRET,
       home,
-      instructions: [{ id: 'base', text: 'base instructions' }],
+      instructions: [{ id: 'base', plugin: PluginIdSchema.parse('acp'), when: {}, text: 'base instructions' }],
       parts: [{ kind: 'instruction' as const, id: 'extra', text: 'extra instructions' }],
     };
-    const result = await homes.prepareHome(spec as Parameters<typeof homes.prepareHome>[0]);
-    expect(result.files).toEqual([`${home}/AGENTS.md`]);
+    const result = await homes.prepareHome(spec);
+    expect(result.files).toEqual([fenced(`${home}/AGENTS.md`)]);
     const root = k.roots.root('agent-homes', { ferret: FERRET, subfolder: `new-agent/${FERRET}` });
     const instruction = root.resolve('AGENTS.md');
     if (!instruction.ok) throw new Error('instruction not resolved');
@@ -195,7 +196,7 @@ describe('a registry command speaking real ACP over stdio', () => {
       {
         harness: 'acp:fake-acp',
         ferret: FERRET,
-        command: [...resolved.slice(0, 2), '--newer-stdio'] as [string, ...string[]],
+        command: [resolved[0], ...resolved.slice(1, 2), '--newer-stdio'],
       },
       () => true,
     );

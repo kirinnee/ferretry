@@ -3,12 +3,11 @@ import { z } from 'zod';
 import { AcpHarnessEntrySchema } from './harness-entry.ts';
 
 /** The launch scope granted by the registry target. The registry adapter narrows its target into this form. */
-export const AcpEntryScopeSchema = z.discriminatedUnion('kind', [
+const AcpEntryScopeSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('machine') }),
   z.strictObject({ kind: z.literal('project'), root: z.string().startsWith('/').min(1).max(4096) }),
   z.strictObject({ kind: z.literal('runtime'), runtime: z.string().min(1).max(128) }),
 ]);
-export type AcpEntryScope = z.infer<typeof AcpEntryScopeSchema>;
 
 /** Written only by an approved registry part's apply; removal and rollback revoke it. */
 export const AcpInstalledHarnessSchema = z.strictObject({
