@@ -1,4 +1,5 @@
-import { spawn } from 'node:child_process';
+import { type ChildProcessByStdio, spawn } from 'node:child_process';
+import type { Readable, Writable } from 'node:stream';
 import type { DriverChild } from './driver.ts';
 
 /** What the browser program is given of this machine's environment: what Chrome and its profile need, and nothing else. */
@@ -67,10 +68,11 @@ export function startBrowserProgram(
     ...BROWSER_ENVIRONMENT.flatMap(name => (env[name] === undefined ? [] : [[name, env[name]]])),
     ...(groupsKnown ? [['FYW_GROUPS_FD', String(GROUPS_FD)]] : []),
   ]);
+  // The fourth pipe carries the host's reports of the process groups it starts; without a group id to signal it stays unused.
   const child = spawn(program, args, {
     env: environment,
-    stdio: groupsKnown ? ['pipe', 'pipe', 'inherit', 'pipe'] : ['pipe', 'pipe', 'inherit'],
-  });
+    stdio: ['pipe', 'pipe', 'inherit', 'pipe'],
+  }) as ChildProcessByStdio<Writable, Readable, null>;
   child.stdout.setEncoding('utf8');
   child.stdin.on('error', () => undefined);
   const groups = new Set<number>();

@@ -15,6 +15,7 @@ import {
   fakeChildEnvironmentValues,
 } from '@ferretry/core-vault/contract/testing';
 import {
+  type ChildEnvironment,
   ChildEnvironmentPort,
   InputHoldsPort,
   OutputGuardPort,
@@ -107,7 +108,10 @@ async function world(decision: { valid: boolean }) {
                 outputGuard: new FakeOutputGuard(),
                 inputHolds: new FakeInputHolds(),
                 redaction: new FakeRedaction(new Map()),
-                childEnvironments: { open: env => fakeChildEnvironmentValues(env), searchPathOf: () => undefined },
+                childEnvironments: {
+                  open: (env: ChildEnvironment) => fakeChildEnvironmentValues(env),
+                  searchPathOf: () => undefined,
+                },
               },
             }) as never,
         },
