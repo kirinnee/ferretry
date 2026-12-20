@@ -11,10 +11,19 @@ import { CALLER, FakeEmbedder, OTHER, chat, rig, spoken, turn } from '../../supp
 const STOPS = '[interrupted: the person stopped you and said nothing else.';
 const LONG = 'x'.repeat(900);
 
+/** An embedder whose answers (each in the voice heard when the embed began) wait for `gate`: a window that resolves late. */
+class HeldEmbedder extends FakeEmbedder {
+  gate: Promise<void> | undefined;
+  override async embed(samples: Float32Array): Promise<Float32Array> {
+    const heard = await super.embed(samples);
+    await this.gate;
+    return heard;
+  }
+}
+
 /** Locked on the caller, a long reply playing; the decoder writes what `said.text` holds. */
-const locked = async () => {
+const locked = async (fake: FakeEmbedder = new FakeEmbedder()) => {
   const said = { text: 'please check the build' };
-  const fake = new FakeEmbedder();
   const voice = spoken();
   const spotter = { hit: undefined as { keyword: string; agoS: number } | undefined };
   const port = {
@@ -111,6 +120,27 @@ describe('a spotter-only "stop" is vouched by the window that covers it', () => 
           snapshot.words?.final === false && /stop/iu.test(snapshot.words.text) && snapshot.speaker?.verdict === 'me',
       );
     expect(cut).toBe(true);
+  });
+});
+
+describe('a pending spotter hit survives a later hit of another voice', () => {
+  test("the owner stops, a television stops later, then the owner's window resolves: the work is stopped once", async () => {
+    const held = new HeldEmbedder();
+    const { r, fake, said, spotter, stops } = await locked(held);
+    said.text = 'S.';
+    const gate = Promise.withResolvers<void>();
+    held.gate = gate.promise; // no window answers until both stops were heard
+    fake.voice = CALLER;
+    await r.talk(800, 'strong');
+    spotter.hit = { keyword: 'STOP', agoS: 0.04 }; // the owner's
+    await r.talk(1_000, 'strong');
+    fake.voice = OTHER;
+    await r.talk(1_500, true);
+    spotter.hit = { keyword: 'STOP', agoS: 0.04 }; // a television's, a moment later
+    await r.talk(400, true);
+    gate.resolve();
+    await r.talk(6_000);
+    expect(stops()).toHaveLength(1);
   });
 });
 
