@@ -125,7 +125,7 @@ describe('Registries contributes to the skills.row slot Skills offers', () => {
     );
     await settleUntil(() => document.querySelectorAll('[data-row-more]').length === 3, 'three rows', interact);
     await settle();
-    expect(calls.map(call => call.key).sort()).toEqual(['GET /v1/registry-installs', 'GET /v1/registries']);
+    expect(calls.map(call => call.key).sort()).toEqual(['GET /v1/registry-installs', 'GET /v1/registries'].sort());
     await view.unmount();
   });
 

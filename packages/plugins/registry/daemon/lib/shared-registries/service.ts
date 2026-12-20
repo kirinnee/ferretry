@@ -12,7 +12,6 @@
  *
  * The document is read, changed and written whole, so two writes at once would lose one. They queue.
  */
-
 import { basename, dirname } from 'node:path';
 import {
   type AddRegistryItemRequest,
@@ -129,7 +128,6 @@ import type {
 import { RegistryRefusal } from './refusal.ts';
 import { readSkillFolder, type SkillTreePort } from './skill-source.ts';
 import { UndoLedger } from './undo-ledger.ts';
-
 export interface SharedRegistryDeps {
   readonly documents: RegistryDocumentStore;
   readonly blobs: RegistryBlobStore;

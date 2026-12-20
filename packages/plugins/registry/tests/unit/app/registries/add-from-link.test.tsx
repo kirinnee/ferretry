@@ -47,8 +47,8 @@ describe('AddRegistryFromLink', () => {
     for (const call of push.mock.calls) expect(String(call[2] ?? '')).not.toContain('#');
     expect(JSON.stringify(window.history.state)).not.toContain('fy_share_');
     expect(document.body.textContent).not.toContain(JOINING_FROM_A_LINK_UNAVAILABLE);
-    const join = harness.handOffs.ref<string>('registries', 'join');
-    expect(join === undefined ? undefined : harness.handOffs.peek(join, 'registries')).toBe(hash);
+    const join = harness.handOffs.ref<string>('registry', 'join');
+    expect(join === undefined ? undefined : harness.handOffs.peek(join, 'registry')).toBe(hash);
     await view.unmount();
     window.history.replaceState(null, '', '/');
   });

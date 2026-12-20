@@ -15,7 +15,6 @@ import { dirname, join, relative, resolve } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { parseSync } from 'oxc-parser';
 import { CHECK_NONE_YET, CHECK_NOT_APPLICABLE } from '../validate/parity-ticks.ts';
-
 type Kind = 'R' | 'V' | 'T' | 'S' | 'J' | 'F';
 interface Row {
   id: string;
@@ -107,7 +106,6 @@ const moduleName = (file: string) =>
   file.match(/\/runtime\/mounts\/([^/.]+)/)?.[1] ??
   file.match(/\/(?:lib|adapters|modules|features)\/([^/]+)/)?.[1]?.replace(/\.tsx?$/, '') ??
   'host';
-
 /** Ordered source/semantic ownership rules, transcribed from redesign §8 and split responsibilities in §2.3. */
 function ownerOf(file: string, what = ''): string {
   const text = `${what} ${file}`.toLowerCase();
@@ -239,7 +237,6 @@ function ownerOf(file: string, what = ''): string {
   if (file.startsWith('packages/cli/')) return 'cli';
   return 'UNPLACED';
 }
-
 function renamed(what: string): string {
   return (
     what

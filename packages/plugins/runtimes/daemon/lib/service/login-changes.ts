@@ -8,7 +8,7 @@
  */
 import { LoginChangeError, type LoginChange, type LoginRuntimePreview } from '@ferretry/plugin-logins/contract';
 import type { AccountModel } from '../account/schema.ts';
-import { type RegistryRefusalCode, isSupportedHarnessKey, type RuntimeView } from '../../../contract/index.ts';
+import { type CatalogRefusalCode, isSupportedHarnessKey, type RuntimeView } from '../../../contract/index.ts';
 import { listed } from './catalog.ts';
 import { harnessKeyOfKind, supportedKindOfKey, unsupportedHarnessSentence } from '../harness-kind.ts';
 import type { LoginAccountChange, LoginRemoval } from './mutations.ts';
@@ -115,4 +115,4 @@ export const REFUSAL_CODES = {
   login_change_consumed: 'fleet_change_consumed',
   login_change_stale: 'fleet_change_stale',
   login_change_failed: 'fleet_change_failed',
-} as const satisfies Record<LoginChangeError['code'], RegistryRefusalCode>;
+} as const satisfies Record<LoginChangeError['code'], CatalogRefusalCode>;

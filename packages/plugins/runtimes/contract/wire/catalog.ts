@@ -1043,4 +1043,4 @@ export const CATALOG_REFUSAL_CODES = [
   'fleet_change_failed',
 ] as const;
 export const CatalogRefusalCodeSchema = z.enum(CATALOG_REFUSAL_CODES);
-export type RegistryRefusalCode = z.infer<typeof CatalogRefusalCodeSchema>;
+export type CatalogRefusalCode = z.infer<typeof CatalogRefusalCodeSchema>;

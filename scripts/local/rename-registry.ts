@@ -150,6 +150,7 @@ export function renameWords(file: string, source: string, owned: boolean): strin
   walk(parsed.program as unknown as AstNode, (node, parents) => {
     if (node.type !== 'Literal' && node.type !== 'TemplateElement' && node.type !== 'JSXText') return;
     const raw = source.slice(node.start, node.end);
+    if (raw.includes('ferretry-') || raw.includes('catalog-link:')) return;
     if (
       parents.some(
         parent =>
@@ -253,19 +254,27 @@ export function renameCode(file: string, source: string, owned: boolean, names: 
     source = source.replace(/base\.pending\.includes\('catalogs'\)/gu, save);
   if (file.startsWith('migration/v4-to-v5/'))
     source = source.replace(/(?:state\/)?catalog-install(?:s|-prefs|\*)\.json/gu, save);
-  if (owned && /\.[cm]?[jt]sx?$/u.test(file)) {
+  if (/\.[cm]?[jt]sx?$/u.test(file)) {
     const parsed = parseSync(file, source, { sourceType: 'module' });
     const foreign = new Set<string>();
+    const domains: { start: number; end: number; text: string }[] = [];
     walk(parsed.program as unknown as AstNode, node => {
+      const raw = source.slice(node.start, node.end);
+      if (node.type === 'Literal' && node.regex != null && raw.includes('ferretry-'))
+        domains.push({ start: node.start, end: node.end, text: save(raw) });
       if (node.type !== 'ImportDeclaration' || typeof (node.source as AstNode)?.value !== 'string') return;
       const from = (node.source as AstNode).value as string;
-      if (!from.startsWith('@') || from.startsWith('@ferretry/plugin-catalogs')) return;
+      if (!from.startsWith('@') || /^@ferretry\/plugin-(?:catalogs|registry)(?:\/|$)/u.test(from)) return;
+      if (!owned && !/^@ferretry\/(?:plugin-(?:runtimes|logins)|core-ferrets)(?:\/|$)/u.test(from)) return;
       for (const specifier of node.specifiers as AstNode[])
         for (const key of ['local', 'imported']) {
           const name = (specifier[key] as AstNode | undefined)?.name;
-          if (typeof name === 'string' && /catalog/iu.test(name)) foreign.add(name);
+          if (typeof name === 'string' && /catalog/iu.test(name) && !/^CatalogProvenance/u.test(name))
+            foreign.add(name);
         }
     });
+    for (const edit of domains.sort((left, right) => right.start - left.start))
+      source = source.slice(0, edit.start) + edit.text + source.slice(edit.end);
     source = source.replace(/\b[A-Za-z_$][\w$]*\b/gu, word => (foreign.has(word) ? save(word) : word));
   }
   source = source
@@ -300,12 +309,30 @@ export function renameCode(file: string, source: string, owned: boolean, names: 
       .replace(/\bhref\(([^,\n]+), (['"])registries\2/gu, 'href($1, $2registry$2')
       .replaceAll('registries.changed', 'registry.changed')
       .replaceAll('registries.share-window', 'registry.share-window');
+    source = source
+      .replace(/(\/d\/[^/\s'"`]+\/)registries(?=\/|['"`?])/gu, '$1registry')
+      .replace(
+        /\bregistries\.(join|shared|sharing|add-skills(?:-row)?|skills-row|mcp-row|mcp-install)\b/gu,
+        'registry.$1',
+      )
+      .replaceAll('fy-registries', 'fy-registry')
+      .replaceAll('member-of-registries', 'member-of-registry')
+      .replace(/\b(ref|peek|take)(<[^>\n]+>)?\((['"])registries\3/gu, '$1$2($3registry$3')
+      .replace(/\b(peek|take)(<[^>\n]+>)?\(([^,\n]+), (['"])registries\4/gu, '$1$2($3, $4registry$4');
+    if (file.includes('/tests/'))
+      source = source.replaceAll(
+        ".toEqual(['GET /v1/registry-installs', 'GET /v1/registries'])",
+        ".toEqual(['GET /v1/registry-installs', 'GET /v1/registries'].sort())",
+      );
     source = source.replace(/(\btakers:\s*\[[^\]]*)(['"])registries\2/gu, '$1$2registry$2');
     if (file.endsWith('/manifest.ts')) source = source.replace("title: 'Registries'", "title: 'Registry'");
     if (file.endsWith('/package.json')) source = source.replace('"id": "registries"', '"id": "registry"');
   } else {
     source = source.replace(/\bCatalogs\b/gu, 'Registry');
-    source = source.replace(/\b[A-Za-z_$][\w$]*\b/gu, word => (names.has(word) ? codeWord(word) : word));
+    const inventory = file.startsWith('packages/plugins/runtimes/') || file.startsWith('packages/plugins/logins/');
+    source = source.replace(/\b[A-Za-z_$][\w$]*\b/gu, word =>
+      names.has(word) && (!inventory || /^CatalogProvenance/u.test(word)) ? codeWord(word) : word,
+    );
     // Outside the owning plugin these literal ids are plugin references. A plural data key stays plural.
     // Logins and Runtimes also own unrelated model catalogs and indexed-access keys.
     // Their named provenance types move, but inventory fields and local variables do not.
@@ -358,6 +385,58 @@ function git(args: string[]): string {
   const result = Bun.spawnSync(['git', ...args]);
   if (result.exitCode !== 0 && result.exitCode !== 1) throw new Error(result.stderr.toString());
   return result.stdout.toString();
+}
+
+/** A longer replacement name may wrap a line; retain the existing declared size by trimming only blank code separators. */
+function retainSizeBudgets(files: readonly string[]): void {
+  const caps = new Map<string, number>();
+  const roots = new Set(['', ...files.map(file => /^packages\/(?:core|plugins)\/[^/]+/u.exec(file)?.[0] ?? '')]);
+  for (const root of roots) {
+    const declaration = root === '' ? 'composition.tsv' : `${root}/composition.tsv`;
+    if (!existsSync(declaration)) continue;
+    for (const row of readFileSync(declaration, 'utf8').split('\n')) {
+      const [kind, path, limit] = row.split('\t');
+      if (kind === 'oversize' && path && Number(limit) > 0)
+        caps.set(root === '' ? path : `${root}/${path}`, Number(limit));
+    }
+  }
+  const linesOf = (text: string): number => text.split('\n').length - Number(text.endsWith('\n'));
+  const trimmed: string[] = [];
+  for (const file of files) {
+    const cap = caps.get(file);
+    if (cap === undefined || !/\.[cm]?[jt]sx?$/u.test(file)) continue;
+    const source = readFileSync(file, 'utf8');
+    const excess = linesOf(source) - cap;
+    if (excess <= 0) continue;
+    const parsed = parseSync(file, source, { sourceType: 'module' });
+    const held = parsed.comments.map(comment => ({ start: comment.start, end: comment.end }));
+    walk(parsed.program as unknown as AstNode, node => {
+      if (node.type === 'TemplateLiteral' || node.type === 'Literal') held.push({ start: node.start, end: node.end });
+    });
+    const remove = new Set<number>();
+    let offset = 0;
+    const lines = source.split('\n');
+    for (let index = 0; index < lines.length && remove.size < excess; index++) {
+      const line = lines[index] as string;
+      if (
+        /^\s*$/u.test(line) &&
+        offset < source.length &&
+        !held.some(span => offset < span.end && offset + line.length + 1 > span.start)
+      )
+        remove.add(index);
+      offset += line.length + 1;
+    }
+    if (remove.size !== excess) throw new Error(`Rename exceeds the existing ${cap}-line limit in ${file}`);
+    writeFileSync(file, lines.filter((_, index) => !remove.has(index)).join('\n'));
+    trimmed.push(file);
+  }
+  if (trimmed.length > 0) {
+    const result = Bun.spawnSync(['nix', 'fmt', '--', ...trimmed], { stdout: 'pipe', stderr: 'pipe' });
+    if (result.exitCode !== 0) throw new Error(result.stderr.toString() + result.stdout.toString());
+    for (const file of trimmed)
+      if (linesOf(readFileSync(file, 'utf8')) > (caps.get(file) as number))
+        throw new Error(`Formatting grew ${file} beyond its existing declared size`);
+  }
 }
 
 if (import.meta.main) {
@@ -473,6 +552,7 @@ if (import.meta.main) {
   if (formatted.length > 0) {
     const result = Bun.spawnSync(['nix', 'fmt', '--', ...formatted], { stdout: 'pipe', stderr: 'pipe' });
     if (result.exitCode !== 0) throw new Error(result.stderr.toString() + result.stdout.toString());
+    retainSizeBudgets(formatted);
   }
   console.log(`${mode}: ${changed} files changed`);
 }

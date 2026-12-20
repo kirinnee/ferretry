@@ -1,5 +1,5 @@
 /**
- * THIS BROWSER AS A REGISTRY MEMBER: one controller per document, over the member keys in IndexedDB (`fy-registries`), the
+ * THIS BROWSER AS A REGISTRY MEMBER: one controller per document, over the member keys in IndexedDB (`fy-registry`), the
  * shell's member transport (fail closed when it offers none), the browser's passkeys and its WebCrypto. Built on first
  * use, so a page that never shares anything opens no database.
  */

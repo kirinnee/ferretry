@@ -169,7 +169,7 @@ describe('registry member sessions on the kernel session layer', () => {
 
     // Assert
     expect(new Set(labels).size).toBe(labels.length);
-    for (const label of labels) expect(label).toMatch(/^ferretry-(member|registry|link)-[a-z-]+-v1$/u);
+    for (const label of labels) expect(label).toMatch(/^ferretry-(member|catalog|link)-[a-z-]+-v1$/u);
     expect(end.end?.code).toBe(SESSION_CLOSE_CODES.authRejected);
     expect(end.records).toEqual([]);
   });

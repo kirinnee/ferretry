@@ -65,9 +65,7 @@ function runtimeOf(transport: FakeTransport, blocked?: ComponentType): ShellRunt
     connect: async () => transport,
     daemonless: {
       views:
-        blocked === undefined
-          ? registered.views
-          : new Map([...registered.views, ['registries.join', blocked as never]]),
+        blocked === undefined ? registered.views : new Map([...registered.views, ['registry.join', blocked as never]]),
       location: () => window.location.href,
     },
     address,
@@ -274,7 +272,7 @@ describe('S3 a link handed to /join in memory', () => {
     go('/join');
     const transport = new FakeTransport(() => json({ error: 'none', code: 'not_found' }, 404));
     const runtime = runtimeOf(transport);
-    const join = runtime.handOffs.ref<string>('registries', 'join');
+    const join = runtime.handOffs.ref<string>('registry', 'join');
     expect(join).toBeDefined();
     if (join === undefined) return;
     runtime.handOffs.give(join, FRAGMENT);
@@ -289,7 +287,7 @@ describe('S3 a link handed to /join in memory', () => {
       />,
     );
     await until(() => mounted.container.textContent?.includes(INVALID_TITLE) === true);
-    expect(runtime.handOffs.peek(join, 'registries')).toBeUndefined();
+    expect(runtime.handOffs.peek(join, 'registry')).toBeUndefined();
     expect(window.location.hash).toBe('');
     expect(mounted.container.textContent).not.toContain('fy_share_x');
     await mounted.unmount();

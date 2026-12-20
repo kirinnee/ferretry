@@ -38,7 +38,7 @@ const mountRow = async (
     _plugin,
     _screen,
     params,
-  ) => `/d/${daemon}/registries/add-skills/${params?.ferret}`,
+  ) => `/d/${daemon}/registry/add-skills/${params?.ferret}`,
 ) => {
   const calls: unknown[] = [];
   const client = {
@@ -124,7 +124,7 @@ describe('registries: Actions › Add skills… row', () => {
     await run(row);
     expect(calls).toEqual([['GET /v1/ferrets/:ferretId/skills/inventory', { params: { ferretId: 'f1' } }]]);
     expect(`${globalThis.location.pathname}${globalThis.location.search}`).toBe(
-      `/d/alpha/registries/add-skills/f1${placeQuery({
+      `/d/alpha/registry/add-skills/f1${placeQuery({
         ferret: 'f1',
         folder: '/work/app',
         harness: 'codex',
@@ -138,7 +138,7 @@ describe('registries: Actions › Add skills… row', () => {
   it('goes to the page with no place when the daemon will not say where the ferret works, and omits an absent runtime', async () => {
     const refused = await mountRow(async () => Promise.reject(new Error('down')));
     await run(refused.offers[0]?.[1]);
-    expect(`${globalThis.location.pathname}${globalThis.location.search}`).toBe('/d/alpha/registries/add-skills/f1');
+    expect(`${globalThis.location.pathname}${globalThis.location.search}`).toBe('/d/alpha/registry/add-skills/f1');
     await refused.view.unmount();
     const { runtime: _runtime, ...noRuntime } = INVENTORY;
     const bare = await mountRow(async () => noRuntime);
@@ -195,7 +195,7 @@ describe('registries: Actions › Add skills… row', () => {
     const { offers, view } = await mountRow(
       async () => INVENTORY,
       {},
-      (daemon, _plugin, _screen, params) => (live ? `/d/${daemon}/registries/add-skills/${params?.ferret}` : undefined),
+      (daemon, _plugin, _screen, params) => (live ? `/d/${daemon}/registry/add-skills/${params?.ferret}` : undefined),
     );
     live = false;
     globalThis.history.replaceState(null, '', '/before');

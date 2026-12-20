@@ -74,7 +74,7 @@ describe('S-0304 the way in carries where the ferret is', () => {
     await click(button);
     await settle();
     expect(`${globalThis.location.pathname}${globalThis.location.search}`).toBe(
-      `/d/alpha/registries/add-skills/f1${placeQuery(props)}`,
+      `/d/alpha/registry/add-skills/f1${placeQuery(props)}`,
     );
     await view.unmount();
   });

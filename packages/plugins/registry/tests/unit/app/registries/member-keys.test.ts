@@ -126,7 +126,7 @@ describe('the member key store', () => {
     const loaded = await store.load(DAEMON);
     should(loaded?.daemonName).equal('Studio');
     should(loaded?.signingKey).equal(subscription.signingKey);
-    should(factory.opened[0]).equal('fy-registries');
+    should(factory.opened[0]).equal('fy-registry');
     should(factory.stores.has('subscriptions')).be.true();
     should(factory.closes).be.above(0);
     should((await store.list()).map(one => one.daemonId)).eql([DAEMON]);

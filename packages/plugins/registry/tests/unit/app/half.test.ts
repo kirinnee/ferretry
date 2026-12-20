@@ -27,7 +27,7 @@ describe('the Registries app half', () => {
     };
     const registered = registeredDaemonless([entry as unknown as SurfaceEntry], {} as DaemonlessPorts);
     expect(registered.failures).toEqual([]);
-    expect([...registered.views.keys()].sort()).toEqual(['registries.join', 'registries.shared']);
+    expect([...registered.views.keys()].sort()).toEqual(['registry.join', 'registry.shared']);
   });
 
   it('R4-S1 the hold is armed on the join screen’s declared path, so it strips where the router draws that screen', () => {

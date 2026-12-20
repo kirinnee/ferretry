@@ -129,7 +129,7 @@ describe('the member routes answer a refusal with its own code and status', () =
     // Assert — one field: Registries' member hash from `kernel.contract.hash('member')` (not the whole effective hash, so an
     // owner-route change never pauses a member's app), no inventory and no other plugin
     expect(answer.status).toBe(200);
-    expect(answer.body).toEqual({ contract: 'member-of-registries' });
+    expect(answer.body).toEqual({ contract: 'member-of-registry' });
     expect(answer.headers['cache-control']).toBe('no-store');
   });
 

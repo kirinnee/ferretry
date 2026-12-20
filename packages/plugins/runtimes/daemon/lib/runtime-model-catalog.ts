@@ -13,13 +13,13 @@
  * A login that reads a model catalog (`models`) wins over the profile's model set (`modelSet`), as the view says. A
  * runtime on the harness's own default names no model, so it offers none; a reader then says the catalog is unavailable.
  */
-import type { RuntimeModelCatalog, RuntimeModelChoice as RegistryChoice } from '@ferretry/core-ferrets/contract';
+import type { RuntimeModelCatalog, RuntimeModelChoice as CatalogChoice } from '@ferretry/core-ferrets/contract';
 import type { RuntimeView } from '../../contract/wire/index.ts';
 import { harnessKindOfKey } from './manifest.ts';
 import { launchWindow, type ModelWindows } from './launch-compact-at.ts';
 
 /** One servable model before its window is settled: the pieces both sources (a catalog, a model set) have in common. */
-type Servable = Omit<RegistryChoice, 'value' | 'label' | 'context' | 'contextSource' | 'isDefault'> & {
+type Servable = Omit<CatalogChoice, 'value' | 'label' | 'context' | 'contextSource' | 'isDefault'> & {
   readonly id: string;
   readonly label: string;
   readonly context?: number;

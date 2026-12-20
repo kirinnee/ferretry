@@ -34,7 +34,7 @@ function sealedPort() {
 }
 
 describe('the public link key store', () => {
-  it('S158 should seal link keys under the registry-link: prefix, owner-only, as a store secret', () => {
+  it('S158 should seal link keys under the catalog-link: prefix, owner-only, as a store secret', () => {
     // Assert
     expect(RegistryLinkKeys.additionalData).toBe('catalog-link:');
     expect(RegistryLinkKeys.state.mode).toBe(0o600);

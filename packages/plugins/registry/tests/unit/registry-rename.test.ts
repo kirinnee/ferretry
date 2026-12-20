@@ -103,6 +103,58 @@ const ${word}Id = source.${plural}[id];`;
     expect(actual).toBe(input);
   });
 
+  test('keeps independent model aliases, local names and refusal vocabulary', () => {
+    // Arrange
+    const input = `import type { RuntimeModelChoice as ${cap}Choice } from '@ferretry/core-ferrets/contract';
+export type ${cap}RefusalCode = 'refused';
+const with${cap}: ${cap}Choice | undefined = undefined;`;
+    // Act
+    const actual = renameCode(
+      'packages/plugins/runtimes/daemon/lib/models.ts',
+      input,
+      false,
+      new Set([`${cap}Choice`, `${cap}RefusalCode`, `with${cap}`]),
+    );
+    // Assert
+    expect(actual).toBe(input);
+  });
+
+  test('keeps foreign inventory imports in a consumer outside the inventory owner', () => {
+    // Arrange
+    const input = `import type { ${cap}RefusalCode } from '@ferretry/plugin-runtimes/contract';
+const code: ${cap}RefusalCode = 'refused';`;
+    // Act
+    const actual = renameCode('consumer.ts', input, false, new Set([`${cap}RefusalCode`]));
+    // Assert
+    expect(actual).toBe(input);
+  });
+
+  test('uses the singular shell identity and keeps the plural inventory route', () => {
+    // Arrange
+    const input = `const join = handOffs.ref<string>('${plural}', 'join');
+const value = handOffs.peek(join, '${plural}');
+const page = '/d/alpha/${plural}/add-skills/f1';
+const screen = '${plural}.join';
+const inventory = '/v1/${plural}';`;
+    // Act
+    const actual = renameCode('view.ts', renameWords('view.ts', input, true), true, new Set());
+    // Assert
+    expect(actual).toContain("ref<string>('registry', 'join')");
+    expect(actual).toContain("peek(join, 'registry')");
+    expect(actual).toContain("'/d/alpha/registry/add-skills/f1'");
+    expect(actual).toContain("'registry.join'");
+    expect(actual).toContain("'/v1/registries'");
+  });
+
+  test('preserves protocol domain validation regexes through both rename phases', () => {
+    // Arrange
+    const input = `const labels = /^ferretry-(member|${word}|link)-[a-z-]+-v1$/u;`;
+    // Act
+    const actual = renameCode('contract.ts', renameWords('contract.ts', input, true), true, new Set());
+    // Assert
+    expect(actual).toBe(input);
+  });
+
   test('preserves a signing prefix in a template as well as a complete literal', () => {
     // Arrange
     const input = `const label = \`ferretry-${word}-\${kind}-v1\`;`;

@@ -13,7 +13,7 @@ export const registriesCommands = destinationCommands('registry', [
     order: 40,
   },
   {
-    id: 'screen-registries.sharing-shared',
+    id: 'screen-registry.sharing-shared',
     screen: 'sharing',
     params: { tab: 'shared' },
     label: 'Subscriptions',
@@ -32,7 +32,7 @@ export const registriesCommands = destinationCommands('registry', [
     order: 41,
   },
   {
-    id: 'screen-registries.sharing-publish',
+    id: 'screen-registry.sharing-publish',
     screen: 'sharing',
     params: { tab: 'registries' },
     label: 'Publish skills…',

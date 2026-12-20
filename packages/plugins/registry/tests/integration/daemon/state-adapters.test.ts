@@ -34,7 +34,7 @@ const file = (name: string): StateFileDef => {
 };
 
 beforeEach(async () => {
-  parent = await realpath(await mkdtemp(`${tmpdir()}/fy-registries-state-`));
+  parent = await realpath(await mkdtemp(`${tmpdir()}/fy-registry-state-`));
   await mkdir(`${parent}/state/registry`, { recursive: true, mode: 0o700 });
   port = state.createStatePort({
     home: parent,
