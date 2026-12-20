@@ -46,6 +46,7 @@ import {
   type BoardEventsPage,
   type BoardScope,
   type BoardSnapshot,
+  type WorkAtOptions,
   type BoardStore,
   BoardUnavailableError,
   type BoardWrite,
@@ -553,15 +554,18 @@ export class SqliteTaskStore implements BoardStore {
   }
 
   /** The Work tasks standing at these stages (see `work-at.ts`). */
-  async workAt(stages: readonly CardStage[]): Promise<readonly Task[]> {
+  async workAt(stages: readonly CardStage[], options?: WorkAtOptions): Promise<readonly Task[]> {
     if (stages.length === 0) return [];
-    return await readWorkAt({
-      rows: async (after, limit) => {
-        const read = await this.db.read<StoredCard>(workAtSql(stages.length, limit), [...stages, after]);
-        return !read.ok && read.error.kind === 'too-large' ? 'too-large' : this.unwrap(read);
+    return await readWorkAt(
+      {
+        rows: async (after, limit) => {
+          const read = await this.db.read<StoredCard>(workAtSql(stages.length, limit), [...stages, after]);
+          return !read.ok && read.error.kind === 'too-large' ? 'too-large' : this.unwrap(read);
+        },
+        join: async rows => await this.joinRows(rows, OPEN_WINDOW),
       },
-      join: async rows => (await this.joinRows(rows, OPEN_WINDOW)).tasks,
-    });
+      options,
+    );
   }
 
   /** One Work task per live ferret per project it holds Work in, whatever became of it (see `work-held.ts`). */

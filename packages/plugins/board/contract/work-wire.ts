@@ -165,10 +165,25 @@ export const WorkBlockSchema = z
     /** The live proof of a built task; absent while none runs (and on every task not yet built). */
     proof: WorkProofSchema.optional(),
     /**
-     * How many times the scheduler has handed this task to a ferret. It names the next start (`work:<task>:<starts>`), so a start
-     * that crashed before it was recorded replays as the SAME start (one ferret), and a later start is a new one.
+     * How many times the scheduler has handed this task to a ferret (including continuations). Older rows use it as the
+     * initial request generation and launch count; new writes keep those independent below.
      */
     starts: NonNegativeIntegerSchema.optional(),
+    /** Request generation is independent of real helper launches (a failed reservation is retired without spending the cap). */
+    startGeneration: NonNegativeIntegerSchema.optional(),
+    /** Successful helper launches, used by the existing replacement cap; continuations and retired reservations add none. */
+    launches: NonNegativeIntegerSchema.optional(),
+    /** Durable hand-over intent, including attempts made while Conversation is unavailable. */
+    delivery: z
+      .object({
+        key: z.string(),
+        ferret: z.string(),
+        message: z.string(),
+        retries: NonNegativeIntegerSchema,
+        abandoned: z.literal(true).optional(),
+        attemptedAt: BoardInstantSchema,
+      })
+      .optional(),
   })
   .superRefine((work, context) => {
     if (work.proof !== undefined && work.stage !== 'built')
