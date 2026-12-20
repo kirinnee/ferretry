@@ -1,3 +1,4 @@
+import { extraRoutes } from './manifest/routes.ts';
 import { needs, uses, state, network } from './manifest/ports.ts';
 import { TurnEnded } from '@ferretry/plugin-conversation/contract';
 import { appAction, definePlugin, panel, route, screen, settingsTab, verb } from '@ferretry/kernel/manifest';
@@ -166,6 +167,7 @@ export default definePlugin({
         guard: { none: 'names a reference, never a value' },
         naturallyIdempotent: 'names the one reference: naming it again changes nothing',
       }),
+      ...extraRoutes,
     ],
     // `fy warden dialog learn`: teach Ferretry the way out of a screen it does not know (docs/harness-dialogs.md).
     cli: [
