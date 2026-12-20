@@ -49,7 +49,7 @@ function resetWorld(probe: 'up' | 'down') {
   const counted: unknown[] = [];
   const world = {
     ...made.world,
-    daemon: (reads: DaemonControlReads) => ({
+    daemon: async (reads: DaemonControlReads) => ({
       controller: {
         reset: async () => {
           counted.push(await reads.resetInventory.count());

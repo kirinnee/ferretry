@@ -170,7 +170,7 @@ const controlled =
         return await ctx.client(id).call(route, init);
       },
     });
-    const built = world.daemon({
+    const built = await world.daemon({
       resetInventory: new ClientResetInventory(
         whileAnswering('vault'),
         whileAnswering('access'),

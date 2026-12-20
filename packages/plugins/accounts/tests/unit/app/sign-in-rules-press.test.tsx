@@ -7,8 +7,8 @@
 import { describe, expect, it } from 'bun:test';
 import { SignInRulesSurface } from '../../../app/features/secure-copy/sign-in-rules-surface.tsx';
 import { mount, must } from '../../support/app/dom.ts';
-import { click, settle } from '../../support/app/dom-form.ts';
-import { codeRule, pageRule, ruleList } from '../../support/app/sign-in-rule-fixtures.ts';
+import { click, settle, typeInto } from '../../support/app/dom-form.ts';
+import { codeRule, handRule, ruleList } from '../../support/app/sign-in-rule-fixtures.ts';
 
 const POLL_MS = 20;
 const LIST = 'GET /v1/sign-in-rules';
@@ -25,7 +25,7 @@ const daemon = (lapsed: { value: boolean }, rules: () => ReturnType<typeof ruleL
           throw Object.assign(new Error('step-up required'), { status: 403, code: 'grant_step_up_required' });
         return rules();
       }
-      if (route.endsWith('/narrow')) return pageRule();
+      if (route.endsWith('/narrow')) return handRule();
       throw new Error(`no answer for ${route}`);
     },
   };
@@ -40,12 +40,12 @@ const wait = async (ms: number): Promise<void> => {
 describe('Settings › Standing sign-in rules › who asks for the passkey', () => {
   it('does not prompt on a poll after an edit once the step-up window has lapsed', async () => {
     const lapsed = { value: false };
-    const { client, reads } = daemon(lapsed, () => ruleList({ rules: [codeRule()] }));
+    const { client, reads } = daemon(lapsed, () => ruleList({ rules: [handRule()] }));
     const mounted = await mount(<SignInRulesSurface client={client} pollMs={POLL_MS} />);
     try {
       await settle();
       await click(must(mounted.container.querySelector('[data-rule-narrow]'), 'narrow'));
-      await click(must(mounted.container.querySelector('[data-rule-drop-totp]'), 'drop totp'));
+      await typeInto(must(mounted.container.querySelector<HTMLInputElement>('[data-rule-cap]'), 'cap'), '3');
       await click(must(mounted.container.querySelector('[data-rule-narrow-apply]'), 'apply'));
       await settle();
       lapsed.value = true;
