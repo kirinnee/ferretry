@@ -9,6 +9,7 @@ import {
   dialogNotice,
   dialogNoticeRef,
   GONE_LOOKS,
+  PROMPT_STANDING_LOOKS,
   permissionAsDialog,
   planDialogNotices,
   WardenDialogWatch,
@@ -36,7 +37,7 @@ const watched = (sessionId: string, over: Partial<WatchedDialogWords> = {}): Wat
 });
 
 /** The watch over fakes: what the fleet shows now, what the memory holds, and every notice raised or closed. */
-function stand(initial: Record<string, readonly string[]> = {}) {
+function stand(initial: Record<string, readonly string[]> = {}, lead?: (watched: WatchedDialog) => Promise<boolean>) {
   let memory: Record<string, readonly string[]> = initial;
   const log = { raised: [] as DialogNotice[], cleared: [] as string[], events: [] as string[] };
   const state = { dialogs: [] as readonly WatchedDialog[], refuse: false, unreadable: false };
@@ -61,6 +62,7 @@ function stand(initial: Record<string, readonly string[]> = {}) {
         log.cleared.push(`${sessionId}|${ref}`);
       },
     },
+    ...(lead === undefined ? {} : { lead }),
     record: type => {
       log.events.push(type);
     },
@@ -261,9 +263,9 @@ describe('a prompt makes no card for an autonomous ferret', () => {
     // Assert
     should(first.raise).eql([]);
     should(first.held.map(each => each.sessionId)).eql(['f1']);
-    should(first.next).eql({ f1: ['bbbbbbbbbbbbbbbb', '0', 'no-card'] });
+    should(first.next).eql({ f1: ['bbbbbbbbbbbbbbbb', '0', 'no-card', '1'] });
     should(again.held).eql([]);
-    should(again.next).eql(first.next);
+    should(again.next).eql({ f1: ['bbbbbbbbbbbbbbbb', '0', 'no-card', '2'] });
   });
 
   it('should still raise the notice for an interactive ferret, and for one not known to be autonomous', () => {
@@ -285,17 +287,17 @@ describe('a prompt makes no card for an autonomous ferret', () => {
 
   it('should end a held episode after the misses, with no notice to close, and keep it through one miss', () => {
     // Arrange
-    const memory = { f1: ['bbbbbbbbbbbbbbbb', '0', 'no-card'] };
+    const memory = { f1: ['bbbbbbbbbbbbbbbb', '0', 'no-card', '1'] };
 
     // Act
     const missed = planDialogNotices({ dialogs: [], memory });
     const gone = planDialogNotices({
       dialogs: [],
-      memory: { f1: ['bbbbbbbbbbbbbbbb', String(GONE_LOOKS - 1), 'no-card'] },
+      memory: { f1: ['bbbbbbbbbbbbbbbb', String(GONE_LOOKS - 1), 'no-card', '1'] },
     });
 
     // Assert
-    should(missed.next).eql({ f1: ['bbbbbbbbbbbbbbbb', '1', 'no-card'] });
+    should(missed.next).eql({ f1: ['bbbbbbbbbbbbbbbb', '1', 'no-card', '1'] });
     should(gone.clear).eql([]);
     should(gone.next).eql({});
   });
@@ -304,7 +306,7 @@ describe('a prompt makes no card for an autonomous ferret', () => {
     // Act
     const same = planDialogNotices({
       dialogs: [prompt('f1', 'auto')],
-      memory: { f1: ['bbbbbbbbbbbbbbbb', '1', 'no-card'] },
+      memory: { f1: ['bbbbbbbbbbbbbbbb', '1', 'no-card', '2'] },
     });
     const other = planDialogNotices({
       dialogs: [watched('f1', { id: 'dddddddddddddddd' })],
@@ -312,9 +314,73 @@ describe('a prompt makes no card for an autonomous ferret', () => {
     });
 
     // Assert
-    should(same.next).eql({ f1: ['bbbbbbbbbbbbbbbb', '0', 'no-card'] });
+    should(same.next).eql({ f1: ['bbbbbbbbbbbbbbbb', '0', 'no-card', '3'] });
     should(other.clear).eql([]);
     should(other.raise.map(each => each.dialog.id)).eql(['dddddddddddddddd']);
+  });
+
+  it('should tell the lead ONCE when a held prompt has stood for PROMPT_STANDING_LOOKS looks, never raising a card', async () => {
+    // Arrange
+    const told: string[] = [];
+    const { watch, state, log } = stand({}, async dialog => {
+      told.push(dialog.sessionId);
+      return true;
+    });
+    state.dialogs = [prompt('f1', 'auto')];
+
+    // Act
+    for (let look = 0; look < PROMPT_STANDING_LOOKS + 3; look += 1) await watch.look(true);
+
+    // Assert
+    should(told).eql(['f1']);
+    should(log.raised).eql([]);
+    should(log.events.filter(type => type === 'fleet.warden_prompt_lead_told')).have.length(1);
+  });
+
+  it('should try the lead again next look when it could not be told, and never before the prompt has stood long enough', async () => {
+    // Arrange
+    const answers = [false, true];
+    let asked = 0;
+    const { watch, state, log } = stand({}, async () => {
+      asked += 1;
+      return answers.shift() ?? true;
+    });
+    state.dialogs = [prompt('f1', 'auto')];
+
+    // Act
+    for (let look = 0; look < PROMPT_STANDING_LOOKS - 1; look += 1) await watch.look(true);
+    const early = asked;
+    await watch.look(true);
+    await watch.look(true);
+    await watch.look(true);
+
+    // Assert
+    should(early).equal(0);
+    should(asked).equal(2);
+    should(log.events).containEql('fleet.warden_prompt_lead_untold');
+    should(log.events.filter(type => type === 'fleet.warden_prompt_lead_told')).have.length(1);
+  });
+
+  it('should leave a held prompt alone when there is no way to tell a lead, and when telling throws', async () => {
+    // Arrange
+    const none = stand();
+    none.state.dialogs = [prompt('f1', 'auto')];
+    const broken = stand({}, async () => {
+      throw new Error('mailbox down');
+    });
+    broken.state.dialogs = [prompt('f1', 'auto')];
+
+    // Act
+    for (let look = 0; look < PROMPT_STANDING_LOOKS + 1; look += 1) {
+      await none.watch.look(true);
+      await broken.watch.look(true);
+    }
+
+    // Assert
+    should(none.log.events).containEql('fleet.warden_prompt_lead_untold');
+    should(broken.log.events).containEql('fleet.warden_prompt_lead_untold');
+    should(none.log.raised).eql([]);
+    should(broken.log.raised).eql([]);
   });
 
   it('should record the unanswered prompt once and write no notice across many looks', async () => {

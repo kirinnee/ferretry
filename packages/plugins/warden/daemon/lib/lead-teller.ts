@@ -198,7 +198,9 @@ export async function sendToLead(
  * resolved). A silent ferret is a plain notice: it is still running, so that reading would drop it before it was typed.
  */
 const unresolvedCause = (cause: LeadCause): boolean =>
-  cause.kind === 'died' ? cause.outcome.status === 'left' : cause.kind !== 'unanswered';
+  cause.kind === 'died'
+    ? cause.outcome.status === 'left'
+    : cause.kind !== 'unanswered' && cause.kind !== 'prompt_stuck';
 
 /** The id one incident is stored under for one lead: a restart or a replay finds the same receipt, never a second one. */
 const leadSendId = (key: string, lead: string): string =>
@@ -308,7 +310,7 @@ export class WardenLeadTeller {
         status: byId.get(request.sessionId)?.state.status,
         ...(request.cause.kind === 'died'
           ? { diedAt: request.cause.diedAt }
-          : request.cause.kind === 'unanswered'
+          : request.cause.kind === 'unanswered' || request.cause.kind === 'prompt_stuck'
             ? {}
             : { from: await this.ports.mask(request.cause.from) }),
       };

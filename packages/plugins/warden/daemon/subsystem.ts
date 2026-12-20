@@ -804,6 +804,13 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
     notices: agendaDialogNotices(agenda),
     clear: dialogClear,
     prompts: commandPrompts,
+    // A prompt of an autonomous ferret that Warden cannot answer and that has stood: its LEAD hears once (never an owner card).
+    lead: async watched =>
+      (await leadTeller.tell({
+        sessionId: watched.sessionId,
+        causeKey: `prompt:${watched.dialog.id}`,
+        cause: { kind: 'prompt_stuck', why: { code: 'standing' } },
+      })) !== 'unsent',
     record: (type, data) => kernel.log.info(type, data),
   });
 

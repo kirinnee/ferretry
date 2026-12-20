@@ -220,6 +220,25 @@ describe('who is told', () => {
     should(record).not.have.property('from');
   });
 
+  it('should tell a standing prompt to the lead as a plain notice that is not tracked to resolution', async () => {
+    // Arrange
+    const h = harness([view({ id: 'child', parent: 'boss' }), view({ id: 'boss' })]);
+    const stuck: LeadCause = { kind: 'prompt_stuck', why: { code: 'standing' } };
+
+    // Act
+    const outcome = await h.tell(request({ cause: stuck, causeKey: 'prompt:aaaaaaaaaaaaaaaa' }));
+    const again = await h.tell(request({ cause: stuck, causeKey: 'prompt:aaaaaaaaaaaaaaaa' }));
+
+    // Assert
+    should(outcome).equal('lead');
+    should(again).equal('already');
+    should(h.nudges.map(sent => sent.lead)).eql(['boss']);
+    const record = Object.values(h.stored())[0]?.payload;
+    should(record?.anomalyKind).equal('lead_prompt_stuck');
+    should(record?.unresolved).equal(false);
+    should(record).not.have.property('from');
+  });
+
   it('should tell the next lead up the line when the nearest one has finished', async () => {
     // Arrange
     const h = harness([

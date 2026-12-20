@@ -105,6 +105,11 @@ export type LeadCause =
       readonly unconfirmed?: true;
       /** Escape was pressed but the words telling it to resume never reached it, so the Warden did NOT stop it. */
       readonly wordsUndelivered?: true;
+    }
+  | {
+      /** A permission prompt of an autonomous ferret that has stood and that the Warden cannot answer (no pane text: fixed words). */
+      readonly kind: 'prompt_stuck';
+      readonly why: { readonly code: 'standing' };
     };
 
 export type LeadCauseKind = LeadCause['kind'];
@@ -408,6 +413,19 @@ function unansweredReport(ferret: LeadFerret, cause: Extract<LeadCause, { kind: 
       };
 }
 
+function promptStuckReport(ferret: LeadFerret): LeadReport {
+  return {
+    kind: 'prompt_stuck',
+    ferret,
+    happened: `${ferret.name} has sat on a permission prompt for several minutes, and the Warden cannot answer it.`,
+    why: 'The Warden says Yes to a plain read-only shell command and declines the rest. This prompt is one it cannot answer: a tool it does not handle, a screen it could not read, or a key that did not land after three tries. Nothing was put on the list of the person who owns the work.',
+    options: [
+      { label: 'Open its terminal and answer the prompt, or tell it to send a plain command instead', commands: [] },
+      { label: 'Stop it if it is stuck for good', commands: [stop(ferret)] },
+    ],
+  };
+}
+
 /** The one message a cause makes: what happened, why, and what the lead can do about it. */
 export function buildLeadReport(ferret: LeadFerret, cause: LeadCause): LeadReport {
   switch (cause.kind) {
@@ -419,6 +437,8 @@ export function buildLeadReport(ferret: LeadFerret, cause: LeadCause): LeadRepor
       return cannotMoveReport(ferret, cause);
     case 'unanswered':
       return unansweredReport(ferret, cause);
+    case 'prompt_stuck':
+      return promptStuckReport(ferret);
   }
 }
 

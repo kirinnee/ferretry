@@ -12,6 +12,7 @@ import {
   episodeOf,
   isPlainCommand,
   judgeCommand,
+  MAX_KEY_TRIES,
   type ScreenState,
   showsPrompt,
   WardenCommandPrompts,
@@ -76,7 +77,7 @@ const shown = (command: string, options?: Parameters<typeof paneOf>[1]): ClearFr
 const CODEX_QUESTION = 'Would you like to run the following command?';
 function codexPaneOf(command: string, detail?: string): string {
   return [
-    '• Running ' + command,
+    `• Running ${command}`,
     '',
     `  ${CODEX_QUESTION}`,
     '',
@@ -543,6 +544,10 @@ describe('a command that is not safe is declined with one hint', () => {
   });
 });
 
+/** The episode a standing prompt is kept under. */
+const ID_EPISODE = (run: { memory: () => Record<string, readonly string[]> }): string | undefined =>
+  run.memory().s1?.[0];
+
 describe('the prompt must still be the one judged', () => {
   it('presses nothing when the prompt changed between the judge and the press', async () => {
     const run = stand({ command: 'ls' });
@@ -558,17 +563,17 @@ describe('the prompt must still be the one judged', () => {
     should(run.acts).eql([]);
   });
 
-  it('presses nothing when it changes under the guarded key itself, and reports the key failed', async () => {
+  it('presses nothing when it changes under the guarded key itself: a stale guard is not a key that failed', async () => {
     const run = stand({ command: 'ls' });
     run.setup.beforeKey = setup => {
       setup.gone = true;
     };
     const result = await run.prompts.handle([watched()]);
     should(run.pressed).eql([]);
-    should(result.toTell).eql([watched()]);
-    should(run.acts.map(act => act.outcome)).eql(['failed']);
-    should(run.events.map(event => event.type)).eql(['fleet.warden_command_prompt_failed']);
-    should(run.memory().s1?.[1]).equal('failed');
+    should(result).eql({ toTell: [], pressed: 0 });
+    should(run.acts).eql([]);
+    should(run.events).eql([]);
+    should(run.memory()).eql({});
   });
 
   it('presses nothing when the pane cannot be read, or shows no prompt', async () => {
@@ -580,21 +585,54 @@ describe('the prompt must still be the one judged', () => {
     should(idle.acts).eql([]);
   });
 
-  it('hands the prompt back once when the key did not take, and never presses it twice', async () => {
+  it('retries a key that did not land, a bounded number of times, then hands the prompt back and presses no more', async () => {
     const run = stand({ stuck: true });
-    const first = await run.prompts.handle([watched()]);
-    const second = await run.prompts.handle([watched()]);
-    should(run.pressed).eql(['Enter']);
-    should(first.toTell).eql([watched()]);
-    should(second.toTell).eql([watched()]);
-    should(run.acts.map(act => act.outcome)).eql(['failed']);
+    const looks = [];
+    for (let at = 0; at < MAX_KEY_TRIES + 2; at += 1) looks.push(await run.prompts.handle([watched()]));
+    should(run.pressed).eql(Array.from({ length: MAX_KEY_TRIES }, () => 'Enter'));
+    should(looks.map(look => look.toTell.length)).eql([0, 0, 1, 1, 1]);
+    should(run.acts.map(act => act.outcome)).eql(Array.from({ length: MAX_KEY_TRIES }, () => 'failed'));
+    should(run.memory().s1).eql([ID_EPISODE(run), 'failed', String(MAX_KEY_TRIES)]);
   });
 
-  it('counts a key the pane refused as not pressed', async () => {
+  it('counts a key the pane never took (the write failed) as a failed try, not as a stale guard', async () => {
     const run = stand({}, { key: async () => false });
-    const result = await run.prompts.handle([watched()]);
-    should(result.toTell).eql([watched()]);
-    should(run.acts[0]?.outcome).equal('failed');
+    for (let at = 0; at < MAX_KEY_TRIES; at += 1) await run.prompts.handle([watched()]);
+    should(run.acts.map(act => act.outcome)).eql(Array.from({ length: MAX_KEY_TRIES }, () => 'failed'));
+    should((await run.prompts.handle([watched()])).toTell).eql([watched()]);
+  });
+
+  it('keeps the count of failed tries through a look that is stale, and starts over when the prompt is gone', async () => {
+    const run = stand({ stuck: true });
+    await run.prompts.handle([watched()]);
+    const kept = run.memory().s1;
+    should(kept?.[1]).equal('failed');
+    // A stale look (the prompt changes under the guarded key): the count is kept.
+    run.setup.stuck = false;
+    run.setup.beforeKey = setup => {
+      setup.gone = true;
+    };
+    await run.prompts.handle([watched()]);
+    should(run.memory().s1).eql(kept);
+    run.setup.beforeKey = undefined;
+    // The prompt is gone: forgotten.
+    run.setup.gone = true;
+    await run.prompts.handle([watched()]);
+    should(run.memory()).eql({});
+  });
+
+  it('never retries a key in a ferret the owner drives: one try, then the notice', async () => {
+    const run = stand({ stuck: true }, { screenState: async () => 'idle' });
+    const owner = watched({ mode: 'interactive' });
+    for (let at = 0; at < 4; at += 1) await run.prompts.handle([owner]);
+    should(run.pressed.length).be.belowOrEqual(1);
+  });
+
+  it('hands an auto ferret whose pane cannot be read to the watch, so a prompt is never parked on in silence', async () => {
+    const run = stand({ frameUnreadable: true });
+    should((await run.prompts.handle([watched()])).toTell).eql([watched()]);
+    const owner = stand({ frameUnreadable: true });
+    should((await owner.prompts.handle([watched({ mode: 'interactive' })])).toTell).eql([]);
   });
 });
 
@@ -855,9 +893,10 @@ describe('a counting-down prompt is one episode', () => {
       run.setup.now += 10_000;
       await run.prompts.handle([watched()]);
     }
-    should(run.pressed).eql(['Enter']);
-    should(run.acts).have.length(1);
-    should(run.events.filter(event => event.type === 'fleet.warden_command_prompt_failed')).have.length(1);
+    // One episode: the tries are bounded across the whole two minutes, never one per tick.
+    should(run.pressed).eql(Array.from({ length: MAX_KEY_TRIES }, () => 'Enter'));
+    should(run.acts).have.length(MAX_KEY_TRIES);
+    should(run.events.filter(event => event.type === 'fleet.warden_command_prompt_failed')).have.length(MAX_KEY_TRIES);
     should(Object.keys(run.memory())).eql(['s1']);
   });
 
