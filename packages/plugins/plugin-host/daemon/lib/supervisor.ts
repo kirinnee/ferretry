@@ -186,7 +186,7 @@ export class Supervisor {
       slot.error = `version ${spec.version} did not start: ${message}`;
       this.#deps.log.warn('plugin version failed to start', { plugin: spec.id, version: spec.version });
       // A start that fails with nothing running is a crash for the window; with an old version still serving it is not.
-      if (slot.current === undefined) this.#crashed(slot, spec, message);
+      if (slot.current === undefined) this.#crashed(slot, spec, message, switched);
       else slot.wanted = slot.current.spec.hash;
       this.#deps.changed();
       return;
@@ -198,22 +198,22 @@ export class Supervisor {
     slot.error = undefined;
     // The service publishes the same version's routes/client bytes in this turn, before any list-changed event.
     switched?.();
-    void candidate.ended.then(reason => this.#ended(slot, spec, candidate as RunningVersion, reason));
+    void candidate.ended.then(reason => this.#ended(slot, spec, candidate as RunningVersion, reason, switched));
     this.#deps.changed();
     await previous?.version.stop();
   }
 
-  #ended(slot: Slot, spec: LaunchSpec, version: RunningVersion, reason: string): void {
+  #ended(slot: Slot, spec: LaunchSpec, version: RunningVersion, reason: string, switched?: () => void): void {
     // Replaced or stopped on purpose: nothing to restart.
     if (this.#slots.get(spec.id) !== slot || slot.current?.version !== version) return;
     this.#deps.hooks?.remove(spec.id);
     slot.current = undefined;
     slot.error = `the plugin ended: ${reason}`;
-    this.#crashed(slot, spec, reason);
+    this.#crashed(slot, spec, reason, switched);
     this.#deps.changed();
   }
 
-  #crashed(slot: Slot, spec: LaunchSpec, reason: string): void {
+  #crashed(slot: Slot, spec: LaunchSpec, reason: string, switched?: () => void): void {
     const generation = slot.generation;
     if (!this.#wanted(slot, spec, generation)) return;
     const now = this.#deps.clock.nowMs();
@@ -229,7 +229,7 @@ export class Supervisor {
       void this.#serial(slot, async () => {
         // A timer may already have queued this behind a swap or stop. Recheck AT THE FRONT, not just at enqueue.
         if (this.#wanted(slot, spec, generation) && slot.parked === undefined && slot.current === undefined)
-          await this.#start(slot, spec, generation);
+          await this.#start(slot, spec, generation, switched);
       });
     });
   }

@@ -415,6 +415,32 @@ describe('the process channel', () => {
 });
 
 describe('the launcher', () => {
+  test('a failed snapshot handoff ends the owned group and refuses the launch', async () => {
+    const { root } = await diskRoot(await temp(), undefined, { setMode: true });
+    const child = fakeChild();
+    const spawn = {
+      start: () => ({
+        ...child.handle,
+        write: () => {
+          throw new Error('pipe refused snapshot');
+        },
+      }),
+    } as unknown as SpawnPort;
+    const spec = {
+      id: 'standup',
+      version: '1.0.0',
+      hash: 'a',
+      entry: '/approved/entry.js',
+      cwd: '/approved/source' as FencedPath,
+      load: async () => new Uint8Array(),
+    };
+    await expect(
+      new BunLauncher(spawn, new RuntimePrograms(root), new TestClock()).start(spec, spec.load),
+    ).rejects.toThrow('pipe refused snapshot');
+    expect(child.killed).toEqual(['SIGKILL']);
+    child.end(0);
+  });
+
   test('starts bun on the host program and the BUILT daemon file, inside the approved copy, with no .env, no macro, in its own group and sealed environment', async () => {
     const { root } = await diskRoot(await temp(), undefined, { setMode: true });
     const child = fakeChild();

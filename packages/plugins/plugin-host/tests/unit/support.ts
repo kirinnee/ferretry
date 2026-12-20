@@ -74,6 +74,7 @@ export class FakeChannel implements PluginChannel {
   readonly sent: HostMessage[] = [];
   closedByHost = false;
   #listener: ChannelListener | undefined;
+  readonly #requests: (() => void)[] = [];
   autoReady = true;
   autoStop = true;
   listen(listener: ChannelListener): void {
@@ -82,7 +83,16 @@ export class FakeChannel implements PluginChannel {
   }
   send(message: HostMessage): void {
     this.sent.push(message);
+    if (message.t === 'req') for (const resolve of this.#requests.splice(0)) resolve();
     if (message.t === 'stop' && this.autoStop) queueMicrotask(() => this.end('stopped'));
+  }
+  /** Wait for actual dispatch, including any durable-approval reads before the request reaches the child. */
+  whenRequested(): Promise<void> {
+    return this.sent.some(message => message.t === 'req')
+      ? Promise.resolve()
+      : new Promise(resolve => {
+          this.#requests.push(resolve);
+        });
   }
   close(): void {
     this.closedByHost = true;

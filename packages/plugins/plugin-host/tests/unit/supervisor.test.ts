@@ -176,6 +176,21 @@ describe('the supervisor', () => {
     expect(supervisor.status('standup').running?.hash).toBe('a');
   });
 
+  test('a candidate ending in the same turn as ready is refused', async () => {
+    const { supervisor, launcher } = build();
+    launcher.plan.push(channel => {
+      channel.autoReady = false;
+    });
+    const starting = supervisor.activate(spec('a'));
+    await settle();
+    launcher.started[0]!.channel.emit({ t: 'ready' });
+    launcher.started[0]!.channel.end('ended beside ready');
+    await starting;
+    expect(supervisor.status('standup').error).toContain('ended as it became ready');
+    expect(supervisor.status('standup').running).toBeUndefined();
+    await supervisor.stopAll();
+  });
+
   test('stop ends it, forgets it and cancels a restart that was waiting', async () => {
     const { supervisor, launcher, clock } = build();
     await supervisor.activate(spec('a'));

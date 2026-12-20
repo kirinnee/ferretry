@@ -140,7 +140,7 @@ test.each(['copy', 'built'] as const)('boot records a %s read failure and still 
     };
   else
     fresh.copies.readBuilt = async (id, hash, half) => {
-      if (id === 'broken') throw new Error('bounded read refused');
+      if (id === 'broken') throw 'bounded read refused';
       return await readBuilt(id, hash, half);
     };
   await fresh.host.boot();
@@ -148,6 +148,27 @@ test.each(['copy', 'built'] as const)('boot records a %s read failure and still 
   expect((await fresh.host.view('healthy')).state).toBe('running');
   expect(fresh.supervisor.status('healthy').running).toBeDefined();
   await fresh.host.stop();
+});
+
+test('a first launch recovered by a crash retry publishes that same version of routes and client bytes', async () => {
+  w.folders.save('standup', { ...DAEMON, 'app/index.ts': 'export default 1' });
+  await w.host.scan();
+  w.launcher.failWith = 'temporary launch error';
+  const hash = (await waiting())!.hash;
+  await w.host.approve('standup', hash);
+  w.launcher.failWith = undefined;
+  w.clock.tick(1000);
+  await sleep();
+  for (let turn = 0; turn < 40; turn += 1) await Promise.resolve();
+  expect((await w.host.view('standup')).state).toBe('running');
+  expect((await w.host.view('standup')).reason).toBeUndefined();
+  const entry = (await w.host.list()).entries.find(candidate => candidate.id === 'standup')!;
+  expect(entry.client).toBeDefined();
+  const answer = w.host.proxy('standup', { method: 'GET', path: '/v1/standup/hello', query: '', headers: {} });
+  await w.launcher.started[0]!.channel.whenRequested();
+  w.launcher.started[0]!.channel.answerNext(200, 'recovered version');
+  expect((await answer)?.body).toBe('recovered version');
+  await w.host.stop();
 });
 
 describe('a save', () => {

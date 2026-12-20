@@ -485,6 +485,7 @@ export class PluginHost {
         },
         () => {
           entry.running = running;
+          target.problem = undefined;
         },
       );
       const status = this.#deps.processes.status(id);
