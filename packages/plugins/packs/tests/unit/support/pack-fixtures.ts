@@ -209,7 +209,7 @@ export const bigPack = (live = 60, ended = 300): PackTable => {
 };
 
 /** The longest name the phone tests draw: no spaces, so only an ellipsis can keep it inside the panel. */
-export const LONG_NAME = `reviewer-of-the-migration-ordering-and-the-dual-write-plan-${'x'.repeat(20)}`;
+const LONG_NAME = `reviewer-of-the-migration-ordering-and-the-dual-write-plan-${'x'.repeat(20)}`;
 
 /**
  * The most counts a phone is asked to hold: 12 need you, 48 work (the lead is one), 7 sit at their prompt, 312 are done (ended ones are shown

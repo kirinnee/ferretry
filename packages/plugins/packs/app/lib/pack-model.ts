@@ -67,7 +67,7 @@ export const costKindOf = (member: Member): CostKind => {
 };
 
 /** `~$1.20` for a ferret still at work, `≥$1.20` for a floor, `$1.20` when final; a total follows the same marks. */
-export const costMark = (kind: CostKind): string => (kind === 'running' ? '~' : kind === 'floor' ? '≥' : '');
+const costMark = (kind: CostKind): string => (kind === 'running' ? '~' : kind === 'floor' ? '≥' : '');
 export const formatMemberCost = (member: Member): string | undefined =>
   member.spend?.costUsd === undefined
     ? undefined
