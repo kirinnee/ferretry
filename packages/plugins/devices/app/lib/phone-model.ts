@@ -34,12 +34,31 @@ export const KIND_WORDS: Readonly<Record<PhoneKind, string>> = {
   watchos: 'Apple Watch',
 };
 
-/** Where a pointer is on the drawn picture, as a point on the phone's own screen; `undefined` outside the picture. */
-export function phonePoint(
-  pointer: { readonly clientX: number; readonly clientY: number },
+/**
+ * The part of `box` the picture really covers. The picture is drawn `object-fit: contain` in a frame that may be a different
+ * shape (a landscape picture in a narrow, tall frame leaves bars above and below), so only this rectangle is the phone.
+ */
+export function fittedRect(
   box: { readonly left: number; readonly top: number; readonly width: number; readonly height: number },
   screen: { readonly width: number; readonly height: number },
+): { readonly left: number; readonly top: number; readonly width: number; readonly height: number } {
+  if (screen.width <= 0 || screen.height <= 0) return { left: box.left, top: box.top, width: 0, height: 0 };
+  const scale = Math.min(box.width / screen.width, box.height / screen.height);
+  const width = screen.width * scale;
+  const height = screen.height * scale;
+  return { left: box.left + (box.width - width) / 2, top: box.top + (box.height - height) / 2, width, height };
+}
+
+/**
+ * Where a pointer is on the drawn picture, as a point on the phone's own screen; `undefined` outside the picture itself (the
+ * letterbox bars of a frame that is a different shape are not the phone).
+ */
+export function phonePoint(
+  pointer: { readonly clientX: number; readonly clientY: number },
+  frame: { readonly left: number; readonly top: number; readonly width: number; readonly height: number },
+  screen: { readonly width: number; readonly height: number },
 ): { readonly x: number; readonly y: number } | undefined {
+  const box = fittedRect(frame, screen);
   if (box.width <= 0 || box.height <= 0) return undefined;
   const fx = (pointer.clientX - box.left) / box.width;
   const fy = (pointer.clientY - box.top) / box.height;

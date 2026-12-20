@@ -29,6 +29,7 @@ const phone: PhoneView = {
   workerName: kind === 'android' ? 'Android VM 1' : 'Mac mini',
   open: true,
   holder: params.get('holder') === 'person' ? 'person' : 'free',
+  heldByYou: params.get('holder') === 'person',
 };
 
 /** A made-up app screen, drawn here: a status bar, a title and a few cards. Never a real screen. */
@@ -58,7 +59,8 @@ const client: PluginClient = {
     if (params.get('refused') === '1') {
       throw Object.assign(new Error('refused'), { status: 403, code: 'grant_required' });
     }
-    if (route === 'GET /v1/devices') return { phones: [{ ...phone, holder: holder.current }] };
+    if (route === 'GET /v1/devices')
+      return { phones: [{ ...phone, holder: holder.current, heldByYou: holder.current === 'person' }] };
     if (route.endsWith('/control')) {
       holder.current = holder.current === 'person' ? 'free' : 'person';
       return { holder: holder.current };

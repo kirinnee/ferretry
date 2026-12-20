@@ -1,6 +1,6 @@
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import {
-  ControlBodySchema,
+  type ControlBodySchema,
   type PhoneHolder,
   type PhoneView,
   PhoneViewSchema,

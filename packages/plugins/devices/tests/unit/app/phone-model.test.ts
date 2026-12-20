@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'bun:test';
-import { controlsFor, keyInput, phonePoint, refusalSentence, touchInput } from '../../../app/lib/phone-model.ts';
+import {
+  controlsFor,
+  fittedRect,
+  keyInput,
+  phonePoint,
+  refusalSentence,
+  touchInput,
+} from '../../../app/lib/phone-model.ts';
 import { TouchSlots } from '../../../app/lib/touch-slots.ts';
 
 describe('the controls row', () => {
@@ -23,6 +30,28 @@ describe('where a pointer is on the phone', () => {
     expect(phonePoint({ clientX: 99, clientY: 100 }, box, screen)).toBeUndefined();
     expect(phonePoint({ clientX: 150, clientY: 451 }, box, screen)).toBeUndefined();
     expect(phonePoint({ clientX: 1, clientY: 1 }, { ...box, width: 0 }, screen)).toBeUndefined();
+  });
+});
+
+describe('the part of the frame the picture covers', () => {
+  const frame = { left: 0, top: 0, width: 390, height: 700 };
+  it('is the whole frame when the shapes match, and bars above and below for a wider picture', () => {
+    expect(fittedRect({ left: 10, top: 20, width: 200, height: 400 }, { width: 100, height: 200 })).toEqual({
+      left: 10,
+      top: 20,
+      width: 200,
+      height: 400,
+    });
+    expect(fittedRect(frame, { width: 720, height: 360 })).toEqual({ left: 0, top: 252.5, width: 390, height: 195 });
+  });
+  it('maps a point on a landscape picture in a tall frame, and ignores the bars', () => {
+    const landscape = { width: 720, height: 360 };
+    expect(phonePoint({ clientX: 97.5, clientY: 301.25 }, frame, landscape)).toEqual({ x: 180, y: 90 });
+    expect(phonePoint({ clientX: 195, clientY: 100 }, frame, landscape)).toBeUndefined();
+    expect(phonePoint({ clientX: 195, clientY: 600 }, frame, landscape)).toBeUndefined();
+  });
+  it('covers nothing for a picture with no size', () => {
+    expect(fittedRect(frame, { width: 0, height: 0 }).width).toBe(0);
   });
 });
 

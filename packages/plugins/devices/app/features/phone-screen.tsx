@@ -27,9 +27,13 @@ export interface PhoneScreenProps {
 export function PhoneScreen({ client, phone, onTakeOver, onHandBack, onList }: PhoneScreenProps) {
   const stream = usePhoneStream(client, phone);
   const slots = useRef(new TouchSlots());
+  // Where each finger last was on the picture, so a lift in the bars still lifts it there.
+  const lastAt = useRef(new Map<number, { readonly x: number; readonly y: number }>());
   const glass = useRef<HTMLDivElement>(null);
   const [menu, setMenu] = useState(false);
-  const held = phone.holder === 'person';
+  // Several screens may watch one phone; only the one that took it over drives it (the daemon decides, and tells each screen).
+  const held = phone.heldByYou;
+  const heldElsewhere = phone.holder === 'person' && !held;
   const live = stream.state.state === 'live';
   const driving = held && live;
   // The picture's own size is the truth while it is moving (a rotation shows here before the list is read again).
@@ -46,10 +50,18 @@ export function PhoneScreen({ client, phone, onTakeOver, onHandBack, onList }: P
         : action === 'up'
           ? slots.current.up(event.pointerId)
           : slots.current.of(event.pointerId);
+    if (slot === undefined) return;
     const at = point(event);
-    if (slot === undefined || (at === undefined && action !== 'up')) return;
-    // A lift outside the picture still lifts the finger, where it was last seen.
-    stream.send(touchInput(action, slot, at ?? { x: 0, y: 0 }));
+    if (at === undefined && action === 'down') {
+      // A press in the bars beside the picture is not a touch: the finger is not down, so its number is given back.
+      slots.current.up(event.pointerId);
+      return;
+    }
+    if (at === undefined && action === 'move') return;
+    const where = at ?? lastAt.current.get(slot) ?? { x: 0, y: 0 };
+    if (action === 'up') lastAt.current.delete(slot);
+    else lastAt.current.set(slot, where);
+    stream.send(touchInput(action, slot, where));
   };
   const onKey = (event: KeyboardEvent): void => {
     const input = driving ? keyInput(event) : undefined;
@@ -68,7 +80,13 @@ export function PhoneScreen({ client, phone, onTakeOver, onHandBack, onList }: P
       Hand back
     </Button>
   ) : (
-    <Button type="button" variant="primary" onClick={onTakeOver} disabled={!live} data-phone-take-over="">
+    <Button
+      type="button"
+      variant="primary"
+      onClick={onTakeOver}
+      disabled={!live || heldElsewhere}
+      data-phone-take-over=""
+    >
       Take over
     </Button>
   );
@@ -82,7 +100,9 @@ export function PhoneScreen({ client, phone, onTakeOver, onHandBack, onList }: P
             {phone.workerName} · {KIND_WORDS[phone.kind]}
           </p>
         </div>
-        <Badge tone={held ? 'accent' : live ? 'ok' : 'pend'}>{held ? 'You hold it' : live ? 'Live' : 'Not live'}</Badge>
+        <Badge tone={held ? 'accent' : heldElsewhere ? 'pend' : live ? 'ok' : 'pend'}>
+          {held ? 'You hold it' : heldElsewhere ? 'Held by another screen' : live ? 'Live' : 'Not live'}
+        </Badge>
         <Button type="button" variant="ghost" size="sm" onClick={onList}>
           All phones
         </Button>

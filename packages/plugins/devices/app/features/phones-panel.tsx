@@ -4,17 +4,26 @@
  * It composes what the half owns: the list (`usePhones`), the shell's instance tabs (`useWorkspaceInstanceList`: an open phone
  * is a tab, its ✕ closes the phone on the daemon), and one `PhoneScreen` for the phone on show. Without the `device` grant
  * or the unlock the daemon refuses the list, and the panel says that in a sentence rather than showing nothing.
+ *
+ * The shell keeps every panel mounted, so this one stays mounted for its tabs' registration, but a phone's PICTURE STREAM is
+ * attached only while this panel is the one on show: switching to Chat or another panel closes it, and coming back opens it
+ * again (a hidden panel must not hold one of a phone's few viewer places). The list wins over a screen while "All phones" is
+ * open, and Open / Show also select the phone's tab in the shell, so the tab row and the screen never disagree.
  */
-import { useWorkspaceInstanceList } from '@ferretry/app';
+import { useWorkspaceInstanceList, useWorkspaceInstances } from '@ferretry/app';
 import { Badge, Button } from '@ferretry/app/ui';
 import type { PluginClient } from '@ferretry/kernel/manifest';
-import { useState } from 'react';
+import { useState, useSyncExternalStore } from 'react';
 import type { PhoneView } from '../../contract/index.ts';
 import { usePhones } from '../hooks/use-phones.ts';
 import { KIND_WORDS } from '../lib/phone-model.ts';
 import { PhoneScreen } from './phone-screen.tsx';
 
 const keyOf = (phone: PhoneView): string => `${phone.worker}/${phone.id}`;
+/** The shell's name for this panel; its tabs are `<panel>:<phone>`. */
+const PANEL = 'devices.phones';
+const none = (): string => '';
+const noListen = (): (() => void) => () => undefined;
 
 export function PhonesPanel({ client, pollMs }: { readonly client: PluginClient; readonly pollMs?: number }) {
   const phones = usePhones(client, pollMs);
@@ -22,10 +31,15 @@ export function PhonesPanel({ client, pollMs }: { readonly client: PluginClient;
   const [listing, setListing] = useState(false);
   const all = phones.phones ?? [];
   const open = all.filter(phone => phone.open);
-  const current = open.find(phone => keyOf(phone) === shown) ?? (listing ? undefined : open[0]);
+  // The list wins: while it is open there is no screen, whichever phone was shown last.
+  const current = listing ? undefined : (open.find(phone => keyOf(phone) === shown) ?? open[0]);
+  const store = useWorkspaceInstances();
+  const active = useSyncExternalStore(store?.subscribe ?? noListen, store?.active ?? none);
+  // Outside a shell there is no other panel to hide behind, so the screen is always on show.
+  const onShow = store === null || active === PANEL || active.startsWith(`${PANEL}:`);
 
   useWorkspaceInstanceList(
-    'devices.phones',
+    PANEL,
     open.map(phone => ({ id: keyOf(phone), label: phone.name })),
     {
       select: id => {
@@ -45,6 +59,7 @@ export function PhonesPanel({ client, pollMs }: { readonly client: PluginClient;
     if (phone.open || (await phones.open(phone))) {
       setShown(keyOf(phone));
       setListing(false);
+      store?.select(`${PANEL}:${keyOf(phone)}`);
     }
   };
 
@@ -64,7 +79,7 @@ export function PhonesPanel({ client, pollMs }: { readonly client: PluginClient;
       )}
       {current === undefined ? (
         <PhoneList phones={all} onShow={phone => void show(phone)} />
-      ) : (
+      ) : onShow ? (
         <PhoneScreen
           key={keyOf(current)}
           client={client}
@@ -73,7 +88,7 @@ export function PhonesPanel({ client, pollMs }: { readonly client: PluginClient;
           onHandBack={() => void phones.setHolder(current, 'hand-back')}
           onList={() => setListing(true)}
         />
-      )}
+      ) : null}
     </div>
   );
 }

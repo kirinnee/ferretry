@@ -2,7 +2,12 @@ import { describe, expect, test } from 'bun:test';
 import type { AuditDraft } from '@ferretry/core-gate/contract';
 import { device, ferret, owner, testHost } from '@ferretry/kernel/testing';
 import remotes from '@ferretry/plugin-remotes/daemon';
-import { PICTURE_CHUNK_HEADER_BYTES, PhonesAnswerSchema, TreeAnswerSchema } from '../../contract/index.ts';
+import {
+  PHONE_REFUSALS,
+  PICTURE_CHUNK_HEADER_BYTES,
+  PhonesAnswerSchema,
+  TreeAnswerSchema,
+} from '../../contract/index.ts';
 import devices from '../../daemon/index.ts';
 import { IPHONE, PIXEL, WORKER, linkWorker } from '../support/fake-worker.ts';
 
@@ -40,7 +45,9 @@ describe('a phone over a real worker link', () => {
   test('the list shows the worker’s phones; open starts a screen; a picture streams newest-first; a tap reaches the worker; close ends it', async () => {
     const m = await machine();
     const list = PhonesAnswerSchema.parse((await m.host.request('GET', '/v1/devices', { as: SEER })).json()).phones;
-    expect(list).toEqual([{ ...PIXEL, worker: WORKER, workerName: 'android vm', open: false, holder: 'free' }]);
+    expect(list).toEqual([
+      { ...PIXEL, worker: WORKER, workerName: 'android vm', open: false, holder: 'free', heldByYou: false },
+    ]);
 
     const opened = await openPhone(m);
     expect(opened.status).toBe(200);
@@ -92,7 +99,20 @@ describe('a phone over a real worker link', () => {
     const taken = await m.host.request('POST', `${base}/control`, { as: SEER, body: { act: 'take-over' } });
     expect(taken.json()).toEqual({ holder: 'person' });
     const listed = PhonesAnswerSchema.parse((await m.host.request('GET', '/v1/devices', { as: SEER })).json()).phones;
-    expect(listed[0]?.holder).toBe('person');
+    expect(listed[0]).toMatchObject({ holder: 'person', heldByYou: true });
+    // Another paired device sees that the phone is held, but is not the holder, and may neither drive nor take it.
+    const other = PhonesAnswerSchema.parse((await m.host.request('GET', '/v1/devices', { as: VIEWER })).json()).phones;
+    expect(other[0]).toMatchObject({ holder: 'person', heldByYou: false });
+    const stolen = await m.host.request('POST', `${base}/control`, { as: VIEWER, body: { act: 'take-over' } });
+    expect(stolen.status).toBe(409);
+    expect(stolen.json()).toMatchObject({ code: 'held_by_other' });
+    const stream = await m.host.socket(`${base}/stream`, { as: VIEWER });
+    stream.handler?.fromClient(JSON.stringify({ t: 'key', key: 'home' }));
+    expect(stream.closed?.reason).toBe(PHONE_REFUSALS.heldByOther.sentence);
+    expect(m.worker.heard()).toEqual([]);
+    const mine = await m.host.socket(`${base}/stream`, { as: SEER });
+    mine.handler?.fromClient(JSON.stringify({ t: 'key', key: 'home' }));
+    expect(m.worker.heard()).toEqual([{ t: 'key', phone: PIXEL.id, key: 'home' }]);
     expect((await m.host.request('POST', `${base}/control`, { as: SEER, body: { act: 'hand-back' } })).json()).toEqual({
       holder: 'free',
     });

@@ -12,6 +12,7 @@ export const phoneView = (id: string, extra: Partial<PhoneView> = {}): PhoneView
   workerName: 'Android VM 1',
   open: false,
   holder: 'free',
+  heldByYou: false,
   ...extra,
 });
 

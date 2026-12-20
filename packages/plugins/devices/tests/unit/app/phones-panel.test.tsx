@@ -34,9 +34,11 @@ const byLabel = (label: string): HTMLButtonElement => {
 /** A daemon that keeps phones in memory: open/control change the list the next read answers. */
 function daemon(initial: PhoneView[]) {
   const phones = [...initial];
-  const fake = phoneClient(route => {
+  const fake = phoneClient((route, init) => {
     if (route === 'GET /v1/devices') return { phones };
-    const index = 0;
+    // The phone the call names (`:phone`), else the first.
+    const named = phones.findIndex(candidate => candidate.id === init?.params?.phone);
+    const index = Math.max(0, named);
     const phone = phones[index] as PhoneView;
     if (route.endsWith('/open')) {
       phones[index] = { ...phone, open: true };
@@ -49,8 +51,11 @@ function daemon(initial: PhoneView[]) {
   return { ...fake, phones };
 }
 
+const PANEL = 'devices.phones';
 const mountPanel = async (fake: ReturnType<typeof daemon>) => {
   const store = new WorkspaceInstances();
+  // The Phones panel is the one on show, as when a person picked it in the shell.
+  store.select(PANEL);
   const page = await mount(
     <WorkspaceInstancesProvider store={store}>
       <PhonesPanel client={fake.client} pollMs={3_600_000} />
@@ -138,6 +143,61 @@ describe('PhonesPanel', () => {
   });
 });
 
+describe('the Phones panel and the shell', () => {
+  const two = () => daemon([phoneView('emu-1', { open: true }), phoneView('emu-2')]);
+
+  test('All phones keeps working after a phone is shown: open the first, list, open the second, and the second is the active tab', async () => {
+    const { store, page } = await mountPanel(two());
+    expect(pick('[data-phone-screen]').getAttribute('data-phone-screen')).toBe('w1/emu-1');
+    expect(store.active()).toBe('devices.phones:w1/emu-1');
+    await interact(() => byLabel('All phones').click());
+    await settle();
+    expect(document.body.querySelector('[data-phone-screen]')).toBeNull();
+    expect(document.body.querySelector('[data-phones-list]')).not.toBeNull();
+    // The list stays up on later reads, even though the first phone is still the one the tab row marks.
+    await interact(() => byLabel('Open').click());
+    await settle();
+    expect(pick('[data-phone-screen]').getAttribute('data-phone-screen')).toBe('w1/emu-2');
+    expect(store.active()).toBe('devices.phones:w1/emu-2');
+    expect(store.list().map(tab => tab.key)).toEqual(['devices.phones:w1/emu-1', 'devices.phones:w1/emu-2']);
+    // Back through the list to the first phone: Show selects its tab too, and a tab press still shows its screen.
+    await interact(() => byLabel('All phones').click());
+    await settle();
+    await interact(() => [...document.body.querySelectorAll('button')].find(b => b.textContent === 'Show')?.click());
+    await settle();
+    expect(store.active()).toBe('devices.phones:w1/emu-1');
+    expect(pick('[data-phone-screen]').getAttribute('data-phone-screen')).toBe('w1/emu-1');
+    await page.unmount();
+  });
+
+  test('a hidden panel holds no picture stream: none before it is shown, it closes on Chat and opens again on return', async () => {
+    const fake = two();
+    const store = new WorkspaceInstances();
+    const page = await mount(
+      <WorkspaceInstancesProvider store={store}>
+        <PhonesPanel client={fake.client} pollMs={3_600_000} />
+      </WorkspaceInstancesProvider>,
+    );
+    await settle();
+    // Mounted, its tab registered, but Chat (nothing yet) is on show: no stream.
+    expect(store.list().map(tab => tab.key)).toEqual(['devices.phones:w1/emu-1']);
+    expect(fake.opened).toHaveLength(0);
+    await interact(() => store.select('devices.phones:w1/emu-1'));
+    await settle();
+    expect(fake.opened).toHaveLength(1);
+    expect(fake.closes).toHaveLength(0);
+    await interact(() => store.select('chat'));
+    await settle();
+    expect(fake.closes).toHaveLength(1);
+    expect(document.body.querySelector('[data-phone-screen]')).toBeNull();
+    await interact(() => store.select('devices.phones:w1/emu-1'));
+    await settle();
+    expect(fake.opened).toHaveLength(2);
+    expect(document.body.querySelector('[data-phone-screen]')).not.toBeNull();
+    await page.unmount();
+  });
+});
+
 describe('PhoneScreen', () => {
   const live = async (view: PhoneView) => {
     const fake = daemon([view]);
@@ -178,7 +238,7 @@ describe('PhoneScreen', () => {
   });
 
   test('Take over asks the daemon, and a held phone lets controls, touch and keys up the stream', async () => {
-    const { fake, page } = await live(phoneView('emu-1', { open: true, holder: 'person' }));
+    const { fake, page } = await live(phoneView('emu-1', { open: true, holder: 'person', heldByYou: true }));
     expect(byLabel('Hand back')).toBeDefined();
     await interact(() => byLabel('Home').click());
     expect(fake.sent.at(-1)).toBe('{"t":"key","key":"home"}');
@@ -207,6 +267,60 @@ describe('PhoneScreen', () => {
     await page.unmount();
   });
 
+  test('a phone another screen holds says so, cannot be taken, and sends nothing up the stream', async () => {
+    const { fake, page } = await live(phoneView('emu-1', { open: true, holder: 'person', heldByYou: false }));
+    expect(words()).toContain('Held by another screen');
+    expect(words()).not.toContain('You hold it');
+    expect(byLabel('Take over').disabled).toBe(true);
+    expect(byLabel('Home').disabled).toBe(true);
+    const glass = pick('[data-phone-glass]');
+    const before = fake.sent.length;
+    await interact(() => {
+      glass.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 1, clientX: 5, clientY: 5 }));
+      glass.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'a' }));
+    });
+    expect(fake.sent.length).toBe(before);
+    await page.unmount();
+  });
+
+  test('after Rotate in a narrow pane a touch lands where the picture is drawn, and a touch in the bars is no touch', async () => {
+    const { fake, page } = await live(phoneView('emu-1', { open: true, holder: 'person', heldByYou: true }));
+    // The phone turns: the next picture is landscape, drawn at 390 px wide inside a frame that stays tall.
+    await interact(() => {
+      for (const chunk of encodePictureChunks(2, 720, 360, new Uint8Array([1, 2, 3, 4]))) fake.daemon.frame(chunk);
+    });
+    await settle();
+    const glass = pick('[data-phone-glass]');
+    glass.getBoundingClientRect = () =>
+      ({ left: 0, top: 0, width: 390, height: 700, right: 390, bottom: 700, x: 0, y: 0 }) as DOMRect;
+    const pointer = (type: string, id: number, x: number, y: number) =>
+      glass.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerId: id, clientX: x, clientY: y }));
+    const before = fake.sent.length;
+    await interact(() => {
+      // The bar above the picture (the picture covers y 252.5–447.5): not a touch, its finger is given back.
+      pointer('pointerdown', 3, 195, 100);
+      pointer('pointermove', 3, 195, 300);
+      pointer('pointerup', 3, 195, 300);
+    });
+    expect(fake.sent.length).toBe(before);
+    await interact(() => {
+      // A quarter across and a quarter down the picture itself, off centre.
+      pointer('pointerdown', 4, 97.5, 301.25);
+      pointer('pointerup', 4, 97.5, 301.25);
+    });
+    expect(fake.sent.slice(-2)).toEqual([
+      '{"t":"touch","action":"down","pointer":0,"x":180,"y":90}',
+      '{"t":"touch","action":"up","pointer":0,"x":180,"y":90}',
+    ]);
+    await interact(() => {
+      // A lift in the bars still lifts the finger, where it was last seen on the picture.
+      pointer('pointerdown', 5, 195, 350);
+      pointer('pointerup', 5, 195, 20);
+    });
+    expect(fake.sent.at(-1)).toBe('{"t":"touch","action":"up","pointer":0,"x":360,"y":180}');
+    await page.unmount();
+  });
+
   test('does not send touch or keys while nobody holds the phone, and Take over / Hand back call the daemon', async () => {
     const { fake, page } = await live(phoneView('emu-1', { open: true }));
     const glass = pick('[data-phone-glass]');
@@ -222,7 +336,7 @@ describe('PhoneScreen', () => {
   });
 
   test('folds the row into one menu that sends the same keys', async () => {
-    const { fake, page } = await live(phoneView('emu-1', { open: true, holder: 'person' }));
+    const { fake, page } = await live(phoneView('emu-1', { open: true, holder: 'person', heldByYou: true }));
     await press('button[aria-label="Phone controls"]');
     const menu = pick('[data-phone-menu]');
     await interact(() =>
