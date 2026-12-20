@@ -74,7 +74,7 @@ export function launchLedger(db: LedgerDb, caller: string): LaunchLedger {
   return {
     id: async () => {
       const read = async (): Promise<string | undefined> => {
-        const found = await db.page('SELECT id FROM ledger WHERE one = ?', [1]);
+        const found = await db.page('SELECT id FROM ledger WHERE one = ? LIMIT 1', [1]);
         if (!found.ok) throw new Error('the launch ledger could not be read');
         return (found.value as readonly { readonly id: string }[])[0]?.id;
       };

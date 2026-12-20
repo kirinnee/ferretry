@@ -101,7 +101,10 @@ export interface MachineFerrets {
   look(host: TailHostId): Promise<void>;
   /** The machine was revoked: it will never answer, so its ferrets are settled here. */
   removed(host: TailHostId): Promise<void>;
-  /** Looks at every up machine with a ferret not yet ended, every ten seconds. */
+  /**
+   * Looks at every up machine with a ferret not yet ended, every ten seconds. Armed only while there is one: a daemon with
+   * no ferret on another machine has no timer. Call it when records are loaded; a start calls it itself.
+   */
   watch(): void;
   close(): void;
 }
@@ -259,6 +262,7 @@ export function createMachineFerrets(deps: MachineFerretsDeps): MachineFerrets {
     inFlight.add(born.id);
     try {
       const answer = await send(request, born, wire);
+      arm();
       const no =
         answer.answer === 'refused'
           ? answer.reason
@@ -277,6 +281,22 @@ export function createMachineFerrets(deps: MachineFerretsDeps): MachineFerrets {
     } finally {
       inFlight.delete(born.id);
     }
+  };
+
+  const arm = (): void => {
+    const unended = () => deps.records.linked().filter(each => each.state !== 'stopped');
+    if (timer !== undefined || unended().length === 0) return;
+    timer = deps.clock.every(milliseconds(LOOK_MS), () => {
+      const hosts = new Set(unended().map(each => each.machine as TailHostId));
+      if (hosts.size === 0) {
+        timer?.();
+        timer = undefined;
+        return;
+      }
+      for (const host of hosts)
+        if (deps.up(host))
+          void look(host).catch(() => deps.say(`remote: host ${host}: its ferrets could not be brought up to date`));
+    });
   };
 
   const look: MachineFerrets['look'] = async host => {
@@ -332,19 +352,7 @@ export function createMachineFerrets(deps: MachineFerretsDeps): MachineFerrets {
           await ended(current, 'its machine was removed; it may run there until that machine next reaches this daemon');
         });
     },
-    watch: () => {
-      timer ??= deps.clock.every(milliseconds(LOOK_MS), () => {
-        const hosts = new Set(
-          deps.records
-            .linked()
-            .filter(each => each.state !== 'stopped')
-            .map(each => each.machine as TailHostId),
-        );
-        for (const host of hosts)
-          if (deps.up(host))
-            void look(host).catch(() => deps.say(`remote: host ${host}: its ferrets could not be brought up to date`));
-      });
-    },
+    watch: arm,
     close: () => {
       timer?.();
       timer = undefined;

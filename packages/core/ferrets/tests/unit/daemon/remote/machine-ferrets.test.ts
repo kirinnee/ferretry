@@ -37,6 +37,7 @@ function rig() {
   const causes: string[] = [];
   let ticks: (() => void) | undefined;
   let cancelled = 0;
+  let armed = 0;
   f.ports.saveDetails = async (ferret, next) => void details.set(ferret, next);
   f.ports.causes = {
     begin: async (ferret: string, act: string) => void causes.push(`${act} ${ferret}`),
@@ -70,6 +71,7 @@ function rig() {
       },
       clock: {
         every: (_ms, tick) => {
+          armed += 1;
           ticks = tick;
           return () => {
             cancelled += 1;
@@ -108,6 +110,7 @@ function rig() {
     record,
     tick: () => ticks?.(),
     cancelled: () => cancelled,
+    armed: () => armed,
     notice: () => f.registry.detailsOf(fresh)?.notice,
     start: (more: Partial<StartRequest> = {}) => f.service.start({ ...wanted, ...more }, PERSON_ORIGIN),
   };
@@ -429,12 +432,14 @@ describe('what the host holds settles the record', () => {
     expect(world.asked).toEqual(['held']);
   });
 
-  test('looks every ten seconds at the machines that are up, until closed', async () => {
+  test('looks every ten seconds at the machines that are up, and stops by itself when no ferret is left to hear of', async () => {
     const world = rig();
+    world.machines.watch();
+    expect(world.armed()).toBe(0);
     world.host.answer = { answer: 'unknown' };
     await world.start();
     world.machines.watch();
-    world.machines.watch();
+    expect(world.armed()).toBe(1);
     world.asked.length = 0;
     world.host.up = false;
     world.tick();
@@ -445,6 +450,19 @@ describe('what the host holds settles the record', () => {
     world.tick();
     await settled();
     expect(world.record().state).toBe('working');
+    world.host.held = { ledger: 'L1', launches: [{ ferretId: world.id, launch: 1, state: 'stopped' }] };
+    world.tick();
+    await settled();
+    expect(world.record().state).toBe('stopped');
+    expect(world.cancelled()).toBe(0);
+    world.tick();
+    expect(world.cancelled()).toBe(1);
+  });
+
+  test('closing cancels the look, once', async () => {
+    const world = rig();
+    world.host.answer = { answer: 'unknown' };
+    await world.start();
     world.machines.close();
     world.machines.close();
     expect(world.cancelled()).toBe(1);
@@ -454,7 +472,6 @@ describe('what the host holds settles the record', () => {
     const world = rig();
     world.host.answer = { answer: 'unknown' };
     await world.start();
-    world.machines.watch();
     world.f.ports.save = async () => {
       throw new Error('disk full');
     };
