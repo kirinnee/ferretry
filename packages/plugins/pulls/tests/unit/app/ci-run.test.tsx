@@ -85,6 +85,9 @@ describe('CiRunPage', () => {
     expect(logs[0]?.className).toContain('min-h-control');
     expect(logs[0]?.className).toContain('inline-flex');
     expect(logs[0]?.className).toContain('items-center');
+    // One child only: loose text beside the screen-reader span would be separate flex items and lose its edge space.
+    expect(logs[0]?.childNodes.length).toBe(1);
+    expect(logs[0]?.firstElementChild?.textContent).toBe('Logs for lint on GitHub');
   });
 
   test('opening a job shows its steps with durations and marks the slowest once', async () => {
