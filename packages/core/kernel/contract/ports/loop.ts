@@ -12,7 +12,7 @@ export interface MachinePressure {
 export interface MachineHold {
   readonly shedOptional: boolean;
   readonly holdStarts: boolean;
-  readonly reason: 'healthy' | 'delay' | 'memory' | 'load' | 'unknown';
+  readonly reason: 'healthy' | 'delay' | 'memory' | 'load' | 'disk' | 'unknown';
 }
 
 /** The event loop's read-only account of its lateness and sampled machine pressure. No write or restart lever. */
