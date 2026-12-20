@@ -114,3 +114,68 @@ describe('the Tail host at boot', () => {
     expect(warned[0]).toContain('ferrets, other');
   });
 });
+
+describe('the Tail host while its owner is, or is not, serving (review round 1)', () => {
+  const own = manifest('ferrets', { entry: 'tail/hosted.ts', hosts: 'tails' });
+  const log = (warned: string[]) => ({ warn: (sentence: string) => warned.push(sentence) });
+
+  test('a stop that comes while the state folder is still being made means the process never starts', async () => {
+    let release!: () => void;
+    const made = new Promise<void>(resolve => (release = resolve));
+    const spawn = new FakeSpawn(() => undefined, false);
+    const booted = hostedAtBoot(
+      { ...adapters(spawn, []), makeFolder: () => made },
+      [own],
+      '/home/x',
+      clockAt(),
+      log([]),
+      NO_MASK,
+    );
+    booted.start();
+    await settle();
+    const stopping = booted.stop();
+    release();
+    await stopping;
+    await settle();
+    expect(spawn.starts).toHaveLength(0);
+  });
+
+  test('an owner that is not serving starts nothing; it starts when it serves, and stops when it stops serving', async () => {
+    let serving = false;
+    const spawn = new FakeSpawn(() => undefined, false);
+    const booted = hostedAtBoot(adapters(spawn, []), [own], '/home/x', clockAt(), log([]), NO_MASK, id => {
+      expect(id).toBe('ferrets');
+      return serving;
+    });
+    booted.start();
+    await settle();
+    expect(spawn.starts).toHaveLength(0);
+    serving = true;
+    booted.reconcile();
+    await settle();
+    expect(spawn.starts).toHaveLength(1);
+    booted.reconcile();
+    await settle();
+    expect(spawn.starts).toHaveLength(1);
+    serving = false;
+    booted.reconcile();
+    spawn.starts[0]?.exit('SIGKILL');
+    await settle();
+    expect(booted.registry.portFor('ferrets' as never).peer('tails')).toBeDefined();
+    serving = true;
+    booted.reconcile();
+    await settle();
+    expect(spawn.starts).toHaveLength(2);
+    const stopping = booted.stop();
+    spawn.starts[1]?.exit('SIGKILL');
+    await stopping;
+  });
+
+  test('a reconcile before boot has started the host does nothing', async () => {
+    const spawn = new FakeSpawn(() => undefined, false);
+    const booted = hostedAtBoot(adapters(spawn, []), [own], '/home/x', clockAt(), log([]), NO_MASK, () => true);
+    booted.reconcile();
+    await settle();
+    expect(spawn.starts).toHaveLength(0);
+  });
+});

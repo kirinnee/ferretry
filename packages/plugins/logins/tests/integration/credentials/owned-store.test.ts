@@ -700,7 +700,7 @@ test('an owned Codex login whose file cannot be read or has a second name is nev
       expect(status(id)?.word).toBe('needs_sign_in');
       expect(list.logins.find(login => login.id === id)?.signIn.available).toBe(true);
     }
-    const text = renderLoginList(list, 'fy');
+    const text = renderLoginList(list, 'fy', 0);
     const section = text.slice(text.indexOf('Needs sign-in:'));
     expect(section).toContain('fy login signin codex-locked');
     expect(section).toContain('fy login signin codex-linked');

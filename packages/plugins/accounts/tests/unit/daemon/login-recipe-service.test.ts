@@ -310,6 +310,19 @@ describe('a ferret proposing steps', () => {
     should(recipe.calls.filed).eql([]);
     should(reason.calls.filed).eql([]);
   });
+
+  it('should refuse a consent line that holds a value (a screen that echoes the account), and file nothing', async () => {
+    const w = world();
+
+    const refused = await w.service
+      .propose('session-1', { signIn: GITHUB_SIGN_IN }, 'Steps.', 'why', undefined, [
+        { origin: 'https://idp.example', kind: 'consent', asks: ['read your email', `signed in as ${SECRET}`] },
+      ])
+      .then(unexpected, asError);
+
+    should(refused.message).containEql('never holds a value');
+    should(w.calls.filed).eql([]);
+  });
 });
 
 describe('a listing as it may be served', () => {

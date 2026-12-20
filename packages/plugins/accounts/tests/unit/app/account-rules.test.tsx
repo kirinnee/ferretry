@@ -6,7 +6,7 @@ import { AccountRulesRevoke } from '../../../app/features/accounts/account-rules
 import { mount, must } from '../../support/app/dom.ts';
 import { click, settle } from '../../support/app/dom-form.ts';
 import { refused, ruleClient } from '../../support/app/sign-in-rule-client.ts';
-import { pageRule, ruleList, terminalRule } from '../../support/app/sign-in-rule-fixtures.ts';
+import { handRule, pageRule, ruleList, terminalRule } from '../../support/app/sign-in-rule-fixtures.ts';
 
 const q = <T extends Element>(root: ParentNode, selector: string): T => must(root.querySelector<T>(selector), selector);
 const github = { id: 'GITHUB_WORK', label: 'github work' } as unknown as AccountSummary;
@@ -32,7 +32,9 @@ const screen = async (world: Parameters<typeof ruleClient>[0], passkeys: string[
 describe('revoking all of an account’s rules', () => {
   it('draws nothing for an account with no rule, and counts only its own', async () => {
     const none = await screen({ list: ruleList({ rules: [terminalRule()] }) });
-    const some = await screen({ list: ruleList({ rules: [pageRule(), terminalRule()] }) });
+    const some = await screen({
+      list: ruleList({ rules: [handRule({ account: { id: 'GITHUB_WORK', label: 'github work' } }), terminalRule()] }),
+    });
     try {
       expect(none.mounted.container.querySelector('[data-account-rules]')).toBeNull();
       expect(q(some.mounted.container, '[data-account-rules-count]').textContent).toContain(
@@ -44,8 +46,19 @@ describe('revoking all of an account’s rules', () => {
     }
   });
 
+  it('counts only the account\u2019s sudo rules: its switch\u2019s record is ended on the account, not here (W1-12b)', async () => {
+    const only = await screen({ list: ruleList({ rules: [pageRule()] }) });
+    try {
+      expect(only.mounted.container.querySelector('[data-account-rules]')).toBeNull();
+    } finally {
+      await only.mounted.unmount();
+    }
+  });
+
   it('asks for a confirmation first, sends nothing until then, and cancels without a call', async () => {
-    const { fake, mounted } = await screen({ list: ruleList({ rules: [pageRule()] }) });
+    const { fake, mounted } = await screen({
+      list: ruleList({ rules: [handRule({ account: { id: 'GITHUB_WORK', label: 'github work' } })] }),
+    });
     try {
       await click(q(mounted.container, '[data-account-rules-revoke]'));
       expect(fake.keys().some(key => key.startsWith('POST /v1/accounts/'))).toBe(false);
@@ -65,7 +78,10 @@ describe('revoking all of an account’s rules', () => {
 
   it('revokes with the account’s route and no passkey, then says how many went', async () => {
     const passkeys: string[] = [];
-    const { fake, mounted } = await screen({ list: ruleList({ rules: [pageRule()] }), revoked: 1 }, passkeys);
+    const { fake, mounted } = await screen(
+      { list: ruleList({ rules: [handRule({ account: { id: 'GITHUB_WORK', label: 'github work' } })] }), revoked: 1 },
+      passkeys,
+    );
     try {
       await click(q(mounted.container, '[data-account-rules-revoke]'));
       await click(q(mounted.container, '[data-account-rules-confirm]'));
@@ -82,7 +98,7 @@ describe('revoking all of an account’s rules', () => {
 
   it('says why when the machine refuses', async () => {
     const { mounted } = await screen({
-      list: ruleList({ rules: [pageRule()] }),
+      list: ruleList({ rules: [handRule({ account: { id: 'GITHUB_WORK', label: 'github work' } })] }),
       fail: key => (key.endsWith('/revoke') ? refused('Something went wrong.', { status: 500 }) : undefined),
     });
     try {

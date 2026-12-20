@@ -1,5 +1,16 @@
 import { describe, expect, test } from 'bun:test';
-import { mkdtempSync, statSync } from 'node:fs';
+import { Database } from 'bun:sqlite';
+import {
+  chmodSync,
+  linkSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openLocalWorkerDb } from '../../worker-db/local.ts';
@@ -59,5 +70,141 @@ describe('the worker database of a process with no kernel around it', () => {
     const late = await opened.value.read('SELECT 1 AS n', [], { deadlineMs: -1 });
     expect(late).toEqual({ ok: false, error: { kind: 'timeout' } });
     opened.value.close();
+  });
+});
+
+const refusal = (opened: ReturnType<typeof openLocalWorkerDb>): string =>
+  opened.ok ? 'opened' : opened.error.kind === 'failed' ? opened.error.message : opened.error.kind;
+const SCHEMA = ['CREATE TABLE t (a INTEGER)'];
+
+describe('where the file may live and who may have it (review round 1)', () => {
+  test('a file that says it was written by a newer format is refused and left exactly as it was', () => {
+    const file = join(folder(), 'tails.sqlite');
+    const first = openLocalWorkerDb({ file, schema: SCHEMA, clock });
+    if (!first.ok) throw new Error('did not open');
+    first.value.close();
+    const raw = new Database(file);
+    raw.run('PRAGMA user_version = 999');
+    raw.close();
+    const before = readFileSync(file);
+    const second = openLocalWorkerDb({ file, schema: SCHEMA, clock });
+    expect(refusal(second)).toContain('newer Ferretry');
+    expect(readFileSync(file).equals(before)).toBe(true);
+  });
+
+  test('a file with tables and no format number is refused, not adopted', () => {
+    const file = join(folder(), 'foreign.sqlite');
+    const raw = new Database(file);
+    raw.run('CREATE TABLE t (a INTEGER)');
+    raw.close();
+    expect(refusal(openLocalWorkerDb({ file, schema: SCHEMA, clock }))).toContain('no "format" number');
+  });
+
+  test('a link at the file path is refused and what it points at is never opened or changed', () => {
+    const dir = folder();
+    const target = join(dir, 'elsewhere.sqlite');
+    writeFileSync(target, 'not a database');
+    chmodSync(target, 0o644);
+    symlinkSync(target, join(dir, 'tails.sqlite'));
+    expect(openLocalWorkerDb({ file: join(dir, 'tails.sqlite'), schema: SCHEMA, clock }).ok).toBe(false);
+    expect(readFileSync(target, 'utf8')).toBe('not a database');
+    expect(statSync(target).mode & 0o777).toBe(0o644);
+  });
+
+  test('a file with a second name is refused', () => {
+    const dir = folder();
+    const first = openLocalWorkerDb({ file: join(dir, 'a.sqlite'), schema: SCHEMA, clock });
+    if (!first.ok) throw new Error('did not open');
+    first.value.close();
+    linkSync(join(dir, 'a.sqlite'), join(dir, 'b.sqlite'));
+    expect(refusal(openLocalWorkerDb({ file: join(dir, 'a.sqlite'), schema: SCHEMA, clock }))).toContain(
+      'more than one name',
+    );
+  });
+
+  test('a folder that is not private, or is a link, is refused before anything is made in it', () => {
+    const open = folder();
+    chmodSync(open, 0o755);
+    expect(refusal(openLocalWorkerDb({ file: join(open, 'x.sqlite'), schema: SCHEMA, clock }))).toContain('private');
+    expect(() => statSync(join(open, 'x.sqlite'))).toThrow();
+    const real = folder();
+    const via = join(folder(), 'via');
+    symlinkSync(real, via);
+    expect(openLocalWorkerDb({ file: join(via, 'x.sqlite'), schema: SCHEMA, clock }).ok).toBe(false);
+    expect(() => statSync(join(real, 'x.sqlite'))).toThrow();
+  });
+
+  test('a file made loose beforehand is narrowed to private before SQLite writes into it', () => {
+    const dir = folder();
+    const file = join(dir, 'x.sqlite');
+    writeFileSync(file, '');
+    chmodSync(file, 0o666);
+    const opened = openLocalWorkerDb({ file, schema: SCHEMA, clock });
+    expect(opened.ok).toBe(true);
+    expect(statSync(file).mode & 0o777).toBe(0o600);
+    if (opened.ok) opened.value.close();
+  });
+
+  test('a second owner is refused with a sentence and never opens the store; once the first lets go it may', () => {
+    const file = join(folder(), 'tails.sqlite');
+    const first = openLocalWorkerDb({ file, schema: SCHEMA, clock });
+    if (!first.ok) throw new Error('did not open');
+    const second = openLocalWorkerDb({ file, schema: ['CREATE TABLE u (b INTEGER)'], clock });
+    expect(refusal(second)).toContain('already in use by another process');
+    first.value.close();
+    const third = openLocalWorkerDb({ file, schema: SCHEMA, clock });
+    expect(third.ok).toBe(true);
+    if (third.ok) third.value.close();
+  });
+
+  test('a setup that fails lets go of the lease and the handle, so the next try is not locked out', () => {
+    const file = join(folder(), 'tails.sqlite');
+    expect(openLocalWorkerDb({ file, schema: ['NOT SQL'], clock }).ok).toBe(false);
+    const again = openLocalWorkerDb({ file, schema: SCHEMA, clock });
+    expect(again.ok).toBe(true);
+    if (again.ok) again.value.close();
+  });
+
+  test('a folder made by the caller is checked, not assumed: one made with the wrong owner bits is not used', () => {
+    const dir = join(folder(), 'sub');
+    mkdirSync(dir, { mode: 0o777 });
+    chmodSync(dir, 0o770);
+    expect(refusal(openLocalWorkerDb({ file: join(dir, 'x.sqlite'), schema: SCHEMA, clock }))).toContain('private');
+  });
+
+  test('a name swapped between the claim and the open is refused, for the store and for its lease', () => {
+    const swap = (which: string) => (file: string) => {
+      if (!file.endsWith(which)) return;
+      // The new file is made while the old one still exists, so it cannot be given the old inode number.
+      writeFileSync(`${file}.new`, '');
+      chmodSync(`${file}.new`, 0o600);
+      renameSync(`${file}.new`, file);
+    };
+    const dir = folder();
+    expect(
+      refusal(
+        openLocalWorkerDb({
+          file: join(dir, 'a.sqlite'),
+          schema: SCHEMA,
+          clock,
+          betweenClaimAndOpen: swap('a.sqlite'),
+        }),
+      ),
+    ).toContain('changed while');
+    const other = folder();
+    expect(
+      refusal(
+        openLocalWorkerDb({ file: join(other, 'b.sqlite'), schema: SCHEMA, clock, betweenClaimAndOpen: swap('.lock') }),
+      ),
+    ).toContain('changed while');
+  });
+
+  test('something that is not a plain file at the path is refused', () => {
+    const dir = folder();
+    const made = Bun.spawnSync(['mkfifo', join(dir, 'pipe.sqlite')]);
+    expect(made.exitCode).toBe(0);
+    expect(refusal(openLocalWorkerDb({ file: join(dir, 'pipe.sqlite'), schema: SCHEMA, clock }))).toContain(
+      'not a plain file',
+    );
   });
 });
