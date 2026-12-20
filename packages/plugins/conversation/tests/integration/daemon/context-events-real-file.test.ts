@@ -58,7 +58,7 @@ afterEach(async () => {
 
 type Mode = 'real' | 'replaced-mid-read' | 'broken-read' | 'short-read';
 
-async function world(mode: Mode = 'real') {
+async function world(mode: Mode = 'real', spendFromOffset?: number) {
   const folder = await mkdtemp('context-events-real-');
   folders.push(folder);
   const path = join(folder, 'session.jsonl');
@@ -67,9 +67,10 @@ async function world(mode: Mode = 'real') {
     if (!state.present) return undefined;
     const handle = handleOf(path);
     if (handle === undefined) return undefined;
-    if (mode === 'real') return handle;
+    const trusted = spendFromOffset === undefined ? handle : { ...handle, spendFromOffset };
+    if (mode === 'real') return trusted;
     return {
-      ...handle,
+      ...trusted,
       read: async () => {
         if (mode === 'short-read') return new Uint8Array();
         throw mode === 'replaced-mid-read' ? new HarnessTranscriptReplaced() : new Error('the disk failed');
@@ -107,6 +108,22 @@ const refusal = async (promise: Promise<unknown>) =>
   );
 
 describe('the context events of a real transcript file', () => {
+  for (const boundary of [-1, 0.5, Number.MAX_SAFE_INTEGER + 1, 1_000_000]) {
+    test(`refuses an invalid trusted spend boundary (${String(boundary)})`, async () => {
+      const w = await world('real', boundary);
+      await w.put(lines());
+      expect(await refusal(w.contextEvents.page('lead'))).toMatchObject({ failure: 'transcript_unreadable' });
+    });
+  }
+  for (const mode of ['broken-read', 'replaced-mid-read'] as const) {
+    test(`a resumed prefix checkpoint reports ${mode} without returning figures`, async () => {
+      const w = await world(mode);
+      await w.put(lines());
+      expect(await refusal(w.contextEvents.page('lead', { from: 1 }))).toMatchObject({
+        failure: mode === 'broken-read' ? 'transcript_unreadable' : 'log_cursor_stale',
+      });
+    });
+  }
   test('a short prefix read is stale instead of a reusable checkpoint', async () => {
     const w = await world('short-read');
     await w.put(lines());
