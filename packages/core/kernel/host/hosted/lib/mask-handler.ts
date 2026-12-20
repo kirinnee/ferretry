@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { type EngineMethod, fail, type RawHandler } from '../../../bus/index.ts';
-import { type BusPayload, REDACTION_MASK_LIMITS } from '../../../contract/bus/index.ts';
+import { type BusPayload, maskWireBytes, REDACTION_MASK_LIMITS } from '../../../contract/bus/index.ts';
 import type { Redaction } from '../../../contract/bound.ts';
 
 const requestSchema = z.object({
@@ -14,6 +14,11 @@ const requestSchema = z.object({
  * still being answered still shares that one answer.
  */
 export const MASK_METHOD: EngineMethod = { effect: 'none', replay: false };
+
+/** The most the synchronous `heldBack` of the redaction takes (its own limit); a longer text is judged by its tail. */
+const SYNC_WINDOW = 64 * 1024;
+/** How much of a long text's tail is judged: more than any secret (16 KiB) plus its anchor, so what is cut off cannot reach the end. */
+const TAIL_WINDOW = 32 * 1024;
 
 /** The shortest start of a secret a matcher cannot see: this many trailing characters of a text are always held back (docs: a prefix under 12 is not found). */
 const ALWAYS_HELD = 11;
@@ -33,9 +38,7 @@ export function maskHandler(redaction: Pick<Redaction, 'read'>): RawHandler {
     const parsed = requestSchema.safeParse(body);
     if (!parsed.success) return { ok: false, error: refusal('bad-request') };
     const { texts } = parsed.data;
-    let bytes = 0;
-    for (const text of texts) bytes += Buffer.byteLength(text, 'utf8');
-    if (bytes > REDACTION_MASK_LIMITS.bytes) return fail('too-large');
+    if (maskWireBytes(texts) > REDACTION_MASK_LIMITS.bytes) return fail('too-large');
     try {
       const answer = await redaction.read(async scope => {
         const masked: string[] = [];
@@ -43,15 +46,35 @@ export function maskHandler(redaction: Pick<Redaction, 'read'>): RawHandler {
         for (const text of texts) {
           const whole = scope.textAsync === undefined ? scope.text(text) : await scope.textAsync(text);
           masked.push(whole);
-          partial.push(visiblePartial(text, whole, scope.heldBack?.(text)));
+          partial.push(visiblePartial(text, whole, heldBackOf(scope.heldBack, text)));
         }
         return { masked, partial } satisfies BusPayload;
       });
+      // The answer goes back in ONE response: measured as it will be sent, never cut to fit.
+      if (new TextEncoder().encode(JSON.stringify(answer)).length > REDACTION_MASK_LIMITS.answer)
+        return fail('too-large');
       return { ok: true, value: answer };
     } catch {
       return fail('failed');
     }
   };
+}
+
+/**
+ * How many trailing characters of `text` to hold back. The redaction's `heldBack` reads only the tail of a text (its last 11
+ * characters before any trailing U+FFFD, and a secret that is still being written), and takes at most 64 KiB, so a longer text is
+ * judged by a window at its end: the trailing run of U+FFFD plus 32 KiB, which is more than a secret is long. A window that would
+ * itself be over the limit, or one that is held back whole, is a tail that cannot be judged: the whole text is held (`undefined`).
+ */
+function heldBackOf(heldBack: ((text: string) => number) | undefined, text: string): number | undefined {
+  if (heldBack === undefined) return undefined;
+  if (text.length <= SYNC_WINDOW) return heldBack(text);
+  let run = 0;
+  while (run < text.length && text.charCodeAt(text.length - 1 - run) === 0xfffd) run++;
+  const size = run + TAIL_WINDOW;
+  if (size > SYNC_WINDOW) return undefined;
+  const held = heldBack(text.slice(text.length - size));
+  return held >= size ? undefined : held;
 }
 
 /**

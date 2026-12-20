@@ -56,8 +56,17 @@ export type SecretUseResult = {
   readonly output: string;
 };
 
-/** The most texts one `redaction.mask` request carries, and the most bytes (UTF-8) of them together; a caller splits a batch to fit. */
-export const REDACTION_MASK_LIMITS = { texts: 256, bytes: 512 * 1024 } as const;
+/**
+ * The limits of one `redaction.mask` request, ALL measured as the bytes that go on the wire (the JSON the bus sends, UTF-8):
+ * `texts` is how many, `bytes` is the encoded `texts` array ({@link maskWireBytes}), and `answer` is the most the encoded
+ * answer (`masked` and `partial` together, a marker may be longer than what it hides) may weigh, which keeps it inside one
+ * 1 MiB response. A caller splits a batch to fit, and halves it on `too-large`; a single text that does not fit alone is not masked.
+ */
+export const REDACTION_MASK_LIMITS = { texts: 256, bytes: 256 * 1024, answer: 900 * 1024 } as const;
+
+/** What a batch of texts weighs on the wire: its JSON encoding in UTF-8 (quotes, escapes and multi-byte characters all count). */
+export const maskWireBytes = (texts: readonly string[]): number =>
+  new TextEncoder().encode(JSON.stringify(texts)).length;
 
 /**
  * What the host offers a process. The method named `state.mutate` is the ONLY way a process makes a ledgered write:
