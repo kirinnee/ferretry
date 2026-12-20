@@ -67,15 +67,6 @@ export const AttachSchema = z.object({
 export const FerretOnlySchema = z.object({ ferretId: FerretNameSchema });
 export const ReadSchema = z.object({ ferretId: FerretNameSchema, epoch: count, after: count });
 
-/** The longest masked screen a look may carry: the live readout's status window is 4,096 characters; this leaves room and no more. */
-export const LOOK_TEXT_MAX = 16 * 1024;
-/** A look older than this when the host gets it is refused: the next one is newer, and an old one must not wait ahead of a file read. */
-export const LOOK_MAX_AGE_MS = 10_000;
-export const LookSchema = z.object({
-  ferretId: FerretNameSchema,
-  at: InstantSchema,
-  look: z.string().max(LOOK_TEXT_MAX),
-});
 /** A page of old rows: 1 to 50 of them. `before` is a log version (never a host's own count); `null` asks for the newest. */
 export const PageSchema = z.object({
   ferretId: FerretNameSchema,
@@ -85,7 +76,15 @@ export const PageSchema = z.object({
   max: z.number().int().min(1).max(50),
 });
 export const RecordRequestSchema = z.object({ ferretId: FerretNameSchema, recordId: z.string().min(1).max(512) });
-
+/** The longest masked screen a look may carry: the live readout's status window is 4,096 characters; this leaves room and no more. */
+export const LOOK_TEXT_MAX = 16 * 1024;
+/** A look older than this when the host gets it is refused: the next one is newer, and an old one must not wait ahead of a file read. */
+export const LOOK_MAX_AGE_MS = 10_000;
+export const LookSchema = z.object({
+  ferretId: FerretNameSchema,
+  at: InstantSchema,
+  look: z.string().max(LOOK_TEXT_MAX),
+});
 export type HeadWire = { readonly epoch: number; readonly seq: number };
 export const DetachReplySchema = z.object({
   head: z.object({ epoch: count, seq: count }).nullable(),
@@ -122,8 +121,8 @@ export type PageWire = {
   readonly below: 'more' | 'start' | 'gone';
   readonly head: HeadWire | null;
 };
-/** One record whole, or `null` when that id was never stored. `shortened`: the stored text is a cut one of an original this long. */
-export type RecordWire = { readonly record: WireRecord | null; readonly shortened?: { readonly length: number } };
+/** One record whole, or `null` when that id was never stored. A cut text says so in the record's own `clipped`. */
+export type RecordWire = { readonly record: WireRecord | null };
 export type RegistersWire = { readonly ferretId: string; readonly registers: string };
 /** The page of a reset: nothing, because a reset says "you missed items", and the mirror fetches what it needs by version. */
 type ResetPage = { readonly records: WireRecord[] };

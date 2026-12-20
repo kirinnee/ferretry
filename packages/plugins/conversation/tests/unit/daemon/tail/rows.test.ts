@@ -1,4 +1,6 @@
 import { describe, expect, test } from 'bun:test';
+import { MAX_RECORD_IMAGES, RecordAppSchema } from '@ferretry/core-ferrets/contract';
+import { SOCKET_MAX_FRAME_BYTES } from '@ferretry/kernel/contract';
 import { InstantSchema } from '@ferretry/std';
 import { jsonBytes, pageOf, ROW_MAX_BYTES, rowOf } from '../../../../daemon/lib/tail/rows.ts';
 import { record } from './support.ts';
@@ -228,5 +230,47 @@ describe('pageOf', () => {
 
     expect(page.rows).toHaveLength(1);
     expect(jsonBytes([...page.rows])).toBeLessThanOrEqual(200);
+  });
+});
+
+describe('the biggest possible row', () => {
+  test('with every field at its limit and the worst characters, it still fits one sync frame even when carried escaped twice', () => {
+    // Control characters are the worst to carry: 6 bytes each as JSON, and a backslash more when escaped again.
+    const hostile = (length: number): string => '\u0001'.repeat(length);
+    const app = {
+      server: hostile(200),
+      tool: hostile(200),
+      resourceUri: `ui://${hostile(1995)}`,
+      sha256: 'f'.repeat(64),
+      serverDigest: hostile(128),
+      bytes: Number.MAX_SAFE_INTEGER,
+      csp: { connectDomains: Array.from({ length: 64 }, () => 'c'.repeat(300)) },
+      prefersBorder: true,
+    };
+    const parsed = RecordAppSchema.parse(app);
+    expect(parsed.csp).toBeUndefined();
+    const images = Array.from({ length: MAX_RECORD_IMAGES }, () => `image/${'x'.repeat(33)}`);
+    for (const kind of ['tool-result', 'tool-call'] as const) {
+      const row = rowOf(
+        record(1, {
+          kind,
+          text: hostile(40_000),
+          tool: { name: hostile(200), id: hostile(200) },
+          by: 'harness',
+          source: {
+            via: 'transcript',
+            identity: 'f'.repeat(16),
+            offset: Number.MAX_SAFE_INTEGER,
+            length: Number.MAX_SAFE_INTEGER,
+          },
+          clipped: Number.MAX_SAFE_INTEGER,
+          images,
+          failed: true,
+          app: parsed,
+        }),
+      );
+      const carried = JSON.stringify(JSON.stringify(row));
+      expect(new TextEncoder().encode(carried).length).toBeLessThanOrEqual(SOCKET_MAX_FRAME_BYTES);
+    }
   });
 });

@@ -841,3 +841,43 @@ describe('the row contract: a row says where its line is and what else it holds'
     expect(bodyOf(log).app).toMatchObject({ server: '****', resourceUri: 'ui://****/chart' });
   });
 });
+
+describe('the row contract: what the runtime lets through', () => {
+  const app = { server: 's', tool: 't', resourceUri: 'ui://s/t', sha256: 'a'.repeat(64), bytes: 1 };
+  const ofFile = (): TranslatorInput<string> => ({
+    input: { source: 'transcript', bytes: new Uint8Array(), from: 0, file: 'a.jsonl' },
+  });
+
+  test('an app whose csp is over 4 KiB is kept WITHOUT its csp, never cut; a csp that fits is kept whole', async () => {
+    const wide = { connectDomains: Array.from({ length: 64 }, (_, n) => `${'d'.repeat(290)}${n}.test`) };
+    const fits = { connectDomains: ['api.example.test'] };
+    const { runtime, log } = rig(
+      scripted(
+        out({
+          records: [
+            rec('big', { kind: 'tool-result', app: { ...app, csp: wide } }),
+            rec('ok', { kind: 'tool-result', app: { ...app, csp: fits } }),
+          ],
+        }),
+      ),
+    );
+    await runtime.ingest(ofFile());
+    expect(JSON.parse(log.entries[0]!.body).app).toEqual(app);
+    expect(JSON.parse(log.entries[1]!.body).app).toEqual({ ...app, csp: fits });
+  });
+
+  test('a field that does not fit the contract is left out and the row is kept', async () => {
+    const { runtime, log } = rig(
+      scripted(
+        out({
+          records: [
+            rec('x', { images: ['text/plain'] as never, by: 'someone' as never, app: { server: 's' } as never }),
+          ],
+        }),
+      ),
+    );
+    await runtime.ingest(ofFile());
+    const body = JSON.parse(log.entries[0]!.body);
+    expect([body.images, body.by, body.app, body.text]).toEqual([undefined, undefined, undefined, 'text of x']);
+  });
+});

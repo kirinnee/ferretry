@@ -110,12 +110,14 @@ describe('older rows for the chat', () => {
       ...deps,
       record: async () => ({
         ok: true,
-        value: { record: record(1, { kind: 'tool-result', text: 'head…tail' }), shortened: { length: 90_000 } },
+        value: { record: record(1, { kind: 'tool-result', text: 'head…tail', clipped: 90_000, failed: true }) },
       }),
     };
     expect(await wholeOf(cut, 'oak', 'r1')).toEqual({
       ok: true,
-      value: { row: { id: 'r1', kind: 'tool-result', text: 'head…tail' }, shortened: { length: 90_000 } },
+      value: {
+        row: { id: 'r1', kind: 'tool-result', text: 'head…tail', clippedFrom: 90_000, failed: true, version: '1.1' },
+      },
     });
     const failed: TailOlderResult<never> = { ok: false, why: 'log-unreadable', sentence: 's' };
     expect(await wholeOf({ ...deps, record: async () => failed }, 'oak', 'r1')).toEqual(failed);

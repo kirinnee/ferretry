@@ -83,14 +83,13 @@ describe('the mirror reads old rows from the host log', () => {
     const { mirror, calls } = await mirrorOver({
       'tails.record': body =>
         (body as { recordId: string }).recordId === 'r2'
-          ? okay({ record: wire(2), shortened: { length: 90_000 } })
+          ? okay({ record: { ...wire(2), clipped: 90_000 } })
           : okay({ record: null }),
     });
     expect(await mirror.record('oak', 'r2')).toEqual({
       ok: true,
       value: {
-        record: { recordId: 'r2', version: { epoch: 1, seq: 2 }, kind: 'assistant-text', text: 't2' },
-        shortened: { length: 90_000 },
+        record: { recordId: 'r2', version: { epoch: 1, seq: 2 }, kind: 'assistant-text', text: 't2', clipped: 90_000 },
       },
     });
     expect(await mirror.record('oak', 'zz')).toEqual({ ok: true, value: { record: null } });

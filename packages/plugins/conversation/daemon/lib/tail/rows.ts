@@ -82,7 +82,7 @@ export function rowOf(record: TailRecord, maxBytes: number = ROW_MAX_BYTES): Con
     ...(record.clipped === undefined ? {} : { clippedFrom: record.clipped }),
     ...(record.images === undefined ? {} : { images: [...record.images] }),
     ...(record.failed === undefined ? {} : { failed: record.failed }),
-    ...(record.app === undefined ? {} : { app: structuredClone(record.app) as ConversationRow }),
+    ...(record.app === undefined ? {} : { app: structuredClone(record.app) as unknown as ConversationRow }),
   };
   return bounded(row, text, maxBytes);
 }

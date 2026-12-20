@@ -110,8 +110,6 @@ export function recordOfRow(row: TailLogRow): TailRecord {
   };
 }
 
-const SourceShape = z.object({ source: z.object({ length: z.number().int().nonnegative() }).optional() });
-
 /** A row the store could not carry stands in as the gap the chat already knows (`gap:too-large:<id>`), at the row's own version. */
 const standIn = (row: TailLogRow): TailRecord => ({
   recordId: `gap:too-large:${row.recordId}`,
@@ -287,13 +285,8 @@ export function createTailSync(deps: TailSyncDeps): TailSync {
         const row = found.value;
         if (row === undefined) return { record: null };
         if (row.oversize === true) return 'too-large';
-        let length: number | undefined;
-        try {
-          length = SourceShape.safeParse(JSON.parse(row.body)).data?.source?.length;
-        } catch {
-          // A body that is not JSON has no source to name.
-        }
-        return { record: toWire(recordOfRow(row)), ...(length === undefined ? {} : { shortened: { length } }) };
+        // A cut text says so in the record's own `clipped` (how long the whole was); the harness's file is never read for the rest.
+        return { record: toWire(recordOfRow(row)) };
       } catch {
         return undefined;
       }
