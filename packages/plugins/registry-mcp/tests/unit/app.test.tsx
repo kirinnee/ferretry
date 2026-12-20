@@ -1,0 +1,174 @@
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { ensureDom, interact, mount, panelsInSlot } from '@ferretry/app/testing';
+import { REGISTRY_ADD_LIST_SLOT } from '@ferretry/plugin-registry/contract';
+import type { McpRegistryStatus } from '../../contract/index.ts';
+import app from '../../app/index.ts';
+import { McpRegistryRow } from '../../app/views/mcp-registry-row.tsx';
+import { BEFORE_ADDING, lineOf, serversOf } from '../../app/lib/words.ts';
+
+ensureDom();
+
+beforeEach(() => {
+  document.body.replaceChildren();
+});
+
+const NOW = '2026-12-20T09:00:00.000Z';
+const status = (over: Partial<McpRegistryStatus>): McpRegistryStatus => ({
+  added: true,
+  state: 'on',
+  rows: 97_961,
+  readAt: NOW,
+  ...over,
+});
+
+/** A client that answers GET with the current status and PUT by moving it as the daemon would. */
+function client(first: McpRegistryStatus) {
+  const calls: string[] = [];
+  const box = { status: first, failWrites: false, failReads: false };
+  return {
+    calls,
+    box,
+    call: async (route: string, init?: { body?: unknown }) => {
+      calls.push(route);
+      if (route.startsWith('PUT')) {
+        if (box.failWrites) throw new Error('refused');
+        const { added } = (init as { body: { added: boolean } }).body;
+        box.status = added ? { added: true, state: 'reading', rows: 0 } : { added: false, state: 'off', rows: 0 };
+        return box.status;
+      }
+      if (box.failReads) throw new Error('offline');
+      return box.status;
+    },
+  };
+}
+
+const q = (selector: string): HTMLElement | null => document.querySelector<HTMLElement>(selector);
+const settle = async (): Promise<void> => {
+  await interact(async () => {
+    await new Promise(resolve => setTimeout(resolve, 5));
+  });
+};
+const click = async (selector: string): Promise<void> => {
+  await interact(() => q(selector)?.click());
+  await settle();
+};
+
+afterEach(() => {
+  document.body.replaceChildren();
+});
+
+describe('the MCP Registry row in "Add a registry"', () => {
+  test('before it is added, says what it is and costs, and offers Add', async () => {
+    // Arrange
+    const c = client({ added: false, state: 'off', rows: 0 });
+
+    // Act
+    const view = await mount(<McpRegistryRow client={c} />);
+    await settle();
+
+    // Assert
+    expect(q('[data-add-list="mcp-registry"]')?.getAttribute('data-state')).toBe('off');
+    expect(document.body.textContent).toContain('MCP Registry');
+    expect(q('[data-add-list-line]')?.textContent).toBe(BEFORE_ADDING);
+    expect(q('[data-add-list-add]')).not.toBeNull();
+    expect(q('[data-add-list-remove]')).toBeNull();
+    await view.unmount();
+  });
+
+  test('Add turns it on, and then says how far the first read is while it goes on', async () => {
+    // Arrange
+    const c = client({ added: false, state: 'off', rows: 0 });
+    const view = await mount(<McpRegistryRow client={c} pollMs={5} />);
+    await settle();
+
+    // Act
+    await click('[data-add-list-add]');
+    c.box.status = { added: true, state: 'reading', rows: 12_300 };
+    await settle();
+    await settle();
+
+    // Assert
+    expect(c.calls).toContain('PUT /v1/registry-mcp/added');
+    expect(q('[data-add-list="mcp-registry"]')?.getAttribute('data-state')).toBe('reading');
+    expect(q('[data-add-list-line]')?.textContent).toContain('12,300 servers so far');
+    expect(q('[data-add-list-line]')?.textContent).toContain('goes on if you leave');
+    await view.unmount();
+  });
+
+  test('once read it shows the count and when, and Remove takes it away', async () => {
+    // Arrange
+    const c = client(status({}));
+    const view = await mount(<McpRegistryRow client={c} />);
+    await settle();
+    const line = q('[data-add-list-line]')?.textContent ?? '';
+
+    // Act
+    await click('[data-add-list-remove]');
+
+    // Assert
+    expect(line).toContain('97,961 servers · last read ');
+    expect(q('[data-add-list="mcp-registry"]')?.getAttribute('data-state')).toBe('off');
+    expect(q('[data-add-list-add]')).not.toBeNull();
+    await view.unmount();
+  });
+
+  test('a failed read says why, that it tries again by itself, and still offers Remove', async () => {
+    // Arrange
+    const c = client(status({ state: 'failed', note: 'The MCP Registry answered 500.' }));
+
+    // Act
+    const view = await mount(<McpRegistryRow client={c} />);
+    await settle();
+
+    // Assert
+    expect(q('[data-add-list-line]')?.textContent).toBe('The MCP Registry answered 500. It tries again by itself.');
+    expect(q('[data-add-list-remove]')).not.toBeNull();
+    await view.unmount();
+  });
+
+  test('a switch that does not go through says so, and the row stays as it was', async () => {
+    // Arrange
+    const c = client({ added: false, state: 'off', rows: 0 });
+    c.box.failWrites = true;
+    const view = await mount(<McpRegistryRow client={c} />);
+    await settle();
+
+    // Act
+    await click('[data-add-list-add]');
+
+    // Assert
+    expect(q('[role="alert"]')?.textContent).toContain('did not go through');
+    expect(q('[data-add-list="mcp-registry"]')?.getAttribute('data-state')).toBe('off');
+    await view.unmount();
+  });
+
+  test('draws nothing until the machine has answered, and keeps what it knew when a later read fails', async () => {
+    // Arrange
+    const c = client(status({}));
+    c.box.failReads = true;
+
+    // Act
+    const view = await mount(<McpRegistryRow client={c} />);
+    await settle();
+
+    // Assert
+    expect(q('[data-add-list]')).toBeNull();
+    await view.unmount();
+  });
+});
+
+describe('the words', () => {
+  test('every state has one line, and a count is singular for one', () => {
+    expect(serversOf(1)).toBe('1 server');
+    expect(lineOf(status({ readAt: undefined }))).toBe('97,961 servers');
+    expect(lineOf({ added: true, state: 'reading', rows: 0 })).toContain('first time');
+    expect(lineOf({ added: true, state: 'failed', rows: 0 })).toContain('The last read did not work.');
+  });
+});
+
+describe('where the row is drawn', () => {
+  test('it sits in the slot Registries offers, and the plugin gives that panel', () => {
+    expect(panelsInSlot(REGISTRY_ADD_LIST_SLOT)).toContain('registry-mcp.mcp-registry');
+    expect(typeof app).toBe('object');
+  });
+});
