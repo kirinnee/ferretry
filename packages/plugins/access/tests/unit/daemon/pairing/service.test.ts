@@ -1,3 +1,4 @@
+import type { Enrolled, HostEnroller } from '@ferretry/core-gate/contract';
 import { describe, it } from 'bun:test';
 import type { DeviceForm } from '../../../../contract/index.ts';
 import should from 'should';
@@ -260,6 +261,8 @@ function fixture(
     /** How long a code lives, when a case proves the try-build lifetime (the production wiring never names one). */
     readonly codeTtlSeconds?: 120 | 7_200;
     readonly onGranted?: PairingGrantObserver;
+    /** Gate's host registry, when a case redeems a `--host` code. */
+    readonly hosts?: HostEnroller;
     /** Whether a device holds a live link, when a case is about a worker that stays connected. */
     readonly linked?: (deviceId: string) => boolean;
   } = {},
@@ -295,6 +298,7 @@ function fixture(
     ...(options.audit === undefined ? {} : { audit: options.audit }),
     ...(options.codeTtlSeconds === undefined ? {} : { codeTtlSeconds: options.codeTtlSeconds }),
     ...(options.onGranted === undefined ? {} : { onGranted: options.onGranted }),
+    ...(options.hosts === undefined ? {} : { hosts: options.hosts }),
     ...(options.linked === undefined ? {} : { linked: options.linked }),
   });
   const mint = () => service.mint();
@@ -2440,6 +2444,114 @@ describe('PairingService code lifetime (a try build lives two hours, every other
       await redeemDirect(service, { code: SECOND_CODE, deviceName: 'phone' }, 'lan-peer');
     }
     should((await redeemDirect(service, { code: CODE, deviceName: 'phone' }, 'lan-peer')).kind).equal('refused');
+  });
+});
+
+describe('PairingService redeeming a host code', () => {
+  const enrolling = (outcome: Enrolled | Error): { hosts: HostEnroller; asked: { name: string; key: string }[] } => {
+    const asked: { name: string; key: string }[] = [];
+    return {
+      asked,
+      hosts: {
+        enroll: async input => {
+          asked.push(input);
+          if (outcome instanceof Error) throw outcome;
+          return outcome;
+        },
+      },
+    };
+  };
+  const HOST: Enrolled = {
+    ok: true,
+    host: {
+      id: `fy_device_id_${'7'.padStart(22, 'h')}`,
+      name: 'build box',
+      pairedAt: '2026-08-03T12:00:00.000Z' as never,
+      local: false,
+    },
+  };
+
+  it('should pair the key as a HOST, never as a device, and answer the host id', async () => {
+    // Arrange
+    const granted: unknown[] = [];
+    const { hosts, asked } = enrolling(HOST);
+    const { service, devices } = fixture({ hosts, onGranted: async grant => void granted.push(grant) });
+    should(service.mint('host').grants).equal('host');
+
+    // Act
+    const actual = await redeemDirect(service, { code: CODE, deviceName: 'build box' }, 'peer');
+
+    // Assert
+    should(actual.kind).equal('paired');
+    should(actual.kind === 'paired' && actual.response.deviceId).equal(`fy_device_id_${'7'.padStart(22, 'h')}`);
+    should(asked).deepEqual([{ name: 'build box', key: DEVICE_KEY }]);
+    should(devices.records).deepEqual([]);
+    should(await service.devices()).deepEqual([]);
+    should(granted).deepEqual([]);
+    should(service.status(PAIRING_ID)?.status).equal('redeemed');
+  });
+
+  it('should answer a host mint with no form, whatever the mint was handed: a host is not a device', () => {
+    // Arrange
+    const { service } = fixture({ hosts: enrolling(HOST).hosts });
+
+    // Act
+    const minted = service.mint('host', 'phone');
+
+    // Assert
+    should(minted.grants).equal('host');
+    should('form' in minted).be.false();
+  });
+
+  it('should keep a WORKER code a worker: the host registry is never asked, whatever set was named beside it', async () => {
+    // Arrange
+    const { hosts, asked } = enrolling(HOST);
+    const { service, devices } = fixture({ hosts });
+    const minted = service.mint('host', undefined, 'worker');
+
+    // Act
+    const actual = await redeemDirect(service, { code: CODE, deviceName: 'build box' }, 'peer');
+
+    // Assert
+    should(minted.grants).equal('none');
+    should(actual.kind).equal('paired');
+    should(asked).deepEqual([]);
+    should(devices.records[0]?.platform).equal('worker');
+  });
+
+  it('should tell the observer about a device grant with its kind, and about a host grant not at all', async () => {
+    // Arrange
+    const granted: { kind?: string }[] = [];
+    const { hosts } = enrolling(HOST);
+    const { service } = fixture({ hosts, onGranted: async grant => void granted.push(grant) });
+
+    // Act
+    service.mint('host');
+    await redeemDirect(service, { code: CODE, deviceName: 'build box' }, 'peer');
+    service.mint();
+    await redeemDirect(service, { code: SECOND_CODE, deviceName: 'phone' }, 'peer-two');
+
+    // Assert
+    should(granted.map(grant => grant.kind)).deepEqual(['device']);
+  });
+
+  it.each([
+    ['no host registry', undefined],
+    ['a registry that refuses', enrolling({ ok: false, refusal: 'key-in-use' }).hosts],
+    ['a registry that throws', enrolling(new Error('down')).hosts],
+  ])('should refuse like a wrong code when there is %s, and spend the code', async (_label, hosts) => {
+    // Arrange
+    const { service, devices } = fixture(hosts === undefined ? {} : { hosts });
+    service.mint('host');
+
+    // Act
+    const refused = await redeemDirect(service, { code: CODE, deviceName: 'build box' }, 'peer');
+    const retried = await redeemDirect(service, { code: CODE, deviceName: 'build box' }, 'peer-two');
+
+    // Assert
+    should(refused.kind).equal('refused');
+    should(retried.kind).equal('refused');
+    should(devices.records).deepEqual([]);
   });
 });
 

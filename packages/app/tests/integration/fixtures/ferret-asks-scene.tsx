@@ -162,6 +162,8 @@ const transport = new FakeTransport((request: TransportRequest): TransportAnswer
               viewers: 1,
               createdAt: AT,
               lastActivityAt: AT,
+              // `dev` is one a ferret is using, so closing it asks (the shared close ask); `logs` sits idle and closes at once.
+              ...(title === 'dev' ? { inUse: { by: 'ferret', name: 'Kit' } } : {}),
             }))
             .filter(terminal => !closedTerminals.has(terminal.id));
     return json({
