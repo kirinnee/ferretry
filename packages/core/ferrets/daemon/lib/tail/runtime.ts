@@ -287,7 +287,7 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
     flushTimer?.();
     flushTimer = undefined;
   };
-  const flush = async (): Promise<void> => {
+  const saveProgress = async (): Promise<void> => {
     cancelFlush();
     while (translations.size > 0) await Promise.all(translations);
     cancelFlush();
@@ -302,6 +302,16 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
     });
     // A refused save stays owed: the next input, or the next flush, offers it again.
     if (!saved.ok) dirty = true;
+  };
+  let saving: Promise<void> | undefined;
+  const flush = async (): Promise<void> => {
+    // Detach also joins a timer's checkpoint save, including its bounded database deadline and retry waits. What was read while
+    // that save was under way is not in it, so one more save follows: nothing is left for a timer to write after detach answers.
+    await saving;
+    saving ??= saveProgress().finally(() => {
+      saving = undefined;
+    });
+    await saving;
   };
   const waiting = (): void => {
     dirty = true;
