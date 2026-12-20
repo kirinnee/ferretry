@@ -8,6 +8,7 @@ const spec = (hash: string, version = '1.0.0') => ({
   hash,
   entry: `/approved/standup/${hash}.daemon.js`,
   cwd: `/approved/standup/${hash}` as never,
+  load: async () => new Uint8Array(),
 });
 const request = { method: 'GET', path: '/v1/standup/x', query: '', headers: {} } as const;
 
@@ -176,5 +177,31 @@ describe('the supervisor', () => {
     await settle();
     expect(supervisor.status('standup').crashes).toBe(0);
     expect(supervisor.status('standup').running?.hash).toBe('b');
+  });
+
+  test.each(['switch', 'stop'] as const)('a retry queued behind readiness cannot undo a %s', async action => {
+    const { supervisor, launcher, clock } = build();
+    await supervisor.activate(spec('a'));
+    launcher.plan.push(channel => {
+      channel.autoReady = false;
+    });
+    const switching = supervisor.activate(spec('b'));
+    await settle();
+    launcher.started[0]!.channel.end('old leader crashed during replacement');
+    await settle();
+    // The retry enters the queue while b is still waiting to become ready.
+    clock.tick(1000);
+    await settle();
+    const stopping = action === 'stop' ? supervisor.stop('standup') : undefined;
+    launcher.started[1]!.channel.emit({ t: 'ready' });
+    await switching;
+    await stopping;
+    await settle();
+    expect(launcher.started.map(start => start.spec.hash)).toEqual(['a', 'b']);
+    expect(supervisor.status('standup').running?.hash).toBe(action === 'switch' ? 'b' : undefined);
+    await supervisor.stopAll();
+    expect(
+      launcher.started.every(start => start.channel.closedByHost || start.channel.sent.some(m => m.t === 'stop')),
+    ).toBe(true);
   });
 });

@@ -98,6 +98,58 @@ beforeEach(() => {
 
 const waiting = async (id = 'standup') => (await w.host.view(id)).pending;
 
+test('a route admitted before a swap never reaches the replacement after reading the body', async () => {
+  w.folders.save('standup', DAEMON);
+  await w.host.scan();
+  await w.host.approve('standup', (await waiting())!.hash);
+  let finish!: (text: string) => void;
+  const response = w.host.proxy(
+    'standup',
+    { method: 'GET', path: '/v1/standup/hello', query: '', headers: {} },
+    () =>
+      new Promise(resolve => {
+        finish = resolve;
+      }),
+  );
+  w.folders.save('standup', { ...DAEMON, 'manifest.ts': manifestText('standup', { version: '2.0.0', actions: {} }) });
+  await w.host.scan();
+  await w.host.approve('standup', (await waiting())!.hash);
+  finish('body after the swap');
+  await Promise.resolve();
+  await Promise.resolve();
+  // Settle an incorrectly forwarded call, so the old implementation fails promptly rather than timing out.
+  w.launcher.started[1]!.channel.answerNext(200, 'wrong child');
+  expect(await response).toBeUndefined();
+  expect(w.launcher.started[1]!.channel.sent.filter(m => m.t === 'req')).toHaveLength(0);
+});
+
+test.each(['copy', 'built'] as const)('boot records a %s read failure and still starts later plugins', async broken => {
+  for (const id of ['broken', 'healthy']) {
+    w.folders.save(id, { ...DAEMON, 'manifest.ts': manifestText(id) });
+    await w.host.scan();
+    await w.host.approve(id, (await waiting(id))!.hash);
+  }
+  await w.host.stop();
+  const fresh = build({ reuse: w });
+  const read = fresh.copies.read.bind(fresh.copies);
+  const readBuilt = fresh.copies.readBuilt.bind(fresh.copies);
+  if (broken === 'copy')
+    fresh.copies.read = async (id, hash) => {
+      if (id === 'broken') throw new Error('bounded read refused');
+      return await read(id, hash);
+    };
+  else
+    fresh.copies.readBuilt = async (id, hash, half) => {
+      if (id === 'broken') throw new Error('bounded read refused');
+      return await readBuilt(id, hash, half);
+    };
+  await fresh.host.boot();
+  expect((await fresh.host.view('broken')).reason).toContain('bounded read refused');
+  expect((await fresh.host.view('healthy')).state).toBe('running');
+  expect(fresh.supervisor.status('healthy').running).toBeDefined();
+  await fresh.host.stop();
+});
+
 describe('a save', () => {
   test('raises ONE ask with what changed first and runs nothing', async () => {
     w.folders.save('standup', DAEMON);
