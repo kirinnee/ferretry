@@ -4,7 +4,14 @@ import { FyRmHints, FY_RM_NUDGE, type FyRmHintPorts } from '../../daemon/lib/fy-
 import { isAllowedRun } from '../../daemon/lib/run-allowlist.ts';
 import { judgeCommand, refusalNudge } from '../../daemon/lib/command-judge.ts';
 
-for (const command of ['fy rm build', 'fy rm ./build/a /work/temp .cache', 'fy rm a+b'])
+for (const command of [
+  'fy rm build',
+  'fy rm ./build/a /work/temp .cache',
+  'fy rm a+b',
+  'fy rm -rf a',
+  'fy rm -r -f a b',
+  'fy rm -f a',
+])
   test(`exact self-checking command is allowed: ${command}`, () => {
     expect(fyRmPaths(command)).toBeDefined();
     expect(isAllowedRun(command)).toBe(true);
@@ -16,7 +23,9 @@ for (const command of [
   'fy rm',
   'fy rm ',
   'fy  rm a',
-  'fy rm -rf a',
+  'fy rm -rf',
+  'fy rm -rf -x a',
+  'fy rm a -rf',
   'fy rm -- a',
   'fy rm a;pwd',
   'fy rm a && pwd',

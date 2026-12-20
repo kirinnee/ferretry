@@ -13,7 +13,11 @@ function paths(tokens: readonly string[]): readonly string[] | undefined {
 /** The exact self-checking command the fixed rule may approve. Ferrets independently checks every path again. */
 export function fyRmPaths(command: string): readonly string[] | undefined {
   const tokens = command.split(' ');
-  return tokens[0] === 'fy' && tokens[1] === 'rm' ? paths(tokens.slice(2)) : undefined;
+  if (tokens[0] !== 'fy' || tokens[1] !== 'rm') return undefined;
+  // `fy rm` accepts -r, -f and -rf from habit and ignores them; nothing else may stand before a path.
+  let at = 2;
+  while (['-r', '-f', '-rf'].includes(tokens[at] ?? '')) at++;
+  return paths(tokens.slice(at));
 }
 
 /** Only an unambiguous plain deletion can be offered the trash hint; scripts and other delete forms keep the generic hint. */
