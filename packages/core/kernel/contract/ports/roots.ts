@@ -482,8 +482,8 @@ export interface RootHandle {
     options?: {
       readonly onlyIfEmpty?: boolean;
       readonly expectedIdentity?: RootIdentity;
-      /** Veto before each unlink/rmdir, after any directory preflight. Throwing preserves remaining entries. */
-      readonly beforeDelete?: () => Promise<void>;
+      /** Veto before each unlink/rmdir. Name relative to the removed tree, '' for its root; omitted only by partial test doubles. Throwing preserves remaining entries. */
+      readonly beforeDelete?: (relativePath?: string) => Promise<void>;
     },
   ): Promise<void | 'deleted' | 'already_missing'>;
   /**

@@ -1,3 +1,5 @@
+import { SystemMonotonicClock } from '../session/health/system-monotonic-clock.ts';
+import type { MonotonicClockPort } from '../../lib/session/health/types.ts';
 import path from 'node:path';
 import type { WorktreeFileSystem } from '../../lib/worktrees/ports.ts';
 import type { ManagedWorktree, RecordRemovalIdentity } from '../../lib/worktrees/types.ts';
@@ -21,6 +23,7 @@ export class RetainedQuarantine {
     private readonly processInUse: (folder: string) => Promise<boolean | undefined>,
     private readonly unchanged: (entry: ManagedWorktree) => Promise<void>,
     private readonly idle?: (entry: ManagedWorktree) => Promise<void>,
+    private readonly monotonic: MonotonicClockPort = new SystemMonotonicClock(),
   ) {}
 
   private async verify(entry: ManagedWorktree, check: () => Promise<void>, allowUnlocked = false): Promise<void> {
@@ -89,7 +92,12 @@ export class RetainedQuarantine {
     }
   }
 
-  async purge(entry: ManagedWorktree, check: () => Promise<void>, record: RecordRemovalIdentity): Promise<void> {
+  async purge(
+    entry: ManagedWorktree,
+    check: () => Promise<void>,
+    record: RecordRemovalIdentity,
+    cooperate?: () => Promise<void>,
+  ): Promise<void> {
     const expected = entry.trash!.identity;
     if ((await this.files.type(entry.path)) !== 'missing') return refuse();
     // A completed metadata cleanup can be confirmed without reopening anything that disappeared.
@@ -105,10 +113,44 @@ export class RetainedQuarantine {
     await this.verify(entry, check);
     if (expected.checkoutRemoved && (await this.files.type(quarantinePath(entry))) !== 'missing') return refuse();
     let looked = false;
+    let idleAt: number | undefined;
+    let proofAt: number | undefined,
+      proofEntries = 0;
+    let chunkAt = this.monotonic.elapsedMs(),
+      entries = 0;
     const guarded: WorktreeFileSystem = {
       ...this.files,
       removeTree: async (target, identity, veto) =>
-        await this.files.removeTree(target, identity, async () => {
+        await this.files.removeTree(target, identity, async relative => {
+          const checkout = target === quarantinePath(entry);
+          let reacquired = false;
+          // Keep the descriptor walk alive: restarting it can lose the ignore files already unlinked.
+          if (
+            checkout &&
+            looked &&
+            cooperate !== undefined &&
+            (++entries >= 256 || this.monotonic.elapsedMs() - chunkAt >= 250)
+          ) {
+            await cooperate();
+            entries = 0;
+            chunkAt = this.monotonic.elapsedMs();
+            reacquired = true;
+          }
+          // The native walk still proves every child/parent identity. Expensive external evidence is sampled.
+          if (
+            checkout &&
+            looked &&
+            !reacquired &&
+            relative !== undefined &&
+            relative !== '' &&
+            path.basename(relative) !== '.git' &&
+            ++proofEntries < 256 &&
+            proofAt !== undefined &&
+            this.monotonic.elapsedMs() - proofAt < 1000
+          )
+            return;
+          proofAt = this.monotonic.elapsedMs();
+          proofEntries = 0;
           await check();
           if ((await this.files.type(entry.path)) !== 'missing') return refuse();
           if (!looked) {
@@ -120,7 +162,18 @@ export class RetainedQuarantine {
             looked = true;
           }
           await veto?.();
-          if (target === quarantinePath(entry)) await this.idle?.(entry);
+          if (
+            checkout &&
+            (await this.files.readText(path.join(entry.gitDir, 'worktree-owner'))) !== entry.ownershipToken
+          )
+            return refuse();
+          if (
+            target === quarantinePath(entry) &&
+            (idleAt === undefined || this.monotonic.elapsedMs() - idleAt >= 1000)
+          ) {
+            await this.idle?.(entry);
+            idleAt = this.monotonic.elapsedMs();
+          }
         }),
     };
     let completed = expected;

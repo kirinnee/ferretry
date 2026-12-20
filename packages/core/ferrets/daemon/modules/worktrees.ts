@@ -1,3 +1,4 @@
+import type { MonotonicClockPort } from '../lib/session/health/types.ts';
 import { quarantinePath } from '../adapters/worktrees/quarantine.ts';
 import { isWithinDirectory } from '../lib/worktrees/policy.ts';
 import type { Clock, RouteHandler, StatePort } from '@ferretry/kernel/contract';
@@ -51,6 +52,7 @@ export interface WorktreeHostIo {
 
 /** What the worktrees module is built from. */
 export interface WorktreesNeeds {
+  readonly monotonic?: MonotonicClockPort;
   readonly trashSessions?: (owners: readonly string[]) => Promise<readonly WorktreeSessionFact[] | undefined>;
   readonly trashKept?: (path: string, reason: string) => void;
   readonly processInUse?: (folder: string) => Promise<boolean | undefined>;
@@ -202,6 +204,7 @@ export function buildWorktrees(needs: WorktreesNeeds): BuiltWorktrees {
               if (terminals.some(root => isWithinDirectory(folder, root)))
                 throw new WorktreeError('unsafe_remove', 'a live terminal is inside the held checkout; kept');
             },
+            needs.monotonic,
           ),
           exclusive: act => service.runExclusive(act),
         });

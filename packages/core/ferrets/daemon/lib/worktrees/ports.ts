@@ -110,7 +110,7 @@ export interface WorktreeFileSystem {
   removeTree(
     target: string,
     expectedIdentity: string,
-    beforeDelete?: () => Promise<void>,
+    beforeDelete?: (relativePath?: string) => Promise<void>,
   ): Promise<'deleted' | 'already_missing'>;
   makeDirectory(target: string, mode: number): Promise<void>;
   realPath(target: string): Promise<string>;
