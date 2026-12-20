@@ -163,6 +163,139 @@ const tripLine = (at: Pick<OutboxEntry, 'round' | 'visit' | 'recipient'>, trip: 
 /** The seat a reviewer fills. */
 const seatOf = (slot: number): string => `reviewer-${String(slot)}`;
 
+/** Read-only gates belong to the runner. The detail may read them but never execute their actions. */
+interface GateDeps {
+  readonly rounds: Pick<RoundStore, 'roles'>;
+  readonly ledger: Pick<Ledger, 'starts'>;
+  readonly ferrets: Pick<RoundFerrets, 'standing'>;
+  readonly limits: Pick<RoundLimits, 'roleMs'>;
+  readonly nowMs: () => number;
+}
+
+export const headWaitReason = (live: string | null, checkpoint: string | null): string | undefined =>
+  live === null
+    ? 'the head of the work folder cannot be read, so nothing is judged on a head nobody can confirm.'
+    : live !== checkpoint
+      ? 'the head moved: waiting for its next checkpoint'
+      : undefined;
+
+export const checksWaitReason = (read: ChecksVerdict, head: string): string | undefined => {
+  if (read.kind === 'wait') return read.why;
+  const unsettled = unsettledChecks(read, head);
+  return unsettled.length === 0
+    ? undefined
+    : `${unsettled.join(', ')} still ${unsettled.length === 1 ? 'has' : 'have'} no result on ${head.slice(0, 10)}. A check GitHub skipped on this head reads pending: if that is why, name a check that always runs in the spec's \`Built check\``;
+};
+
+export const pendingVerifiers = (queue: ReturnType<typeof verifyQueue>): readonly string[] => [
+  ...queue.pending,
+  ...queue.toStart.map(finding => pendingName(verifySlot(finding.id))),
+];
+
+export const verificationWaitReason = (queue: ReturnType<typeof verifyQueue>): string | undefined => {
+  const pending = pendingVerifiers(queue);
+  return pending.length === 0 ? undefined : `verification is not finished: ${pending.join(', ')}`;
+};
+
+export const readVerifierGate = async (
+  deps: GateDeps,
+  run: RoundRunRow,
+  round: RoundRecord,
+  ledger: NeedsLedger,
+  visit: number,
+) => {
+  const starts = await deps.ledger.starts(run.task, round.n);
+  const roles = await deps.rounds.roles(run.task, round.n);
+  const live = new Set<string>();
+  const expired: string[] = [];
+  for (const intent of starts) {
+    if (intent.role !== 'verifier' || intent.visit !== visit || intent.ferret === null) continue;
+    if ((await deps.ferrets.standing(intent.ferret)) !== 'live') continue;
+    const since = roles.find(role => role.ferret === intent.ferret)?.startedAt ?? 0;
+    if (deps.nowMs() - since > Math.min(ROUND_TIMES.reviewMs, deps.limits.roleMs(run.project)))
+      expired.push(intent.ferret);
+    else live.add(intent.ferret);
+  }
+  return {
+    ...verifyQueue(ledger.rounds.at(-1)?.verify ?? [], starts, visit, live),
+    unlaunched: starts.filter(intent => intent.role === 'verifier' && intent.visit === visit && intent.ferret === null),
+    expired,
+  };
+};
+
+export const readQuickFixGate = async (
+  deps: GateDeps,
+  run: RoundRunRow,
+  round: RoundRecord,
+  facts: TaskFacts,
+  checkpoint: Checkpoint,
+  ledger: NeedsLedger,
+) => {
+  const starts = await deps.ledger.starts(run.task, round.n);
+  const mine = starts.find(intent => intent.slot === QUICK_FIX_SLOT);
+  const why = 'the quick fix is not finished';
+  if (mine !== undefined) {
+    if (mine.ferret === null) return { kind: 'launch' as const, intent: mine, why };
+    if ((await deps.ferrets.standing(mine.ferret)) !== 'live') return { kind: 'done' as const };
+    const since =
+      (await deps.rounds.roles(run.task, round.n)).find(role => role.ferret === mine.ferret)?.startedAt ?? 0;
+    return deps.nowMs() - since <= Math.min(ROUND_TIMES.buildMs, deps.limits.roleMs(run.project))
+      ? { kind: 'wait' as const, why }
+      : { kind: 'expired' as const, ferret: mine.ferret };
+  }
+  const tools = quickFixTools(facts.specMarkdown ?? '');
+  const notes = ledger.rounds.at(-1)?.notes ?? [];
+  return quickFixDue({ tools, checkpoint, notes })
+    ? { kind: 'start' as const, tools, why: 'waiting for the quick fix to start' }
+    : { kind: 'done' as const };
+};
+
+type ReviewGate =
+  | { readonly kind: 'ready' }
+  | { readonly kind: 'start'; readonly slot: number; readonly why: string }
+  | { readonly kind: 'wait'; readonly why: string }
+  | { readonly kind: 'missed'; readonly why: string; readonly timedOut: boolean };
+
+export const readReviewerGate = async (
+  deps: Pick<GateDeps, 'ferrets' | 'limits' | 'nowMs'>,
+  run: RoundRunRow,
+  checkpoint: Checkpoint,
+  roles: readonly RoleRecord[],
+  verdicts: readonly { readonly reviewer: string }[],
+  counting: readonly { readonly reviewer: string }[],
+  seats: number,
+): Promise<ReviewGate> => {
+  const given = (ferret: string): boolean => counting.some(each => each.reviewer === ferret);
+  const spoke = (ferret: string): boolean => verdicts.some(each => each.reviewer === ferret);
+  const needStart: number[] = [];
+  let waiting = false;
+  for (let slot = 0; slot < seats; slot += 1) {
+    const current = roles.filter(role => role.role === 'reviewer' && role.slot === seatOf(slot)).at(-1);
+    if (current === undefined) {
+      needStart.push(slot);
+      continue;
+    }
+    if (given(current.ferret)) continue;
+    if ((await deps.ferrets.standing(current.ferret)) === 'live') {
+      const since = checkpoint.visit === 1 ? current.startedAt : Math.max(current.startedAt, checkpoint.at);
+      if (deps.nowMs() - since > Math.min(ROUND_TIMES.reviewMs, deps.limits.roleMs(run.project)))
+        return { kind: 'missed', why: 'a reviewer did not send a verdict in time', timedOut: true };
+      waiting = true;
+      continue;
+    }
+    if (spoke(current.ferret) && (current.visit ?? 1) < checkpoint.visit) needStart.push(slot);
+    else
+      return {
+        kind: 'missed',
+        why: `a reviewer ended without a verdict on the head (${current.ferret})`,
+        timedOut: false,
+      };
+  }
+  const first = needStart[0];
+  if (first !== undefined) return { kind: 'start', slot: first, why: 'waiting for every reviewer seat to start' };
+  return waiting ? { kind: 'wait', why: 'waiting for the reviewers to send their verdicts' } : { kind: 'ready' };
+};
+
 export class RoundRunner {
   constructor(private readonly deps: RunnerDeps) {}
 
@@ -634,7 +767,7 @@ export class RoundRunner {
     // nobody can read is NOT an unchanged one: nothing goes on until it can be read, and the lead is told once.
     const now = await this.deps.git.head(run.lead, run.config.folder);
     if (!now.ok) return await this.headUnreadable(step, checkpoint.visit, now.error);
-    if (now.value !== head) return await this.moveHead(step, checkpoint.visit, now.value);
+    if (headWaitReason(now.value, head) !== undefined) return await this.moveHead(step, checkpoint.visit, now.value);
     const plan = reviewPlanOf(facts);
     if (!plan.ok) return await this.end(run, 'stopped', plan.error);
 
@@ -642,40 +775,16 @@ export class RoundRunner {
     const verdicts = await rounds.verdicts(run.task, round.n);
     // A verdict counts for the VISIT it was given on: the same commit visited again is a new visit, and an old word is void.
     const counting = currentVerdicts(round, verdicts);
-    const given = (ferret: string): boolean => counting.some(each => each.reviewer === ferret);
-    const spoke = (ferret: string): boolean => verdicts.some(each => each.reviewer === ferret);
-    const needStart: number[] = [];
-    let waiting = false;
-    // Every seat is judged on what its OWN reviewer did: a started reviewer's timeout runs from its own start, and nothing a
-    // seat that cannot start yet (a full slot) does or does not do hides it.
-    for (let slot = 0; slot < plan.value.reviewers; slot += 1) {
-      const current = roles.filter(role => role.slot === seatOf(slot)).at(-1);
-      if (current === undefined) {
-        needStart.push(slot);
-        continue;
-      }
-      if (given(current.ferret)) continue;
-      if ((await ferrets.standing(current.ferret)) === 'live') {
-        // A reviewer's time on a visit after the first runs from the LATER of its own start and the moment it was woken for
-        // this visit (the checkpoint's): a push near the end of its time gives it a full limit to read the new head. Never from
-        // the seat's admission.
-        const since = checkpoint.visit === 1 ? current.startedAt : Math.max(current.startedAt, checkpoint.at);
-        if (this.deps.nowMs() - since > this.roleMs(run, ROUND_TIMES.reviewMs)) {
-          for (const role of roles)
-            if (!given(role.ferret)) await ferrets.stop(role.ferret, `round ${String(round.n)} ran past its time`);
-          return await this.missed(step, 'a reviewer did not send a verdict in time');
-        }
-        waiting = true;
-        continue;
-      }
-      // It ended without a verdict on the head. A reviewer that spoke on an EARLIER head of the round (a push voided it, then it
-      // finished) is replaced by a fresh one for this head; one that never spoke, or had this visit and said nothing, is silent.
-      if (spoke(current.ferret) && (current.visit ?? 1) < checkpoint.visit) needStart.push(slot);
-      else return await this.missed(step, `a reviewer ended without a verdict on the head (${current.ferret})`);
+    const gate = await readReviewerGate(this.deps, run, checkpoint, roles, verdicts, counting, plan.value.reviewers);
+    if (gate.kind === 'missed') {
+      if (gate.timedOut)
+        for (const role of roles)
+          if (!counting.some(each => each.reviewer === role.ferret))
+            await ferrets.stop(role.ferret, `round ${String(round.n)} ran past its time`);
+      return await this.missed(step, gate.why);
     }
-    const first = needStart[0];
-    if (first !== undefined) return await this.startReviewer(step, plan.value, checkpoint, first, head);
-    if (waiting) return;
+    if (gate.kind === 'start') return await this.startReviewer(step, plan.value, checkpoint, gate.slot, head);
+    if (gate.kind === 'wait') return;
     if (!(await this.verifyStage(step, checkpoint, head))) return;
     if (!(await this.quickFixStage(step, checkpoint, head))) return;
     await this.write(step, 'judging', { state: 'judging' });
@@ -692,25 +801,11 @@ export class RoundRunner {
     visit: number,
   ): Promise<ReturnType<typeof verifyQueue> & { readonly unlaunched: readonly StartIntent[] }> {
     const { run, round, facts } = step;
-    const starts = await this.deps.ledger.starts(run.task, round.n);
-    const roles = await this.deps.rounds.roles(run.task, round.n);
-    const live = new Set<string>();
-    for (const intent of starts) {
-      if (intent.role !== 'verifier' || intent.visit !== visit || intent.ferret === null) continue;
-      if ((await this.deps.ferrets.standing(intent.ferret)) !== 'live') continue;
-      const since = roles.find(role => role.ferret === intent.ferret)?.startedAt ?? 0;
-      if (this.deps.nowMs() - since > this.roleMs(run, ROUND_TIMES.reviewMs))
-        await this.deps.ferrets.stop(intent.ferret, `round ${String(round.n)}: the verifier ran past its time`);
-      else live.add(intent.ferret);
-    }
     const ledger = await this.ledgerOf(run, facts);
-    return {
-      ...verifyQueue(ledger.rounds.at(-1)?.verify ?? [], starts, visit, live),
-      // A saved intent whose launch was refused (a full slot, a start gate) is launched again, as it was saved.
-      unlaunched: starts.filter(
-        intent => intent.role === 'verifier' && intent.visit === visit && intent.ferret === null,
-      ),
-    };
+    const queue = await readVerifierGate(this.deps, run, round, ledger, visit);
+    for (const ferret of queue.expired)
+      await this.deps.ferrets.stop(ferret, `round ${String(round.n)}: the verifier ran past its time`);
+    return queue;
   }
 
   /** Asks every live verifier of the round to stop (they are never judged by an old head). */
@@ -751,23 +846,19 @@ export class RoundRunner {
   /** True when the quick fix is not due, is done, or ran out of time; otherwise starts it (once a round) or waits for it. */
   private async quickFixStage(step: Step, checkpoint: Checkpoint, head: string): Promise<boolean> {
     const { run, round, facts } = step;
-    const starts = await this.deps.ledger.starts(run.task, round.n);
-    const mine = starts.find(intent => intent.slot === QUICK_FIX_SLOT);
-    if (mine !== undefined) {
-      if (mine.ferret === null) {
-        await this.launch(step, mine);
-        return false;
-      }
-      if ((await this.deps.ferrets.standing(mine.ferret)) !== 'live') return true;
-      const since =
-        (await this.deps.rounds.roles(run.task, round.n)).find(role => role.ferret === mine.ferret)?.startedAt ?? 0;
-      if (this.deps.nowMs() - since <= this.roleMs(run, ROUND_TIMES.buildMs)) return false;
-      await this.deps.ferrets.stop(mine.ferret, `round ${String(round.n)}: the quick fixer ran past its time`);
+    const ledger = await this.ledgerOf(run, facts);
+    const gate = await readQuickFixGate(this.deps, run, round, facts, checkpoint, ledger);
+    if (gate.kind === 'done') return true;
+    if (gate.kind === 'expired') {
+      await this.deps.ferrets.stop(gate.ferret, `round ${String(round.n)}: the quick fixer ran past its time`);
       return true;
     }
-    const tools = quickFixTools(facts.specMarkdown ?? '');
-    const notes = (await this.ledgerOf(run, facts)).rounds.at(-1)?.notes ?? [];
-    if (!quickFixDue({ tools, checkpoint, notes })) return true;
+    if (gate.kind === 'launch') {
+      await this.launch(step, gate.intent);
+      return false;
+    }
+    if (gate.kind === 'wait') return false;
+    const tools = gate.tools;
     const { runtimes } = run.config;
     await this.startRole(step, { slot: QUICK_FIX_SLOT, visit: checkpoint.visit, role: 'fixer' }, async () => ({
       requestId: `round:${run.task}:${String(round.n)}:quick-fix`,
@@ -825,18 +916,15 @@ export class RoundRunner {
     // one. A push since voids the verdicts: the round is reviewing again, on a fresh checkpoint of the new head.
     const before = await this.deps.git.head(run.lead, run.config.folder);
     if (!before.ok) return await this.headUnreadable(step, checkpoint.visit, before.error);
-    if (before.value !== head) return await this.moveHead(step, checkpoint.visit, before.value);
+    if (headWaitReason(before.value, head) !== undefined)
+      return await this.moveHead(step, checkpoint.visit, before.value);
 
     const read = await this.readChecks(run, spec, head, checkpoint);
-    if (read.kind === 'wait') return await this.waiting(step, checkpoint.visit, read.why);
-    const unsettled = unsettledChecks(read, head);
-    if (unsettled.length > 0) {
+    if (read.kind === 'wait') return await this.waiting(step, checkpoint.visit, checksWaitReason(read, head)!);
+    const checkWait = checksWaitReason(read, head);
+    if (checkWait !== undefined) {
       if (this.deps.nowMs() - checkpoint.at < ROUND_TIMES.checksGraceMs) return;
-      return await this.waiting(
-        step,
-        checkpoint.visit,
-        `${unsettled.join(', ')} still ${unsettled.length === 1 ? 'has' : 'have'} no result on ${head.slice(0, 10)}. A check GitHub skipped on this head reads pending: if that is why, name a check that always runs in the spec's \`Built check\``,
-      );
+      return await this.waiting(step, checkpoint.visit, checkWait);
     }
     for (const note of read.notes) await this.tell(step, checkpoint.visit, `note:${shortKey(note)}`, note);
 
@@ -848,10 +936,10 @@ export class RoundRunner {
     // finding that has no verifier YET (it landed after the verifiers were counted) is just as pending: the round goes back to
     // reviewing, where the next verifier is started, rather than judging it as a note.
     const queue = await this.verifiers(step, checkpoint.visit);
-    const pending = [...queue.pending, ...queue.toStart.map(finding => pendingName(verifySlot(finding.id)))];
+    const pending = pendingVerifiers(queue);
     if (pending.length > 0) {
       if (queue.toStart.length > 0) await this.write(step, 'verify-due', { state: 'reviewing' });
-      return await this.waiting(step, checkpoint.visit, `verification is not finished: ${pending.join(', ')}`);
+      return await this.waiting(step, checkpoint.visit, verificationWaitReason(queue)!);
     }
     const ledger = await this.ledgerOf(run, facts);
     const judgement = judgeRound({
@@ -870,7 +958,7 @@ export class RoundRunner {
     // judged is about a commit that is gone. Wait a tick (the next one reads the head first and says what it finds).
     const after = await this.deps.git.head(run.lead, run.config.folder);
     if (!after.ok) return await this.headUnreadable(step, checkpoint.visit, after.error);
-    if (after.value !== head) return;
+    if (headWaitReason(after.value, head) !== undefined) return;
     const unverified = (judgement.round?.verify ?? []).length;
     const { outcome } = judgement;
     if (outcome.outcome === 'pass') return await this.passed(step, checkpoint.visit, head, unverified);
@@ -906,7 +994,7 @@ export class RoundRunner {
       step,
       visit,
       'head-unreadable',
-      `Round ${String(step.round.n)} waits: the head of the work folder cannot be read, so nothing is judged on a head nobody can confirm.`,
+      `Round ${String(step.round.n)} waits: ${headWaitReason(null, step.round.headSha)}`,
     );
   }
 

@@ -4,9 +4,9 @@ import { err, ok } from '@ferretry/std';
 import type { Finding, RoundRunRow, WatchRow } from '../../contract/index.ts';
 import type { RoundRecord } from '../../daemon/lib/round-store.ts';
 import { RoundDetailService, type DetailDeps } from '../../daemon/lib/rounds/detail-service.ts';
-import type { StartIntent } from '../../daemon/lib/rounds/ledger.ts';
+import type { PendingEntry, StartIntent } from '../../daemon/lib/rounds/ledger.ts';
 import { Fakes } from '../support/rounds-rig.ts';
-import { ROUND, ROLE, RUN, VERDICT, WATCH, finding } from '../support/detail-facts.ts';
+import { ROUND, ROLE, RUN, VERDICT, WATCH, TRIP, finding } from '../support/detail-facts.ts';
 import { HEAD_A, HEAD_B, facts } from '../support/rounds-facts.ts';
 import { world } from '../support/world.ts';
 
@@ -19,6 +19,7 @@ const fixture = () => {
     findings: [] as Finding[],
     roles: [ROLE],
     starts: [] as StartIntent[],
+    outbox: [] as PendingEntry[],
     watch: null as WatchRow | null,
   };
   const deps: DetailDeps = {
@@ -34,7 +35,10 @@ const fixture = () => {
       verdicts: async () => [VERDICT],
       roles: async () => state.roles,
     } as unknown as DetailDeps['rounds'],
-    ledger: { starts: async () => state.starts },
+    ledger: {
+      starts: async () => state.starts,
+      outboxOf: async () => state.outbox.map(entry => ({ ...entry, done: true, voided: null })),
+    },
     board: fakes.board,
     git: fakes.git,
     ci: fakes.ci,
@@ -73,8 +77,9 @@ describe('the read-only detail service', () => {
 
   test('current judge result and tripped choices come from the runner rules', async () => {
     const r = fixture();
-    expect((await outcome(r))?.outcome).toBe('another-round');
+    expect((await outcome(r))?.outcome).toBe('waiting');
     r.state.run = { ...RUN, state: 'tripped', reason: 'The deadline has passed.' };
+    r.state.outbox = [TRIP];
     r.fakes.task = facts({ deadlineMs: 5 });
     const picture = await r.service.show('F12');
     expect(picture.judge?.outcome).toBe('stop');
@@ -108,7 +113,9 @@ describe('the read-only detail service', () => {
   test('an unreadable or moved head and unknown CI never earn a judgement', async () => {
     const r = fixture();
     r.fakes.head = err('cannot read');
-    expect(await outcome(r)).toMatchObject({ reason: 'the head of the work folder cannot be confirmed' });
+    expect(await outcome(r)).toMatchObject({
+      reason: 'the head of the work folder cannot be read, so nothing is judged on a head nobody can confirm.',
+    });
     r.fakes.head = ok(HEAD_B);
     expect(await outcome(r)).toMatchObject({ reason: 'the head moved: waiting for its next checkpoint' });
     r.fakes.head = ok(HEAD_A);
@@ -126,7 +133,7 @@ describe('the read-only detail service', () => {
       git: { head: async () => (++reads === 1 ? ok(HEAD_A) : err('became unreadable')) },
     });
     expect((await service.show('F12')).judge).toMatchObject({
-      reason: 'the head changed or became unreadable during the check read',
+      reason: 'the head of the work folder cannot be read, so nothing is judged on a head nobody can confirm.',
     });
   });
 
@@ -150,7 +157,7 @@ describe('the read-only detail service', () => {
     r.state.starts = [intent, { ...intent, role: 'fixer' }, { ...intent, visit: 1 }, { ...intent, ferret: null }];
     r.fakes.standings.set('v-live', 'live');
     r.state.roles.push({ ...ROLE, role: 'verifier', ferret: 'v-live' });
-    expect((await outcome(r))?.outcome).toBe('another-round');
+    expect((await outcome(r))?.outcome).toBe('waiting');
     r.fakes.standings.set('v-live', 'ended');
     await outcome(r);
     r.state.roles = [ROLE];
@@ -159,7 +166,7 @@ describe('the read-only detail service', () => {
     r.fakes.roleMs = 1;
     await outcome(r);
     r.state.starts = [];
-    expect((await outcome(r))?.outcome).toBe('another-round');
+    expect((await outcome(r))?.outcome).toBe('waiting');
     expect(r.fakes.stopped).toEqual([]);
   });
 
@@ -197,10 +204,14 @@ test('the composed detail resolves the actual breaker Inbox reference, missing i
         "INSERT INTO round_runs (task, project, lead, state, reason, config, started_at) VALUES ('F12', 'unfiled', 'fy-lead', 'tripped', 'stopped before the first round', ?, 1)",
         [JSON.stringify(RUN.config)],
       );
+      w.db.exec(
+        "INSERT INTO round_outbox (task, generation, round, visit, kind, terminal, recipient, message, created_at, done) VALUES ('F12', 1, 7, 0, 'trip', 1, 'fy-lead', ?, 1, 1)",
+        [JSON.stringify(TRIP.message)],
+      );
       const answer = await w.call('GET', '/v1/rounds/F12/detail');
       expect(answer).toMatchObject({ status: 200 });
       expect(answer.json).toMatchObject({ breaker: { askId: kind === 'found' ? '^A71' : null } });
-      if (kind !== 'off') expect(keys).toEqual(['loops.trip:F12:g1:0']);
+      if (kind !== 'off') expect(keys).toEqual(['loops.trip:F12:g1:7']);
     } finally {
       await w.host.stop();
     }

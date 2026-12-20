@@ -1,7 +1,6 @@
 /** The detail read has no writes, launches, kicks or Inbox raises. A missing watch is ordinary; a failed read stays a failure. */
 import { ApiError } from '@ferretry/kernel/contract';
 import {
-  ROUND_TIMES,
   RoundTaskSchema,
   readMakeSpec,
   type RoundDetail,
@@ -15,13 +14,20 @@ import { projectRoundDetail, type DetailFacts } from './detail.ts';
 import type { Ledger } from './ledger.ts';
 import type { RoundBoard, RoundCi, RoundFerrets, RoundGit, RoundLimits, TaskFacts } from './ports.ts';
 import type { RunStore } from './run-store.ts';
-import { currentReviewers, readRoundChecks, readRoundLedger } from './snapshot.ts';
-import { pendingName, verifyQueue, verifySlot } from './verify.ts';
+import { currentVerdicts, readRoundChecks, readRoundLedger } from './snapshot.ts';
+import {
+  checksWaitReason,
+  headWaitReason,
+  readQuickFixGate,
+  readReviewerGate,
+  readVerifierGate,
+  verificationWaitReason,
+} from './runner.ts';
 
 export interface DetailDeps {
   readonly rounds: RoundStore;
   readonly runs: Pick<RunStore, 'get'>;
-  readonly ledger: Pick<Ledger, 'starts'>;
+  readonly ledger: Pick<Ledger, 'starts' | 'outboxOf'>;
   readonly board: Pick<RoundBoard, 'facts'>;
   readonly ci: RoundCi;
   readonly git: RoundGit;
@@ -47,25 +53,35 @@ export class RoundDetailService {
     const identity = { task: task.data, generation: run?.generation ?? round?.generation ?? 0 };
     const ledger = await readRoundLedger(rounds, identity, facts);
     const verdicts = round === undefined ? [] : await rounds.verdicts(task.data, round.n);
-    const nowMs = this.deps.nowMs();
-    const judgement = await this.judgement(run, round, facts, ledger, nowMs);
+    const head = await this.head(run);
+    const read = await this.read(run, round, facts, ledger, head);
+    const decision =
+      run === undefined
+        ? undefined
+        : (await this.deps.ledger.outboxOf(run.task)).findLast(
+            entry =>
+              entry.generation === run.generation &&
+              entry.terminal &&
+              (entry.message.type === 'trip' || entry.message.type === 'pass' || entry.kind.startsWith('end:')),
+          );
     const watch = await this.deps.watch(task.data).catch((error: unknown) => {
       if (error instanceof ApiError && error.status === 404) return null;
       throw error;
     });
-    const picture = projectRoundDetail({
+    const pictureInput: DetailFacts = {
       task: task.data,
       run,
       round,
       total: (await rounds.roundNumbers(task.data)).length,
       ledger,
       verdicts,
-      judgement,
-      deadlineMs: facts?.deadlineMs,
-      nowMs: this.deps.nowMs(),
+      ...read,
+      head,
+      decision,
       watch,
       askId: null,
-    });
+    };
+    const picture = projectRoundDetail(pictureInput);
     const answer =
       picture.breaker === null
         ? picture
@@ -83,57 +99,74 @@ export class RoundDetailService {
       currentFacts?.specApproved !== facts?.specApproved
     )
       throw new ApiError(409, 'the review changed while it was read: retry the detail', 'conflict');
+    const after = await this.head(run);
+    if (after !== head)
+      return projectRoundDetail({
+        ...pictureInput,
+        head: after,
+        judgement: headWaitReason(after, round?.headSha ?? null) ?? 'the head changed during the detail read',
+        verdicts: [],
+        askId: answer.breaker?.askId ?? null,
+      });
     return answer;
   }
 
-  private async judgement(
+  private async head(run: RoundRunRow | undefined): Promise<string | null> {
+    if (run === undefined) return null;
+    try {
+      const head = await this.deps.git.head(run.lead, run.config.folder);
+      return head.ok ? head.value : null;
+    } catch {
+      return null;
+    }
+  }
+
+  private async read(
     run: RoundRunRow | undefined,
     round: RoundRecord | undefined,
     facts: TaskFacts | undefined,
     ledger: Awaited<ReturnType<typeof readRoundLedger>>,
-    nowMs: number,
-  ): Promise<DetailFacts['judgement']> {
-    if (run === undefined) return null;
-    if (facts === undefined) return 'the task could not be read';
-    if (!facts.specApproved || facts.specDigest !== round?.specDigest)
-      return 'the current spec has no matching approved checkpoint';
-    const spec = readMakeSpec(facts.specMarkdown ?? '');
-    if (!spec.ok) return spec.error.join('; ');
+    head: string | null,
+  ): Promise<Pick<DetailFacts, 'judgement' | 'queue'>> {
+    const empty = { toStart: [], pending: [] };
+    if (run === undefined) return { judgement: null, queue: empty };
     const checkpoint = CheckpointSchema.safeParse(round?.checkpoint);
+    const queue =
+      round === undefined || !checkpoint.success || run.state !== 'active'
+        ? empty
+        : await readVerifierGate(this.deps, run, round, ledger, checkpoint.data.visit);
+    const holding = (judgement: string) => ({ judgement, queue });
+    if (run.state !== 'active') return { judgement: null, queue };
+    if (facts === undefined) return holding('the task could not be read');
+    if (!facts.specApproved || facts.specDigest !== round?.specDigest)
+      return holding('the current spec has no matching approved checkpoint');
+    const spec = readMakeSpec(facts.specMarkdown ?? '');
+    if (!spec.ok) return holding(spec.error.join('; '));
+    if (round?.state === 'building') return holding('waiting for the builder or fixer to finish and checkpoint');
     if (!checkpoint.success || round?.headSha === null || round === undefined)
-      return 'the round has no readable checkpoint';
-    const head = round.headSha;
-    const before = await this.deps.git.head(run.lead, run.config.folder);
-    if (!before.ok) return 'the head of the work folder cannot be confirmed';
-    if (before.value !== head) return 'the head moved: waiting for its next checkpoint';
-    const checks = await readRoundChecks(this.deps.ci, run, spec.value, head, checkpoint.data);
-    if (checks.kind === 'wait') return checks.why;
+      return holding('the round has no readable checkpoint');
+    const headWait = headWaitReason(head, round.headSha);
+    if (headWait !== undefined) return holding(headWait);
     const plan = reviewPlanOf(facts);
-    if (!plan.ok) return plan.error;
+    if (!plan.ok) return holding(plan.error);
     const roles = await this.deps.rounds.roles(run.task, round.n);
-    const starts = await this.deps.ledger.starts(run.task, round.n);
-    const live = new Set<string>();
-    for (const intent of starts) {
-      if (intent.role !== 'verifier' || intent.visit !== checkpoint.data.visit || intent.ferret === null) continue;
-      const since = roles.find(role => role.ferret === intent.ferret)?.startedAt ?? 0;
-      if (
-        nowMs - since <= Math.min(ROUND_TIMES.reviewMs, this.deps.limits.roleMs(run.project)) &&
-        (await this.deps.ferrets.standing(intent.ferret)) === 'live'
-      )
-        live.add(intent.ferret);
-    }
-    const queue = verifyQueue(ledger.rounds.at(-1)?.verify ?? [], starts, checkpoint.data.visit, live);
-    const after = await this.deps.git.head(run.lead, run.config.folder);
-    if (!after.ok || after.value !== head) return 'the head changed or became unreadable during the check read';
-    const expected = currentReviewers(roles);
-    // Before all seats start, the runner is waiting for them; it cannot pass from a partly staffed review.
-    if (expected.length < plan.value.reviewers) return 'waiting for every reviewer seat to start';
-    return {
-      head,
-      spec: spec.value,
-      checks,
-      expectedReviewers: expected,
-      pendingReviewers: [...queue.pending, ...queue.toStart.map(finding => pendingName(verifySlot(finding.id)))],
-    };
+    const verdicts = await this.deps.rounds.verdicts(run.task, round.n);
+    const reviewers = await readReviewerGate(
+      this.deps,
+      run,
+      checkpoint.data,
+      roles,
+      verdicts,
+      currentVerdicts(round, verdicts),
+      plan.value.reviewers,
+    );
+    if (round.state === 'reviewing' && reviewers.kind !== 'ready') return holding(reviewers.why);
+    const verification = verificationWaitReason(queue);
+    if (verification !== undefined) return holding(verification);
+    const quickFix = await readQuickFixGate(this.deps, run, round, facts, checkpoint.data, ledger);
+    if (round.state === 'reviewing' && 'why' in quickFix) return holding(quickFix.why);
+    const checks = await readRoundChecks(this.deps.ci, run, spec.value, round.headSha, checkpoint.data);
+    const checksWait = checksWaitReason(checks, round.headSha);
+    return holding(checksWait ?? 'waiting for the runner to record its judgement');
   }
 }

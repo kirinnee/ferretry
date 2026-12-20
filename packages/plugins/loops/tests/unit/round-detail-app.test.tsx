@@ -6,7 +6,7 @@ import { createRoundsPanel, RoundDetailSections } from '../../app/views/round-de
 import { type DetailState, type DetailTimer, followDetail } from '../../app/lib/detail-client.ts';
 import { ageLabel, runText, watchFacts } from '../../app/lib/detail-view.ts';
 import { projectRoundDetail } from '../../daemon/lib/rounds/detail.ts';
-import { ROUND, RUN, WATCH, detailFacts, finding, judgement, ledger } from '../support/detail-facts.ts';
+import { ROUND, RUN, WATCH, detailFacts, finding, TRIP, ledger } from '../support/detail-facts.ts';
 import type { RoundDetail } from '../../contract/index.ts';
 
 ensureDom();
@@ -56,9 +56,9 @@ describe('the loops-owned rounds panel', () => {
       detailFacts({
         run: { ...RUN, state: 'tripped', reason: 'deadline' },
         ledger: held,
+        queue: { toStart: held.rounds.at(-1)?.verify ?? [], pending: [] },
         round: { ...ROUND, missed: true },
-        deadlineMs: 5,
-        judgement: judgement({ deadlineMs: 5 }),
+        decision: TRIP,
         watch: WATCH,
         askId: '^A12',
       }),
@@ -73,7 +73,7 @@ describe('the loops-owned rounds panel', () => {
       'Needs',
       'To verify',
       'Notes',
-      'Judge outcome',
+      'Recorded judge outcome',
       'stop',
       'More rounds',
       'Split it',
@@ -93,8 +93,7 @@ describe('the loops-owned rounds panel', () => {
       detailFacts({
         run: { ...RUN, state: 'tripped', reason: 'deadline' },
         round: { ...ROUND, missed: true },
-        deadlineMs: 5,
-        judgement: judgement({ deadlineMs: 5 }),
+        decision: TRIP,
         askId: '^A12',
       }),
     );
@@ -135,20 +134,20 @@ describe('the loops-owned rounds panel', () => {
     expect(mounted.container.querySelector('[data-section="rounds"]')).toBeNull();
     expect(mounted.container.textContent).toContain('unchanged');
     await mounted.unmount();
-    const tripped = projectRoundDetail(
-      detailFacts({ run: { ...RUN, state: 'tripped', reason: '' }, judgement: 'waiting for a checkpoint' }),
-    );
+    const tripped = projectRoundDetail(detailFacts({ run: { ...RUN, state: 'tripped', reason: '' }, decision: TRIP }));
     mounted = await mount(<RoundDetailSections detail={tripped} now={10} />);
     expect(mounted.container.textContent).toContain('The Inbox decision is being prepared.');
-    expect(mounted.container.textContent).toContain('waiting for a checkpoint');
+    expect(mounted.container.textContent).toContain('The deadline has passed.');
     await mounted.unmount();
     mounted = await mount(
       <RoundDetailSections
-        detail={projectRoundDetail(detailFacts({ verdicts: [], judgement: judgement() }))}
+        detail={projectRoundDetail(
+          detailFacts({ verdicts: [], judgement: 'waiting for the reviewers to send their verdicts' }),
+        )}
         now={10}
       />,
     );
-    expect(mounted.container.textContent).toContain('no ready verdict');
+    expect(mounted.container.textContent).toContain('waiting for the reviewers');
   });
 
   test('the mounted panel polls quiet watch changes independently of Board and cleans up on subject change', async () => {

@@ -12,6 +12,8 @@ const JudgeSchema = z.discriminatedUnion('outcome', [
   z.strictObject({ outcome: z.literal('another-round'), reasons: z.array(z.string()) }),
   z.strictObject({ outcome: z.literal('stop'), reason: BreakerTripSchema }),
   z.strictObject({ outcome: z.literal('waiting'), reason: z.string() }),
+  z.strictObject({ outcome: z.literal('stopped'), reason: z.string() }),
+  z.strictObject({ outcome: z.literal('tripped'), reason: z.string() }),
 ]);
 
 export const RoundDetailSchema = z.strictObject({
@@ -33,6 +35,7 @@ export const RoundDetailSchema = z.strictObject({
   notes: z.array(FindingSchema),
   rulings: z.number().int().min(0),
   judge: JudgeSchema.nullable(),
+  headStatus: z.string().nullable().default(null),
   breaker: z
     .strictObject({
       choices: z.array(z.strictObject({ choice: z.enum(OWNER_CHOICES), label: z.string(), description: z.string() })),

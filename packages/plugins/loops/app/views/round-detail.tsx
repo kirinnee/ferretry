@@ -88,6 +88,7 @@ export function RoundDetailSections({
               </span>{' '}
               {runText(run.state)}
               {run.reason === null || run.reason === '' ? '' : `: ${run.reason}`}
+              {detail.headStatus === null ? '' : ` · ${detail.headStatus}`}
             </p>
           )}
           {round === null ? null : (
@@ -115,7 +116,9 @@ export function RoundDetailSections({
           <Findings title="Notes" lines={detail.notes} />
           {judge === null ? null : (
             <section aria-label="Judge outcome">
-              <h4 className="fy-round-detail__subheading">Judge outcome</h4>
+              <h4 className="fy-round-detail__subheading">
+                {run?.state === 'active' ? 'Judge outcome' : 'Recorded judge outcome'}
+              </h4>
               <p>
                 <span
                   className="kt-badge"
@@ -123,7 +126,7 @@ export function RoundDetailSections({
                 >
                   {judge.outcome}
                 </span>
-                {judge.outcome === 'waiting'
+                {judge.outcome === 'waiting' || judge.outcome === 'stopped' || judge.outcome === 'tripped'
                   ? ` · ${judge.reason}`
                   : judge.outcome === 'stop'
                     ? ` · ${judge.reason.message}`

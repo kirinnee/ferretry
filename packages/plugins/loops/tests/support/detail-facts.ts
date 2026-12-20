@@ -1,6 +1,7 @@
 import type { RoundRunRow, VerdictAt, WatchRow, Finding } from '../../contract/index.ts';
 import type { RoundRecord, RoleRecord } from '../../daemon/lib/round-store.ts';
 import { needsLedger, type JudgementInput } from '../../daemon/lib/rounds/assess.ts';
+import type { PendingEntry } from '../../daemon/lib/rounds/ledger.ts';
 import type { DetailFacts } from '../../daemon/lib/rounds/detail.ts';
 import { CONFIG, NEED } from './rounds-rig.ts';
 import { HEAD_A, SPEC, digestOf } from './rounds-facts.ts';
@@ -104,9 +105,10 @@ export const detailFacts = (over: Partial<DetailFacts> = {}): DetailFacts => ({
   total: 2,
   ledger: ledger(),
   verdicts: [VERDICT],
-  judgement: judgement(),
-  deadlineMs: undefined,
-  nowMs: 10,
+  judgement: 'waiting for the runner to record its judgement',
+  head: HEAD_A,
+  queue: { toStart: [], pending: [] },
+  decision: undefined,
   watch: null,
   askId: null,
   ...over,
@@ -123,4 +125,31 @@ export const WATCH: WatchRow = {
   brokenReported: false,
   window: { state: 'running', canProve: false },
   recent: [],
+};
+
+/** A delivered trip remains the authority for both its question and identity. */
+export const TRIP: PendingEntry = {
+  seq: 1,
+  task: 'F12',
+  generation: 1,
+  round: 2,
+  visit: 3,
+  kind: 'trip',
+  terminal: true,
+  recipient: 'fy-lead',
+  message: {
+    type: 'trip',
+    stage: 'failed',
+    text: 'The deadline has passed.',
+    reasons: ['deadline-passed'],
+    choices: ['more-rounds', 'split', 'change-spec', 'drop'],
+  },
+  built: null,
+  noted: true,
+  sent: true,
+  tries: 0,
+  createdAt: 10,
+  lead: 'fy-lead',
+  runState: 'tripped',
+  runGeneration: 1,
 };

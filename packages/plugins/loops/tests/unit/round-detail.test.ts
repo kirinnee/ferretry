@@ -10,6 +10,7 @@ import {
   readRoundLedger,
 } from '../../daemon/lib/rounds/snapshot.ts';
 import {
+  TRIP,
   CHECKPOINT,
   ROLE,
   ROUND,
@@ -33,9 +34,9 @@ describe('E17 review probes: the authoritative round detail', () => {
       { ...VERDICT, visit: 1 },
       { ...VERDICT, sha: HEAD_B },
     ];
-    const view = projectRoundDetail(detailFacts({ verdicts, judgement: judgement({ verdicts }) }));
+    const view = projectRoundDetail(detailFacts({ verdicts }));
     expect(view.verdicts).toEqual([]);
-    expect(view.judge?.outcome).toBe('another-round');
+    expect(view.judge?.outcome).toBe('waiting');
     expect(currentVerdicts({ ...ROUND, checkpoint: null }, [VERDICT])).toEqual([]);
     expect(currentVerdicts(ROUND, [VERDICT])).toEqual([VERDICT]);
   });
@@ -112,8 +113,7 @@ describe('E17 review probes: the authoritative round detail', () => {
     const view = projectRoundDetail(
       detailFacts({
         run: { ...RUN, state: 'tripped', reason: 'The deadline has passed.' },
-        deadlineMs: 5,
-        judgement: judgement({ deadlineMs: 5 }),
+        decision: TRIP,
         askId: '^A12',
       }),
     );
@@ -125,7 +125,7 @@ describe('E17 review probes: the authoritative round detail', () => {
       projectRoundDetail(
         detailFacts({ run: { ...RUN, state: 'tripped', reason: null }, judgement: 'no checkpoint', round: undefined }),
       ).breaker?.askKey,
-    ).toBe('loops.trip:F12:g1:0');
+    ).toBeUndefined();
   });
 
   test('nothing, watch-only, notes, verify, missed rounds and an unreadable judgement stay explicit', async () => {
@@ -142,7 +142,11 @@ describe('E17 review probes: the authoritative round detail', () => {
     const note = finding({ severity: 'low', evidence: [] });
     const verify = finding({ id: 'v', issue: 'iv', evidence: [{ kind: 'code-reading', detail: 'read the path' }] });
     const loaded = ledger([note, verify]);
-    expect(projectRoundDetail(detailFacts({ ledger: loaded, judgement: 'the head moved' }))).toMatchObject({
+    expect(
+      projectRoundDetail(
+        detailFacts({ ledger: loaded, judgement: 'the head moved', queue: { toStart: [verify], pending: [] } }),
+      ),
+    ).toMatchObject({
       judge: { outcome: 'waiting' },
       notes: [note],
       verify: [verify],

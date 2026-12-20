@@ -1,17 +1,18 @@
-/** The task's review picture, projected from the same ledger and judgement the runner consumes. Pure. */
+/** The task's review picture projects recorded decisions and the runner's read-only gates. Pure. */
 import {
-  OWNER_CHOICES,
   RoundDetailSchema,
-  evaluateBreaker,
+  type Finding,
   type RoundDetail,
   type RoundRunRow,
   type VerdictAt,
   type WatchRow,
 } from '../../../contract/index.ts';
 import type { RoundRecord } from '../round-store.ts';
-import { judgeRound, type JudgementInput, type NeedsLedger } from './assess.ts';
-import { tripAsk, tripOutcome } from './breaker.ts';
+import type { NeedsLedger } from './assess.ts';
+import { tripAsk } from './breaker.ts';
+import type { PendingEntry } from './ledger.ts';
 import { currentVerdicts } from './snapshot.ts';
+import { pendingName, verifySlot, type VerifyQueue } from './verify.ts';
 
 export interface DetailFacts {
   readonly task: string;
@@ -20,53 +21,66 @@ export interface DetailFacts {
   readonly total: number;
   readonly ledger: NeedsLedger & { readonly missed: number; readonly rulings: number };
   readonly verdicts: readonly VerdictAt[];
-  readonly judgement:
-    | Omit<JudgementInput, 'ledger' | 'verdicts' | 'missedRounds' | 'deadlineMs' | 'nowMs'>
-    | string
-    | null;
-  readonly deadlineMs: number | undefined;
-  readonly nowMs: number;
+  readonly judgement: string | null;
+  readonly head: string | null;
+  readonly queue: VerifyQueue;
+  readonly decision: PendingEntry | undefined;
   readonly watch: WatchRow | null;
   readonly askId: string | null;
 }
 
 export const projectRoundDetail = (input: DetailFacts): RoundDetail => {
-  const { run, round, ledger } = input;
-  const verdicts = round === undefined ? [] : currentVerdicts(round, input.verdicts);
-  const judgement =
-    typeof input.judgement === 'object' && input.judgement !== null
-      ? judgeRound({
-          ...input.judgement,
-          ledger,
-          verdicts,
-          missedRounds: ledger.missed,
-          deadlineMs: input.deadlineMs,
-          nowMs: input.nowMs,
-        })
-      : null;
-  const trip =
-    judgement?.trip ??
-    evaluateBreaker({
-      rounds: ledger.rounds.map(each => [...each.needs]),
-      roundCap: 5,
-      missedRounds: ledger.missed,
-      ...(input.deadlineMs === undefined ? {} : { deadlineMs: input.deadlineMs }),
-      nowMs: input.nowMs,
-    });
+  const { run, round, ledger, decision } = input;
+  const message = decision?.message;
+  // A terminal run retains its recorded decision even if the work folder or spec has changed since.
+  const judge =
+    run === undefined
+      ? null
+      : run.state === 'passed'
+        ? { outcome: 'pass' as const }
+        : run.state === 'stopped'
+          ? { outcome: 'stopped' as const, reason: run.reason ?? 'The run stopped.' }
+          : run.state === 'tripped' && message?.type === 'trip'
+            ? {
+                outcome: 'stop' as const,
+                reason: {
+                  reason: message.reasons[0],
+                  reasons: message.reasons,
+                  message: message.text,
+                  choices: message.choices,
+                },
+              }
+            : run.state === 'tripped'
+              ? { outcome: 'tripped' as const, reason: run.reason ?? 'The recorded trip question is unavailable.' }
+              : {
+                  outcome: 'waiting' as const,
+                  reason: input.judgement ?? 'waiting for the runner to record its judgement',
+                };
   const ask =
-    run?.state === 'tripped'
+    run?.state === 'tripped' && message?.type === 'trip' && decision !== undefined
       ? tripAsk({
-          task: input.task,
-          generation: run.generation,
-          round: round?.n ?? 0,
-          outcome:
-            trip === null
-              ? { stage: 'stalled', reasons: [], text: run.reason ?? 'The run stopped.' }
-              : tripOutcome(trip),
-          choices: OWNER_CHOICES,
+          task: decision.task,
+          generation: decision.generation,
+          round: decision.round,
+          outcome: { stage: message.stage, reasons: message.reasons, text: message.text },
+          choices: message.choices,
         })
       : null;
   const current = ledger.rounds.at(-1);
+  const verify = (current?.verify ?? []).filter(
+    finding =>
+      input.queue.toStart.some(next => next.id === finding.id) ||
+      input.queue.pending.includes(pendingName(verifySlot(finding.id))),
+  );
+  const notes: readonly Finding[] = [
+    ...(current?.notes ?? []),
+    ...(current?.verify ?? []).filter(finding => !verify.includes(finding)),
+  ];
+  const recorded = message?.type === 'pass' ? message.sha : round?.headSha;
+  const headStatus =
+    run === undefined
+      ? null
+      : `${run.state === 'active' ? 'Checkpoint' : 'Recorded history'}${recorded == null ? '' : ` on ${recorded.slice(0, 7)}`}; ${input.head === null ? 'the head of the work folder cannot be read' : `the work folder is now at ${input.head.slice(0, 7)}`}`;
   return RoundDetailSchema.parse({
     task: input.task,
     run: run === undefined ? null : { state: run.state, reason: run.reason },
@@ -81,15 +95,16 @@ export const projectRoundDetail = (input: DetailFacts): RoundDetail => {
             missed: round.missed,
             total: input.total,
           },
-    verdicts,
+    verdicts:
+      round === undefined || input.head === null || input.head !== round.headSha
+        ? []
+        : currentVerdicts(round, input.verdicts),
     needs: [...ledger.open],
-    verify: [...(current?.verify ?? [])],
-    notes: [...(current?.notes ?? [])],
+    verify,
+    notes,
     rulings: ledger.rulings,
-    judge:
-      typeof input.judgement === 'string'
-        ? { outcome: 'waiting', reason: input.judgement }
-        : (judgement?.outcome ?? null),
+    judge,
+    headStatus,
     breaker: ask === null ? null : { choices: [...ask.options], askKey: ask.key, askId: input.askId },
     watch: input.watch,
   });
