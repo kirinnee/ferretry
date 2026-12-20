@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'bun:test';
 import { type CardStage, factsOf } from '../../../contract/index.ts';
 import { deriveUnits, type UnitTask, unitTasksOf } from '../../../daemon/lib/work/units.ts';
-import { boardTask, MACHINE } from '../../support/board.ts';
+import { boardTask, MACHINE, PROJECT } from '../../support/board.ts';
 import { workTask } from '../../support/work.ts';
 
 const unitTask = (id: string, over: Partial<Omit<UnitTask, 'id'>> = {}): UnitTask => ({
   id,
+  project: 'unfiled',
   stage: 'work',
   files: [],
   waitsOn: [],
@@ -23,6 +24,7 @@ describe('deriveUnits: which tasks one agent builds', () => {
     expect(units).toEqual([
       {
         id: 'unit-F1',
+        project: 'unfiled',
         tasks: ['F1', 'F2'],
         files: ['src/a.ts', 'src/b.ts'],
         links: [{ kind: 'file', tasks: ['F1', 'F2'], path: 'src/a.ts' }],
@@ -67,6 +69,24 @@ describe('deriveUnits: which tasks one agent builds', () => {
     expect(units.map(unit => unit.tasks)).toEqual([['F1', 'F2', 'F3']]);
     // One link per union: a spanning tree, never every pair that happens to clash.
     expect(units[0]?.links).toHaveLength(2);
+  });
+
+  it('scopes units to a project: the same file name in two projects is two files, and a wait across projects joins nothing', () => {
+    const other = 'c7a3e7a1-2f0b-4a53-8f55-7a1d4f5a9e10';
+    const units = deriveUnits([
+      unitTask('F1', { files: ['src/a.ts'] }),
+      unitTask('F2', { project: other, files: ['src/a.ts'] }),
+      unitTask('F3', { project: other, waitsOn: ['F1'] }),
+    ]);
+    expect(units.map(unit => [unit.id, unit.project, unit.tasks, unit.links])).toEqual([
+      ['unit-F1', 'unfiled', ['F1'], []],
+      ['unit-F2', other, ['F2'], []],
+      ['unit-F3', other, ['F3'], []],
+    ]);
+    // Within the project the same rule still joins.
+    expect(
+      shape([unitTask('F2', { project: other, files: ['a'] }), unitTask('F4', { project: other, files: ['a'] })]),
+    ).toEqual([['F2', 'F4']]);
   });
 
   it('puts only live tasks in a unit: an unshaped, parked or finished task is in none and joins nothing', () => {
@@ -120,7 +140,7 @@ describe('unitTasksOf: the stored tasks as the rule reads them', () => {
     const tasks = [
       workTask({ stage: 'plans' }, { id: 'F1', files: ['a'], dependsOn: [dependsOn('F2'), dependsOn('F2', MACHINE)] }),
     ];
-    expect(unitTasksOf(tasks)).toEqual([{ id: 'F1', stage: 'plans', files: ['a'], waitsOn: ['F2'] }]);
+    expect(unitTasksOf(tasks)).toEqual([{ id: 'F1', project: PROJECT, stage: 'plans', files: ['a'], waitsOn: ['F2'] }]);
   });
 
   it('leaves out a task with no work block, a wait on another machine, and the waits the daemon wrote for a claim', () => {
@@ -133,7 +153,7 @@ describe('unitTasksOf: the stored tasks as the rule reads them', () => {
       },
     );
     expect(unitTasksOf([boardTask({ id: 'F9' }), queued])).toEqual([
-      { id: 'F3', stage: 'work', files: [], waitsOn: [] },
+      { id: 'F3', project: PROJECT, stage: 'work', files: [], waitsOn: [] },
     ]);
   });
 });

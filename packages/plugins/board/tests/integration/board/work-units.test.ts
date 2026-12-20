@@ -8,6 +8,7 @@ import { type Task, type TaskId } from '../../../contract/index.ts';
 import { openWorking } from '../../../daemon/lib/board/working-index.ts';
 import { WorkUnitsRead } from '../../../daemon/lib/work/units-read.ts';
 import { type BoardDbRig, boardDbRig } from '../../support/board-db-rig.ts';
+import { OTHER_PROJECT, PROJECT } from '../../support/board.ts';
 import { workTask } from '../../support/work.ts';
 import { triage } from '../../unit/work/fixtures.ts';
 
@@ -45,6 +46,17 @@ describe('the work units read on board.sqlite', () => {
       ['unit-F7', ['F7']],
     ]);
     should(report.units[0]?.links).eql([{ kind: 'file', tasks: ['F1', 'F2'], path: 'packages/a/x.ts' }]);
+  });
+
+  it('keeps the same file name in two projects apart: units are per project', async () => {
+    const report = await unitsOf([
+      task('F1', 'work', { files: ['a.ts'] }),
+      task('F2', 'work', { files: ['a.ts'], projectId: OTHER_PROJECT }),
+    ]);
+    should(report.units.map(unit => [unit.id, unit.project])).eql([
+      ['unit-F1', PROJECT],
+      ['unit-F2', OTHER_PROJECT],
+    ]);
   });
 
   it('leaves a task that is not shaped yet in no unit, even when it claims the same file', async () => {

@@ -3,6 +3,7 @@ import { type WorkUnit, WorkUnitSchema, WorkUnitsReportSchema } from '../../../c
 
 const unit: WorkUnit = {
   id: 'unit-F11693',
+  project: 'unfiled',
   tasks: ['F11693', 'F11700'],
   files: ['docs/board.md'],
   links: [{ kind: 'file', tasks: ['F11693', 'F11700'], path: 'docs/board.md' }],

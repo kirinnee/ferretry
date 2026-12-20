@@ -17,6 +17,8 @@ The wire shape is `packages/plugins/board/contract/work-units.ts` (`WorkUnitsRep
 | a **shared file** | their claimed files touch: the same path, or one is a folder the other sits in (the clash queue's own `claimsClash`, so the two cannot disagree) |
 | a **wait**        | one task's `dependsOn` names the other (open or already freed: a freed wait still names a stack of one chain)                                    |
 
+The rule runs **per project**: two tasks are only ever compared when they are in the same project.
+
 The groups are the connected sets of those two facts (union-find), so a chain joins through a middle task: `F1` and `F3` share
 nothing, but both touch `F2`, so all three are one unit.
 
@@ -32,13 +34,14 @@ joins the work graph. A wait on a task outside the live set joins nothing.
 
 ## What a unit says
 
-| Field   | Meaning                                                                                                                                                                                        |
-| ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `id`    | `unit-<id>` of the member with the lowest number. It holds while that task stays in the unit.                                                                                                  |
-| `tasks` | build order: every task after the tasks it waits for, ties by task number                                                                                                                      |
-| `files` | every claimed file once, normalised (`./a/../b` reads `b`; the repository root reads `.`), in path order                                                                                       |
-| `links` | what joined the unit, ONE link per union (a spanning tree, not every pair that clashes): a `file` link names the first clashing path; a `wait` link names the waiter and the task it waits for |
-| `cycle` | tasks on or behind a loop of waits: they can never be placed in order. They are still listed in `tasks`, last, and named here                                                                  |
+| Field     | Meaning                                                                                                                                                                                                                                                                      |
+| --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `project` | the project of its tasks. **A unit never spans two projects**: a branch is one repository's, so the same relative file name in two projects is two files, and a wait across projects joins nothing (the clash queue compares claims within a project only, and so does this) |
+| `id`      | `unit-<id>` of the member with the lowest number. It holds while that task stays in the unit.                                                                                                                                                                                |
+| `tasks`   | build order: every task after the tasks it waits for, ties by task number                                                                                                                                                                                                    |
+| `files`   | every claimed file once, normalised (`./a/../b` reads `b`; the repository root reads `.`), in path order                                                                                                                                                                     |
+| `links`   | what joined the unit, ONE link per union (a spanning tree, not every pair that clashes): a `file` link names the first clashing path; a `wait` link names the waiter and the task it waits for                                                                               |
+| `cycle`   | tasks on or behind a loop of waits: they can never be placed in order. They are still listed in `tasks`, last, and named here                                                                                                                                                |
 
 Units are listed in the order of their first task. The same board always gives the same answer.
 

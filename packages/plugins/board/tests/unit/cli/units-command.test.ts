@@ -4,6 +4,7 @@ import type { WorkUnit, WorkUnitsReport } from '../../../contract/index.ts';
 
 const unit = (over: Partial<WorkUnit> = {}): WorkUnit => ({
   id: 'unit-F1',
+  project: 'unfiled',
   tasks: ['F1'],
   files: [],
   links: [],
