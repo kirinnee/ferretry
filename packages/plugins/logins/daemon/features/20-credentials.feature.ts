@@ -4,9 +4,10 @@ import { readHostClaudeCredential } from '../adapters/credentials/host-claude-fi
 import { housekeepingClient } from '../adapters/credentials/housekeeping-client.ts';
 import { OwnedLoginStore } from '../adapters/credentials/owned-store.ts';
 import { codexTokenRefresh } from '../adapters/credentials/token-refresh.ts';
-import { LoginsBudget, LoginsQuota, LoginsUsedBy } from '../../contract/index.ts';
+import { LOGINS_CONFIG, LoginsBudget, LoginsQuota, LoginsUsedBy } from '../../contract/index.ts';
 import { CREDENTIAL_LIST_FRESH_MS, FleetCredentialsService } from '../lib/credentials/credentials-service.ts';
 import { CredentialStatusService } from '../lib/credentials/credential-status.ts';
+import { loginFoldersCheck } from '../lib/credentials/credential-folder.ts';
 import { loginRoutes } from '../lib/routes/logins.ts';
 import { registeredTools } from '../lib/registered-tools.ts';
 import { sanitizeHarnessEnv } from '../lib/shared/harness-env.ts';
@@ -96,6 +97,11 @@ export default {
           return quotas === 'unavailable' ? undefined : quotas.peek(id);
         },
       },
+      // A file that does not check keeps its last good version in effect: that version's mark is never trusted.
+      fileInEffect: id => {
+        const { state } = kernel.config.fileState(LOGINS_CONFIG, id);
+        return state === 'valid' || state === 'held';
+      },
       // Usage owns the budgets and meters the spend: the standing shown is the one it measures (none when it is off).
       budget: {
         view: id => {
@@ -111,7 +117,10 @@ export default {
     const view: SharedLoginsApi['get'] = async id => (await credentials.list()).logins.find(login => login.id === id);
     late.view = view;
 
+    const folders = loginFoldersCheck(() => store.folderCounts());
+
     return {
+      hooks: { 'doctor.checks': () => [{ id: folders.id, order: 0, item: folders }] },
       routes: loginRoutes(
         credentials,
         async () => {

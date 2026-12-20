@@ -8,6 +8,7 @@ import {
   DEFAULT_BROWSER_ENGINE,
   DEFAULT_BROWSER_IDENTITY,
   DEFAULT_MAX_RUNNING_IDENTITIES,
+  isRemoteBrowserMachine,
 } from '../../contract/index.ts';
 import type { BrowserStateView } from '../../contract/index.ts';
 
@@ -32,12 +33,14 @@ async function rowOf(
 ): Promise<BrowserIdentityRow> {
   const state = listing.state(identity);
   const own = config?.identities?.[identity]?.proxy;
+  const machine = config?.identities?.[identity]?.machine;
   const shown = own ?? config?.proxy;
   const lastUsedAt = await listing.lastUsedAt(identity).catch(() => undefined);
   return {
     identity,
     builtIn: identity === DEFAULT_BROWSER_IDENTITY,
     engine: config?.identities?.[identity]?.engine ?? config?.engine ?? DEFAULT_BROWSER_ENGINE,
+    ...(isRemoteBrowserMachine(machine) ? { machine } : {}),
     running: state.state === 'running',
     ...(state.state === 'starting' ? { starting: true as const } : {}),
     ...(state.state === 'running' && state.startedAt !== undefined ? { startedAt: state.startedAt } : {}),

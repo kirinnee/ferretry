@@ -289,6 +289,27 @@ describe('StatePairingRepository device keys', () => {
     should(reopened.devices[0]?.grants).deepEqual(FULL_DEVICE_GRANTS);
   });
 
+  it('should keep one device’s form and unlock choice durably, and write nothing for a device it does not hold', async () => {
+    // Arrange
+    const { repository, document, reopen } = fixture();
+    const state = await repository.open(identity());
+    await repository.add(record(state.daemonId, 'fy_device_id_aaaaaaaaaaaaaaaaaaaaaa'));
+    const before = document();
+
+    // Act
+    const missing = await repository.setUnlock('fy_device_id_cccccccccccccccccccccc', 'laptop', true);
+    const unchanged = document();
+    const changed = await repository.setUnlock('fy_device_id_aaaaaaaaaaaaaaaaaaaaaa', 'laptop', true);
+    const reopened = await reopen().open(identity());
+
+    // Assert — an unknown id is refused without touching the document; a known one survives a restart.
+    should([missing, changed]).deepEqual([false, true]);
+    should(unchanged).equal(before);
+    should(reopened.devices[0]?.form).equal('laptop');
+    should(reopened.devices[0]?.unlock).equal(true);
+    should(reopened.devices[0]?.grants).deepEqual(LIMITED_DEVICE_GRANTS);
+  });
+
   it('should replace one device’s key durably with when it happened, and write nothing for a device it does not hold', async () => {
     // Arrange
     const { repository, document, reopen } = fixture();

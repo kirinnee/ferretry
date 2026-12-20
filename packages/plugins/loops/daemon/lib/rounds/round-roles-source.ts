@@ -1,0 +1,18 @@
+/**
+ * The live ferrets of every round, as the board's planner asks for them (hook `board.round-roles`, declared by Board). Loops
+ * answers from the roles the runner recorded and not yet seen ended, kept to the ferrets of the board's ONE roster snapshot.
+ */
+import type { RoundRole, RoundRolesSource } from '@ferretry/plugin-board/contract';
+import { type RoundStore, UNENDED_ROLES_MAX } from '../round-store.ts';
+
+export const roundRolesSource = (rounds: Pick<RoundStore, 'unendedRoles'>): RoundRolesSource => ({
+  async liveRoles(roster: ReadonlySet<string>): Promise<readonly RoundRole[]> {
+    const roles = await rounds.unendedRoles();
+    // A full page may have left roles out: part of the answer is no answer, so the board treats capacity as unknown.
+    if (roles.length >= UNENDED_ROLES_MAX)
+      throw new Error(`the round roles list is full (${UNENDED_ROLES_MAX}): some live roles may be missing`);
+    return roles
+      .filter(role => roster.has(role.ferret))
+      .map(role => ({ task: role.task, ferret: role.ferret, project: role.project }));
+  },
+});

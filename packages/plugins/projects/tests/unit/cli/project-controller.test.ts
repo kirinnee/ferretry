@@ -3,6 +3,7 @@ import should from 'should';
 import type {
   ProjectInfo,
   ProjectList,
+  MoveProjectAnswer,
   MoveProjectRequest,
   ProjectRemovalPreview,
   RegisterProjectRequest,
@@ -45,6 +46,7 @@ class FakeRegistry implements ProjectGateway {
 
   register(request: RegisterProjectRequest): Promise<ProjectInfo> {
     this.registered.push(request);
+    if (this.refuse !== undefined && request.restore === undefined) return Promise.reject(this.refuse);
     const existing = this.list.find(project => project.path === request.path);
     if (existing !== undefined) return Promise.resolve(existing);
     const created = { ...DOTFILES, path: request.path, name: request.name ?? 'dotfiles' };
@@ -52,13 +54,45 @@ class FakeRegistry implements ProjectGateway {
     return Promise.resolve(created);
   }
 
-  move(id: string, request: MoveProjectRequest): Promise<ProjectInfo> {
+  /** A refusal `move` answers with, once, as the daemon's would arrive (its `code` and its sentence). */
+  refuseMove: unknown;
+  /** What `git worktree repair` is said to have made of the linked worktrees. */
+  repaired: MoveProjectAnswer['worktrees'];
+
+  move(id: string, request: MoveProjectRequest): Promise<MoveProjectAnswer> {
     this.moves.push({ id, request });
     const found = this.list.find(project => project.id === id);
     if (found === undefined) return Promise.reject(new Error('not found'));
-    const moved = { ...found, path: request.folder };
+    if (this.refuseMove !== undefined && request.confirmDifferent !== true) return Promise.reject(this.refuseMove);
+    const moved = {
+      ...found,
+      path: request.folder,
+      ...(this.repaired === undefined ? {} : { worktrees: this.repaired }),
+    };
     this.list = this.list.map(project => (project.id === id ? moved : project));
     return Promise.resolve(moved);
+  }
+
+  readonly archived: string[] = [];
+  /** A refusal `register` answers with, once, as the daemon's would arrive (its `code` and `body`). */
+  refuse: unknown;
+
+  archive(id: string): Promise<ProjectInfo> {
+    return this.stamp(id, true);
+  }
+
+  unarchive(id: string): Promise<ProjectInfo> {
+    return this.stamp(id, false);
+  }
+
+  private stamp(id: string, archive: boolean): Promise<ProjectInfo> {
+    this.archived.push(`${archive ? 'archive' : 'unarchive'} ${id}`);
+    const found = this.list.find(project => project.id === id);
+    if (found === undefined) return Promise.reject(new Error('not found'));
+    const { archivedAt: _before, ...rest } = found;
+    const next = archive ? { ...rest, archivedAt: '2026-11-07T09:00:00.000Z' as ProjectInfo['createdAt'] } : rest;
+    this.list = this.list.map(project => (project.id === id ? next : project));
+    return Promise.resolve(next);
   }
 
   removalPreview(id: string): Promise<ProjectRemovalPreview> {
@@ -164,6 +198,70 @@ describe('fy project move', () => {
     const yes = harness([FERRETRY]);
     await yes.controller.move('ferretry', '/home/me', { confirmHome: true });
     should(yes.gateway.moves[0]?.request).eql({ folder: '/home/me', confirmHome: true });
+  });
+
+  it('should say how the linked worktrees fared when there were any, and nothing when there were none', async () => {
+    const some = harness([FERRETRY]);
+    some.gateway.repaired = { repaired: 3, left: 0 };
+    await some.controller.move('ferretry', '/srv/a', {});
+    should(some.lines[1]).equal('linked worktrees: 3 repaired, 0 left');
+    const left = harness([FERRETRY]);
+    left.gateway.repaired = { repaired: 1, left: 2 };
+    await left.controller.move('ferretry', '/srv/a', {});
+    should(left.lines[1]).equal('linked worktrees: 1 repaired, 2 left (folder gone, or git could not fix it)');
+    const none = harness([FERRETRY]);
+    none.gateway.repaired = { repaired: 0, left: 0 };
+    await none.controller.move('ferretry', '/srv/a', {});
+    should(none.lines).have.length(1);
+  });
+
+  it('should print each worktree path and its exact manual repair command', async () => {
+    const some = harness([FERRETRY]);
+    some.gateway.repaired = {
+      repaired: 0,
+      left: 1,
+      reports: [{ path: '/work/linked', command: "git --git-dir '/work/main/.git' worktree repair '/work/linked'" }],
+    };
+    await some.controller.move('ferretry', '/srv/a', {});
+    should(some.lines[1]).equal(
+      "Review linked worktrees (Git repair may change other links): /work/linked: git --git-dir '/work/main/.git' worktree repair '/work/linked'",
+    );
+  });
+
+  it('should explain uncertain ownership without printing a repair command', async () => {
+    const some = harness([FERRETRY]);
+    some.gateway.repaired = {
+      repaired: 0,
+      left: 1,
+      reports: [{ path: '/work/other', reason: 'This path belongs to another repository; no repair command offered.' }],
+    };
+    await some.controller.move('ferretry', '/srv/lib', {});
+    should(some.lines[1]).equal(
+      'Review linked worktrees (Git repair may change other links): /work/other: This path belongs to another repository; no repair command offered.',
+    );
+  });
+
+  it('should show the daemon’s "Move anyway?" for a different repository, move nothing, and say which flag answers it', async () => {
+    const { controller, gateway, lines } = harness([FERRETRY]);
+    gateway.refuseMove = Object.assign(
+      new Error("This folder's repo is github.com/o/lib; the project's was github.com/o/app. Move anyway?"),
+      { code: 'different_repo' },
+    );
+    await should(controller.move('ferretry', '/srv/lib', {})).be.rejectedWith(
+      /github\.com\/o\/lib; the project's was github\.com\/o\/app\. Move anyway\? Nothing was moved\..*--confirm-different/u,
+    );
+    should(lines).be.empty();
+    await controller.move('ferretry', '/srv/lib', { confirmDifferent: true });
+    should(gateway.moves.at(-1)?.request).eql({ folder: '/srv/lib', confirmDifferent: true });
+    should(lines[0]).startWith('moved: ferretry');
+  });
+
+  it('should let any other refusal through as it came', async () => {
+    const { controller, gateway } = harness([FERRETRY]);
+    gateway.refuseMove = new Error('That folder does not exist.');
+    await should(controller.move('ferretry', '/srv/nope', {})).be.rejectedWith('That folder does not exist.');
+    gateway.refuseMove = 'a plain string';
+    await should(controller.move('ferretry', '/srv/nope', {})).be.rejected();
   });
 
   it('should refuse a blank project or folder, and a project nobody has, before moving anything', async () => {
@@ -357,5 +455,82 @@ describe('fy project remove with worktrees', () => {
     const { controller, lines } = withWorktrees(WORKTREE('/w/one'));
     await controller.remove('ferretry', { removeWorktrees: true, json: true });
     should(JSON.parse(lines.at(-1) ?? '')).eql({ project: FERRETRY, removed: ['/w/one'], left: [] });
+  });
+});
+
+const DELETED = {
+  id: '7d7d7d7d-7d7d-47d7-87d7-7d7d7d7d7d7d',
+  name: 'old-board',
+  deletedAt: '2026-10-01T10:00:00.000Z',
+};
+const matchRefusal = () =>
+  Object.assign(new Error('This is where old-board was.'), { code: 'tombstone_match', body: { tombstone: DELETED } });
+
+describe('fy project add over a deleted project', () => {
+  it('should say how to bring the board back or start fresh, and add nothing', async () => {
+    const { controller, gateway } = harness();
+    gateway.refuse = matchRefusal();
+    await should(controller.add('/work/dotfiles', {})).be.rejectedWith(
+      /old-board was before it was deleted.*project add \/work\/dotfiles --bring-back.*--fresh/su,
+    );
+    should(gateway.registered).have.length(1);
+  });
+
+  it('should bring the board back under the old id with --bring-back', async () => {
+    const { controller, gateway, lines } = harness();
+    gateway.refuse = matchRefusal();
+    await controller.add('/work/dotfiles', { bringBack: true });
+    should(gateway.registered.map(request => request.restore)).eql([undefined, DELETED.id]);
+    should(lines[0]).startWith('registered: ');
+  });
+
+  it('should start a new project with --fresh, without asking first', async () => {
+    const { controller, gateway } = harness();
+    gateway.refuse = matchRefusal();
+    await controller.add('/work/dotfiles', { fresh: true });
+    should(gateway.registered.map(request => request.restore)).eql(['fresh']);
+  });
+
+  it('should refuse both flags together, and pass any other failure on as it is', async () => {
+    const { controller, gateway } = harness();
+    await should(controller.add('/work/dotfiles', { bringBack: true, fresh: true })).be.rejectedWith(/choose one/u);
+    gateway.refuse = new Error('disk');
+    await should(controller.add('/work/dotfiles', {})).be.rejectedWith('disk');
+    gateway.refuse = 'text';
+    await should(controller.add('/work/dotfiles', {})).be.rejected();
+    gateway.refuse = Object.assign(new Error('x'), { code: 'tombstone_match', body: { tombstone: { nope: 1 } } });
+    await should(controller.add('/work/dotfiles', {})).be.rejectedWith('x');
+    gateway.refuse = Object.assign(new Error('y'), { code: 'tombstone_match' });
+    await should(controller.add('/work/dotfiles', {})).be.rejectedWith('y');
+  });
+});
+
+describe('fy project archive and unarchive', () => {
+  it('should archive by name, say so, and say so again when it already was', async () => {
+    const { controller, gateway, lines } = harness([FERRETRY]);
+    await controller.archive('ferretry', true, {});
+    should(lines[0]).equal(`archived: ferretry  ${FERRETRY.id}  /work/ferretry`);
+    await controller.archive('ferretry', true, {});
+    should(lines[1]).startWith('already archived: ');
+    should(gateway.archived).eql([`archive ${FERRETRY.id}`, `archive ${FERRETRY.id}`]);
+  });
+
+  it('should unarchive, say when it was not archived, and mark archived projects in the list', async () => {
+    const { controller, lines } = harness([FERRETRY]);
+    await controller.archive('ferretry', false, {});
+    should(lines[0]).startWith('not archived: ');
+    await controller.archive('ferretry', true, {});
+    await controller.list({});
+    should(lines.at(-1)).endWith('(archived)');
+    await controller.archive('ferretry', false, {});
+    should(lines.at(-1)).startWith('unarchived: ');
+  });
+
+  it('should print JSON on request, and refuse a blank or unknown project', async () => {
+    const { controller, lines } = harness([FERRETRY]);
+    await controller.archive('ferretry', true, { json: true });
+    should(JSON.parse(lines[0] ?? '').archivedAt).be.a.String();
+    await should(controller.archive(' ', true, {})).be.rejectedWith(/say which project: fy project archive/u);
+    await should(controller.archive('ghost', false, {})).be.rejectedWith(/no project "ghost"/u);
   });
 });

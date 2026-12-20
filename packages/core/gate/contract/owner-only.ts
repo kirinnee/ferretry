@@ -1,6 +1,13 @@
 import { ApiError, jsonResponse, type PlainApiResponse } from '@ferretry/kernel/contract';
 import { markProofClaimed } from './claimed-standings.ts';
-import { STEP_UP_REQUIRED_CODE, type StepUpRequiredBody } from './policy.ts';
+import {
+  type EveryCallerStepUpAct,
+  type MachineSkippableStepUpAct,
+  STEP_UP_REQUIRED_CODE,
+  type StepUpRequiredBody,
+  type StepUpSubjectOf,
+  type StoredProofStepUpAct,
+} from './policy.ts';
 import {
   type ApiActor,
   type AuthenticatedCredential,
@@ -34,19 +41,23 @@ export interface OwnerOnlyCall {
  * gated by it alone would let one proof carry any number of acts. {@link claimOwnerOnly} is the only way in, and uses
  * this as its pre-filter.
  */
-function ownerOnly(call: OwnerOnlyCall, act: string): PlainApiResponse | undefined {
+function ownerOnly(
+  call: OwnerOnlyCall,
+  act: string,
+  stepUpAct?: MachineSkippableStepUpAct,
+): PlainApiResponse | undefined {
   if (isFerretCall(call)) throw new ApiError(403, `a ferret cannot ${act}; the owner does`, 'forbidden');
   if (call.governance?.governed !== true || call.presentation?.freshStepUp === true) return undefined;
-  return stepUpDemand(act);
+  return stepUpDemand(act, stepUpAct);
 }
 
 /** The `403 grant_step_up_required` a governed caller without a fresh proof is answered, demanding `fleet.configure`. */
-const stepUpDemand = (act: string): PlainApiResponse =>
+const stepUpDemand = (act: string, stepUpAct?: MachineSkippableStepUpAct): PlainApiResponse =>
   jsonResponse(
     {
       error: `to ${act} from this device, confirm with a passkey`,
       code: STEP_UP_REQUIRED_CODE,
-      demand: { capability: 'fleet', axis: 'configure' },
+      demand: { capability: 'fleet', axis: 'configure', ...(stepUpAct === undefined ? {} : { act: stepUpAct }) },
     } satisfies StepUpRequiredBody,
     403,
   );
@@ -62,14 +73,43 @@ const stepUpDemand = (act: string): PlainApiResponse =>
  * person confirms again. A caller with no claim at all (no proved device) is refused: fail closed.
  *
  * The owner at the machine is ungoverned and claims nothing; a ferret is refused by {@link ownerOnly} first.
+ *
+ * `stepUpAct` NAMES the act the person's passkey is stamped with: the refusal carries it in its demand (the app proves
+ * exactly that act) and the claim takes only a proof stamped with it. Without it the claim is act-less and takes only
+ * an UNSTAMPED proof (Access never lets a proof given for one named act confirm another), and the refusal names none.
+ * A route whose refusal names an act (its manifest's, or its own) must pass the SAME act here, or the owner proves it,
+ * retries and is refused again.
  */
-export function claimOwnerOnly(call: OwnerOnlyCall, act: string): PlainApiResponse | undefined {
-  const refused = ownerOnly(call, act);
+export function claimOwnerOnly(
+  call: OwnerOnlyCall,
+  act: string,
+  stepUpAct?: MachineSkippableStepUpAct,
+): PlainApiResponse | undefined {
+  const refused = ownerOnly(call, act, stepUpAct);
   if (refused !== undefined || call.governance?.governed !== true) return refused;
   const claim = call.claimFreshStepUp;
-  if (claim?.() !== true) return stepUpDemand(act);
+  if (claim === undefined || (stepUpAct === undefined ? claim() : claim(stepUpAct)) !== true)
+    return stepUpDemand(act, stepUpAct);
   // Gate's config judge accepts this standing without taking a second proof (the act's own loosening write rides on
   // THIS claim): one proof, one act. The mark is Gate-private (`claimed-standings.ts`).
   markProofClaimed(claim);
   return undefined;
+}
+
+/**
+ * An EVERY-CALLER act's own proof, claimed before the act writes (e.g. `approve-account-default`, `approve-plugin`).
+ * Atomic like {@link claimOwnerOnly}, and bound to `subject`: a proof challenged for one default or plugin takes no
+ * other. A caller that proved nothing (the machine's admin token has no device) is answered `false`, never skipped.
+ * On `true` the standing is marked as having claimed its proof, so Gate's config judge lets the act's own loosening write
+ * ride on THIS claim instead of asking a second passkey (the mark is Gate-private, `claimed-standings.ts`).
+ */
+export function claimEveryCallerProof<A extends Exclude<EveryCallerStepUpAct, StoredProofStepUpAct>>(
+  call: OwnerOnlyCall,
+  act: A,
+  subject: StepUpSubjectOf<A>,
+): boolean {
+  const claim = call.claimFreshStepUp;
+  if (claim?.(act, subject) !== true) return false;
+  markProofClaimed(claim);
+  return true;
 }

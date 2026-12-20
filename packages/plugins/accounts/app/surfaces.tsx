@@ -1,3 +1,4 @@
+import { useViewPlace } from '@ferretry/app';
 import type { PanelProps, RendererProps } from '@ferretry/kernel/manifest';
 import { SignInApprovalOnScreenSchema, signInApprovalRefOfKey } from '../contract/sign-in-approval-keys.ts';
 import { AccountsSurface } from './features/accounts/accounts-surface.tsx';
@@ -6,15 +7,17 @@ import { IdentityAccounts } from './features/accounts/identity-accounts.tsx';
 import { DeviceRuleNote } from './features/secure-copy/device-rule-note.tsx';
 import { CopyRulesSurface } from './features/secure-copy/copy-rules-surface.tsx';
 import { SignInRuleOffer } from './features/secure-copy/sign-in-rule-offer.tsx';
-import { SignInRuleSuggestionHost } from './features/secure-copy/sign-in-rule-suggestion-host.tsx';
 import { SignInRulesSurface } from './features/secure-copy/sign-in-rules-surface.tsx';
 import { TaskPlanHost } from './features/secure-copy/task-plan-host.tsx';
 import { TaskPlansSurface } from './features/secure-copy/task-plans-surface.tsx';
+import { DeviceCodeHost } from './features/sign-in-approval/device-code-host.tsx';
+import { OpenRequest } from './features/sign-in-approval/open-request.tsx';
 import { PhoneApprovalHost } from './features/sign-in-approval/phone-approval-host.tsx';
 import { RecipeProposalHost } from './features/sign-in-approval/recipe-proposal-host.tsx';
 import { InputCodesPanel } from './features/two-factor/input-codes-panel.tsx';
 import { TwoFactorSeedHost } from './features/two-factor/two-factor-seed-host.tsx';
 import type { RuleLinkHold } from './lib/rule-link.ts';
+import { requestCardOf } from './lib/sign-in-request.ts';
 import { type AccountsPasskeys, useAccountsPasskeys } from './passkeys.ts';
 import type { AccountsClient } from './shell.tsx';
 
@@ -120,22 +123,37 @@ const PLAIN_FALLBACK = 'Answer it with fy.';
 
 /**
  * `ask:sign-in-approval`: the daemon's own approval cards, drawn only from the daemon-set ref. A staged 2FA seed is the
- * owner's seed card; a task plan, a ferret's rule suggestion, an approve-on-phone push and a ferret's recipe proposal
+ * owner's seed card; a task plan, an approve-on-phone push and a ferret's recipe proposal
  * (Approve / Decline, pinned to the text drawn) each have their card, read from the daemon by id (never from the ask's text).
  * A suspended rule is shown as the daemon's words and where to act, as today's agenda showed it. A ref this half does not know draws plain.
  */
 export function signInApprovalRenderer(client: AccountsClient) {
   return function SignInApproval({ value }: RendererProps) {
-    return signInApprovalCard(client, value, useAccountsPasskeys(client));
+    return signInApprovalCard(client, value, useAccountsPasskeys(client), useViewPlace()?.daemon);
   };
 }
 
-/** The card for one ask, with the passkey asks of its machine (`undefined` where nothing can ask). */
-export function signInApprovalCard(client: AccountsClient, value: unknown, asks: AccountsPasskeys | undefined) {
+/**
+ * The card for one ask, with the passkey asks of its machine (`undefined` where nothing can ask). On a machine the ask
+ * page knows (`daemon`), an approve-on-phone, a recipe suggestion and a 2FA key are answered in the Requests modal, which
+ * names the ferret, account, site and profile: the page draws the daemon's words and a button that opens it there.
+ */
+export function signInApprovalCard(
+  client: AccountsClient,
+  value: unknown,
+  asks: AccountsPasskeys | undefined,
+  daemon?: string,
+) {
   const ask = SignInApprovalOnScreenSchema.safeParse(value);
   if (!ask.success) return null;
   const card = signInApprovalRefOfKey(ask.data.raiseKey);
   const { ferret, subject, why, context } = ask.data;
+  if (
+    daemon !== undefined &&
+    ask.data.ask !== undefined &&
+    (requestCardOf(ask.data.raiseKey) !== undefined || card?.kind === 'sign-in-grant')
+  )
+    return <OpenRequest daemon={daemon} ask={ask.data.ask} subject={subject} why={why} />;
   if (card !== undefined) {
     if (card.kind === 'two-factor-seed')
       return (
@@ -155,18 +173,9 @@ export function signInApprovalCard(client: AccountsClient, value: unknown, asks:
           {...(asks === undefined ? {} : { askPasskey: asks.taskPlan })}
         />
       );
-    if (card.kind === 'rule-suggestion')
-      return (
-        <SignInRuleSuggestionHost
-          client={client}
-          suggestionId={card.suggestion}
-          ferret={ferret}
-          agentName={ferret}
-          {...(asks === undefined ? {} : { askPasskey: asks.signInRule })}
-        />
-      );
     if (card.kind === 'phone-approval')
       return <PhoneApprovalHost client={client} approvalId={card.id} ferret={ferret} />;
+    if (card.kind === 'device-code') return <DeviceCodeHost client={client} requestId={card.id} ferret={ferret} />;
     if (card.kind === 'recipe-proposal')
       return <RecipeProposalHost client={client} signIn={card.signIn} proposal={card.proposal} />;
   }

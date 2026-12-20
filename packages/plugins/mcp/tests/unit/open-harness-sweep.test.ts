@@ -1,3 +1,4 @@
+import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
 import { describe, expect, test } from 'bun:test';
 import type { ApiRequest, CallContext } from '@ferretry/kernel/contract';
 import type { DaemonContext } from '@ferretry/kernel/manifest';
@@ -30,8 +31,9 @@ describe('the sessions MCP lists, over the mounted route', () => {
   const build = (ferrets: FakeFerrets) =>
     daemon.build?.({
       manifest,
-      needs: { ferrets, vault: new FakeVault(), sealed: new FakeSealedDocuments() },
+      needs: { asks: new StubAsksV2(), ferrets, vault: new FakeVault(), sealed: new FakeSealedDocuments() },
       uses: {
+        usage: { current: () => undefined },
         claudeCode: { current: () => undefined },
         conversation: { current: () => undefined },
         logins: { current: () => undefined },
@@ -40,9 +42,11 @@ describe('the sessions MCP lists, over the mounted route', () => {
       },
       hooks: {} as never,
       kernel: {
+        jobs: { add: () => undefined },
         identity: { binaries: { client: 'fy' } },
         config: { collection: () => new Map() },
         clock: { nowMs: () => 0 },
+        lifecycle: { onStop: () => undefined },
         roots: { root: () => ({}) },
       } as unknown as DaemonContext<typeof manifest>['kernel'],
     } as DaemonContext<typeof manifest>);
@@ -169,7 +173,7 @@ describe('the harness an MCP item may be pinned to', () => {
 });
 
 describe('the inventory wire', () => {
-  test('names a harness by the family table only', () => {
+  test('names a harness by its key: a well-formed key is listed (every harness is handed the catalog), a malformed one is not', () => {
     const row = {
       id: 'i1',
       name: 'n',
@@ -179,7 +183,10 @@ describe('the inventory wire', () => {
       runtimes: [],
     };
     expect(McpInventorySchema.safeParse({ servers: [{ ...row, harness: 'codex' }], problems: [] }).success).toBe(true);
-    expect(McpInventorySchema.safeParse({ servers: [{ ...row, harness: 'fake-third' }], problems: [] }).success).toBe(
+    expect(McpInventorySchema.safeParse({ servers: [{ ...row, harness: 'opencode' }], problems: [] }).success).toBe(
+      true,
+    );
+    expect(McpInventorySchema.safeParse({ servers: [{ ...row, harness: 'Not A Key' }], problems: [] }).success).toBe(
       false,
     );
   });

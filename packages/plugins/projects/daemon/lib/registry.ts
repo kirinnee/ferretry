@@ -11,6 +11,7 @@ import {
   REPO_CLASH_CODE,
   MAX_CONTAINED_PROJECTS,
   MAX_PROJECT_REPOS,
+  MAX_TOMBSTONES,
   ProjectCloneUrlSchema,
   ProjectPathMustBeAbsoluteMessage,
   ProjectCloneUrlUnsupportedMessage,
@@ -19,12 +20,31 @@ import {
   type ProjectRef,
   type ProjectRegistration,
   type ProjectRepo,
+  type ProjectTombstone,
+  type TombstoneRef,
   ProjectPathSchema,
   type ProjectRefusal,
   type RegisterProjectRequest,
 } from '../../contract/index.ts';
 import type { ReportProgress } from '../features/jobs/index.ts';
+import { describeRemoteVia, parseGitRemote } from '../features/repos/remote.ts';
+import { type HostOf, onceEach } from '../features/repos/ssh-alias.ts';
 import type { ProjectFolders, RegistryClock, RegistryStore } from './ports.ts';
+
+/** A repository address as one comparable key (`host/owner/name`, lower case), or the trimmed text when it is not one git names. */
+export const addressKey = (address: string): string => {
+  const parsed = parseGitRemote(address);
+  return (parsed === null ? address.trim() : `${parsed.host}/${parsed.repo}`).toLowerCase();
+};
+
+/** What is left of a deleted project: its id, name, folder and repository addresses, and when it went. */
+const tombstoneOf = (project: ProjectInfo, deletedAt: ProjectTombstone['deletedAt']): ProjectTombstone => ({
+  id: project.id,
+  name: project.name,
+  folder: project.path,
+  repos: (project.repos ?? []).flatMap(repo => (repo.remote === undefined ? [] : [repo.remote])),
+  deletedAt,
+});
 
 /** A registration that did not become a record: the sentence is the daemon's own and goes back as a 422. */
 class RegistrationRefused extends Error {
@@ -84,15 +104,62 @@ const homeRefusal = (root: string): ProjectRefusal => ({
 /** The home folder (or one above it) asked for as a project WITHOUT a person's confirmation: the app shows two choices. */
 const homeConfirmRefusal = (): ProjectRefusal => ({ code: HOME_FOLDER_CODE, message: HOME_FOLDER_WARNING });
 
+/**
+ * Why `project` may not be moved to `root` given every project there is, or `undefined` when it may: the folder is another
+ * project's, is inside one, holds one, belongs to a repository another project owns, or overlaps a repository from elsewhere
+ * `project` holds itself. `git` is the folder's own repository, if it is one.
+ */
+const moveClash = (
+  projects: readonly ProjectInfo[],
+  project: ProjectInfo,
+  root: string,
+  git: ProjectInfo['git'] | undefined,
+  home: string,
+): ProjectRefusal | undefined => {
+  const others = projects.filter(each => each.id !== project.id);
+  const name = basename(root) || root;
+  const same = others.find(other => other.path === root);
+  const holder = projectHolding(others, root, home);
+  const holds = others.find(other => other.path !== root && isAtOrUnder(other.path, root));
+  const shares = others.find(
+    other =>
+      (other.extraRepos ?? []).some(extra => overlaps(extra.path, root)) ||
+      (git !== undefined && commonDirectoriesOf(other).includes(git.commonDirectory)),
+  );
+  if (same !== undefined) return clashRefusal(`${name} is already the folder of the project ${same.name}.`, same);
+  if (holder !== undefined) return insideRefusal(root, holder);
+  if (holds !== undefined)
+    return clashRefusal(`${name} holds the project ${holds.name}, which is already a project.`, holds);
+  if (shares !== undefined)
+    return clashRefusal(`${name} already belongs to the project ${shares.name}. Remove it there first.`, shares);
+  return (project.extraRepos ?? []).some(extra => overlaps(extra.path, root))
+    ? failure(
+        `${name} overlaps a repository from elsewhere that ${project.name} holds. Take that repository off the project first.`,
+      )
+    : undefined;
+};
+
 /** What a caller of `register` may add: only a person's route sets `confirmedHome`; the port other plugins use never does. */
 export interface RegisterOptions {
   readonly confirmedHome?: boolean;
+}
+
+/** What a person's move may add: the home-folder yes, and a look at the folder before the project is pointed at it. */
+export interface MoveOptions extends RegisterOptions {
+  /**
+   * Asked once the folder is known to be a usable folder and is not the project's own, before anything is written: the project as
+   * it is now, the folder's resolved root and the Git attachment that will be written. A refusal it answers is the move's
+   * answer; it may throw (the route's own errors).
+   */
+  readonly vet?: (project: ProjectInfo, root: string, git: ProjectInfo['git']) => Promise<ProjectRefusal | undefined>;
 }
 
 export interface RegistryDeps {
   readonly store: RegistryStore;
   readonly folders: ProjectFolders;
   readonly clock: RegistryClock;
+  /** Where an SSH nickname in a remote really goes; without it a nickname stays as written. */
+  readonly hostOf?: HostOf;
   readonly newId: () => string;
   /** Said after the write landed (§7.4). */
   readonly registered: (id: ProjectId) => void;
@@ -107,8 +174,12 @@ export interface RegistryDeps {
   readonly accountsChanged?: (id: ProjectId) => void;
   /** Said after a project record was really rewritten (a rename, repositories, accounts). */
   readonly changed?: (id: ProjectId) => void;
-  /** Said after a project’s folder really changed (what is held about the old folder is stale). */
-  readonly moved?: (id: ProjectId) => void;
+  /**
+   * Said after a project’s folder really changed, with the folder it left and the one it is in now (what is held about the
+   * old folder is stale). Awaited, so what follows the folder is settled before `move` answers; a failure there never
+   * undoes the move, so the caller catches its own.
+   */
+  readonly moved?: (id: ProjectId, from: string, to: string) => void | Promise<void>;
 }
 
 /**
@@ -193,9 +264,18 @@ export class ProjectRegistry {
         refused = insideRefusal(root, holder);
         return current;
       }
+      // A deleted project's board comes back by its id: the id, and the name it had, are reused and its tombstone is spent.
+      const restored =
+        request.restore === undefined || request.restore === 'fresh'
+          ? undefined
+          : (current.tombstones ?? []).find(tombstone => tombstone.id === request.restore);
+      if (request.restore !== undefined && request.restore !== 'fresh' && restored === undefined) {
+        refused = failure(NO_TOMBSTONE_MESSAGE);
+        return current;
+      }
       const record: ProjectInfo = {
-        id: this.deps.newId() as ProjectId,
-        name: request.name ?? basename(root),
+        id: restored?.id ?? (this.deps.newId() as ProjectId),
+        name: request.name ?? restored?.name ?? basename(root),
         path: root,
         source: request.kind,
         createdAt: this.deps.clock.now(),
@@ -203,7 +283,9 @@ export class ProjectRegistry {
       };
       created = record;
       answer = record;
-      return { ...current, projects: [...current.projects, record] };
+      const { tombstones: before, ...rest } = current;
+      const tombstones = (before ?? []).filter(tombstone => tombstone.id !== restored?.id);
+      return { ...rest, projects: [...current.projects, record], ...(tombstones.length === 0 ? {} : { tombstones }) };
     });
     if (refused !== undefined) return err(refused);
     if (created !== undefined) this.deps.registered(created.id);
@@ -230,11 +312,63 @@ export class ProjectRegistry {
     await this.deps.store.update(current => {
       gone = current.projects.find(project => project.id === id);
       if (gone === undefined) return current;
-      return { ...current, projects: current.projects.filter(project => project.id !== id) };
+      // The id is never reused: what is left of the project says "gone" for it, and recognises the same folder added again.
+      const tombstones = [...(current.tombstones ?? []), tombstoneOf(gone, this.deps.clock.now())].slice(
+        -MAX_TOMBSTONES,
+      );
+      return { ...current, projects: current.projects.filter(project => project.id !== id), tombstones };
     });
     if (gone === undefined) return err({ code: 'not_found', message: `no project ${id}` });
     await this.deps.removed(id);
     return ok(gone);
+  }
+
+  /** The deleted project with this id, or `undefined`: an id is gone when its tombstone is here. */
+  async tombstone(id: ProjectId): Promise<ProjectTombstone | undefined> {
+    return (await this.deps.store.tombstones()).find(tombstone => tombstone.id === id);
+  }
+
+  /**
+   * The deleted project a registration would match, or `undefined`: the same folder, or the repository the folder holds or the
+   * clone names. A folder that is already a project matches nothing (the registration answers that project). Reads only.
+   */
+  async restoreOffer(request: RegisterProjectRequest): Promise<TombstoneRef | undefined> {
+    const tombstones = await this.deps.store.tombstones();
+    const named = ProjectPathSchema.safeParse(request.path);
+    if (tombstones.length === 0 || !named.success) return undefined;
+    const folder = resolve(named.data);
+    const { folders } = this.deps;
+    if ((await this.list()).some(project => project.path === folder)) return undefined;
+    const present =
+      request.kind === 'new-folder' || request.kind === 'clone' ? false : await folders.isDirectory(folder);
+    const places = new Set([folder, ...(present ? [await folders.canonical(folder).catch(() => folder)] : [])]);
+    const remote =
+      request.kind === 'clone'
+        ? request.url
+        : present
+          ? await folders.gitRemote(folder).catch(() => undefined)
+          : undefined;
+    const key = remote === undefined ? undefined : addressKey(remote);
+    const match = tombstones.findLast(
+      tombstone =>
+        places.has(tombstone.folder) || (key !== undefined && tombstone.repos.some(repo => addressKey(repo) === key)),
+    );
+    return match === undefined ? undefined : { id: match.id, name: match.name, deletedAt: match.deletedAt };
+  }
+
+  /** Archives a project: hidden from the main list, no new ferret in it. Nothing is deleted. Archived already answers it as it is. */
+  async archive(id: ProjectId): Promise<Result<ProjectInfo, ProjectRefusal>> {
+    return await this.change(id, project =>
+      project.archivedAt === undefined ? { ...project, archivedAt: this.deps.clock.now() } : project,
+    );
+  }
+
+  /** Puts an archived project back. A project that is not archived answers as it is. */
+  async unarchive(id: ProjectId): Promise<Result<ProjectInfo, ProjectRefusal>> {
+    return await this.change(id, project => {
+      const { archivedAt: _before, ...rest } = project;
+      return rest;
+    });
   }
 
   /**
@@ -257,7 +391,7 @@ export class ProjectRegistry {
   async move(
     id: ProjectId,
     requested: string,
-    options: RegisterOptions = {},
+    options: MoveOptions = {},
   ): Promise<Result<ProjectInfo, ProjectRefusal>> {
     const parsed = ProjectPathSchema.safeParse(requested);
     if (!parsed.success) return err(failure(ProjectPathMustBeAbsoluteMessage));
@@ -278,40 +412,25 @@ export class ProjectRegistry {
       return err(refusal(error));
     }
     if (!confirmedHome && isHomeOrAbove(root, home)) return err(homeConfirmRefusal());
+    // A folder the project may not have at all is refused as that, before anyone is asked about its repository.
     let refused: ProjectRefusal | undefined;
     let answer: ProjectInfo | undefined;
     let wrote = false;
-    await this.deps.store.update(current => {
+    let left = '';
+    await this.deps.store.update(async current => {
       const project = current.projects.find(each => each.id === id);
       if (project === undefined) {
         refused = { code: 'not_found', message: `no project ${id}` };
         return current;
       }
+      left = project.path;
       if (project.path === root) {
         answer = project;
         return current;
       }
-      const others = current.projects.filter(each => each.id !== id);
-      const name = basename(root) || root;
-      const same = others.find(other => other.path === root);
-      const holder = projectHolding(others, root, home);
-      const holds = others.find(other => other.path !== root && isAtOrUnder(other.path, root));
-      const shares = others.find(
-        other =>
-          (other.extraRepos ?? []).some(extra => overlaps(extra.path, root)) ||
-          (git !== undefined && commonDirectoriesOf(other).includes(git.commonDirectory)),
-      );
-      if (same !== undefined)
-        refused = clashRefusal(`${name} is already the folder of the project ${same.name}.`, same);
-      else if (holder !== undefined) refused = insideRefusal(root, holder);
-      else if (holds !== undefined)
-        refused = clashRefusal(`${name} holds the project ${holds.name}, which is already a project.`, holds);
-      else if (shares !== undefined)
-        refused = clashRefusal(`${name} already belongs to the project ${shares.name}. Remove it there first.`, shares);
-      else if ((project.extraRepos ?? []).some(extra => overlaps(extra.path, root)))
-        refused = failure(
-          `${name} overlaps a repository from elsewhere that ${project.name} holds. Take that repository off the project first.`,
-        );
+      refused = moveClash(current.projects, project, root, git, home);
+      if (refused !== undefined) return current;
+      refused = await options.vet?.(project, root, git);
       if (refused !== undefined) return current;
       const { git: _before, ...rest } = project;
       const next: ProjectInfo = { ...rest, path: root, ...(git === undefined ? {} : { git }) };
@@ -323,7 +442,7 @@ export class ProjectRegistry {
     if (answer === undefined) return err({ code: 'not_found', message: `no project ${id}` });
     if (wrote) {
       this.deps.changed?.(id);
-      this.deps.moved?.(id);
+      await this.deps.moved?.(id, left, root);
     }
     return ok(answer);
   }
@@ -400,6 +519,7 @@ export class ProjectRegistry {
     if (isHomeOrAbove(named, home)) return err(homeRefusal(named));
     let root: string;
     let common: string;
+    let origin: Awaited<ReturnType<typeof describeRemoteVia>>;
     try {
       if (!(await folders.isDirectory(named))) return err(failure('That folder does not exist.'));
       if (!(await folders.mayName(named))) return err(failure('That folder is one Ferretry keeps for itself.'));
@@ -408,6 +528,11 @@ export class ProjectRegistry {
       if (found === undefined || !(await folders.isCheckout(root, found)))
         return err(failure(`${basename(root) || root} is not the top of a git repository.`));
       common = found;
+      // What the repository's origin names, read now so a push or a PR from it can be matched to the project later. An
+      // unreadable remote is no reason to refuse the folder: it is just a repository no remote matches.
+      const url = await folders.gitRemote(root).catch(() => undefined);
+      origin =
+        url === undefined ? undefined : await describeRemoteVia(url, onceEach(this.deps.hostOf ?? (async () => null)));
     } catch (error) {
       return err(refusal(error));
     }
@@ -450,8 +575,8 @@ export class ProjectRegistry {
       if (refused !== undefined) return current;
       const next: ProjectInfo = {
         ...project,
-        extraRepos: [...own, { path: root, commonDirectory: common, addedAt: this.deps.clock.now() }].sort((a, b) =>
-          a.path < b.path ? -1 : a.path > b.path ? 1 : 0,
+        extraRepos: [...own, { path: root, commonDirectory: common, addedAt: this.deps.clock.now(), ...origin }].sort(
+          (a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0),
         ),
       };
       answer = next;
@@ -521,6 +646,10 @@ export class ProjectRegistry {
     return await folders.canonical(requested);
   }
 }
+
+/** Said when a person chose to bring a board back and its tombstone is no longer there. */
+const NO_TOMBSTONE_MESSAGE =
+  'That deleted project is no longer remembered, so its board cannot come back. Start fresh instead.';
 
 const refusal = (error: unknown): ProjectRefusal => ({
   code: 'registration_failed',

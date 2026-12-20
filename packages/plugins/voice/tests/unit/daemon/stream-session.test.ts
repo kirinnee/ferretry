@@ -1663,9 +1663,10 @@ describe('the keyword spotter never worsens what a person says over the reply', 
     expect(r.sent.map(item => item.message)).toEqual(['(voice mode on) (voice) Use the other file.']);
   });
 
-  test('a turn the recogniser wrote nothing for, over the reply, is still the cut when the spotter heard a stop in it', async () => {
+  test('a turn the recogniser wrote nothing for, over the reply, is still the cut when the spotter heard a stop in it, sent once as the stop and wait', async () => {
     const r = await overReply('.', { keyword: 'STOP', agoS: 0.1 });
-    expect(r.sent).toEqual([]);
+    expect(r.sent.map(item => item.sendId)).toEqual(['abc123:stop:1']); // the page cut nothing: the machine sends the stop itself (StopAlone)
+    expect(r.sent[0]?.message).toContain('[cut after: nothing] [interrupted: the person stopped you');
     expect(r.snapshot().last).toMatchObject({ outcome: 'dropped', code: 'stop_word' });
   });
 
@@ -1775,6 +1776,19 @@ describe('a backchannel said over the reply is not a message (noise plan, N1)', 
     await r.talk(2_500, { loud: true });
     await r.talk(3_000);
   };
+  /** {@link talkThenPause}, but it stops the moment the turn's drop shows: a page's cut on it arrives within a round trip of it, not seconds later. */
+  const talkUntilDropped = async (r: Rig): Promise<void> => {
+    await r.talk(2_500, { loud: true });
+    for (let at = 0; at < 3_000 && r.snapshot().last?.outcome !== 'dropped'; at += 40) await r.talk(40);
+  };
+  /** A bare stop the page never cut for: the machine sends the stop and wait itself, once, after its short bound. */
+  const expectStopAndWait = async (r: Rig, already = 0): Promise<void> => {
+    await r.talk(3_000);
+    expect(r.sent).toHaveLength(already + 1);
+    const message = r.sent[already]?.message ?? '';
+    expect(message).toContain('[interrupted: the person stopped you and said nothing else.');
+    expect(message).not.toContain('(voice');
+  };
   const decoding = (text: string) => ({
     engine: { transcribe: async () => ({ text, decodeMs: 1, realTimeFactor: 0 }) },
   });
@@ -1819,16 +1833,17 @@ describe('a backchannel said over the reply is not a message (noise plan, N1)', 
   });
 
   test.each(['Stop.', 'wait', 'Hold on.'])(
-    'a bare %p over a playing reply is the cut itself: dropped, and the ferret is not sent it',
+    'a bare %p over a playing reply is the cut itself: dropped, never sent as words; the page cut nothing, so the stop and wait goes once after the bound',
     async said => {
       const r = await rig({ ...decoding(said), reply: voice() });
       r.start(chatWithVoice);
       await r.talk(600);
       say(r, LONG);
       await r.talk(1_000);
-      await talkThenPause(r);
+      await talkUntilDropped(r);
       expect(r.sent).toEqual([]);
       expect(r.snapshot().last).toMatchObject({ outcome: 'dropped', code: 'stop_word' });
+      await expectStopAndWait(r);
     },
   );
 
@@ -1881,7 +1896,7 @@ describe('a backchannel said over the reply is not a message (noise plan, N1)', 
     await r.talk(600);
     say(r, LONG);
     await r.talk(1_000);
-    await talkThenPause(r);
+    await talkUntilDropped(r);
     expect(r.snapshot().last).toMatchObject({ outcome: 'dropped', code: 'stop_word' });
     expect(logs.find(each => each.message === 'voice.stream.dropped')?.fields).toMatchObject({ code: 'stop_word' });
     // The page cut on the final "Stop." it was just sent, and its hush names that turn.
@@ -1894,7 +1909,22 @@ describe('a backchannel said over the reply is not a message (noise plan, N1)', 
     expect(message).not.toContain('(voice)');
   });
 
-  test('a bare "stop" the page never cut on (the reply\'s own, heard back) tells a later tap-cut nothing about waiting', async () => {
+  test('a bare "Stop." the page cuts on LATE (3 s after the drop, after the machine sent the stop) makes exactly one stop and wait in total', async () => {
+    const r = await rig({ ...decoding('Stop.'), reply: voice() });
+    r.start(chatWithVoice);
+    await r.talk(600);
+    say(r, LONG);
+    await r.talk(1_000);
+    await talkUntilDropped(r);
+    const stopTurn = r.snapshot().last?.turn;
+    await r.talk(3_000); // the machine's bound has passed: it sent the stop and wait itself
+    expect(r.sent.filter(each => each.message.includes('[interrupted:'))).toHaveLength(1);
+    r.stream.fromClient(encodeHushFrame({ id: 0, samples: 8_000 }, stopTurn)); // the page's cut arrives only now, naming that turn
+    await r.talk(10_000);
+    expect(r.sent.filter(each => each.message.includes('[interrupted:'))).toHaveLength(1);
+  });
+
+  test('a bare "stop" the page never cut on goes as the stop and wait itself, and tells a later tap-cut nothing about waiting', async () => {
     let said = 'Stop.';
     const r = await rig({
       engine: { transcribe: async () => ({ text: said, decodeMs: 1, realTimeFactor: 0 }) },
@@ -1904,26 +1934,26 @@ describe('a backchannel said over the reply is not a message (noise plan, N1)', 
     await r.talk(600);
     say(r, LONG);
     await r.talk(1_000);
-    await talkThenPause(r); // dropped as a bare stop; the page judged it the reply's own and did not cut
+    await talkUntilDropped(r); // dropped as a bare stop; the page did not cut
+    await expectStopAndWait(r); // so the machine sent the stop and wait itself
     said = 'Mm-hm.';
     await talkThenPause(r); // the person speaks again (a backchannel, dropped)
     r.stream.fromClient(encodeHushFrame({ id: 0, samples: 8_000 })); // then a tap cuts the reply
     await r.talk(6_000);
-    expect(r.sent).toHaveLength(1);
-    expect(r.sent[0]?.message).toMatch(/^\[cut after: "[^"]*"\]$/u);
+    expect(r.sent).toHaveLength(2);
+    expect(r.sent[1]?.message).toMatch(/^\[cut after: "[^"]*"\]$/u);
   });
 
-  test(`the reply's own "Stop." heard back (the page never cut on it), then a tap with NO turn between: the plain cut note, no wait`, async () => {
+  test(`a bare "Stop." the page never cut on, then a tap with NO turn between: the plain cut note goes, then the stop and wait still follows once`, async () => {
     const r = await rig({ ...decoding('Stop.'), reply: voice() });
     r.start(chatWithVoice);
     await r.talk(600);
     say(r, 'Stop. That is what the build printed before it hung on the last step of the run.');
     await r.talk(1_000);
-    await talkThenPause(r); // the reply's "Stop." comes back through the microphone: dropped, and the page judged it the reply's own
+    await talkUntilDropped(r); // the reply's "Stop." comes back through the microphone: dropped, and the page did not cut on it
     expect(r.snapshot().last).toMatchObject({ outcome: 'dropped', code: 'stop_word' });
     r.stream.fromClient(encodeHushFrame({ id: 0, samples: 8_000 })); // a tap cuts the reply: its hush names no turn
-    await r.talk(6_000);
-    expect(r.sent).toHaveLength(1);
+    await expectStopAndWait(r, 1);
     expect(r.sent[0]?.message).toMatch(/^\[cut after: "[^"]*"\]$/u);
   });
 
@@ -2001,7 +2031,7 @@ describe('a backchannel said over the reply is not a message (noise plan, N1)', 
     },
   );
 
-  test.each(['Cancel.', 'Okay, cancel.', 'Pause.', 'Yes, wait.', 'Stop.', 'Stop, er.'])(
+  test.each(['Cancel.', 'Okay, cancel.', 'Pause.', 'Yes, wait.'])(
     'a bare %p once the reply played out, with nothing stopped by the page (an answer), is sent as their words',
     async said => {
       const r = await rig({ ...decoding(said), reply: voice() });
@@ -2015,6 +2045,121 @@ describe('a backchannel said over the reply is not a message (noise plan, N1)', 
       expect(r.sent[0]?.message).toBe(`(voice mode on) (voice) ${said}`);
     },
   );
+
+  test.each(['Stop.', 'Stop!', 'Stop, er.', 'Okay, stop.'])(
+    'a bare %p with the reply already over and no hush from the page still goes as stop and wait, never as "(voice) Stop."',
+    async said => {
+      const r = await rig({ ...decoding(said), reply: voice() });
+      r.start(chatWithVoice);
+      await r.talk(600);
+      say(r, 'Should I cancel the order?');
+      await r.talk(12_000);
+      await talkThenPause(r);
+      await r.talk(6_000);
+      expect(r.sent).toHaveLength(1);
+      const message = r.sent[0]?.message ?? '';
+      expect(
+        message.startsWith('[cut after: nothing] [interrupted: the person stopped you and said nothing else.'),
+      ).toBe(true);
+      expect(message).toContain('stop every background watcher, monitor, timer or loop you started');
+      expect(message).not.toContain('(voice');
+      expect(r.snapshot().last).toMatchObject({ outcome: 'sent' });
+    },
+  );
+
+  test('a bare "Stop." with no reply at all (the ferret idle, a timer running) goes as stop and wait', async () => {
+    const r = await rig({ ...decoding('Stop.'), reply: voice() });
+    r.start(chatWithVoice);
+    await r.talk(600);
+    await talkThenPause(r);
+    await r.talk(6_000);
+    expect(r.sent).toHaveLength(1);
+    const message = r.sent[0]?.message ?? '';
+    expect(message.startsWith('[cut after: nothing] [interrupted: the person stopped you and said nothing else.')).toBe(
+      true,
+    );
+    expect(message).not.toContain('(voice');
+  });
+
+  /** A spotter port that answers `hit` once, on the next unit it hears. */
+  const spotterPort = () => {
+    const port = {
+      hit: undefined as { keyword: string; agoS: number } | undefined,
+      async feed() {
+        const hit = port.hit;
+        port.hit = undefined;
+        return hit;
+      },
+      async reset() {},
+      close() {},
+    };
+    return port;
+  };
+  /**
+   * A reply is cut by the page (its note waits), then the person says "Stop." inside the spotter's tail. `hear`: the spotter hears
+   * that word too, and the speech detector opens its own turn on the same audio. `plain`: the reply plays out uncut instead (no note).
+   */
+  const stopInTail = async (hear: boolean, plain = false): Promise<Rig> => {
+    const port = spotterPort();
+    const r = await rig({ ...decoding('Stop.'), reply: voice(), spotter: async () => port });
+    r.start(chatWithVoice);
+    await r.talk(600);
+    if (plain) {
+      say(r, 'Should I cancel the order?');
+      await r.talk(2_800);
+    } else {
+      say(r, LONG);
+      await r.talk(1_500);
+      r.stream.fromClient(encodeHushFrame({ id: 0, samples: 8_000 }));
+      await r.talk(200);
+    }
+    if (hear) port.hit = { keyword: 'STOP', agoS: 0.1 };
+    await talkThenPause(r);
+    await r.talk(6_000);
+    return r;
+  };
+  const stopAndWaits = (r: Rig): string[] =>
+    r.sent.map(item => item.message).filter(message => message.includes('[interrupted: the person stopped you'));
+
+  test.each([
+    { hear: false, plain: false },
+    { hear: true, plain: false },
+    { hear: false, plain: true },
+    { hear: true, plain: true },
+  ])('a spoken idle "Stop." is ONE stop and wait, spotter heard it or not (%o)', async ({ hear, plain }) => {
+    const r = await stopInTail(hear, plain);
+    expect(stopAndWaits(r)).toHaveLength(1);
+    expect(r.sent.some(item => item.message.includes('(voice'))).toBe(false);
+  });
+
+  test('a second, separately spoken "Stop." later is its own stop and wait, with the spotter on', async () => {
+    const r = await stopInTail(true);
+    expect(stopAndWaits(r)).toHaveLength(1);
+    await r.talk(600);
+    await talkThenPause(r);
+    await r.talk(6_000);
+    expect(stopAndWaits(r)).toHaveLength(2);
+  });
+
+  test('a sentence with "stop" in it, said with the ferret idle, is an ordinary message', async () => {
+    const r = await rig({ ...decoding('Stop the build and tell me why.'), reply: voice() });
+    r.start(chatWithVoice);
+    await r.talk(600);
+    await talkThenPause(r);
+    expect(r.sent).toHaveLength(1);
+    expect(r.sent[0]?.message).toBe('(voice mode on) (voice) Stop the build and tell me why.');
+  });
+
+  test('a bare "Stop." that is the voice of a reply that never said stop, in its echo tail, is the person stopping the ferret', async () => {
+    const r = await rig({ ...decoding('Stop.'), reply: voice() });
+    r.start(chatWithVoice);
+    await r.talk(600);
+    say(r, 'Timer set.');
+    await r.talk(400);
+    await talkThenPause(r);
+    expect(r.sent).toHaveLength(1);
+    expect(r.sent[0]?.message ?? '').toContain('[interrupted: the person stopped you and said nothing else.');
+  });
 
   test('the reply\'s own "Stop." coming back in its tail, which the page did not act on (echo), is never a stop and wait', async () => {
     const r = await rig({ ...decoding('Stop.'), reply: voice() });
@@ -2073,7 +2218,7 @@ describe('a backchannel said over the reply is not a message (noise plan, N1)', 
     await r.talk(600);
     say(r, LONG);
     await r.talk(1_000); // no interim words: the page has nothing to cut on until the final ones arrive
-    await talkThenPause(r);
+    await talkUntilDropped(r);
     expect(r.snapshot().last).toMatchObject({ outcome: 'dropped', code: 'stop_word' });
     const finals = r.snapshots().filter(snapshot => snapshot.words?.final === true);
     expect(finals.at(-1)?.words).toMatchObject({ turn: r.snapshot().last?.turn, text: 'Stop, er.', final: true });
@@ -2450,7 +2595,8 @@ describe('a backchannel said over the reply is not a message (noise plan, N1)', 
     ['Mm-hm.', 'backchannel'],
   ])('%p over the reply is still dropped as %s, not as an echo', async (said, code) => {
     const r = await heardBack(said);
-    expect(r.sent).toEqual([]);
+    // A bare stop the page never cut on still reaches the ferret, once, as the stop and wait; a backchannel does not.
+    expect(r.sent.map(each => each.message.includes('[interrupted:'))).toEqual(code === 'stop_word' ? [true] : []);
     expect(r.snapshot().last).toMatchObject({ outcome: 'dropped', code });
   });
 
@@ -3272,7 +3418,7 @@ describe('the voice stream: the final words of a finished turn go out at once', 
     );
     await r.talk(1_000);
     await r.talk(2_500, { loud: true });
-    const timeline: { at: number; packets: number; final: boolean }[] = [];
+    const timeline: { at: number; packets: number; final: boolean; sent: boolean }[] = [];
     let seen = r.frames.length;
     for (let at = 0; at < 3_000; at += 40) {
       await r.talk(40);
@@ -3282,16 +3428,19 @@ describe('the voice stream: the final words of a finished turn go out at once', 
           at: r.clock.nowMs(),
           packets: unit.packets.length,
           final: unit.snapshot.words?.final === true,
+          sent: unit.snapshot.last?.outcome === 'sent',
         });
       }
       seen = r.frames.length;
     }
     const finalUnit = timeline.find(unit => unit.final);
     expect(finalUnit).toBeDefined();
-    // The extra unit that carries the final words has no sound; every tick still carries one tick (5 packets), one tick apart: no double speed.
+    const sentUnit = timeline.find(unit => unit.sent);
+    expect(sentUnit).toBeDefined();
+    // The extra units that carry the final words and then the sent outcome have no sound; every tick still carries one tick (5 packets), one tick apart: no double speed.
     const sounding = timeline.filter(unit => unit.packets > 0);
     const silent = timeline.filter(unit => unit.packets === 0);
-    expect(silent).toEqual([finalUnit as (typeof timeline)[number]]);
+    expect(silent).toEqual([finalUnit, sentUnit] as (typeof timeline)[number][]);
     for (const [index, unit] of sounding.entries()) {
       expect(unit.packets).toBe(5);
       if (index > 0) expect(unit.at - (sounding[index - 1] as (typeof timeline)[number]).at).toBe(200);
@@ -3452,5 +3601,113 @@ describe('the voice stream: a finished turn whose final words overload the conne
       streamId: 'abc123',
       state: 'kept',
     });
+  });
+});
+
+describe('the voice stream: the time from the last word to the send is the pause plus a fixed budget (Quick, 0.5 s)', () => {
+  const PHASES = [0, 40, 80, 120, 160]; // where in a 200 ms tick the last word falls
+  /** The pause, one 200 ms tick (the pause is read on a tick), and 100 ms for the detector's edge and the phone's one-unit echo. */
+  const BUDGET_MS = 500 + 200 + 100;
+
+  /**
+   * One finished sentence: a lead-in of `1,500 + phase` ms, 2.5 s of voice, then quiet, on an engine whose decodes cost nothing.
+   * Returns, from the last loud unit: when the ferret was sent the words, and when the page first read the `sent` outcome.
+   */
+  const timeline = async (phase: number) => {
+    const marks: { sent?: number; shown?: number } = {};
+    let now = () => 0;
+    const r = await rig({
+      engine: {
+        openTurn: async () => ({
+          push: async () => 'please check the build',
+          finish: async () => ({ text: 'please check the build', decodeMs: 0, realTimeFactor: 0 }),
+          cancel: () => undefined,
+        }),
+      },
+      send: async () => {
+        marks.sent = now();
+        return { ok: true };
+      },
+    });
+    now = () => r.clock.nowMs();
+    r.start(chat);
+    await r.talk(1_500 + phase);
+    await r.talk(2_500, { loud: true });
+    const lastWord = r.clock.nowMs();
+    for (let at = 0; at < 4_000 && marks.shown === undefined; at += 40) {
+      const seen = r.frames.length;
+      await r.talk(40);
+      if (r.frames.slice(seen).some(frame => snapshotOf(frame).last?.outcome === 'sent')) marks.shown = now();
+    }
+    return { sent: (marks.sent ?? Infinity) - lastWord, shown: (marks.shown ?? Infinity) - lastWord };
+  };
+
+  // Before: the ferret had the words at 640-800 ms, but the page read `sent` only on the NEXT tick, at 800-960 ms.
+  test('RED→GREEN: the page reads `sent` as soon as the ferret has the words, not a tick later', async () => {
+    for (const phase of PHASES) {
+      const { sent, shown } = await timeline(phase);
+      // The pause is never read before it has passed: a mid-sentence pause still waits (the 0.5 s, then the tick).
+      expect([phase, sent >= 500]).toEqual([phase, true]);
+      expect([phase, shown <= BUDGET_MS]).toEqual([phase, true]);
+      expect([phase, shown]).toEqual([phase, sent]);
+    }
+  });
+
+  // Before: every pass of an open turn scanned the last 4 s (the 3 s HOLD plus 1 s), where the 0.5 s pause plus 1 s is all it reads;
+  // the scan is on the decision's path, and Silero's cost grows with it (measured: 4 s ≈ 70 ms, 1.6 s ≈ 35 ms on a loaded box).
+  test('RED→GREEN: the pause check scans the pause and one second before it, not the hold', async () => {
+    const holder: { phase?: () => string } = {};
+    const hearing: number[] = [];
+    const r = await rig({
+      engine: {
+        detectSpeech: async samples => {
+          if (holder.phase?.() === 'hearing') hearing.push(samples.length);
+          return fakeSpans(samples);
+        },
+      },
+    });
+    holder.phase = () => (r.stream as unknown as { phase: string }).phase;
+    r.start(chat);
+    await r.talk(1_500);
+    await r.talk(4_000, { loud: true });
+    await r.talk(2_000);
+    expect(r.sent).toHaveLength(1);
+    expect(hearing.length).toBeGreaterThan(10);
+    expect(Math.max(...hearing)).toBeLessThanOrEqual(1.5 * 16_000);
+  });
+
+  // The gap: a pass held 1.8 s (inside BEHIND, 2 s) must not leave the stretch it never scanned out of the next one, or a short last
+  // word said while it was held is lost. The pause check reaches back to the last point scanned.
+  test('RED→GREEN: a scan held 1.8 s, with one short word said during the hold, is ONE send that includes the word', async () => {
+    const hold = { armed: false, release: () => undefined as void, wait: undefined as Promise<void> | undefined };
+    const holder: { phase?: () => string } = {};
+    const r = await rig({
+      engine: {
+        detectSpeech: async samples => {
+          const spans = fakeSpans(samples);
+          if (hold.armed && holder.phase?.() === 'hearing') {
+            hold.armed = false;
+            hold.wait = new Promise<void>(resolve => {
+              hold.release = resolve;
+            });
+            await hold.wait;
+          }
+          return spans;
+        },
+      },
+    });
+    holder.phase = () => (r.stream as unknown as { phase: string }).phase;
+    r.start(chat);
+    await r.talk(1_500);
+    await r.talk(1_500, { loud: true }); // the phrase
+    hold.armed = true;
+    await r.talk(240); // the quiet: the next pass of the open turn is held
+    await r.talk(80); // quiet inside the hold
+    await r.talk(320, { loud: true }); // one short word, said while the pass is held
+    await r.talk(1_360); // quiet, to 1.8 s of phone time held
+    hold.release();
+    await r.talk(4_000);
+    expect(r.sent).toHaveLength(1);
+    expect(r.transcribed.at(-1)).toBeGreaterThanOrEqual(44_000);
   });
 });

@@ -24,6 +24,7 @@ import {
   encodeDropFrame,
   encodeHushFrame,
   encodeSpeakFrame,
+  encodeClaimFrame,
   encodeSpeakerFrame,
   encodeUplinkUnit,
   fitSpeakText,
@@ -188,6 +189,8 @@ export interface VoiceStreamHandle {
   voiced(turn: number, stop: () => void): void;
   /** The person's answer to the machine's speaker question `ask` (`speaker.ts`): "me", "admit" or "ignore". Sent only while the stream is open. */
   answerSpeaker(ask: number, answer: SpeakerAnswer): void;
+  /** "That was me": the person says the turn the speaker lock dropped was theirs (`speaker.ts`). Sent only while the stream is open. */
+  claimTurn(turn: number): void;
   /** How many microphone units have gone to the machine so far (muted zeros included): what `scanned` in a snapshot counts against. */
   unitsSent(): number;
   /** Leaves on purpose: tells the machine, then closes. */
@@ -469,6 +472,9 @@ export function openVoiceStream(
     },
     answerSpeaker: (ask, answer) => {
       if (opened && !ended) transmit(encodeSpeakerFrame({ t: 'speaker', ask, answer }));
+    },
+    claimTurn: turn => {
+      if (opened && !ended) transmit(encodeClaimFrame({ t: 'claim', turn }));
     },
     unitsSent: () => unitsSent,
     hush: () => hush(false),

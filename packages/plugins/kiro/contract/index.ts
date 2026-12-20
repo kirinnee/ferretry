@@ -6,12 +6,26 @@ export const KIRO = 'kiro';
 /** The one host Kiro's official releases are served from; the only network this plugin may touch. */
 export const KIRO_RELEASE_HOST = 'prod.download.cli.kiro.dev';
 
-export const HarnessConfigSchema = z.strictObject({
-  binary: z.string().min(1).optional(),
-  permissionMode: z.enum(['auto', 'skip']).default('skip'),
-  /** Kiro loads a folder's own hooks and MCP servers once its workspace is trusted: that is the owner's separate decision, never implied by the permission mode. */
-  trustWorkspace: z.boolean().default(false),
-});
+/**
+ * A file written while Kiro had an `acp: true` switch still says `acp: …`: the key is dropped when the file is read (nothing is
+ * converted, owner: no back-compat) and every other unknown key is still refused. Which route a ferret takes is now its runtime's
+ * `channel` (docs/reply-streaming.md), so a person who had `acp: true` sets `channel: protocol` on the runtime instead.
+ */
+const withoutOldAcpFlag = (input: unknown): unknown => {
+  if (typeof input !== 'object' || input === null || !('acp' in input)) return input;
+  const { acp: _dropped, ...rest } = input as Record<string, unknown>;
+  return rest;
+};
+
+export const HarnessConfigSchema = z.preprocess(
+  withoutOldAcpFlag,
+  z.strictObject({
+    binary: z.string().min(1).optional(),
+    permissionMode: z.enum(['auto', 'skip']).default('skip'),
+    /** Kiro loads a folder's own hooks and MCP servers once its workspace is trusted: that is the owner's separate decision, never implied by the permission mode. */
+    trustWorkspace: z.boolean().default(false),
+  }),
+);
 export type HarnessConfig = z.output<typeof HarnessConfigSchema>;
 const loosens: Loosens<HarnessConfig> = (before, after) => [
   ...(before?.binary === after?.binary ? [] : ['agents now launch a different Kiro program']),

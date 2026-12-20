@@ -13,7 +13,6 @@ import {
   type CallContext,
   type CapabilityAxis,
   jsonResponse,
-  type PlainApiResponse,
   type RouteHandler,
 } from '@ferretry/kernel/contract';
 import type { z } from 'zod';
@@ -25,7 +24,6 @@ import {
   type InputActor,
   InputCancelBodySchema,
   InputDeliverBodySchema,
-  type InputQuarantineList,
   type InputRequest,
   type InputRequestList,
 } from '../../inputs/wire.ts';
@@ -166,14 +164,8 @@ async function list(service: InputRequestService, call: CallContext, all: boolea
   const caller = ownerOf(call);
   const requests = await service.list(caller, all ? undefined : ferretOf(call)).catch(answered);
   const names = refusedAccountNames(call, 'read the accounts an input names') === undefined;
-  // A hold taken since the service answered still wins, now and again as the dispatcher sends it.
-  const spell = (): PlainApiResponse => {
-    const body: InputRequestList = {
-      requests: requests.map(request => service.resealed(names ? request : nameless(request))),
-    };
-    return jsonResponse(body);
-  };
-  return { ...spell(), late: spell };
+  const body: InputRequestList = { requests: requests.map(request => (names ? request : nameless(request))) };
+  return jsonResponse(body);
 }
 
 /** The handlers, by the route keys `manifest.ts` declares (descriptors are today's, field for field). */
@@ -204,8 +196,17 @@ export function inputRequestRoutes(service: InputRequestService) {
       if (refused !== undefined) return refused;
       const request = await service.reobserve(ferret, id, caller).catch(answered);
       const names = refusedAccountNames(call, 'read the accounts an input names') === undefined;
-      const spell = (): PlainApiResponse => jsonResponse(service.resealed(names ? request : nameless(request)));
-      return { ...spell(), late: spell };
+      return jsonResponse(names ? request : nameless(request));
+    },
+    // The owner says yes to a form's picture: a Use-automatically rule met a form it never filled (W1-12c). Records the
+    // form as seen and fills it. It types into a page, so it needs the browser permission, as the page's picture does.
+    'POST /v1/ferrets/:ferretId/input-requests/:requestId/approve-form': async call => {
+      const caller = ownerOf(call);
+      const refused = refusedPageInput(call, 'say yes to a page’s form');
+      if (refused !== undefined) return refused;
+      const request = await service.approveForm(ferretOf(call), requestOf(call), caller).catch(answered);
+      const names = refusedAccountNames(call, 'read the accounts an input names') === undefined;
+      return jsonResponse(names ? request : nameless(request));
     },
     'POST /v1/ferrets/:ferretId/input-requests/:requestId/deliver': async call => {
       const caller = ownerOf(call);
@@ -227,16 +228,6 @@ export function inputRequestRoutes(service: InputRequestService) {
       const result = await service.deliver(ferretOf(call), requestOf(call), body, caller).catch(answered);
       if (intoStore || body.save !== undefined) spentSecretWrite(call);
       return jsonResponse(result);
-    },
-    'GET /v1/ferrets/:ferretId/input-quarantines': async call => {
-      const body: InputQuarantineList = { quarantines: [...service.quarantines(ownerOf(call), ferretOf(call))] };
-      return jsonResponse(body);
-    },
-    'POST /v1/ferrets/:ferretId/input-quarantines/:key/end': async call => {
-      const caller = ownerOf(call);
-      const key = call.params.get('key') ?? '';
-      await service.endQuarantine(caller, ferretOf(call), key).catch(answered);
-      return jsonResponse({ ended: true });
     },
     'POST /v1/ferrets/:ferretId/input-requests/:requestId/cancel': async call => {
       const caller = ownerOf(call);

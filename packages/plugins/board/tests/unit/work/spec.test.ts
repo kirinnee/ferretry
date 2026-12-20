@@ -1,5 +1,13 @@
 import { describe, expect, test } from 'bun:test';
-import { WORK_KINDS, requiredSections, specTemplate, validateSpec } from '../../../contract/index.ts';
+import {
+  WORK_KINDS,
+  requiredSections,
+  specSectionLines,
+  specSection,
+  specSectionList,
+  specTemplate,
+  validateSpec,
+} from '../../../contract/index.ts';
 
 /** A run of backticks: a code fence delimiter. */
 const bt = (count: number): string => '`'.repeat(count);
@@ -200,5 +208,95 @@ describe('validateSpec', () => {
     for (const kind of ['find-out', 'act', 'watch'] as const) {
       expect(validateSpec(kind, 'full', fill(requiredSections(kind, 'full')))).toEqual([]);
     }
+  });
+});
+
+describe('specSectionLines', () => {
+  test('keeps every source line, including comments, indentation and fence delimiters', () => {
+    const lines = ['', '<!-- hint -->', '   merged green  ', '    example', '\tmore', bt(3), '## Goal', bt(3), ''];
+    const spec = '## Built check\n' + lines.join('\n') + '\n## Rollback\nundo';
+    expect(specSectionLines(spec, 'built CHECK')).toEqual(lines);
+    expect(specSectionLines(spec, 'Goal')).toBeUndefined();
+    expect(specSectionLines(spec, 'Rollback')).toEqual(['undo']);
+  });
+
+  test('distinguishes an absent section from an empty one and joins repeated sections', () => {
+    expect(specSectionLines('## Goal\nx', 'Built check')).toBeUndefined();
+    expect(specSectionLines('## Built check', 'Built check')).toEqual([]);
+    expect(specSectionLines('## Built check\none\n# Next title\nnot here\n## Built check\ntwo', 'Built check')).toEqual(
+      ['one', 'two'],
+    );
+  });
+
+  test('leaves what the list and words readers read unchanged: an indented line is still a detail and still words', () => {
+    const spec = '## Done when\n\n- G1: a\n    - nested\n    more\n';
+    expect(specSectionList(spec, 'Done when')).toEqual({
+      items: [
+        { text: 'G1: a', top: true },
+        { text: 'nested', top: false },
+      ],
+      details: ['more'],
+      prose: [],
+    });
+    expect(specSection(spec, 'Done when')).toBe('- G1: a\n    - nested\n    more');
+  });
+});
+
+describe('specSection', () => {
+  const doc = `# Make spec\n\n## Done when\n\n- G1: a\n<!-- a comment -->\n\n${bt(3)}\n## Not a heading\n${bt(3)}\n\n## Built check\n\n- run: x\n\n## Done when\n\n- G2: b\n`;
+
+  test('answers the words under a heading, case-blind, comments out and code kept', () => {
+    expect(specSection(doc, 'Built check')).toBe('- run: x');
+    expect(specSection(doc, 'done WHEN')).toContain('## Not a heading');
+    expect(specSection(doc, 'done when')).not.toContain('a comment');
+  });
+
+  test('a heading named twice is one section, and a heading in a code block is no heading', () => {
+    expect(specSection(doc, 'Done when')).toContain('- G2: b');
+    expect(specSection(doc, 'Not a heading')).toBeUndefined();
+  });
+
+  test('a missing heading is undefined and an empty one is the empty string', () => {
+    expect(specSection(doc, 'Rollback')).toBeUndefined();
+    expect(specSection('## Rollback\n\n<!-- hint -->\n', 'Rollback')).toBe('');
+  });
+});
+
+describe('specSectionList', () => {
+  const list = (body: string) => specSectionList(`## Done when\n${body}\n`, 'done when');
+
+  test('a missing heading is undefined and an empty one has no items and no prose', () => {
+    expect(specSectionList('## Goal\nx', 'Done when')).toBeUndefined();
+    expect(list('<!-- hint -->')).toEqual({ items: [], details: [], prose: [] });
+  });
+
+  test('every bullet and number style is an item; the smallest indent is the top level', () => {
+    expect(list('- a\n* b\n+ c\n1. d\n2) e')?.items.map(item => item.top)).toEqual([true, true, true, true, true]);
+    expect(list(' - a\n  - b\n - c')?.items).toEqual([
+      { text: 'a', top: true },
+      { text: 'b', top: false },
+      { text: 'c', top: true },
+    ]);
+    expect(list('\t- a\n- b')?.items.map(item => item.top)).toEqual([false, true]);
+  });
+
+  test('a detail line continues the item above; any other line is prose', () => {
+    expect(list('- a\n  more of a\nloose\n  after loose\n-x\n---')).toEqual({
+      items: [{ text: 'a', top: true }],
+      details: ['more of a'],
+      prose: ['loose', 'after loose', '-x', '---'],
+    });
+  });
+
+  test('a code fence holds example text: neither items nor prose, and its delimiters are skipped', () => {
+    expect(list('- a\n```md\n- b\nprose\n```\n~~~\n+ c\n~~~')).toEqual({
+      items: [{ text: 'a', top: true }],
+      details: [],
+      prose: [],
+    });
+  });
+
+  test('a bare marker is an empty item', () => {
+    expect(list('-')?.items).toEqual([{ text: '', top: true }]);
   });
 });

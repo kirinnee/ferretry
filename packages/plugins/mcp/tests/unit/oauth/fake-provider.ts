@@ -9,6 +9,8 @@
  */
 
 export interface FakeProviderOptions {
+  /** Serve the MCP server at a legacy `/mcp/sse` address, which has no wrapper (it keeps the token variable and the route). */
+  readonly sse?: true;
   /** Refuse to register any redirect address this matches, answering `invalid_redirect_uri`. */
   readonly refuseRedirect?: (redirectUri: string) => boolean;
   /** Seconds an access token lives. */
@@ -90,7 +92,7 @@ export class FakeProvider {
   }
 
   get serverUrl(): string {
-    return `${this.origin}/mcp`;
+    return this.options.sse === true ? `${this.origin}/mcp/sse` : `${this.origin}/mcp`;
   }
 
   private mint(prefix: string): string {
@@ -112,7 +114,7 @@ export class FakeProvider {
     const path = url.pathname;
     const prefix = this.options.legacy === true ? '' : '/auth';
     if (path === '/mcp' || path.startsWith('/mcp/')) return this.mcp(request);
-    if (path === '/.well-known/oauth-protected-resource/mcp' && this.options.legacy !== true)
+    if (path.startsWith('/.well-known/oauth-protected-resource/mcp') && this.options.legacy !== true)
       return json(200, {
         resource: this.serverUrl,
         authorization_servers: [this.issuer],
@@ -155,7 +157,7 @@ export class FakeProvider {
           this.options.legacy === true
             ? { 'www-authenticate': 'Bearer realm="fake"' }
             : {
-                'www-authenticate': `Bearer realm="fake", resource_metadata="${this.origin}/.well-known/oauth-protected-resource/mcp", scope="mcp:tools"`,
+                'www-authenticate': `Bearer realm="fake", resource_metadata="${this.origin}/.well-known/oauth-protected-resource${new URL(this.serverUrl).pathname}", scope="mcp:tools"`,
               },
       });
     return json(200, { jsonrpc: '2.0', id: 1, result: { serverInfo: { name: 'fake', version: '1' } } });

@@ -107,7 +107,7 @@ export function createIdentitySigner(
     },
     signCatalog: async (request: CatalogSignRequest): Promise<SignedCatalogSignature> => {
       if (!isCatalogSignatureKind(request.kind))
-        throw new TypeError('the catalog signature kind must be manifest, versions or link');
+        throw new TypeError('the catalog signature kind must be manifest, versions, link or plugin-list');
       if (!(request.canonical instanceof Uint8Array)) throw new TypeError('the canonical document must be bytes');
       const signature = await key.sign(catalogSignedBytes(request.kind, await sha256(request.canonical)));
       return { daemonId: key.daemonId, publicKey: toBase64Url(key.publicKeySpki), signature: toBase64Url(signature) };
@@ -168,7 +168,7 @@ export function createIdentitySigner(
 export const SIGNER_USERS = Object.freeze({
   sign: ['connections'],
   signTunnel: ['connections'],
-  signCatalog: ['catalogs'],
+  signCatalog: ['catalogs', 'plugin-host'],
   signLinkStoreRequest: ['catalogs'],
   signSecretOffer: ['vault'],
   signRelocateOffer: ['relocate'],
@@ -185,7 +185,14 @@ export function signerFor(plugin: string, signer: IdentitySigner): IdentitySigne
     signRelocateBundle: async request => (allowed('signRelocateBundle'), await signer.signRelocateBundle(request)),
     sign: async request => (allowed('sign'), await signer.sign(request)),
     signTunnel: async request => (allowed('signTunnel'), await signer.signTunnel(request)),
-    signCatalog: async request => (allowed('signCatalog'), await signer.signCatalog(request)),
+    signCatalog: async request => {
+      allowed('signCatalog');
+      // The plugin list is Plugin Host's alone, and Plugin Host signs nothing else: the label keeps each kind apart,
+      // and this keeps each kind with the plugin that owns it.
+      if ((request.kind === 'plugin-list') !== (plugin === 'plugin-host'))
+        throw new TypeError(`${plugin} may not ask the daemon identity for that signature.`);
+      return await signer.signCatalog(request);
+    },
     signLinkStoreRequest: async request => (
       allowed('signLinkStoreRequest'), await signer.signLinkStoreRequest(request)
     ),

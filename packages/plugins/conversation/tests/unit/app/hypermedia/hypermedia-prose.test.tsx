@@ -10,15 +10,16 @@ import type { ReactNode } from 'react';
 import { DemotingProse } from '../../../../app/hypermedia/demoting-prose.tsx';
 import { HypermediaProse } from '../../../../app/hypermedia/hypermedia-prose.tsx';
 import { fixture, inShell } from './surface-fixture.tsx';
+import { inProcessReader, withDurianReader } from '../../../support/durian-reader.tsx';
 
 const FENCE = '`'.repeat(3);
 const fence = (info: string, ...body: readonly string[]): string => [`${FENCE}${info}`, ...body, FENCE].join('\n');
 
-const prose = (text: string, f = fixture()) => ({
+const prose = (text: string, f = fixture(), arriving = false) => ({
   f,
   tree: inShell(
     <ReferenceSurfaceProvider surface={f.surface}>
-      <HypermediaProse text={text} />
+      <HypermediaProse text={text} arriving={arriving} />
     </ReferenceSurfaceProvider>,
   ) as ReactNode,
 });
@@ -119,6 +120,19 @@ describe('proof before link', () => {
     );
     expect(f.opened.tasks).toEqual(['F12']);
     await unmount();
+  });
+
+  it('gives a proved task link the address its surface names, and a plain click still opens it after proof', async () => {
+    const f = fixture();
+    const surface = { ...f.surface, taskHref: (id: string) => `/d/d1/board/${id}` };
+    const { tree } = prose('look at &F12', { ...f, surface });
+    const mounted = await mount(tree as never);
+    await interact(() => Promise.resolve());
+    const a = must(mounted.container.querySelector('a[data-fy-reference]'), 'the proved task link');
+    expect(a.getAttribute('href')).toBe('/d/d1/board/F12');
+    await interact(() => a.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 })));
+    expect(f.opened.tasks).toEqual(['F12']);
+    await mounted.unmount();
   });
 
   it('makes the click inert once the resolver stops proving it', async () => {
@@ -363,16 +377,15 @@ describe('a streaming message', () => {
   it('keeps the parts already on screen when text is appended', async () => {
     const f = fixture();
     const first = [fence('terminal', '$ one', 'out'), '', 'a paragraph', ''].join('\n');
-    const mounted = await mount(prose(first, f).tree as never);
+    // A streaming message (`arriving`): the last document stays drawn while the next is read. A rewrite would be its own plain text first.
+    const mounted = await mount(prose(first, f, true).tree as never);
     await interact(() => Promise.resolve());
     const term = must(mounted.container.querySelector('.term'), 'the terminal');
     const paragraph = must(mounted.container.querySelector('p'), 'the paragraph');
-    for (const more of [
-      '\nmore text',
-      '\nand a [link](https://example.com)\n',
-      `\n${fence('terminal', '$ two', 'out2')}\n`,
-    ]) {
-      await mounted.render(prose(`${first}${more}`, f).tree as never);
+    const grown = ['\nmore text', '\nand a [link](https://example.com)\n', `\n${fence('terminal', '$ two', 'out2')}\n`];
+    for (const more of grown) {
+      // The last growth is the end of the stream (no longer `arriving`): the streamed document stays until the final one is read.
+      await mounted.render(prose(`${first}${more}`, f, more !== grown[2]).tree as never);
       expect(mounted.container.querySelector('.term')).toBe(term);
       expect(mounted.container.querySelector('p')).toBe(paragraph);
     }
@@ -450,5 +463,33 @@ describe('headings the surface does not want as headings (demoteHeadings, r12 R3
     // Only a heading changes: the prose around it is drawn as ever.
     expect(container.textContent).toContain('First, the short.');
     await unmount();
+  });
+});
+
+describe('a Work view warms the worker that reads its text', () => {
+  it('starts the reader’s worker when a provided prose view is entered, and hands its terms on', async () => {
+    const f = fixture();
+    const reader = inProcessReader();
+    let warmed = 0;
+    const warm = reader.warm.bind(reader);
+    reader.warm = () => {
+      warmed += 1;
+      warm();
+    };
+    const mounted = await mount(
+      inShell(
+        <ReferenceSurfaceProvider surface={f.surface}>
+          {withDurianReader(
+            <DemotingProse className="x" terms={[{ term: 'cache', meaning: 'saved work' }]} text="Use the cache." />,
+            reader,
+          )}
+        </ReferenceSurfaceProvider>,
+      ) as never,
+    );
+    await interact(() => Promise.resolve());
+    expect(warmed).toBe(1);
+    await interact(() => Promise.resolve());
+    expect(mounted.container.querySelector('.fy-term__word')?.textContent).toBe('cache');
+    await mounted.unmount();
   });
 });

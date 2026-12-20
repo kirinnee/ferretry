@@ -100,6 +100,12 @@ export class HttpTransport implements DaemonTransport {
       let sending: Headers;
       try {
         base = await this.options.baseUrl();
+      } catch (error) {
+        // A named home whose daemon has recorded no address is a daemon that is away: waited for, like a refused connection.
+        const how = classifyUnreachable(error);
+        return how === undefined ? { kind: 'failed', error } : { kind: 'unreachable', how, error };
+      }
+      try {
         await this.options.beforeSend?.(base);
         sending = await headersFor();
       } catch (error) {

@@ -21,6 +21,7 @@ export const BUS_CLOSE_SENTENCES = {
   refused: 'The daemon refused the process at its hello.',
   'missed-beats': 'The process stopped answering and was ended.',
   drained: 'The process finished its work and stopped.',
+  overflow: 'This side closed the connection because the other side stopped reading.',
 } as const;
 
 export type BusCloseCode = keyof typeof BUS_CLOSE_SENTENCES;

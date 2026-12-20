@@ -1,5 +1,5 @@
 import { describe, it } from 'bun:test';
-import { channelToolsServer, FERRETRY_MCP_ARGS, TOOLS_SERVER_INSTRUCTIONS } from '@ferretry/plugin-runtimes/contract';
+import { FERRETRY_MCP_ARGS, TOOLS_SERVER_INSTRUCTIONS, toolsServer } from '@ferretry/plugin-runtimes/contract';
 import should from 'should';
 import { serveHalf, toolDoor } from '../../src/generated/slim.ts';
 import { registry } from '../../src/generated/commands.ts';
@@ -31,7 +31,6 @@ describe('entrySlice', () => {
       ['mcp', 'serve', '--help'],
       ['mcp', 'serve', '-h'],
       ['--help', 'mcp', 'serve'],
-      ['--version', 'mcp', 'serve'],
       ['--bogus', 'mcp', 'serve'],
       ['mcp', 'ls'],
       ['mcp', 'check', 'serve'],
@@ -39,6 +38,34 @@ describe('entrySlice', () => {
       ['serve'],
       [],
       ['terminal', 'ls'],
+    ])
+      should(entrySlice(args)).equal('full');
+  });
+});
+
+describe('entrySlice for `--version`', () => {
+  it('sends a version the router would answer to the version root, which loads nothing else', () => {
+    for (const args of [
+      ['--version'],
+      ['-v'],
+      ['--as-owner', '--version'],
+      ['--help', '--version'],
+      ['--version', '--help'],
+      // The router answers the version before it reads the verb, so the words after it change nothing.
+      ['--version', 'mcp', 'serve'],
+      ['-v', 'acp'],
+      ['--version', 'ps'],
+    ])
+      should(entrySlice(args)).equal('version');
+  });
+
+  it('leaves a refused flag, a version after the verb and a verb’s own -v on the full path', () => {
+    for (const args of [
+      ['--bogus', '--version'],
+      ['--version=1'],
+      ['ps', '--version'],
+      ['send', 'x', '-v'],
+      ['--help'],
     ])
       should(entrySlice(args)).equal('full');
   });
@@ -73,7 +100,7 @@ describe('the tool door the slim root reads', () => {
   });
 
   it('carries the serve half’s version and its one-line instructions from their owners', async () => {
-    should(serveHalf.version).equal(registry.plugins.find(plugin => plugin.id === 'mcp')?.manifest.version);
+    should(serveHalf.version).equal(registry.plugins.find(plugin => plugin.id === 'mcp')?.facts.version);
     should(await serveHalf.instructions()).equal(TOOLS_SERVER_INSTRUCTIONS);
     should(typeof (await serveHalf.load())).equal('function');
   });
@@ -91,7 +118,7 @@ describe('the option guard of `mcp serve` (the slim root)', () => {
   it('should accept the launched form: every argv Ferretry writes for the tools server', () => {
     const written = [
       FERRETRY_MCP_ARGS, // the fixed layer, Claude's --mcp-config and Codex's mcp_servers.ferretry.args
-      channelToolsServer('fy').args as readonly string[], // the channel launch (the flag is an env variable, not an argument)
+      toolsServer('fy', true).args as readonly string[], // the channel launch (the flag is an env variable, not an argument)
     ];
     for (const args of written) {
       const invocation = mcpServeInvocation(args);

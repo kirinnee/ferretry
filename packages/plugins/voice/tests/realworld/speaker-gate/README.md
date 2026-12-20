@@ -107,7 +107,8 @@ apart: it is the owner's turn with TV words in it).
 - **Results are written every 30 s**, so a call that dies late keeps the earlier cells' numbers.
 - **The 3447 AEC cells with the lock on** (`FY_SPEAKER_GATE_CELLS=aec` of the barge file) need the rig's two small additions (`streamParts` on
   `RigOptions`, an extra-parts argument on `startBridge`). They are a **weak test** of the lock: those cells have no owner speech before the
-  reply, so the lock learns on the reply's echo. The scripted cells (the owner's opening, then the reply, then a voice at 5.5 s into it) are the
+  reply, and the reply's echo is never enrolled (a window inside the reply's sound or its 2 s echo tail teaches the lock nothing), so the lock
+  stays `learning` until a window clear of the reply, and the cells then measure a lock that has not locked. The scripted cells (the owner's opening, then the reply, then a voice at 5.5 s into it) are the
   fair test and are the default.
 - **Through Chrome the paired latency is not trustworthy** (the page's uplink is aligned to the track by loudness; each utterance is aligned on
   its own, but a 40 ms unit of error is still the size of the quantity): read the unpaired medians there. The rig tier therefore reports the paired number and does not fail on it.

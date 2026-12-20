@@ -34,6 +34,8 @@ export {
   type PairingLeg,
   type PairDirectInput,
   type PairingKey,
+  type NavShortcut,
+  type NavShortcutsSource,
   provideToShell,
   registeredDaemonless,
   type ShellAppImplementation,
@@ -102,6 +104,16 @@ export {
   requestOrigin,
 } from './passkey/passkey.ts';
 export { useLockedDaemons, usePasskeyAsk } from './shell/passkey-mount.tsx';
+export {
+  type AskRef,
+  openRequest,
+  type RequestCard,
+  type RequestCardHooks,
+  type RequestKind,
+  requestOpens,
+  useRegisterRequestKind,
+  useRequestKinds,
+} from './shell/request-kinds.ts';
 
 // ─── the paired daemons ────────────────────────────────────────────────────────────────────────────────────────────
 export {
@@ -169,6 +181,7 @@ export { type DeviceLayout, useDeviceLayout, useDeviceViewport } from './shell/u
 export { PanelReplace, PanelSlot, useSlotHasPanels, useSlotHasUsablePanels, useSlotPanels } from './shell/views.tsx';
 /** @public The ferret page's body: the chat beside the `ferret.side` panels, or on a phone one at a time behind chips and "+" (§5.2). */
 export { FerretWorkspace } from './shell/ferret-workspace.tsx';
+export { useWorkspaceInstanceList, useWorkspaceInstances } from './shell/workspace-instances-context.tsx';
 export { requestSidePanel } from './shell/side-panel-request.ts';
 /** @public The small button in a ferret chat's header bar that opens and closes the side column; Conversation draws it (§5.2). */
 export { SidePaneToggle } from './shell/side-pane-toggle.tsx';
@@ -197,6 +210,7 @@ export {
   type AppHookProvider,
   type AppHookProviders,
   useAppHook,
+  useCompiledPlugins,
   usePluginOffered,
 } from './shell/app-hooks.ts';
 /** @public This device's theme, read on any screen, daemon-less ones included (§5.2: a device setting; shell contract S9). */
@@ -322,6 +336,8 @@ export {
 
 // ─── shared browser facilities used by app halves ─────────────────────────────────────────────────────────────
 export { Badge, Button, cn, FullscreenToggle, useDocumentVisible, useFullscreen } from './ui/index.ts';
+export { readAskBeforeClosing, useAskBeforeClosing, writeAskBeforeClosing } from './ui/ask-before-closing.ts';
+export { type CloseAskRequest, CloseSurfaceAsk, useCloseSurfaceAsk } from './ui/close-surface-ask.tsx';
 export { describeSurfaceOwnership, type SurfaceOwnership, type SurfaceOwnershipLabel } from './references/ownership.ts';
 export { FY_REQUEST_ID_HEADER } from './client/request-id.ts';
 // The device's link class (clean / A / B), read from Connections' port and held 30 s; Voice reads it to size its stream (V-2).
@@ -360,7 +376,17 @@ export {
   TableViewPreferenceStore,
   type TableViewStorage,
 } from './prose/table-view-preference.ts';
-export { type ProseProps, ProseView } from './prose/prose-view.tsx';
+export { type ProseProps, type ProseTerm, ProseView } from './prose/prose-view.tsx';
+export { useProseFocusTarget, WorkProse } from './prose/work-prose.tsx';
+export { PENDING_PROSE_ATTRIBUTE } from './prose/pending-prose.ts';
+export {
+  browserHeightStorage,
+  deviceHeights,
+  type HeightStorage,
+  heightKey,
+  RENDERED_HEIGHT_KEY,
+  RenderedHeights,
+} from './prose/rendered-height.ts';
 export { CodeBlock, type CodeBlockProps } from './prose/code-block.tsx';
 export {
   escapeHtml,
@@ -538,3 +564,6 @@ export {
   memberWalk,
   RELAY_MEMBER_DEADLINE_MS,
 } from './connect/member.ts';
+
+// ─── plugin loading (docs/plugin-loading.md): the Settings › Plugins page, drawn by Plugin Host's app half ───────────────
+export { PluginsSettings } from './loading/plugins-settings.tsx';

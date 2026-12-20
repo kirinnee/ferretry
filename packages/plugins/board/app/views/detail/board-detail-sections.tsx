@@ -5,6 +5,7 @@
  */
 
 import { type TaskView, formatTaskRef } from '../../../contract/index.ts';
+import { type ProseTerm, WorkProse } from '@ferretry/app';
 import { Loading } from '@ferretry/app/ui';
 import { ExternalLink, GitBranch } from 'lucide-react';
 import { type ReactNode, useId, useState } from 'react';
@@ -16,6 +17,8 @@ import {
   isWebLink,
   linkLabel,
   prLine,
+  prSetLine,
+  prsInMergeOrder,
   testSteps,
 } from '../../lib/board-detail.ts';
 import type { RunningOnMachine } from '../../lib/board-model.ts';
@@ -54,8 +57,26 @@ export function Avatar({ name }: { readonly name: string }) {
   );
 }
 
-export function Prose({ text }: { readonly text: string }) {
-  return <div className="fy-board-detail__prose">{taskProse(text)}</div>;
+/** A task text. Given a `docKey` (the brief, the spec) its box keeps the height it had when this device last drew it. */
+export function Prose({
+  text,
+  docKey,
+  terms,
+}: {
+  readonly text: string;
+  readonly docKey?: string;
+  /** The task's glossary, for the text as it is now. */
+  readonly terms?: readonly ProseTerm[];
+}) {
+  return (
+    <div className="fy-board-detail__prose">
+      {docKey === undefined ? (
+        taskProse(text)
+      ) : (
+        <WorkProse className="fy-seg" docKey={docKey} text={text} {...(terms === undefined ? {} : { terms })} />
+      )}
+    </div>
+  );
 }
 
 /**
@@ -124,16 +145,18 @@ export function AskSection({
   names,
   now,
   onOpenSession,
+  renderProse = taskProse,
 }: {
   readonly task: TaskView;
   readonly names: FerretNames;
   readonly now: number;
   readonly onOpenSession: (sessionId: string) => void;
+  readonly renderProse?: ProseRenderer;
 }) {
   const origin = askOrigin(task, names, ageLabel(task.createdAt, now));
   return (
     <>
-      <blockquote className="fy-board-detail__ask">{taskProse(askWords(task.ask.text))}</blockquote>
+      <blockquote className="fy-board-detail__ask">{renderProse(askWords(task.ask.text))}</blockquote>
       <p className="fy-board-detail__quiet" data-kind="ask-origin">
         from {origin.who}
         {origin.via === null ? null : ` via ${origin.via}`}
@@ -164,7 +187,7 @@ export function AskSection({
                     : 'you'}
                 {clarification.by.kind === 'ferret' ? ` (${names(clarification.by.ferret)})` : ''}:{' '}
               </span>
-              <div className="fy-board-detail__clarified">{taskProse(clarification.text)}</div>
+              <div className="fy-board-detail__clarified">{renderProse(clarification.text)}</div>
             </li>
           ))}
         </ul>
@@ -289,15 +312,26 @@ const Anchor = ({ value }: { readonly value: string }) =>
 export function LinksSection({
   task,
   runningOn,
+  repoOrder = [],
 }: {
   readonly task: TaskView;
   readonly runningOn: readonly RunningOnMachine[];
+  /** The project's repo order (`owner/name`, first merges first), so a many-repo card lists its PRs the way they merge. */
+  readonly repoOrder?: readonly string[];
 }) {
-  const { prs, branch, docs } = task.links;
+  const { branch, docs } = task.links;
+  const prs = prsInMergeOrder(task.links.prs, repoOrder);
+  const setLine = prSetLine(prs);
   const empty = prs.length === 0 && branch === null && docs.length === 0 && task.shippedIn === null;
   if (empty) return <p className="fy-board-detail__quiet">No PR, branch or doc linked yet.</p>;
   return (
     <ul className="fy-board-detail__list" data-kind="links">
+      {setLine === null ? null : (
+        <li data-kind="pr-set">
+          <strong>{setLine}</strong>
+          <span className="fy-board-detail__quiet"> · merge top to bottom</span>
+        </li>
+      )}
       {prs.map(pr => {
         const line = prLine(pr);
         return (

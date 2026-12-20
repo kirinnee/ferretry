@@ -96,6 +96,8 @@ class PagingDaemon {
   /** Whether pages say where each line came from, as a daemon with search does. */
   offsets = true;
   failOlder: unknown;
+  /** The most events one answer holds whatever `limit` says: the daemon's byte budget cutting a page short. */
+  perPage: number | undefined;
 
   constructor(count: number) {
     this.count = count;
@@ -120,7 +122,7 @@ class PagingDaemon {
     }
     if (options.file !== undefined && options.file !== this.file)
       throw Object.assign(new Error('stale'), { status: 409, code: 'log_cursor_stale' });
-    const limit = options.limit ?? 200;
+    const limit = Math.min(options.limit ?? 200, this.perPage ?? Number.POSITIVE_INFINITY);
     const size = this.count * STRIDE;
     const before = Math.min(options.before ?? size, size);
     const from = options.from ?? 0;
@@ -519,5 +521,56 @@ describe('reading the transcript forward from the byte the held tail ended at', 
     control.stop();
 
     expect(drawn.at(-1)).toEqual(messages(400, 600));
+  });
+});
+
+describe('pages the daemon cut short by its byte budget', () => {
+  test('scrolling back meets every message once and in order, though no page holds a full limit', async () => {
+    const daemon = new PagingDaemon(400);
+    daemon.perPage = 60;
+    const view = chat(daemon);
+    await view.control.initial;
+    expect(view.texts()).toEqual(messages(340, 400));
+
+    let loads = 0;
+    while (view.status() === 'more' && loads < 20) {
+      await view.control.loadOlder();
+      loads += 1;
+    }
+    view.control.stop();
+
+    expect(view.status()).toBe('start');
+    expect(loads).toBe(6);
+    expect(view.texts()).toEqual(messages(0, 400));
+  });
+
+  test('a jump to a hit reads as many cut pages as it takes to reach it', async () => {
+    const daemon = new PagingDaemon(900);
+    daemon.perPage = 120;
+    const view = chat(daemon);
+    await view.control.initial;
+
+    const reached = await view.control.loadUntil(100 * STRIDE, 'f1');
+    view.control.stop();
+
+    expect(reached).toBe(true);
+    const first = Number(view.texts()[0]?.slice(1));
+    expect(view.texts()).toEqual(messages(first, 900));
+    expect(first).toBeLessThanOrEqual(100);
+  });
+
+  test('a forward read cut short fills the bytes it skipped, in several cut reads, in order and once', async () => {
+    const daemon = new PagingDaemon(300);
+    daemon.perPage = 100;
+    const view = chat(daemon);
+    await view.control.initial;
+    expect(view.texts()).toEqual(messages(200, 300));
+
+    // 250 new records: the forward read answers the newest 100; the gap before them takes two cut reads.
+    daemon.count = 550;
+    await view.control.refresh();
+    view.control.stop();
+
+    expect(view.texts()).toEqual(messages(200, 550));
   });
 });

@@ -264,11 +264,11 @@ describe('Settings forms: one save model, said out loud', () => {
         await page.locator('[data-setting-savebar]').first().getAttribute('data-state'),
         'clean after reload',
       ).toBe('clean');
-      // The machine's passkey-at-the-machine rule: the switch that would loosen security is disabled here, with the reason beside it.
-      const locked = page.locator('[data-security-switch="unlockOnOpen"] [role=switch]');
+      // The machine's passkey-at-the-machine rule: the switch that would loosen security ("Ask again for each change", on, turned off) is disabled here, with the reason beside it.
+      const locked = page.locator('[data-security-switch="stepUpOnActions"] [role=switch]');
       expect(await locked.isDisabled(), 'a locked switch cannot be pressed from here').toBe(true);
       expect(
-        await page.locator('[data-security-note="unlockOnOpen"]').innerText(),
+        await page.locator('[data-security-note="stepUpOnActions"]').innerText(),
         'the reason is on the page, beside the control',
       ).toContain('fy daemon security set');
     } finally {
@@ -360,11 +360,11 @@ describe('Settings forms: one save model, said out loud', () => {
   for (const viewport of VIEWPORTS) {
     it(`${viewport.name}: Security: a refused instant switch says so in its own row, inside the viewport`, async () => {
       const { page, close } = await open(viewport.width, viewport.height, 'access', 'security', {
-        'fyFake.security': JSON.stringify({ unlockOnOpen: false }),
+        'fyFake.security': JSON.stringify({ stepUpOnActions: false }),
         'fyFake.refuseSecurity': '1',
       });
       try {
-        await page.locator('[data-security-switch="unlockOnOpen"] [role=switch]').click();
+        await page.locator('[data-security-switch="stepUpOnActions"] [role=switch]').click();
         const status = page.locator('[data-security-failure-settings]');
         await status.waitFor({ timeout: 5_000 });
         await shot(page, `${viewport.name}-switch-refused`);
@@ -378,7 +378,7 @@ describe('Settings forms: one save model, said out loud', () => {
         expect(
           await status.evaluate(node => node.closest('[data-setting-row]')?.getAttribute('data-setting-row') ?? ''),
           'it sits in the row of the switch that failed',
-        ).toBe('Unlock with a passkey on opening');
+        ).toBe('Ask again for each change');
         expect(
           await status.evaluate(node => node.closest('[data-setting-group]')?.getAttribute('data-setting-group')),
           'inside the Prompts group, not below the Limits',
@@ -566,19 +566,13 @@ describe('Settings forms: one save model, said out loud', () => {
     });
   }
 
-  // ── item 2: a failed proxy test leaves the prior proxy (and its secrets) exactly as they were ──
+  // ── item 2: a stored proxy password is not replaced here (refused up front); a URL-only change saves ──
   const SAVED_PROXY = {
     'fyFake.browsersYaml':
       'mode: headless\nproxy:\n  url: http://old-proxy.example.test:3128\n  username: ${secret:PROXY_USER}\n  password: ${secret:PROXY_PASSWORD}\n',
     'fyFake.secrets': JSON.stringify(['PROXY_USER', 'PROXY_PASSWORD']),
   } as const;
-  const secretBodies = async (page: Page): Promise<string[]> =>
-    await page.evaluate(() =>
-      ((globalThis as { __fyBodies?: { route: string; body: unknown }[] }).__fyBodies ?? [])
-        .filter(entry => entry.route === 'POST /v1/secrets')
-        .map(entry => String((entry.body as { name?: unknown }).name)),
-    );
-  it('1280: Browser proxy: a failed Save and test saves nothing, overwrites no secret the live proxy reads, and a later one that works saves and keeps its result', async () => {
+  it('1280: Browser proxy: replacing a stored password is refused up front, and a URL-only change saves once and keeps its result', async () => {
     const { page, close } = await open(1_280, 1_000, 'browsers', 'browser', SAVED_PROXY);
     try {
       await page.locator('[data-browser-proxy-current]').waitFor();
@@ -588,48 +582,36 @@ describe('Settings forms: one save model, said out loud', () => {
       await page.locator('[data-browser-proxy-credential-value="password"]').fill('a-brand-new-password');
       const submit = page.locator('[data-browser-proxy-save-panel] [data-change-submit]');
       await submit.click();
-      await page.locator('[data-browser-proxy-test-class]').waitFor({ timeout: 5_000 });
+      // Browsers reads only PROXY_USER and PROXY_PASSWORD, and a stored one is never overwritten here, so a replacement
+      // (it would be PROXY_PASSWORD_2) is refused before anything is filed, tested or saved.
+      const problem = page.locator('[data-browser-proxy-credential-problem="password"]');
+      await problem.waitFor({ timeout: 5_000 });
       await page.waitForTimeout(300);
-      expect(await writes(page, 'POST /v1/browser/proxy/test'), 'the proxy was tried first').toBe(1);
-      expect(await writes(page, 'PUT /v1/config/file'), 'a proxy that failed its test is NOT saved').toBe(0);
-      expect(
-        await secretBodies(page),
-        'the secret the live proxy reads is not overwritten: the new one is filed under a free name',
-      ).toEqual(['PROXY_PASSWORD_2']);
+      expect(await problem.innerText(), 'the password box says how to replace it').toContain(
+        'fy secret set PROXY_PASSWORD',
+      );
+      expect(await writes(page, 'POST /v1/browser/proxy/test'), 'no proxy test was run').toBe(0);
+      expect(await writes(page, 'PUT /v1/config/file'), 'nothing was saved').toBe(0);
+      expect(await writes(page, 'POST /v1/secrets'), 'no secret was filed').toBe(0);
       expect(
         await page.locator('[data-browser-proxy-current]').innerText(),
         'the proxy in effect is still the old one',
       ).toContain('old-proxy.example.test');
-      expect(
-        await page.locator('[data-setup-note="browser-proxy-save-refusal"]').innerText(),
-        'the page says it was not saved',
-      ).toContain('Not saved');
-      // A failed try leaves nothing behind (E-265): the secret it filed is taken back, so the store holds what it held before.
-      await page.waitForFunction(
-        () => localStorage.getItem('fyFake.secrets') === '["PROXY_USER","PROXY_PASSWORD"]',
-        null,
-        {
-          timeout: 5_000,
-        },
-      );
-      expect(
-        await writes(page, 'DELETE /v1/secrets/PROXY_PASSWORD_2'),
-        'the secret the failed try filed is removed',
-      ).toBe(1);
-      await shot(page, '1280-proxy-failed');
+      await shot(page, '1280-proxy-password-refused');
 
-      // The typed password went with it, so the person types it again; the try that works files it under the free name again.
+      // Change only the address (no new credential): the saved sign-in stands, the test passes, and it is saved once.
+      await page.locator('[data-browser-proxy-credential-cancel="password"]').click();
       await page.evaluate(() => localStorage.setItem('fyFake.proxyTest', 'ok'));
-      await page.locator('[data-browser-proxy-credential-value="password"]').fill('a-brand-new-password');
       await submit.click();
       await page.waitForFunction(
         () => document.querySelector('[data-browser-proxy-current]')?.textContent?.includes('new-proxy') === true,
         null,
         { timeout: 5_000 },
       );
+      expect(await writes(page, 'POST /v1/secrets'), 'still no secret filed').toBe(0);
       expect(await writes(page, 'PUT /v1/config/file'), 'a proxy that works is saved, once').toBe(1);
       const text = await page.evaluate(() => localStorage.getItem('fyFake.browsersYaml') ?? '');
-      expect(text, 'the saved proxy reads the new secret').toContain('${secret:PROXY_PASSWORD_2}');
+      expect(text, 'the saved proxy keeps reading the stored password').toContain('${secret:PROXY_PASSWORD}');
       await page.waitForSelector('[data-browser-proxy-test-egress]', { timeout: 5_000 });
       expect(
         await page.locator('[data-browser-proxy-test-egress]').count(),

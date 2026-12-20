@@ -191,6 +191,11 @@ export interface MarkdownProps {
   /** Session filesystem context. Without it, code-shaped text stays plain. */
   readonly resolveFilePaths?: FilePathResolver;
   readonly onTaskOpen?: (id: string, opener?: HTMLElement | null) => void;
+  /**
+   * Where a proved `&task` link points as an ordinary address, so a new tab or a middle click opens the task itself. A
+   * plain click is still taken by `onTaskOpen` after the task is proved again. Absent: the reference envelope.
+   */
+  readonly taskHref?: (id: string) => string | undefined;
   readonly onCodeReferenceOpen?: (reference: CodeReference, opener?: HTMLElement | null) => void;
   readonly onAgendaOpen?: (id: AgendaId, opener?: HTMLElement | null) => void;
   /** Focuses one proved live surface — the terminal or page the token names.
@@ -409,6 +414,7 @@ export const Markdown = memo(function Markdown({
   skillReferenceResolver,
   resolveFilePaths,
   onTaskOpen,
+  taskHref,
   onCodeReferenceOpen,
   onAgendaOpen,
   onSurfaceOpen,
@@ -523,7 +529,11 @@ export const Markdown = memo(function Markdown({
   };
 
   const destination = (target: ResolvedReference): string =>
-    target.kind === 'agent' ? (agentPath(target) ?? referenceHref(target)) : referenceHref(target);
+    target.kind === 'agent'
+      ? (agentPath(target) ?? referenceHref(target))
+      : target.kind === 'task'
+        ? (taskHref?.(target.id) ?? referenceHref(target))
+        : referenceHref(target);
 
   /**
    * THE one click behaviour, shared by prose links and code decorations. A

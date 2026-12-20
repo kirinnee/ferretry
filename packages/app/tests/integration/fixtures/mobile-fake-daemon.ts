@@ -1134,7 +1134,7 @@ const MACHINE_VIEW = {
 // ─── devices (Settings › Devices: the paired-device list; `Liftoff Browser` is the one this phone is) ───────────
 const capabilityGrants = (narrow: (capability: string) => { use: boolean; configure: boolean }) =>
   Object.fromEntries(
-    ['fleet', 'terminal', 'browser', 'filesystem', 'warden', 'pairing', 'secrets', 'sharing', 'voice'].map(
+    ['fleet', 'terminal', 'browser', 'filesystem', 'warden', 'pairing', 'secrets', 'sharing', 'voice', 'device'].map(
       capability => [capability, narrow(capability)],
     ),
   );
@@ -1526,6 +1526,7 @@ const MCP_VIEW = {
         signedInAt: agoReal(12 * 24 * 60),
         expiresAt: agoReal(-18 * 24 * 60),
         renewable: true,
+        origin: { kind: 'global' },
         secrets: ['GITHUB_MCP_TOKEN'],
       },
     },
@@ -1569,9 +1570,10 @@ const MCP_AUTH_VIEW = {
       signedInAt: agoReal(12 * 24 * 60),
       expiresAt: agoReal(-18 * 24 * 60),
       renewable: true,
+      origin: { kind: 'global' },
       secrets: ['GITHUB_MCP_TOKEN'],
     },
-    { component: 'linear', state: 'needs-sign-in', renewable: false, secrets: [] },
+    { component: 'linear', state: 'needs-sign-in', renewable: false, origin: { kind: 'global' }, secrets: [] },
   ],
 };
 
@@ -1688,7 +1690,15 @@ const WARDEN_CONFIG = {
   layers: { jev: false, llm: true },
   guard: { threshold: 0.7, model: 'jev-latest', usdPerMillionInputTokens: 0.042 },
   caps: { jevUsdPerDay: 0.5, investigationUsdPerDay: 2, maxInvestigationsPerHour: 6 },
-  mayActAlone: { nudge: true, resume: true, restart: true, failover: true, stop: false, closeLeftovers: true },
+  mayActAlone: {
+    nudge: true,
+    resume: true,
+    restart: true,
+    failover: true,
+    stop: false,
+    closeLeftovers: true,
+    kill: true,
+  },
   jevActs: { nudge: 0.7, resume: 0.7, restart: 0.7, stop: 0.8 },
   events: { turnEnd: true, question: true, paneDied: true },
   investigation: { effort: 'low' },
@@ -1703,6 +1713,7 @@ const WARDEN_CONFIG = {
   maxAssignedWardens: 1,
   assignedCooldownMinutes: 30,
   blessMinutes: 15,
+  staleAfterMs: 30_000,
 };
 const WARDEN_CONFIG_VIEW = {
   config: WARDEN_CONFIG,

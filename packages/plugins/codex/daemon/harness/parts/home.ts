@@ -1,6 +1,7 @@
 import type { FencedPath, FerretId, RootHandle } from '@ferretry/kernel/contract';
 import type { HomePlan, LaunchSpec } from '@ferretry/core-ferrets/contract';
 import { materializeSkills } from '@ferretry/core-ferrets/contract';
+import { FERRETRY_MCP_SERVER } from '@ferretry/plugin-runtimes/contract';
 import { seconds } from '@ferretry/std';
 import { tomlDocument, tomlTables } from '../../lib/index.ts';
 import { settingsDocument } from '../../lib/settings.ts';
@@ -26,8 +27,11 @@ function agentsDocument(spec: LaunchSpec): string {
  * so `shell_environment_policy.set` and every other Codex setting reaches the harness), then one `[mcp_servers.<name>]`
  * table per MCP server the launch adds. A server the launch adds replaces a settings item's server of the same name.
  */
-function configDocument(spec: LaunchSpec, items: ReadonlyMap<string, SettingsItem>): string {
-  const { mcp_servers: declared, ...settings } = settingsDocument(items);
+export function configDocument(spec: LaunchSpec, items: ReadonlyMap<string, SettingsItem>): string {
+  // `projects` (a host's imported `[projects."<folder>"] trust_level = "trusted"`) is never carried into a ferret's home: a trusted
+  // folder is one whose own `.codex/config.toml` Codex would load, and the launch marks every folder untrusted (the `-c projects`
+  // in `codexProjectTrustOverride`; docs/mcp-scopes.md › The harness loads no repository MCP file).
+  const { mcp_servers: declared, projects: _hostTrust, ...settings } = settingsDocument(items);
   const servers: Record<string, Record<string, unknown>> = {};
   if (typeof declared === 'object' && declared !== null && !Array.isArray(declared)) {
     for (const [name, config] of Object.entries(declared))
@@ -35,7 +39,8 @@ function configDocument(spec: LaunchSpec, items: ReadonlyMap<string, SettingsIte
         servers[name] = config as Record<string, unknown>;
   }
   for (const part of spec.parts) {
-    if (part.kind !== 'mcp') continue;
+    // The reserved name is the launch's own server (pinned by `codexToolsServerArguments`): a profile never supplies it.
+    if (part.kind !== 'mcp' || part.name === FERRETRY_MCP_SERVER) continue;
     const config = part.config;
     servers[part.name] = typeof config === 'object' && config !== null && !Array.isArray(config) ? config : {};
   }

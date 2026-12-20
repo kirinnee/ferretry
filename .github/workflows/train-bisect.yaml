@@ -1,0 +1,93 @@
+name: Train Bisect
+
+# THE TARGETED RE-RUN of the merge train (docs/standards/ci-cd/index.md, "Targeted re-run"). When a train's full run is red,
+# the cutter does not run the full set again to find out why: it dispatches THIS workflow with the failing test FILES only,
+# on the bare base and then on prefixes of the train, and reads which of them still fail. One 4x8 runner, ~15 unit-minutes a
+# dispatch, against ~690 for the full set.
+#
+# HOW A PREFIX IS ASKED. A prefix is `base + the first k members` in train order (a cumulative prefix, never an independent
+# half). The cutter builds it as a commit, pushes it (any branch, e.g. `train/<n>-prefix-<k>`), and dispatches this workflow
+# once per prefix with `ref` = that commit's sha. One workflow, one `ref` input: the binary search is sequential (each step
+# decides the next), so there is nothing to fan out and nothing for a matrix to do. The base itself is just another `ref`.
+# Dispatch it from the base branch (`gh workflow run train-bisect.yaml --ref rebuild/5.0-after -f ref=<sha> -f tier=int
+# -f files=<newline list>`): the workflow file comes from that branch, the code under test from `ref`.
+#
+# WHAT IT IS NOT. No coverage and no ledger (a slice has no meaningful one), no quarantine rerun (a flaky file must read red
+# so the cutter, not a hidden retry, decides), and NO status: it posts neither `Full CI` nor `Train CI` nor any other
+# status or comment, so it can never satisfy a merge rule. `contents: read` and nothing else. The answer is the run's
+# conclusion and the `train-bisect-result` artifact. Read result.json: workflow success alone is not test evidence.
+#
+# THE FILE LIST is data, never a shell word: it reaches the job in an environment variable, is parsed by
+# scripts/ci/train-bisect.ts, and refused unless every line is a tracked-looking test file of the tier. An empty list is
+# refused (it would run the whole tier); a file the ref does not have is reported `absent`. No non-skipped test evidence
+# means `nothing-ran` (exit 0), never pass or reproduced failure. Missing artifacts mean infrastructure failure.
+run-name: Train bisect ${{ inputs.tier }} ${{ inputs.label }} @ ${{ inputs.ref }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: 'The commit to test: the bare base, or a prefix commit the cutter pushed (a branch, tag or sha)'
+        type: string
+        required: true
+      files:
+        description: 'The test files to run, one repository-relative path a line (packages/**/tests/<unit|integration>/**/*.test.ts[x])'
+        type: string
+        required: true
+      tier:
+        description: 'The tier the files belong to'
+        type: choice
+        options: [unit, int]
+        default: unit
+      label:
+        description: 'A short tag for the caller to find this run by (for example train-12 prefix-3); only shown in the run name'
+        type: string
+        required: false
+        default: ''
+
+# Every dispatch has a group of its own: concurrent bisect steps of different trains never cancel one another.
+concurrency:
+  group: train-bisect-${{ github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  bisect:
+    name: Targeted Re-run (${{ inputs.tier }})
+    # A handful of files on a warm cache: ~6 minutes. Two to three times that, and well under the full int job's 60.
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    runs-on:
+      [
+        nscloud-ubuntu-24.04-amd64-4x8-with-cache,
+        nscloud-cache-tag-ferretry-nix,
+        nscloud-cache-size-10gb,
+        nscloud-cache-allow-commit-from-main,
+      ]
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - uses: ./.github/actions/install-nix
+      # The same pinned Codex the integration job installs (ci.yaml, `int-shards`): the real-Codex tests skip where `codex` is
+      # not on PATH, and a skipped file proves nothing about a red one.
+      - name: Install the pinned Codex the real-Codex tests launch
+        if: ${{ inputs.tier == 'int' }}
+        run: |
+          set -euo pipefail
+          ./scripts/ci/in-devshell.sh npm install --prefix "${RUNNER_TEMP}/codex" --ignore-scripts --no-audit --no-fund --save-exact "@openai/codex@0.170.0"
+          echo "${RUNNER_TEMP}/codex/node_modules/.bin" >> "${GITHUB_PATH}"
+      - name: Run the named files
+        env:
+          FY_BISECT_FILES: ${{ inputs.files }}
+          FY_BISECT_TIER: ${{ inputs.tier }}
+        run: ./scripts/ci/in-devshell.sh ./scripts/ci/train-bisect.sh "${FY_BISECT_TIER}"
+      - name: Upload the result
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: train-bisect-result
+          path: coverage/train-bisect/
+          if-no-files-found: warn

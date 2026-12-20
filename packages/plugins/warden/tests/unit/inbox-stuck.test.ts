@@ -282,6 +282,21 @@ describe('inbox_stuck: what the Warden does', () => {
     ]);
   });
 
+  it('should notice again a ferret whose told lead is gone, and leave one whose lead still lives', () => {
+    const stuck = [{ sessionId: 'ryu', messageId: '8e8d7aaf', cause: 'hung_handover' as const }];
+    const memory = {
+      ryu: { messageId: '8e8d7aaf', cause: 'hung_handover' as const, noticedAt: iso(NOW), lead: 'boss' },
+    };
+
+    should(planInboxStuck({ stuck, memory, enabled: true, leadGone: lead => lead === 'boss' }).steps).eql([
+      { kind: 'notice', sessionId: 'ryu', messageId: '8e8d7aaf' },
+    ]);
+    should(planInboxStuck({ stuck, memory, enabled: true, leadGone: () => false }).steps).be.empty();
+    should(planInboxStuck({ stuck, memory, enabled: true }).steps).be.empty();
+    const owner = { ryu: { messageId: '8e8d7aaf', cause: 'hung_handover' as const, noticedAt: iso(NOW) } };
+    should(planInboxStuck({ stuck, memory: owner, enabled: true, leadGone: () => true }).steps).be.empty();
+  });
+
   it('should take a drained ferret off, even while the Warden is off, and do nothing else while it is off', () => {
     const memory = { ryu: { messageId: 'm', cause: 'hung_handover' as const, noticedAt: iso(NOW) } };
     const stuck = [{ sessionId: 'elta', messageId: 'm0', cause: 'draft_unattributed' as const }];

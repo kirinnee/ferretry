@@ -149,24 +149,6 @@ export async function world(options: { async: boolean } = { async: true }) {
   return { rollouts, specOf, agent, file, gauge, counted };
 }
 
-/** The main thread's longest hold while `work` runs, over 1 ms ticks. */
-export async function maxGapOf(work: () => Promise<unknown>): Promise<{ maxGap: number; ticks: number }> {
-  let last = performance.now();
-  let maxGap = 0;
-  let ticks = 0;
-  const timer = setInterval(() => {
-    const now = performance.now();
-    maxGap = Math.max(maxGap, now - last);
-    last = now;
-    ticks += 1;
-  }, 1);
-  last = performance.now();
-  await work();
-  maxGap = Math.max(maxGap, performance.now() - last);
-  clearInterval(timer);
-  return { maxGap, ticks };
-}
-
 /** Collects what `follow` yields until `count` entries are in or the time is up. */
 export function followed(rollouts: CodexRollouts, controller: AbortController) {
   const seen: TranscriptEntry[] = [];

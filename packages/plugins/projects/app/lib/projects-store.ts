@@ -10,6 +10,7 @@
  * new client and so a new store. A store never outlives the credential it read under.
  */
 import type { ProjectInfo } from '../../contract/index.ts';
+import { reasonOf } from './client.ts';
 
 type ProjectsLoadStatus = 'idle' | 'loading' | 'ready' | 'error';
 
@@ -21,6 +22,8 @@ export interface ProjectsSlice {
   readonly projects: readonly ProjectInfo[] | null;
   readonly status: ProjectsLoadStatus;
   readonly error: string | null;
+  /** When `projects` was last read successfully (ms since the epoch); `null` before any read did. A greyed machine says it. */
+  readonly readAt: number | null;
 }
 
 /** The one daemon read this store needs, injected rather than imported. */
@@ -28,12 +31,12 @@ export interface ProjectsReader {
   projects(): Promise<readonly ProjectInfo[]>;
 }
 
-const IDLE_SLICE: ProjectsSlice = Object.freeze({ projects: null, status: 'idle' as const, error: null });
+const IDLE_SLICE: ProjectsSlice = Object.freeze({ projects: null, status: 'idle' as const, error: null, readAt: null });
 
 /** A shared empty identity, so an unhydrated store does not re-render readers. */
 export const NO_PROJECTS: readonly ProjectInfo[] = Object.freeze([]);
 
-const failureMessage = (reason: unknown): string => (reason instanceof Error ? reason.message : String(reason));
+const failureMessage = reasonOf;
 
 export class ProjectsStore {
   readonly #reader: ProjectsReader;
@@ -46,9 +49,11 @@ export class ProjectsStore {
    */
   #latestRead: object | undefined;
   #slice: ProjectsSlice = IDLE_SLICE;
+  readonly #now: () => number;
 
-  constructor(reader: ProjectsReader) {
+  constructor(reader: ProjectsReader, now: () => number = Date.now) {
     this.#reader = reader;
+    this.#now = now;
   }
 
   subscribe = (listener: () => void): (() => void) => {
@@ -79,7 +84,7 @@ export class ProjectsStore {
     const request = this.#reader
       .projects()
       .then(projects => {
-        if (this.#latestRead === read) this.#patch({ projects, status: 'ready', error: null });
+        if (this.#latestRead === read) this.#patch({ projects, status: 'ready', error: null, readAt: this.#now() });
         return projects;
       })
       .catch((reason: unknown) => {

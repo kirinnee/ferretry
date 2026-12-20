@@ -1,21 +1,21 @@
 /**
  * Logins' wire schemas, copied from today's `@ferretry/protocol` (`fleet-credentials.ts`, `harness-login.ts`,
- * `models.ts`) field for field. Every object stays strict, and no field can carry an access token, a refresh token or
- * a digest of either (docs/secrets.md: no route returns a secret value; the types enforce it).
+ * `models.ts`) field for field. Every object stays strict, and no field can carry an access token, a refresh token or a digest of either (docs/secrets.md: no route returns a secret value; the types enforce it).
  *
  * CHANGES FROM TODAY, all renames or clean-slate cuts:
  * - the word is **login**, not credential: `FleetCredential*` is `Login*`, `credentialId` is `loginId`, the path
  *   parameter is `:loginId`;
  * - the harness key is the harness plugin's id (`claude` → `claude-code`), via `HarnessKeyOnWireSchema`, which refuses a key Logins has no behaviour for;
  * - `LoginListSchema.format` is `1` (every stored or served format starts at 1);
- * - small foreign pieces are inlined here instead of imported: `LoginIdSchema` (today `LoginIdSchema`),
- *   the secret-name reference is a plain non-empty string, `InstantSchema`/`NonEmptyStringSchema`/
- *   `NonNegativeIntegerSchema` come from `@ferretry/std`;
+ * - small foreign pieces are inlined here instead of imported: `LoginIdSchema`, the secret-name reference is a plain non-empty string,
+ *   `InstantSchema`/`NonEmptyStringSchema`/`NonNegativeIntegerSchema` come from `@ferretry/std`;
  * - the budget and disabled views are kept; the reading of them is the port's.
  */
 import { type Brand, InstantSchema, NonEmptyStringSchema, NonNegativeIntegerSchema } from '@ferretry/std';
 import { z } from 'zod';
 import { ModelDiscoverySchema } from './model-discovery.ts';
+import { LoginRenewalSchema } from './renewal-wire.ts';
+import { AllowAutoMoveFileSchema, AllowAutoMoveViewSchema, AutoMoveChangeSchema } from './auto-move.ts';
 import { malformedSecretReference, secretReference, secretReferencesIn } from '@ferretry/core-vault/contract';
 import { HarnessKeySchema } from '@ferretry/core-ferrets/contract';
 import { HarnessKeyOnWireSchema } from './harness-words.ts';
@@ -447,6 +447,7 @@ export const LoginViewSchema = z.strictObject({
   disabled: LoginDisabledSchema.optional(),
   /** Its spend budget, when it has one (`budget:` in its file). */
   budget: LoginBudgetSchema.optional(),
+  allowAutoMove: AllowAutoMoveViewSchema,
   /** Set by Clone on an empty slot: the machine it was copied from, by the name it gave itself. */
   clonedFrom: NonEmptyStringSchema.optional(),
   /** That machine's daemon id as the copying browser reported it, so a surface can name it by its own label. */
@@ -481,6 +482,7 @@ export const LoginViewSchema = z.strictObject({
   signInCounter: NonNegativeIntegerSchema.optional(),
   /** Set while the login is ended: which sign-in ended, why and since when. A level, re-stated on every read while it holds. */
   ended: LoginEndedSchema.optional(),
+  renewal: LoginRenewalSchema.optional(),
 });
 export type LoginView = z.infer<typeof LoginViewSchema>;
 
@@ -718,6 +720,7 @@ export const LoginChangeSchema = z.discriminatedUnion('kind', [
     until: InstantSchema.optional(),
   }),
   z.strictObject({ kind: z.literal('login.enable'), id: NonEmptyStringSchema }),
+  AutoMoveChangeSchema,
 ]);
 export type LoginChange = z.infer<typeof LoginChangeSchema>;
 
@@ -1298,6 +1301,7 @@ export const LoginFileSchema = z.strictObject({
   clonedFromKey: z.string().min(1).optional(),
   disabled: LoginDisabledFileSchema.optional(),
   budget: BudgetSchema.optional(),
+  allowAutoMove: AllowAutoMoveFileSchema,
   env: LoginEnvSchema.optional(),
   preset: z.string().min(1).max(64).optional(),
   cloudCredential: CloudCredentialReferenceSchema.optional(),
@@ -1466,6 +1470,8 @@ export const CatalogModelSchema = z.strictObject({
     .regex(/^\[[a-z0-9]{1,8}\]$/u)
     .optional(),
   context: z.number().int().positive().max(100_000_000).optional(),
+  /** The OWNER's own number for this model (a machine's `config/models/<id>.yaml`): it beats the list and a harness's report. */
+  ownContext: z.number().int().positive().max(100_000_000).optional(),
   reasoning: z.boolean().optional(),
   efforts: z.array(EffortSchema).default([]),
   defaultEffort: EffortSchema.optional(),

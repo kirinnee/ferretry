@@ -19,6 +19,7 @@ import type { LifecyclePort } from './lifecycle.ts';
 import type { Log } from './log.ts';
 import type { LoopPort } from './loop.ts';
 import type { PathsPort } from './paths.ts';
+import type { PluginsPort } from './plugins.ts';
 import type { ProcessesPort } from './processes.ts';
 import type { PublicDoorPort } from './public-door.ts';
 import type { RelayDirectoryChoice } from './relay-directory.ts';
@@ -109,6 +110,8 @@ export interface KernelPorts {
   readonly ids: IdsPort;
   readonly redaction: Redaction;
   readonly snapshot: SnapshotPort;
+  /** The plugins this build carries (id, version, on, client-half hash), read-only: what Plugin Host lists. */
+  readonly plugins: PluginsPort;
   readonly lifecycle: LifecyclePort;
   /** This plugin's OWN effective contract hash, and no other package's (§9.6). */
   readonly contract: ContractPort;

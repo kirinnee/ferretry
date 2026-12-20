@@ -35,9 +35,20 @@ export function listSessionsArguments(): readonly string[] {
   return ['list-sessions', '-F', '#{session_name}'];
 }
 
-/** The server's own pid, once per session line (`#{pid}` is the server's, whatever the session). */
+/**
+ * The server's own pid. `display-message`, not `list-sessions`: it answers for a server that holds no session yet
+ * (the empty server that is moved into its own scope before the first pane), and fails only where no server runs.
+ */
 export function serverPidArguments(): readonly string[] {
-  return ['list-sessions', '-F', '#{pid}'];
+  return ['display-message', '-p', '#{pid}'];
+}
+
+/**
+ * Starts the server with no session and keeps it alive past the client that made it (`exit-empty off`), so it can be
+ * moved into a scope of its own before the first pane exists.
+ */
+export function startEmptyServerArguments(): readonly string[] {
+  return ['start-server', ';', 'set-option', '-s', 'exit-empty', 'off'];
 }
 
 export function capturePaneArguments(session: string, history: boolean): readonly string[] {
@@ -172,6 +183,22 @@ export function sessionClientsArguments(session: string): readonly string[] {
 /** The clients attached to the session holding the pane `paneId` — tmux resolves a pane id to its session. */
 export function paneSessionClientsArguments(paneId: string): readonly string[] {
   return ['list-clients', '-t', paneIdTarget(paneId), '-F', attachedClientFormat];
+}
+
+/**
+ * How many clients of an {@link attachedClientFormat} listing are NOT control-mode (a person's `tmux attach`; the daemon's
+ * own clients are control-mode). `undefined` when any line is not one this format produces: a listing that cannot be read
+ * is never read as "nobody".
+ */
+export function parseAttachedClients(stdout: string): number | undefined {
+  let people = 0;
+  for (const line of stdout.split('\n')) {
+    if (line.trim() === '') continue;
+    const mode = line.trim().split(' ')[0];
+    if (mode === '0') people += 1;
+    else if (mode !== '1') return undefined;
+  }
+  return people;
 }
 
 /** A tmux client name this daemon will address: `client-<pid>` for a control client. */

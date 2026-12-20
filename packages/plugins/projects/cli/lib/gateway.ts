@@ -1,5 +1,6 @@
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import {
+  MoveProjectAnswerSchema,
   type MoveProjectRequest,
   MoveProjectRequestSchema,
   ProjectInfoSchema,
@@ -32,11 +33,23 @@ export class ClientProjectGateway implements ProjectGateway {
   }
 
   async move(id: string, request: MoveProjectRequest) {
-    return ProjectInfoSchema.parse(
+    return MoveProjectAnswerSchema.parse(
       await this.client.call<unknown>('POST /v1/projects/:id/move', {
         params: { id },
         body: MoveProjectRequestSchema.parse(request),
       }),
+    );
+  }
+
+  async archive(id: string) {
+    return ProjectInfoSchema.parse(
+      await this.client.call<unknown>('POST /v1/projects/:id/archive', { params: { id } }),
+    );
+  }
+
+  async unarchive(id: string) {
+    return ProjectInfoSchema.parse(
+      await this.client.call<unknown>('POST /v1/projects/:id/unarchive', { params: { id } }),
     );
   }
 

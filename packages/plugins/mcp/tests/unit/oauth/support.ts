@@ -107,7 +107,11 @@ export interface World {
   readonly service: McpOAuthService;
 }
 
-export function world(options: FakeProviderOptions = {}, reach?: McpDiscoveryRecorder): World {
+export function world(
+  options: FakeProviderOptions = {},
+  reach?: McpDiscoveryRecorder,
+  onRefreshed?: (component: string) => void,
+): World {
   const provider = new FakeProvider(ORIGIN, options);
   const http = new InProcessHttp(provider.handle);
   const state = new MemoryState();
@@ -143,6 +147,7 @@ export function world(options: FakeProviderOptions = {}, reach?: McpDiscoveryRec
     values: secrets,
     internal,
     ...(reach === undefined ? {} : { reach }),
+    ...(onRefreshed === undefined ? {} : { onRefreshed }),
   });
   return Object.assign(built, { service });
 }

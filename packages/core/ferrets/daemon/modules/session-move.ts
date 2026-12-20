@@ -269,6 +269,8 @@ function createSessionMoveSubsystem(parts: SessionMoveParts): SessionMoveSubsyst
     // relaunch with the live pane replaced; neither plans anything the other does not.
     const own = parts.restart.record(id);
     if (own === undefined) throw new SessionMoveError('not_found', `no ferret ${id}`);
+    if (request.expectedAgent !== undefined && own.runtime !== request.expectedAgent)
+      throw new SessionMoveError('refused', 'it is no longer on the validated source login, so it was not moved');
     if (own.runtime !== undefined && request.agent === own.runtime)
       return await restartInPlace(relaunching(id, documents, request, own.runtime), id, request, documents.config);
     return await moveToLogin(relaunching(id, documents, request, request.agent), parts.login, id, request, documents);

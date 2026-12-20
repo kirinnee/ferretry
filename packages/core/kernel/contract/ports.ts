@@ -17,6 +17,7 @@ export * from './ports/lifecycle.ts';
 export * from './ports/log.ts';
 export * from './ports/loop.ts';
 export * from './ports/paths.ts';
+export * from './ports/plugins.ts';
 export * from './ports/processes.ts';
 export * from './ports/public-door.ts';
 export * from './ports/relay-directory.ts';

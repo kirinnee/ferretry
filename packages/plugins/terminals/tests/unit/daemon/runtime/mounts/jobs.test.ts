@@ -110,6 +110,28 @@ describe('the job mount', () => {
     should(JobViewSchema.parse(jsonBody(stopped)).exitCode).equal(3);
   });
 
+  it('should record who stopped a running job from the caller’s credential, never from the request', async () => {
+    const { half, files } = await mount();
+    const one = JobViewSchema.parse(jsonBody(await start(half, { command: 'a', cwd: tmpdir(), name: 'one' })));
+    const two = JobViewSchema.parse(jsonBody(await start(half, { command: 'b', cwd: tmpdir(), name: 'two' })));
+
+    // The wrapper in the pane is played by the test: it records the exit once the stop file appears.
+    const stopAs = async (id: string, as: Parameters<typeof half.call>[3]) => {
+      const answer = half.call('POST', `${JOBS}/${id}/stop`, undefined, as);
+      for (let turn = 0; turn < 50 && !files.stops.has(`${FERRET}/${id}`); turn += 1)
+        await new Promise(resolve => setTimeout(resolve, 5));
+      files.exits.set(`${FERRET}/${id}`, { code: 143, signal: 'TERM', endedAt: '2026-11-16T00:00:01.000Z' as never });
+      await half.host.clock.advance(1_000); // the service polls for the exit on the driven clock
+      return await answer;
+    };
+    const byOwner = await stopAs(one.id, 'owner');
+    const byFerret = await stopAs(two.id, 'ferret');
+
+    should(JobViewSchema.parse(jsonBody(byOwner)).stoppedBy).deepEqual({ by: 'owner' });
+    should(JobViewSchema.parse(jsonBody(byFerret)).stoppedBy).deepEqual({ by: 'ferret', sessionId: FERRET });
+    should(files.stops.size).equal(2);
+  });
+
   it('should register, list, detach and unregister an attachment', async () => {
     // A real process whose command line is `fy job attach …` and that runs the trusted executable (the keeper registers nothing
     // else): a bun script stands in for `fy`, trusted as the runtime plus that script, the source-checkout shape.

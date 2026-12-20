@@ -11,7 +11,7 @@ import {
 } from '@ferretry/kernel/contract';
 import { type DialogRule, DialogProposalSchema, WARDEN_DIALOG_RULES } from '../../contract/dialog-rules.ts';
 import { agendaDialogNotices } from '../../daemon/dialogs.ts';
-import { dialogRulesInEffect, ferretClearPane } from '../../daemon/dialog-clear.ts';
+import { dialogRuleSource, ferretClearPane } from '../../daemon/dialog-clear.ts';
 import { dialogLearnService, dialogRulesView } from '../../daemon/dialog-learn.ts';
 import { wardenRoutes } from '../../daemon/routes.ts';
 import type { WardenDialogs, WardenSubsystem } from '../../daemon/subsystem.ts';
@@ -33,19 +33,38 @@ const BUILT_IN = { rules: () => [...CLAUDE_DIALOG_RULES, ...CODEX_DIALOG_RULES] 
 describe('the rules in effect', () => {
   it('should be the built-in tables, then the ones the owner taught, and only the built-ins while none is taught', async () => {
     // Act
-    const taught = await dialogRulesInEffect(
+    const taught = await dialogRuleSource(
       { file: () => ({ rules: [TAUGHT] }) } as unknown as Pick<ConfigPort, 'file'>,
       BUILT_IN,
-    )();
-    const bare = await dialogRulesInEffect(
+    ).rules();
+    const bare = await dialogRuleSource(
       { file: () => undefined } as unknown as Pick<ConfigPort, 'file'>,
       BUILT_IN,
-    )();
+    ).rules();
 
     // Assert
     should(bare).eql([...CLAUDE_DIALOG_RULES, ...CODEX_DIALOG_RULES]);
     should(taught.at(-1)).eql(TAUGHT);
     should(taught).have.length(bare.length + 1);
+  });
+
+  it('should know a rule as built-in by the rule itself, never by its id: a taught copy of a built-in id is not one', async () => {
+    // Arrange
+    const copy = { ...(CLAUDE_DIALOG_RULES[0] as DialogRule) };
+    const source = dialogRuleSource(
+      { file: () => ({ rules: [copy, TAUGHT] }) } as unknown as Pick<ConfigPort, 'file'>,
+      BUILT_IN,
+    );
+
+    // Act
+    const none = [CLAUDE_DIALOG_RULES[0] as DialogRule].map(source.isBuiltIn);
+    const rules = await source.rules();
+
+    // Assert: nothing is built-in before the first read; after it, the provided ones are and the taught ones never are.
+    should(none).eql([false]);
+    should(rules.filter(rule => source.isBuiltIn(rule))).eql([...CLAUDE_DIALOG_RULES, ...CODEX_DIALOG_RULES]);
+    should(source.isBuiltIn(copy)).equal(false);
+    should(source.isBuiltIn(TAUGHT)).equal(false);
   });
 });
 

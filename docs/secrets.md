@@ -127,6 +127,8 @@ the value's whole length, and the first 12 characters of most real keys are publ
 for by its hits), then the scan resumes at the same position. The verdict and the names-in-bytes check are therefore
 asynchronous and are awaited inside the read. **Large text is masked in slices**, below. Nothing a log, route or event carries holds a digest or the key.
 
+**A masked search index is made under every durable saved value, and named by their sealed entries.** The work search's full-text indexes ([work-search.md](work-search.md#indexed-search-50-work-wiring-e22)) hold text masked with the vault's secrets AND the logins' passwords and 2FA seeds Accounts holds (typed values and unsaved memory-only stages are left to the answer), so a prefix search cannot read one back a character at a time. They are named by one SHA-256 over the sorted sealed entries of both stores (the vault's names, nonces and ciphertext; Accounts' ids and ciphertext), computed once when each document is loaded or written; `vault.json` carries no counter or token of its own for it, so a binary rollback that changes either file is seen on the next start. A declared Accounts source that cannot be opened or cannot name its identity makes the index job write nothing and a search refuse.
+
 ### Masking large text
 
 Masking never holds the daemon's main thread for long, whatever the size of the text. Two paths:
@@ -134,7 +136,8 @@ Masking never holds the daemon's main thread for long, whatever the size of the 
 - **Sliced, for any size.** A scope has `textAsync`, `cellsAsync` and `linesAsync`; a batch scrub, `redact` and `redactData`
   have `textAsync` and `dataAsync`. The matcher scans by work (bytes scanned plus bytes hashed, weighted x4, each HMAC
   also charged a fixed 512) and hands the event loop a turn when a slice of work has passed; a walk over a large value
-  does the same every 8 ms. A caller whose text can pass 64 KiB (a transcript, a page, a tool output, a terminal
+  does the same every 8 ms, counting every node (a string, a key, a number, a list item) as work, so a list of a million numbers
+  or an object of a hundred thousand keys is not one long run. A caller whose text can pass 64 KiB (a transcript, a page, a tool output, a terminal
   capture, a file) uses one of these and awaits it inside the read. The masks are the same as the synchronous ones.
 - **Synchronous, at most 64 KiB.** `text`, `cells` and `lines` cannot hand the loop back, so each takes at most 64 KiB
   (65,536 characters, joined) and **throws above it**: `N characters are too large for the synchronous text; use
@@ -170,10 +173,13 @@ deliberately inflated encoding of the user's own token (a numeric entity or `\u{
 longer than that overlap and straddles a window edge is not found.
 
 Other declared gaps: a single token longer than 128 KiB with no separator in a file is one unnamed-secret scan (about 30 ms per
-MiB, M, std rule unchanged); a vault build yields between secrets only once it has held the thread for 16 ms; and a
+MiB, M, std rule unchanged); a vault build yields between steps (a secret, or one other spelling of a multi-line secret) only once it has held the thread
+for 16 ms, so one step of a multi-megabyte secret (one HMAC, one split and join of its text) is still not sliced; and a
 provider whose scope has no `textAsync` answers `text` unbounded (the Vault always has it).
 
 ### Browser captures
+
+A one-time code the owner types into an input request (`code`) is masked here and in terminal reads exactly like a `secret`: typed for the ferret, never shown to it ([input requests](input-requests.md#one-time-codes-code)).
 
 The browser worker keeps a private exact-value mask for values delivered through an input request or a vault fill,
 and for values of at least six characters observed in password inputs or fields with `current-password`, `new-password` or `one-time-code`
@@ -205,7 +211,7 @@ including related pages, frames and popups. Clearing a field, opening another pa
 not make an opaque file safe. Restart that identity's browser to reset the in-memory taint; other identities are
 unaffected. Downloads generated in a protected context are cancelled and permanently unclaimable, and staging paths
 never contain page-provided names. An isolated new context has its own guard.
-The terminal quarantine remains 120 seconds. Normal answered input requests still add **zero seconds** of read delay.
+There is no terminal quarantine (removed 2026-12-17 on top of !A607): an answered input request adds **zero seconds** of read delay, for a terminal and for a page.
 Five seconds is the submitted-fill cleanup deadline, never permission to export unsafe bytes. A submitted plan/rule
 password fill clears two seconds before it, after about three seconds (previously about eight or 118). An unsubmitted
 fill (`submit=agent`) keeps the 120-second deadline and clears after about 118 seconds, so the agent can still submit.
@@ -358,6 +364,52 @@ token, by the rule above. Shape is a floor, not a guarantee: the store is the on
 
 Say the narrow version wherever this is described. Someone who believes the wide one will hand an
 untrusted agent a production credential.
+
+### The daemon never writes a core dump
+
+What the daemon holds in memory — proxy credentials, the CapSolver key, every `${secret:NAME}` it resolves for a child —
+would be copied into a core file if the process crashed on a host with core dumps enabled, and a core file is an ordinary
+file that a backup, a bug report or another account on a shared machine can carry away. So the daemon closes core dumps
+itself, first thing at every start (`closeCoreDumpsAtStart`, `packages/core/kernel/host/adapters/core-dumps.ts`, the second
+statement of `main()` in `fyd`), on every launch path: the systemd user unit, the launchd job and a foreground `fyd`.
+
+| What                                            | Daemon | Plugin child | Where                                                   |
+| ----------------------------------------------- | ------ | ------------ | ------------------------------------------------------- |
+| `RLIMIT_CORE` soft and hard set to 0            | yes    | yes          | Linux and macOS, `setrlimit`, before any secret is read |
+| `LimitCORE=0` in the generated unit             | yes    | inherited    | `packages/cli/src/lib/daemon/unit-file.ts`              |
+| `Soft/HardResourceLimits` `Core` 0 in the plist | yes    | inherited    | the same file                                           |
+
+The hard limit goes to 0 too, so nothing the daemon starts can raise it again, and every child inherits it: a ferret in a
+tmux pane, a `systemd-run --scope` wrapper, the browser worker, Chrome and every plugin child.
+
+**There is no `prctl(PR_SET_DUMPABLE, 0)`, on purpose.** A non-dumpable process makes `/proc/<pid>/fd` root-owned, and the
+kernel hands a pinned folder to a child as its working directory spelled `/proc/<daemon-pid>/fd/<n>`. A non-dumpable daemon
+could therefore start no child in a pinned folder (every ferret worktree, project clone, file view and relocate step would
+fail with EACCES), and could no longer read another `fyd`'s descriptors, which the terminals' secret-input check does. An
+integration test runs a pinned spawn in a process that has closed core dumps, and the same spawn after a
+`PR_SET_DUMPABLE` of 0 as the control that fails.
+
+The state is **read back from the kernel**, never remembered. The doctor has a `core dumps` row (`ok`, or a warning that
+says a crash could write the secrets to a core file); it runs inside the daemon, so it names the running daemon's own limit.
+`fyd --check` prints a `core dumps` line too (a `!` failure, exit 1, if it is not closed), but it reads the check process,
+which has just closed its own dumps: it says what **this binary** does at start, not that a daemon already running is closed.
+A host where it cannot be closed still starts the daemon and says so on stderr: a refused boot would leave nobody with a
+daemon at all.
+
+**What this does not protect against:**
+
+- **A ferret's own process.** A ferret is a child with limit 0 (so it writes no core file) but is dumpable, and the secret a
+  `use` puts in its environment is readable by the same user through `/proc/<pid>/environ` and `ptrace` as it is today.
+- **A core dump to a pipe handler.** Whether a `core_pattern` starting with `|` honours a limit of 0 depends on the kernel
+  and the handler, and so for the daemon and its children alike: declared here, not measured by a test.
+- **A tmux server older than this change.** The server outlives daemon restarts in its own scope, so one started by a daemon
+  from before this change keeps its old limit until it restarts, and ferrets it starts are not covered until then.
+- **Chrome's crash reporter.** Crashpad minidumps do not depend on `RLIMIT_CORE`, and Chrome is not started with
+  `--disable-crash-reporter`; proxy credentials live in that process.
+- **macOS crash reports.** ReportCrash `.ips` reports (stack and registers, not full memory) are written whatever the limit.
+- **Anyone who can read the daemon's memory without a crash**: `root`, or a same-user process on a host where `ptrace` is
+  allowed (the daemon stays dumpable and ptrace-able by the same user).
+- **Swap, hibernation images and memory snapshots of a virtual machine.** Those are the host's, not the process's.
 
 ### What the state-home fence refuses
 
@@ -978,18 +1030,18 @@ All under the `secrets` capability (`use` to read, `configure` to change); every
 `secrets.changed` record, by handle or sign-in id only. **Every write is the owner's**: a ferret is refused before
 its body is read, exactly as for the vault (honest-client until a ferret has its own credential).
 
-| Route                                                     | Does                                                                   |
-| --------------------------------------------------------- | ---------------------------------------------------------------------- |
-| `GET /v1/accounts`                                        | owner only: accounts and sign-ins; recipes masked; damaged says so     |
-| `GET /v1/accounts/hint?site=`                             | one hint per sign-in for the site, and the providers it leads to       |
-| `GET /v1/accounts/look-alike`                             | owner only: groups of accounts with the same username AND password     |
-| `PUT /v1/accounts/:id`                                    | create or change an account: label, username, password                 |
-| `POST /v1/accounts/:id/rename`, `DELETE /v1/accounts/:id` | rename (`[[ID]]` in recipes follows); delete (its sign-ins go with it) |
-| `POST /v1/accounts/:id/sign-ins`                          | add a sign-in `{ place, method?, recipe?, autoApplyRecipe? }`          |
-| `PUT` / `DELETE /v1/accounts/sign-ins/:si`                | change or remove one sign-in                                           |
-| `POST /v1/accounts/sign-ins/:si/recipe/proposals/:pid`    | the owner approves or declines a ferret's recipe; `{decision, pin?}`   |
-| `POST /v1/accounts/:id/merge {from}`, `…/apart {from}`    | "these look like one account": merge, or keep apart                    |
-| `PUT /v1/accounts/defaults`                               | owner only: the default account for a place (below)                    |
+| Route                                                     | Does                                                                        |
+| --------------------------------------------------------- | --------------------------------------------------------------------------- |
+| `GET /v1/accounts`                                        | owner only: accounts and sign-ins; recipes masked; damaged says so          |
+| `GET /v1/accounts/hint?site=`                             | one hint per sign-in for the site, and the providers it leads to            |
+| `GET /v1/accounts/look-alike`                             | owner only: groups of accounts with the same username AND password          |
+| `PUT /v1/accounts/:id`                                    | create or change an account: label, username, password                      |
+| `POST /v1/accounts/:id/rename`, `DELETE /v1/accounts/:id` | rename (`[[ID]]` in recipes follows); delete (its sign-ins go with it)      |
+| `POST /v1/accounts/:id/sign-ins`                          | add a sign-in `{ place, method?, recipe?, autoApplyRecipe?, recipeHosts? }` |
+| `PUT` / `DELETE /v1/accounts/sign-ins/:si`                | change or remove one sign-in                                                |
+| `POST /v1/accounts/sign-ins/:si/recipe/proposals/:pid`    | the owner approves or declines a ferret's recipe; `{decision, pin?}`        |
+| `POST /v1/accounts/:id/merge {from}`, `…/apart {from}`    | "these look like one account": merge, or keep apart                         |
+| `PUT /v1/accounts/defaults`                               | owner only: the default account for a place (below)                         |
 
 2FA keys have routes of their own: see [2FA keys](#2fa-keys).
 
@@ -1134,6 +1186,16 @@ Each is a kept `secrets.changed` record by account and key id (`factor-added`, `
 
 ## Standing sign-in rules
 
+> **Since W1-12 a page rule is made only by the account switch** ([input requests › The account switch](input-requests.md#the-account-switch)):
+> "Use automatically" is one rule per account, built by the daemon, approved with one passkey, with no fixed end and a pause after 60 days
+> unused. Everything below about pins, suspension, history, the script taint and the rate still holds, unchanged.
+> **Since W1-12b nobody can make, list, narrow or revoke any OTHER page rule**: no route takes a page draft (`POST /v1/sign-in-rules/stages`
+> answers `409 use_the_switch` for a website sign-in), `narrow` and `rm` find a page rule "not there", the sheet, the rule tab, the post-tap
+> offer, the ferrets' rule suggestions and `account_propose`'s `preapprove` are gone, and a hand-made page rule a file still holds is
+> **retired at boot** (never loaded, removed from the file, audited `sign-in-rule-revoked` with `handMade`, and named once in the daemon log: "a standing rule for
+> <account> was removed; turn on Use automatically to keep signing in"). **Terminal rules (sudo, su, doas, 7 days at most) are not the
+> switch's and are exactly as they were.** The 30/90-day page numbers below describe the engine's old cap, not anything a person can choose.
+
 A standing rule is **one owner-signed permission for Ferretry to fill one sign-in, for any ferret** (unless the
 owner narrowed its scope to one board project or one session): **a page sign-in for up to 90 days, or sudo, su or doas
 in a terminal for up to 7** ([below](#terminal-rules-sudo-su-or-doas)). Rules are owner state on disk,
@@ -1144,10 +1206,10 @@ in a terminal for up to 7** ([below](#terminal-rules-sudo-su-or-doas)). Rules ar
 
 **The app draws rules, and the daemon reports `sign-in-rules.1`.** The service, the file, the routes, suspension,
 history and the fills through the shared matcher ([input requests › Standing rule fills](input-requests.md#standing-rule-fills-a-sign-in-the-owner-approved-for-any-ferret))
-are matched by the screens in the app: the sheet (Accounts › a sign-in › Standing rule, and "Don’t ask again for this
-sign-in…" on an input the owner just filled by hand), the rule item (narrow, revoke, resume, approve again), a
-ferret's suggestion, and Settings › Secure copy › Standing sign-in rules, where a rule staged on the machine with
-`fy rules add` waits for this device's passkey. Every warning (root, one factor, the automatic recipe) is drawn from the
+are matched by the screens in the app, **for sudo, su and doas only**: the sheet (Accounts › a sudo sign-in › Standing rule, and "Don’t ask again…"
+on an input the owner just filled by hand with sudo), the rule item (narrow, revoke, resume, approve again), and Settings › Secure copy › Standing
+sign-in rules, where a rule staged on the machine with `fy rules add` waits for this device's passkey. A website account's rule is its switch and
+is never drawn there. Every warning (root, one factor, the automatic recipe) is drawn from the
 rule's structured flags, never from its words. Each is one protocol constant, said the same in the app and `fy rules`:
 
 - One factor (`SIGN_IN_RULE_TOTP_WARNING`, the same `AUTOMATED_CODE_WARNING` a plan line's code tick says): "Ferretry
@@ -1214,16 +1276,17 @@ Creating, resuming, renewing or widening a rule is a **stage** and a **commit**.
 
 ### What can have a rule
 
-A rule can only be made for a **password sign-in the owner signed in to by hand from a paired device, at least twice
-in a row**: on a page, with the page moving on; in a terminal, into sudo, su or doas the kernel proved. Otherwise the
-stage answers `409` with the reason:
+A **page** rule can be made for any password sign-in on the web (W1-12c: it needs no hand sign-ins; the first automatic fill of
+each form asks once, on a picture: [input-requests.md](input-requests.md#the-account-switch)). A
+**terminal** rule needs a **password sign-in the owner signed in to by hand from a paired device, at least twice in a row**,
+into sudo, su or doas the kernel proved. Otherwise the stage answers `409` with the reason:
 
 | Reason             | When                                                                                           |
 | ------------------ | ---------------------------------------------------------------------------------------------- |
 | `tool_not_covered` | A terminal sign-in for any program but sudo, su or doas (ssh, npm, …): no rule ever covers it. |
 | `via_provider`     | The sign-in goes through another account ("via Google").                                       |
 | `not_password`     | The sign-in does not use a password.                                                           |
-| `no_history`       | "Sign in yourself twice from the app first".                                                   |
+| `no_history`       | A terminal sign-in only: "Sign in yourself twice from the app first".                          |
 | `passkey_required` | No passkey has been added on a paired device yet.                                              |
 | `no_code_key`      | The code was ticked, but no 2FA key on the account has a seed Ferretry holds.                  |
 | `terminal_off`     | sudo, su or doas, on a machine that does not offer terminal rules.                             |
@@ -1399,25 +1462,23 @@ Two more limits are declared:
 
 Every route is `caller: 'person'` ([grants.md](grants.md)).
 
-| Route                                                 | Does                                                              | Grant                               |
-| ----------------------------------------------------- | ----------------------------------------------------------------- | ----------------------------------- |
-| `GET /v1/sign-in-rules[?signIn=]`                     | every rule (or one sign-in's), machine stages waiting, the health | `secrets.use`                       |
-| `GET /v1/sign-in-rules/eligibility?signIn=`           | whether a rule can be made, and why not                           | `secrets.use`                       |
-| `POST /v1/sign-in-rules/stages`                       | stage a rule                                                      | `secrets.configure` + `browser.use` |
-| `GET` / `DELETE /v1/sign-in-rules/stages/:stage`      | where a stage stands; drop it                                     | `secrets.use`                       |
-| `POST /v1/sign-in-rules/stages/:stage/confirm-in-app` | show a machine stage in the app                                   | `secrets.configure` + `browser.use` |
-| `POST /v1/sign-in-rules/stages/:stage/bind`           | a paired device with a passkey takes a machine stage              | `secrets.configure` + `browser.use` |
-| `POST /v1/sign-in-rules/stages/:stage/commit`         | commit, **with the kept `approve-sign-in-rule` proof**            | `secrets.configure` + `browser.use` |
-| `POST /v1/sign-in-rules/:id/narrow`                   | drop the code, end earlier, lower the cap                         | `secrets.use`                       |
-| `DELETE /v1/sign-in-rules/:id`                        | revoke one rule                                                   | `secrets.use`                       |
-| `POST /v1/accounts/:id/sign-in-rules/revoke`          | revoke every rule of an account                                   | `secrets.use`                       |
-| `GET /v1/sign-in-rules/suggestions`                   | the rules ferrets suggested, still waiting (memory only)          | `secrets.use`                       |
-| `DELETE /v1/sign-in-rules/suggestions/:sid`           | turn a suggestion down, on the owner's side only: its item stays  | `secrets.use`                       |
+| Route                                                 | Does                                                                    | Grant                               |
+| ----------------------------------------------------- | ----------------------------------------------------------------------- | ----------------------------------- |
+| `GET /v1/sign-in-rules[?signIn=]`                     | every rule (or one sign-in's), machine stages waiting, the health       | `secrets.use`                       |
+| `GET /v1/sign-in-rules/eligibility?signIn=`           | whether a rule can be made, and why not (a website: `use-switch`)       | `secrets.use`                       |
+| `POST /v1/accounts/:id/switch/stage`                  | stage the account switch's rule (built by the daemon)                   | `secrets.configure` + `browser.use` |
+| `POST /v1/sign-in-rules/stages`                       | stage a sudo, su or doas rule (a website sign-in: `409 use_the_switch`) | `secrets.configure` + `browser.use` |
+| `GET` / `DELETE /v1/sign-in-rules/stages/:stage`      | where a stage stands; drop it                                           | `secrets.use`                       |
+| `POST /v1/sign-in-rules/stages/:stage/confirm-in-app` | show a machine stage in the app                                         | `secrets.configure` + `browser.use` |
+| `POST /v1/sign-in-rules/stages/:stage/bind`           | a paired device with a passkey takes a machine stage                    | `secrets.configure` + `browser.use` |
+| `POST /v1/sign-in-rules/stages/:stage/commit`         | commit, **with the kept `approve-sign-in-rule` proof**                  | `secrets.configure` + `browser.use` |
+| `POST /v1/sign-in-rules/:id/narrow`                   | drop the code, end earlier, lower the cap (a page rule: `404`)          | `secrets.use`                       |
+| `DELETE /v1/sign-in-rules/:id`                        | revoke one rule (a page rule: `404`; the switch ends it)                | `secrets.use`                       |
+| `POST /v1/accounts/:id/sign-in-rules/revoke`          | revoke every sudo, su or doas rule of an account                        | `secrets.use`                       |
 
 Each change is a kept `security.changed` record ([audit.md](audit.md)). None holds a username or a value.
 
-A ferret's suggestion of a rule (`account_propose` with `preapprove`) raises an item and a line in memory and nothing
-else: [agent tools › Suggesting a standing rule](agent-tools.md#suggesting-a-standing-rule).
+A ferret can no longer suggest a rule: the suggestion routes, the memory line and `account_propose`'s `preapprove` were removed in W1-12b.
 
 ### The owner's command: `fy rules`
 
@@ -1482,6 +1543,81 @@ still there.
   token, which is every agent it runs. Scoping _which_ session may use _which_ secret is a design in
   its own right: it needs a durable grant per session, a way to issue one at start, and a surface to
   review them. Named here so its absence is a decision rather than an oversight.
+
+## Per-secret limits
+
+Each secret may name the **hosts** it may be sent to and the **programs** that may receive it
+(design: [Scopes › Per-secret limits](https://ferretry-secrets.pages.dev/scopes/)). **Empty means any**, as every
+secret was before this existed: a secret with no limits behaves exactly as it did.
+
+```yaml
+# config/vault-limits/GROQ_API_KEY.yaml
+hosts: [api.groq.com]
+programs: [curl]
+```
+
+- **Hosts — through the machine.** Three paths place a key on a web call, and each refuses a host NOT on the secret's own
+  list, on top of the hosts the caller names: the guarded outbound path (`authorizeFetch`), a plugin's minted exchange,
+  and the kernel's own `kernel.secrets.send` (Search, Warden, Create; the kernel asks the Vault's `mayGoTo` after the
+  manifest's host check and before the value is read, and answers `refused: 'destination'`). `kernel.secrets.resolve`
+  names no destination and hands the value to plugin code, so a secret WITH a host list is not resolved at all
+  (`refused: 'unknown'`): it can still be _sent_, to its listed hosts. A limit that cannot be read refuses on all of them. Plain `http:` and the other
+  destination rules are unchanged. Hosts are lowercase, with the port when written (`localhost:8080`).
+- **Programs — in one program.** `fy secret use --with NAME -- curl …` (and `POST /v1/secrets/use`) asks every secret the
+  run names, whether listed or referenced as `${secret:NAME}` in its environment. When one names programs, the command
+  is **proven first**, never decided from the argv string: a bare name is looked up on the _daemon's own_ `PATH` (never
+  the caller's), the file is bound with the kernel's program proof (`kernel.paths.bindProgram`: root-owned, not
+  writable by this account, canonical name kept; nothing is run to prove it), and it is rechecked immediately before
+  it runs. The canonical path is what is compared (`curl` matches a proven file named `curl`; `/usr/bin/curl` matches
+  that path exactly) and it is that path, not the argv word, which is run. A program that cannot be proven — a
+  user-writable file, one in a worktree or `/tmp`, one not found — is refused.
+- **Where it lives.** `config/vault-limits/<NAME>.yaml`, a config collection beside the store and **never inside the
+  sealed vault**: the sealed file's format is unchanged and the limits file holds host and program names only (a raw
+  secret in it is refused like in any config file). A broken edit keeps the last good version.
+- **Widening is held for the owner, narrowing is free** ([config files, rule 2](config-files.md)). Adding a host or a
+  program, clearing a non-empty list to "any", or deleting the file is a widening: it is written but **held**, the tighter
+  limits stay in effect, and the owner confirms it with `fy config confirm vault-limits/<NAME>.yaml`, in Settings ›
+  Secrets, or by answering Allow on the agenda item. Narrowing, and a first limit on a secret that had none, take effect at
+  once. A ferret cannot widen its own secret's limits.
+- **Fail closed.** If a limited secret's file does not check and no earlier version stands, that secret is refused and the
+  refusal says why. A program limit with no way to prove the program refuses.
+- **Every refusal names the secret, the host or program and the rule — never the value.** Each is also written to the
+  security log by name (`secrets.used`, refused: the secret, `host` / `program` / `unreadable`, and the target).
+- **Suggested, never applied.** Where the key's name says where it is used (`GROQ_…`, `OPENAI_…`, `ANTHROPIC_…`,
+  `GITHUB_…`, `CLOUDFLARE_…`), Settings › Secrets and `fy secret limits NAME` offer that host; nothing is applied until the
+  owner saves it.
+- **Set it.** `fy secret limits NAME` shows the limits; `fy secret limits NAME --host api.groq.com --program curl` sets
+  both lists (each flag replaces its list; repeat it for several); `--any-host` / `--any-program` clear a list (a
+  widening, held). In the app: Settings › Secrets › **Limits** on a secret.
+
+**What this does not do — said plainly.**
+
+- A program on the list that can reach any host can still send the value anywhere. A program limit decides who is
+  _given_ the value, not where it then goes; pair it with a host limit and a program that is itself limited.
+- A host limit covers the machine's own web calls (the three paths above), not a child program's own network use.
+- **A program limit allowlists the run's environment; it does not stop what config files can do.** Proving WHICH file
+  runs says nothing once the caller can make that file run other code (`LD_PRELOAD`, a shell's `BASH_ENV`, `NODE_OPTIONS`,
+  `PYTHONPATH`, `PERL5OPT`, `RUBYOPT`, a different `PATH` for a `#!/usr/bin/env` script: many "programs" in `/nix/store` are
+  wrapper scripts), and that list never ends. So a run of a proven program may set only: a secret it LISTED (never an
+  injection variable, even one named like a listed secret), a variable whose value is only REQUIRED `${secret:…}`
+  references (never `PATH`, `HOME`, `ENV`, `BASH_ENV`, `BASH_FUNC_*`, loader, `NODE_OPTIONS`, `NODE_PATH`, `PYTHON*`, `PERL*`
+  or `RUBY*`), and `LANG`, `LC_*`, `TZ`, `TERM`, `NO_COLOR` (letters, digits and `_ . @ : + -` only, so no path) and
+  `COLUMNS`, `LINES` (digits only). An optional `${secret?:…}` refuses the run, since a use never expands it. A recipe that
+  composes a value (`Bearer ${secret:X}`) refuses program-limited runs by design. Any other key,
+  from the caller or from an operator recipe, refuses the run with `secret_limited`, naming the variable (never a value) and
+  recording one security-log entry per limited secret. `PATH` is never the caller's: the child inherits the daemon's own,
+  the one the program was proven against. **GAP:** config files and `HOME` still reach the program (a `.curlrc`, a
+  `.npmrc`, a file in the working directory): proving WHICH file runs does not prove WHAT it reads. A listed program's
+  ARGUMENTS can also make it run other code (`git -c core.sshCommand=…`, `curl -K file`): the same class as "a listed
+  program can send it anywhere".
+- A limits file that cannot be read refuses its secret (fail closed), so a ferret that writes a broken file for a
+  secret can stop that secret from being used until the file is fixed. It cannot widen one.
+- **GAP:** a ferret's launch environment and an MCP server's variables (`childEnvironment`) are not program-checked: the
+  program there is the harness the machine launches under the owner's own configuration, not a command an agent named.
+  A secret limited to programs is still handed to such a launch if the owner's configuration names it.
+- **GAP:** a secret's limits file stays when the secret is deleted (a later secret with the same name is then limited
+  the same way: fail-safe, and visible as a file).
+- Out of scope here: a secure copy's key starting with its source host as its only host, and scopes.
 
 ## Copying secrets to another machine
 
@@ -1735,6 +1871,34 @@ key**, which writes that one reference (`POST /v1/warden/jev-key`, no body, no v
 when the caller is the owner, otherwise held for the owner and shown as "Waiting for your approval". The settings read
 says only `jevKey: named | not_named`.
 
+**The decision API is the same key, named once.** Work's watches ask the Warden's decision port ([config-files.md](config-files.md#the-decision-api))
+a yes/no question when their fixed rules leave a doubt. It spends the same `JEV_API_KEY` on the same host, and the key is
+named in one place only, `jev.key`. The port has its own switch:
+
+```yaml
+jev:
+  key: ${secret:JEV_API_KEY} # names the key (and lets the triage guard spend it)
+decisionApi:
+  enabled: true # lets the decision port spend it
+```
+
+The port needs both lines; without either it answers "no answer" and nothing leaves the machine. `decisionApi` has no key
+line, so switching the port on never names the key for the triage guard, and naming the key never switches the port on.
+Turning it on, aiming it at another address,
+asking another model, answering at a lower confidence and allowing more asks an hour are each held for the owner. The
+reading is masked by the Vault before it is sent, and the caller never sees the key.
+
+### A family of names: `permissions.secretPrefixes`
+
+A plugin whose secrets are many and named by the owner (Proxies: one pair per proxy) declares a prefix, `secretPrefixes:
+['PROXY_']`, instead of a list. `kernel.secrets.resolve` and `send` then accept an upper-case name LONGER than the
+prefix, and nothing more: the plugin's own configuration in effect must still name it as `${secret:NAME}`, the owner must
+have confirmed that reference, and the Vault must know it, in that order. `GITHUB_TOKEN`, the bare prefix and a plugin
+without the declaration are refused as before. A malformed prefix widens nothing. The Vault's reach for a plugin
+(`allowedSecretNames`) is unchanged. Vault names are one machine-wide namespace: an unrelated secret the owner already
+keeps under the prefix can be resolved by that plugin once a confirmed reference in its own file names it, and the owner's
+confirmation of that reference is the check. See [proxies.md](proxies.md).
+
 ## A secret a plugin minted, placed on its request by the Vault
 
 A plugin that FILES a secret itself (MCP's sign-in access tokens, `permissions.mintedSecrets`) has no configuration that
@@ -1810,6 +1974,11 @@ Claude ferret the renewed access token of an MCP server its own launch already h
   `not_this_ferrets_server`. The route cannot be pointed at a secret the launch did not already put in the ferret's environment, so
   it adds nothing beyond the documented GAP ([mcp-oauth.md](mcp-oauth.md#what-this-does-not-protect-against): an agent
   can read its own environment). It extends that boundary in time (the renewed token), not in kind.
+- **The same getter feeds a server's wrapper, and moves the token out of the ferret.** A signed-in streamable-HTTP server no
+  longer reaches a ferret as a variable and a header at all: the daemon reads the token through this getter and sends it on
+  the stdin of that server's [wrapper](mcp-oauth.md#one-wrapper-per-server), a process of its own that holds it in memory
+  and adds it to each call. The route above then answers only for the servers that have no wrapper (a legacy `/sse`
+  address, a project server).
 - **One Vault operation, for what the caller itself wrote.** The Vault has no general getter and none may be added.
   `MintedValueReader.mintedValue(name)` is the single exception: it is not a member of `VaultApi` at all
   (read through `mintedValueOf`) and exists only for a plugin whose manifest declares
@@ -1923,6 +2092,44 @@ own file, which is what "shared in place" means (as in v4): their terminal's Cod
 signs out signs the terminal out too. A missing, linked, second-named or unnamed host file is not a crash: the start is refused
 with "needs sign-in: run `codex login` in your terminal", and the displayed status stays "Uses your terminal sign-in"
 (it is not looked at). A host on keyring storage has no file to link and reads as signed out the same way.
+
+**A host Antigravity sign-in is also shared in place (`store: host`).** Logins alone can mint
+`shareCredential({ host: 'antigravity', file: 'antigravity-oauth-token-unified', receiver: 'antigravity' })`.
+The kernel names `<owner home>/.gemini/antigravity-cli` itself and makes a symlink only at
+`<Antigravity ferret home>/home/.gemini/antigravity-cli/antigravity-oauth-token-unified`. The only other allowed host file is
+`cache/onboarding.json`, minted separately as `file: 'onboarding.json'` and linked at the matching private HOME path only
+when the host has it. Ferretry never generates its consent booleans: absent onboarding leaves agy's own pane consent
+screen intact, and ACP needs no onboarding record. If the owner removes the host onboarding record after a launch,
+revive refuses a stale private onboarding symlink and asks the owner to remove it before retrying. It never deletes an
+unproved link or recreates consent through a dangling link. Ferretry writes only the empty `.gemini/antigravity-unified-session`
+marker needed to select agy's unified token, using exclusive, no-follow creation at its literal private HOME path;
+an existing regular marker is left untouched, and links or other non-regular markers are refused. It judges each source by descriptor
+without reading its contents; no token is copied, logged, returned, or written to Logins' state. A missing host file
+refuses launch as not signed in. Each launch mints a fresh capability; revive may retain an existing link only when it
+names this exact host file. Placement requires one direct ferret folder whose scope identity matches its name.
+Other receivers, destinations and existing files are refused. Antigravity creation and cleanup use descriptor paths only;
+hosts without them, including macOS without descriptor paths, fail closed with an unsupported-host sentence.
+Codex keeps its existing checked-path fallback on those hosts. A failed placement atomically moves the leaf to a unique
+private quarantine name before checking its identity and link text. Only a matching credential symlink is deleted;
+a captured replacement stays quarantined and launch refuses. The proof never follows a replacement destination link.
+The symlink follows a host
+token replaced by rename, so every ferret keeps reaching the one host sign-in. Source swaps during placement still fail
+the before/after inode proofs. The generic credential-home link fence and plugin read fence remain in force.
+
+The kernel admits only the two named regular host files, proved only at placement, not for the link's lifetime.
+A later host-side symlink replacing either source makes a running child follow its new target, including another
+host file; a future mint refuses that source, but does not stop an already running child. This is **not a sandbox around agy or its shell tools**: the child runs as the owner and can read or rewrite the shared
+host token, changing the account or sign-in for every Antigravity ferret and the owner's terminal. Revoking an opaque
+capability prevents future placement; it does not revoke a link already placed or a token the child already obtained.
+The same write-through access applies to the linked onboarding record: agy or a same-user shell can change the owner's
+data-use choices. If a future agy refresh instead renames a new token onto the link in the private HOME, that replaces the
+link with a private regular file. Ferretry refuses that existing file on the next launch; it never copies it back or
+deletes it automatically. The owner must remove that private file before the kernel can share the host sign-in again.
+
+The app's agy sign-in also runs in the owner's real HOME, so it updates the same terminal sign-in. A remote device with
+`fleet.configure` and the required passkey step-up can therefore substitute the owner's terminal Antigravity account,
+as with the other harness sign-in flows. It receives no token from Ferretry; this is account substitution, not a token
+read API.
 
 Every ferret on a login shares that ONE `auth.json`, and each runs as the same user, so **any ferret on a login can
 rewrite the shared file** and so change the account for every other ferret on it (or hard-link it, which makes the next
@@ -2748,8 +2955,14 @@ says so; GitHub's refusals are re-worded ("needs another reviewer", "checks have
 Person merges through `fy gh` / `POST /v1/git-accounts/gh/run` also require `secrets.configure` and an atomic passkey claim;
 they record a merge intent before sending and the result afterward.
 
-**GAPS.** A repository that merges through a **merge queue** is not joined from Ferretry: the page says "use GitHub". The suggestion
-from `CLAUDE.md` is only as good as the default branch's protection: anyone who can push to it can write the line (it allows nothing by itself now). A project with
+**A person's queue join** is the same kind of act: where the branch has GitHub's **merge queue**, the Merge button means "join the
+queue" and sends `POST /v1/pulls/:project/:repo/:number/enqueue` (same guards, same two audit lines, with `queue: true` in the
+detail) through `GitAccountsApi.enqueuePull`: the one `enqueuePullRequest` GraphQL mutation, whose text is fixed in Git accounts
+(`api()` still refuses every merging mutation, this one included) and pinned to the head the page showed. The queue spot comes from
+`GET …/merge-state`. A required review the account cannot give (it wrote the pull request) shows as "needs another reviewer".
+
+**GAPS.** The queue spot is read when the page opens and when it changes; it is not polled on its own (no new poller, Q5). The
+suggestion from `CLAUDE.md` is only as good as the default branch's protection: anyone who can push to it can write the line (it allows nothing by itself now). A project with
 several repositories gets one standing answer per repository from `CLAUDE.md`, and one setting for all. A grant is for one project and a ferret works in one folder, so one record per ferret; a new grant replaces the old. "Ended for good" is "left Ferrets' live list" (archived or removed): a stopped lead that may resume keeps its grant.
 SSH write access can still integrate code by pushing to the default/base branch or change its consent file; protect those
 branches and require review in GitHub. P8's REST allow-list refuses repository settings, contents and git-ref writes.
@@ -2860,3 +3073,54 @@ the pane. It prints the variable's NAME and never a value.
 - **GAP: the harness's own shell tool.** Whether Claude Code's and Codex's shell tools keep the shim first after they
   read the person's shell rc is **not measured here** (it needs a real signed-in harness; a test daemon refuses to start
   one). `fy gh-doctor` is the pane-side check, and the first real-machine check is owner step 5/6.
+
+## A tool's own process gets an install's secrets (REG-W4b: `tools`)
+
+A **tool** is a package (a locked Nix flake and a skill) installed per project; each **install** maps the tool's secret slots to
+`${secret:NAME}` pointers in `config/tool-installs/<project-id>.yaml`. `fy tool run <tool>[:<install>] -- <args>` asks the daemon
+to run the tool, and a small wrapper named after the tool's program, first on every ferret's `PATH`, calls it. So `aws s3 ls` in
+a ferret goes through the daemon, and **the ferret's own shell never holds a value**: `env` shows no token.
+
+- **Use, never read.** The slots go to the Vault as `${secret:NAME}` references (`VaultApi.childEnvironment`). The Vault hands the
+  kernel an opaque handle, and the kernel opens it as the tool's child starts. The Tools plugin never holds a value. The Vault
+  lets a plugin use only the names its manifest or its credential records (the install files) name in effect, so a pointer
+  someone else wrote and the owner has not confirmed is a refusal that names the secret, never a value.
+- **One function.** `runToolCommand` (`packages/plugins/tools/daemon/lib/run-command.ts`, `ToolsApi.runCommand`) is the only way a
+  tool starts with secrets: argv only (no shell), one install's slots, the child's environment only, output masked by the Vault's
+  redaction (a stream cut at the byte cap loses its last 16 KiB first, so a value cut in two is never shown half), a timeout and a
+  `quiet` mode for background runs (the time-left check) that names no ferret in the daemon's log.
+- **Which program.** The daemon builds the package's pinned flake (`nix build`, the reference locked by its `narHash`, written
+  before any `#attribute`; never `nix search`) and starts `bin/<program>` from it. **The build runs AHEAD, in the background**: when
+  an install is added or changes, and at boot for the installs that exist, one build per locked flake however many installs name it.
+  A run never waits for a build: one that arrives while its tool is still building is refused at once ("… is still building: try
+  again shortly", naming the tool), a failed build is said in the same style and started again, and a built path that stops
+  working (a nix garbage collection) is forgotten so the next run builds it again. The kernel may start that one path only while the run
+  lasts (the `tool-programs` spawn resolver); the plugin can otherwise start `nix` and nothing else.
+- **A run lasts at most 240 s** (`MAX_RUN_MS`; 120 s unless the caller asks for more). A run is answered inside one HTTP request,
+  and the daemon's loopback listener resets a request idle for 255 s (its Unix socket, 10 s: `fy` does not use it) with the output
+  lost, so the cap stays under that limit.
+- **A ferret asks, the owner allows.** `fy tool need <tool> --why "<reason>"` raises ONE permission ask on the owner's agenda (about
+  that ferret; a repeat while it is open is the same ask) and installs nothing. Allowing it reaches the Tools plugin before Asks marks
+  it answered (`registerSource`): only the owner's answer counts (not a lead ferret's), and it installs the tool into the ferret's
+  project under the tool's own name through the same add as `fy tool add`. A tool that is not a package on this machine is refused at
+  `need` time, so the owner is never asked to allow what would do nothing. The ferret needs no new grant: the install is the owner's.
+- **Known print commands are refused**, best effort, in a sentence before anything starts, whether or not the install has secrets:
+  `aws configure export-credentials`, `aws sts get-session-token`, `aws ecr get-login-password`, `gcloud auth print-access-token`,
+  `gcloud auth print-identity-token`, `gh auth token`, `az account get-access-token` and `kubectl config view --raw` (a short list of
+  argv words per program, found anywhere in the arguments). The Vault masks only the values it holds, so a credential a tool
+  derives itself would reach the output unmasked.
+- **Refused before anything starts**, each in a sentence: the install's sign-in is `needed`; a slot names a code-running variable
+  (`LD_PRELOAD`, `PATH`, `NODE_OPTIONS` …); a pointer is not a pointer; a pointer names a secret the store does not hold; the
+  tool has no install in this project; **a shell or language runner** (`bash`, `python`, `node`, `bun` …) when the install has
+  secrets, because a token handed to a runner is handed to whatever it runs.
+- **Which project.** The calling ferret's own work folder decides, never the request, so a ferret cannot use a neighbouring
+  project's tools by naming its path. The tool starts in the folder the ferret stands in, held inside its own work folder.
+
+Declared gaps: output is returned whole when the tool ends, not streamed, and a run is cut at 240 s; standard input is not sent; a
+person's own run (not a ferret's) starts in the daemon's folder, not theirs; a run during a build (up to 20 minutes, the first after
+an install) is refused, not queued; a wrapper of a tool removed from a project is deleted at the project's next launch, not at once;
+the list of known print commands is best effort — another spelling, an alias or a wrapper script is not caught, and where a print
+command is not on the list the value reaches the tool's own output with only the Vault's mask (which knows only the values it holds)
+in the way; programs that run code from their arguments (`git -c alias.x='!…'`, `sed` `e`, `find -exec`, `make`) are not blocked, only
+the shell and language runners are; a run request that is resent while it is still running is refused from an in-memory guard
+(nothing about a run, its output included, is written to disk by the kernel's receipts).

@@ -43,6 +43,7 @@ export default definePlugin({
   version: '5.0.0',
   api: 5,
   core: false,
+  chatSet: true,
   // `item`: an endpoint preset is a data item kind (§4.9), shareable through Catalogs.
   kinds: ['login', 'item', 'command', 'view'],
   words: LOGINS_WORDS,
@@ -92,9 +93,9 @@ export default definePlugin({
     // The kernel pins the grant to `<owner home>/.claude/.credentials.json` itself; Logins declares NO `harness-home` root
     // (Runtimes alone may), so this name opens nothing beside any other harness home.
     harnessFiles: ['.credentials.json'],
-    // The one file Logins hands another plugin: Codex's `auth.json`, linked into a ferret's home by the kernel
+    // The sign-in files Logins hands their harnesses, linked into a ferret's home by the kernel
     // (`RootsPort.shareCredential`). Only the `credentials` root's owner can mint, and only to a receiver it names.
-    shareCredentials: ['auth.json'],
+    shareCredentials: ['auth.json', 'antigravity-oauth-token-unified', 'onboarding.json'],
     // Fixed hosts: the two usage reads and the built-in presets' test hosts. A login's OWN gateway host (custom
     // endpoints, Azure resources) is a user value; the kernel's network allowlist cannot name it yet (GAP).
     network: [

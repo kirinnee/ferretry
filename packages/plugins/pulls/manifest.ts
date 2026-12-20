@@ -1,10 +1,11 @@
 import { FerretsPort, LaunchParts } from '@ferretry/core-ferrets/contract';
 import { definePlugin, panel, screen, verb } from '@ferretry/kernel/manifest';
 import { GitAccountDisconnected, GitAccountRetirers, GitAccountsPort } from '@ferretry/plugin-git-accounts/contract';
-import { ProjectsPort, ProjectRemoved } from '@ferretry/plugin-projects/contract';
+import { ProjectsPort, ProjectChanged, ProjectRemoved } from '@ferretry/plugin-projects/contract';
 import { AccessPort } from './contract/others.ts';
 import { SealedDocumentsPort } from '@ferretry/core-vault/contract';
 import { ConnectionsPort } from '@ferretry/plugin-connections/contract';
+import { BoardPort } from '@ferretry/plugin-board/contract';
 import { ConversationPort } from '@ferretry/plugin-conversation/contract';
 import { GatePort } from '@ferretry/core-gate/contract';
 import {
@@ -48,6 +49,8 @@ export default definePlugin({
     gate: GatePort,
     ferrets: FerretsPort,
     conversation: ConversationPort,
+    // P6: a card made from an issue goes on the project's board; without Board issues are still read.
+    board: BoardPort,
     connections: ConnectionsPort,
     sealed: SealedDocumentsPort,
   },
@@ -70,6 +73,8 @@ export default definePlugin({
       screen('pull', { path: 'pulls/:project/:repo/:number' }),
       // P12: the same PR page, opened on its CI tab (the strip's "+N more" lands here).
       screen('pull-ci', { path: 'pulls/:project/:repo/:number/ci' }),
+      // P6: one issue of a project (read-only, with "Make a card").
+      screen('issue', { path: 'pulls/:project/:repo/issues/:number' }),
       // E9 (CI run page): one workflow run's jobs, steps and timing. No nav entry: a run is reached from a PR's CI tab.
       screen('ci-run', { path: 'pulls/:project/:repo/runs/:runId' }),
     ],
@@ -84,7 +89,7 @@ export default definePlugin({
     config: [PullsConfigDef],
     publishes: [PullsChanged],
     // A removed project or account takes its cache with it, at once (not on the next sweep).
-    subscribes: [ProjectRemoved, GitAccountDisconnected],
+    subscribes: [ProjectRemoved, ProjectChanged, GitAccountDisconnected],
   },
 
   // Private code: no ferret reaches the cache through any root.

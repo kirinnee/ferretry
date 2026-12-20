@@ -116,6 +116,7 @@ describe('MCP declarations', () => {
       url: 'https://r.example/mcp',
       headers: { X: 'y' },
       bearerVariable: 'TOKEN',
+      raw: { url: 'https://r.example/mcp', bearer_token_env_var: 'TOKEN', http_headers: { X: 'y' } },
     });
     should(read.servers[1]).containEql({ name: 'off', disabled: true });
     should(read.problems).deepEqual(['“bad” is not a table']);

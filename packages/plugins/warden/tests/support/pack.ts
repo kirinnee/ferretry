@@ -52,6 +52,25 @@ export const tool = (harness: 'claude' | 'codex', installed: boolean): FleetMach
   installed,
 });
 
+/** The instant a fixture's facts are "now" when the test names none (the same as the Move's own tests' `NOW`). */
+const FACTS_NOW = '2026-11-01T12:00:00.000Z';
+
+const hasNumber = (credential: FleetCredentialView): boolean =>
+  [credential.usage.fiveHour, credential.usage.weekly, ...(credential.usage.provider?.windows ?? [])].some(
+    window => window.usedPercent !== undefined || window.resetsAt !== undefined,
+  ) || credential.usage.provider?.exhausted === true;
+
+/**
+ * Fleet facts for a test. A login a test gave a usage number but no `usage.at` was READ at `now` — a fresh reading, so
+ * the number counts; a test of an old or an absent reading names its own `at` or gives no number (a login with none was
+ * never read).
+ */
 export function facts(parts: Partial<PackFleetFacts> = {}): PackFleetFacts {
-  return { runtimes: [], credentials: [], tools: [], unlaunchable: {}, ...parts };
+  const now = parts.now ?? FACTS_NOW;
+  const credentials = (parts.credentials ?? []).map(credential =>
+    credential.usage.at === undefined && credential.usage.provider?.at === undefined && hasNumber(credential)
+      ? { ...credential, usage: { ...credential.usage, at: now } }
+      : credential,
+  );
+  return { runtimes: [], tools: [], unlaunchable: {}, ...parts, credentials, now };
 }

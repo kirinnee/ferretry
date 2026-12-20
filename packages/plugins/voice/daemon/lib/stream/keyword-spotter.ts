@@ -69,7 +69,7 @@ type Phase = 'loading' | 'idle' | 'hearing' | 'working';
 export interface KeywordHost {
   readonly clock: Pick<Clock, 'nowMs'>;
   readonly capture: CaptureClock;
-  readonly replyOut: Pick<ReplyOut, 'playingAt' | 'echoWords'>;
+  readonly replyOut: Pick<ReplyOut, 'playingAt' | 'echoWords' | 'spotted'>;
   readonly streamId: string;
   readonly log: { info(message: string, fields?: Record<string, string | number | boolean>): void };
   readonly ended: () => boolean;
@@ -200,6 +200,7 @@ export class ReplyKeywords {
     if (phase !== 'idle' || !isStopWordOnly(words) || host.speakerLocked()) return;
     if (this.end !== undefined && onsetUnit < this.end.unit) return;
     this.quietUntil = host.clock.nowMs() + QUIET_MS;
+    host.replyOut.spotted(onsetMs);
     host.keyword(words, onsetUnit);
   }
 

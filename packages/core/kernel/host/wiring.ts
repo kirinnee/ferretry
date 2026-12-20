@@ -7,6 +7,7 @@ import { bunSpawn, bunWebSockets, bunWorkers, globalFetch } from './adapters/pro
 import { scratchPort } from './scratch.ts';
 import { nodeHostFacts } from './adapters/host-facts.ts';
 import { nodeSelfCounters } from './adapters/self-counters.ts';
+import { machinePressure } from './adapters/machine-pressure.ts';
 import { configTreeEvents, type FileEvents, nodeFileEvents } from './adapters/file-events.ts';
 import { workerLoopWatchdog } from './adapters/loop-watchdog.ts';
 import { procIoPressure } from './adapters/proc-io-pressure.ts';
@@ -133,6 +134,7 @@ export function stateOpener(
         return port.damaged();
       },
       checkPage: (cursor, limit) => port.checkPage(cursor, limit),
+      revalidateIoDamage: () => port.revalidateIoDamage(),
       countMembers: () => port.countMembers(),
       onDamageChanged: listener => {
         listeners.add(listener);
@@ -193,6 +195,7 @@ export function configService(
 /** The disk reader and, when the limit is above 0, the watchdog thread (started when the host asks, one per boot). */
 function loopHealthFor(clock: Clock, watchdogLimitMs: number): NonNullable<HostAdapters['loopHealth']> {
   return {
+    pressure: machinePressure,
     ioPressure: procIoPressure(clock),
     ...(watchdogLimitMs > 0
       ? { watchdog: () => workerLoopWatchdog({ limitMs: watchdogLimitMs, nowMs: clock.nowMs, prefix: 'fyd ' }) }

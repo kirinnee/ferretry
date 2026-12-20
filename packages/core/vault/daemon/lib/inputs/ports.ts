@@ -15,7 +15,6 @@ import type {
   InputAuditEvent,
   InputEvent,
   InputFieldElement,
-  InputQuarantineEvent,
   InputRequest,
 } from './wire.ts';
 import type { InputShot, InputTarget, InputTargetFacts } from '../../../contract/index.ts';
@@ -45,6 +44,11 @@ export type ObserveResult =
        * replace: the only way an echo-off prompt may stay a one-time code. The daemon's own, never on the wire.
        */
       readonly codeProgram?: true;
+      /**
+       * The page is not on the machine's shared browser profile (a secure ferret's throwaway page): no saved sign-in is offered,
+       * typed by name, or filled on it. Set by the browser from the page's profile scope; the owner's own typing still works.
+       */
+      readonly noSavedSignIns?: true;
       /** A re-find only: several elements could be the field, so these facts are what the card SHOWS and are never typed into. */
       readonly ambiguous?: true;
       /**
@@ -246,12 +250,6 @@ export interface InputJournal {
    * in that state, expiring then, can still come back: one that cannot is not looked up on its card.
    */
   history(replay: (state: InputEvent['state'], expiresAt: string) => boolean): Promise<readonly InputEvent[]>;
-  /** A quarantine starting or ending: names and an end time, so a restart keeps it. */
-  quarantine(sessionId: string, event: InputQuarantineEvent): Promise<void>;
-  /** Every session's holds, read in ONE pass (each event carries its `sessionId`). */
-  quarantines(): Promise<readonly InputQuarantineEvent[]>;
-  /** A separate durable hold log can discover sessions even when their request records are gone. */
-  quarantineSessions?(): Promise<readonly string[]>;
 }
 
 export interface InputAuditEntry {

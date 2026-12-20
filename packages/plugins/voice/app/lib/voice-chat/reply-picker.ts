@@ -25,6 +25,8 @@ export interface PickerRow {
   readonly id: string;
   readonly kind: string;
   readonly text: string;
+  /** The growing reply draft this row replaced: the row is followed by `speechId ?? id` (`docs/reply-streaming.md`). */
+  readonly speechId?: string;
   readonly at?: number;
   readonly sent?: unknown;
   /** The delivered send a person's row IS (the transcript's own join to the daemon's ledger): the exact proof of whose row it is. */
@@ -121,9 +123,14 @@ const replyOf = (texts: readonly PickerRow[], whatToRead: WhatToRead): ReplyPick
   const last = texts.at(-1);
   if (last === undefined) return { key: SILENT_TURN_KEY, markdown: NO_MESSAGE_WORDS, reason: 'no-message' };
   if (whatToRead === 'every') {
-    return { key: last.id, markdown: texts.map(row => row.text.trim()).join('\n\n'), rows: texts, reason: 'reply' };
+    return {
+      key: last.speechId ?? last.id,
+      markdown: texts.map(row => row.text.trim()).join('\n\n'),
+      rows: texts,
+      reason: 'reply',
+    };
   }
-  return { key: last.id, markdown: last.text, rows: [last], reason: 'reply' };
+  return { key: last.speechId ?? last.id, markdown: last.text, rows: [last], reason: 'reply' };
 };
 
 /** The words of a turn that ended with `your-turn`, cut by the turn's dated start (or by the rows held when a send was pressed). */

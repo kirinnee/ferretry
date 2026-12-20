@@ -24,8 +24,8 @@ const daemonAddress = (daemon: string | undefined): string =>
 
 /** The board; a task id after it opens the task as a drawer on the board (`/d/<daemon>/board/F12`). */
 export const boardPath = (_daemonId?: DaemonId, daemon?: string): string => `${daemonAddress(daemon)}/board`;
-export const boardTaskPath = (_daemonId: DaemonId | undefined, taskId: string): string =>
-  `${daemonPrefix()}/board/${encodeURIComponent(taskId)}`;
+export const boardTaskPath = (_daemonId: DaemonId | undefined, taskId: string, daemon?: string): string =>
+  `${daemonAddress(daemon)}/board/${encodeURIComponent(taskId)}`;
 /**
  * One task on its own page. `daemon` names the machine the link is for (an app hook is built for one daemon); without
  * it the page is under the daemon the address bar is under.

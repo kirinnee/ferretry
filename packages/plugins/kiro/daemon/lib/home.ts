@@ -1,5 +1,5 @@
 import type { FencedPath, FerretId, KernelPorts, RootHandle } from '@ferretry/kernel/contract';
-import { LaunchRefusal, materializeSkills, type LaunchSpec } from '@ferretry/core-ferrets/contract';
+import { LaunchRefusal, materializeSkills, type HarnessFacts, type LaunchSpec } from '@ferretry/core-ferrets/contract';
 import type { JsonValue } from '@ferretry/std';
 import { isolatedEnvironment } from './environment.ts';
 
@@ -7,7 +7,7 @@ import { isolatedEnvironment } from './environment.ts';
 const INSTRUCTIONS = 'steering/AGENTS.md';
 const MCP_FILE = 'settings/mcp.json';
 const SETTINGS_FILE = 'settings/cli.json';
-export const KIRO_FACTS = {
+export const KIRO_FACTS: HarnessFacts = {
   displayName: 'Kiro',
   instructionFile: 'AGENTS.md',
   skillsDir: 'skills',
@@ -16,6 +16,15 @@ export const KIRO_FACTS = {
   // The signed-in conversation store is a SQLite database whose layout has not been captured, so no byte parser exists.
   transcriptFormat: 'kiro-none',
   catalogHalf: 'kiro',
+  // MEASURED, not assumed: `kiro-cli acp` delivered a 1047-character reply as 9 chunks over time (kiro-cli 3.11.1, 2026-12-17, the host's
+  // login, one prompt). Kiro keeps its pane, so a person can always choose to use it normally.
+  protocol: {
+    kind: 'acp',
+    streams: true,
+    typedRoute: true,
+    evidence:
+      'kiro-cli 3.11.1, 2026-12-17: 9 message chunks about 0.25 s apart over 1.9 s, the first 1.46 s after the prompt',
+  },
 };
 
 const record = (value: JsonValue): value is Record<string, JsonValue> =>
@@ -52,7 +61,8 @@ export function kiroHomes(kernel: Pick<KernelPorts, 'roots'>) {
   const homeFor = async (ferret: FerretId) => resolve(root(ferret), '');
   return {
     homeFor,
-    async prepareHome(spec: LaunchSpec) {
+    /** `acp`: the ferret runs `kiro-cli acp`, which reads its engine from the `acp.agentEngine` setting (the docs' alternative to `--agent-engine`). */
+    async prepareHome(spec: LaunchSpec, options: { readonly acp?: boolean } = {}) {
       if (spec.home !== (await homeFor(spec.ferret)))
         throw new LaunchRefusal('The launch home is not this ferret’s Kiro home');
       if (spec.credential !== undefined)
@@ -79,7 +89,16 @@ export function kiroHomes(kernel: Pick<KernelPorts, 'roots'>) {
       const settings = resolve(home, SETTINGS_FILE);
       await home.writeText(
         settings,
-        `${JSON.stringify({ 'app.disableAutoupdates': true, 'chat.greeting.enabled': false, 'chat.enableNotifications': false }, null, 2)}\n`,
+        `${JSON.stringify(
+          {
+            'app.disableAutoupdates': true,
+            'chat.greeting.enabled': false,
+            'chat.enableNotifications': false,
+            ...(options.acp === true ? { 'acp.agentEngine': 'v3' } : {}),
+          },
+          null,
+          2,
+        )}\n`,
       );
       return { files: [instruction, mcp, settings], args: [] };
     },

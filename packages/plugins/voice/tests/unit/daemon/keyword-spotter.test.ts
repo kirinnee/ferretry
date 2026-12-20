@@ -68,7 +68,7 @@ async function rig(setup: Setup = {}) {
   const host: KeywordHost = {
     clock: { nowMs: () => now },
     capture,
-    replyOut: { playingAt: () => state.playing, echoWords: () => setup.echo ?? [] },
+    replyOut: { playingAt: () => state.playing, echoWords: () => setup.echo ?? [], spotted: () => undefined },
     streamId: 's1',
     log: { info: (_message, fields) => void logged.push({ ...fields }) },
     ended: () => state.ended,

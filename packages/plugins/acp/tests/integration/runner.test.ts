@@ -287,6 +287,53 @@ describe('resume', () => {
   });
 });
 
+describe('a load settles before the agent counts as live', () => {
+  test('replay that arrives after the load answer, in a burst, is still replay: it never reaches the transcript', async () => {
+    const w = await open();
+    const resumed = await w.runner.resume(
+      await w.spec(
+        {
+          session: 'sess-old',
+          replay: [text('first old words ')],
+          prompts: [[{ end: 'end_turn' }]],
+          // Each piece comes inside the quiet window of the one before it, the first right behind the answer.
+          lateReplay: [
+            { after: 20, update: text('second old words ') },
+            { after: 90, update: text('third old words') },
+          ],
+        },
+        { resume: 'session/load' },
+      ),
+      'sess-old',
+    );
+    expect(resumed.ok).toBe(true);
+    await new Promise(resolve => setTimeout(resolve, 300));
+    // A late replay taken for live would sit in the open message and be written out as the agent's reply when the next turn starts.
+    if (!resumed.ok) return;
+    await w.runner.deliver(resumed.value.handle, { text: 'now' });
+    await until(async () => (await w.runner.look(resumed.value.handle))?.atPrompt === true);
+    expect((await w.records()).filter(record => record.kind === 'assistant')).toEqual([]);
+    await w.runner.stop(resumed.value.handle, 'now');
+  });
+
+  test('an agent that never goes quiet does not hold the start for ever', async () => {
+    const w = await open();
+    // Replay that keeps coming for 3 s: the start still ends (the settle wait is capped), or this test times out.
+    const resumed = await w.runner.resume(
+      await w.spec(
+        {
+          session: 'sess-old',
+          lateReplay: Array.from({ length: 60 }, (_, index) => ({ after: 20 + index * 50, update: text('.') })),
+        },
+        { resume: 'session/load' },
+      ),
+      'sess-old',
+    );
+    expect(resumed.ok).toBe(true);
+    if (resumed.ok) await w.runner.stop(resumed.value.handle, 'now');
+  });
+});
+
 describe('a daemon restart (R1)', () => {
   test('a turn the restart cut off is said out loud once, in the transcript and as the journal reason', async () => {
     const w = await open();

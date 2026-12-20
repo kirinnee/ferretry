@@ -1,14 +1,27 @@
 import { isAbsolute, resolve } from 'node:path';
-import type {
-  MoveProjectRequest,
-  ProjectInfo,
-  ProjectList,
-  ProjectRemovalPreview,
-  RegisterProjectRequest,
-  RemovalWorktree,
-  RemoveProjectAnswer,
-  RemoveProjectRequest,
+import {
+  DIFFERENT_REPO_CODE,
+  type MoveProjectAnswer,
+  type MoveProjectRequest,
+  TOMBSTONE_MATCH_CODE,
+  TombstoneRefSchema,
+  type ProjectInfo,
+  type ProjectList,
+  type ProjectRemovalPreview,
+  type RegisterProjectRequest,
+  type RemovalWorktree,
+  type RemoveProjectAnswer,
+  type RemoveProjectRequest,
 } from '../../contract/index.ts';
+
+/** The deleted project a refused registration names, or `undefined` when the refusal was anything else. */
+const tombstoneOf = (cause: unknown) => {
+  if (typeof cause !== 'object' || cause === null) return undefined;
+  const { code, body } = cause as { code?: unknown; body?: unknown };
+  if (code !== TOMBSTONE_MATCH_CODE || typeof body !== 'object' || body === null) return undefined;
+  const parsed = TombstoneRefSchema.safeParse((body as { tombstone?: unknown }).tombstone);
+  return parsed.success ? parsed.data : undefined;
+};
 
 /** A refusal the user caused: a missing path, a name nobody has. The verb prints it and exits 1. */
 export class ProjectInputError extends Error {
@@ -27,8 +40,10 @@ const refuse = (message: string): never => {
 export interface ProjectGateway {
   projects(): Promise<ProjectList>;
   register(request: RegisterProjectRequest): Promise<ProjectInfo>;
-  /** Points the project at the folder it was moved to; it keeps its id. */
-  move(id: string, request: MoveProjectRequest): Promise<ProjectInfo>;
+  /** Points the project at the folder it was moved to; it keeps its id. Answers how its linked worktrees fared. */
+  move(id: string, request: MoveProjectRequest): Promise<MoveProjectAnswer>;
+  archive(id: string): Promise<ProjectInfo>;
+  unarchive(id: string): Promise<ProjectInfo>;
   removalPreview(id: string): Promise<ProjectRemovalPreview>;
   remove(id: string, request: RemoveProjectRequest): Promise<RemoveProjectAnswer>;
 }
@@ -47,7 +62,9 @@ export const renderProjects = (projects: ProjectList, binary: string): string =>
     ? `no projects yet; register one with: ${binary} project add <path>`
     : [...projects]
         .sort((left, right) => left.name.localeCompare(right.name))
-        .map(renderProject)
+        .map(project =>
+          project.archivedAt === undefined ? renderProject(project) : `${renderProject(project)}  (archived)`,
+        )
         .join('\n');
 
 const plural = (count: number, word: string): string => `${count} ${word}${count === 1 ? '' : 's'}`;
@@ -107,11 +124,17 @@ export interface ProjectMoveOptions {
   readonly json?: boolean | undefined;
   /** Say yes to the whole home folder (or one above it) being the project. */
   readonly confirmHome?: boolean | undefined;
+  /** Say yes to a folder whose repository is not the one the project was set up with. */
+  readonly confirmDifferent?: boolean | undefined;
 }
 
 export interface ProjectAddOptions {
   readonly name?: string | undefined;
   readonly json?: boolean | undefined;
+  /** The folder was a deleted project's: bring its board (and id) back. */
+  readonly bringBack?: boolean | undefined;
+  /** The folder was a deleted project's: start a new project instead. */
+  readonly fresh?: boolean | undefined;
 }
 
 /**
@@ -132,12 +155,26 @@ export class ProjectController {
     const name = options.name?.trim();
     if (options.name !== undefined && name === '') refuse('--name must not be blank');
     const absolute = isAbsolute(folder) ? folder : resolve(this.cwd, folder);
+    if (options.bringBack === true && options.fresh === true) refuse('choose one: --bring-back or --fresh');
     const before = new Set((await this.gateway.projects()).map(project => project.id));
-    const project = await this.gateway.register({
+    const request = {
       kind: 'existing-folder',
       path: absolute,
       ...(name === undefined ? {} : { name }),
-    } as RegisterProjectRequest);
+    } as RegisterProjectRequest;
+    let project: ProjectInfo;
+    try {
+      project = await this.gateway.register(options.fresh === true ? { ...request, restore: 'fresh' } : request);
+    } catch (cause) {
+      const deleted = tombstoneOf(cause);
+      if (deleted === undefined) throw cause;
+      // The folder was a deleted project's: ask in words, then do exactly what the flag says.
+      if (options.bringBack !== true)
+        return refuse(
+          `this is where ${deleted.name} was before it was deleted. Nothing was added. To get its board back: ${this.binary} project add ${folder} --bring-back. For a new project: ${this.binary} project add ${folder} --fresh`,
+        );
+      project = await this.gateway.register({ ...request, restore: deleted.id });
+    }
     const existed = before.has(project.id);
     if (options.json === true) return this.output.success(asJson({ project, created: !existed }));
     this.output.success(`${existed ? 'already registered' : 'registered'}: ${renderProject(project)}`);
@@ -173,12 +210,45 @@ export class ProjectController {
     if (wanted === '' || target === '')
       refuse(`say which project and where it is now: ${this.binary} project move <name|id|old-path> <new-folder>`);
     const found = this.lookup(await this.gateway.projects(), wanted);
-    const moved = await this.gateway.move(found.id, {
-      folder: isAbsolute(target) ? target : resolve(this.cwd, target),
-      ...(options.confirmHome === true ? { confirmHome: true } : {}),
-    });
+    let moved: MoveProjectAnswer;
+    try {
+      moved = await this.gateway.move(found.id, {
+        folder: isAbsolute(target) ? target : resolve(this.cwd, target),
+        ...(options.confirmHome === true ? { confirmHome: true } : {}),
+        ...(options.confirmDifferent === true ? { confirmDifferent: true } : {}),
+      });
+    } catch (cause) {
+      // The daemon's own sentence names both repositories and asks "Move anyway?": answer it with the flag that says yes.
+      if (cause instanceof Error && (cause as { code?: unknown }).code === DIFFERENT_REPO_CODE)
+        return refuse(
+          `${cause.message} Nothing was moved. To move anyway: ${this.binary} project move ${wanted} ${folder} --confirm-different`,
+        );
+      throw cause;
+    }
     if (options.json === true) return this.output.success(asJson(moved));
     this.output.success(`${moved.path === found.path ? 'already there' : 'moved'}: ${renderProject(moved)}`);
+    for (const report of moved.worktrees?.reports ?? [])
+      this.output.success(
+        `Review linked worktrees (Git repair may change other links): ${report.path}: ${'command' in report ? report.command : report.reason}`,
+      );
+    if (moved.worktrees !== undefined && moved.worktrees.repaired + moved.worktrees.left > 0)
+      this.output.success(
+        `linked worktrees: ${moved.worktrees.repaired} repaired, ${moved.worktrees.left} left${moved.worktrees.left === 0 ? '' : moved.worktrees.reports === undefined ? ' (folder gone, or git could not fix it)' : ' (review the reported paths)'}`,
+      );
+  }
+
+  /** `fy project archive|unarchive <project>`: hide a project (nothing is deleted) or put it back. */
+  async archive(typed: string, archive: boolean, options: { readonly json?: boolean | undefined }): Promise<void> {
+    const wanted = typed.trim();
+    const verb = archive ? 'archive' : 'unarchive';
+    if (wanted === '') refuse(`say which project: ${this.binary} project ${verb} <name|id|path>`);
+    const found = this.lookup(await this.gateway.projects(), wanted);
+    const answer = await (archive ? this.gateway.archive(found.id) : this.gateway.unarchive(found.id));
+    if (options.json === true) return this.output.success(asJson(answer));
+    const already = (found.archivedAt !== undefined) === archive;
+    this.output.success(
+      `${already ? (archive ? 'already archived' : 'not archived') : archive ? 'archived' : 'unarchived'}: ${renderProject(answer)}`,
+    );
   }
 
   /**
