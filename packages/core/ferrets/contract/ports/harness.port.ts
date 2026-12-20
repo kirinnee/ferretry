@@ -113,7 +113,10 @@ export type HarnessKeyOnlyFailure =
 export interface HarnessForm {
   capture(): Promise<Result<RunnerFormCapture, HarnessRefusal>>;
   key(key: FormKey): Promise<Result<void, HarnessDeliveryFailure>>;
-  /** Additive: one key under the lifecycle queue, conditional on the caller's launch and final bounded check. */
+  /**
+   * Additive: one key under the lifecycle queue, conditional on the caller's launch and final bounded check.
+   * Never call it from work that already holds this ferret's lifecycle queue: it would wait for itself.
+   */
   keyOnly?(key: FormKey, only: FormKeyOnly): Promise<Result<void, HarnessKeyOnlyFailure>>;
   paste(text: string): Promise<Result<void, HarnessDeliveryFailure>>;
   /** Additive (live model switch): a numbered picker's row digit, from its own closed set (never a {@link FormKey}). */
