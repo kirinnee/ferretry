@@ -738,32 +738,49 @@ describe('the Codex harness: the channel a launch runs on', () => {
       should([...world.written.values()].some(text => text.includes('hook-event'))).be.false();
     });
 
-    it(`a typed ${name} preserves profile hooks from settings and dotted launch flags`, async () => {
-      const own = { hooks: [{ type: 'command', command: 'printf owner' }] };
-      const items = new Map([
-        [
-          'owner',
-          {
-            settings: { hooks: { SessionStart: [own] } },
-            flags: ['-c', 'hooks.Stop=[{hooks=[{type="command",command="printf owner"}]}]'],
-          },
-        ],
-      ]);
-      const world = harnessOver(LOCATED, 'auto', undefined, items, undefined, undefined, undefined, async () => ({
-        state: 'ok',
-        version: '0.170.0',
-      }));
-      const run = fakeRunner();
-      await launch(world.harness, run.runner);
-      const overlay = run.seen[0]?.spec.command.find(word => word.startsWith('hooks=')) ?? '';
-      should(Bun.TOML.parse(overlay)).eql({
-        hooks: {
-          ...CODEX_SIGNAL_HOOKS,
-          SessionStart: [own],
-          Stop: [own, ...CODEX_SIGNAL_HOOKS.Stop],
-        },
+    for (const channel of ['typed', 'protocol'] as const) {
+      it(`a ${channel} ${name} keeps file-only hook commands out of argv and combines only session hooks`, async () => {
+        const own = { hooks: [{ type: 'command', command: 'printf owner' }] };
+        const canary = 'printf file-only-command-never-in-argv';
+        const items = new Map([
+          [
+            'owner',
+            {
+              settings: { hooks: { Stop: [{ hooks: [{ type: 'command', command: canary }] }], SessionStart: [own] } },
+              flags: ['-c', 'hooks.Stop=[{hooks=[{type="command",command="printf owner"}]}]'],
+            },
+          ],
+        ]);
+        const world = harnessOver(
+          LOCATED,
+          'auto',
+          undefined,
+          items,
+          undefined,
+          undefined,
+          async () => channel,
+          async () => ({
+            state: 'ok',
+            version: '0.170.0',
+          }),
+        );
+        const run = fakeRunner();
+        await world.harness.prepareHome(specOf());
+        await launch(world.harness, run.runner);
+        const command = run.seen[0]?.spec.command ?? [];
+        should(command.join(' ')).not.containEql(canary);
+        should([...world.written.values()].some(text => text.includes(canary))).be.true();
+        if (channel === 'typed') {
+          const overlay = command.find(word => word.startsWith('hooks=')) ?? '';
+          should(Bun.TOML.parse(overlay)).eql({
+            hooks: {
+              ...CODEX_SIGNAL_HOOKS,
+              Stop: [own, ...CODEX_SIGNAL_HOOKS.Stop],
+            },
+          });
+        } else should(scriptOf(command)).containEql('hooks=');
       });
-    });
+    }
 
     it(`a protocol ${name} passes the same native readings to its app-server`, async () => {
       const world = harnessOver(

@@ -36,9 +36,7 @@ const table = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value) && !(value instanceof Date);
 
 /** Reproduce the settings override layer before adding anything: a repeated key replaces, dotted keys set a child. */
-function settingsHooks(flags: readonly string[], configured: unknown): Record<string, unknown> | undefined {
-  if (configured !== undefined && (!table(configured) || !Object.values(configured).every(Array.isArray)))
-    return undefined;
+function settingsHooks(flags: readonly string[]): Record<string, unknown> | undefined {
   let hooks: unknown = {};
   for (const word of launchFlagsKept(flags)) {
     const assignment = word.startsWith('--config=')
@@ -65,21 +63,17 @@ function settingsHooks(flags: readonly string[], configured: unknown): Record<st
       return undefined;
     }
   }
-  return table(hooks) && Object.values(hooks).every(Array.isArray)
-    ? { ...(configured as object), ...hooks }
-    : undefined;
+  return table(hooks) && Object.values(hooks).every(Array.isArray) ? hooks : undefined;
 }
 
 /** Profile handlers stay first and unchanged. If their override cannot be understood, omit only our optional group. */
-export const codexSignalArguments = (
-  version: string | undefined,
-  flags: readonly string[] = [],
-  configured?: unknown,
-): readonly string[] => {
+export const codexSignalArguments = (version: string | undefined, flags: readonly string[] = []): readonly string[] => {
   // All four events are verified in 0.170. Older/unknown binaries keep launching without unsupported overrides.
   const comparison = version === undefined ? undefined : compareVersions(version, '0.170.0');
   if (comparison !== 0 && comparison !== 1) return [];
-  const hooks = settingsHooks(flags, configured);
+  // 0.170 discovers each config layer independently (hooks/src/engine/discovery.rs:156-216).
+  // File hooks already run from their own layer; copying them here leaks commands into argv and runs them twice.
+  const hooks = settingsHooks(flags);
   if (hooks === undefined) return [];
   const combined = { ...hooks };
   for (const [event, groups] of Object.entries(CODEX_SIGNAL_HOOKS)) {

@@ -136,6 +136,7 @@ export function registeredCodex() {
   const warnings: string[] = [];
   const warningFields: unknown[] = [];
   const kernel = {
+    lifecycle: { signal: new AbortController().signal },
     roots: {
       root,
       // Absent unless pooled, as before: a launch then goes on unpooled.

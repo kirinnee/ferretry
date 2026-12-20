@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import type { FencedPath, SpawnPort } from '@ferretry/kernel/contract';
+import type { FencedPath, SpawnPort, SpawnRunOptions } from '@ferretry/kernel/contract';
 import type { LaunchSpec, Runner, RunSpec } from '@ferretry/core-ferrets/contract';
 import { type Duration, ok } from '@ferretry/std';
 import { HostPrograms } from '../../daemon/adapters/host-programs.ts';
@@ -20,6 +20,8 @@ const stamp = (size = 100) => `1:2:${size}:2026-12-20 01:00:00.000000001 +0000:2
 const answer = (stdout = '', exitCode = 0) => ({ stdout, stderr: '', exitCode, signal: null });
 
 function world(manualDeadlines = false) {
+  const controller = new AbortController();
+  const children: { program: string; signal?: AbortSignal }[] = [];
   let now = 0;
   let metadata = stamp();
   let path = '/real/codex';
@@ -27,11 +29,12 @@ function world(manualDeadlines = false) {
   let platform = 'Linux';
   let reads = 0;
   let identityReads = 0;
-  let stalled: 'realpath' | 'stat' | undefined;
+  let stalled: 'realpath' | 'stat' | 'printenv' | undefined;
   const identity = held<ReturnType<typeof answer>>();
   let version = () => Promise.resolve(answer('codex-cli 0.170.0'));
   const spawn = {
-    run: async (program: string) => {
+    run: async (program: string, _args: readonly string[], options?: SpawnRunOptions) => {
+      children.push({ program, signal: options?.signal });
       if (program === 'realpath') identityReads++;
       if (program === stalled) return await identity.promise;
       if (program === 'realpath') return answer(path);
@@ -44,7 +47,13 @@ function world(manualDeadlines = false) {
       return answer();
     },
   } as unknown as SpawnPort;
-  const probe = new HostCodexProbe(spawn, new HostPrograms(spawn), '/probe' as FencedPath);
+  const probe = new HostCodexProbe(
+    spawn,
+    new HostPrograms(spawn),
+    '/probe' as FencedPath,
+    undefined,
+    controller.signal,
+  );
   const timers = new Map<number, () => void>();
   const deadlines: number[] = [];
   const actualClock = realClock();
@@ -90,6 +99,8 @@ function world(manualDeadlines = false) {
       : await lifecycle.start(spec, runner, {} as RunSpec['env']);
   return {
     probe,
+    children,
+    stop: () => controller.abort(),
     clock,
     launch,
     commands,
@@ -115,7 +126,7 @@ function world(manualDeadlines = false) {
     setPlatform: (value: string) => {
       platform = value;
     },
-    stall: (value: 'realpath' | 'stat') => {
+    stall: (value: typeof stalled) => {
       stalled = value;
     },
     identity,
@@ -127,6 +138,71 @@ function world(manualDeadlines = false) {
 
 export function launchProbeCases(): void {
   describe('optional Codex launch version capability', () => {
+    test('stopping before a launch spawns no probe subprocess', async () => {
+      const w = world();
+      w.stop();
+      expect(await w.probe.launchVersion('/bin/codex', w.clock)).toBeUndefined();
+      expect((await w.probe.version('/bin/codex')).state).toBe('unreadable');
+      expect(w.children).toEqual([]);
+    });
+
+    for (const program of ['realpath', 'stat', 'printenv'] as const) {
+      test(`stopping during ${program} cannot spawn a later probe stage`, async () => {
+        const w = world();
+        w.stall(program);
+        const launch = w.probe.launchVersion('/bin/codex', w.clock);
+        await tick();
+        const count = w.children.length;
+        w.stop();
+        w.identity.resolve(answer(program === 'realpath' ? '/real/codex' : stamp()));
+        await launch;
+        await tick();
+        expect(w.children).toHaveLength(count);
+        expect(w.reads()).toBe(0);
+        expect(w.children.every(child => child.signal?.aborted)).toBe(true);
+      });
+    }
+
+    test('stopping during the version child ends it and never rechecks identity', async () => {
+      const w = world();
+      let ended = false;
+      w.setVersion(
+        () =>
+          new Promise(resolve => {
+            w.children.at(-1)?.signal?.addEventListener(
+              'abort',
+              () => {
+                ended = true;
+                resolve(answer('', 143));
+              },
+              { once: true },
+            );
+          }),
+      );
+      await w.probe.launchVersion('/bin/codex', w.clock);
+      await tick();
+      expect(w.reads()).toBe(1);
+      const count = w.children.length;
+      w.stop();
+      await tick();
+      expect(ended).toBe(true);
+      expect(w.children).toHaveLength(count);
+      expect(w.children.every(child => child.signal?.aborted)).toBe(true);
+    });
+
+    test('a version that answers after stop cannot begin another identity lookup', async () => {
+      const w = world();
+      const pending = held<ReturnType<typeof answer>>();
+      w.setVersion(() => pending.promise);
+      await w.launch();
+      await tick();
+      const count = w.children.length;
+      w.stop();
+      pending.resolve(answer('codex-cli 0.170.0'));
+      await tick();
+      expect(w.children).toHaveLength(count);
+    });
+
     test('a version read that never answers cannot delay start or resume and runs only once', async () => {
       const w = world();
       w.setVersion(() => new Promise(() => {}));

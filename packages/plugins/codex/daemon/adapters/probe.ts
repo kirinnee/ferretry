@@ -58,14 +58,22 @@ export class HostCodexProbe implements HarnessProbe {
   readonly #host: HostPrograms;
   readonly #home: FencedPath;
   readonly #timeout: Duration;
+  readonly #signal: AbortSignal | undefined;
   readonly #launchVersions = new Map<string, LaunchVersion>();
   readonly #identities = new Map<string, Promise<string | undefined>>();
 
-  constructor(spawn: SpawnPort, host: HostPrograms, throwawayHome: FencedPath, timeout: Duration = PROBE_TIMEOUT) {
+  constructor(
+    spawn: SpawnPort,
+    host: HostPrograms,
+    throwawayHome: FencedPath,
+    timeout: Duration = PROBE_TIMEOUT,
+    signal?: AbortSignal,
+  ) {
     this.#spawn = spawn;
     this.#host = host;
     this.#home = throwawayHome;
     this.#timeout = timeout;
+    this.#signal = signal;
   }
 
   async version(path: string): Promise<{ state: 'ok'; version: string } | { state: 'unreadable'; reason: string }> {
@@ -93,10 +101,11 @@ export class HostCodexProbe implements HarnessProbe {
   }
 
   async #launchVersion(path: string, clock: Pick<Clock, 'nowMs'>): Promise<string | undefined> {
+    if (this.#signal?.aborted) return undefined;
     let identityRead = this.#identities.get(path);
     if (identityRead === undefined) {
       identityRead = this.#host
-        .executableIdentity(path)
+        .executableIdentity(path, this.#signal)
         .catch(() => undefined)
         .finally(() => {
           this.#identities.delete(path);
@@ -104,7 +113,7 @@ export class HostCodexProbe implements HarnessProbe {
       this.#identities.set(path, identityRead);
     }
     const identity = await identityRead;
-    if (identity === undefined) return undefined;
+    if (this.#signal?.aborted || identity === undefined) return undefined;
     let entry = this.#launchVersions.get(identity);
     if (entry === undefined) {
       entry = { pending: false, retryAt: 0 };
@@ -119,7 +128,12 @@ export class HostCodexProbe implements HarnessProbe {
       // Never await the child on a start/resume/revive. The captured entry cannot teach a replacement its old version.
       void this.version(path)
         .then(async answer => {
-          if (answer.state === 'ok' && (await this.#host.executableIdentity(path)) === identity)
+          if (
+            answer.state === 'ok' &&
+            !this.#signal?.aborted &&
+            (await this.#host.executableIdentity(path, this.#signal)) === identity &&
+            !this.#signal?.aborted
+          )
             reading.version = answer.version;
         })
         .catch(() => undefined)
@@ -137,11 +151,16 @@ export class HostCodexProbe implements HarnessProbe {
   }
 
   async #run(path: string, args: readonly string[]) {
-    const [inheritedPath, lang] = await Promise.all([this.#host.environment('PATH'), this.#host.environment('LANG')]);
+    const [inheritedPath, lang] = await Promise.all([
+      this.#host.environment('PATH', this.#signal),
+      this.#host.environment('LANG', this.#signal),
+    ]);
     try {
+      this.#signal?.throwIfAborted();
       const result = await this.#spawn.run(path, args, {
         env: probeEnvironment(path, this.#home, { PATH: inheritedPath, LANG: lang }),
         timeout: this.#timeout,
+        signal: this.#signal,
       });
       // A killed child reports no exit code: that is the deadline, not a verdict.
       if (result.exitCode === null)

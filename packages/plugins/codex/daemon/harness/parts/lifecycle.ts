@@ -102,7 +102,7 @@ export const lifecyclePart: HarnessPart<'start' | 'resume' | 'stop'> = ({
         ...(channel === 'protocol' ? [] : codexCorrelationArguments(spec.home)),
         ...CODEX_QUESTIONS_OFF,
         ...codexToolsServerArguments(options.fyCommand ?? 'fy'),
-        ...codexSignalArguments(version, settingsFlags(items), settingsDocument(items).hooks),
+        ...codexSignalArguments(version, settingsFlags(items)),
       ],
       ...(resume === undefined ? {} : { resume }),
       ...(spec.model === undefined ? {} : { model: spec.model }),

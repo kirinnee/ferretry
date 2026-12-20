@@ -43,11 +43,11 @@ describe('Codex native Warden readings', () => {
   });
 
   const own = { matcher: 'unchanged', hooks: [{ type: 'command', command: 'printf owner', timeout: 19 }] };
-  const overlay = (flags: readonly string[], configured?: unknown) => {
+  const overlay = (flags: readonly string[]) => {
     const argv = buildCodexLaunchArgv({
       executable: 'codex',
       settingsFlags: flags,
-      harnessFlags: codexSignalArguments('0.170.0', flags, configured),
+      harnessFlags: codexSignalArguments('0.170.0', flags),
     });
     return { argv, hooks: (Bun.TOML.parse(argv.at(-1) ?? '') as Record<string, unknown>).hooks };
   };
@@ -74,21 +74,13 @@ describe('Codex native Warden readings', () => {
     }
   });
 
-  test('starts with settings-document hooks, then applies whole and dotted flags in launch order', () => {
-    expect(overlay([], { Stop: [own], SessionStart: [own] }).hooks).toEqual({
-      ...CODEX_SIGNAL_HOOKS,
-      Stop: [own, ...CODEX_SIGNAL_HOOKS.Stop],
-      SessionStart: [own],
-    });
-    expect(overlay(['-chooks={Stop=[]}', `-chooks.PreCompact=${tomlInline([own])}`], { Stop: [own] }).hooks).toEqual({
+  test('applies whole and dotted session flags in launch order', () => {
+    expect(overlay(['-chooks={Stop=[]}', `-chooks.PreCompact=${tomlInline([own])}`]).hooks).toEqual({
       ...CODEX_SIGNAL_HOOKS,
       Stop: [...CODEX_SIGNAL_HOOKS.Stop],
       PreCompact: [own, ...CODEX_SIGNAL_HOOKS.PreCompact],
     });
-    expect(overlay(['-chooks={}'], { Stop: [own] }).hooks).toEqual({
-      ...CODEX_SIGNAL_HOOKS,
-      Stop: [own, ...CODEX_SIGNAL_HOOKS.Stop],
-    });
+    expect(overlay(['-chooks={}']).hooks).toEqual(CODEX_SIGNAL_HOOKS);
     expect(overlay([`-chooks.Stop=${tomlInline([own])}`, '-chooks={}']).hooks).toEqual(CODEX_SIGNAL_HOOKS);
   });
 
@@ -116,12 +108,7 @@ describe('Codex native Warden readings', () => {
         }),
       ).toEqual(['codex', `-c${assignment}`]);
     }
-    for (const configured of [null, [], 'opaque', { Stop: false }]) {
-      expect(codexSignalArguments('0.170.0', [], configured)).toEqual([]);
-    }
-    expect(codexSignalArguments('0.170.0', [], { Stop: [{ date: new Date('2026-01-01') }] })).toEqual([]);
-    expect(codexSignalArguments('0.170.0', [], { Stop: [{ integer: 1n }] })).toEqual([]);
-    expect(codexSignalArguments('0.170.0', [], { Stop: [{ timeout: Number.MAX_SAFE_INTEGER + 1 }] })).toEqual([]);
+    expect(codexSignalArguments('0.170.0', ['-chooks.Stop=[{date=2026-01-01}]'])).toEqual([]);
     expect(codexSignalArguments('0.170.0', ['-chooks.Stop=[{timeout=9223372036854775807}]'])).toEqual([]);
   });
 });
