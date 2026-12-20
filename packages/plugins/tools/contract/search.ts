@@ -47,5 +47,6 @@ export const ToolSearchAnswerSchema = z.union([
 ]);
 export type ToolSearchAnswer = z.infer<typeof ToolSearchAnswerSchema>;
 
-/** The one host the search reads: the Nix channel's revision and package list. */
+/** The channel points to one immutable release on the explicitly permitted release host. */
 export const CHANNEL_HOST = 'channels.nixos.org';
+export const CHANNEL_RELEASE_HOST = 'releases.nixos.org';

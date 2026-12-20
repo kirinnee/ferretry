@@ -51,7 +51,19 @@ describe('parsePackageList', () => {
   });
 
   test('a document that is not a package list is not one', () => {
-    for (const raw of [undefined, 'text', [], { packages: [] }, { nothing: 1 }, { packages: 3 }])
+    for (const raw of [
+      undefined,
+      'text',
+      [],
+      { packages: [] },
+      { nothing: 1 },
+      { packages: 3 },
+      { packages: {} },
+      { packages: { bad: null } },
+      { packages: { jq: { version: '1' }, bad: null } },
+      { packages: { jq: { version: '1' }, bad: null, worse: 42 } },
+      { packages: { '': {}, ['x'.repeat(201)]: {}, jq: {} } },
+    ])
       expect(parsePackageList(raw)).toBeUndefined();
     expect(parsePackageList({ packages: { odd: { meta: 'text', version: 4 } } })).toEqual([{ attr: 'odd' }]);
   });
@@ -175,6 +187,33 @@ describe('PackageSearch: the list is read once per pin', () => {
 });
 
 describe('PackageSearch: when the channel cannot be read', () => {
+  test('invalid refreshes keep the last good in-memory list and never overwrite it', async () => {
+    // Arrange
+    const { source, search, store, clock } = build();
+    await search.search({ q: 'jq' });
+    source.pins = [PIN_B];
+    // Act / Assert: malformed, empty, and mostly invalid documents all preserve the good pin.
+    for (const raw of [{ other: true }, { packages: {} }, { packages: { jq: {}, bad: null, worse: false } }]) {
+      source.lists = [raw];
+      clock.now += 2000;
+      expect(await search.search({ q: 'jq' })).toMatchObject({ pin: PIN_A, from: 'stored', total: 3 });
+      expect([...store.kept.keys()]).toEqual([PIN_A]);
+    }
+    source.lists = [RAW];
+    clock.now += 2000;
+    expect(await search.search({ q: 'jq' })).toMatchObject({ pin: PIN_B, from: 'fetched' });
+  });
+
+  test('an invalid refresh after restart returns the persisted held list on that same request', async () => {
+    // Arrange
+    const { source, search, store } = build();
+    store.kept.set(PIN_B, parsePackageList(RAW) as PackageEntry[]);
+    source.lists = [{ packages: {} }];
+    // Act / Assert
+    expect(await search.search({ q: 'jq' })).toMatchObject({ pin: PIN_B, from: 'stored', total: 3 });
+    expect([...store.kept.keys()]).toEqual([PIN_B]);
+  });
+
   test('with a copy kept it answers from it; with none it says why', async () => {
     const { source, search, store } = build();
     source.pins = [new Error('offline')];

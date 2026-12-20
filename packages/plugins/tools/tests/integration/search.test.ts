@@ -2,35 +2,43 @@
 import { describe, expect, test } from 'bun:test';
 import { brotliCompressSync } from 'node:zlib';
 import type { StateFileDef } from '@ferretry/kernel/contract';
+import { restrictFetch } from '../../../../core/kernel/host/permissions.ts';
+import manifest from '../../manifest.ts';
 import { ChannelPackageList } from '../../daemon/adapters/channel-package-list.ts';
 import { StatePackageList } from '../../daemon/adapters/state-package-list.ts';
 
 const PIN = 'c'.repeat(40);
+const CHANNEL = 'https://channels.nixos.org/nixos-unstable/git-revision';
+const RELEASE = 'https://releases.nixos.org/nixos/unstable/nixos-27.05pre1143916.23bf3288d87f/';
+const redirect = (location = RELEASE + 'git-revision') => new Response(null, { status: 302, headers: { location } });
 
-function channel(files: Record<string, Response | Error>) {
+function channel(files: Record<string, Response | Error>, resolution: Response = redirect()) {
   const asked: string[] = [];
   const cancelled: string[] = [];
+  const deadlines: (() => void)[] = [];
   const port = new ChannelPackageList(
-    {
-      request: async (url: string | URL) => {
+    restrictFetch('tools', manifest.permissions.network, {
+      request: async (url, init) => {
         asked.push(String(url));
-        const answer = files[String(url).split('/').pop() as string];
+        expect(init?.redirect).toBe('manual');
+        const answer = String(url) === CHANNEL ? resolution : files[String(url).split('/').pop() as string];
         if (answer === undefined || answer instanceof Error) throw answer ?? new Error('no such file');
+        init?.signal?.addEventListener('abort', () => void answer.body?.cancel().catch(() => undefined));
         return answer;
       },
-    },
+    }),
     {
       after: (_delay: unknown, run: () => void) => {
-        void run;
+        deadlines.push(run);
         return () => void cancelled.push('cancelled');
       },
     } as never,
   );
-  return { port, asked, cancelled };
+  return { port, asked, cancelled, deadlines };
 }
 
 describe('the channel', () => {
-  test('the pin is the channel revision and the list is brotli JSON from the same host', async () => {
+  test('scoped manual redirects resolve once and both files use the SAME immutable release', async () => {
     const list = { packages: { jq: { version: '1' } } };
     const { port, asked, cancelled } = channel({
       'git-revision': new Response(`${PIN}\n`),
@@ -38,21 +46,148 @@ describe('the channel', () => {
     });
     expect(await port.pin()).toBe(PIN);
     expect(await port.list()).toEqual(list);
-    expect(asked).toEqual([
-      'https://channels.nixos.org/nixos-unstable/git-revision',
-      'https://channels.nixos.org/nixos-unstable/packages.json.br',
-    ]);
-    expect(cancelled).toHaveLength(2);
+    expect(asked).toEqual([CHANNEL, RELEASE + 'git-revision', RELEASE + 'packages.json.br']);
+    expect(cancelled).toHaveLength(3);
+    expect(manifest.permissions.network).toEqual(['channels.nixos.org', 'releases.nixos.org']);
   });
 
-  test('a revision that is not one, an error status, a file too large and a broken one all throw', async () => {
+  test('a revision that is not one, error status, null body, oversized body and network error all throw', async () => {
     await expect(channel({ 'git-revision': new Response('not a revision') }).port.pin()).rejects.toThrow(
       'git revision',
     );
     await expect(channel({ 'git-revision': new Response('', { status: 503 }) }).port.pin()).rejects.toThrow('503');
+    await expect(channel({ 'git-revision': new Response(null) }).port.pin()).rejects.toThrow('no body');
     await expect(channel({ 'git-revision': new Response('x'.repeat(2000)) }).port.pin()).rejects.toThrow('larger');
-    await expect(channel({ 'packages.json.br': new Response('not brotli') }).port.list()).rejects.toThrow();
     await expect(channel({ 'git-revision': new Error('offline') }).port.pin()).rejects.toThrow('offline');
+  });
+
+  test('the channel must redirect to an official versioned release, with no credentials, query or fragment', async () => {
+    for (const response of [
+      new Response(PIN),
+      new Response(null, { status: 302 }),
+      ...[
+        'https://example.com/git-revision',
+        'http://releases.nixos.org/nixos/unstable/nixos-27.05pre1.abcdef123/git-revision',
+        RELEASE + 'packages.json.br',
+        'https://releases.nixos.org/nixos/unstable/latest/git-revision',
+        RELEASE + 'git-revision?mutable=1',
+        RELEASE + 'git-revision#part',
+        RELEASE.replace('https://', 'https://someone@') + 'git-revision',
+        RELEASE.replace('https://', 'https://:fake-password@') + 'git-revision',
+        'not a URL',
+      ].map(location => redirect(location)),
+    ]) {
+      const { port, asked } = channel({}, response);
+      await expect(port.pin()).rejects.toThrow();
+      expect(asked).toEqual([CHANNEL]);
+    }
+  });
+
+  test('a second redirect from the release host is refused', async () => {
+    const { port, asked } = channel({ 'git-revision': redirect('https://example.com/git-revision') });
+    await expect(port.pin()).rejects.toThrow('302');
+    expect(asked).toEqual([CHANNEL, RELEASE + 'git-revision']);
+  });
+
+  test('the list requires a successful revision and malformed brotli or JSON is refused', async () => {
+    await expect(channel({}).port.list()).rejects.toThrow('revision');
+    for (const bytes of [Buffer.from('not brotli'), brotliCompressSync(Buffer.from('{not JSON'))]) {
+      const { port } = channel({ 'git-revision': new Response(PIN), 'packages.json.br': new Response(bytes) });
+      await port.pin();
+      await expect(port.list()).rejects.toThrow();
+    }
+  });
+
+  test('the revision cap cancels a chunked body before reading it all, without a content length', async () => {
+    let reads = 0;
+    let stopped = false;
+    const stream = new ReadableStream<Uint8Array>(
+      {
+        pull(controller) {
+          reads += 1;
+          controller.enqueue(new Uint8Array(600));
+        },
+        cancel() {
+          stopped = true;
+        },
+      },
+      { highWaterMark: 0 },
+    );
+    const { port } = channel({ 'git-revision': new Response(stream) });
+    await expect(port.pin()).rejects.toThrow('larger');
+    expect(reads).toBe(2);
+    expect(stopped).toBe(true);
+  });
+
+  test('the packed-list cap cancels before consuming the remaining body', async () => {
+    let reads = 0;
+    let stopped = false;
+    const stream = new ReadableStream<Uint8Array>(
+      {
+        pull(controller) {
+          reads += 1;
+          controller.enqueue(new Uint8Array(33 * 1024 * 1024));
+        },
+        cancel() {
+          stopped = true;
+        },
+      },
+      { highWaterMark: 0 },
+    );
+    const { port } = channel({ 'git-revision': new Response(PIN), 'packages.json.br': new Response(stream) });
+    await port.pin();
+    await expect(port.list()).rejects.toThrow('larger');
+    expect(reads).toBe(2);
+    expect(stopped).toBe(true);
+  });
+
+  test('the deadline stays armed through the body, and abort cancels its read', async () => {
+    let reading!: () => void;
+    const began = new Promise<void>(resolve => {
+      reading = resolve;
+    });
+    let controller!: ReadableStreamDefaultController<Uint8Array>;
+    let signal: AbortSignal | undefined | null;
+    let cancelled = 0;
+    const subject = new ChannelPackageList(
+      {
+        request: async (url, init) => {
+          if (String(url) === CHANNEL) return redirect();
+          signal = init?.signal;
+          signal?.addEventListener('abort', () => controller.error(new Error('body deadline')));
+          return new Response(
+            new ReadableStream<Uint8Array>(
+              {
+                start(value) {
+                  controller = value;
+                },
+                pull() {
+                  reading();
+                },
+              },
+              { highWaterMark: 0 },
+            ),
+          );
+        },
+      },
+      {
+        after: (_delay: unknown, run: () => void) => {
+          deadline = run;
+          return () => {
+            cancelled += 1;
+          };
+        },
+      } as never,
+    );
+    let deadline!: () => void;
+    const result = subject.pin();
+    await began;
+    expect(cancelled).toBe(1); // Only the redirect deadline was cleared; the body deadline is still armed.
+    expect(signal?.aborted).toBe(false);
+    deadline();
+    await expect(result).rejects.toThrow('body deadline');
+    expect(signal?.aborted).toBe(true);
+    expect(cancelled).toBe(2);
   });
 });
 

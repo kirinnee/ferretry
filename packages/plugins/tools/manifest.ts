@@ -8,6 +8,7 @@ import {
   TOOL_INSTALLS_CONFIG,
   TOOLS_PACKAGES_STATE,
   CHANNEL_HOST,
+  CHANNEL_RELEASE_HOST,
   TOOLS_SEARCH_STATE,
   TOOLS_SKILLS_STATE,
   ToolsPort,
@@ -246,7 +247,7 @@ export default definePlugin({
     // The skill folder is what a launch shares; the manifest beside it is not.
     shareTrees: true,
     // The Nix channel: its revision and package list (TL-1), read once per pin.
-    network: [CHANNEL_HOST],
+    network: [CHANNEL_HOST, CHANNEL_RELEASE_HOST],
     // `nix` builds a tool's pinned flake; the program of a run is allowed only while it runs (`tool-programs`).
     spawn: ['nix', { resolver: 'tool-programs' }],
     secrets: [],

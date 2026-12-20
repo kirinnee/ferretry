@@ -20,12 +20,14 @@ function licenseWord(value: unknown): string | undefined {
 
 /**
  * The channel's `packages.json` (`{ packages: { <attr>: { pname, version, meta } } }`) as compact entries. An entry that does
- * not check is dropped, never fatal: one odd package does not hide the other 100 000. `undefined` when it is not a package list.
+ * not check is dropped: one odd package does not hide the other 100 000. An empty list or one without a majority of valid
+ * entries is rejected as a damaged catalog, before it can replace the last good copy.
  */
 export function parsePackageList(raw: unknown): readonly PackageEntry[] | undefined {
   if (!isObject(raw) || !isObject(raw['packages'])) return undefined;
   const entries: PackageEntry[] = [];
-  for (const [attr, value] of Object.entries(raw['packages'])) {
+  const packages = Object.entries(raw['packages']);
+  for (const [attr, value] of packages) {
     if (!isObject(value)) continue;
     const meta = isObject(value['meta']) ? value['meta'] : {};
     const licenses = (Array.isArray(meta['license']) ? meta['license'] : [meta['license']])
@@ -44,7 +46,7 @@ export function parsePackageList(raw: unknown): readonly PackageEntry[] | undefi
     });
     if (parsed.success) entries.push(parsed.data);
   }
-  return entries;
+  return entries.length * 2 > packages.length ? entries : undefined;
 }
 
 /** Lower is better: the attribute is the word, starts with it, holds it, or only the description does. `undefined`: no match. */
@@ -95,9 +97,9 @@ export function searchEntries(
 
 /** Where the channel's current revision and its package list come from. The ONLY network this feature uses. */
 export interface PackageListSource {
-  /** The revision the channel is at now (a short read). Throws when it cannot be read. */
+  /** Resolves one immutable release and reads its revision. Throws when it cannot be read. */
   pin(): Promise<string>;
-  /** The channel's package list, decoded to JSON (10.6 MB per pin). Throws when it cannot be read. */
+  /** The package list from the release resolved by pin(), decoded to JSON. Throws when it cannot be read. */
   list(): Promise<unknown>;
 }
 
@@ -165,7 +167,8 @@ export class PackageSearch {
     if (kept !== undefined) return this.#remember(pin, kept, 'stored');
     try {
       const entries = parsePackageList(await this.deps.source.list());
-      if (entries === undefined) return 'the Nix channel’s package list was not in the form this version reads';
+      if (entries === undefined)
+        return await this.#offline('the Nix channel’s package list was not in the form this version reads');
       await this.deps.store.write(pin, entries);
       return this.#remember(pin, entries, 'fetched');
     } catch {
@@ -173,12 +176,14 @@ export class PackageSearch {
     }
   }
 
-  async #offline() {
+  async #offline(
+    reason = 'could not reach the Nix channel and no package list is kept on this machine; try again when online',
+  ) {
     if (this.#index !== undefined) return { ...this.#index, from: 'stored' as const };
     const held = await this.deps.store.held();
     const kept = held === undefined ? undefined : await this.deps.store.read(held);
     if (held !== undefined && kept !== undefined) return this.#remember(held, kept, 'stored');
-    return 'could not reach the Nix channel and no package list is kept on this machine; try again when online';
+    return reason;
   }
 
   #remember(pin: string, entries: readonly PackageEntry[], from: 'fetched' | 'stored') {
