@@ -23,8 +23,8 @@ import {
   type ViewMode,
   visibleMembers,
 } from '../lib/pack-model.ts';
-import { ferretHref } from '../lib/shell-ports.ts';
-import { Loading, useShellClock } from '../ui.ts';
+import { chatTarget } from '../lib/chat-link.ts';
+import { daemonOfClient, Loading, useOptionalRouter, useScreenHref, useShellClock } from '../ui.ts';
 
 /** How often the pack is read again while the tab is open, in milliseconds. */
 const REFRESH_MS = 10_000;
@@ -39,10 +39,6 @@ type Read =
   | { readonly kind: 'loading' }
   | { readonly kind: 'ready'; readonly table: PackTable; readonly stale?: string }
   | { readonly kind: 'failed'; readonly message: string };
-
-const openChat = (id: string): void => {
-  window.location.assign(ferretHref(id));
-};
 
 /**
  * THE PACK VIEW (`ferret.side`, id `pack`): one ferret and its sub-ferrets as a tree — node cards on a pannable, zoomable canvas,
@@ -63,6 +59,21 @@ export const createPanel = (client: PacksClient): AppComponent<PanelProps> =>
     const [hideEnded, setHideEnded] = useState<boolean | undefined>(undefined);
     const [mode, setMode] = useState<ViewMode | undefined>(undefined);
     const [report, setReport] = useState<string | undefined>(undefined);
+    const [unlinked, setUnlinked] = useState(false);
+    const screenHref = useScreenHref();
+    const router = useOptionalRouter();
+    const daemon = daemonOfClient(client);
+    /** Opens a ferret's chat on THIS machine through the shell's own route table; says so when the shell has no such page. */
+    const openChat = useCallback(
+      (id: string): void => {
+        const to = chatTarget(screenHref, daemon, id);
+        setUnlinked(to === undefined);
+        if (to === undefined) return;
+        if (router === null) window.location.assign(to);
+        else router.navigate(to);
+      },
+      [screenHref, daemon, router],
+    );
 
     const load = useCallback(async (): Promise<void> => {
       if (subject === undefined) return;
@@ -162,6 +173,11 @@ export const createPanel = (client: PacksClient): AppComponent<PanelProps> =>
             {read.kind === 'ready' && read.stale !== undefined ? (
               <p className="fy-pk-note" role="status">
                 Showing the last reading: it could not be refreshed ({read.stale}).
+              </p>
+            ) : null}
+            {unlinked ? (
+              <p className="fy-pk-note" data-pack-unlinked="" role="status">
+                This machine has no chat page to open, so the chat could not be opened from here.
               </p>
             ) : null}
             {table.rows.length === 0 ? (

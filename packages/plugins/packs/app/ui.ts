@@ -10,7 +10,15 @@
  * (`lib/config-files-client.ts`).
  */
 
-export { daemonOfClient, Markdown, relativeTime, requestSidePanel, useReferenceSurface } from '@ferretry/app';
+export {
+  daemonOfClient,
+  Markdown,
+  relativeTime,
+  requestSidePanel,
+  useOptionalRouter,
+  useReferenceSurface,
+  useScreenHref,
+} from '@ferretry/app';
 export { Badge, type BadgeTone, BottomSheet, Button, cn, Loading, RouteLink } from '@ferretry/app/ui';
 export { MessageFooter, PeerName, ToolGroup } from './components/card-parts.tsx';
 

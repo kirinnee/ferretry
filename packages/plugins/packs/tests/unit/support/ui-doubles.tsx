@@ -55,7 +55,11 @@ export const uiDoubles = {
       </div>
     ) : null,
   relativeTime: realUiModule.relativeTime,
-  daemonOfClient: (): string => 'daemon-1',
+  /** The machine a client talks to: a test names it on the client (`daemon`); a bare one is the first machine. */
+  daemonOfClient: (client?: { daemon?: string }): string => client?.daemon ?? 'daemon-1',
+  // The shell's own hooks, as they ship: a suite supplies the route table through `ScreenHrefProvider` and `RouterProvider`.
+  useScreenHref: realUiModule.useScreenHref,
+  useOptionalRouter: realUiModule.useOptionalRouter,
   requestSidePanel: (request: { daemon?: string | undefined; ferret: string; panelId: string }): void => {
     sidePanelRequests.push(request);
   },
