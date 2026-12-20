@@ -46,6 +46,12 @@
   max-width: 100%;
   min-width: 0;
 }
+/* Settled pieces keep their DOM and interactive state. The browser skips their offscreen layout and
+   remembers each piece's measured block size (`auto`), using one message as the unseen first estimate. */
+.fy-transcript-content > [data-transcript-kind]:not(:last-child) {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 80px;
+}
 /* The rhythm is the theme's flow scale (themes.css "vertical flow"; re-tuned for a phone in the density
    ramp), so these gaps grow and shrink with the type they separate. */
 .fy-transcript-content > [data-transcript-density] {
