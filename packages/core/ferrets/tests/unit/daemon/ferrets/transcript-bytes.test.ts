@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { ApiError } from '@ferretry/kernel/contract';
-import { HarnessTranscriptReplaced } from '../../../../contract/index.ts';
+import { type AccountingTranscriptBytes, HarnessTranscriptReplaced } from '../../../../contract/index.ts';
 import { additivesFixture } from './additives-fixture.ts';
 
 const BYTES = new TextEncoder().encode('{"a":1}\n{"b":2}\n');
@@ -15,9 +15,11 @@ test('the trusted fork boundary survives restart reads and is bound to the assig
     spendFrom: { conversation: 'fork-conversation', offset: 7 },
   });
   const seam = (await f.service.harness(f.id))!;
-  expect((await seam.transcriptBytes!())?.spendFromOffset).toBe(7);
+  const copied: AccountingTranscriptBytes | undefined = await seam.transcriptBytes!();
+  expect(copied?.spendFromOffset).toBe(7);
   f.registry.put({ ...f.registry.get(f.id)!, harnessConversation: 'other-conversation' });
-  expect((await seam.transcriptBytes!())?.spendFromOffset).toBeUndefined();
+  const reassigned: AccountingTranscriptBytes | undefined = await seam.transcriptBytes!();
+  expect(reassigned?.spendFromOffset).toBeUndefined();
 });
 
 test('a trusted fork start persists its receipt; ordinary start admission cannot establish one', async () => {

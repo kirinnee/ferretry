@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { type Instant, instantFromEpochMs } from '@ferretry/std';
-import type { FerretId, HarnessTranscriptBytes } from '@ferretry/core-ferrets/contract';
+import type { FerretId, AccountingTranscriptBytes as HarnessTranscriptBytes } from '@ferretry/core-ferrets/contract';
 import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
 import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
 import { FakeMailbox } from '@ferretry/core-mailbox/contract/testing';
