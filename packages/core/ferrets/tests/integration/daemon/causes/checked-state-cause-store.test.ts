@@ -62,9 +62,9 @@ describe('cause inspection through the real kernel state port', () => {
     expect(await fixture(line(), true).ledger.inspect(id)).toEqual({ kind: 'unavailable' });
   });
 
-  test('should read the actual file, not infer emptiness from a previous lenient first check', async () => {
+  test('should inspect the actual bytes after an earlier default-policy verification rejected them', async () => {
     const f = fixture('bad\n');
-    await f.port.tail(FerretCauseFiles, { maxBytes: 1024, name: id });
+    await expect(f.port.tail(FerretCauseFiles, { maxBytes: 1024, name: id })).rejects.toThrow('not valid JSON');
     expect(await f.ledger.inspect(id)).toEqual({ kind: 'damaged', causes: [], unreadable: 1 });
   });
 

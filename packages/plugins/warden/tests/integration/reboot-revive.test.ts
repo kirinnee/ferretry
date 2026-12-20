@@ -1,5 +1,4 @@
 import { describe, expect, test } from 'bun:test';
-import type { CauseActor, FerretCausesRead } from '@ferretry/core-ferrets/contract';
 import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
 import { fakeConversation } from '@ferretry/plugin-conversation/contract/testing';
 import type { TranscriptEvent } from '@ferretry/plugin-conversation/contract';
@@ -10,6 +9,9 @@ import { createWardenSubsystem } from '../../daemon/subsystem.ts';
 import { fakeKernel, wardenConfig } from '../support/kernel.ts';
 import { askQuestion, wardenAsks } from '../support/asks.ts';
 import { credential, runtime, tool } from '../support/pack.ts';
+
+type FerretCausesRead = Parameters<FakeFerrets['setCauses']>[1];
+type CauseActor = Extract<FerretCausesRead, { kind: 'read' }>['causes'][number]['actor'];
 
 const NOW = Date.parse('2026-11-07T12:00:00.000Z');
 const at = instantFromEpochMs(NOW - 60_000);
