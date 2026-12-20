@@ -56,12 +56,16 @@ describe('BrowserBar in a narrow dock', () => {
     await view.unmount();
   });
 
-  it('gives the address a row of its own when the frame is narrow (the 328px dock showed a 0px address box)', () => {
+  it('keeps the whole bar on ONE slim row when the frame is narrow, the status as its dot (the 328px dock showed a 0px address box)', () => {
     const css = readFileSync(new URL('../../../../app/features/browser/browser.css', import.meta.url), 'utf8');
     expect(css).toMatch(/\.fy-browser-bar-frame\s*\{[^}]*container-type:\s*inline-size/u);
     const narrow = css.slice(css.indexOf('@container fy-browser-bar (max-width: 440px)'));
-    expect(narrow).toMatch(/\.fy-browser-bar\s*\{[^}]*flex-wrap:\s*wrap/u);
-    expect(narrow).toMatch(/\[data-browser-bar-part='address'\]\s*\{[^}]*flex:\s*1 1 100%/u);
+    expect(narrow).toMatch(/\.fy-browser-bar\s*\{[^}]*flex-wrap:\s*nowrap/u);
+    // No second row for the address, and the chip gives up its 11ch word box: the address keeps the room.
+    expect(narrow).not.toMatch(/flex:\s*1 1 100%/u);
+    expect(narrow).toMatch(/\[data-browser-bar-part='chip'\] button\s*\{[^}]*min-width:\s*0/u);
+    // The 44px phone floor is lifted for this bar, down to the style's own control height.
+    expect(css).toMatch(/:root \.fy-browser-bar :is\(button, a\)\s*\{[^}]*min-height:\s*var\(--control-h-desktop\)/u);
   });
 });
 

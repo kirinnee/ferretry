@@ -32,6 +32,7 @@ import {
 } from '../../hooks/use-remote-browser.ts';
 import { type BrowserDaemon, type BrowserSessionScope, sameBrowserDaemon } from '../../lib/scope.ts';
 import { KEYBOARD_CAPTURE_ATTRIBUTE } from '@ferretry/app/ui';
+import { useKeyboardUp } from '../../hooks/use-keyboard-up.ts';
 import {
   isLocalPasteChord,
   isRemoteCompositionKey,
@@ -72,6 +73,9 @@ export type RemoteBrowserDelay = (callback: () => void, delayMs: number) => () =
  * settle before the daemon is asked to re-lay out the real page.
  */
 const REMOTE_BROWSER_RESIZE_DEBOUNCE_MS = 250;
+
+/** The hosted pane's phone text field: focusable and in the page, but no row of the bar's (the display's own sink is the same). */
+const HIDDEN_TYPE_FIELD = 'pointer-events-none absolute size-px resize-none overflow-hidden border-0 p-0 opacity-0';
 
 const defaultObserveSize: RemoteBrowserSizeObserver = (element, onResize) => {
   // A runtime without ResizeObserver cannot report a container box at all. The
@@ -158,8 +162,9 @@ export interface RemoteBrowserPaneProps {
   readonly showPageTabs?: boolean;
   /**
    * True when the host draws the browser's ONE bar (status, pages, address, controls, notices): the pane
-   * then draws none of its own rows and publishes what the bar needs. Only the field that types into the
-   * page on a phone stays, because it has to be a real, visible control.
+   * then draws none of its own rows and publishes what the bar needs. The field that types into the page on a
+   * phone stays a real, focusable control but takes no row: it is one pixel and unseen, like the display's own
+   * keyboard sink, and a tap on the page focuses it (`onTouchInputFocus`).
    */
   readonly hosted?: boolean;
   /** Publishes this pane's engine so a host can label and drive it. */
@@ -202,6 +207,7 @@ export function RemoteBrowserPane({
   // (daemonId, sessionId) scope exists to make impossible.
   if (daemon.daemonId !== scope.daemonId) throw new Error('remote browser scope must belong to the paired daemon');
 
+  const keyboardHeld = useKeyboardUp();
   const { status, error, busy, needsPasskey, runAction, reportError, clearError } = useRemoteBrowser({
     daemon,
     scope,
@@ -221,6 +227,8 @@ export function RemoteBrowserPane({
   const lastViewportRef = useRef('');
   const pairingRef = useRef<{ readonly connection: BrowserDaemon; readonly scope: BrowserSessionScope } | null>(null);
   const scopeEpochRef = useRef(0);
+  const keyboardHeldRef = useRef(keyboardHeld);
+  keyboardHeldRef.current = keyboardHeld;
 
   // The identity that decides liveness is the CONNECTION plus the scope. A
   // re-pair keeps `daemonId` and rotates the base URL or the device token, so
@@ -269,11 +277,16 @@ export function RemoteBrowserPane({
       const viewport = remoteViewportForContainer(size.width, size.height, viewportMode);
       if (viewport === null) return;
       const key = `${viewport.width}x${viewport.height}`;
-      if (lastViewportRef.current === key) return;
+      // A box that is back to the size the page already has (the keyboard went down again) drops a resize still waiting for the shrunken one.
       cancelPending?.();
+      cancelPending = null;
+      if (lastViewportRef.current === key) return;
       cancelPending = delay(() => {
         cancelPending = null;
         if (scopeEpoch !== scopeEpochRef.current) return;
+        // The phone's keyboard shortens this box, but the page keeps the size it was laid out at: re-laying it out under every
+        // keyboard press made the page jump and flicker. The next box after the keyboard is down is judged as usual.
+        if (keyboardHeldRef.current()) return;
         lastViewportRef.current = key;
         runAction({ action: 'resize', width: viewport.width, height: viewport.height });
       }, resizeDebounceMs);
@@ -413,7 +426,11 @@ export function RemoteBrowserPane({
       autoCapitalize="none"
       autoCorrect="off"
       spellCheck={false}
-      className="min-h-[44px] min-w-[10rem] flex-1 resize-none rounded-control border border-border bg-surface px-2 py-2 text-ui text-fg outline-none placeholder:text-muted md:hidden"
+      className={
+        hosted
+          ? HIDDEN_TYPE_FIELD
+          : 'min-h-[44px] min-w-[10rem] flex-1 resize-none rounded-control border border-border bg-surface px-2 py-2 text-ui text-fg outline-none placeholder:text-muted md:hidden'
+      }
       onInput={onTextInput}
       onCompositionStart={() => {
         composingRef.current = true;
@@ -432,7 +449,7 @@ export function RemoteBrowserPane({
       aria-label="Shared remote browser"
     >
       {hosted && (
-        <div className="shrink-0 border-b border-border-soft px-1.5 py-1 md:hidden" data-browser-type-row="">
+        <div className="md:hidden" data-browser-type-row="">
           {typeField}
         </div>
       )}

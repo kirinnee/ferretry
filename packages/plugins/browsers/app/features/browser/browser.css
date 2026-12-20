@@ -280,42 +280,45 @@
   outline-offset: var(--focus-offset);
 }
 
-/* The browser bar answers to the width of its own frame, not the screen: the ferret page docks it in a 328px column
-   on any display, and a viewport breakpoint cannot see that. In a narrow frame the address takes a row of its own,
-   so it is never squeezed to nothing between the page button, the chip and the four step buttons. */
+/* THE BROWSER BAR IS ONE SLIM ROW holding everything (owner, 19 Dec: "ONE bar holding everything"): the page, the address, the
+   status, back, reload and the controls menu, at the style's own control height instead of the phone's 44px floor (lifted
+   here for this bar only, each control keeps a box over 24px, WCAG 2.5.8). The bar answers to the width of its own frame, not
+   the screen: the ferret page docks it in a 328px column on any display, and a viewport breakpoint cannot see that. In a narrow
+   frame the row never wraps: the status is its dot (the word stays in its accessible name and its detail), forward is
+   left out, and the address takes what is left. */
 .fy-browser-bar-frame {
   container-type: inline-size;
   container-name: fy-browser-bar;
 }
+:root .fy-browser-bar :is(button, a) {
+  min-height: var(--control-h-desktop);
+  min-width: var(--control-h-desktop);
+}
 @container fy-browser-bar (max-width: 440px) {
   .fy-browser-bar {
-    flex-wrap: wrap;
-  }
-  .fy-browser-bar [data-browser-bar-part='address'] {
-    order: 10;
-    flex: 1 1 100%;
-    padding-bottom: 2px;
+    flex-wrap: nowrap;
+    gap: var(--gap-xs);
   }
   .fy-browser-bar [data-browser-bar-part='page'] {
     max-width: 5rem;
   }
-  /* The chip's word is never cut: its box is as wide as the longest word it speaks (ch grows with the text size), so
-     it neither clips "Working" at a larger text size nor widens and wraps the bar when the word changes. */
-  .fy-browser-bar [data-browser-bar-part='chip'] {
-    margin-inline-end: auto;
-  }
   .fy-browser-bar [data-browser-bar-part='chip'] button {
-    min-width: 11ch;
-    max-width: none;
-    justify-content: center;
+    min-width: 0;
+    padding-inline: var(--gap-sm);
+  }
+  .fy-browser-bar [data-browser-chip-label] {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .fy-browser-bar [data-browser-bar-part='chip'] button > span[aria-hidden='true'] {
+    display: inline-block;
   }
   .fy-browser-bar [data-browser-bar-part='forward'] {
     display: none;
-  }
-  .fy-browser-bar [data-browser-bar-part='back'],
-  .fy-browser-bar [data-browser-bar-part='reload'],
-  .fy-browser-bar [data-browser-bar-part='menu'] button {
-    min-width: 32px;
   }
 }
 

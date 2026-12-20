@@ -296,7 +296,7 @@ describe('RemoteBrowserPane composition', () => {
     expect(transport.reads).toEqual([scopeA]);
   });
 
-  it('hosted by a workspace tab, drops the standalone chrome and keeps the text field in its own row', async () => {
+  it('hosted by a workspace tab, drops the standalone chrome and keeps the text field, unseen, out of the bar', async () => {
     const transport = new FakeTransport(runningStatus());
     const renderer = await mountPane(
       <RemoteBrowserPane daemon={daemonA} scope={scopeA} transport={transport} schedule={pollSeam().schedule} hosted />,
@@ -305,6 +305,10 @@ describe('RemoteBrowserPane composition', () => {
 
     expect(markup).toContain('data-browser-type-row');
     expect(markup).toContain('Type into remote browser');
+    // One bar holds everything: the field takes no row of its own (one pixel, unseen, still focusable).
+    expect(renderer.root.findByProps({ 'aria-label': 'Type into remote browser' }).props.className).toContain(
+      'opacity-0',
+    );
     expect(markup).not.toContain('Chrome pages');
     expect(markup).not.toContain('10m idle stop');
   });
@@ -593,6 +597,35 @@ describe('RemoteBrowserPane viewport', () => {
     run(() => observer.resize({ width: 900, height: 700 }));
     expect(debounce.live()).toHaveLength(0);
     expect(transport.dispatched()).toHaveLength(1);
+  });
+
+  it('keeps the page at its size while the phone keyboard is up, and does not re-lay it out when it goes down', async () => {
+    const view = Object.assign(new EventTarget(), { width: 390, height: 800 });
+    const host = window as unknown as { visualViewport: unknown };
+    const original = host.visualViewport;
+    host.visualViewport = view;
+    try {
+      const { transport, observer, debounce } = await mountResizable();
+      run(() => observer.resize({ width: 390, height: 700 }));
+      await runAsync(async () => debounce.fire());
+      expect(transport.dispatched()).toEqual([{ action: 'resize', width: 390, height: 700 }]);
+
+      // The keyboard comes up: the box shrinks, the visible window is far shorter than it was.
+      view.height = 400;
+      run(() => view.dispatchEvent(new Event('resize')));
+      run(() => observer.resize({ width: 390, height: 300 }));
+      await runAsync(async () => debounce.fire());
+      expect(transport.dispatched()).toHaveLength(1);
+
+      // It goes down again: the box is the size the page already has, so nothing is asked of the daemon.
+      view.height = 800;
+      run(() => view.dispatchEvent(new Event('resize')));
+      run(() => observer.resize({ width: 390, height: 700 }));
+      expect(debounce.live()).toHaveLength(0);
+      expect(transport.dispatched()).toHaveLength(1);
+    } finally {
+      host.visualViewport = original;
+    }
   });
 
   it('never asks the daemon for a viewport it would reject', async () => {
