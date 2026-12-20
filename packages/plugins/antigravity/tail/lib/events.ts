@@ -12,7 +12,7 @@ const Id = z.string().min(1).max(200);
 const At = InstantSchema;
 
 /** The four one-time answers an ACP agent may offer for a permission request. */
-export const OFFERED = ['allow_once', 'allow_always', 'reject_once', 'reject_always'] as const;
+const OFFERED = ['allow_once', 'allow_always', 'reject_once', 'reject_always'] as const;
 
 export const AgyEventSchema = z.discriminatedUnion('t', [
   /** Ferretry's own `session/prompt` request, seen leaving: the echo that proves the words were delivered. */
