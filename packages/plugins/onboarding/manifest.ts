@@ -9,6 +9,7 @@ import {
 } from './contract/index.ts';
 import { FerretsPort } from '@ferretry/core-ferrets/contract';
 import { LoginsPort } from '@ferretry/plugin-logins/contract';
+import { McpPort } from '@ferretry/plugin-mcp/contract';
 import { RuntimesPort } from '@ferretry/plugin-runtimes/contract';
 import { audit, cap } from '@ferretry/core-gate/contract';
 
@@ -31,7 +32,8 @@ export default definePlugin({
   // Runtimes is optional: it says whether the machine is set up (it has a runtime). Off, the answer is "not set up".
   // Logins offers the provider catalog the "Which AI do you want to use?" page lists under Others; Ferrets says which harnesses are
   // installed (the page lists those, never a list of its own).
-  uses: { runtimes: RuntimesPort, logins: LoginsPort, ferrets: FerretsPort },
+  // MCP is optional: it lists the servers the first run's MCP steps offer. Off, that list says MCP is off.
+  uses: { runtimes: RuntimesPort, logins: LoginsPort, ferrets: FerretsPort, mcp: McpPort },
   provides: { onboarding: OnboardingPort },
 
   actions: {
@@ -52,6 +54,17 @@ export default definePlugin({
         audit: { skip: 'a read' },
         guard: {
           none: 'tool names, whether each is on this machine and the command that gets it; no path outside the tool locations',
+        },
+      }),
+      // The MCP first run (registry design, MCP › First run): the deduped list of every server this machine's harnesses and repos declare.
+      route('GET /v1/onboarding/mcp/scan', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: cap('fleet', 'configure'),
+        noStore: true,
+        audit: { skip: 'a read; names, addresses and key NAMES only, never a value' },
+        guard: {
+          none: 'server names, programs or web addresses without arguments or query, and the names of variables that hold a key',
         },
       }),
       route('POST /v1/onboarding/steps/:plugin/:stepId', {
@@ -93,6 +106,11 @@ export default definePlugin({
       }),
       verb('onboard status', {
         summary: 'the first-run steps and where each stands',
+        args: [],
+        options: [{ flag: '--json', help: 'print the answer as JSON' }],
+      }),
+      verb('onboard mcp scan', {
+        summary: 'list the MCP servers this machine declares, one entry each, and where each was found',
         args: [],
         options: [{ flag: '--json', help: 'print the answer as JSON' }],
       }),
