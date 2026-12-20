@@ -21,7 +21,7 @@
  * Rate-limit headers on a ferret's own requests would sit between 1 and 2; the CLI talks to its
  * provider directly, so the daemon never sees them. That is a declared gap.
  */
-import { epochMs, instantFromEpochMs } from '@ferretry/std';
+import { instantFromEpochMs } from '@ferretry/std';
 import type { AuthorizedOutcome, CredentialPlacement, OutboundHttpRequest } from '@ferretry/core-vault/contract';
 import { QUOTA_NO_NUMBERS_NOTES } from '@ferretry/plugin-logins/contract';
 import type { ProviderQuotaReading, ProviderQuotaSpend, QuotaFile } from '../../../../contract/index.ts';
@@ -144,7 +144,7 @@ export class ProviderQuotaService {
             if (saved !== undefined)
               this.#cache.set(id, {
                 reading: saved.reading,
-                attemptedAt: epochMs(saved.readAt),
+                attemptedAt: Date.parse(saved.readAt),
                 failed: false,
                 failures: 0,
                 retryMs: 0,
