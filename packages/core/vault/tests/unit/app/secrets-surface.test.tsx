@@ -13,7 +13,15 @@ const CHANGED = '2026-08-05T10:00:00.000Z';
 
 const REFERENCE = { name: 'ANTHROPIC_KEY', origin: 'config/daemon.json → agentEnvironment.API_KEY', resolved: true };
 
-const list = (secrets: readonly { name: string; createdAt: string; updatedAt: string }[]) => ({
+const list = (
+  secrets: readonly {
+    name: string;
+    createdAt: string;
+    updatedAt: string;
+    everyTerminal?: true;
+    everyTerminalPaused?: true;
+  }[],
+) => ({
   v: 1,
   health: 'ready',
   secrets,
