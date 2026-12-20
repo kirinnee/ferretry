@@ -56,8 +56,13 @@ function viewer() {
       wake?.();
     },
     /** The first frame from now on that satisfies `accept`: older frames in flight at a size change are skipped. */
-    async next(accept: (frame: BrowserScreencastFrame) => boolean, what: string): Promise<BrowserScreencastFrame> {
-      const from = frames.length;
+    /** Where "from now on" starts: taken BEFORE the act whose frame is wanted, since a still page sends exactly one and it may land before the act returns. */
+    mark: (): number => frames.length,
+    async next(
+      accept: (frame: BrowserScreencastFrame) => boolean,
+      what: string,
+      from = frames.length,
+    ): Promise<BrowserScreencastFrame> {
       const late = Bun.sleep(WAIT_MS).then(() => {
         throw new Error(`no ${what} in ${String(WAIT_MS)} ms`);
       });
@@ -105,8 +110,9 @@ async function inspect(
 }
 
 async function open(path = '/scale'): Promise<void> {
+  const earlier = new Set(context.pages());
   pageId = (await client.newPage({ url: `http://127.0.0.1:${String(site.port)}${path}` })).actedPageId;
-  const page = context.pages().find(each => each.url().endsWith(path));
+  const page = context.pages().find(each => !earlier.has(each) && each.url().endsWith(path));
   if (page === undefined) throw new Error('the page did not open');
   raw = page;
   await raw.bringToFront();
@@ -169,10 +175,12 @@ describe('a screen that watches the page sharply', () => {
     try {
       const inks: number[] = [];
       for (const scale of [1, 2, 3]) {
+        const mark = scale === 1 ? 0 : seen.mark();
         if (scale > 1) await client.resize(pageId, { ...PHONE, scale });
         const frame = await seen.next(
           each => scaleOf(each) === scale && each.width === PHONE.width,
           `frame at ${String(scale)}x`,
+          mark,
         );
         // The frame says its size in CSS pixels whatever it holds, and says its scale only when it is above 1.
         expect(frame).toMatchObject({ width: PHONE.width, height: PHONE.height });
@@ -201,8 +209,9 @@ describe('a screen that watches the page sharply', () => {
     await client.startScreencast(pageId, PHONE, seen.listener);
     try {
       for (const scale of [1, 2, 3]) {
+        const mark = seen.mark();
         await client.resize(pageId, { ...PHONE, scale });
-        await seen.next(each => scaleOf(each) === scale, `frame at ${String(scale)}x`);
+        await seen.next(each => scaleOf(each) === scale, `frame at ${String(scale)}x`, mark);
         for (const [name, at] of [
           ['a', BUTTONS.a],
           ['b', BUTTONS.b],
@@ -228,8 +237,9 @@ describe('a screen that watches the page sharply', () => {
     try {
       const sizes: Array<{ viewport: [number, number]; element: [number, number] }> = [];
       for (const scale of [1, 3]) {
+        const mark = seen.mark();
         await client.resize(pageId, { ...PHONE, scale });
-        await seen.next(each => scaleOf(each) === scale, `frame at ${String(scale)}x`);
+        await seen.next(each => scaleOf(each) === scale, `frame at ${String(scale)}x`, mark);
         const whole = await client.screenshot(pageId);
         const one = await client.screenshot(pageId, { target: { kind: 'selector', selector: '#b' } });
         const dimensions = async (base64: string): Promise<[number, number]> => {
@@ -256,8 +266,9 @@ describe('a screen that watches the page sharply', () => {
     await client.startScreencast(pageId, PHONE, seen.listener);
     try {
       for (const scale of [1, 2, 3]) {
+        const mark = seen.mark();
         await client.resize(pageId, { ...PHONE, scale });
-        const frame = await seen.next(each => scaleOf(each) === scale, `frame at ${String(scale)}x`);
+        const frame = await seen.next(each => scaleOf(each) === scale, `frame at ${String(scale)}x`, mark);
         const rows = 20 * scale;
         const field = await inspect(frame.dataBase64, 'image/jpeg', {
           x: 150 * scale,
@@ -286,8 +297,9 @@ describe('a screen that watches the page sharply', () => {
     const seen = viewer();
     await client.startScreencast(pageId, PHONE, seen.listener);
     try {
+      const mark = seen.mark();
       await client.resize(pageId, { width: 1920, height: 1200, scale: 3 });
-      const frame = await seen.next(each => each.width === 1920, 'frame at the largest viewport');
+      const frame = await seen.next(each => each.width === 1920, 'frame at the largest viewport', mark);
       expect(scaleOf(frame)).toBe(1);
       expect((await inspect(frame.dataBase64, 'image/jpeg', { x: 0, from: 0, to: 0 })).width).toBe(1920);
       expect(await raw.evaluate(() => window.devicePixelRatio)).toBe(1);
