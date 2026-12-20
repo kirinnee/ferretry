@@ -593,6 +593,29 @@ server.
 - **Declared gaps.** A profile cannot opt out of an `everywhere` item (profile layers only add). A running ferret picks it up on
   restart. A hostname that resolves to a private address is not caught by the literal rule (as for the sign-in itself).
 
+## Always loaded (a pin)
+
+A harness keeps most MCP tools behind its own tool search, so a server's tools are not in a ferret's first message until
+the model asks for them. A person can mark a whole server **Always loaded** (`pinned: true` in its `config/mcp/<name>.yaml`;
+Settings › MCP servers › the server's details, one tick box, written through the same stored-server edit as Turn off). Its tools
+are then in the first message, which uses more of the model's memory. What each harness really reads:
+
+| Harness                      | Per server (what Ferretry writes)                                                                  | Per single tool                                                                                                                           |
+| ---------------------------- | -------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| Claude Code (pinned 2.1.337) | `alwaysLoad: true` on the server's entry.                                                          | **No.** Only the server's own author can say so, with `_meta["anthropic/alwaysLoad"]` on a tool (a `false` there needs 2.1.285 or later). |
+| Codex (pinned 0.174.0)       | `omit_tools_from = ["deferred"]` on the server's table. Checked, see below.                        | **No.** `mcp_servers.<name>.tools.<tool>` takes only `approval_mode` and `output_token_limit`.                                            |
+| Every other harness          | Nothing: it has no such setting, so it is written no key and the app names it instead of a switch. | No.                                                                                                                                       |
+
+So **there is no per-tool switch**, because neither harness offers one for a person to set. Sources: Claude Code's
+[MCP page](https://code.claude.com/docs/en/mcp) and OpenAI's
+[Codex configuration reference](https://developers.openai.com/codex/config-reference).
+
+**Codex was checked, not assumed.** On 2026-12-20 the pinned 0.174.0 binary (the release in `codex/daemon/lib/release.ts`,
+size and SHA-256 matched) was run against a fake stdio MCP server with three tools and a fake model endpoint that records the
+first request. Without the key the server's tools are absent from it; with `omit_tools_from = ["deferred"]` they are present
+(as `mcp__docs` tools for `gpt-5.5`; in the code-mode `exec` tool description for `gpt-6.2-sol`). The box's 0.170.0 behaved the
+same. The key is one of `direct`, `deferred` or `code_mode`; leaving a server out of `deferred` is what loads it.
+
 ## Adopting a server this machine declares
 
 `GET /v1/mcp/servers/adopt` lists what the machine declares (a repository's MCP file, a server written inside a runtime,

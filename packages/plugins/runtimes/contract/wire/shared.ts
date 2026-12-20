@@ -159,15 +159,8 @@ const publicOrigin = z.strictObject({
     .optional(),
 });
 
-/** Missing tags in stored setups identify the original registry case. No Registry import crosses this boundary. */
-export const RegistryProvenanceSchema = z.preprocess(
-  value => {
-    if (typeof value === 'object' && value !== null && !Array.isArray(value) && !('source' in value))
-      return { ...value, source: 'registry' };
-    return value;
-  },
-  z.discriminatedUnion('source', [registryOrigin, publicOrigin]),
-);
+/** Where an installed item came from. No Registry import crosses this boundary. */
+export const RegistryProvenanceSchema = z.discriminatedUnion('source', [registryOrigin, publicOrigin]);
 export type RegistryProvenance = z.infer<typeof RegistryProvenanceSchema>;
 
 // ─── Vault ───────────────────────────────────────────────────────────────────────────────────────────────────────

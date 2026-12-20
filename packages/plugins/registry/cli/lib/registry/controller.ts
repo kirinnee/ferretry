@@ -163,7 +163,7 @@ export class RegistryController {
     if (target.withdrawnAt !== undefined) throw new Error(`${target.name} was withdrawn and cannot get a new version`);
     const preview = await this.gateway.preview(found.id, { itemId: target.itemId });
     if (preview.sameAsVersion !== undefined) {
-      const current = target.current ?? Math.max(...target.versions.map(version => version.version));
+      const current = target.current;
       if (preview.sameAsVersion !== current)
         throw new Error(
           `${target.name} is exactly version ${preview.sameAsVersion} again; making an older version current is not built yet — nothing was changed`,
@@ -216,7 +216,7 @@ export class RegistryController {
     const itemIds = (options.item ?? []).map(wanted => resolveItem(found, wanted).itemId);
     const shown = signedLines(found);
     for (const item of found.items.filter(item => item.withdrawnAt === undefined && item.kind === 'tool')) {
-      const current = item.current ?? item.versions.at(-1)?.version;
+      const current = item.current;
       const preview = await this.gateway.preview(found.id, { itemId: item.itemId });
       if (preview.sameAsVersion !== current)
         throw new Error('This tool source changed; review and publish its new version before signing.');

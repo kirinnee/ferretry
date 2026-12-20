@@ -134,8 +134,8 @@ const OwnedRegistryItemSchema = z.strictObject({
   summary: RegistrySummarySchema,
   harness: RegistryHarnessSchema.optional(),
   source: RegistrySourceReferenceSchema,
-  /** The version every registry that lists this item live puts in its manifest. Absent from an older daemon: the latest. */
-  current: z.number().int().min(1).optional(),
+  /** The version every registry that lists this item live puts in its manifest. */
+  current: z.number().int().min(1),
   /** Only when it was asked for (`?sourceState=1`): finding it re-reads the source, so a plain list does not. */
   sourceState: RegistrySourceStateSchema.optional(),
   /** Why a source is `unavailable`, in words. */
@@ -161,8 +161,7 @@ export const OwnedRegistrySchema = z.strictObject({
   /** When the current revision was made. An export signs this instant, so exporting twice is the same bytes. */
   issuedAt: InstantSchema,
   createdAt: InstantSchema,
-  /** Absent from an older daemon: every registry was then a collection. */
-  role: RegistryRoleSchema.optional(),
+  role: RegistryRoleSchema,
   items: z.array(OwnedRegistryItemSchema).readonly(),
 });
 export type OwnedRegistry = z.infer<typeof OwnedRegistrySchema>;
@@ -170,7 +169,7 @@ export type OwnedRegistry = z.infer<typeof OwnedRegistrySchema>;
 /** `GET /v1/registries`: every registry on this machine. */
 export const OwnedRegistryListSchema = z.strictObject({
   publisher: DaemonIdSchema,
-  /** The registry one tap adds to. Absent when there is none yet, and from an older daemon. */
+  /** The registry one tap adds to. Absent when there is none yet. */
   defaultRegistryId: SharedRegistryIdSchema.optional(),
   registries: z.array(OwnedRegistrySchema).readonly(),
 });

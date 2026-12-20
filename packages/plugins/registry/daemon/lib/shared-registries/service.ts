@@ -800,6 +800,7 @@ export class SharedRegistryService {
     const { state } = await this.#sourceState(identity, kept, {
       itemId: kept.itemId,
       addedAt: instant(this.deps.now()),
+      sinceVersion: 1,
     });
     await this.#commit(next);
     return this.#added(caller, next, target, kept, {
@@ -1480,7 +1481,7 @@ export class SharedRegistryService {
     const live = listing.filter(({ entry }) => entry.withdrawnAt === undefined).map(({ registryId }) => registryId);
     const serving = (await this.deps.linkUsage?.serving()) ?? [];
     const { state, note } = withState
-      ? await this.#sourceState(identity, item, { itemId: item.itemId, addedAt: item.createdAt })
+      ? await this.#sourceState(identity, item, { itemId: item.itemId, addedAt: item.createdAt, sinceVersion: 1 })
       : {};
     return {
       itemId: item.itemId,

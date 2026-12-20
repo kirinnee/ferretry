@@ -23,7 +23,6 @@ import type { RegistryPartInstalls } from './parts.ts';
 import { judgeProvenance, rememberOrigin } from './provenance.ts';
 import { removalNotes } from './removal-notes.ts';
 import { runtimeInstallChange } from './runtime-change.ts';
-import { priorComponentOrigins } from './component-origin.ts';
 import { sourceAddress, sourceQueryNotice, type RegistryPublicReader } from './public-read.ts';
 import type {
   RegistryPublicInstallPreviewRequest,
@@ -1024,7 +1023,7 @@ export class RegistryInstallService {
           `${item.name} is already a ${kind === 'mcp' ? 'server' : 'skill'} on this machine, and no install of ours put it there.`,
         );
       const now = await this.#componentHash(component);
-      if (!(await this.#componentMatches(component, replaces?.componentSha256))) edited = now;
+      if (now !== replaces?.componentSha256) edited = now;
     }
     if (item.kind !== 'skill')
       return {
@@ -1387,7 +1386,7 @@ export class RegistryInstallService {
     const kind = record.provenance.kind === 'mcp' ? 'mcp' : 'skills';
     const name = record.provenance.name;
     const component = await this.deps.fleet.storedComponent(kind, name);
-    if (component !== undefined && !(await this.#componentMatches(component, record.componentSha256)))
+    if (component !== undefined && (await this.#componentHash(component)) !== record.componentSha256)
       refuse(
         'registry_install_conflict',
         `${name} was edited on this machine since it was installed, so it was not removed.`,
@@ -1441,12 +1440,6 @@ export class RegistryInstallService {
    */
   async #componentHash(component: unknown): Promise<string> {
     return await this.#hash(canonical(component));
-  }
-
-  async #componentMatches(component: unknown, expected: string | undefined): Promise<boolean> {
-    for (const spelling of [component, ...priorComponentOrigins(component)])
-      if ((await this.#componentHash(spelling)) === expected) return true;
-    return false;
   }
 
   /** The target as this machine spells it, so two spellings of one place are one place (`sameTarget`, the key). */

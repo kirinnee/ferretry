@@ -113,8 +113,7 @@ export interface SharedControllerPorts {
     readonly passkey?: MemberJoinProof;
   }) => Promise<JoinResult>;
   /**
-   * Asks the publisher what joining with this link needs, spending nothing. Absent, the controller joins as it
-   * always did (an app built without the question, or a publisher that does not know it).
+   * Asks the publisher what joining with this link needs, spending nothing. Absent, the controller joins without asking.
    */
   readonly joinOptions?: (options: {
     readonly seed: ShareLinkSeed;

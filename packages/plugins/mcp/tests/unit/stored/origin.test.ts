@@ -18,8 +18,9 @@ test('a public stored server names only its host, never its path, port or query'
   expect(originLine(origin)).toBe('From example.org, not signed by a person');
 });
 
-test('an older registry origin still names its registry, and an owner-added server has no origin line', () => {
+test('a registry origin names its registry, and an owner-added server has no origin line', () => {
   const origin = InstalledFromSchema.parse({
+    source: 'registry',
     publisher: `fy_daemon_${'p'.repeat(43)}`,
     publisherName: 'Ines',
     registryId: `cat_${'r'.repeat(22)}`,

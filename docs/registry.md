@@ -484,9 +484,6 @@ the current version, is the owner's and answers a ferret 403 `forbidden` (older 
 not something an agent needs). The `changes` and the version reads are the same bytes whoever asks. A version read reads the kept copy, and
 refuses a copy that no longer matches its digest.
 
-The feature flag is `registries.versions.1`: a daemon reports it when it answers the item routes above (making a version current and retiring one are `registries.versions.2`, see 3d-2 below), so the app
-dials them only where the machine says it can.
-
 ### Making a version current, retiring one, and the signed version list (registries 3d-2)
 
 Publishing always makes the new version current. This slice adds the other two things an owner does with versions
@@ -567,10 +564,6 @@ written, no revision raised) is not an audit entry. The action comes from the re
 unretire is recorded as an `unretire` that did not succeed, never as a retire; a body that cannot be read is recorded
 as `retirement`.
 
-The feature flag is `registries.versions.2`: a daemon reports it when it answers these three routes, so an owner app
-dials the two owner routes only where the machine says it can. A member app has no flag to read and uses the 404 rule
-above.
-
 **For 3d-3 (recorded, not built).** An install chosen from the version list must keep the existing
 `registry_revision_older` pin: an install chosen from a version list is checked against the manifest the list was
 verified with, and a manifest older than the revision of that registry the app has already seen is refused, so a stale or
@@ -595,8 +588,7 @@ registry that lists the item live.
 `PATCH` with `role: "default"` makes a registry the default **without a revision** (it is not in any manifest). There is
 no demoting to none: another registry replaces it, and deleting the default clears it. `role` and `defaultRegistryId` are
 optional response fields. The CLI: `fy registry ls` marks the default, `fy registry default <registry>` sets it, and
-`fy registry add <registry> --item <itemId>` prints the frozen review and asks y/N. The feature flag is
-`registries.items.1`. The app's use of these is [The app (registries 3c-4)](#the-app-registries-3c-4).
+`fy registry add <registry> --item <itemId>` prints the frozen review and asks y/N. The app's use of these is [The app (registries 3c-4)](#the-app-registries-3c-4).
 
 ### One-tap Add, and Undo (registries 3c-3)
 
@@ -630,15 +622,12 @@ the daemon decides.
   alongside it.
 - Declared gap: **the undo record is in memory.** A restart forgets every token, so Undo then answers 410 and the person
   must withdraw the item the ordinary way (nothing does it for them); it also forgets which revisions were signed, which is why no add survives a restart as
-  retractable. The feature flag is `registries.quick-add.1`. Audit: `registry.changed`, `publish` or `undo`, ids only
+  retractable. Audit: `registry.changed`, `publish` or `undo`, ids only
   ([audit.md](audit.md)); a `review` or `already` answer changed nothing and is not recorded.
 
 ### The app (registries 3c-4)
 
-The skill and MCP rows (`features/registries/registry-item-row.tsx`) use the two routes above. The app ships before the
-daemon, so it asks `GET /v1/health` once per read and uses a route only when the matching flag is there:
-`registries.quick-add.1` for one-tap Add, `registries.items.1` for the default registry, **Make default** and **Add to another
-registry…**. A machine that cannot be asked (the read fails) offers neither, and every row keeps the sheet it had before.
+The skill and MCP rows (`features/registries/registry-item-row.tsx`) use the two routes above.
 
 - **Publish is one tap** when the machine says it can: the row's ⋯ item says where it goes, "Publish in ‹default
   registry›", or "Publish in a new registry, ‹machine›’s skills" while no default exists yet. The app never claims a
@@ -661,22 +650,19 @@ registry…**. A machine that cannot be asked (the read fails) offers neither, a
 - **A refused tap** (`registries_full`, `items_full`, `source_ambiguous`, `source_refused` and the rest) opens the same
   sheet with the refusal in one sentence, so the person can pick a registry by hand.
 - **Sharing › My registries** marks the default registry with a **default** badge, in the list and on the detail. On the
-  detail of any other registry, **⋯ › Make default** (`PATCH role: "default"`) makes it the default and says so; it is
-  shown only when the machine has `registries.items.1`.
+  detail of any other registry, **⋯ › Make default** (`PATCH role: "default"`) makes it the default and says so.
 - **Add to another registry…** (the row's ⋯, for an item already in a registry) reads `GET /v1/registry-items`, finds the
   item by source, and opens the sheet in **add-existing** mode: the registries that already list the item live are
   left out of the picker; the sheet opens already showing the **frozen current version** (a preview by `{itemId}`, no source read; Preview re-reads it); Add sends
   `{itemId, version}` with the version that was reviewed. If the item moved on (409 `current_changed`, or
   `changed_since_preview`) the sheet reads the frozen version again, shows it, and says so, and the person adds
-  again. Without `registries.items.1` the entry opens the ordinary sheet.
+  again.
 
 Versions are in the next section.
 
 ### The owner's versions in the app (registries 3d-4)
 
-The owner sees, compares, rolls back and retires versions from the app. It is built only where the machine
-advertises the flag: `registries.versions.1` for reading (the sheet, the changes, the changes in Publish update) and
-`registries.versions.2` for the three buttons that write. Without them today's screens stay as they were. Everything is
+The owner sees, compares, rolls back and retires versions from the app. Everything is
 the owner's: it appears only on the surfaces that already show owner actions (the row's ⋯ on the skill and MCP rows,
 and Sharing › My registries), never to a member.
 
@@ -1148,9 +1134,6 @@ still the `label` of a member and the `name` of a person in a mint, so nothing a
 
 ### Joining as someone who is already here
 
-**Feature flag: `registries.join-proof.1`**, reported on `/v1/health`, so the app knows this machine asks. An older
-daemon does not, and the app then joins as it always did.
-
 A share code for a person who already has a passkey is **not enough** to add a browser to them: whoever held a
 forwarded invite for Alice would be Alice. So a later join **proves** the person first, and nothing is filed and no
 code is spent until the proof holds.
@@ -1182,7 +1165,7 @@ person's user ID with hidden characters spelled out (`revealHidden`); ‹machine
 screen, because the machine has not named itself before the join: one name from the first screen to the last.
 
 - **The heading** is "You're signing in as **alice** on ‹machine›." on every screen after the Join tap.
-- **A first invite** (`join-open`, or an older daemon): once joined, "Create a passkey for **alice**. You'll use it to
+- **A first invite** (`join-open`): once joined, "Create a passkey for **alice**. You'll use it to
   sign in here." The join answer is what names the person, so this line is shown after the join, not before.
 - **A later invite** (`join-challenge`): "Sign in with your **alice** passkey to add this browser." and a **Sign in
   with passkey** button. The challenge is asked for on the **Join tap**, never on page load, and the passkey on the
@@ -1195,8 +1178,7 @@ screen, because the machine has not named itself before the join: one name from 
   is "the person who sent you this link", because the owner's own name is not known before joining.
 - **On a relay** the same screens appear: `join-options` and `join` are each their own session, over the same carrier
   walk as a plain join (direct first, then the rendezvous), and only a transport failure moves the walk on. The two
-  sessions carry the same browser key, because the challenge is per (share, browser key). An older daemon's `4400` on
-  `join-options` makes the app send a plain `join`, but only once the options record has actually been sent.
+  sessions carry the same browser key, because the challenge is per (share, browser key).
 
 #### Lost devices: "They need a new passkey"
 
@@ -1451,8 +1433,8 @@ ACTIVE in this session … the add button is too overloaded").
   The ⋯ holds, in order:
   - **Open SKILL.md** or, on an MCP row, **Show details** / **Hide details** (so
     every MCP row has a ⋯);
-  - **Publish in ‹default registry›**, one tap with Undo, on a machine with `registries.quick-add.1` ([The app (registries
-    3c-4)](#the-app-registries-3c-4)), or **Publish in a registry…**, which opens the Add to registry sheet. Once a registry
+  - **Publish in ‹default registry›**, one tap with Undo
+    ([The app (registries 3c-4)](#the-app-registries-3c-4)). Once a registry
     here holds the item, **Publish in another registry…** too. Only for items this machine could share, never for what
     someone else's registry installed;
   - **Share…**, for this machine's own items: **Send a copy** makes a download link; where a registry holds it,
