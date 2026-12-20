@@ -178,7 +178,11 @@ describe('a login offers the model only on positive evidence', () => {
   });
 
   it('should not take customIds, or an unlisted id, for evidence', () => {
-    const custom = runtime('claude-b', { catalogId: 'zai', customIds: true, choices: [{ id: 'other' }] as never });
+    const custom = runtime('claude-b', {
+      catalogId: 'zai',
+      customIds: true,
+      choices: [{ id: 'other', label: 'other', efforts: [], available: true }],
+    });
     should(pick([custom], 'exact-model').kind).equal('none');
     should(pick([runtime('claude-b', { modelSet: { source: 'harness-default' } })], 'exact-model').kind).equal('none');
   });
@@ -187,15 +191,44 @@ describe('a login offers the model only on positive evidence', () => {
     should(pick([runtime('claude-b', listing('opus', true))], 'opus[1m]').kind).equal('none');
     should(pick([runtime('claude-b', listing('opus[1m]', true))], 'opus[1m]').kind).equal('chosen');
     should(
-      pick([runtime('claude-b', { catalogId: 'anthropic', choices: [{ id: 'opus[1m]' }] as never })], 'opus[1m]').kind,
+      pick(
+        [
+          runtime('claude-b', {
+            catalogId: 'anthropic',
+            choices: [{ id: 'opus[1m]', label: 'Opus 1M', efforts: [], available: true }],
+          }),
+        ],
+        'opus[1m]',
+      ).kind,
     ).equal('chosen');
   });
+
+  for (const customIds of [false, true]) {
+    it(`should require exact, available catalog evidence with customIds=${customIds}`, () => {
+      const catalog = (id: string, available: boolean) =>
+        runtime('claude-b', {
+          catalogId: 'anthropic',
+          customIds,
+          choices: [{ id, label: id, efforts: ['high'], available }],
+        });
+      should(pick([catalog('exact-model', false)], 'exact-model').kind).equal('none');
+      should(pick([catalog('exact-model', true)], 'exact-model').kind).equal('chosen');
+      should(pick([catalog('opus', true)], 'opus[1m]').kind).equal('none');
+      should(pick([catalog('opus[1m]', false)], 'opus[1m]').kind).equal('none');
+      should(pick([catalog('opus[1m]', true)], 'opus[1m]').kind).equal('chosen');
+    });
+  }
 });
 
 describe('providerOf', () => {
   it('should read a catalog as its provider, a native login as its harness provider, and nothing else as shared', () => {
     // Act
-    const catalogued = providerOf(runtime('glm', { catalogId: 'zai', choices: [{ id: 'exact-model' }] as never }));
+    const catalogued = providerOf(
+      runtime('glm', {
+        catalogId: 'zai',
+        choices: [{ id: 'exact-model', label: 'Exact model', efforts: [], available: true }],
+      }),
+    );
     const nativeClaude = providerOf(runtime('claude-a'));
     const nativeCodex = providerOf(runtime('codex-a', { harness: 'codex' }));
     const handMade = providerOf(runtime('proxy', { credential: { id: 'proxy-login', store: 'environment' } }));
@@ -223,7 +256,10 @@ describe('chooseMoveTarget', () => {
         runtime('claude-b'),
         runtime('claude-c'),
         runtime('codex-a', { harness: 'codex' }),
-        runtime('glm', { catalogId: 'zai', choices: [{ id: 'exact-model' }] as never }),
+        runtime('glm', {
+          catalogId: 'zai',
+          choices: [{ id: 'exact-model', label: 'Exact model', efforts: [], available: true }],
+        }),
       ],
       credentials: [
         exhausted,
@@ -310,7 +346,10 @@ describe('chooseMoveTarget', () => {
       runtimes: [
         runtime('claude-a'),
         runtime('claude-b'),
-        runtime('glm', { catalogId: 'zai', choices: [{ id: 'exact-model' }] as never }),
+        runtime('glm', {
+          catalogId: 'zai',
+          choices: [{ id: 'exact-model', label: 'Exact model', efforts: [], available: true }],
+        }),
       ],
       credentials: [
         credential('claude-a-login'),
@@ -498,7 +537,10 @@ describe('chooseFailoverTarget', () => {
       runtime('claude-b'),
       runtime('claude-c'),
       runtime('claude-spent'),
-      runtime('glm', { catalogId: 'zai', choices: [{ id: 'exact-model' }] as never }),
+      runtime('glm', {
+        catalogId: 'zai',
+        choices: [{ id: 'exact-model', label: 'Exact model', efforts: [], available: true }],
+      }),
     ],
     credentials: [
       credential('claude-a-login', used(100)),

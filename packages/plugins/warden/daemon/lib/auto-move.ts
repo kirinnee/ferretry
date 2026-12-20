@@ -351,10 +351,11 @@ function moveRefusal(
 
 /** Whether a login LISTS the model, as the exact id and available: a custom-ids catalog or an unavailable row is no evidence. */
 function listsModel(runtime: FleetRuntimeView, model: string): boolean {
-  if (runtime.models !== undefined) return runtime.models.choices.some(choice => choice.id === model);
+  if (runtime.models !== undefined)
+    return runtime.models.choices.some(choice => choice.id === model && choice.available === true);
   return (
     runtime.modelSet.source === 'model-set' &&
-    (runtime.modelSet.models ?? []).some(entry => entry.id === model && entry.available)
+    (runtime.modelSet.models ?? []).some(entry => entry.id === model && entry.available === true)
   );
 }
 

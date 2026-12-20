@@ -2290,7 +2290,11 @@ describe('keeping the exact model when moving logins', () => {
   });
 
   it('should refuse the move at the final gate when the live model is no longer the one it was weighed for', async () => {
-    const it_ = subject({ facts: async () => modelFacts(), launchOf: async () => ({ model: 'changed-model' }) });
+    let reads = 0;
+    const it_ = subject({
+      facts: async () => modelFacts(),
+      launchOf: async () => ({ model: ++reads === 1 ? 'exact-model' : 'changed-model' }),
+    });
     await run(it_);
     should(it_.recorded.moves).be.empty();
     should(it_.recorded.proposed).be.empty();
@@ -2306,6 +2310,7 @@ describe('keeping the exact model when moving logins', () => {
       const it_ = subject({ facts: async () => modelFacts(), launchOf });
       await run(it_);
       should(it_.recorded.moves).be.empty();
+      should((await it_.service.moveCandidates([modeled()], config()))[0]?.candidates).be.empty();
     }
   });
 

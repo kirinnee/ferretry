@@ -531,10 +531,7 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
       return ferret === undefined ? undefined : (ferret.runtime ?? ferret.harness);
     },
     launchOf: async sessionId => {
-      const ferret = await ferrets.get(sessionId as FerretId);
-      return ferret?.model === undefined
-        ? undefined
-        : { model: ferret.model, ...(ferret.effort === undefined ? {} : { effort: ferret.effort }) };
+      return await ferrets.launchFacts(sessionId as FerretId).catch(() => undefined);
     },
     ledger: moveLedger,
     propose: async (proposal, because, reading) => {

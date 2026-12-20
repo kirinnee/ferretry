@@ -780,7 +780,13 @@ export class WardenAutoMoveService {
     config: WardenConfig,
   ): Promise<readonly WardenMoveCandidates[]> {
     const facts = await this.ports.facts().catch(() => undefined);
-    return sessions.flatMap(({ config: session }) => {
+    const live = await Promise.all(
+      sessions.map(async view => {
+        const launch = await this.ports.launchOf(view.config.id).catch(() => undefined);
+        return { ...view, config: { ...view.config, model: launch?.model } };
+      }),
+    );
+    return live.flatMap(({ config: session }) => {
       if (session.agent === undefined || session.harness === undefined) return [];
       const ready =
         facts === undefined
@@ -939,7 +945,16 @@ export class WardenAutoMoveService {
           },
         };
       }
-      return await this.consider(subject, config, resolved, nowMs, wave);
+      const launch = await this.ports.launchOf(subject.id).catch(() => undefined);
+      if (launch === undefined)
+        return this.hold(
+          subject,
+          resolved,
+          nowMs,
+          'launch_unread',
+          'Not moved: its current model could not be established; the Warden will check again.',
+        );
+      return await this.consider({ ...subject, model: launch.model }, config, resolved, nowMs, wave);
     } catch (error) {
       // A provider outage is not this ferret's failure: it waits where it is, listed once, and the next sweep tries again.
       if (error instanceof FactsUnavailableError) return await this.holdUnavailable(subject, memory, nowMs, error);

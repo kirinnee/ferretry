@@ -480,6 +480,8 @@ export interface FerretSessionPort {
    * neither was ever decided, or the documents are unreadable: the launch then follows the start options.
    */
   launchFast?(ferret: FerretId): Promise<boolean | undefined>;
+  /** Current launch facts from the same helpers as the move's keep check; unreadable or unknown means no answer. */
+  launchFacts?(ferret: FerretId): Promise<{ readonly model: string; readonly effort?: string } | undefined>;
   /**
    * Records (or, for `undefined`, drops) the ferret's own compaction choice in its session config, keeping every other field
    * and writing atomically. The value reaching it has already been parsed by the service.

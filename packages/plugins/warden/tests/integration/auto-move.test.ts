@@ -1,9 +1,18 @@
-import { describe, it } from 'bun:test';
+import { afterEach, describe, it } from 'bun:test';
 import should from 'should';
 import type { AskRef } from '@ferretry/core-asks/contract/v2';
 import { daemonNotices, wardenAsks } from '../support/asks.ts';
 import { findAll } from '../../daemon/ask-reads.ts';
-import type { FerretId, FerretSummary, MoveOptions } from '@ferretry/core-ferrets/contract';
+import {
+  FerretConfigFile,
+  FerretStateFile,
+  FerretsPort,
+  type FerretId,
+  type FerretSummary,
+  type FerretsApi,
+  type MoveOptions,
+} from '@ferretry/core-ferrets/contract';
+import { host, portConsumer, record } from '../../../../core/ferrets/tests/unit/daemon/ferrets/route-fixture.ts';
 import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
 import { fakeConversation } from '@ferretry/plugin-conversation/contract/testing';
 import { fakeTerminals } from '@ferretry/plugin-terminals/contract/testing';
@@ -54,6 +63,8 @@ function world(
     /** The ferret has a live autonomous lead (`boss`), who is told why it was not moved. */
     readonly lead?: boolean;
     readonly surfaces?: 'viewed' | 'page' | 'terminals-fail' | 'browsers-fail' | 'terminals-off';
+    /** A real, composed Ferrets launch-facts port over session documents. */
+    readonly live?: Pick<FerretsApi, 'launchFacts'>;
   } = {},
 ) {
   const fake = fakeKernel({
@@ -61,6 +72,7 @@ function world(
     start: '2026-11-07T12:00:00.000Z',
   });
   const ferrets = new MovingFerrets();
+  if (options.live !== undefined) ferrets.launchFacts = options.live.launchFacts;
   const conversation = fakeConversation();
   if (options.lead === true) ferrets.add({ id: ferretId('boss'), mode: 'auto', state: 'working' });
   ferrets.add({
@@ -173,6 +185,118 @@ function world(
     },
   };
 }
+
+const launchHosts: Awaited<ReturnType<typeof host>>[] = [];
+afterEach(async () => {
+  for (const h of launchHosts.splice(0)) await h.stop();
+});
+
+/** Real Ferrets daemon -> SessionFiles -> shared currentLaunch helpers -> Warden subsystem. */
+async function liveWorld() {
+  const h = await host([{ ...record('f1'), runtime: LIMITED, mode: 'auto' }], { plugins: [portConsumer('warden')] });
+  launchHosts.push(h);
+  const state = h.state('ferrets');
+  const config = {
+    ...JSON.parse(state.raw(FerretConfigFile, 'f1')!),
+    model: 'exact-model',
+    launchReasoningEffort: 'low',
+  };
+  const initial = JSON.parse(state.raw(FerretStateFile, 'f1')!);
+  state.plant(FerretConfigFile, JSON.stringify(config), 'f1');
+  state.plant(FerretStateFile, JSON.stringify(initial), 'f1');
+  const port = h.provided(FerretsPort, 'warden');
+  const choices = (id: string) => [{ id, label: id, efforts: ['low', 'high'], available: true }];
+  const w = world({
+    live: port,
+    runtimes: [
+      runtime('claude-a'),
+      runtime('claude-b', { catalogId: 'anthropic', choices: choices('exact-model') }),
+      runtime('claude-c', { catalogId: 'anthropic', choices: choices('pane-model') }),
+    ],
+    logins: () => ({ list: async () => ({ logins: ['a', 'b', 'c'].map(id => credential(`claude-${id}-login`)) }) }),
+  });
+  return {
+    ...w,
+    port,
+    switched: () =>
+      state.plant(
+        FerretStateFile,
+        JSON.stringify({
+          ...initial,
+          observedModel: 'pane-model',
+          observedReasoningEffort: 'high',
+          observedModelAt: '2027-01-15T09:00:00.000Z',
+        }),
+        'f1',
+      ),
+    unreadable: () => state.plant(FerretStateFile, '{broken', 'f1'),
+    restored: () => state.plant(FerretStateFile, JSON.stringify(initial), 'f1'),
+  };
+}
+
+describe('Warden reads the current launch through the composed Ferrets port', () => {
+  it('ranks a newer pane model and carries its effort despite the stale start summary', async () => {
+    const w = await liveWorld();
+    w.switched();
+    should((await w.ferrets.get(ferretId('f1')))?.model).equal('exact-model');
+    should(await w.port.launchFacts(ferretId('f1'))).eql({ model: 'pane-model', effort: 'high' });
+    await w.sweep();
+    const [ask] = await w.proposals();
+    should(ask?.title).containEql('claude-c-wrapper');
+    await w.approve(ask!.ref);
+    should(w.ferrets.moves.map(move => [move.runtime, move.options.keep])).eql([
+      ['claude-c-wrapper', { model: 'pane-model', effort: 'high' }],
+    ]);
+  });
+
+  it('refuses an old approval for the former model, then retries it when the live model is restored', async () => {
+    const w = await liveWorld();
+    await w.sweep();
+    const [ask] = await w.proposals();
+    should(ask?.title).containEql('claude-b-wrapper');
+    w.switched();
+    await w.approve(ask!.ref).catch(() => undefined);
+    should(w.ferrets.moves).eql([]);
+    should(await w.proposals()).have.length(1);
+    w.restored();
+    await w.approve(ask!.ref, 'approve-restored');
+    should(w.ferrets.moves[0]?.options.keep).eql({ model: 'exact-model', effort: 'low' });
+  });
+
+  it('holds an unreadable state without a sticky failure and retries after recovery', async () => {
+    const w = await liveWorld();
+    w.unreadable();
+    await w.sweep();
+    should(w.ferrets.moves).eql([]);
+    should(await w.proposals()).eql([]);
+    w.switched();
+    await w.sweep();
+    const [ask] = await w.proposals();
+    should(ask?.title).containEql('claude-c-wrapper');
+    w.unreadable();
+    await w.approve(ask!.ref).catch(() => undefined);
+    should(w.ferrets.moves).eql([]);
+    w.switched();
+    await w.approve(ask!.ref, 'approve-readable');
+    should(w.ferrets.moves[0]?.options.keep).eql({ model: 'pane-model', effort: 'high' });
+  });
+
+  it('names a ready login in the failed-move notice using the live model', async () => {
+    const w = await liveWorld();
+    w.switched();
+    await w.sweep();
+    const [ask] = await w.proposals();
+    w.ferrets.refusal = 'temporarily unavailable';
+    await w.approve(ask!.ref).catch(() => undefined);
+    // The pane is now idle: the candidate callback, rather than the mid-turn advice, decides the next action.
+    w.ferrets.setState(ferretId('f1'), 'idle');
+    await w.sweep();
+    const failed = (await daemonNotices(w.asks)).filter(item => item.key === 'warden:auto-move-failed');
+    should(JSON.stringify(failed)).containEql('A login can take it now');
+    should(JSON.stringify(failed)).containEql('claude-c-wrapper');
+    should(JSON.stringify(failed)).not.containEql('Wait for a login to reset');
+  });
+});
 
 describe('the warden moving a ferret whose login hit its limit', () => {
   it('should run remedies even when the committed-answer feed is unavailable and retry the drain later', async () => {
