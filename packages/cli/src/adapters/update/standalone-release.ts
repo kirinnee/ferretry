@@ -1,3 +1,4 @@
+import { lockPrivateFile } from '@ferretry/kernel/host';
 import { chmod, mkdtemp, rename, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { releaseDownloadBase } from '@ferretry/plugin-updates/contract';
@@ -59,6 +60,7 @@ export class StandaloneRelease implements IStandaloneReleasePort {
   private readonly fetcher: ReleaseFetch;
   private readonly timeoutMs: number;
   private readonly transaction: StandaloneTransaction;
+  readonly #locked = new Set<string>();
 
   constructor(private readonly options: StandaloneReleaseOptions) {
     this.fetcher = options.fetcher ?? ((input, init) => fetch(input, init));
@@ -66,11 +68,44 @@ export class StandaloneRelease implements IStandaloneReleasePort {
     this.transaction = new StandaloneTransaction(options.rename);
   }
 
+  async lock(directory: string): Promise<() => void> {
+    const busy = 'Another updater is using this installation. Wait for it to finish, then retry.';
+    if (this.#locked.has(directory)) throw new Error(busy);
+    const release = lockPrivateFile(directory, '.update.lock', 'standalone update');
+    if (release === undefined) throw new Error(busy);
+    this.#locked.add(directory);
+    let held = true;
+    return () => {
+      if (!held) return;
+      held = false;
+      this.#locked.delete(directory);
+      release();
+    };
+  }
+
+  async #underLock<T>(directory: string, action: () => Promise<T>): Promise<T> {
+    if (this.#locked.has(directory)) return await action();
+    const release = await this.lock(directory);
+    try {
+      return await action();
+    } finally {
+      release();
+    }
+  }
+
   async recover(directory: string): Promise<void> {
-    await this.transaction.recover(directory);
+    await this.#underLock(directory, () => this.transaction.recover(directory));
   }
 
   async stage(
+    version: string,
+    directory: string,
+    observer?: UpdateObserver,
+  ): Promise<StagedRelease | StandaloneRefusal> {
+    return await this.#underLock(directory, () => this.#stage(version, directory, observer));
+  }
+
+  async #stage(
     version: string,
     directory: string,
     observer?: UpdateObserver,
@@ -107,11 +142,11 @@ export class StandaloneRelease implements IStandaloneReleasePort {
   }
 
   async swap(staged: StagedRelease): Promise<void> {
-    await this.transaction.swap(staged);
+    await this.#underLock(staged.directory, () => this.transaction.swap(staged));
   }
 
   async rollback(directory: string): Promise<void> {
-    await this.transaction.rollback(directory);
+    await this.#underLock(directory, () => this.transaction.rollback(directory));
   }
 
   /** Every binary a release swap may replace: the ones every install has, then the ones only some do. */

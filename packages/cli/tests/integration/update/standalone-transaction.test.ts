@@ -232,3 +232,97 @@ for (let crash = 1; crash <= 5; crash += 1)
     await command(directory, adapter());
     for (const name of names) expect(await readFile(join(directory, name), 'utf8')).toBe(`old ${name}`);
   });
+
+test('a second refused preflight cannot undo the last successful generation', async () => {
+  const directory = await fixture();
+  const real = adapter();
+  await real.swap({ directory, names });
+  // The new attempt fails BEFORE replacing the prior activated journal.
+  for (const name of names) await writeFile(join(directory, `${name}.new`), `later ${name}`);
+  await rm(join(directory, 'fyw.new'));
+  const { out } = await command(directory, {
+    lock: dir => real.lock(dir),
+    recover: dir => real.recover(dir),
+    stage: async () => ({ directory, names }),
+    swap: staged => real.swap(staged),
+    rollback: dir => real.rollback(dir),
+  });
+  expect(out.exitCode).toBe(1);
+  for (const name of names) expect(await readFile(join(directory, name), 'utf8')).toBe(`new ${name}`);
+});
+
+test('two updater commands serialize one installation from preflight through verification', async () => {
+  const directory = await fixture();
+  const first = adapter();
+  const second = adapter();
+  const reached = Promise.withResolvers<void>();
+  const proceed = Promise.withResolvers<void>();
+  let secondStaged = false;
+  const active = command(directory, {
+    lock: dir => first.lock(dir),
+    recover: dir => first.recover(dir),
+    stage: async () => {
+      reached.resolve();
+      await proceed.promise;
+      return { refused: 'fixture ends after preflight' };
+    },
+    swap: staged => first.swap(staged),
+    rollback: dir => first.rollback(dir),
+  });
+  try {
+    await reached.promise;
+    const other = await command(directory, {
+      lock: dir => second.lock(dir),
+      recover: dir => second.recover(dir),
+      stage: async () => {
+        secondStaged = true;
+        return { directory, names };
+      },
+      swap: staged => second.swap(staged),
+      rollback: dir => second.rollback(dir),
+    });
+    expect(other.out.text).toContain('Another updater is using this installation');
+    expect(secondStaged).toBe(false);
+    for (const name of names) expect(await readFile(join(directory, name), 'utf8')).toBe(`old ${name}`);
+  } finally {
+    proceed.resolve();
+    await active;
+  }
+  // Releasing a lease keeps the inode and allows the next attempt to acquire it.
+  const release = await second.lock(directory);
+  release();
+  release();
+});
+
+test('a concurrent updater cannot recover the live writer’s journal as though it had crashed', async () => {
+  const directory = await fixture();
+  const reached = Promise.withResolvers<void>();
+  const proceed = Promise.withResolvers<void>();
+  const first = adapter(async (from, to) => {
+    await rename(from, to);
+    if (from.endsWith('/fy.new')) {
+      reached.resolve();
+      await proceed.promise;
+    }
+  });
+  const second = adapter();
+  const active = command(directory, {
+    lock: dir => first.lock(dir),
+    recover: dir => first.recover(dir),
+    stage: async () => ({ directory, names }),
+    swap: staged => first.swap(staged),
+    rollback: dir => first.rollback(dir),
+  });
+  try {
+    await reached.promise;
+    const other = await command(directory, second);
+    expect(other.out.text).toContain('Another updater is using this installation');
+    expect(await readFile(join(directory, 'fy'), 'utf8')).toBe('new fy');
+    expect(await readFile(join(directory, 'fyd'), 'utf8')).toBe('old fyd');
+  } finally {
+    proceed.resolve();
+    await active;
+  }
+  // The fixture's old health response causes the first attempt's own rollback, after the lease covered its verification.
+  for (const name of names) expect(await readFile(join(directory, name), 'utf8')).toBe(`old ${name}`);
+});

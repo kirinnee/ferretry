@@ -136,6 +136,7 @@ export class DaemonUpdater {
 
   async update(options: DaemonUpdateOptions): Promise<void> {
     const startedAt = this.deps.clock.now();
+    let unlock: (() => void) | undefined;
     let from = '0.0.0';
     let target = options.to !== undefined && VersionSchema.safeParse(options.to).success ? options.to : '0.0.0';
     try {
@@ -143,6 +144,7 @@ export class DaemonUpdater {
       this.progress.start('Checking for an update');
       const method = classifyInstallMethod(await this.deps.facts.facts(daemon));
       if (method.kind === 'standalone') {
+        unlock = await this.deps.standalone.lock?.(method.directory);
         await this.deps.standalone.recover?.(method.directory);
         daemon = this.deps.lifecycle.installed();
       }
@@ -193,6 +195,8 @@ export class DaemonUpdater {
     } catch (error: unknown) {
       // A refusal and a failure end the same way: one sentence, a non-zero exit, and the report.
       await this.#finish(options, { from, target, outcome: 'failed', message: errorText(error) });
+    } finally {
+      unlock?.();
     }
   }
 
@@ -496,13 +500,8 @@ export class DaemonUpdater {
         );
         if ('refused' in staged) return { kind: 'failed', message: staged.refused };
         this.progress.start('Swapping in the new binaries');
-        try {
-          await this.deps.standalone.swap(staged);
-        } catch (error) {
-          // Also cover ports that fail before they can return an undo callback. Recovery is idempotent.
-          await this.deps.standalone.rollback(method.directory);
-          throw error;
-        }
+        // A swap owns its attempt's undo; a refused preflight must never undo an earlier successful install.
+        await this.deps.standalone.swap(staged);
         return {
           kind: 'applied',
           daemonPath: daemon.path,

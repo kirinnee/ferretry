@@ -305,7 +305,9 @@ Every required binary, including each installed worker component, must be presen
 durable `.update-transaction.json` undo journal before touching live paths. A rename failure restores the complete old set within that attempt;
 an interrupted activation or rollback is repaired on the next updater invocation, before version planning, even if the next build cannot verify a
 new download. Rollback itself records its intent before restoring anything. A prior successful generation's journal is removed before its backups
-are cleaned, so a failed second update cannot undo only part of an earlier generation.
+are cleaned, so a failed second update cannot undo only part of an earlier generation. One stable-inode OS lock per installation is held from preflight and recovery through health verification. A refused preflight owns no undo, and only the attempt that changed the installation can roll it back. Recovery runs only while holding that lock.
+
+**First upgrade from a build without this journal:** that first update runs the older updater, so it has none of the transaction or recovery guarantees above. Stop the daemon and worker, install one complete matching release with the installer, then restart them. Later updates run this journal-aware updater and have the guarantee described here.
 
 **No key, no self-update.** A build that carries no release key refuses the standalone update and
 prints the `install.sh` command, which verifies checksums only. Signing is set up once by the owner:
