@@ -22,17 +22,6 @@ export function isolatedEnvironment(home: string): Readonly<Record<string, strin
   return Object.fromEntries(Object.entries(OPENCODE_HOME_ENV).map(([name, relative]) => [name, `${home}/${relative}`]));
 }
 
-/**
- * What Ferrets reserves for the login (`Harness.loginOwnedEnv`): OpenCode's own selectors (the login gives none, so the child gets
- * none) and every provider key variable the `opencode:` half may set (one rule, `@ferretry/plugin-logins/contract`
- * `opencode-provider.ts`: a name shaped `…_API_KEY`, `…_AUTH_TOKEN` or `…_BEARER_TOKEN[_…]`). Every name on the built-in list below has
- * that shape, so what a launch strips from the inherited environment by that list is always reserved too: no launch part, plugin
- * variable or shell can add or outrank it. The catalog's own names (models.dev, read at launch) are stripped as well; a catalog
- * name that does not have the shape (an account id, a region) is stripped but not reserved, and an inherited key-shaped name on
- * NO list is reserved but cannot be stripped by name: the two declared residuals in docs/provider-presets.md.
- */
-export const isLoginOwned = (name: string): boolean => isOpencodeSelector(name) || isOpencodeProviderVariable(name);
-
 /** These inherited selectors must never attach to a shared server or carry an Anthropic subscription. */
 const UNSET = [
   'OPENCODE_CONFIG',
@@ -80,19 +69,71 @@ export const BUILT_IN_PROVIDER_ENVIRONMENT = [
 ] as const;
 
 /**
- * Every variable a launch unsets: OpenCode's selectors (never left alone, whatever a login names) and every provider variable — the
- * built-in list plus `known`, the catalog's — except the ones the login itself sets (`provided`, names only). With no catalog read
- * (`known` empty) the built-in list still holds: an unreadable catalog never leaves more inherited provider keys in, only the ones
- * no list names.
+ * Provider METADATA beside the key: the address and model selectors OpenCode (and the SDKs under it) read for a provider
+ * (`OPENAI_BASE_URL`, `AZURE_RESOURCE_NAME`). The login owns them with its key: a launch strips them from the inherited environment
+ * unless the login gives them, and no launch part, plugin variable or shell can set one for it.
  */
-export function unsetNames(provided: readonly string[] = [], known: readonly string[] = []): readonly string[] {
-  const keep = new Set(provided);
+export const BUILT_IN_PROVIDER_METADATA_ENVIRONMENT = [
+  'ANTHROPIC_BASE_URL',
+  'ANTHROPIC_MODEL',
+  'ANTHROPIC_SMALL_FAST_MODEL',
+  'OPENAI_BASE_URL',
+  'OPENAI_API_BASE',
+  'OPENAI_ORG_ID',
+  'OPENAI_ORGANIZATION',
+  'OPENAI_MODEL',
+  'GEMINI_MODEL',
+  'AZURE_RESOURCE_NAME',
+  'AZURE_OPENAI_ENDPOINT',
+  'AZURE_API_VERSION',
+] as const;
+
+/**
+ * The SHAPE of provider metadata: a provider-prefixed name ending in an address, model or account selector. It is what a launch
+ * reserves when no list names a variable (no catalog read, a provider the catalog does not know yet), so an unknown provider
+ * variable is never passed through. Ferretry's own prefixes are never provider metadata.
+ */
+const METADATA_NAME =
+  /^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*_(?:BASE_URL|API_BASE|API_URL|ENDPOINT|(?:SMALL_FAST_|SMALL_)?MODEL|ORG_ID|ORGANIZATION|RESOURCE_NAME|API_VERSION|ACCOUNT_ID|GATEWAY_ID)$/u;
+const NOT_PROVIDER = /^(?:FY_|FERRET|GIT_|SSH_|GITHUB_|TMUX)/u;
+
+/** Whether `name` has the shape of a provider variable: a key (the `opencode:` half's own allowlist) or provider metadata. */
+export const isProviderShaped = (name: string): boolean =>
+  isOpencodeProviderVariable(name) ||
+  (!isOpencodeSelector(name) && !NOT_PROVIDER.test(name) && METADATA_NAME.test(name));
+
+/**
+ * THE ownership policy, one for the pane and the ACP route: the login owns OpenCode's selectors and every provider variable (key and
+ * metadata) of the providers it can name. `known` is the catalog's `env` names (models.dev, read at launch; empty when none was
+ * read). The owned set is the selectors, the built-in lists, `known`, and — whatever the catalog says — every name SHAPED like a
+ * provider variable, so an unreadable catalog only makes the policy more conservative, never looser.
+ * - `owns(name)` is what Ferrets reserves (`Harness.loginOwnedEnv`): the child gets the login's value for it or none.
+ * - `strip(provided)` is what a launch unsets from the inherited environment (`env -u`): every NAMED owned variable except the ones
+ *   the login itself sets (`provided`, names only). A shaped name no list names cannot be unset by name; it is reserved instead.
+ * Every stripped name is owned, so the two never disagree.
+ */
+export function providerOwnership(known: readonly string[] = []): {
+  readonly owns: (name: string) => boolean;
+  readonly strip: (provided?: readonly string[]) => readonly string[];
+} {
+  const named = new Set<string>([
+    ...BUILT_IN_PROVIDER_ENVIRONMENT,
+    ...BUILT_IN_PROVIDER_METADATA_ENVIRONMENT,
+    ...known,
+  ]);
   const selectors = new Set<string>(UNSET);
-  const providers = [...new Set([...BUILT_IN_PROVIDER_ENVIRONMENT, ...known])].filter(
-    name => !keep.has(name) && !selectors.has(name),
-  );
-  return [...UNSET, ...providers];
+  return {
+    owns: name => isOpencodeSelector(name) || named.has(name) || isProviderShaped(name),
+    strip: (provided = []) => {
+      const keep = new Set(provided);
+      return [...UNSET, ...[...named].filter(name => !keep.has(name) && !selectors.has(name))];
+    },
+  };
 }
+
+/** Every variable a launch unsets: OpenCode's selectors (never left alone) and every owned provider variable the login does not set itself. */
+export const unsetNames = (provided: readonly string[] = [], known: readonly string[] = []): readonly string[] =>
+  providerOwnership(known).strip(provided);
 
 /**
  * The wrapper both routes share: the unset list, the private home, no self-update. Prefixing opaque Vault environments changes only
