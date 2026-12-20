@@ -168,9 +168,14 @@ export const McpSwitchesSchema = z.strictObject({
 });
 export type McpSwitches = z.infer<typeof McpSwitchesSchema>;
 
-/** NO SECRET VALUE CROSSES THIS CONTRACT: `target` is an address without its query, or a program without its arguments. */
+/** NO SECRET VALUE CROSSES THIS CONTRACT: `target` is a web origin, or a program without its arguments. */
 export const McpInventoryServerSchema = z.strictObject({
   id: z.string().min(1).max(128),
+  /** Opaque catalog-definition identity, computed before display redaction; absent for Ferretry's synthetic row. */
+  definitionId: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/u)
+    .optional(),
   name: z.string().min(1).max(256),
   scope: McpScopeSchema,
   harness: HarnessKeySchema,

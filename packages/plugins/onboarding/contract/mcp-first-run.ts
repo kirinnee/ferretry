@@ -40,7 +40,7 @@ export type McpLayer = z.infer<typeof McpLayerSchema>;
 
 /** One row of the deduped list (step 2). */
 export const McpListRowSchema = z.strictObject({
-  /** Stable for this server across scans: the name's slug and a short digest of the address or command. */
+  /** Stable for this definition across scans, independent of which alias is found first. */
   id: z.string().regex(/^[a-z0-9][a-z0-9-]{0,127}$/u),
   /** The name the first source gave it. */
   name: z.string().min(1).max(256),

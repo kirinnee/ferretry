@@ -23,10 +23,12 @@ export function foundFromInventory(server: McpInventoryServer): FoundServer | un
     scope: inRepo ? ('repo' as const) : ('harness' as const),
     ...(repo === undefined ? {} : { repo }),
   };
-  // Only the program or the address is known: the name keeps two `npx` servers apart.
+  // MCP matches definitions before redacting them. A row without that identity stays separate by its source id;
+  // a displayed program or origin cannot tell two definitions apart.
+  const identity = server.definitionId ?? server.id;
   return server.transport === 'stdio'
-    ? { name: server.name, command: server.target, identity: `${server.target}\u0000${server.name}`, where }
-    : { name: server.name, url: server.target, where };
+    ? { name: server.name, command: server.target, identity, where }
+    : { name: server.name, url: server.target, identity, where };
 }
 
 /** The scan's answer from the inventory (`undefined`: MCP is not running, so it says so instead of listing nothing). */

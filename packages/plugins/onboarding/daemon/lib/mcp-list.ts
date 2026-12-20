@@ -16,7 +16,7 @@ export interface FoundServer {
   readonly url?: string;
   /** Environment variables (stdio) and headers (web), values as written. */
   readonly env?: Readonly<Record<string, string>>;
-  /** What makes this server the same as another when its arguments are not known (a program only): replaces the command and arguments. */
+  /** MCP's opaque definition identity, computed before display redaction: replaces the displayed command or origin. */
   readonly identity?: string;
   readonly where: Omit<McpFoundWhere, 'keyInFile'>;
 }
@@ -50,13 +50,6 @@ function digest(text: string): string {
   return hash.toString(16).padStart(8, '0');
 }
 
-const slug = (name: string): string =>
-  name
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/gu, '-')
-    .replace(/^-+|-+$/gu, '')
-    .slice(0, 48) || 'server';
-
 /** The layer a pick lands in unless the person chooses another. */
 export const suggestedLayer = (where: readonly McpFoundWhere[]): McpLayer =>
   where.every(w => w.scope === 'repo') ? 'repo' : 'global';
@@ -81,7 +74,7 @@ export function listServers(found: readonly FoundServer[]): readonly McpListRow[
     for (const name of keys) row.keys.add(name);
   }
   return [...rows.entries()].map(([key, row]) => ({
-    id: `${slug(row.first.name)}-${digest(key)}`,
+    id: `server-${digest(key)}`,
     name: row.first.name,
     otherNames: row.names,
     kind: row.first.url === undefined ? ('command' as const) : ('address' as const),

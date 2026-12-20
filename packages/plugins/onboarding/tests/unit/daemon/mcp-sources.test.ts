@@ -1,11 +1,12 @@
 import { describe, expect, test } from 'bun:test';
-import type { McpInventory, McpInventoryServer } from '@ferretry/plugin-mcp/contract';
+import { type McpInventory, type McpInventoryServer, sha256Hex } from '@ferretry/plugin-mcp/contract';
 import { foundFromInventory, scanFromInventory } from '../../../daemon/lib/mcp-sources.ts';
 import { renderScan } from '../../../cli/lib/mcp-first-run.ts';
 import { McpScanViewSchema } from '../../../contract/index.ts';
 
 const server = (over: Partial<McpInventoryServer>): McpInventoryServer => ({
   id: 'x',
+  definitionId: sha256Hex(over.target ?? 'npx'),
   name: 'notes',
   scope: 'user',
   harness: 'claude-code',
@@ -37,17 +38,72 @@ describe('foundFromInventory', () => {
     expect(foundFromInventory(server({ scope: 'project' }))?.where.file).toBe('.mcp.json');
     expect(foundFromInventory(server({ scope: 'local', project: { root: '/w/a' } }))?.where.repo).toBe('/w/a');
   });
-  test('an address is a url; a program keeps its name apart from another program', () => {
+  test('an address is a url; both transports use the MCP definition identity', () => {
     expect(foundFromInventory(server({ transport: 'http', target: 'https://g.test/mcp' }))?.url).toBe(
       'https://g.test/mcp',
     );
-    expect(foundFromInventory(server({ name: 'a' }))?.identity).not.toBe(
+    expect(foundFromInventory(server({ name: 'a' }))?.identity).toBe(
       foundFromInventory(server({ name: 'b' }))?.identity,
     );
   });
 });
 
 describe('scanFromInventory', () => {
+  test('two npx packages with the same name remain separate', () => {
+    // Arrange
+    const input: McpInventory = {
+      servers: [server({ definitionId: sha256Hex('package-a') }), server({ definitionId: sha256Hex('package-b') })],
+      problems: [],
+    };
+
+    // Act
+    const actual = scanFromInventory(input);
+
+    // Assert
+    expect(actual.rows).toHaveLength(2);
+    expect(new Set(actual.rows.map(row => row.id)).size).toBe(2);
+  });
+  test('aliases of the same definition combine and retain their row id when source order changes', () => {
+    // Arrange
+    const servers = [server({ name: 'notes' }), server({ name: 'renamed', harness: 'codex' })];
+
+    // Act
+    const actual = scanFromInventory({ servers, problems: [] });
+    const reversed = scanFromInventory({ servers: [...servers].reverse(), problems: [] });
+
+    // Assert
+    expect(actual.rows).toHaveLength(1);
+    expect(actual.rows[0]?.otherNames).toEqual(['renamed']);
+    expect(actual.rows[0]?.id).toBe(reversed.rows[0]?.id);
+    expect(actual.rows[0]?.foundIn).toHaveLength(2);
+  });
+  test('remote definitions with the same displayed origin remain separate', () => {
+    // Arrange
+    const input: McpInventory = {
+      servers: [
+        server({ transport: 'http', target: 'https://mcp.example', definitionId: sha256Hex('query-one') }),
+        server({ transport: 'http', target: 'https://mcp.example', definitionId: sha256Hex('query-two') }),
+      ],
+      problems: [],
+    };
+
+    // Act
+    const actual = scanFromInventory(input);
+
+    // Assert
+    expect(actual.rows).toHaveLength(2);
+    expect(actual.rows.map(row => row.target)).toEqual(['https://mcp.example', 'https://mcp.example']);
+  });
+  test('a row without a definition identity is kept separate by its source identity', () => {
+    // Arrange
+    const input: McpInventory = {
+      servers: [server({ id: 'one', definitionId: undefined }), server({ id: 'two', definitionId: undefined })],
+      problems: [],
+    };
+
+    // Act / Assert
+    expect(scanFromInventory(input).rows).toHaveLength(2);
+  });
   test('large valid inventories still satisfy the CLI schema and disclose bounded results', () => {
     // Arrange
     const input: McpInventory = {

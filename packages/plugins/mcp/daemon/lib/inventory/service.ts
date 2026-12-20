@@ -44,6 +44,7 @@ import {
   type McpDeclaration,
 } from './declarations.ts';
 import { mcpGapOf } from './harness-gaps.ts';
+import { sameServerKey } from '../catalog/merge.ts';
 import { type McpInventoryFolder, type McpProjectFolders, mcpFolderSubject } from './folders.ts';
 
 // ── Ports ────────────────────────────────────────────────────────────────────────────────────────
@@ -237,6 +238,7 @@ const toWire = (server: ResolvedMcpServer, connections: readonly McpOAuthConnect
     server.signIn === undefined ? undefined : connections.find(entry => entry.component === server.signIn?.subject);
   return {
     id: server.id,
+    ...(server.declaration === null ? {} : { definitionId: sha256Hex(sameServerKey(server.declaration)) }),
     name: server.catalog?.name ?? server.declaration?.name ?? FERRETRY_TOOLS_SERVER,
     scope: server.scope,
     harness: server.harness,
