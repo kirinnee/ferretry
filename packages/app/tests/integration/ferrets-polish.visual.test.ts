@@ -100,7 +100,17 @@ describe('the drawer’s ferret list', () => {
             const off = getComputedStyle(
               document.querySelector('.fy-drawer [data-sbar-filter][aria-pressed="false"]') as Element,
             );
+            const rect = (selector: string): DOMRect =>
+              (document.querySelector(selector) as Element).getBoundingClientRect();
+            const slot = rect('.fy-drawer__list');
+            const dense = {
+              footGap: slot.bottom - footer.getBoundingClientRect().bottom,
+              segmentHeight: rect('.fy-drawer .fy-sbar__segment').height,
+              findHeight: rect('.fy-drawer [data-drawer-find]').height,
+              rowInset: rect('.fy-drawer .fy-sbar__session').left - rect('.fy-drawer').left,
+            };
             return {
+              dense,
               room,
               width: box.width,
               height: box.height,
@@ -128,6 +138,12 @@ describe('the drawer’s ferret list', () => {
             };
           });
           expect(read.height, 'a finger-sized target').toBeGreaterThanOrEqual(44);
+          // THE DENSITY PASS (owner, 19 Dec): New ferret is pinned at the foot of the list column, the filter row and Find are
+          // one slim line each, and a ferret row sits close to the drawer's edge.
+          expect(read.dense.footGap, 'New ferret is pinned to the bottom of the list column').toBeLessThanOrEqual(1);
+          expect(read.dense.segmentHeight, 'Mine / All / Agents is one slim line').toBeLessThanOrEqual(30);
+          expect(read.dense.findHeight, 'Find is one slim line').toBeLessThanOrEqual(32);
+          expect(read.dense.rowInset, 'a ferret row is close to the drawer edge').toBeLessThanOrEqual(8);
           expect(read.names.length, 'the list draws ferret names').toBeGreaterThan(0);
           for (const name of read.names) {
             expect(name.size, 'a ferret name is the small text size, not larger').toBeLessThanOrEqual(read.small + 0.5);
