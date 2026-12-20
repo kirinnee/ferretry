@@ -205,8 +205,12 @@ screen_reader_detection_done = true
       });
       const ferret = 'draft' as FerretId;
       const signal = new AbortController().signal;
-      const thread = await threads.thread(ferret, signal);
-      await until('link ready', () => thread?.link.state === 'ready');
+      let thread = await threads.thread(ferret, signal);
+      await until('link ready', async () => {
+        // Each reader has a 1 s readiness budget; the shared connection can finish opening after it expires.
+        if (thread === undefined) thread = await threads!.thread(ferret, signal);
+        return thread?.link.state === 'ready';
+      });
       const context = {
         options: { protocol: { threads, liveReplies: () => true } },
         kernel: { state: { read: async () => ({ ok: true, value: { channel: 'protocol' } }) } },

@@ -272,7 +272,7 @@ export class CodexAppServerLink implements CodexLink<CodexEvent> {
     };
     this.#connection = connection;
     // The proxy's own words are not read: it is a byte pipe, and what it says on stderr may name a path.
-    void this.#discard(child.stderr);
+    void this.#discard(child);
     const gone = (): void => this.#lost(connection, 'the proxy exited');
     child.exited.then(gone, gone);
     void this.#pump(connection);
@@ -282,12 +282,29 @@ export class CodexAppServerLink implements CodexLink<CodexEvent> {
     );
   }
 
-  /** Let go of a stream nobody reads; a stream that cannot be cancelled is already finished. */
-  async #discard(stream: ReadableStream<Uint8Array>): Promise<void> {
+  /** Drain without retaining or logging diagnostics. Closing this pipe can kill a proxy that writes a warning. */
+  async #discard(child: ChildHandle): Promise<void> {
+    const reader = child.stderr.getReader();
+    let done = false;
+    let cancelGrace: (() => void) | undefined;
+    const afterExit = (): void => {
+      if (done) return;
+      // A descendant can inherit fd 2 after the proxy exits. Drain its final bytes, then release our retired pipe.
+      cancelGrace = this.#options.clock.after(milliseconds(REAP_GRACE_MS), () => {
+        void reader.cancel().catch(() => undefined);
+      });
+    };
+    void child.exited.then(afterExit, afterExit);
     try {
-      await stream.cancel();
+      while (!(await reader.read()).done) {
+        // Discard each chunk as it arrives; even an unbounded diagnostic stream uses bounded memory.
+      }
     } catch {
-      // Nothing to release.
+      // The proxy's diagnostics cannot break its protocol connection.
+    } finally {
+      done = true;
+      cancelGrace?.();
+      reader.releaseLock();
     }
   }
 
