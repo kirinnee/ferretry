@@ -1,0 +1,225 @@
+import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type ComponentProps } from 'react';
+import { TranscriptPiece } from './transcript-piece.tsx';
+import { TranscriptPieces, type TranscriptSettledPiece } from './transcript-pieces.ts';
+import type { AgentRunMark, TranscriptItem } from './transcript-entries.ts';
+import { CompactionStrip } from './compaction-card.tsx';
+import { STAGED_MARKER_CLASS } from './transcript-staging.ts';
+
+type SharedProps = Omit<ComponentProps<typeof TranscriptPiece>, 'item' | 'run' | 'isLast' | 'lastAssistant'>;
+interface WindowProps extends SharedProps {
+  readonly items: readonly TranscriptItem[];
+  readonly runs: readonly (AgentRunMark | undefined)[];
+  readonly lastAssistantIndex: number;
+  readonly stagedBefore: string | null;
+  readonly stripAt: number | null;
+  readonly compaction: ComponentProps<typeof CompactionStrip>['compaction'] | undefined;
+}
+interface ChunkProps extends SharedProps {
+  readonly piece: TranscriptSettledPiece;
+  readonly last: boolean;
+  readonly lastAssistant: number;
+  readonly stripAt: number;
+  readonly compaction: WindowProps['compaction'];
+  readonly measure: (id: string, height: number) => void;
+}
+
+/** Never discard a piece that owns an interaction, even if the reader scrolls it far away. */
+const keep = (element: HTMLElement): void => {
+  element.dataset.transcriptHeld = 'true';
+};
+const Chunk = memo(function Chunk({ piece, last, lastAssistant, stripAt, compaction, measure, ...shared }: ChunkProps) {
+  const box = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const element = box.current;
+    if (element === null || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => {
+      const height = element.getBoundingClientRect().height;
+      if (height > 0) measure(piece.id, height);
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [piece.id, measure]);
+  return (
+    <div
+      className="fy-transcript-piece"
+      data-transcript-piece={piece.id}
+      ref={box}
+      onPointerDownCapture={event => keep(event.currentTarget)}
+      onKeyDownCapture={event => keep(event.currentTarget)}
+    >
+      {piece.items.map((item, index) => (
+        <Fragment key={item.entry.id}>
+          {stripAt === index && compaction !== undefined ? <CompactionStrip compaction={compaction} /> : null}
+          <TranscriptPiece
+            {...shared}
+            item={item}
+            run={piece.runs[index]}
+            isLast={last && index === piece.items.length - 1}
+            lastAssistant={index === lastAssistant}
+          />
+        </Fragment>
+      ))}
+    </div>
+  );
+});
+
+const estimate = (piece: TranscriptSettledPiece): number =>
+  piece.items.reduce(
+    (height, item) => height + (item.entry.kind === 'tool' || item.entry.kind === 'system' ? 40 : 100),
+    0,
+  );
+
+/** Near pieces and the open tail stay mounted; distant settled pieces keep their measured height. */
+export function TranscriptWindow({
+  items,
+  runs,
+  lastAssistantIndex,
+  stagedBefore,
+  stripAt,
+  compaction,
+  ...shared
+}: WindowProps) {
+  const [model] = useState(() => new TranscriptPieces());
+  const pieces = model.project(items, runs);
+  const heights = useRef(new Map<string, number>());
+  const held = useRef(new Set<string>());
+  const anchor = useRef<HTMLSpanElement>(null);
+  const latest = useRef(pieces);
+  latest.current = pieces;
+  const [range, setRange] = useState({ first: -1, last: -1 });
+  const [, resize] = useState(0);
+  const sizes = pieces.map(piece => heights.current.get(piece.id) ?? estimate(piece));
+  const currentSizes = useRef(sizes);
+  currentSizes.current = sizes;
+  const measure = useCallback((id: string, height: number) => {
+    const old = heights.current.get(id);
+    if (old !== undefined && Math.abs(old - height) < 0.5) return;
+    heights.current.set(id, height);
+    resize(value => value + 1);
+  }, []);
+  useEffect(() => {
+    const viewport = anchor.current?.closest<HTMLElement>('.fy-transcript');
+    if (viewport === undefined || viewport === null) return;
+    let frame: number | undefined;
+    const protect = () => {
+      const selection = window.getSelection();
+      for (const element of viewport.querySelectorAll<HTMLElement>('[data-transcript-piece]')) {
+        const active = document.activeElement;
+        const selected =
+          selection !== null &&
+          !selection.isCollapsed &&
+          selection.rangeCount > 0 &&
+          selection.getRangeAt(0).intersectsNode(element);
+        if (
+          element.dataset.transcriptHeld === 'true' ||
+          element.querySelector('iframe,details[open],[aria-expanded="true"],[data-state="open"]') !== null ||
+          (active !== null && active !== document.body && element.contains(active)) ||
+          selected
+        )
+          held.current.add(element.dataset.transcriptPiece!);
+      }
+    };
+    const update = () => {
+      frame = undefined;
+      protect();
+      const top = Math.max(0, viewport.scrollTop - viewport.clientHeight * 2),
+        bottom = viewport.scrollTop + viewport.clientHeight * 3;
+      let y = 0,
+        first = 0,
+        last = latest.current.length - 1;
+      for (let index = 0; index < currentSizes.current.length; index++) {
+        const next = y + (currentSizes.current[index] ?? 0);
+        if (next < top) first = index + 1;
+        if (y > bottom) {
+          last = index;
+          break;
+        }
+        y = next;
+      }
+      setRange(old => (old.first === first && old.last === last ? old : { first, last }));
+    };
+    const scroll = () => {
+      if (frame === undefined) frame = requestAnimationFrame(update);
+    };
+    const reveal = (event: Event) => {
+      if (!(event instanceof CustomEvent)) return;
+      protect();
+      const place = event.detail as { offset?: unknown; identity?: unknown };
+      const index = latest.current.findIndex(piece =>
+        piece.items.some(
+          ({ entry }) =>
+            entry.sourceIdentity === place.identity &&
+            (entry.offset === place.offset || entry.alsoAt?.includes(place.offset as number)),
+        ),
+      );
+      if (index < 0) return;
+      const next = { first: Math.max(0, index - 1), last: index + 1 };
+      setRange(old => (old.first === next.first && old.last === next.last ? old : next));
+    };
+    viewport.addEventListener('scroll', scroll, { passive: true });
+    viewport.addEventListener('conversation-reveal', reveal);
+    document.addEventListener('selectionchange', protect);
+    return () => {
+      viewport.removeEventListener('scroll', scroll);
+      viewport.removeEventListener('conversation-reveal', reveal);
+      document.removeEventListener('selectionchange', protect);
+      if (frame !== undefined) cancelAnimationFrame(frame);
+    };
+  }, []);
+  const output = [];
+  let space = 0,
+    spaceKey = '',
+    rowIndex = 0;
+  const flush = () => {
+    if (space > 0) {
+      output.push(
+        <div aria-hidden="true" className="fy-transcript-space" key={`space:${spaceKey}`} style={{ height: space }} />,
+      );
+      space = 0;
+    }
+  };
+  for (const [index, piece] of pieces.entries()) {
+    const staged = piece.items.some(item => item.entry.id === stagedBefore);
+    if (staged) {
+      flush();
+      output.push(<div aria-hidden="true" className={STAGED_MARKER_CLASS} key="staged" />);
+    }
+    const mounted =
+      pieces.length <= 16 ||
+      index >= pieces.length - 2 ||
+      (index >= range.first && index <= range.last) ||
+      held.current.has(piece.id);
+    if (mounted) {
+      flush();
+      output.push(
+        <Chunk
+          key={piece.id}
+          {...shared}
+          piece={piece}
+          measure={measure}
+          last={index === pieces.length - 1}
+          lastAssistant={
+            lastAssistantIndex >= rowIndex && lastAssistantIndex < rowIndex + piece.items.length
+              ? lastAssistantIndex - rowIndex
+              : -1
+          }
+          stripAt={
+            stripAt !== null && stripAt >= rowIndex && stripAt < rowIndex + piece.items.length ? stripAt - rowIndex : -1
+          }
+          compaction={compaction}
+        />,
+      );
+    } else {
+      if (space === 0) spaceKey = piece.id;
+      space += sizes[index] ?? 0;
+    }
+    rowIndex += piece.items.length;
+  }
+  flush();
+  return (
+    <>
+      <span aria-hidden="true" className="fy-transcript-window-anchor" ref={anchor} />
+      {output}
+    </>
+  );
+}

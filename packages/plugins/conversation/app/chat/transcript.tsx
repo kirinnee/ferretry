@@ -1,5 +1,5 @@
 import type { FerretLiveActivity } from '@ferretry/core-ferrets/contract';
-import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useTranscriptHold } from '@ferretry/app/ui';
 import { PULL_TO_PALETTE_IGNORE_ATTR } from '@ferretry/app/ui';
 import { useStickToBottom } from './use-stick-to-bottom.ts';
@@ -15,8 +15,8 @@ import { InterruptedLine, LiveActivityLine } from '../transcript/live-activity.t
 import { useQuoteMenu } from '@ferretry/app';
 import type { SendDismiss, SendExpand } from './settled-send-note.tsx';
 import { type TranscriptHistoryControl, TranscriptHistoryRow, wantsOlder } from './transcript-history-row.tsx';
-import { TranscriptPiece } from './transcript-piece.tsx';
-import { STAGED_MARKER_CLASS, watchStagedReadings } from './transcript-staging.ts';
+import { TranscriptWindow } from './transcript-window.tsx';
+import { watchStagedReadings } from './transcript-staging.ts';
 
 export interface TranscriptProps {
   readonly daemonId: string;
@@ -232,25 +232,22 @@ export function Transcript({
           {history === undefined ? null : (
             <TranscriptHistoryRow control={stagedBefore === null ? history : { ...history, status: historyStatus }} />
           )}
-          {items.map((item, index) => (
-            <Fragment key={item.entry.id}>
-              {item.entry.id === stagedBefore ? <div aria-hidden="true" className={STAGED_MARKER_CLASS} /> : null}
-              {compaction?.phase === 'done' && stripAt === index ? <CompactionStrip compaction={compaction} /> : null}
-              <TranscriptPiece
-                item={item}
-                agentName={agentName}
-                isLast={index === items.length - 1}
-                lastAssistant={index === lastAssistantIndex}
-                live={shown.busy}
-                onCancel={onCancel}
-                onDismiss={onDismiss}
-                onExpand={onExpand}
-                onRetry={onRetry}
-                onSubmit={onSubmit}
-                run={runs[index]}
-              />
-            </Fragment>
-          ))}
+          <TranscriptWindow
+            key={`${daemonId}\u0000${sessionId}`}
+            items={items}
+            runs={runs}
+            lastAssistantIndex={lastAssistantIndex}
+            stagedBefore={stagedBefore}
+            stripAt={stripAt}
+            compaction={compaction?.phase === 'done' ? compaction : undefined}
+            agentName={agentName}
+            live={shown.busy}
+            onCancel={onCancel}
+            onDismiss={onDismiss}
+            onExpand={onExpand}
+            onRetry={onRetry}
+            onSubmit={onSubmit}
+          />
           {compaction?.phase === 'done' && stripAt === items.length ? (
             <CompactionStrip compaction={compaction} />
           ) : null}

@@ -213,6 +213,7 @@ const ToolRunLines = memo(function ToolRunLines({ calls, live, isLast, scheduler
     <>
       <div className="kt-chrome">
         <button
+          aria-expanded={open}
           className="flex w-full items-center gap-1.5 rounded-control px-2 py-px text-left hover:bg-surface-2"
           onClick={() => setOpen(value => !value)}
           type="button"
@@ -288,6 +289,7 @@ function ToolLine({
   return (
     <div className="kt-chrome">
       <button
+        aria-expanded={hasBody ? open : undefined}
         className={cn(
           'flex w-full items-center gap-1.5 rounded-control px-1.5 py-px text-left',
           hasBody ? 'cursor-pointer hover:bg-surface-2' : 'cursor-default',

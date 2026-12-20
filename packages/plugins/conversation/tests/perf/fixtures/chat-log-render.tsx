@@ -5,7 +5,8 @@ import { ConversationProjection } from '../../../app/chat/conversation-projectio
 import { Transcript } from '../../../app/chat/transcript.tsx';
 
 const began = performance.now();
-const first = Array.from({ length: 20_000 }, (_, seq) => ({
+const initialRows = Number(new URLSearchParams(window.location.search).get('rows') ?? 20_000);
+const first = Array.from({ length: initialRows }, (_, seq) => ({
   id: `invented:${seq}`,
   version: { epoch: 1, seq },
   kind: seq % 2 ? 'assistant-text' : 'user',
@@ -34,6 +35,8 @@ accept(first, seq - 1);
 let openingMs = 0;
 let committed: (() => void) | undefined;
 let target = first.length;
+const arrivals: number[] = [];
+const latency: number[] = [];
 let update: (() => void) | undefined;
 
 const bottom = () => {
@@ -50,13 +53,14 @@ async function stream(count = 150, rate = 50) {
   observer.observe({ type: 'longtask' });
   const started = performance.now();
   target = seq + count;
-  const source = `let n=0;const tick=setInterval(()=>{postMessage(++n);if(n===${count})clearInterval(tick)},${1000 / rate});`;
+  const source = `let n=0;const tick=setInterval(()=>{postMessage({n:++n,at:performance.timeOrigin+performance.now()});if(n===${count})clearInterval(tick)},${1000 / rate});`;
   const url = URL.createObjectURL(new Blob([source], { type: 'text/javascript' }));
   const worker = new Worker(url);
   try {
     await new Promise<void>(resolve => {
       committed = resolve;
-      worker.onmessage = () => {
+      worker.onmessage = (event: MessageEvent<{ at: number }>) => {
+        arrivals.push(event.data.at);
         windowRows = [
           ...windowRows.slice(-499),
           {
@@ -77,6 +81,8 @@ async function stream(count = 150, rate = 50) {
       rows: history.get().rows.length,
       elapsedMs: performance.now() - started,
       targetRate: rate,
+      updateP95Ms: latency.sort((a, b) => a - b)[Math.floor(latency.length * 0.95)],
+      updateMaxMs: Math.max(0, ...latency),
       longTasks: tasks.length,
       totalLongTaskMs: tasks.reduce((a, b) => a + b, 0),
       maxLongTaskMs: Math.max(0, ...tasks),
@@ -96,6 +102,8 @@ function Scene() {
   const [entries, setEntries] = useState(() => projection.project(history.get().rows));
   update = () => setEntries(projection.project(history.get().rows));
   useLayoutEffect(() => {
+    const now = performance.timeOrigin + performance.now();
+    for (const at of arrivals.splice(0)) latency.push(now - at);
     if (openingMs === 0)
       void painted().then(() => {
         openingMs = performance.now() - began;

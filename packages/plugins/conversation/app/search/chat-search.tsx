@@ -192,6 +192,11 @@ export function ChatSearch({ port, transcript, agentName, onClose, focusSignal =
         let frames = 0;
         const look = (): void => {
           if (!live) return;
+          root
+            .querySelector('.fy-transcript')
+            ?.dispatchEvent(
+              new CustomEvent('conversation-reveal', { detail: { identity: file, offset: match.offset } }),
+            );
           const rows = placedRows(root, file);
           const drawn = reached && rows.some(row => row.offset === match.offset);
           if (!drawn && reached && frames < ROW_WAIT_FRAMES) {
