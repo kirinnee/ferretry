@@ -867,6 +867,7 @@ export default definePlugin({
       panel(SKILLS_ROW_SLOT, { id: 'skills-row', order: 10 }),
       // The same on each MCP server's row and in the MCP tab's header ("Install from a file…"): MCP offers, Registries draws.
       panel(MCP_ROW_SLOT, { id: 'mcp-row', order: 10 }),
+      panel('plugin-host.row', { id: 'plugin-row', order: 10 }),
       panel(MCP_INSTALL_SLOT, { id: 'mcp-install', order: 10 }),
     ],
     screens: [

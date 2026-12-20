@@ -1982,7 +1982,9 @@ limits are in [Code plugins](code-plugins.md#signed-registry-installation).
 Settings › Plugins offers Add to registry for an added plugin, and `fy registry add <registry> --plugin <id>`
 uses the same review. Plugin Host reads its immutable approved source copy through the existing part-provider
 contract; Registry imports no Plugin Host code. An unapproved plugin, a folder edited since approval, a built-in
-plugin, or a registry-installed plugin is refused. The last case points back to its original source.
+plugin, or a registry-installed plugin is refused. Plugin Host records its publisher, item, version and digest
+before downloaded source becomes visible, including after an interrupted install. Editing it does not make it
+locally authored: “This plugin came from <publisher>. You can only publish plugins you made.”
 
 Every carried text file is shown in full. Accepted image/font files include their byte count, SHA-256 and exact
 base64. Private top-level state, settings, config and secrets, all dotfiles and dependencies are left out with
@@ -1993,6 +1995,9 @@ builtins is refused with “Bundle it first”. A plugin's declared runtime code
 warning; static import inspection cannot promise which code arbitrary runtime expressions will load.
 
 Adding the same plugin name publishes its next immutable version; unchanged approved bytes write nothing.
-Every confirmation re-reads the approved source and binds it to the reviewed digest. Only the owner's ordinary
-Registry routes publish and sign; a ferret may prepare a preview. Code plugins leave as signed registry files,
+Every confirmation re-reads the approved source and binds it to the reviewed digest. Publishing and exporting
+an item holding a plugin require a fresh `share-registry` passkey proof bound to its id and reviewed digest,
+including the machine's own CLI. A ferret may prepare a preview but cannot publish or export with any proof.
+Declared runtime loading stays eligible; both reviews say, “This plugin loads code while it runs. Ferretry cannot
+check whether everything it needs is inside.” Code plugins leave as signed registry files,
 never as public download links, and installation still requires its own passkey and the separate plugin approval.
