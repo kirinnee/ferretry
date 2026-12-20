@@ -1,7 +1,7 @@
 import { expect } from 'bun:test';
 import type { Page } from 'playwright-core';
 import { swatchAttributes } from '@ferretry/app';
-import { readThemeCss } from '@ferretry/app/testing';
+import { readStyleFile, readThemeCss } from '@ferretry/app/testing';
 
 /** These scenes bypass the shell: apply its three theme axes and verify the palette's own background. */
 export async function mcpScreenTheme(page: Page, theme: string): Promise<void> {
@@ -12,7 +12,9 @@ export async function mcpScreenTheme(page: Page, theme: string): Promise<void> {
       match[1]?.includes(`[data-palette='${attributes['data-palette']}']`) &&
       match[1]?.includes(`[data-mode='${mode}']`),
   );
-  const background = /--bg:\s*([^;]+);/u.exec(block?.[2] ?? '')?.[1];
+  const background =
+    /--bg:\s*([^;]+);/u.exec(block?.[2] ?? '')?.[1] ??
+    /--bg:\s*([^;]+);/u.exec(readStyleFile('tokens/base-palette.css'))?.[1];
   if (background === undefined) throw new Error(`The screen fixture has no palette background for ${theme}.`);
   const result = await page.evaluate(
     ({ attributes, background }) => {
