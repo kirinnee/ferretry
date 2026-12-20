@@ -9,7 +9,7 @@ import { placedKeyFiles } from '../../../../daemon/adapters/secrets/placed-key-f
 import { FileSecretKey, WebCryptoSecretCipher } from '../../../../daemon/adapters/secrets/webcrypto-secret-cipher.ts';
 import { KeyPlacement } from '../../../../daemon/lib/secrets/key-placement.ts';
 import { keychainDidNotAnswer, type VaultKeySource } from '../../../../daemon/lib/secrets/key-source.ts';
-import { SecretDirectory } from '../../../../daemon/lib/secrets/vault.ts';
+import { SecretDirectory, SecretVault } from '../../../../daemon/lib/secrets/vault.ts';
 
 /**
  * The key's birth place, end to end over the kernel's REAL state port (on the in-memory host fs) and real WebCrypto:
@@ -54,7 +54,12 @@ function world() {
     const directory = new SecretDirectory(documents, new WebCryptoSecretCipher(keys), CLOCK);
     const sealed = new KernelSealedDocuments(keys, CLOCK);
     const accounts = state.createStatePort({ home: HOME, pluginId: 'accounts', fs, files: [LOGIN_SECRETS.state] });
-    return { directory, login: sealed.open(accounts, LOGIN_SECRETS), placement };
+    return {
+      directory,
+      vault: new SecretVault(documents, new WebCryptoSecretCipher(keys)),
+      login: sealed.open(accounts, LOGIN_SECRETS),
+      placement,
+    };
   };
   return { fs, kc, start };
 }
@@ -72,6 +77,7 @@ describe('the vault key born in a keychain', () => {
     const again = w.start();
     expect(await again.directory.list().then(list => list.map(entry => entry.name))).toEqual(['TOKEN']);
     expect(await again.login.get('acct_1' as SealedName)).toBe('login-password-1');
+    expect((await again.vault.values()).get('TOKEN')).toBe('token-value-1');
     expect((await again.placement.report()).location).toBe('secret-service');
   });
 
@@ -136,6 +142,7 @@ describe('shared first use and Accounts-only damage', () => {
     expect(w.kc.writes).toBe(1);
     const again = w.start();
     expect(await again.login.get('acct_1' as SealedName)).toBe('login-password-1');
+    expect((await again.vault.values()).get('TOKEN')).toBe('token-value-1');
     expect(await again.directory.list().then(list => list.map(entry => entry.name))).toEqual(['TOKEN']);
   });
 
@@ -173,6 +180,7 @@ describe('shared first use and Accounts-only damage', () => {
     expect(w.kc.writes).toBe(0);
     const again = w.start();
     expect(await again.login.get('acct_1' as SealedName)).toBe('login-password-1');
+    expect((await again.vault.values()).get('TOKEN')).toBe('token-value-1');
     expect(await again.directory.list().then(list => list.length)).toBe(1);
   });
 });
