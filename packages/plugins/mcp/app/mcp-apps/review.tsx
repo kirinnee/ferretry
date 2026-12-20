@@ -101,7 +101,11 @@ export function McpScreensPanel({
   };
   const screen = review?.screens[selected];
   return (
-    <section className="flex min-w-0 flex-col gap-xs px-xs pb-sm" aria-label="Screens" data-mcp-screens={id}>
+    <section
+      className="flex min-w-0 flex-col gap-xs break-words px-xs pb-sm"
+      aria-label="Screens"
+      data-mcp-screens={id}
+    >
       <label className="inline-flex min-h-[44px] items-center gap-2 text-cell">
         <input
           type="checkbox"

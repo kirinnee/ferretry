@@ -35,6 +35,8 @@ const client = scriptedClient(
           ? [
               {
                 ...screen,
+                name: `Remote script ${'x'.repeat(180)}`,
+                tools: [`refresh_${'x'.repeat(180)}`],
                 html: '<script src="https://scripts.example.invalid/chart.js"></script>',
                 refusal: 'This screen loads scripts from outside the reviewed page. It cannot be approved.',
               },
