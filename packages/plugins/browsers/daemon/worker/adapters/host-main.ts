@@ -12,12 +12,14 @@ import { type HostChild, type HostPorts, type RunningHost, startHost } from '../
 const env = process.env as Readonly<Record<string, string | undefined>>;
 
 /** Where this machine keeps browser profiles and staged files: the worker's own state, never the daemon's. */
-const stateDirectory = (): string =>
+export const stateDirectory = (
+  host: { readonly platform: NodeJS.Platform; readonly home: string } = { platform: platform(), home: homedir() },
+): string =>
   join(
     env.FYW_STATE ??
-      (platform() === 'darwin'
-        ? join(homedir(), 'Library', 'Application Support', 'fyw')
-        : join(env.XDG_STATE_HOME ?? join(homedir(), '.local', 'state'), 'fyw')),
+      (host.platform === 'darwin'
+        ? join(host.home, 'Library', 'Application Support', 'fyw')
+        : join(env.XDG_STATE_HOME ?? join(host.home, '.local', 'state'), 'fyw')),
     'browsers',
   );
 
@@ -101,67 +103,70 @@ async function lease(directory: string): ReturnType<HostPorts['lease']> {
   return { path: directory, release: async () => await rm(lock, { force: true }) };
 }
 
+/** This machine's real ports for the browser host. */
+export const hostPorts = (): HostPorts => ({
+  environment: env,
+  platform: platform(),
+  arch: arch(),
+  stateDirectory: stateDirectory(),
+  exists: existsSync,
+  which: (name, path) =>
+    (path ?? env.PATH ?? '')
+      .split(':')
+      .filter(directory => directory !== '')
+      .map(directory => join(directory, name))
+      .find(candidate => existsSync(candidate)),
+  version: async program =>
+    await new Promise<string>((resolve, reject) => {
+      const run = spawn(program, ['--version'], { stdio: ['ignore', 'pipe', 'ignore'] });
+      let out = '';
+      run.stdout.on('data', chunk => (out += String(chunk)));
+      run.once('error', reject);
+      run.once('close', code =>
+        code === 0 && out.trim() !== '' ? resolve(out.trim()) : reject(new Error('Chrome did not report a version')),
+      );
+    }),
+  lease,
+  stage: async identity => {
+    const directory = join(stateDirectory(), '.stage', identity);
+    await mkdir(directory, { recursive: true, mode: 0o700 });
+    return directory;
+  },
+  startChrome: (program, args, environment) => child(program, args, environment, false, true),
+  startWorker: (args, environment) =>
+    child(workerCommand()[0] ?? '', [...workerCommand().slice(1), ...args], environment, true),
+  freePort: async () =>
+    await new Promise<number>((resolve, reject) => {
+      const server = createServer();
+      server.once('error', reject);
+      server.listen(0, '127.0.0.1', () => {
+        const address = server.address();
+        server.close(() =>
+          typeof address === 'object' && address ? resolve(address.port) : reject(new Error('no port')),
+        );
+      });
+    }),
+  debuggerUrl: async port => {
+    try {
+      const answer = (await (await fetch(`http://127.0.0.1:${port}/json/version`)).json()) as {
+        webSocketDebuggerUrl?: unknown;
+      };
+      return typeof answer.webSocketDebuggerUrl === 'string' ? answer.webSocketDebuggerUrl : undefined;
+    } catch {
+      return undefined;
+    }
+  },
+  sleep: async ms => void (await new Promise(resolve => setTimeout(resolve, ms))),
+  now: Date.now,
+  say: record => void process.stdout.write(`${JSON.stringify(record)}\n`),
+  pass: text => void process.stdout.write(text),
+});
+
 export async function runBrowserHost(): Promise<void> {
   const lines = createInterface({ input: process.stdin, crlfDelay: Infinity });
   const iterator = lines[Symbol.asyncIterator]();
   const first = await iterator.next();
-  const ports: HostPorts = {
-    environment: env,
-    platform: platform(),
-    arch: arch(),
-    stateDirectory: stateDirectory(),
-    exists: existsSync,
-    which: (name, path) =>
-      (path ?? env.PATH ?? '')
-        .split(':')
-        .filter(directory => directory !== '')
-        .map(directory => join(directory, name))
-        .find(candidate => existsSync(candidate)),
-    version: async program =>
-      await new Promise<string>((resolve, reject) => {
-        const run = spawn(program, ['--version'], { stdio: ['ignore', 'pipe', 'ignore'] });
-        let out = '';
-        run.stdout.on('data', chunk => (out += String(chunk)));
-        run.once('error', reject);
-        run.once('close', code =>
-          code === 0 && out.trim() !== '' ? resolve(out.trim()) : reject(new Error('Chrome did not report a version')),
-        );
-      }),
-    lease,
-    stage: async identity => {
-      const directory = join(stateDirectory(), '.stage', identity);
-      await mkdir(directory, { recursive: true, mode: 0o700 });
-      return directory;
-    },
-    startChrome: (program, args, environment) => child(program, args, environment, false, true),
-    startWorker: (args, environment) =>
-      child(workerCommand()[0] ?? '', [...workerCommand().slice(1), ...args], environment, true),
-    freePort: async () =>
-      await new Promise<number>((resolve, reject) => {
-        const server = createServer();
-        server.once('error', reject);
-        server.listen(0, '127.0.0.1', () => {
-          const address = server.address();
-          server.close(() =>
-            typeof address === 'object' && address ? resolve(address.port) : reject(new Error('no port')),
-          );
-        });
-      }),
-    debuggerUrl: async port => {
-      try {
-        const answer = (await (await fetch(`http://127.0.0.1:${port}/json/version`)).json()) as {
-          webSocketDebuggerUrl?: unknown;
-        };
-        return typeof answer.webSocketDebuggerUrl === 'string' ? answer.webSocketDebuggerUrl : undefined;
-      } catch {
-        return undefined;
-      }
-    },
-    sleep: async ms => void (await new Promise(resolve => setTimeout(resolve, ms))),
-    now: Date.now,
-    say: record => void process.stdout.write(`${JSON.stringify(record)}\n`),
-    pass: text => void process.stdout.write(text),
-  };
+  const ports = hostPorts();
   // The stop handling exists BEFORE Chrome does: a stop during the up-to-20 s startup must reach it, or Chrome is left running.
   const abort = new AbortController();
   let running: RunningHost | undefined;
