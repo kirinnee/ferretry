@@ -129,7 +129,7 @@ const harness = (
     );
   let currentFleet: readonly WardenSessionView[] = Object.keys(events).map(id => view(id, { agent: 'work' }));
   const service = new WardenReviveService({
-    current: async id => currentFleet.find(view => view.config.id === id),
+    current: async id => currentFleet.find(view => view.config.id === id) ?? 'gone',
     startsHeld: options.startsHeld,
     recovery: {
       owed: async () => [...rows.values()].filter(row => owed.has(row.ferret)),

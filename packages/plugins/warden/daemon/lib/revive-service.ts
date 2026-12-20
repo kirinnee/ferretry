@@ -209,7 +209,7 @@ export class WardenReviveService {
   async run(input: WardenReviveInput, persist: WardenRevivePersist): Promise<WardenReviveResult> {
     const { config, nowMs } = input;
     const at = isoFromMs(nowMs);
-    const none: WardenReviveResult = {
+    let none: WardenReviveResult = {
       revive: input.revive ?? EMPTY_REVIVE_STATE,
       actions: [],
       revived: new Set(),
@@ -218,7 +218,14 @@ export class WardenReviveService {
     // revive alone either, whatever `revive.enabled` says.
     if (!config.enabled) return none;
     const owed = await this.bootRecovery.rows();
-    const bootSubjects = await this.bootRecovery.settle(owed, nowMs);
+    const bootSubjects = await this.bootRecovery.settle(owed, nowMs, async (id, diedAt) => {
+      const key = `${id}@${diedAt}`;
+      if (none.revive.refused[key] !== undefined) return;
+      const revive = { ...none.revive, refused: { ...none.revive.refused, [key]: at } };
+      await persist(revive, []);
+      none = { ...none, revive };
+    });
+    input = { ...input, revive: none.revive };
     const pending = new Set(owed.map(row => row.ferret));
     // Not allowed to revive: nothing is started, but the lead still hears what died and why it was left.
     if (!config.revive.enabled) return await this.reportLeft(input, none, { code: 'revive_off' }, pending);

@@ -52,13 +52,14 @@ export class BootRevive {
     return view;
   }
 
-  private async evidence(row: BootRecoveryRow): Promise<string | false | undefined> {
+  private async evidence(row: BootRecoveryRow, mark?: () => Promise<void>): Promise<string | false | undefined> {
     const read = await this.ports.boot?.causes(row.ferret).catch((): RebootRead => ({ kind: 'unavailable' }));
     const last = read?.kind === 'read' ? read.causes.at(-1) : undefined;
     if (
       last?.act === 'stop' ||
       (row.phase === 'owed' && last?.at !== undefined && Date.parse(last.at) > Date.parse(row.askedAt))
     ) {
+      await mark?.();
       await this.close(row);
       return false;
     }
@@ -70,7 +71,7 @@ export class BootRevive {
   }
 
   /** The fixed notice is on disk before the teller/outbox is touched. Its key is independent of any earlier hold. */
-  private async tell(row: BootRecoveryRow): Promise<void> {
+  private async tell(row: BootRecoveryRow, mark?: () => Promise<void>): Promise<void> {
     if (row.word === undefined) throw new Error('boot recovery telling row has no word');
     if (this.ports.lead === undefined) return;
     const outcome = await this.ports.lead({
@@ -83,28 +84,42 @@ export class BootRevive {
         outcome: { status: 'left', why: { code: 'refused', reason: row.word.reason } },
       },
     });
-    if (outcome !== 'unsent') await this.close(row);
+    if (outcome !== 'unsent') {
+      await mark?.();
+      await this.close(row);
+    }
   }
 
-  async end(row: BootRecoveryRow, key: string, reason: string): Promise<void> {
+  async end(row: BootRecoveryRow, key: string, reason: string, mark?: () => Promise<void>): Promise<void> {
     const word = { key, reason };
-    if (await this.ports.recovery?.change(row, 'telling', word)) await this.tell({ ...row, phase: 'telling', word });
+    if (await this.ports.recovery?.change(row, 'telling', word))
+      await this.tell({ ...row, phase: 'telling', word }, mark);
   }
 
   /** Settle durable outcomes before launch policy; return only obligations still eligible for judgement. */
-  async settle(rows: readonly BootRecoveryRow[], nowMs: number): Promise<readonly ReviveSubject[]> {
+  async settle(
+    rows: readonly BootRecoveryRow[],
+    nowMs: number,
+    settled?: (id: string, diedAt: string) => Promise<void>,
+  ): Promise<readonly ReviveSubject[]> {
     const subjects: ReviveSubject[] = [];
     for (const row of rows) {
       try {
         const view = await this.current(row);
         if (view === undefined) continue;
-        if ((await this.evidence(row)) === false) continue;
+        const events = await this.ports.events.read(row.ferret);
+        if (events.length === 0) throw new Error('ferret end could not be read');
+        const end = classifyEnd(view.state.status, events);
+        const mark = async (): Promise<void> => {
+          if (end.kind === 'revive') await settled?.(row.ferret, end.diedAt);
+        };
+        if ((await this.evidence(row, mark)) === false) continue;
         if (row.phase === 'telling') {
-          await this.tell(row);
+          await this.tell(row, mark);
           continue;
         }
         if (row.phase === 'starting') {
-          await this.end(row, 'uncertain', UNCERTAIN);
+          await this.end(row, 'uncertain', UNCERTAIN, mark);
           continue;
         }
         if (
@@ -115,15 +130,13 @@ export class BootRevive {
           await this.close(row);
           continue;
         }
-        const events = await this.ports.events.read(row.ferret);
-        if (events.length === 0) throw new Error('ferret end could not be read');
-        const end = classifyEnd(view.state.status, events);
         if (end.kind !== 'revive' || Date.parse(end.diedAt) > Date.parse(row.askedAt)) {
+          await mark();
           await this.close(row);
           continue;
         }
         if (nowMs - Date.parse(row.askedAt) >= DAY_MS) {
-          await this.end(row, 'expired', 'its boot recovery waited 24 hours');
+          await this.end(row, 'expired', 'its boot recovery waited 24 hours', mark);
           continue;
         }
         subjects.push({

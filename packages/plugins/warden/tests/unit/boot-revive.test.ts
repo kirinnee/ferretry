@@ -614,3 +614,44 @@ test('switch off cannot erase an owed row that settlement just made telling whil
   expect((await w.rows())[0]).toMatchObject({ phase: 'telling', word: { key: 'expired' } });
   expect(w.starts).toEqual([]);
 });
+
+test('settlement persists one death mark before removal; a crash there leaves the row, and a new death stays eligible', async () => {
+  const w = await world();
+  const ledger = w.ports.recovery!;
+  const close = ledger.close.bind(ledger);
+  let crashed = false;
+  ledger.close = async row => {
+    if (!crashed) {
+      crashed = true;
+      expect(w.memory().refused[`a@${at(-60_000)}`]).toBe(at());
+      throw new Error('daemon lost between marking and removal');
+    }
+    await close(row);
+  };
+  Object.assign(w.ports, {
+    boot: {
+      bootId: async () => 'boot-2',
+      causes: async () => ({ kind: 'read', causes: [{ act: 'stop', bootId: 'boot-2' }] }),
+    },
+  });
+  await w.run();
+  expect(crashed).toBe(true);
+  expect(await w.rows()).toHaveLength(1);
+  await w.run(w.remount());
+  expect(await w.rows()).toEqual([]);
+  await w.run();
+  expect(w.starts).toEqual([]);
+  expect(w.sends.size).toBe(0);
+  w.current.set('a', { ...view('a'), state: { ...view('a').state, finishedAt: at(1000) } });
+  Object.assign(w.ports.events, {
+    read: async () => [{ type: 'session.exited', time: at(1000), data: { status: 'failed', pane: 'gone' } }],
+  });
+  Object.assign(w.ports, {
+    boot: {
+      bootId: async () => 'boot-2',
+      causes: async () => ({ kind: 'read', causes: [{ act: 'start', bootId: 'boot-2' }] }),
+    },
+  });
+  await w.run(w.mount(), [...w.current.values()], NOW + 61_000);
+  expect(w.starts).toEqual(['a']);
+});

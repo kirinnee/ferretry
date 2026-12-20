@@ -391,7 +391,7 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & {
     current: async id => {
       const ferret = await ferrets.get(id as FerretId);
       return ferret === undefined
-        ? ferrets.rosterComplete?.() === true
+        ? (await ferrets.rosterComplete?.()) === true
           ? 'gone'
           : undefined
         : wardenFleetSession(ferret, 0, undefined, '');
