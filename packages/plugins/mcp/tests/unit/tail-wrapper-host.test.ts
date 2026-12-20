@@ -234,7 +234,7 @@ describe('the mcp tail half', () => {
     const said: string[] = [];
     const make = (linked: true | undefined) =>
       mcpTailImplementation.service?.({
-        say: line => said.push(line),
+        say: (line: string) => said.push(line),
         announce: () => undefined,
         ...(linked === undefined ? {} : { linked }),
       } as never);

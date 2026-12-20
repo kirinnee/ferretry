@@ -75,7 +75,12 @@ describe('the wrapper as a child of the Tail host', () => {
 
   test('a wrapper started by a host that is killed hard leaves with it: no orphan', async () => {
     const { program: fake, folder } = await program(`echo $$ > "$TMPDIR/pid"\n${READY}\nexec cat > "$TMPDIR/stdin"`);
-    const host = Bun.spawn([process.execPath, join(import.meta.dir, '../support/tail-host-stub.ts'), fake, folder], {
+    // A stand-in for the Tail host: starts one wrapper through the real spawner, says `ready` once the wrapper does, and waits to be killed.
+    const adapter = join(import.meta.dir, '../../tail/adapters/wrapper-child.ts');
+    const script = `const { childWrapperSpawner } = await import(${JSON.stringify(adapter)});
+      childWrapperSpawner(${JSON.stringify(fake)}, { TMPDIR: ${JSON.stringify(folder)}, PATH: process.env.PATH }).start(() => process.stdout.write('ready\\n'));
+      await new Promise(() => undefined);`;
+    const host = Bun.spawn([process.execPath, '-e', script], {
       stdout: 'pipe',
       stderr: 'inherit',
     });
