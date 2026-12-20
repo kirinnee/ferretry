@@ -22,14 +22,14 @@ const RULES = '#rules/st_1?machine=fy_daemon_abc';
 const MACHINES = '#machines/desk/runtimes/claude';
 
 const screen = (plugin: string, id: string, path: string): ScreenRef => ({ plugin, id, path, label: id });
-const join = screen('catalogs', 'join', '/join');
+const join = screen('registry', 'join', '/join');
 const pair = screen('access', 'pair', '/pair');
 
 const declared: DeclaredFragment[] = [
   { plugin: 'agenda', decl: { form: 'keyed', key: 'agenda' } },
   { plugin: 'accounts', decl: { form: 'keyed', key: 'rules' } },
   { plugin: 'runtimes', decl: { form: 'keyed', key: 'machines', strip: false } },
-  { plugin: 'catalogs', decl: { form: 'path', screen: 'join' }, screen: join },
+  { plugin: 'registry', decl: { form: 'path', screen: 'join' }, screen: join },
   { plugin: 'access', decl: { form: 'path', screen: 'pair' }, screen: pair },
 ];
 
@@ -178,7 +178,7 @@ describe('path fragments', () => {
       const browser = browserAt(`${path}#code-1`);
       const taker = new AddressTaker(declared, browser);
       expect(browser.location.hash).toBe('');
-      const slot = taker.slotFor({ plugin: 'catalogs', place: 'daemonless', screen: 'join' }, 'join') as string;
+      const slot = taker.slotFor({ plugin: 'registry', place: 'daemonless', screen: 'join' }, 'join') as string;
       expect(taker.take(slot)).toBe('#code-1');
     }
   });
@@ -187,7 +187,7 @@ describe('path fragments', () => {
     const browser = browserAt('/join/x#code-1');
     const taker = new AddressTaker(declared, browser);
     expect(browser.href()).toBe('/join/x');
-    const slot = taker.slotFor({ plugin: 'catalogs', place: 'daemonless', screen: 'join' }, 'join') as string;
+    const slot = taker.slotFor({ plugin: 'registry', place: 'daemonless', screen: 'join' }, 'join') as string;
     expect(taker.arrival(slot)).toBe(0);
     expect(taker.take(slot)).toBeUndefined();
   });
@@ -207,7 +207,7 @@ describe('path fragments', () => {
     const taker = new AddressTaker(declared, browserAt('/pair#v1.code'));
     expect(taker.slotFor({ plugin: 'access', place: 'daemonless', screen: 'pair' }, 'pair')).toBe('path:access.pair');
     expect(taker.slotFor({ plugin: 'access', place: 'daemonless', screen: 'other' }, 'pair')).toBeUndefined();
-    expect(taker.slotFor({ plugin: 'catalogs', place: 'daemonless', screen: 'pair' }, 'pair')).toBeUndefined();
+    expect(taker.slotFor({ plugin: 'registry', place: 'daemonless', screen: 'pair' }, 'pair')).toBeUndefined();
     expect(taker.slotFor({ plugin: 'access', place: 'daemon' }, 'pair')).toBeUndefined();
     expect(taker.slotFor({ plugin: 'access', place: 'device' }, 'pair')).toBeUndefined();
   });
@@ -217,8 +217,8 @@ describe('path fragments', () => {
     const taker = new AddressTaker(
       [
         { plugin: 'thief', decl: { form: 'path', screen: 'join' }, screen: join },
-        { plugin: 'catalogs', decl: { form: 'path', screen: 'home' }, screen: screen('catalogs', 'home', 'home') },
-        { plugin: 'catalogs', decl: { form: 'path', screen: 'ghost' } },
+        { plugin: 'registry', decl: { form: 'path', screen: 'home' }, screen: screen('registry', 'home', 'home') },
+        { plugin: 'registry', decl: { form: 'path', screen: 'ghost' } },
       ],
       browser,
     );
@@ -337,7 +337,7 @@ describe('early arrival', () => {
     for (const pathname of ['/pair/extra', '/settings', '/d/d1/settings']) {
       const taker = new AddressTaker(declared, withEarly(browserAt(pathname), pathname, EARLY));
       expect(taker.take('path:access.pair')).toBeUndefined();
-      expect(taker.take('path:catalogs.join')).toBeUndefined();
+      expect(taker.take('path:registry.join')).toBeUndefined();
     }
   });
 
@@ -399,7 +399,7 @@ describe('a credential on an undeclared path', () => {
       expect(browser.href()).toBe(path);
       expect(browser.replaced).toEqual([{ state: { fyEntry: 'e1', fyIndex: 0 }, url: path }]);
       expect(taker.take('path:access.pair')).toBeUndefined();
-      expect(taker.take('path:catalogs.join')).toBeUndefined();
+      expect(taker.take('path:registry.join')).toBeUndefined();
     }
   });
 

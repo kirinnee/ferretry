@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { Runners, type Runner } from '@ferretry/core-ferrets/contract';
+import { Runners, AcpHarnesses, type Runner } from '@ferretry/core-ferrets/contract';
 import { definePort } from '@ferretry/kernel/contract';
 import { definePlugin, implementDaemon } from '@ferretry/kernel/manifest';
 import { testHost } from '@ferretry/kernel/testing';
@@ -18,7 +18,7 @@ const owner = implementDaemon(
     core: true,
     kinds: [],
     provides: { probe: Probe },
-    hooks: { offers: [{ hook: Runners }] },
+    hooks: { offers: [{ hook: Runners }, { hook: AcpHarnesses }] },
   }),
   {
     build(ctx) {

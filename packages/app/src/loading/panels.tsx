@@ -6,7 +6,9 @@ import type { LoadedPlugin } from './daemon-loader.ts';
 import { framePaint } from './paint.ts';
 import { PluginFrame, type PluginFrameFailure } from './plugin-frame.tsx';
 import type { LoadingHub } from './hub.ts';
-import type { Described, FramePaint } from './wall-wire.ts';
+import type { HookAttachment, HookBus } from '../hooks/bus.ts';
+import { Reported } from '../ui/reported.tsx';
+import type { Described, FramePaint, ToFrame } from './wall-wire.ts';
 
 /**
  * WHERE A FETCHED HALF'S PANELS APPEAR (docs/code-plugins.md § Panel hook). A built-in half's panels are drawn by the
@@ -107,10 +109,16 @@ export function FetchedView({
   daemon,
   plugin,
   view,
+  fixedHeight,
+  onUnavailable,
 }: {
   readonly daemon: string;
   readonly plugin: string;
   readonly view: FrameView;
+  /** Told why when this view cannot be drawn (not running here, or its frame failed): a host that replaced the page listens. */
+  readonly onUnavailable?: (reason: string) => void;
+  /** A box the app placed (an overlay): the frame fills exactly this height and ignores what the half reports. */
+  readonly fixedHeight?: number;
 }) {
   const shell = useOptionalShell();
   const hub = shell?.runtime.loading;
@@ -127,20 +135,24 @@ export function FetchedView({
   useEffect(() => setFailure(undefined), [hash]);
   if (wall === undefined || resolution?.kind !== 'fetched' || loaded === undefined)
     return (
-      <p className="fy-shell-line" role="status">
-        This plugin is not running on this machine.
-      </p>
+      <Reported onReported={onUnavailable} reason={`${plugin} is not running on this machine`}>
+        <p className="fy-shell-line" role="status">
+          This plugin is not running on this machine.
+        </p>
+      </Reported>
     );
   if (failure !== undefined)
     return (
-      <p className="fy-shell-line fy-shell-line--warn" role="status">
-        {loaded.entry.id} stopped working on this screen.
-      </p>
+      <Reported onReported={onUnavailable} reason={`${loaded.entry.id} stopped working`}>
+        <p className="fy-shell-line fy-shell-line--warn" role="status">
+          {loaded.entry.id} stopped working on this screen.
+        </p>
+      </Reported>
     );
   return (
     <PluginFrame
       key={`${plugin}:${resolution.hash}:${view.section}:${view.id}`}
-      height={Math.min(HEIGHT.max, Math.max(HEIGHT.min, height))}
+      height={fixedHeight ?? Math.min(HEIGHT.max, Math.max(HEIGHT.min, height))}
       mode="mount"
       onFailed={setFailure}
       onResize={setHeight}
@@ -158,10 +170,20 @@ export function FetchedView({
  * The hidden frames that read what each FETCHED half offers, one per (plugin, hash) of every connected daemon, drawn once
  * at the frame root. A frame that fails, or a half that does not build, is recorded on the plugin's row with its sentence.
  */
-export function DescribeHosts({ hub, daemons }: { readonly hub: LoadingHub; readonly daemons: readonly string[] }) {
+export function DescribeHosts({
+  hub,
+  daemons,
+  bus,
+}: {
+  readonly hub: LoadingHub;
+  readonly daemons: readonly string[];
+  /** Where a half that offers hooks is attached while its frame lives; absent, a described frame is let go as before. */
+  readonly bus?: HookBus;
+}) {
   useSyncExternalStore(hub.subscribe, hub.version);
   const paint = useFramePaint();
   const started = useRef(new Set<string>());
+  const attached = useRef(new Map<string, HookAttachment>());
   return (
     <>
       {daemons.flatMap(daemon => {
@@ -170,7 +192,12 @@ export function DescribeHosts({ hub, daemons }: { readonly hub: LoadingHub; read
         if (wall === undefined || loader === undefined) return [];
         return hub.plugins(daemon).flatMap(plugin => {
           const { resolution, entry } = plugin;
-          if (resolution.kind !== 'fetched' || plugin.described !== undefined) return [];
+          if (resolution.kind !== 'fetched') return [];
+          // A described half that offers hooks keeps its (hidden) frame: it is the plugin's side of every hook.
+          const { described } = plugin;
+          const keeps =
+            bus !== undefined && described !== undefined && !('failed' in described) && described.hooks !== undefined;
+          if (described !== undefined && !keeps) return [];
           const key = `${daemon}\u0000${entry.id}:${resolution.hash}`;
           const note = (described: NonNullable<LoadedPlugin['described']>): void => {
             started.current.delete(key);
@@ -181,6 +208,19 @@ export function DescribeHosts({ hub, daemons }: { readonly hub: LoadingHub; read
               key={key}
               mode="describe"
               onDescribed={(described: Described) => note(described)}
+              // Only the instance a request was sent through can answer it: this frame's own attachment, never the bus's.
+              onHookResult={(id, result) => attached.current.get(key)?.answer(id, result)}
+              onPost={post => {
+                attached.current.get(key)?.detach();
+                attached.current.delete(key);
+                if (post === undefined || bus === undefined) return;
+                attached.current.set(
+                  key,
+                  bus.attach(daemon, entry.id, {
+                    post: request => post({ kind: 'hook', ...request } as ToFrame),
+                  }),
+                );
+              }}
               onFailed={failure =>
                 note({
                   failed: failure.kind === 'plugin' ? failure.reason : 'The client half did not start in its frame.',

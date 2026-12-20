@@ -4,7 +4,7 @@ import { addressPlace, daemonSettingsHref, needsSubject, routeTable } from '../.
 
 const card: ScreenRef = { plugin: 'board', id: 'card', path: 'board/:card', label: 'Card' };
 const newCard: ScreenRef = { plugin: 'board', id: 'new-card', path: 'board/new', label: 'New card' };
-const join: ScreenRef = { plugin: 'catalogs', id: 'join', path: '/join', label: 'Join' };
+const join: ScreenRef = { plugin: 'registry', id: 'join', path: '/join', label: 'Join' };
 const shadow: ScreenRef = { plugin: 'bad', id: 'settings', path: 'settings', label: 'Settings' };
 const table = routeTable([card, newCard, join, shadow]);
 
@@ -94,7 +94,7 @@ describe('routes', () => {
 
 describe('a trailing optional parameter', () => {
   const board: ScreenRef = { plugin: 'board', id: 'board', path: 'board/:project?', label: 'Board' };
-  const sharing: ScreenRef = { plugin: 'catalogs', id: 'sharing', path: 'sharing/:tab?', label: 'Sharing' };
+  const sharing: ScreenRef = { plugin: 'registry', id: 'sharing', path: 'sharing/:tab?', label: 'Sharing' };
   const optional = routeTable([board, sharing, card]);
 
   test('is served with and without it, and is a place on its own (the command bar and the nav list it)', () => {
@@ -106,7 +106,7 @@ describe('a trailing optional parameter', () => {
       params: { tab: 'shared' },
     });
     expect(optional.href(board, {}, 'd1')).toBe('/d/d1/board');
-    expect(optional.href(sharing, { tab: 'catalogs' }, 'd1')).toBe('/d/d1/sharing/catalogs');
+    expect(optional.href(sharing, { tab: 'registries' }, 'd1')).toBe('/d/d1/sharing/registries');
     expect(needsSubject(board.path)).toBe(false);
     expect(needsSubject(sharing.path)).toBe(false);
   });

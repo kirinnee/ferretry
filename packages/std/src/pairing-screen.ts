@@ -53,10 +53,10 @@ export function isPairingMintAddress(address: string): boolean {
 
 /**
  * The route a catalog share is minted at (`POST /v1/catalog-shares`): its response carries the share's CODE, its link and
- * its QR's text — a credential that lets a browser join without an existing member passkey. Catalogs owns the route;
- * the browser worker must recognise its address, so the path is spelled once here, and Catalogs' own tests pin it to this.
+ * its QR's text — a credential that lets a browser join without an existing member passkey. Registry owns the route;
+ * the browser worker must recognise its address, so the path is spelled once here, and Registry' own tests pin it to this.
  */
-export const CATALOG_SHARE_MINT_PATH = '/v1/catalog-shares';
+export const CATALOG_SHARE_MINT_PATH = '/v1/registry-shares';
 
 /** Whether a request address is the catalog share route, or under it: its response body is never shown. Fails closed. */
 export function isShareMintAddress(address: string): boolean {

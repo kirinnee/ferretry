@@ -18,7 +18,7 @@ set -euo pipefail
 root_dir="$(git rev-parse --show-toplevel)"
 #
 # FERRETRY 5.0. The relay Worker is the Connections plugin's (`packages/plugins/connections/worker/`) and the
-# link store the Catalogs plugin's (`packages/plugins/catalogs/worker/`), each a copy of today's
+# link store the Registry plugin's (`packages/plugins/registry/worker/`), each a copy of today's
 # `packages/relay` Worker files at the same relative paths. Until a port has landed its Worker, the checks
 # that read that Worker's own files are reported as PENDING by name, and every check on the workflows, the
 # build scripts and the operator projections still runs: those files exist now, and they are what deploys.
@@ -27,7 +27,7 @@ root_dir="$(git rev-parse --show-toplevel)"
 cd "${root_dir}"
 
 relay_dir="packages/plugins/connections/worker"
-link_store_dir="packages/plugins/catalogs/worker"
+link_store_dir="packages/plugins/registry/worker"
 hosted_config="${relay_dir}/wrangler.hosted.json"
 byo_config="${relay_dir}/wrangler.jsonc"
 workflow=".github/workflows/relay-hosted.yaml"

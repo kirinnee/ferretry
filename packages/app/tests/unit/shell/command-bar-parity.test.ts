@@ -137,7 +137,7 @@ describe('Ctrl+K at rest', () => {
       '/d/dm1/projects',
       '/d/dm1/sharing',
       '/d/dm1/sharing/shared',
-      '/d/dm1/sharing/catalogs',
+      '/d/dm1/sharing/registries',
       '/d/dm1/new',
     ]);
   });
