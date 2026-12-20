@@ -30,6 +30,9 @@ const record = (id: string, over: Partial<FerretRecord> = {}): FerretRecord => (
 /** The sources over a real registry: every registry change is told the way the daemon tells it, and the timer is the test's. */
 function rig(options: { archived?: Set<string> } = {}) {
   const timers: (() => void)[] = [];
+  const dues: number[] = [];
+  const delays: (number | undefined)[] = [];
+  const clock = { now: 1_000_000 };
   const archived = options.archived ?? new Set<string>();
   const holder: { sources?: FerretSyncSources } = {};
   const reads = { live: 0 };
@@ -45,7 +48,12 @@ function rig(options: { archived?: Set<string> } = {}) {
       return found !== undefined && live(found) ? found : undefined;
     },
     epoch: 5,
-    defer: run => void timers.push(run),
+    defer: (run, ms) => {
+      timers.push(run);
+      dues.push(clock.now + (ms ?? 25));
+      delays.push(ms);
+    },
+    now: () => clock.now,
   });
   holder.sources = sources;
   return {
@@ -54,8 +62,18 @@ function rig(options: { archived?: Set<string> } = {}) {
     reads,
     archived,
     timers,
-    tick: () => {
-      for (const run of timers.splice(0)) run();
+    delays,
+    clock,
+    // Every tick is a moment later than the fleet object's batch time unless a test says how long it was.
+    tick: (after = 300) => {
+      clock.now += after;
+      for (let at = timers.length - 1; at >= 0; at -= 1) {
+        const run = timers[at];
+        if (run === undefined || (dues[at] ?? 0) > clock.now) continue;
+        timers.splice(at, 1);
+        dues.splice(at, 1);
+        run();
+      }
     },
   };
 }
@@ -264,5 +282,56 @@ describe('a window that fills up while a device follows it', () => {
     const resets = seqs.filter((seq, at) => at > 0 && seq - (seqs[at - 1] ?? 0) > 1).length;
     expect(must(sources.fleet.snapshot('fleet:rows', 100_000)).more).toBe(true);
     expect(resets).toBeLessThanOrEqual(2);
+  });
+
+  describe("the fleet object's rate", () => {
+    test("the first change is told at the usual moment, the ones after it within a quarter second go together at its end; one ferret's own object stays quick", () => {
+      const { registry, sources, tick, timers, delays } = rig();
+      registry.put(record('a'));
+      registry.put(record('b'));
+      const fleet = heard(sources.fleet, 'fleet:rows');
+      const ownA = heard(sources.ferret, 'ferret:a');
+      registry.put(record('a', { state: 'working' }));
+      expect(delays).toEqual([25]);
+      tick(300);
+      expect(fleet).toHaveLength(1);
+      expect(ownA).toHaveLength(1);
+      // A second change 100 ms later: its own object is told at once, the fleet waits for the rest of the quarter second.
+      delays.length = 0;
+      registry.put(record('b', { state: 'working' }));
+      registry.put(record('a', { state: 'idle' }));
+      tick(100);
+      expect(fleet).toHaveLength(1);
+      expect(ownA).toHaveLength(2);
+      expect(delays).toEqual([25, 150]);
+      expect(timers).toHaveLength(1);
+      tick(150);
+      expect(fleet).toHaveLength(2);
+      expect(timers).toHaveLength(0);
+    });
+
+    test('a busy fleet is at most four batches a second, and nothing is lost: the last change is always told', () => {
+      const { registry, sources, tick } = rig();
+      for (let at = 0; at < 60; at += 1) registry.put(record('f' + String(at).padStart(3, '0')));
+      sources.fleet.head('fleet:rows');
+      tick(300);
+      const fleet = heard(sources.fleet, 'fleet:rows');
+      let batches = 0;
+      let told = fleet.length;
+      // One change every 25 ms for a second: forty ticks.
+      for (let step = 0; step < 40; step += 1) {
+        registry.put(record('f' + String(step).padStart(3, '0'), { state: 'working', title: 'task ' + step }));
+        tick(25);
+        if (fleet.length > told) {
+          batches += 1;
+          told = fleet.length;
+        }
+      }
+      expect(batches).toBeLessThanOrEqual(5);
+      expect(batches).toBeGreaterThanOrEqual(3);
+      tick(300);
+      const last = must(sources.fleet.snapshot('fleet:rows', 1_000_000)).page as Record<string, { state: string }>;
+      expect(last.f039?.state).toBe('working');
+    });
   });
 });

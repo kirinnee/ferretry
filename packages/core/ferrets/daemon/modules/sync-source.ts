@@ -112,7 +112,8 @@ export function ferretSyncSources(wiring: FerretSyncWiring): PinnedFerretSyncSou
       return found !== undefined && live(found) ? stamped(found) : undefined;
     },
     epoch: wiring.clock.nowMs(),
-    defer: run => void wiring.clock.after(milliseconds(COALESCE_MS), run),
+    defer: (run, ms) => void wiring.clock.after(milliseconds(ms ?? COALESCE_MS), run),
+    now: () => wiring.clock.nowMs(),
     ready: () => {
       ensureLoading();
       return first;

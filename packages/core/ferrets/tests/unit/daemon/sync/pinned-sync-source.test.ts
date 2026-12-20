@@ -21,7 +21,11 @@ function rig(linkMark: (summary: FerretSummary) => FerretSummary = summary => su
     registry: { list: () => [alpha, beta], summary: ferret => [alpha, beta].find(each => each.id === ferret) },
     isArchived: () => false,
     clock: {
-      nowMs: () => 7,
+      // Every reading is a quarter second later than the one before: no fleet batch ever waits for its time.
+      nowMs: (() => {
+        let at = 0;
+        return () => (at += 300);
+      })(),
       after: (delay, run) => {
         delays.push(Number(delay));
         timers.push(run);
