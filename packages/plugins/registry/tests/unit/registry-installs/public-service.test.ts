@@ -76,6 +76,7 @@ test('a multi-item selection cannot become a held install until the person choos
     version: 1 as const,
     exportedAt: '2026-12-01T00:00:00Z',
     ...signed,
+    items: [...signed.items],
   };
   const r = rig({
     publicReader: { read: async () => ({ kind: 'selection', file, fetchedFrom: 'https://example.org/export.json' }) },
