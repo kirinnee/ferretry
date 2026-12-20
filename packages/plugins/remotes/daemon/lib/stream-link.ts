@@ -32,11 +32,11 @@ export class StreamByteLink implements ByteLink {
     return this.#ended ? Number.POSITIVE_INFINITY : this.downstream.bufferedBytes();
   }
 
-  write(bytes: Uint8Array): number {
+  write(bytes: Uint8Array, permit?: () => boolean): number {
     if (this.#ended || bytes.length === 0) return 0;
     if (this.downstream.bufferedBytes() > HIGH_WATER_BYTES) return this.#later();
     const chunk = bytes.subarray(0, CHUNK_BYTES);
-    const sent = this.downstream.send(chunk);
+    const sent = this.downstream.send(chunk, permit);
     if (sent === undefined || sent === 0) return this.#later();
     if (sent < 0) {
       this.finish();
