@@ -4,7 +4,7 @@
  * Board and PRs panels are proved in their own suites). No network.
  *
  *   ?tab=<board|prs|ferrets|files|runs|more>   the tab the address names
- *   ?needs=<both|asks|none>                    which "needs you" sources answer (default both)
+ *   ?needs=<both|asks|failed|none>             which "needs you" sources answer (default both); failed: the PRs read failed
  *   ?plugins=<all|none>                        whether Board and PRs & CI are provided (default all)
  *   ?theme=<family>-<mode>
  */
@@ -100,6 +100,16 @@ const source = (count: number, to: string) => ({
   },
 });
 
+/** A source whose read failed with nothing known: "Couldn’t check PRs", never "nothing needs you". */
+const failed = {
+  source: function Source({ report }: ProjectsNeedsSourceProps) {
+    useEffect(() => {
+      report({ state: 'failed' });
+    }, [report]);
+    return null;
+  },
+};
+
 const provided: Record<string, unknown> = {
   ...(plugins === 'all'
     ? {
@@ -113,6 +123,7 @@ const provided: Record<string, unknown> = {
     : {
         [PROJECTS_NEEDS_ASKS_HOOK]: source(2, '/fake/agenda'),
         ...(needs === 'both' ? { [PROJECTS_NEEDS_CHECKS_HOOK]: source(1, '/fake/pulls') } : {}),
+        ...(needs === 'failed' ? { [PROJECTS_NEEDS_CHECKS_HOOK]: failed } : {}),
       }),
 };
 
