@@ -1,16 +1,17 @@
 # Codex
 
-The Codex harness: it launches `codex` for a ferret, reads its rollout as the transcript, and supports an explicit protocol launch with an app-server in its pane. The production daemon joins that server for live reply drafts.
+The Codex harness: it launches `codex` for a ferret, reads its rollout as the transcript, and defaults to a protocol launch while Live replies is on. The production daemon joins its pane's app-server for live reply drafts and turn operations.
 
 ## Live or Normal
 
 A Codex ferret follows its runtime's `channel` at **every** launch (a start, a resume, a revive); see
 [docs/reply-streaming.md](../../../docs/reply-streaming.md).
 
-| Channel             | What the pane runs                                                                                                                                                              |
-| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `default` / `typed` | `codex …` (the plain TUI, its server inside it). The argv is the one every earlier release built, byte for byte.                                                                |
-| `protocol`          | `sh -c` that starts `codex app-server --listen unix://<home>/fy/app.sock -c …`, waits for the socket, and supervises `codex [resume <id>] --remote unix://<home>/fy/app.sock …` |
+| Channel    | What the pane runs                                                                                                                                                              |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `default`  | The protocol route while Live replies is on; the plain TUI while it is off.                                                                                                     |
+| `typed`    | `codex …` (the plain TUI, its server inside it). Explicit Normal, regardless of Live replies.                                                                                   |
+| `protocol` | `sh -c` that starts `codex app-server --listen unix://<home>/fy/app.sock -c …`, waits for the socket, and supervises `codex [resume <id>] --remote unix://<home>/fy/app.sock …` |
 
 - One launch builder (`daemon/lib/launch.ts`); the protocol launch (`daemon/lib/app-server/launch.ts`) only wraps its argv.
   The server takes separate and attached `-c` overrides; workspace flags move off the remote TUI and merge with the correlation root on the server.
@@ -52,5 +53,5 @@ Re-run it: `CODEX_SIT_BINARY=<the pinned codex> bun test packages/plugins/codex/
 
 The shared harness Stop action still uses Escape; protocol interruption is available through the Codex-specific port.
 macOS (the socket path, the `sh` launcher, the proxy) is unmeasured. The claim that a turn cut by server death reads
-`interrupted` is also unmeasured; the restart SIT kills an idle server. `default` stays typed; selecting `protocol`
-enables protocol drafts and send.
+`interrupted` is also unmeasured; the restart SIT kills an idle server. Turning Live replies off suppresses drafts;
+an explicit `protocol` keeps the app-server route.
