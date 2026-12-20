@@ -18,6 +18,7 @@ const subsystem: WorkSubsystem = {
   writeSpec: record('writeSpec'),
   approve: record('approve'),
   supersede: record('supersede'),
+  specState: record('specState'),
 };
 const routes = workRoutes(subsystem);
 
@@ -59,6 +60,16 @@ describe('the Work routes', () => {
     }
   });
 
+  it('should read where the yes stands with the task id and the caller, and write nothing', async () => {
+    calls.length = 0;
+    const response = await routes['GET /v1/board/tasks/:taskId/spec'](call('F1', {}));
+    should(response.status).equal(200);
+    should(calls).have.length(1);
+    should(calls[0]?.name).equal('specState');
+    should(calls[0]?.args).eql(['F1', { kind: 'ferret', ferret: 'f1' }]);
+    await should(routes['GET /v1/board/tasks/:taskId/spec'](call('not a task', {}))).rejectedWith({ status: 400 });
+  });
+
   it('should pass no request id when the header is empty or absent', async () => {
     calls.length = 0;
     await routes['POST /v1/board/tasks/:taskId/spec/approve'](call('F1', {}, '  '));
@@ -91,7 +102,12 @@ describe('workSubsystem', () => {
       };
     const wired = workSubsystem(
       { triage: to('work.triage'), move: to('work.move') },
-      { write: to('spec.write'), approve: to('spec.approve'), supersede: to('spec.supersede') },
+      {
+        write: to('spec.write'),
+        approve: to('spec.approve'),
+        approvalState: to('spec.state'),
+        supersede: to('spec.supersede'),
+      },
     );
     const caller = { kind: 'owner' } as never;
 
@@ -100,6 +116,7 @@ describe('workSubsystem', () => {
     await wired.writeSpec('F1' as never, {} as never, caller, 'r3');
     await wired.approve('F1' as never, {} as never, caller, 'r4');
     await wired.supersede('F1' as never, {} as never, caller, 'r5');
+    await wired.specState('F1' as never, caller);
 
     should(made.map(line => line.split(':')[0])).deepEqual([
       'work.triage',
@@ -107,6 +124,7 @@ describe('workSubsystem', () => {
       'spec.write',
       'spec.approve',
       'spec.supersede',
+      'spec.state',
     ]);
     should(made[4]).endWith(',r5');
   });

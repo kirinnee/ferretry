@@ -306,26 +306,31 @@ describe('the owner’s yes to a spec, in place', () => {
 });
 
 describe('the Work detail reads and the yes, through the port', () => {
-  const rounds = {
-    task: 'F1',
-    rounds: [],
-    round: null,
-    issues: [],
-    rulings: [],
-    more: { findings: null, rulings: null },
+  const state = {
+    task: { id: 'F1' },
+    stage: 'spec',
+    version: 2,
+    state: 'waiting-owner',
+    approver: 'owner',
+    canApprove: true,
+    reasons: [],
   };
 
-  it('should read the rounds, the run and the watch together, and say null for what the daemon cannot give', async () => {
-    const client = clientOf({ 'GET /v1/rounds/:task': rounds, 'GET /v1/rounds/:task/run': { nonsense: true } });
-    const read = await clientBoardPort(client).workLoops(laptop, 'F1' as never);
-    expect(read.rounds).toMatchObject({ task: 'F1' });
-    expect(read.run).toBeNull();
-    expect(read.watch).toBeNull();
-    expect(client.calls.map(call => [call.route, call.init.params])).toEqual([
-      ['GET /v1/rounds/:task', { task: 'F1' }],
-      ['GET /v1/rounds/:task/run', { task: 'F1' }],
-      ['GET /v1/watches/:task', { task: 'F1' }],
-    ]);
+  it('should read where the yes stands from the daemon, and say null when it cannot say or answers oddly', async () => {
+    const client = clientOf({ 'GET /v1/board/tasks/:taskId/spec': state });
+    const read = await clientBoardPort(client).specState(laptop, 'F1' as never);
+    expect(read).toMatchObject({ version: 2, state: 'waiting-owner', canApprove: true });
+    expect(client.calls[0]).toMatchObject({
+      route: 'GET /v1/board/tasks/:taskId/spec',
+      init: { params: { taskId: 'F1' } },
+    });
+    expect(
+      await clientBoardPort(clientOf({ 'GET /v1/board/tasks/:taskId/spec': { nonsense: true } })).specState(
+        laptop,
+        'F1' as never,
+      ),
+    ).toBeNull();
+    expect(await clientBoardPort(clientOf({})).specState(laptop, 'F1' as never)).toBeNull();
   });
 
   it('should post the yes through the port with the version', async () => {

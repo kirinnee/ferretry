@@ -23,6 +23,7 @@ import {
   parseTaskRef,
   writtenProgressParts,
 } from '../../../contract/index.ts';
+import { PanelSlot } from '@ferretry/app';
 import { Loading } from '@ferretry/app/ui';
 import { ArrowLeft, Link, MessageSquare, X } from 'lucide-react';
 import { Component, type ErrorInfo, type ReactNode, useMemo, useState } from 'react';
@@ -32,8 +33,8 @@ import type { RunningOnMachine } from '../../lib/board-model.ts';
 import type { FerretNames } from '../../lib/board-present.ts';
 import type { DaemonBoardStore } from '../../lib/board-store.ts';
 import { useTaskAsks } from '../../hooks/use-task-asks.ts';
-import { useWorkLoops } from '../../hooks/use-work-detail.ts';
-import { roundsView, specView, triageView, watchView } from '../../lib/work-detail.ts';
+import { useSpecState } from '../../hooks/use-spec-state.ts';
+import { specView, triageView } from '../../lib/work-detail.ts';
 import { WorkSections } from './work-sections.tsx';
 import { agendaAskPath, boardPath, ferretPath } from '../../lib/paths.ts';
 import { taskProse, termedProse } from '../prose.tsx';
@@ -234,15 +235,10 @@ function DetailBody({
   const draw = useMemo(() => termedProse(task.terms), [task.terms]);
   const asks = useTaskAsks(store, machine.connection, task);
   const firstPr = task.links.prs[0] ?? null;
-  const { loops } = useWorkLoops(store, machine.connection, task);
+  const specState = useSpecState(store, machine.connection, task);
   const work = useMemo(
-    () => ({
-      triage: triageView(task.work),
-      spec: specView(task, now),
-      rounds: task.work === undefined ? null : roundsView(loops.rounds, loops.run),
-      watch: watchView(loops.watch, now),
-    }),
-    [task, loops, now],
+    () => ({ triage: triageView(task.work), spec: specView(task, specState, now) }),
+    [task, specState, now],
   );
 
   const copyLink = (): void => {
@@ -359,12 +355,20 @@ function DetailBody({
         )}
         <WorkSections
           onApprove={version => store.approveSpec(machine.connection, task.id, version)}
-          rounds={work.rounds}
           spec={work.spec}
           task={task}
           triage={work.triage}
-          watch={work.watch}
         />
+        {task.work === undefined ? null : (
+          // Other plugins' sections of a Work task (Loops: its review rounds and its watch) fill this slot and are handed the
+          // task id only; the board's own `card-progress` panel is already the Situation above, so it is not drawn twice.
+          <PanelSlot
+            daemon={String(machine.connection.daemonId)}
+            include={panel => !(panel.plugin === 'board' && panel.id === 'card-progress')}
+            slot="card.detail"
+            subject={task.id}
+          />
+        )}
       </div>
 
       {children.length === 0 ? null : (

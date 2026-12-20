@@ -1,14 +1,16 @@
 /**
- * WHAT A WORK TASK'S DETAIL SAYS, as plain values: the triage record, the spec and its versions, the review rounds and the watch.
- * Every rule is CALLED, never copied: the bucket, the depth and the route are `clarityBucket`, `triageDepth` and `routeAfterTriage`
- * (the task model); a finding's class is the loops' `classifyWithReason`. This file reads facts the daemon already stored and
- * words them; it decides nothing, reads no clock (the caller passes `now`) and draws nothing.
+ * WHAT A WORK TASK'S DETAIL SAYS, as plain values: the triage record and the spec with its versions and where its yes stands. The
+ * rules are CALLED, never copied: the bucket, the depth and the route are `clarityBucket`, `triageDepth` and `routeAfterTriage` (the
+ * task model), and where the yes stands is the DAEMON's answer (`GET .../spec`, the facts the approve route reads), never a guess from
+ * history. The review rounds and the watch are LOOPS' to draw (a `card.detail` panel): the board reads nothing of loops. This file reads
+ * no clock (the caller passes `now`) and draws nothing.
  */
 
 import {
   CLARITY_QUESTIONS,
   type ClarityQuestion,
   type TaskView,
+  type WorkSpecState,
   type TrackedAssumption,
   type TriageRecord,
   type WorkBlock,
@@ -16,13 +18,6 @@ import {
   routeAfterTriage,
   triageDepth,
 } from '../../contract/index.ts';
-import {
-  type RoundRunRow,
-  type RoundsAnswer,
-  type WatchRow,
-  classifyWithReason,
-  type Finding,
-} from '@ferretry/plugin-loops/contract';
 import { ageLabel } from './board-present.ts';
 
 /** One labelled fact: a word on the left, its value on the right. */
@@ -180,31 +175,37 @@ const versionNotes = (facts: VersionFacts, now: number): readonly string[] => {
   return notes;
 };
 
-/** The spec of a task, worded; `null` for a task with none yet. */
-export const specView = (task: Pick<TaskView, 'work' | 'history'>, now: number): SpecView | null => {
+/** What each daemon answer says in words. `none` names the stage, because "no yes is awaited" has a reason a person can read. */
+const stateWords = (state: WorkSpecState | null, spec: NonNullable<WorkBlock['spec']>, stage: string): string => {
+  if (state === null) return 'where the yes stands has not been read yet';
+  switch (state.state) {
+    case 'approved':
+      return state.approver === 'none' || state.approver === null
+        ? 'needs no yes'
+        : `approved by the ${state.approver}`;
+    case 'waiting-owner':
+      return 'waiting for your yes';
+    case 'waiting-lead':
+      return 'waiting for the lead’s yes';
+    case 'none':
+      return spec.approved === undefined ? `no yes is awaited (the task is at ${stage})` : 'approved';
+  }
+};
+
+/** The spec of a task, worded; `null` for a task with none yet. `approval` is the daemon's current answer (`null` until read). */
+export const specView = (
+  task: Pick<TaskView, 'work' | 'history'>,
+  approval: WorkSpecState | null,
+  now: number,
+): SpecView | null => {
   const spec = task.work?.spec;
   if (spec === undefined) return null;
   const facts = versionFacts(task);
   const current = facts.get(spec.version) ?? {};
+  // The daemon's answer counts only for the version on screen: an answer about another version is one read before a change.
+  const live = approval !== null && approval.version === spec.version ? approval : null;
   const state: SpecApprovalState =
-    spec.approved !== undefined
-      ? spec.approved.via === 'none'
-        ? 'needs-no-yes'
-        : 'approved'
-      : current.approver === 'owner'
-        ? 'waiting-owner'
-        : current.approver === 'lead'
-          ? 'waiting-lead'
-          : current.approver === 'none'
-            ? 'needs-no-yes'
-            : 'unknown';
-  const stateText: Readonly<Record<SpecApprovalState, string>> = {
-    approved: spec.approved === undefined ? 'approved' : `approved by the ${spec.approved.via}`,
-    'waiting-owner': 'waiting for your yes',
-    'waiting-lead': 'waiting for the lead’s yes',
-    'needs-no-yes': 'needs no yes',
-    unknown: 'no yes recorded yet',
-  };
+    live === null ? 'unread' : live.state === 'approved' && live.approver === 'none' ? 'needs-no-yes' : live.state;
   const older = [...facts.keys()]
     .filter(version => version !== spec.version)
     .sort((a, b) => b - a)
@@ -230,148 +231,12 @@ export const specView = (task: Pick<TaskView, 'work' | 'history'>, now: number):
     bytes: spec.bytes,
     markdown: spec.markdown ?? null,
     state,
-    stateText: stateText[state],
-    canApprove: state === 'waiting-owner',
+    stateText:
+      live === null && approval !== null
+        ? 'where the yes stands changed: reading it again'
+        : stateWords(live, spec, task.work?.stage ?? 'spec'),
+    canApprove: live !== null && live.canApprove,
     versions: [head, ...older],
     boundCrossed: spec.boundCrossed === true,
-  };
-};
-
-// ---------------------------------------------------------------------------------------------------
-// Review rounds
-// ---------------------------------------------------------------------------------------------------
-
-const RUN_TEXT = {
-  active: 'running',
-  passed: 'passed: the judge said it is ready',
-  tripped: 'stopped by the breaker: the lead has to choose',
-  stopped: 'stopped',
-} as const;
-
-export interface FindingLine {
-  readonly id: string;
-  readonly issue: string;
-  readonly text: string;
-  readonly severity: string;
-  readonly lens: string;
-  readonly where: string | null;
-  readonly why: string;
-  readonly reviewer: string;
-}
-
-export interface RoundsView {
-  /** The run's state in words, and why it is not moving when it says so. */
-  readonly run: { readonly state: RoundRunRow['state']; readonly text: string; readonly reason: string | null } | null;
-  readonly round: {
-    readonly n: number;
-    readonly state: string;
-    readonly head: string | null;
-    readonly missed: boolean;
-    readonly total: number;
-  } | null;
-  readonly needs: readonly FindingLine[];
-  readonly notes: readonly FindingLine[];
-  readonly verify: readonly FindingLine[];
-  readonly verdicts: readonly { readonly reviewer: string; readonly verdict: 'ready' | 'blocked' }[];
-  /** How many needs a lead or the owner ruled "does not block" and locked. */
-  readonly rulings: number;
-  readonly empty: boolean;
-}
-
-const lineOf = (finding: Finding): FindingLine => ({
-  id: finding.id,
-  issue: finding.issue,
-  text: finding.text,
-  severity: finding.severity,
-  lens: finding.lens,
-  where:
-    finding.file === undefined
-      ? null
-      : finding.line === undefined
-        ? finding.file
-        : `${finding.file}:${String(finding.line)}`,
-  why: classifyWithReason(finding).reason,
-  reviewer: finding.reviewer,
-});
-
-/** The rounds of a task: what the latest round found, sorted the way the loop sorts it, and where the run stands. */
-export const roundsView = (answer: RoundsAnswer | null, run: RoundRunRow | null): RoundsView => {
-  const round = answer?.round ?? null;
-  const classed = (round?.findings ?? []).map(finding => ({ finding, class: classifyWithReason(finding).class }));
-  const pick = (kind: 'need' | 'note' | 'verify'): readonly FindingLine[] =>
-    classed.filter(entry => entry.class === kind).map(entry => lineOf(entry.finding));
-  // Verdicts of the latest visit only: an older visit's counts for that visit alone.
-  const visit = Math.max(-1, ...(round?.verdicts ?? []).map(verdict => verdict.visit));
-  return {
-    run:
-      run === null
-        ? null
-        : {
-            state: run.state,
-            text: RUN_TEXT[run.state],
-            reason: run.reason === null || run.reason === '' ? null : run.reason,
-          },
-    round:
-      round === null
-        ? null
-        : {
-            n: round.n,
-            state: round.state,
-            head: round.headSha === null ? null : round.headSha.slice(0, 7),
-            missed: round.missed,
-            total: answer?.rounds.length ?? 1,
-          },
-    needs: pick('need'),
-    notes: pick('note'),
-    verify: pick('verify'),
-    verdicts: (round?.verdicts ?? [])
-      .filter(verdict => verdict.visit === visit)
-      .map(({ reviewer, verdict }) => ({ reviewer, verdict })),
-    rulings: answer?.rulings.length ?? 0,
-    empty: run === null && round === null,
-  };
-};
-
-// ---------------------------------------------------------------------------------------------------
-// The watch
-// ---------------------------------------------------------------------------------------------------
-
-const WINDOW_TEXT = {
-  running: 'the window is running',
-  'passed-quiet': 'the window ended quiet',
-  'passed-with-wakes': 'the window ended, with wakes',
-  stopped: 'stopped before the window ended',
-} as const;
-
-export interface WatchView {
-  readonly facts: readonly FactRow[];
-  /** The newest checks first. */
-  readonly recent: readonly { readonly when: string; readonly outcome: 'quiet' | 'wake'; readonly reason: string }[];
-  /** A probe waiting for the owner's yes never runs. */
-  readonly pending: boolean;
-}
-
-/** The watch of a task, worded; `null` when it has none. */
-export const watchView = (watch: WatchRow | null, now: number): WatchView | null => {
-  if (watch === null) return null;
-  const last = ageLabel(watch.stats.lastRunAt ?? null, now);
-  return {
-    pending: watch.approval === 'pending',
-    facts: [
-      {
-        label: 'Watch',
-        value: watch.approval === 'pending' ? 'waiting for the spec to be approved: no probe has run' : watch.state,
-      },
-      { label: 'Window', value: WINDOW_TEXT[watch.window.state] },
-      { label: 'Proves', value: watch.window.canProve ? 'yes: enough checks ran' : 'not yet' },
-      { label: 'Checks', value: `${String(watch.stats.checks)} (${String(watch.stats.wakes)} woke the lead)` },
-      { label: 'Quiet run', value: `${String(watch.stats.quietRun)} in a row` },
-      { label: 'Last check', value: last === null ? 'none yet' : `${last} ago` },
-    ],
-    recent: watch.recent.map(check => ({
-      when: ageLabel(check.at, now) ?? '',
-      outcome: check.outcome,
-      reason: check.reason,
-    })),
   };
 };

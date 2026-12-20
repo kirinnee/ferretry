@@ -1645,13 +1645,15 @@ first write, the board's lane-move hook is asked of every lane change, and the c
 Three writes give a task its spec and say yes to it (`daemon/lib/work/spec-service.ts`). Each calls part A's rules
 (`validateSpec`, `whoApproves`, `supersede`, `approvalInputOf`) and copies none, and each goes through the board's one task write.
 
-| Write                      | CLI                                              | Route                                       |
-| -------------------------- | ------------------------------------------------ | ------------------------------------------- |
-| write a spec (new version) | `fy task spec <id> --file spec.md`               | `PUT /v1/board/tasks/:taskId/spec`          |
-| print a template           | `fy task spec --template <kind>`                 | none (read from the contract)               |
-| say yes                    | `fy task approve <id> [--version n]`             | `POST /v1/board/tasks/:taskId/spec/approve` |
-| change of mind             | `fy task supersede <id> --words … [--file f.md]` | `POST /v1/board/tasks/:taskId/supersede`    |
+| Write                       | CLI                                              | Route                                       |
+| --------------------------- | ------------------------------------------------ | ------------------------------------------- |
+| write a spec (new version)  | `fy task spec <id> --file spec.md`               | `PUT /v1/board/tasks/:taskId/spec`          |
+| print a template            | `fy task spec --template <kind>`                 | none (read from the contract)               |
+| say yes                     | `fy task approve <id> [--version n]`             | `POST /v1/board/tasks/:taskId/spec/approve` |
+| change of mind              | `fy task supersede <id> --words … [--file f.md]` | `POST /v1/board/tasks/:taskId/supersede`    |
+| where the yes stands (read) | none (a screen's read)                           | `GET /v1/board/tasks/:taskId/spec`          |
 
+- **Where the yes stands is read, never guessed.** `GET /v1/board/tasks/:taskId/spec` answers `{version, stage, state, approver, canApprove, reasons}` from the stored task and the same rules `approve` reads (`state` is `none` when no yes is awaited: no spec, or the task is past `spec` or parked), so a label and a button cannot disagree with the click; the detail draws both from it and uses the history only for the version list.
 - **A spec is written while the task stands at `spec`**, whole, and every write is the next version. It is refused naming each
   section the triage depth asks for that is missing (`validateSpec`). The text that stands lives in `work_specs`, and EVERY version is
   also kept, once and never replaced, in `work_spec_versions` (written with the task, so a change of mind loses nothing; a spec stored

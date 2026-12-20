@@ -5,12 +5,14 @@ import { ferretNamer } from '../../../app/lib/board-present.ts';
 import type { BoardPort } from '../../../app/lib/board-client.ts';
 import { BoardDetail } from '../../../app/views/detail/board-detail.tsx';
 import { boardTask, fakeEnvironment, fakePort, flush, laneSetFor, laptop } from './board-support.ts';
-import { NO_LOOPS } from '../../../app/lib/work-detail-client.ts';
-import { CREATED, ROUNDS, RUN, specTask, WATCH } from './work-detail-support.ts';
+import { CREATED, specState, specTask } from './work-detail-support.ts';
 
 ensureDom();
 
-/** A WORK TASK'S DETAIL: triage, spec with versions and the owner's yes, rounds and watch; a task with no work block draws none of it. */
+/**
+ * A WORK TASK'S DETAIL: the triage and the spec with its versions and the owner's yes. The yes is offered from the DAEMON's answer
+ * about where it stands now, never from the history; the review rounds and the watch are Loops' own panel in the `card.detail` slot.
+ */
 
 let view: Mounted | null = null;
 afterEach(async () => {
@@ -22,7 +24,11 @@ const NOW = Date.parse('2026-08-01T10:00:00.000Z');
 
 const open = async (task: ReturnType<typeof boardTask>, port: Partial<BoardPort> = {}): Promise<HTMLElement> => {
   const store = new DaemonBoardStore(
-    fakePort({ card: async () => ({ card: task, laneSet: laneSetFor() }), ...port }),
+    fakePort({
+      card: async () => ({ card: task, laneSet: laneSetFor() }),
+      specState: async () => specState() as never,
+      ...port,
+    }),
     fakeEnvironment(),
   );
   view = await mount(
@@ -55,10 +61,17 @@ const answered = (task: ReturnType<typeof boardTask>) => ({
   retriage: [],
 });
 
+const approveButtons = (root: ParentNode): HTMLButtonElement[] =>
+  [...root.querySelectorAll('button')].filter(button =>
+    button.textContent?.includes('Approve version'),
+  ) as HTMLButtonElement[];
+
 describe('a Work task’s detail', () => {
-  it('draws the triage, the spec and its versions, the rounds and the watch', async () => {
-    const root = await open(specTask(), { workLoops: async () => ({ rounds: ROUNDS, run: RUN, watch: WATCH }) });
-    expect(sections(root)).toEqual(expect.arrayContaining(['triage', 'spec', 'rounds', 'watch']));
+  it('draws the triage, and the spec with its versions, in shared badges', async () => {
+    const root = await open(specTask());
+    expect(sections(root)).toEqual(expect.arrayContaining(['triage', 'spec']));
+    expect(sections(root)).not.toContain('rounds');
+    expect(sections(root)).not.toContain('watch');
     expect(root.querySelector('[data-section="triage"] [data-list="questions"]')?.children.length).toBe(6);
     expect(root.querySelector('[data-section="triage"] [data-answer="no"]')?.textContent).toContain('place to change');
     expect(root.querySelector('[data-section="spec"]')?.textContent).toContain('waiting for your yes');
@@ -66,72 +79,41 @@ describe('a Work task’s detail', () => {
       expect.stringContaining('v2 · current'),
       expect.stringContaining('replaced by version 2: cheaper please'),
     ]);
-    expect(root.querySelector('[data-section="rounds"]')?.textContent).toContain('stopped by the breaker');
-    expect(root.querySelector('[data-list="needs"]')?.textContent).toContain('Problem fnd-1');
-    expect(root.querySelector('[data-list="verify"]')?.textContent).toContain('Problem fnd-2');
-    expect(root.querySelector('[data-list="notes"]')?.textContent).toContain('Problem fnd-3');
-    expect(root.querySelector('[data-list="verdicts"]')?.textContent).toContain('ready');
-    expect(root.querySelector('[data-section="watch"]')?.textContent).toContain('12 (1 woke the lead)');
-    expect(root.querySelectorAll('[data-list="checks"] li').length).toBe(2);
+    expect(root.querySelectorAll('.kt-badge').length).toBeGreaterThan(8);
+    expect(root.querySelector('.fy-work-tag')).toBeNull();
   });
 
-  it('draws none of it for a task with no work block, and reads no loops for it', async () => {
-    let read = 0;
+  it('draws none of it for a task with no work block, and asks the daemon nothing', async () => {
+    let asked = 0;
     const root = await open(boardTask('F1'), {
-      workLoops: async () => {
-        read += 1;
-        return NO_LOOPS;
+      specState: async () => {
+        asked += 1;
+        return null;
       },
     });
-    expect(sections(root).some(name => ['triage', 'spec', 'rounds', 'watch'].includes(name))).toBe(false);
-    expect(read).toBe(0);
+    expect(sections(root).some(name => ['triage', 'spec'].includes(name))).toBe(false);
+    expect(asked).toBe(0);
   });
 
-  it('says there is no round yet, and no spec text on a read that left it out, and no assumptions', async () => {
+  it('says no spec text on a read that left it out, and no assumptions', async () => {
     const task = specTask(
       {},
       { spec: { version: 2, bytes: 3 }, triage: { ...specTask().work?.triage, assumptions: [] } },
     );
-    const root = await open(task, { workLoops: async () => NO_LOOPS });
-    expect(root.querySelector('[data-section="rounds"]')?.textContent).toContain('No review round has started');
+    const root = await open(task);
     expect(root.querySelector('[data-section="spec"]')?.textContent).toContain('is not on this read');
     expect(root.querySelector('[data-section="triage"]')?.textContent).toContain('No assumptions were written down');
-    expect(root.querySelector('[data-section="watch"]')).toBeNull();
   });
 
-  it('survives loops that cannot be read: the sections stay and the page does not break', async () => {
-    const root = await open(specTask(), {
-      workLoops: async () => {
-        throw new Error('down');
-      },
-    });
-    expect(sections(root)).toEqual(expect.arrayContaining(['triage', 'spec', 'rounds']));
-    expect(root.querySelector('[data-section="watch"]')).toBeNull();
-  });
-
-  it('draws a round with a missed head, a ruled need, a passed run and a pending watch', async () => {
-    const root = await open(specTask(), {
-      workLoops: async () => ({
-        rounds: { ...ROUNDS, round: { ...ROUNDS.round!, headSha: null, missed: true }, rulings: [{} as never] },
-        run: { ...RUN, state: 'passed', reason: null },
-        watch: { ...WATCH, approval: 'pending' },
-      }),
-    });
-    expect(root.querySelector('[data-round]')?.textContent).toContain('missed');
-    expect(root.querySelector('[data-round]')?.textContent).toContain('ruled “does not block”');
-    expect(root.querySelector('[data-run="passed"]')?.textContent).toContain('the judge said it is ready');
-    expect(root.querySelector('[data-section="watch"]')?.textContent).toContain('no probe has run');
+  it('says the state has not been read when the daemon cannot say, and offers no yes', async () => {
+    const root = await open(specTask(), { specState: async () => null });
+    expect(root.querySelector('[data-section="spec"]')?.textContent).toContain('has not been read yet');
+    expect(approveButtons(root)).toEqual([]);
   });
 });
 
 describe('the owner’s yes on a spec', () => {
-  const approveButton = (root: ParentNode): HTMLButtonElement =>
-    must(
-      [...root.querySelectorAll('button')].find(button => button.textContent?.includes('Approve version 2')),
-      'the approve button',
-    ) as HTMLButtonElement;
-
-  it('is offered only while the spec waits for the owner, and posts that version', async () => {
+  it('is offered from the daemon’s answer, and posts that version', async () => {
     const seen: (number | undefined)[] = [];
     const root = await open(specTask(), {
       approveSpec: async (_daemon, _id, version) => {
@@ -139,22 +121,60 @@ describe('the owner’s yes on a spec', () => {
         return { ok: true, value: answered(specTask()) } as never;
       },
     });
-    await interact(() => approveButton(root).click());
+    await interact(() => must(approveButtons(root)[0], 'the approve button').click());
     await flush();
     expect(seen).toEqual([2]);
     expect(root.querySelector('.fy-work-approve__refusal')).toBeNull();
+  });
+
+  it('after a replacement (v1 approved, then v2 written) offers the yes for version 2 though the history ends in a note', async () => {
+    const task = specTask({}, {}, [
+      {
+        seq: 6,
+        at: '2026-08-01T09:50:00.000Z',
+        actor: { kind: 'ferret', name: 'x', ferret: 'x' },
+        type: 'note',
+        text: 'stop at the end of the round',
+      },
+    ]);
+    const root = await open(task);
+    expect(approveButtons(root).map(button => button.textContent)).toEqual([expect.stringContaining('version 2')]);
+  });
+
+  it('offers none for a spec parked at version 1, even with a history that says a yes is awaited', async () => {
+    const task = specTask({}, { stage: 'parked', spec: { version: 1, bytes: 3, markdown: 'abc' } });
+    const root = await open(task, {
+      specState: async () =>
+        specState({
+          stage: 'parked',
+          version: 1,
+          state: 'none',
+          approver: null,
+          canApprove: false,
+          reasons: [],
+        }) as never,
+    });
+    expect(approveButtons(root)).toEqual([]);
+    expect(root.querySelector('[data-section="spec"]')?.textContent).toContain(
+      'no yes is awaited (the task is at parked)',
+    );
+  });
+
+  it('is offered when the point read clipped the spec event out of its history window', async () => {
+    const root = await open(specTask({ history: [CREATED] }));
+    expect(approveButtons(root)).toHaveLength(1);
   });
 
   it('shows the daemon’s own sentence for a refusal and keeps the button', async () => {
     const root = await open(specTask(), {
       approveSpec: async () => ({ ok: false, error: { status: 403, message: 'not yours', boardCode: null } }) as never,
     });
-    await interact(() => approveButton(root).click());
+    await interact(() => must(approveButtons(root)[0], 'the approve button').click());
     await flush();
     expect(root.querySelector('.fy-work-approve__refusal')?.textContent).toBe(
       'Only the owner can say yes here: not yours',
     );
-    expect(approveButton(root).disabled).toBe(false);
+    expect(must(approveButtons(root)[0], 'the approve button').disabled).toBe(false);
   });
 
   it('says the machine did not answer when the call itself fails', async () => {
@@ -163,45 +183,28 @@ describe('the owner’s yes on a spec', () => {
         throw new Error('gone');
       },
     });
-    await interact(() => approveButton(root).click());
+    await interact(() => must(approveButtons(root)[0], 'the approve button').click());
     await flush();
     expect(root.querySelector('.fy-work-approve__refusal')?.textContent).toContain('the machine did not answer');
   });
 
-  it('is not offered once approved, or while the lead has to say yes', async () => {
+  it('is not offered once approved, or while the lead has to say yes, or when this caller may not say it', async () => {
     const approved = await open(
       specTask(
         {},
         { spec: { version: 2, bytes: 3, approved: { via: 'owner', at: '2026-08-01T09:30:00.000Z', by: 'owner' } } },
       ),
+      { specState: async () => specState({ state: 'approved', canApprove: false, reasons: [] }) as never },
     );
-    expect([...approved.querySelectorAll('button')].some(button => button.textContent?.includes('Approve'))).toBe(
-      false,
-    );
+    expect(approveButtons(approved)).toEqual([]);
     await view?.unmount();
-    const lead = await open(
-      specTask({}, {}, [
-        {
-          seq: 6,
-          at: '2026-08-01T09:45:00.000Z',
-          actor: { kind: 'ferret', name: 'x', ferret: 'x' },
-          type: 'spec-written',
-          version: 2,
-          bytes: 3,
-          approver: 'lead',
-        },
-      ]),
-    );
+    const lead = await open(specTask(), {
+      specState: async () => specState({ state: 'waiting-lead', approver: 'lead', canApprove: false }) as never,
+    });
     expect(lead.querySelector('[data-section="spec"]')?.textContent).toContain('waiting for the lead’s yes');
-  });
-});
-
-describe('a spec with no history in this window', () => {
-  it('says no yes is recorded and that the version has no record, without an approve button', async () => {
-    const root = await open(specTask({ history: [CREATED] }));
-    const spec = root.querySelector('[data-section="spec"]');
-    expect(spec?.textContent).toContain('no yes recorded yet');
-    expect(spec?.textContent).toContain('no record in this history window');
-    expect([...root.querySelectorAll('button')].some(button => button.textContent?.includes('Approve'))).toBe(false);
+    expect(approveButtons(lead)).toEqual([]);
+    await view?.unmount();
+    const helper = await open(specTask(), { specState: async () => specState({ canApprove: false }) as never });
+    expect(approveButtons(helper)).toEqual([]);
   });
 });

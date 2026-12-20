@@ -29,7 +29,7 @@ import {
   StartDecide,
 } from '@ferretry/core-ferrets/contract';
 import { ConversationPort, ReferenceCatalog, SearchSources, TurnEnded } from '@ferretry/plugin-conversation/contract';
-import { LoopsPort, LoopsWatchStartedV1 } from '@ferretry/plugin-loops/contract';
+import { LoopsWatchStartedV1 } from '@ferretry/plugin-loops/contract';
 import { UsagePort } from '@ferretry/plugin-usage/contract';
 import { BoardDbFile } from './contract/board-db.ts';
 import {
@@ -131,8 +131,7 @@ export default definePlugin({
   needs: { asks: AsksPortV2, ferrets: FerretsPort },
   // Conversation (optional, D2 #12): reopen and done delivery, nudges, alerts and the transcript tail. Off: held with a warning.
   // Usage (optional): today's spend, read only for a scope that has a spend limit (`work.capacity`). Off: no spend is read.
-  // Loops (optional, E17): the detail's rounds and watch sections read its routes and its contract; off: the sections are empty.
-  uses: { projects: ProjectsPort, conversation: ConversationPort, usage: UsagePort, loops: LoopsPort },
+  uses: { projects: ProjectsPort, conversation: ConversationPort, usage: UsagePort },
   provides: { board: BoardPort },
 
   actions: {
@@ -279,6 +278,15 @@ export default definePlugin({
         naturallyIdempotent: KEYED,
       }),
       // Work (E3'): a spec is written whole (a new version each time), the yes is said once, a change of mind supersedes. The same grant, audit and keyed replay as any act on a task.
+      // Where approval stands now, as the daemon decides it for the stored task: the label and the button of the detail.
+      route('GET /v1/board/tasks/:taskId/spec', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: fleetUse,
+        noStore: true,
+        audit: read,
+        guard: taskText,
+      }),
       route('PUT /v1/board/tasks/:taskId/spec', {
         minimum: 'operator',
         caller: 'any',

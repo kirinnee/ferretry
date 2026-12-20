@@ -44,6 +44,7 @@ import {
   type TaskStartResponse,
   type TaskView,
   type WorkSpecResponse,
+  type WorkSpecState,
   boardErr,
   boardOk,
   WORK_LANES,
@@ -54,7 +55,6 @@ import {
 } from '../../contract/index.ts';
 import type { BoardPort, BoardWriteError, LaneWriteError } from './board-client.ts';
 import { isPrivateTask } from './board-human.ts';
-import type { WorkLoopsRead } from './work-detail-client.ts';
 import { laneNamed, showsCategory } from './board-work-lanes.ts';
 import {
   laneKeyOf,
@@ -1143,9 +1143,9 @@ export class DaemonBoardStore {
     return boardOk(answer.value.card);
   }
 
-  /** What a Work task's loops hold, read from the machine that owns it. */
-  workLoops(machine: DaemonConnection, id: TaskId): Promise<WorkLoopsRead> {
-    return this.#port.workLoops(machine, id);
+  /** Where a Work task's spec yes stands now, read from the machine that owns it (`null` when it cannot say). */
+  specState(machine: DaemonConnection, id: TaskId): Promise<WorkSpecState | null> {
+    return this.#port.specState(machine, id);
   }
 
   /** The owner's yes to a task's spec; the task itself moves when the feed says so. */

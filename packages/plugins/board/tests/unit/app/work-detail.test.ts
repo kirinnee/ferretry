@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
-import { roundsView, specView, triageView, watchView } from '../../../app/lib/work-detail.ts';
-import { CREATED, ROUNDS, RUN, SPEC_TEXT, specTask, TRIAGE, WATCH } from './work-detail-support.ts';
+import { specView, triageView } from '../../../app/lib/work-detail.ts';
+import { CREATED, SPEC_TEXT, specState, specTask, TRIAGE } from './work-detail-support.ts';
 
 const NOW = Date.parse('2026-08-01T10:00:00.000Z');
 
@@ -54,12 +54,15 @@ describe('triageView', () => {
   });
 });
 
-describe('specView', () => {
+const state = (over: Record<string, unknown> = {}) => specState(over) as never;
+
+describe('specView: where the yes stands is the daemon’s answer, the history is only the record', () => {
   it('lists the current version first then older ones, with the change of mind that replaced version 1', () => {
-    const view = specView(specTask(), NOW);
+    const view = specView(specTask(), state(), NOW);
     expect(view?.version).toBe(2);
     expect(view?.markdown).toBe(SPEC_TEXT);
     expect(view?.state).toBe('waiting-owner');
+    expect(view?.stateText).toBe('waiting for your yes');
     expect(view?.canApprove).toBe(true);
     expect(view?.versions.map(line => [line.version, line.current])).toEqual([
       [2, true],
@@ -70,12 +73,49 @@ describe('specView', () => {
     expect(view?.versions[0]?.approval).toBeNull();
   });
 
-  it('knows each state: approved, needs no yes, waiting for the lead, and unknown with no history', () => {
+  it('after write v1, approve v1 and supersede to v2, offers the yes for version 2 though the history ends in a supersede', () => {
+    const replaced = specTask({}, {}, [
+      {
+        seq: 6,
+        at: '2026-08-01T09:50:00.000Z',
+        actor: { kind: 'ferret', name: 'x', ferret: 'x' },
+        type: 'note',
+        text: 'stop at the end of the round',
+      },
+    ]);
+    const view = specView(replaced, state(), NOW);
+    expect(view?.canApprove).toBe(true);
+    expect(view?.state).toBe('waiting-owner');
+  });
+
+  it('offers no yes for a spec parked at version 1 and says why, whatever the history says', () => {
+    const parked = specTask({}, { stage: 'parked', spec: { version: 1, bytes: 3, markdown: SPEC_TEXT.slice(0, 3) } });
+    const view = specView(
+      parked,
+      state({ stage: 'parked', version: 1, state: 'none', approver: null, canApprove: false, reasons: [] }),
+      NOW,
+    );
+    expect(view?.canApprove).toBe(false);
+    expect(view?.state).toBe('none');
+    expect(view?.stateText).toBe('no yes is awaited (the task is at parked)');
+  });
+
+  it('still offers the yes when the point read clipped the spec event out of its history window', () => {
+    const clipped = specTask({ history: [CREATED] });
+    const view = specView(clipped, state(), NOW);
+    expect(view?.state).toBe('waiting-owner');
+    expect(view?.canApprove).toBe(true);
+    expect(view?.versions).toHaveLength(1);
+    expect(view?.versions[0]?.notes).toEqual([]);
+  });
+
+  it('knows approved, needs no yes, and a yes that is the lead’s or this caller may not say', () => {
+    const approvedWork = {
+      spec: { version: 2, bytes: 1, approved: { via: 'owner', at: '2026-08-01T09:30:00.000Z', by: 'owner' } },
+    };
     const approved = specView(
-      specTask(
-        {},
-        { spec: { version: 2, bytes: 1, approved: { via: 'owner', at: '2026-08-01T09:30:00.000Z', by: 'owner' } } },
-      ),
+      specTask({}, approvedWork),
+      state({ state: 'approved', approver: 'owner', canApprove: false, reasons: [] }),
       NOW,
     );
     expect(approved?.state).toBe('approved');
@@ -90,148 +130,42 @@ describe('specView', () => {
           spec: { version: 2, bytes: 1, boundCrossed: true, approved: { via: 'none', at: '2026-08-01T09:30:00.000Z' } },
         },
       ),
+      state({ state: 'approved', approver: 'none', canApprove: false, reasons: [] }),
       NOW,
     );
     expect(none?.state).toBe('needs-no-yes');
+    expect(none?.stateText).toBe('needs no yes');
     expect(none?.boundCrossed).toBe(true);
-    const lead = specView(
-      specTask({
-        history: [
-          CREATED,
-          {
-            seq: 2,
-            at: '2026-08-01T09:00:00.000Z',
-            actor: { kind: 'ferret', name: 'x', ferret: 'x' },
-            type: 'spec-written',
-            version: 2,
-            bytes: 1,
-            approver: 'lead',
-          },
-        ],
-      }),
-      NOW,
-    );
-    expect(lead?.state).toBe('waiting-lead');
+    const lead = specView(specTask(), state({ state: 'waiting-lead', approver: 'lead', canApprove: false }), NOW);
+    expect(lead?.stateText).toBe('waiting for the lead’s yes');
     expect(lead?.canApprove).toBe(false);
-    const free = specView(
-      specTask({
-        history: [
-          CREATED,
-          {
-            seq: 2,
-            at: '2026-08-01T09:00:00.000Z',
-            actor: { kind: 'ferret', name: 'x', ferret: 'x' },
-            type: 'spec-written',
-            version: 2,
-            bytes: 1,
-            approver: 'none',
-          },
-        ],
-      }),
+    const helper = specView(specTask(), state({ canApprove: false }), NOW);
+    expect(helper?.state).toBe('waiting-owner');
+    expect(helper?.canApprove).toBe(false);
+  });
+
+  it('says it has not read the state, and never offers a yes on an answer about another version', () => {
+    const unread = specView(specTask(), null, NOW);
+    expect(unread?.state).toBe('unread');
+    expect(unread?.stateText).toBe('where the yes stands has not been read yet');
+    expect(unread?.canApprove).toBe(false);
+    const stale = specView(specTask(), state({ version: 1 }), NOW);
+    expect(stale?.state).toBe('unread');
+    expect(stale?.stateText).toBe('where the yes stands changed: reading it again');
+    expect(stale?.canApprove).toBe(false);
+  });
+
+  it('is null for a task with no spec yet, and words an approved spec the history never saw', () => {
+    expect(specView({ work: undefined, history: [CREATED] as never }, null, NOW)).toBeNull();
+    expect(specView({ work: { kind: 'make', stage: 'triage' }, history: [CREATED] as never }, null, NOW)).toBeNull();
+    const lonely = specView(
+      specTask(
+        {},
+        { spec: { version: 2, bytes: 1, approved: { via: 'lead', at: '2026-08-01T09:30:00.000Z', by: 'x' } } },
+      ),
+      state({ state: 'none', canApprove: false, approver: null, reasons: [] }),
       NOW,
     );
-    expect(free?.state).toBe('needs-no-yes');
-    const bare = specView(specTask({ history: [CREATED] }), NOW);
-    expect(bare?.state).toBe('unknown');
-    expect(bare?.versions).toHaveLength(1);
-    expect(bare?.versions[0]?.notes).toEqual([]);
-    expect(specView({ work: undefined, history: [CREATED] as never }, NOW)).toBeNull();
-    expect(specView({ work: { kind: 'make', stage: 'triage' }, history: [CREATED] as never }, NOW)).toBeNull();
-  });
-
-  it('says a lead’s yes in words and an earlier version with no approval', () => {
-    const view = specView(
-      specTask({}, {}, [
-        {
-          seq: 6,
-          at: '2026-08-01T09:40:00.000Z',
-          actor: { kind: 'ferret', name: 'x', ferret: 'x' },
-          type: 'spec-approved',
-          version: 3,
-          via: 'lead',
-          by: 'x',
-        },
-        {
-          seq: 7,
-          at: '2026-08-01T09:41:00.000Z',
-          actor: { kind: 'ferret', name: 'x', ferret: 'x' },
-          type: 'spec-approved',
-          version: 4,
-          via: 'none',
-        },
-      ]),
-      NOW,
-    );
-    expect(view?.versions.map(line => line.approval)).toEqual([
-      null,
-      'needed no yes, 19m ago',
-      'approved by the lead, 20m ago',
-      'approved by the owner, 1h ago',
-    ]);
-  });
-});
-
-describe('roundsView', () => {
-  it('sorts the latest round’s findings with the loops’ own classifier, and keeps the latest visit’s verdicts', () => {
-    const view = roundsView(ROUNDS, RUN);
-    expect(view.run).toEqual({
-      state: 'tripped',
-      text: 'stopped by the breaker: the lead has to choose',
-      reason: 'the same need came back three rounds',
-    });
-    expect(view.round).toEqual({ n: 2, state: 'reviewing', head: 'aaaaaaa', missed: false, total: 2 });
-    expect(view.needs.map(line => [line.id, line.where])).toEqual([['fnd-1', 'a.ts:3']]);
-    expect(view.verify.map(line => [line.id, line.where])).toEqual([['fnd-2', 'b.ts']]);
-    expect(view.notes.map(line => [line.id, line.where, line.why])).toEqual([['fnd-3', null, 'no evidence']]);
-    expect(view.verdicts).toEqual([{ reviewer: 'codex-1', verdict: 'ready' }]);
-    expect(view.empty).toBe(false);
-  });
-
-  it('is empty with nothing, and says a missed round, no head and a run with no reason', () => {
-    expect(roundsView(null, null)).toMatchObject({ empty: true, run: null, round: null, needs: [], rulings: 0 });
-    const odd = roundsView(
-      { ...ROUNDS, round: { ...ROUNDS.round!, headSha: null, missed: true, verdicts: [] }, rulings: [{} as never] },
-      { ...RUN, state: 'passed', reason: null },
-    );
-    expect(odd.round).toMatchObject({ head: null, missed: true });
-    expect(odd.run).toEqual({ state: 'passed', text: 'passed: the judge said it is ready', reason: null });
-    expect(odd.verdicts).toEqual([]);
-    expect(odd.rulings).toBe(1);
-    const blank = roundsView(null, { ...RUN, state: 'active', reason: '' });
-    expect(blank.run?.reason).toBeNull();
-    expect(roundsView({ ...ROUNDS, round: null }, null)).toMatchObject({ round: null, verdicts: [] });
-  });
-});
-
-describe('watchView', () => {
-  it('words the stats and the newest checks', () => {
-    const view = watchView(WATCH, NOW);
-    expect(view?.pending).toBe(false);
-    expect(view?.facts).toEqual([
-      { label: 'Watch', value: 'active' },
-      { label: 'Window', value: 'the window is running' },
-      { label: 'Proves', value: 'not yet' },
-      { label: 'Checks', value: '12 (1 woke the lead)' },
-      { label: 'Quiet run', value: '4 in a row' },
-      { label: 'Last check', value: '1h ago' },
-    ]);
-    expect(view?.recent[1]).toEqual({ when: '1h', outcome: 'wake', reason: 'exit 1' });
-  });
-
-  it('says an unapproved probe never ran, and none yet; and nothing for no watch', () => {
-    const view = watchView(
-      {
-        ...WATCH,
-        approval: 'pending',
-        window: { state: 'passed-quiet', canProve: true },
-        stats: { ...WATCH.stats, lastRunAt: undefined },
-      },
-      NOW,
-    );
-    expect(view?.pending).toBe(true);
-    expect(view?.facts[0]?.value).toContain('no probe has run');
-    expect(view?.facts[2]?.value).toBe('yes: enough checks ran');
-    expect(view?.facts[5]?.value).toBe('none yet');
-    expect(watchView(null, NOW)).toBeNull();
+    expect(lonely?.stateText).toBe('approved');
   });
 });

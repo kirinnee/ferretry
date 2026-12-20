@@ -1,7 +1,6 @@
 /**
  * The browser entry for "a Work task's detail": the REAL `BoardPage` over fake data, with a Work task at the spec stage open as a
- * drawer (a page on a phone): its triage record, its spec waiting for the owner's yes with two versions, a tripped review round and
- * a running watch. Fake data only.
+ * drawer (a page on a phone): its triage record and its spec waiting for the owner's yes with two versions. Fake data only.
  *
  *   ?theme=<family>-<mode>
  *   ?approve=ok|refused   what the yes answers
@@ -19,7 +18,7 @@ import {
   PROJECT,
   servedBoard,
 } from '../../../unit/app/board-support.ts';
-import { ROUNDS, RUN, specTask, WATCH } from '../../../unit/app/work-detail-support.ts';
+import { specState, specTask } from '../../../unit/app/work-detail-support.ts';
 
 const params = new URLSearchParams(window.location.search);
 document.documentElement.dataset.theme = params.get('theme') ?? 'studio-light';
@@ -33,7 +32,7 @@ const store = new DaemonBoardStore(
     projects: async () => [{ id: PROJECT, name: 'ferretry', path: '/work/ferretry', laneSet: laneSetFor() }] as never,
     ...servedBoard(async () => boardAnswer([task], { laneSet: laneSetFor(), projectId: PROJECT })),
     card: async () => ({ card: task, laneSet: laneSetFor() }),
-    workLoops: async () => ({ rounds: ROUNDS, run: RUN, watch: WATCH }),
+    specState: async () => specState() as never,
     approveSpec: async () =>
       refused
         ? ({

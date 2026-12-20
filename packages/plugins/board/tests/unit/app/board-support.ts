@@ -262,7 +262,7 @@ export const fakePort = (
     start: async () => {
       throw new Error('start was not expected');
     },
-    workLoops: async () => ({ rounds: null, run: null, watch: null }),
+    specState: async () => null,
     approveSpec: async () => {
       throw new Error('approveSpec was not expected');
     },

@@ -812,3 +812,53 @@ describe('a PR linked by hand carries the spec version it is linked under', () =
     should(bare.card.links.prs[0]?.specVersion).equal(undefined);
   });
 });
+
+describe('SpecService.approvalState: where the yes stands NOW, for a label and a button', () => {
+  it('after a replacement (write v1, approve v1, supersede to v2) offers the yes for version 2, and says so by version', async () => {
+    const record = triage();
+    const world = workWorld([atSpec(record, {}, { stage: 'spec' })]);
+    await world.spec.write(F1, { markdown: spec(record) }, OWNER);
+    await world.spec.approve(F1, { version: 1 }, OWNER);
+    should(await world.spec.approvalState(F1, OWNER)).containEql({ version: 1, state: 'approved', canApprove: false });
+
+    await world.spec.supersede(F1, { words: 'use sqlite after all' }, OWNER);
+
+    const now = await world.spec.approvalState(F1, OWNER);
+    should(now).containEql({ version: 2, stage: 'spec', state: 'waiting-owner', approver: 'owner', canApprove: true });
+    should(now.reasons.length).be.above(0);
+  });
+
+  it('offers no yes for a spec parked at version 1: the approve route would refuse it', async () => {
+    const record = triage();
+    const world = workWorld([atSpec(record, {}, { stage: 'parked', spec: stored1(spec(record)) })]);
+    should(await world.spec.approvalState(F1, OWNER)).containEql({
+      version: 1,
+      stage: 'parked',
+      state: 'none',
+      canApprove: false,
+    });
+    await refusal(world.spec.approve(F1, { version: 1 }, OWNER));
+  });
+
+  it('reads the stored task, not its history window: a task with no events still says waiting-owner', async () => {
+    const record = triage();
+    const world = workWorld([atSpec(record, { history: [] }, { spec: stored1(spec(record)) })]);
+    should(await world.spec.approvalState(F1, OWNER)).containEql({ state: 'waiting-owner', canApprove: true });
+  });
+
+  it('says a helper cannot say the owner’s yes, a task with no spec has none, and a yes that needed none is approved', async () => {
+    const record = triage();
+    const world = workWorld([
+      atSpec(record, {}, { spec: stored1(spec(record)) }),
+      boardTask({ id: F2, work: { kind: 'make', stage: 'triage', triage: record } }),
+      atSpec(record, { id: F3 }, { stage: 'work', spec: stored1(spec(record), 1, { via: 'none', at: NOW }) }),
+    ]);
+    should(await world.spec.approvalState(F1, HELPER)).containEql({ state: 'waiting-owner', canApprove: false });
+    should(await world.spec.approvalState(F2, OWNER)).containEql({ version: null, state: 'none', canApprove: false });
+    should(await world.spec.approvalState(F3, OWNER)).containEql({ state: 'approved', approver: 'none' });
+    const plain = boardTask({ id: 'F4' as TaskId });
+    const bare = workWorld([plain]);
+    should(await bare.spec.approvalState('F4' as TaskId, OWNER)).containEql({ stage: 'triage', state: 'none' });
+    await refusal(bare.spec.approvalState('F9' as TaskId, OWNER));
+  });
+});

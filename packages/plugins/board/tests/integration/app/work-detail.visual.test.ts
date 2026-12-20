@@ -87,11 +87,11 @@ const open = async (
 describe('a Work task’s detail', () => {
   for (const { name } of VIEWPORTS)
     for (const scheme of ['light', 'dark'] as const) {
-      it(`draws triage, spec, rounds and watch inside the screen (${name}, ${scheme})`, async () => {
+      it(`draws triage and spec inside the screen (${name}, ${scheme})`, async () => {
         const { tab, close } = await open(name, scheme, '');
         try {
-          await tab.waitForSelector('[data-section="watch"]');
-          for (const section of ['triage', 'spec', 'rounds', 'watch']) {
+          await tab.waitForSelector('[data-section="spec"] .fy-work-approve');
+          for (const section of ['triage', 'spec']) {
             const box = await tab.$eval(`[data-section="${section}"]`, element => {
               const { left, right } = element.getBoundingClientRect();
               return { left, right, width: window.innerWidth };
@@ -107,7 +107,7 @@ describe('a Work task’s detail', () => {
           );
           expect(approve).toBeGreaterThanOrEqual(name === 'phone' ? 36 : 24);
           expect(await tab.$$eval('[data-list="versions"] li', items => items.length)).toBe(2);
-          for (const section of ['triage', 'spec', 'rounds', 'watch']) {
+          for (const section of ['triage', 'spec']) {
             await tab.$eval(`[data-section="${section}"]`, element => element.scrollIntoView({ block: 'start' }));
             if (shotsDir !== '')
               await tab.screenshot({

@@ -30,6 +30,7 @@ import {
   type WorkBlock,
   type WorkSpecRequest,
   type WorkSpecResponse,
+  type WorkSpecState,
   type WorkSupersedeRequest,
   MAX_EARLIER_MILESTONES,
   WorkSpecResponseSchema,
@@ -224,6 +225,45 @@ export class SpecService {
       .withdraw(specEntry(done.task.id, done.task.work?.spec?.version ?? 0), 'withdrawn')
       .catch(() => undefined);
     return done.response;
+  }
+
+  /**
+   * WHERE APPROVAL STANDS NOW, for a screen: the same facts `approve` reads (the stage, the stored spec, who approves it now from the task,
+   * its topic and the text) and the same permission (`requireMaySay`), with nothing written. A label and a button drawn from this
+   * cannot disagree with the click: a history event does not say it (a replacement, a park or a clipped window all change what is true).
+   */
+  async approvalState(id: TaskId, caller: BoardCaller): Promise<WorkSpecState> {
+    const held = (await this.ports.store.get(id)) ?? this.missing(id);
+    const work = held.work;
+    const spec = work?.spec;
+    const none = (version: number | null): WorkSpecState => ({
+      task: { id: held.id },
+      stage: work?.stage ?? 'triage',
+      version,
+      state: 'none',
+      approver: null,
+      canApprove: false,
+      reasons: [],
+    });
+    if (work === undefined || spec === undefined) return none(null);
+    if (spec.approved !== undefined)
+      return { ...none(spec.version), state: 'approved', approver: spec.approved.via, reasons: [] };
+    if (work.stage !== 'spec') return none(spec.version);
+    const decided = await this.decide(held, spec.markdown ?? '');
+    const answer = approvalAnswer(decided.approver, false, decided.reasons);
+    let canApprove = true;
+    try {
+      this.requireMaySay(held, decided, await this.host.standing(caller, held));
+    } catch {
+      canApprove = false;
+    }
+    return {
+      ...none(spec.version),
+      state: answer.state,
+      approver: answer.approver,
+      canApprove,
+      reasons: answer.reasons,
+    };
   }
 
   /**

@@ -114,6 +114,22 @@ export const WorkApprovalAnswerSchema = z.strictObject({
 });
 export type WorkApprovalAnswer = z.infer<typeof WorkApprovalAnswerSchema>;
 
+/**
+ * `GET /v1/board/tasks/:taskId/spec`: where approval stands NOW, as the daemon decides it for the stored task (the same facts the
+ * approve route reads, so the label and the button of a screen can never disagree with the click). `state` is `none` when no yes is
+ * awaited (no spec, or the task is past the spec stage or parked); `canApprove` is whether THIS caller's yes would be taken.
+ */
+export const WorkSpecStateSchema = z.strictObject({
+  task: CardRefSchema,
+  stage: CardStageSchema,
+  version: z.number().int().positive().nullable(),
+  state: z.enum([...SPEC_APPROVAL_STATES, 'none']),
+  approver: z.enum(APPROVERS).nullable(),
+  canApprove: z.boolean(),
+  reasons: z.array(z.strictObject({ code: z.string().min(1), text: z.string().min(1) })).max(8),
+});
+export type WorkSpecState = z.infer<typeof WorkSpecStateSchema>;
+
 /** The task after a spec write, and where its approval stands (and, for a supersede, who is left to re-triage). */
 export const WorkSpecResponseSchema = WorkMoveResponseSchema.extend({
   approval: WorkApprovalAnswerSchema,

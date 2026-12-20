@@ -1,5 +1,4 @@
 /** Fixtures for a Work task's detail: a task with a work block, and what its loops answer, each parsed with the owning schema. */
-import { RoundRunRowSchema, RoundsAnswerSchema, WatchRowSchema } from '@ferretry/plugin-loops/contract';
 import { specBytes } from '../../../contract/index.ts';
 import { boardTask } from './board-support.ts';
 
@@ -67,79 +66,14 @@ export const specTask = (
     ...extra,
   });
 
-const SHA = 'a'.repeat(40);
-const finding = (id: string, evidence: { kind: string; detail: string }[], extra: Record<string, unknown> = {}) => ({
-  id,
-  issue: `iss-${id}`,
-  reviewer: 'codex-1',
-  lens: 'edge-cases',
-  severity: 'high',
-  text: `Problem ${id}`,
-  evidence,
-  outsideDiff: false,
-  ...extra,
-});
-
-export const ROUNDS = RoundsAnswerSchema.parse({
-  task: 'F1',
-  rounds: [1, 2],
-  round: {
-    n: 2,
-    headSha: SHA,
-    state: 'reviewing',
-    startedAt: 1,
-    endedAt: null,
-    missed: false,
-    checkpoint: null,
-    roles: [],
-    findings: [
-      finding('fnd-1', [{ kind: 'test', detail: 'blank.test' }], { file: 'a.ts', line: 3 }),
-      finding('fnd-2', [{ kind: 'code-reading', detail: 'looks off' }], { severity: 'medium', file: 'b.ts' }),
-      finding('fnd-3', [], { severity: 'low' }),
-    ],
-    verdicts: [
-      { reviewer: 'codex-1', sha: SHA, verdict: 'blocked', visit: 0 },
-      { reviewer: 'codex-1', sha: SHA, verdict: 'ready', visit: 1 },
-    ],
-  },
-  issues: [],
-  rulings: [],
-  more: { findings: null, rulings: null },
-});
-
-export const RUN = RoundRunRowSchema.parse({
-  task: 'F1',
-  project: 'unfiled',
-  lead: 'fy-lead',
-  state: 'tripped',
-  reason: 'the same need came back three rounds',
-  config: { folder: '/tmp/work', runtimes: { builder: 'claude-a', reviewers: ['codex-b'] } },
-  startedAt: 1,
-  endedAt: null,
-  generation: 1,
-});
-
-export const WATCH = WatchRowSchema.parse({
-  task: 'F1',
-  state: 'active',
-  approval: 'approved',
-  digest: 'f'.repeat(64),
-  lead: 'fy-lead',
-  creator: 'owner',
-  spec: {
-    probe: { kind: 'command', target: 'true', timeoutSec: 10 },
-    everySec: 60,
-    window: 'forever',
-    rules: [{ kind: 'exit-nonzero' }],
-    wake: 'fy-lead',
-    decisionApi: false,
-    modelFilter: false,
-  },
-  stats: { checks: 12, wakes: 1, quietRun: 4, startedAt: WHEN, lastRunAt: WHEN, failuresInARow: 0 },
-  brokenReported: false,
-  window: { state: 'running', canProve: false },
-  recent: [
-    { tickAt: WHEN, at: WHEN, outcome: 'quiet', reason: 'quiet' },
-    { tickAt: WHEN, at: WHEN, outcome: 'wake', reason: 'exit 1' },
-  ],
+/** What the daemon says about where the yes stands (`GET .../spec`), for a task at spec; `over` changes any field. */
+export const specState = (over: Record<string, unknown> = {}) => ({
+  task: { id: 'F1' },
+  stage: 'spec',
+  version: 2,
+  state: 'waiting-owner',
+  approver: 'owner',
+  canApprove: true,
+  reasons: [{ code: 'owner-idea', text: 'the owner asked for it' }],
+  ...over,
 });
