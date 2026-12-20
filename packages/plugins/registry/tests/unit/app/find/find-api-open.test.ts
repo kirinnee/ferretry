@@ -10,7 +10,10 @@ import {
 } from '../../../../app/features/find/find-open.ts';
 import { findClient, item } from '../support/find-fake.ts';
 
-const target = { sheet: 'shared-item', publisher: 'pub', registryId: 'r1', itemId: 'i1' } as const;
+const PUBLISHER = `fy_daemon_${'p'.repeat(43)}`;
+const REGISTRY = `cat_${'r'.repeat(22)}`;
+const ITEM = `itm_${'i'.repeat(22)}`;
+const target = { sheet: 'shared-item', publisher: PUBLISHER, registryId: REGISTRY, itemId: ITEM } as const;
 
 describe('what a refusal means', () => {
   it('knows indexing, a stale cursor, a closed carrier and any other answer', () => {
@@ -23,7 +26,7 @@ describe('what a refusal means', () => {
 });
 
 describe('opening a row', () => {
-  it('reads the target the machine names, and refuses one this app does not know', async () => {
+  it('reads the target the machine names, and none when it names none', async () => {
     const known = findClient(
       () => new Error('unused'),
       () => ({ item: item(1), open: target }),
@@ -31,9 +34,9 @@ describe('opening a row', () => {
     expect(await readFindOpening(known.client, item(1).id)).toEqual(target);
     const odd = findClient(
       () => new Error('unused'),
-      () => ({ item: item(1), open: { sheet: 'somewhere-else' } }),
+      () => ({ item: item(1), open: { sheet: 'public-item', list: 'mcp', key: 'k' } }),
     );
-    expect(await readFindOpening(odd.client, item(1).id)).toBeUndefined();
+    expect(await readFindOpening(odd.client, item(1).id)).toEqual({ sheet: 'public-item', list: 'mcp', key: 'k' });
     const none = findClient(
       () => new Error('unused'),
       () => ({ item: item(1) }),
@@ -42,8 +45,8 @@ describe('opening a row', () => {
   });
 });
 
-const sub = { daemonId: 'pub', ownLabel: 'Studio' };
-const view = { registryId: 'r1', manifest: { items: [{ itemId: 'i1' }] } };
+const sub = { daemonId: PUBLISHER, ownLabel: 'Studio' };
+const view = { registryId: REGISTRY, manifest: { items: [{ itemId: ITEM }] } };
 const members = (patch: Record<string, unknown>): SharedPort =>
   ({
     list: async () => [sub],

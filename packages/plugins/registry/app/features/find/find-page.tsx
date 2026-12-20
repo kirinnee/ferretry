@@ -110,7 +110,7 @@ export function FindPage({
   const defaultOpen = useCallback(
     async (item: RegistryFindItem): Promise<Opening> => {
       const target = await readFindOpening(client, item.id);
-      return target === undefined ? nothingToOpen() : await openSharedItem(members, target);
+      return target?.sheet === 'shared-item' ? await openSharedItem(members, target) : nothingToOpen();
     },
     [client, members],
   );

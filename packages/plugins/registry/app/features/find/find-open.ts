@@ -5,7 +5,7 @@
 
 import type { SharedController } from '../shared/shared-controller.ts';
 import type { OpenedSharedItem } from '../shared/shared-item-sheet.tsx';
-import type { FindOpenTarget } from './find-api.ts';
+import type { RegistryFindOpen } from '../../../contract/index.ts';
 import { CANNOT_REVIEW } from './find-model.ts';
 
 export type SharedPort = Pick<SharedController, 'list' | 'browse' | 'openItem'>;
@@ -18,7 +18,10 @@ export const REGISTRY_NOT_JOINED = 'This browser has not joined that registry, s
 export const REGISTRY_LOCKED = 'That registry is locked. Open Sharing › Subscriptions to unlock it, then try again.';
 export const REGISTRY_NO_LONGER_LISTS = 'That registry no longer lists this item.';
 
-export async function openSharedItem(members: SharedPort, target: FindOpenTarget): Promise<Opening> {
+export async function openSharedItem(
+  members: SharedPort,
+  target: Extract<RegistryFindOpen, { sheet: 'shared-item' }>,
+): Promise<Opening> {
   const subscription = (await members.list()).find(sub => sub.daemonId === target.publisher);
   if (subscription === undefined) return { kind: 'sentence', sentence: REGISTRY_NOT_JOINED };
   const browsed = await members.browse(subscription);

@@ -230,6 +230,17 @@ describe('Download', () => {
     expect(q('[data-find-sentence]')?.textContent).toBe(CANNOT_REVIEW);
   });
 
+  it('says the same for a row of a public list, which this screen does not open', async () => {
+    await open(
+      () => page([item(1)]),
+      {},
+      () => ({ item: item(1), open: { sheet: 'public-item', list: 'mcp', key: 'k' } }),
+    );
+    await click(q('[data-find-download]'));
+    await settle();
+    expect(q('[data-find-sentence]')?.textContent).toBe(CANNOT_REVIEW);
+  });
+
   it('says the same when the machine has no such route yet', async () => {
     await open(() => page([item(1)]));
     await click(q('[data-find-download]'));

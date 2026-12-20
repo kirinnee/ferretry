@@ -5,8 +5,12 @@
  */
 
 import { DaemonCallError } from '@ferretry/app';
-import { z } from 'zod';
-import { type RegistryFindAnswer, RegistryFindAnswerSchema, RegistryFindItemSchema } from '../../../contract/index.ts';
+import {
+  type RegistryFindAnswer,
+  RegistryFindAnswerSchema,
+  type RegistryFindOpen,
+  RegistryFindOpenedSchema,
+} from '../../../contract/index.ts';
 import type { RegistryClient } from '../../lib/registry-client.ts';
 import { type FailureKind, type FindFilter, findQueryString } from './find-model.ts';
 
@@ -41,30 +45,11 @@ export function refusalOf(error: unknown): FindRefusal {
 // ── Opening a row ────────────────────────────────────────────────────────────────────────────────
 
 /**
- * Which EXISTING review sheet a row opens, and with which references. The engine says so; the app never works it out from
- * a list's name or an item's text. A target this app does not know is not guessed at: the row says it cannot be reviewed
- * from here.
+ * `GET /v1/registry-find/:id`: which EXISTING review sheet a row opens, and with which references. The engine says so; the
+ * app never works it out from a list's name or an item's text. A row with no target, or one this app does not draw
+ * (`public-item`), is not guessed at: it says it cannot be reviewed from here.
  */
-export const FindOpenTargetSchema = z.discriminatedUnion('sheet', [
-  /** An item of a registry this browser is a member of: the same sheet "Add skills" opens. */
-  z.strictObject({
-    sheet: z.literal('shared-item'),
-    publisher: z.string().min(1),
-    registryId: z.string().min(1),
-    itemId: z.string().min(1),
-  }),
-]);
-export type FindOpenTarget = z.infer<typeof FindOpenTargetSchema>;
-
-export const FindOpenedSchema = z.object({
-  item: RegistryFindItemSchema,
-  /** Absent, or a target this app does not know, means there is nothing to open from here. */
-  open: z.unknown().optional(),
-});
-
-/** `GET /v1/registry-find/:id`. A route this machine does not declare yet throws, and the caller says so in one line. */
-export async function readFindOpening(client: RegistryClient, id: string): Promise<FindOpenTarget | undefined> {
-  const opened = await client.request(`/v1/registry-find/${encodeURIComponent(id)}`, FindOpenedSchema);
-  const target = FindOpenTargetSchema.safeParse(opened.open);
-  return target.success ? target.data : undefined;
+export async function readFindOpening(client: RegistryClient, id: string): Promise<RegistryFindOpen | undefined> {
+  const opened = await client.request(`/v1/registry-find/${encodeURIComponent(id)}`, RegistryFindOpenedSchema);
+  return opened.open;
 }
