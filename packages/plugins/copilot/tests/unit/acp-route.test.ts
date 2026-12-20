@@ -143,6 +143,7 @@ async function launched(
   key: 'acp' | 'tmux',
   resume?: string,
   spec = f.spec,
+  env = emptyChildEnvironment(),
 ) {
   const runner = new FakeRunner();
   Object.defineProperty(runner, 'key', { value: key });
@@ -158,8 +159,8 @@ async function launched(
   take('resume');
   const result =
     how === 'start'
-      ? await f.harness.start(spec, runner, emptyChildEnvironment())
-      : await f.harness.resume(spec, runner, emptyChildEnvironment(), resume as string);
+      ? await f.harness.start(spec, runner, env)
+      : await f.harness.resume(spec, runner, env, resume as string);
   if (run === undefined) throw new Error('no launch reached the runner');
   return { result, run };
 }
@@ -231,7 +232,7 @@ describe('a typed launch is today’s, byte for byte', () => {
       `--session-id=${id}`,
       '--no-auto-update',
       '--disable-builtin-mcps',
-      '--secret-env-vars=COPILOT_GITHUB_TOKEN',
+      '--secret-env-vars=COPILOT_GITHUB_TOKEN,COPILOT_PROVIDER_API_KEY',
       '--no-ask-user',
       '--yolo',
       '--model',
@@ -255,7 +256,7 @@ describe('an ACP launch runs `copilot --acp` on the ACP runner with no pane', ()
       FAKE,
       '--acp',
       '--no-auto-update',
-      '--secret-env-vars=COPILOT_GITHUB_TOKEN',
+      '--secret-env-vars=COPILOT_GITHUB_TOKEN,COPILOT_PROVIDER_API_KEY',
       '--no-ask-user',
       '--yolo',
       '--model',
@@ -294,6 +295,41 @@ describe('an ACP launch runs `copilot --acp` on the ACP runner with no pane', ()
     expect(secret(acp)).toBe(secret(pane));
     expect(acp.env).toEqual(pane.env);
     expect(acp.command.join(' ')).not.toMatch(/ghp_|github_pat_|vault/u);
+    await f.host.stop();
+  });
+
+  test('a bring-your-own-provider login keeps ITS provider variables on this route too, and the key stays out of every tool', async () => {
+    const f = await fixture();
+    // Only NAMES reach the harness (ChildEnvironment.names); the key's value is never here.
+    const provided = Object.freeze({
+      names: ['COPILOT_PROVIDER_TYPE', 'COPILOT_PROVIDER_BASE_URL', 'COPILOT_PROVIDER_API_KEY', 'COPILOT_MODEL'],
+    }) as unknown as ReturnType<typeof emptyChildEnvironment>;
+    for (const how of ['start', 'resume'] as const) {
+      const { run } = await launched(f, how, 'acp', how === 'resume' ? ACP_SESSION : undefined, f.spec, provided);
+      const unset = run.command.flatMap((word, index) => (run.command[index - 1] === '-u' ? [word] : []));
+      for (const name of [
+        'COPILOT_PROVIDER_TYPE',
+        'COPILOT_PROVIDER_BASE_URL',
+        'COPILOT_PROVIDER_API_KEY',
+        'COPILOT_MODEL',
+      ])
+        expect(unset).not.toContain(name);
+      expect(unset).toContain('COPILOT_PROVIDERS_CONFIG');
+      expect(run.command).toContain('--secret-env-vars=COPILOT_GITHUB_TOKEN,COPILOT_PROVIDER_API_KEY');
+      expect(run.env).toBe(provided);
+    }
+    // A token login names no provider variable, so every inherited one is unset on this route as on the pane.
+    const token = (await launched(f, 'start', 'acp')).run;
+    const unset = token.command.flatMap((word, index) => (token.command[index - 1] === '-u' ? [word] : []));
+    expect(unset).toContain('COPILOT_PROVIDER_API_KEY');
+    await f.host.stop();
+  });
+
+  test('a provider-prefixed model id is passed to --acp as the pane takes it', async () => {
+    const f = await fixture();
+    const { result, run } = await launched(f, 'start', 'acp', undefined, { ...f.spec, model: 'zai/glm-5.2' });
+    expect(result.ok).toBe(true);
+    expect(run.command.slice(-2)).toEqual(['--model', 'zai/glm-5.2']);
     await f.host.stop();
   });
 

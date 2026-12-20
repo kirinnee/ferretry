@@ -44,8 +44,8 @@
   flex-shrink: 0;
   align-items: center;
   justify-content: center;
-  min-width: 28px;
-  min-height: 28px;
+  min-width: var(--control-h-desktop);
+  min-height: var(--control-h-desktop);
   border: 0;
   border-radius: var(--radius-control);
   background: transparent;
@@ -69,9 +69,4 @@
   line-height: 14px;
   text-align: center;
 }
-@media (pointer: coarse) {
-  .fy-sbar__options {
-    min-width: var(--target-floor, 44px);
-    min-height: var(--target-floor, 44px);
-  }
-}
+/* The filter row is one slim line: the phone's 44px button floor is lifted for this control (design-system.css, with the segments). */

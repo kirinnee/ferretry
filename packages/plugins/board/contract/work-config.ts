@@ -9,6 +9,7 @@
  *       projects:
  *         <board project id>: { maxRunning: 4, usdPerDay: 10 }
  *     minCostUsd: 0.5
+ *     dispatch: off                                        # off (the default) | on
  *
  * WHY EVERY PROJECT HAS A LIMIT: a project with no entry would otherwise be "no capacity", and its tasks would wait for
  * ever (B13). `defaultProject` is what a project with no entry holds, so the scheduler never meets a project it has no
@@ -17,6 +18,11 @@
  * WHY A SPEND LIMIT IS OPTIONAL AND HAS NO DEFAULT NUMBER (owner decision, 16 Dec): nothing is limited until a person says
  * so. An absent `usdPerDay` is "no limit"; it is never filled in. `minCostUsd` is what a task is expected to cost when
  * nothing says otherwise, and it is read ONLY where a limit is set.
+ *
+ * WHY DISPATCH IS A SWITCH, OFF BY DEFAULT (Work E6, breaker #4): with `dispatch: on` the planning tick STARTS, STOPS and ORDERS real
+ * ferrets from its plan; with `off` it plans, reports and runs the deadline sweep and does nothing else. Starting ferrets spends money
+ * and runs agents, so turning it on is a loosening, held for the owner (the off value stays in force meanwhile). The known gaps that must be
+ * fixed before it defaults on are listed in docs/board.md (E6h).
  *
  * WHAT THE OWNER MUST CONFIRM (docs/config-files.md): a setting that lets more run, or more be spent, is a loosening and
  * is held until the owner says yes (the tighter value stays in force meanwhile). Setting or lowering a limit is a
@@ -63,6 +69,9 @@ export const WorkCapacitySchema = z.strictObject({
   projects: z.record(z.string().min(1), WorkProjectCapacitySchema).default({}),
 });
 
+/** Whether the planning tick acts on its plan (starts, stops and orders ferrets): `off` plans and reports only. */
+export const WorkDispatchModeSchema = z.enum(['off', 'on']);
+
 export const WorkConfigSchema = z.strictObject({
   capacity: WorkCapacitySchema.default({
     machine: { maxRunning: DEFAULT_MACHINE_MAX_RUNNING },
@@ -70,6 +79,7 @@ export const WorkConfigSchema = z.strictObject({
     projects: {},
   }),
   minCostUsd: UsdPerDaySchema.default(DEFAULT_MIN_COST_USD),
+  dispatch: WorkDispatchModeSchema.default('off'),
 });
 export type WorkConfig = z.infer<typeof WorkConfigSchema>;
 
@@ -129,6 +139,9 @@ export const workLoosenings = (before: WorkConfig | undefined, after: WorkConfig
         projectUsdPerDay(after, id),
       ),
     ]),
+    ...(after.dispatch === 'on' && was.dispatch !== 'on'
+      ? ['work.dispatch goes from off to on: the board will start and stop ferrets on its own']
+      : []),
     ...(after.minCostUsd < was.minCostUsd
       ? [`work.minCostUsd goes down from ${money(was.minCostUsd)} to ${money(after.minCostUsd)}`]
       : []),

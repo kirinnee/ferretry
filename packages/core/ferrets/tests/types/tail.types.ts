@@ -182,10 +182,13 @@ export function tailV2TypeChecks(
   ({ host: 'host-1', ferretId: ferret, request: held, heldAt: at }) satisfies HeldSend;
   ({ host: 'host-1', link: { state: 'down', since: at } }) satisfies HostReach;
   ({ outcome: 'held', since: at }) satisfies HandOutcome;
+  ({ outcome: 'refused', reason: 'that machine was removed' }) satisfies HandOutcome;
+  // @ts-expect-error a refusal says why
+  ({ outcome: 'refused' }) satisfies HandOutcome;
   ({ show: 'unreachable', since: at, held: 2 }) satisfies LinkChip;
   // @ts-expect-error an unreachable chip says since when
   ({ show: 'unreachable', held: 2 }) satisfies LinkChip;
-  // @ts-expect-error a send is either handed or held: nothing else
+  // @ts-expect-error a send is handed, held or refused: nothing else
   ({ outcome: 'sent' }) satisfies HandOutcome;
   void ((state: LinkStatePort) => state.deliver('host-1', ferret, held));
 
