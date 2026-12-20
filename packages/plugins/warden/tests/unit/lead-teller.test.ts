@@ -381,6 +381,26 @@ describe('who is told', () => {
       should(Object.values(h.stored())[0]?.pending).be.undefined();
     });
 
+    it('should leave a pending row for the next sweep when the drain cannot read the fleet', async () => {
+      // Arrange
+      const h = harness([view({ id: 'child', parent: 'boss' }), view({ id: 'boss' })]);
+      await h.teller.tell(standing());
+      const realFleet = h.ports.fleet;
+      h.ports.fleet = async () => {
+        throw new Error('fleet unreadable');
+      };
+
+      // Act
+      await h.teller.reconcile();
+      const during = h.nudges.length;
+      h.ports.fleet = realFleet;
+      await h.teller.reconcile();
+
+      // Assert
+      should(during).equal(0);
+      should(h.nudges).have.length(1);
+    });
+
     it('should not let one row whose masking throws stop the rest of the drain', async () => {
       // Arrange: two incidents; the first one cannot be masked
       const h = harness([view({ id: 'a', parent: 'boss' }), view({ id: 'b', parent: 'boss' }), view({ id: 'boss' })], {
