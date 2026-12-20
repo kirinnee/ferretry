@@ -97,12 +97,13 @@ describe('same-word candidates outlive their display window', () => {
     for (const request of first.port.requests) first.port.settle(request, { result: 'acked' });
     await flush();
     first.texts.set('record-1', 'continue');
+    first.sources.set('record-1', { processId: 'unscoped', position: 1 });
     first.port.proof(proofOf('uuid-1', 'record-1'));
     await flush();
     first.ledger.dispose();
     const r = rig({}, first.store);
-    r.texts.set('record-1', 'continue');
     r.texts.set('record-2', 'continue');
+    r.sources.set('record-2', { processId: 'unscoped', position: 2 });
     await r.ledger.recover();
     r.port.proof(proofOf('uuid-2', 'record-2'));
     await flush();
