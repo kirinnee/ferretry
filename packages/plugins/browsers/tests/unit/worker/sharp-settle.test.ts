@@ -456,4 +456,28 @@ describe('one cast frame state machine', () => {
     // Assert: input itself requires a shot after aliases were validated
     expect(r.shots).toHaveLength(6);
   });
+  it('recognizes late native redraws even when they replace a sharp image before its confirmation', async () => {
+    // Arrange: both screenshot redraw events arrive after the 15 ms window
+    const r = rig();
+    await r.native('A');
+    r.fire(SHARP_SETTLE_MS);
+    await r.shot('sharp A');
+    r.fire(SHARP_ECHO_MS);
+    // Act: 60 ms late, Chrome temporarily changes its JPEG, then returns to A
+    await r.native('redraw');
+    await r.native('A');
+    r.fire(SHARP_SETTLE_MS);
+    await r.shot('sharp A');
+    r.fire(SHARP_ECHO_MS);
+    const before = r.natives.length;
+    r.subject.arrived('redraw', 'redraw');
+    r.subject.arrived('A', 'A');
+    r.fire(SHARP_CONFIRM_MS);
+    await r.shot('sharp A');
+    r.fire(SHARP_ECHO_MS);
+    // Assert: one equal screenshot validated the delayed redraws; no further native work or shots are scheduled
+    expect(r.natives.length).toBe(before);
+    expect(r.shots).toHaveLength(3);
+    expect(r.timers.size).toBe(0);
+  });
 });

@@ -40,6 +40,7 @@ export class SharpSettle<T> {
   private timer: unknown;
   private window: unknown;
   private shown: { pixels: string; sharp: boolean } | undefined;
+  private lastShotPixels: string | undefined;
   private redraws: string[] = [];
   private contentRedraws: string[] = [];
   private readonly echoes = new Set<string>();
@@ -114,6 +115,7 @@ export class SharpSettle<T> {
     if (!changed) return;
     // Suspend learned aliases on a real native change. Only an equal guarded picture can validate them again for this content.
     this.echoes.clear();
+    if (next.hash !== undefined && this.lastShotPixels !== undefined) this.remember(this.contentRedraws, next.hash);
     this.cancel();
     this.generation += 1;
     if (this.ports.guarded()) void this.shoot();
@@ -129,7 +131,6 @@ export class SharpSettle<T> {
       if (!this.live() || generation !== this.generation) return;
       this.ports.send(pixels, false, event);
       this.shown = { pixels, sharp: false };
-      this.contentRedraws = [];
       if (this.ports.scale() > 1) this.arm(SHARP_SETTLE_MS);
     } catch {
       if (this.live()) this.ports.withheld();
@@ -148,16 +149,19 @@ export class SharpSettle<T> {
     try {
       const pixels = await this.ports.take();
       if (!this.live() || generation !== this.generation) return;
+      const equal = this.lastShotPixels === pixels;
+      if (equal) {
+        // Equality is against the preceding screenshot, even when a late redraw put a native image on screen in between. That image
+        // still needs its sharp replacement, but its validated redraw hashes must not keep postponing the confirmation forever.
+        for (const hash of this.contentRedraws) this.echo(hash);
+        if (this.previousNative !== undefined) this.echo(this.previousNative);
+      }
       if (this.shown?.sharp !== true || pixels !== this.shown.pixels) {
         this.ports.send(pixels, true);
         this.shown = { pixels, sharp: true };
-        this.contentRedraws = this.redraws;
+        this.lastShotPixels = pixels;
+        if (!equal) this.contentRedraws = this.redraws;
         this.arm(SHARP_CONFIRM_MS);
-      } else {
-        // Validate the preceding picture's redraws, not a new hash first seen during THIS confirmation: that could be a real final
-        // change after the exposure. It must still go through a guarded shot before becoming an alias.
-        for (const hash of this.contentRedraws) this.echo(hash);
-        if (this.previousNative !== undefined) this.echo(this.previousNative);
       }
     } catch {
       if (this.live() && this.ports.guarded()) this.ports.withheld();
@@ -189,5 +193,6 @@ export class SharpSettle<T> {
     this.echoes.clear();
     this.redraws = [];
     this.contentRedraws = [];
+    this.lastShotPixels = undefined;
   }
 }
