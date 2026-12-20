@@ -11,6 +11,7 @@ import {
   Harnesses,
   StartDecide,
   type Harness,
+  type TailFileHarness,
   type StartDecideInput,
   type RunSpec,
 } from '@ferretry/core-ferrets/contract';
@@ -431,6 +432,15 @@ describe('Kiro on the harness kit', () => {
     expect(f.host.rootText('agent-homes', 'f1/skills/other/SKILL.md')).toBe('# not Kiro’s');
     await f.host.stop();
   });
+  test('it names a tail file for the Tail’s roster and offers NO transcriptStamp or transcriptTail: today’s live readout stays decided from the pane', async () => {
+    const f = await fixture();
+    expect((f.harness as typeof f.harness & TailFileHarness).tailFile).toBeDefined();
+    expect(f.harness.transcriptStamp).toBeUndefined();
+    expect(f.harness.transcriptTail).toBeUndefined();
+    // No launch bound yet: nothing to name.
+    expect(await (f.harness as typeof f.harness & TailFileHarness).tailFile?.(f.spec.ferret)).toBeUndefined();
+  });
+
   test('a start skips approvals, names the model, relocates every Kiro path into the ferret home and records no conversation', async () => {
     const f = await fixture();
     f.spec = { ...f.spec, effort: 'high' } as typeof f.spec;
