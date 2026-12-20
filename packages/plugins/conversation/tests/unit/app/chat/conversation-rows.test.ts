@@ -7,6 +7,27 @@ const at = '2026-12-20T18:00:00.000Z';
 const source = { via: 'transcript', identity: '0123456789abcdef', offset: 100, length: 80 };
 
 describe('conversation rows as the existing chat', () => {
+  test('an app-only record attaches metadata without replacing the result or inventing an orphan output', () => {
+    const app = { server: 'chart', tool: 'show', resourceUri: 'ui://chart/view', sha256: 'a'.repeat(64), bytes: 4 };
+    const call = { id: 'call', kind: 'tool-call', text: '{"quarter":"Q3"}', tool: { id: 'c1', name: 'show' } };
+    const result = { id: 'output', kind: 'tool-result', text: 'three bars', tool: { id: 'c1', name: 'show' } };
+    const metadata = { id: 'app', kind: 'tool-result', tool: { id: 'c1', name: 'show' }, app };
+    for (const updates of [
+      [call, result, metadata],
+      [call, metadata, result],
+    ]) {
+      const projected = conversationEntries(invented(updates)!);
+      expect(projected[0]?.tools?.[0]?.result?.text).toBe('three bars');
+      expect(projected[0]?.tools?.[0]?.app).toEqual(app);
+    }
+    const orphan = conversationEntries(invented([metadata])!)[0]?.tools?.[0];
+    expect(orphan?.app).toEqual(app);
+    expect(orphan?.result).toBeUndefined();
+    const completed = conversationEntries(
+      invented([call, { ...result, text: 'in_progress' }, { ...metadata, text: 'completed output' }])!,
+    )[0]?.tools?.[0];
+    expect(completed?.result?.text).toBe('completed output');
+  });
   test('a sent card and each split tool group keep only their own source anchors', () => {
     const rows = invented([
       { id: 'read', kind: 'tool-call', text: '{}', tool: { id: 'read', name: 'Read' }, source },

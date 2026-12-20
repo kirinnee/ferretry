@@ -144,6 +144,7 @@ export function conversationEntries(rows: readonly ChatLogRow[]): readonly Trans
         origins.set(call, [row]);
       } else {
         const call = callKey === undefined ? undefined : calls.get(callKey);
+        const metadataOnly = row.app !== undefined && row.text === undefined;
         const result = {
           text,
           ...(row.failed === true ? { isError: true } : {}),
@@ -151,7 +152,7 @@ export function conversationEntries(rows: readonly ChatLogRow[]): readonly Trans
           ...(row.omitted === undefined ? {} : { omitted: row.omitted, recordId: row.id }),
         };
         if (call !== undefined) {
-          call.result = result;
+          if (!metadataOnly) call.result = result;
           if (row.app !== undefined) call.app = row.app;
           origins.get(call)?.push(row);
           if (run?.calls.includes(call)) run.rows.push(row);
@@ -160,7 +161,7 @@ export function conversationEntries(rows: readonly ChatLogRow[]): readonly Trans
           const orphan: MutableCall = {
             key: row.id,
             use: { name: 'result' },
-            result,
+            ...(metadataOnly ? {} : { result }),
             orphanResult: true,
             ...(row.app === undefined ? {} : { app: row.app }),
           };
