@@ -77,6 +77,12 @@ export class SharpSettle<T> {
     this.drain();
   }
 
+  /** A new document may render the same JPEG, but its clean scan and native history belong to the preceding document. */
+  documentChanged(): void {
+    this.touched();
+    this.previousNative = undefined;
+  }
+
   stop(): void {
     this.phase = 'stopped';
     this.cancel();
@@ -111,7 +117,8 @@ export class SharpSettle<T> {
     if (!this.live() || this.phase !== 'idle' || this.pending === undefined) return;
     const next = this.pending;
     this.pending = undefined;
-    const changed = next.forced || next.hash !== this.previousNative;
+    const changed =
+      next.forced || (!this.ports.guarded() && this.ports.scale() === 1) || next.hash !== this.previousNative;
     if (next.hash !== undefined) this.previousNative = next.hash;
     if (!changed) return;
     // Suspend learned aliases on a real native change. Only an equal guarded picture can validate them again for this content.

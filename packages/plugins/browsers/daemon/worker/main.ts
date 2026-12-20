@@ -457,6 +457,7 @@ function registerPage(page: Page): void {
   // A normal page's Copy button works as in any Chrome: it may WRITE the clipboard, for its own origin only. READ is never granted
   // to an agent page (the worker reads in a context of its own, clipboard-read.ts).
   page.on('framenavigated', frame => {
+    casts.documentChanged(key);
     if (frame === page.mainFrame()) void allowClipboardWrite(page);
   });
   // The WebSockets the page holds open: the dummy probe will not type where a socket may carry each keystroke.

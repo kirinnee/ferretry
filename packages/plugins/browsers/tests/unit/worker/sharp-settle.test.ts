@@ -524,4 +524,33 @@ describe('one cast frame state machine', () => {
     expect(r.shots).toHaveLength(3);
     expect(r.timers.size).toBe(0);
   });
+  it('keeps the ordinary 1x path sending every event even when successive documents draw identical pixels', async () => {
+    // Arrange + Act
+    const r = rig(false, 1);
+    await r.native('A');
+    await r.native('A');
+    // Assert
+    expect(r.sends.map(each => each.pixels)).toEqual(['A', 'A']);
+    expect(r.shots).toHaveLength(0);
+  });
+
+  it('a new document invalidates in-flight shots and the old native hash even when the pixels are identical', async () => {
+    // Arrange
+    const r = rig();
+    await r.native('A');
+    r.fire(SHARP_SETTLE_MS);
+    // Act: navigation is a document boundary, not an echo of an old screenshot
+    r.subject.documentChanged();
+    r.subject.arrived('A', 'A');
+    await r.shot('old document');
+    r.fire(SHARP_ECHO_MS);
+    r.natives.at(-1)?.resolve('A');
+    await r.flush();
+    r.fire(SHARP_SETTLE_MS);
+    await r.shot('new document');
+    // Assert
+    expect(r.sends.map(each => each.pixels)).toEqual(['A', 'A', 'new document']);
+    expect(r.natives).toHaveLength(2);
+    expect(r.sends.some(each => each.pixels === 'old document')).toBe(false);
+  });
 });

@@ -51,6 +51,10 @@ export class Screencasts {
     this.casts.get(id)?.frames.changed();
   }
 
+  documentChanged(id: string): void {
+    this.casts.get(id)?.frames.documentChanged();
+  }
+
   async start(page: Page, viewport: Viewport): Promise<void> {
     const { capture } = this.ports;
     const id = this.ports.id(page);
