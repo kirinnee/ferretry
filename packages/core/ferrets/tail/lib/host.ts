@@ -132,6 +132,7 @@ export function createTailHost(deps: TailHostDeps): TailHost {
     const translator = deps.translators(harness);
     if (translator === undefined) return refused('unknown-harness');
     const id = ferret as FerretId;
+    if (!(await deps.writer.ensureFormat(id))) return refused('log-unreadable');
     const [resume, head] = await Promise.all([deps.reader.resume(id), deps.reader.head(id)]);
     if (!resume.ok || !head.ok) return refused('log-unreadable');
     // Another attach for the same ferret may have won while the log was read.

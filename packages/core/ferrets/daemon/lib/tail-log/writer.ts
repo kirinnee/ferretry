@@ -23,7 +23,7 @@ import {
 } from '@ferretry/kernel/worker-db';
 import { err, milliseconds, ok } from '@ferretry/std';
 import type { FerretId, RecordSourceKind, TailRecordKind, TailVersion } from '../../../contract/index.ts';
-import { MAX_BODY_BYTES, bodyBytes } from './schema.ts';
+import { MAX_BODY_BYTES, TAIL_LOG_FORMAT, bodyBytes } from './schema.ts';
 
 /** When a batch is written: the first of these reached. */
 export interface BatchLimits {
@@ -74,6 +74,8 @@ export interface TailCheckpoint {
 }
 
 export interface TailLogWriter {
+  /** Repairs one historical log atomically before attach; source reads then start from zero. */
+  ensureFormat(ferret: FerretId): Promise<boolean>;
   /** Queues one entry; answers when its batch is committed (or failed: the whole batch fails together). */
   append(entry: TailEntry, group?: object): Promise<DbResult<TailAppended>>;
   /** Atomically saves contiguous source progress, registers and later sightings on existing rows. Adds no row. */
@@ -100,8 +102,8 @@ interface Pending {
 const failed = (message: string): DbFailure => ({ kind: 'failed', message });
 
 /** A new head row for a ferret seen for the first time; the epoch counts from 1 and the first record is version 1. */
-const OPEN_VIEW =
-  "INSERT OR IGNORE INTO tail_view (ferret, epoch, v, registers, cursors, bytes) VALUES (?, 1, 0, '{}', '{}', 0)";
+const OPEN_VIEW = `INSERT OR IGNORE INTO tail_view (ferret, epoch, v, registers, cursors, bytes, format)
+  VALUES (?, 1, 0, '{}', '{}', 0, ${TAIL_LOG_FORMAT})`;
 // Only for a record that is NEW: a duplicate (same record id) must not open a spurious epoch.
 const NEW_EPOCH = `UPDATE tail_view SET epoch = epoch + 1, v = 0 WHERE ferret = ?
   AND NOT EXISTS (SELECT 1 FROM tail_log WHERE ferret = ? AND record_id = ?)`;
@@ -143,7 +145,12 @@ function checkpointOf(saved: TailCheckpoint): Mutation {
   statements.push({ sql: SAVE_VIEW, params: [saved.registers, saved.cursors, ferret], returning: true });
   const digest = requestDigest(saved);
   return {
-    request: { caller: SELF_CALLER, requestId: `tail-checkpoint-${digest.slice(0, 32)}`, digest, result: '{}' },
+    request: {
+      caller: SELF_CALLER,
+      requestId: `tail-checkpoint-${TAIL_LOG_FORMAT}-${digest.slice(0, 32)}`,
+      digest,
+      result: '{}',
+    },
     statements,
   };
 }
@@ -197,7 +204,7 @@ export function batchOf(entries: readonly TailEntry[]): {
   const mutation: Mutation = {
     request: {
       caller: SELF_CALLER,
-      requestId: `tail-${requestDigest(ids).slice(0, 32)}`,
+      requestId: `tail-${TAIL_LOG_FORMAT}-${requestDigest(ids).slice(0, 32)}`,
       digest: requestDigest(
         entries.map(entry => [entry.ferret, entry.recordId, entry.sourceOffset, bodyBytes(entry.body)]),
       ),
@@ -276,6 +283,29 @@ export function createTailLogWriter(deps: TailLogWriterDeps): TailLogWriter {
   };
 
   return {
+    ensureFormat: ferret => {
+      if (stopped) return Promise.resolve(false);
+      const prior = flushNow();
+      let accepted = false;
+      writing = prior.then(async () => {
+        const digest = requestDigest([ferret, TAIL_LOG_FORMAT]);
+        const result = await mutate({
+          request: { caller: SELF_CALLER, requestId: `tail-format-${digest.slice(0, 32)}`, digest, result: '{}' },
+          statements: [
+            {
+              sql: 'DELETE FROM tail_log WHERE ferret = ? AND EXISTS (SELECT 1 FROM tail_view WHERE ferret = ? AND format < ?)',
+              params: [ferret, ferret, TAIL_LOG_FORMAT],
+            },
+            {
+              sql: "UPDATE tail_view SET epoch = epoch + 1, v = 0, registers = '{}', cursors = '{}', bytes = 0, format = ? WHERE ferret = ? AND format < ?",
+              params: [TAIL_LOG_FORMAT, ferret, TAIL_LOG_FORMAT],
+            },
+          ],
+        });
+        accepted = result.ok;
+      });
+      return writing.then(() => accepted);
+    },
     append: (entry, group) => {
       if (stopped) return Promise.resolve(err(failed('the tail log is stopped')));
       const size = bodyBytes(entry.body);
