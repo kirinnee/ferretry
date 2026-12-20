@@ -16,7 +16,13 @@ const SECRET = 'MCPKEY_ACME_ACME_TOKEN';
 
 /** The daemon's ports as the feature composes them: one repository folder, git saying it is a clone on `main`. */
 function composed(
-  options: { approved?: boolean; putNew?: false; redirect?: 'held'; layers?: 'refused' | 'broken' } = {},
+  options: {
+    approved?: boolean;
+    placeOnly?: boolean;
+    putNew?: false;
+    redirect?: 'held';
+    layers?: 'refused' | 'broken';
+  } = {},
 ) {
   const vault = new FakeVault();
   const runtimes = fakeRuntimes();
@@ -104,6 +110,7 @@ function composed(
       forCwd: async () => ({ root: APP }),
     },
     realFolder: async (folder: string) => folder,
+    catalog: { placeOnly: async () => options.placeOnly ?? true },
   } as unknown as AdoptFeatureDeps;
   if (options.approved === true) {
     state.grants = approveInto(
@@ -159,6 +166,15 @@ describe('GET /v1/mcp/servers/adopt', () => {
 });
 
 describe('POST /v1/mcp/servers/adopt', () => {
+  test('asks the catalog whether an approval is good only in the place it was given', async () => {
+    const elsewhere = composed({ approved: true, placeOnly: false });
+
+    const actual = await listed(elsewhere.routes['GET /v1/mcp/servers/adopt']);
+
+    // Approved as place-only, judged here as riding: the two do not match, so it is not trusted.
+    expect(actual.candidates.find(entry => entry.name === 'acme')?.blocked).toContain('not trusted yet');
+  });
+
   test('adds an approved repository server: the key in the store, its name in the item, an event', async () => {
     const { routes, vault, items, published } = composed({ approved: true });
     const id = await idOf(routes['GET /v1/mcp/servers/adopt'], 'acme');

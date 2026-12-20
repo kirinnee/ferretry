@@ -620,7 +620,7 @@ export default implementDaemon(manifest, {
           switchRow: (ferret, request) => catalog.switch(ferret, request.id, request.scope, request.on),
         }),
         ...repoFilesRoutes(repoFiles.subsystem),
-        ...adoptRoutes({ kernel, vault, runtimes, reach, inventory, documents, folders, realFolder }),
+        ...adoptRoutes({ kernel, vault, runtimes, reach, inventory, documents, folders, realFolder, catalog }),
         ...oauthRoutes({
           connections,
           start: (component, request) => oauth.start(component, request),
