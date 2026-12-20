@@ -724,7 +724,8 @@ class SealedSession implements CarrierLink {
     ) {
       // Each way in is told the peer as ONE sentence; the daemon's own log says which door was shut.
       const why = refusal.whyHolder(modeKey, { mode, kind, holder, transcript });
-      this.#refuseHolder(modeKey, why, refusal.claimedHolder(proof));
+      const code = await refusal.closeCode(modeKey, mode, holder, proof);
+      this.#refuseHolder(modeKey, why, refusal.claimedHolder(proof), code);
       return false;
     }
     const sessionId = transcriptKey(transcript) as SessionId;
@@ -738,8 +739,8 @@ class SealedSession implements CarrierLink {
       session: sessionId,
       appSession,
       revoked: () => {
-        // Said exactly as an unknown holder is, so the carrier cannot tell a revocation apart.
-        if (this.#live()) this.#endSession(SESSION_CLOSE_CODES.authRejected, 'unknown device credential');
+        // Sealed, so the carrier cannot tell; a revoked link is the one holder that is told apart (§18).
+        if (this.#live()) this.#endSession(refusal.revokedCode(modeKey), 'unknown device credential');
       },
       lapsed: () => {
         if (this.#live()) this.#endSession(RELAY_ACCESS_LEASE_ENDED_CLOSE_CODE, ACCESS_LEASE_ENDED_REASON);
@@ -775,10 +776,10 @@ class SealedSession implements CarrierLink {
     return true;
   }
 
-  #refuseHolder(modeKey: 'device' | 'member' | 'link', why: string, claimed?: string): void {
+  #refuseHolder(modeKey: 'device' | 'member' | 'link', why: string, claimed?: string, code?: SessionCloseCode): void {
     refusal.refused(this.deps.log, this.carrier, why, claimed);
     this.layer.lastRefusal = `a client presented a ${modeKey} this daemon does not accept`;
-    this.#endSession(SESSION_CLOSE_CODES.authRejected, 'unknown device credential');
+    this.#endSession(code ?? SESSION_CLOSE_CODES.authRejected, 'unknown device credential');
   }
 
   /**

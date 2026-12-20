@@ -55,4 +55,21 @@ describe('the link session mode', () => {
     expect(await mode.holder?.(proof({ linkId: 'host-1' }))).toBeUndefined();
     expect(mode.watch?.('host-1' as HolderId, fakeWatch('s2'))).toBeUndefined();
   });
+
+  test('says a host is gone only when the records were read and hold none', async () => {
+    const subject = world();
+    await subject.registry.enroll({ name: 'box', key: keyN(1) });
+    const mode = linkMode(subject.registry);
+    expect(await mode.gone?.(proof({ linkId: 'host-1' }))).toBe(false);
+    expect(await mode.gone?.(proof({ appSession: 'x' }))).toBe(false);
+    expect(await mode.gone?.(proof({ linkId: 'host-9' }))).toBe(true);
+    await subject.registry.revoke('host-1', { kind: 'host' });
+    expect(await mode.gone?.(proof({ linkId: 'host-1' }))).toBe(true);
+  });
+
+  test('says nothing is gone while the records cannot be read', async () => {
+    const subject = world();
+    subject.failReads = true;
+    expect(await linkMode(subject.registry).gone?.(proof({ linkId: 'host-9' }))).toBe(false);
+  });
 });

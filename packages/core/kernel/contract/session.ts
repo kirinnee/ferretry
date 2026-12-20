@@ -371,6 +371,11 @@ export interface SessionMode {
   readonly principalKind: 'device' | 'member' | 'link' | 'none';
   /** The holder a credential names and its key; `undefined` for unknown, revoked or expired, all one refusal. Asked again at every lease renewal. */
   holder?(proof: ModeProof): Promise<ModeHolder | undefined>;
+  /**
+   * For a claim `holder` answered nothing for: `true` only when the mode knows for certain it has no record of it. A mode
+   * that cannot read its records, or does not say, leaves the one refusal. Only the `link` mode's answer is asked.
+   */
+  gone?(proof: ModeProof): Promise<boolean>;
   /** Track a verified session; the release stops it. `undefined` refuses the session (the key went away meanwhile). */
   watch?(holder: HolderId, watch: HolderWatch): (() => void) | undefined;
   /** A person used the session (a request marked `presence`): the holder's idle clock moves. A renewal never calls it. */

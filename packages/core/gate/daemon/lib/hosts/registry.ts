@@ -91,6 +91,12 @@ export class HostRegistry {
     return host === undefined ? undefined : { holder: host.id as HolderId, key: host.key };
   }
 
+  /** Whether the records were read and hold no such host: revoked, or never paired. A list that cannot be read says no. */
+  async isGone(id: string): Promise<boolean> {
+    const table = await this.#table().catch(() => undefined);
+    return table !== undefined && !table.has(id);
+  }
+
   async isLive(id: string): Promise<boolean> {
     return (await this.holderFor(id)) !== undefined;
   }

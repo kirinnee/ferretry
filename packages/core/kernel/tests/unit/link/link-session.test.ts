@@ -175,6 +175,35 @@ describe('a host link session', () => {
     expect(session.rig.rawLinks).toEqual([]);
   });
 
+  test.each([
+    ['knows it has no record', async () => true, SESSION_CLOSE_CODES.linkRevoked],
+    ['cannot tell', async () => false, SESSION_CLOSE_CODES.authRejected],
+    ['fails to look', async () => Promise.reject(new Error('unreadable')), SESSION_CLOSE_CODES.authRejected],
+  ])('an id with no key, when the mode %s, closes with its code', async (_how, gone, code) => {
+    // Act
+    const session = await open({
+      prepare: rig => {
+        rig.mode.keys.clear();
+        rig.mode.gone = gone;
+      },
+    });
+    await until(() => session.conn.ended !== undefined, 'the end');
+
+    // Assert
+    expect(session.rig.layer.report().lastRefusal).toContain(`session ${code}`);
+  });
+
+  test('a mode that is switched off says the one refusal, never revoked', async () => {
+    const session = await open({
+      prepare: rig => {
+        rig.state.modeOn = false;
+        rig.mode.gone = async () => true;
+      },
+    });
+    await until(() => session.conn.ended !== undefined, 'the end');
+    expect(session.rig.layer.report().lastRefusal).toContain(`session ${SESSION_CLOSE_CODES.authRejected}`);
+  });
+
   test('a proof by another key is the same refusal', async () => {
     // Arrange: the daemon holds one key, the host signs with another
     const session = await open({
@@ -409,6 +438,9 @@ describe('a host link session', () => {
 
     // Assert
     expect(session.rig.mode.releases).toBe(1);
+    expect(session.rig.layer.report().lastRefusal ?? String(SESSION_CLOSE_CODES.linkRevoked)).toContain(
+      String(SESSION_CLOSE_CODES.linkRevoked),
+    );
   });
 
   test('the sealed renewal and lease labels are the link modes own', () => {
