@@ -116,7 +116,13 @@ class RecordingOperations implements ManagedWorktreeOperations {
 
   async create(input: CreateManagedWorktreeInput): Promise<CreatedManagedWorktree> {
     this.creations.push(input);
-    const managed = this.answers.created ?? record({ ownerSessionId: input.ownerSessionId });
+    const managed =
+      this.answers.created ??
+      record({
+        ownerSessionId: input.ownerSessionId,
+        branch: input.branch,
+        path: `/managed/repo/${input.branch.replaceAll('/', '-')}`,
+      });
     await input.onPlanned?.({
       sourceCwd: input.sourceCwd,
       path: managed.path,

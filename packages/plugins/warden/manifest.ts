@@ -83,7 +83,6 @@ export default definePlugin({
    * answer with Gate's own schema to know whether `warden.use` is open. None of Terminals, Browsers, Runtimes and Voice uses the Warden, so no cycle.
    */
   uses: {
-    tidy: TidyPort,
     usage: UsagePort,
     logins: LoginsPort,
     accounts: AccountsPort,
@@ -93,6 +92,7 @@ export default definePlugin({
     runtimes: RuntimesPort,
     voice: VoicePort,
     gate: GatePort,
+    tidy: TidyPort,
   },
   provides: { warden: WardenPort, decisions: DecisionPort },
 

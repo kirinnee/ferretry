@@ -18,6 +18,7 @@ export default {
       record: (folder, result) => kernel.log.info('warden.work_folder', { folder, ...result }),
     });
     return {
+      lifecycleOrder: 8,
       arm: stopped => ({
         stopTick: kernel.clock.every(hours(1), () => {
           void guard.look(stopped).catch(() => kernel.log.warn('warden.disk_guard_unreadable', {}));

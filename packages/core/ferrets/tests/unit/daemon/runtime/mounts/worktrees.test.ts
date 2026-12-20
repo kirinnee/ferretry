@@ -228,6 +228,8 @@ describe('the managed-worktree mount', () => {
     // Assert
     should(Object.keys(routes)).eql([...WORKTREE_ROUTE_KEYS]);
     should(Object.keys(routes)).eql([
+      'GET /v1/worktrees/trash',
+      'POST /v1/worktrees/restore',
       'POST /v1/worktrees/move',
       'POST /v1/worktrees/adopt',
       'GET /v1/worktrees/removal',

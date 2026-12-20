@@ -271,9 +271,17 @@ test('a missing restore or unlock primitive refuses without deleting the retaine
   const f = await fixture();
   await f.trash();
   const entry = f.row();
-  const noMove = new RetainedQuarantine({ ...f.io.fileSystem, restoreQuarantine: undefined }, async () => false);
+  const noMove = new RetainedQuarantine(
+    { ...f.io.fileSystem, restoreQuarantine: undefined },
+    async () => false,
+    async () => {},
+  );
   await expect(noMove.restore(entry, async () => {})).rejects.toThrow();
-  const noUnlock = new RetainedQuarantine({ ...f.io.fileSystem, removeFile: undefined }, async () => false);
+  const noUnlock = new RetainedQuarantine(
+    { ...f.io.fileSystem, removeFile: undefined },
+    async () => false,
+    async () => {},
+  );
   await expect(noUnlock.restore(entry, async () => {})).rejects.toThrow();
   expect(await f.io.fileSystem.type(f.target)).toBe('directory');
   await f.built.trash!.restore(f.target);
@@ -284,7 +292,11 @@ test('trash cannot adopt a missing journal identity or a changed ownership marke
   const { RetainedQuarantine } = await import('../../../../daemon/adapters/worktrees/retained-quarantine.ts');
   const f = await fixture();
   await f.trash();
-  const adapter = new RetainedQuarantine(f.io.fileSystem, async () => false);
+  const adapter = new RetainedQuarantine(
+    f.io.fileSystem,
+    async () => false,
+    async () => {},
+  );
   await expect(adapter.location({ ...f.row(), trash: undefined }, async () => {})).rejects.toThrow();
   await Bun.write(path.join(f.row().gitDir, 'worktree-owner'), 'somebody else');
   await expect(adapter.location(f.row(), async () => {})).rejects.toThrow();
@@ -358,4 +370,93 @@ test('restore detects replacement after rename and does not unlock a different c
   };
   await expect(f.built.trash!.restore(f.target)).rejects.toThrow();
   expect(await f.io.fileSystem.type(path.join(f.row().gitDir, 'locked'))).toBe('file');
+});
+
+test.each(['file', 'commit', 'branch'] as const)('new %s work inside retained trash is never purged', async kind => {
+  const f = await fixture();
+  await f.trash();
+  const trash = quarantinePath(f.row());
+  if (kind === 'file') await Bun.write(path.join(trash, 'new-note'), 'keep');
+  else if (kind === 'commit') {
+    await Bun.write(path.join(trash, 'README.md'), 'new unpushed work');
+    await setupGit(trash, 'add', 'README.md');
+    await setupGit(trash, 'commit', '-qm', 'work after quarantine');
+  } else await setupGit(trash, 'checkout', '-qb', 'work-after-quarantine');
+  f.clock.advance(7 * 24 * 60 * 60_000);
+  await expect(f.built.trash!.purge()).rejects.toThrow();
+  expect(await f.io.fileSystem.type(trash)).toBe('directory');
+  expect(f.row().removedAt).toBeUndefined();
+});
+
+test('purge refuses a newly pinned directory with a different identity', async () => {
+  const f = await fixture();
+  await f.trash();
+  f.clock.advance(7 * 24 * 60 * 60_000);
+  const pin = f.io.pinner.pin;
+  let closed = 0;
+  f.io.pinner.pin = async folder => {
+    const held = await pin(folder);
+    return {
+      ...held,
+      identity: '0:0',
+      close: async () => {
+        closed++;
+        await held.close();
+      },
+    };
+  };
+  await expect(f.built.trash!.purge()).rejects.toThrow('identity changed');
+  expect(closed).toBe(1);
+  expect(await f.io.fileSystem.type(quarantinePath(f.row()))).toBe('directory');
+});
+
+test.each(['error', 'truncated'] as const)('automatic trash refuses a Git status %s', async kind => {
+  const f = await fixture();
+  const request = await f.request();
+  const run = f.io.git.runBytes;
+  f.io.git.runBytes = async (program, args, options) => {
+    if (!args.includes('status')) return await run(program, args, options);
+    if (kind === 'error') throw new Error('Git cannot answer');
+    return { ...(await run(program, args, options)), stdoutTruncated: true };
+  };
+  await expect(f.built.trash!.trash(request)).rejects.toThrow();
+  expect(f.row().trash).toBeUndefined();
+  expect(await f.io.fileSystem.type(f.target)).toBe('directory');
+});
+
+test('a failed checkout identity read releases both the child and held directory descriptors', async () => {
+  const { createKernelWorktreeHostIo } = await import('../../../../daemon/adapters/worktrees/kernel-host-io.ts');
+  for (const broken of ['open', 'identity'] as const) {
+    let heldClosed = 0;
+    let childClosed = 0;
+    const root = {
+      resolve: (name: string) => ({ ok: true, value: name === '.' ? '/managed' : name }),
+      pin: async () => ({
+        rootReal: '/managed/tree',
+        policyCwd: '/managed/tree',
+        close: async () => {
+          heldClosed++;
+        },
+        open: async () => {
+          if (broken === 'open') throw new Error('open failed');
+          return {
+            metadata: { type: 'dir' },
+            identities: [],
+            close: async () => {
+              childClosed++;
+            },
+          };
+        },
+      }),
+    };
+    const io = createKernelWorktreeHostIo({
+      worktrees: root,
+      work: () => root,
+      ferrets: () => [],
+      spawn: {},
+    } as unknown as Parameters<typeof createKernelWorktreeHostIo>[0])!;
+    await expect(io.pinner.pin('/managed/tree')).rejects.toThrow();
+    expect(heldClosed).toBe(1);
+    expect(childClosed).toBe(broken === 'open' ? 0 : 1);
+  }
 });

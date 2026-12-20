@@ -19,6 +19,7 @@ export class RetainedQuarantine {
   constructor(
     private readonly files: WorktreeFileSystem,
     private readonly processInUse: (folder: string) => Promise<boolean | undefined>,
+    private readonly unchanged: (entry: ManagedWorktree) => Promise<void>,
   ) {}
 
   private async verify(entry: ManagedWorktree, check: () => Promise<void>, allowUnlocked = false): Promise<void> {
@@ -93,13 +94,19 @@ export class RetainedQuarantine {
       return;
     }
     await this.verify(entry, check);
+    if (expected.checkoutRemoved && (await this.files.type(quarantinePath(entry))) !== 'missing') return refuse();
+    let looked = false;
     const guarded: WorktreeFileSystem = {
       ...this.files,
       removeTree: async (target, identity, veto) =>
         await this.files.removeTree(target, identity, async () => {
           await check();
           if ((await this.files.type(entry.path)) !== 'missing') return refuse();
-          if ((await this.processInUse(quarantinePath(entry))) !== false) return refuse();
+          if (!looked) {
+            if ((await this.processInUse(quarantinePath(entry))) !== false) return refuse();
+            if (!expected.checkoutRemoved) await this.unchanged(entry);
+            looked = true;
+          }
           await veto?.();
         }),
     };

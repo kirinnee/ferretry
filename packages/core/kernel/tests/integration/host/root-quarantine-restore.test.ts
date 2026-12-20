@@ -69,3 +69,21 @@ test('restore never falls back to an overwrite-capable rename when exclusive ren
   });
   expect(await readFile(`${f.trash}/keep`, 'utf8')).toBe('complete');
 });
+
+test('fleet and agent-homes expose the contract member but refuse quarantine restore authority', async () => {
+  const parent = await realpath(await mkdtemp(`${tmpdir()}/fy-restore-refuse-`));
+  parents.push(parent);
+  await mkdir(`${parent}/home/fleet/homes`, { recursive: true });
+  const roots = rootsPortFor(
+    nodeFs(() => crypto.randomUUID()),
+    { home: `${parent}/home`, plugin: 'runtimes', worktrees: `${parent}/worktrees` },
+    ['fleet', 'agent-homes'],
+    () => undefined,
+  );
+  for (const name of ['fleet', 'agent-homes'] as const) {
+    const root = roots.root(name);
+    await expect(
+      root.quarantineRestore!(at(root, '.fy-remove-own'), at(root, 'original'), { device: 1n, inode: 1n }),
+    ).rejects.toMatchObject({ refusal: 'read_only' });
+  }
+});
