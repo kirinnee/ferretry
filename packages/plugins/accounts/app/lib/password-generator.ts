@@ -70,6 +70,7 @@ export function generatorBody(
 export function observedSiteRules(signIns: readonly SignInSummary[]): {
   readonly maxlength: string;
   readonly rules: string;
+  readonly refusal?: string;
 } {
   const limits = signIns.flatMap(signIn =>
     (signIn.recipeSteps ?? []).flatMap(step =>
@@ -78,8 +79,7 @@ export function observedSiteRules(signIns: readonly SignInSummary[]): {
   );
   const maxes = limits.flatMap(each => each.maxLength ?? []);
   const mins = limits.flatMap(each => each.minLength ?? []);
-  const withClasses =
-    limits.flatMap(each => each.classes ?? []).length === 0 ? [] : limits.filter(each => each.classes !== undefined);
+  const withClasses = limits.filter(each => each.classes !== undefined);
   const classes =
     withClasses.length === 0
       ? []
@@ -88,7 +88,13 @@ export function observedSiteRules(signIns: readonly SignInSummary[]): {
     mins.length === 0 ? '' : `minlength: ${String(Math.max(...mins))}`,
     classes.length === 0 ? '' : `allowed: ${classes.join(', ')}`,
   ].filter(part => part !== '');
-  return { maxlength: maxes.length === 0 ? '' : String(Math.min(...maxes)), rules: parts.join('; ') };
+  return {
+    maxlength: maxes.length === 0 ? '' : String(Math.min(...maxes)),
+    rules: parts.join('; '),
+    ...(withClasses.length > 0 && classes.length === 0
+      ? { refusal: 'The sites allow no password character classes in common, so no password was replaced.' }
+      : {}),
+  };
 }
 
 /** What the site's own field says (its `maxlength` and `passwordrules`), as the owner can type or paste it from the page. */

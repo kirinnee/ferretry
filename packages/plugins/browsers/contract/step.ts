@@ -16,6 +16,8 @@ export interface BrowserStepInput {
   readonly id?: string;
   readonly inputmode?: string;
   readonly maxlength?: string;
+  readonly minlength?: string;
+  readonly passwordrules?: string;
   readonly formAction?: string;
 }
 
@@ -45,6 +47,13 @@ export interface BrowserStepField {
   readonly role: 'username' | 'password' | 'code';
 }
 
+/** Normalised password constraints, never a field value. An empty class list permits no generated character. */
+export interface BrowserPasswordLimits {
+  readonly minLength?: number;
+  readonly maxLength?: number;
+  readonly classes?: ('upper' | 'lower' | 'digit' | 'special')[];
+}
+
 /** The kinds of step the reader tells apart. `login` is a username and a password on one page. */
 export type BrowserStepKind = 'username' | 'password' | 'login' | 'code' | 'picker' | 'consent';
 
@@ -56,7 +65,11 @@ export type BrowserStepKind = 'username' | 'password' | 'login' | 'code' | 'pick
 export type BrowserStepUnknown = 'verify' | 'signup' | 'unclear-box' | 'mixed' | 'no-step' | 'consent-unread';
 
 export type BrowserStepReading =
-  | { readonly kind: 'username' | 'password' | 'login' | 'code'; readonly fields: readonly BrowserStepField[] }
+  | {
+      readonly kind: 'username' | 'password' | 'login' | 'code';
+      readonly fields: readonly BrowserStepField[];
+      readonly limits?: BrowserPasswordLimits;
+    }
   /** An account chooser: `choose` is the entry for the cleared account when exactly one entry is it, else absent. */
   | { readonly kind: 'picker'; readonly choose?: string }
   /** A consent screen: its asks, and the one allow button (absent when none could be told: then the machine stops). */

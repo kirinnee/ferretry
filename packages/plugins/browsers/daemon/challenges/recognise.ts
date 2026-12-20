@@ -240,7 +240,8 @@ export const loginEvidenceSource = (names: readonly string[]): string => `() => 
   const inputs = [...document.querySelectorAll('input')].filter(shown).slice(0, 12).map(input => ({
     selector: path(input), role: input.getAttribute('role') || '', type: input.getAttribute('type') || 'text', autocomplete: input.getAttribute('autocomplete') || '',
     label: labelOf(input), name: input.name || '', id: input.id || '', inputmode: input.getAttribute('inputmode') || '',
-    maxlength: input.getAttribute('maxlength') || '', formAction: input.form ? hostOf(input.form.action) : '',
+    maxlength: input.getAttribute('maxlength') || '', minlength: input.getAttribute('minlength') || '',
+    passwordrules: input.getAttribute('passwordrules') || '', formAction: input.form ? hostOf(input.form.action) : '',
   }));
   const pageText = (document.body ? document.body.innerText : '').slice(0, 32000);
   // A consent screen is OAuth-shaped: an authorize address (where "accept" may be the button), or a form or dialog that owns
@@ -365,7 +366,7 @@ function stepInputs(read: unknown): BrowserStepInput[] {
   const boxes: BrowserStepInput[] = [];
   for (const each of Array.isArray(read) ? read.slice(0, STEP_INPUTS_MAX) : []) {
     if (!isRecord(each) || !nonEmpty(each.selector, 512)) continue;
-    const [type, autocomplete, label, name, id, inputmode, maxlength, formAction, role] = [
+    const [type, autocomplete, label, name, id, inputmode, maxlength, minlength, passwordrules, formAction, role] = [
       'type',
       'autocomplete',
       'label',
@@ -373,6 +374,8 @@ function stepInputs(read: unknown): BrowserStepInput[] {
       'id',
       'inputmode',
       'maxlength',
+      'minlength',
+      'passwordrules',
       'formAction',
       'role',
     ].map(key => word(each[key]));
@@ -386,6 +389,8 @@ function stepInputs(read: unknown): BrowserStepInput[] {
       ...(id === undefined ? {} : { id }),
       ...(inputmode === undefined ? {} : { inputmode }),
       ...(maxlength === undefined ? {} : { maxlength }),
+      ...(minlength === undefined ? {} : { minlength }),
+      ...(passwordrules === undefined ? {} : { passwordrules }),
       ...(formAction === undefined ? {} : { formAction }),
     });
   }

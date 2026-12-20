@@ -217,6 +217,34 @@ describe('the generator sheet', () => {
     await click(Array.from(view.container.querySelectorAll('button')).find(b => b.textContent === 'Close') ?? null);
     expect(q(view.container, '[data-accounts-generator-sheet]')).toBeNull();
   });
+
+  it('refuses incompatible observed alphabets instead of dropping the allowed classes', async () => {
+    for (const classes of [[['lower'], ['digit']], [[]]] as const) {
+      const fake = fakeClient(() => {
+        throw new Error('generation must not be called');
+      });
+      const signIns = classes.map((allowed, index) => ({
+        recipeSteps: [
+          { origin: `https://site${String(index)}.example`, kind: 'password', limits: { classes: [...allowed] } },
+        ],
+      })) as SignInSummary[];
+      const view = await mount(
+        <AccountPassword
+          account={account({ fields: { password: false } })}
+          signIns={signIns}
+          busy={false}
+          client={fake.client}
+          onSaved={() => undefined}
+        />,
+      );
+      mounted.push(view);
+      await click(q(view.container, '[data-accounts-generator-open]'));
+      await click(q(view.container, '[data-accounts-generator-make]'));
+      await settle();
+      expect(fake.calls).toHaveLength(0);
+      expect(view.container.textContent).toContain('no password character classes in common');
+    }
+  });
 });
 
 describe('the history section', () => {

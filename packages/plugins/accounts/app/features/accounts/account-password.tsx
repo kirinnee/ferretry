@@ -67,6 +67,7 @@ export function AccountPassword({ account, signIns = [], client, busy, onSaved }
   const make = async (): Promise<void> => {
     setError(null);
     try {
+      if (seen.refusal !== undefined) throw new Error(seen.refusal);
       const answer = await generatePassword(
         client,
         account.id,
@@ -187,7 +188,11 @@ export function AccountPassword({ account, signIns = [], client, busy, onSaved }
             className="kt-btn min-h-[44px]"
             data-accounts-generator-open=""
             disabled={busy}
-            onClick={() => setOpen(true)}
+            onClick={() => {
+              setMaxlength(seen.maxlength);
+              setRules(seen.rules);
+              setOpen(true);
+            }}
             type="button"
           >
             Make a password…

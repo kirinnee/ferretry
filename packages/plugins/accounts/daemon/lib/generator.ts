@@ -92,7 +92,8 @@ function classTokens(value: string): readonly string[] {
 }
 
 /** A positive whole number, or nothing (a malformed bound is ignored, as a browser ignores a malformed rule). */
-const whole = (text: string): number | undefined => (/^\d{1,4}$/u.test(text.trim()) ? Number(text.trim()) : undefined);
+const whole = (text: string): number | undefined =>
+  /^\d+$/u.test(text.trim()) ? Math.min(Number.MAX_SAFE_INTEGER, Number(text.trim())) : undefined;
 
 /**
  * Reads a `passwordrules` attribute. A rule it cannot read is skipped, never fatal: a site's typo must not stop the

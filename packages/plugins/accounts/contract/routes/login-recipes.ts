@@ -279,8 +279,8 @@ export type RecipeStepKind = z.infer<typeof RecipeStepKindSchema>;
 /** What the password box at a step was seen to allow: its length bounds and character classes. Numbers and names only. */
 export const RECIPE_LIMIT_CLASSES = ['upper', 'lower', 'digit', 'special'] as const;
 const RecipeLimitsSchema = z.strictObject({
-  minLength: z.number().int().min(1).max(1024).optional(),
-  maxLength: z.number().int().min(1).max(1024).optional(),
+  minLength: z.number().int().min(0).optional(),
+  maxLength: z.number().int().min(0).optional(),
   classes: z.array(z.enum(RECIPE_LIMIT_CLASSES)).max(4).optional(),
 });
 export type RecipeLimits = z.infer<typeof RecipeLimitsSchema>;

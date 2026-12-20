@@ -205,12 +205,16 @@ describe('generate', () => {
     const w = world(zero);
     await w.directory.putAccount('GITHUB', GITHUB);
     await w.directory.generatePassword('GITHUB', { style: 'pin', length: 8 });
-    for (const rules of ['minlength: 1025', 'minlength: 9999']) {
+    const before = JSON.stringify(w.index.accounts);
+    const entries = await w.entries();
+    for (const rules of ['minlength: 1025', 'minlength: 9999', 'minlength: 10000', `minlength: ${'9'.repeat(100)}`]) {
       const refused = (await w.directory
         .generatePassword('GITHUB', { style: 'random', rules })
         .catch((error: unknown) => error)) as { refusal?: string; message?: string };
       should(refused.refusal).equal('invalid_change');
       should(String(refused.message)).match(/more than 1024 characters/u);
+      should(JSON.stringify(w.index.accounts)).equal(before);
+      should(await w.entries()).eql(entries);
     }
     should(await w.vault.fill('GITHUB', 'password', 0)).equal('00000000');
   });

@@ -50,6 +50,25 @@ describe('readStep: one box at a time', () => {
     should(readStep(page({ inputs: [EMAIL, PASSWORD] })).kind).equal('login');
   });
 
+  it('should keep the password box’s tightest bounds and named allowed classes, including a five-digit minimum', () => {
+    const limits = (input: Partial<BrowserStepInput>) => {
+      const step = readStep(page({ inputs: [EMAIL, { ...PASSWORD, ...input }] }));
+      return step.kind === 'login' ? step.limits : undefined;
+    };
+    should(
+      limits({
+        minlength: '8',
+        maxlength: '16',
+        passwordrules: 'minlength: 10; maxlength: 12; allowed: lower, digit; required: upper',
+      }),
+    ).eql({ minLength: 10, maxLength: 12, classes: ['upper', 'lower', 'digit'] });
+    should(limits({ minlength: '10000' })).eql({ minLength: 10000 });
+    should(limits({ maxlength: '0' })).eql({ maxLength: 0 });
+    should(limits({ minlength: 'bad', passwordrules: 'nonsense; allowed: [abc]' })).eql({ classes: [] });
+    should(limits({ passwordrules: 'allowed: ascii-printable' })?.classes).eql(['upper', 'lower', 'digit', 'special']);
+    should(limits({ passwordrules: 'allowed: unicode' })?.classes).eql(['upper', 'lower', 'digit', 'special']);
+  });
+
   it('should know a box by its words when the page gives it no purpose', () => {
     // Arrange
     const userByLabel = box('#u', { label: 'Email or phone number' });
