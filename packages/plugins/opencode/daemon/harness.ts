@@ -13,7 +13,7 @@ import {
   type RuntimeChannel,
   type HarnessRuntimeDescriptor,
 } from '@ferretry/core-ferrets/contract';
-import { acpHarnessReaders, type AcpApi } from '@ferretry/plugin-acp/contract';
+import { acpHarnessReaders, acpTailFile, type AcpApi } from '@ferretry/plugin-acp/contract';
 import { err, milliseconds, ok, seconds } from '@ferretry/std';
 import { HarnessConfigSchema, type HarnessConfig, OPENCODE_SESSIONS, OPENCODE_TAIL_FORMAT } from '../contract/index.ts';
 import {
@@ -233,7 +233,7 @@ export function opencodeHarness(
     // would then read a file it has no reader for.
     tailFile: async ferret => {
       try {
-        if (await runsOnAcp(ferret)) return undefined;
+        if (await runsOnAcp(ferret)) return await acpTailFile(acp(), ferret);
         const bound = await kernel.state.read(OPENCODE_SESSIONS, ferret);
         if (!bound.ok || bound.value === undefined) return undefined;
         return {

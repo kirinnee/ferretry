@@ -1,0 +1,191 @@
+/**
+ * THE PROOF for the ACP runner's record file in the Ferret-tail: what the real runner's fold writes for invented events, read
+ * by the real Tail host with the halves the build composes, gives the entries each harness's reader shows today (none lost,
+ * none doubled), through a restart of the runner and of the host in the middle.
+ */
+import { describe, expect, test } from 'bun:test';
+import { type DrivenClock, fixedClock } from '@ferretry/kernel/testing';
+import type { TailRecord } from '@ferretry/core-ferrets/contract';
+import { createTailProcess } from '../../../../core/ferrets/tail/lib/process.ts';
+import { literalMasker } from '../../../../core/ferrets/tests/unit/daemon/tail/masking.ts';
+import { sqliteDouble } from '../../../../core/ferrets/tests/unit/daemon/tail-log/support.ts';
+import { memoryFiles } from '../../../../core/ferrets/tests/unit/tail/support.ts';
+import { acpTranscriptEntries, type AcpRecord, RESTART_CUT_OFF } from '../../contract/index.ts';
+import { FRESH_VIEW, reduce, type SessionEvent, type SessionView } from '../../daemon/lib/session.ts';
+import { transcriptEntries as dshEntries } from '../../../dsh/daemon/lib/transcript.ts';
+import { transcriptEntries as ferretryEntries } from '../../../ferretry-harness/daemon/lib/transcript.ts';
+import { acpTailImplementation, ferretryAcpTailImplementation } from '../../tail/index.ts';
+
+const AT = '2026-05-01T10:00:00.000Z';
+const FILE = '/h/state/acp/transcripts/F1.0123456789abcdef.jsonl';
+const APP = {
+  server: 'weather',
+  tool: 'forecast',
+  resourceUri: 'ui://weather/forecast',
+  sha256: 'a'.repeat(64),
+  bytes: 3,
+};
+
+const chunk = (text: string, seq: number, kind = 'agent_message_chunk'): SessionEvent => ({
+  t: 'update',
+  at: AT,
+  seq,
+  update: { sessionUpdate: kind, content: { type: 'text', text } } as never,
+});
+const tool = (sessionUpdate: string, seq: number, more: Record<string, unknown>): SessionEvent => ({
+  t: 'update',
+  at: AT,
+  seq,
+  update: { sessionUpdate, toolCallId: 'c1', ...more } as never,
+});
+
+/** Two turns of invented events, of every kind the fold knows. */
+const EVENTS: readonly SessionEvent[] = [
+  { t: 'prompt-sent', at: AT, text: 'plant the oak' },
+  chunk('musing', 1, 'agent_thought_chunk'),
+  chunk('dig', 2),
+  chunk('ging', 3),
+  tool('tool_call', 4, { title: 'Read soil', kind: 'read', status: 'pending', rawInput: { depth: 2 } }),
+  { t: 'asked', at: AT, tool: 'Read soil', labels: ['Allow', 'Deny'] },
+  { t: 'chose', at: AT, tool: 'Read soil', label: 'Allow', auto: false },
+  { ...tool('tool_call_update', 5, { status: 'completed', rawOutput: 'loam' }), app: APP } as SessionEvent,
+  { t: 'compaction', at: AT, seq: 6, compaction: { trigger: 'auto', tokensBefore: 90, tokensAfter: 10 } },
+  chunk('planted', 7),
+  { t: 'prompt-ended', at: AT, stopReason: 'end_turn', usage: { inputTokens: 7, outputTokens: 3 } },
+  { t: 'prompt-sent', at: AT, text: 'plant the oak' },
+  { t: 'error', at: AT, message: 'the agent reported an error' },
+  { t: 'prompt-ended', at: AT, cause: 'agent-error' },
+];
+
+const written = (events: readonly SessionEvent[]): readonly AcpRecord[] => {
+  let view: SessionView = FRESH_VIEW;
+  return events.flatMap(event => {
+    const next = reduce(view, event);
+    view = next.view;
+    return next.records;
+  });
+};
+const lines = (records: readonly AcpRecord[]): string =>
+  records.map(record => `${JSON.stringify({ format: 1, ...record })}\n`).join('');
+
+/** Lets the file reads run, and the log's batch timer fire. */
+const catchUp = async (clock: DrivenClock): Promise<void> => {
+  for (let turn = 0; turn < 40; turn += 1) {
+    await new Promise(resolve => setImmediate(resolve));
+    await clock.advance(200);
+  }
+};
+
+/** The real Tail host (the two ACP halves) over one log and one file, with `crash` for a process that dies with nothing saved. */
+function world(format: string) {
+  const db = sqliteDouble();
+  const files = memoryFiles();
+  const clock = fixedClock();
+  const proofs: string[] = [];
+  const registers: string[] = [];
+  let boots = 0;
+  const start = () => {
+    boots += 1;
+    const made = createTailProcess({
+      db,
+      clock,
+      boot: `boot-${boots}`,
+      files,
+      halves: [acpTailImplementation, ferretryAcpTailImplementation],
+      masker: literalMasker(),
+      emit: event => registers.push(event.registers),
+      send: { deliver: () => true, settled: () => undefined, proof: event => void proofs.push(event.recordId) },
+    });
+    made.start();
+    return made;
+  };
+  let host = start();
+  const attach = async () => {
+    await host.handlers['tails.attach']?.({ ferretId: 'F1', harness: 'kiro', file: FILE, format });
+    await catchUp(clock);
+  };
+  return {
+    files,
+    proofs,
+    registers,
+    attach,
+    crash: async () => {
+      files.watched.clear();
+      host = start();
+      await attach();
+    },
+    rows: async (): Promise<readonly TailRecord[]> => {
+      const read = await host.handlers['tails.read']?.({ ferretId: 'F1', epoch: 1, after: 0 });
+      return read?.ok === true ? (read.value as unknown as { records: TailRecord[] }).records : [];
+    },
+  };
+}
+
+/** What each row says: an app-only row has no words of its own, so it is compared by the sentence the reader shows for its app. */
+const said = (rows: readonly TailRecord[]) =>
+  rows
+    .filter(row => row.kind !== 'turn')
+    .map(row =>
+      row.kind === 'tool-call'
+        ? row.tool?.name
+        : row.app !== undefined && row.text === undefined
+          ? `App from ${row.app.server}: ${row.app.tool}`
+          : row.text,
+    );
+
+const READERS = [
+  ['kiro, copilot, OpenCode, antigravity and registry agents', 'acp-v1', acpTranscriptEntries],
+  ['dsh', 'acp-v1', dshEntries],
+  ['Ferretry’s own agent', 'ferretry-acp-v1', ferretryEntries],
+] as const;
+
+describe('the ACP record file through the real Tail host', () => {
+  for (const [who, format, reader] of READERS) {
+    test(`${who}: the entries shown today, through a restart in the middle, none lost and none doubled`, async () => {
+      const records = written(EVENTS);
+      const half = Math.floor(records.length / 2);
+      const text = lines(records.slice(0, half));
+      const w = world(format);
+      // The host dies while the runner's next line is only half written.
+      const next = lines(records.slice(half));
+      w.files.append(FILE, `${text}${next.slice(0, 15)}`);
+      await w.attach();
+      await w.crash();
+      w.files.append(FILE, next.slice(15));
+      await w.attach();
+      await w.crash();
+      const entries = await reader(records);
+      expect(said(await w.rows())).toEqual(entries.map(entry => entry.text));
+    });
+  }
+
+  test('a reply that arrives in pieces is one row, and the person’s words prove each send once', async () => {
+    const w = world('acp-v1');
+    w.files.append(FILE, lines(written(EVENTS)));
+    await w.attach();
+    const rows = await w.rows();
+    expect(rows.filter(row => row.kind === 'assistant-text').map(row => row.text)).toEqual(['digging', 'planted']);
+    const asked = rows.filter(row => row.kind === 'user');
+    expect(asked).toHaveLength(2);
+    expect(w.proofs).toEqual(asked.map(row => row.recordId));
+    expect(w.registers.at(-1)).toContain('"idle"');
+  });
+
+  test('a runner restarted in the middle of a turn: what it writes of the cut turn follows, nothing is read twice', async () => {
+    const w = world('acp-v1');
+    const before = written(EVENTS.slice(0, 5));
+    w.files.append(FILE, lines(before));
+    await w.attach();
+    // What the next daemon's runner writes for a turn a restart cut off, then the agent sending a numbered update again.
+    const after: readonly AcpRecord[] = [
+      { v: 1, at: AT, kind: 'turn', state: 'aborted', cause: 'daemon-restart' },
+      { v: 1, at: AT, kind: 'error', message: RESTART_CUT_OFF },
+      ...before.filter(record => record.seq !== undefined),
+    ];
+    w.files.append(FILE, lines(after));
+    await w.attach();
+    const rows = await w.rows();
+    expect(said(rows)).toEqual(['plant the oak', 'digging', 'Read soil', RESTART_CUT_OFF]);
+    expect(w.registers.at(-1)).toContain('"exited"');
+  });
+});

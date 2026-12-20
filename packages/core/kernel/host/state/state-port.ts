@@ -788,7 +788,12 @@ export function createStatePort(options: StatePortOptions): HostStatePort {
 
     pathOf(def: StateFileDef, name?: string): string {
       const at = locate(def, name);
-      if (def.store !== 'opaque') throw new TypeError(`state ${def.name}: only an opaque file's path is handed out`);
+      // The mark is read from the DECLARATION, never from the def handed in: only an opt-in jsonl is named for its outside reader.
+      const followed = def.store === 'jsonl' && declared.get(def.name)?.outsideReader !== undefined;
+      if (def.store !== 'opaque' && !followed)
+        throw new TypeError(
+          `state ${def.name}: only an opaque file's path, or a followed record file's, is handed out`,
+        );
       return at.path;
     },
 

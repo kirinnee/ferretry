@@ -783,6 +783,14 @@ export class AcpRunner implements Runner, AcpApi {
     return this.#byFerret.get(ferret as FerretId)?.sessionId;
   }
 
+  async recordFile(ferret: string): Promise<string | undefined> {
+    // The open session's file, never the one written last while a session is open: a late write into an older one would move
+    // the Tail to it and back.
+    const name =
+      this.#byFerret.get(ferret as FerretId)?.transcript ?? (await this.deps.transcripts.latest(ferret as FerretId));
+    return name === undefined ? undefined : this.deps.transcripts.fileOf(name);
+  }
+
   async records(ferret: string, limit: number): Promise<readonly AcpRecord[]> {
     const live = this.#byFerret.get(ferret as FerretId);
     const name = live?.transcript ?? (await this.deps.transcripts.latest(ferret as FerretId));

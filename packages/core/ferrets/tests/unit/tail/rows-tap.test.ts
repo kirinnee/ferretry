@@ -113,6 +113,24 @@ function rig(options: { open?: readonly string[]; ingest?: () => Result<unknown,
 }
 
 describe('the rows tap', () => {
+  test('a reader switch drains rows or records the unread suffix before retiring', async () => {
+    const r = rig();
+    r.first().state.rows = [row('last-row')];
+    expect(await r.tap.retire()).toBe(true);
+    expect(r.ingests[0]?.events).toEqual(['last-row']);
+    r.first().state.failure = 'unreadable';
+    expect(await r.tap.retire()).toBe(true);
+    expect(r.ingests.filter(input => input.lost !== undefined)).toHaveLength(1);
+    r.tap.stop();
+    expect(await r.tap.retire()).toBe(false);
+  });
+
+  test('a reader switch stays on the old rows when neither the read nor its gap can commit', async () => {
+    const r = rig({ ingest: () => err({ kind: 'masks-unavailable' } as IngestFailure) });
+    r.first().state.failure = 'unreadable';
+    expect(await r.tap.retire()).toBe(false);
+    r.tap.stop();
+  });
   test('the first look reads, hands the plugin’s events to the tail and says so', async () => {
     const r = rig();
     r.first().state.rows = [row('m1'), row('m2')];
