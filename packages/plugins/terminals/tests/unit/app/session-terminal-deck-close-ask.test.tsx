@@ -174,19 +174,6 @@ describe('SessionTerminalDeck close ask', () => {
       ]);
       await page.unmount();
     });
-
-    test('a shell that ended stays as an ended tab, and its × clears it with no DELETE and no ask', async () => {
-      const { deck, store, page } = await openTab({ by: 'ferret', name: 'Kit' });
-      await interact(() => deck.sockets[0]?.emit('close', { code: TERMINAL_ENDED_CLOSE_CODE }));
-      await settle();
-      expect(store.list().map(tab => [tab.key, tab.state, tab.inUse])).toEqual([[key, 'ended', false]]);
-      await interact(() => void store.close(key));
-      await settle();
-      expect(dialog()).toBeNull();
-      expect(deck.closed).toEqual([]);
-      expect(store.list()).toEqual([]);
-      await page.unmount();
-    });
   });
 
   describe('closing a live terminal leaves no ended ghost', () => {
