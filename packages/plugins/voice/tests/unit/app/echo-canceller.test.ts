@@ -916,7 +916,7 @@ describe('echo canceller: a follow on a steady path, the person talking over the
       return 0.6 * (ref[index - delay] ?? 0);
     });
     expect(strayed(delays, 60)).toBeLessThan(1);
-    expect(filteredAgain(taken, ONSET + 18)).toBeLessThanOrEqual(175);
+    expect(filteredAgain(taken, ONSET + 18)).toBeLessThanOrEqual(170);
   });
 
   test('a sound that repeats every 64 ms steps 30 ms: the follow never takes a repeat from before it was played', () => {
