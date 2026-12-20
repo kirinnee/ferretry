@@ -49,7 +49,7 @@ function settingsHooks(flags: readonly string[], configured: unknown): Record<st
     const key = assignment.split('=', 1)[0]?.replace(/["'\s]/gu, '') ?? '';
     if (key !== 'hooks' && !key.startsWith('hooks.')) continue;
     try {
-      const parsed = Bun.TOML.parse(assignment);
+      const parsed = Bun.TOML.parse(assignment) as Record<string, unknown>;
       if (!table(parsed.hooks)) return undefined;
       if (key === 'hooks') hooks = parsed.hooks;
       else {
@@ -91,7 +91,7 @@ export const codexSignalArguments = (
         throw new Error('a hook integer cannot be represented unchanged');
       return value;
     });
-    if (JSON.stringify(Bun.TOML.parse(assignment).hooks) !== original) return [];
+    if (JSON.stringify((Bun.TOML.parse(assignment) as Record<string, unknown>).hooks) !== original) return [];
     return ['-c', assignment];
   } catch {
     return [];

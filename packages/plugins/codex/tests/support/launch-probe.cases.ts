@@ -43,7 +43,7 @@ function world(manualDeadlines = false) {
       }
       return answer();
     },
-  } as SpawnPort;
+  } as unknown as SpawnPort;
   const probe = new HostCodexProbe(spawn, new HostPrograms(spawn), '/probe' as FencedPath);
   const timers = new Map<number, () => void>();
   const deadlines: number[] = [];

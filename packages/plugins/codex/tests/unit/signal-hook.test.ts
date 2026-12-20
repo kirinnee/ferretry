@@ -49,7 +49,7 @@ describe('Codex native Warden readings', () => {
       settingsFlags: flags,
       harnessFlags: codexSignalArguments('0.170.0', flags, configured),
     });
-    return { argv, hooks: Bun.TOML.parse(argv.at(-1) ?? '').hooks };
+    return { argv, hooks: (Bun.TOML.parse(argv.at(-1) ?? '') as Record<string, unknown>).hooks };
   };
 
   test('appends our same-event group to the whole profile table, preserving other events and settings flags', () => {
@@ -116,6 +116,7 @@ describe('Codex native Warden readings', () => {
     }
     expect(codexSignalArguments('0.170.0', [], { Stop: [{ date: new Date('2026-01-01') }] })).toEqual([]);
     expect(codexSignalArguments('0.170.0', [], { Stop: [{ integer: 1n }] })).toEqual([]);
+    expect(codexSignalArguments('0.170.0', [], { Stop: [{ timeout: Number.MAX_SAFE_INTEGER + 1 }] })).toEqual([]);
     expect(codexSignalArguments('0.170.0', ['-chooks.Stop=[{timeout=9223372036854775807}]'])).toEqual([]);
   });
 });

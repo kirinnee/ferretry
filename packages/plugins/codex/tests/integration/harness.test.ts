@@ -137,8 +137,8 @@ const harnessOver = (
     locate: async () => location,
     probe: {
       version,
-      launchVersion: async () => {
-        const answer = await version();
+      launchVersion: async path => {
+        const answer = await version(path);
         return answer.state === 'ok' ? answer.version : undefined;
       },
       startup: async () => ({ ok: true }),
