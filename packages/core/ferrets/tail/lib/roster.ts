@@ -79,6 +79,8 @@ export function createTailRoster(source: RosterSource): TailRoster {
         harness,
         file: found.file,
         ...(found.format === undefined ? {} : { format: found.format }),
+        // A function never moves the signature (it is not JSON): only the file or its format does.
+        ...(found.settled === undefined ? {} : { settled: found.settled }),
       });
     }
     const moved = JSON.stringify(next);

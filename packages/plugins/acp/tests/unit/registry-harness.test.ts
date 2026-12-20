@@ -34,6 +34,7 @@ function fixture(overrides: Partial<AcpHarnessDeps> = {}, input = entry) {
       return 'handed';
     },
     draft: () => ({ id: 'draft-1', text: 'writing' }),
+    settled: async () => undefined,
     recordFile: async (ferret: string) => `/state/acp/transcripts/${ferret}.0123456789abcdef.jsonl`,
   } as unknown as AcpApi;
   const deps: AcpHarnessDeps = {
@@ -89,7 +90,7 @@ function fixture(overrides: Partial<AcpHarnessDeps> = {}, input = entry) {
 describe('a standard ACP harness from registry data', () => {
   test('names the runner’s record file, in the plain ACP format, for the Tail', async () => {
     const { subject } = fixture();
-    expect(await (subject as typeof subject & TailFileHarness).tailFile?.('f1' as never)).toEqual({
+    expect(await (subject as typeof subject & TailFileHarness).tailFile?.('f1' as never)).toMatchObject({
       file: '/state/acp/transcripts/f1.0123456789abcdef.jsonl',
       format: 'acp-v1',
     });

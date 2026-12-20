@@ -149,6 +149,9 @@ interface Live {
   /** The backwards-seq warning is said once per agent, not once per update. */
   warnedBackwards: boolean;
   exit: RunnerExit | undefined;
+  /** The prompt this agent is running now, with every record it still has to write: the end waits for it. */
+  prompting: Promise<void> | undefined;
+  /** Resolves once the agent is gone AND every record it asked for is in its file (see `#finish`). */
   readonly ended: Promise<void>;
   readonly end: () => void;
 }
@@ -160,6 +163,8 @@ const notReady = (why: 'busy' | 'dialog' | 'exited'): Error =>
 /** How long a loaded session's replay must be quiet before the agent counts as live, and the most a start waits for that. */
 const LOAD_SETTLE_MS = 150;
 const LOAD_SETTLE_MAX_MS = 1_000;
+/** The most an ended agent's `ended` waits for its write queue to empty. */
+const SETTLE_WRITES_MS = 10_000;
 
 const bounded = (promise: Promise<void>, clock: Clock, ms: number): Promise<void> =>
   new Promise(resolve => {
@@ -182,6 +187,8 @@ export class AcpRunner implements Runner, AcpApi {
   readonly #starting = new Set<FerretId>();
   /** EVERY child this runner owns, from the instant it is spawned (a start still shaking hands too) until it is reaped. */
   readonly #owned = new Set<Live>();
+  /** The agents that have ended and have not yet written what they still had to (see `#finish`). */
+  readonly #finishing = new Set<Live>();
   /** The executables a harness registered: the only programs a command may name. */
   readonly #trusted = new Set<string>();
   /** Registry commands are exact and local to their harness key; replacing one revokes the old argv. */
@@ -410,6 +417,7 @@ export class AcpRunner implements Runner, AcpApi {
       seen: 0,
       warnedBackwards: false,
       exit: undefined,
+      prompting: undefined,
       ended: new Promise<void>(resolve => {
         end = resolve;
       }),
@@ -529,7 +537,8 @@ export class AcpRunner implements Runner, AcpApi {
         this.#owned.delete(live);
         if (live.child !== undefined) void this.deps.children.retire(live.ferret, live.child.pid);
         this.#record(live, { t: 'exited', at: this.deps.clock.now() });
-        live.end();
+        this.#finishing.add(live);
+        void this.#finish(live).finally(() => this.#finishing.delete(live));
         this.deps.log.info('an ACP agent ended', {
           ferret: live.ferret,
           status: status ?? null,
@@ -648,6 +657,50 @@ export class AcpRunner implements Runner, AcpApi {
 
   // ── prompts ─────────────────────────────────────────────────────────────────────────────────────────────────────
 
+  #startPrompt(live: Live, text: string): void {
+    const running = this.#prompt(live, text).finally(() => {
+      if (live.prompting === running) live.prompting = undefined;
+    });
+    live.prompting = running;
+  }
+
+  /**
+   * An agent has ended: it SAYS so (`live.ended`) only when the prompt it was running has written its closing records and the
+   * file's write queue has taken everything it was asked, so whoever hears it (a stop, the Tail's route switch) can read the file
+   * to its end. Bounded: a prompt or a disk that never answers does not hold the end for ever.
+   */
+  async #finish(live: Live): Promise<void> {
+    const { clock } = this.deps;
+    try {
+      if (live.prompting !== undefined)
+        await bounded(
+          live.prompting.catch(() => undefined),
+          clock,
+          TERM_GRACE_MS,
+        );
+      if (live.transcript !== undefined)
+        await bounded(this.deps.transcripts.settled(live.transcript), clock, SETTLE_WRITES_MS);
+    } finally {
+      live.end();
+    }
+  }
+
+  /**
+   * Resolves when nothing more will be written to the record file `file` for this ferret: the agent that has it open has ended and
+   * its write queue is empty (or no agent has it open). The caller bounds the wait.
+   */
+  async settled(ferret: string, file: string): Promise<void> {
+    const mine = [...this.#owned, ...this.#finishing].filter(
+      live =>
+        live.ferret === ferret &&
+        live.transcript !== undefined &&
+        this.deps.transcripts.fileOf(live.transcript) === file,
+    );
+    for (const live of mine) await live.ended;
+    // What is still queued for the file lands first, whoever asked for it.
+    await this.deps.transcripts.settledFile(file);
+  }
+
   /** Sends one prompt and, when it ends, the next held one. The first lines run before any await: the phase is `busy` at once. */
   async #prompt(live: Live, text: string): Promise<void> {
     const child = live.child;
@@ -704,7 +757,7 @@ export class AcpRunner implements Runner, AcpApi {
     if (live.held !== undefined) throw notReady('dialog');
     if (delivery.text.trimStart().startsWith('/')) throw new Error('an ACP agent takes no slash commands');
     await delivery.beforeWrite?.();
-    void this.#prompt(live, delivery.text);
+    this.#startPrompt(live, delivery.text);
     return 'turn-started';
   }
 
@@ -712,7 +765,7 @@ export class AcpRunner implements Runner, AcpApi {
     const live = this.#liveOf(handle, ferret);
     if (live === undefined) throw notReady('exited');
     if (live.view.phase === 'idle' && live.held === undefined) {
-      void this.#prompt(live, text);
+      this.#startPrompt(live, text);
       return 'left';
     }
     if (live.queue.length >= MAX_QUEUED_PROMPTS) throw notReady('busy');
@@ -724,7 +777,7 @@ export class AcpRunner implements Runner, AcpApi {
     const live = this.#byFerret.get(ferret as FerretId);
     if (live === undefined || live.view.phase === 'exited') return 'unavailable';
     if (live.view.phase === 'idle' && live.held === undefined) {
-      void this.#prompt(live, text);
+      this.#startPrompt(live, text);
       return 'handed';
     }
     if (live.queue.length >= MAX_QUEUED_PROMPTS) return 'unavailable';
@@ -890,6 +943,8 @@ export class AcpRunner implements Runner, AcpApi {
       child.kill('SIGKILL');
       await bounded(live.ended, clock, TERM_GRACE_MS);
     }
+    // A stop is done when the agent's last records are in its file: whoever stopped it (a route switch) reads the file next.
+    await bounded(live.ended, clock, SETTLE_WRITES_MS);
     this.#byHandle.delete(handle);
     if (this.#byFerret.get(live.ferret) === live) this.#byFerret.delete(live.ferret);
   }

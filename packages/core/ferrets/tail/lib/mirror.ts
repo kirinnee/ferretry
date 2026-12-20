@@ -90,7 +90,7 @@ export interface TailMirror {
     ferret: string,
     harness: string,
     file: string,
-    more?: { readonly format?: string | undefined },
+    more?: { readonly format?: string | undefined; readonly unsettled?: true },
   ): Promise<HeadWire | null | undefined>;
   detach(ferret: string): Promise<void>;
   registers(ferret: string): RegisterSnapshot | undefined;
@@ -119,7 +119,13 @@ interface Gone {
   failures: number;
 }
 
-type Attachment = { readonly harness: string; readonly file: string; readonly format?: string };
+type Attachment = {
+  readonly harness: string;
+  readonly file: string;
+  readonly format?: string;
+  /** The file left behind was not said to be written to its end in time: the host says what may be missing. */
+  readonly unsettled?: true;
+};
 
 interface Followed {
   readonly window: TailWindow;
@@ -728,7 +734,12 @@ export function createTailMirror(deps: TailMirrorDeps): TailMirror {
       if (detached !== undefined) quietGone(detached);
       gone.delete(ferret);
       const entry = entryOf(ferret);
-      entry.attach = { harness, file, ...(more?.format === undefined ? {} : { format: more.format }) };
+      entry.attach = {
+        harness,
+        file,
+        ...(more?.format === undefined ? {} : { format: more.format }),
+        ...(more?.unsettled === true ? { unsettled: true as const } : {}),
+      };
       entry.confirmed = undefined;
       const link = current;
       if (link === undefined) return undefined;

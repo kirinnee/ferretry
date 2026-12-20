@@ -176,6 +176,7 @@ export function createTailHost(deps: TailHostDeps): TailHost {
     harness: string,
     file: string,
     format: string | undefined,
+    unsettled: boolean,
   ): Promise<BusResult<HeadWire | null>> => {
     outcomes.delete(ferret);
     const asked = { harness, format };
@@ -184,11 +185,11 @@ export function createTailHost(deps: TailHostDeps): TailHost {
     // still holds and is let go, so no byte is read by the wrong one. An unknown one leaves the old tail as it is.
     if (held !== undefined && held.reads !== readsOf(asked)) {
       if (deps.translators(harness, format) === undefined) return refused('unknown-harness');
-      if (!(await letGo(ferret, held))) return refused('transcript-unreadable');
+      if (!(await letGo(ferret, held, unsettled))) return refused('transcript-unreadable');
       held = undefined;
     }
     if (held !== undefined) {
-      if (!(await held.tap.follow(file))) return refused('transcript-unreadable');
+      if (!(await held.tap.follow(file, unsettled))) return refused('transcript-unreadable');
       held.file = file;
       // A log that did not answer is not an empty one: the daemon is told so and asks again.
       const head = await sync.head(ferret);
@@ -198,8 +199,8 @@ export function createTailHost(deps: TailHostDeps): TailHost {
   };
 
   /** Ends a tail whose translator is changing, once all it can read of its file (or the gap for the rest) is in the log. */
-  const letGo = async (ferret: string, tail: Tail): Promise<boolean> => {
-    if (!(await tail.tap.retire())) return false;
+  const letGo = async (ferret: string, tail: Tail, unsettled = false): Promise<boolean> => {
+    if (!(await tail.tap.retire(unsettled))) return false;
     await detach(ferret);
     outcomes.delete(ferret);
     return true;
@@ -386,7 +387,9 @@ export function createTailHost(deps: TailHostDeps): TailHost {
   const handlers: Record<string, TailHandler> = {
     'tails.attach': handle(AttachSchema, body =>
       serial(body.ferretId, 'attach', () =>
-        stopped ? Promise.resolve(refused('stopped')) : attach(body.ferretId, body.harness, body.file, body.format),
+        stopped
+          ? Promise.resolve(refused('stopped'))
+          : attach(body.ferretId, body.harness, body.file, body.format, body.unsettled === true),
       ),
     ),
     'tails.detach': handle(FerretOnlySchema, body => serial(body.ferretId, 'detach', () => detach(body.ferretId))),

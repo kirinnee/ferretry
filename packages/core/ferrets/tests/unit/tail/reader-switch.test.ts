@@ -47,8 +47,14 @@ const world = async () => {
   );
   rig.host.start();
   let peer: BusPeer<TailsApi> = (await rig.connect()).peer;
-  const attach = async (file: string, route: Route) => {
-    const answer = await peer.call(nextId(), 'tails.attach', { ferretId: 'oak', harness: 'fake', file, ...route });
+  const attach = async (file: string, route: Route, more: { readonly unsettled?: true } = {}) => {
+    const answer = await peer.call(nextId(), 'tails.attach', {
+      ferretId: 'oak',
+      harness: 'fake',
+      file,
+      ...route,
+      ...more,
+    });
     await catchUp();
     return answer;
   };
@@ -158,4 +164,45 @@ test('an attach that fails after the old file was let go is taken up whole when 
   expect((await w.attach(NEW, FORMAT)).ok).toBe(true);
   expect(await w.texts()).toEqual([...read(HARNESS, 'a'), ...read(FORMAT, 'f')]);
   expect(w.rig.host.retained().tails).toBe(1);
+});
+
+describe('an old file the producer was not said to have finished is said, never silent', () => {
+  test('a switch to another file of the same translator: the old rest, one gap row, then the new file', async () => {
+    const w = await world();
+    w.rig.files.append(OLD, lines('a', 'b'));
+    await w.attach(OLD, FORMAT);
+    w.rig.files.append(OLD, lines('c'));
+    w.rig.files.append(NEW, lines('f'));
+    await w.attach(NEW, FORMAT, { unsettled: true });
+    expect(await w.texts()).toEqual([...read(FORMAT, 'a', 'b', 'c'), GAP, ...read(FORMAT, 'f')]);
+  });
+
+  test('a switch to another translator: the old rest, one gap row, then the new file', async () => {
+    const w = await world();
+    w.rig.files.append(OLD, lines('a'));
+    await w.attach(OLD, HARNESS);
+    w.rig.files.append(NEW, lines('f'));
+    await w.attach(NEW, FORMAT, { unsettled: true });
+    expect(await w.texts()).toEqual([...read(HARNESS, 'a'), GAP, ...read(FORMAT, 'f')]);
+  });
+
+  test('an old file that was said to be finished adds no gap', async () => {
+    const w = await world();
+    w.rig.files.append(OLD, lines('a'));
+    await w.attach(OLD, FORMAT);
+    w.rig.files.append(NEW, lines('f'));
+    await w.attach(NEW, FORMAT);
+    expect(await w.texts()).toEqual([...read(FORMAT, 'a', 'f')]);
+  });
+
+  test('the last words written after the producer said it was done, before the switch, are rows', async () => {
+    const w = await world();
+    w.rig.files.append(OLD, lines('a'));
+    await w.attach(OLD, FORMAT);
+    // The reply lands in the file after the host last looked and before the daemon asks for the switch.
+    w.rig.files.append(OLD, lines('last'));
+    w.rig.files.append(NEW, lines('f'));
+    await w.attach(NEW, HARNESS);
+    expect(await w.texts()).toEqual([...read(FORMAT, 'a', 'last'), ...read(HARNESS, 'f')]);
+  });
 });

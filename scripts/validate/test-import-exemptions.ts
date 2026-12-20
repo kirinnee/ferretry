@@ -40,13 +40,15 @@ const inside = (edge: ImportEdge): string => edge.from.slice(edge.fromPkg.dir.le
 
 const ROWS: readonly Row[] = [
   // The ACP record file's proof reads what the real fold writes with the real Tail host and today's readers (dsh's and Ferretry's own
-  // agent's) side by side: parity needs those exact files and no other part of any of them. Only this one test may.
+  // agent's) side by side: parity needs those exact files and no other part of any of them. Only this one test may; the route-switch test
+  // adds the real supervisor for the one case it proves (a file switch waits for the runner's last write).
   ({ edge, from, toPkg }) =>
     from === 'tests' &&
     edge.fromPkg.name === '@ferretry/plugin-acp' &&
-    inside(edge) === 'tests/integration/tail-proof.test.ts' &&
+    ['tests/integration/tail-proof.test.ts', 'tests/integration/route-switch.test.ts'].includes(inside(edge)) &&
     [
       ['@ferretry/core-ferrets', 'tail/lib/process.ts'],
+      ['@ferretry/core-ferrets', 'tail/lib/supervisor.ts'],
       ['@ferretry/core-ferrets', 'tests/unit/daemon/tail/masking.ts'],
       ['@ferretry/core-ferrets', 'tests/unit/daemon/tail-log/support.ts'],
       ['@ferretry/core-ferrets', 'tests/unit/tail/support.ts'],

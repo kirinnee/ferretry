@@ -403,6 +403,11 @@ export interface AcpApi {
    * one it left; `undefined` for a ferret that never ran here. Only for a harness's `tailFile`: never shown, never logged.
    */
   recordFile(ferret: string): Promise<string | undefined>;
+  /**
+   * Resolves when nothing more will be written to `file` (a path `recordFile` named) for this ferret: the agent that had it open
+   * has ended and every record it asked for is in the file. Immediately for a file no agent is writing. The caller bounds the wait.
+   */
+  settled(ferret: string, file: string): Promise<void>;
   /** The ferret's transcript records, oldest first, newest `limit` of them: for a harness to build its `TranscriptReader` from. */
   records(ferret: string, limit: number): Promise<readonly AcpRecord[]>;
   /**
@@ -427,14 +432,19 @@ export interface AcpApi {
 }
 export const AcpPort = definePort<AcpApi>('acp');
 
-/** A harness's `tailFile` for a ferret on this runner. No runner on this daemon, or no file yet: no tail. */
+/**
+ * A harness's `tailFile` for a ferret on this runner. No runner on this daemon, or no file yet: no tail. It carries `settled`: the
+ * Tail asks it when the ferret LEAVES this file, so the final reply still in the runner's write queue is in it before it is read.
+ */
 export async function acpTailFile(
   acp: AcpApi | undefined,
   ferret: string,
   format: string = ACP_RECORDS,
-): Promise<{ readonly file: string; readonly format: string } | undefined> {
+): Promise<{ readonly file: string; readonly format: string; readonly settled: () => Promise<void> } | undefined> {
   const file = await acp?.recordFile(ferret);
-  return file === undefined ? undefined : { file, format };
+  return acp === undefined || file === undefined
+    ? undefined
+    : { file, format, settled: async () => await acp.settled(ferret, file).catch(() => undefined) };
 }
 export * from './transcript-reader.ts';
 export * from './harness-entry.ts';

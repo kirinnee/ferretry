@@ -63,6 +63,16 @@ export class TranscriptFiles {
     return next;
   }
 
+  /** Resolves once every append asked for this file so far has been written (or has failed): never rejects. */
+  async settled(name: string): Promise<void> {
+    await (this.#chains.get(name) ?? Promise.resolve()).catch(() => undefined);
+  }
+
+  /** The same, by the file's path: whichever file of this plugin it is. */
+  async settledFile(file: string): Promise<void> {
+    for (const name of [...this.#chains.keys()]) if (this.fileOf(name) === file) await this.settled(name);
+  }
+
   /** The newest `limit` records of a file, oldest first. */
   async records(name: string, limit: number): Promise<readonly AcpRecord[]> {
     await (this.#chains.get(name) ?? Promise.resolve());

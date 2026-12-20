@@ -57,6 +57,7 @@ function fakeAcp(options: { session?: string | undefined; runs?: boolean } = {})
       return options.runs === false ? [] : RECORDS.slice(-limit);
     },
     draft: () => (options.runs === false ? undefined : { id: 'f1:1', text: 'wri' }),
+    settled: async () => undefined,
     recordFile: async ferret =>
       options.runs === false ? undefined : `/state/acp/transcripts/${ferret}.0123456789abcdef.jsonl`,
   };
@@ -448,7 +449,7 @@ describe('Kiro on the harness kit', () => {
 
   test('a ferret on the ACP runner names the runner’s record file and its format, a pane ferret names its own session file, never both', async () => {
     const acp = await fixture({ route: 'acp' });
-    expect(await (acp.harness as typeof acp.harness & TailFileHarness).tailFile?.(acp.spec.ferret)).toEqual({
+    expect(await (acp.harness as typeof acp.harness & TailFileHarness).tailFile?.(acp.spec.ferret)).toMatchObject({
       file: `/state/acp/transcripts/${acp.spec.ferret}.0123456789abcdef.jsonl`,
       format: 'acp-v1',
     });
