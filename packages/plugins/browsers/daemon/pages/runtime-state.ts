@@ -58,9 +58,12 @@ export interface Running {
   readonly names: Map<string, string>;
   /** Page id → who opened it by name. */
   readonly openers: Map<string, SurfaceOpener>;
-  /** Page id → who acted on it last (a ferret's act, a person's input): a popup it opens is that actor's. */
-  readonly acting: Map<string, PageCause>;
-  /** Popup id → who caused it, fixed when it was first listed so it outlives its opener. */
+  /** Page id → how many ferret acts are running on it now (a person's input must not claim a popup one of them opened). */
+  readonly agentActs: Map<string, number>;
+  /**
+   * Popup id → who caused it. Decided ONCE, when the popup is first observed, and never changed: not by a later read, a
+   * hand-back, input, a snapshot or its opener closing.
+   */
   readonly causes: Map<string, PageCause>;
   /** Session id → the page that session's own view shows (a call that names no screen): where its toolbar goes. */
   readonly viewed: Map<string, string>;

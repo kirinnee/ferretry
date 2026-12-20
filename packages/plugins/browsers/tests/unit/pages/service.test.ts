@@ -762,6 +762,80 @@ describe('the machine agent browser — one Chrome, pages by session', () => {
     should((await tabs.automation.location()).pages.map(page => page.id)).containEql(app.id);
   });
 
+  it('round-five review: a read after the owner gives control back keeps the owner popup', async () => {
+    const { tabs, service } = harness();
+    const app = await service.openPage('s1', 'app', { openedBy: { by: 'agent', sessionId: 's1' } });
+    const screen = await attach(service, 's1');
+    let held = true;
+    const originalInput = tabs.automation.dispatchInput;
+    const dispatchInput: typeof originalInput = async (id, input) => {
+      await originalInput(id, input);
+      tabs.pages.push({ id: 'owner-popup', url: 'https://pop.test/owner', title: '', openerId: id });
+    };
+    Object.assign(tabs.automation, { dispatchInput });
+    await service.dispatchHumanInput('s1', { kind: 'key', type: 'keyDown', key: 'Enter' } as never, screen.viewer);
+
+    held = false;
+    await service.actOnPage('s1', app.id, { action: 'read', mode: 'a11y' }, async () => {
+      should(held).equal(false);
+    });
+    should(service.ownsId('s1', 'owner-popup')).equal(true);
+    await service.endSession('s1', undefined, { held: async pageId => held && pageId === app.id });
+
+    should((await tabs.automation.location()).pages.map(page => page.id)).containEql('owner-popup');
+  });
+
+  it('round-five review: owner input after the ferret popup opens does not let it outlive its opener', async () => {
+    const { tabs, service } = harness();
+    const app = await service.openPage('s1', 'app', { openedBy: { by: 'agent', sessionId: 's1' } });
+    const screen = await attach(service, 's1');
+    const created = Promise.withResolvers<void>();
+    const reply = Promise.withResolvers<void>();
+    const originalClick = tabs.automation.click;
+    const click: typeof originalClick = async (...args) => {
+      tabs.pages.push({ id: 'agent-popup', url: 'https://pop.test/ferret', title: '', openerId: app.id });
+      const result = await originalClick(...args);
+      created.resolve();
+      await reply.promise;
+      return result;
+    };
+    Object.assign(tabs.automation, { click });
+    const clicking = service.actOnPage('s1', app.id, { action: 'click', selector: 'a' });
+    await created.promise;
+    await service.dispatchHumanInput('s1', { kind: 'mouse', type: 'mouseMoved', x: 4, y: 4 } as never, screen.viewer);
+    reply.resolve();
+    await clicking;
+    await service.act('s1', { action: 'close-page', pageId: app.id }, { viewer: screen.viewer });
+    should(service.ownsId('s1', 'agent-popup')).equal(true);
+    await service.endSession('s1', undefined, { held: async () => false });
+
+    should((await tabs.automation.location()).pages.map(page => page.id)).not.containEql('agent-popup');
+  });
+
+  it('round-five review: nested ferret popup keeps its cause when both popups were first listed together', async () => {
+    const { tabs, service } = harness();
+    const app = await service.openPage('s1', 'app', { openedBy: { by: 'agent', sessionId: 's1' } });
+    const screen = await attach(service, 's1');
+    const originalClick = tabs.automation.click;
+    const click: typeof originalClick = async (...args) => {
+      tabs.pages.push(
+        { id: 'child', url: 'https://pop.test/child', title: '', openerId: app.id },
+        { id: 'grandchild', url: 'https://pop.test/grandchild', title: '', openerId: 'child' },
+      );
+      return await originalClick(...args);
+    };
+    Object.assign(tabs.automation, { click });
+    await service.actOnPage('s1', app.id, { action: 'click', selector: 'a' });
+    should(service.ownsId('s1', 'grandchild')).equal(true);
+    await service.act('s1', { action: 'activate-page', pageId: 'child' }, { viewer: screen.viewer });
+    await service.dispatchHumanInput('s1', { kind: 'mouse', type: 'mouseMoved', x: 4, y: 4 } as never, screen.viewer);
+    await service.act('s1', { action: 'close-page', pageId: 'child' }, { viewer: screen.viewer });
+    should(service.ownsId('s1', 'grandchild')).equal(true);
+    await service.endSession('s1', undefined, { held: async () => false });
+
+    should((await tabs.automation.location()).pages.map(page => page.id)).not.containEql('grandchild');
+  });
+
   it('should keep Chrome running for another session when one session stops', async () => {
     const { tabs, service } = harness();
     await service.openPage('s1', 'app');
