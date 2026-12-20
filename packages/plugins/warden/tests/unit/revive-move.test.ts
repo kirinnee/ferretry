@@ -190,12 +190,10 @@ describe('the revive asking for another login, through the real mover', () => {
     // Arrange
     const noHarness = reviveMoveLogin({
       harnessOf: async () => undefined,
-      facts: async () => fleet,
       mover: () => mover().service,
     });
     const noMover = reviveMoveLogin({
       harnessOf: async () => 'claude',
-      facts: async () => fleet,
       mover: () => undefined,
     });
 
@@ -208,7 +206,6 @@ describe('the revive asking for another login, through the real mover', () => {
     // Arrange
     const throwing = reviveMoveLogin({
       harnessOf: async () => 'claude',
-      facts: async () => fleet,
       mover: () => ({ failover: async () => Promise.reject('the mover is down') }),
     });
 
