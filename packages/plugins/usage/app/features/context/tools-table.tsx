@@ -7,7 +7,7 @@ export function ToolsTable({ analysis }: { readonly analysis: ContextAnalysis })
   if (tools.length === 0) return <p className="ctx-cap">No tool was called in the transcripts read.</p>;
   const top = Math.max(...tools.map(tool => tool.returned.tokens), 1);
   return (
-    <table className="ctx-t" data-context-tools="">
+    <table className="ctx-t ctx-narrow" data-context-tools="">
       <thead>
         <tr>
           <th>Tool</th>

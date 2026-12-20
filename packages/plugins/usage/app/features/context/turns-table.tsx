@@ -137,14 +137,17 @@ export function TurnsTable({ analysis }: { readonly analysis: ContextAnalysis })
                 <td className="ctx-ctx">
                   <ContextBar turn={turn} scale={scale} />
                 </td>
-                <td className="ctx-wide ctx-clip" title={turn.items.map(item => item.label).join('\n')}>
+                <td className="ctx-wide ctx-clip ctx-added" title={turn.items.map(item => item.label).join('\n')}>
                   {first === undefined ? (
                     <span className="ctx-mut">nothing sized</span>
                   ) : (
                     `${first.label} ${estimate(first.tokens.tokens)}`
                   )}
                 </td>
-                <td className={`ctx-wide ctx-clip${turn.miss === null ? '' : ' ctx-warn'}`} title={turn.miss?.detail}>
+                <td
+                  className={`ctx-wide ctx-clip ctx-miss${turn.miss === null ? '' : ' ctx-warn'}`}
+                  title={turn.miss?.detail}
+                >
                   {turn.miss === null ? '' : MISS_WORDS[turn.miss.reason]}
                 </td>
               </TurnRows>

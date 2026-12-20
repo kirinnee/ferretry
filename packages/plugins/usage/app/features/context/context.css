@@ -3,10 +3,17 @@
    of 720 px, never from the window). */
 .ctx {
   container-type: inline-size;
-  padding: 0 var(--gap-md) var(--flow-5);
+  padding: var(--gap-md) var(--gap-md) var(--flow-5);
   font-size: var(--text-sm);
-  font-variant-numeric: tabular-nums;
   min-width: 0;
+}
+/* Figures line up in columns; prose does not take the figure variants (they widen a hyphen). */
+.ctx-t,
+.ctx-kpi-v,
+.ctx-kpi-s,
+.ctx-detail li,
+.ctx-chart text {
+  font-variant-numeric: tabular-nums;
 }
 .ctx .r {
   text-align: right;
@@ -348,7 +355,20 @@
   background: var(--accent);
 }
 .ctx-t td.ctx-model {
-  width: 120px;
+  width: 150px;
+  max-width: 150px;
+}
+.ctx-t td.ctx-added {
+  width: 24%;
+}
+.ctx-t td.ctx-miss {
+  width: 150px;
+  max-width: 150px;
+}
+@container (min-width: 720px) {
+  .ctx-narrow {
+    max-width: 620px;
+  }
 }
 .ctx-ctx {
   width: 40%;
@@ -428,7 +448,7 @@
 .ctx-chart text {
   font-family: var(--font-body);
   font-size: 10px;
-  fill: var(--chrome-fg);
+  fill: var(--muted);
   font-variant-numeric: tabular-nums;
 }
 .ctx-chart .gl {

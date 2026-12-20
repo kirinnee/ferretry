@@ -19,6 +19,7 @@ const answer = (kind: string, scope: string) => {
     return contextAnalysis('self', {
       kpis: {
         ...contextAnalysis().kpis,
+        ferrets: 1,
         calls: 0,
         turns: 0,
         tokensIn: 0,

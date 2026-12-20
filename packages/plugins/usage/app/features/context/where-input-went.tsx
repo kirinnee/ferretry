@@ -31,7 +31,7 @@ export function WhereInputWent({ analysis }: { readonly analysis: ContextAnalysi
           <i key={row.source} style={{ width: `${String(row.sharePercent)}%`, background: TONES[row.source] }} />
         ))}
       </div>
-      <table className="ctx-t">
+      <table className="ctx-t ctx-narrow">
         <tbody>
           {inputSources.map(row => (
             <tr key={row.source}>
