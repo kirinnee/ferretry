@@ -498,6 +498,7 @@ describe('capacity and spend, from the settings', () => {
     test('each distinct live ferret of the scope adds the minimum cost to what was spent, in the project and on the machine', () => {
       const result = input(running, {
         ...alive,
+        dispatching: true,
         work: work({
           capacity: { machine: { usdPerDay: 40 }, projects: { [PROJECT]: { usdPerDay: 5 } } },
           minCostUsd: 0.75,
@@ -508,10 +509,24 @@ describe('capacity and spend, from the settings', () => {
       expect(result.machine.spentMicrosToday).toBe(12_000_000 + 2 * 750_000);
     });
 
+    test('with dispatch off the figures are the recorded spend alone, as before dispatch existed', () => {
+      const result = input(running, {
+        ...alive,
+        work: work({
+          capacity: { machine: { usdPerDay: 40 }, projects: { [PROJECT]: { usdPerDay: 5 } } },
+          minCostUsd: 0.75,
+        }),
+        spent: { machineMicros: 12_000_000, byProjectMicros: new Map([[PROJECT, 2_000_000]]) },
+      });
+      expect(result.projects[PROJECT]?.spentMicrosToday).toBe(2_000_000);
+      expect(result.machine.spentMicrosToday).toBe(12_000_000);
+    });
+
     test('a ferret on two tasks is one ferret, and a ferret of another project is not held against this one', () => {
       const other = { ...make('F9', {}, { assignee: 'c' }), projectId: OTHER_PROJECT };
       const result = input([make('F1', {}, { assignee: 'a' }), make('F2', {}, { assignee: 'a' }), other], {
         live: new Set(['a', 'c']),
+        dispatching: true,
         laneSets: new Map([
           [PROJECT, lanes(PROJECT)],
           [OTHER_PROJECT, lanes(OTHER_PROJECT)],
@@ -526,9 +541,10 @@ describe('capacity and spend, from the settings', () => {
     });
 
     test('with no limit nothing is held, and the held sum never passes the bound a money figure keeps', () => {
-      expect(input(running, { ...alive }).machine).toEqual({ maxRunning: 12 });
+      expect(input(running, { ...alive, dispatching: true }).machine).toEqual({ maxRunning: 12 });
       const huge = input(running, {
         ...alive,
+        dispatching: true,
         work: work({ capacity: { machine: { usdPerDay: 40 } }, minCostUsd: MAX_USD_FIGURE }),
       });
       expect(huge.machine.spentMicrosToday).toBe(MAX_USD_FIGURE * 1_000_000);

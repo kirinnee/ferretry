@@ -50,8 +50,9 @@ export const returnLead = (
   },
   category: LaneCategory | undefined,
   roster: FerretRoster,
+  dispatching: boolean,
 ): string | null => {
-  if (ownedByScheduler(task)) return null;
+  if (ownedByScheduler(task, dispatching)) return null;
   if (task.dropped !== null || category === undefined || !WORKING_CATEGORIES.includes(category)) return null;
   if (isSubTask(task) && (!isHandedHelper(task) || isPrFreeHelper(task))) return null;
   const ferret = effectiveAssignee(task);
@@ -67,8 +68,9 @@ export const returnTarget = (
   category: LaneCategory | undefined,
   roster: FerretRoster,
   nowMs: number,
+  dispatching: boolean,
 ): string | null =>
-  endedForGrace(task, roster, effectiveAssignee(task), nowMs) ? returnLead(task, category, roster) : null;
+  endedForGrace(task, roster, effectiveAssignee(task), nowMs) ? returnLead(task, category, roster, dispatching) : null;
 
 /** The task handed back: assigned to `lead`, with the ferret that finished recorded in the event. */
 export const returnTask = (task: Task, lead: string, finished: string, context: Pick<TaskContext, 'now'>): Task => ({

@@ -552,6 +552,27 @@ describe('money is whole micros: exactly at the limit is not over it', () => {
   });
 });
 
+describe('with dispatch off the spend figures are the recorded spend alone (base parity)', () => {
+  // one live holder, $0.50 recorded, $0.50 minimum, $1.00 limit: the base assigns F2; the live-ferret cost is only for a plan a dispatcher acts on
+  const holder = () => named('F1', { stage: 'work' }, { assignee: 'a' });
+  const scopes = [
+    ['project', { capacity: { projects: { [PROJECT]: { usdPerDay: 1 } } }, minCostUsd: 0.5 }],
+    ['machine', { capacity: { machine: { usdPerDay: 1 } }, minCostUsd: 0.5 }],
+  ] as const;
+
+  test.each(scopes)('the %s limit assigns the next task, and the tick writes no stall', async (_scope, config) => {
+    const r = rig([holder(), named('F2')], config, {
+      spent: async () => ({ machineMicros: 500_000, byProjectMicros: new Map([[PROJECT, 500_000]]) }),
+    });
+    r.set.live.add('a');
+    const report = await r.planner.tick();
+    expect(report.plan?.assign.map(each => each.card)).toEqual(['F2']);
+    expect(report.plan?.stalled).toEqual([]);
+    expect(r.tasks.get('F2')?.work?.stage).toBe('work');
+    expect(r.tasks.get('F2')?.history.some(event => event.type === 'note')).toBe(false);
+  });
+});
+
 describe('a failed task whose ferret is still live keeps its slot', () => {
   const capOne = { capacity: { defaultProject: { maxRunning: 1 }, machine: { maxRunning: 1 } } };
 

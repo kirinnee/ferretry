@@ -192,9 +192,9 @@ const unblockNudge = (
  * Whether a task is a helper whose ferret has ended: a sub-card handed to another ferret (never the lead's own
  * bookkeeping), with no PR to ship, whose session is gone and untouched for the grace.
  */
-const helperEnded = (view: TaskView, roster: FerretRoster, nowMs: number): boolean => {
+const helperEnded = (view: TaskView, roster: FerretRoster, nowMs: number, dispatching: boolean): boolean => {
   return (
-    !ownedByScheduler(view) &&
+    !ownedByScheduler(view, dispatching) &&
     isHandedHelper(view) &&
     isPrFreeHelper(view) &&
     endedForGrace(view, roster, effectiveAssignee(view), nowMs)
@@ -212,7 +212,14 @@ export const nudgeRecipient = (view: TaskView, roster: FerretRoster): string | n
 };
 
 /** One tick's decisions. Pure. */
-export const planSweep = (memory: SweepMemory, board: SweepBoard, roster: FerretRoster, now: string): SweepPlan => {
+/** `dispatching` is the effective `work.dispatch` switch: while it is off the sweep handles every ended helper, as it did before dispatch existed. */
+export const planSweep = (
+  memory: SweepMemory,
+  board: SweepBoard,
+  roster: FerretRoster,
+  now: string,
+  dispatching = false,
+): SweepPlan => {
   const nowMs = Date.parse(now);
   const byId = new Map(board.views.map(view => [view.id, view]));
   const seen: Record<string, TaskMark> = {};
@@ -222,11 +229,11 @@ export const planSweep = (memory: SweepMemory, board: SweepBoard, roster: Ferret
   const returns: TaskReturn[] = [];
   for (const view of board.views) {
     if (!isOpen(view, board)) continue;
-    if (helperEnded(view, roster, nowMs)) {
+    if (helperEnded(view, roster, nowMs, dispatching)) {
       closes.push(view.id);
       continue;
     }
-    const lead = returnTarget(view, taskCategory(view, board.laneSets), roster, nowMs);
+    const lead = returnTarget(view, taskCategory(view, board.laneSets), roster, nowMs, dispatching);
     if (lead !== null) {
       returns.push({ id: view.id, lead, from: effectiveAssignee(view) });
       continue;
@@ -272,6 +279,8 @@ interface BoardNudgeSender {
 export interface BoardSweepPorts {
   readonly board: {
     sweepBoard(signal?: AbortSignal): Promise<SweepBoard>;
+    /** Whether dispatch is on (`work.dispatch`): only then does the scheduler own the holder of a Work task at work. Optional: a test board is off. */
+    schedulerOwns?(): boolean;
     /** Closes a helper whose ferret ended; `true` when it closed. */
     closeEndedHelper(id: TaskId, cause?: string): Promise<boolean>;
     /** Delivers the effects the board's writes left in its outbox (retries included); optional so a test board need not. */
@@ -338,7 +347,7 @@ export class BoardSweep {
     const now = this.ports.clock.now();
     // The outbox first: what the last tick (or a crash) left undelivered goes out before this tick plans anything.
     await this.ports.board.drainEffects?.();
-    const plan = planSweep(memory, board, roster, now);
+    const plan = planSweep(memory, board, roster, now, this.ports.board.schedulerOwns?.() === true);
     const nudged: TaskId[] = [];
     const unblocked: TaskId[] = [];
     const seen = { ...plan.memory.seen };

@@ -29,13 +29,16 @@ const hasMergedPr = (task: Pick<Task, 'links'>): boolean => task.links.prs.some(
 export const isPrFreeHelper = (task: Pick<Task, 'links'>): boolean => !hasOpenPr(task) && !hasMergedPr(task);
 
 /**
- * A Work task at a stage the SCHEDULER owns (`work`, and `stalled` on its way back or handed to its lead): it starts, pauses,
- * resumes and replaces the holder, so a helper that is gone or paused never reads as "finished" and the sweep never closes it or
- * hands it back. At every other stage (`spec`, `discovery`, `built`, ...) the scheduler starts nothing, so the sweep's return-to-lead
- * and close rules apply as for any task. Only the task's own stage moves it.
+ * A Work task at a stage the SCHEDULER owns (`work`, and `stalled` on its way back or handed to its lead) WHILE DISPATCH IS ON: the
+ * dispatcher replaces the holder or hands the task back, so a helper that is gone never reads as "finished" and the sweep never closes
+ * it or hands it back. **While dispatch is off nothing is the scheduler's**: nobody handles an ended helper but the sweep, exactly as
+ * before dispatch existed. At every other stage (`spec`, `discovery`, `built`, ...) the scheduler starts nothing, so the sweep's
+ * return-to-lead and close rules apply as for any task. `dispatching` is the effective `work.dispatch` switch, always passed.
  */
-export const ownedByScheduler = (task: { readonly work?: { readonly stage: string } | undefined }): boolean =>
-  task.work?.stage === 'work' || task.work?.stage === 'stalled';
+export const ownedByScheduler = (
+  task: { readonly work?: { readonly stage: string } | undefined },
+  dispatching: boolean,
+): boolean => dispatching && (task.work?.stage === 'work' || task.work?.stage === 'stalled');
 
 /** A sub-card handed to another ferret: a helper's task, never the lead's own bookkeeping. */
 export const isHandedHelper = (task: Pick<Task, 'parent' | 'assignee' | 'owner'>): boolean =>
@@ -61,5 +64,7 @@ export const shippedCloseReason = (task: Task, laneSet: LaneSet): string | null 
  * A sub-card whose ferret finished or ended with no PR to ship (a review or research helper). `null` for anything
  * else, and for a task with a PR open or merged, which the PR's own facts close.
  */
-export const helperCloseReason = (task: Task, laneSet: LaneSet): string | null =>
-  !ownedByScheduler(task) && closable(task, laneSet) && isPrFreeHelper(task) ? SUB_TASK_HELPER_REASON : null;
+export const helperCloseReason = (task: Task, laneSet: LaneSet, dispatching: boolean): string | null =>
+  !ownedByScheduler(task, dispatching) && closable(task, laneSet) && isPrFreeHelper(task)
+    ? SUB_TASK_HELPER_REASON
+    : null;

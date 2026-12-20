@@ -1856,7 +1856,7 @@ limit survives a project read error). A task a live ferret works is never kept: 
 ferret and put a session's whole cost on the day it was created, so `spentUsdToday` leaves out every running lead and helper, spend after
 midnight in an older session, and sessions it could not price. A job that starts ferrets cannot enforce a limit on that figure alone, so the
 mapping adds to each scope's spent figure `minCostUsd` for every DISTINCT live ferret of that scope (a ferret on two tasks is one) until it
-stops and Usage prices it. That is the safe direction (a limit stops starting sooner, never later), it is read only where a limit applies,
+stops and Usage prices it. **Only in a plan a dispatcher acts on (`work.dispatch: on`)**: with dispatch off the figure is the recorded spend alone, as before. That is the safe direction (a limit stops starting sooner, never later), it is read only where a limit applies,
 and the sum stays within the one money bound. Still declared: sessions Usage could not price, and a zone set in Usage's own budget, which is a
 second owner of "the owner's day" that is not yet reconciled (the day is read in the host's zone).
 
@@ -1919,9 +1919,10 @@ one place the scheduler starts ferrets, so every start is bounded:
     writes ONE note (`<old> ended without anyone choosing it; <new> took the task`). The fourth crash goes to the lead ("failed 4 times").
     The old ferret, if the Warden revives it, is no longer the assignee, so every board write of it is refused by authority; until it notices,
     **two ferrets work the task** (the revived one still runs and spends): accepted, because the owner ruled replace over refuse.
-- **The board sweep leaves a Work task alone only at the stages the scheduler owns** (`work` and `stalled`). There the scheduler owns the holder, so a
-  gone helper never reads as "helper finished": `helperEnded`, `returnLead` and `helperCloseReason` answer none, and `closeEndedHelper`
-  refuses it. At `spec`, `discovery`, `built` and every other stage the scheduler starts nothing, so the sweep's return-to-lead and close rules
+- **The board sweep leaves a Work task alone only at the stages the scheduler owns** (`work` and `stalled`) **and only while dispatch is on**. There the
+  scheduler owns the holder, so a gone helper never reads as "helper finished": `helperEnded`, `returnLead` and `helperCloseReason` answer none, and
+  `closeEndedHelper` refuses it. **While dispatch is off (the default) nothing is the scheduler's**: the sweep, `closeEndedHelper`, the return to the lead
+  and the close on `fy signal done` behave exactly as they did before dispatch existed. The switch is read afresh at every decision (`schedulerOwns`). At `spec`, `discovery`, `built` and every other stage the scheduler starts nothing, so the sweep's return-to-lead and close rules
   apply as for any task. A task without a `work` block keeps today's sweep.
 - **A helper is always started with its topic's lead as `parent`** (the lead is the ferret of the topic its TOP task carries). Part M's lineage
   rule reads `parent` alone, so a helper with no parent would read as a lead: a task with no lead is refused and nothing starts on it. It is
@@ -1951,9 +1952,9 @@ one place the scheduler starts ferrets, so every start is bounded:
 
 ### Must fix before dispatch defaults on (E6h)
 
-The review of round 8 (GPT, at 110d15900f) found four more edge cases in LIVE dispatch. None blocks while dispatch is OFF (nothing starts, stops or orders), so they are
+The reviews of rounds 8 and 9 (GPT, at 110d15900f and 1b69c0cadb) found five more edge cases in LIVE dispatch. None blocks while dispatch is OFF (nothing starts, stops or orders, and every other behaviour is the base's), so they are
 listed here, not fixed in E6; they are the inputs of **E6h** (the hardening that turns the default on, built with the wave starter W1, by the same author). Each has a
-named probe in the review (`reviews/3752-r8-gpt.md`):
+named probe in the review (`reviews/3752-r8-gpt.md`, `reviews/3752-r9-gpt.md`):
 
 1. **Closed-round reviewers still count against the reservation (r8 2).** Live reviewers of a CLOSED round are subtracted from the run's weight as if they filled the
    next round's places, so another task starts and the next round's roles then make more workers than the cap. Count earlier live roles toward occupancy and
@@ -1966,6 +1967,11 @@ named probe in the review (`reviews/3752-r8-gpt.md`):
 4. **A transient stop failure drops the stop for ever (r8 5).** A deadline-failed task's stop that throws once is not retried on later ticks (and a daemon exit between
    the failed write and the dispatch loses it). Persist the stop intent with the failure, or reconcile failed work that still needs stopping on later ticks, re-checking
    the holder and its lineage so a retry never stops a lead.
+
+5. **Switching the mode during a tick (r9 1).** The planner reads the config for the plan and again for the report, and the dispatcher reads the switch again before each start, so
+   turning dispatch on or off while a tick runs can apply a plan made under the other mode (a plan made off, with no reservations, applied on; or a second start sent after
+   the switch went off). Capture the config used for the applied plan together with its reported mode, replan if the effective mode changed before application, and recheck the
+   mode before each start, stop, resume or order after an async read.
 
 Declared gaps: a task handed back after the crash cap ("failed 4 times") that the lead moves back to `work` WITHOUT assigning a helper is parked again at once (the lead is told once per start count: assign a helper instead); an unheld make or watch task with no taker that can start it (the lead's round plan, E11) is refused in words on every tick
 until E11 lands; a failed task whose ferret could not be stopped is not retried (it still holds its slot, and the next sweep does not list it);

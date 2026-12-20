@@ -214,6 +214,13 @@ const blocksOf = (
 const liveMicros = (rows: readonly Holding[], work: WorkConfig): number =>
   Math.min(new Set(rows.map(row => row.ferret)).size * toMicros(work.minCostUsd), MAX_MICROS);
 
+/**
+ * What the live ferrets of a scope add to the spend figure: held at `minCostUsd` each, but ONLY in a plan a dispatcher acts on. A plan with
+ * dispatch off is the plain reading of before dispatch existed: the recorded spend alone.
+ */
+const liveCost = (facts: PlanFacts, rows: readonly Holding[]): number =>
+  facts.dispatching === true ? liveMicros(rows, facts.work) : 0;
+
 const hasLimit = (work: WorkConfig, project: string): boolean =>
   projectUsdPerDay(work, project) !== undefined || work.capacity.machine.usdPerDay !== undefined;
 
@@ -315,9 +322,9 @@ export const toScheduleInput = (tasks: readonly Task[], facts: PlanFacts): Resul
                   usdPerDayMicros: toMicros(limit),
                   spentMicrosToday:
                     (facts.spent.byProjectMicros.get(project) ?? 0) +
-                    liveMicros(
+                    liveCost(
+                      facts,
                       facts.holdings.filter(row => row.project === project),
-                      work,
                     ),
                 }),
           },
@@ -330,7 +337,7 @@ export const toScheduleInput = (tasks: readonly Task[], facts: PlanFacts): Resul
         ? {}
         : {
             usdPerDayMicros: toMicros(work.capacity.machine.usdPerDay),
-            spentMicrosToday: (facts.spent.machineMicros ?? 0) + liveMicros(facts.holdings, work),
+            spentMicrosToday: (facts.spent.machineMicros ?? 0) + liveCost(facts, facts.holdings),
           }),
     },
     running,

@@ -191,6 +191,8 @@ export interface BoardServiceDependencies {
   readonly moved?: (input: Omit<TaskMoveInput, 'by'>) => void;
   /** Which boards are archived, so read-only (`archived.ts`). */
   readonly archived?: ArchivedBoards;
+  /** Whether dispatch is on (`work.dispatch`): only then does the scheduler own the holder of a Work task at work. Absent: off. */
+  readonly schedulerOwns?: () => boolean;
   readonly stack?: StackReconciler;
 }
 
@@ -423,6 +425,11 @@ export class BoardService {
     return await this.laneSetsOf(projects);
   }
 
+  /** Whether the scheduler owns the holder of a Work task at work: the effective `work.dispatch` switch, read afresh. */
+  schedulerOwns(): boolean {
+    return this.ports.schedulerOwns?.() === true;
+  }
+
   async sweepBoard(signal?: AbortSignal, scope: SweepScope = 'open') {
     return await this.reads.sweepBoard(signal, scope);
   }
@@ -447,7 +454,7 @@ export class BoardService {
       async current => {
         if (current === undefined) return { task: null, result: null };
         const context = await this.context(current, caller);
-        const reason = helperCloseReason(current, context.laneSet);
+        const reason = helperCloseReason(current, context.laneSet, this.schedulerOwns());
         const task = reason === null ? null : closeAsDaemon(current, reason, context);
         return { task: task === null ? null : requireValidTask(task), result: task };
       },
@@ -536,7 +543,7 @@ export class BoardService {
             await refuseArchived(this.ports.archived, current.projectId);
             const context = await this.context(current, caller);
             const category = categoryOf(context.laneSet, current.laneId);
-            const lead = returnLead(current, category.ok ? category.value : undefined, fresh);
+            const lead = returnLead(current, category.ok ? category.value : undefined, fresh, this.schedulerOwns());
             if (lead !== plan.lead) return { task: null, result: null };
             const task = requireValidTask(returnTask(current, plan.lead, plan.from, context));
             return { task, result: task };
@@ -793,7 +800,7 @@ export class BoardService {
       const context = await this.context(current, caller);
       const noted = applyAction(current, { action: 'note', text: doneNote(message) }, context).task as Task;
       // A helper (a sub-card with no PR to ship) closes with its ferret's done; the owner never tests it.
-      const closing = helperCloseReason(noted, context.laneSet);
+      const closing = helperCloseReason(noted, context.laneSet, this.schedulerOwns());
       if (closing !== null) {
         const closed = closeAsDaemon(noted, closing, context);
         const lane =
