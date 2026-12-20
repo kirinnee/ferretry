@@ -28,6 +28,10 @@ const SendEntrySchema = z.object({
         processId: z.string().optional(),
         processIdentity: z.string().optional(),
         handedAt: InstantSchema.optional(),
+        idleFences: z
+          .array(z.object({ processIdentity: z.string(), at: InstantSchema }))
+          .readonly()
+          .optional(),
         orderedTyped: z.boolean().optional(),
         execution: z.object({ started: z.literal(true) }).optional(),
       }),
@@ -43,6 +47,8 @@ const BufferedProofSchema = z.object({
   words: z.string().optional(),
   processId: z.string().optional(),
   position: z.number().optional(),
+  processIdentity: z.string().optional(),
+  at: InstantSchema.optional(),
 });
 
 /** A group is one line: a torn append can lose the whole decision, never just one member's proof. */

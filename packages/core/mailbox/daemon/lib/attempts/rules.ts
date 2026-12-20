@@ -1,5 +1,6 @@
 import type { AttemptPhase, AttemptRecord, ChannelKind } from '@ferretry/core-ferrets/contract';
 import { type Instant, type Result, err, ok } from '@ferretry/std';
+import type { ProcessFence } from './process-proof.ts';
 
 /**
  * The attempt ledger's rules (S-1, S-2, S-3, S-4, S-5), pure: no clock, no I/O. A Send is a list of Attempts, one per
@@ -19,6 +20,7 @@ export interface StoredAttempt extends AttemptRecord {
   readonly processId?: string;
   readonly processIdentity?: string;
   readonly handedAt?: Instant;
+  readonly idleFences?: readonly ProcessFence[];
   readonly orderedTyped?: boolean;
 }
 

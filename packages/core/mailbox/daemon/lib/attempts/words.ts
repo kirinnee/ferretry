@@ -1,6 +1,5 @@
 import { createHash } from 'node:crypto';
 import type { SendEntry } from './rules.ts';
-import { lastAttempt } from './rules.ts';
 
 /** Only a fingerprint survives an unresolved typed send's display window. */
 export const wordKey = (text: string): string => createHash('sha256').update(text.trim()).digest('hex');
@@ -10,7 +9,7 @@ export const cohortsOf = (entries: readonly SendEntry[]): readonly (readonly Sen
   const groups = new Map<string, SendEntry[]>();
   for (const entry of entries) {
     if (entry.words === undefined) continue;
-    const group = `${lastAttempt(entry)?.processId ?? 'unscoped'}:${entry.words}`;
+    const group = entry.words;
     const members = groups.get(group) ?? [];
     members.push(entry);
     groups.set(group, members);
