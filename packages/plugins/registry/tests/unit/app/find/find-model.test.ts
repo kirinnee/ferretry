@@ -95,13 +95,13 @@ describe('lists', () => {
         ],
         NOW,
       ),
-    ).toEqual(['Alpha: From the copies on this phone, checked 3 hours ago.', 'Beta: From the copies on this phone.']);
+    ).toEqual(['Alpha: From the copies on this device, checked 3 hours ago.', 'Beta: From the copies on this device.']);
   });
 
   it('marks a row whose item is not saved on this phone, and only that row', () => {
-    expect(findRow(item(1), 'list-only').badges).toContain('Not saved on this phone');
-    expect(findRow(item(1), 'saved').badges).not.toContain('Not saved on this phone');
-    expect(findRow(item(1)).badges).not.toContain('Not saved on this phone');
+    expect(findRow(item(1), 'list-only').badges).toContain('Not saved on this device');
+    expect(findRow(item(1), 'saved').badges).not.toContain('Not saved on this device');
+    expect(findRow(item(1)).badges).not.toContain('Not saved on this device');
   });
 
   it('chips every list, and keeps a chosen list that has gone so it can be left', () => {

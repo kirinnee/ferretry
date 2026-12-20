@@ -237,10 +237,10 @@ describe('a publisher that cannot be reached: the copies saved on this phone', (
     await open(() => page([]), members);
     expect(names().sort()).toEqual(fixture.entries.map(entry => entry.name).sort());
     const rowOf = (name: string) => all('[data-find-row]').find(row => row.textContent?.includes(name))!;
-    expect(rowOf(mcp.name).textContent).toContain('Not saved on this phone');
-    expect(rowOf(skill.name).textContent).not.toContain('Not saved on this phone');
+    expect(rowOf(mcp.name).textContent).toContain('Not saved on this device');
+    expect(rowOf(skill.name).textContent).not.toContain('Not saved on this device');
     expect(q('[data-find-lines]')?.textContent).toContain(
-      `${fixture.view.name}: From the copies on this phone, checked 3 hours ago.`,
+      `${fixture.view.name}: From the copies on this device, checked 3 hours ago.`,
     );
     expect(q(`[data-find-chip="${fixture.view.registryId}"]`)).not.toBeNull();
     await click(rowOf(skill.name).querySelector('[data-find-download]'));
@@ -281,12 +281,14 @@ describe('a publisher that cannot be reached: the copies saved on this phone', (
     expect(names().sort()).toEqual(fixture.entries.map(entry => entry.name).sort());
     expect(q('[data-find-indexing]')).not.toBeNull();
     expect(q('[data-find-lines]')).toBeNull();
+    // the friend may still answer a second later, so nothing is marked "not saved" while the live read is out
+    expect(document.body.textContent).not.toContain('Not saved on this device');
     const before = all('[data-find-row]').map(row => row.dataset.findRow);
     live.resolve(okAttempt(fixture.browse));
     await settle();
     await wait(5);
     expect(all('[data-find-row]').map(row => row.dataset.findRow)).toEqual(before);
-    expect(document.body.textContent).not.toContain('Not saved on this phone');
+    expect(document.body.textContent).not.toContain('Not saved on this device');
     expect(q('[data-find-indexing]')).toBeNull();
   });
 
@@ -325,7 +327,7 @@ describe('a publisher that cannot be reached: the copies saved on this phone', (
     });
     await open(() => new DaemonCallError(0, 'carrier', 'closed', undefined, true), members);
     expect(names().sort()).toEqual(fixture.entries.map(entry => entry.name).sort());
-    expect(q('[data-find-lines]')?.textContent).toContain('From the copies on this phone');
+    expect(q('[data-find-lines]')?.textContent).toContain('From the copies on this device');
   });
 
   it('shows no saved rows for a registry that was left, a locked one, or a copy that is no longer allowed', async () => {

@@ -100,18 +100,19 @@ no longer has is 404, and so is one of yours for a caller who may not read them.
   is named in the quiet line and never holds the page. Nothing is stored by Find itself, and nothing read over
   a membership is sent to the machine: a `list` chosen that only this browser has joined is not put in a request.
 - **Offline copies in Find (RG-9).** When a publisher does not answer (it is unreachable, or silent past the 8 s), Find
-  shows the registry from the copies SAVED on this phone (`app/lib/saved-copies.ts`: at most 100 MB, each item re-checked on every read): the same rows,
-  the same search, one quiet line "‹registry›: From the copies on this phone, checked 3 hours ago." (the copy's own
-  `checkedAt`, shown on every phone-only list because the phone cannot know the friend left or revoked access), and a
-  row whose item was never opened carries "Not saved on this phone" (its Download then says the publisher is needed).
-  The phone's rows are read first from this device alone, after first paint, and the live read then REPLACES them whole
+  shows the registry from the copies SAVED on this device (`app/lib/saved-copies.ts`: at most 100 MB, each item re-checked on every read): the same rows,
+  the same search, one quiet line "‹registry›: From the copies on this device, checked 3 hours ago." (the copy's own
+  `checkedAt`, shown on every list read only from this device, because it cannot know the friend left or revoked access), and a
+  row whose item was never opened carries "Not saved on this device" (shown only once the live read has ended, so it never flashes; its Download then says the publisher is needed).
+  This device's rows are read first from this device alone, after first paint, and the live read then REPLACES them whole
   (same `fit_` ids, so no row jumps and none is shown twice; the machine's own row wins over either). The same
   matcher and order are used: the saved rows are ordinary live rows. A copy is read through `SharedController.savedBrowse`,
   which drops any registry this member left, lost the grant for, or whose key is gone, and `SavedCopies` re-verifies the
   signature of every copy on every read. **Download** from a saved copy opens the ordinary review; the install carries the
   signed list and the item as bytes and **this machine checks signature, publisher pin, revision and digest itself**
-  (nothing about a copy is trusted); a machine that cannot be reached says "Your machine is offline. Connect it, then
-  install." (nothing queues).
+  (nothing about a copy is trusted). A machine that cannot be reached for a READ (review, preview), or by a call proved never
+  to have left, says "Your machine is offline. Connect it, then install." (nothing queues); a connection that drops DURING
+  the install says "It may already be installed: check Installed before you try again."
 - **An item of this machine's own registry opens through the owner's way in**: the machine's signed export of that one
   item, checked as any file is, in the same review sheet with every gate. A public list's item has no review until
   RG-5: its row, `fy item show` and `fy item get` say the same sentence, and `get` exits 1.

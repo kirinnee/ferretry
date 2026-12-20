@@ -6,7 +6,7 @@
  *   named in the page's quiet line and never holds up the others or the page.
  * - Search and filters run here with the SAME rules as the machine's index: exact name, then starts-with, then text; the
  *   same folding; downloaded first.
- * - Nothing is stored here. A registry whose publisher cannot be reached is shown from the copies SAVED on this phone,
+ * - Nothing is stored here. A registry whose publisher cannot be reached is shown from the copies SAVED on this device,
  *   with their age, and a row whose item body was never saved says so. Nothing read over a membership is ever sent to the
  *   machine.
  * - What a registry wrote is outside text: it is cut and cleaned to one plain line before it is shown, as the index does.
@@ -55,7 +55,7 @@ export interface LiveTarget {
 /** One item of a joined registry, shaped like a row the index would answer, with what it needs to be searched and opened. */
 export interface LiveRow {
   readonly item: RegistryFindItem;
-  /** Only a row shown from a saved copy: whether the item itself is saved on this phone or only its line in the list. */
+  /** Only a row shown from a saved copy: whether the item itself is saved on this device or only its line in the list. */
   readonly phone?: 'saved' | 'list-only';
   readonly target: LiveTarget;
   readonly nameFold: string;
@@ -273,7 +273,7 @@ async function readViews(
 }
 
 /**
- * The first look, from this phone alone: the rows of every saved copy a member may still see. It reads nothing from any
+ * The first look, from this device alone: the rows of every saved copy a member may still see. It reads nothing from any
  * publisher or machine, never throws, and carries no list lines (the live read that follows says what each list is).
  */
 export async function readSaved(members: SharedPort, { now }: Pick<LiveOptions, 'now'>): Promise<LiveRead> {

@@ -1,7 +1,7 @@
 /**
  * The registries this browser has joined, read once when Find opens (and again on a person's "try again"), without ever
  * holding the page: `reading` is true only until the FIRST read ends, and what it found is kept in memory, never stored.
- * The rows of the copies saved on this phone are shown first, after the first paint and without waiting for anything; the
+ * The rows of the copies saved on this device are shown first, after the first paint and without waiting for anything; the
  * live read then replaces them whole, so a registry that answers is never shown twice and its rows keep their ids.
  */
 
