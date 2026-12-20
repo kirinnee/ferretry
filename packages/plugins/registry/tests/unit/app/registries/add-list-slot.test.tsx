@@ -20,7 +20,7 @@ const placed = (plugin: string, id: string) => ({
 describe('the public lists in "Add a registry"', () => {
   it('draws one row per plugin that fills the slot, in the order they are placed, and names none of them itself', async () => {
     // Arrange
-    const host = { connection: daemonConnection({ daemonId: 'alpha' }), createClient: async () => fakeClient({}) };
+    const host = { connection: daemonConnection({ daemonId: 'alpha' }), createClient: fakeClient({}).factory };
 
     // Act
     const view = await mount(
@@ -37,7 +37,7 @@ describe('the public lists in "Add a registry"', () => {
 
   it('draws nothing in the slot when no plugin fills it', async () => {
     // Arrange
-    const host = { connection: daemonConnection({ daemonId: 'alpha' }), createClient: async () => fakeClient({}) };
+    const host = { connection: daemonConnection({ daemonId: 'alpha' }), createClient: fakeClient({}).factory };
 
     // Act
     const view = await mount(

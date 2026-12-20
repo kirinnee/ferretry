@@ -23,7 +23,7 @@ const CASES: Record<string, McpRegistryStatus> = {
 };
 
 const status = CASES[params.get('case') ?? 'off'] ?? CASES.off;
-const client = { call: async () => status };
+const client = { call: async <Answer,>(): Promise<Answer> => status as Answer };
 
 // The row as the page holds it: the same column the "Add a registry" block sits in.
 createRoot(document.getElementById('root') as HTMLElement).render(

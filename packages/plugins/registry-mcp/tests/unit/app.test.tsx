@@ -28,16 +28,16 @@ function client(first: McpRegistryStatus) {
   return {
     calls,
     box,
-    call: async (route: string, init?: { body?: unknown }) => {
+    call: async <Answer,>(route: string, init?: { body?: unknown }): Promise<Answer> => {
       calls.push(route);
       if (route.startsWith('PUT')) {
         if (box.failWrites) throw new Error('refused');
         const { added } = (init as { body: { added: boolean } }).body;
         box.status = added ? { added: true, state: 'reading', rows: 0 } : { added: false, state: 'off', rows: 0 };
-        return box.status;
+        return box.status as Answer;
       }
       if (box.failReads) throw new Error('offline');
-      return box.status;
+      return box.status as Answer;
     },
   };
 }
