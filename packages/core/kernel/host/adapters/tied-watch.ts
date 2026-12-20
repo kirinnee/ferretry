@@ -32,7 +32,7 @@ export function tieHelper(exists: (path: string) => boolean = runs): string {
 type ChildRead = { readonly parent: number; readonly start: string } | 'ended';
 
 /** Read at once after the start, in the same turn, so the daemon has not yet reaped the child. Throws when unreadable. */
-export function childIdentity(pid: number): ChildRead {
+function childIdentity(pid: number): ChildRead {
   if (process.platform === 'linux') {
     let stat: string;
     try {

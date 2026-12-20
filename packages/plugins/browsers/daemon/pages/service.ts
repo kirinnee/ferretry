@@ -169,8 +169,6 @@ export interface BrowserActOptions {
   readonly viewer?: ViewerRef;
   /** Which identity's browser a page this act opens goes to (`./identities.ts`); absent, the one the session already uses. */
   readonly identity?: string;
-  /** The admission taken as the request arrived ({@link BrowserSubsystem.admission}); absent, it is taken on entry. */
-  readonly admitted?: PageAdmission;
 }
 
 /** Told when a page of a session closes, whoever closed it (a tool, the toolbar, the session's end, the browser stopping). */
@@ -263,6 +261,8 @@ export interface BrowserOpenOptions {
   readonly incognito?: boolean;
   /** Which identity's browser opens it (`./identities.ts`); absent, the one the session already uses, else the default. */
   readonly identity?: string;
+  /** The admission taken as the request arrived ({@link BrowserSubsystem.admission}); absent, it is taken on entry. */
+  readonly admitted?: PageAdmission;
 }
 
 export interface BrowserSubsystem {
