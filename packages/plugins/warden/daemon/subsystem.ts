@@ -837,10 +837,6 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
         },
         ownerHold: ladderHeld,
         nudge: async (sessionId, message) => await remedies.nudge(sessionId, message),
-        live: async sessionId => {
-          const found = await ferrets.get(sessionId as FerretId).catch(() => undefined);
-          return found !== undefined && found.state !== 'stopped';
-        },
       },
       {
         memory: new StateMachineMembers(kernel.state, REQUEST_COACH_REF),

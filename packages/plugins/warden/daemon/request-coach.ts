@@ -37,7 +37,6 @@ export function ferretRequestCoachPorts(
     readonly allowed: RequestCoachPorts['allowed'];
     readonly ownerHold: RequestCoachPorts['ownerHold'];
     readonly nudge: RequestCoachPorts['nudge'];
-    readonly live: RequestCoachPorts['live'];
   },
   rest: Pick<RequestCoachPorts, 'memory' | 'record' | 'nowMs'>,
 ): RequestCoachPorts {
@@ -48,7 +47,6 @@ export function ferretRequestCoachPorts(
     lastWords: async sessionId => await ferretLastWords(host.conversation, sessionId as FerretId),
     ownerHold: host.ownerHold,
     nudge: host.nudge,
-    live: host.live,
     ...rest,
   };
 }
