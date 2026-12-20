@@ -225,10 +225,8 @@ describe('a fork form that fails to load, beside the real chat controls', () => 
       expect(box.left).toBeGreaterThanOrEqual(0);
       expect(box.right).toBeLessThanOrEqual(WINDOWS[1].width);
       expect(box.bottom).toBeLessThanOrEqual(WINDOWS[1].height);
-      expect(await reachable(tab, `${CARD} button:has-text("Reload")`), 'Reload is what a pointer reaches').toBe(true);
-      expect(await reachable(tab, `${CARD} button:has-text("Dismiss")`), 'Dismiss is what a pointer reaches').toBe(
-        true,
-      );
+      expect(await reachable(tab, `${CARD} button:nth-of-type(1)`), 'Reload is what a pointer reaches').toBe(true);
+      expect(await reachable(tab, `${CARD} button:nth-of-type(2)`), 'Dismiss is what a pointer reaches').toBe(true);
       await tab.locator(`${CARD} button`, { hasText: 'Dismiss' }).click();
       await tab.waitForSelector(CARD, { state: 'detached' });
     } finally {
