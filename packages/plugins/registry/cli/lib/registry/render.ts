@@ -1,3 +1,4 @@
+import { revealHidden } from '../../../contract/wire/index.ts';
 import type {
   RegistryChange,
   RegistryChanges,
@@ -9,6 +10,10 @@ import type {
   PublishedRegistryItem,
   WithdrawnRegistryItem,
 } from '../../../contract/wire/index.ts';
+
+/** Preserve line breaks, but show every terminal control and invisible format character as a code point. */
+export const visibleText = (text: string): string =>
+  revealHidden(text).replace(/[\t\r]/gu, character => (character === '\t' ? '⟨U+0009⟩' : '⟨U+000D⟩'));
 
 const INDENT = '  ';
 
@@ -103,7 +108,7 @@ export function renderPreview(preview: RegistryItemPreview): string {
     for (const problem of preview.problems) lines.push(`${INDENT}- ${problem.subject}: ${problem.reason}`);
   }
   lines.push('', `Digest: ${preview.digest}`);
-  return lines.join('\n');
+  return visibleText(lines.join('\n'));
 }
 
 const DIFF_MARK = { context: ' ', add: '+', remove: '-' } as const;
@@ -141,7 +146,7 @@ export function renderChanges(changes: RegistryChanges): string {
   for (const warning of changes.newWarnings) lines.push(`${INDENT}new warning: ${warning.text}`);
   for (const warning of changes.goneWarnings) lines.push(`${INDENT}no longer warned: ${warning.text}`);
   if (changes.truncated === true) lines.push(`${INDENT}(this list was cut short: it is longer than can be shown)`);
-  return lines.join('\n');
+  return visibleText(lines.join('\n'));
 }
 
 /** Every version an item has, oldest first, with the one every registry serves marked. */

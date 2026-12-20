@@ -1,3 +1,4 @@
+import { visibleText } from '../registry/render.ts';
 import type { RegistryInstall, RegistryInstallPreview } from '../../../contract/wire/index.ts';
 
 const indent = (text: string, by: string): string =>
@@ -31,7 +32,7 @@ export const renderPreview = (preview: RegistryInstallPreview): string => {
     for (const secret of preview.secrets)
       lines.push(`  ${secret.placeholder}${secret.held ? ' (you hold a secret with this name)' : ''}`);
   }
-  return lines.join('\n');
+  return visibleText(lines.join('\n'));
 };
 
 export const renderInstalls = (installs: readonly RegistryInstall[]): string => {

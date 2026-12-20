@@ -29,7 +29,7 @@ const TEXT = {
 } as const;
 const STORED = 'the same install named twice is refused (409) and a repeat of a use or a removal leaves the same file';
 
-/** The two compiled plain tool-making skills, kept separate from installed tool packages. */
+/** The compiled plain tool-making skill, kept separate from installed tool packages. */
 export const TOOL_AUTHORING_SKILLS = defineState({
   name: 'tool-guides',
   path: 'tool-guides/*',

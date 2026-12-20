@@ -1,8 +1,9 @@
 import { RegistryItemRefusal } from '@ferretry/plugin-registry/contract';
 import { z } from 'zod';
 import type { RegistryPartProvider, RegistryPreparedPart } from '@ferretry/plugin-registry/contract';
-import { SECRET_REFERENCE } from '../../../contract/index.ts';
+import { SECRET_REFERENCE, ToolInstallSchema, type ToolInstall, binOf } from '../../../contract/index.ts';
 import type { InstallFiles, PackageFiles, ProjectDirectory } from '../ports.ts';
+import { wrappersFor } from '../shims.ts';
 import type { ChangeProject } from '../project-change.ts';
 import {
   BundleContentsSchema,
@@ -14,7 +15,23 @@ import {
 } from './contents.ts';
 import { ToolBundleSchema, bundleFingerprint, bundlePlaceholders, bundleReview, type ToolBundle } from './package.ts';
 
-const Receipt = z.strictObject({ projectId: z.string(), owner: z.string(), contents: BundleContentsSchema });
+const Receipt = z.strictObject({
+  projectId: z.string(),
+  owner: z.string(),
+  contents: BundleContentsSchema,
+  registry: ToolInstallSchema.shape.registry,
+});
+type Ownership = NonNullable<ToolInstall['registry']>;
+const sameOwner = (a: Ownership | undefined, b: Ownership | undefined): boolean =>
+  a !== undefined &&
+  b !== undefined &&
+  a.publisher === b.publisher &&
+  a.registryId === b.registryId &&
+  a.itemId === b.itemId;
+const owns = (contents: BundleContents, member: BundleMember, mark: Ownership | undefined): boolean =>
+  mark !== undefined &&
+  bundleFingerprint(contents.project?.tools[member.manifest.name]?.installs[member.as]?.registry ?? null) ===
+    bundleFingerprint(mark);
 const parseBundle = (payload: unknown): ToolBundle => {
   const parsed = ToolBundleSchema.safeParse(payload);
   if (!parsed.success)
@@ -76,20 +93,40 @@ export function toolBundleProvider(deps: ToolBundleProviderDeps): RegistryPartPr
       );
     return project;
   };
+  const checkPrograms = async (current: BundleContents, members: readonly BundleMember[]) => {
+    const packages = await Promise.all(
+      Object.keys(current.project?.tools ?? {}).map(async name => (await deps.packages.read(name))?.package),
+    );
+    const wrappers = wrappersFor(packages.filter(pkg => pkg !== undefined));
+    for (const member of members) {
+      if (wrappersFor([member.manifest]).length === 0) continue;
+      const conflict = wrappers.find(
+        item => item.name === binOf(member.manifest) && item.tool !== member.manifest.name,
+      );
+      if (conflict !== undefined)
+        throw new RegistryItemRefusal(
+          'registry_install_conflict',
+          `Program ${conflict.name} already belongs to tool ${conflict.tool} in this project`,
+        );
+    }
+  };
   const rollback = async (
     project: string,
     changed: readonly BundleMember[],
     removed: readonly BundleMember[],
     before: BundleContents,
     after: BundleContents,
+    registry: Ownership | undefined,
   ) => {
     if (changed.length === 0 && removed.length === 0) return;
     const names = [...new Set([...changed, ...removed].map(member => member.manifest.name))];
     try {
       const answer = await deps.change(project, async tx => {
         const current = await contents(project, names);
+        await checkPrograms(current, removed);
         for (const member of changed)
-          if (sameInstalledMember(current, after, member)) await tx.remove(member.manifest.name, member.as);
+          if (owns(current, member, registry) && sameInstalledMember(current, after, member))
+            await tx.remove(member.manifest.name, member.as);
         for (const member of removed) {
           const replaced = changed.some(item => item.manifest.name === member.manifest.name && item.as === member.as);
           if (!replaced && memberPresent(current, member))
@@ -104,13 +141,14 @@ export function toolBundleProvider(deps: ToolBundleProviderDeps): RegistryPartPr
             },
             {
               exactSecrets: true,
-              keep: {
-                signIn: install.signIn,
-                addedAt: install.addedAt,
-                ...(install.signedInAt === undefined ? {} : { signedInAt: install.signedInAt }),
-              },
+              keep: install,
             },
           );
+        }
+        for (const name of names) {
+          const prior = before.project?.tools[name];
+          if (prior !== undefined && current.project?.tools[name]?.default === after.project?.tools[name]?.default)
+            await tx.use(name, prior.default);
         }
       });
       if (answer !== undefined && 'held' in answer)
@@ -145,15 +183,32 @@ export function toolBundleProvider(deps: ToolBundleProviderDeps): RegistryPartPr
       let added: BundleMember[] = [];
       let removed: BundleMember[] = [];
       let after: BundleContents = before;
+      let rollbackBefore = before;
+      let installedMark: Ownership | undefined;
       return {
         view: {
           destination: `tools:${project.id}`,
           fingerprint: bundleFingerprint(before),
-          review: bundleReview(bundle),
+          review: [
+            ...bundleReview(bundle),
+            ...bundle.tools.flatMap(member =>
+              before.project?.tools[member.manifest.name]?.installs[member.as] === undefined
+                ? []
+                : [
+                    {
+                      label: `${member.manifest.name} · ${member.as}`,
+                      text: 'already here, yours stays',
+                      document: false,
+                    },
+                  ],
+            ),
+          ],
           warnings: [],
           placeholders: bundlePlaceholders(bundle),
         },
-        async apply({ bindings }) {
+        async apply({ bindings, provenance }) {
+          const { publisher, registryId, itemId, digest } = provenance;
+          const registry: Ownership = { publisher, registryId, itemId, digest };
           const secrets = mappedSecrets(bundle, bindings);
           await deps.build(bundle);
           const nextAdded: BundleMember[] = [];
@@ -165,10 +220,17 @@ export function toolBundleProvider(deps: ToolBundleProviderDeps): RegistryPartPr
                 'registry_install_conflict',
                 'The project tools changed after review; preview the bundle again',
               );
+            rollbackBefore = current;
+            await checkPrograms(current, bundle.tools);
             // First try the desired state: a previous request may have committed the tools file before it crashed.
             let already = false;
             try {
-              already = bundle.tools.every(member => memberPresent(current, member, secrets.get(member.manifest.name)));
+              already = bundle.tools.every(
+                member =>
+                  memberPresent(current, member, secrets.get(member.manifest.name)) &&
+                  (!sameOwner(current.project?.tools[member.manifest.name]?.installs[member.as]?.registry, registry) ||
+                    owns(current, member, registry)),
+              );
             } catch {
               /* An earlier version may still be in place. */
             }
@@ -178,7 +240,7 @@ export function toolBundleProvider(deps: ToolBundleProviderDeps): RegistryPartPr
                 oldBundle.tools.every(
                   old =>
                     bundle.tools.some(member => member.manifest.name === old.manifest.name && member.as === old.as) ||
-                    !memberPresent(current, old),
+                    !owns(current, old, prior?.registry),
                 ))
             )
               return;
@@ -189,12 +251,20 @@ export function toolBundleProvider(deps: ToolBundleProviderDeps): RegistryPartPr
                 );
                 if (wanted !== undefined) {
                   try {
-                    if (memberPresent(current, wanted, secrets.get(wanted.manifest.name))) continue;
+                    if (
+                      memberPresent(current, wanted, secrets.get(wanted.manifest.name)) &&
+                      (!sameOwner(
+                        current.project?.tools[wanted.manifest.name]?.installs[wanted.as]?.registry,
+                        registry,
+                      ) ||
+                        owns(current, wanted, registry))
+                    )
+                      continue;
                   } catch {
                     /* Compare the old approved version below. */
                   }
                 }
-                if (sameInstalledMember(current, prior.contents, old)) {
+                if (owns(current, old, prior.registry) && sameInstalledMember(current, prior.contents, old)) {
                   await tx.remove(old.manifest.name, old.as);
                   nextRemoved.push(old);
                 }
@@ -204,26 +274,44 @@ export function toolBundleProvider(deps: ToolBundleProviderDeps): RegistryPartPr
                 old => old.manifest.name === member.manifest.name && old.as === member.as,
               );
               if (!replaced && memberPresent(current, member, secrets.get(member.manifest.name))) continue;
+              const kept = current.project?.tools[member.manifest.name]?.installs[member.as];
               await tx.add(
                 {
                   as: member.as,
                   package: { manifest: member.manifest, skill: member.skill },
                   secrets: secrets.get(member.manifest.name),
                 },
-                { exactSecrets: true },
+                { exactSecrets: true, registry, ...(replaced && kept !== undefined ? { keep: kept } : {}) },
               );
               nextAdded.push(member);
+            }
+            for (const name of names) {
+              const entry = current.project?.tools[name];
+              const stays =
+                bundle.tools.some(member => member.manifest.name === name) ||
+                (entry !== undefined &&
+                  Object.keys(entry.installs).some(
+                    alias => !nextRemoved.some(member => member.manifest.name === name && member.as === alias),
+                  ));
+              if (entry !== undefined && stays) {
+                const selected = entry.default;
+                const removedDefault =
+                  nextRemoved.some(member => member.manifest.name === name && member.as === selected) &&
+                  !nextAdded.some(member => member.manifest.name === name && member.as === selected);
+                await tx.use(name, removedDefault ? undefined : selected);
+              }
             }
           });
           if (answer !== undefined && 'held' in answer)
             throw new RegistryItemRefusal('registry_install_conflict', answer.sentence);
+          installedMark = registry;
           added = nextAdded;
           removed = nextRemoved;
           after = await contents(project.id, names);
-          return Receipt.parse({ projectId: project.id, owner, contents: after });
+          return Receipt.parse({ projectId: project.id, owner, contents: after, registry });
         },
         async rollback() {
-          await rollback(project.id, added, removed, before, after);
+          await rollback(project.id, added, removed, rollbackBefore, after, installedMark);
           added = [];
           removed = [];
         },
@@ -242,16 +330,19 @@ export function toolBundleProvider(deps: ToolBundleProviderDeps): RegistryPartPr
         throw new RegistryItemRefusal('registry_install_conflict', 'This receipt belongs to another tool bundle');
       const names = namesOf(bundle);
       const before = await contents(project.id, names);
-      for (const member of bundle.tools) sameInstalledMember(before, recorded.contents, member);
+      for (const member of bundle.tools)
+        if (owns(before, member, recorded.registry)) sameInstalledMember(before, recorded.contents, member);
       let removed: BundleMember[] = [];
       let after = before;
+      let rollbackBefore = before;
       return {
         async apply() {
           const nextRemoved: BundleMember[] = [];
           const answer = await deps.change(project.id, async tx => {
             const current = await contents(project.id, names);
+            rollbackBefore = current;
             for (const member of bundle.tools)
-              if (sameInstalledMember(current, recorded.contents, member)) {
+              if (owns(current, member, recorded.registry) && sameInstalledMember(current, recorded.contents, member)) {
                 await tx.remove(member.manifest.name, member.as);
                 nextRemoved.push(member);
               }
@@ -262,7 +353,7 @@ export function toolBundleProvider(deps: ToolBundleProviderDeps): RegistryPartPr
           after = await contents(project.id, names);
         },
         async rollback() {
-          await rollback(project.id, [], removed, before, after);
+          await rollback(project.id, [], removed, rollbackBefore, after, recorded.registry);
           removed = [];
         },
       };

@@ -310,3 +310,114 @@ describe('tool bundles through the common installer', () => {
     expect(subject.installs.files.get(ID_A)?.tools.aws?.installs.work).toBeDefined();
   });
 });
+
+describe('bundle ownership and project choices', () => {
+  test.each(['person', 'other item'] as const)(
+    'borrows an equal %s install without adopting or removing it',
+    async owner => {
+      const subject = bundleWorld();
+      await subject.service.add({
+        project: ID_A,
+        as: 'work',
+        package: { manifest: manifest(), skill: skill() },
+        secrets: bindings,
+      });
+      if (owner === 'other item')
+        subject.installs.files.get(ID_A)!.tools.aws!.installs.work!.registry = {
+          ...approval.provenance,
+          itemId: `itm_${'D'.repeat(22)}`,
+        };
+      // Keep only the ownership fields, as the real persisted schema requires.
+      const install = subject.installs.files.get(ID_A)!.tools.aws!.installs.work!;
+      if (install.registry !== undefined) {
+        const { publisher, registryId, itemId, digest } = install.registry;
+        install.registry = { publisher, registryId, itemId, digest };
+      }
+      const original = structuredClone(install);
+      const prepared = await subject.provider.prepare({ part: part(), target, previous: undefined });
+      expect(prepared.view.review.map(entry => entry.text).join(' ')).toContain('already here, yours stays');
+      const state = await prepared.apply(approval);
+      await (await subject.provider.prepareRemove({ part: part(), target, state })).apply();
+      expect(subject.installs.files.get(ID_A)!.tools.aws!.installs.work).toEqual(original);
+      expect(subject.installs.files.get(ID_A)!.tools.cloud).toBeUndefined();
+    },
+  );
+
+  test('a new digest replaces only this item’s installs, retains addedAt and the chosen default, and retries without writing', async () => {
+    const subject = bundleWorld();
+    const prepared = await subject.provider.prepare({ part: part(), target, previous: undefined });
+    const state = await prepared.apply(approval);
+    await subject.service.add({ project: ID_A, tool: 'aws', as: 'personal', secrets: bindings });
+    await subject.service.use({ project: ID_A, tool: 'aws', install: 'personal' });
+    const oldInstall = structuredClone(subject.installs.files.get(ID_A)!.tools.aws!.installs.work!);
+    const nextApproval = { ...approval, provenance: { ...approval.provenance, digest: `sha256:${'1'.repeat(64)}` } };
+    const previous = { part: part(), target, state };
+    const update = await subject.provider.prepare({ part: part(), target, previous });
+    await update.apply(nextApproval);
+    const after = await subject.contents();
+    expect(after.project!.tools.aws!.default).toBe('personal');
+    expect(after.project!.tools.aws!.installs.work!.addedAt).toBe(oldInstall.addedAt);
+    expect(after.project!.tools.aws!.installs.work!.registry?.digest).toBe(nextApproval.provenance.digest);
+    const writes = subject.installs.writes;
+    const retry = await subject.provider.prepare({ part: part(), target, previous });
+    await retry.apply(nextApproval);
+    await retry.rollback();
+    expect(subject.installs.writes).toBe(writes);
+    await update.rollback();
+    expect(subject.installs.files.get(ID_A)!.tools.aws!.default).toBe('personal');
+    expect(subject.installs.files.get(ID_A)!.tools.aws!.installs.work).toEqual(oldInstall);
+  });
+
+  test('an additional alias refuses a different effective project pin before writing', async () => {
+    const subject = bundleWorld();
+    const pinManifest = manifest({
+      flake: { ref: `github:NixOS/nixpkgs/${'a'.repeat(40)}#aws`, lock: `sha256-${'A'.repeat(43)}=` },
+    });
+    await subject.service.add({
+      project: ID_A,
+      as: 'personal',
+      package: { manifest: pinManifest, skill: skill() },
+      secrets: bindings,
+    });
+    subject.installs.files.get(ID_A)!.tools.aws!.pin = {
+      rev: 'b'.repeat(40),
+      lock: `sha256-${'B'.repeat(43)}=`,
+      version: '2',
+    };
+    const payload = { tools: [{ manifest: pinManifest, skill: skill(), as: 'work' }] };
+    const prepared = await subject.provider.prepare({ part: part(payload), target, previous: undefined });
+    const writes = subject.installs.writes;
+    await expect(prepared.apply(approval)).rejects.toThrow(`github:NixOS/nixpkgs/${'b'.repeat(40)}#aws`);
+    await expect(prepared.apply(approval)).rejects.toThrow(pinManifest.flake.ref);
+    expect(subject.installs.writes).toBe(writes);
+  });
+
+  test('a wrapper owned by another project tool refuses the whole bundle with its owner', async () => {
+    const subject = bundleWorld();
+    await subject.service.add({
+      project: ID_A,
+      as: 'personal',
+      package: { manifest: manifest({ name: 'other', bin: 'aws' }), skill: skill() },
+      secrets: bindings,
+    });
+    const prepared = await subject.provider.prepare({ part: part(), target, previous: undefined });
+    const writes = subject.installs.writes;
+    await expect(prepared.apply(approval)).rejects.toThrow('Program aws already belongs to tool other');
+    expect(subject.installs.writes).toBe(writes);
+    expect(subject.installs.files.get(ID_A)!.tools.aws).toBeUndefined();
+  });
+
+  test('removal rollback reads the latest default and sign-in state under the lock', async () => {
+    const subject = bundleWorld();
+    const prepared = await subject.provider.prepare({ part: part(), target, previous: undefined });
+    const state = await prepared.apply(approval);
+    await subject.service.add({ project: ID_A, tool: 'aws', as: 'personal', secrets: bindings });
+    const removal = await subject.provider.prepareRemove({ part: part(), target, state });
+    await subject.service.use({ project: ID_A, tool: 'aws', install: 'personal' });
+    subject.installs.files.get(ID_A)!.tools.aws!.installs.work!.signIn = 'skipped';
+    const before = await subject.contents();
+    await removal.apply();
+    await removal.rollback();
+    expect(await subject.contents()).toEqual(before);
+  });
+});

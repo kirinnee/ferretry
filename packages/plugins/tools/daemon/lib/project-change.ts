@@ -31,11 +31,12 @@ export interface AddOptions {
    * required one with none refuses the add. For a caller whose approval listed each name.
    */
   readonly exactSecrets?: true;
+  readonly registry?: ToolInstall['registry'];
   /**
    * Put an install back as it was read before (a caller undoing its own removal): its sign-in state and dates, not new
    * ones. The write is still the caller's, held by the same rules.
    */
-  readonly keep?: Pick<ToolInstall, 'signIn' | 'addedAt' | 'signedInAt'>;
+  readonly keep?: Pick<ToolInstall, 'signIn' | 'addedAt' | 'signedInAt' | 'registry'>;
 }
 
 /**
@@ -47,6 +48,8 @@ export interface ToolsChange {
   update(step: PreparedUpdate): Promise<ToolMovedAnswer>;
   undo(tool: string): Promise<ToolMovedAnswer>;
   remove(tool: string, install: string): Promise<ToolRemoveAnswer>;
+  /** Choose or clear a default on the same staged file. */
+  use(tool: string, install: string | undefined): Promise<void>;
 }
 
 /** `ToolsService.change`: `work`'s answer, or — when the one write is held for the owner — that instead. */

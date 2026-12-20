@@ -5,6 +5,7 @@ import {
   ToolPackageSchema,
   SkillFileSchema,
   secretReferenceTo,
+  pinnedFlake,
 } from '../../../contract/index.ts';
 import type { InstallFiles, PackageFiles } from '../ports.ts';
 import { bundleFingerprint, type ToolBundle } from './package.ts';
@@ -45,13 +46,17 @@ export function memberPresent(
 ): boolean {
   const entry = contents.project?.tools[member.manifest.name];
   const install = entry?.installs[member.as];
-  if (install === undefined) return false;
   const pkg = contents.packages[member.manifest.name];
-  if (
-    pkg == null ||
-    packagePrint(pkg.manifest, pkg.skill) !== packagePrint(member.manifest, member.skill) ||
-    entry?.pin !== undefined
-  )
+  if (entry !== undefined && pkg != null) {
+    const effective = pinnedFlake(pkg.manifest, entry.pin);
+    if (bundleFingerprint(effective) !== bundleFingerprint(member.manifest.flake))
+      throw new RegistryItemRefusal(
+        'registry_install_conflict',
+        `Tool ${member.manifest.name} runs ${effective.ref} (${effective.lock}); this bundle asks for ${member.manifest.flake.ref} (${member.manifest.flake.lock})`,
+      );
+  }
+  if (install === undefined) return false;
+  if (pkg == null || packagePrint(pkg.manifest, pkg.skill) !== packagePrint(member.manifest, member.skill))
     throw new RegistryItemRefusal(
       'registry_install_conflict',
       `Tool ${member.manifest.name} differs from the reviewed bundle; nothing was changed`,
@@ -72,6 +77,9 @@ export function memberPresent(
 
 /** Sign-in state and timestamps can change legitimately. The executable and secret bindings cannot. */
 export function sameInstalledMember(now: BundleContents, before: BundleContents, member: BundleMember): boolean {
+  const currentMark = now.project?.tools[member.manifest.name]?.installs[member.as]?.registry;
+  const oldMark = before.project?.tools[member.manifest.name]?.installs[member.as]?.registry;
+  if (oldMark === undefined || bundleFingerprint(currentMark ?? null) !== bundleFingerprint(oldMark)) return false;
   if (!memberPresent(now, member)) return false;
   const current = now.project!.tools[member.manifest.name]!.installs[member.as]!;
   const earlier = before.project?.tools[member.manifest.name]?.installs[member.as];
