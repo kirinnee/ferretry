@@ -46,7 +46,7 @@ export type FerretListRead =
 
 export interface UseFerretList {
   readonly read: FerretListRead;
-  /** The Retry button, and the line's "Try again": reads again, from the stream or the old way. */
+  /** The Retry button: reads again, from the stream or the old way. */
   readonly retry: () => void;
   /** The Retry button as the person's own press, so the passkey prompt can open. */
   readonly press: () => void;

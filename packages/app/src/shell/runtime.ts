@@ -830,7 +830,7 @@ export class ShellRuntime {
             if (opened === undefined) throw new TypeError('this client opens no sockets');
             return opened('GET /v1/sync', {}, listeners);
           },
-          needsUnlock: refusal => handler?.need(refusal, paired.daemon)?.kind === 'unlock',
+          needsUnlock: refusal => client.streamLocked(refusal),
           ...(held === undefined ? {} : { wiped: listener => held.onWipe(listener) }),
         }),
       );

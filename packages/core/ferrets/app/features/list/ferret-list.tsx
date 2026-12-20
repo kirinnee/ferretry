@@ -304,12 +304,9 @@ export function FerretListBody({
         </p>
       ) : null}
       {read.link === 'locked' ? (
-        <div className="fy-sbar__empty" data-sbar-link="locked" role="status">
-          <p className="m-0">Locked. Unlock to update.</p>
-          <button className="kt-btn mt-2" data-sbar-link-retry="" onClick={retry} type="button">
-            Try again
-          </button>
-        </div>
+        <p className="fy-sbar__empty" data-sbar-link="locked" role="status">
+          Locked. Unlock to update.
+        </p>
       ) : null}
       {showStopped && extras.olderOffered ? (
         <div className="fy-sbar__empty" data-sbar-older="">

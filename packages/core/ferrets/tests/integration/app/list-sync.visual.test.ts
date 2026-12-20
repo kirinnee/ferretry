@@ -74,7 +74,7 @@ const STATES = [
   { state: 'live', rows: 4, says: [], not: ['As of', 'Can’t reach', 'Locked.'] },
   { state: 'offline', rows: 4, says: ['As of', 'Can’t reach this machine. Retrying.'], not: ['Locked.'] },
   { state: 'empty', rows: 0, says: [], not: ['As of', 'Can’t reach', 'Locked.'] },
-  { state: 'locked', rows: 4, says: ['As of', 'Locked. Unlock to update.', 'Try again'], not: ['Can’t reach'] },
+  { state: 'locked', rows: 4, says: ['As of', 'Locked. Unlock to update.'], not: ['Can’t reach', 'Try again'] },
   { state: 'more', rows: 5, says: ['Older stopped ferrets are not shown.', 'Show all'], not: ['Locked.'] },
 ] as const;
 
