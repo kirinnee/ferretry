@@ -5,6 +5,7 @@
 
 .fy-sbar__ferrets {
   display: flex;
+  flex: 1 1 auto;
   flex-direction: column;
   min-height: 0;
   background: var(--surface);
@@ -17,15 +18,15 @@
   display: flex;
   align-items: center;
   gap: var(--gap-xs);
-  padding: var(--gap-sm);
+  padding: 0 0 var(--gap-xs);
 }
 .fy-sbar__segment {
   display: flex;
   flex: 1 1 0;
-  gap: 2px;
+  gap: 0;
   min-width: 0;
   margin: 0;
-  padding: 2px;
+  padding: 1px;
   border: var(--stroke-control) solid var(--border);
   border-radius: var(--radius-control);
   background: var(--surface-2, transparent);
@@ -37,8 +38,8 @@
   justify-content: center;
   gap: 4px;
   min-width: 0;
-  min-height: 28px;
-  padding: 0 6px;
+  min-height: var(--control-h-sm-desktop);
+  padding: 0 var(--gap-sm);
   border: var(--stroke-control) solid transparent;
   border-radius: var(--radius-control);
   background: transparent;
@@ -72,7 +73,7 @@
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 0 6px var(--gap-sm);
+  padding: 0;
 }
 .fy-sbar__list ul {
   margin: 0;
@@ -84,7 +85,7 @@
   display: flex;
   flex-shrink: 0;
   justify-content: center;
-  padding: var(--gap-sm);
+  padding: var(--gap-xs) 0 0;
   border-top: var(--stroke-control) solid var(--border);
 }
 /* The door fills the footer, at a finger's height: the list is a narrow column, and a small button floating in the middle of it
@@ -92,7 +93,7 @@
 .fy-sbar__footer .kt-btn {
   flex: 1 1 auto;
   justify-content: center;
-  min-height: 44px;
+  min-height: var(--control-h);
 }
 .fy-sbar__empty {
   margin: 0;
@@ -106,7 +107,7 @@
   justify-content: space-between;
   gap: var(--gap-sm);
   margin: 0;
-  padding: 10px 8px 4px;
+  padding: var(--gap-md) var(--gap-sm) var(--gap-xs);
   color: var(--muted);
   font-family: var(--font-display);
   font-size: var(--label-size);
@@ -124,7 +125,7 @@
   align-items: center;
   column-gap: 8px;
   /* Two lines tall, so the corner is a real curve: the inline padding grows with the radius (ROUND-SAFE GEOMETRY, tokens/base-style.css). */
-  padding: 6px max(8px, calc(var(--radius-control-max) * 0.5));
+  padding: var(--gap-sm) max(var(--gap-sm), calc(var(--radius-control-max) * 0.5));
   border: var(--stroke-control) solid transparent;
   border-radius: var(--radius-control);
   color: var(--fg-soft);

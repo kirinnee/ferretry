@@ -1063,6 +1063,19 @@ body {
     min-height: 0;
     min-width: 0;
   }
+  /* THE SIDE BAR'S DENSE CONTROLS (owner, 19 Dec: "I don't like that they use so much space"): the Mine / All / Agents
+     segments, their ⋯ button and the drawer's collapse toggle keep their style's own control height (28px, 24px for a
+     segment; never under WCAG 2.5.8's 24px) instead of the 44px floor, so the filter row is one slim line. The ferret rows
+     under them keep the full floor. */
+  :root .fy-sbar__seg {
+    min-height: var(--control-h-sm-desktop);
+    min-width: 0;
+  }
+  :root .fy-sbar__options,
+  :root .fy-drawer__toggle {
+    min-height: var(--control-h-desktop);
+    min-width: var(--control-h-desktop);
+  }
   /* The same trade for the Console's Fit / Scroll toggle (terminal-snapshot.tsx): a 24px chip in a
      header row that exists to stay one line. */
   :root button[data-terminal-fit] {
