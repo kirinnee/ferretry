@@ -17,22 +17,19 @@
  *   removed before the new one binds; an agent that is still stopping is waited for first, because it removes its own
  *   socket path when it exits and would otherwise remove the new agent's.
  *
- * - An agent is a child of the daemon, so a clean stop kills every one. After an UNCLEAN daemon death (SIGKILL) nobody
- *   stopped them: the next boot finds this daemon's own leftovers (an `ssh-agent -D -a <this folder>/pk-<digest>.sock` of its
- *   own uid, `sweep.ts`) and ends them BEFORE the first new agent starts. A power loss takes them with the machine.
+ * - An agent is a child of the daemon, so a clean stop kills every one. What an UNCLEAN death (SIGKILL) leaves behind is the
+ *   borrower's to sweep before its first start (it must work with Accounts off); this supervisor never reads the process table.
  */
 import type { ChildHandle, Clock, Log, SpawnPort } from '@ferretry/kernel/contract';
 import { ApiError } from '@ferretry/kernel/contract';
 import { milliseconds } from '@ferretry/std';
 import type {
   AgentKey,
-  LeftoverAgents,
   RunFolder,
   SshAgentPolicy,
   SshAgentPrograms,
   SshAgentSupervisor,
 } from '../../../contract/ssh-agents.ts';
-import { sweepLeftoverAgents } from './sweep.ts';
 
 /** The whole wait for an agent to listen: it holds the account's queue, so it is bounded in wall-clock time. */
 const READY_DEADLINE_MS = 5_000;
@@ -62,7 +59,6 @@ export class AgentSupervisor implements SshAgentSupervisor {
   readonly #stopping = new Map<AgentKey, Promise<unknown>>();
   readonly #starting = new Map<AgentKey, Promise<string | undefined>>();
   #knownHosts: Promise<string> | undefined;
-  #swept: Promise<unknown> | undefined;
   #stopped = false;
 
   constructor(
@@ -76,30 +72,9 @@ export class AgentSupervisor implements SshAgentSupervisor {
      * nothing starts and no key is read.
      */
     private readonly programs: SshAgentPrograms,
-    /** The host's process table, to end agents an earlier unclean death left behind. Absent: nothing is swept. */
-    private readonly leftovers?: LeftoverAgents,
     /** What differs per owner: its log label, its pinned `known_hosts` text and its refusal. */
     private readonly policy: SshAgentPolicy = DEFAULT_POLICY,
   ) {}
-
-  /**
-   * Ends this daemon's own agents that an earlier run left behind (`sweep.ts`). Runs once, and every start waits for it,
-   * so it can never end an agent THIS run started. Never throws.
-   */
-  sweepLeftovers(): Promise<unknown> {
-    this.#swept ??=
-      this.leftovers === undefined
-        ? Promise.resolve()
-        : sweepLeftoverAgents({
-            leftovers: this.leftovers,
-            folder: this.folder.path,
-            remove: name => this.folder.remove(name),
-            clock: this.clock,
-            log: this.log,
-            label: this.policy.label,
-          });
-    return this.#swept;
-  }
 
   /** The socket of the account's agent, starting it and loading `privateKey` into it when it is not running. */
   socketFor(id: AgentKey, privateKey: () => Promise<string | undefined>): Promise<string | undefined> {
@@ -219,8 +194,6 @@ export class AgentSupervisor implements SshAgentSupervisor {
       });
       throw this.#unavailable();
     }
-    // An agent an earlier run left behind is ended first (it would run on, unreachable, once its socket is replaced).
-    await this.sweepLeftovers();
     // The last agent of this account is gone before the next binds: it removes its socket path as it exits.
     const leaving = this.#stopping.get(id);
     if (leaving !== undefined)

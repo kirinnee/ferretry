@@ -4,8 +4,13 @@
  * `downloads` folder, its pinned GitHub `known_hosts` text, its `agent_unavailable` refusal) and speaks in (project, account)
  * pairs, so the name of an agent stays Accounts' business.
  *
- * Accounts off: nothing was ever started, so there is nothing to release and nothing to sweep, and a start refuses in words
- * (a push then says its key is unavailable rather than silently using none).
+ * The agent NAMES (`agent-key.ts`) and the BOOT SWEEP (`sweep.ts`) are Git accounts' own, and work with Accounts off: an
+ * unclean exit leaves an `ssh-agent` holding a project key behind a stable socket, and the next boot ends it (and removes its
+ * files on an unlink) whether or not Accounts can start new agents. Accounts' loan starts and stops the agents; it never
+ * reads the process table, so a borrower cannot reach another plugin's agents through it.
+ *
+ * Accounts off: nothing was started this run, so there is no agent to stop; a start refuses in words (a push then says its
+ * key is unavailable rather than silently using none).
  */
 import type {
   GeneratedKey,
@@ -14,8 +19,9 @@ import type {
   SshAgentPrograms,
   SshAgentsApi,
   SshAgentSupervisor,
-  AgentProcessTable,
 } from '@ferretry/plugin-accounts/contract';
+import { agentKey } from '../features/ssh-keys/agent-key.ts';
+import { type AgentProcessTable, sweepLeftoverAgents } from '../features/ssh-keys/sweep.ts';
 import { ApiError, type Clock, type Log, type SpawnPort } from '@ferretry/kernel/contract';
 import { GIT_ACCOUNT_CODES, GIT_PROVIDERS } from '../../contract/index.ts';
 import { forgeFor } from '../forges/index.ts';
@@ -51,21 +57,25 @@ export interface BorrowedAgentsDeps {
   readonly folder: RunFolder;
   readonly programs: SshAgentPrograms;
   readonly policy: SshAgentPolicy;
-  readonly processes?: AgentProcessTable;
+  /** The host's process table for the boot sweep, and whose processes are this daemon's. */
+  readonly processes: AgentProcessTable;
+  readonly uid: number;
+  readonly self: number;
 }
 
 export class BorrowedAgents implements KeyAgents {
   #made: { readonly api: SshAgentsApi; readonly supervisor: SshAgentSupervisor } | undefined;
+  #swept: Promise<unknown> | undefined;
 
   constructor(private readonly deps: BorrowedAgentsDeps) {}
 
-  /** The loan and the ONE supervisor made from it (the first ask makes it; a second would sweep the first's agents). */
+  /** The loan and the ONE supervisor made from it (the first ask makes it). */
   #loan(): { readonly api: SshAgentsApi; readonly supervisor: SshAgentSupervisor } | undefined {
     if (this.#made !== undefined) return this.#made;
     const api = this.deps.lend();
     if (api === undefined) return undefined;
-    const { lend: _lend, processes, ...rest } = this.deps;
-    this.#made = { api, supervisor: api.supervise({ ...rest, ...(processes === undefined ? {} : { processes }) }) };
+    const { spawn, clock, log, folder, programs, policy } = this.deps;
+    this.#made = { api, supervisor: api.supervise({ spawn, clock, log, folder, programs, policy }) };
     return this.#made;
   }
 
@@ -80,26 +90,44 @@ export class BorrowedAgents implements KeyAgents {
     accountId: string,
     privateKey: () => Promise<string | undefined>,
   ): Promise<string | undefined> {
-    const { api, supervisor } = this.#need();
-    return supervisor.socketFor(api.agentKey(projectId, accountId), privateKey);
+    const { supervisor } = this.#need();
+    // An agent an earlier run left behind is ended first (it would run on, unreachable, once its socket is replaced).
+    await this.sweepLeftovers();
+    return supervisor.socketFor(agentKey(projectId, accountId), privateKey);
   }
 
   async release(projectId: string, accountId: string): Promise<void> {
+    await this.sweepLeftovers();
+    const id = agentKey(projectId, accountId);
     const loan = this.#loan();
-    if (loan !== undefined) await loan.supervisor.release(loan.api.agentKey(projectId, accountId));
+    if (loan !== undefined) {
+      await loan.supervisor.release(id);
+      return;
+    }
+    // Accounts off: no agent of this run exists, and the sweep ended any an earlier run left; its files still go.
+    await this.deps.folder.remove(`${id}.pub`);
+    await this.deps.folder.remove(`${id}.sock`);
   }
 
   async publicKeyFile(projectId: string, accountId: string, publicKey: string): Promise<string> {
-    const { api, supervisor } = this.#need();
-    return supervisor.publicKeyFile(api.agentKey(projectId, accountId), publicKey);
+    return this.#need().supervisor.publicKeyFile(agentKey(projectId, accountId), publicKey);
   }
 
   async knownHostsFile(): Promise<string> {
     return this.#need().supervisor.knownHostsFile();
   }
 
-  async sweepLeftovers(): Promise<unknown> {
-    return await this.#loan()?.supervisor.sweepLeftovers();
+  /** Ends this daemon's own agents an earlier unclean run left behind in the folder. Once; never throws; with or without Accounts. */
+  sweepLeftovers(): Promise<unknown> {
+    const { processes, uid, self, folder, clock, log } = this.deps;
+    this.#swept ??= sweepLeftoverAgents({
+      leftovers: { table: processes, uid, self },
+      folder: folder.path,
+      remove: name => folder.remove(name),
+      clock,
+      log,
+    });
+    return this.#swept;
   }
 
   async stopAll(): Promise<void> {

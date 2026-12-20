@@ -1,8 +1,8 @@
 /**
  * A stand-in for Accounts' loan of the supervisor (`SshAgentsPort`), for Git accounts' own tests: it makes the SAME spawn calls
  * the real supervisor makes (`ssh-agent -D -a <socket>`, then the key on `ssh-add -` stdin, SIGTERM on release) against the
- * test's spawn, so a push test can still prove where the private key goes. The real supervisor, its sweep and its limits are
- * proved in Accounts' own tests; a test here never reaches Accounts' daemon code (another package is reached by its contract).
+ * test's spawn, so a push test can still prove where the private key goes. The real supervisor and its limits are proved in
+ * Accounts' own tests; a test here never reaches Accounts' daemon code (another package is reached by its contract).
  */
 import { spawnSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
@@ -11,14 +11,20 @@ import { tmpdir } from 'node:os';
 import type { ChildHandle } from '@ferretry/kernel/contract';
 import type { SshAgentsApi, SshAgentSupervisor, SuperviseOptions } from '@ferretry/plugin-accounts/contract';
 
-const keyOf = (projectId: string, accountId: string): string =>
-  `pk-${createHash('sha256').update(`${projectId}\n${accountId}`).digest('hex').slice(0, 16)}`;
+/** SIGTERM, then wait for the child to be gone (a rejected exit counts as gone). */
+async function end(child: ChildHandle | undefined): Promise<void> {
+  if (child === undefined) return;
+  child.kill('SIGTERM');
+  await child.exited.then(
+    () => undefined,
+    () => undefined,
+  );
+}
 
 function supervise(options: SuperviseOptions): SshAgentSupervisor {
   const running = new Map<string, ChildHandle>();
   const path = (id: string) => `${options.folder.path}/${id}.sock`;
   return {
-    sweepLeftovers: async () => undefined,
     socketFor: async (id, privateKey) => {
       if (running.has(id)) return path(id);
       const key = await privateKey();
@@ -39,14 +45,17 @@ function supervise(options: SuperviseOptions): SshAgentSupervisor {
       running.get(id)?.kill('SIGTERM');
       running.delete(id);
     },
+    // An agent removes its socket as it EXITS: release and stopAll return only after that, as the real supervisor does, so
+    // nothing that scans the folder afterwards can race an entry that is still going away.
     release: async id => {
-      running.get(id)?.kill('SIGTERM');
+      await end(running.get(id));
       running.delete(id);
       await options.folder.remove(`${id}.pub`);
     },
     stopAll: async () => {
-      for (const child of running.values()) child.kill('SIGTERM');
+      const all = [...running.values()];
       running.clear();
+      await Promise.all(all.map(end));
     },
     socketPath: path,
     publicKeyFile: async (id, publicKey) => {
@@ -86,7 +95,6 @@ function keygen(comment: string): ReturnType<SshAgentsApi['generateKey']> | unde
 export function fakeSshAgents(): SshAgentsApi {
   return {
     supervise,
-    agentKey: keyOf,
     generateKey: comment => {
       const real = keygen(comment);
       if (real !== undefined) return real;

@@ -5,6 +5,10 @@
  * run a second supervisor of its own.
  *
  * What is lent is the code, not a process: the borrower's own spawn, clock and log run it, so its agents are ITS children.
+ * The loan is BUILT FOR ONE BORROWER (`perNeeder`: the kernel names it, a plugin cannot claim to be another) and holds no
+ * view of the machine: no process table, no listing, no signal beyond the agents that borrower's own supervisor started. The
+ * boot sweep of leftovers after an unclean exit is the borrower's own (it must work with Accounts off), so nothing here
+ * reads or signals a process it did not start. A folder belongs to the first borrower that supervises it.
  *
  * Why a port and not a hook: a `provide` hook names the plugin that PROVIDES a value (`takers`), and here the provider is
  * Accounts and the user is the other plugin. Nothing here ever answers a private key: the key goes in on `ssh-add -`'s
@@ -12,7 +16,7 @@
  */
 import { type ApiError, type Clock, definePort, type Log, type SpawnPort } from '@ferretry/kernel/contract';
 
-/** What names one key's agent: its socket (`<key>.sock`) and public key file (`<key>.pub`). */
+/** What names one key's agent: its socket (`<key>.sock`) and public key file (`<key>.pub`). The borrower chooses it (Git accounts: `pk-` and 16 hex characters). */
 export type AgentKey = string;
 
 /** The private folder the agents live in: stable across runs, made by the kernel, never listed to a ferret. */
@@ -29,33 +33,6 @@ export interface RunFolder {
   emptyDirectory(name: string, mode: number): Promise<void>;
 }
 
-/** One process of the host's table. */
-export interface AgentProcess {
-  readonly pid: number;
-  readonly uid: number;
-  /** The whole command line, arguments joined by one space. */
-  readonly args: string;
-}
-
-/** The host's process table, and the one signal the sweep sends. */
-export interface AgentProcessTable {
-  /** Every process the host can list; `undefined` when it cannot be listed. */
-  list(): Promise<readonly AgentProcess[] | undefined>;
-  /** One pid read FRESH (its command line and owner now); `undefined` when it is gone or cannot be read. */
-  read(pid: number): Promise<AgentProcess | undefined>;
-  /** SIGTERM to one pid; `false` when it was already gone or may not be signalled. */
-  terminate(pid: number): boolean;
-}
-
-/** What the sweep needs besides the table: whose processes are this daemon's, and which one is the daemon itself. */
-export interface LeftoverAgents {
-  readonly table: AgentProcessTable;
-  /** This daemon's uid; `-1` (it has none) matches nobody. */
-  readonly uid: number;
-  /** This daemon's own pid. */
-  readonly self: number;
-}
-
 /** What differs between the plugins that keep agents: how they word their log lines, what they pin, what they refuse with. */
 export interface SshAgentPolicy {
   /** The prefix of this plugin's log lines (`git-accounts`), so a line says whose agent it is. */
@@ -68,8 +45,6 @@ export interface SshAgentPolicy {
 
 /** The supervisor of one folder's agents. */
 export interface SshAgentSupervisor {
-  /** Ends this daemon's own agents an earlier unclean run left behind in the folder. Runs once; never throws. */
-  sweepLeftovers(): Promise<unknown>;
   /** The socket of the key's agent, starting it and loading the key (read only now, on stdin) when it is not running. */
   socketFor(id: AgentKey, privateKey: () => Promise<string | undefined>): Promise<string | undefined>;
   /** Stops one agent (its key leaves memory with it). */
@@ -106,15 +81,11 @@ export interface SuperviseOptions {
   readonly folder: RunFolder;
   readonly programs: SshAgentPrograms;
   readonly policy: SshAgentPolicy;
-  /** A test's own process table for the boot sweep: it must never see (or signal) a real process of the machine it runs on. */
-  readonly processes?: AgentProcessTable;
 }
 
 export interface SshAgentsApi {
-  /** A supervisor over `folder`. One per folder (a second would sweep the first's agents as leftovers): two over one folder would each sweep the other's agents. */
+  /** A supervisor over `folder`, which must not be another borrower's (refused with a sentence): it runs and signals only the agents it started. */
   supervise(options: SuperviseOptions): SshAgentSupervisor;
-  /** The stable agent name of a (project, account) pair: `pk-` and 16 hex characters. */
-  agentKey(projectId: string, accountId: string): AgentKey;
   /** A fresh ed25519 key; `comment` names it in `ssh-add -l` (a plain label, never a secret). */
   generateKey(comment: string): GeneratedKey;
 }

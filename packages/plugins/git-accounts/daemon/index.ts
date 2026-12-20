@@ -19,7 +19,9 @@ import { accountLaunchParts } from './features/launch/parts.ts';
 import { GpgSigners } from './features/gpg-keys/signer.ts';
 import { GpgKeyService } from './features/gpg-keys/service.ts';
 import { BorrowedAgents, gitAgentPolicy } from './lib/key-agents.ts';
-import type { AgentProcessTable, RunFolder } from '@ferretry/plugin-accounts/contract';
+import type { RunFolder } from '@ferretry/plugin-accounts/contract';
+import { psAgentProcesses } from './adapters/agent-processes.ts';
+import type { AgentProcessTable } from './features/ssh-keys/sweep.ts';
 import { GhRunner } from './features/gh-run/gh-runner.ts';
 import { ghLocator } from './lib/gh-locator.ts';
 import { programLocator } from './lib/program-locator.ts';
@@ -123,7 +125,9 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
         folder: runFolder,
         programs: async name => (await sshPrograms[name]()).program,
         policy: gitAgentPolicy,
-        ...(overrides.agentProcesses === undefined ? {} : { processes: overrides.agentProcesses }),
+        processes: overrides.agentProcesses ?? psAgentProcesses(kernel.spawn),
+        uid: process.getuid?.() ?? -1,
+        self: process.pid,
       });
       kernel.lifecycle.onStop(() => agents.stopAll());
       kernel.lifecycle.onStop(() => gnupg.stopAll());

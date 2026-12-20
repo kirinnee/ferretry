@@ -10,11 +10,10 @@
  */
 import type { StagedStepUp } from '@ferretry/plugin-access/contract';
 import { errorResponse, KERNEL_REFUSALS, skeletonSentence } from '@ferretry/kernel/contract';
-import { type DaemonHalf, implementDaemon, type ToolHandler } from '@ferretry/kernel/manifest';
+import { type DaemonHalf, implementDaemon, perNeeder, type ToolHandler } from '@ferretry/kernel/manifest';
 import manifest from '../manifest.ts';
 import { buildAccounts } from './accounts.ts';
-import { psAgentProcesses } from './adapters/agent-processes.ts';
-import { sshAgentsApi } from './lib/ssh-agents/api.ts';
+import { sshAgentsFor } from './lib/ssh-agents/api.ts';
 import type { TwoFactorStageId } from '../contract/routes/index.ts';
 import { AccountsSavedLogins } from './lib/saved-logins-hook.ts';
 import { buildRules } from './rules.ts';
@@ -40,6 +39,8 @@ export const addTwoFactorKeyStage = (
 export default implementDaemon(manifest, {
   build(ctx) {
     let rules: ReturnType<typeof buildRules> | undefined;
+    // Which borrower owns which agents folder: one answer for every loan of this daemon (`sshAgentsFor`).
+    const folderClaims = new Map<string, string>();
     const a = buildAccounts(ctx, { recipes: () => rules?.recipes });
     rules = buildRules(ctx, a.core);
     const b = rules;
@@ -58,7 +59,7 @@ export default implementDaemon(manifest, {
       provides: {
         accounts: { ...a.provides.accounts, ownerHold: b.ownerHold },
         // The machine's one ssh-agent supervisor, lent to the plugins that keep SSH keys (W3-3b).
-        sshAgents: sshAgentsApi({ processTable: psAgentProcesses, uid: process.getuid?.() ?? -1, self: process.pid }),
+        sshAgents: perNeeder(needer => sshAgentsFor(needer.id, folderClaims)),
       },
       subscribers: b.subscribers,
       hooks: {

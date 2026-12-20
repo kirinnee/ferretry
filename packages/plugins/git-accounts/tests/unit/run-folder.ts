@@ -56,6 +56,9 @@ export function tmpRunFolder(): RunFolder & { destroy(): void } {
   };
 }
 
+/** A test locator: the program names as they are (the real one answers an absolute path, `program-locator.ts`). */
+export const bareNames = async (name: 'ssh-agent' | 'ssh-add'): Promise<string> => name;
+
 /** Synthetic binding only: production's trust check NEVER accepts these user-writable fixture binaries. */
 export function testClient(program: string): BoundProgram {
   if (!existsSync(program))

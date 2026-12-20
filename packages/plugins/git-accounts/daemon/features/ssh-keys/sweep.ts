@@ -20,7 +20,33 @@
  */
 import type { Clock, Log } from '@ferretry/kernel/contract';
 import { milliseconds } from '@ferretry/std';
-import type { AgentProcess, LeftoverAgents } from '../../../contract/ssh-agents.ts';
+
+/** One process of the host's table. */
+export interface AgentProcess {
+  readonly pid: number;
+  readonly uid: number;
+  /** The whole command line, arguments joined by one space. */
+  readonly args: string;
+}
+
+/** The host's process table, and the one signal the sweep sends. */
+export interface AgentProcessTable {
+  /** Every process the host can list; `undefined` when it cannot be listed. */
+  list(): Promise<readonly AgentProcess[] | undefined>;
+  /** One pid read FRESH (its command line and owner now); `undefined` when it is gone or cannot be read. */
+  read(pid: number): Promise<AgentProcess | undefined>;
+  /** SIGTERM to one pid; `false` when it was already gone or may not be signalled. */
+  terminate(pid: number): boolean;
+}
+
+/** What the sweep needs besides the table: whose processes are this daemon's, and which one is the daemon itself. */
+export interface LeftoverAgents {
+  readonly table: AgentProcessTable;
+  /** This daemon's uid; `-1` (it has none) matches nobody. */
+  readonly uid: number;
+  /** This daemon's own pid. */
+  readonly self: number;
+}
 
 /** The longest the killed agents are waited for: each removes its own socket path as it exits. */
 const GONE_WAIT_MS = 3_000;
@@ -49,8 +75,6 @@ export interface SweepPorts {
   readonly remove: (name: string) => Promise<void>;
   readonly clock: Pick<Clock, 'sleep'>;
   readonly log: Pick<Log, 'warn'>;
-  /** The owner's name in its log lines (`git-accounts`). */
-  readonly label: string;
 }
 
 /** Ends this daemon's leftover agents and removes their sockets. Never throws; answers how many agents it ended. */
@@ -68,7 +92,7 @@ export async function sweepLeftoverAgents(ports: SweepPorts): Promise<number> {
     const listed = await table.list();
     if (listed === undefined) {
       ports.log.warn(
-        `${ports.label}: the process list could not be read, so agents left by an earlier run were not looked for`,
+        'git-accounts: the process list could not be read, so agents left by an earlier run were not looked for',
       );
       return 0;
     }
@@ -92,11 +116,11 @@ export async function sweepLeftoverAgents(ports: SweepPorts): Promise<number> {
     for (const entry of found) {
       const key = ownAgentKey(entry.args, ports.folder) as string;
       await ports.remove(`${key}.sock`).catch(() => undefined);
-      ports.log.warn(`${ports.label}: an agent left behind by an earlier run was stopped`, { key });
+      ports.log.warn('git-accounts: an agent left behind by an earlier run was stopped', { key });
     }
     return ended.length;
   } catch {
-    ports.log.warn(`${ports.label}: agents left by an earlier run could not be swept`);
+    ports.log.warn('git-accounts: agents left by an earlier run could not be swept');
     return 0;
   }
 }

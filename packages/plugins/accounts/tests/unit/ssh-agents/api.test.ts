@@ -2,13 +2,12 @@ import { describe, expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import type { AgentProcessTable, SshAgentPolicy } from '../../../contract/ssh-agents.ts';
-import { agentKey } from '../../../daemon/lib/ssh-agents/agent-key.ts';
-import { sshAgentsApi } from '../../../daemon/lib/ssh-agents/api.ts';
+import type { ChildHandle, SpawnResult } from '@ferretry/kernel/contract';
+import type { SshAgentPolicy } from '../../../contract/ssh-agents.ts';
+import { type FolderClaims, sshAgentsFor } from '../../../daemon/lib/ssh-agents/api.ts';
 import { generateEd25519 } from '../../../daemon/lib/ssh-agents/openssh.ts';
 import { bareNames, tmpRunFolder } from '../../support/run-folder.ts';
 
-const none: AgentProcessTable = { list: async () => [], read: async () => undefined, terminate: () => false };
 const policy: SshAgentPolicy = {
   label: 'borrower',
   knownHosts: () => 'example.test ssh-ed25519 AAAA\n',
@@ -25,19 +24,46 @@ const spawn = {
   },
 };
 
-describe('the loan of the one supervisor (SshAgentsPort)', () => {
-  test('a key’s agent name is `pk-` and 16 hex characters, stable per (project, account) pair and different for another', () => {
-    const api = sshAgentsApi({ processTable: () => none, uid: 1, self: 2 });
-    expect(api.agentKey('p1', 'a1')).toMatch(/^pk-[0-9a-f]{16}$/u);
-    expect(api.agentKey('p1', 'a1')).toBe(agentKey('p1', 'a1'));
-    expect(api.agentKey('p1', 'a1')).not.toBe(api.agentKey('p2', 'a1'));
-    expect(api.agentKey('p1', 'a1')).not.toBe(api.agentKey('p1', 'a2'));
-  });
+/** A spawn whose agents record the SIGTERMs they get, by the socket they were started for. */
+function recording() {
+  const killed: string[] = [];
+  const empty = () => new ReadableStream<Uint8Array>({ start: c => c.close() });
+  const tools = {
+    run: async (_program: string, args: readonly string[]): Promise<SpawnResult> => ({
+      exitCode: args[0] === '-l' ? 1 : 0,
+      signal: null,
+      stdout: '',
+      stderr: '',
+    }),
+    start: (_program: string, args: readonly string[]): ChildHandle => {
+      let end: () => void = () => undefined;
+      return {
+        pid: 1,
+        stdout: empty(),
+        stderr: empty(),
+        write: () => undefined,
+        kill: signal => {
+          killed.push(`${args.at(-1) ?? ''}:${signal ?? 'SIGTERM'}`);
+          end();
+        },
+        exited: new Promise<number | null>(resolve => {
+          end = () => resolve(0);
+        }),
+        pipes: [],
+        closePipes: () => undefined,
+      };
+    },
+  };
+  return { tools, killed };
+}
+
+describe('the loan of the supervisor (SshAgentsPort), built for one borrower', () => {
+  const claims = (): FolderClaims => new Map();
 
   test('a supervisor over the borrower’s folder writes the borrower’s pinned known_hosts, not Accounts’', async () => {
     const folder = tmpRunFolder();
     try {
-      const supervisor = sshAgentsApi({ processTable: () => none, uid: 1, self: 2 }).supervise({
+      const supervisor = sshAgentsFor('git-accounts', claims()).supervise({
         spawn,
         clock,
         log: quiet,
@@ -53,23 +79,62 @@ describe('the loan of the one supervisor (SshAgentsPort)', () => {
     }
   });
 
-  test('the boot sweep reads the process table made over the borrower’s spawn, and an own table wins', async () => {
+  test('the loan and its supervisor are plain objects of the scoped methods only: no process table, no sweep, no class behind them', () => {
     const folder = tmpRunFolder();
     try {
-      const seen: unknown[] = [];
-      const made = (table: string): AgentProcessTable => ({
-        list: async () => {
-          seen.push(table);
-          return [];
-        },
-        read: async () => undefined,
-        terminate: () => false,
-      });
-      const lent = sshAgentsApi({ processTable: given => (given === spawn ? made('host') : none), uid: 1, self: 2 });
-      const base = { spawn, clock, log: quiet, folder, programs: bareNames, policy };
-      await lent.supervise(base).sweepLeftovers();
-      await lent.supervise({ ...base, processes: made('own') }).sweepLeftovers();
-      expect(seen).toEqual(['host', 'own']);
+      const loan = sshAgentsFor('git-accounts', claims());
+      expect(Object.keys(loan).sort()).toEqual(['generateKey', 'supervise']);
+      const supervisor = loan.supervise({ spawn, clock, log: quiet, folder, programs: bareNames, policy });
+      expect(Object.keys(supervisor).sort()).toEqual([
+        'knownHostsFile',
+        'publicKeyFile',
+        'release',
+        'socketFor',
+        'socketPath',
+        'stop',
+        'stopAll',
+      ]);
+      expect(Object.isFrozen(loan) && Object.isFrozen(supervisor)).toBe(true);
+      expect(Object.getPrototypeOf(supervisor)).toBe(Object.prototype);
+    } finally {
+      folder.destroy();
+    }
+  });
+
+  test('borrower A cannot stop, release or reach borrower B’s agent, even under the very same agent name', async () => {
+    const mine = tmpRunFolder();
+    const theirs = tmpRunFolder();
+    try {
+      const shared = claims();
+      const a = recording();
+      const b = recording();
+      const asA = sshAgentsFor('plugin-a', shared).supervise({ spawn: a.tools, clock, log: quiet, folder: mine, programs: bareNames, policy });
+      const asB = sshAgentsFor('plugin-b', shared).supervise({ spawn: b.tools, clock, log: quiet, folder: theirs, programs: bareNames, policy });
+      const ID = 'pk-0000000000000077';
+      expect(await asA.socketFor(ID, async () => 'KEY-A')).toBe(`${mine.path}/${ID}.sock`);
+      expect(await asB.socketFor(ID, async () => 'KEY-B')).toBe(`${theirs.path}/${ID}.sock`);
+      // A stops and releases ITS agent of that name: B's child is never signalled, and B's own socket answer is unchanged.
+      asA.stop(ID);
+      await asA.release(ID);
+      expect(a.killed).toEqual([`${mine.path}/${ID}.sock:SIGTERM`]);
+      expect(b.killed).toEqual([]);
+      expect(await asB.socketFor(ID, async () => 'KEY-B')).toBe(`${theirs.path}/${ID}.sock`);
+      await asB.stopAll();
+      expect(b.killed).toEqual([`${theirs.path}/${ID}.sock:SIGTERM`]);
+    } finally {
+      mine.destroy();
+      theirs.destroy();
+    }
+  });
+
+  test('a folder is its first borrower’s: another plugin cannot supervise it, the same plugin can again', () => {
+    const folder = tmpRunFolder();
+    try {
+      const shared = claims();
+      const options = { spawn, clock, log: quiet, folder, programs: bareNames, policy };
+      sshAgentsFor('plugin-a', shared).supervise(options);
+      expect(() => sshAgentsFor('plugin-b', shared).supervise(options)).toThrow('belongs to another plugin');
+      expect(() => sshAgentsFor('plugin-a', shared).supervise(options)).not.toThrow();
     } finally {
       folder.destroy();
     }
