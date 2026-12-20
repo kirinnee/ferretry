@@ -37,6 +37,7 @@ import {
   type InputTarget,
   type InputTargetFacts,
   strongestSensitivity,
+  pageHostOf,
 } from '../../../contract/index.ts';
 import {
   INPUT_ERROR_CODES,
@@ -1995,14 +1996,16 @@ export class InputRequestService {
                 throw error;
               }
             };
-      // The page a copy saved into the store was read on: that host is the new secret's only host (docs/secure-copy.md).
-      const limitHost =
-        pasted !== undefined &&
-        request.target.kind === 'secret' &&
-        request.source?.from.kind !== 'command' &&
-        request.source?.from.origin !== undefined
-          ? hostOf(request.source.from.origin)
-          : undefined;
+      // The page a copy saved into the store was read on: that host is the new secret's only host (docs/secure-copy.md). Only a
+      // copy from a command has none; a browser or clipboard copy whose origin the daemon did not observe whole, or whose
+      // origin is opaque, saves nothing and the card says so.
+      const savesToStore = pasted !== undefined && request.target.kind === 'secret';
+      const fromCommand = request.source?.from.kind === 'command';
+      const limitHost = savesToStore && !fromCommand ? pageHostOf(request.source?.from.origin) : undefined;
+      if (savesToStore && !fromCommand && limitHost === undefined) {
+        await this.finish(held, 'refused', 'interrupted', undefined, { closeCard: true, tellAgent: true });
+        throw new InputRequestError('unavailable', NO_PAGE_HOST);
+      }
       // The copy's end seen inside that same turn (secure-clip-1 fix2, R4): discarded, expired or captured again since it was opened.
       const lost = { copy: false };
       const outcome: TypeResult = await this.deps.target
@@ -3107,6 +3110,9 @@ function hostOf(origin: string): string {
     return origin;
   }
 }
+
+const NO_PAGE_HOST =
+  'Ferretry could not establish which page this copy came from, so nothing was saved (a saved page copy is limited to its page)';
 
 /** The field a raise names, as the card holds it before the daemon has looked: labelled, no risk yet. */
 function cardField(field: InputFieldRaise): InputRequestField {

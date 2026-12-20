@@ -105,25 +105,84 @@ describe('a secret saved from a page', () => {
     should(set[0]?.key).equal(`project:shop:${NAME}`);
   });
 
-  it('should write no limit for a copy with no host (a command) or for a replaced value', async () => {
+  it('should write no limit for a copy with no host (a command)', async () => {
     const order: string[] = [];
     const { limits, set } = limitsFake(order);
-    const fresh = new SecretStoreTarget(store(order), undefined, limits);
-    const replaced = new SecretStoreTarget(store(order, [NAME]), undefined, limits);
 
-    should((await save(fresh, undefined)).result).equal('typed');
-    should((await save(replaced, HOST, { ...NEW, exists: true })).result).equal('typed');
+    should((await save(new SecretStoreTarget(store(order), undefined, limits), undefined)).result).equal('typed');
     should(set).eql([]);
   });
 
-  it('should keep the hosts a name already lists: this only narrows "any" to one host, never widens', async () => {
+  it('should narrow an unrestricted REPLACED secret to the source host too', async () => {
+    const order: string[] = [];
+    const { limits, set } = limitsFake(order);
+    const replaced = new SecretStoreTarget(store(order, [NAME]), undefined, limits);
+
+    should((await save(replaced, HOST, { ...NEW, exists: true })).result).equal('typed');
+    should(set).eql([{ key: NAME, body: { hosts: [HOST] } }]);
+    should(order).eql([`limit ${NAME}`, `put ${NAME}`]);
+  });
+
+  it('should leave a list that is exactly the source host, and narrow a longer one that holds it', async () => {
+    const same: string[] = [];
+    const exact = limitsFake(same, { hosts: [HOST.toUpperCase()] });
+    should((await save(new SecretStoreTarget(store(same), undefined, exact.limits), HOST)).result).equal('typed');
+    should(exact.set).eql([]);
+
+    const wider: string[] = [];
+    const longer = limitsFake(wider, { hosts: ['api.openai.com', HOST] });
+    should((await save(new SecretStoreTarget(store(wider), undefined, longer.limits), HOST)).result).equal('typed');
+    should(longer.set).eql([{ key: NAME, body: { hosts: [HOST] } }]);
+  });
+
+  it('should refuse, saving nothing, a limit that cannot be narrowed to the source host', async () => {
     const order: string[] = [];
     const { limits, set } = limitsFake(order, { hosts: ['api.openai.com'] });
 
-    const { result } = await save(new SecretStoreTarget(store(order), undefined, limits), HOST);
+    const { result, told } = await save(new SecretStoreTarget(store(order), undefined, limits), HOST);
 
-    should(result).equal('typed');
+    should(result).equal('guard_refused');
+    should(told).have.length(1);
     should(set).eql([]);
+    should(order).eql([]);
+  });
+
+  it('should fail closed when there is no limits service or it throws, saving nothing', async () => {
+    const none: string[] = [];
+    const absent = await save(new SecretStoreTarget(store(none)), HOST);
+    should(absent.result).equal('guard_refused');
+    should(absent.told).have.length(1);
+
+    const order: string[] = [];
+    const { limits } = limitsFake(order);
+    const thrower = { ...limits, set: async () => Promise.reject(new Error('down')) };
+    const thrown = await save(new SecretStoreTarget(store(order), undefined, thrower), HOST);
+    should(thrown.result).equal('guard_refused');
+    should(order).eql([]);
+  });
+
+  it('should recheck the copy after the limit write: a copy that ends while it is pending stores nothing', async () => {
+    const order: string[] = [];
+    let ended = false;
+    const { limits } = limitsFake(order);
+    const slow = {
+      ...limits,
+      set: async (key: string, body: PutSecretLimitsBody) => {
+        ended = true; // discarded or expired while the config write is pending
+        return await limits.set(key, body);
+      },
+    };
+    const result = await new SecretStoreTarget(store(order), undefined, slow).type(
+      SESSION,
+      INTO,
+      [{ field: 'value', text: TOKEN }],
+      false,
+      NEW,
+      { limitToHost: HOST, refuse: async () => (ended ? 'the copy ended' : undefined) },
+    );
+
+    should(result).equal('guard_refused');
+    should(order).eql([`limit ${NAME}`]);
   });
 
   it('should save nothing, and say why, when the limits cannot be read or set', async () => {
@@ -153,11 +212,11 @@ describe('a secret saved from a page', () => {
     should(set).eql([]);
   });
 
-  it('should write no limit when it has nowhere to write one', async () => {
+  it('should refuse a page copy when it has nowhere to write a limit', async () => {
     const order: string[] = [];
     const { result } = await save(new SecretStoreTarget(store(order)), HOST);
 
-    should(result).equal('typed');
-    should(order).eql([`put ${NAME}`]);
+    should(result).equal('guard_refused');
+    should(order).eql([]);
   });
 });

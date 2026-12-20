@@ -59,6 +59,7 @@ import {
   placeEdit,
   placeNameProblem,
   editedPlaceWords,
+  savedPlaceWords,
   pasteSize,
   plainFlagWords,
   replacesSecret,
@@ -613,6 +614,13 @@ function SealedPasteSection({
   const [ended, setEnded] = useState(false);
   // A paste the daemon never answered keeps its id, so pressing Allow again cannot paste twice.
   const pending = useRef<string | null>(null);
+  // The exact destination that id was first sent with: a retry of an unanswered save repeats it and nothing else, and the
+  // controls stay fixed until the daemon answers, so what the owner sees is what an earlier outcome (if any) holds.
+  const sentPlace = useRef<{
+    readonly edit: ReturnType<typeof placeEdit>;
+    readonly place: PastePlace | undefined;
+  } | null>(null);
+  const [unresolved, setUnresolved] = useState(false);
   const off = blocked !== undefined || sending || busy || ended;
   const route = pasteRoute(request);
   const size = pasteSize(request);
@@ -627,12 +635,17 @@ function SealedPasteSection({
   const replacing = replacesSecret(request) && edit === undefined;
   const limit = pasteLimitWords(request, edit !== undefined);
   const nameId = useId();
-  const off2 = off || nameProblem !== undefined;
+  const off2 = off || (nameProblem !== undefined && !unresolved);
+  const fixed = sending || ended || unresolved;
 
   const allow = async (): Promise<void> => {
     if (off2) return;
-    pending.current ??= crypto.randomUUID();
-    const built = sealedBody(request, defaultSubmit(request), pending.current, edit);
+    if (pending.current === null) {
+      pending.current = crypto.randomUUID();
+      sentPlace.current = { edit, place };
+    }
+    const sent = sentPlace.current;
+    const built = sealedBody(request, defaultSubmit(request), pending.current, sent?.edit);
     // Unreachable while re-observing (Allow is disabled then), and said in words if it ever is.
     if (!built.ok) {
       setFailure(built.problem);
@@ -644,10 +657,20 @@ function SealedPasteSection({
     try {
       await deliverInput(client, request, built.body);
       pending.current = null;
-      onSettled(`Pasted into ${targetRef(request)}.`);
+      sentPlace.current = null;
+      setUnresolved(false);
+      onSettled(
+        sent?.edit !== undefined && sent.place !== undefined
+          ? savedPlaceWords(sent.place)
+          : `Pasted into ${targetRef(request)}.`,
+      );
     } catch (cause) {
       const words = inputFailure(cause, request.target.kind);
-      if (words.definitive) pending.current = null;
+      if (words.definitive) {
+        pending.current = null;
+        sentPlace.current = null;
+      }
+      setUnresolved(pending.current !== null);
       setFailure(words.text);
       if (words.kind === 'ended' || words.kind === 'gone') {
         setEnded(true);
@@ -696,7 +719,7 @@ function SealedPasteSection({
                 autoCorrect="off"
                 className="kt-input mono min-h-[44px] w-full min-w-0 rounded-control border border-border bg-surface-2 px-2 text-fg"
                 data-input-place-name=""
-                disabled={sending || ended}
+                disabled={fixed}
                 id={nameId}
                 onChange={event => setChosen({ ...place, name: event.target.value })}
                 spellCheck={false}
@@ -718,7 +741,10 @@ function SealedPasteSection({
               <SegmentedChoice
                 data-input-place-scope=""
                 label="Where it is saved"
-                onChange={scope => setChosen({ ...place, scope })}
+                aria-disabled={fixed}
+                onChange={scope => {
+                  if (!fixed) setChosen({ ...place, scope });
+                }}
                 options={PASTE_SCOPE_CHOICES}
                 value={place.scope}
               />
