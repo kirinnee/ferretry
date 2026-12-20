@@ -171,6 +171,8 @@ export class SpeakerLock {
   /** The windows of the open turn that are clear enough to adapt the voiceprint from, once the turn proves clean. */
   private adaptable: { readonly unit: Float32Array; readonly seconds: number }[] = [];
   private lastAcceptedEnd: number | undefined;
+  /** While a question is open: when it opened. The minute of `other` windows it was asked about counts back from here until it is answered. */
+  private askedAtMs: number | undefined;
   private rejectedWindows: RejectedWindow[] = [];
   private droppedTurns: number[] = [];
   private openAsk: number | undefined;
@@ -270,6 +272,7 @@ export class SpeakerLock {
         if (this.learned >= this.t.enrolSeconds) {
           this.epoch += 1;
           this.openAsk = undefined;
+          this.askedAtMs = undefined;
         }
         this.learnedThisTurn = true;
         return { label: 'me', score: this.voiceprints.length > 1 ? this.best(unit) : 1 };
@@ -387,12 +390,15 @@ export class SpeakerLock {
   answer(ask: number, answer: SpeakerAnswer, nowMs: number): boolean {
     if (this.openAsk === undefined || ask !== this.openAsk) return false;
     this.openAsk = undefined;
+    // The question's sample (kept back to when it opened, however long it stayed open) is read below and let go once answered.
+    const asked = this.askedAtMs;
+    this.askedAtMs = undefined;
     // Asked under another print (it locked, was thrown or learned again since): nothing it says is about the print held now.
     if (this.askEpoch !== this.epoch) return false;
     this.epoch += 1;
     this.coolUntil = nowMs + this.t.askCooldownMs;
     if (answer === 'ignore')
-      this.ignored = [...this.ignored, ...this.rejectedVoice(nowMs)].slice(-this.t.voiceprintsMax);
+      this.ignored = [...this.ignored, ...this.rejectedVoice(nowMs, asked)].slice(-this.t.voiceprintsMax);
     else if (answer === 'me') {
       // The dropped windows are never learned from, and a window that matches the thrown-away print is the TV that enrolled first.
       // (Every LOCKED voice thrown away stays recognised: a second `me` in one call must not let the first one back in.) A print
@@ -406,7 +412,7 @@ export class SpeakerLock {
       this.learned = 0;
       this.lastAcceptedEnd = undefined;
     } else if (this.state === 'locked') {
-      const recent = this.unignoredSince(nowMs);
+      const recent = this.unignoredSince(nowMs, asked);
       const unit = weightedMean(recent.map(each => ({ vector: each.embedding, weight: each.seconds })));
       if (unit !== undefined && this.voiceprints.length < this.t.voiceprintsMax)
         this.voiceprints.push(
@@ -435,6 +441,7 @@ export class SpeakerLock {
     // Ignore is for the voice that was asked about: an ignored one never asks again (judged window by window against its own print,
     // never by a mean its own windows swamp), and another voice still does.
     if (this.ignored.length > 0 && heard.length === 0) return undefined;
+    this.askedAtMs = atMs;
     this.openAsk = this.nextAsk;
     this.askEpoch = this.epoch;
     this.nextAsk += 1;
@@ -488,20 +495,24 @@ export class SpeakerLock {
   }
 
   /** The mean voice of the `other` windows of the last minute that are not an ignored voice (none: nothing to tell it by). */
-  private rejectedVoice(nowMs: number): Float32Array[] {
-    const recent = this.unignoredSince(nowMs);
+  private rejectedVoice(nowMs: number, openedAt?: number): Float32Array[] {
+    const recent = this.unignoredSince(nowMs, openedAt);
     const unit = weightedMean(recent.map(each => ({ vector: each.embedding, weight: each.seconds })));
     return unit === undefined ? [] : [normalised(unit)];
   }
 
-  /** The `other` windows of the last `askWindowMs` before `nowMs`. */
-  private rejectedSince(nowMs: number): RejectedWindow[] {
-    return this.rejectedWindows.filter(each => each.atMs >= nowMs - this.t.askWindowMs);
+  /**
+   * The `other` windows of the last `askWindowMs` before `nowMs`; while a question is open (or being answered: `openedAt`) the minute
+   * counts back from when it opened, so the voice it asked about is kept for as long as it waits.
+   */
+  private rejectedSince(nowMs: number, openedAt: number | undefined = this.askedAtMs): RejectedWindow[] {
+    const from = Math.min(nowMs, openedAt ?? nowMs) - this.t.askWindowMs;
+    return this.rejectedWindows.filter(each => each.atMs >= from);
   }
 
   /** {@link rejectedSince} without the windows of a voice the person said to ignore. */
-  private unignoredSince(nowMs: number): RejectedWindow[] {
-    return this.rejectedSince(nowMs).filter(
+  private unignoredSince(nowMs: number, openedAt?: number): RejectedWindow[] {
+    return this.rejectedSince(nowMs, openedAt).filter(
       each => !this.ignored.some(voice => cosine(voice, each.embedding) >= this.t.thrownScore),
     );
   }

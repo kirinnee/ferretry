@@ -73,4 +73,24 @@ describe('speaker lock: ignore round 2 (end-to-end review)', () => {
     drop(lock);
     expect(drop(lock).asked).toBeUndefined();
   });
+
+  test.each([
+    ['nothing heard meanwhile', 0],
+    ['the same voice heard meanwhile', 1],
+  ])('a card left open for 61 s keeps its voice: ignoring it then mutes it (%s)', (_name, meanwhile) => {
+    clock = 0;
+    const lock = new SpeakerLock();
+    windows(lock, CALLER, 4);
+    expect(lock.judge(turn())).toEqual({ verdict: 'me' });
+    windows(lock, TV, 4);
+    drop(lock);
+    expect(drop(lock).asked).toBe(0);
+    clock += 61_000;
+    windows(lock, TV, meanwhile);
+    expect(lock.answer(0, 'ignore', clock)).toBe(true);
+    clock += ASK_COOLDOWN_MS;
+    windows(lock, TV, 4);
+    drop(lock);
+    expect(drop(lock).asked).toBeUndefined();
+  });
 });
