@@ -41,6 +41,7 @@ declare global {
     __olderPresses: (false | null)[];
     __historyStatus: TranscriptHistoryStatus;
     __pagesRead: number;
+    __olderHeld: boolean;
   }
 }
 
@@ -76,6 +77,7 @@ window.__holdOlder = () => {
 };
 window.__releaseOlder = () => release();
 window.__pagesRead = 0;
+window.__olderHeld = false;
 window.__olderPresses = [];
 let failNext = false;
 window.__failOlder = () => {
@@ -94,7 +96,12 @@ const logPage = async (_id: string, options: LogPageOptions = {}, press: ReadPre
     if (options.from === undefined && hold !== undefined) {
       const held = hold;
       hold = undefined;
-      await held.promise;
+      window.__olderHeld = true;
+      try {
+        await held.promise;
+      } finally {
+        window.__olderHeld = false;
+      }
     }
   }
   const limit = options.limit ?? 200;
