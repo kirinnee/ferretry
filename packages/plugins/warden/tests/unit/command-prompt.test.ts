@@ -4,7 +4,6 @@ import type { FormKey } from '@ferretry/core-ferrets/contract';
 import {
   type ClearFrame,
   COMMAND_PROMPT_REF,
-  type CommandJudgement,
   type CommandPromptInput,
   type CommandPromptRead,
   type CommandProvenance,
