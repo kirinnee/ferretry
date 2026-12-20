@@ -2,6 +2,7 @@ import type { AsksApiV2 } from '@ferretry/core-asks/contract/v2';
 import type { ConversationStageSource, FerretId, FerretsApi, HarnessKey } from '@ferretry/core-ferrets/contract';
 import { ApiError, type KernelPorts, type RouteHandler } from '@ferretry/kernel/contract';
 import type { ToolHandler } from '@ferretry/kernel/manifest';
+import type { RecordedLaunch } from '@ferretry/plugin-codex/contract';
 import { err, milliseconds, ok, type Result } from '@ferretry/std';
 import {
   type ConversationApi,
@@ -187,8 +188,11 @@ export function buildReading(deps: {
   readonly workSources?: () => readonly WorkSource[];
   /** The transcript parsers harness plugins declare (`transcript.parsers`), asked on the first read. */
   readonly parsers?: () => readonly TranscriptParser[];
-  /** Codex's recorded launch route, never the runtime's current preference; absent or unproved means no pane candidate. */
-  readonly codexLaunchChannel?: (ferret: FerretId) => Promise<'typed' | 'protocol' | undefined>;
+  /**
+   * What Codex's record of the ferret's CURRENT launch says (its route and when the daemon wrote it), never the runtime's
+   * current preference; absent or unproved means no pane candidate.
+   */
+  readonly codexLaunch?: (ferret: FerretId) => Promise<RecordedLaunch | undefined>;
 }): ReadingHalf {
   const { kernel, ferrets, asks } = deps;
 
@@ -343,10 +347,12 @@ export function buildReading(deps: {
       try {
         const summary = await ferrets.get(ferret);
         if (summary === undefined) return undefined;
-        if (harnessFamily(summary.harness) === 'codex' && (await deps.codexLaunchChannel?.(ferret)) !== 'typed')
-          return undefined;
+        // A Codex pane call is live only if THIS launch's process wrote it: the launch time is the proof, the rollout alone is not.
+        const codex = harnessFamily(summary.harness) === 'codex';
+        const launch = codex ? await deps.codexLaunch?.(ferret) : undefined;
+        if (codex && launch?.channel !== 'typed') return undefined;
         const tail = await reader.reads.transcriptEvents(ferret, PENDING_TOOL_TAIL, true);
-        return pendingToolUseIn(tail.events);
+        return pendingToolUseIn(tail.events, { notBefore: launch?.launchedAt });
       } catch {
         return undefined;
       }

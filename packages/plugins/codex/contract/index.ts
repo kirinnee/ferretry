@@ -2,7 +2,7 @@
  * @ferretry/plugin-codex/contract — wire schemas, port + token, events, state and config declarations, words.
  * Codex is a harness (§4.3): it takes `harnesses:codex` from Ferrets and offers nothing but a read port.
  */
-import { InstantSchema, ITEM_NAME_PATTERN } from '@ferretry/std';
+import { type Instant, InstantSchema, ITEM_NAME_PATTERN } from '@ferretry/std';
 import {
   type FerretId,
   defineConfig,
@@ -60,14 +60,23 @@ export type ProjectServerApprovals =
 
 // ─── port ────────────────────────────────────────────────────────────────────────────────────────────────────────
 
+/** What a Codex launch record says about the launch: its route, and when the daemon wrote the record (before the process began). */
+export interface RecordedLaunch {
+  readonly channel?: 'typed' | 'protocol';
+  readonly launchedAt?: Instant;
+}
+
 /** What others (Updates, Onboarding, the app) may read about this harness. The harness itself is offered through Ferrets' `harnesses` hook. */
 export interface CodexApi {
   /** Where `claude` is, how it was installed, whether Ferretry verified its version. Asks npm only when someone looks. */
   view(): Promise<HarnessCliView>;
   /** What discovery last found; `undefined` before the first look. Never reads the harness's sign-in files. */
   discovery(): Promise<Discovery | undefined>;
-  /** The route the ferret's last launch recorded; absent or unreadable is unproved, never inferred from runtime config. */
-  recordedLaunchChannel?(ferret: FerretId): Promise<'typed' | 'protocol' | undefined>;
+  /**
+   * What the ferret's CURRENT launch recorded: the route it ran on and the instant the daemon wrote the record, which is before
+   * the process started. Read-only, ids and times only; absent or unreadable is unproved, never inferred from runtime config.
+   */
+  recordedLaunch?(ferret: FerretId): Promise<RecordedLaunch | undefined>;
   /**
    * ADDITIVE. Which of a project's `.mcp.json` servers this harness takes for one ferret. Codex has no per-project
    * approval of `.mcp.json` servers: it reads a project's servers from `.codex/config.toml`, and today a Codex launch
@@ -171,6 +180,12 @@ export const CodexLaunchSettingsRecordSchema = z.strictObject({
   format: z.literal(1),
   /** One launch generation, changed even when a resume reuses the same native thread and settings. */
   launchId: z.string().uuid().optional(),
+  /**
+   * The instant the daemon wrote THIS launch's record, always before it starts the process. A rollout call stamped after it was
+   * written by this process, one stamped before it by an earlier one: the proof the Warden's read of a pane ferret needs.
+   * Absent on a record written before it existed: no pane call is then offered until the next launch.
+   */
+  launchedAt: InstantSchema.optional(),
   sections: z.strictObject({
     'permission-mode': SectionDigestSchema,
     'fixed-layer': SectionDigestSchema,

@@ -25,22 +25,35 @@ const npmLatest = async () =>
   new Response(JSON.stringify({ version: '0.145.0' }), { headers: { 'content-type': 'application/json' } });
 
 describe('codex daemon half', () => {
-  test('the recorded launch channel is read-only and refuses missing, older or damaged records', async () => {
+  test('the recorded launch is read-only: the route and the launch time, from missing, older or damaged records', async () => {
     const { spawn } = machine({});
     const host = await testHost({ plugins: [daemon], spawn, fetch: npmLatest });
     try {
-      const read = host.provided(CodexPort).recordedLaunchChannel;
+      const read = host.provided(CodexPort).recordedLaunch;
       expect(read).toBeDefined();
       const id = ferretId('f1');
       expect(await read?.(id)).toBeUndefined();
-      for (const channel of ['typed', 'protocol', undefined] as const) {
+      const launchedAt = '2026-12-20T10:30:00.000Z';
+      for (const [channel, at] of [
+        ['typed', launchedAt],
+        ['protocol', launchedAt],
+        ['typed', undefined],
+        [undefined, launchedAt],
+        [undefined, undefined],
+      ] as const) {
         const raw = JSON.stringify({
           format: 1,
+          launchId: '0d3c1d3e-6b0f-4a55-9b53-8d7a6f4a2c11',
           sections: { 'permission-mode': 'a'.repeat(64), 'fixed-layer': 'b'.repeat(64), settings: 'c'.repeat(64) },
           ...(channel === undefined ? {} : { channel }),
+          ...(at === undefined ? {} : { launchedAt: at }),
         });
         host.state('codex').plant(CODEX_LAUNCH_SETTINGS, raw, id);
-        expect(await read?.(id)).toBe(channel);
+        // Ids and times only: nothing else of the record (sections, runtime, paths) leaves.
+        expect(await read?.(id)).toEqual({
+          ...(channel === undefined ? {} : { channel }),
+          ...(at === undefined ? {} : { launchedAt: at }),
+        });
         expect(host.state('codex').raw(CODEX_LAUNCH_SETTINGS, id)).toBe(raw);
       }
       host.state('codex').plant(CODEX_LAUNCH_SETTINGS, '{broken', id);

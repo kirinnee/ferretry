@@ -213,7 +213,9 @@ export const lifecyclePart: HarnessPart<'start' | 'resume' | 'stop'> = ({
       sqlite,
       channel,
     );
-    const record = { ...settings, launchId: randomUUID() };
+    // `launchedAt` is the proof a rollout call was written by THIS process: it is taken before the process starts, so a call
+    // stamped after it is this launch's and one before it an earlier process's.
+    const record = { ...settings, launchId: randomUUID(), launchedAt: kernel.clock.now() };
     try {
       await kernel.state.write(CODEX_LAUNCH_SETTINGS, record, ferret);
     } catch {

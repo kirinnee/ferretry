@@ -575,10 +575,17 @@ describe('the Codex harness', () => {
         const auto = await launch('auto');
         should(interactive.records.length).equal(1);
         should(auto.records.length).equal(1);
-        const { launchId: interactiveId, ...interactiveSettings } = CodexLaunchSettingsRecordSchema.parse(
-          interactive.records[0],
-        );
-        const { launchId: autoId, ...autoSettings } = CodexLaunchSettingsRecordSchema.parse(auto.records[0]);
+        // The launch's own identity (id and time) differs by design; every setting of it does not.
+        const {
+          launchId: interactiveId,
+          launchedAt: _interactiveAt,
+          ...interactiveSettings
+        } = CodexLaunchSettingsRecordSchema.parse(interactive.records[0]);
+        const {
+          launchId: autoId,
+          launchedAt: _autoAt,
+          ...autoSettings
+        } = CodexLaunchSettingsRecordSchema.parse(auto.records[0]);
         should(interactiveSettings).eql(autoSettings);
         should(typeof interactiveId).equal('string');
         should(interactiveId).not.equal(autoId);
@@ -983,6 +990,36 @@ describe('the Codex harness: the channel a launch runs on', () => {
       should((world.records as { channel?: string }[]).map(record => record.channel)).eql(['protocol', 'typed']);
       should(scriptOf(run.seen[0]?.spec.command ?? [])).containEql('app-server');
       should(run.seen[1]?.spec.command).not.containEql('sh');
+    });
+  }
+
+  for (const call of ['start', 'resume'] as const) {
+    it(`a ${call} records launchedAt from the daemon clock BEFORE the process starts, a new one at every launch`, async () => {
+      const world = harnessOver(LOCATED, 'auto');
+      const recordedWhenStarted: number[] = [];
+      const started = { handle: '%1', startedAt: '2026-10-20T09:00:00.000Z' };
+      const runner = {
+        key: 'tmux',
+        start: async () => (recordedWhenStarted.push(world.records.length), ok(started)),
+        resume: async () => (recordedWhenStarted.push(world.records.length), ok(started)),
+        stop: async () => undefined,
+      } as unknown as Runner;
+      const run = async () =>
+        call === 'start'
+          ? await world.harness.start(specOf(), runner, ENV)
+          : await world.harness.resume(specOf(), runner, ENV, 'conv-1');
+      const before = Date.now();
+      await run();
+      await run();
+      const after = Date.now();
+
+      // Each record was already written when its process was started: a call the process writes is stamped after it.
+      should(recordedWhenStarted).eql([1, 2]);
+      const [first, second] = world.records.map(record => CodexLaunchSettingsRecordSchema.parse(record));
+      const times = [first?.launchedAt, second?.launchedAt].map(time => Date.parse(time ?? ''));
+      should(times.every(time => time >= before && time <= after)).be.true();
+      should(times[1]).not.be.below(times[0] ?? 0);
+      should(first?.launchId).not.equal(second?.launchId);
     });
   }
 

@@ -17,6 +17,7 @@ import {
   type CodexApi,
   type Discovery,
   type HarnessConfig,
+  type RecordedLaunch,
   HarnessConfigSchema,
 } from '../contract/index.ts';
 import { codexHarness } from './adapters/codex-harness.ts';
@@ -312,9 +313,12 @@ export default implementDaemon(manifest, {
       update: { view, start, settled: () => service.settled() },
     });
 
-    const recordedLaunchChannel = async (ferret: FerretId): Promise<'typed' | 'protocol' | undefined> => {
+    // Ids and times only: the route and when the daemon wrote THIS launch's record. Never settings, paths or fingerprints.
+    const recordedLaunch = async (ferret: FerretId): Promise<RecordedLaunch | undefined> => {
       const record = await kernel.state.read(CODEX_LAUNCH_SETTINGS, ferret);
-      return record.ok ? record.value?.channel : undefined;
+      if (!record.ok || record.value === undefined) return undefined;
+      const { channel, launchedAt } = record.value;
+      return { ...(channel === undefined ? {} : { channel }), ...(launchedAt === undefined ? {} : { launchedAt }) };
     };
 
     return {
@@ -323,7 +327,7 @@ export default implementDaemon(manifest, {
       doctor: { 'codex-paths': codexDoctor(locate) },
       // `approvedProjectServers` is always `not-taken` (Codex takes no `.mcp.json` server's sign-in, as today); MCP
       // answers `not-taken` for a Codex launch without asking, so this is the contract's answer, not MCP's gate.
-      provides: { codex: { view, discovery, approvedProjectServers: codexProjectApprovals, recordedLaunchChannel } },
+      provides: { codex: { view, discovery, approvedProjectServers: codexProjectApprovals, recordedLaunch } },
       hooks: {
         // The Warden's read of the screens this plugin draws (it has no nudge to add: a declined Codex screen says nothing).
         'warden.dialog-rules.codex:dialog-rules': { rules: CODEX_DIALOG_RULES },

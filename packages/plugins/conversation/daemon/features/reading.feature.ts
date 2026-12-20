@@ -16,7 +16,7 @@ export default {
       kernel: f.kernel,
       ferrets: f.ferrets,
       asks: f.asks,
-      codexLaunchChannel: async ferret => await f.daemon.uses.codex.current()?.recordedLaunchChannel?.(ferret),
+      codexLaunch: async ferret => await f.daemon.uses.codex.current()?.recordedLaunch?.(ferret),
       onKept: (ferret, link) => f.kernel.events.publish(LinkKept, { ferret, link }),
       workSources: () => f.hooks.contributions(SearchSources).map(contribution => contribution.item),
       // The parsers harness plugins declare for their own transcript formats, asked on the first read (all plugins are built by then).

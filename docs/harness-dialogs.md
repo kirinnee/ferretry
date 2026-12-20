@@ -297,6 +297,10 @@ makes, so it is a separate, narrowly typed path and not a dialog rule: the three
   **A Codex pane ferret is answered by TURN, not message** (ST-T): Codex writes no turn on a call, so the reader carries the turn forward from the
   rollout's `task_started` / `turn_context` records (`turnId`; `turnEnded` when a later completion, abort, start or context supersedes a call,
   including a boundary with no proved turn id). A recorded `typed` launch is required; a missing, unreadable or protocol launch refuses.
+  **The turn only groups calls; liveness is the launch time.** The Codex launch record carries `launchedAt` (the daemon's clock, written with the
+  `launchId` BEFORE the process starts), and a call is offered only if its own rollout timestamp is strictly after it: a rollout alone cannot tell the
+  live process's call from a dead one's (Codex can cold-resume after a crash with no boundary at all). No record, no `launchedAt`, no timestamp or one
+  that does not parse refuses. Declared residual: a wall-clock step BACKWARD larger than the gap between the old call and the relaunch.
   The same rules hold with the turn in the message's place (the window holds the
   turn's start after a record of another turn, nothing of another turn follows, one waiting call), and the command is the `cmd` of an
   `exec_command` call, MEASURED against codex 0.170.0 to be exactly what its approval prompt prints after `$ ` (any other tool form, `shell`,

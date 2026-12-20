@@ -96,20 +96,20 @@ describe('the turn a Codex record belongs to (codexTurnTags)', () => {
     ]);
   });
 
-  test('a checkpoint that follows a call (a cold resume) ends the turn: it is no proof the old call belongs to a live one', () => {
+  test('a checkpoint carries the turn wherever it sits (a cold resume too: that call is refused by its timestamp, not here)', () => {
     expect(tags([started('t1'), context('t1'), call('c1'), checkpoint()])).toEqual([
       { turnId: 't1', turnEnded: true },
-      { turnId: 't1', turnEnded: true },
-      { turnId: 't1', turnEnded: true },
-      {},
+      { turnId: 't1' },
+      { turnId: 't1' },
+      { turnId: 't1' },
     ]);
   });
 
-  test('a checkpoint before any turn marker names no turn, and a checkpoint straight after a start (no context) proves nothing and ends the turn', () => {
+  test('a checkpoint before any turn marker names no turn, and one after a start carries it until a boundary ends it', () => {
     expect(tags([checkpoint(), started('t1'), checkpoint(), context(), call('c1')])).toEqual([
       {},
       { turnId: 't1', turnEnded: true },
-      {},
+      { turnId: 't1', turnEnded: true },
       {},
       {},
     ]);
