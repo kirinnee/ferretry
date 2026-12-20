@@ -101,11 +101,13 @@ export function createRemoteFerrets(deps: RemoteDeps): RemoteFerrets {
 
   /** What the host holds, cut down to the ferrets its own record claims: it cannot report on any other. */
   const claimed = (host: TailHostId, back: HostReturn): HostReturn => {
-    const resume = back.resume.filter(item => {
-      if (deps.machineOf(item.ferretId) === host) return true;
-      deps.say(`remote: host ${host} reported on a ferret that is not its own (${item.ferretId}); dropped`);
-      return false;
-    });
+    const resume = back.resume.filter(item => deps.machineOf(item.ferretId) === host);
+    // One line however many: a host may name thousands of ferrets in one answer, on every link.
+    const foreign = back.resume.find(item => deps.machineOf(item.ferretId) !== host);
+    if (foreign !== undefined)
+      deps.say(
+        `remote: host ${host} reported on ${back.resume.length - resume.length} ferrets that are not its own (first: ${foreign.ferretId}); dropped`,
+      );
     return { boot: back.boot, resume };
   };
 
@@ -113,6 +115,8 @@ export function createRemoteFerrets(deps: RemoteDeps): RemoteFerrets {
     if (removed.has(host)) return;
     if (!up) return await deps.link.linkDown(host);
     const back = await deps.bus.returned(host);
+    // A revoke that landed while the host was answering stands: the answer must not make it a link again.
+    if (removed.has(host)) return;
     // A host that is up but cannot say what it holds is not yet a link: it is asked again a few times, then left down until the
     // next word from its state.
     if (back === undefined) {

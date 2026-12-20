@@ -25,6 +25,31 @@ function onMachine(outcome: RemoteOutcome | undefined) {
   return { ...f, asked };
 }
 
+describe('the neighbours hear that a ferret is stopping only once its machine agreed', () => {
+  for (const [outcome, heard] of [
+    [{ outcome: 'done' }, 1],
+    [{ outcome: 'removed' }, 1],
+    [{ outcome: 'unreachable' }, 0],
+    [{ outcome: 'refused', reason: 'no' }, 0],
+  ] as const)
+    test(`a machine that says ${outcome.outcome}: ${heard} announcement`, async () => {
+      const f = onMachine(outcome);
+      const told: string[] = [];
+      f.ports.stopping = ferret => void told.push(ferret);
+      await f.service.stop(f.id, 'now').catch(() => undefined);
+      expect(told).toHaveLength(heard);
+    });
+
+  test('a ferret on this machine is announced as before', async () => {
+    const f = fixture();
+    const told: string[] = [];
+    f.ports.stopping = ferret => void told.push(ferret);
+    await f.live('x');
+    await f.service.stop(f.id, 'now');
+    expect(told).toEqual([f.id]);
+  });
+});
+
 describe('stop of a ferret on another machine', () => {
   test('asks its machine and settles the record stopped; no local pane is touched', async () => {
     const f = onMachine({ outcome: 'done' });

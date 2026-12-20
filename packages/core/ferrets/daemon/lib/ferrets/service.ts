@@ -1326,12 +1326,14 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve'> {
     if ((await this.ports.causes?.stopped(ferret, by, said, record.state === 'stopped')) === false)
       await this.ports.history?.(ferret, 'session.cause_unrecorded', { act: 'stop' }).catch(() => undefined);
     if (record.state === 'stopped') return await this.restateStop(record, reason, cause);
-    this.ports.stopping?.(ferret);
     if (record.machine !== undefined) {
+      // Asked first: the neighbours hear `ferret.stopping` only once the machine agreed, so a refused stop leaves nothing undone.
       await stopOnMachine(this.remote, record.id, how);
+      this.ports.stopping?.(ferret);
       await this.settle(record, 'stopped', 'stopped', cause);
       return await this.ports.history?.(ferret, 'session.stopped', { reason: said });
     }
+    this.ports.stopping?.(ferret);
     const harness = this.ports.harness(record.harness);
     const runner = this.ports.runner(ferret);
     if (record.handle !== undefined && (harness === undefined || runner === undefined))

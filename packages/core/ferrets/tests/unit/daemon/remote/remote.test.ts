@@ -39,11 +39,14 @@ function rig() {
   const behaviour: {
     returned: HostReturn | undefined;
     control: ControlOutcome;
-  } = { returned: { boot: 'b1', resume: [] }, control: { outcome: 'done' } };
+    /** Holds every answer of `returned` until it settles. */
+    wait: Promise<void> | undefined;
+  } = { returned: { boot: 'b1', resume: [] }, control: { outcome: 'done' }, wait: undefined };
   const bus: HostBus = {
     send: async (host, ferret) => void calls.push(`send ${host} ${ferret}`),
     returned: async host => {
       calls.push(`returned ${host}`);
+      await behaviour.wait;
       return behaviour.returned;
     },
     control: async (host, method, body) => {
@@ -131,8 +134,9 @@ describe('which ferret is whose', () => {
     };
     await arrive('h1');
     expect(link.reach('h1').state).toBe('up');
-    expect(said.filter(line => line.includes('not its own'))).toHaveLength(2);
-    expect(said.some(line => line.includes(other))).toBe(true);
+    expect(said.filter(line => line.includes('not its own'))).toEqual([
+      `remote: host h1 reported on 2 ferrets that are not its own (first: ${other}); dropped`,
+    ]);
     expect(remote.claims('h1', other)).toBe(false);
   });
 });
@@ -384,6 +388,25 @@ describe('a revoked host', () => {
     await go('h1', 'up');
     expect(calls).toEqual([]);
     expect(machines.get(mine)).toBe('h1');
+  });
+
+  test('a revoke that lands while the host is still answering is not undone by that answer', async () => {
+    const { remote, link, behaviour, registered, up, calls } = rig();
+    let release!: () => void;
+    behaviour.wait = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    registered.add('h1');
+    up.add('h1');
+    remote.look();
+    await flush();
+    expect(calls).toEqual(['returned h1']);
+    await remote.revoked('h1');
+    release();
+    await flush();
+    expect(link.reach('h1').state).toBe('down');
+    expect(remote.chip(mine)).toEqual({ show: 'none' });
+    expect(await remote.send(mine, request)).toEqual({ outcome: 'refused', reason: 'that machine was removed' });
   });
 
   test('a host that was being listened to stops being listened to, and a retry that waits is cancelled', async () => {
