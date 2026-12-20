@@ -393,6 +393,23 @@ export class BrowserCapture {
     });
   }
 
+  /**
+   * A frame drawn at the page's device scale. Chrome's screencast always sends CSS pixels, whatever the page is emulated at
+   * (measured: 390x700 at 1, 2 and 3), so a sharp frame is a screenshot taken when the screencast says the page changed.
+   * It is held to the same guard as a native frame: a clean field scan must already cover the moment BEFORE the picture was
+   * asked for, and a second one must complete AFTER it came back (`renderedAt` is that earlier moment, the scan runs later).
+   * A page that holds a sensitive field takes the frozen, masked path below, exactly as a native frame does.
+   */
+  async sharpFrame(page: Page): Promise<string> {
+    const context = page.context();
+    if (this.sensitiveContexts.has(context) || this.protectedContexts.has(context)) return await this.frame(page, '');
+    const session = await this.session(page);
+    const askedAt = this.now() / 1000;
+    const shot = await session.send('Page.captureScreenshot', { format: 'jpeg', quality: 50, fromSurface: true });
+    await this.cleanFrame(page, { renderedAt: askedAt });
+    return shot.data;
+  }
+
   async frame(page: Page, nativePixels: string, renderedAt?: unknown): Promise<string> {
     const context = page.context();
     if (!this.sensitiveContexts.has(context) && !this.protectedContexts.has(context)) {

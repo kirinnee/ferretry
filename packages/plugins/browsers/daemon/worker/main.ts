@@ -1007,12 +1007,11 @@ async function startScreencast(page: Page, viewport: Viewport): Promise<void> {
   await session.send('Page.enable');
   await capture.write(page, async () => await applyViewport(page, viewport));
   await capture.prepareFrames(page).catch(() => rearm.refused());
-  const scale = viewports.get(id)?.scale ?? 1;
   await session.send('Page.startScreencast', {
     format: 'jpeg',
     quality: 50,
-    maxWidth: Math.round(viewport.width * scale),
-    maxHeight: Math.round(viewport.height * scale),
+    maxWidth: viewport.width,
+    maxHeight: viewport.height,
     everyNthFrame: 1,
   });
 }
@@ -1032,7 +1031,11 @@ async function stopScreencast(id: string): Promise<void> {
 async function frame(event: CaptureFrameEvent, session: CDPSession, page: Page, epoch: number): Promise<void> {
   const id = pageId(page);
   if (screencasts.get(id) !== session || typeof event.data !== 'string' || typeof event.sessionId !== 'number') return;
-  const pixels = await capture.frame(page, event.data, event.metadata?.timestamp);
+  // A page drawn sharper than 1 is shown from its own screenshot: the screencast only says WHEN it changed (see `sharpFrame`).
+  const pixels =
+    (viewports.get(id)?.scale ?? 1) > 1
+      ? await capture.sharpFrame(page)
+      : await capture.frame(page, event.data, event.metadata?.timestamp);
   if (screencasts.get(id) !== session || castEpochs.get(id) !== epoch) return;
   frameSerial += 1;
   heldFrames.set(frameSerial, { session, cdpSessionId: event.sessionId });

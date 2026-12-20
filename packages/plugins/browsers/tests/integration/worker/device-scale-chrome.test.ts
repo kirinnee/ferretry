@@ -27,6 +27,11 @@ const PHONE = { width: 390, height: 700 } as const;
 const HAIRLINE = { top: 100, left: 20, width: 300 } as const;
 const BUTTONS = { a: { x: 80, y: 230 }, b: { x: 260, y: 330 } } as const;
 
+/** A filled password field at (30, 40) 240x40 CSS px: a sharp frame of it must be painted over like any other. */
+const SECRET_PAGE = `<!doctype html><title>Secret</title><body style="margin:0;background:#fff">
+<input id="secret" type="password" style="position:absolute;left:30px;top:40px;width:240px;height:40px;margin:0;border:0;padding:0;background:#fff;color:#000;font:20px monospace">
+<script>document.querySelector("#secret").value = "synthetic-scale-secret-0001"</script></body>`;
+
 const PAGE = `<!doctype html><title>Scale</title><body style="margin:0;background:#fff">
 <div style="position:absolute;left:${String(HAIRLINE.left)}px;top:${String(HAIRLINE.top)}px;width:${String(HAIRLINE.width)}px;height:1px;background:#000"></div>
 <button id="a" style="position:absolute;left:20px;top:200px;width:120px;height:60px;margin:0" onclick="window.hit='a'">A</button>
@@ -99,9 +104,9 @@ async function inspect(
   );
 }
 
-async function open(): Promise<void> {
-  pageId = (await client.newPage({ url: `http://127.0.0.1:${String(site.port)}/scale` })).actedPageId;
-  const page = context.pages().find(each => each.url().endsWith('/scale'));
+async function open(path = '/scale'): Promise<void> {
+  pageId = (await client.newPage({ url: `http://127.0.0.1:${String(site.port)}${path}` })).actedPageId;
+  const page = context.pages().find(each => each.url().endsWith(path));
   if (page === undefined) throw new Error('the page did not open');
   raw = page;
   await raw.bringToFront();
@@ -123,7 +128,10 @@ describe('a screen that watches the page sharply', () => {
     site = Bun.serve({
       hostname: '127.0.0.1',
       port: 0,
-      fetch: () => new Response(PAGE, { headers: { 'content-type': 'text/html' } }),
+      fetch: request =>
+        new Response(new URL(request.url).pathname === '/secret' ? SECRET_PAGE : PAGE, {
+          headers: { 'content-type': 'text/html' },
+        }),
     });
     const args = ['--no-sandbox', '--no-proxy-server', '--disable-background-networking'];
     context = await chromium.launchPersistentContext(join(root, 'profile'), {
@@ -235,6 +243,37 @@ describe('a screen that watches the page sharply', () => {
       }
       expect(sizes[0]).toEqual({ viewport: [PHONE.width, PHONE.height], element: [120, 60] });
       expect(sizes[1]).toEqual(sizes[0]);
+    } finally {
+      await client.stopScreencast(pageId, seen.listener);
+      await client.closePage(pageId);
+      pageId = '';
+    }
+  }, 60_000);
+
+  it('paints a filled password field over in a sharp frame, as in any other', async () => {
+    await open('/secret');
+    const seen = viewer();
+    await client.startScreencast(pageId, PHONE, seen.listener);
+    try {
+      for (const scale of [1, 2, 3]) {
+        await client.resize(pageId, { ...PHONE, scale });
+        const frame = await seen.next(each => scaleOf(each) === scale, `frame at ${String(scale)}x`);
+        const rows = 20 * scale;
+        const field = await inspect(frame.dataBase64, 'image/jpeg', {
+          x: 150 * scale,
+          from: 50 * scale,
+          to: 70 * scale,
+        });
+        const clear = await inspect(frame.dataBase64, 'image/jpeg', {
+          x: 350 * scale,
+          from: 50 * scale,
+          to: 70 * scale,
+        });
+        expect(field.width).toBe(PHONE.width * scale);
+        // The dots a password shows could never fill a column: a black box over the field does.
+        expect(field.ink / rows).toBeGreaterThan(0.9);
+        expect(clear.ink / rows).toBeLessThan(0.1);
+      }
     } finally {
       await client.stopScreencast(pageId, seen.listener);
       await client.closePage(pageId);
