@@ -2,9 +2,16 @@ import { headerValue, type RouteHandler } from '@ferretry/kernel/contract';
 import {
   parseTaskRef,
   type TaskId,
+  type WorkApproveRequest,
+  WorkApproveRequestSchema,
   type WorkMoveResponse,
+  type WorkSpecRequest,
+  WorkSpecRequestSchema,
+  type WorkSpecResponse,
   type WorkStageRequest,
   WorkStageRequestSchema,
+  type WorkSupersedeRequest,
+  WorkSupersedeRequestSchema,
   type WorkTriageRequest,
   WorkTriageRequestSchema,
   workWire,
@@ -13,14 +20,27 @@ import type { BoardCaller } from '../lib/board/index.ts';
 import { answer, boardCaller, FY_REQUEST_ID_HEADER, parseBody, pathParameter } from './http.ts';
 import { ApiError } from '@ferretry/kernel/contract';
 
-/** The Work writes of a task over HTTP (Work wiring E2): triage and stage moves. */
+/** The Work writes of a task over HTTP: triage and stage moves (E2), and its spec, its yes and a change of mind (E3'). */
 export interface WorkSubsystem {
   triage(id: TaskId, request: WorkTriageRequest, caller: BoardCaller, requestId?: string): Promise<WorkMoveResponse>;
   move(id: TaskId, request: WorkStageRequest, caller: BoardCaller, requestId?: string): Promise<WorkMoveResponse>;
+  writeSpec(id: TaskId, request: WorkSpecRequest, caller: BoardCaller, requestId?: string): Promise<WorkSpecResponse>;
+  approve(id: TaskId, request: WorkApproveRequest, caller: BoardCaller, requestId?: string): Promise<WorkSpecResponse>;
+  supersede(
+    id: TaskId,
+    request: WorkSupersedeRequest,
+    caller: BoardCaller,
+    requestId?: string,
+  ): Promise<WorkSpecResponse>;
 }
 
 type WorkRoutes = {
-  readonly [Key in 'POST /v1/board/tasks/:taskId/triage' | 'POST /v1/board/tasks/:taskId/stage']: RouteHandler;
+  readonly [Key in
+    | 'POST /v1/board/tasks/:taskId/triage'
+    | 'POST /v1/board/tasks/:taskId/stage'
+    | 'PUT /v1/board/tasks/:taskId/spec'
+    | 'POST /v1/board/tasks/:taskId/spec/approve'
+    | 'POST /v1/board/tasks/:taskId/supersede']: RouteHandler;
 };
 
 const pathTaskId = (call: Parameters<RouteHandler>[0]): TaskId => {
@@ -33,6 +53,22 @@ const requestIdOf = (call: Parameters<RouteHandler>[0]): string | undefined => {
   const key = headerValue(call.request, FY_REQUEST_ID_HEADER)?.trim();
   return key === '' ? undefined : key;
 };
+
+/** The Work writes of a task: the stage moves are the Work service's, the spec's three writes the spec service's. */
+export const workSubsystem = (
+  work: Pick<WorkSubsystem, 'triage' | 'move'>,
+  spec: {
+    write: WorkSubsystem['writeSpec'];
+    approve: WorkSubsystem['approve'];
+    supersede: WorkSubsystem['supersede'];
+  },
+): WorkSubsystem => ({
+  triage: (id, request, caller, requestId) => work.triage(id, request, caller, requestId),
+  move: (id, request, caller, requestId) => work.move(id, request, caller, requestId),
+  writeSpec: (id, request, caller, requestId) => spec.write(id, request, caller, requestId),
+  approve: (id, request, caller, requestId) => spec.approve(id, request, caller, requestId),
+  supersede: (id, request, caller, requestId) => spec.supersede(id, request, caller, requestId),
+});
 
 /**
  * `operator` throughout, plus the `fleet` capability (the manifest), like every other write of a task. WHO may write WHICH
@@ -51,6 +87,24 @@ export function workRoutes(work: WorkSubsystem): WorkRoutes {
       const id = pathTaskId(call);
       const request = await parseBody(call, WorkStageRequestSchema);
       return await answer(async () => workWire(await work.move(id, request, caller, requestIdOf(call))));
+    },
+    'PUT /v1/board/tasks/:taskId/spec': async call => {
+      const caller = boardCaller(call);
+      const id = pathTaskId(call);
+      const request = await parseBody(call, WorkSpecRequestSchema);
+      return await answer(async () => workWire(await work.writeSpec(id, request, caller, requestIdOf(call))));
+    },
+    'POST /v1/board/tasks/:taskId/spec/approve': async call => {
+      const caller = boardCaller(call);
+      const id = pathTaskId(call);
+      const request = await parseBody(call, WorkApproveRequestSchema);
+      return await answer(async () => workWire(await work.approve(id, request, caller, requestIdOf(call))));
+    },
+    'POST /v1/board/tasks/:taskId/supersede': async call => {
+      const caller = boardCaller(call);
+      const id = pathTaskId(call);
+      const request = await parseBody(call, WorkSupersedeRequestSchema);
+      return await answer(async () => workWire(await work.supersede(id, request, caller, requestIdOf(call))));
     },
   };
 }

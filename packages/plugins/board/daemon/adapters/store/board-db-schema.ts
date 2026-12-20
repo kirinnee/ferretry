@@ -121,4 +121,6 @@ export const BOARD_DB_SCHEMA: readonly string[] = [
   // The project-wide history (E20b, appended): the STRUCTURAL events of every task, newest first by (at, task, seq), so a page is one
   // index walk from the cursor and never a sort. The bulk pile of notes is not in it.
   'CREATE INDEX card_events_at ON card_events (at DESC, card_id DESC, seq DESC) WHERE bulk = 0',
+  // Work wiring E3' (appended): every spec VERSION, kept as written (one row per task and version, never updated): `work_specs` holds only the version that stands, and a change of mind needs the old ones.
+  'CREATE TABLE work_spec_versions (task_id TEXT NOT NULL, version INTEGER NOT NULL, markdown TEXT NOT NULL, at TEXT NOT NULL, PRIMARY KEY (task_id, version)) WITHOUT ROWID',
 ];

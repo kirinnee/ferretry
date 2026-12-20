@@ -134,6 +134,10 @@ required, and a `never` expiry with a reminder is E21/E24b work, to be added bef
 gives an expiry of "none": daemon down, disk full and an unknown device.** They are causes (`daemon-down`, `disk-full`, `unknown-device`) and skip the push cap, but
 they cannot be raised as the spec draws them (no expiry) until that work lands: a producer today gives them a far-off `expiresAt` it ends itself.
 
+## Topic autonomy and pinned suggestions
+
+The owner sets a topic's autonomy with `fy topic autonomy A12 own|ask`. `own` grants the topic's lead permission to keep working and merge; `ask` asks each time. An absent autonomy field means unanswered and behaves as `ask`. The owner can keep up to twelve suggestions with `fy topic pin A12 "text"` and remove one with `fy topic unpin A12 <pin-id>`. The fields travel in the whole document printed by `fy topic show A12 --yaml` and accepted by `fy topic put`; ferrets may preserve them but cannot change them.
+
 ## One channel per topic
 
 **An agenda is one channel of the owner's attention: one context they switch into.** Everything in it is something

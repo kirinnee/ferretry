@@ -26,6 +26,7 @@ import { OutboxDrainer } from './lib/drainer.ts';
 import { asksArchivable } from './lib/retention/index.ts';
 import { withTopics } from './lib/retention/topics-archivable.ts';
 import { RequestsService } from './lib/requests/service.ts';
+import { TopicFieldsService } from './lib/topics/fields.ts';
 import { TopicsService, type TopicsServiceDeps } from './lib/topics/service.ts';
 import { requestRoutes } from './lib/routes/request-routes.ts';
 import { topicRoutes } from './lib/routes/topic-routes.ts';
@@ -118,6 +119,13 @@ export default implementDaemon(manifest, {
         answered: payload => kernel.events.publish(AskAnsweredV2, payload as never),
       },
     });
+    const fields = new TopicFieldsService({
+      store,
+      topics,
+      asks: v2,
+      clock: { now },
+      publish: { changed: payload => kernel.events.publish(AsksChangedV2, payload) },
+    });
     const drainer = new OutboxDrainer({
       store,
       delivery: () => {
@@ -202,12 +210,17 @@ export default implementDaemon(manifest, {
         asksV2: perNeeder(needer => ({
           ...v2.view(needer.id),
           oneOff: input => topics.oneOff(needer.id, input),
+          standingTopic: input => topics.standingTopic(needer.id, input),
+          raiseAgenda: (agenda, meta) => topics.raiseAgenda(needer.id, agenda, meta),
           touchTopic: topic => topics.touch(topic),
           readTopic: topic => topics.readTopic(topic, { existing: false }),
           readAgenda: agenda => topics.readAgenda(agenda, { existing: false }),
           raiseRequest: (input, meta) => requests.raise(needer.id, input, meta),
           endRequest: (ref, reason, meta) => requests.end(needer.id, ref, reason, meta),
           requestPush: ref => requests.push(ref),
+          topicFields: topic => fields.topicFields(topic),
+          setTopicAutonomy: (topic, autonomy, proof, meta) =>
+            fields.setTopicAutonomy(needer.id, topic, autonomy, proof, meta),
         })),
       },
     };

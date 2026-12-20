@@ -90,4 +90,6 @@ export const ASKS_SCHEMA: readonly string[] = [
   'CREATE INDEX ask_requests_problem ON ask_requests (problem_key, ask_id)',
   // Work wiring E22b (appended): a write of an object's document marks its ask for the search index (a topic's tabs, an agenda's round).
   ...ASK_OBJECT_SEARCH_SCHEMA,
+  // Owner answers remain consumed after the request ledger is swept: old answers never restore a revoked grant.
+  'CREATE TABLE ask_topic_autonomy_answers (answer_id TEXT PRIMARY KEY, caller TEXT NOT NULL, topic_id INTEGER NOT NULL, autonomy TEXT NOT NULL)',
 ];

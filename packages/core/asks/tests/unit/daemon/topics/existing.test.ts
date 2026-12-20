@@ -115,3 +115,34 @@ describe('an existing item read as a topic', () => {
     expect(await topics.readAgenda((await raise({ kind: 'notice' })) as never, { existing: false })).toBeUndefined();
   });
 });
+
+test('old topic projections retain owner autonomy and pins, and a raiser cannot alter them', async () => {
+  const id = await raise({ kind: 'notice' });
+  const old = await topics.readTopic(id, { existing: true });
+  if (old === undefined) throw new Error('missing topic');
+  expect(old?.topic.pinned).toEqual([]);
+  expect(old?.topic.autonomy).toBeUndefined();
+  const topic = { ...old.topic, autonomy: 'own' as const, pinned: [{ id: 'idea', text: 'Keep it' }] };
+  await topics.replaceTopic('asks', id, { etag: old.etag, topic }, { requestId: 'old-owner', by: 'host' });
+  const read = await topics.readTopic(id, { existing: true });
+  if (read === undefined) throw new Error('missing topic');
+  expect(read?.topic).toEqual(topic);
+  const refused: unknown = await topics
+    .replaceTopic('plugin-old', id, { etag: read.etag, topic: { ...topic, pinned: [] } }, { requestId: 'old-forged' })
+    .then(
+      () => undefined,
+      error => error,
+    );
+  expect(refused).toBeInstanceOf(Error);
+  expect((refused as Error).message).toContain('owner');
+  await topics.replaceTopic(
+    'plugin-old',
+    id,
+    { etag: read.etag, topic: { ...topic, context: 'New context' } },
+    { requestId: 'old-preserved' },
+  );
+  expect((await topics.readTopic(id, { existing: true }))?.topic).toMatchObject({
+    autonomy: 'own',
+    pinned: topic.pinned,
+  });
+});

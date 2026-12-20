@@ -1,3 +1,4 @@
+import { requireTopicPreferences } from '../../contract/v2/topics.ts';
 import { clipText, storableText, UNSTORABLE_TEXT_MESSAGE } from '../../contract/v2/text.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import { type Instant, InstantSchema } from '@ferretry/std';
@@ -100,7 +101,7 @@ import {
   markAnswering,
   planObject,
   type ObjectDb,
-  type ProjectedTab,
+  type TopicProjection,
   projectionOf,
   writeProjection,
 } from './topics/statements.ts';
@@ -627,7 +628,7 @@ export class AsksService {
     ref: AskRef,
     document: AskDocument,
     meta: RequestMeta,
-    projection?: readonly ProjectedTab[],
+    projection?: TopicProjection,
   ): Promise<{ readonly etag: string; readonly changed: boolean }> {
     const { requestId } = RequestMetaSchema.parse(meta);
     const by = actorOf(caller, meta.by, 'patch');
@@ -636,6 +637,12 @@ export class AsksService {
       authorize: row => requireOwnerOrRaiser(by, row.raiser),
       decide: async row => {
         if (row.state !== 'open') throw new AskRefusedError('that ask is closed', 'closed');
+        if (projection !== undefined)
+          requireTopicPreferences(
+            by,
+            projection,
+            projectionOf(await this.#deps.store.one<ObjectDb>(planObject(row.id))),
+          );
         const words = patchedWords(row, document);
         const moved =
           projection !== undefined &&

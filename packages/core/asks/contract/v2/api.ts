@@ -13,11 +13,20 @@ import type {
 import type { AnswersScope, AskAnswerV2 } from './answers.ts';
 import type { Deadline } from '@ferretry/std';
 import type { AskSearchAnswer, AskSearchQuery } from './search.ts';
-import type { AskRef, RaiseMeta, RequestMeta } from './ids.ts';
+import type { AskId, AskRef, RaiseMeta, RequestMeta } from './ids.ts';
 import type { AskSourceV2 } from './sources.ts';
 import type { AnswerInput, CloseInput, OwnerAction, RaiseInput, SnoozeInput } from './input.ts';
 import type { EndReason, RequestEnded } from './requests.ts';
-import type { AgendaRead, OneOffInput, OneOffRef, RequestRaiseInput, RequestRaised, TopicRead } from './topics.ts';
+import type {
+  AgendaCreate,
+  AgendaRead,
+  OneOffInput,
+  OneOffRef,
+  RequestRaiseInput,
+  RequestRaised,
+  StandingTopicInput,
+  TopicRead,
+} from './topics.ts';
 
 /** What a notice is: a raise without a question's shape (no kind, options or fields). */
 export type NoticeInput = Omit<RaiseInput, 'kind' | 'options' | 'fields'>;
@@ -123,6 +132,16 @@ export interface AsksApiV2 {
     { readonly push: true } | { readonly push: false; readonly reason: 'ended' | 'capped'; readonly again?: string }
   >;
   /**
+   * A STANDING topic (a project's owner approvals): made once per `key`, the same topic back on every later call. Absent on a build with no topics.
+   */
+  standingTopic?(input: StandingTopicInput): Promise<AskId>;
+  /**
+   * An AGENDA on a topic (a question for the owner with its options, linked to the tasks it is about), raised ONCE per `meta.raiseKey`:
+   * a second raise under the same key answers the agenda the first made, so the same question is never asked twice. The owner's reply
+   * reaches this caller's `apply` and `answers` like any ask's. Absent on a build with no topics.
+   */
+  raiseAgenda?(agenda: AgendaCreate, meta: RaiseMeta): Promise<AskId>;
+  /**
    * A task, a watch or an agenda has been put on this topic: a topic that was archived is open again (nothing was deleted), and any
    * other topic, or an id that is no topic, is left as it is. Owners of work call it AFTER the thing is stored. Absent on a build with no topics.
    */
@@ -134,6 +153,19 @@ export interface AsksApiV2 {
   readTopic?(topic: AskRef): Promise<TopicRead | undefined>;
   /** An agenda as Asks reads it (its tasks, thread and replies), or `undefined` when the id is no agenda. Read-only. Absent on a build with no topics. */
   readAgenda?(agenda: AskRef): Promise<AgendaRead | undefined>;
+  /** Live topic fields, readable by any plugin. Absence of autonomy means the owner has not answered. */
+  topicFields?(
+    topic: AskRef,
+  ): Promise<
+    { autonomy: 'own' | 'ask' | undefined; pinned: readonly { id: string; text: string }[]; title: string } | undefined
+  >;
+  /** Applies the owner's matching board.autonomy answer once by answerId; a caller cannot assert a grant. */
+  setTopicAutonomy?(
+    topic: AskRef,
+    autonomy: 'own' | 'ask',
+    proof: { answerId: string },
+    meta: RequestMeta,
+  ): Promise<void>;
   /** The owner's (or a lead's, over its sub-ferret's ask) answer, applied once by `requestId`; the raiser's `apply` runs first. */
   answer(ref: AskRef, answer: AnswerInput, meta: RequestMeta): Promise<void>;
   /** Closes without an answer (`dismissed` is the owner's own clear, or a lead's over its sub-ferret). Owner or raiser only. A closed ask closes again as a no-op. */

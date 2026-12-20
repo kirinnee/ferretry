@@ -27,13 +27,17 @@ export default implementCli(manifest, {
       async (invocation: VerbInvocation) => {
         try {
           await run(
-            new TopicsController(client as never, {
-              success: message => io.out(`${message}\n`),
-              readFile: async path => {
-                if (ctx.readText === undefined) throw new Error(`${path} cannot be read here`);
-                return await ctx.readText(path);
+            new TopicsController(
+              client as never,
+              {
+                success: message => io.out(`${message}\n`),
+                readFile: async path => {
+                  if (ctx.readText === undefined) throw new Error(`${path} cannot be read here`);
+                  return await ctx.readText(path);
+                },
               },
-            }),
+              !ctx.env?.FY_SESSION_ID,
+            ),
             invocation,
           );
           return 0;
@@ -50,6 +54,9 @@ export default implementCli(manifest, {
         'topic show <id>': topics((c, v) => c.showTopic(id(v), v.options.yaml === true, v.options.changes === true)),
         'topic put <id>': topics((c, v) => c.putTopic(id(v), word(v, 'file'))),
         'topic ls': topics(c => c.listTopics()),
+        'topic autonomy <id> <value>': topics((c, v) => c.changeTopic(id(v), 'autonomy', v.args[1] as string)),
+        'topic pin <id> <text>': topics((c, v) => c.changeTopic(id(v), 'pin', v.args[1] as string)),
+        'topic unpin <id> <pin-id>': topics((c, v) => c.changeTopic(id(v), 'unpin', v.args[1] as string)),
         'topic agenda new': topics((c, v) => c.newAgenda(word(v, 'file'))),
         'topic agenda show <id>': topics((c, v) =>
           c.showAgenda(id(v), v.options.yaml === true, v.options.changes === true),

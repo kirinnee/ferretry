@@ -51,6 +51,8 @@ import {
   type LaneSetChangeResponse,
   LaneSetChangeResponseSchema,
   readTask,
+  readWorkSpec,
+  type WorkSpecResponse,
   safeReadTask,
   safeReadTaskStart,
 } from '../../contract/index.ts';
@@ -335,3 +337,41 @@ export const clientBoardPort = (client: BoardClient): BoardPort => ({
     );
   },
 });
+
+/**
+ * The owner's yes to a spec, as ONE call: `POST /v1/board/tasks/:taskId/spec/approve`. The agenda ask of a spec says the same
+ * yes through its answer; this is the call a button on the topic page's Decisions row makes in place (E16's button is one line
+ * over it). The refusal comes back as a value, so the button shows its sentence — {@link specApprovalRefusal} — and stays.
+ */
+export const approveSpec = async (
+  client: BoardClient,
+  id: TaskId,
+  version?: number,
+  key: string = crypto.randomUUID(),
+): Promise<BoardResult<WorkSpecResponse, BoardWriteError>> =>
+  await write(
+    client,
+    'POST /v1/board/tasks/:taskId/spec/approve',
+    {
+      params: { taskId: id },
+      body: version === undefined ? {} : { version },
+      headers: { [REQUEST_ID_HEADER]: key },
+    },
+    answer => {
+      try {
+        return readWorkSpec(answer);
+      } catch {
+        return undefined;
+      }
+    },
+    writeError,
+    'the daemon answered with a spec answer this app cannot read',
+  );
+
+/** What a button says when the yes was refused: the daemon's own sentence for a refusal it named, a plain one for the rest. */
+export const specApprovalRefusal = (error: BoardWriteError): string => {
+  if (error.status === 0) return `Could not reach the daemon: ${error.message}`;
+  if (error.status === 403) return `Only the owner can say yes here: ${error.message}`;
+  if (error.status === 409 || error.status === 400 || error.status === 422) return error.message;
+  return `The yes was not saved: ${error.message}`;
+};

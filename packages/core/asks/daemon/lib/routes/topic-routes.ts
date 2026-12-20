@@ -16,7 +16,9 @@ import {
   AskIdSchema,
   TopicCreateSchema,
   TopicReplaceSchema,
+  TOPIC_OWNER_WRITE_HEADER,
   isOwner,
+  requireOwner,
 } from '../../../contract/v2/index.ts';
 import type { TopicsService } from '../topics/service.ts';
 import { parseBody } from './body.ts';
@@ -86,6 +88,8 @@ export function topicRoutes(
     }),
     'PUT /v1/topics/:id': guarded(async call => {
       const body = await parseBody(call.request, TopicReplaceSchema);
+      if (call.request.headers.get(TOPIC_OWNER_WRITE_HEADER) === '1')
+        requireOwner(actorId(call), 'Topic autonomy and pinned suggestions');
       return jsonResponse(
         await service.replaceTopic('asks', pathId(call) as never, body, {
           requestId: requestIdOf(call),

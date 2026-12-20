@@ -61,6 +61,8 @@ export interface AskWorld {
     pages: Record<string, AskRowsPage>;
     /** The whole asks by id. */
     asks: Record<string, AskFull>;
+    /** The E7a agendas by id (`GET /v1/agendas/:id`). */
+    agendas: Record<string, unknown>;
     /** Child pages by `<ask>/<child>` (the first page; `<ask>/<child>/<cursor>` for later ones). */
     children: Record<string, unknown>;
     /** The answer route's answer, or a refusal status. */
@@ -88,6 +90,7 @@ export const askWorld = (pages: Record<string, AskRowsPage> = {}, now: () => num
     pages,
     asks: {},
     children: {},
+    agendas: {},
     answer: { status: 200 },
     asked: [],
     hang: false,
@@ -134,6 +137,19 @@ export const askWorld = (pages: Record<string, AskRowsPage> = {}, now: () => num
         const body = daemon.children[cursor === undefined ? key : `${key}/${cursor}`];
         if (body === undefined) throw Object.assign(new Error('not found'), { status: 404, code: 'not-found' });
         return body;
+      }
+      if (route === 'GET /v1/agendas/:id') {
+        const agenda = daemon.agendas[init.params?.id ?? ''];
+        if (agenda === undefined) throw Object.assign(new Error('not found'), { status: 404, code: 'not-found' });
+        return agenda;
+      }
+      if (route === 'POST /v1/agendas/:id/answer') {
+        if (daemon.answer.status >= 400)
+          throw Object.assign(new Error(daemon.answer.message ?? 'refused'), {
+            status: daemon.answer.status,
+            code: daemon.answer.code ?? 'refused',
+          });
+        return { answered: true };
       }
       if (route === 'POST /v1/ferrets/:ferretId/agenda' || route === 'POST /v1/machine/agenda') {
         if (daemon.answer.status >= 400)

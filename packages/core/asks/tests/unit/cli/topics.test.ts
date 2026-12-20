@@ -24,7 +24,7 @@ const AGENDA_READ = {
   },
 };
 
-function run(files: Record<string, string> = {}, answers: Record<string, unknown> = {}) {
+function run(files: Record<string, string> = {}, answers: Record<string, unknown> = {}, owner = false) {
   const calls: {
     route: string;
     init?: {
@@ -65,7 +65,7 @@ function run(files: Record<string, string> = {}, answers: Record<string, unknown
     manifest,
     client,
     io,
-    env: { FY_SESSION_ID: 'f1' },
+    env: owner ? {} : { FY_SESSION_ID: 'f1' },
     readText: async path => {
       const found = files[path];
       if (found === undefined) throw new Error(`no such file ${path}`);
@@ -409,5 +409,44 @@ describe('fy topic show --changes', () => {
       expect(await r.verb(verb, [id], { changes: true })).toBe(1);
       expect(r.out).toEqual([]);
     });
+  }
+});
+
+test('owner shortcuts PUT the whole topic and preserve all other fields; ferrets are refused', async () => {
+  const topic = { ...TOPIC_READ.topic, autonomy: 'ask', pinned: [{ id: 'idea', text: 'Keep it' }] };
+  const owner = run({}, { 'GET /v1/topics/:id': { ...TOPIC_READ, topic } }, true);
+  expect(await owner.verb('topic autonomy <id> <value>', ['A1', 'own'])).toBe(0);
+  expect(owner.calls.at(-1)?.init?.headers?.['x-fy-topic-owner-write']).toBe('1');
+  expect(owner.calls.at(-1)?.init?.body).toEqual({ etag: 'A1.v1', topic: { ...topic, autonomy: 'own' } });
+  expect(await owner.verb('topic pin <id> <text>', ['A1', 'Another idea'])).toBe(0);
+  expect(owner.calls.at(-1)?.init?.body).toMatchObject({
+    topic: { pinned: [topic.pinned[0], { text: 'Another idea' }] },
+  });
+  expect(await owner.verb('topic unpin <id> <pin-id>', ['A1', 'idea'])).toBe(0);
+  expect(owner.calls.at(-1)?.init?.body).toMatchObject({ topic: { pinned: [], autonomy: 'ask' } });
+  expect(await owner.verb('topic unpin <id> <pin-id>', ['A1', 'missing'])).toBe(1);
+  expect(owner.err.at(-1)).toContain('no pinned suggestion');
+  expect(await owner.verb('topic autonomy <id> <value>', ['A1', 'yes'])).toBe(1);
+  const agent = run();
+  for (const [verb, value] of [
+    ['topic autonomy <id> <value>', 'own'],
+    ['topic pin <id> <text>', 'text'],
+    ['topic unpin <id> <pin-id>', 'idea'],
+  ])
+    expect(await agent.verb(verb as string, ['A1', value as string])).toBe(1);
+  expect(agent.err.join(' ')).toContain("owner's");
+  expect(agent.calls).toEqual([]);
+});
+
+test('topic YAML carries answered autonomy and pins, and old topics stay unanswered on round trip', async () => {
+  for (const fields of [{}, { autonomy: 'own', pinned: [{ id: 'idea', text: 'Keep it' }] }]) {
+    const topic = { ...TOPIC_READ.topic, pinned: [], ...fields };
+    const files: Record<string, string> = {};
+    const r = run(files, { 'GET /v1/topics/:id': { ...TOPIC_READ, topic } });
+    expect(await r.verb('topic show <id>', ['A1'], { yaml: true })).toBe(0);
+    files['roundtrip.yaml'] = r.out[0] as string;
+    expect(await r.verb('topic put <id>', ['A1'], { file: 'roundtrip.yaml' })).toBe(0);
+    expect(r.calls.at(-1)?.init?.body).toEqual({ etag: 'A1.v1', topic });
+    if (!('autonomy' in fields)) expect(files['roundtrip.yaml']).not.toContain('autonomy:');
   }
 });

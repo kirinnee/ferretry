@@ -39,6 +39,8 @@ import {
   isOwner,
   isOwnerOrLead,
   type NoticeInput,
+  type AgendaCreate,
+  AgendaCreateSchema,
   type OneOffInput,
   OneOffSchema,
   type OneOffRef,
@@ -1399,3 +1401,34 @@ export const withOneOff = (view: AsksApiV2): AsksApiV2 =>
   });
 
 export { actorOf, isOwner };
+
+/**
+ * A view with the agenda port a build with topics has. The stub keeps no topics, so an agenda is ONE `choice` ask under its raise key,
+ * made once per key, whose options are the agenda's option IDS (so an owner's reply names an option by id, as a real agenda's does).
+ * Opt-in: a view without it behaves as a build with no topics.
+ */
+export const withAgendas = (view: AsksApiV2): AsksApiV2 =>
+  new Proxy(view, {
+    get: (target, name) => {
+      if (name === 'raiseAgenda')
+        return async (input: AgendaCreate, meta: RaiseMeta): Promise<AskId> => {
+          const { agenda } = AgendaCreateSchema.parse(input);
+          const action = agenda.rounds[0]?.action;
+          const task = agenda.links.tasks[0];
+          return (await target.raise(
+            {
+              kind: 'choice',
+              title: agenda.title,
+              why: agenda.premise,
+              context: agenda.context,
+              about: task === undefined ? { kind: 'machine' } : { kind: 'task', ref: task },
+              raisedBy: 'daemon',
+              ...(action?.type === 'choice' ? { options: action.options.map(option => ({ label: option.id })) } : {}),
+            },
+            meta,
+          )) as AskId;
+        };
+      const value = Reflect.get(target, name) as unknown;
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  });

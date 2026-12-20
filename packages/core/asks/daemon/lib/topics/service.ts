@@ -23,14 +23,21 @@ import {
   type OneOffInput,
   OneOffSchema,
   type OneOffRef,
+  type RaiseMeta,
+  RaiseMetaSchema,
   type RequestMeta,
   RequestMetaSchema,
   oneOffHash,
   oneOffKey,
   oneOffTopicKey,
+  StandingTopicSchema,
+  type StandingTopicInput,
+  standingTopicKey,
   type TopicActivitySource,
   type WatchActivitySource,
   type TopicBody,
+  TopicBodySchema,
+  requireTopicPreferences,
   type TopicCreate,
   TopicCreateSchema,
   type TopicPreviousRead,
@@ -196,12 +203,13 @@ export class TopicsService {
     const by = actorOf(caller, meta.by, 'raise');
     const who = whoOf(by, caller);
     checkRaiseAuthority(who, by, caller);
+    requireTopicPreferences(by, parsed.topic);
     const write: ObjectWrite = {
       kind: 'topic',
       title: parsed.topic.title,
       premise: parsed.topic.premise,
       context: parsed.topic.context,
-      document: { tabs: parsed.topic.tabs },
+      document: { ...projectionOfTopic(parsed.topic), tabs: parsed.topic.tabs },
       topicId: null,
       urgency: parsed.urgency,
     };
@@ -217,6 +225,8 @@ export class TopicsService {
     raiseKey?: string,
     /** Who waits on it, when that is not the writer (a daemon part raising for a ferret). */
     waiter?: string,
+    /** `plugin`: the writer is a plugin acting as itself on a topic that is somebody else's (the board asking its question on the topic a task belongs to). */
+    options: { readonly plugin?: boolean } = {},
   ): Promise<{ readonly id: AskId; readonly etag: string }> {
     const parsed = AgendaCreateSchema.parse(input);
     const { requestId } = RequestMetaSchema.parse(meta);
@@ -224,7 +234,11 @@ export class TopicsService {
     const who = whoOf(by, caller);
     checkRaiseAuthority(who, by, caller);
     const topic = await this.#topicRow(parsed.agenda.topic);
-    const mayWrite = isOwner(by) || topic.raiser === by || topic.from_ferret === by;
+    const mayWrite =
+      isOwner(by) ||
+      topic.raiser === by ||
+      topic.from_ferret === by ||
+      (options.plugin === true && who.raisedBy === 'daemon');
     if (!mayWrite) throw new AskForbiddenError(`"${by}" is neither the owner nor the lead of ${parsed.agenda.topic}`);
     const { agenda } = parsed;
     const write: ObjectWrite = {
@@ -253,6 +267,40 @@ export class TopicsService {
       wake: topic.kind === 'topic' ? topic.id : undefined,
       raiseKey,
     });
+  }
+
+  /**
+   * An agenda a plugin raises under a raise key of its own, ONCE per key: a second raise (a retry, a second task that needs the same
+   * answer) finds the agenda the key made and returns it, so the same question is never asked twice and never conflicts with itself.
+   * Created like any agenda (`createAgenda`: the topic must be open, the writer the topic's own raiser).
+   */
+  async raiseAgenda(caller: string, input: AgendaCreate, meta: RaiseMeta): Promise<AskId> {
+    const parsed = RaiseMetaSchema.parse(meta);
+    const key = parsed.raiseKey;
+    if (key === undefined) throw new AskRefusedError('an agenda a plugin raises names its raiseKey', 'invalid');
+    const found = async (): Promise<AskId | undefined> => {
+      const known = await this.deps.store.keyed(caller, key);
+      return known === undefined ? undefined : idText(known.id);
+    };
+    const known = await found();
+    if (known !== undefined) return known;
+    try {
+      return (
+        await this.createAgenda(
+          caller,
+          input,
+          { requestId: parsed.requestId, ...(parsed.by === undefined ? {} : { by: parsed.by }) },
+          key,
+          undefined,
+          { plugin: true },
+        )
+      ).id;
+    } catch (error) {
+      // Another copy of this raise made it between the look and the insert: its agenda is the answer.
+      const raced = error instanceof AskRefusedError && error.code === 'full' ? await found() : undefined;
+      if (raced === undefined) throw error;
+      return raced;
+    }
   }
 
   /**
@@ -295,6 +343,25 @@ export class TopicsService {
     return { topic: topic.id, agenda: agenda.id };
   }
 
+  /**
+   * A standing topic, once per key: found by its raise key, else made (the owner's own words stay if he edited them). A retry after a
+   * stop between the lookup and the write is the same request id, so it is the same topic.
+   */
+  async standingTopic(caller: string, input: StandingTopicInput, meta: { readonly by?: string } = {}): Promise<AskId> {
+    const parsed = StandingTopicSchema.parse(input);
+    const key = standingTopicKey(parsed.key);
+    const known = await this.deps.store.keyed(caller, key);
+    if (known !== undefined) return idText(known.id);
+    const by = meta.by === undefined ? {} : { by: meta.by };
+    const made = await this.createTopic(
+      caller,
+      { topic: { title: parsed.title, premise: parsed.premise, context: parsed.context, tabs: [] }, urgency: 1 },
+      { requestId: `standing:${oneOffHash(parsed.key)}`, ...by },
+      key,
+    );
+    return made.id;
+  }
+
   /** The one-off's own topic: made once per key; one a stopped create left alone is found, and takes the retry's words (whole write). */
   async #oneOffTopic(
     caller: string,
@@ -314,11 +381,11 @@ export class TopicsService {
       );
     const id = idText(left.id);
     if (left.title !== words.title || left.why !== words.premise || (left.context ?? '') !== words.context) {
-      const stored = JSON.parse((await this.#object(left.id)).body_json) as { tabs: TopicBody['tabs'] };
+      const stored = JSON.parse((await this.#object(left.id)).body_json) as TopicBody;
       await this.replaceTopic(
         caller,
         id,
-        { etag: etagOf(id, left.version), topic: { ...words, tabs: stored.tabs } },
+        { etag: etagOf(id, left.version), topic: { ...stored, ...words } },
         { requestId: `oneoff:${hash}:topic:v${left.version}`, ...by },
       );
     }
@@ -346,12 +413,13 @@ export class TopicsService {
       parsed.etag,
       async row => {
         requireOwnerOrRaiser(by, row.raiser);
+        requireTopicPreferences(by, parsed.topic, projectionOf(await this.#object(row.id)));
         const write: ObjectWrite = {
           kind: 'topic',
           title: parsed.topic.title,
           premise: parsed.topic.premise,
           context: parsed.topic.context,
-          document: { tabs: parsed.topic.tabs },
+          document: { ...projectionOfTopic(parsed.topic), tabs: parsed.topic.tabs },
           topicId: null,
           urgency: row.urgency,
         };
@@ -558,7 +626,7 @@ export class TopicsService {
       ...snapshot.previous,
       state: row.state === 'archived' ? 'archived' : 'open',
       ...(row.from_ferret === null ? {} : { lead: row.from_ferret }),
-      topic: { title: row.title, premise: row.why, context: row.context ?? '', tabs: stored.tabs },
+      topic: TopicBodySchema.parse({ ...stored, title: row.title, premise: row.why, context: row.context ?? '' }),
       agendas: listed.agendas,
       updatedAt: listed.updatedAt,
       ...(listed.moreClosed === undefined ? {} : { moreClosed: listed.moreClosed }),
@@ -1106,7 +1174,7 @@ export class TopicsService {
     caller: string,
     by: string,
     ref: AskRef,
-    parsed: TopicReplace,
+    parsed: ReturnType<typeof TopicReplaceSchema.parse>,
     meta: RequestMeta,
   ): Promise<{ readonly etag: string; readonly changed: boolean }> {
     const current = await this.deps.asks.document(by, ref);

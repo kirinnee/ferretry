@@ -23,6 +23,7 @@ import {
   moveTo,
   phaseContextOf,
   routeAfterTriage,
+  specPhaseFacts,
   trackAssumptions,
   type TrackedAssumption,
   type Task,
@@ -122,11 +123,11 @@ export const triagedWork = (
 };
 
 /**
- * Which of the facts a spec holds a move reads. `hasProvenCheck` is read from the spec text (E14: the proof of a quiet watch
- * window needs it); E3 fills `splits` from the parsed spec, and until it does a spec never splits.
+ * Which of the facts a spec holds a move reads: `splits` from the stored spec text (a task with none splits nowhere), and
+ * `hasProvenCheck` from the one proof-check reader (E14: the proof of a quiet watch window needs it).
  */
 const specFactsOf = (work: WorkBlock): { readonly splits: boolean; readonly hasProvenCheck: boolean } => ({
-  splits: false,
+  splits: work.spec?.markdown === undefined ? false : specPhaseFacts(work.kind, work.spec.markdown).splits,
   hasProvenCheck: hasProvenCheck(work.spec?.markdown),
 });
 
@@ -283,6 +284,12 @@ export const stagedWork = (
   const moved = moveTo(from, request.stage, context);
   if (!moved.ok) return refuse(`${moved.error.reason} (${moved.error.code})`);
   const to = moved.value;
+  // The yes is the gate out of spec: a task reaches plans or work only with an approved spec (`fy task approve`, or the rule that says it needs none).
+  if (from === 'spec' && (to === 'plans' || to === 'work') && work.spec?.approved === undefined)
+    return refuse(
+      `&${task.id} has no approved spec: write it (fy task spec) and get its yes (fy task approve) before it moves to ${to}`,
+      'blocked-by',
+    );
   const mitigating = holds.mitigation[0];
   if (from === 'triage' && (to === 'discovery' || to === 'spec') && mitigating !== undefined)
     return refuse(

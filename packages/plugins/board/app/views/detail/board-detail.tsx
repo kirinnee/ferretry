@@ -23,6 +23,7 @@ import {
   parseTaskRef,
   writtenProgressParts,
 } from '../../../contract/index.ts';
+import { livePrs } from '../../../contract/pr-selection.ts';
 import { Loading } from '@ferretry/app/ui';
 import { ArrowLeft, Link, MessageSquare, X } from 'lucide-react';
 import { Component, type ErrorInfo, type ReactNode, useMemo, useState } from 'react';
@@ -230,7 +231,7 @@ function DetailBody({
   // The task's glossary reaches every text of it as Durian host inlines; nothing is marked on the page afterwards.
   const draw = useMemo(() => termedProse(task.terms), [task.terms]);
   const asks = useTaskAsks(store, machine.connection, task);
-  const firstPr = task.links.prs[0] ?? null;
+  const firstPr = livePrs(task)[0] ?? null;
 
   const copyLink = (): void => {
     const clipboard = typeof navigator === 'undefined' ? undefined : navigator.clipboard;

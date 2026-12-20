@@ -593,3 +593,36 @@ describe('what already exists', () => {
     expect((await send('GET', '/v1/agendas?topic=nope', human)).status).toBe(400);
   });
 });
+
+test('topic autonomy and pins are the owner’s on create and every whole write', async () => {
+  const pinned = [{ id: 'idea', text: 'Keep it' }];
+  for (const fields of [{ autonomy: 'own' }, { autonomy: 'ask' }, { pinned }]) {
+    const refused = await send('POST', '/v1/topics', agentIn(LEAD), { topic: { ...TOPIC, ...fields } });
+    expect(refused.status).toBe(403);
+    expect(refused.body).toContain('owner');
+  }
+  const made = await makeTopic();
+  const owner = { ...TOPIC, autonomy: 'own', pinned };
+  expect((await send('PUT', `/v1/topics/${made.id}`, human, { etag: made.etag, topic: owner })).status).toBe(200);
+  const shortcut = { 'x-fy-topic-owner-write': '1' };
+  const same = { etag: `${made.id}.v2`, topic: owner };
+  // The daemon authenticates shortcuts even when values are unchanged or the CLI session environment is absent.
+  expect((await send('PUT', `/v1/topics/${made.id}`, agentIn(LEAD), same, shortcut)).status).toBe(403);
+  expect((await send('PUT', `/v1/topics/${made.id}`, human, same, shortcut)).status).toBe(200);
+  for (const fields of [{ autonomy: 'ask' }, { pinned: [] }, { autonomy: undefined }]) {
+    const refused = await send('PUT', `/v1/topics/${made.id}`, agentIn(LEAD), {
+      etag: `${made.id}.v2`,
+      topic: { ...owner, ...fields },
+    });
+    expect(refused.status).toBe(403);
+  }
+  expect(
+    (
+      await send('PUT', `/v1/topics/${made.id}`, agentIn(LEAD), {
+        etag: `${made.id}.v2`,
+        topic: { ...owner, context: 'Updated by lead' },
+      })
+    ).status,
+  ).toBe(200);
+  expect((await readTopic(made.id)).topic).toMatchObject({ autonomy: 'own', pinned });
+});

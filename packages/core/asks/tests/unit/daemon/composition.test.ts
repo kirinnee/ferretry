@@ -21,6 +21,41 @@ test('the composed startup, held-delivery and archive jobs retain an ask by refe
     expect(due.map(item => item.id)).toContain(id);
     expect(await host.retention.archive('ask', id)).toEqual({ done: true });
     expect(await api.show(id)).toMatchObject({ id, state: 'archived', title: 'Retained notice' });
+    const transport = host.provided(AsksPortV2, 'asks');
+    if (!transport.oneOff || !transport.touchTopic || !transport.topicFields || !transport.setTopicAutonomy)
+      throw new Error('the composed topic methods are missing');
+    const made = await transport.oneOff({
+      key: 'composition:topic',
+      title: 'Topic',
+      premise: 'Work',
+      after: 'Continue',
+    });
+    await transport.touchTopic(made.topic);
+    expect(await transport.topicFields(made.topic)).toMatchObject({ title: 'Topic', pinned: [] });
+    const approval = await transport.raise(
+      {
+        kind: 'choice',
+        title: 'Autonomy',
+        why: 'Choose',
+        raisedBy: 'daemon',
+        options: [{ label: 'Keep going on its own' }, { label: 'Ask me every time' }],
+      },
+      { requestId: 'composition-autonomy', raiseKey: `board.autonomy:${made.topic}` },
+    );
+    await transport.answer(
+      approval,
+      { effect: 'choose', choice: 'Keep going on its own' },
+      { requestId: 'composition-answer', by: 'host' },
+    );
+    const answer = (await transport.answers({ ask: approval })).rows[0];
+    if (answer === undefined) throw new Error('no composed owner answer');
+    await transport.setTopicAutonomy(
+      made.topic,
+      'own',
+      { answerId: answer.answerId },
+      { requestId: 'composition-apply' },
+    );
+    expect((await transport.topicFields(made.topic))?.autonomy).toBe('own');
   } finally {
     await host.stop();
   }

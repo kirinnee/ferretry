@@ -59,6 +59,11 @@ export const WorkSpecSchema = z
     bytes: NonNegativeIntegerSchema.max(MAX_WORK_SPEC_BYTES),
     markdown: z.string().optional(),
     approved: WorkApprovalSchema.optional(),
+    /**
+     * This version moved a bound the approved one had (a find-out's `Bound`), or follows a discovery that ended at its bound: a CROSSED
+     * bound, which is the owner's whatever the idea. Recorded with the version so the write, the yes and the ask all read one fact.
+     */
+    boundCrossed: z.literal(true).optional(),
   })
   .superRefine((spec, context) => {
     if (spec.markdown !== undefined && !spec.markdown.isWellFormed())
@@ -73,11 +78,13 @@ export const workSpecOf = (spec: {
   readonly version: number;
   readonly markdown: string;
   readonly approved?: WorkApproval | undefined;
+  readonly boundCrossed?: true | undefined;
 }): WorkSpec => ({
   version: spec.version,
   bytes: specBytes(spec.markdown),
   markdown: spec.markdown,
   ...(spec.approved === undefined ? {} : { approved: spec.approved }),
+  ...(spec.boundCrossed === undefined ? {} : { boundCrossed: true as const }),
 });
 
 /** What a task shows of its spec without the text. */
@@ -90,9 +97,22 @@ export const WorkDiscoverySchema = z.strictObject({
 });
 export type WorkDiscovery = z.infer<typeof WorkDiscoverySchema>;
 
+/** A build or a proof a superseded spec version had: kept as history, and no longer what the task stands on. */
+export const EarlierMilestoneSchema = z.strictObject({
+  version: PositiveIntegerSchema,
+  builtAt: BoardInstantSchema.optional(),
+  provenAt: BoardInstantSchema.optional(),
+});
+export const MAX_EARLIER_MILESTONES = 20;
+
+/**
+ * The milestones of the spec version that STANDS: `builtAt` and `provenAt` are facts about it alone. A change of mind moves what
+ * the old version had into `earlier` (history, with its version), so a superseding spec is never built or proven by the old one's work.
+ */
 export const WorkMilestonesSchema = z.strictObject({
   builtAt: BoardInstantSchema.optional(),
   provenAt: BoardInstantSchema.optional(),
+  earlier: z.array(EarlierMilestoneSchema).max(MAX_EARLIER_MILESTONES).optional(),
 });
 export type WorkMilestones = z.infer<typeof WorkMilestonesSchema>;
 

@@ -53,11 +53,29 @@ test('a topic, its agendas and their thread are on disk: they are all still ther
   const topic = await before.createTopic(
     'asks',
     {
-      topic: { title: 'T', premise: 'P', context: '', tabs: [{ id: 'a', title: 'A', type: 'status', body: 'ok' }] },
+      topic: {
+        title: 'T',
+        premise: 'P',
+        context: '',
+        autonomy: 'own',
+        pinned: [{ id: 'idea', text: 'Keep it' }],
+        tabs: [{ id: 'a', title: 'A', type: 'status', body: 'ok' }],
+      },
       urgency: 1,
     },
     { requestId: 't1', by: 'host' },
   );
+  const old = await before.createTopic(
+    'asks',
+    { topic: { title: 'Old', premise: 'P', tabs: [] } },
+    { requestId: 'old-topic', by: 'host' },
+  );
+  await rig.store().writeIndex([
+    {
+      sql: 'UPDATE ask_objects SET body_json = ? WHERE ask_id = ?',
+      params: [JSON.stringify({ tabs: [] }), Number(old.id.slice(1))],
+    },
+  ]);
   const agenda = await before.createAgenda(
     'asks',
     {
@@ -79,6 +97,13 @@ test('a topic, its agendas and their thread are on disk: they are all still ther
   expect((await after.readTopic(topic.id, { existing: false }))?.topic.tabs).toEqual([
     { id: 'a', title: 'A', type: 'status', body: 'ok' },
   ]);
+  expect((await after.readTopic(topic.id, { existing: false }))?.topic).toMatchObject({
+    autonomy: 'own',
+    pinned: [{ id: 'idea', text: 'Keep it' }],
+  });
+  const oldRead = await after.readTopic(old.id, { existing: false });
+  expect(oldRead?.topic.pinned).toEqual([]);
+  expect(oldRead?.topic).not.toHaveProperty('autonomy');
   const read = await after.readAgenda(agenda.id, { existing: false });
   expect(read).toMatchObject({ topic: topic.id, state: 'open', agenda: { links: { tasks: ['F1'] } } });
   expect(await after.agendas(topic.id, 'open')).toMatchObject({ agendas: [{ id: agenda.id, urgency: 2 }] });
