@@ -8,7 +8,6 @@ import should from 'should';
 import type { BoardProjectId, Task, TaskId } from '../../../contract/index.ts';
 import {
   BoardService,
-  FILED_FOR_MS,
   OwnerAsksByProject,
   type OwnerAsk,
   type OwnerAsksSource,
@@ -65,7 +64,6 @@ const open = async (options: {
   const ports = world({ store: rig.store as never, lanes: new FakeLanes() });
   const service = new BoardService(ports);
   const reads = { asks: 0, ferrets: 0, linkReads: 0, statements: 0 };
-  const clock = { ms: Date.now() };
   const waiting = new WaitingTasks(
     {
       read: async (sql, params, how) => {
@@ -73,7 +71,7 @@ const open = async (options: {
         return await rig.db.read(sql, params, how);
       },
     },
-    () => clock.ms,
+    () => Date.now(),
   );
   const source: OwnerAsksSource = {
     rows: async () => {
@@ -94,7 +92,6 @@ const open = async (options: {
       reads.ferrets += ferrets.length;
       return new Map(ferrets.map(ferret => [ferret, options.works?.[ferret] ?? 'unfiled']));
     },
-    nowMs: () => clock.ms,
   };
   const owners = new OwnerAsksByProject(source);
   const portsOf: ProjectNeedsPorts = {
@@ -114,23 +111,27 @@ const open = async (options: {
       );
     },
   };
-  return { reader: new ProjectNeedsReader(portsOf), owners, reads, rig, clock };
+  return { reader: new ProjectNeedsReader(portsOf), owners, reads, rig };
 };
 
-/** Copies a stored task `count` times as `<prefix>1…`, in one statement: thousands of rows without thousands of writes. */
-const copies = async (rig: BoardDbRig, from: string, prefix: string, count: number): Promise<void> => {
-  const columns =
-    'project, category, lane, ord_key, visibility, owner, assignee, ferret, parent, dropped, title, summary, created_at, updated_at, closed_at, archived_at, version, body, stage, topic';
+/** One statement on the stored rows, past the store: a damaged row, or thousands of rows at once. */
+const change = async (rig: BoardDbRig, sql: string, params: readonly unknown[] = []): Promise<void> => {
   const made = await rig.db.mutate({
-    request: { caller: 'test', requestId: `copies-${prefix}`, digest: prefix, result: 'null' },
-    statements: [
-      {
-        sql: `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?) INSERT INTO tasks (id, idk, ${columns}) SELECT ? || i, ? || i, ${columns} FROM tasks, n WHERE id = ?`,
-        params: [count, prefix, prefix, from],
-      },
-    ],
+    request: { caller: 'test', requestId: `${sql} ${params.join()}`, digest: 'd', result: 'null' },
+    statements: [{ sql, params }],
   });
   if (!made.ok) throw new Error(JSON.stringify(made.error));
+};
+
+/** Copies a stored task as F<after + 1> to F<after + count>, each body naming its own id. */
+const copies = async (rig: BoardDbRig, from: string, after: number, count: number): Promise<void> => {
+  const columns =
+    'project, category, lane, ord_key, visibility, owner, assignee, ferret, parent, dropped, title, summary, created_at, updated_at, closed_at, archived_at, version, stage, topic';
+  await change(
+    rig,
+    `WITH RECURSIVE n(i) AS (SELECT ? + 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?) INSERT INTO tasks (id, idk, body, ${columns}) SELECT 'F' || i, 'F' || i, json_set(body, '$.id', 'F' || i), ${columns} FROM tasks, n WHERE id = ?`,
+    [after, after + count, from],
+  );
 };
 
 const waiting = (count: number, extra: (n: number) => Partial<Task> = () => ({})): Task[] =>
@@ -163,8 +164,8 @@ describe('the tasks that wait on the owner in a project', () => {
         } as Partial<Task>),
       ],
     });
-    await copies(rig, 'F1', 'W', 5_100);
-    await copies(rig, 'F2', 'P', 5_100);
+    await copies(rig, 'F1', 10_000, 5_100);
+    await copies(rig, 'F2', 20_000, 5_100);
 
     // Act
     const needs = await reader.read(project(PROJECT), true);
@@ -441,12 +442,15 @@ describe('the owner’s asks in a project', () => {
       tasks: [boardTask({ id: 'F1' as TaskId, laneId: 'tested' }), boardTask({ id: 'F2' as TaskId, laneId: 'todo' })],
       owner: Array.from({ length: 2000 }, (_, n) => ({ id: `A${n + 1}`, from: `f${n % 100}` })),
       links: Object.fromEntries(
-        Array.from({ length: 2000 }, (_, n) => [`A${n + 1}`, [`${n % 2 === 0 ? 'W' : 'T'}${Math.floor(n / 2) + 1}`]]),
+        Array.from({ length: 2000 }, (_, n) => [
+          `A${n + 1}`,
+          [`F${(n % 2 === 0 ? 10_001 : 20_001) + Math.floor(n / 2)}`],
+        ]),
       ),
       works: Object.fromEntries(Array.from({ length: 100 }, (_, n) => [`f${n}`, PROJECT])),
     });
-    await copies(rig, 'F1', 'W', 1_000);
-    await copies(rig, 'F2', 'T', 1_000);
+    await copies(rig, 'F1', 10_000, 1_000);
+    await copies(rig, 'F2', 20_000, 1_000);
 
     // Act
     const first = await reader.read(project(PROJECT), true);
@@ -460,18 +464,45 @@ describe('the owner’s asks in a project', () => {
     should(reads.asks).equal(1);
   });
 
-  it('should file the asks again after a while, with no word from Asks or Projects', async () => {
-    // Arrange: f1 works elsewhere at first, then its work tree is repaired by hand
-    const works: Record<string, string> = { f1: OTHER_PROJECT };
-    const { reader, clock } = await open({ owner: [{ id: 'A1', from: 'f1' }], works });
-    should((await reader.read(project(PROJECT), true)).asks?.count).equal(0);
-    works.f1 = PROJECT;
+  it('should never let a damaged task stand for an ask, nor be the one a tap opens', async () => {
+    // Arrange: F1's stored body is not JSON any more, so the board keeps it as evidence and cannot open it
+    const { reader, rig } = await open({
+      tasks: waiting(1),
+      links: { A1: ['F1'] },
+      owner: [{ id: 'A1', from: 'f1' }],
+      works: { f1: PROJECT },
+    });
+    await change(rig, "UPDATE tasks SET body = '{ this is not a card' WHERE id = 'F1'");
 
     // Act
-    clock.ms += FILED_FOR_MS;
+    const needs = await reader.read(project(PROJECT), true);
+
+    // Assert: the ask is there, and the task is a lane to look at
+    should(needs.asks).eql({ count: 1, only: { ferret: 'f1', id: 'A1' } });
+    should(needs.tasks).eql({ count: 1, lane: 'tested' });
+  });
+
+  it('should count, name and match a snoozed task alike when its lane was closed and opened again', async () => {
+    // Arrange: the row still says `closed`, from the time its lane was
+    const { reader, rig } = await open({
+      tasks: [
+        boardTask({
+          id: 'F1' as TaskId,
+          laneId: 'tested',
+          snoozed: { laneId: 'tested', until: '2999-01-01T00:00:00.000Z' },
+        } as Partial<Task>),
+      ],
+      links: { A1: ['F1'] },
+      owner: [{ id: 'A1', from: 'f1' }],
+      works: { f1: PROJECT },
+    });
+    await change(rig, "UPDATE tasks SET category = 'closed' WHERE id = 'F1'");
+
+    // Act
     const needs = await reader.read(project(PROJECT), true);
 
     // Assert
-    should(needs.asks?.count).equal(1);
+    should(needs.tasks).eql({ count: 1, only: 'F1', lane: 'tested' });
+    should(needs.asks).eql({ count: 0 });
   });
 });

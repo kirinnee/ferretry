@@ -4,7 +4,7 @@
  * not archived, not dropped, stored in one of the lanes, and not snoozed there (a snoozed old task reads as Parked).
  *
  * The count is one statement over two covering indexes with no cap on either side (`tasks_lane_count` less the snoozes of
- * `tasks_snoozed` that still hold). The other two read ids only: never a task's body, its history or its links.
+ * `tasks_snoozed` that still hold), so it counts a damaged row as the board's own lane header does. The other two read ids only: never a task's body, its history or its links.
  */
 import type { DbResult } from '@ferretry/kernel/worker-db';
 import type { BoardProjectId, TaskId } from '../../../contract/index.ts';
@@ -19,7 +19,8 @@ const COUNTS_SQL = `SELECT held.lane AS lane, held.n - coalesce(parked.n, 0) AS 
     ON parked.lane = held.lane
   WHERE held.lane IN (SELECT value FROM json_each(?)) LIMIT 500`;
 
-const WAITS_SQL = `project = ? AND ${LANES} AND visibility = 'public' AND archived_at IS NULL AND dropped = 0 AND coalesce(${SNOOZED_UNTIL_SQL}, '') <= ?`;
+/** Snoozed where it stands, by the count's own filter; and a damaged body (a quarantined task, which cannot be opened) is never named. */
+const WAITS_SQL = `project = ? AND ${LANES} AND visibility = 'public' AND archived_at IS NULL AND dropped = 0 AND json_valid(body) AND NOT (${SNOOZED_FILTER_SQL} AND ${SNOOZED_UNTIL_SQL} > ?)`;
 const ONE_SQL = `SELECT id FROM tasks WHERE ${WAITS_SQL} LIMIT 1`;
 /** Ids asked about in one statement: the answer is at most these ids, far under the worker's read cap. */
 const AMONG_CHUNK = 5_000;

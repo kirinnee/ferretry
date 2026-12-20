@@ -24,6 +24,12 @@ export interface ProjectNeedsWiring {
   readonly asksChanged: () => void;
 }
 
+/**
+ * How long a ferret's project is taken as known while nothing says it changed: a work tree can be repaired by hand, with no word
+ * from Asks or Projects. One window for the Git answers and the filing made from them, so they never add up.
+ */
+export const PROJECTS_KNOWN_MS = 5 * 60_000;
+
 export const projectNeeds = (parts: {
   readonly service: Pick<BoardService, 'laneSetsFor'>;
   readonly waiting: Pick<WaitingTasks, 'counts' | 'one' | 'among'>;
@@ -38,7 +44,7 @@ export const projectNeeds = (parts: {
 }): ProjectNeedsWiring => {
   const { ferrets: facts, registry, probe } = parts.laneFacts;
   // The board's own rule for a ferret's project, over Git answers that are kept: each folder is asked about once.
-  const repositories = new KeptRepositories(probe, parts.nowMs);
+  const repositories = new KeptRepositories(probe);
   const works = new FerretProjects(facts, registry, repositories, SCRATCH_ROOTS);
   let listed = '';
   const owners = new OwnerAsksByProject({
@@ -51,16 +57,16 @@ export const projectNeeds = (parts: {
       }),
     // What decides which project holds a folder; when a project was last used does not.
     projectsRevision: async () => {
-      const revision = JSON.stringify(await registry.projects(), (key, value: unknown) =>
+      const list = JSON.stringify(await registry.projects(), (key, value: unknown) =>
         key === 'lastActivity' ? undefined : value,
       );
+      const revision = `${String(Math.floor(parts.nowMs() / PROJECTS_KNOWN_MS))} ${list}`;
       // A project that moved takes its work trees with it: the same folder may now belong to another Git directory.
       if (revision !== listed) repositories.forget();
       listed = revision;
       return revision;
     },
     projectsOf: async ferrets => await works.projectsOf(ferrets),
-    nowMs: parts.nowMs,
   });
   const reader = new ProjectNeedsReader({
     laneSet: async project => (await parts.service.laneSetsFor([project])).get(project) ?? null,

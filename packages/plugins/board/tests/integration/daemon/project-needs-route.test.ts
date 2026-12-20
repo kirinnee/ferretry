@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import type { AsksApiV2 } from '@ferretry/core-asks/contract/v2';
 import { ferretId } from '@ferretry/core-ferrets/contract/testing';
 import { fakeProjects } from '@ferretry/plugin-projects/contract/testing';
+import { PROJECTS_KNOWN_MS } from '../../../daemon/project-needs-wiring.ts';
 import { as, boot } from './harness.ts';
 
 /**
@@ -51,6 +52,7 @@ describe('GET …/needs', () => {
   test('finds an ask again after its project moved, from a work tree that stayed at the same folder', async () => {
     // The work tree stands outside the project; Git names the repository it belongs to, which moves with the project.
     let common = '/work/old/.git';
+    let tree: string | undefined;
     const known = fakeProjects({ folders: [FOLDER] } as never);
     const projects = {
       ...known,
@@ -58,11 +60,12 @@ describe('GET …/needs', () => {
     };
     const registered = await projects.register({ kind: 'existing-folder', path: FOLDER });
     if (!registered.ok) throw new Error(registered.error.message);
+
     const { host, asks, ferrets } = await boot({
       uses: { projects },
       spawn: async (_program, args) => {
-        const tree = args.includes('/trees/badge-x');
-        return { exitCode: tree ? 0 : 128, stdout: tree ? `${common}\n` : '', stderr: '' } as never;
+        const asked = args.includes('/trees/badge-x');
+        return { exitCode: asked ? 0 : 128, stdout: asked ? `${tree ?? common}\n` : '', stderr: '' } as never;
       },
     });
     const needs = `/v1/board/projects/${registered.value.id}/needs`;
@@ -79,6 +82,16 @@ describe('GET …/needs', () => {
     const moved = await host.request('GET', needs, { headers: as('owner') });
 
     expect(moved.json()).toMatchObject({ asks: { count: 1 } });
+
+    // Then the work tree alone is pointed elsewhere, and back, by hand: nothing says so, and the count follows in time.
+    tree = '/work/elsewhere/.git';
+    await host.clock.advance(PROJECTS_KNOWN_MS);
+    const away = await host.request('GET', needs, { headers: as('owner') });
+    expect(away.json()).toMatchObject({ asks: { count: 0 } });
+    tree = undefined;
+    await host.clock.advance(PROJECTS_KNOWN_MS);
+    const back = await host.request('GET', needs, { headers: as('owner') });
+    expect(back.json()).toMatchObject({ asks: { count: 1 } });
   });
 
   test('gives a ferret the tasks alone: the asks are left out, which is not zero asks', async () => {

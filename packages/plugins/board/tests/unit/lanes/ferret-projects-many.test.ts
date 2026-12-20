@@ -7,7 +7,6 @@ import {
   KeptRepositories,
   MAX_KEPT_FOLDERS,
   type ProjectRegistry,
-  REPOSITORY_KEPT_MS,
 } from '../../../daemon/lib/lanes/index.ts';
 import { OwnerAsksByProject } from '../../../daemon/lib/board/index.ts';
 import { DOCS_ID, FERRETRY_ID, project } from './support.ts';
@@ -16,7 +15,6 @@ import { DOCS_ID, FERRETRY_ID, project } from './support.ts';
 const subject = (facts: Readonly<Record<string, FerretProjectFacts>>) => {
   const asked: string[] = [];
   let lists = 0;
-  let now = 0;
   const registry: ProjectRegistry = {
     projects: async () => {
       lists += 1;
@@ -24,20 +22,14 @@ const subject = (facts: Readonly<Record<string, FerretProjectFacts>>) => {
     },
     repoOrder: async () => [],
   };
-  const kept = new KeptRepositories(
-    {
-      commonDirectory: async folder => {
-        asked.push(folder);
-        return folder.startsWith('/worktrees/ferretry') ? '/work/ferretry/.git' : null;
-      },
+  const kept = new KeptRepositories({
+    commonDirectory: async folder => {
+      asked.push(folder);
+      return folder.startsWith('/worktrees/ferretry') ? '/work/ferretry/.git' : null;
     },
-    () => now,
-  );
-  const later = (ms: number): void => {
-    now += ms;
-  };
+  });
   const projects = new FerretProjects({ read: async id => facts[id] ?? null }, registry, kept, ['/tmp']);
-  return { projects, kept, asked, lists: () => lists, later };
+  return { projects, kept, asked, lists: () => lists };
 };
 
 const UNSTAMPED: Readonly<Record<string, FerretProjectFacts>> = {
@@ -79,19 +71,16 @@ describe('FerretProjects.projectsOf', () => {
 });
 
 describe('KeptRepositories', () => {
-  it('should ask again about a folder after a while, and at once when told to forget', async () => {
-    const { kept, asked, later } = subject({});
+  it('should ask again about a folder when told to forget, and not before', async () => {
+    const { kept, asked } = subject({});
 
     await kept.commonDirectory('/home/else');
     await kept.commonDirectory('/home/else');
     should(asked).eql(['/home/else']);
-    later(REPOSITORY_KEPT_MS);
-    await kept.commonDirectory('/home/else');
-    should(asked.length).equal(2);
     kept.forget();
     await kept.commonDirectory('/home/else');
 
-    should(asked.length).equal(3);
+    should(asked.length).equal(2);
   });
 
   it('should keep at most its bound, the oldest answer going first', async () => {
@@ -116,7 +105,6 @@ describe('OwnerAsksByProject over the board’s own rule', () => {
         Object.keys(UNSTAMPED).map((ferret, n) => ({ id: `A${n + 1}`, from: ferret, ferret, ferrets: [ferret] })),
       projectsRevision: async () => 'r1',
       projectsOf: async ferrets => await projects.projectsOf(ferrets),
-      nowMs: () => 0,
     });
 
     should((await owners.of(FERRETRY_ID)).map(ask => ask.from)).eql(['inside', 'worktree', 'helper']);

@@ -2,9 +2,8 @@
  * THE OWNER'S OPEN ASKS, GROUPED BY PROJECT, read once per Asks change and shared by every project and every caller (the
  * generation pattern `TaskAskLinks` uses): Asks' `in: me` list (notices left out) is read ONCE, each ferret it names is
  * resolved ONCE to its project by the board's own rule, and each ask is filed under the project of every ferret whose board it
- * is on (the ferret that raised it, or the one it is about). A board change alone never reads it again; a change of the project
- * list files the asks anew, and so does a minute count: what a ferret works in can change with no word from Asks or Projects (a
- * work tree repaired by hand), so a filing is used for {@link FILED_FOR_MS} at most.
+ * is on (the ferret that raised it, or the one it is about). A board change alone never reads it again; a change of the
+ * source's revision (the project list, or time passing) files the asks anew.
  *
  * The cost on a machine with thousands of asks over hundreds of ferrets is one Asks read, one read of the project list and one
  * lookup per ferret, whoever asks; Git runs once per folder that was never seen (`KeptRepositories`).
@@ -24,15 +23,11 @@ export interface OwnerAsk {
 export interface OwnerAsksSource {
   /** Every ask on the owner's turn, notices left out, with the ferrets whose board each is on (one read of Asks). */
   rows(): Promise<readonly (OwnerAsk & { readonly ferrets: readonly string[] })[]>;
-  /** The project list as one string: it changes when a project is added, moved, removed or learns a repository. */
+  /** One string that changes when a ferret's project may have: the project list, and now and then on its own. */
   projectsRevision(): Promise<string>;
   /** The project each ferret works in (the board's rule; Unfiled for one in no project). */
   projectsOf(ferrets: readonly string[]): Promise<ReadonlyMap<string, string>>;
-  nowMs(): number;
 }
-
-/** How long one filing of the asks is used while nothing says it changed. */
-export const FILED_FOR_MS = 5 * 60_000;
 
 type Grouped = ReadonlyMap<string, readonly OwnerAsk[]>;
 
@@ -43,7 +38,7 @@ export class OwnerAsksByProject {
     | {
         readonly generation: number;
         readonly revision: string;
-        readonly until: number;
+
         readonly grouped: Promise<Grouped>;
       }
     | undefined;
@@ -64,11 +59,9 @@ export class OwnerAsksByProject {
   private async grouped(): Promise<Grouped> {
     const revision = await this.source.projectsRevision();
     const generation = this.generation;
-    const { kept } = this;
-    const now = this.source.nowMs();
-    if (kept?.generation === generation && kept.revision === revision && kept.until > now) return await kept.grouped;
+    if (this.kept?.generation === generation && this.kept.revision === revision) return await this.kept.grouped;
     const grouped = this.group();
-    this.kept = { generation, revision, until: now + FILED_FOR_MS, grouped };
+    this.kept = { generation, revision, grouped };
     grouped.catch(() => {
       if (this.kept?.grouped === grouped) this.kept = undefined;
     });
