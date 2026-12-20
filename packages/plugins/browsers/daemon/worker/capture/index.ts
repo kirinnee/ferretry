@@ -407,9 +407,14 @@ export class BrowserCapture {
    * asked for, and a second one must complete AFTER it came back (`renderedAt` is that earlier moment, the scan runs later).
    * A page that holds a sensitive field takes the frozen, masked path below, exactly as a native frame does.
    */
-  async sharpFrame(page: Page): Promise<string> {
+  /** A page with a filled sensitive field, or a protected one, is always drawn from the guard's own screenshot (at its real scale), never from a screencast frame. */
+  paintsOwnPixels(page: Page): boolean {
     const context = page.context();
-    if (this.sensitiveContexts.has(context) || this.protectedContexts.has(context)) return await this.frame(page, '');
+    return this.sensitiveContexts.has(context) || this.protectedContexts.has(context);
+  }
+
+  async sharpFrame(page: Page): Promise<string> {
+    if (this.paintsOwnPixels(page)) return await this.frame(page, '');
     const session = await this.session(page);
     const asked = { renderedAt: 0 as unknown };
     const shot = await this.cleanFrame(page, asked, async () => {

@@ -87,6 +87,70 @@ describe('remote browser transport', () => {
     ).rejects.toThrow();
   });
 
+  it('resizes without a scale a daemon refuses, once, and asks it for none until the connection is made afresh', async () => {
+    // Arrange: a daemon older than this app, whose strict action schema refuses a field it does not know
+    const asks: unknown[] = [];
+    const older = recordingClient((route, init) => {
+      if (route !== ACT) return status;
+      asks.push(init?.body);
+      if ((init?.body as { scale?: number } | undefined)?.scale !== undefined)
+        throw refusal(400, 'the request body is invalid', 'invalid_request');
+      return { status };
+    });
+    const daemon = browserDaemon(older.client);
+    const scope = daemonSessionScope(daemon, 'same/session');
+
+    // Act
+    const first = await runRemoteBrowserAction(daemon, scope, { action: 'resize', width: 390, height: 700, scale: 2 });
+    const second = await runRemoteBrowserAction(daemon, scope, { action: 'resize', width: 390, height: 640, scale: 2 });
+
+    // Assert: refused once, retried without it at once, and never asked again on this connection
+    expect(first).toEqual({ status });
+    expect(second).toEqual({ status });
+    expect(asks).toEqual([
+      { action: 'resize', width: 390, height: 700, scale: 2 },
+      { action: 'resize', width: 390, height: 700 },
+      { action: 'resize', width: 390, height: 640 },
+    ]);
+
+    // A newer daemon on a new connection is asked with it again, and any other refusal is still a failure.
+    const newer = recordingClient(() => ({ status }));
+    const fresh = browserDaemon(newer.client);
+    await runRemoteBrowserAction(fresh, daemonSessionScope(fresh, 'same/session'), {
+      action: 'resize',
+      width: 390,
+      height: 700,
+      scale: 2,
+    });
+    expect(newer.calls[0]?.init?.body).toEqual({ action: 'resize', width: 390, height: 700, scale: 2 });
+    const forbidden = browserDaemon(
+      recordingClient(() => {
+        throw refusal(403, 'no', 'forbidden');
+      }).client,
+    );
+    await expect(
+      runRemoteBrowserAction(forbidden, daemonSessionScope(forbidden, 'same/session'), {
+        action: 'resize',
+        width: 390,
+        height: 700,
+        scale: 2,
+      }),
+    ).rejects.toMatchObject({ status: 403 });
+    const dead = browserDaemon(
+      recordingClient(() => {
+        throw new Error('gone');
+      }).client,
+    );
+    await expect(
+      runRemoteBrowserAction(dead, daemonSessionScope(dead, 'same/session'), {
+        action: 'resize',
+        width: 390,
+        height: 700,
+        scale: 2,
+      }),
+    ).rejects.toThrow('gone');
+  });
+
   it('stamps the request id on the action mutation only', async () => {
     const { client, calls } = scripted();
     const daemon = browserDaemon(client);

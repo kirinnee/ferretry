@@ -27,6 +27,16 @@ const PHONE = { width: 390, height: 700 } as const;
 const HAIRLINE = { top: 100, left: 20, width: 300 } as const;
 const BUTTONS = { a: { x: 80, y: 230 }, b: { x: 260, y: 330 } } as const;
 
+/** A page that moves while `window.go` is set (a counter and a box, every animation frame) and holds still when it is not; `window.place(x)` moves the box once. */
+const MOVING_PAGE = `<!doctype html><title>Moving</title><body style="margin:0;background:#fff">
+<div id="box" style="position:absolute;left:20px;top:300px;width:40px;height:40px;background:#000"></div>
+<script>
+window.go = false; let n = 0;
+window.place = x => { document.querySelector("#box").style.left = x + "px"; };
+const tick = () => { if (window.go) { n += 1; window.place(20 + (n * 7) % 300); } requestAnimationFrame(tick); };
+requestAnimationFrame(tick);
+</script></body>`;
+
 /** A filled password field at (30, 40) 240x40 CSS px: a sharp frame of it must be painted over like any other. */
 const SECRET_PAGE = `<!doctype html><title>Secret</title><body style="margin:0;background:#fff">
 <input id="secret" type="password" style="position:absolute;left:30px;top:40px;width:240px;height:40px;margin:0;border:0;padding:0;background:#fff;color:#000;font:20px monospace">
@@ -137,7 +147,7 @@ describe('a screen that watches the page sharply', () => {
       hostname: '127.0.0.1',
       port: 0,
       fetch: request =>
-        new Response(new URL(request.url).pathname === '/secret' ? SECRET_PAGE : PAGE, {
+        new Response({ '/secret': SECRET_PAGE, '/moving': MOVING_PAGE }[new URL(request.url).pathname] ?? PAGE, {
           headers: { 'content-type': 'text/html' },
         }),
     });
@@ -306,6 +316,181 @@ describe('a screen that watches the page sharply', () => {
       expect(scaleOf(frame)).toBe(1);
       expect((await inspect(frame.dataBase64, 'image/jpeg', { x: 0, from: 0, to: 0 })).width).toBe(1920);
       expect(await raw.evaluate(() => window.devicePixelRatio)).toBe(1);
+    } finally {
+      await client.stopScreencast(pageId, seen.listener);
+      await client.closePage(pageId);
+      pageId = '';
+    }
+  }, 60_000);
+
+  /** Every frame from now on, with the time it arrived, kept until the viewer is stopped. */
+  function timed() {
+    const arrivals: Array<{ at: number; scale: number }> = [];
+    const base = viewer();
+    const latest: { frame?: BrowserScreencastFrame } = {};
+    return {
+      listener: (value: BrowserScreencastFrame) => {
+        arrivals.push({ at: performance.now(), scale: scaleOf(value) });
+        latest.frame = value;
+        base.listener(value);
+      },
+      arrivals,
+      base,
+      latest,
+    };
+  }
+
+  it('sends a moving page its own 1x frames at full speed and its sharp picture once, after it stops, and never after a newer 1x frame', async () => {
+    await open('/moving');
+    const seen = timed();
+    await client.startScreencast(pageId, PHONE, seen.listener);
+    try {
+      const first = seen.base.mark();
+      await client.resize(pageId, { ...PHONE, scale: 2 });
+      await seen.base.next(each => scaleOf(each) === 2, 'the first sharp picture of a still page', first);
+
+      // Moving: the page changes every animation frame for 800 ms
+      const from = seen.arrivals.length;
+      await raw.evaluate(() => {
+        (window as unknown as { go: boolean }).go = true;
+      });
+      await Bun.sleep(800);
+      const moving = seen.arrivals.slice(from);
+      // Full speed (the 1x path's own, not the screenshot path's 15 a second) and not one sharp picture while it moved
+      expect(moving.length).toBeGreaterThan(20);
+      expect(moving.every(each => each.scale === 1)).toBe(true);
+
+      // Still: one sharp picture follows, the last frame of all, within a few times the settle time of the last change
+      const stoppedAt = await raw.evaluate(() => {
+        (window as unknown as { go: boolean }).go = false;
+        return performance.now();
+      });
+      const stopped = performance.now();
+      void stoppedAt;
+      const sharp = await seen.base.next(
+        each => scaleOf(each) === 2,
+        'the sharp picture after the page stopped',
+        seen.base.mark(),
+      );
+      const settledMs = performance.now() - stopped;
+      console.log(`last change to the sharp picture: ${settledMs.toFixed(0)} ms`);
+      expect(scaleOf(sharp)).toBe(2);
+      await Bun.sleep(600);
+      const tail = seen.arrivals.slice(from).map(each => each.scale);
+      // From the moment the page stopped, the order is 1x frames then ONE sharp picture, and nothing after it
+      expect(tail.at(-1)).toBe(2);
+      expect(tail.filter(each => each === 2)).toHaveLength(1);
+    } finally {
+      await raw.evaluate(() => {
+        (window as unknown as { go: boolean }).go = false;
+      });
+      await client.stopScreencast(pageId, seen.listener);
+      await client.closePage(pageId);
+      pageId = '';
+    }
+  }, 60_000);
+
+  it('drops a sharp picture that a change overtook: changes timed around the settle time end on the final state, sharp, and nothing follows', async () => {
+    await open('/moving');
+    const seen = timed();
+    await client.startScreencast(pageId, PHONE, seen.listener);
+    try {
+      const first = seen.base.mark();
+      await client.resize(pageId, { ...PHONE, scale: 2 });
+      await seen.base.next(each => scaleOf(each) === 2, 'the first sharp picture', first);
+      // Changes spaced 110..190 ms apart: some land just before the settle time, some while the sharp picture is being taken
+      const xs: number[] = [];
+      for (let step = 0; step < 14; step += 1) {
+        const x = 40 + step * 20;
+        xs.push(x);
+        await raw.evaluate(at => (window as unknown as { place: (x: number) => void }).place(at), x);
+        await Bun.sleep(110 + (step % 5) * 20);
+      }
+      const finalX = xs.at(-1) ?? 0;
+      const mark = seen.arrivals.length;
+      await Bun.sleep(900);
+      const last = seen.latest.frame;
+      if (last === undefined) throw new Error('no frame arrived');
+      const tail = seen.arrivals.slice(mark).map(each => each.scale);
+      // Whatever came in between, the LAST frame is a sharp one (never a 1x frame after it) ...
+      expect(seen.arrivals.at(-1)?.scale).toBe(2);
+      // ... and it shows the final state: the black box is where the last change put it, not where an earlier one did.
+      const picture = await inspect(last.dataBase64, 'image/jpeg', {
+        x: Math.round((finalX + 20) * 2),
+        from: 600,
+        to: 680,
+      });
+      const earlier = await inspect(last.dataBase64, 'image/jpeg', {
+        x: Math.round((xs.at(-3) ?? 0) * 2 + 40),
+        from: 600,
+        to: 680,
+      });
+      expect(picture.ink / 80).toBeGreaterThan(0.8);
+      expect(earlier.ink / 80).toBeLessThan(0.2);
+      void tail;
+    } finally {
+      await client.stopScreencast(pageId, seen.listener);
+      await client.closePage(pageId);
+      pageId = '';
+    }
+  }, 60_000);
+
+  it('leaves a page that never stops at 1x, sends no sharp picture while it runs, and sharpens it when it does stop', async () => {
+    await open('/moving');
+    const seen = timed();
+    await client.startScreencast(pageId, PHONE, seen.listener);
+    try {
+      const first = seen.base.mark();
+      await client.resize(pageId, { ...PHONE, scale: 2 });
+      await seen.base.next(each => scaleOf(each) === 2, 'the first sharp picture', first);
+      await raw.evaluate(() => {
+        (window as unknown as { go: boolean }).go = true;
+      });
+      const from = seen.arrivals.length;
+      await Bun.sleep(2_500);
+      const run = seen.arrivals.slice(from);
+      // A spinner: a long run of frames, every one soft, none queued behind it, and the worker still answers at once
+      expect(run.length).toBeGreaterThan(60);
+      expect(run.some(each => each.scale === 2)).toBe(false);
+      await client.screenshot(pageId);
+      await raw.evaluate(() => {
+        (window as unknown as { go: boolean }).go = false;
+      });
+      await seen.base.next(each => scaleOf(each) === 2, 'the sharp picture once it stops', seen.base.mark());
+    } finally {
+      await raw.evaluate(() => {
+        (window as unknown as { go: boolean }).go = false;
+      });
+      await client.stopScreencast(pageId, seen.listener);
+      await client.closePage(pageId);
+      pageId = '';
+    }
+  }, 60_000);
+
+  it('shows a first change on a still page at once, as a 1x frame, and the sharp picture after it', async () => {
+    await open('/moving');
+    const seen = timed();
+    await client.startScreencast(pageId, PHONE, seen.listener);
+    try {
+      const first = seen.base.mark();
+      await client.resize(pageId, { ...PHONE, scale: 2 });
+      await seen.base.next(each => scaleOf(each) === 2, 'the first sharp picture', first);
+      const from = seen.arrivals.length;
+      const changed = await raw.evaluate(() => {
+        (window as unknown as { place: (x: number) => void }).place(200);
+        return performance.now();
+      });
+      void changed;
+      const sent = performance.now();
+      await seen.base.next(each => scaleOf(each) === 1, 'the 1x frame of one change', from);
+      const soft = performance.now() - sent;
+      await seen.base.next(each => scaleOf(each) === 2, 'the sharp picture after it', from);
+      console.log(
+        `one change: 1x frame after ${soft.toFixed(0)} ms, sharp after ${(performance.now() - sent).toFixed(0)} ms`,
+      );
+      const order = seen.arrivals.slice(from).map(each => each.scale);
+      expect(order[0]).toBe(1);
+      expect(order.at(-1)).toBe(2);
     } finally {
       await client.stopScreencast(pageId, seen.listener);
       await client.closePage(pageId);

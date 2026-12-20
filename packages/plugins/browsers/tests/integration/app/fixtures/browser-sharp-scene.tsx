@@ -5,6 +5,9 @@
  * scale 1, version 2 above). Nothing reads a network; every word on the fake page is invented.
  *
  *   ?theme=<palette>-<mode>&scale=1|2
+ *
+ * `window.__sendSharp()` then hands it a second frame, the same page at scale 2: what the daemon sends once the page has stopped moving,
+ * so a test can look at what the swap from the soft picture to the sharp one moves.
  */
 
 import type { PluginClient } from '@ferretry/kernel/manifest';
@@ -50,7 +53,7 @@ const transport: RemoteBrowserTransport = {
 };
 
 /** The fake page, laid out in CSS pixels and drawn at `scale` device pixels each: a heading, lines of text, one hairline. */
-async function fakePageFrame(): Promise<ArrayBuffer> {
+async function fakePageFrame(scale: number): Promise<ArrayBuffer> {
   const canvas = document.createElement('canvas');
   canvas.width = WIDTH * scale;
   canvas.height = HEIGHT * scale;
@@ -80,6 +83,9 @@ async function fakePageFrame(): Promise<ArrayBuffer> {
   return bytes.buffer;
 }
 
+/** The one display the pane opened, so the test can hand it the sharp picture later. */
+let display: FakeDisplay | undefined;
+
 /** A display that opens and shows the one fake frame. */
 class FakeDisplay implements RemoteBrowserSocket {
   readyState = 0;
@@ -87,12 +93,16 @@ class FakeDisplay implements RemoteBrowserSocket {
   readonly #listeners = new Map<string, ((event: Event) => void)[]>();
 
   constructor() {
-    void fakePageFrame().then(frame => {
+    display = this;
+    void fakePageFrame(scale).then(frame => {
       this.readyState = 1;
       for (const listener of this.#listeners.get('open') ?? []) listener(new Event('open'));
-      for (const listener of this.#listeners.get('message') ?? [])
-        listener(new MessageEvent('message', { data: frame }));
+      this.deliver(frame);
     });
+  }
+
+  deliver(frame: ArrayBuffer): void {
+    for (const listener of this.#listeners.get('message') ?? []) listener(new MessageEvent('message', { data: frame }));
   }
 
   addEventListener(type: 'open' | 'message' | 'close' | 'error', listener: (event: Event) => void): void {
@@ -105,6 +115,10 @@ class FakeDisplay implements RemoteBrowserSocket {
     this.readyState = 3;
   }
 }
+
+(window as unknown as { __sendSharp: () => Promise<void> }).__sendSharp = async () => {
+  display?.deliver(await fakePageFrame(2));
+};
 
 createRoot(document.getElementById('root') as HTMLElement).render(
   <div className="h-full">

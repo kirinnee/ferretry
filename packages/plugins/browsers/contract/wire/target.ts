@@ -40,12 +40,16 @@ export const BROWSER_MAX_RENDERED_PIXELS = 2_600_000;
 
 /**
  * The scale a page is really drawn at: the one asked for, held to 1..3 and lowered — never refused — until the frame fits
- * {@link BROWSER_MAX_RENDERED_PIXELS}. A viewport that is already over the cap at scale 1 is drawn at 1: the floor wins.
+ * {@link BROWSER_MAX_RENDERED_PIXELS}, and until it makes WHOLE device pixels (width and height times the scale are integers): a picture
+ * of a fractional size would be shown a fraction of a pixel off the box the page was given, which a swap between a soft and a sharp
+ * picture would show as a jump. A viewport that is already over the cap at scale 1 is drawn at 1: the floor wins.
  */
 export function cappedBrowserScale(width: number, height: number, scale: number | undefined): number {
   const asked = Math.min(BROWSER_MAX_SCALE, Math.max(BROWSER_MIN_SCALE, scale ?? BROWSER_MIN_SCALE));
   const room = Math.sqrt(BROWSER_MAX_RENDERED_PIXELS / (Math.max(1, width) * Math.max(1, height)));
-  const fitted = Math.floor(Math.min(asked, room) / BROWSER_SCALE_STEP) * BROWSER_SCALE_STEP;
+  let fitted = Math.floor(Math.min(asked, room) / BROWSER_SCALE_STEP) * BROWSER_SCALE_STEP;
+  while (fitted > BROWSER_MIN_SCALE && !(Number.isInteger(width * fitted) && Number.isInteger(height * fitted)))
+    fitted -= BROWSER_SCALE_STEP;
   return Math.max(BROWSER_MIN_SCALE, fitted);
 }
 

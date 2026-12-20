@@ -80,7 +80,7 @@ for (const scheme of ['light', 'dark'] as const) {
           await image.waitFor();
           await page.waitForFunction(() => {
             const each = document.querySelector('img[alt="Live remote browser frame"]') as HTMLImageElement | null;
-            return each !== null && each.complete && each.naturalWidth > 0;
+            return each?.complete === true && each.naturalWidth > 0;
           });
           await page.evaluate(async () => await document.fonts.ready);
           const facts = await image.evaluate(async each => {
@@ -130,3 +130,78 @@ for (const scheme of ['light', 'dark'] as const) {
     });
   });
 }
+
+describe('the swap from the soft picture to the sharp one', () => {
+  it('moves no box: the picture and the input layer keep their rectangles, and nothing is resized', async () => {
+    // Arrange: a 2x phone showing the 1x frame a moving page sends
+    const context = await browser.newContext({
+      viewport: { width: 390, height: 844 },
+      deviceScaleFactor: 2,
+      hasTouch: true,
+      isMobile: true,
+      reducedMotion: 'reduce',
+    });
+    try {
+      await context.route('**/*', async route =>
+        new URL(route.request().url()).origin === served.origin ? await route.continue() : await route.abort(),
+      );
+      const page = await context.newPage();
+      await page.goto(`${served.origin}/?theme=studio-light&scale=1`);
+      const image = page.getByRole('img', { name: 'Live remote browser frame' });
+      await image.waitFor();
+      const loaded = async () =>
+        await page.waitForFunction(() => {
+          const each = document.querySelector('img[alt="Live remote browser frame"]') as HTMLImageElement | null;
+          return each?.complete === true && each.naturalWidth > 0;
+        });
+      await loaded();
+      const rects = async () =>
+        await page.evaluate(() => {
+          const picture = document.querySelector('img[alt="Live remote browser frame"]') as HTMLImageElement;
+          const layer = picture.parentElement?.querySelector('canvas.fy-remote-browser-input') as HTMLElement | null;
+          const box = (element: Element | null) => {
+            const rect = element?.getBoundingClientRect();
+            return rect === undefined ? null : [rect.x, rect.y, rect.width, rect.height];
+          };
+          return {
+            picture: box(picture),
+            layer: box(layer),
+            parent: box(picture.parentElement),
+            natural: picture.naturalWidth,
+          };
+        });
+      const before = await rects();
+      // Count every size the picture is given from here on: a swap that moved or resized it would be seen.
+      await page.evaluate(() => {
+        const picture = document.querySelector('img[alt="Live remote browser frame"]') as HTMLImageElement;
+        const seen: number[][] = [];
+        (window as unknown as { __sizes: number[][] }).__sizes = seen;
+        new ResizeObserver(entries => {
+          for (const entry of entries) seen.push([entry.contentRect.width, entry.contentRect.height]);
+        }).observe(picture);
+      });
+      await page.waitForTimeout(100);
+      const settled = (await page.evaluate(() => (window as unknown as { __sizes: number[][] }).__sizes)).length;
+
+      // Act: the page stops moving and the sharp picture arrives
+      const was = await image.evaluate(each => (each as HTMLImageElement).currentSrc);
+      await page.evaluate(async () => await (window as unknown as { __sendSharp: () => Promise<void> }).__sendSharp());
+      await page.waitForFunction(was => {
+        const each = document.querySelector('img[alt="Live remote browser frame"]') as HTMLImageElement | null;
+        return each?.complete === true && each.currentSrc !== was && each.srcset !== '';
+      }, was);
+      await page.waitForTimeout(150);
+      const after = await rects();
+      const sizes = await page.evaluate(() => (window as unknown as { __sizes: number[][] }).__sizes);
+
+      // Assert: the same boxes to the pixel, and no size reported after the swap began
+      expect(after.picture).toEqual(before.picture);
+      expect(after.layer).toEqual(before.layer);
+      expect(after.parent).toEqual(before.parent);
+      expect(after.natural).toBe(before.natural);
+      expect(sizes.length).toBe(settled);
+    } finally {
+      await context.close();
+    }
+  });
+});

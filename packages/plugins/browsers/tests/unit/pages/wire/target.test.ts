@@ -43,6 +43,13 @@ describe('browser targets', () => {
       if (scale > 1) should(pixelsAt(width, height, scale)).be.belowOrEqual(cap);
     }
     should(target.cappedBrowserScale(1920, 1200, 3)).equal(1);
+    // A scale that would make a fraction of a device pixel is lowered to one that makes whole ones, so a sharp picture fills exactly the box
+    // the page was given: 391 wide at 1.5 is 586.5 pixels, at 1.25 488.75, at 1 whole; 392 wide takes 1.5 (588), 390x701 takes 2.
+    should(target.cappedBrowserScale(391, 701, 1.5)).equal(1);
+    should(target.cappedBrowserScale(392, 700, 1.5)).equal(1.5);
+    should(target.cappedBrowserScale(391, 701, 2)).equal(2);
+    should(target.cappedBrowserScale(390, 700, 1.25)).equal(1);
+    should(target.cappedBrowserScale(392, 700, 1.25)).equal(1.25);
     should(target.BrowserScaleSchema.safeParse(2.3).success).be.false();
     should(target.BrowserScaleSchema.safeParse(3.25).success).be.false();
     should(target.BrowserScaleSchema.safeParse(0.75).success).be.false();

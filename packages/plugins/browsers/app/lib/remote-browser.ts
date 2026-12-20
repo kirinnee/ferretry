@@ -113,6 +113,18 @@ export const fetchRemoteBrowserStatus = async (
   );
 };
 
+/**
+ * The connections whose daemon refused a resize because of its `scale` (a daemon older than this app, whose action schema is strict),
+ * so they are not asked again: until the connection is made afresh, which is a new client.
+ */
+const scaleRefused = new WeakSet<object>();
+
+/** A daemon's `400 invalid_request`: the resize named a width and a height it has always taken, so what it did not take is the `scale`. */
+const refusedScale = (caught: unknown): boolean => {
+  const refused = caught as { readonly status?: unknown; readonly code?: unknown } | null;
+  return refused?.status === 400 && refused.code === 'invalid_request';
+};
+
 /** Executes one validated browser action through the daemon. */
 export const runRemoteBrowserAction = async (
   daemon: BrowserDaemon,
@@ -120,15 +132,27 @@ export const runRemoteBrowserAction = async (
   action: BrowserAction,
 ): Promise<BrowserActionResult> => {
   assertScopeDaemon(daemon, scope);
-  return parseBrowserActionResult(
-    scope,
-    await daemon.client.call(SESSION_BROWSER_ROUTES.act, {
-      params: sessionParams(scope),
-      ...viewerQuery(scope),
-      body: action,
-      headers: { [FY_REQUEST_ID_HEADER]: crypto.randomUUID() },
-    }),
-  );
+  const act = async (body: BrowserAction): Promise<BrowserActionResult> =>
+    parseBrowserActionResult(
+      scope,
+      await daemon.client.call(SESSION_BROWSER_ROUTES.act, {
+        params: sessionParams(scope),
+        ...viewerQuery(scope),
+        body,
+        headers: { [FY_REQUEST_ID_HEADER]: crypto.randomUUID() },
+      }),
+    );
+  if (action.action !== 'resize' || action.scale === undefined) return await act(action);
+  // A sharper picture is a nicety: a daemon that does not know it must still resize the page, so the phone is not left at the wrong size.
+  const { scale: _scale, ...plain } = action;
+  if (scaleRefused.has(daemon.client)) return await act(plain);
+  try {
+    return await act(action);
+  } catch (caught) {
+    if (!refusedScale(caught)) throw caught;
+    scaleRefused.add(daemon.client);
+    return await act(plain);
+  }
 };
 
 /**

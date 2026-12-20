@@ -93,6 +93,7 @@ import { type PointerPage, performPointerAct, pointerActParam } from '../pages/p
 import type { PushNumberPage } from '../challenges/push-number-read.ts';
 import { BrowserCapture, type CaptureFrameEvent, withheldPageStatus } from './capture/index.ts';
 import { CastRearm } from './cast-rearm.ts';
+import { SharpSettle } from './sharp-settle.ts';
 import { browserPageId } from '../pages/page-id.ts';
 
 const endpoint = process.argv[2];
@@ -178,6 +179,24 @@ const rearm = new CastRearm({
   restart: async (page, id) => await startScreencast(page, viewports.get(id) ?? DEFAULT_VIEWPORT),
   epoch: id => castEpochs.get(id),
   queue: queued,
+  timers: { set: setTimeout, clear: clearTimeout },
+});
+/** Sends the sharp picture of a page that has stopped moving (see `SharpSettle`): the 1x frames of a moving page go out as they come. */
+const sharp = new SharpSettle({
+  epoch: id => castEpochs.get(id),
+  take: async id => await capture.sharpFrame(targetPage(id)),
+  send: (id, pixels) => {
+    const viewport = viewports.get(id);
+    if (viewport === undefined || viewport.scale === undefined) return;
+    send({
+      type: 'screencast-frame',
+      dataBase64: pixels,
+      width: viewport.width,
+      height: viewport.height,
+      scale: viewport.scale,
+      pageId: id,
+    });
+  },
   timers: { set: setTimeout, clear: clearTimeout },
 });
 let global: Promise<unknown> = Promise.resolve();
@@ -543,6 +562,7 @@ function registerPage(page: Page): void {
     const id = pageId(page);
     send({ type: 'page-closed', pageId: id });
     viewports.delete(id);
+    sharp.stop(id);
     pointers.delete(id);
     dialogs.drop(id);
     consoles.delete(id);
@@ -987,6 +1007,8 @@ async function startScreencast(page: Page, viewport: Viewport): Promise<void> {
   const epoch = castEpochs.get(id) ?? 0;
   const listener = (event: CaptureFrameEvent) => {
     if (castEpochs.get(id) !== epoch) return;
+    // Any event means the page is moving: a sharp picture waits for quiet, and one being taken is dropped.
+    sharp.moved(id);
     // One frame at a time PER CAST: a slow frame of a cast that was just replaced (a sharp one is a screenshot) must not swallow the
     // only frame a still page sends to its successor. The old one is dropped by the epoch check when it finishes.
     const flight = `${id}:${String(epoch)}`;
@@ -1021,6 +1043,7 @@ async function startScreencast(page: Page, viewport: Viewport): Promise<void> {
 
 async function stopScreencast(id: string): Promise<void> {
   castEpochs.set(id, (castEpochs.get(id) ?? 0) + 1);
+  sharp.stop(id);
   const session = screencasts.get(id);
   screencasts.delete(id);
   for (const [ackId, held] of heldFrames) if (held.session === session) heldFrames.delete(ackId);
@@ -1034,11 +1057,12 @@ async function stopScreencast(id: string): Promise<void> {
 async function frame(event: CaptureFrameEvent, session: CDPSession, page: Page, epoch: number): Promise<void> {
   const id = pageId(page);
   if (screencasts.get(id) !== session || typeof event.data !== 'string' || typeof event.sessionId !== 'number') return;
-  // A page drawn sharper than 1 is shown from its own screenshot: the screencast only says WHEN it changed (see `sharpFrame`).
-  const pixels =
-    (viewports.get(id)?.scale ?? 1) > 1
-      ? await capture.sharpFrame(page)
-      : await capture.frame(page, event.data, event.metadata?.timestamp);
+  // A page drawn sharper than 1 sends its screencast frames as they come (always CSS-sized, so 1x, the cost they always had) and, once it
+  // is quiet, one sharp screenshot (`SharpSettle`). A page the guard paints itself has no 1x frame: its picture is the real-scale one.
+  const own = (viewports.get(id)?.scale ?? 1) > 1 && capture.paintsOwnPixels(page);
+  const pixels = own
+    ? await capture.sharpFrame(page)
+    : await capture.frame(page, event.data, event.metadata?.timestamp);
   if (screencasts.get(id) !== session || castEpochs.get(id) !== epoch) return;
   frameSerial += 1;
   heldFrames.set(frameSerial, { session, cdpSessionId: event.sessionId });
@@ -1050,11 +1074,12 @@ async function frame(event: CaptureFrameEvent, session: CDPSession, page: Page, 
     dataBase64: pixels,
     width: Math.max(1, Math.round(width)),
     height: Math.max(1, Math.round(height)),
-    ...(viewport.scale === undefined ? {} : { scale: viewport.scale }),
+    ...(own && viewport.scale !== undefined ? { scale: viewport.scale } : {}),
     pageId: id,
     ackId: frameSerial,
   });
   rearm.settled(id);
+  if (!own && (viewport.scale ?? 1) > 1) sharp.settling(id, epoch);
 }
 
 /** One input event, to exactly the page it names — never to "whatever is active". A bare press first moves
