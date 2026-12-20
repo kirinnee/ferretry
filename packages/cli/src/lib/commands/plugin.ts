@@ -14,14 +14,15 @@ import { KERNEL, PutSchema, readFile, writtenSentence } from './config.ts';
 import { daemonUrlPinned } from '../address.ts';
 import { optionOn } from '../argv.ts';
 import { inPane, PERSON_ONLY_REFUSAL } from '../credential.ts';
-import type { RegistryEntry } from '../registry.ts';
+import type { Manifest } from '@ferretry/kernel/manifest';
+import { manifestsOf } from '../registry.ts';
 import type { ShellContext, ShellVerb } from '../shell-context.ts';
 
 const count = (list: readonly unknown[] | undefined): number => list?.length ?? 0;
 
-function addsSummary(entry: RegistryEntry): string {
-  const actions = entry.manifest.actions;
-  const ui = entry.manifest.ui;
+function addsSummary(manifest: Manifest | undefined): string {
+  const actions = manifest?.actions;
+  const ui = manifest?.ui;
   const parts = [
     [count(actions?.cli), 'verb'],
     [count(actions?.routes), 'route'],
@@ -48,15 +49,16 @@ export const pluginList: ShellVerb = async ctx => {
   const inventory = await (await ctx.deps()).inventory.current();
   const compiled = ctx.surfaces.compiled;
   const rows: string[][] = [];
+  const manifests = await manifestsOf(ctx.world.registry);
   for (const entry of ctx.world.registry.plugins) {
     const held = inventory.plugins.find(candidate => candidate.id === entry.id);
     rows.push([
       entry.id,
-      entry.manifest.core ? 'core' : 'code',
+      entry.facts.core ? 'core' : 'code',
       held === undefined ? '-' : held.on ? 'on' : 'off',
-      entry.manifest.version,
+      entry.facts.version,
       contractState(inventory, compiled, entry.id),
-      addsSummary(entry),
+      addsSummary(manifests.get(entry.id)),
       ctx.graph.dependentsOf(entry.id).join(', ') || '-',
     ]);
   }
@@ -96,7 +98,7 @@ export const pluginShow: ShellVerb = async ctx => {
     );
     return EXIT.ok;
   }
-  const manifest = entry.manifest;
+  const manifest = await entry.manifest();
   const edges = ctx.graph.edges(id);
   const lines = [
     `${manifest.title} (${id}) ${manifest.version}  ${manifest.core ? 'core' : 'code'} plugin, ${held === undefined ? 'not known to the daemon' : held.on ? 'on' : 'off'}`,
@@ -104,7 +106,7 @@ export const pluginShow: ShellVerb = async ctx => {
     `needs     ${names(edges.needs)}`,
     `uses      ${names(edges.uses)}`,
     `needed by ${names(ctx.graph.dependentsOf(id))}`,
-    `adds      ${addsSummary(entry)}`,
+    `adds      ${addsSummary(manifest)}`,
     `verbs     ${names(manifest.actions?.cli?.map(verb => verb.verb))}`,
     `tools     ${names(manifest.actions?.agentTools?.map(tool => tool.name))}`,
     `screens   ${names(manifest.ui?.screens?.map(screen => screen.id))}`,
@@ -138,7 +140,7 @@ function switchedText(
 
 /** The plugins' titles as a sentence: "Board and Agenda". */
 const titleList = (ctx: ShellContext, ids: readonly string[]): string => {
-  const titles = ids.map(id => ctx.world.registry.plugins.find(entry => entry.id === id)?.manifest.title ?? id);
+  const titles = ids.map(id => ctx.world.registry.plugins.find(entry => entry.id === id)?.facts.title ?? id);
   return titles.length < 2
     ? (titles[0] ?? '')
     : `${titles.slice(0, -1).join(', ')} and ${titles[titles.length - 1] ?? ''}`;
@@ -337,7 +339,7 @@ async function switchPlugin(ctx: ShellContext, to: 'on' | 'off'): Promise<number
   if (entry === undefined) throw new ShellError(`no plugin "${id}" in this ${binary} (see \`${binary} plugin list\`)`);
   const inventory = await (await ctx.deps()).inventory.current();
   const plan = planSwitch({
-    subject: { id, title: entry.manifest.title, core: entry.manifest.core },
+    subject: { id, title: entry.facts.title, core: entry.facts.core },
     to,
     graph: ctx.graph,
     running: plugin => inventory.plugins.find(held => held.id === plugin)?.on,
@@ -348,14 +350,14 @@ async function switchPlugin(ctx: ShellContext, to: 'on' | 'off'): Promise<number
     const refusal = plan.refusal;
     if (refusal.kind === 'core')
       throw new ShellError(
-        `${entry.manifest.title} is a core piece; core pieces cannot be turned ${to === 'off' ? 'off' : 'on or off'}`,
+        `${entry.facts.title} is a core piece; core pieces cannot be turned ${to === 'off' ? 'off' : 'on or off'}`,
       );
     if (refusal.kind === 'needed-by')
       throw new ShellError(
-        `${entry.manifest.title} is needed by ${refusal.ids.join(', ')}; turning it off stops them too. Run \`${binary} plugin off ${id} --with-dependents\` to confirm.`,
+        `${entry.facts.title} is needed by ${refusal.ids.join(', ')}; turning it off stops them too. Run \`${binary} plugin off ${id} --with-dependents\` to confirm.`,
       );
     throw new ShellError(
-      `${entry.manifest.title} needs ${refusal.ids.join(', ')}, which ${refusal.ids.length === 1 ? 'is' : 'are'} off. Run \`${binary} plugin on ${id} --with-needs\` to turn them on too.`,
+      `${entry.facts.title} needs ${refusal.ids.join(', ')}, which ${refusal.ids.length === 1 ? 'is' : 'are'} off. Run \`${binary} plugin on ${id} --with-needs\` to turn them on too.`,
     );
   }
   return writePlugins(ctx, plan, to);
