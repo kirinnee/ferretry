@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import { approvedPluginSource } from '../../daemon/lib/registry/source.ts';
 import { sourceImports } from '../../daemon/adapters/source-imports.ts';
+import { pluginPartProvider } from '../../daemon/lib/registry/provider.ts';
 import { registryRig, provenance, target } from './registry-support.ts';
 import { files, manifestText } from './support.ts';
 
@@ -154,6 +155,10 @@ test('an approved binary asset leaves as exact base64 bytes with its size and di
 test('the provider source method is optional and never silently falls back to editable source', async () => {
   const rig = registryRig();
   await expect(rig.provider.source!('standup')).rejects.toThrow('unavailable');
+  const approved = await local();
+  const wired = pluginPartProvider({ ...approved, source: async () => await approved.read() });
+  expect((await wired.provider.source!('standup')).part.kind).toBe('plugin');
+  await approved.host.stop();
 });
 
 test('declared runtime loading stays publishable and both publisher and recipient see its limits', async () => {

@@ -1,6 +1,8 @@
 import { expect, test } from 'bun:test';
 import type { RegistryPartProvider } from '../../../contract/items/parts.ts';
 import { RegistryItemSourceSchema } from '../../../contract/wire/index.ts';
+import { checkPluginSource, readPluginSource } from '../../../daemon/lib/shared-registries/plugin-source.ts';
+import { crypto } from './support.ts';
 import { rig } from './support.ts';
 
 function sourceProvider() {
@@ -37,6 +39,51 @@ function sourceProvider() {
     },
   };
 }
+
+test('provider refusal, identity and payload facts are checked before any plugin publication', async () => {
+  const source = sourceProvider();
+  const subject = await rig({ parts: () => source.provider });
+  const deps = {
+    parts: () => source.provider,
+    crypto,
+    identity: { identity: async () => subject.identity, publisherName: () => 'Demo' },
+  };
+  await expect(readPluginSource({ ...deps, parts: undefined }, 'standup')).rejects.toThrow('Turn on Plugin Host');
+  const original = await source.provider.source!('standup');
+  source.provider.source = async () => {
+    throw 'named refusal';
+  };
+  await expect(readPluginSource(deps, 'standup')).rejects.toThrow('approved source is unavailable');
+  source.provider.source = async () => ({ ...original, part: { ...original.part, name: 'another' } });
+  await expect(readPluginSource(deps, 'standup')).rejects.toThrow('another source');
+  source.provider.source = async () => original;
+  await expect(
+    readPluginSource({ ...deps, identity: { ...deps.identity, identity: async () => undefined } }, 'standup'),
+  ).rejects.toThrow('no publishing identity');
+  source.provider.source = async () => ({ ...original, summary: ['ghp', 'FAKE'.repeat(12)].join('_') });
+  await expect(readPluginSource(deps, 'standup')).rejects.toThrow('remove credentials');
+  source.provider.source = async () => original;
+  const registry = await subject.service.create({ name: 'Team' });
+  const preview = await subject.service.previewItem(registry.id, { source: { kind: 'plugin', plugin: 'standup' } });
+  await subject.service.addItem(
+    registry.id,
+    { source: { kind: 'plugin', plugin: 'standup' }, digest: preview.digest },
+    () => {},
+  );
+  const file = await subject.service.exportRegistry(registry.id, {}, () => {});
+  const item = file.items[0];
+  if (item?.kind !== 'plugin') throw new Error('expected plugin');
+  const pkg = item.package;
+  await expect(checkPluginSource({ ...pkg, parts: [] }, deps.parts)).rejects.toThrow('one plugin part');
+  for (const error of [new Error('named check refusal'), 'unavailable']) {
+    source.provider.check = async () => {
+      throw error;
+    };
+    await expect(checkPluginSource(pkg, deps.parts)).rejects.toThrow(
+      error instanceof Error ? error.message : 'cannot be installed',
+    );
+  }
+});
 
 test('plugin publication refuses without a fresh owner authorization before writing', async () => {
   const source = sourceProvider();
