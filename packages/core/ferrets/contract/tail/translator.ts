@@ -57,6 +57,12 @@ export type SourceInput<E> =
        * it, so a second incident is a second row and not the first one's id again (a log keeps the first content of an id).
        */
       readonly incident?: number;
+      /**
+       * This input's progress must be in the log's checkpoint before the ingest answers, even when it has no row to carry it (an
+       * incident that ends with an empty read: a restart before the coalesced save would bring the old marker back). The ingest
+       * fails when the checkpoint is refused, so the tap reads again.
+       */
+      readonly durable?: true;
     };
 
 export interface TranslatorInput<E> {

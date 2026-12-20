@@ -556,7 +556,14 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
       else duplicates += 1;
     }
     // No row to anchor the progress to: remember it and let it wait for company, instead of one transaction per input.
-    if (fresh.length === 0 && merged.length === 0 && (deps.checkpointEveryMs ?? CHECKPOINT_COALESCE_MS) > 0) {
+    // An input that asks to be durable is the exception: it is saved before it is answered.
+    const durable = source.source === 'protocol' && source.durable === true;
+    if (
+      !durable &&
+      fresh.length === 0 &&
+      merged.length === 0 &&
+      (deps.checkpointEveryMs ?? CHECKPOINT_COALESCE_MS) > 0
+    ) {
       table = staged;
       checkpoint = next;
       conversation.commit(masked, via);

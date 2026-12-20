@@ -193,6 +193,9 @@ export function createRowsTap(deps: RowsTapDeps): Tap {
       input: {
         source: 'protocol',
         events: events as readonly never[],
+        // The read that ends an incident is saved before it is acknowledged: a restart must not bring the marker back, or the
+        // next failure would be taken for the old one and say nothing.
+        ...(reader.open === undefined ? {} : { durable: true as const }),
         reader: encodeReader({
           ...reader,
           scan: polled.value.scan,

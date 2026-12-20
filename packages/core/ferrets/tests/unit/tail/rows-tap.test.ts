@@ -92,6 +92,7 @@ function rig(
     lost?: unknown;
     reader?: string;
     incident?: number;
+    durable?: true;
   }[] = [];
   let held: string | undefined = 'held-cursor';
   const planned: (string | undefined)[] = [];
@@ -127,6 +128,7 @@ function rig(
           ...((input.input as { lost?: unknown }).lost === undefined
             ? {}
             : { lost: (input.input as { lost?: unknown }).lost }),
+          ...((input.input as { durable?: true }).durable === undefined ? {} : { durable: true as const }),
           ...(input.cursor === undefined ? {} : { cursor: input.cursor }),
         });
         const result = options.ingest?.() ?? ok({});
@@ -890,5 +892,46 @@ describe('an open incident belongs to its own target (N4)', () => {
     r.first().state.failure = undefined;
     await r.advance(LOOK_MS);
     expect(decodeReader(r.ingests.at(-1)?.reader).open).toBeUndefined();
+  });
+});
+
+describe('the recovery from an open incident is checkpointed before it is acknowledged (N6)', () => {
+  test('the read that ends an open incident asks to be durable, so a restart before the coalesced save restores "cleared"', async () => {
+    const r = rig();
+    r.first().state.failure = 'unreadable';
+    r.tap.poke();
+    await r.tap.settled();
+    r.first().state.failure = undefined;
+    await r.advance(LOOK_MS);
+    const recovery = r.ingests.at(-1);
+    expect(recovery?.lost).toBeUndefined();
+    expect(recovery?.durable).toBe(true);
+    expect(decodeReader(recovery?.reader).open).toBeUndefined();
+  });
+
+  test('an ordinary read, with no incident open, is not forced to disk: it keeps waiting for company', async () => {
+    const r = rig();
+    r.first().state.rows = [row('m1')];
+    r.tap.poke();
+    await r.tap.settled();
+    r.first().state.version = 2;
+    await r.advance(LOOK_MS);
+    expect(r.ingests.every(ingest => ingest.durable === undefined)).toBe(true);
+  });
+
+  test('a log that does not take the durable recovery leaves the incident open: the next look reads again and asks again', async () => {
+    let down = false;
+    const r = rig({ ingest: () => (down ? err({ kind: 'masks-unavailable' }) : ok({})) });
+    r.first().state.failure = 'unreadable';
+    r.tap.poke();
+    await r.tap.settled();
+    r.first().state.failure = undefined;
+    down = true;
+    await r.advance(LOOK_MS);
+    expect(r.tap.state()).toBe('waiting');
+    down = false;
+    await r.advance(LOOK_MS);
+    expect(r.ingests.filter(ingest => ingest.durable === true)).toHaveLength(2);
+    expect(r.tap.state()).toBe('idle');
   });
 });
