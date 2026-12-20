@@ -1064,6 +1064,57 @@ describe('the session layer: streams', () => {
     expect(told).toEqual(['idle', 'left']);
   });
 
+  test('a drain listener that ends the session cannot do it inside the pull: the record returned and the end do not share a nonce', async () => {
+    const fx = await fixture();
+    const { handler } = streamFixture(fx);
+    const client = await streaming(fx);
+    handler.downstream?.send('{"n":1}');
+    handler.downstream?.drained?.(() => fx.layer.close());
+    await client.pump();
+    expect(client.records.filter(record => record['t'] === 'data').map(record => record['text'])).toEqual(['{"n":1}']);
+    expect(client.end).toBeDefined();
+  });
+
+  test('a drain listener that throws never stops the others or the pull; one that sends more has it delivered', async () => {
+    const fx = await fixture();
+    const { handler } = streamFixture(fx);
+    const client = await streaming(fx);
+    const told: string[] = [];
+    handler.downstream?.send('{"n":1}');
+    handler.downstream?.drained?.(() => {
+      throw new Error('listener failed');
+    });
+    handler.downstream?.drained?.(() => {
+      told.push('second');
+      handler.downstream?.send('{"n":2}');
+    });
+    await client.pump();
+    await client.pump();
+    expect(told).toEqual(['second']);
+    expect(client.records.filter(record => record['t'] === 'data').map(record => record['text'])).toEqual([
+      '{"n":1}',
+      '{"n":2}',
+    ]);
+    expect(client.end).toBeUndefined();
+  });
+
+  test('a denial handler that throws does not lose the pull: the next record still leaves', async () => {
+    const fx = await fixture();
+    const { handler } = streamFixture(fx);
+    const client = await streaming(fx);
+    handler.downstream?.send(
+      '{"n":1}',
+      () => false,
+      () => {
+        throw new Error('handler failed');
+      },
+    );
+    handler.downstream?.send('{"n":2}');
+    await client.pump();
+    expect(client.records.filter(record => record['t'] === 'data').map(record => record['text'])).toEqual(['{"n":2}']);
+    expect(client.end).toBeUndefined();
+  });
+
   test('a narrowed grant ends an open stream with a sealed 1008, never 4403', async () => {
     const fx = await fixture();
     streamFixture(fx);
