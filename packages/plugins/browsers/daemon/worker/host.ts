@@ -5,6 +5,7 @@ import { proxyEndpoint } from '../proxy/endpoint.ts';
 import { BrowserControlError, browserEnvironment, honestChromeUserAgent } from './control/index.ts';
 import { PAGE_PREFIX_ENVIRONMENT, STEALTH_WORKER_ENVIRONMENT, workerEnvironment } from './client.ts';
 import { chromiumEngine } from './engine.ts';
+import { REATTACH_METHOD, WORKER_MEMORY_ENVIRONMENT, WorkerMemorySchema } from './memory.ts';
 
 /**
  * THE BROWSER HOST: what a worker machine runs when the daemon asks it for a browser (`fyd-browser-worker --host`). The daemon
@@ -16,7 +17,12 @@ import { chromiumEngine } from './engine.ts';
  * - The proxy's sign-in relay runs HERE, in this process's memory: Chrome only ever sees `127.0.0.1:<relay>`, and the credentials
  *   are never written to a file, an argument or an environment.
  * - The browser worker (this same program, as a child) drives that Chrome, and its lines pass through untouched.
- * - When the daemon goes away or the worker ends, Chrome is reaped (SIGTERM, then SIGKILL, confirmed) before the profile is freed.
+ * - A worker that dies leaves Chrome RUNNING: a person may have been using it, and only the daemon's close gate can say
+ *   (`../pages/close-gate.ts`). The daemon is told (`worker-lost`) and answers with `reattach` (another worker over the same
+ *   Chrome) or ends the browser.
+ * - When the daemon ends the browser or goes away, Chrome is reaped (SIGTERM, then SIGKILL, confirmed) before the profile is freed.
+ *   A link that only dropped looks the same from here as a daemon that is gone for good, and a Chrome nobody can reach is the
+ *   leak this must not leave behind: so a dropped link ends this browser, one a person used too (docs/browser-mode.md).
  *
  * Every refusal is ONE sentence as a `fatal` record, the shape the daemon's worker client already reads.
  */
@@ -183,27 +189,103 @@ export async function startHost(
     stopped();
     const stage = await ports.stage(launch.identity);
     stopped();
-    const worker = ports.startWorker([endpoint, stage], {
-      ...workerEnvironment(ports.environment),
-      ...(launch.stealth === undefined ? {} : STEALTH_WORKER_ENVIRONMENT),
-      ...(launch.pagePrefix === undefined ? {} : { [PAGE_PREFIX_ENVIRONMENT]: launch.pagePrefix }),
-    });
-    void (async () => {
-      for await (const text of worker.output) ports.pass(text);
-    })().catch(() => undefined);
-    // Either one ending is the end of the browser: the worker without Chrome drives nothing, Chrome without it is unreachable.
-    const ended = Promise.race([worker.exited, chrome.exited]).then(async code => {
-      worker.kill('SIGTERM');
+    const workers = new HostWorkers(ports, memory =>
+      ports.startWorker([endpoint, stage], {
+        ...workerEnvironment(ports.environment),
+        ...(launch.stealth === undefined ? {} : STEALTH_WORKER_ENVIRONMENT),
+        ...(launch.pagePrefix === undefined ? {} : { [PAGE_PREFIX_ENVIRONMENT]: launch.pagePrefix }),
+        ...(memory === undefined ? {} : { [WORKER_MEMORY_ENVIRONMENT]: memory }),
+      }),
+    );
+    const ended = Promise.race([workers.ended, chrome.exited]).then(async code => {
+      workers.stop();
       await release();
       return code ?? 1;
     });
-    return { toWorker: text => worker.write(text), ended, stop: () => worker.kill('SIGTERM') };
+    return { toWorker: text => workers.take(text), ended, stop: () => workers.stop() };
   } catch (error) {
     await release();
     return fatal(
       ports,
       error instanceof BrowserControlError ? error.message : 'The browser did not start on this machine.',
     );
+  }
+}
+
+/** The worker that drives this Chrome, one at a time, and the daemon's lines to it. Only the daemon ends the browser. */
+class HostWorkers {
+  private worker: HostChild | undefined;
+  /** The daemon asked for the browser's end: the worker going now is that end. */
+  private ending = false;
+  private settle!: (code: number) => void;
+  /** Settles once the browser is to end, with the worker's exit code. */
+  readonly ended = new Promise<number>(resolve => {
+    this.settle = resolve;
+  });
+
+  constructor(
+    private readonly ports: Pick<HostPorts, 'say' | 'pass'>,
+    private readonly start: (memory?: string) => HostChild,
+  ) {
+    this.drive(this.start());
+  }
+
+  /** One request line: the worker's own, but for the two that say what becomes of the worker itself. */
+  take(line: string): void {
+    const request = controlOf(line);
+    if (request?.method === 'close') {
+      this.ending = true;
+      if (this.worker === undefined) this.settle(0);
+    }
+    if (request?.method === REATTACH_METHOD) void this.restart(request.memory);
+    else this.worker?.write(line);
+  }
+
+  stop(): void {
+    this.ending = true;
+    if (this.worker === undefined) this.settle(0);
+    else this.worker.kill('SIGTERM');
+  }
+
+  private async restart(memory: string): Promise<void> {
+    const old = this.worker;
+    this.worker = undefined;
+    // One the daemon gave up on may still run: never two workers on one Chrome.
+    old?.kill('SIGKILL');
+    await old?.exited;
+    if (!this.ending && this.worker === undefined) this.drive(this.start(memory));
+  }
+
+  private drive(child: HostChild): void {
+    this.worker = child;
+    const passed = (async () => {
+      for await (const text of child.output) if (this.worker === child) this.ports.pass(text);
+    })().catch(() => undefined);
+    void child.exited.then(async code => {
+      await passed;
+      if (this.worker !== child) return;
+      this.worker = undefined;
+      if (this.ending) return this.settle(code ?? 1);
+      // It may have died in the middle of a line, which this record must not be read as the rest of.
+      this.ports.pass('\n');
+      this.ports.say({ type: 'worker-lost' });
+    });
+  }
+}
+
+/** The request lines the host answers for itself; anything else (and anything it cannot read) is the worker's. */
+function controlOf(line: string): { readonly method: string; readonly memory: string } | undefined {
+  // Looked for before it is parsed: every other line is passed on untouched, however large.
+  if (!line.includes('"method":"close"') && !line.includes(`"method":"${REATTACH_METHOD}"`)) return undefined;
+  try {
+    const { method, params } = JSON.parse(line) as { method?: unknown; params?: { memory?: unknown } };
+    if (method === 'close') return { method, memory: '' };
+    if (method !== REATTACH_METHOD) return undefined;
+    // What cannot be read is handed on as it is: the worker then fails closed (`memory.ts`).
+    const memory = WorkerMemorySchema.safeParse(params?.memory);
+    return { method, memory: memory.success ? JSON.stringify(memory.data) : '' };
+  } catch {
+    return undefined;
   }
 }
 

@@ -111,12 +111,26 @@ function parsed<TSnapshot>(
     : { ok: false, message: 'browser worker returned a snapshot the protocol rejects' };
 }
 
+/** A browser with every tab closed. It stays inside the daemon: a person's status of it says it has no pages. */
+export const NO_PAGES: BrowserPageSnapshot = {
+  url: BLANK_PAGE_URL,
+  title: '',
+  pages: [],
+  activePageId: '',
+  pageState: 'ready',
+  canGoBack: false,
+  canGoForward: false,
+};
+
 /**
  * The worker is a separate process, so its page model is untrusted input: bound every string, cap the
  * tab list, and never let a malformed reply widen the typed snapshot the runtime consumes.
  */
 export function normalizeWorkerSnapshot(value: unknown): WorkerSnapshotResult<BrowserPageSnapshot> {
   const raw = asRecord(value);
+  // A list that names no page, said outright: every tab is closed. Never read out of a malformed one.
+  if (raw['activePageId'] === null && Array.isArray(raw['pages']) && raw['pages'].length === 0)
+    return { ok: true, value: NO_PAGES };
   const activePageId = pageIdentity(raw['activePageId']);
   if (activePageId === undefined) return { ok: false, message: 'browser worker returned an invalid active page' };
 
@@ -268,6 +282,12 @@ export type WorkerEvent =
   | { readonly kind: 'ready' }
   | { readonly kind: 'fatal'; readonly message: string }
   | { readonly kind: 'page-closed'; readonly pageId: string }
+  /** Which of Chrome's targets a page is, and its serial: what the next worker needs to know it by (`./memory.ts`). */
+  | { readonly kind: 'page-target'; readonly pageId: string; readonly targetId: string; readonly serial: number }
+  /** The worker holds the mask of a secret in the shared profile's pages. */
+  | { readonly kind: 'secret-held' }
+  /** A worker machine's host says the worker died and its Chrome runs on. */
+  | { readonly kind: 'worker-lost' }
   | {
       readonly kind: 'frame';
       readonly frame: BrowserScreencastFrame;
@@ -337,6 +357,19 @@ export function parseWorkerLine(line: string): WorkerEvent {
       const pageId = pageIdentity(message['pageId']);
       return pageId === undefined ? IGNORED : { kind: 'page-closed', pageId };
     }
+    case 'page-target': {
+      const pageId = pageIdentity(message['pageId']);
+      const targetId = message['targetId'];
+      const serial = message['serial'];
+      if (typeof targetId !== 'string' || targetId === '' || targetId.length > 128 || pageId === undefined)
+        return IGNORED;
+      if (typeof serial !== 'number' || !Number.isSafeInteger(serial) || serial < 0) return IGNORED;
+      return { kind: 'page-target', pageId, targetId, serial };
+    }
+    case 'secret-held':
+      return { kind: 'secret-held' };
+    case 'worker-lost':
+      return { kind: 'worker-lost' };
     default:
       break;
   }

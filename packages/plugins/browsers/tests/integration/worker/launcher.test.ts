@@ -496,9 +496,9 @@ describe('NodeSessionBrowserLauncher', () => {
     });
   });
 
-  it('should restart the browser when its worker crashes: the daemon reaps Chrome ITSELF, a fresh one, never a reattach', async () => {
+  it('should leave Chrome up when its worker crashes, drive it with another one, and reap it ITSELF when told to close', async () => {
     // Arrange — a real worker process over the port, and a Chrome that would stay up on its own: nothing but the
-    // daemon's own reaping can take it down once the worker is gone.
+    // daemon's own reaping can take it down.
     const chrome = await fakeChrome();
     const root = await mkdtemp(join(tmpdir(), 'ferretry-session-profile-'));
     roots.push(root);
@@ -520,9 +520,15 @@ describe('NodeSessionBrowserLauncher', () => {
     opened.push(first);
     const firstChrome = await leasedChromePid(root);
 
-    // Act — the worker dies without a word.
+    // Act — the worker dies without a word. Chrome is not this browser's to end: its owner is told.
+    const lost = new Promise<void>(resolve => first.onWorkerLost?.(resolve));
     WORKERS.crash(firstWorker);
-    await first.unexpectedExit;
+    await lost;
+    should(alive(firstChrome)).be.true();
+    await first.reattach?.();
+    should(await leasedChromePid(root)).equal(firstChrome);
+    should(await first.navigate('p1', 'https://example.test/')).have.property('activePageId', 'p1');
+    await first.close();
     const second = await launcher.launch({ width: 800, height: 600 });
     opened.push(second);
 
@@ -532,7 +538,7 @@ describe('NodeSessionBrowserLauncher', () => {
     should(WORKERS.terminated(firstWorker)).be.true();
     const secondChrome = await leasedChromePid(root);
     should(secondChrome).not.equal(firstChrome);
-    should(workers).have.length(2);
+    should(workers).have.length(3);
     should(await second.navigate('p1', 'https://example.test/')).have.property('activePageId', 'p1');
   });
 
@@ -994,14 +1000,13 @@ describe('NodeSessionBrowserLauncher', () => {
     should(alive(chromePid)).be.true();
 
     // Act — `crashes` is the fixture's instruction to exit mid-request. The worker dies with Chrome
-    // still up: the case a race between the two children silently loses, because the worker settling
-    // first was treated as the whole browser being gone.
+    // still up, and only its owner's close ends that Chrome.
     await browser.navigate('p1', 'crashes').catch(() => undefined);
-    const code = await browser.unexpectedExit;
+    should(alive(chromePid)).be.true();
+    await browser.close();
 
-    // Assert — the exit is observable only once its peer has been reaped and the lease released, so a
-    // caller that learns the browser died can never win a race against its own cleanup.
-    should(code).equal(3);
+    // Assert — the close settles only once Chrome has been reaped and the lease released, so whoever
+    // starts the next one can never win a race against this cleanup.
     should(alive(chromePid)).be.false();
     should(WORKERS.terminated(WORKERS.started() - 1)).be.true();
     should(await new BrowserProfileStore(root).acquire('agent', { sessionId: 'again' })).have.property(

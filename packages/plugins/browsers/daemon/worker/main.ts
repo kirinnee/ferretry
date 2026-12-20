@@ -29,12 +29,6 @@ import { closeSync } from 'node:fs';
 import { mkdir, rm, stat, writeFile } from 'node:fs/promises';
 import { Socket } from 'node:net';
 import { createInterface } from 'node:readline';
-import {
-  BROWSER_MODIFIERS,
-  type BrowserModifier,
-  type BrowserMouseButton,
-  type BrowserTarget,
-} from '../../contract/wire/target.ts';
 import type { BrowserInputEvent } from '../../contract/wire/browser.ts';
 import { BrowserPageLifecycleRequestSchema } from '../../contract/wire/page-lifecycle.ts';
 import { signOutBlockPatterns, signOutRefusal, signOutSiteOf } from '../pages/sign-out-urls.ts';
@@ -67,15 +61,7 @@ import { NavigationLedger, type NavigationSource, NavigationTotalsLedger } from 
 import { watchNavigationDocuments } from './navigation-documents.ts';
 import type { PairingScreenState } from '../target/lib/pairing-screen.ts';
 import { type InputWorkerPages, isInputMethod, serveInputMethod } from '../target/lib/worker-serve.ts';
-import {
-  browserElementParam,
-  browserTargetParam,
-  clickOn,
-  printPdf,
-  readPage,
-  typeInto,
-  uploadFiles,
-} from '../pages/page-acts.ts';
+import { browserElementParam, clickOn, printPdf, readPage, typeInto, uploadFiles } from '../pages/page-acts.ts';
 import {
   ConsoleLog,
   NetworkLog,
@@ -92,12 +78,25 @@ import type { PushNumberPage } from '../challenges/push-number-read.ts';
 import { BrowserCapture, type CaptureFrameEvent, withheldPageStatus } from './capture/index.ts';
 import { CastRearm } from './cast-rearm.ts';
 import { browserPageId } from '../pages/page-id.ts';
+import { adoptedIds, wakePages } from './adopted-pages.ts';
+import { readWorkerMemory, WORKER_MEMORY_ENVIRONMENT } from './memory.ts';
+import {
+  isButton,
+  isModifier,
+  parseRequest,
+  type Request,
+  requiredDimension as dimension,
+  requiredTarget,
+  requiredText as text,
+} from './request.ts';
 
 const endpoint = process.argv[2];
 /** This worker drives a stealth identity's Chrome (`STEALTH_WORKER_ENVIRONMENT` in `client.ts`): patchright-core, with no `Runtime.enable`. */
 const STEALTH = process.env.FY_BROWSER_WORKER_STEALTH === '1';
 /** Before every page id this worker mints: empty for the default identity (its ids are what they always were), `<identity>-` for another's. */
 const PAGE_PREFIX = process.env.FY_BROWSER_PAGE_PREFIX ?? '';
+/** What the worker that drove this Chrome before had said, when there was one (`memory.ts`). */
+const before = readWorkerMemory(process.env[WORKER_MEMORY_ENVIRONMENT]);
 /** What a stealth page's console log says first: the page's console cannot be read without the DevTools domain a page can detect. */
 export const STEALTH_CONSOLE_NOTE =
   'the page console is not captured in a stealth browser: reading it needs the DevTools Runtime domain, which sites detect';
@@ -137,7 +136,6 @@ const CONNECT_TIMEOUT_MS = 20_000;
 const MAX_TITLE_CHARS = 500;
 const TARGET_WAIT_MS = 10_000;
 
-type Request = { readonly id: number; readonly method: string; readonly params: Readonly<Record<string, unknown>> };
 type PageState = { readonly state: 'ready' | 'loading' | 'error'; readonly error?: string };
 type HeldFrame = { readonly session: CDPSession; readonly cdpSessionId: number };
 type Viewport = { width: number; height: number };
@@ -145,9 +143,11 @@ type Viewport = { width: number; height: number };
 let browser: Browser | undefined;
 let context: BrowserContext | undefined;
 let browserSession: CDPSession | undefined;
-let pageSerial = 0;
+let pageSerial = before?.serial ?? 0;
 let frameSerial = 0;
 const pageIds = new WeakMap<Page, string>();
+/** The ids the pages of a Chrome that had a worker before already have. */
+let adopted = new WeakMap<Page, string>();
 const pageStates = new WeakMap<Page, PageState>();
 const openers = new WeakMap<Page, string>();
 const sessions = new WeakMap<Page, Promise<CDPSession>>();
@@ -214,6 +214,10 @@ const capture = new BrowserCapture(
   },
   work => within(2000, work),
   () => Date.now(),
+  held => {
+    // A throwaway context's pages end with this worker; only the shared profile's outlive it.
+    if (held === context) send({ type: 'secret-held' });
+  },
 );
 
 /**
@@ -306,7 +310,7 @@ function requireContext(): BrowserContext {
 function pageId(page: Page): string {
   const known = pageIds.get(page);
   if (known) return known;
-  const id = browserPageId(PAGE_PREFIX, ++pageSerial);
+  const id = adopted.get(page) ?? browserPageId(PAGE_PREFIX, ++pageSerial);
   pageIds.set(page, id);
   return id;
 }
@@ -465,6 +469,10 @@ function registerPage(page: Page): void {
     socketsOpened.set(page, (socketsOpened.get(page) ?? 0) + 1);
     socket.on('close', () => sockets.delete(socket));
   });
+  if (page.context() === context)
+    void targetId(page)
+      .then(target => send({ type: 'page-target', pageId: key, targetId: target, serial: pageSerial }))
+      .catch(() => undefined);
   watchNavigation(page);
   watch(page, key);
   setPageState(page, 'ready');
@@ -563,16 +571,6 @@ function livePages(): readonly Page[] {
     .filter(page => !page.isClosed());
   for (const page of pages) registerPage(page);
   return pages;
-}
-
-function text(value: unknown, name: string): string {
-  if (typeof value !== 'string' || !value) throw new Error(`${name} is required`);
-  return value;
-}
-
-function dimension(value: unknown, name: string): number {
-  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) throw new Error(`${name} must be positive`);
-  return Math.round(value);
 }
 
 function targetPage(id: unknown): Page {
@@ -744,10 +742,8 @@ const INPUT_PAGES: InputWorkerPages = {
   pushPage: id => targetPage(id) as unknown as PushNumberPage,
 };
 
-/** A page that always exists, so a listing is never empty: Chrome's own first tab, or a new one. */
-async function anyPage(): Promise<Page> {
-  return livePages()[0] ?? (await requireContext().newPage());
-}
+/** Every tab is closed, and saying so opens none: a listing that made one would keep an empty browser running for ever. */
+const NO_PAGES = { url: 'about:blank', title: '', activePageId: null, pages: [], pageState: 'ready' } as const;
 
 async function snapshot(focus: Page, extra: Readonly<Record<string, unknown>> = {}): Promise<Record<string, unknown>> {
   const all = livePages().slice(0, MAX_PAGES);
@@ -766,7 +762,8 @@ async function snapshot(focus: Page, extra: Readonly<Record<string, unknown>> = 
       // A status can still be honest about tabs when CDP history is briefly unavailable.
     }
   }
-  const listed = shown.length === 0 ? [await anyPage()] : shown;
+  // An act that closed the last page still answers for that page; the daemon knows it closed.
+  const listed = shown.length === 0 ? [focus] : shown;
   const active = focus.isClosed() ? (listed[0] as Page) : focus;
   const state = pageStates.get(active) ?? { state: 'ready' as const };
   const blind = (await capture.inspect(listed).catch(() => 'blind')) === 'blind'; // a dialog-frozen tab: withhold
@@ -1332,17 +1329,25 @@ async function act(request: Request): Promise<Record<string, unknown>> {
       await page.reload({ waitUntil: 'domcontentloaded', timeout: 30_000 });
       return await acted(page);
     }
-    case 'location':
-      return await snapshot(typeof params.pageId === 'string' ? targetPage(params.pageId) : await anyPage());
+    case 'location': {
+      const page = typeof params.pageId === 'string' ? targetPage(params.pageId) : livePages()[0];
+      return page === undefined ? NO_PAGES : await snapshot(page);
+    }
     case 'newPage': {
       const page = await openPage(
         params.incognito === true,
         typeof params.secureContext === 'string' && params.secureContext !== '' ? params.secureContext : undefined,
       );
-      await applyViewport(page, DEFAULT_VIEWPORT);
-      if (typeof params.url === 'string' && params.url)
-        await page.goto(params.url, { waitUntil: 'domcontentloaded', timeout: 45_000 });
-      return await acted(page);
+      try {
+        await applyViewport(page, DEFAULT_VIEWPORT);
+        if (typeof params.url === 'string' && params.url)
+          await page.goto(params.url, { waitUntil: 'domcontentloaded', timeout: 45_000 });
+        return await acted(page);
+      } catch (error) {
+        // Nobody is given this page, so nobody could ever close it: an open that failed leaves no tab behind.
+        await page.close({ runBeforeUnload: false }).catch(() => undefined);
+        throw error;
+      }
     }
     case 'closePage': {
       const page = targetPage(params.pageId);
@@ -1384,34 +1389,6 @@ async function act(request: Request): Promise<Record<string, unknown>> {
     default:
       throw new Error(`unknown browser worker method: ${request.method}`);
   }
-}
-
-function requiredTarget(params: Readonly<Record<string, unknown>>): BrowserTarget {
-  const target = browserTargetParam(params.target);
-  if (target === undefined) throw new Error('target is required');
-  return target;
-}
-
-const isButton = (value: unknown): value is BrowserMouseButton =>
-  value === 'left' || value === 'right' || value === 'middle';
-
-const isModifier = (value: unknown): value is BrowserModifier =>
-  typeof value === 'string' && (BROWSER_MODIFIERS as readonly string[]).includes(value);
-
-function parse(line: string): Request {
-  const value: unknown = JSON.parse(line);
-  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('worker request must be an object');
-  const raw = value as Record<string, unknown>;
-  if (typeof raw.id !== 'number' || !Number.isSafeInteger(raw.id) || typeof raw.method !== 'string' || !raw.method)
-    throw new Error('worker request is invalid');
-  return {
-    id: raw.id,
-    method: raw.method,
-    params:
-      raw.params && typeof raw.params === 'object' && !Array.isArray(raw.params)
-        ? (raw.params as Record<string, unknown>)
-        : {},
-  };
 }
 
 async function answer(request: Request): Promise<void> {
@@ -1464,8 +1441,18 @@ export async function startBrowserWorker(): Promise<void> {
     context = browser.contexts()[0];
     if (!context) throw new Error('Chrome exposed no persistent browser context');
     browserSession = await browser.newBrowserCDPSession();
+    if (before?.secrets === true) capture.forgotten(context);
+    if (before !== undefined) adopted = await adoptedIds(context, before, { targetId, within });
     context.on('page', page => registerPage(page));
-    livePages();
+    const open = livePages();
+    if (before !== undefined)
+      await wakePages(open, {
+        within,
+        wake: async page => {
+          await (await pageSession(page)).send('Page.setWebLifecycleState', { state: 'active' });
+          await applyViewport(page, DEFAULT_VIEWPORT);
+        },
+      });
     send({ type: 'ready' });
   } catch (error) {
     send({ type: 'fatal', error: safeError(error) });
@@ -1476,7 +1463,7 @@ export async function startBrowserWorker(): Promise<void> {
   lines.on('line', line => {
     let request: Request;
     try {
-      request = parse(line);
+      request = parseRequest(line);
     } catch (error) {
       send({ id: undefined, ok: false, error: safeError(error) });
       return;

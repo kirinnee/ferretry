@@ -39,8 +39,15 @@ import type { PointerAct } from './pointer-acts.ts';
  * whole page list beside it.
  */
 export interface BrowserAutomation extends BrowserInputFieldsPort, BrowserCopyPort {
-  /** Resolves with an exit code when the driver dies on its own. Never rejects. */
+  /** Resolves with an exit code when CHROME is gone on its own (or the machine it runs on is). Never rejects. */
   readonly unexpectedExit: Promise<number>;
+  /**
+   * Told each time the program that drives Chrome dies while Chrome runs on. The driver ends nothing itself then: whether the
+   * browser is kept is the close gate's to say (`./worker-loss.ts`).
+   */
+  onWorkerLost?(listener: () => void): void;
+  /** Starts another worker over the same Chrome. Every page it still has keeps its id. */
+  reattach?(): Promise<void>;
   /** Synchronous notification when Chrome closes a page, independent of any request or snapshot. */
   onPageClosed?(listener: (pageId: string) => void): void;
   /**

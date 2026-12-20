@@ -64,5 +64,10 @@ export interface Running {
    * read by the one gate that closes browsers (`./close-gate.ts`).
    */
   personActed: boolean;
+  /** The worker that drove this Chrome died and no other drives it yet (`./worker-loss.ts`). */
+  undriven?: boolean;
+  /** The one try under way to start another worker over it, and when the next may start. */
+  recovering?: Promise<void> | undefined;
+  retryAt?: number;
   idle?: BrowserIdleTimer;
 }

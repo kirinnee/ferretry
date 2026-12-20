@@ -50,6 +50,7 @@ process.stdin.setEncoding('utf8');
 process.stdin.on('data', text => {
   buffer += text;
   for (let end = buffer.indexOf('\\n'); end >= 0; end = buffer.indexOf('\\n')) {
+    if (buffer.slice(0, end) === 'die') process.exit(3);
     process.stdout.write('echo:' + buffer.slice(0, end) + '\\n');
     buffer = buffer.slice(end + 1);
   }
@@ -228,6 +229,31 @@ describe('browser host — the whole program on this machine', () => {
     });
     expect(process.exitCode).toBe(2);
     expect(await readFile(join(profile, '.fyw-lock'), 'utf8')).toBe(String(process.pid));
+  }, 60_000);
+
+  test('a worker that dies leaves its Chrome up, and the daemon can have another one over it', async () => {
+    const { profile } = await world();
+    const run = start();
+    stdin.write(`${LAUNCH}\n`);
+    await until(() => heard('"type":"ready"'), 'the worker to say it is ready');
+    const endpoint = said.join('').split('\n')[0];
+
+    stdin.write('die\n');
+    await until(() => heard('"type":"worker-lost"'), 'the daemon to be told');
+    expect(existsSync(join(profile, '.fyw-lock'))).toBe(true);
+
+    stdin.write('{"id":0,"method":"reattach","params":{"memory":{"pages":{},"serial":1,"secrets":false}}}\n');
+    await until(() => said.join('').split('"type":"ready"').length === 3, 'another worker to be ready');
+    expect(
+      said
+        .join('')
+        .split('\n')
+        .filter(line => line === endpoint),
+    ).toHaveLength(2);
+
+    stdin.end();
+    await expectExit(run, undefined);
+    expect(existsSync(join(profile, '.fyw-lock'))).toBe(false);
   }, 60_000);
 
   test('Chrome ending by itself ends the browser, and the worker with it', async () => {

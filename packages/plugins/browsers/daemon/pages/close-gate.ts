@@ -11,7 +11,7 @@ import type { Running } from './runtime-state.ts';
  * `../../tests/unit/pages/close-gate-paths.test.ts` lists every caller and fails on one it does not know:
  *
  * - {@link BrowserCloseGate.reclaim}: FERRETRY decides (a ferret ended, the idle clock ran out, the last page went, an open
- *   failed). It closes only a browser nothing protects ({@link Protection}).
+ *   failed, the worker that drives it died). It closes only a browser nothing protects ({@link Protection}).
  * - {@link BrowserCloseGate.order}: a PERSON decided about the whole browser (Stop in Settings, opening the sign-in window on its
  *   profile, moving its identity in `browsers.yaml`), or the daemon itself is stopping. It is never a decision about idleness.
  * - {@link BrowserCloseGate.discard}: a launch that failed before its browser was handed to anybody.
@@ -19,14 +19,18 @@ import type { Running } from './runtime-state.ts';
  * ATOMIC: the last check and the flip to closed are one synchronous step, with no `await` between them. A person's mark either
  * lands before it, and the browser stays, or after it, and finds a closed browser: the mark is dropped, the act is refused as
  * "not running", and the next open starts a fresh Chrome.
+ *
+ * NOT THIS GATE'S: a Chrome a DEAD daemon left is ended at the next start (`../worker/control/adapters/profile-store.ts`), one a
+ * ferret started in its own shell ends with that shell (`../leftovers.ts`), and a worker machine whose link to the daemon
+ * dropped ends its Chrome itself (`../worker/host.ts`): it cannot tell a dropped link from a daemon that is gone for good.
  */
 
 /**
  * Why a browser is being reclaimed. `stop` is a PERSON's own Stop of one ferret's browser: that person is the one who used it, so
  * their mark and their desktop window do not stand against them, but anything still open or in flight does. A ferret's stop is
- * `empty`.
+ * `empty`. `lost`: the worker died. Whatever was in flight failed with it, so a ferret's own open pages do not keep it.
  */
-export type ReclaimReason = 'ended' | 'idle' | 'empty' | 'stop';
+export type ReclaimReason = 'ended' | 'idle' | 'empty' | 'stop' | 'lost';
 
 /**
  * What keeps a browser running. The first three last as long as the browser does; the others pass, so an idle clock starts
@@ -57,7 +61,7 @@ const FOR_GOOD: ReadonlySet<Protection | 'closed'> = new Set(['closed', 'gone', 
 
 export const protectedForGood = (outcome: Protection | 'closed'): boolean => FOR_GOOD.has(outcome);
 
-/** Whether a person holds this page of this owner's (the hold journal). One that cannot be read counts as held. */
+/** Whether a person holds this page of this owner's (the hold journal). One that cannot be read keeps the browser for now. */
 export type AskHeld = (pageId: string, owner: string) => Promise<boolean>;
 
 export interface CloseGatePorts {
@@ -119,16 +123,19 @@ export class BrowserCloseGate {
         asked.add(page.id);
         const owner = this.ports.ownerOf(run, page);
         if (held === undefined || owner === undefined) continue;
-        if (!(await held(page.id, owner).catch(() => true))) continue;
+        const holds = await held(page.id, owner).catch(() => undefined);
+        if (holds === undefined) return 'unreadable';
+        if (!holds) continue;
         // A hold seen once is a person using this browser: it stays for good, even after the page is handed back.
         run.personActed = true;
         return 'person';
       }
-      // Chrome is asked last, so a popup nobody has listed yet is judged like every other page.
+      // Chrome is asked last, so a popup nobody has listed yet is judged like every other page. One no worker drives cannot be
+      // asked, and that alone must not keep it for ever: the pages it last listed are what is judged.
       try {
         await this.ports.refresh(run);
       } catch {
-        return 'unreadable';
+        if (run.undriven !== true) return 'unreadable';
       }
     }
     return 'changed';
@@ -165,12 +172,13 @@ export class BrowserCloseGate {
       if (run.personActed) return 'person';
     }
     if (run.viewers.size > 0) return 'watched';
-    if (this.ports.opening() > 0 || run.closingPages > 0) return 'busy';
+    // Nothing is in flight on a browser no worker drives: what still waits, waits for a worker that did not start.
+    if (run.undriven !== true && (this.ports.opening() > 0 || run.closingPages > 0)) return 'busy';
     const pages = this.livePages(run);
     if (pages.some(page => this.ports.ownerOf(run, page) === undefined)) return 'unowned';
     if (reason === 'empty' || reason === 'stop') return pages.length > 0 ? 'pages' : undefined;
     // An act left waiting on a page that has closed is on nothing; only a browser that still has pages is busy with one.
-    return this.ports.acting() > 0 ? 'busy' : undefined;
+    return run.undriven !== true && this.ports.acting() > 0 ? 'busy' : undefined;
   }
 
   /** Every page open now, but Chrome's own startup page while it is still the page Chrome started with. */
@@ -210,7 +218,7 @@ function markClosed(run: { closed: boolean }): void {
   run.closed = true;
 }
 
-/** Chrome ended on its own (its process, or the worker that drives it, died): nothing is closed here, the browser is already gone. */
+/** Chrome ended on its own, or its machine went away: nothing is closed here, the browser is already gone. A worker's death is not this. */
 export function browserDied(run: Running, ended: (run: Running) => void): void {
   markClosed(run);
   run.idle?.cancel();

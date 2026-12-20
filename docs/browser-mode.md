@@ -411,7 +411,7 @@ a browser running when **any** of these is true:
 - **A person used it**, ever: typed or clicked in a live view, used its toolbar or address bar, called a browser tool on it, took a
   page over, or gave a page to a ferret. Known from the credential the call came with, never from who a page says opened it.
   This does not wear off, and handing the page back does not undo it.
-- **A person holds a page** in it, any ferret's. A hold that cannot be read counts.
+- **A person holds a page** in it, any ferret's. While the holds cannot be read, it stays, and is asked about again later.
 - **A page no ferret owns** is open. Nobody can say whose it is, so it is taken to be yours. (The blank tab Chrome starts with
   does not count until it goes somewhere.)
 - **It is on your desktop**: a real window on macOS or on a worker machine.
@@ -429,11 +429,23 @@ What happens when something ends:
 | A browser nobody uses (**idle**)                         | After 15 minutes with no activity the gate is asked, and closes it when nothing protects it. An act admitted during the countdown restarts it, and something that protects it only for now starts it again. A browser a person used or holds, or one on a desktop, is never closed by the clock. |
 | Its **last page** closes, or an open fails               | The browser is closed when the gate finds it empty and nothing protects it, whoever closed the page and whether or not Ferretry did.                                                                                                                                                             |
 | You open the **sign-in window**, or **move** an identity | That identity's browser is closed first: its profile has one Chrome at a time, and a moved identity's proxy sign-in must not stay on the old machine. Both are a person's act.                                                                                                                   |
-| Chrome or its worker process **crashes**                 | The browser is over: a Chrome whose worker died can be driven by nothing and holds the profile, so it is ended too, and the next open starts a fresh one.                                                                                                                                        |
+| **Chrome** crashes                                       | The browser is over, and the next open starts a fresh one.                                                                                                                                                                                                                                       |
+| The **worker** that drives Chrome crashes                | Chrome stays up and gets another worker, and then the gate is asked: a browser only ferrets used is closed and the next open starts a fresh one, and one that something protects goes on.                                                                                                        |
 | A ferret is **moved while it runs**                      | Nothing closes. Ferrets says `stopped` in between and marks that stop `replacing`; the same ferret is back a moment later and keeps its pages.                                                                                                                                                   |
 | The daemon stops                                         | It closes every Chrome, the private screens and the sign-in window.                                                                                                                                                                                                                              |
 | The daemon is **killed**                                 | A watcher beside each of them sees within 2 seconds that the daemon is gone, asks the program to end, and kills it 8 seconds later (the sign-in window's VNC supervisor gets that long to end the VNC itself).                                                                                   |
 | The daemon **and** the watcher are                       | The next daemon start ends a Chrome that the profile's lease proves is ours (its pid, start time and profile folder), under the limits below.                                                                                                                                                    |
+
+**When the worker dies.** Chrome is not closed for it. Ferretry starts another worker over the same Chrome, and then the gate
+decides as for any other end. What a browser that is kept still has, and has not:
+
+- Its pages stay as they are, under the same ids, owners and names. A hold on one stands, and a live view of it goes on.
+- **If a secret was typed in it, Ferretry shows nothing of its pages any more**, to ferrets or in the live view: what masks a secret died with
+  the worker, and the value is never kept anywhere else. A real window can still be used directly. To get the live view back, stop the
+  browser and start it again.
+- Incognito pages, and a secure ferret's pages, are gone: Chrome ends those itself with the worker's connection.
+- If no worker can be started, the browser stays open undriven. Opening a page or a live view tries again (at most every 30
+  seconds), and **Stop** in Settings › Browser › Identities always ends it.
 
 The watcher is the kernel's, not the plugin's: Browsers asks for `tied: true` on a start and the kernel checks the program it
 named against the manifest's own `permissions.spawn` (there is no shell grant), starts that program as it would any other,
@@ -444,6 +456,8 @@ Terminals with the rest of that ferret's processes.
 
 **Not covered:**
 
+- **A browser on a worker machine ends when the link to that machine drops**, one you used included. From there a dropped link looks the
+  same as a daemon that is gone for good, and keeping Chrome would leave it running with nobody able to reach it.
 - What you type when a ferret asks you for a value is typed into the ferret's page for you. It does not count as you using the browser, and
   neither does a ferret's "your turn" on a page until you open, type into or take over that page.
 - A browser you used stays running, and counts towards `maxRunning`, until you stop it.

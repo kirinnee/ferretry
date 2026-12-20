@@ -73,6 +73,17 @@ const PATHS: Readonly<Record<string, (made: World, app: string) => Promise<unkno
     tabs.chromeClose(app);
     await settled();
   },
+  'the worker that drives it dies': async ({ tabs }) => {
+    tabs.loseWorker();
+    await settled();
+  },
+  'the worker that drives it dies and no other starts': async ({ tabs, service }) => {
+    // With nobody to ask Chrome, the last list is what there is to go by: a page must have been on it.
+    await service.status('s1');
+    tabs.reattachFailure = new Error('no worker');
+    tabs.loseWorker();
+    await settled();
+  },
   'the session’s pages are released': async ({ service }) => await service.releaseSession('s1'),
   'a ferret stops its browser': async ({ service }) => await service.act('s1', { action: 'stop' }, OPEN),
   'an open fails after the last page went': async ({ service, tabs }, app) => {

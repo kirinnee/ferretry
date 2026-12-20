@@ -2,6 +2,7 @@ import { optionalElement, requiredElement, requiredTarget } from './act-target.t
 import type { BrowserIdleTimer, Running, Viewer } from './runtime-state.ts';
 import { openerGroup, sameOriginOrUnplaced } from './opener-group.ts';
 import { type AskHeld, BrowserCloseGate, browserDied, protectedForGood } from './close-gate.ts';
+import { WorkerLoss } from './worker-loss.ts';
 import { PageLifetime } from './lifetime.ts';
 import { loginEvidenceSource, recogniseLogin } from '../challenges/recognise.ts';
 import type { BrowserLoginFacts } from '../../contract/port.ts';
@@ -432,6 +433,16 @@ export class BrowserSessionService implements BrowserSubsystem {
       if (this.run === run) this.run = undefined;
     },
   });
+  /** What happens to a browser whose worker died while its Chrome runs on (`./worker-loss.ts`). */
+  private readonly loss = new WorkerLoss({
+    gate: this.gate,
+    now: () => this.now(),
+    held: () => this.askHeld(),
+    settle: run => this.settleOwners(run),
+    refresh: async run => await this.refresh(run),
+    cast: async (run, viewer) => await this.cast(run, viewer),
+    refused: sentence => new BrowserSessionError('upstream_failed', sentence),
+  });
   /** Page opens (and starts) that have been asked for and have not answered yet, whoever asked. */
   private opening = 0;
   /** Opens (and starts) in flight, per session: an end waits for them and refuses new ones (`./open-fence.ts`). */
@@ -505,7 +516,10 @@ export class BrowserSessionService implements BrowserSubsystem {
     const viewed = this.viewedPage(run, sessionId, viewer);
     if (viewed !== undefined) {
       // A viewed page that closed inside Chrome cannot describe the list: ask for the list itself.
-      await this.refresh(run, viewed);
+      await this.refresh(run, viewed).catch((error: unknown) => {
+        // A browser no worker drives for now is told as it was last seen.
+        if (run.undriven !== true) throw error;
+      });
     }
     return this.project(run, sessionId, viewer);
   }
@@ -906,6 +920,7 @@ export class BrowserSessionService implements BrowserSubsystem {
   ): Promise<ViewerAttachment> {
     await this.requireSession(sessionId);
     const run = this.requireRunning();
+    await this.loss.recover(run);
     // A new screen starts on the page the session's own view shows; from here its page is its own.
     const pageId = this.viewedPage(run, sessionId);
     if (pageId === undefined) throw new BrowserSessionError('not_running', 'this session has no browser page open');
@@ -984,8 +999,16 @@ export class BrowserSessionService implements BrowserSubsystem {
 
   /** The machine's browser, started on first need; concurrent first needs share one launch. */
   private async ensure(): Promise<Running> {
-    while (this.gate.closing !== undefined) await this.gate.closing;
-    if (this.run !== undefined) return this.run;
+    for (;;) {
+      while (this.gate.closing !== undefined) await this.gate.closing;
+      const run = this.run;
+      if (run === undefined) break;
+      if (run.undriven !== true) return run;
+      await this.loss.recover(run).catch((error: unknown) => {
+        // One the gate closed meanwhile is replaced by a fresh one.
+        if (!run.closed) throw error;
+      });
+    }
     this.starting ??= this.launch().finally(() => {
       this.starting = undefined;
     });
@@ -996,6 +1019,12 @@ export class BrowserSessionService implements BrowserSubsystem {
     let driver: BrowserAutomation | undefined;
     try {
       driver = await this.launcher.launch(DEFAULT_BROWSER_VIEWPORT, this.identity);
+      let lost = false;
+      driver.onWorkerLost?.(() => {
+        lost = true;
+        const run = this.run;
+        if (run !== undefined && run.driver === driver) void this.loss.lost(run).catch(() => undefined);
+      });
       const closedPages = new Set<string>();
       driver.onPageClosed?.(pageId => {
         closedPages.add(pageId);
@@ -1028,6 +1057,7 @@ export class BrowserSessionService implements BrowserSubsystem {
       };
       this.run = run;
       void driver.unexpectedExit.then(() => this.ended(run));
+      if (lost) void this.loss.lost(run).catch(() => undefined);
       this.touch(run);
       return run;
     } catch (error) {
@@ -1127,6 +1157,7 @@ export class BrowserSessionService implements BrowserSubsystem {
 
   /** Capture ordering BEFORE the asynchronous list, whose enrichment can finish after a different page's act. */
   private async refresh(run: Running, viewed?: string): Promise<void> {
+    await this.loss.recover(run);
     const before = run.seen.generation;
     const listed =
       viewed === undefined
@@ -1309,6 +1340,16 @@ export class BrowserSessionService implements BrowserSubsystem {
         const snapshot = await run.driver.location(pageId);
         return { ...snapshot, actedPageId: pageId };
       }
+    }
+  }
+
+  /** A worker died: its pages carry their owners themselves from now on, and who they sign in is no longer known. */
+  private settleOwners(run: Running): void {
+    for (const page of run.snapshot.pages) {
+      const owner = this.ownerOf(run, page);
+      if (owner === undefined || run.closedPages.has(page.id)) continue;
+      run.owners.set(page.id, owner);
+      this.signIns?.forget(owner);
     }
   }
 

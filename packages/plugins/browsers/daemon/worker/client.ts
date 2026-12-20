@@ -54,6 +54,7 @@ import {
   type WorkerSnapshotResult,
   type WorkerStagedFile,
 } from './protocol.ts';
+import { REATTACH_METHOD, WORKER_MEMORY_ENVIRONMENT, type WorkerMemory, WorkerMemoryLedger } from './memory.ts';
 import type { FrameClock } from '../stream/contracts.ts';
 import { PAGE_SCRIPT_ORIGIN_MAX_CHARS, type PageScript } from '../../contract/wire/page-script.ts';
 import type { PointerAct } from '../pages/pointer-acts.ts';
@@ -152,6 +153,13 @@ export interface WorkerClientOptions {
   readonly pagePrefix?: string;
   /** What a request waiting on the worker is told when the worker is lost, instead of the generic line (a worker on another machine). */
   readonly lostSentence?: string;
+  /** What the last worker over this same Chrome had said: this one takes over from it. */
+  readonly memory?: WorkerMemory;
+  /**
+   * The worker runs under a browser host on another machine (`host.ts`), which outlives it: its death is a record, not this
+   * channel's end, and {@link BrowserWorkerClient.reattach} asks that host for another.
+   */
+  readonly hosted?: boolean;
   readonly readyTimeoutMs?: number;
   readonly requestTimeoutMs?: number;
   readonly shutdownTimeoutMs?: number;
@@ -292,7 +300,7 @@ export class BrowserWorkerClient implements BrowserAutomation {
   private readonly closedListeners = new Set<(pageId: string) => void>();
   private nextId = 1;
   private readonly pending = new Map<number, Pending>();
-  private readonly ready = deferred<void>();
+  private ready = deferred<void>();
   private readonly exit = deferred<number>();
   /** One screencast per page, each with its own pacing, listeners and acknowledgements. */
   private readonly casts = new Map<string, PageCast>();
@@ -307,6 +315,12 @@ export class BrowserWorkerClient implements BrowserAutomation {
   private readonly shutdownTimeoutMs: number;
   private readonly lostSentence: string | undefined;
   readonly unexpectedExit = this.exit.promise;
+  private readonly hosted: boolean;
+  private readonly readyTimeoutMs: number;
+  private readonly lostListeners = new Set<() => void>();
+  /** The host's worker died and no other has answered yet: nothing can be asked of the browser. */
+  private lost = false;
+  private readonly ledger: WorkerMemoryLedger;
 
   private constructor(
     private readonly child: WorkerChannel,
@@ -318,6 +332,9 @@ export class BrowserWorkerClient implements BrowserAutomation {
     this.clock = new KernelFrameClock(options.clock);
     this.frameIntervalMs = options.frameIntervalMs;
     this.lostSentence = options.lostSentence;
+    this.hosted = options.hosted === true;
+    this.readyTimeoutMs = options.readyTimeoutMs ?? READY_TIMEOUT_MS;
+    this.ledger = new WorkerMemoryLedger(options.memory);
     this.readOutput();
     void this.child.exited.then(code => this.onExit(code));
   }
@@ -331,6 +348,41 @@ export class BrowserWorkerClient implements BrowserAutomation {
     this.closedListeners.add(listener);
   }
 
+  /** What a worker that takes over this one's Chrome must be told. */
+  memory(): WorkerMemory {
+    return this.ledger.forNext();
+  }
+
+  /** Told each time a HOSTED worker dies while its machine's Chrome runs on. */
+  onLost(listener: () => void): void {
+    this.lostListeners.add(listener);
+  }
+
+  /** Makes sure this worker's process is gone, so two never drive one Chrome. */
+  async gone(): Promise<void> {
+    await this.terminate(this.shutdownTimeoutMs);
+  }
+
+  /** Asks the machine's host for another worker over the Chrome it kept, and waits until it answers. */
+  async reattach(): Promise<void> {
+    if (this.closed || this.closing) throw new BrowserTransportError('not_running', 'browser worker is closed', 409);
+    this.ready = deferred<void>();
+    this.readyState = 'pending';
+    this.assembler.reset();
+    try {
+      this.child.write(encodeWorkerRequest(0, REATTACH_METHOD, { memory: this.memory() }));
+      await withTimeout(
+        this.ready.promise,
+        this.readyTimeoutMs,
+        () => new BrowserTransportError('launch_failed', 'browser worker did not become ready', 503),
+        this.clock,
+      );
+      this.lost = false;
+    } finally {
+      if (this.readyState === 'pending') this.readyState = 'failed';
+    }
+  }
+
   /** Spawns the worker and waits for its ready record, killing it if that never arrives. */
   static async connect(options: WorkerClientOptions): Promise<BrowserWorkerClient> {
     const child = workerChannel(
@@ -338,6 +390,7 @@ export class BrowserWorkerClient implements BrowserAutomation {
         ...workerEnvironment(options.environment ?? {}),
         ...(options.stealth === true ? STEALTH_WORKER_ENVIRONMENT : {}),
         ...(options.pagePrefix === undefined ? {} : { [PAGE_PREFIX_ENVIRONMENT]: options.pagePrefix }),
+        ...(options.memory === undefined ? {} : { [WORKER_MEMORY_ENVIRONMENT]: JSON.stringify(options.memory) }),
       }),
     );
     const client = new BrowserWorkerClient(child, options);
@@ -568,6 +621,8 @@ export class BrowserWorkerClient implements BrowserAutomation {
     values: readonly BrowserInputValue[],
     submit: boolean,
   ): Promise<BrowserInputOutcome> {
+    // On record before it is sent: a worker that dies mid-write may have typed it.
+    if (values.some(value => value.text !== '')) this.ledger.secret();
     return this.inputs.inputType(pageId, expected, values, submit);
   }
 
@@ -692,7 +747,8 @@ export class BrowserWorkerClient implements BrowserAutomation {
   }
 
   private async request(method: string, params: Readonly<Record<string, unknown>>): Promise<unknown> {
-    if (this.closed) throw new BrowserTransportError('not_running', 'browser worker is closed', 409);
+    if (this.closed || (this.lost && method !== 'close'))
+      throw new BrowserTransportError('not_running', 'browser worker is closed', 409);
     const id = this.nextId;
     this.nextId += 1;
     const result = deferred<unknown>();
@@ -740,7 +796,23 @@ export class BrowserWorkerClient implements BrowserAutomation {
         cast.governor.capture(cast.token, event.frame, () => this.acknowledgeFrame(event.ackId));
         return;
       }
+      case 'page-target':
+        this.ledger.page(event.targetId, event.pageId, event.serial);
+        return;
+      case 'secret-held':
+        this.ledger.secret();
+        return;
+      case 'worker-lost':
+        if (!this.hosted || this.closing) return;
+        if (this.readyState !== 'pending') this.loseHosted();
+        else {
+          // The one that was just started: no answer is coming.
+          this.readyState = 'failed';
+          this.ready.reject(new BrowserTransportError('launch_failed', 'browser worker exited during launch', 503));
+        }
+        return;
       case 'page-closed':
+        this.ledger.closed(event.pageId);
         for (const listener of this.closedListeners) {
           try {
             listener(event.pageId);
@@ -839,6 +911,11 @@ export class BrowserWorkerClient implements BrowserAutomation {
       launching ? 503 : 502,
     );
     this.assembler.reset();
+    // Ending the channel would end the other machine's Chrome: the host is asked for another worker instead.
+    if (this.hosted && !launching) {
+      this.loseHosted();
+      return;
+    }
     this.closed = true;
     this.disposeCasts();
     if (launching) {
@@ -851,6 +928,15 @@ export class BrowserWorkerClient implements BrowserAutomation {
     }
     this.rejectPending(error);
     this.child.signal('SIGTERM');
+  }
+
+  /** The host kept Chrome: what waited on the dead worker fails, and whoever drives this browser decides what becomes of it. */
+  private loseHosted(): void {
+    if (this.lost) return;
+    this.lost = true;
+    this.disposeCasts();
+    this.rejectPending(new BrowserTransportError('upstream_failed', 'browser worker exited', 502));
+    for (const listener of this.lostListeners) listener();
   }
 
   private onExit(code: number): void {
