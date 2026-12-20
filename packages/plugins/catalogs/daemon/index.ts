@@ -48,6 +48,7 @@ import {
 import { ChallengeLedger } from './lib/member-passkeys/challenges.ts';
 import { CatalogInstallService } from './lib/catalog-installs/service.ts';
 import { CatalogPartInstalls } from './lib/catalog-installs/parts.ts';
+import { CatalogApprovedReaders } from './lib/catalog-installs/approved-readers.ts';
 import { CatalogInstallStateSchema, EMPTY_CATALOG_INSTALL_STATE } from './lib/catalog-installs/store.ts';
 import { CatalogInstallPrefsStateSchema, EMPTY_CATALOG_INSTALL_PREFS } from './lib/catalog-installs/prefs.ts';
 import { sharedCatalogRoutes } from './lib/routes/shared-catalogs.ts';
@@ -265,14 +266,17 @@ export default implementDaemon(manifest, {
           harness,
         })),
       }),
-      parts: new CatalogPartInstalls(kind => {
-        const provider = ctx.hooks.provider(CatalogParts, kind);
-        return provider === 'unavailable' ? undefined : provider;
-      }),
+      parts: new CatalogPartInstalls(kind => approvedReaders.provider(kind)),
       secretNames: async () => new Set((await ctx.needs.vault.names()).map(secret => secret.name)),
       now,
       mint: prefix => `${prefix}_${toBase64Url(crypto.randomBytes(16))}`,
     });
+    const approvedReaders = new CatalogApprovedReaders(
+      () => ctx.hooks.providers(CatalogParts),
+      kind => installs.approvedParts(kind),
+      () => !kernel.lifecycle.stopping(),
+    );
+    approvedReaders.wire();
     const main = [
       ...sharedCatalogRoutes({ catalogs }),
       ...catalogMemberRoutes({ members }),
@@ -375,6 +379,9 @@ export default implementDaemon(manifest, {
       });
     };
     return {
+      beforeListen: async () => {
+        approvedReaders.wire();
+      },
       resolvers: { 'link-store': linkStoreNetwork },
       routes: routes as DaemonHalf<typeof manifest>['routes'],
       memberRoutes: memberRoutes as DaemonHalf<typeof manifest>['memberRoutes'],

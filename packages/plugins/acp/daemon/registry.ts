@@ -5,15 +5,19 @@ import type { JsonValue } from '@ferretry/std';
 import { z } from 'zod';
 import { AcpHarnessEntrySchema } from '../contract/harness-entry.ts';
 import { AcpInstalledHarnessSchema } from '../contract/harness-directory.ts';
-import { AcpEntryInstaller } from './lib/harness-install.ts';
+import type { AcpEntryInstaller } from './lib/harness-install.ts';
 import { harnessScope } from './lib/harness-approval.ts';
 
 const Receipt = z.strictObject({ installed: AcpInstalledHarnessSchema });
 
 /** The registry performs its existing person/passkey approval, then calls apply as one part of its transaction. */
-export function harnessPartProvider(installer: AcpEntryInstaller): RegistryPartProvider {
+export function harnessPartProvider(
+  installer: AcpEntryInstaller,
+  approvedReader?: RegistryPartProvider['approvedReader'],
+): RegistryPartProvider {
   return {
     kind: 'harness',
+    approvedReader,
     async prepare({ part, target, previous }) {
       if (part.kind !== 'harness') throw new LaunchRefusal('This registry part is not an ACP harness');
       const entry = AcpHarnessEntrySchema.parse(part.payload);
