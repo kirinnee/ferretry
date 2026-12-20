@@ -1,3 +1,4 @@
+/// <reference path="./skills/text.d.ts" />
 import { isRecordedHarnessKey, type LaunchPartSource } from '@ferretry/core-ferrets/contract';
 import type { KernelPorts } from '@ferretry/kernel/contract';
 import makeTool from './skills/make-a-tool/SKILL.md' with { type: 'text' };

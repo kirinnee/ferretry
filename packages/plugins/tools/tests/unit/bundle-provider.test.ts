@@ -349,6 +349,7 @@ describe('bundle ownership and project choices', () => {
     const state = await prepared.apply(approval);
     await subject.service.add({ project: ID_A, tool: 'aws', as: 'personal', secrets: bindings });
     await subject.service.use({ project: ID_A, tool: 'aws', install: 'personal' });
+    subject.installs.files.get(ID_A)!.tools.aws!.installs.work!.addedAt = '2026-12-15T12:00:00.000Z' as typeof NOW;
     const oldInstall = structuredClone(subject.installs.files.get(ID_A)!.tools.aws!.installs.work!);
     const nextApproval = { ...approval, provenance: { ...approval.provenance, digest: `sha256:${'1'.repeat(64)}` } };
     const previous = { part: part(), target, state };

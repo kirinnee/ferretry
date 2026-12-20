@@ -84,3 +84,32 @@ describe('a tool bundle', () => {
     if (!actual.success) expect(actual.error.issues.some(issue => issue.message.includes('at most 64'))).toBe(true);
   });
 });
+
+test('the copied ownership identity accepts exactly the registry owner’s identity fields', async () => {
+  const { ToolInstallSchema } = await import('../../contract/index.ts');
+  const { RegistryApprovedPartSchema } = await import('@ferretry/plugin-registry/contract');
+  const original = RegistryApprovedPartSchema.shape.provenance.pick({
+    publisher: true,
+    registryId: true,
+    itemId: true,
+    digest: true,
+  });
+  const copied = ToolInstallSchema.shape.registry.unwrap();
+  const mark = {
+    publisher: `fy_daemon_${'A'.repeat(43)}`,
+    registryId: `cat_${'B'.repeat(22)}`,
+    itemId: `itm_${'C'.repeat(22)}`,
+    digest: `sha256:${'0'.repeat(64)}`,
+  };
+  const cases = [
+    mark,
+    {},
+    { ...mark, publisher: 'unknown' },
+    { ...mark, registryId: 'cat_bad' },
+    { ...mark, itemId: 'itm_bad' },
+    { ...mark, digest: `sha256:${'G'.repeat(64)}` },
+    { ...mark, publisherName: 'extra' },
+  ];
+  for (const value of cases) expect(copied.safeParse(value).success).toBe(original.safeParse(value).success);
+  expect(copied.parse(mark)).toEqual(original.parse(mark));
+});
