@@ -131,6 +131,34 @@ describe('Git accounts borrows Accounts’ one supervisor', () => {
     present = true;
     expect(await borrowed.knownHostsFile()).toBe('/agents/known_hosts');
   });
+
+  test('Accounts going down after a loan refuses new work but release and shutdown still use the owning supervisor', async () => {
+    const lent = loan();
+    let present = true;
+    let reads = 0;
+    const borrowed = agents(() => (present ? lent.api : undefined));
+    expect(await borrowed.socketFor('p', 'a', async () => 'KEY')).toBe(`/agents/${NAME}.sock`);
+
+    present = false;
+    for (const start of [
+      () =>
+        borrowed.socketFor('p', 'b', async () => {
+          reads += 1;
+          return 'UNREAD KEY';
+        }),
+      () => borrowed.socketFor('p', 'a', async () => 'KEY'),
+      () => borrowed.publicKeyFile('p', 'b', 'ssh-ed25519 AAAA'),
+      () => borrowed.knownHostsFile(),
+    ])
+      await expect(start()).rejects.toMatchObject({ status: 503, code: 'agent_unavailable' });
+    expect(() => borrowed.generateKey('me')).toThrow('could not be started');
+    expect(reads).toBe(0);
+
+    await borrowed.release('p', 'a');
+    await borrowed.stopAll();
+    expect(lent.made).toHaveLength(1);
+    expect(lent.events).toEqual([`socket ${NAME} KEY`, `release ${NAME}`, 'stopAll']);
+  });
 });
 
 describe('an unclean exit is cleaned up at the next boot, with or without Accounts', () => {

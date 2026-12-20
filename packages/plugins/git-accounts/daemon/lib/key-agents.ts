@@ -69,11 +69,11 @@ export class BorrowedAgents implements KeyAgents {
 
   constructor(private readonly deps: BorrowedAgentsDeps) {}
 
-  /** The loan and the ONE supervisor made from it (the first ask makes it). */
+  /** New work needs the live loan, even after the ONE supervisor has been made. */
   #loan(): { readonly api: SshAgentsApi; readonly supervisor: SshAgentSupervisor } | undefined {
-    if (this.#made !== undefined) return this.#made;
     const api = this.deps.lend();
     if (api === undefined) return undefined;
+    if (this.#made !== undefined) return this.#made;
     const { spawn, clock, log, folder, programs, policy } = this.deps;
     this.#made = { api, supervisor: api.supervise({ spawn, clock, log, folder, programs, policy }) };
     return this.#made;
@@ -99,7 +99,8 @@ export class BorrowedAgents implements KeyAgents {
   async release(projectId: string, accountId: string): Promise<void> {
     await this.sweepLeftovers();
     const id = agentKey(projectId, accountId);
-    const loan = this.#loan();
+    // Cleanup keeps the supervisor that owns this run's agents even when Accounts' live port is unavailable.
+    const loan = this.#made;
     if (loan !== undefined) {
       await loan.supervisor.release(id);
       return;
