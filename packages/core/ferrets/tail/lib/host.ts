@@ -144,6 +144,7 @@ export function createTailHost(deps: TailHostDeps): TailHost {
     if (!resume.ok || !head.ok) return refused('log-unreadable');
     // The saved cursors are checked against the masks like any other text: with none to check them against, nothing starts.
     const masker = deps.masker.forFerret?.(ferret) ?? deps.masker;
+    let runtime: TailRuntime<never>;
     let prepared = false;
     try {
       if (
@@ -152,25 +153,25 @@ export function createTailHost(deps: TailHostDeps): TailHost {
         !(await masker.prepare(cursorStrings(head.value.cursors, 64 * 1024) ?? []).catch(() => false))
       )
         return refused('masks-unavailable');
+      runtime = createTailRuntime<never>({
+        ferret: id,
+        boot: deps.boot,
+        translator,
+        masker,
+        log: deps.writer,
+        channel: routeChannels(delivery.channels(ferret, deps.channelsOf?.(harness) ?? [])),
+        clock: deps.clock,
+        ...(resume.value === undefined ? {} : { resumeAt: resume.value.sourceOffset }),
+        ...(head.value === undefined
+          ? {}
+          : { cursor: head.value.cursors, restored: parseSavedRegisters(head.value.registers) }),
+      });
       prepared = true;
     } finally {
       masker.done?.();
       // Refused preparation never owns a live tail either.
       if (!prepared) deps.masker.releaseFerret?.(ferret);
     }
-    const runtime = createTailRuntime<never>({
-      ferret: id,
-      boot: deps.boot,
-      translator,
-      masker,
-      log: deps.writer,
-      channel: routeChannels(delivery.channels(ferret, deps.channelsOf?.(harness) ?? [])),
-      clock: deps.clock,
-      ...(resume.value === undefined ? {} : { resumeAt: resume.value.sourceOffset }),
-      ...(head.value === undefined
-        ? {}
-        : { cursor: head.value.cursors, restored: parseSavedRegisters(head.value.registers) }),
-    });
     sync.attach(ferret, head.value?.version);
     const tail: Tail = {
       runtime,
