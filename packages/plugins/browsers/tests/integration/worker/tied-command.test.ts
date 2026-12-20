@@ -97,7 +97,7 @@ describe('a child tied to the process that started it', () => {
   });
 
   it('should end when its owner is killed with SIGKILL, and take its watcher with it', async () => {
-    const started = await owner('sleep 300; :');
+    const started = await owner('exec sleep 300');
     should(alive(started.child)).be.true();
     should(await until(() => watched(started.child), 5_000)).be.true();
     process.kill(started.owner, 'SIGKILL');
