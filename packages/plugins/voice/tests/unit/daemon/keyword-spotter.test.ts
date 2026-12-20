@@ -353,6 +353,10 @@ describe('the guards on a hit', () => {
       // window of the caller covers it.
       expect(open.keywords.withKeyword('.')).toBe('.');
       expect(open.keywords.usedFor(3)).toBeUndefined();
+      // No window of the caller covers it yet: not even the final words are the hit's (a television's "stop" is never the caller's words).
+      expect(open.keywords.withKeyword('S.', true)).toBe('S.');
+      expect(open.keywords.usedFor(3)).toBeUndefined();
+      open.state.vouched = true;
       expect(open.keywords.withKeyword('S.', true)).toBe('Stop.');
       expect(open.keywords.usedFor(3)).toMatchObject({ onsetUnit: expect.any(Number), endUnit: expect.any(Number) });
       expect(open.keywords.usedFor(4)).toBeUndefined();
@@ -384,7 +388,26 @@ describe('the guards on a hit', () => {
     await r.hear(LOUD);
     r.port.next = STOP;
     await r.hear(LOUD);
+    r.state.vouched = true;
     expect(r.keywords.withKeyword('S.', true)).toBe('Stop.');
+  });
+
+  test('while locked an unvouched "Stop" (another voice) starts no quiet window: the owner\'s "Stop" 2 s later still reaches the spotter and is shown once vouched', async () => {
+    const r = await rig({ phase: 'hearing' });
+    r.state.locked = true;
+    r.port.next = STOP; // a television: no window of the caller covers it
+    await r.hear(LOUD);
+    expect(r.heard).toHaveLength(0);
+    r.advance(2_000);
+    r.port.next = STOP; // the owner
+    await r.hear(LOUD);
+    expect(r.port.fed).toHaveLength(2); // the spotter heard it: no quiet window followed the television
+    r.state.vouched = true; // a window of the caller now covers it
+    await r.hear(LOUD);
+    expect(r.heard.map(item => item.words)).toEqual(['Stop.']);
+    // Once a hit is accepted the quiet window starts: one word is one cut.
+    await r.hear(LOUD);
+    expect(r.port.fed).toHaveLength(2);
   });
 
   test('while a turn is open a keyword must lie inside the audio that belongs to it now: its last speech plus the margin', async () => {
