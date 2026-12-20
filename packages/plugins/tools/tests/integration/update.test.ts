@@ -255,7 +255,7 @@ describe('update and undo on a real host', () => {
       `hash \`${LOCK}\``,
       `revision \`${PIN}\``,
       `hash \`${NEW_LOCK}\``,
-      'f1 says: a fix',
+      'f1 says:\n> a fix',
     ])
       expect(shown?.why).toContain(words);
     expect(

@@ -47,6 +47,7 @@ describe('build ahead: every installed flake is started once, and nothing waits'
 
   test('a package that cannot be read is said by name and does not stop the others', async () => {
     const prepared: string[] = [];
+    const commands: string[] = [];
     const warned: string[] = [];
     await buildAhead({
       installs: {
@@ -66,7 +67,10 @@ describe('build ahead: every installed flake is started once, and nothing waits'
       packages: {
         read: async tool => {
           if (tool === 'aws') throw new Error('disk');
-          return { package: manifest({ flake: { ref: 'github:example/jq', lock: LOCK } }), skillFiles: 1 };
+          return {
+            package: manifest({ bin: 'jq-cli', flake: { ref: 'github:example/jq', lock: LOCK } }),
+            skillFiles: 1,
+          };
         },
       },
       programs: {
@@ -78,7 +82,7 @@ describe('build ahead: every installed flake is started once, and nothing waits'
       warn: line => void warned.push(line),
     });
     expect(prepared).toEqual(['github:example/jq']);
-    expect(commands).toEqual(['aws']);
+    expect(commands).toEqual(['jq-cli']);
     expect(warned).toEqual(['Tools: could not read aws to build it ahead']);
   });
 });

@@ -54,7 +54,12 @@ export class AsksNeeds implements NeedAsks {
             ? `${ferret} wants the tool ${tool} in ${project.name}`
             : `${ferret} wants to update ${tool} to ${update.approval.to.version ?? 'a newer version'} in ${project.name}`,
         // The ask's page shows this and not the context, so what an Allow changes is said here, ahead of the ferret's words.
-        why: [...request.about, '', `${ferret} says:`, ...why.split('\n').map(line => `> ${line}`)]
+        why: [
+          ...request.about,
+          '',
+          `${ferret} says:`,
+          ...why.split(/\r\n|[\r\n\u2028\u2029]/u).map(line => `> ${line}`),
+        ]
           .join('\n')
           .slice(0, MAX_WHY),
         context: ['Tool', ...request.about.map(line => `- ${line}`), '', `Project: ${project.name}`].join('\n'),

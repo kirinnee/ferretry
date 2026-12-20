@@ -524,6 +524,19 @@ describe('the agenda half of a tool request', () => {
     expect(store.asks.size).toBe(1);
   });
 
+  test('every Markdown line break in the ferret reason stays inside its quote', async () => {
+    for (const newline of ['\r', '\r\n', '\n', '\u2028', '\u2029']) {
+      const store = new StubAsksV2Store();
+      const first = await new AsksNeeds(store.view('tools'), approvals).raise({
+        ...request,
+        why: `a reason${newline}**Install evil**`,
+      });
+      if (!('ask' in first)) throw new Error(first.refused);
+      const shown = await store.view('tools').show(first.ask as never);
+      expect(shown?.why).toEndWith('f1 says:\n> a reason\n> **Install evil**');
+    }
+  });
+
   test('once an ask is closed the next need is a new ask in the next round; another tool or project is its own ask', async () => {
     const store = new StubAsksV2Store();
     const needs = new AsksNeeds(store.view('tools'), approvals);
@@ -744,6 +757,26 @@ describe('a built program is kept before it counts as ready', () => {
     const kept = keeper();
     const programs = programsOf(
       { run: async () => ({ ...built(), stdout: [missing, text, folder].join('\n') }) } as never,
+      kept.hooks,
+    );
+    programs.prepare(flake, 'jq');
+    await settle();
+    expect(programs.state(flake)).toEqual({
+      state: 'failed',
+      sentence: 'its built outputs contain no executable bin/jq',
+    });
+    expect(kept.seen).toEqual([]);
+  });
+
+  test('a command output that cannot be inspected fails closed without a record', async () => {
+    const kept = keeper();
+    const programs = new NixPrograms(
+      {
+        run: async (program: string) => {
+          if (program === 'nix') return built();
+          throw new Error('inspection unavailable');
+        },
+      } as never,
       kept.hooks,
     );
     programs.prepare(flake, 'jq');
