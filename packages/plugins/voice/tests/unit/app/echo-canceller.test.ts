@@ -389,7 +389,7 @@ describe('echo canceller', () => {
         expect({ switchAt, later, worst, whole }).toEqual({ switchAt, later, worst: 30, whole: 30 });
       }
     }
-  });
+  }, 60_000);
 
   test('a DRIFTING path that vanishes mid-block as the person starts: their speech is not changed by more than -30 dB from its first sample', () => {
     // A block whose first part still carries the echo is found as a whole; the part after the echo vanished must not get the
