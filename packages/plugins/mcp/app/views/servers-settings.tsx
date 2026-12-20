@@ -171,7 +171,7 @@ export function McpSettings({ client, now = Date.now, origin, linkedStored }: Mc
                     Turn off
                   </button>
                 ) : null}
-                <McpScreensPanel client={client} id={server.id} />
+                {server.scope === 'ferretry' ? null : <McpScreensPanel client={client} id={server.id} />}
                 {section && server.signIn !== undefined ? (
                   <McpSignInSection
                     client={client}

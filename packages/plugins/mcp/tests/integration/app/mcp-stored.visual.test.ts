@@ -120,7 +120,7 @@ describe('Settings › MCP servers: stored, not on', () => {
           await row.getByRole('button', { name: 'Turn on', exact: true }).click();
           await tab.locator('[data-mcp-stored] [role="status"]').waitFor({ state: 'visible' });
           expect(await tab.locator('[data-mcp-stored] [role="status"]').innerText()).toBe(
-            'On for every ferret. Running ferrets get it at their next start.',
+            'issue-tracker is on for every ferret. Running ferrets get it at their next start.',
           );
           await shot('3-on');
 

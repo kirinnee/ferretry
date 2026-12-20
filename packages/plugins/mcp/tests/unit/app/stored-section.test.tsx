@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { type Mounted, must } from '@ferretry/app/testing';
 import { McpSettings } from '../../../app/views/servers-settings.tsx';
-import { linkSentence, storedRuns, storedVariables } from '../../../app/lib/stored-model.ts';
+import { linkSentence, storedRuns, storedVariables, turnedOnSentence } from '../../../app/lib/stored-model.ts';
 import type { McpStoredServer } from '../../../contract/index.ts';
 import { type Answers, type Call, MCP, NOW, RUNTIMES, scriptedClient } from './mcp-fixtures.ts';
 import { click, mountSettled, text } from './mcp-view-support.tsx';
@@ -78,7 +78,7 @@ describe('Stored, not on', () => {
     await click(root, '[data-mcp-stored-row="acme"] .fy-mcp-stored-acts button');
     expect(uses(calls)[0]).toMatchObject({ params: { name: 'acme' }, body: { etag: ETAG, everywhere: true } });
     expect(text(root, '[data-mcp-stored] [role="status"]')).toBe(
-      'On for every ferret. Running ferrets get it at their next start.',
+      'acme is on for every ferret. Running ferrets get it at their next start.',
     );
   });
 
@@ -153,6 +153,14 @@ describe('Stored, not on', () => {
     await click(root, `[data-mcp-turn-off="${name}"]`);
     expect(uses(calls)[0]).toMatchObject({ params: { name }, body: { etag: ETAG, off: true } });
     expect(text(root, '[data-mcp-stored]')).toBe(`${name} is off. Running ferrets keep it until their next start.`);
+  });
+
+  it('names the server and counts the profiles', () => {
+    const used = (profiles: string[]) => ({ name: 'acme', everywhere: false, profiles, held: [] });
+    expect(turnedOnSentence(used(['work']))).toBe('acme is on for work. Running ferrets get it at their next start.');
+    expect(turnedOnSentence(used(['work', 'home']))).toBe(
+      'acme is on for 2 profiles. Running ferrets get it at their next start.',
+    );
   });
 
   it('words a server the way the setup page does', () => {

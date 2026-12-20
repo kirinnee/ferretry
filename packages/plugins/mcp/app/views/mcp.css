@@ -54,6 +54,10 @@
   gap: 8px;
   min-width: 0;
 }
+/* A section of its own: the page's space between sections above its heading. */
+.fy-mcp-stored {
+  margin-top: var(--gap-md, 12px);
+}
 .fy-mcp-stored p,
 .fy-mcp-stored-title {
   margin: 0;

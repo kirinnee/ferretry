@@ -15,7 +15,13 @@ const NEXT_START = 'Running ferrets get it at their next start.';
 
 export function turnedOnSentence(used: McpStoredUsed): string {
   if (used.held.length > 0) return used.held.join(' ');
-  return `On for ${used.everywhere ? 'every ferret' : used.profiles.join(', ')}. ${NEXT_START}`;
+  const [only] = used.profiles;
+  const who = used.everywhere
+    ? 'every ferret'
+    : used.profiles.length === 1
+      ? only
+      : `${String(used.profiles.length)} profiles`;
+  return `${used.name} is on for ${who}. ${NEXT_START}`;
 }
 
 export function turnedOffSentence(used: McpStoredUsed): string {
