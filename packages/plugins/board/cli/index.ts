@@ -3,6 +3,7 @@ import manifest from '../manifest.ts';
 import { BoardController } from './lib/board-controller.ts';
 import { checkMergeGate } from './lib/merge-gate.ts';
 import { boardPlan } from './lib/plan-command.ts';
+import { boardUnits } from './lib/units-command.ts';
 import { extrasOf, filesOf, ownFerretOf } from './lib/context.ts';
 import { CliInputError } from './lib/errors.ts';
 import { ClientBoardGateway, ClientLaneGateway } from './lib/gateway.ts';
@@ -300,6 +301,9 @@ export default implementCli(manifest, {
         }),
         'board plan': verb(async invocation => {
           await boardPlan(client, output, { json: json(invocation) });
+        }),
+        'board units': verb(async invocation => {
+          await boardUnits(client, output, { json: json(invocation) });
         }),
         'task merge-gate': verb(
           async invocation =>
