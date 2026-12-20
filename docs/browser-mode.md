@@ -402,14 +402,18 @@ No browser outlives what it was started for:
 | The daemon **and** the watcher are               | The next daemon start ends a Chrome that the profile's lease proves is ours (its pid, start time and profile folder), under the limits below.                                                                  |
 
 The watcher is the kernel's, not the plugin's: Browsers asks for `tied: true` on a start and the kernel checks the program it
-named against the manifest's own `permissions.spawn` (there is no shell grant), then runs the fixed wrapper
-(`packages/core/kernel/host/tied-start.ts`). It works the same on Linux and macOS. A browser a ferret starts itself, in its own
-shell, is ended by Terminals with the rest of that ferret's processes.
+named against the manifest's own `permissions.spawn` (there is no shell grant), starts that program as it would any other,
+and runs its watcher **beside** it (`packages/core/kernel/host/tied-start.ts`). The watcher takes nothing from the program's
+environment: it gets a fixed one, and its shell and `sleep` are absolute paths from system folders (a host without them
+refuses the start). It works the same on Linux and macOS. A browser a ferret starts itself, in its own shell, is ended by
+Terminals with the rest of that ferret's processes.
 
 **Not covered:**
 
 - On **macOS** the next start cannot prove whose a leftover Chrome is (there is no `/proc`), so it leaves it running and the
   daemon's log says so.
+- The watcher starts in the statement right after the program. A daemon killed in the instant between the two leaves that
+  program to the next start's cleanup.
 - A private screen (Xvfb) or VNC left by a kill that also took its watcher is not found by the next start. The VNC ends by itself
   when its sign-in time runs out.
 - The start-up cleanup is **not a guarantee**. It decides that a daemon is dead by its pid not running, so a dead daemon whose

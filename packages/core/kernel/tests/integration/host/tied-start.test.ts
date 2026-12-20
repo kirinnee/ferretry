@@ -4,13 +4,12 @@
  * Chrome, and every process here is signalled by the pid this file was told.
  */
 import { afterEach, describe, it } from 'bun:test';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import should from 'should';
 import { bunSpawn } from '../../../host/adapters/process.ts';
-import { restrictSpawn } from '../../../host/permissions.ts';
-import { startTied } from '../../../host/tied-start.ts';
+import { PermissionError, restrictSpawn } from '../../../host/permissions.ts';
 
 const OWNER = join(import.meta.dir, 'fixtures/tied-owner.ts');
 const roots: string[] = [];
@@ -49,6 +48,21 @@ const numberIn = (file: string): number => {
 /** Whether the watcher of `pid` runs: the one shell whose arguments are `tied-watch <pid> …`. */
 const watched = (pid: number): boolean =>
   Bun.spawnSync(['ps', '-A', '-ww', '-o', 'args=']).stdout.toString().includes(`tied-watch ${pid} `);
+
+/** The pid of the watcher of `pid`, from `/proc`: the process whose argument list is `… tied-watch <pid> …`. */
+const watcherOf = (pid: number): number | undefined =>
+  readdirSync('/proc')
+    .filter(entry => /^\d+$/u.test(entry))
+    .map(Number)
+    .find(candidate => {
+      try {
+        const words = readFileSync(`/proc/${candidate}/cmdline`, 'utf8').split('\0');
+        const at = words.indexOf('tied-watch');
+        return at !== -1 && words[at + 1] === String(pid);
+      } catch {
+        return false;
+      }
+    });
 
 const env = process.env as Record<string, string>;
 
@@ -107,12 +121,60 @@ describe('a child started tied to the process that started it', () => {
     should(await until(() => !watched(child.pid), 5_000)).be.true();
   }, 40_000);
 
-  it('should not start a program for an owner that is already gone', async () => {
-    const child = startTied(bunSpawn(env), 'sh', ['-c', 'echo started'], {}, 999_999_999);
-    should(await new Response(child.stdout).text()).equal('');
-    should(await child.exited).equal(125);
-    should(await new Response(child.stderr).text()).match(/is gone; it was not started/u);
-  }, 20_000);
+  it.skipIf(process.platform !== 'linux')(
+    'should give the watcher nothing of a hostile child environment, and the child all of it',
+    async () => {
+      const root = mkdtempSync(join(tmpdir(), 'tied-'));
+      roots.push(root);
+      const marker = join(root, 'ran');
+      // Stand-ins for everything a watcher might look up by name, and a file a shell might source on start.
+      for (const name of ['sh', 'sleep', 'ps', 'kill', 'cat']) {
+        writeFileSync(join(root, name), `#!/bin/sh\necho ${name} >> ${marker}\nexit 1\n`);
+        chmodSync(join(root, name), 0o755);
+      }
+      writeFileSync(join(root, 'rc'), `echo rc >> ${marker}\n`);
+      const hostile = {
+        PATH: root,
+        IFS: '0123456789',
+        ENV: join(root, 'rc'),
+        BASH_ENV: join(root, 'rc'),
+        LD_LIBRARY_PATH: root,
+        LD_PRELOAD: join(root, 'absent.so'),
+      };
+      // The daemon is a process of its own here, so the test can kill it: it starts the program with that environment.
+      const file = join(root, 'pid');
+      const daemon = Bun.spawn([process.execPath, OWNER, file, '/bin/sh', '-c', 'exec /bin/sleep 300'], {
+        env: { ...process.env, TIED_CHILD_ENV: JSON.stringify(hostile) },
+        stdout: 'ignore',
+        stderr: 'inherit',
+      });
+      pids.push(daemon.pid);
+      should(await until(() => numberIn(file) > 0, 10_000)).be.true();
+      const child = numberIn(file);
+      pids.push(child);
+      should(await until(() => watcherOf(child) !== undefined, 5_000)).be.true();
+      const watcher = watcherOf(child) as number;
+
+      const names = readFileSync(`/proc/${watcher}/environ`, 'utf8')
+        .split('\0')
+        .filter(Boolean)
+        .map(entry => entry.slice(0, entry.indexOf('=')))
+        .sort();
+      should(names).deepEqual(['LC_ALL', 'TZ']);
+      should(readFileSync(`/proc/${child}/environ`, 'utf8')).containEql(`BASH_ENV=${hostile.BASH_ENV}`);
+      // The daemon dies, and the watcher ends the child with its own helpers: no stand-in is ever run.
+      process.kill(daemon.pid, 'SIGKILL');
+      should(await until(() => !alive(child), 20_000)).be.true();
+      should(existsSync(marker)).be.false();
+    },
+    60_000,
+  );
+
+  it('should refuse a program the plugin never declared, whatever the child environment says', () => {
+    const spawn = restrictSpawn('tied-test', ['sleep'], bunSpawn(env));
+    should(() => spawn.start('sh', ['-c', 'true'], { env: { PATH: '/tmp' }, tied: true })).throw(PermissionError);
+    should(() => spawn.start('/bin/sh', ['-c', 'true'], { tied: true })).throw(PermissionError);
+  });
 
   it('should let a supervisor finish its own escalation: the program it supervises is killed too, and nothing is left', async () => {
     const timeout = Bun.which('timeout');

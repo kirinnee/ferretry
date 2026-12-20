@@ -1,13 +1,14 @@
 /**
- * `SpawnOptions.tied`: the kernel runs its own wrapper around a program the plugin's allowlist names. The plugin never
- * holds a shell grant, never writes the wrapper and never names the owner.
+ * `SpawnOptions.tied`: the kernel starts the program the plugin's allowlist names and watches it from beside it. The plugin
+ * never holds a shell grant, never writes the watcher and never names the owner.
  */
 import { describe, expect, test } from 'bun:test';
 import type { ChildHandle, SpawnOptions, SpawnPort } from '../../../contract/ports.ts';
 import { TIED_GRACE_SECONDS } from '../../../contract/ports.ts';
 import { detachedHandle } from '../../../host/detached.ts';
 import { allowDetachedSpawn, PermissionError, restrictSpawn } from '../../../host/permissions.ts';
-import { tiedAsked, tiedStartArguments, TIED_SHELL, withoutTied } from '../../../host/tied-start.ts';
+import { tieHelper } from '../../../host/adapters/tied-watch.ts';
+import { tiedAsked, TIED_SHELL, watcherArguments, WATCHER_ENVIRONMENT } from '../../../host/tied-start.ts';
 
 interface Call {
   readonly program: string;
@@ -47,22 +48,14 @@ function recording(): SpawnPort & { readonly started: Call[]; readonly ran: Call
 const DECLARED = ['chrome', 'Xvfb'] as const;
 
 describe('a tied start', () => {
-  test('runs the kernel’s wrapper around the requested program, owned by this daemon, with its arguments untouched', () => {
+  test('hands the adapter the requested program itself, with its arguments and options untouched', () => {
     const base = recording();
     const port = restrictSpawn('browsers', DECLARED, base);
     const env = { A: '1' };
 
     port.start('chrome', ['--a b', '$(x)'], { env, tied: true });
 
-    const [call] = base.started;
-    expect(call?.program).toBe(TIED_SHELL);
-    expect(call?.args[0]).toBe('-c');
-    expect(call?.args[2]).toBe('tied-start');
-    expect(call?.args[3]).toBe(String(process.pid));
-    expect(call?.args.slice(5)).toEqual(['chrome', '--a b', '$(x)']);
-    // The adapter below does not know the option, and the rest of the options are the plugin's own.
-    expect(call?.options).toEqual({ env });
-    expect(call?.options).not.toHaveProperty('tied');
+    expect(base.started).toEqual([{ program: 'chrome', args: ['--a b', '$(x)'], options: { env, tied: true } }]);
   });
 
   test('judges the REQUESTED program: a shell the plugin did not declare is refused, tied or not', () => {
@@ -73,16 +66,6 @@ describe('a tied start', () => {
     expect(() => port.start('/bin/sh', ['-c', 'anything'])).toThrow('may not run sh');
     expect(() => port.start('curl', ['x'], { tied: true })).toThrow('may not run curl');
     expect(base.started).toEqual([]);
-  });
-
-  test('gives a plugin that DOES declare a shell no more than it had: its arguments are its own, the wrapper is not', () => {
-    const base = recording();
-    const port = restrictSpawn('odd', ['sh'], base);
-
-    port.start('sh', ['-c', 'echo hi'], { tied: true });
-
-    // It runs the kernel's wrapper around the shell it asked for; it never chose the wrapper's own arguments.
-    expect(base.started[0]?.args.slice(5)).toEqual(['sh', '-c', 'echo hi']);
   });
 
   test('is a start only: run and runBytes refuse it, and so does a detached start', async () => {
@@ -99,14 +82,6 @@ describe('a tied start', () => {
     expect(base.started).toEqual([]);
   });
 
-  test('never wraps the daemon’s own plugin child, whose environment the adapter sanitizes by program and first argument', () => {
-    const base = recording();
-    const port = restrictSpawn('voice', ['$daemon'], base);
-
-    expect(() => port.start(process.execPath, ['--plugin-child', 'engine'], { tied: true })).toThrow('plugin child');
-    expect(base.started).toEqual([]);
-  });
-
   test('an untied start is the program itself, as it was', () => {
     const base = recording();
     restrictSpawn('browsers', DECLARED, base).start('Xvfb', [':99']);
@@ -119,11 +94,24 @@ describe('a tied start', () => {
     expect(tiedAsked({})).toBe(false);
     expect(tiedAsked({ tied: true })).toBe(true);
     expect(() => tiedAsked({ tied: false })).toThrow('true or absent');
-    expect(withoutTied({ tied: true, env: { A: '1' } })).toEqual({ env: { A: '1' } });
   });
 
-  test('names the owner it is given and a grace a supervisor can plan its own escalation inside', () => {
-    expect(tiedStartArguments(42, 'p', ['a']).args.slice(3, 4)).toEqual(['42']);
+  test('gives the watcher only numbers, a start time and the helpers the kernel resolved', () => {
+    const [shell, flag, script, name, ...rest] = watcherArguments({ pid: 7, owner: 42, start: '99' }, '/bin/sleep');
+
+    expect([shell, flag, name]).toEqual([TIED_SHELL, '-c', 'tied-watch']);
+    expect(rest).toEqual(['7', '42', '99', '/bin/sleep']);
+    expect(script).not.toMatch(/\bsleep \d|\$PATH/u);
+    expect(WATCHER_ENVIRONMENT).toEqual({ LC_ALL: 'C', TZ: 'UTC0' });
     expect(TIED_GRACE_SECONDS).toBeGreaterThan(0);
+  });
+
+  test('takes its `sleep` from a fixed system folder, never a PATH, and refuses a host without one', () => {
+    expect(tieHelper(() => true)).toBe('/usr/bin/sleep');
+    expect(tieHelper(path => path === TIED_SHELL || path === '/run/current-system/sw/bin/sleep')).toBe(
+      '/run/current-system/sw/bin/sleep',
+    );
+    expect(() => tieHelper(path => path === TIED_SHELL)).toThrow('cannot be tied');
+    expect(() => tieHelper(path => path !== TIED_SHELL)).toThrow('cannot be tied');
   });
 });

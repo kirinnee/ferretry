@@ -1,18 +1,23 @@
-import { type SpawnPort, TIED_GRACE_SECONDS } from '../contract/ports.ts';
+import { TIED_GRACE_SECONDS } from '../contract/ports.ts';
 
 /**
- * A child that cannot outlive this daemon: the command that starts a program together with a watcher that ends it.
- * `SpawnOptions.tied` asks for it; {@link tiedStartArguments} is the one place the wrapper is written, so a plugin
- * never names a shell, never writes the watcher and never says whose child it is.
+ * A child that cannot outlive this daemon: the watcher the kernel runs BESIDE a program started with `SpawnOptions.tied`.
+ * This module is the script and its command line; `adapters/tied-watch.ts` starts it.
  *
  * WHY. Chrome does not notice that the daemon which started it is gone. A daemon killed with SIGKILL runs no teardown,
  * so its Chrome (and some 40 processes under it), the private display and the sign-in window's VNC were adopted by the
  * user manager and ran until somebody found them.
  *
- * HOW. `/bin/sh` starts a small watcher in the background and then `exec`s the program, so the pid the daemon holds is
- * the program's own and its stdio is untouched. The watcher looks every {@link WATCH_SECONDS} seconds:
+ * HOW. The program is started as any other: itself, with its own arguments, environment, stdio and pipes; nothing wraps
+ * it. The kernel then reads that child's start time and starts the watcher with the child's pid, the daemon's pid and
+ * that time. The watcher looks every {@link WATCH_SECONDS} seconds:
  * - the program is gone (its pid is free, a zombie, or another process by now): the watcher leaves;
  * - the program's parent is no longer the daemon: the daemon died. SIGTERM, up to {@link TIED_GRACE_SECONDS} looks, SIGKILL.
+ *
+ * NOTHING THE CALLER CHOSE REACHES THE WATCHER. It is a sibling of the program, not its parent or wrapper: its
+ * environment is {@link WATCHER_ENVIRONMENT} and no other (no `PATH`, `IFS`, `ENV`, `BASH_ENV` or `LD_*` of the
+ * child's), its shell and its `sleep` are absolute paths the kernel resolved from fixed system folders, and its
+ * arguments are numbers and a start time the kernel read itself. A host without those helpers starts no tied child.
  *
  * The program is known by its pid AND its start time. They are read again before each signal, so a recycled pid is never
  * signalled once the process that held it is gone. GAP (declared): between that read and the `kill` there is a window of a
@@ -20,9 +25,8 @@ import { type SpawnPort, TIED_GRACE_SECONDS } from '../contract/ports.ts';
  * window is a single `kill` after a `read`, and the program must have exited and a new process taken the same pid inside it.
  *
  * WHAT THE PLUGIN DECIDES. Only whether a start is tied (`tied: true`) and which program. The kernel checks that program
- * against the plugin's own `permissions.spawn`, exactly as for an untied start, and only then runs the fixed wrapper; the
- * plugin holds no shell grant, so it cannot pass a shell its own arguments. The owner is this process (the daemon),
- * never a value the plugin names.
+ * against the plugin's own `permissions.spawn`, exactly as for an untied start; the plugin holds no shell grant and
+ * cannot give the watcher anything. The owner is this process (the daemon), never a value the plugin names.
  *
  * THE GRACE covers a program that supervises another (a `timeout` around a VNC server): its own escalation from TERM to
  * KILL must finish inside {@link TIED_GRACE_SECONDS}, or the watcher's KILL of the supervisor would end it before it ended
@@ -31,17 +35,25 @@ import { type SpawnPort, TIED_GRACE_SECONDS } from '../contract/ports.ts';
  * ONE MECHANISM ON LINUX AND macOS: `/proc` where there is one, `/bin/ps` otherwise. Linux's parent-death signal would
  * need a helper program, fires when the starting THREAD ends, and does not exist on macOS.
  *
- * A daemon that died before the shell began is caught by the first line: the shell's parent is not the daemon, so the
- * program is never started (exit 125).
- *
- * GAP: something that kills the watcher too (`kill -9` of a whole cgroup or of every process by name) leaves nothing to
- * end a program that survived it, and a host that does not say when a process started gets no watcher.
+ * GAP (declared): the watcher starts in the statement after the program. A daemon killed in the instant between the two
+ * leaves that program; so does something that kills the watcher too (`kill -9` of every process by name). A Chrome left
+ * that way is what the next daemon start's boot cleanup looks for.
  */
 
 /** How often the watcher looks. One `sleep` is the whole cost of a look on Linux. */
 const WATCH_SECONDS = 2;
-/** Sets `parent` and `now` (the start time) for the pid in `$1`; fails when there is no such live process. */
-const LOOK = `look() {
+
+/** The watcher's whole environment. The two names make `ps` write a start time the same way for every reader. */
+export const WATCHER_ENVIRONMENT: Readonly<Record<string, string>> = Object.freeze({ LC_ALL: 'C', TZ: 'UTC0' });
+
+/** The shell the watcher runs in: not a plugin's choice and never in a manifest. */
+export const TIED_SHELL = '/bin/sh';
+
+/** `$1` the program's pid, `$2` the daemon's, `$3` the program's start time, `$4` the `sleep` to wait with. */
+const WATCH = `trap '' HUP INT TERM
+cd /
+pid=$1 owner=$2 start=$3 nap=$4
+look() {
   parent= now= line=
   if [ -r /proc/self/stat ]; then
     { read -r line < "/proc/$1/stat"; } 2>/dev/null || return 1
@@ -54,47 +66,24 @@ const LOOK = `look() {
     parent=$1; [ $# -gt 2 ] && shift 2 && now="$*"
   fi
   [ -n "$now" ]
-}`;
-
-/** `$1` the program's pid, `$2` the daemon's, `$3` the program's start time. */
-const WATCH = `trap '' HUP INT TERM
-PATH="$PATH:/usr/bin:/bin:/run/current-system/sw/bin"
-cd /
-pid=$1 owner=$2 start=$3
-${LOOK}
+}
 same() { look "$pid" && [ "$now" = "$start" ]; }
 while same; do
   if [ "$parent" != "$owner" ]; then
     same && kill -TERM "$pid" 2>/dev/null
     left=${String(TIED_GRACE_SECONDS)}
-    while [ "$left" -gt 0 ] && same; do sleep 1 || break; left=$((left - 1)); done
+    while [ "$left" -gt 0 ] && same; do "$nap" 1 || break; left=$((left - 1)); done
     same && kill -KILL "$pid" 2>/dev/null
     exit 0
   fi
-  sleep ${String(WATCH_SECONDS)} || exit 1
+  "$nap" ${String(WATCH_SECONDS)} || exit 1
 done`;
 
-/** `$1` the daemon's pid, `$2` the watcher's script, then the program and its arguments. */
-const START = `owner=$1 watch=$2; shift 2
-if [ "$PPID" != "$owner" ]; then echo "the daemon that asked for $1 is gone; it was not started" >&2; exit 125; fi
-${LOOK}
-if look "$$"; then
-  ( /bin/sh -c "$watch" tied-watch "$$" "$owner" "$now" </dev/null >/dev/null 2>&1 3>&- 4>&- 5>&- 6>&- & )
-fi
-exec "$@"`;
-
-/** The only program a tied start runs: not a plugin's choice and never in a manifest. */
-export const TIED_SHELL = '/bin/sh';
-
-/** The shell and arguments that start `program` tied to `owner` (this daemon's pid). */
-export const tiedStartArguments = (
-  owner: number,
-  program: string,
-  args: readonly string[],
-): { readonly program: string; readonly args: readonly string[] } => ({
-  program: TIED_SHELL,
-  args: ['-c', START, 'tied-start', String(owner), WATCH, program, ...args],
-});
+/** The command line of the watcher of the child `pid`, which started at `start` under the daemon `owner`. */
+export const watcherArguments = (
+  { pid, owner, start }: { readonly pid: number; readonly owner: number; readonly start: string },
+  sleep: string,
+): readonly string[] => [TIED_SHELL, '-c', WATCH, 'tied-watch', String(pid), String(owner), start, sleep];
 
 /** `SpawnOptions.tied` is `true` or absent, never another value. */
 export function tiedAsked<T extends { readonly tied?: unknown }>(
@@ -105,21 +94,3 @@ export function tiedAsked<T extends { readonly tied?: unknown }>(
   if (asked !== true) throw new Error('SpawnOptions.tied is true or absent, never another value.');
   return true;
 }
-
-/** `options` without `tied`, which the adapter below the wrapper does not know. */
-export function withoutTied<T extends object>(options: T): Omit<T, 'tied'> {
-  const { tied: _tied, ...rest } = options as T & { tied?: unknown };
-  return rest;
-}
-
-/** The start `base` gives for a tied request: the wrapper runs, owned by this process. */
-export const startTied = (
-  base: Pick<SpawnPort, 'start'>,
-  program: string,
-  args: readonly string[],
-  options: object | undefined,
-  owner: number = process.pid,
-): ReturnType<SpawnPort['start']> => {
-  const wrapped = tiedStartArguments(owner, program, args);
-  return base.start(wrapped.program, wrapped.args, withoutTied(options ?? {}));
-};

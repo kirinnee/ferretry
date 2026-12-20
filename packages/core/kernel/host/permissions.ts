@@ -13,7 +13,7 @@ import type { PinRegistry } from './pins.ts';
 import { type DetachedCall, detachedAsked, detachedNotOffered, detachedRefusal, plainEnvironment } from './detached.ts';
 import { PLUGIN_CHILD_FLAG } from './plugin-child.ts';
 import { gitCommandIndex, gitReadPathsAllow } from './git-read-paths.ts';
-import { startTied, tiedAsked } from './tied-start.ts';
+import { tiedAsked } from './tied-start.ts';
 
 export { hostAllowed, WILDCARD };
 
@@ -383,16 +383,9 @@ export function restrictSpawn(
       const { options: forwarded, readGit } = check(program, argv, options, true);
       // The driver preflight is asynchronous and a start cannot wait for it: a read pin starts no Git child this way.
       if (readGit) throw new PermissionError(`${plugin} may not start a long-lived git on a read-only pinned root.`);
-      // The REQUESTED program was judged above; a tied start then runs the kernel's own wrapper around it, which the
-      // manifest never names and the plugin cannot give arguments to.
-      if (!tiedAsked(forwarded)) return base.start(program, argv, forwarded);
-      // The daemon's own child dispatch gets a sanitized environment from the adapter by program and first argument; the
-      // wrapper would hide both from it, so that child is never started tied.
-      if (argv[0] === PLUGIN_CHILD_FLAG)
-        throw new PermissionError(
-          `${plugin} may not start ${programName(program)} tied to the daemon: it is a plugin child.`,
-        );
-      return startTied(base, program, argv, forwarded);
+      // `tied` goes on to the adapter with the program it was judged for: the adapter starts that program itself and
+      // runs the kernel's watcher beside it, which the manifest never names and the plugin cannot give anything to.
+      return base.start(program, argv, forwarded);
     },
   };
 }
