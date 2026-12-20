@@ -86,7 +86,7 @@ export const triageView = (work: WorkBlock | undefined): TriageView | null => {
 // The spec and its versions
 // ---------------------------------------------------------------------------------------------------
 
-type SpecApprovalState = 'approved' | 'waiting-owner' | 'waiting-lead' | 'needs-no-yes' | 'unknown';
+type SpecApprovalState = 'approved' | 'waiting-owner' | 'waiting-lead' | 'needs-no-yes' | 'none' | 'unread';
 
 interface SpecVersionLine {
   readonly version: number;
@@ -102,11 +102,12 @@ export interface SpecView {
   readonly bytes: number;
   /** The text of the current version; `null` when this read did not carry it. */
   readonly markdown: string | null;
+  /** Where approval stands, AS THE DAEMON SAYS IT NOW, never worked out from the history; `unread` until it answered for this version. */
   readonly state: SpecApprovalState;
   readonly stateText: string;
-  /** Whether the owner's button is offered: the spec waits for the OWNER's yes. */
+  /** Whether the owner's button is offered: the daemon says this caller's yes would be taken for THIS version. */
   readonly canApprove: boolean;
-  /** The current version first, then older ones, newest first. */
+  /** The current version first, then older ones, newest first (from the history window: a record, not a gate). */
   readonly versions: readonly SpecVersionLine[];
   /** True when the current spec moved a bound the approved one had. */
   readonly boundCrossed: boolean;
