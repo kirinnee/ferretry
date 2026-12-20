@@ -2,7 +2,7 @@ import { LaunchRefusal, type LaunchSpec } from '@ferretry/core-ferrets/contract'
 import { CLAUDE_CODE_LAUNCH_SETTINGS } from '../../../contract/index.ts';
 import { claudeTranscriptPath, isConversationId } from '../../lib/harness/claude-path.ts';
 import { ownedAs, ownerState, type OwnerState } from '../../lib/harness/session-owner.ts';
-import type { ClaudeCore } from './core.ts';
+import { type ClaudeCore, claudeHome } from './core.ts';
 import { includesSubagent, linesOf, MAX_FORK_BYTES, sourceBytes } from './fork.ts';
 import { historyPart } from './history.ts';
 
@@ -26,7 +26,12 @@ const NOT_PROVEN =
  */
 export async function resumableAs(core: ClaudeCore, spec: LaunchSpec, conversation: string): Promise<string> {
   if (!isConversationId(conversation) || !spec.folder.startsWith('/')) return conversation;
-  const pool = core.deps.roots.historyPool();
+  // Where the home's `projects` really is, as `hasConversation` looks: the shared pool behind its link, else the home's own folder.
+  const home = claudeHome(core, spec.ferret);
+  const projects = home.resolve('projects');
+  const kind = projects.ok ? (await home.lstat(projects.value))?.kind : undefined;
+  if (kind !== 'symlink' && kind !== 'directory') return conversation;
+  const pool = kind === 'symlink' ? core.deps.roots.historyPool() : home;
   const source = pool.resolve(claudeTranscriptPath(spec.folder, conversation));
   // A conversation that is not at the spelling Ferretry keys it by is Claude's to find: nothing here can say who owns it.
   if (!source.ok || (await pool.lstat(source.value))?.kind !== 'file') return conversation;
