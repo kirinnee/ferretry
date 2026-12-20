@@ -2,7 +2,7 @@ import path from 'node:path';
 import type { FerretsApi, FerretSummary } from '@ferretry/core-ferrets/contract';
 import type { TidyApi } from '@ferretry/plugin-tidy/contract';
 
-const DAY_MS = 24 * 60 * 60_000;
+const STOPPED_KEEP_MS = 7 * 24 * 60 * 60_000;
 interface DiskGuardNeeds {
   readonly enabled: () => Promise<boolean>;
   readonly ferrets: Pick<FerretsApi, 'list' | 'rosterComplete' | 'purgeTrashed'>;
@@ -33,7 +33,7 @@ export function endedWorkFolders(
     if (
       !Number.isFinite(now) ||
       !Number.isFinite(ended) ||
-      now - ended < DAY_MS ||
+      now - ended <= STOPPED_KEEP_MS ||
       !path.isAbsolute(ferret.folder) ||
       path.resolve(ferret.folder) !== ferret.folder ||
       ferret.folder === '/'

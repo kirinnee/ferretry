@@ -3,7 +3,7 @@ import { ferretSummary } from '@ferretry/core-ferrets/contract/testing';
 import type { FerretSummary } from '@ferretry/core-ferrets/contract';
 import { endedWorkFolders, WardenDiskGuard } from '../../daemon/lib/disk-guard.ts';
 const now = Date.parse('2026-12-20T12:00:00.000Z');
-const old = new Date(now - 2 * 24 * 60 * 60_000).toISOString();
+const old = new Date(now - 8 * 24 * 60 * 60_000).toISOString();
 const done = (over: Record<string, unknown> = {}) =>
   ferretSummary({
     id: 'ended',
@@ -14,13 +14,18 @@ const done = (over: Record<string, unknown> = {}) =>
     stateAt: old,
     ...over,
   });
-test('only a single ended, unheld automatic ferret older than a day is offered to Tidy', () => {
+test('only a single ended, unheld automatic ferret older than seven days is offered to Tidy', () => {
   const d = done();
   expect(endedWorkFolders([d], new Set(), now)).toEqual([d]);
   expect(endedWorkFolders([d], new Set([d.id]), now)).toEqual([]);
   expect(endedWorkFolders([d, done({ id: 'second' })], new Set(), now)).toEqual([]);
   expect(endedWorkFolders([d, done({ id: 'nested', folder: '/work/feature/sub' })], new Set(), now)).toHaveLength(1);
   expect(endedWorkFolders([d, done({ id: 'neighbor', folder: '/work/features' })], new Set(), now)).toHaveLength(2);
+  for (const age of [24 * 60 * 60_000, 7 * 24 * 60 * 60_000])
+    expect(endedWorkFolders([done({ stateAt: new Date(now - age).toISOString() })], new Set(), now)).toEqual([]);
+  expect(
+    endedWorkFolders([done({ stateAt: new Date(now - 7 * 24 * 60 * 60_000 - 1).toISOString() })], new Set(), now),
+  ).toHaveLength(1);
 });
 test.each([
   { state: 'idle' },
@@ -64,7 +69,9 @@ function world() {
     nowMs: () => now,
     ferrets: {
       list: async () => await list(),
-      rosterComplete: async () => ready,
+      get rosterComplete() {
+        return ready === undefined ? undefined : async () => ready === true;
+      },
       purgeTrashed: async () => {
         purges++;
       },

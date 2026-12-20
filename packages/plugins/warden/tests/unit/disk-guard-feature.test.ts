@@ -43,7 +43,7 @@ test('the feature wires one hourly cleanup, current owner holds and a cancellabl
           state: 'stopped',
           mode: 'auto',
           birth: 'agent',
-          stateAt: '2026-12-17T12:00:00.000Z',
+          stateAt: '2026-12-12T12:00:00.000Z',
         }),
       ],
       rosterComplete: async () => true,
