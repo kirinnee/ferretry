@@ -10,8 +10,9 @@ import conversation from '@ferretry/plugin-conversation/daemon';
 import { ConversationPort } from '@ferretry/plugin-conversation/contract';
 import { fakeLogins, sampleLogin } from '@ferretry/plugin-logins/contract/testing';
 import type { ModelPriceCatalog } from '@ferretry/plugin-logins/contract';
-import { type ContextAnalysis, UsagePort } from '../../contract/index.ts';
+import { CONTEXT_FOLD_STATE, type ContextAnalysis, UsagePort } from '../../contract/index.ts';
 import usage from '../../daemon/index.ts';
+import { emptyFold } from '../../daemon/lib/context/fold-state.ts';
 
 // Invented records with the keys observed in local rollouts. No real text, paths or identifiers are fixtures.
 // Prices are deliberately invented too: they make every token category independently checkable.
@@ -95,7 +96,13 @@ const CATALOGS: readonly ModelPriceCatalog[] = [
   },
 ];
 
-async function boot(records: readonly object[], format = 'codex', spendFromOffset?: number, birth = stamp(0)) {
+async function boot(
+  records: readonly object[],
+  format = 'codex',
+  spendFromOffset?: number,
+  birth = stamp(0),
+  secrets: readonly string[] = [],
+) {
   const id = ferretId('accounting-fixture');
   const handles = new Map<FerretId, HarnessTranscriptBytes>();
   const fake = new FakeFerrets();
@@ -136,6 +143,7 @@ async function boot(records: readonly object[], format = 'codex', spendFromOffse
   const h = await testHost({
     plugins: [conversation, usage],
     clock: fixedClock(stamp(100)),
+    secrets,
     fakes: { ferrets, logins, vault: new FakeVault(), asks: new StubAsksV2(), mailbox: new FakeMailbox() },
   });
   return { h, id, add };
@@ -194,6 +202,81 @@ async function assertSpend(h: Awaited<ReturnType<typeof boot>>['h'], id: FerretI
 }
 
 describe('real transcript records through Conversation and both Usage views', () => {
+  test('whole tool sources are masked before shaping in the real port, the answer and the persisted fold', async () => {
+    // Invented secret crosses the former pre-redaction cut; no real transcript data is used.
+    const secret = 'invented-private-value-crossing-the-old-boundary';
+    const longBase = `${'a'.repeat(132)}${secret}-tail.txt`;
+    const assistant = reply(1, 'privacy-request', 1, 0, 0, 1);
+    const records = [
+      human(0),
+      {
+        ...assistant,
+        message: {
+          ...assistant.message,
+          content: [
+            {
+              type: 'tool_use',
+              id: 'safe-file',
+              name: 'Read',
+              input: { file_path: '/invented/private/folder/safe.txt' },
+            },
+            { type: 'tool_use', id: 'long-file', name: 'Read', input: { file_path: `/invented/private/${longBase}` } },
+            {
+              type: 'tool_use',
+              id: 'command',
+              name: 'Bash',
+              input: { command: `printf --credential ${secret} discarded-argument` },
+            },
+            { type: 'tool_use', id: 'secret-tool', name: `tool_${secret}`, input: {} },
+            {
+              type: 'tool_use',
+              id: 'query',
+              name: 'Search',
+              input: { query: `discarded-query ${secret}`, url: `https://invented.example/${secret}` },
+            },
+          ],
+        },
+      },
+    ];
+    const { h, id } = await boot(records, 'claude', undefined, stamp(0), [secret]);
+    try {
+      const projected = await h.provided(ConversationPort).events!(id);
+      expect(projected.ok).toBe(true);
+      if (!projected.ok) throw Error(projected.error.message);
+      expect(projected.value.events.filter(e => e.kind === 'tool-call')).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ tool: 'Read', target: 'safe.txt' }),
+          expect.objectContaining({ tool: 'Bash', target: 'printf' }),
+          expect.objectContaining({ tool: 'tool' }),
+        ]),
+      );
+      // A cache made by the pre-privacy early head must also be discarded, even at offset zero.
+      const legacy = emptyFold();
+      legacy.tools[secret] = { calls: 1, errors: 0, bytes: 0 };
+      legacy.pending.older = { tool: secret, label: secret };
+      h.state('usage').plant(CONTEXT_FOLD_STATE, JSON.stringify({ format: 1, v: 2, fold: legacy }), id);
+      const response = await h.request('GET', `/v1/ferrets/${id}/context`, { query: { scope: 'self' } });
+      expect(response.status).toBe(200);
+      const stored = h.state('usage').raw(CONTEXT_FOLD_STATE, id);
+      expect(stored).toBeDefined();
+      for (const value of [projected.value, response.json(), stored]) {
+        const serialized = JSON.stringify(value);
+        for (const privateText of [
+          secret,
+          secret.slice(0, 10),
+          '/invented/private',
+          'discarded-argument',
+          'discarded-query',
+          'https://invented.example',
+          longBase,
+        ])
+          expect(serialized).not.toContain(privateText);
+      }
+    } finally {
+      await h.stop();
+    }
+  });
+
   test('legacy source, fork and fork-of-fork count each request once even while the source continues', async () => {
     const prefix = [human(0), reply(1, 'original', 100, 900, 1_000, 80)];
     const fork = [...prefix, human(11), reply(12, 'child-own', 10, 20, 30, 5)];

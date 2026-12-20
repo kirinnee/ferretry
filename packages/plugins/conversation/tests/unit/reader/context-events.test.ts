@@ -157,9 +157,9 @@ describe('the context events of a transcript', () => {
     expect(kinds).toContain('compaction');
 
     const call = page.events.find(event => event.kind === 'tool-call' && event.tool === 'Bash');
-    expect(call).toMatchObject({ target: 'deploy --token [redacted]', callId: 'tool-1' });
+    expect(call).toMatchObject({ target: 'deploy', callId: 'tool-1' });
     const read = page.events.find(event => event.kind === 'tool-call' && event.tool === 'Read');
-    expect(read).toMatchObject({ target: '/work/app/handlers.ts' });
+    expect(read).toMatchObject({ target: 'handlers.ts' });
     const result = page.events.find(event => event.kind === 'tool-result');
     expect(result).toMatchObject({ callId: 'tool-1', isError: false });
     expect((result as { bytes: number }).bytes).toBeGreaterThan(0);
@@ -280,12 +280,12 @@ const projecting = async (events: readonly TranscriptEvent[], maxBytes?: number)
 
 describe('what each kind of transcript event is reduced to', () => {
   test('names what a call acted on, from a path, a URL, a pattern, a command or an argv', () => {
-    expect(targetOf({ file_path: '/a/b.ts' })).toBe('/a/b.ts');
-    expect(targetOf({ url: 'https://example.test/x\nrest' })).toBe('https://example.test/x');
-    expect(targetOf({ pattern: 'TODO' })).toBe('TODO');
-    expect(targetOf({ command: '  ls -la\nnext' })).toBe('ls -la');
-    expect(targetOf({ cmd: 'bun test' })).toBe('bun test');
-    expect(targetOf({ command: ['bun', 'test'] })).toBe('bun test');
+    expect(targetOf({ file_path: '/a/b.ts' })).toBe('b.ts');
+    expect(targetOf({ url: 'https://example.test/x\nrest' })).toBeUndefined();
+    expect(targetOf({ pattern: 'TODO' })).toBeUndefined();
+    expect(targetOf({ command: '  ls -la\nnext' })).toBe('ls');
+    expect(targetOf({ cmd: 'bun test' })).toBe('bun');
+    expect(targetOf({ command: ['bun', 'test'] })).toBe('bun');
     expect(targetOf({ command: [1, 2] })).toBeUndefined();
     expect(targetOf({ command: 5 })).toBeUndefined();
     expect(targetOf({ other: 'x' })).toBeUndefined();
@@ -339,7 +339,7 @@ describe('what each kind of transcript event is reduced to', () => {
       at({ kind: 'reasoning', text: 'thinking', format: 'thinking' }),
     ]);
     expect(page.events).toHaveLength(5);
-    expect(page.events[0]).toMatchObject({ tool: 'exec_command', target: 'echo [redacted]' });
+    expect(page.events[0]).toMatchObject({ tool: 'exec_command', target: 'echo' });
     expect(page.events[1]).not.toHaveProperty('target');
     expect(page.events[2]).toMatchObject({ bytes: 4, isError: true });
     expect(page.events[3]).toMatchObject({ bytes: 7, isError: false });
@@ -372,6 +372,33 @@ describe('what each kind of transcript event is reduced to', () => {
     );
     expect((page.events[0] as { target: string }).target).toHaveLength(80);
     expect(asked[0]?.maxBytes).toBe(CONTEXT_PAGE_BYTES);
+  });
+
+  test('masks entire source strings and tool names before any basename, first word or length cut', async () => {
+    // Arrange: the secret straddles the old pre-redaction cut; shortening it first would leak its prefix.
+    const crossing = `${'a'.repeat(156)}${SECRET}`;
+    const { page } = await projecting([
+      at({
+        kind: 'tool-call',
+        call: { id: 'one', name: `Read_${SECRET}`, input: { file_path: `/private/${crossing}` } },
+      }),
+      at({ kind: 'tool-call', call: { id: 'two', name: 'Bash', input: { command: `${crossing} --token ${SECRET}` } } }),
+      at({
+        kind: 'tool-call',
+        call: { id: 'three', name: 'Fetch', input: { url: `https://example.test/?token=${SECRET}` } },
+      }),
+      at({ kind: 'tool-call', call: { id: 'four', name: 'Read', input: { file_path: '/private/project/safe.ts' } } }),
+    ]);
+    // Assert: raw arguments, containing directories, full secrets and truncated secret prefixes never leave.
+    const actual = JSON.stringify(page);
+    expect(actual).not.toContain(SECRET);
+    expect(actual).not.toContain('hunt');
+    expect(actual).not.toContain('/private');
+    expect(actual).not.toContain('--token');
+    expect(actual).not.toContain('https://');
+    expect(page.events[0]).toMatchObject({ tool: 'tool' });
+    for (const event of page.events.slice(0, 3)) expect(event).not.toHaveProperty('target');
+    expect(page.events[3]).toMatchObject({ tool: 'Read', target: 'safe.ts' });
   });
 });
 
