@@ -38,7 +38,7 @@
   justify-content: center;
   gap: 4px;
   min-width: 0;
-  min-height: var(--control-h-sm-desktop);
+  min-height: max(var(--control-h-sm-desktop), var(--target-min));
   padding: 0 var(--gap-sm);
   border: var(--stroke-control) solid transparent;
   border-radius: var(--radius-control);
@@ -220,8 +220,8 @@
 .fy-sbar__focus {
   display: inline-flex;
   align-items: center;
-  min-width: 0;
-  min-height: var(--control-h-sm-desktop);
+  min-width: var(--target-min);
+  min-height: max(var(--control-h-sm-desktop), var(--target-min));
   padding: 0;
   border: 0;
   background: none;

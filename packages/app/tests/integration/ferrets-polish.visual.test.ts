@@ -315,6 +315,63 @@ describe('the drawer’s list slot', () => {
     });
 });
 
+// UNIT A review, blocker 3: the compact filter row keeps at least a 24px target in BOTH dimensions in every style (Retro's own
+// small control is 22px), at a coarse pointer and a fine one.
+describe('the drawer’s compact targets', () => {
+  const CASES = [
+    { style: 'retro', name: '390 coarse', width: 390, height: 844, phone: true },
+    { style: 'studio', name: '390 coarse', width: 390, height: 844, phone: true },
+    { style: 'retro', name: '1280 fine', width: 1_280, height: 800, phone: false },
+  ] as const;
+  for (const kase of CASES)
+    it(`${kase.style}, ${kase.name}: Mine / All / Agents and the project-focus buttons are at least 24px each way`, async () => {
+      const context = await browser.newContext({
+        viewport: { width: kase.width, height: kase.height },
+        deviceScaleFactor: kase.phone ? 2 : 1,
+        hasTouch: kase.phone,
+        isMobile: kase.phone,
+      });
+      const tab = await context.newPage();
+      tab.setDefaultTimeout(30_000);
+      try {
+        await tab.goto(`${origin}/d/ws/projects?style=${kase.style}&palette=studio&mode=light`);
+        if (kase.phone) {
+          await tab.click('button[aria-label="Menu"]');
+          await tab.waitForSelector('.fy-drawer--overlay');
+        }
+        await tab.waitForSelector('.fy-drawer [data-sbar-filter][aria-pressed="true"]');
+        await tab.waitForSelector('.fy-drawer .fy-sbar__focus');
+        await tab.waitForTimeout(300);
+        const read = await tab.evaluate(() => {
+          const size = (node: Element) => {
+            const box = node.getBoundingClientRect();
+            return { width: box.width, height: box.height };
+          };
+          // The shortest folder name there is: the button must not shrink to the word.
+          const focus = [...document.querySelectorAll('.fy-drawer .fy-sbar__focus')];
+          const first = focus[0] as HTMLElement;
+          first.textContent = 'a';
+          return {
+            coarse: matchMedia('(pointer: coarse)').matches,
+            smallToken: getComputedStyle(document.documentElement).getPropertyValue('--control-h-sm-desktop').trim(),
+            filters: [...document.querySelectorAll('.fy-drawer [data-sbar-filter]')].map(size),
+            focus: focus.map(size),
+          };
+        });
+        expect(read.coarse, 'the case has the pointer it names').toBe(kase.phone);
+        if (kase.style === 'retro') expect(read.smallToken, 'Retro really is the 22px style').toBe('22px');
+        expect(read.filters.length, 'Mine, All and Agents').toBe(3);
+        expect(read.focus.length, 'the list draws project-focus buttons').toBeGreaterThan(0);
+        for (const target of [...read.filters, ...read.focus]) {
+          expect(target.height, 'at least 24px tall').toBeGreaterThanOrEqual(24);
+          expect(target.width, 'at least 24px wide').toBeGreaterThanOrEqual(24);
+        }
+      } finally {
+        await context.close();
+      }
+    });
+});
+
 const PROJECT_ID = '9f3c2a54-7b1e-4d6a-9c11-2f8e77d3b901';
 
 describe('Info › Project', () => {

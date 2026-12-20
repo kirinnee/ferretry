@@ -859,7 +859,7 @@
    in it (a tab, its ×, the tab grid, +) is the style's own small control height; on a phone the 28px control height, never the
    44px floor (lifted for this row in design-system.css). The × is a 24px-wide slot, so a finger still has a box over 24px. */
 [data-side-tab-row] .kt-tab {
-  height: var(--control-h-sm-desktop);
+  height: max(var(--control-h-sm-desktop), var(--target-min));
 }
 @media (pointer: coarse), (max-width: 767.98px) {
   [data-side-tab-row] .kt-tab {
