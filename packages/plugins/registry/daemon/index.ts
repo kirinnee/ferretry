@@ -1,4 +1,5 @@
 import { ApiError, type RouteHandler, type MemberRouteHandler } from '@ferretry/kernel/contract';
+import { buildGitHubRoutes } from './features/share/index.ts';
 import { implementDaemon, type DaemonHalf } from '@ferretry/kernel/manifest';
 import { auditKind } from '@ferretry/core-gate/contract';
 import { milliseconds } from '@ferretry/std';
@@ -279,6 +280,7 @@ export default implementDaemon(manifest, {
     );
     approvedReaders.wire();
     const main = [
+      ...buildGitHubRoutes(kernel),
       ...sharedRegistryRoutes({ registries }),
       ...registryMemberRoutes({ members }),
       ...registryLinkRoutes({ links }),
