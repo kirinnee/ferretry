@@ -476,7 +476,7 @@ test('settled stop records pay no final hold-read cost; an open episode still ge
     );
     await monitor.tick({
       nudgeAllowed: true,
-      interrupted: new Map([['f', { phase, pressedAt: iso(NOW), messaged: 'delivered' }]]),
+      interrupted: new Map<string, InterruptWatch>([['f', { phase, pressedAt: iso(NOW), messaged: 'delivered' }]]),
     });
     return count;
   };
