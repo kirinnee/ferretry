@@ -17,6 +17,7 @@ import {
   InstallNameSchema,
   isToolHeld,
   ToolAddRequestSchema,
+  ToolApprovalSchema,
   ToolNameSchema,
   ToolNeedAnswerSchema,
   ToolNeedRequestSchema,
@@ -89,13 +90,20 @@ export function toolRoutes(
   needs: Pick<ToolNeedService, 'need'>,
   search: Pick<PackageSearch, 'search'>,
   waiting: () => Promise<readonly ToolNeedRow[]>,
-  updates: Pick<ToolUpdates, 'rows' | 'update' | 'undo'>,
+  updates: Pick<ToolUpdates, 'rows' | 'offered' | 'update' | 'undo'>,
 ) {
   return {
     'GET /v1/tools/updates': async (call: CallContext) =>
       await answer(async () => {
         const only = queryValue(call.request, 'tool');
         return ToolUpdatesAnswerSchema.parse(await updates.rows(projectQuery(call), only === '' ? undefined : only));
+      }),
+    /** `?tool=&project=`: what an update would change, whole, so it can be read before it is approved. */
+    'GET /v1/tools/update-offer': async (call: CallContext) =>
+      await answer(async () => {
+        const tool = ToolNameSchema.safeParse(queryValue(call.request, 'tool'));
+        if (!tool.success) throw new ApiError(400, 'name the tool', 'invalid');
+        return ToolApprovalSchema.parse(await updates.offered(tool.data, projectQuery(call)));
       }),
     'POST /v1/tools/update': async (call: CallContext) =>
       await answer(async () => await updates.update(await body(call, ToolUpdateRequestSchema))),

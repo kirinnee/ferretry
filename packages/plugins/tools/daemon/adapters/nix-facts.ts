@@ -26,6 +26,12 @@ export class NixFacts implements FlakeFacts {
     return version;
   }
 
+  async present(out: string): Promise<boolean> {
+    const said = await this.#nix(['path-info', ...FEATURES, out]);
+    // Nix that cannot be asked says nothing about the program: keep it, and a run that fails to start forgets it.
+    return said === undefined || said.exitCode === 0;
+  }
+
   async lock(ref: string): Promise<{ readonly lock: string } | { readonly refused: string }> {
     const said = await this.#nix(['flake', 'prefetch', '--json', ...FEATURES, ref]);
     if (said === undefined) return { refused: 'Tools need Nix on this machine, and `nix` could not be started' };

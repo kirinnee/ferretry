@@ -2,9 +2,12 @@
  * Update and undo (REG TL-5) on a REAL kernel host, with a fake `nix` and a stand-in Nix channel: a ferret asks for the newer
  * version, the owner allows it on the same ask as any tool request, only that project is pinned, undo goes back, and a
  * person updates directly. A ferret cannot do the person's acts.
+ *
+ * The stand-in Nix gives each version its own folder, roots it where `--out-link` says, can be told it is offline, and the
+ * test can collect every folder nothing roots. So what undo and a restart need is shown to be there, not assumed.
  */
 import { afterEach, describe, expect, test } from 'bun:test';
-import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readdir, readFile, readlink, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { brotliCompressSync } from 'node:zlib';
@@ -62,27 +65,39 @@ const channel = async (url: string | URL): Promise<Response> => {
   return new Response(brotliCompressSync(Buffer.from(JSON.stringify({ packages: { aws: { version: '2.0.0' } } }))));
 };
 
-async function boot(store: StubAsksV2Store) {
-  root = await mkdtemp(join(tmpdir(), 'fy-tool-update-'));
-  const home = join(root, 'home');
-  const bin = join(root, 'bin');
-  const out = join(root, 'store', 'abc-aws');
-  await mkdir(bin, { recursive: true });
-  await mkdir(join(out, 'bin'), { recursive: true });
-  await writeFile(join(out, 'bin', 'aws'), '#!/bin/sh\necho "ran $*"\n');
-  await chmod(join(out, 'bin', 'aws'), 0o755);
-  // `nix`: builds answer the one folder; the pinned revision holds 2.0.0 and anything else 1.0.0.
-  await writeFile(
-    join(bin, 'nix'),
-    `#!/bin/sh
+/** The stand-in `nix`. `$root` holds its store, its log of calls, and the flags `offline`, `slow` and `crashed`. */
+const nix = (root: string) => `#!/bin/sh
+root='${root}'
+printf '%s\\n' "$*" >> "$root/nix.log"
+for last; do :; done
+version=1.0.0
+case "$last" in *${PIN}*) version=2.0.0 ;; esac
+if [ "$1" = path-info ]; then [ -d "$last" ]; exit; fi
+if [ -f "$root/offline" ]; then echo 'error: unable to download' >&2; exit 1; fi
 case "$*" in
   *prefetch*) echo '{"hash":"${NEW_LOCK}"}' ;;
-  eval*${PIN}*) printf 2.0.0 ;;
-  eval*) printf 1.0.0 ;;
-  *) echo ${out} ;;
+  eval*) printf %s "$version" ;;
+  build*)
+    if [ "$version" = 2.0.0 ]; then
+      while [ -f "$root/slow" ]; do sleep 0.05; done
+      if [ -f "$root/crashed" ]; then exit 1; fi
+    fi
+    out="$root/store/$version-aws"
+    mkdir -p "$out/bin"
+    printf '#!/bin/sh\\necho "aws %s $*"\\n' "$version" > "$out/bin/aws"
+    chmod 755 "$out/bin/aws"
+    if [ "$2" = --out-link ]; then ln -sfn "$out" "$3"; fi
+    echo "$out" ;;
 esac
-`,
-  );
+`;
+
+async function boot(store: StubAsksV2Store, again?: string) {
+  root = again ?? (await mkdtemp(join(tmpdir(), 'fy-tool-update-')));
+  const home = join(root, 'home');
+  const bin = join(root, 'bin');
+  await mkdir(bin, { recursive: true });
+  await mkdir(join(root, 'store'), { recursive: true });
+  await writeFile(join(bin, 'nix'), nix(root));
   await chmod(join(bin, 'nix'), 0o755);
   const outcome = await bootHost({
     home,
@@ -163,39 +178,92 @@ async function install(host: RunningHost) {
 
 const updates = async (host: RunningHost) =>
   (await call(host, 'GET', '/v1/tools/updates', 'owner', undefined, [['project', 'ferretry']])).json;
+const offer = async (host: RunningHost) =>
+  (
+    await call(host, 'GET', '/v1/tools/update-offer', 'owner', undefined, [
+      ['tool', 'aws'],
+      ['project', 'ferretry'],
+    ])
+  ).json;
 const fileOf = async (home: string, project: string) =>
   await readFile(join(home, 'config/tool-installs', `${project}.yaml`), 'utf8');
 
+const until = async (what: () => Promise<boolean>) => {
+  for (let tries = 0; tries < 200; tries += 1) {
+    if (await what()) return;
+    await new Promise(resolve => setTimeout(resolve, 50));
+  }
+  throw new Error('it never happened');
+};
+
+/** What `aws ok` prints now, waiting out a build. */
+async function run(host: RunningHost): Promise<string> {
+  // biome-ignore lint/suspicious/noExplicitAny: a route’s JSON, asserted field by field
+  let ran: any;
+  await until(async () => {
+    ran = (await call(host, 'POST', '/v1/tools/run', 'owner', { tool: 'aws', argv: ['ok'], cwd: PROJECT.path })).json;
+    return !String(ran.refused ?? '').includes('still building');
+  });
+  return ran.stdout ?? ran.refused;
+}
+
+/** Every folder of the stand-in store that something under the daemon's home links to: a Nix GC root. */
+async function rooted(folder: string): Promise<readonly string[]> {
+  const found: string[] = [];
+  for (const entry of await readdir(folder, { withFileTypes: true })) {
+    const path = join(folder, entry.name);
+    if (entry.isSymbolicLink()) found.push(await readlink(path));
+    else if (entry.isDirectory()) found.push(...(await rooted(path)));
+  }
+  return found;
+}
+
+/** A garbage collection: what nothing roots goes. Answers what is left. */
+async function collect(home: string): Promise<readonly string[]> {
+  const kept = new Set(await rooted(home));
+  for (const name of await readdir(join(root, 'store'))) {
+    const path = join(root, 'store', name);
+    if (!kept.has(path)) await rm(path, { recursive: true });
+  }
+  return (await readdir(join(root, 'store'))).toSorted();
+}
+
+const calls = async () => (await readFile(join(root, 'nix.log'), 'utf8')).split('\n');
+const flag = async (name: string, on: boolean) =>
+  on ? await writeFile(join(root, name), '') : await rm(join(root, name), { force: true });
+
 describe('update and undo on a real host', () => {
-  test('a ferret asks, the owner allows, only that project moves, undo goes back and a person updates directly', async () => {
+  test('a ferret asks with both programs whole, the owner allows, only that project moves, and undo needs no build and no network', async () => {
     const store = new StubAsksV2Store();
     const { host, home } = await boot(store);
     await install(host);
+    expect(await run(host)).toBe('aws 1.0.0 ok\n');
 
-    expect(await updates(host)).toEqual({
-      rows: [
-        {
-          project: { id: PROJECT.id, name: PROJECT.name },
-          tool: 'aws',
-          version: '1.0.0',
-          next: { version: '2.0.0', rev: PIN },
-        },
-      ],
-    });
+    expect((await updates(host)).rows).toMatchObject([
+      { tool: 'aws', version: '1.0.0', next: { version: '2.0.0', rev: PIN } },
+    ]);
 
     const asked = await call(host, 'POST', '/v1/tools/need', 'ferret', { tool: 'aws', why: 'a fix', update: true });
     expect(asked.status, JSON.stringify(asked.json)).toBe(200);
     const ask = asked.json.ask as string;
     const shown = await store.view('agenda').show(ask as never);
     expect(shown?.title).toContain('f1 wants to update aws to 2.0.0 in ferretry');
-    expect(shown?.context).toContain('aws: 1.0.0 → 2.0.0');
+    // The ask's page shows `why`: both versions and both programs, whole, ahead of the ferret's own words.
+    for (const words of [
+      'aws: 1.0.0 → 2.0.0',
+      'address nixpkgs#aws',
+      `hash ${LOCK}`,
+      `revision ${PIN}`,
+      `hash ${NEW_LOCK}`,
+      'f1 says: a fix',
+    ])
+      expect(shown?.why).toContain(words);
     expect(
       (await call(host, 'POST', '/v1/tools/need', 'ferret', { tool: 'aws', why: 'again', update: true })).json,
     ).toEqual({ ask, repeat: true });
     expect((await call(host, 'GET', '/v1/tools/needs', 'owner')).json.needs).toMatchObject([
       { ask, tool: 'aws', update: true },
     ]);
-    // Asking changes nothing.
     expect(await fileOf(home, PROJECT.id)).not.toContain('pin:');
 
     await store
@@ -206,31 +274,84 @@ describe('update and undo on a real host', () => {
     expect(pinned).toContain(PIN);
     expect(pinned).toContain('2.0.0');
     expect(await fileOf(home, OTHER.id)).not.toContain('pin:');
-    expect((await updates(host)).rows[0]).toMatchObject({ version: '2.0.0', undo: { version: '1.0.0' } });
+    await until(async () => (await updates(host)).rows[0]?.build === undefined);
+    expect(await run(host)).toBe('aws 2.0.0 ok\n');
+    // Both are rooted, so a collection takes neither.
+    expect(await collect(home)).toEqual(['1.0.0-aws', '2.0.0-aws']);
 
+    await flag('offline', true);
+    const before = (await calls()).length;
     const undone = await call(host, 'POST', '/v1/tools/undo', 'owner', { tool: 'aws', project: 'ferretry' });
     expect(undone.json, JSON.stringify(undone.json)).toMatchObject({ version: '1.0.0', from: '2.0.0' });
+    expect(await run(host)).toBe('aws 1.0.0 ok\n');
+    expect((await calls()).slice(before).filter(line => line.startsWith('build'))).toEqual([]);
     expect(await fileOf(home, PROJECT.id)).not.toContain(PIN);
     expect((await call(host, 'POST', '/v1/tools/undo', 'owner', { tool: 'aws', project: 'ferretry' })).status).toBe(
       409,
     );
+    // The undo step is used up: the new program's root goes, and the next collection takes it.
+    await until(async () => (await rooted(home)).every(path => path.endsWith('1.0.0-aws')));
+    expect(await collect(home)).toEqual(['1.0.0-aws']);
+    await flag('offline', false);
 
     // A ferret asks; it does not do.
-    const body = { tool: 'aws', project: 'ferretry', to: PIN };
+    const approve = await offer(host);
+    expect(approve).toMatchObject({
+      from: { ref: 'nixpkgs#aws', lock: LOCK, version: '1.0.0' },
+      to: { ref: `github:NixOS/nixpkgs/${PIN}#aws`, lock: NEW_LOCK, version: '2.0.0' },
+    });
+    const body = { tool: 'aws', project: 'ferretry', approve };
     expect((await call(host, 'POST', '/v1/tools/update', 'ferret', body)).status).toBe(403);
     expect((await call(host, 'POST', '/v1/tools/undo', 'ferret', { tool: 'aws' })).status).toBe(403);
+    const stale = await call(host, 'POST', '/v1/tools/update', 'owner', {
+      ...body,
+      approve: { ...approve, install: 'another' },
+    });
+    expect(stale.status).toBe(409);
+    expect(JSON.stringify(stale.json)).toContain('This changed since you looked');
     const moved = await call(host, 'POST', '/v1/tools/update', 'owner', body);
     expect(moved.json, JSON.stringify(moved.json)).toMatchObject({ version: '2.0.0', from: '1.0.0' });
-    expect((await call(host, 'POST', '/v1/tools/update', 'owner', { tool: 'aws', to: 'nope' })).status).toBe(400);
+    expect((await call(host, 'POST', '/v1/tools/update', 'owner', { tool: 'aws', approve: 'x' })).status).toBe(400);
+    expect((await call(host, 'GET', '/v1/tools/update-offer', 'owner')).status).toBe(400);
+    await until(async () => (await updates(host)).rows[0]?.build === undefined);
 
-    // The tool runs throughout: the new one once it has built.
-    // biome-ignore lint/suspicious/noExplicitAny: a route’s JSON, asserted field by field
-    let ran: any;
-    for (let tries = 0; tries < 100; tries += 1) {
-      ran = await call(host, 'POST', '/v1/tools/run', 'owner', { tool: 'aws', argv: ['ok'], cwd: PROJECT.path });
-      if (!String(ran.json.refused ?? '').includes('still building')) break;
-      await new Promise(resolve => setTimeout(resolve, 50));
-    }
-    expect(ran.json, JSON.stringify(ran.json)).toMatchObject({ exitCode: 0, stdout: 'ran ok\n' });
+    // Removed from both projects, nothing is rooted any more.
+    for (const project of ['ferretry', 'liftoff'])
+      await call(host, 'DELETE', '/v1/tools/installs/aws/work', 'owner', undefined, [['project', project]]);
+    await until(async () => (await rooted(home)).length === 0);
+    expect(await collect(home)).toEqual([]);
+  }, 60_000);
+
+  test('a restart in the middle of an update, offline: the old program runs at once, and nothing claims the new one', async () => {
+    const store = new StubAsksV2Store();
+    const first = await boot(store);
+    await install(first.host);
+    expect(await run(first.host)).toBe('aws 1.0.0 ok\n');
+    await flag('slow', true);
+    const body = { tool: 'aws', project: 'ferretry', approve: await offer(first.host) };
+    expect((await call(first.host, 'POST', '/v1/tools/update', 'owner', body)).status).toBe(200);
+    // The new one is still building, and the old one is what runs.
+    expect((await updates(first.host)).rows[0]).toMatchObject({
+      version: '2.0.0',
+      build: { state: 'building' },
+      runs: { version: '1.0.0' },
+    });
+    await until(async () => (await calls()).some(line => line.startsWith('build') && line.includes(PIN)));
+    await first.host.stop();
+    hosts.splice(hosts.indexOf(first.host), 1);
+    // The interrupted build dies with the daemon: it leaves nothing.
+    await flag('crashed', true);
+    await flag('slow', false);
+    await flag('offline', true);
+    expect(await collect(first.home)).toEqual(['1.0.0-aws']);
+
+    const { host } = await boot(store, root);
+    expect(await run(host)).toBe('aws 1.0.0 ok\n');
+    await until(async () => (await updates(host)).rows[0]?.build?.state === 'failed');
+    expect((await updates(host)).rows[0]).toMatchObject({ version: '2.0.0', runs: { version: '1.0.0' } });
+    await call(host, 'POST', '/v1/tools/undo', 'owner', { tool: 'aws', project: 'ferretry' });
+    expect(await run(host)).toBe('aws 1.0.0 ok\n');
+    expect((await updates(host)).rows).toMatchObject([{ version: '1.0.0' }]);
+    expect((await updates(host)).rows[0]).not.toHaveProperty('build');
   }, 60_000);
 });

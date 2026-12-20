@@ -1,13 +1,13 @@
 /**
  * The UPDATES group of the Tools tab (TL-5): for one project, what can move to a newer version, what is building, and what can
- * be undone. A press is the person's approval: the row has already said from which version to which. The row changes at once;
- * the daemon's answer corrects it.
+ * be undone. "Update" first finds the exact new program and shows both, whole; "Approve update" is the person's yes to exactly
+ * that. Undo needs no look: it goes back to what ran before. The row changes at once; the daemon's answer corrects it.
  */
 import { SettingGroup } from '@ferretry/app';
-import { Badge, Button } from '@ferretry/app/ui';
+import { Badge, browserClipboardWriter, Button, CopyButton } from '@ferretry/app/ui';
 import { type ReactNode, useState } from 'react';
-import type { ToolUpdateRow } from '../../contract/index.ts';
-import { reasonOf, type ToolsClient, undoTool, updateTool } from '../lib/tools-api.ts';
+import { buildWords, type ToolApproval, type ToolBuild, type ToolUpdateRow } from '../../contract/index.ts';
+import { readOffer, reasonOf, type ToolsClient, undoTool, updateTool } from '../lib/tools-api.ts';
 import { type UpdateAct as Act, updateView } from '../lib/tools-model.ts';
 import { Row } from './tool-row.tsx';
 import { useUpdates } from './use-updates.ts';
@@ -28,62 +28,112 @@ export function ToolUpdates({
   );
   if (updates === undefined || (rows.length === 0 && updates.unavailable === undefined)) return null;
 
-  const run = async (row: ToolUpdateRow, kind: Act['kind'], to: string) => {
-    const key = `${project}/${row.tool}`;
-    const set = (act: Act | undefined) =>
-      setActs(known => {
-        const { [key]: _old, ...rest } = known;
-        return act === undefined ? rest : { ...rest, [key]: act };
-      });
-    set({ state: 'going', kind });
+  const setAct = (tool: string, act: Act | undefined) =>
+    setActs(known => {
+      const { [`${project}/${tool}`]: _old, ...rest } = known;
+      return act === undefined ? rest : { ...rest, [`${project}/${tool}`]: act };
+    });
+
+  const look = async (row: ToolUpdateRow) => {
+    setAct(row.tool, { state: 'looking', kind: 'update' });
+    try {
+      const offer = await readOffer(client, project, row.tool);
+      setAct(row.tool, { state: 'confirm', kind: 'update', offer });
+    } catch (reason) {
+      setAct(row.tool, { state: 'failed', kind: 'update', words: reasonOf(reason) });
+    }
+  };
+
+  const send = async (row: ToolUpdateRow, kind: Act['kind'], approve?: ToolApproval) => {
+    setAct(row.tool, { state: 'going', kind });
     let after: Act | undefined;
     try {
-      // "Try again" asks for the version already pinned, which only starts its build again.
       const held =
-        kind === 'undo'
+        approve === undefined
           ? await undoTool(client, { project, tool: row.tool })
-          : await updateTool(client, { project, tool: row.tool, to });
+          : await updateTool(client, { project, tool: row.tool, approve });
       if (held !== undefined) after = { state: 'held', kind, words: held };
     } catch (reason) {
       after = { state: 'failed', kind, words: reasonOf(reason) };
     }
     // The row keeps saying what was pressed until the new state has been read.
     await reload();
-    set(after);
+    setAct(row.tool, after);
   };
 
-  const button = (row: ToolUpdateRow, kind: Act['kind'], label: string, to = ''): ReactNode => (
-    <Button
-      type="button"
-      size="sm"
-      {...(label === 'Update' ? { variant: 'primary' as const } : {})}
-      onClick={() => void run(row, kind, to)}
-    >
+  const button = (label: string, press: () => void, primary = false): ReactNode => (
+    <Button type="button" size="sm" {...(primary ? { variant: 'primary' as const } : {})} onClick={press}>
       {label}
     </Button>
   );
+
+  /** One program, whole: its revision and hash wrap on a phone and copy with one press. */
+  const program = (which: 'Now' | 'New', tool: string, from: ToolBuild): ReactNode => (
+    <span className="flex min-w-0 flex-col gap-1" data-tool-program={which}>
+      {buildWords(from).map(words => {
+        const [kind, ...rest] = words.split(' ');
+        const value = rest.join(' ');
+        return (
+          <span key={kind} className="flex min-w-0 items-start gap-2">
+            <span className="min-w-0 flex-1 break-all">
+              <span className="text-fg">
+                {which} {kind}
+              </span>{' '}
+              <span className="select-all font-mono">{value}</span>
+            </span>
+            <CopyButton
+              touch
+              label={`Copy the ${kind} of the ${which === 'Now' ? 'current' : 'new'} ${tool}`}
+              text={value}
+              write={browserClipboardWriter()}
+            />
+          </span>
+        );
+      })}
+    </span>
+  );
+
+  const actions = (row: ToolUpdateRow, act: Act | undefined): ReactNode => {
+    if (act?.state === 'looking' || act?.state === 'going') return null;
+    const offer = act?.state === 'confirm' ? act.offer : undefined;
+    if (offer !== undefined)
+      return (
+        <div className="flex flex-wrap items-center gap-2">
+          {button('Approve update', () => void send(row, 'update', offer), true)}
+          {button('Cancel', () => setAct(row.tool, undefined))}
+        </div>
+      );
+    const view = updateView(row, act);
+    if (!view.update && !view.undo && !view.retry) return null;
+    const same = { install: row.install, from: row.current, to: row.current };
+    return (
+      <div className="flex flex-wrap items-center gap-2">
+        {view.update ? button('Update', () => void look(row), true) : null}
+        {view.retry ? button('Try again', () => void send(row, 'update', same)) : null}
+        {view.undo ? button('Undo', () => void send(row, 'undo')) : null}
+      </div>
+    );
+  };
 
   return (
     <SettingGroup label="Updates">
       {rows.map(row => {
         const act = acts[`${project}/${row.tool}`];
         const view = updateView(row, act);
+        const offer = act?.state === 'confirm' ? act.offer : undefined;
         return (
           <Row
             key={row.tool}
             mark="update"
             title={titleOf(row.tool)}
             badge={<Badge tone={view.badge.tone}>{view.badge.words}</Badge>}
-            lines={view.lines}
-            action={
-              act?.state === 'going' || (!view.update && !view.undo && !view.retry) ? null : (
-                <div className="flex flex-wrap gap-2">
-                  {view.update ? button(row, 'update', 'Update', row.next?.rev) : null}
-                  {view.retry ? button(row, 'update', 'Try again', row.pinned) : null}
-                  {view.undo ? button(row, 'undo', 'Undo') : null}
-                </div>
-              )
-            }
+            lines={[
+              ...view.lines,
+              ...(offer === undefined
+                ? []
+                : [program('Now', row.tool, offer.from), program('New', row.tool, offer.to)]),
+            ]}
+            action={actions(row, act)}
           />
         );
       })}

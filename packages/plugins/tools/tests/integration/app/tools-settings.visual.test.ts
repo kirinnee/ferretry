@@ -131,7 +131,20 @@ describe('Settings › Project tools', () => {
               ? {}
               : { path: join(shotsDir, `${variant.name}-${scheme}-updates.jpg`), type: 'jpeg', quality: 55 },
           );
+          // The press first finds the exact new program; both are shown whole, and nothing is sent yet.
           await page.click('[data-tool-update="jq"] button');
+          await page.waitForSelector('[data-tool-program="New"]');
+          await page.locator('[data-tool-update="jq"]').scrollIntoViewIfNeeded();
+          expect(await sideways(page), 'nothing scrolls sideways').toBeLessThanOrEqual(0);
+          if (variant.phone)
+            for (const copy of await page.locator('[data-tool-update="jq"] button').all())
+              expect((await copy.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(43.5);
+          await page.screenshot(
+            shotsDir === ''
+              ? {}
+              : { path: join(shotsDir, `${variant.name}-${scheme}-approve.jpg`), type: 'jpeg', quality: 55 },
+          );
+          await page.click('text=Approve update');
           await page.waitForSelector('text=Updating…');
           expect(await sideways(page), 'nothing scrolls sideways').toBeLessThanOrEqual(0);
 
@@ -165,6 +178,11 @@ describe('Settings › Project tools', () => {
           await failed.scrollIntoViewIfNeeded();
           expect(await sideways(page), 'nothing scrolls sideways').toBeLessThanOrEqual(0);
           await view('not-sent');
+
+          await page.goto(`${address}&view=ask`);
+          await page.waitForSelector('[data-tools-ask] >> text=hash sha256-TmV3');
+          expect(await sideways(page), 'the whole revision and hashes wrap').toBeLessThanOrEqual(0);
+          await view('ask');
         } finally {
           await context.close();
         }

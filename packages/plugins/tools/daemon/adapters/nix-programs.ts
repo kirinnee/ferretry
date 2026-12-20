@@ -43,7 +43,29 @@ export class NixPrograms implements ToolPrograms {
   readonly #waiting: (() => boolean)[] = [];
   #running = 0;
 
-  constructor(private readonly spawn: Pick<SpawnPort, 'run'>) {}
+  readonly #flakes = new Map<string, ToolFlake>();
+
+  constructor(
+    private readonly spawn: Pick<SpawnPort, 'run'>,
+    /** Keeps each build: a Nix GC root and a record. Without one a build is left to the next garbage collection. */
+    private readonly kept?: {
+      link(flake: ToolFlake): Promise<string>;
+      built(flake: ToolFlake, out: string): Promise<void>;
+      forgotten(flake: ToolFlake): void;
+    },
+  ) {}
+
+  restore(flake: ToolFlake, out: string): void {
+    this.#slots.set(keyOf(flake), { result: { out } });
+    this.#failed.delete(keyOf(flake));
+  }
+
+  building(): readonly ToolFlake[] {
+    return [...this.#slots].flatMap(([key, slot]) => {
+      const flake = slot.result === undefined ? this.#flakes.get(key) : undefined;
+      return flake === undefined ? [] : [flake];
+    });
+  }
 
   prepare(flake: ToolFlake): void {
     const slot = this.#slots.get(keyOf(flake));
@@ -67,6 +89,7 @@ export class NixPrograms implements ToolPrograms {
 
   forget(flake: ToolFlake): void {
     this.#slots.delete(keyOf(flake));
+    this.kept?.forgotten(flake);
   }
 
   state(flake: ToolFlake): FlakeState {
@@ -81,10 +104,11 @@ export class NixPrograms implements ToolPrograms {
     const slot: Slot = {};
     this.#slots.set(keyOf(flake), slot);
     const key = keyOf(flake);
+    this.#flakes.set(key, flake);
     this.#waiting.push(() => {
       // Forgotten or replaced while it waited: nobody holds this slot, so it is not built.
       if (this.#slots.get(key) !== slot) return false;
-      void this.#build(lockedReference(flake.ref, flake.lock)).then(built => {
+      void this.#build(flake).then(built => {
         slot.result = built;
         if ('out' in built) this.#failed.delete(key);
         else this.#failed.set(key, built.sentence);
@@ -105,12 +129,39 @@ export class NixPrograms implements ToolPrograms {
     }
   }
 
-  async #build(reference: string): Promise<Built> {
+  /** A build is ready only once it is kept, so a crash never leaves a program in use that a collection may take. */
+  async #build(flake: ToolFlake): Promise<Built> {
+    let link: string | undefined;
+    try {
+      // No tick is spent when there is nothing to keep: the build starts with the call.
+      if (this.kept !== undefined) link = await this.kept.link(flake);
+    } catch {
+      return { sentence: 'its built program could not be kept: the folder of built tools cannot be used' };
+    }
+    const done = await this.#nixBuild(lockedReference(flake.ref, flake.lock), link);
+    if ('out' in done) {
+      try {
+        await this.kept?.built(flake, done.out);
+      } catch {
+        return { sentence: 'its built program could not be recorded; it is built again on the next run' };
+      }
+    }
+    return done;
+  }
+
+  async #nixBuild(reference: string, link: string | undefined): Promise<Built> {
     let built: Awaited<ReturnType<SpawnPort['run']>>;
     try {
       built = await this.spawn.run(
         'nix',
-        ['build', '--no-link', '--print-out-paths', '--extra-experimental-features', 'nix-command flakes', reference],
+        [
+          'build',
+          ...(link === undefined ? ['--no-link'] : ['--out-link', link]),
+          '--print-out-paths',
+          '--extra-experimental-features',
+          'nix-command flakes',
+          reference,
+        ],
         { sealed: true, timeout: milliseconds(BUILD_TIMEOUT_MS) },
       );
     } catch {

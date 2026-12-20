@@ -1,6 +1,6 @@
 import type { ProjectInfo } from '@ferretry/plugin-projects/contract';
 import type { ChildEnvironment, SharedTree } from '@ferretry/kernel/contract';
-import type { ProjectToolsFile, SkillFile, ToolPackage } from '../../contract/index.ts';
+import type { KeptBuildsFile, ProjectToolsFile, SkillFile, ToolApproval, ToolPackage } from '../../contract/index.ts';
 
 /** Why the service said no: a status the route turns into the response, and a sentence a person reads (never a value). */
 export class ToolsRefused extends Error {
@@ -83,6 +83,34 @@ export interface ToolPrograms {
   state(flake: ToolFlake): FlakeState;
 }
 
+/** The two things keeping builds asks of the programs; nothing that only runs or prepares a tool needs them. */
+export interface KeptProgramSlots {
+  /** Takes a program built before this daemon started: it is ready, and nothing is built for it. */
+  restore(flake: ToolFlake, out: string): void;
+  /** The flakes being built or waiting to be. */
+  building(): readonly ToolFlake[];
+}
+
+/** Where built programs are recorded. */
+export interface KeptStore {
+  read(): Promise<KeptBuildsFile['builds']>;
+  write(builds: KeptBuildsFile['builds']): Promise<void>;
+}
+
+/** The folders that hold each build's out link (its Nix GC root), one per key. */
+export interface BuildFolders {
+  /** Makes the key's folder and answers where its out link goes. */
+  link(key: string): Promise<string>;
+  list(): Promise<readonly string[]>;
+  drop(key: string): Promise<void>;
+}
+
+/** What each request for a newer version asked to approve, by its raise key. */
+export interface ApprovalStore {
+  get(key: string): Promise<ToolApproval | undefined>;
+  put(key: string, approval: ToolApproval): Promise<void>;
+}
+
 export type FlakeState =
   | { readonly state: 'ready' | 'building' | 'unknown' }
   | { readonly state: 'failed'; readonly sentence: string };
@@ -93,6 +121,11 @@ export interface FlakeFacts {
   version(flake: ToolFlake): Promise<string | undefined>;
   /** The hash that locks this flake address, or the sentence why it could not be fetched. */
   lock(ref: string): Promise<{ readonly lock: string } | { readonly refused: string }>;
+}
+
+/** Whether a built program is still in the Nix store. Needs no network. */
+export interface StorePresence {
+  present(out: string): Promise<boolean>;
 }
 
 /** What opening an install's secret pointers for one child came to: a handle the kernel opens at exec, or the names the store does not hold. */
@@ -108,8 +141,8 @@ export interface NeedRequest {
   readonly why: string;
   /** What the owner is shown about the tool: its title, what it is for and the flake it would run. One line each. */
   readonly about: readonly string[];
-  /** Set when a newer version is asked for: the revision to move to, and the two versions. */
-  readonly update?: { readonly rev: string; readonly version: string; readonly from?: string };
+  /** Set when a newer version is asked for: the revision to move to, and exactly what an Allow would change. */
+  readonly update?: { readonly rev: string; readonly approval: ToolApproval };
 }
 
 /** The ask that came of it (`repeat`: one was open already, so none was raised), or why none could be raised. */

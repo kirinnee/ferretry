@@ -115,6 +115,7 @@ function applyWorld() {
     packages: w.packages,
     installs: w.installs,
     add: async request => await w.service.add(request),
+    asked: async () => undefined,
     update: async () => Promise.reject(new Error('no update is approved here')),
   });
   return { ...w, apply };
@@ -171,6 +172,7 @@ describe('the owner answers a tool request', () => {
       packages: w.packages,
       installs: w.installs,
       add: async () => Promise.reject(new Error('disk gone')),
+      asked: async () => undefined,
       update: async () => Promise.reject(new Error('disk gone')),
     });
     await expect(broken.apply(answerOf())).rejects.toThrow('disk gone');
@@ -201,7 +203,7 @@ describe('rounds of one tool and project', () => {
       why: 'parse',
       about: [],
     };
-    const needs = new AsksNeeds(asks);
+    const needs = new AsksNeeds(asks, { put: async () => undefined });
     expect(await needs.raise(request)).toEqual({ ask: 'new-ask', repeat: false });
     expect(raisedKeys).toEqual([needKey(ID_A, 'jq', 26)]);
     expect(await needs.raise(request)).toEqual({ ask: 'new-ask', repeat: true });

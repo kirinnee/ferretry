@@ -6,6 +6,7 @@ import {
   type ToolInstallRow,
   type ToolListAnswer,
   ToolNameSchema,
+  type ToolApproval,
   type ToolNeedRow,
   type ToolPackageSummary,
   type ToolUpdateRow,
@@ -105,10 +106,13 @@ export function toolFacts(tool: ToolPackageSummary): readonly string[] {
 
 /** What the person just pressed on an update row, and where it got to. */
 export interface UpdateAct {
-  readonly state: 'going' | 'held' | 'failed';
+  /** `looking`: the exact new program is being found. `confirm`: it is shown, and waits for the person's yes. */
+  readonly state: 'looking' | 'confirm' | 'going' | 'held' | 'failed';
   readonly kind: 'update' | 'undo';
   /** The daemon's sentence, when it held the change or refused it. */
   readonly words?: string;
+  /** What `confirm` shows, and an approval sends. */
+  readonly offer?: ToolApproval;
 }
 
 export interface UpdateView {
@@ -124,6 +128,21 @@ export function updateView(row: ToolUpdateRow, act?: UpdateAct): UpdateView {
   const now = row.version ?? 'the current version';
   const was = row.undo?.version ?? 'the version before';
   const none = { update: false, retry: false, undo: false };
+  if (act?.state === 'looking')
+    return {
+      ...none,
+      badge: { tone: 'pend', words: 'Looking up…' },
+      lines: ['Finding the exact new program. The first time this can take a minute.'],
+    };
+  if (act?.state === 'confirm' && act.offer !== undefined)
+    return {
+      ...none,
+      badge: { tone: 'warn', words: 'Check and approve' },
+      lines: [
+        `${act.offer.from.version ?? now} → ${act.offer.to.version ?? 'a newer version'}`,
+        'Only the program changes. Secrets and sign-in stay.',
+      ],
+    };
   if (act?.state === 'going')
     return {
       ...none,
@@ -141,6 +160,8 @@ export function updateView(row: ToolUpdateRow, act?: UpdateAct): UpdateView {
 }
 
 function standing(row: ToolUpdateRow, now: string, was: string): UpdateView {
+  // What runs while the wanted program is not built: only what the daemon says can run.
+  const meanwhile = row.runs === undefined ? undefined : (row.runs.version ?? was);
   const update = row.next !== undefined;
   const undo = row.undo !== undefined;
   const newer = row.next === undefined ? [] : [`${row.next.version} is in the Nix list.`];
@@ -148,18 +169,25 @@ function standing(row: ToolUpdateRow, now: string, was: string): UpdateView {
     return {
       badge: { tone: 'err', words: 'Did not build' },
       lines: [
-        undo ? `${now} did not build. ${was} still runs.` : `${now} did not build.`,
+        meanwhile === undefined
+          ? `${now} did not build. Nothing built before can run.`
+          : `${now} did not build. ${meanwhile} still runs.`,
         `${row.build.sentence.charAt(0).toUpperCase()}${row.build.sentence.slice(1)}`,
         ...newer,
       ],
       update,
-      retry: row.pinned !== undefined,
+      retry: true,
       undo,
     };
   if (row.build?.state === 'building')
     return {
       badge: { tone: 'pend', words: 'Building' },
-      lines: [undo ? `${now} is building. ${was} runs until it is ready.` : `${now} is building.`, ...newer],
+      lines: [
+        meanwhile === undefined
+          ? `${now} is building. Nothing runs until it is ready.`
+          : `${now} is building. ${meanwhile} runs until it is ready.`,
+        ...newer,
+      ],
       update,
       retry: false,
       undo,

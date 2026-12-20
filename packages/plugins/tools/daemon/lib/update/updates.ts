@@ -1,7 +1,12 @@
 import {
+  CHANGED_SINCE,
   nixpkgsAttribute,
   nixpkgsRef,
   type PackageEntry,
+  revisionOf,
+  sameBuild,
+  type ToolApproval,
+  type ToolBuild,
   pinnedFlake,
   projectFlakes,
   type ToolHeldAnswer,
@@ -21,6 +26,7 @@ import {
   type KnownProject,
   type PackageFiles,
   type ProjectDirectory,
+  type ToolFlake,
   type ToolPrograms,
   ToolsRefused,
 } from '../ports.ts';
@@ -36,16 +42,25 @@ export interface ToolUpdatesDeps {
   readonly list: (attribute: string) => Promise<ListedEntry>;
   readonly facts: FlakeFacts;
   readonly programs: Pick<ToolPrograms, 'prepare' | 'state'>;
+  /** The kept programs, read back before anything here answers. */
+  readonly kept: { readonly ready: Promise<unknown>; version(flake: ToolFlake): string | undefined };
   /** The one way a project's tools are written (`ToolsService.change`). */
   readonly change: ChangeProject;
 }
 
-/** What an update would do, for a person or an ask: from the version run now to the one at a revision of the pinned list. */
-export interface UpdateOffer {
-  readonly rev: string;
-  readonly version: string;
-  readonly from?: string;
-}
+/** An install of a tool is told apart by when it was added: removed and added again, it is another. */
+const installId = (project: string, tool: string, entry: ToolInstalls): string =>
+  `${project}/${tool}/${
+    Object.values(entry.installs)
+      .map(install => install.addedAt)
+      .toSorted()[0] ?? ''
+  }`;
+
+const build = (flake: ToolFlake, version: string | undefined): ToolBuild => ({
+  ref: flake.ref,
+  lock: flake.lock,
+  ...(version === undefined ? {} : { version }),
+});
 
 interface Installed {
   readonly pkg: ToolPackage;
@@ -65,6 +80,7 @@ export class ToolUpdates {
 
   /** The tools of a project (or of every project) that can be updated or have been. */
   async rows(projectRef?: string, only?: string): Promise<ToolUpdatesAnswer> {
+    await this.deps.kept.ready;
     const projects =
       projectRef === undefined
         ? await knownProjects(this.deps.projects)
@@ -83,19 +99,26 @@ export class ToolUpdates {
         const listed = await this.deps.list(installed.attribute);
         if ('unavailable' in listed) unavailable = listed.unavailable;
         const newer = 'unavailable' in listed ? undefined : listed.entry?.version;
-        const build = this.#build(installed.pkg, entry);
+        const pending = this.#build(installed.pkg, entry);
         const before = entry.previous;
         const beforeVersion = before?.pin?.version ?? before?.version;
+        const fallback = projectFlakes(installed.pkg, entry).before;
+        const runs =
+          pending !== undefined && fallback !== undefined && this.deps.programs.state(fallback).state === 'ready'
+            ? { ...(beforeVersion === undefined ? {} : { version: beforeVersion }) }
+            : undefined;
         return {
           project: named(project),
           tool,
+          install: installId(project.id, tool, entry),
+          current: build(pinnedFlake(installed.pkg, entry.pin), version),
           ...(version === undefined ? {} : { version }),
           ...('unavailable' in listed || newer === undefined || newer === version || listed.pin === entry.pin?.rev
             ? {}
             : { next: { version: newer, rev: listed.pin } }),
-          ...(entry.pin === undefined ? {} : { pinned: entry.pin.rev }),
           ...(before === undefined ? {} : { undo: beforeVersion === undefined ? {} : { version: beforeVersion } }),
-          ...(build === undefined ? {} : { build }),
+          ...(pending === undefined ? {} : { build: pending }),
+          ...(runs === undefined ? {} : { runs }),
         };
       }),
     );
@@ -107,8 +130,12 @@ export class ToolUpdates {
     };
   }
 
-  /** What an update of this project's tool would be now, or why there is none. Fetches the revision, so applying it is quick. */
-  async offer(projectId: string, tool: string): Promise<UpdateOffer | { readonly refused: string }> {
+  /**
+   * What an update of this project's tool would be now, resolved to the exact program BEFORE anyone is asked, or why there is
+   * none. Fetches the revision, so applying it is quick.
+   */
+  async offer(projectId: string, tool: string): Promise<ToolApproval | { readonly refused: string }> {
+    await this.deps.kept.ready;
     const installed = await this.#installed(tool);
     const entry = this.deps.installs.all().get(projectId)?.tools[tool];
     if (installed === undefined || entry === undefined) return { refused: this.#notUpdatable(tool) };
@@ -121,28 +148,55 @@ export class ToolUpdates {
       return { refused: `${tool} is already at ${from}, the newest the Nix list holds` };
     const target = await this.#target(installed.attribute, listed.pin);
     if ('refused' in target) return target;
-    return { rev: listed.pin, version: target.version, ...(from === undefined ? {} : { from }) };
+    return {
+      install: installId(projectId, tool, entry),
+      from: build(pinnedFlake(installed.pkg, entry.pin), from),
+      to: build({ ref: nixpkgsRef(listed.pin, installed.attribute), lock: target.lock }, target.version),
+    };
   }
 
-  /** A person's update: the revision they were shown, which must still be the list's. */
+  /** The same offer for a person, who names the project or has the tool in one. */
+  async offered(tool: string, projectRef?: string): Promise<ToolApproval> {
+    const project = await this.#holder(tool, projectRef);
+    const offer = await this.offer(project.id, tool);
+    if ('refused' in offer) throw new ToolsRefused(409, offer.refused);
+    return offer;
+  }
+
+  /** A person's update: exactly what they were shown, whose revision must still be the list's. */
   async update(request: ToolUpdateRequest): Promise<ToolMovedAnswer | ToolHeldAnswer> {
+    await this.deps.kept.ready;
     const project = await this.#holder(request.tool, request.project);
     const installed = await this.#installed(request.tool);
     if (installed === undefined) throw new ToolsRefused(409, this.#notUpdatable(request.tool));
-    // Asking again for the revision already pinned starts its build again, even once the list has moved on.
-    if (this.deps.installs.all().get(project.id)?.tools[request.tool]?.pin?.rev !== request.to) {
+    const { from, to } = request.approve;
+    const entry = this.deps.installs.all().get(project.id)?.tools[request.tool];
+    // "Try again": what is asked for is what the project already asks for, so only its build starts again.
+    if (entry !== undefined && sameBuild(from, to) && sameBuild(to, pinnedFlake(installed.pkg, entry.pin))) {
+      this.deps.programs.prepare(pinnedFlake(installed.pkg, entry.pin));
+      return this.#moved(project, request.tool, await this.#version(installed.pkg, entry));
+    }
+    const rev = revisionOf(to.ref);
+    // A repeat of an update already made goes on even once the list has moved.
+    if (rev !== undefined && entry?.pin?.rev !== rev) {
       const listed = await this.deps.list(installed.attribute);
       if ('unavailable' in listed) throw new ToolsRefused(503, listed.unavailable);
-      if (listed.pin !== request.to)
-        throw new ToolsRefused(409, 'the Nix list has moved since you looked: look at the update again');
+      if (listed.pin !== rev) throw new ToolsRefused(409, `${CHANGED_SINCE}: the Nix list has moved`);
     }
-    return await this.move(project, request.tool, request.to);
+    return await this.move(project, request.tool, request.approve);
   }
 
-  /** Pins the project's tool to a revision of nixpkgs. The caller has decided that this revision was approved. */
-  async move(project: KnownProject, tool: string, rev: string): Promise<ToolMovedAnswer | ToolHeldAnswer> {
+  /** Applies an approval to the project's tool. The caller has decided that it was approved; this checks it still holds. */
+  async move(project: KnownProject, tool: string, approval: ToolApproval): Promise<ToolMovedAnswer | ToolHeldAnswer> {
+    await this.deps.kept.ready;
+    const installed = await this.#installed(tool);
+    if (installed === undefined) throw new ToolsRefused(409, this.#notUpdatable(tool));
+    const rev = revisionOf(approval.to.ref);
+    if (rev === undefined || nixpkgsRef(rev, installed.attribute) !== approval.to.ref)
+      throw new ToolsRefused(409, `${CHANGED_SINCE}: that is not a newer version of this tool`);
     const step = await this.prepare(tool, rev);
-    return await this.deps.change(project.id, async tx => await tx.update(step));
+    if (step.pin.lock !== approval.to.lock) throw new ToolsRefused(409, `${CHANGED_SINCE}: the new program is another`);
+    return await this.deps.change(project.id, async tx => await tx.update({ ...step, approval }));
   }
 
   /** The slow half of an update, done BEFORE the project's lock: fetches the revision and reads the version there. */
@@ -157,7 +211,7 @@ export class ToolUpdates {
   }
 
   /** An update's move of a tool's entry, inside a change (`ToolsService.change`). Writes nothing. */
-  async apply(project: KnownProject, entry: ToolInstalls, { tool, pin }: PreparedUpdate): Promise<Moved> {
+  async apply(project: KnownProject, entry: ToolInstalls, { tool, pin, approval }: PreparedUpdate): Promise<Moved> {
     const installed = await this.#installed(tool);
     if (installed === undefined) throw new ToolsRefused(409, this.#notUpdatable(tool));
     const current = pinnedFlake(installed.pkg, entry.pin);
@@ -168,6 +222,12 @@ export class ToolUpdates {
         answer: this.#moved(project, tool, pin.version, entry.previous?.pin?.version ?? entry.previous?.version),
         written: () => this.deps.programs.prepare(current),
       };
+    // Compared here, inside the change and right before its write: what was approved is what is being changed.
+    if (
+      approval !== undefined &&
+      (approval.install !== installId(project.id, tool, entry) || !sameBuild(approval.from, current))
+    )
+      throw new ToolsRefused(409, CHANGED_SINCE);
     if (version === pin.version) throw new ToolsRefused(409, `${tool} is already at ${version}`);
     // An update on top of one that never built keeps the last version that did run as the one to fall back to.
     const before: ToolPrevious =
@@ -230,7 +290,7 @@ export class ToolUpdates {
   }
 
   async #version(pkg: ToolPackage, entry: ToolInstalls): Promise<string | undefined> {
-    return entry.pin?.version ?? (await this.deps.facts.version(pkg.flake));
+    return entry.pin?.version ?? this.deps.kept.version(pkg.flake) ?? (await this.deps.facts.version(pkg.flake));
   }
 
   /** The lock and version of one attribute at a revision. */

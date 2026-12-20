@@ -422,12 +422,14 @@ describe('the wrapper folder: a refused place is a thrown sentence, never a writ
 });
 
 describe('the agenda half of a tool request', () => {
+  const approvals = { put: async () => undefined };
+
   const project = { id: '11111111-1111-4111-8111-111111111111', name: 'ferretry', path: '/work/ferretry' };
   const request = { project, tool: 'jq', ferret: 'f1', why: 'parse JSON', about: ['jq (jq)', 'flake github:x/jq'] };
 
   test('raises ONE permission ask about the ferret, keyed by project and tool; a repeat while it is open is that ask', async () => {
     const store = new StubAsksV2Store();
-    const needs = new AsksNeeds(store.view('tools'));
+    const needs = new AsksNeeds(store.view('tools'), approvals);
     const first = await needs.raise(request);
     expect(first).toMatchObject({ repeat: false });
     const ask = (first as { ask: string }).ask;
@@ -447,7 +449,7 @@ describe('the agenda half of a tool request', () => {
 
   test('once an ask is closed the next need is a new ask in the next round; another tool or project is its own ask', async () => {
     const store = new StubAsksV2Store();
-    const needs = new AsksNeeds(store.view('tools'));
+    const needs = new AsksNeeds(store.view('tools'), approvals);
     const first = (await needs.raise(request)) as { ask: string };
     await store.view('tools').close(first.ask as never, { reason: 'withdrawn' }, { requestId: 'close-1' });
     const second = (await needs.raise(request)) as { ask: string; repeat: boolean };
@@ -460,7 +462,7 @@ describe('the agenda half of a tool request', () => {
 
   test('a pair that has had 25 closed asks can still raise a new one: only OPEN asks are limited', async () => {
     const store = new StubAsksV2Store();
-    const needs = new AsksNeeds(store.view('tools'));
+    const needs = new AsksNeeds(store.view('tools'), approvals);
     let last = '';
     for (let n = 1; n <= 25; n += 1) {
       const raised = (await needs.raise(request)) as { ask: string; repeat: boolean };
@@ -480,7 +482,7 @@ describe('the agenda half of a tool request', () => {
   test('the open requests are read back from the agenda, a page at a time', async () => {
     const store = new StubAsksV2Store();
     const view = store.view('tools');
-    const raised = await new AsksNeeds(view).raise(request);
+    const raised = await new AsksNeeds(view, approvals).raise(request);
     // An empty first page that says there is more: the walk carries its cursor on.
     const cursors: (string | undefined)[] = [];
     const paged = {
@@ -499,7 +501,7 @@ describe('the agenda half of a tool request', () => {
 
   test('a ferret with too many open asks is told in the agenda’s own sentence; a failure that is not a refusal is thrown', async () => {
     const store = new StubAsksV2Store();
-    const needs = new AsksNeeds(store.view('tools'));
+    const needs = new AsksNeeds(store.view('tools'), approvals);
     for (let n = 0; n < 20; n += 1)
       await store
         .view('tools')
@@ -509,7 +511,7 @@ describe('the agenda half of a tool request', () => {
       find: async () => ({ rows: [] }),
       raise: async () => Promise.reject(new Error('down')),
     } as unknown as ConstructorParameters<typeof AsksNeeds>[0];
-    await expect(new AsksNeeds(broken).raise(request)).rejects.toThrow('down');
+    await expect(new AsksNeeds(broken, approvals).raise(request)).rejects.toThrow('down');
   });
 });
 
@@ -585,5 +587,92 @@ describe('what nix says about a flake, for an update', () => {
     expect(programs.state(FLAKE).state).toBe('failed');
     await settle();
     expect(programs.state(FLAKE)).toEqual({ state: 'ready' });
+  });
+});
+
+describe('a built program is kept before it counts as ready', () => {
+  const flake = { ref: 'nixpkgs#jq', lock: `sha256-${'A'.repeat(43)}=` };
+  const built = { exitCode: 0, signal: null, stdout: '/nix/store/x-jq\n', stderr: '' };
+  const settle = () => Bun.sleep(5);
+  const keeper = (over: Record<string, unknown> = {}) => {
+    const seen: string[] = [];
+    return {
+      seen,
+      hooks: {
+        link: async () => '/state/builds/k/out',
+        built: async (_flake: unknown, out: string) => void seen.push(`built ${out}`),
+        forgotten: () => void seen.push('forgotten'),
+        ...over,
+      },
+    };
+  };
+
+  test('the build roots its program where it is told, and a forgotten one is told', async () => {
+    const args: string[][] = [];
+    const gate = Promise.withResolvers<void>();
+    const spawn = {
+      run: async (_program: string, given: string[]) => {
+        args.push(given);
+        await gate.promise;
+        return built;
+      },
+    };
+    const kept = keeper();
+    const programs = new NixPrograms(spawn as never, kept.hooks);
+    programs.prepare(flake);
+    expect(programs.building()).toEqual([flake]);
+    gate.resolve();
+    await settle();
+    expect(args[0]?.slice(0, 4)).toEqual(['build', '--out-link', '/state/builds/k/out', '--print-out-paths']);
+    expect(programs.building()).toEqual([]);
+    expect(kept.seen).toEqual(['built /nix/store/x-jq']);
+    programs.forget(flake);
+    expect(kept.seen.at(-1)).toBe('forgotten');
+  });
+
+  test('a program kept from before is ready with nothing built', () => {
+    const programs = new NixPrograms({ run: async () => built } as never);
+    programs.restore(flake, '/nix/store/old-jq');
+    expect(programs.locate(flake, 'jq')).toEqual({ ok: true, path: '/nix/store/old-jq/bin/jq' });
+    expect(programs.state(flake)).toEqual({ state: 'ready' });
+  });
+
+  test('one that cannot be rooted or recorded is a failed build, never a ready one', async () => {
+    for (const over of [
+      {
+        link: async () => {
+          throw new Error('no folder');
+        },
+      },
+      {
+        built: async () => {
+          throw new Error('disk full');
+        },
+      },
+    ]) {
+      const programs = new NixPrograms({ run: async () => built } as never, keeper(over).hooks);
+      programs.prepare(flake);
+      await settle();
+      expect(programs.state(flake)).toMatchObject({ state: 'failed' });
+    }
+  });
+
+  test('whether a program is still in the store is asked of nix; with no nix nothing is let go', async () => {
+    const asked: string[][] = [];
+    let answer = 0;
+    const facts = new NixFacts({
+      run: async (_program: string, args: string[]) => {
+        asked.push(args);
+        if (answer < 0) throw new Error('no nix');
+        return { ...built, exitCode: answer };
+      },
+    } as never);
+    expect(await facts.present('/nix/store/x-jq')).toBeTrue();
+    answer = 1;
+    expect(await facts.present('/nix/store/x-jq')).toBeFalse();
+    answer = -1;
+    expect(await facts.present('/nix/store/x-jq')).toBeTrue();
+    expect(asked[0]?.[0]).toBe('path-info');
+    expect(asked[0]?.at(-1)).toBe('/nix/store/x-jq');
   });
 });

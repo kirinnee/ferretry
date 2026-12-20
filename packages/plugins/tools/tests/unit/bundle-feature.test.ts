@@ -1,0 +1,87 @@
+import { describe, expect, test } from 'bun:test';
+import { toolAuthoringSource } from '../../daemon/features/bundle/authoring.ts';
+import { createToolBundleProvider } from '../../daemon/features/bundle/index.ts';
+import { approval, part, target } from './bundle-support.ts';
+import { PROJECTS, world } from './support.ts';
+
+describe('tool bundle wiring', () => {
+  test('starts all builds first and refuses the entire install until all pins are ready', async () => {
+    // Arrange
+    const base = world();
+    const preparedNames: string[] = [];
+    let status: 'building' | 'failed' | 'ready' = 'building';
+    const subject = createToolBundleProvider({
+      packages: base.packages,
+      installs: base.installs,
+      projects: async () => PROJECTS,
+      change: async (project, work) => await base.service.change(project, work),
+      programs: {
+        prepare: flake => {
+          preparedNames.push(flake.ref);
+        },
+        locate: () =>
+          status === 'ready'
+            ? { ok: true, path: '/a/program' }
+            : status === 'building'
+              ? { ok: false, state: 'building' }
+              : { ok: false, state: 'failed', sentence: 'failed' },
+        forget: () => {},
+        state: () => ({ state: 'ready' }),
+      },
+    });
+    const prepared = await subject.prepare({ part: part(), target, previous: undefined });
+    // Act / Assert
+    await expect(prepared.apply(approval)).rejects.toThrow('building');
+    expect(preparedNames).toHaveLength(2);
+    expect(base.installs.writes).toBe(0);
+    status = 'failed';
+    await expect(prepared.apply(approval)).rejects.toThrow('failed to build');
+    status = 'ready';
+    await prepared.apply(approval);
+    expect(base.installs.writes).toBe(1);
+  });
+
+  test('the two portable plain skills use the regular skill launch seam, once per source', async () => {
+    // Arrange
+    const written: { name: string; text: string }[] = [];
+    const subject = toolAuthoringSource({
+      state: {
+        write: async (_def: unknown, text: unknown, name?: string) => {
+          written.push({ name: name!, text: String(text) });
+        },
+      } as never,
+      roots: { share: async ({ name }: { name: string }) => ({ shared: name }) } as never,
+    });
+    const spec = { harness: 'codex', folder: '/work', ferret: 'f1' } as never;
+    // Act
+    expect(await subject.parts({ harness: 'not-a-recorded-harness' } as never)).toEqual([]);
+    const actual = await subject.parts(spec);
+    await subject.parts(spec);
+    // Assert
+    expect(written).toHaveLength(2);
+    expect(written.map(file => file.name)).toEqual(['make-a-tool/SKILL.md', 'pack-my-tools/SKILL.md']);
+    expect(written.every(file => file.text.startsWith('---\nname:'))).toBe(true);
+    expect(actual).toMatchObject([
+      { kind: 'skill', name: 'make-a-tool' },
+      { kind: 'skill', name: 'pack-my-tools' },
+    ]);
+  });
+
+  test('a failed authoring-skill publication can be retried on the next launch', async () => {
+    // Arrange
+    let fail = true;
+    const subject = toolAuthoringSource({
+      state: {
+        write: async () => {
+          if (fail) throw new Error('write failed');
+        },
+      } as never,
+      roots: { share: async () => ({ shared: true }) } as never,
+    });
+    const spec = { harness: 'codex' } as never;
+    // Act / Assert
+    await expect(subject.parts(spec)).rejects.toThrow('write failed');
+    fail = false;
+    expect(await subject.parts(spec)).toHaveLength(2);
+  });
+});

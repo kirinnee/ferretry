@@ -1,0 +1,24 @@
+import { toolBundleProvider, type ToolBundleProviderDeps } from '../../lib/bundle/provider.ts';
+import type { ToolPrograms } from '../../lib/ports.ts';
+
+/** Wires the registry part to the SAME installer and pinned builds as individual project tools. */
+export function createToolBundleProvider(
+  input: Omit<ToolBundleProviderDeps, 'build'> & { readonly programs: ToolPrograms },
+) {
+  return toolBundleProvider({
+    ...input,
+    async build(bundle) {
+      // Start every build first. A request never waits minutes: while any is building the entire install is refused.
+      for (const member of bundle.tools) input.programs.prepare(member.manifest.flake);
+      for (const member of bundle.tools) {
+        const found = input.programs.locate(member.manifest.flake, member.manifest.bin ?? member.manifest.name);
+        if (!found.ok)
+          throw new Error(
+            found.state === 'building'
+              ? 'The bundle tools are building. No tools were installed; apply the reviewed bundle again when all builds finish'
+              : 'A pinned bundle tool failed to build. No tools were installed',
+          );
+      }
+    },
+  });
+}

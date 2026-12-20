@@ -12,6 +12,10 @@ import {
   type ToolUseAnswer,
   type ToolMovedAnswer,
   type ToolUpdatesAnswer,
+  approvalMark,
+  buildWords,
+  revisionOf,
+  type ToolApproval,
 } from '../../contract/index.ts';
 
 const SIGN_IN_WORDS = { needed: 'sign-in needed', ok: 'signed in', skipped: 'sign-in skipped' } as const;
@@ -109,19 +113,38 @@ export function renderSearch(answer: Extract<ToolSearchAnswer, { readonly pin: s
 }
 
 /** What an update would change, per project, and the exact command that makes it. */
-export function renderUpdates(tool: string, answer: ToolUpdatesAnswer): string {
+/** Both programs of one update, whole, and the command that approves exactly them. */
+const offerLines = (tool: string, project: string, approval: ToolApproval): readonly string[] => {
+  const [oldAt, oldHash] = buildWords(approval.from);
+  const [newAt, newHash] = buildWords(approval.to);
+  return [
+    `  now: ${oldAt}`,
+    `       ${oldHash}`,
+    `  new: ${newAt}`,
+    `       ${newHash}`,
+    `  update: fy tool update ${tool} --project '${project}' --to ${revisionOf(approval.to.ref) ?? ''} --seen ${approvalMark(approval)}`,
+    `  a ferret asks instead: fy tool need ${tool} --update --why "<reason>"`,
+  ];
+};
+
+export function renderUpdates(
+  tool: string,
+  answer: ToolUpdatesAnswer,
+  offers: ReadonlyMap<string, ToolApproval | string>,
+): string {
   const lines: string[] = [];
   for (const row of answer.rows) {
     const now = row.version ?? 'version unknown';
     lines.push(`${tool} in ${row.project.name}: ${row.next === undefined ? now : `${now} → ${row.next.version}`}`);
-    if (row.build?.state === 'building') lines.push('  still building; the version before runs until it has');
-    if (row.build?.state === 'failed')
-      lines.push(`  did not build, so the version before still runs: ${row.build.sentence}`);
-    if (row.next !== undefined)
-      lines.push(
-        `  update: fy tool update ${tool} --project '${row.project.name}' --to ${row.next.rev}`,
-        `  a ferret asks instead: fy tool need ${tool} --update --why "<reason>"`,
-      );
+    const meanwhile =
+      row.runs === undefined
+        ? 'nothing built before can run'
+        : `${row.runs.version ?? 'the version before'} runs meanwhile`;
+    if (row.build?.state === 'building') lines.push(`  still building; ${meanwhile}`);
+    if (row.build?.state === 'failed') lines.push(`  did not build (${meanwhile}): ${row.build.sentence}`);
+    const offer = row.next === undefined ? undefined : offers.get(row.project.id);
+    if (typeof offer === 'string') lines.push(`  cannot be updated now: ${offer}`);
+    else if (offer !== undefined) lines.push(...offerLines(tool, row.project.name, offer));
     else if (answer.unavailable === undefined) lines.push('  nothing newer in the Nix list');
     if (row.undo !== undefined)
       lines.push(
@@ -137,7 +160,7 @@ export function renderUpdates(tool: string, answer: ToolUpdatesAnswer): string {
 }
 
 export const renderUpdated = (answer: ToolMovedAnswer): string =>
-  `${answer.tool} in ${answer.project.name} is set to ${answer.version ?? 'the new version'}${answer.from === undefined ? '' : ` (was ${answer.from})`}. It builds in the background; until then the version before runs. Go back with \`fy tool undo ${answer.tool}\`.\n`;
+  `${answer.tool} in ${answer.project.name} is set to ${answer.version ?? 'the new version'}${answer.from === undefined ? '' : ` (was ${answer.from})`}. It builds in the background; until then the version built before runs. Go back with \`fy tool undo ${answer.tool}\`.\n`;
 
 export const renderUndo = (answer: ToolMovedAnswer): string =>
   `${answer.tool} in ${answer.project.name} is back to ${answer.version ?? 'the version before'}.\n`;

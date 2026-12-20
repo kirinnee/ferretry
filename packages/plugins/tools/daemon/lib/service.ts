@@ -471,6 +471,11 @@ export class ToolsService {
         );
       secrets[secret.name] = secretReferenceTo(name);
     }
+    const { keep } = options;
+    if (keep !== undefined) {
+      const { signIn, addedAt, signedInAt } = keep;
+      return { secrets, signIn, addedAt, ...(signedInAt === undefined ? {} : { signedInAt }) };
+    }
     const signIn = pkg.setup.kind === 'none' ? 'ok' : request.skipSignIn === true ? 'skipped' : 'needed';
     return { secrets, signIn, addedAt: this.deps.now(), ...(signIn === 'ok' ? { signedInAt: this.deps.now() } : {}) };
   }

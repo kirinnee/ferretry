@@ -1,6 +1,11 @@
 import { z } from 'zod';
 import type { PluginClient, TerminalIo, VerbHandler, VerbInvocation } from '@ferretry/kernel/manifest';
 import {
+  approvalMark,
+  CHANGED_SINCE,
+  revisionOf,
+  type ToolApproval,
+  ToolApprovalSchema,
   SECRET_NAME,
   SecretNameSchema,
   isToolHeld,
@@ -263,19 +268,52 @@ export function buildToolVerbs(
       const tool = invocation.args[0];
       if (tool === undefined || tool === '') return usage('name the tool: fy tool update <tool>');
       const to = textOf(invocation, 'to');
-      if (to === undefined) {
-        const named = textOf(invocation, 'project');
-        const answer = ToolUpdatesAnswerSchema.parse(
+      const named = textOf(invocation, 'project');
+      const offer = async (project: string) =>
+        ToolApprovalSchema.parse(
+          await client.call('GET /v1/tools/update-offer', {
+            query: { tool, project },
+            timeoutMs: FETCH_REQUEST_MS,
+          }),
+        );
+      const rows = async () =>
+        ToolUpdatesAnswerSchema.parse(
           await client.call('GET /v1/tools/updates', {
             query: { tool, ...(named === undefined ? {} : { project: named }) },
             timeoutMs: FETCH_REQUEST_MS,
           }),
         );
-        return print(invocation, answer, renderUpdates(tool, answer));
+      if (to === undefined) {
+        const answer = await rows();
+        // Each update is resolved to its exact program before it is shown; one that cannot be says why.
+        const offers = new Map<string, ToolApproval | string>();
+        for (const row of answer.rows)
+          if (row.next !== undefined)
+            offers.set(
+              row.project.id,
+              await offer(row.project.id).catch((error: unknown) =>
+                error instanceof Error ? error.message : String(error),
+              ),
+            );
+        return print(invocation, answer, renderUpdates(tool, answer, offers));
+      }
+      const seen = textOf(invocation, 'seen');
+      const found = (await rows()).rows;
+      const only = found.length === 1 ? found[0] : undefined;
+      let approve: ToolApproval;
+      // The revision it already asks for: only its build is started again, and nothing needs to be seen.
+      if (only !== undefined && seen === undefined && revisionOf(only.current.ref) === to)
+        approve = { install: only.install, from: only.current, to: only.current };
+      else {
+        if (seen === undefined)
+          return usage(`copy the whole command \`fy tool update ${tool}\` prints: it ends with --seen <mark>`);
+        approve = await offer(named ?? only?.project.id ?? '');
+        if (revisionOf(approve.to.ref) !== to || approvalMark(approve) !== seen)
+          return usage(`${CHANGED_SINCE}: run \`fy tool update ${tool}\` again`);
       }
       const answer = orHeld(ToolMovedAnswerSchema).parse(
         await client.call('POST /v1/tools/update', {
-          body: { tool, to, ...project(invocation) },
+          body: { tool, approve, ...(named === undefined ? {} : { project: named }) },
           timeoutMs: FETCH_REQUEST_MS,
         }),
       );

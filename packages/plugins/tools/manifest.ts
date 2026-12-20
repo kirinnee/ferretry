@@ -5,8 +5,12 @@ import { MailboxPort } from '@ferretry/core-mailbox/contract';
 import { VaultPort } from '@ferretry/core-vault/contract';
 import { definePlugin, route, settingsTab, verb } from '@ferretry/kernel/manifest';
 import { ProjectsPort } from '@ferretry/plugin-projects/contract';
+import { RegistryParts } from '@ferretry/plugin-registry/contract';
+import { defineState } from '@ferretry/kernel/contract';
 import {
   TOOL_INSTALLS_CONFIG,
+  TOOLS_APPROVALS_STATE,
+  TOOLS_BUILDS_STATE,
   TOOLS_PACKAGES_STATE,
   CHANNEL_HOST,
   CHANNEL_RELEASE_HOST,
@@ -24,6 +28,14 @@ const TEXT = {
   none: 'tool names, project names and secret pointers; never a secret value, pane text or page text',
 } as const;
 const STORED = 'the same install named twice is refused (409) and a repeat of a use or a removal leaves the same file';
+
+/** The two compiled plain tool-making skills, kept separate from installed tool packages. */
+export const TOOL_AUTHORING_SKILLS = defineState({
+  name: 'tool-guides',
+  path: 'tool-guides/*',
+  store: 'opaque',
+  format: 1,
+});
 
 /**
  * Tools (Registry wave 4a): a tool is a package — a locked Nix flake, a skill, its sign-in, its secrets and an expiry rule —
@@ -78,6 +90,15 @@ export default definePlugin({
         noStore: true,
         audit: READ,
         guard: { none: 'tool names, project names and versions; never a secret value' },
+      }),
+      // The exact program an update would move to, resolved before anyone approves it (Nix fetches the revision).
+      route('GET /v1/tools/update-offer', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: use,
+        noStore: true,
+        audit: READ,
+        guard: { none: 'a tool name, versions, flake addresses and their hashes; never a secret value' },
       }),
       // A person's acts, per project: which program that project runs. A ferret asks instead (`fy tool need --update`).
       route('POST /v1/tools/update', {
@@ -231,6 +252,7 @@ export default definePlugin({
         options: [
           { flag: '--project <project>', help: 'the project, when more than one has this tool' },
           { flag: '--to <revision>', help: 'update to the revision shown; without it, nothing changes' },
+          { flag: '--seen <mark>', help: 'the mark printed beside that revision: what you read is what you approve' },
           { flag: '--json', help: 'print the answer as JSON' },
         ],
       }),
@@ -297,13 +319,20 @@ export default definePlugin({
   },
 
   data: {
-    state: [TOOLS_PACKAGES_STATE, TOOLS_SKILLS_STATE, TOOLS_SEARCH_STATE],
+    state: [
+      TOOLS_PACKAGES_STATE,
+      TOOLS_SKILLS_STATE,
+      TOOLS_SEARCH_STATE,
+      TOOLS_BUILDS_STATE,
+      TOOLS_APPROVALS_STATE,
+      TOOL_AUTHORING_SKILLS,
+    ],
     config: [TOOL_INSTALLS_CONFIG],
   },
 
   hooks: {
     /** A tool's skill goes into every ferret of a project that installed it, the way Skills' own items reach one. */
-    takes: [{ hook: LaunchParts }],
+    takes: [{ hook: LaunchParts }, { hook: RegistryParts, key: 'tool' }],
   },
 
   permissions: {
