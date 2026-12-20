@@ -97,13 +97,13 @@ function openDatabase(file: string): Database {
   return database;
 }
 
-function ingestionOver(database: Database, evidence: TurnEvidence) {
+function ingestionOver(database: Database, evidence: TurnEvidence, catalog: readonly AnalyticsPricingRate[] = RATES) {
   const opened = openAnalyticsIndexStore(handleOver(database));
   const service = new AnalyticsIngestionService({
     candidates: { listCandidates: async () => [CANDIDATE] },
     folds: { foldFor: async (_id, aliasGroups) => foldAnalyticsTurns(evidence, aliasGroups) },
     store: opened.store,
-    pricing: async () => RATES,
+    pricing: async () => catalog,
     clock: { now: () => '2026-08-02T00:00:00.000Z' },
     concurrency: 1,
     rebuildRequired: opened.rebuildRequired,
@@ -287,6 +287,26 @@ describe('the analytics index a schema-4 daemon left behind', () => {
     // Once re-folded, a second pass has nothing to read.
     should((await upgraded.service.ingest()).unchanged).equal(1);
   });
+
+  for (const available of [true, false]) {
+    it(`should keep a historical Claude Code receipt and snapshot through a successful re-fold with rates ${available ? 'present' : 'missing'}`, async () => {
+      const evidence = [{ ...SPEND[0]!, cacheReadTokens: 400 }];
+      const file = await seedSchema4(evidence, { input: 1000, tokens: 1500 });
+      const old = openDatabase(file);
+      old.exec('UPDATE analytics_sessions SET equivalent_api_cost_usd_micros = 47100');
+      const before = openAnalyticsIndexStore(handleOver(old)).store.rows()[0]!;
+      old.close();
+
+      const upgraded = ingestionOver(openDatabase(file), evidence, available ? RATES : []);
+      should((await upgraded.service.ingest()).ingested).equal(1);
+      const [row] = upgraded.store.rows();
+      should(row?.raw.inputTokens).equal(1000);
+      should(row?.raw.tokens).equal(1900);
+      should(row?.raw.equivalentApiCostUsdMicros).equal(47100);
+      should(row?.pricing).deepEqual(before.pricing);
+      should(row?.signature.startsWith(CARRIED_SIGNATURE_PREFIX)).be.false();
+    });
+  }
 
   it('should still drop an index of any other version it does not recognise', async () => {
     // Arrange

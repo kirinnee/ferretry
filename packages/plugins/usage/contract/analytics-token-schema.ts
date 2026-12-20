@@ -13,6 +13,16 @@ const SCHEMA_4_INPUT_CONVENTIONS = new Map<string, 'gross' | 'uncached'>([
   ['opencode', 'uncached'],
 ]);
 
+export const ANALYTICS_INCOMPLETE_RANKING =
+  'Ranking incomplete: older daemons used different token counts. Update those daemons before comparing the leading sessions.';
+
+/** Converting returned values cannot recover candidates an older daemon sorted or discarded under its old convention. */
+export function analyticsRankingIncomplete(response: AnalyticsResponse): boolean {
+  if (response.kind !== 'raw' || response.index.schemaVersion >= 5) return false;
+  const metric = response.parsed.metric;
+  return metric === 'tokens' || metric === 'tokens_input' || metric === 'cost_now_usd';
+}
+
 /** Schema 4 stored vendor input unchanged: Codex/Copilot gross, Claude/OpenCode uncached. */
 export function normalizeAnalyticsTokens(
   row: TokenFields,

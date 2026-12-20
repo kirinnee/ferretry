@@ -486,7 +486,26 @@ export class AnalyticsIngestionService implements AnalyticsIngestionLoop {
           result.row.usageRefusal !== null &&
           isCarriedSignature(stored.get(entry.session.id)?.signature ?? '');
         if (result.row.usageRefusal !== null && !kept) usageRefused += 1;
-        if (!kept) rows.push(result.row);
+        if (!kept) {
+          const historical =
+            entry !== undefined && isCarriedSignature(stored.get(entry.session.id)?.signature ?? '')
+              ? this.parts.store.row(entry.session.id)
+              : undefined;
+          // A successful re-fold refreshes evidence, never the carried receipt or the snapshot that explains it.
+          const row =
+            historical !== undefined && historical.raw.equivalentApiCostUsdMicros !== null
+              ? {
+                  ...result.row,
+                  raw: {
+                    ...result.row.raw,
+                    equivalentApiCostUsdMicros: historical.raw.equivalentApiCostUsdMicros,
+                    pricingModel: historical.raw.pricingModel,
+                  },
+                  pricing: historical.pricing,
+                }
+              : result.row;
+          rows.push(row);
+        }
         if (entry === undefined) continue;
         if (result.row.usageRefusal !== null && READ_REFUSALS.has(result.row.usageRefusal))
           this.refusals.set(entry.session.id, { signature: entry.signature, atMs: nowMs });
