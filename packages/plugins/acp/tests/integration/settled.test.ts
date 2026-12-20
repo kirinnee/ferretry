@@ -16,6 +16,34 @@ const chunk = (message: string) => ({
   content: { type: 'text', text: message },
 });
 
+describe('a ferret whose conversation log cannot be written', () => {
+  test('says so in its live readout while it fails, and the records are in the file, in order, once the disk takes them', async () => {
+    const w = await world();
+    worlds.push(w);
+    const append = w.state.append.bind(w.state);
+    let refusing = true;
+    (w.state as { append: unknown }).append = async (...args: Parameters<typeof append>) => {
+      if (refusing) throw Object.assign(new Error('/a/path: no space'), { code: 'ENOSPC' });
+      return await append(...args);
+    };
+    const started = await w.runner.start(await w.spec({ prompts: [[{ update: chunk('hello') }]] }));
+    if (!started.ok) throw new Error(w.logLines());
+    handles.push([w, started.value.handle]);
+    await w.runner.deliver(started.value.handle, { text: 'go' });
+    await until(
+      async () => (await w.runner.look(started.value.handle))?.status?.startsWith('conversation log') === true,
+    );
+    expect((await w.runner.look(started.value.handle))?.status).toBe('conversation log not written: ENOSPC');
+    refusing = false;
+    await until(async () => (await w.runner.look(started.value.handle))?.status === undefined);
+    const name = w.transcripts.nameOf(FERRET, 'sess-1');
+    await w.transcripts.settled(name);
+    const records = (await w.state.records(ACP_TRANSCRIPTS, name)).records as { kind: string; text?: string }[];
+    expect(records.map(record => record.kind)).toEqual(['user', 'turn', 'assistant', 'turn']);
+    expect(records.some(record => record.kind === 'gap')).toBe(false);
+  });
+});
+
 describe('when a record file has been written to its end', () => {
   test('the final reply that is still in the write queue when the agent ends is in the file before it says so', async () => {
     const w = await world();

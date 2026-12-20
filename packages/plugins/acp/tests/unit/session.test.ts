@@ -1,5 +1,11 @@
 import { describe, expect, test } from 'bun:test';
-import { type AcpRecord, RESTART_CUT_OFF, type SessionUpdate } from '../../contract/index.ts';
+import {
+  AcpRecordSchema,
+  type AcpRecord,
+  MAX_RECORD_TEXT,
+  RESTART_CUT_OFF,
+  type SessionUpdate,
+} from '../../contract/index.ts';
 import { holdRequest } from '../../daemon/lib/permission.ts';
 import {
   FRESH_VIEW,
@@ -31,7 +37,36 @@ const chunk = (
   update: { sessionUpdate: kind, content: { type: 'text', text } } as SessionUpdate,
 });
 
+describe('the live readout when the conversation log cannot be written', () => {
+  test('the status says so, ahead of the tool, and the look changes', () => {
+    const view = { ...FRESH_VIEW, tool: 'Read soil' };
+    const quiet = lookOf(view, undefined, text => text);
+    const failing = lookOf(view, undefined, text => text, 'ENOSPC');
+    expect(quiet.status).toBe('Read soil');
+    expect(failing.status).toBe('conversation log not written: ENOSPC');
+    expect(failing.frame).not.toBe(quiet.frame);
+  });
+});
+
 describe('the session fold', () => {
+  test('a merged message over the most one record holds is several records in the same order, never dropped', () => {
+    const big = `${'a'.repeat(MAX_RECORD_TEXT - 1)}😀${'b'.repeat(MAX_RECORD_TEXT + 7)}`;
+    const { records } = fold([
+      { t: 'prompt-sent', at: AT, text: 'q' },
+      { ...chunk(big.slice(0, 300_000)), seq: 4 },
+      { ...chunk(big.slice(300_000)), seq: 5 },
+      { t: 'prompt-ended', at: AT, stopReason: 'end_turn' },
+    ]);
+    const pieces = records.filter(record => record.kind === 'assistant');
+    expect(pieces.length).toBeGreaterThan(1);
+    // Every piece is a record the file accepts; none is cut in the middle of a character; together they are the whole message.
+    for (const piece of pieces) expect(AcpRecordSchema.safeParse(piece).success).toBe(true);
+    expect(pieces.map(piece => (piece as { text: string }).text).join('')).toBe(big);
+    // The agent's own number belongs to the LAST piece alone: a piece never shares an id with another.
+    expect(pieces.map(piece => piece.seq)).toEqual([...pieces.slice(1).map(() => undefined), 5]);
+    expect(records.map(record => record.kind)).toEqual(['user', 'turn', ...pieces.map(() => 'assistant'), 'turn']);
+  });
+
   test('chunks of one message are one record, written when the message ends, and a thought is its own', () => {
     const { records } = fold([
       { t: 'prompt-sent', at: AT, text: 'q' },

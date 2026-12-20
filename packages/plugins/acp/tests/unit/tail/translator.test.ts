@@ -209,6 +209,14 @@ describe('the ACP record file as log rows', () => {
     expect(read('\n\n').gaps).toEqual([]);
   });
 
+  test('records the runner could not write are a gap row in their place, and a note that says how many', () => {
+    const out = read(lineOf({ v: 1, at: AT, kind: 'gap', missing: 12, bytes: 40_000 }));
+    expect(out.gaps).toEqual([{ reason: 'source-rotated' }]);
+    expect(out.records).toMatchObject([{ kind: 'note', by: 'harness' }]);
+    expect(out.records[0]?.text).toContain('12 records');
+    expect(out.records[0]?.text).toContain('40 KiB');
+  });
+
   test('a restart in the middle goes on from the cursor; a jump inside one file is a gap', () => {
     const first = lineOf(EVERY[0]!);
     const before = read(first);

@@ -250,7 +250,8 @@ export async function world(
     },
   };
   const state = memoryState();
-  const transcripts = new TranscriptFiles(state, redaction);
+  // Retries in a few milliseconds, so a test of a failing disk does not wait for the daemon's pauses.
+  const transcripts = new TranscriptFiles(state, redaction, { delaysMs: [10] });
   const deps = {
     spawn,
     clock: realClock,

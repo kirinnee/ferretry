@@ -987,7 +987,12 @@ export class AcpRunner implements Runner, AcpApi {
     const live = this.#liveOf(handle, ferret);
     if (live === undefined) return undefined;
     return await this.deps.redaction.read(scope =>
-      lookOf(live.view, live.held, text => scope.text(live.scrub.text(text))),
+      lookOf(
+        live.view,
+        live.held,
+        text => scope.text(live.scrub.text(text)),
+        live.transcript === undefined ? undefined : this.deps.transcripts.failing(live.transcript),
+      ),
     );
   }
 
@@ -1052,6 +1057,7 @@ export class AcpRunner implements Runner, AcpApi {
    */
   async shutdown(): Promise<void> {
     this.#closing = true;
+    this.deps.transcripts.stop();
     // Every child owned right now, one still starting included; a child already reaped is gone from the set and never signalled.
     const all = [...this.#owned];
     for (const live of all) live.child?.kill('SIGKILL');

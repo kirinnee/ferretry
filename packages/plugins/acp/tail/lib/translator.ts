@@ -64,6 +64,7 @@ function fromFile(
       if (length > 0) unreadable = true;
       continue;
     }
+    if (read.gap === true) unreadable = true;
     if (read.turn !== undefined) turn = { state: read.turn, since: read.at };
     if (read.usage !== undefined) usage = read.usage;
     if (read.row === undefined) continue;

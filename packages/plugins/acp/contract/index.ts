@@ -197,7 +197,9 @@ export const AppRefSchema = z.strictObject({
   prefersBorder: z.boolean().optional(),
 });
 export type AppRef = z.infer<typeof AppRefSchema>;
-const Text = z.string().max(256 * 1024);
+/** The most characters one record's words hold: a longer message is written as several records. */
+export const MAX_RECORD_TEXT = 256 * 1024;
+const Text = z.string().max(MAX_RECORD_TEXT);
 const Count = z.number().min(0).max(MAX_COUNT);
 
 /**
@@ -208,6 +210,15 @@ const Count = z.number().min(0).max(MAX_COUNT);
 export const AcpRecordSchema = z.discriminatedUnion('kind', [
   z.strictObject({ v: z.literal(1), at: At, kind: z.literal('user'), text: Text, seq: Seq.optional() }),
   z.strictObject({ v: z.literal(1), at: At, kind: z.literal('assistant'), text: Text, seq: Seq.optional() }),
+  /** Records the runner could not write: how many, and about how many bytes. Written once the file takes writes again, in the place they were missing. */
+  z.strictObject({
+    v: z.literal(1),
+    at: At,
+    kind: z.literal('gap'),
+    missing: Count,
+    bytes: Count,
+    seq: Seq.optional(),
+  }),
   z.strictObject({ v: z.literal(1), at: At, kind: z.literal('thought'), text: Text, seq: Seq.optional() }),
   z.strictObject({
     v: z.literal(1),

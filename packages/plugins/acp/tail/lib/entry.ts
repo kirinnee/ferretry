@@ -9,6 +9,8 @@ export interface Interpreted {
   readonly numbered?: string;
   readonly turn?: TurnState;
   readonly usage?: UsageValue;
+  /** Records are missing from the file here: the log says so as a gap. */
+  readonly gap?: true;
   readonly at: Instant;
 }
 
@@ -101,6 +103,13 @@ function meaning(record: AcpRecord, own: boolean, at: Instant): Omit<Interpreted
             : record.cause === 'agent-exited' || record.cause === 'daemon-restart'
               ? 'exited'
               : 'idle',
+      };
+    case 'gap':
+      return {
+        gap: true,
+        row: note(
+          `${record.missing} record${record.missing === 1 ? '' : 's'} of this conversation (about ${Math.ceil(record.bytes / 1024)} KiB) could not be written to its log`,
+        ),
       };
     case 'usage':
       return record.inputTokens === undefined && record.outputTokens === undefined

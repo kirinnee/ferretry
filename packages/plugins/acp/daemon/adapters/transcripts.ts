@@ -1,10 +1,49 @@
 import { createHash } from 'node:crypto';
+import type { Cancel } from '@ferretry/kernel/contract';
 import type { FerretId, Redaction, StatePort } from '@ferretry/kernel/contract';
 import { ACP_HIGH_SEQ, ACP_PENDING, type AcpRecord, ACP_TRANSCRIPTS } from '../../contract/index.ts';
 import { maskDeepAsync, scopeText } from '../lib/scrub.ts';
 
 /** How much of the end of a transcript one read takes: a turn's records are near the end. */
 const TAIL_BYTES = 1024 * 1024;
+
+/** The pauses between tries of a write that failed; the last one repeats. */
+const RETRY_DELAYS_MS: readonly number[] = [250, 1_000, 4_000, 15_000, 30_000];
+/** How many times one record is tried before it is given up (and said as a gap): a record the file will never take cannot block the rest for ever. */
+const MAX_TRIES = 8;
+/** The most a file holds back while it cannot be written: the rest is counted, not kept, and said as one gap when writes work again. */
+const MAX_HELD_BYTES = 8 * 1024 * 1024;
+
+export interface TranscriptRetry {
+  /** The daemon's timer; absent: the process's own. */
+  readonly after?: (ms: number, run: () => void) => Cancel;
+  readonly delaysMs?: readonly number[];
+  readonly maxTries?: number;
+  readonly maxHeldBytes?: number;
+}
+
+/** What is said of a failed write: a code (`ENOSPC`), never the error's own words (they carry paths). */
+const reasonOf = (error: unknown): string => {
+  const code = (error as { code?: unknown } | null)?.code;
+  return typeof code === 'string' && /^E[A-Z0-9]{2,15}$/u.test(code) ? code : 'the write failed';
+};
+
+/** One file's records held back, in order, and what is known of why. */
+interface Held {
+  /** Records not yet in the file, oldest first. */
+  records: AcpRecord[];
+  bytes: number;
+  /** Why the head record could not be written; `undefined` while writes work. */
+  reason: string | undefined;
+  tries: number;
+  retry: Cancel | undefined;
+  /** The gap record waiting in `records` for what was given up (it grows until written). */
+  gap: { missing: number; bytes: number } | undefined;
+  /** Resolves when `records` is empty. */
+  drained: PromiseWithResolvers<void> | undefined;
+}
+
+const sizeOf = (record: AcpRecord): number => JSON.stringify(record).length;
 
 /**
  * The ferrets' `acp-v1` transcripts, one file per ferret and ACP session, in this plugin's own state (`0600`, in its own
@@ -13,11 +52,25 @@ const TAIL_BYTES = 1024 * 1024;
  */
 export class TranscriptFiles {
   readonly #chains = new Map<string, Promise<void>>();
+  readonly #held = new Map<string, Held>();
+  #stopped = false;
 
   constructor(
     private readonly state: StatePort,
     private readonly redaction: Redaction,
+    private readonly retry: TranscriptRetry = {},
   ) {}
+
+  /** Why this file is not being written ("conversation log not written: <reason>" is what the ferret says), or `undefined` while it is. */
+  failing(name: string): string | undefined {
+    return this.#held.get(name)?.reason;
+  }
+
+  /** No more tries: what is held is let go (the daemon is stopping). */
+  stop(): void {
+    this.#stopped = true;
+    for (const held of this.#held.values()) held.retry?.();
+  }
 
   /** Where a file is on disk: only to name it to the Tail, which reads it. */
   fileOf(name: string): string {
@@ -31,41 +84,133 @@ export class TranscriptFiles {
   /**
    * Appends `records` in order after everything already asked for this file, each passed through the kernel's Vault masker
    * (every registered secret value, not just the MCP ones the runner handed the agent) BEFORE it is written: no record
-   * reaches the disk unmasked. A masker that fails drops the records (fail closed); a write that fails is dropped too, never
-   * thrown at the agent's pump.
+   * reaches the disk unmasked. A masker that fails writes nothing (fail closed).
+   *
+   * A record that cannot be written is NOT lost silently: it is held, in order, and tried again after a growing pause; until it
+   * is written the file is `failing` (with the reason) and everything behind it waits. A record that is refused
+   * {@link MAX_TRIES} times is given up, and what is given up (or cannot be held: the hold has a size) is said as ONE `gap`
+   * record once writes work again, in the place it was missing. The returned promise never rejects.
    */
   append(name: string, records: readonly AcpRecord[]): Promise<void> {
     if (records.length === 0) return this.#chains.get(name) ?? Promise.resolve();
-    const next = (this.#chains.get(name) ?? Promise.resolve()).then(async () => {
-      const masked = await this.redaction
-        .read(async scope => {
-          const text = scopeText(scope);
-          const masked: AcpRecord[] = [];
-          for (const record of records) masked.push((await maskDeepAsync(record, text)) as AcpRecord);
-          return masked;
-        })
-        .catch(() => undefined);
-      let high = 0;
-      let written = true;
-      for (const record of masked ?? []) {
-        // A record that did not reach the file must not advance the marker: the agent would then be told it was seen.
-        const ok = await this.state.append(ACP_TRANSCRIPTS, record, name).then(
-          () => true,
-          () => false,
-        );
-        if (ok) high = Math.max(high, record.seq ?? 0);
-        else written = false;
-      }
-      // Kept with the record, after it: a crash between the two leaves the record in the file's tail, where the read also looks.
-      if (high > 0 && written) await this.keepHighSeq(name, high);
-    });
+    const held = this.#holdOf(name);
+    const added = records.reduce((sum, record) => sum + sizeOf(record), 0);
+    if (held.reason !== undefined && held.bytes + added > (this.retry.maxHeldBytes ?? MAX_HELD_BYTES)) {
+      this.#giveUp(held, records.length, added, records[0]?.at);
+      return this.#chains.get(name) ?? Promise.resolve();
+    }
+    held.records.push(...records);
+    held.bytes += added;
+    held.drained ??= Promise.withResolvers<void>();
+    return this.#flush(name);
+  }
+
+  #holdOf(name: string): Held {
+    let held = this.#held.get(name);
+    if (held === undefined) {
+      held = {
+        records: [],
+        bytes: 0,
+        reason: undefined,
+        tries: 0,
+        retry: undefined,
+        gap: undefined,
+        drained: undefined,
+      };
+      this.#held.set(name, held);
+    }
+    return held;
+  }
+
+  /** Records given up: counted in the one gap record that waits at the end of what is held (made when the first goes). */
+  #giveUp(held: Held, missing: number, bytes: number, at: string | undefined): void {
+    if (held.gap === undefined) {
+      const gap = { missing: 0, bytes: 0 };
+      held.gap = gap;
+      // Counted in `held.gap` until it is written (its numbers are filled in then); a later loss starts another.
+      held.records.push({ v: 1, at: at ?? new Date().toISOString(), kind: 'gap', missing: 0, bytes: 0 });
+      held.drained ??= Promise.withResolvers<void>();
+    }
+    held.gap.missing += missing;
+    held.gap.bytes += bytes;
+  }
+
+  #flush(name: string): Promise<void> {
+    const next = (this.#chains.get(name) ?? Promise.resolve()).then(() => this.#drain(name));
     this.#chains.set(name, next);
     return next;
+  }
+
+  async #drain(name: string): Promise<void> {
+    const held = this.#holdOf(name);
+    held.retry = undefined;
+    while (held.records.length > 0 && !this.#stopped) {
+      const first = held.records[0] as AcpRecord;
+      // The gap says how much was missing when it is written, not when it was queued.
+      const record: AcpRecord =
+        first.kind === 'gap' && held.gap !== undefined
+          ? { ...first, missing: held.gap.missing, bytes: held.gap.bytes }
+          : first;
+      const failure = await this.#write(name, record);
+      if (failure !== undefined) {
+        held.reason = failure;
+        held.tries += 1;
+        if (held.tries >= (this.retry.maxTries ?? MAX_TRIES)) {
+          // This record will not go in: it is given up, said as a gap, and the next one gets its own tries.
+          held.records.shift();
+          if (record.kind === 'gap') held.gap = undefined;
+          else {
+            held.bytes -= sizeOf(record);
+            this.#giveUp(held, 1, sizeOf(record), record.at);
+          }
+          held.tries = 0;
+          continue;
+        }
+        const delays = this.retry.delaysMs ?? RETRY_DELAYS_MS;
+        const pause = delays[Math.min(held.tries - 1, delays.length - 1)] ?? 1_000;
+        const run = (): void => void this.#flush(name);
+        if (this.retry.after !== undefined) held.retry = this.retry.after(pause, run);
+        else {
+          const timer = setTimeout(run, pause);
+          timer.unref?.();
+          held.retry = () => clearTimeout(timer);
+        }
+        return;
+      }
+      held.records.shift();
+      if (record.kind === 'gap') held.gap = undefined;
+      else held.bytes -= sizeOf(record);
+      held.tries = 0;
+      held.reason = undefined;
+    }
+    held.reason = undefined;
+    held.drained?.resolve();
+    held.drained = undefined;
+  }
+
+  /** One record masked and written, and the kept high seq raised after it; `undefined` when it is in the file, else why not. */
+  async #write(name: string, record: AcpRecord): Promise<string | undefined> {
+    let masked: AcpRecord | undefined;
+    try {
+      masked = await this.redaction.read(async scope => (await maskDeepAsync(record, scopeText(scope))) as AcpRecord);
+    } catch {
+      return 'masks unavailable';
+    }
+    try {
+      await this.state.append(ACP_TRANSCRIPTS, masked, name);
+    } catch (error) {
+      return reasonOf(error);
+    }
+    // Kept with the record, after it: a crash between the two leaves the record in the file's tail, where the read also looks.
+    if (masked.kind !== 'gap' && (masked.seq ?? 0) > 0) await this.keepHighSeq(name, masked.seq ?? 0);
+    return undefined;
   }
 
   /** Resolves once every append asked for this file so far has been written (or has failed): never rejects. */
   async settled(name: string): Promise<void> {
     await (this.#chains.get(name) ?? Promise.resolve()).catch(() => undefined);
+    // A file that cannot be written holds its records: it is settled when they are in, or the caller's own bound runs out.
+    await this.#held.get(name)?.drained?.promise;
   }
 
   /** The same, by the file's path: whichever file of this plugin it is. */
