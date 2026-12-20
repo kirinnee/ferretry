@@ -91,8 +91,10 @@ describe('`allow.json` on the disk of a linked machine', () => {
 
   test('takes over a turn a command that died left behind', async () => {
     const store = consentStore(folder());
-    await store.lock();
+    // A command that died leaves its file and no open handle (one left open here is closed by the collector, and throws).
+    await mkdir(folder(), { recursive: true, mode: 0o700 });
     const left = join(folder(), 'allow.json.tmp');
+    await writeFile(left, '', { mode: 0o600 });
     const old = new Date(Date.now() - 31_000);
     await utimes(left, old, old);
     const lock = await store.lock();
