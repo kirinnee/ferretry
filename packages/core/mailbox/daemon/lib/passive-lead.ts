@@ -16,18 +16,93 @@ interface QuietCaller {
   readonly liveLead?: true | undefined;
 }
 
+/** The flags besides the quiet ones that say a send is the daemon's, and who it is for. */
+interface NamedSender {
+  readonly warden?: true | undefined;
+  readonly notice?: true | undefined;
+}
+
 export const quietCaller = (request: QuietCaller): boolean =>
   request.liveLead === true || request.agenda === true || request.loops === true || request.monitor === true;
 
-/** What a quiet caller's message is called in the sentence that says it never revives. */
-export const quietNoun = (request: QuietCaller): string =>
+/** What a message that never revives a stopped ferret is called in the sentence that says so. */
+export const quietNoun = (request: QuietCaller & NamedSender): string =>
   request.liveLead === true
     ? 'a lead notice'
     : request.monitor === true
       ? 'a wake'
       : request.loops === true
         ? 'a loops message'
-        : 'an Agenda message';
+        : request.agenda === true
+          ? 'an Agenda message'
+          : request.warden === true
+            ? 'a Warden message'
+            : request.notice === true
+              ? 'a notice'
+              : 'a message';
+
+/**
+ * The remedy a ferret is told when its message reached a stopped ferret (a message never starts one): start it again
+ * with its message through `resume` — a lead may for its own helpers — or ask the owner. A stop the owner made holds
+ * until the owner starts the ferret, and `resume` says so itself, so the sentence names that too. ONE sentence, so the
+ * refusal and the notice a queued message's sender gets say the same thing. The command carries the recipient's ID, not
+ * its name: a stopped ferret keeps its callsign only for a window, after which the name may resolve to nothing or to
+ * another ferret.
+ */
+export const agentStoppedRemedy = (id: string, clientName: string): string =>
+  `To start it again with your message, run: ${clientName} resume ${id} "<message>" (your own helpers only; ` +
+  `if the owner stopped it, only the owner can start it). Otherwise ask the owner.`;
+
+/** The remedy a person is told when their queued message found the ferret stopped: send it again, which starts it. */
+const personStoppedRemedy = (id: string, clientName: string): string =>
+  `To start it, send your message again, or run: ${clientName} resume ${id}.`;
+
+/**
+ * The sentence a message refused at a stopped ferret says. A quiet caller's, the Warden's and a notice's have nobody to
+ * tell, so theirs is the plain fact; a ferret is told the remedy for ferrets, a person the one for a person.
+ */
+export const stoppedRefusal = (request: StoppedAsk, id: string, clientName: string): string => {
+  const fact = `the ferret is stopped and ${quietNoun(request)} never revives it, so nothing was typed`;
+  if (quietCaller(request) || request.warden === true || request.notice === true) return fact;
+  return `${fact}. ${request.senderSessionId === undefined ? personStoppedRemedy(id, clientName) : agentStoppedRemedy(id, clientName)}`;
+};
+
+/** Which ferrets to tell that a QUEUED message of theirs was refused: one per message, so every sender of a batch. */
+export const stoppedSenders = (
+  request: StoppedAsk,
+): readonly { readonly sender: string; readonly sendId: string }[] => {
+  if (request.queued !== true) return [];
+  if (request.parts !== undefined && request.parts.length > 1)
+    return request.parts.map(part => ({ sender: part.senderReference, sendId: part.queueId }));
+  return request.senderSessionId === undefined ? [] : [{ sender: request.senderSessionId, sendId: request.sendId }];
+};
+
+/** What a refused send says of itself (the fields {@link stoppedRefusal} and {@link stoppedSenders} read). */
+interface StoppedAsk extends QuietCaller, NamedSender {
+  readonly sendId: string;
+  readonly queued?: true | undefined;
+  readonly senderSessionId?: string | undefined;
+  readonly parts?: readonly { readonly senderReference: string; readonly queueId: string }[] | undefined;
+}
+
+/** What a send says of who it is for and whether it waited in the queue (the fields {@link mayReviveFor} reads). */
+interface ReviveAsk extends QuietCaller, NamedSender {
+  readonly origin: { readonly kind: string };
+  readonly queued?: true | undefined;
+}
+
+/**
+ * Whether a message may start a stopped ferret: ONLY the owner's own message of the moment may (a person typing to it).
+ * A ferret's, the Warden's, a daemon notice and every quiet caller's never do, and neither does a message that waited
+ * in the queue and found the ferret stopped (`foundStopped` says it was already stopped when the send was made, so
+ * the owner meant to start it). A stop stays stopped; a late message goes back to its sender.
+ */
+export const mayReviveFor = (request: ReviveAsk, foundStopped: boolean): boolean =>
+  !quietCaller(request) &&
+  request.warden !== true &&
+  request.notice !== true &&
+  request.origin.kind === 'person' &&
+  (request.queued !== true || foundStopped);
 
 /** The ledger IS the passive inbox: acceptance and its delivery receipt are one durable append, with no harness act. */
 export function passiveReceipt(sendId: string, message: string, at: string): SendRecord {

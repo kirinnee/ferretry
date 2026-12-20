@@ -533,6 +533,21 @@ describe('the ferret’s project', () => {
     expect(await projectOfFolder(async () => undefined, '/w/a')).toBeUndefined();
   });
 
+  test('a folder in a repository from elsewhere belongs to the project that holds that repository', async () => {
+    const holding = [
+      {
+        id: ID_A,
+        name: 'a',
+        path: '/w/a',
+        extraRepos: [{ path: '/srv/tool', commonDirectory: '/srv/tool/.git', addedAt: '2026-12-19T00:00:00.000Z' }],
+      },
+      { id: ID_B, name: 'b', path: '/w/b' },
+    ];
+    const directory = async () => holding as never;
+    expect((await projectOfFolder(directory, '/srv/tool/src'))?.id).toBe(ID_A);
+    expect(await projectOfFolder(directory, '/srv/other')).toBeUndefined();
+  });
+
   test('a project is found by id, folder or name, and an ambiguous or unknown name is refused', async () => {
     const twins = [
       { id: ID_A, name: 'Same', path: '/a' },

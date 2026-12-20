@@ -1,3 +1,4 @@
+import type { ProjectInfo } from '@ferretry/plugin-projects/contract';
 import type { ChildEnvironment, SharedTree } from '@ferretry/kernel/contract';
 import type { ProjectToolsFile, SkillFile, ToolPackage } from '../../contract/index.ts';
 
@@ -42,10 +43,12 @@ export interface InstallFiles {
   onChange(listener: () => void): () => void;
 }
 
-export interface KnownProject {
+/** A registered project as Tools reads it: what installing needs, plus the facts the shared folder resolver matches a folder on. */
+export interface KnownProject extends Pick<ProjectInfo, 'repos' | 'git'> {
   readonly id: string;
   readonly name: string;
   readonly path: string;
+  readonly extraRepos?: ProjectInfo['extraRepos'];
 }
 /** The registered projects; empty when the Projects plugin is off. */
 export type ProjectDirectory = () => Promise<readonly KnownProject[] | undefined>;
@@ -82,3 +85,22 @@ export interface ToolPrograms {
 export type EnvironmentOpened =
   | { readonly ok: true; readonly env: ChildEnvironment }
   | { readonly ok: false; readonly unknown: readonly string[] };
+
+/** What a ferret's need asks the owner (REG-W4b-2). */
+export interface NeedRequest {
+  readonly project: KnownProject;
+  readonly tool: string;
+  readonly ferret: string;
+  readonly why: string;
+  /** What the owner is shown about the tool: its title, what it is for and the flake it would run. One line each. */
+  readonly about: readonly string[];
+}
+
+/** The ask that came of it (`repeat`: one was open already, so none was raised), or why none could be raised. */
+export type NeedRaised = { readonly ask: string; readonly repeat: boolean } | { readonly refused: string };
+
+/** The owner's agenda, for the one thing Tools asks it: whether a ferret may have a tool. */
+export interface NeedAsks {
+  /** Raises the ask for this project and tool, or answers the one that is open. Never a second open one. */
+  raise(request: NeedRequest): Promise<NeedRaised>;
+}

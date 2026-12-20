@@ -2,8 +2,8 @@
  * The owner's sheet for a STANDING SIGN-IN RULE (docs/secure-copy.md, "Sign-in rules"): what Ferretry may type for one
  * account, at one place, for any ferret, until a time. The owner ticks it and approves it with a passkey bound to the
  * exact bytes the daemon stages; nothing here is a value. Every warning is drawn from a STRUCTURED fact (the place's
- * kind, the code tick, the recipe flag), never from summary text, which may be clipped. When a ferret's suggestion
- * opened the sheet NOTHING is ticked, and the code needs its own red acknowledgement.
+ * kind, the code tick, the recipe flag), never from summary text, which may be clipped. A website sign-in has no sheet any more (W1-12b): its one automatic fill is the
+ * account switch; this is sudo, su and doas.
  */
 
 import { Loading, SelectBox } from '@ferretry/app/ui';
@@ -54,7 +54,7 @@ export interface SignInRuleSheetProps {
   /** The rule being resumed or renewed. */
   readonly before?: SignInRuleView;
   /**
-   * The sign-in's rule an approval opened from elsewhere (a ferret's suggestion, the post-tap offer) replaces: the
+   * The sign-in's rule an approval opened from elsewhere (the post-tap offer) replaces: the
    * sign-in has one already, so approving here renews, resumes or changes it. Its terms are shown.
    */
   readonly replacing?: SignInRuleView;
@@ -229,11 +229,7 @@ export function SignInRuleSheet(props: SignInRuleSheetProps) {
 
       {eligibility?.eligible === true ? (
         <>
-          <p className="m-0 text-cell text-muted">
-            {origin === 'suggestion'
-              ? 'A ferret suggested this. Nothing is ticked: choose what Ferretry may type.'
-              : 'Tick what Ferretry may type for any ferret, without asking.'}
-          </p>
+          <p className="m-0 text-cell text-muted">Tick what Ferretry may type for any ferret, without asking.</p>
           <fieldset className="m-0 flex min-w-0 flex-col gap-1 border-0 p-0" data-rule-fields="">
             <legend className="sr-only">What Ferretry may type</legend>
             {surface === 'page' && username !== undefined ? (
