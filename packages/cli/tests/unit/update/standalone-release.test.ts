@@ -89,7 +89,7 @@ test('no trusted signing keys refuses before downloading or changing the install
     refused: expect.stringContaining('no release-signing key'),
   });
   expect(f.ran).toEqual([]);
-  expect((await readdir(f.dir)).sort()).toEqual(['fy', 'fyd']);
+  expect((await readdir(f.dir)).sort()).toEqual(['.update.lock', 'fy', 'fyd']);
 });
 
 test('a worker installed beside fy is swapped and rolled back with it, and an update never puts one where there was none', async () => {
@@ -106,7 +106,7 @@ test('a worker installed beside fy is swapped and rolled back with it, and an up
   expect((await readdir(f.dir)).includes('fyd-browser-worker')).toBe(false);
   await adapter.rollback(f.dir);
   expect(await readFile(join(f.dir, 'fyw'), 'utf8')).toBe('old worker');
-  expect((await readdir(f.dir)).sort()).toEqual(['fy', 'fyd', 'fyw']);
+  expect((await readdir(f.dir)).sort()).toEqual(['.update.lock', 'fy', 'fyd', 'fyw']);
 });
 
 test('the signature and checksum are checked before a worker is staged', async () => {
@@ -116,5 +116,5 @@ test('the signature and checksum are checked before a worker is staged', async (
   expect(await f.subject(undefined, ['fyw']).stage('5.0.1', f.dir)).toMatchObject({
     refused: expect.stringContaining('signed checksum'),
   });
-  expect((await readdir(f.dir)).sort()).toEqual(['fy', 'fyd', 'fyw']);
+  expect((await readdir(f.dir)).sort()).toEqual(['.update.lock', 'fy', 'fyd', 'fyw']);
 });

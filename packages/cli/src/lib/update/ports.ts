@@ -88,6 +88,7 @@ export interface IStandaloneReleasePort {
   /** Repair an interrupted activation before inspecting installed versions or deciding no update is needed. */
   recover?(directory: string): Promise<void>;
   stage(version: string, directory: string, observer?: UpdateObserver): Promise<StagedRelease | StandaloneRefusal>;
+  /** Owns any partial activation and repairs its own changes before throwing; a refused preflight has no undo. */
   swap(staged: StagedRelease): Promise<void>;
   rollback(directory: string): Promise<void>;
 }
