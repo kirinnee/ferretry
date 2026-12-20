@@ -352,3 +352,16 @@ test('query-time source visibility hides cached rows and chips before retention 
   expect(names(store, { sources: [PUBLIC.id], includeYours: false })).toEqual(['visible']);
   expect(store.row(id, false, [PUBLIC.id])?.key).toBe('visible');
 });
+
+test('list filtering preserves distinct source identities with the same outward id and scopes each point lookup', () => {
+  const store = storeAt();
+  fill(store, MINE, [row('private')]);
+  const publicHead = { id: MINE.id, source: `hook:${MINE.id}`, name: 'Public', type: 'public' as const };
+  const generation = store.begin(publicHead);
+  store.add(publicHead.source, generation, [row('public')]);
+  store.commit(publicHead.source, generation, READ_AT);
+  expect(names(store, { list: MINE.id })).toEqual(['private', 'public']);
+  expect(names(store, { list: MINE.id, includeYours: false, sources: [publicHead.source] })).toEqual(['public']);
+  expect(names(store, { list: MINE.id, includeYours: false, sources: [] })).toEqual([]);
+  expect(names(store, { list: 'missing' })).toEqual([]);
+});

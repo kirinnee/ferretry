@@ -141,11 +141,27 @@ export function openFindStore(db: SqliteHandle): FindStore {
     if (search.sources !== undefined)
       add("(l.type <> 'public' OR l.id IN (SELECT value FROM json_each(?)))", JSON.stringify(search.sources));
     if (search.kind !== undefined) add(`${hold}i.kind = ?`, search.kind);
-    if (search.list !== undefined)
-      add(
-        `${hold}i.list_id IN (SELECT id FROM lists WHERE display_id = ? LIMIT ${REGISTRY_FIND_MAX_LISTS})`,
-        search.list,
+    if (search.list !== undefined) {
+      // A point for BOTH list and generation lets the list/sort index stop at the page.
+      // Distinct hook/registry identities may share an outward id; retain every visible one.
+      const heads = db.query<{ id: string; live: number }>(
+        `SELECT id, live FROM lists WHERE display_id = ? AND gone = 0 AND (? OR type <> 'yours')
+           AND (? IS NULL OR type <> 'public' OR id IN (SELECT value FROM json_each(?))) LIMIT ?`,
+        [
+          search.list,
+          search.includeYours ? 1 : 0,
+          search.sources === undefined ? null : JSON.stringify(search.sources),
+          JSON.stringify(search.sources ?? []),
+          REGISTRY_FIND_MAX_LISTS,
+        ],
       );
+      add(
+        heads.length === 0
+          ? '0'
+          : `(${heads.map(() => `(${hold}i.list_id = ? AND ${hold}i.generation = ?)`).join(' OR ')})`,
+        ...heads.flatMap(head => [head.id, head.live]),
+      );
+    }
     if (after !== undefined) add('(i.sort, i.item_id) > (?, ?)', after.sort, after.id);
     return where;
   };
