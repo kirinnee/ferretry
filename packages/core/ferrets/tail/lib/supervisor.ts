@@ -48,18 +48,21 @@ export interface TailSupervisor {
 export function createTailSupervisor(deps: TailSupervisorDeps): TailSupervisor {
   /** The mirror's desired set, kept even while the host is down. The mirror replays it on each link. */
   const told = new Map<string, string>();
+  let stopped = false;
   let chain: Promise<void> = Promise.resolve();
   const then = (work: () => Promise<void>): void => {
-    chain = chain.then(work).catch(() => undefined);
+    chain = chain.then(() => (stopped ? undefined : work())).catch(() => undefined);
   };
 
   const reconcile = async (): Promise<void> => {
     const wanted = new Map(deps.roster.list().map(item => [item.ferretId, item]));
     for (const ferret of [...told.keys()].filter(held => !wanted.has(held))) {
+      if (stopped) return;
       told.delete(ferret);
       await deps.mirror.detach(ferret);
     }
     for (const item of wanted.values()) {
+      if (stopped) return;
       const signature = `${item.harness}\0${item.file}`;
       if (told.get(item.ferretId) === signature) continue;
       // Marked first: a change heard while this runs is applied after it, never in the middle of it.
@@ -79,10 +82,12 @@ export function createTailSupervisor(deps: TailSupervisorDeps): TailSupervisor {
         // Whole or not, the link is up: a ferret the roster names is attached either way, and one that could not be caught up, or
         // that the host did not take, is tried again by the mirror itself (it remembers the attachment).
         await reconcile();
+        if (stopped) return;
         await deps.mirror.link(deps.peer());
       }),
     settled: () => chain,
     stop: () => {
+      stopped = true;
       stopListening();
       deps.mirror.unlink();
       told.clear();

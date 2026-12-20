@@ -54,7 +54,7 @@ function rig(options: { linkAnswers?: boolean[] } = {}) {
     roster = next;
     for (const listener of [...listeners]) listener();
   };
-  return { log, supervisor, change, setRoster: (next: RosterItem[]) => (roster = next), listeners };
+  return { log, mirror, supervisor, change, setRoster: (next: RosterItem[]) => (roster = next), listeners };
 }
 
 describe('the tail supervisor wiring', () => {
@@ -219,4 +219,32 @@ test('a file changed while disconnected is applied even when the surviving host 
   expect(rig.files.watched.get('/h/oak.jsonl')?.size ?? 0).toBe(0);
   supervisor.stop();
   await rig.host.stop();
+});
+
+test('stop fences already queued up and roster work', async () => {
+  const { log, supervisor, change, setRoster } = rig();
+  setRoster([item('oak')]);
+  supervisor.onState('up');
+  change([item('elm')]);
+  supervisor.stop();
+  supervisor.onState('up');
+  await supervisor.settled();
+  expect(log).toEqual(['unlink']);
+});
+
+test('stop during a reconcile prevents its next attachment and reconnect', async () => {
+  const { log, mirror, supervisor, setRoster } = rig();
+  const gate = Promise.withResolvers<void>();
+  mirror.attach = async id => {
+    log.push(`attach ${id}`);
+    await gate.promise;
+    return null;
+  };
+  setRoster([item('oak'), item('elm')]);
+  supervisor.onState('up');
+  await settle();
+  supervisor.stop();
+  gate.resolve();
+  await supervisor.settled();
+  expect(log).toEqual(['attach oak', 'unlink']);
 });
