@@ -35,7 +35,7 @@ const pr = (number: number, over: Partial<PrLink> = {}): PrLink => ({
 });
 const links = (branch: string | null, ...prs: PrLink[]): Task['links'] => ({ prs, branch, commits: [], docs: [] });
 
-const task = (id: string, stage: 'plans' | 'work' | 'built' | 'spec', over: Partial<Task> = {}): Task => ({
+const task = (id: string, stage: 'plans' | 'work' | 'built' | 'proven' | 'spec', over: Partial<Task> = {}): Task => ({
   ...workTask(
     { stage, triage: triage(), discovery: { outcome: null, assumptions: [] } },
     { laneId: 'implement', ...over },
@@ -126,6 +126,32 @@ describe('the work trains read on board.sqlite', () => {
     should(report.trains).eql([]);
     should(report.held).have.length(13);
     should(report.held.every(held => held.why.kind === 'oversize')).equal(true);
+  });
+
+  it('groups a unit as W2 does: a proven task in the closed lane that nothing references still makes 13 PRs one unit over the cap', async () => {
+    const cards = Array.from({ length: 13 }, (_, at) =>
+      ready(`F${String(at + 1)}`, at + 1, { files: [`f${String(at)}.ts`] }),
+    );
+    const bridge = task('F20', 'proven', {
+      laneId: 'closed',
+      files: Array.from({ length: 13 }, (_, at) => `f${String(at)}.ts`),
+    });
+    const report = await trainsOf([...cards, bridge], 12);
+    should(report.trains).eql([]);
+    should(report.held.filter(held => held.why.kind === 'oversize')).have.length(13);
+  });
+
+  it('lists the shaped tasks that ship in a PR, and settles the freshest evidence of one PR across tasks', async () => {
+    const lead = ready('F1', 1, { files: ['lead.ts'] });
+    const helper = task('F2', 'work', { parent: { id: 'F1' }, files: ['helper.ts'] });
+    const report = await trainsOf([lead, helper]);
+    should(report.trains[0]?.prs[0]?.tasks).eql(['F1', 'F2']);
+    const red = task('F3', 'triage', {
+      links: links(null, pr(1, { checks: 'failing', polledAt: '2026-12-20T10:00:00.000Z' })),
+    });
+    const held = await trainsOf([lead, red]);
+    should(held.trains).eql([]);
+    should(held.held.map(each => each.why.kind)).eql(['building']);
   });
 
   it('stops at the cap in pull requests', async () => {

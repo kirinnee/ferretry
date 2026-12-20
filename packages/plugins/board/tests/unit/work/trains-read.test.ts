@@ -27,7 +27,7 @@ const link = (n: number, over: Partial<PrLink> = {}, repo = 'o/r'): PrLink => ({
 const mergedLink = (n: number, repo = 'o/r'): PrLink =>
   link(n, { state: 'merged', mergedAt: AT, mergeSha: 'a'.repeat(40) }, repo);
 const links = (branch: string | null, ...prs: PrLink[]): Task['links'] => ({ prs, branch, commits: [], docs: [] });
-type Stage = 'spec' | 'plans' | 'work' | 'built' | 'triage';
+type Stage = 'spec' | 'plans' | 'work' | 'built' | 'proven' | 'triage';
 const task = (id: string, stage: Stage, over: Partial<Task> = {}): Task =>
   workTask(
     { stage: stage as never, triage: triage(), discovery: { outcome: null, assumptions: [] } },
@@ -48,6 +48,8 @@ interface Options {
   readonly orders?: ReadonlyMap<string, readonly string[]>;
   readonly unreadable?: readonly string[];
   readonly noLanes?: boolean;
+  /** The listing leaves the closed lane out, as the SQLite store's open scope does (a proven task is loaded only when named). */
+  readonly hideProven?: boolean;
 }
 const read = async (tasks: readonly Task[], options: Options = {}): Promise<WorkTrainsReport> => {
   const store = new MemoryBoardStore(
@@ -55,9 +57,22 @@ const read = async (tasks: readonly Task[], options: Options = {}): Promise<Work
     (options.unreadable ?? []).map(id => ({ id, reason: 'damaged' })),
   );
   const sets = options.noLanes === true ? new Map() : undefined;
+  const listed =
+    options.hideProven === true
+      ? {
+          read: async (scope: Parameters<typeof store.read>[0]) => {
+            const all = await store.read(scope);
+            return { ...all, cards: all.cards.filter(each => each.work?.stage !== 'proven') };
+          },
+          many: async (ids: Parameters<typeof store.many>[0]) => await store.many(ids),
+          childrenOf: async (ids: Parameters<typeof store.childrenOf>[0]) => await store.childrenOf(ids),
+          get: async (id: Parameters<typeof store.get>[0]) => await store.get(id),
+          workAt: async (stages: Parameters<typeof store.workAt>[0]) => await store.workAt(stages),
+        }
+      : store;
   const source = new FakeLanes(sets, new Map(), options.orders);
   return await new WorkTrainsRead(
-    { store, lanes: source, machineId: () => MACHINE, now: () => AT },
+    { store: listed, lanes: source, machineId: () => MACHINE, now: () => AT },
     options.cap,
   ).read();
 };
@@ -330,5 +345,139 @@ describe('the order of tasks on one PR', () => {
       task('F9', 'work', { links: shared }),
     ]);
     expect(report.trains[0]?.tasks).toEqual(['B5', 'F5', 'F9', 'F10']);
+  });
+});
+
+describe('r3 probe 1: the stack settles, whatever order the tasks come in', () => {
+  const repos = (base: string): string => `# Make spec\n\n## Repos\n\no/r into ${base}\n`;
+  const row = (on: string) =>
+    ({
+      task: { id: on },
+      until: 'stack-after',
+      freedBy: 'merged',
+      note: 'stack: the spec names the branch of the task below',
+    }) as never;
+
+  test('an upper stack the stale reverse row refused is written once that row is gone: the base rides first, in both orders', async () => {
+    // F-low says "into base" on branch upper; F-high is the base (branch base) whose spec now says "into main" and still holds the old row on F-low.
+    for (const [upper, base] of [
+      ['F1', 'F2'],
+      ['F2', 'F1'],
+    ] as const) {
+      const top = specOf(ready(upper, 1, { links: links('upper', link(1)) }), repos('base'));
+      const bottom = specOf(ready(base, 2, { links: links('base', link(2)), dependsOn: [row(upper)] }), repos('main'));
+      expect(prsOn(await read([top, bottom]))).toEqual([['o/r#2', 'o/r#1']]);
+    }
+  });
+});
+
+describe('r3 probe 2: one freshest, head-bound state per PR', () => {
+  const at = (time: string, over: Partial<PrLink> = {}): PrLink => link(1, { polledAt: time, ...over });
+
+  test('a newer closed observation on another task takes the PR off every train', async () => {
+    const report = await read([
+      task('F1', 'work', { links: links(null, at('2026-12-20T09:00:00.000Z')) }),
+      task('F2', 'work', { links: links(null, at('2026-12-20T10:00:00.000Z', { state: 'closed' })) }),
+    ]);
+    expect(report).toMatchObject({ trains: [], held: [] });
+  });
+
+  test('a newer red observation from a task that is not shaped holds the PR, and the unshaped task is not listed', async () => {
+    const red = at('2026-12-20T10:00:00.000Z', { checks: 'failing', checksRevision: 'c'.repeat(40) });
+    const report = await read([
+      task('F1', 'work', { links: links(null, at('2026-12-20T09:00:00.000Z')) }),
+      task('F2', 'triage', { links: links(null, red) }),
+    ]);
+    expect(report.trains).toEqual([]);
+    expect(heldWhy(report)).toEqual([['o/r#1', { kind: 'building', tasks: ['F1'] }]]);
+  });
+
+  test('two spellings on one task, old green and newer red, hold the PR once, with the task listed once', async () => {
+    const old = at('2026-12-20T09:00:00.000Z');
+    const newer = {
+      ...at('2026-12-20T10:00:00.000Z', { checks: 'failing' }),
+      url: 'https://github.com/O/R/pull/1',
+      repo: 'O/R',
+    };
+    const report = await read([task('F1', 'work', { links: links(null, old, newer) })]);
+    expect(report.trains).toEqual([]);
+    expect(heldWhy(report)).toEqual([['o/r#1', { kind: 'building', tasks: ['F1'] }]]);
+  });
+
+  test('observations of the same moment that disagree hold the PR conservatively', async () => {
+    const report = await read([
+      task('F1', 'work', { links: links(null, at('2026-12-20T09:00:00.000Z')) }),
+      task('F2', 'work', { links: links(null, at('2026-12-20T09:00:00.000Z', { checks: 'failing' })) }),
+    ]);
+    expect(report.trains).toEqual([]);
+    expect(report.held.map(each => each.why.kind)).toEqual(['building']);
+  });
+
+  test('a newer green on a new head frees a PR an older task still saw as red', async () => {
+    const report = await read([
+      task('F1', 'work', { links: links(null, at('2026-12-20T09:00:00.000Z', { checks: 'failing' })) }),
+      task('F2', 'work', { links: links(null, at('2026-12-20T10:00:00.000Z', { checksRevision: 'd'.repeat(40) })) }),
+    ]);
+    expect(prsOn(report)).toEqual([['o/r#1']]);
+    expect(report.trains[0]?.tasks).toEqual(['F1', 'F2']);
+  });
+
+  test('a link never polled is no evidence', async () => {
+    const report = await read([
+      task('F1', 'work', {
+        links: links(null, at('2026-12-20T09:00:00.000Z', { state: 'unknown', polledAt: null, checks: 'none' })),
+      }),
+    ]);
+    expect(report).toMatchObject({ trains: [], held: [] });
+  });
+});
+
+describe('r3 probe 3: the train lists the tasks that ship in the PR', () => {
+  test('a shaped PR-free helper of the task that links the PR is listed, and an unshaped one is not', async () => {
+    const lead = ready('F1', 1, { files: ['lead.ts'] });
+    const helper = task('F2', 'work', { parent: { id: 'F1' } as never, files: ['helper.ts'] });
+    const unshaped = task('F3', 'triage', { parent: { id: 'F1' } as never });
+    const report = await read([lead, helper, unshaped]);
+    expect(report.trains[0]?.prs[0]?.tasks).toEqual(['F1', 'F2']);
+    expect(report.trains[0]?.tasks).toEqual(['F1', 'F2']);
+    expect(report.trains[0]?.files).toEqual(['helper.ts', 'lead.ts']);
+  });
+
+  test('an umbrella lead above two PRs is listed on both and once on the train', async () => {
+    const lead = task('F10', 'plans');
+    const one = ready('F1', 1, { parent: { id: 'F10' } as never, files: ['a.ts'] });
+    const two = ready('F2', 2, { parent: { id: 'F10' } as never, files: ['b.ts'] });
+    const report = await read([lead, one, two]);
+    expect(report.trains[0]?.prs.map(each => each.tasks)).toEqual([
+      ['F1', 'F10'],
+      ['F2', 'F10'],
+    ]);
+    expect(report.trains[0]?.tasks).toEqual(['F1', 'F10', 'F2']);
+  });
+});
+
+describe('r3 probe 4: the cap groups as W2 does', () => {
+  const thirteen = (): Task[] =>
+    Array.from({ length: 13 }, (_, at) => ready(`F${String(at + 1)}`, at + 1, { files: [`f${String(at)}.ts`] }));
+  const bridge = (over: Partial<Task> = {}): Task =>
+    task('F20', 'proven', { files: Array.from({ length: 13 }, (_, at) => `f${String(at)}.ts`), ...over });
+
+  test('a proven bridge task nothing references, which the open listing leaves out, still makes one unit of 13: all held', async () => {
+    const report = await read([...thirteen(), bridge()], { cap: 12, hideProven: true });
+    expect(report.trains).toEqual([]);
+    expect(report.held.filter(each => each.why.kind === 'oversize')).toHaveLength(13);
+  });
+
+  test('a proven bridge task a wait names is loaded with the board and does the same', async () => {
+    const [first, ...rest] = thirteen();
+    const named = { ...(first as Task), dependsOn: [waitOn('F20', 'built')] };
+    const report = await read([named, ...rest, bridge()], { cap: 12, hideProven: true });
+    expect(report.held.filter(each => each.why.kind === 'oversize')).toHaveLength(13);
+  });
+
+  test('without the bridge the same 13 PRs are not a unit: none is held for its size', async () => {
+    const report = await read(thirteen(), { cap: 12, hideProven: true });
+    expect(report.held.some(each => each.why.kind === 'oversize')).toBe(false);
+    expect(report.trains).toHaveLength(2);
   });
 });

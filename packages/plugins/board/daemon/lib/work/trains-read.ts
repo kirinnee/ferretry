@@ -28,12 +28,12 @@ import { BoardIndex, blockedBy, type LaneSets } from '../board/graph.ts';
 import { mergeGateOf, repoOrdersOf } from '../board/merge-gate.ts';
 import type { BoardStore, LaneSetSource } from '../board/ports.ts';
 import { applyPrUpdate, type PrUpdate } from '../board/pr-cache.ts';
-import { applyAction, type TaskContext } from '../board/task-actions.ts';
+import { applyAction, cachedElsewhere, type TaskContext } from '../board/task-actions.ts';
 import { openWorking } from '../board/working-index.ts';
 import { githubMoved, mergedGreen } from './github-moves.ts';
 import { StackKeeper } from './stack-keeper.ts';
 import { composeTrains, type GateVerdict, type TrainBoard, type TrainPr } from './trains.ts';
-import { deriveUnits, isEligible, unitTasksOf } from './units.ts';
+import { deriveUnits, isEligible, UNIT_READ_STAGES, unitTasksOf } from './units.ts';
 
 /** What a planned merge stamps on the copy's link: the merge commit is not known, and nothing here reads it. */
 const PLANNED_MERGE_SHA = 'planned-merge';
@@ -46,6 +46,38 @@ const compareIds = (a: TaskId, b: TaskId): number => {
   const byNumber = Number(a.slice(1)) - Number(b.slice(1));
   if (byNumber !== 0) return byNumber;
   return a < b ? -1 : a > b ? 1 : 0;
+};
+
+/** The ONE state of a PR the board holds: the freshest head-bound observation across every readable task and spelling, or a contradiction. */
+interface Evidence {
+  readonly link: PrLink;
+  /** Two observations of the same moment disagree: nothing is known, so nothing rides. */
+  readonly contested: boolean;
+}
+
+/** What one observation says that a train reads. */
+const stateOf = (link: PrLink): string => [link.state, link.draft, link.checks, link.checksRevision].join('|');
+
+/**
+ * The freshest observation of every PR any task links, by the board's own link rule (`cachedElsewhere`: the freshest `polledAt` of a
+ * task with the same repository (any case) and number). Computed over EVERY readable task, shaped or not, before anything is filtered
+ * by open or ready: an unshaped task's observation is still GitHub's word on the same PR.
+ */
+const evidenceOf = (index: BoardIndex): ReadonlyMap<WorkPrKey, Evidence> => {
+  const found = new Map<WorkPrKey, Evidence>();
+  for (const task of index.cards) {
+    for (const link of task.links.prs) {
+      const key = keyOf(link);
+      if (found.has(key)) continue;
+      const freshest = cachedElsewhere(link.url, index);
+      if (freshest === null) continue;
+      const same = index.cards
+        .flatMap(card => card.links.prs)
+        .filter(other => keyOf(other) === key && other.polledAt === freshest.polledAt);
+      found.set(key, { link: freshest, contested: same.some(other => stateOf(other) !== stateOf(freshest)) });
+    }
+  }
+  return found;
 };
 
 /** What the sim needs of the board: every task (read in full where a spec matters), each project's lanes and repo order. */
@@ -64,6 +96,10 @@ interface Snapshot {
 class BoardCopy implements TrainBoard {
   private readonly tasks: Map<TaskId, Task>;
   private index: BoardIndex | undefined;
+  /** How many times the copy changed: a pass that leaves it as it was has settled. */
+  version = 0;
+  /** What the board holds of each PR now (set once the stacks have settled). */
+  evidence: ReadonlyMap<WorkPrKey, Evidence> = new Map();
   /** The URL each PR was first linked by: what the gate is asked. */
   readonly urls = new Map<WorkPrKey, string>();
 
@@ -84,6 +120,7 @@ class BoardCopy implements TrainBoard {
   replace(task: Task): void {
     this.tasks.set(task.id, task);
     this.index = undefined;
+    this.version += 1;
   }
 
   /** The gate's answer for a PR on the copy as it stands. */
@@ -132,7 +169,7 @@ class BoardCopy implements TrainBoard {
   }
 
   /** One link as the board's merge handling leaves it: merged (a project without lanes has no lane moves to make, only the link). */
-  private merged(task: Task, link: PrLink): Task {
+  private merged(task: Task, link: PrLink, seen: PrLink): Task {
     const update: PrUpdate = {
       link: [],
       observed: [
@@ -140,8 +177,8 @@ class BoardCopy implements TrainBoard {
           url: link.url,
           state: 'merged',
           draft: false,
-          checks: link.checks,
-          checksSha: link.checksRevision,
+          checks: seen.checks,
+          checksSha: seen.checksRevision,
           mergedAt: this.board.now,
           mergeSha: PLANNED_MERGE_SHA,
         },
@@ -160,13 +197,14 @@ class BoardCopy implements TrainBoard {
   }
 
   async planMerge(pr: WorkPrKey): Promise<void> {
-    const open = (task: Task): PrLink | undefined =>
-      task.links.prs.find(link => link.state === 'open' && keyOf(link) === pr);
+    const seen = (this.evidence.get(pr) as Evidence).link;
+    const unmerged = (task: Task): PrLink | undefined =>
+      task.links.prs.find(link => link.state !== 'merged' && keyOf(link) === pr);
     const touched: TaskId[] = [];
     for (const task of this.view().cards) {
-      const link = open(task);
+      const link = unmerged(task);
       if (link === undefined) continue;
-      this.replace(this.merged(task, link));
+      this.replace(this.merged(task, link, seen));
       touched.push(task.id);
     }
     // The build a green merge makes, asked of each task as the board holds it once every task of the PR has merged.
@@ -183,15 +221,16 @@ class BoardCopy implements TrainBoard {
   }
 }
 
-/** Whether a link is a PR that is ready to merge: open, finished, and green on a head it names (the board's own evidence rule). */
-const readyLink = (link: PrLink): boolean =>
-  link.state === 'open' &&
-  !link.draft &&
-  mergedGreen({ links: { prs: [{ ...link, state: 'merged' }], branch: null, commits: [], docs: [] } });
+/** Whether the board's one state of a PR is a PR ready to merge: open, finished, and green on a head it names (the board's own evidence rule). */
+const readyEvidence = (evidence: Evidence): boolean =>
+  !evidence.contested &&
+  evidence.link.state === 'open' &&
+  !evidence.link.draft &&
+  mergedGreen({ links: { prs: [{ ...evidence.link, state: 'merged' }], branch: null, commits: [], docs: [] } });
 
 export interface WorkTrainsPorts {
   /** The open board's tasks and the ones they name (the merge gate's own read), and one task in full (a spec's text). */
-  readonly store: Pick<BoardStore, 'read' | 'many' | 'childrenOf' | 'get'>;
+  readonly store: Pick<BoardStore, 'read' | 'many' | 'childrenOf' | 'get' | 'workAt'>;
   /** Each project's REAL lane set and repo order: the gate reads a legacy blocker through the first and the order of a card's PRs through the second. */
   readonly lanes: Pick<LaneSetSource, 'laneSet' | 'repoOrder'>;
   /** This machine's id (a wait on a task of another machine is no wait of a train). */
@@ -203,12 +242,16 @@ export interface WorkTrainsPorts {
 /** One PR of the board as the trains see it. */
 interface Offered {
   readonly url: string;
-  /** The shaped tasks that ship in it, in task order. */
-  readonly tasks: Task[];
+  /** The shaped tasks that link it (readiness is asked of these), in task order. */
+  readonly linking: Task[];
 }
 
-/** The PRs the shaped tasks of this copy link and are still open, each once by the gate's identity. */
-const offeredOf = (copy: BoardCopy, shaped: ReadonlySet<TaskId>): ReadonlyMap<WorkPrKey, Offered> => {
+/** The PRs a shaped task links that the board's one state of the PR says are open, each once by the gate's identity. */
+const offeredOf = (
+  copy: BoardCopy,
+  shaped: ReadonlySet<TaskId>,
+  evidence: ReadonlyMap<WorkPrKey, Evidence>,
+): ReadonlyMap<WorkPrKey, Offered> => {
   const offered = new Map<WorkPrKey, Offered>();
   const tasks = copy
     .view()
@@ -216,11 +259,11 @@ const offeredOf = (copy: BoardCopy, shaped: ReadonlySet<TaskId>): ReadonlyMap<Wo
     .sort((a, b) => compareIds(a.id, b.id));
   for (const task of tasks) {
     for (const link of task.links.prs) {
-      if (link.state !== 'open') continue;
       const key = keyOf(link);
+      if (evidence.get(key)?.link.state !== 'open') continue;
       const there = offered.get(key);
-      if (there === undefined) offered.set(key, { url: link.url, tasks: [task] });
-      else there.tasks.push(task);
+      if (there === undefined) offered.set(key, { url: link.url, linking: [task] });
+      else if (!there.linking.includes(task)) there.linking.push(task);
     }
   }
   return offered;
@@ -270,39 +313,59 @@ export class WorkTrainsRead {
       act: async (id, request) => await copy.act(id, request),
       diagnostics: { warn: () => undefined },
     });
-    // The keeper reconciles every live make task with a spec, as its sweep does, so the gate reads the rows the spec stands for.
-    for (const task of copy.view().cards.filter(each => each.work?.spec !== undefined)) {
-      await keeper.reconcile(task.id, copy.view()).catch(() => undefined);
+    // The keeper reconciles every live make task with a spec, as its sweep does, and again until nothing changes: a row one task
+    // removes can let another task's refused row be written, in whatever order the tasks come. A pass that changes nothing has settled;
+    // the bound is the number of rows and tasks, since each pass that changes something removes or adds at least one.
+    const bound = copy.view().cards.reduce((sum, task) => sum + task.dependsOn.length + 1, 2);
+    for (let pass = 0; pass < bound; pass += 1) {
+      const before = copy.version;
+      for (const task of copy.view().cards.filter(each => each.work?.spec !== undefined)) {
+        await keeper.reconcile(task.id, copy.view()).catch(() => undefined);
+      }
+      if (copy.version === before) break;
     }
     const units = unitTasksOf(copy.view().cards);
     const shaped = new Set(units.filter(unit => isEligible(unit.stage)).map(unit => unit.id));
-    const offered = offeredOf(copy, shaped);
-    const prsOfUnit = (ids: readonly TaskId[]): ReadonlySet<WorkPrKey> =>
-      new Set(
-        ids.flatMap(id => [...offered].filter(([, pr]) => pr.tasks.some(task => task.id === id)).map(([key]) => key)),
+    copy.evidence = evidenceOf(copy.view());
+    const offered = offeredOf(copy, shaped, copy.evidence);
+    // The tasks that ship in each PR: the gate's own merge unit, the shaped ones (helpers and umbrella leads included).
+    const membersOf = new Map<WorkPrKey, Task[]>();
+    /** The WHOLE merge unit of each PR, unshaped tasks too: their claims still count against a train. */
+    const wholeUnit = new Map<WorkPrKey, ReadonlySet<TaskId>>();
+    for (const [key, pr] of offered) {
+      copy.urls.set(key, pr.url);
+      const unit = new Set(copy.gate(pr.url).unit.map(task => task.id));
+      wholeUnit.set(key, unit);
+      membersOf.set(
+        key,
+        copy
+          .view()
+          .cards.filter(task => unit.has(task.id) && shaped.has(task.id))
+          .sort((x, y) => compareIds(x.id, y.id)),
       );
+    }
+    // W2's grouping: the same stage set its read asks for (closed proven bridge cards included), never the gate's open snapshot.
+    const prsOfUnit = (ids: readonly TaskId[]): ReadonlySet<WorkPrKey> =>
+      new Set([...membersOf].filter(([, members]) => members.some(task => ids.includes(task.id))).map(([key]) => key));
     const oversize = new Map<WorkPrKey, number>();
-    for (const unit of deriveUnits(units)) {
+    for (const unit of deriveUnits(unitTasksOf(await this.ports.store.workAt(UNIT_READ_STAGES)))) {
       const keys = prsOfUnit(unit.tasks);
       if (keys.size > this.cap) for (const key of keys) oversize.set(key, keys.size);
     }
     const prs: TrainPr[] = [...offered].map(([key, pr]) => {
-      copy.urls.set(key, pr.url);
-      const unitOf = new Set(copy.gate(pr.url).unit.map(task => task.id));
-      const notReady = pr.tasks.filter(
-        task =>
-          !task.links.prs.some(link => keyOf(link) === key && readyLink(link)) ||
-          units.find(unit => unit.id === task.id)?.stage !== 'work',
-      );
+      const members = membersOf.get(key) as Task[];
+      // Readiness is the PR's: the board's one state of it, and the stage of each task that links it.
+      const ready = readyEvidence(copy.evidence.get(key) as Evidence);
+      const notReady = pr.linking.filter(task => !ready || units.find(unit => unit.id === task.id)?.stage !== 'work');
       const size = oversize.get(key);
       return {
         key,
         url: pr.url,
-        project: (pr.tasks[0] as Task).projectId,
-        tasks: pr.tasks.map(task => task.id),
+        project: (members[0] as Task).projectId,
+        tasks: members.map(task => task.id),
         claims: copy
           .view()
-          .cards.filter(task => unitOf.has(task.id))
+          .cards.filter(task => wholeUnit.get(key)?.has(task.id) === true)
           .flatMap(claimsOf)
           .map(claim => ({ project: claim.card.projectId, path: claim.path })),
         ...(size !== undefined
