@@ -1,5 +1,6 @@
 import type { StatePort } from '@ferretry/kernel/contract';
-import { CONTEXT_FOLD_MAX_BYTES, CONTEXT_FOLD_STATE, CONTEXT_FOLD_VERSION } from '../../../contract/index.ts';
+import { CONTEXT_FOLD_STATE, CONTEXT_FOLD_VERSION } from '../../../contract/index.ts';
+import { fittedFold } from '../../lib/context/fit-fold.ts';
 import type { FerretFold } from '../../lib/context/fold-state.ts';
 import type { FoldStore } from '../../lib/context/analyzer.ts';
 
@@ -15,17 +16,6 @@ const isFold = (value: unknown): value is FerretFold => {
     typeof fold.totals === 'object'
   );
 };
-
-/** Cuts the oldest turn rows until the document fits what the state file may hold; totals are untouched. */
-function fitted(fold: FerretFold): FerretFold {
-  let kept = fold;
-  while (
-    JSON.stringify({ v: CONTEXT_FOLD_VERSION, fold: kept }).length > CONTEXT_FOLD_MAX_BYTES * 0.9 &&
-    kept.turns.length > 8
-  )
-    kept = { ...kept, turns: kept.turns.slice(Math.ceil(kept.turns.length / 2)) };
-  return kept;
-}
 
 /**
  * One ferret's fold, in Usage's state folder. A file that is absent, damaged or of another shape is NO fold: the cost is
@@ -45,7 +35,7 @@ export class StateFoldStore implements FoldStore {
     await this.state
       .write(
         CONTEXT_FOLD_STATE,
-        { v: CONTEXT_FOLD_VERSION, fold: fitted(fold) as unknown as Record<string, unknown> },
+        { v: CONTEXT_FOLD_VERSION, fold: fittedFold(fold) as unknown as Record<string, unknown> },
         ferret,
       )
       .catch(() => undefined);

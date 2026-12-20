@@ -1,0 +1,149 @@
+import { afterEach, describe, expect, test } from 'bun:test';
+import { createHmac } from 'node:crypto';
+import { join } from 'node:path';
+import { type HarnessTranscriptBytes, HarnessTranscriptReplaced } from '@ferretry/core-ferrets/contract';
+import { registerReader } from '../../../daemon/reader/index.ts';
+import { handleOf, mkdtemp, rename, rm, writeFile } from '../../support/disk-files.ts';
+
+/**
+ * The context read of a transcript over a REAL file and a real descriptor (the unit twin, `unit/reader/context-events.test.ts`,
+ * reads an in-memory one): a page of numbers and short masked names, resumed from its end, and every way the file can fail to
+ * answer — replaced, shortened, unreadable, absent — said as its own refusal. Records are invented, shaped like Claude's own.
+ */
+
+const SECRET = 'hunter2';
+const mask = (text: string): string => text.replaceAll(SECRET, '[redacted]');
+const stamp = (n: number): string => new Date(Date.UTC(2026, 1, 1) + n * 1_000).toISOString();
+
+const lines = (): string =>
+  `${[
+    JSON.stringify({
+      type: 'user',
+      uuid: 'u-1',
+      timestamp: stamp(1),
+      sessionId: 's1',
+      message: { role: 'user', content: 'run the deploy' },
+    }),
+    JSON.stringify({
+      type: 'assistant',
+      uuid: 'a-2',
+      timestamp: stamp(2),
+      sessionId: 's1',
+      message: {
+        id: 'm-1',
+        role: 'assistant',
+        model: 'claude-sonnet-5-5',
+        content: [{ type: 'tool_use', id: 't-1', name: 'Bash', input: { command: `deploy --token ${SECRET}` } }],
+        usage: {
+          input_tokens: 12,
+          output_tokens: 340,
+          cache_read_input_tokens: 40_000,
+          cache_creation_input_tokens: 0,
+        },
+      },
+    }),
+    JSON.stringify({
+      type: 'user',
+      uuid: 'r-3',
+      timestamp: stamp(3),
+      sessionId: 's1',
+      message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't-1', content: `ok ${SECRET}` }] },
+    }),
+  ].join('\n')}\n`;
+
+const folders: string[] = [];
+afterEach(async () => {
+  await Promise.all(folders.splice(0).map(folder => rm(folder, { recursive: true, force: true })));
+});
+
+type Mode = 'real' | 'replaced-mid-read' | 'broken-read';
+
+async function world(mode: Mode = 'real') {
+  const folder = await mkdtemp('context-events-real-');
+  folders.push(folder);
+  const path = join(folder, 'session.jsonl');
+  const state = { present: false };
+  const open = async (): Promise<HarnessTranscriptBytes | undefined> => {
+    if (!state.present) return undefined;
+    const handle = handleOf(path);
+    if (handle === undefined) return undefined;
+    if (mode === 'real') return handle;
+    return {
+      ...handle,
+      read: async () => {
+        throw mode === 'replaced-mid-read' ? new HarnessTranscriptReplaced() : new Error('the disk failed');
+      },
+    };
+  };
+  const { contextEvents } = registerReader({
+    bytes: open,
+    transcripts: async () => undefined,
+    exists: async () => true,
+    codec: {
+      tag: async input => new Uint8Array(createHmac('sha256', 'k').update(input).digest()),
+      matches: async () => true,
+    },
+    redactor: {
+      redact: async text => mask(text),
+      batch: async work => await work({ text: async value => mask(value), data: async value => value }),
+    },
+    now: () => 0,
+  });
+  return {
+    path,
+    contextEvents,
+    put: async (text: string) => {
+      state.present = true;
+      await writeFile(path, text);
+    },
+  };
+}
+
+const refusal = async (promise: Promise<unknown>) =>
+  await promise.then(
+    () => undefined,
+    (error: unknown) => error as { failure: string },
+  );
+
+describe('the context events of a real transcript file', () => {
+  test('are numbers and masked short names, and resume from the end of a page', async () => {
+    const w = await world();
+    await w.put(lines());
+    const page = await w.contextEvents.page('lead');
+    expect(page.events.map(event => event.kind)).toEqual(['message', 'tool-call', 'usage', 'tool-result']);
+    expect(JSON.stringify(page)).not.toContain(SECRET);
+    expect(JSON.stringify(page)).not.toContain('run the deploy');
+    expect(page.end).toBe(page.size);
+
+    const rest = await w.contextEvents.page('lead', { from: page.end, file: page.file });
+    expect(rest).toMatchObject({ events: [], end: page.size });
+  });
+
+  test('refuse a file replaced since the offsets were taken, and an offset past the end', async () => {
+    const w = await world();
+    await w.put(lines());
+    const first = await w.contextEvents.page('lead');
+    await rm(w.path);
+    await rename(await Bun.write(`${w.path}.next`, lines()).then(() => `${w.path}.next`), w.path);
+
+    expect(await refusal(w.contextEvents.page('lead', { from: first.end, file: first.file }))).toMatchObject({
+      failure: 'log_cursor_stale',
+    });
+    expect(await refusal(w.contextEvents.page('lead', { from: first.size + 100 }))).toMatchObject({
+      failure: 'log_cursor_stale',
+    });
+  });
+
+  test('say a file replaced under the read is stale, a failing disk is unreadable and no file is no transcript', async () => {
+    const replaced = await world('replaced-mid-read');
+    await replaced.put(lines());
+    expect(await refusal(replaced.contextEvents.page('lead'))).toMatchObject({ failure: 'log_cursor_stale' });
+
+    const broken = await world('broken-read');
+    await broken.put(lines());
+    expect(await refusal(broken.contextEvents.page('lead'))).toMatchObject({ failure: 'transcript_unreadable' });
+
+    const none = await world();
+    expect(await refusal(none.contextEvents.page('lead'))).toMatchObject({ failure: 'no_transcript' });
+  });
+});
