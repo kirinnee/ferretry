@@ -52,7 +52,10 @@ test('a design reviewer answers over the real route and the detail shows the ste
     w.db.exec(
       "INSERT INTO round_roles (task, round, ferret, role, lead, started_at, slot, visit) VALUES ('F12', 3, 'fy-helper', 'design-reviewer', 'fy-lead', 1, 'design', 1)",
     );
-    w.db.exec("INSERT INTO round_designs (task, generation, round, started_at) VALUES ('F12', 1, 3, 1)");
+    w.db.exec(
+      "INSERT INTO round_designs (task, generation, round, head_sha, visit, started_at) VALUES ('F12', 1, 3, ?, 1, 1)",
+      [HEAD_A],
+    );
     const answer = { decision: 'redesign', invariant: 'one owner per row', why: 'three rounds, three doors' };
     w.as(w.other);
     expect((await w.call('POST', '/v1/rounds/F12/design', answer)).status).toBe(403);
