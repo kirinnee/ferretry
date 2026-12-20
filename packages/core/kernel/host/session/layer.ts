@@ -776,7 +776,7 @@ class SealedSession implements CarrierLink {
     return true;
   }
 
-  #refuseHolder(modeKey: 'device' | 'member' | 'link', why: string, claimed?: string, code?: SessionCloseCode): void {
+  #refuseHolder(modeKey: 'device' | 'member' | 'link', why: string, claimed?: string, code?: number): void {
     refusal.refused(this.deps.log, this.carrier, why, claimed);
     this.layer.lastRefusal = `a client presented a ${modeKey} this daemon does not accept`;
     this.#endSession(code ?? SESSION_CLOSE_CODES.authRejected, 'unknown device credential');

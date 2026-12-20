@@ -43,9 +43,9 @@ function linked() {
       methods: { 'tails.resume': { effect: 'none' }, 'tails.read': { effect: 'none' } },
       handlers: {
         'tails.resume': async () =>
-          state.resumeFails
-            ? { ok: false as const, error: { code: 'failed' as const, message: 'no' } }
-            : { ok: true as const, value: { taps: [] } },
+          (state.resumeFails
+            ? { ok: false, error: { code: 'failed', sentence: 'no' } }
+            : { ok: true, value: { taps: [] } }) as never,
         'tails.read': async () => ({ ok: true as const, value: null }),
       },
     },
@@ -68,7 +68,7 @@ function linked() {
       say: line => void said.push(line),
     },
   );
-  const call = async (method: string, body: unknown) => await served.handlers[method]?.(body as never, {} as never);
+  const call = async (method: string, body: unknown) => await served.handlers[method]?.(body as never);
   return { served, call, did, said, state };
 }
 
@@ -84,7 +84,10 @@ describe('what a linked machine’s Tail host serves beside its own', () => {
   test('a ledger that cannot be used is said, and answered as a refusal rather than as nothing having run', async () => {
     const { call, state, said } = linked();
     state.ledgerFails = true;
-    const refused = { ok: true, value: { answer: 'refused', reason: 'that machine cannot read its own records' } };
+    const refused = {
+      ok: true as const,
+      value: { answer: 'refused', reason: 'that machine cannot read its own records' },
+    };
     expect(await call('tails.start', {})).toEqual(refused);
     expect(await call('tails.stop', {})).toEqual(refused);
     expect(said).toHaveLength(2);

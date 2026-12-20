@@ -16,7 +16,7 @@ const MODEL = /^[A-Za-z0-9][A-Za-z0-9._:/[\]-]{0,127}$/u;
 const EFFORT = /^[a-z][a-z0-9_-]{0,31}$/u;
 const PLUGIN = /^[a-z][a-z0-9-]{0,63}$/u;
 /** The most of the instructions, and of the first prompt, in one start. Both go to a file or the pane, never to argv. */
-export const HOST_START_TEXT_MAX = 256 * 1024;
+const HOST_START_TEXT_MAX = 256 * 1024;
 
 const Text = z
   .string()
@@ -45,7 +45,7 @@ export type HostStartRequest = z.infer<typeof HostStartRequestSchema>;
  * `running`: it runs (now, or from the first time this was asked). `stopped`: it ran and was stopped. `unknown`: the host
  * cannot say yet; nothing may be started again on the strength of this. `not-available`: this host cannot start ferrets.
  */
-export const HostStartAnswerSchema = z.discriminatedUnion('answer', [
+const HostStartAnswerSchema = z.discriminatedUnion('answer', [
   z.strictObject({ answer: z.literal('running') }),
   z.strictObject({ answer: z.literal('stopped') }),
   z.strictObject({ answer: z.literal('unknown') }),

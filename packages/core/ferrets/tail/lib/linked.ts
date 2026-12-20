@@ -10,7 +10,7 @@ import type { TailHost } from './host.ts';
 import type { Starts } from './starts.ts';
 
 /** How often what is to be stopped is looked at. */
-export const STOPS_MS = 1_000;
+const STOPS_MS = 1_000;
 
 type Served = Pick<TailHost, 'methods' | 'handlers'>;
 

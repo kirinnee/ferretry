@@ -178,7 +178,11 @@ describe('a host link session', () => {
   test.each([
     ['knows it has no record', async () => true, SESSION_CLOSE_CODES.linkRevoked],
     ['cannot tell', async () => false, SESSION_CLOSE_CODES.authRejected],
-    ['fails to look', async () => Promise.reject(new Error('unreadable')), SESSION_CLOSE_CODES.authRejected],
+    [
+      'fails to look',
+      (): Promise<boolean> => Promise.reject(new Error('unreadable')),
+      SESSION_CLOSE_CODES.authRejected,
+    ],
   ])('an id with no key, when the mode %s, closes with its code', async (_how, gone, code) => {
     // Act
     const session = await open({
