@@ -51,7 +51,8 @@ function run(files: Record<string, string> = {}, answers: Record<string, unknown
   const client: PluginClient = {
     call: async (route, init) => {
       calls.push({ route, ...(init === undefined ? {} : { init: init as never }) });
-      return replies[route] as never;
+      const answer = replies[route];
+      return (typeof answer === 'function' ? answer() : answer) as never;
     },
     subscribe: () => () => {},
   };
@@ -296,7 +297,7 @@ describe('fy topic show --changes', () => {
     const r = run(
       {},
       {
-        'GET /v1/topics/:id': { ...TOPIC_READ, previous: { etag: 'A1.v1', at: PREVIOUS.at } },
+        'GET /v1/topics/:id': { ...TOPIC_READ, etag: 'A1.v2', previous: { etag: 'A1.v1', at: PREVIOUS.at } },
         'GET /v1/topics/:id/previous': PREVIOUS,
       },
     );
@@ -316,7 +317,7 @@ describe('fy topic show --changes', () => {
     const r = run(
       {},
       {
-        'GET /v1/agendas/:id': { ...AGENDA_READ, previous: { etag: 'A2.v1', at: PREVIOUS.at } },
+        'GET /v1/agendas/:id': { ...AGENDA_READ, etag: 'A2.v2', previous: { etag: 'A2.v1', at: PREVIOUS.at } },
         'GET /v1/agendas/:id/previous': previous,
       },
     );
@@ -326,4 +327,87 @@ describe('fy topic show --changes', () => {
     expect(await none.verb('topic agenda show <id>', ['A2'], { changes: true })).toBe(0);
     expect(none.out.join('\n')).toContain('has no earlier version');
   });
+
+  test('agenda CLI reports a choice detail-only rewrite with both deployment targets', async () => {
+    const body = (detail: string) => ({
+      ...AGENDA_READ.agenda,
+      rounds: [
+        {
+          after: 'Ship after approval.',
+          action: {
+            type: 'choice',
+            options: [
+              { id: 'ship', label: 'Ship', detail },
+              { id: 'wait', label: 'Wait' },
+            ],
+            recommended: 'ship',
+            why: 'Ready to deploy.',
+          },
+        },
+      ],
+    });
+    const r = run(
+      {},
+      {
+        'GET /v1/agendas/:id': { etag: 'A2.v2', previous: { at: PREVIOUS.at }, agenda: body('Deploy to production.') },
+        'GET /v1/agendas/:id/previous': { of: 'A2.v2', at: PREVIOUS.at, agenda: body('Deploy to staging.') },
+      },
+    );
+    expect(await r.verb('topic agenda show <id>', ['A2'], { changes: true })).toBe(0);
+    expect(r.out.join('\n')).toContain('Deploy to staging.');
+    expect(r.out.join('\n')).toContain('Deploy to production.');
+    expect(r.out.join('\n')).not.toContain('nothing changed');
+  });
+
+  for (const kind of ['topic', 'agenda'] as const) {
+    const id = kind === 'topic' ? 'A1' : 'A2';
+    const route = kind === 'topic' ? 'GET /v1/topics/:id' : 'GET /v1/agendas/:id';
+    const verb = kind === 'topic' ? 'topic show <id>' : 'topic agenda show <id>';
+    const body = kind === 'topic' ? TOPIC_READ.topic : AGENDA_READ.agenda;
+
+    test(`${verb}: a rewrite between the reads retries both and never compares v2 with itself`, async () => {
+      let reads = 0;
+      const r = run(
+        {},
+        {
+          [route]: () => ({
+            etag: `${id}.v${++reads === 1 ? 2 : 3}`,
+            previous: { at: PREVIOUS.at },
+            [kind]: { ...body, premise: reads === 1 ? 'Ship Tuesday' : 'Ship Wednesday' },
+          }),
+          [`${route}/previous`]: { of: `${id}.v3`, at: PREVIOUS.at, [kind]: { ...body, premise: 'Ship Tuesday' } },
+        },
+      );
+      expect(await r.verb(verb, [id], { changes: true })).toBe(0);
+      expect(r.calls.map(call => call.route)).toEqual([route, `${route}/previous`, route, `${route}/previous`]);
+      expect(r.out.join('\n')).toContain('- Ship Tuesday\n\n+ Ship Wednesday');
+      expect(r.out.join('\n')).not.toContain('nothing changed');
+    });
+
+    test(`${verb}: repeated rewrites stop after two pairs and ask to try again`, async () => {
+      const r = run(
+        {},
+        {
+          [route]: { etag: `${id}.v2`, previous: { at: PREVIOUS.at }, [kind]: body },
+          [`${route}/previous`]: { of: `${id}.v3`, at: PREVIOUS.at, [kind]: body },
+        },
+      );
+      expect(await r.verb(verb, [id], { changes: true })).toBe(1);
+      expect(r.calls).toHaveLength(4);
+      expect(r.out).toEqual([]);
+      expect(r.err.join('\n')).toContain('is being rewritten right now, try again');
+    });
+
+    test(`${verb}: refuses malformed diff bodies at the read boundary`, async () => {
+      const r = run(
+        {},
+        {
+          [route]: { etag: `${id}.v2`, previous: { at: PREVIOUS.at }, [kind]: null },
+          [`${route}/previous`]: { of: `${id}.v2`, at: PREVIOUS.at, [kind]: body },
+        },
+      );
+      expect(await r.verb(verb, [id], { changes: true })).toBe(1);
+      expect(r.out).toEqual([]);
+    });
+  }
 });

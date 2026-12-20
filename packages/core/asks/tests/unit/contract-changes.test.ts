@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import {
   type AgendaRound,
+  AgendaBodySchema,
   type TopicBody,
   actionText,
   agendaChanges,
@@ -114,7 +115,7 @@ describe('what changed in an agenda', () => {
     expect(actionText(choice)).toContain('choose one of Ship now, Ship Monday');
     expect(actionText(choice)).toContain('Recommended: Ship Monday. Fridays are risky.');
     expect(actionText({ ...choice, recommended: 'zz' } as never)).toContain('Recommended: zz.');
-    expect(actionText({ type: 'form', fields: [{ id: 'f', type: 'text', label: 'Your name' }] } as never)).toBe(
+    expect(actionText({ type: 'form', fields: [{ id: 'f', type: 'text', label: 'Your name' }] } as never)).toContain(
       'Action: fill in Your name',
     );
     expect(roundText(round('then', { type: 'later' }))).toBe('then\n\nAction: later');
@@ -155,6 +156,91 @@ describe('what changed in an agenda', () => {
     const [removed] = agendaChanges(agenda({ rounds: [round('a'), round('b')] }), agenda({ rounds: [round('a')] }));
     expect(removed).toMatchObject({ key: 'round:2' });
     expect(removed?.after).toBeUndefined();
+  });
+
+  const compareActions = (before: AgendaRound['action'], after: AgendaRound['action']) => {
+    const changes = agendaChanges(
+      AgendaBodySchema.parse(agenda({ rounds: [round('after', before)] })),
+      AgendaBodySchema.parse(agenda({ rounds: [round('after', after)] })),
+    );
+    expect(changes).toHaveLength(1);
+    expect(changes[0]?.key).toBe('round:1');
+    expect(changes[0]?.before).not.toBe(changes[0]?.after);
+    expect(changesText(changes)).not.toContain('nothing changed');
+    return changes[0];
+  };
+
+  test('choice detail-only rewrite reports Deploy to staging → Deploy to production', () => {
+    const before = {
+      ...choice,
+      options: [
+        { id: 'a', label: 'Ship', detail: 'Deploy to staging.' },
+        { id: 'b', label: 'Wait' },
+      ],
+    };
+    const after = {
+      ...before,
+      options: [{ ...before.options[0], detail: 'Deploy to production.' }, before.options[1]],
+    } as typeof before;
+    const change = compareActions(before, after);
+    expect(change?.before).toContain('Deploy to staging.');
+    expect(change?.after).toContain('Deploy to production.');
+  });
+
+  test('choice ids, labels, recommendation, reason and order are compared before display', () => {
+    for (const after of [
+      { ...choice, options: [{ id: 'renamed', label: 'Ship now' }, choice.options[1]] },
+      { ...choice, options: [{ id: 'a', label: 'Deploy' }, choice.options[1]] },
+      { ...choice, recommended: 'a' },
+      { ...choice, why: 'The fix is urgent.' },
+      { ...choice, options: [...choice.options].reverse() },
+      { type: 'later' },
+    ])
+      compareActions(choice, after as AgendaRound['action']);
+  });
+
+  test('form behavior-only changes report the actual before/after values even with the same label', () => {
+    const field = {
+      id: 'region',
+      label: 'Region',
+      type: 'one' as const,
+      required: true,
+      name: 'Deployment region',
+      options: [{ label: 'US', description: 'Staging' }, { label: 'EU' }],
+      recommended: ['US'],
+    };
+    const before = { type: 'form' as const, fields: [field] };
+    const required = compareActions(before, { ...before, fields: [{ ...field, required: false }] });
+    expect(required?.before).toContain('required: yes');
+    expect(required?.after).toContain('required: no');
+    for (const afterField of [
+      { ...field, id: 'location' },
+      { ...field, label: 'Location' },
+      { ...field, name: 'Where to deploy' },
+      { ...field, type: 'many' },
+      { ...field, required: undefined },
+      { ...field, options: [{ label: 'USA' }, { label: 'EU' }], recommended: ['USA'] },
+      { ...field, options: [{ label: 'US', description: 'Production' }, { label: 'EU' }] },
+      { ...field, recommended: ['EU'] },
+      { ...field, options: [...field.options].reverse() },
+    ])
+      compareActions(before, { type: 'form', fields: [afterField] } as AgendaRound['action']);
+  });
+
+  test('object key order and the frozen reply never count as a rewrite of round words', () => {
+    const before = agenda({
+      rounds: [round('after', { type: 'form', fields: [{ id: 'f', label: 'Name', type: 'text' }] })],
+    });
+    const after = agenda({
+      rounds: [
+        {
+          after: 'after',
+          action: { fields: [{ type: 'text', label: 'Name', id: 'f' }], type: 'form' },
+          reply: { at: '2026-12-18T00:00:00.000Z', by: 'host', answer: { effect: 'done' } },
+        },
+      ],
+    });
+    expect(agendaChanges(before, after as typeof before)).toEqual([]);
   });
 });
 

@@ -9,6 +9,7 @@
  * PURE: no clock, no I/O. A part is a labelled piece of text (a premise, one tab, one round); a part that did not change is not
  * listed. A part that exists only on one side is listed with the other side `undefined` (an added or a removed tab).
  */
+import { canonicalJson } from '@ferretry/std';
 import type { AgendaAction, AgendaBody, AgendaRound, TopicBody } from './topics.ts';
 
 /** Which part of a document a change is of; `id` names the tab, or the round number, within it. */
@@ -150,6 +151,20 @@ const tabChange = (before: Tab | undefined, after: Tab | undefined): Change[] =>
 
 type AgendaDoc = Omit<AgendaBody, 'rounds'> & { readonly rounds: readonly AgendaRound[] };
 
+const fieldText = (field: Extract<AgendaAction, { type: 'form' }>['fields'][number]): string =>
+  [
+    `Field ${JSON.stringify(field.id)}: ${JSON.stringify(field.label)}`,
+    `Type: ${field.type}; required: ${field.required === undefined ? 'not specified' : field.required ? 'yes' : 'no'}`,
+    ...(field.name === undefined ? [] : [`Name: ${JSON.stringify(field.name)}`]),
+    ...(field.options ?? []).map(
+      option =>
+        `Option: ${JSON.stringify(option.label)}${option.description === undefined ? '' : ` — ${JSON.stringify(option.description)}`}`,
+    ),
+    ...(field.recommended === undefined
+      ? []
+      : [`Recommended: ${field.recommended.map(value => JSON.stringify(value)).join(', ')}`]),
+  ].join('\n\n');
+
 /** An action in words, the way a round's text shows it. */
 export const actionText = (action: AgendaAction): string => {
   switch (action.type) {
@@ -160,15 +175,41 @@ export const actionText = (action: AgendaAction): string => {
     case 'choice':
       return [
         `Action: choose one of ${action.options.map(option => option.label).join(', ')}`,
+        ...action.options.map(
+          option =>
+            `Option ${JSON.stringify(option.id)}: ${JSON.stringify(option.label)}${option.detail === undefined ? '' : ` — ${JSON.stringify(option.detail)}`}`,
+        ),
         `Recommended: ${action.options.find(option => option.id === action.recommended)?.label ?? action.recommended}. ${action.why}`,
+        `Recommended option: ${JSON.stringify(action.recommended)}`,
       ].join('\n\n');
     case 'form':
-      return `Action: fill in ${action.fields.map(field => field.label).join(', ')}`;
+      return [
+        `Action: fill in ${action.fields.map(field => field.label).join(', ')}`,
+        ...action.fields.map(fieldText),
+      ].join('\n\n');
   }
 };
 
 /** One round as text: what happens after the reply, and what the owner is asked to do. */
 export const roundText = (round: AgendaRound): string => `${round.after}\n\n${actionText(round.action)}`;
+
+/** Compare the written structure before rendering. Replies are frozen owner records, not a rewrite's words. */
+const roundChange = (index: number, before: AgendaRound | undefined, after: AgendaRound | undefined): Change[] => {
+  if (before !== undefined && after !== undefined) {
+    const old = canonicalJson({ after: before.after, action: before.action });
+    const next = canonicalJson({ after: after.after, action: after.action });
+    if (old.ok && next.ok && old.text === next.text) return [];
+  }
+  return [
+    {
+      part: 'round',
+      key: `round:${index + 1}`,
+      label: `Round ${index + 1}`,
+      ...opt('before', before === undefined ? undefined : roundText(before)),
+      ...opt('after', after === undefined ? undefined : roundText(after)),
+    },
+  ];
+};
 
 const linksText = (links: AgendaDoc['links']): string =>
   [
@@ -185,13 +226,7 @@ export const agendaChanges = (before: AgendaDoc, after: AgendaDoc): readonly Cha
     ...textChange('context', 'context', 'Context', before.context, after.context),
     ...textChange('where-we-are', 'where-we-are', 'Where we are', before.whereWeAre, after.whereWeAre),
     ...Array.from({ length: rounds }, (_, index) =>
-      textChange(
-        'round',
-        `round:${index + 1}`,
-        `Round ${index + 1}`,
-        before.rounds[index] === undefined ? undefined : roundText(before.rounds[index] as AgendaRound),
-        after.rounds[index] === undefined ? undefined : roundText(after.rounds[index] as AgendaRound),
-      ),
+      roundChange(index, before.rounds[index], after.rounds[index]),
     ).flat(),
     ...textChange('links', 'links', 'Links', linksText(before.links) || undefined, linksText(after.links) || undefined),
   ];
