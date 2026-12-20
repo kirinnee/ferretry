@@ -1,4 +1,5 @@
 import type { Clock, Cancel } from '../ports/clock.ts';
+import type { LinkHostOffer } from '../host-link.ts';
 import type { TailImplementation } from '../kernel.ts';
 import type { BusEffect, BusPayload, BusPeer, BusRequestContext, LedgeredAnswer } from './api.ts';
 import type { BusResult } from './errors.ts';
@@ -77,6 +78,11 @@ export interface HostedProgramContext {
   readonly announce: (topic: string, body: BusPayload) => void;
   /** The values the daemon put in this process's launch environment for the program (a folder, a list), by name. */
   readonly environment: Readonly<Record<string, string>>;
+  /**
+   * Only in a Tail host that runs on its own linked machine: what that machine offers, read fresh at each call. Absent in
+   * the Tail host the daemon launched, which therefore serves no offer.
+   */
+  readonly offer?: () => Promise<LinkHostOffer>;
 }
 
 export interface HostedProgramFactory {
