@@ -9,12 +9,12 @@ import { emptyView, reduce, threadView } from '../../daemon/lib/app-server/view.
 import { FakeAppServer, fakeProxy } from '../support/fake-app-server.ts';
 import { realClock } from '../support/ports.ts';
 
-test('shared protocol: start the queued item, preserve busy sends and interrupt the exact turn over the real socket', async () => {
+test('shared protocol: server busy proof keeps sends queued; other refusals require deletion before fallback', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'fy-p7-'));
   const server = await FakeAppServer.start(join(dir, 'app.sock'));
   server.addThread('thread-main');
   server.addThread('side-thread', { side: true });
-  server.overrides.set('thread/queue/start', { turn: { id: 'turn-1', status: 'inProgress' } });
+  server.refusing.set('thread/queue/start', { code: -32600, message: 'thread already has an active or pending turn' });
   const link = new CodexAppServerLink({
     spawn: fakeProxy(server).port,
     clock: realClock(),
@@ -40,7 +40,7 @@ test('shared protocol: start the queued item, preserve busy sends and interrupt 
     link.start();
     await until(() => link.state === 'ready' && threadView(view, 'thread-main')?.status === 'idle');
     const thread = { threadId: 'thread-main', link, view: () => view };
-    expect(await sendProtocol(thread, { text: 'first' })).toEqual({ kind: 'started', turnId: 'turn-1' });
+    expect(await sendProtocol(thread, { text: 'first' })).toEqual({ kind: 'queued', submissionId: 'queued-1' });
     server.notify('turn/started', { threadId: 'thread-main', turn: { id: 'turn-1', status: 'inProgress' } });
     await until(() => threadView(view, 'thread-main')?.activeTurnId === 'turn-1');
     server.refusing.set('thread/queue/start', {
@@ -76,10 +76,10 @@ test('shared protocol: start the queued item, preserve busy sends and interrupt 
     expect(server.received.at(-1)?.params).toEqual({ threadId: 'thread-main', turnId: 'turn-1' });
     expect(server.handshakes[0]).toMatchObject({ capabilities: { experimentalApi: true } });
     server.refusing.set('thread/queue/start', { code: -32601, message: 'start not supported' });
-    server.overrides.set('thread/queue/delete', { deleted: true });
+    // This older fake does not implement delete; lack of positive proof must suppress a typed retry.
     expect(await sendProtocol(thread, { text: 'typed fallback' })).toEqual({
       kind: 'unavailable',
-      reason: 'queue-not-started',
+      reason: 'unconfirmed',
     });
     expect(server.received.at(-1)).toMatchObject({
       method: 'thread/queue/delete',

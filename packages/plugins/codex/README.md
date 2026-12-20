@@ -27,7 +27,8 @@ A Codex ferret follows its runtime's `channel` at **every** launch (a start, a r
   that exact item. Both idle and busy views can be stale: `turn/start` would merge into another client's active turn,
   while queue/add alone leaves an idle item stuck on 0.170. Queue/start starts the exact item at idle, or atomically
   refuses an active/pending turn so it stays queued for the next turn. Other start refusals delete the exact item before
-  allowing typed fallback; unproved deletion never resends it. A stale expected turn is unavailable, and a lost acknowledgement is uncertain
+  allowing typed fallback; unproved deletion never resends it. If the TUI drains an item before our start request, the
+  missing-item acknowledgement is uncertain too. A stale expected turn is unavailable, and a lost acknowledgement is uncertain
   so the message is never typed twice. Typed launches keep their existing `codex queue` hand-over.
 - The Codex-specific `protocolTurns` / `stopProtocol` port interrupts the exact active turn through `turn/interrupt`.
   It accepts a proved turn-started event before the separate active-status notification. The shared harness Stop action

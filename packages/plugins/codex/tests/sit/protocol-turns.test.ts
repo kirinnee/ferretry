@@ -339,15 +339,24 @@ trust_level = "trusted"
       await until('idle turn reaches model', () => prompts.some(prompt => prompt.includes('IDLE_P7_SYNTHETIC')));
       await until('idle after the drained turn', () => {
         const current = threadView(view, threadId);
-        return current !== undefined && isIdle(current);
+        return current !== undefined && isIdle(current) && current.lastTurn?.turnId === started.turnId;
       });
+      const beforeIdleEvents = events.length;
       const idle = await sendProtocol(thread, { text: 'PLAIN_IDLE_P7_SYNTHETIC' });
-      expect(idle.kind).toBe('started');
-      if (idle.kind !== 'started') throw new Error('idle item did not start');
-      expect(idle.turnId).not.toBe(started.turnId);
+      // The TUI can drain this item before our queue/start. An absent item is uncertain, never safe to send twice.
+      if (idle.kind === 'unavailable') expect(idle.reason).toBe('unconfirmed');
+      else expect(['started', 'queued']).toContain(idle.kind);
       await until('plain idle item reaches model', () =>
         prompts.some(prompt => prompt.includes('PLAIN_IDLE_P7_SYNTHETIC')),
       );
+      await until('plain idle turn completion', () =>
+        events.slice(beforeIdleEvents).some(event => event.type === 'turn-completed'),
+      );
+      const idleTurns = events.slice(beforeIdleEvents).filter(event => event.type === 'turn-started');
+      expect(idleTurns).toHaveLength(1);
+      expect(idleTurns[0]?.turnId).not.toBe(started.turnId);
+      if (idle.kind === 'started') expect(idleTurns[0]?.turnId).toBe(idle.turnId);
+      expect(prompts.filter(prompt => prompt.includes('PLAIN_IDLE_P7_SYNTHETIC'))).toHaveLength(1);
       console.log(
         'M15',
         JSON.stringify({
