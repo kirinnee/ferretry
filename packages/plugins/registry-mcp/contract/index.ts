@@ -24,6 +24,19 @@ export const MCP_REGISTRY_PAGE_SIZE = 100;
 export const McpRegistryAddedSchema = z.strictObject({ added: z.boolean() });
 export type McpRegistryAdded = z.infer<typeof McpRegistryAddedSchema>;
 
+/**
+ * `GET /v1/registry-mcp`: where the list stands. `off`: not added. `reading`: the first read is running (`rows` so far; it
+ * goes on when the person leaves). `on`: read, with when. `failed`: the last read did not work, with why; older rows stay.
+ */
+export const McpRegistryStatusSchema = z.strictObject({
+  added: z.boolean(),
+  state: z.enum(['off', 'reading', 'on', 'failed']),
+  rows: z.number().int().nonnegative(),
+  readAt: z.string().max(40).optional(),
+  note: z.string().max(280).optional(),
+});
+export type McpRegistryStatus = z.infer<typeof McpRegistryStatusSchema>;
+
 /** Whether the person added the list. Absent means no. */
 export const McpRegistrySwitch = defineState({
   name: 'switch',

@@ -349,6 +349,167 @@ describe('the MCP Registry list, when it does not work', () => {
   });
 });
 
+describe('the MCP Registry list, said to the person', () => {
+  test('is off until added, reads (with how far) while the first read runs, then on with when', async () => {
+    // Arrange
+    const h = harness();
+    h.added = false;
+    h.replies = [answer([server('a/one')], 'a/one:1.0.0'), answer([server('a/two')])];
+    const list = new McpRegistryList(h.deps);
+
+    // Act
+    const off = await list.status();
+    h.added = true;
+    const waiting = await list.status();
+    const first = await list.page(undefined, signal);
+    const reading = await list.status();
+    await list.page(first.next, signal);
+    const on = await list.status();
+
+    // Assert
+    expect(off).toEqual({ added: false, state: 'off', rows: 0 });
+    expect(waiting).toEqual({ added: true, state: 'reading', rows: 0 });
+    expect(reading).toEqual({ added: true, state: 'reading', rows: 1 });
+    expect(on).toEqual({ added: true, state: 'on', rows: 2, readAt: new Date(NOW).toISOString() });
+  });
+
+  test('says why a read failed, keeps the rows it had, and is on again after one that works', async () => {
+    // Arrange
+    const h = harness();
+    readBefore(h, { checkedAt: NOW - 2 * HOUR });
+    h.replies = [new Response('', { status: 500 }), answer([server('a/three')])];
+    const list = new McpRegistryList(h.deps);
+
+    // Act
+    await list.page(undefined, signal).catch(() => undefined);
+    const failed = await list.status();
+    await readAll(list);
+    const again = await list.status();
+
+    // Assert
+    expect(failed).toMatchObject({ state: 'failed', rows: 2, note: 'The MCP Registry answered 500.' });
+    expect(again).toMatchObject({ state: 'on', rows: 3 });
+  });
+
+  test('a failure that is not one of its own is worded as this machine words it', async () => {
+    // Arrange
+    const h = harness();
+    h.replies = [answer([server('a/one')], 'a/one:1.0.0')];
+    const list = new McpRegistryList({
+      ...h.deps,
+      sleep: async () => {
+        throw new Error('the clock broke');
+      },
+    });
+    const first = await list.page(undefined, signal);
+
+    // Act
+    await expect(list.page(first.next, signal)).rejects.toThrow('the clock broke');
+
+    // Assert
+    expect(await list.status()).toMatchObject({ state: 'failed', note: 'The MCP Registry could not be read.' });
+  });
+
+  test('taking it away forgets what was read', async () => {
+    // Arrange
+    const h = harness();
+    h.replies = [answer([server('a/one')])];
+    const list = new McpRegistryList(h.deps);
+    await readAll(list);
+
+    // Act
+    list.reset();
+
+    // Assert
+    expect(await list.status()).toEqual({ added: true, state: 'reading', rows: 0 });
+  });
+});
+
+describe('a first read that stops part way', () => {
+  test('goes on from the page it reached, handing Find what it holds first, and asks the registry nothing it already has', async () => {
+    // Arrange
+    const h = harness();
+    h.replies = [
+      answer([server('a/one')], 'a/one:1.0.0'),
+      answer([server('a/two')], 'a/two:1.0.0'),
+      new Response('', { status: 500 }),
+    ];
+    const list = new McpRegistryList(h.deps);
+    const first = await list.page(undefined, signal);
+    const second = await list.page(first.next, signal);
+    await expect(list.page(second.next, signal)).rejects.toThrow('answered 500');
+    h.clock.now += 2 * HOUR;
+    h.replies = [answer([server('a/three')])];
+
+    // Act
+    const again = await readAll(list);
+
+    // Assert
+    expect(names(again)).toEqual(['a/one', 'a/three', 'a/two']);
+    expect(h.urls.map(url => new URL(url).searchParams.get('cursor'))).toEqual([
+      null,
+      'a/one:1.0.0',
+      'a/two:1.0.0',
+      'a/two:1.0.0',
+    ]);
+    expect(h.saved).toHaveLength(1);
+    expect(h.saved[0]?.rows).toHaveLength(3);
+  });
+
+  test('is not asked again at once after a refusal, and starts again from the first page when it was left for a day', async () => {
+    // Arrange
+    const h = harness();
+    h.replies = [
+      answer([server('a/one')], 'a/one:1.0.0'),
+      new Response('', { status: 429, headers: { 'retry-after': '60' } }),
+    ];
+    const list = new McpRegistryList(h.deps);
+    const first = await list.page(undefined, signal);
+    await expect(list.page(first.next, signal)).rejects.toThrow('answered 429');
+
+    // Act and assert
+    await expect(list.page(undefined, signal)).rejects.toThrow('left alone');
+    h.clock.now += 25 * HOUR;
+    h.replies = [answer([server('a/fresh')])];
+    expect(names(await readAll(list))).toEqual(['a/fresh']);
+    expect(new URL(h.urls.at(-1) ?? '').searchParams.has('cursor')).toBe(false);
+  });
+
+  test('a place in a stopped read that is no longer there is refused, never guessed', async () => {
+    // Arrange
+    const h = harness();
+    const list = new McpRegistryList(h.deps);
+
+    // Act and assert
+    await expect(list.page('b:0', signal)).rejects.toThrow('interrupted');
+  });
+
+  test('hands a long held read in slices, and a bad place is refused', async () => {
+    // Arrange
+    const h = harness();
+    const many = Array.from({ length: SERVE_SLICE + 3 }, (_, at) => server(`x/${String(at)}`));
+    h.replies = [answer(many, 'x/last:1.0.0'), new Response('', { status: 500 })];
+    const list = new McpRegistryList(h.deps);
+    const first = await list.page(undefined, signal);
+    await expect(list.page(first.next, signal)).rejects.toThrow('answered 500');
+    h.clock.now += HOUR;
+    h.replies = [answer([])];
+
+    // Act
+    const a = await list.page(undefined, signal);
+    const b = await list.page(a.next, signal);
+
+    // Assert
+    expect([a.entries.length, a.next, b.entries.length, b.next]).toEqual([
+      SERVE_SLICE,
+      `b:${String(SERVE_SLICE)}`,
+      3,
+      'f:x/last:1.0.0',
+    ]);
+    await expect(list.page('b:-1', signal)).rejects.toThrow('interrupted');
+  });
+});
+
 describe('Retry-After', () => {
   test('reads seconds and dates, caps them, and ignores what says nothing', () => {
     expect(retryAfterMs('30', NOW)).toBe(30_000);

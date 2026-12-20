@@ -18,7 +18,12 @@ import {
   type RegistryFindSource,
   type RegistryFindSourcePage,
 } from '@ferretry/plugin-registry/contract';
-import { MCP_REGISTRY_MAX_ROWS, type McpRegistryCache, type McpRegistryCachedRow } from '../../contract/index.ts';
+import {
+  MCP_REGISTRY_MAX_ROWS,
+  type McpRegistryCache,
+  type McpRegistryCachedRow,
+  type McpRegistryStatus,
+} from '../../contract/index.ts';
 import { mcpRegistryPageUrl, readMcpRegistryPage } from './api.ts';
 
 export const MIN_READ_GAP_MS = 55 * 60_000;
@@ -37,9 +42,12 @@ export const MAX_CHANGE_PAGES = 50;
 export const SERVE_SLICE = 1_000;
 /** An incremental read asks from a little before the last one began, so a change made while it ran is not missed. */
 export const OVERLAP_MS = 5 * 60_000;
+/** A first read that stopped part way goes on from where it was for this long; after it, it starts again. */
+export const RESUME_WITHIN_MS = 24 * 60 * 60_000;
 
 const FULL = 'f:';
 const KEPT = 'k:';
+const HELD = 'b:';
 
 export interface McpRegistryListDeps {
   readonly request: (url: string, init: RequestInit) => Promise<Response>;
@@ -49,6 +57,7 @@ export interface McpRegistryListDeps {
   readonly save: (cache: McpRegistryCache) => Promise<void>;
   /** Whether the person added the list. */
   readonly added: () => boolean;
+  /** Names the product and nothing else: never a person, a machine, a path or a version. */
   readonly userAgent: string;
   /** The most rows kept; the contract's limit unless a test says less. */
   readonly maxRows?: number;
@@ -81,7 +90,16 @@ export class McpRegistryList implements RegistryFindSource {
   #cache: McpRegistryCache | undefined;
   #loaded = false;
   /** The rows being read in full, held until the last page arrives. */
-  #building: { readonly rows: Map<string, McpRegistryCachedRow>; readonly began: number } | undefined;
+  #building:
+    | {
+        readonly rows: Map<string, McpRegistryCachedRow>;
+        readonly began: number;
+        /** Where the registry's own paging stands: the page to ask for next. Absent before the first page. */
+        resume?: string;
+      }
+    | undefined;
+  /** The sentence of the last read that did not work; cleared by the next that does. */
+  #failure: string | undefined;
   #kept: readonly McpRegistryCachedRow[] = [];
   /** No ask before this instant: the registry said wait, or refused. */
   #notBefore = 0;
@@ -96,16 +114,53 @@ export class McpRegistryList implements RegistryFindSource {
     return this.#deps.added();
   }
 
+  /** How the list stands, for the person: off, reading (with how far), on, or failed (with why). */
+  async status(): Promise<McpRegistryStatus> {
+    await this.#load();
+    const rows = this.#building?.rows.size ?? this.#kept.length;
+    const readAt = this.#cache === undefined ? {} : { readAt: new Date(this.#cache.checkedAt).toISOString() };
+    if (!this.#deps.added()) return { added: false, state: 'off', rows: 0 };
+    if (this.#failure !== undefined) return { added: true, state: 'failed', rows, ...readAt, note: this.#failure };
+    // Added, and nothing read yet: the first read is the next thing Find does.
+    if (this.#building !== undefined || this.#cache === undefined) return { added: true, state: 'reading', rows };
+    return { added: true, state: 'on', rows, ...readAt };
+  }
+
+  /** Forgets everything read: a read in progress is dropped and the kept rows go (the caller deletes the file). */
+  reset(): void {
+    this.#building = undefined;
+    this.#cache = undefined;
+    this.#kept = [];
+    this.#failure = undefined;
+    this.#notBefore = 0;
+    this.#loaded = true;
+  }
+
   async page(cursor: string | undefined, signal: AbortSignal): Promise<RegistryFindSourcePage> {
+    try {
+      const page = await this.#page(cursor, signal);
+      this.#failure = undefined;
+      return page;
+    } catch (error) {
+      this.#failure = error instanceof McpRegistryReadFailed ? error.message : 'The MCP Registry could not be read.';
+      throw error;
+    }
+  }
+
+  async #page(cursor: string | undefined, signal: AbortSignal): Promise<RegistryFindSourcePage> {
     if (!this.#deps.added()) throw new McpRegistryReadFailed('The MCP Registry has not been added.');
     if (cursor?.startsWith(FULL) === true) return await this.#fullPage(cursor.slice(FULL.length), signal);
     if (cursor?.startsWith(KEPT) === true) return this.#keptSlice(Number(cursor.slice(KEPT.length)));
+    if (cursor?.startsWith(HELD) === true) return this.#heldSlice(Number(cursor.slice(HELD.length)));
     if (cursor !== undefined) throw new McpRegistryReadFailed('The list was asked from a place it never gave.');
     await this.#load();
     const now = this.#deps.now();
     const held = this.#cache;
-    if (held !== undefined && now - held.checkedAt < MIN_READ_GAP_MS) return this.#serve(held);
     if (now < this.#notBefore) throw new McpRegistryReadFailed('The MCP Registry asked to be left alone for a while.');
+    // A first read that stopped part way goes on from the page it reached; it never starts over while it can go on.
+    const partial = this.#building;
+    if (partial?.resume !== undefined && now - partial.began < RESUME_WITHIN_MS) return this.#heldSlice(0);
+    if (held !== undefined && now - held.checkedAt < MIN_READ_GAP_MS) return this.#serve(held);
     if (held === undefined || now - held.fullAt > FULL_READ_AGAIN_MS) return await this.#fullPage(undefined, signal);
     return (await this.#incremental(held, signal)) ?? (await this.#fullPage(undefined, signal));
   }
@@ -130,7 +185,10 @@ export class McpRegistryList implements RegistryFindSource {
         building.rows.set(change.row[0], change.row);
         fresh.push(change.row);
       } else if (change.kind === 'gone') building.rows.delete(change.name);
-    if (page.next !== undefined) return { entries: fresh.map(entryOf), next: `${FULL}${page.next}` };
+    if (page.next !== undefined) {
+      building.resume = page.next;
+      return { entries: fresh.map(entryOf), next: `${FULL}${page.next}` };
+    }
     this.#building = undefined;
     await this.#keep({
       since: new Date(building.began - OVERLAP_MS).toISOString(),
@@ -179,6 +237,19 @@ export class McpRegistryList implements RegistryFindSource {
   #serve(cache: McpRegistryCache): RegistryFindSourcePage {
     this.#kept = cache.rows;
     return this.#keptSlice(0);
+  }
+
+  /** The rows a stopped first read already holds, handed to Find again, and then the read goes on from its page. */
+  #heldSlice(from: number): RegistryFindSourcePage {
+    const building = this.#building;
+    if (building?.resume === undefined || !Number.isInteger(from) || from < 0)
+      throw new McpRegistryReadFailed('The read was interrupted; it starts again next time.');
+    const rows = [...building.rows.values()];
+    const end = from + SERVE_SLICE;
+    return {
+      entries: rows.slice(from, end).map(entryOf),
+      next: end < rows.length ? `${HELD}${String(end)}` : `${FULL}${building.resume}`,
+    };
   }
 
   #keptSlice(from: number): RegistryFindSourcePage {

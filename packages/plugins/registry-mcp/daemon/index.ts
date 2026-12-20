@@ -1,7 +1,7 @@
 import { implementDaemon } from '@ferretry/kernel/manifest';
 import { milliseconds } from '@ferretry/std';
 import manifest from '../manifest.ts';
-import { MCP_REGISTRY_LIST_ID } from '../contract/index.ts';
+import { MCP_REGISTRY_LIST_ID, McpRegistryCacheFile } from '../contract/index.ts';
 import { cacheStore, loadSwitch, saveSwitch } from './adapters/state.ts';
 import { McpRegistryList } from './lib/list.ts';
 import { registryMcpRoutes } from './lib/routes.ts';
@@ -23,11 +23,19 @@ export default implementDaemon(manifest, {
     });
     return {
       routes: registryMcpRoutes({
-        added: () => added,
+        status: async () => {
+          await ready;
+          return await list.status();
+        },
         set: async value => {
           await ready;
           await saveSwitch(kernel.state, value);
           added = value;
+          // Taking it away is at once: its rows leave Find (`active()` is false), and what was read is deleted.
+          if (!value) {
+            list.reset();
+            await kernel.state.remove(McpRegistryCacheFile);
+          }
         },
       }),
       hooks: { [`registry.find-sources:${MCP_REGISTRY_LIST_ID}`]: list },
