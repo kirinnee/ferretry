@@ -5,5 +5,6 @@ export const TrashPathsRequestSchema = z.strictObject({ paths: z.array(z.string(
 export const TrashPathsAnswerSchema = z.strictObject({
   moved: z.array(z.strictObject({ path: z.string(), trash: z.string() })),
   refused: z.array(z.strictObject({ path: z.string(), reason: z.string() })),
+  uncertain: z.array(z.strictObject({ path: z.string(), trash: z.string(), reason: z.string() })).optional(),
 });
 export type TrashPathsAnswer = z.infer<typeof TrashPathsAnswerSchema>;

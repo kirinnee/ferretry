@@ -13,7 +13,8 @@ export default defineVerbs(({ client, environment, verb }) => ({
     else {
       for (const moved of answer.moved) io.report(`${moved.path} → ${moved.trash}`);
       for (const refused of answer.refused) io.error(`Refused ${refused.path}: ${refused.reason}`);
+      for (const uncertain of answer.uncertain ?? []) io.error(`Unconfirmed ${uncertain.path}: ${uncertain.reason}`);
     }
-    if (answer.refused.length > 0) io.setExitCode(1);
+    if (answer.refused.length > 0 || (answer.uncertain?.length ?? 0) > 0) io.setExitCode(1);
   }),
 }));

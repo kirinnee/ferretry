@@ -20,6 +20,7 @@ export async function kernelTrash(input: {
   readonly current: () => Promise<void>;
   readonly nowMs: () => number;
   readonly batch: () => string;
+  readonly skippedCollection?: () => void;
 }): Promise<TrashPathsPorts & { close(): Promise<void> }> {
   const { root, managed } = input;
   const at = (name: string) => {
@@ -27,6 +28,7 @@ export async function kernelTrash(input: {
     return resolved.ok ? resolved.value : fail('path is outside the work folder');
   };
   const folder = at('');
+  if (folder !== managed.path) fail('fy rm cannot reach the whole work folder from this subfolder; ask your lead');
   if ((await root.realPath(folder)) !== folder) fail('the work folder changed');
   const metadata = [managed.gitDir, managed.commonDir];
   const access = createRepoWorktreeAccess(path => {
@@ -84,6 +86,7 @@ export async function kernelTrash(input: {
         trashGit(status, stages, prefix === '' ? '' : `${prefix}/`) ?? fail('Git returned an unknown answer');
       const refused = trashGitRefusal(facts, path);
       if (refused !== undefined) fail(refused);
+      return facts.ignoredFolders.includes(path);
     };
     /** Never follow a link on the way; the move independently enforces this through held descriptors. */
     const parents = async (path: string) => {
@@ -92,12 +95,13 @@ export async function kernelTrash(input: {
         if ((await root.lstat(at(parts.slice(0, index).join('/'))))?.kind !== 'directory')
           fail('a parent is missing or is a link');
     };
-    const inspect = async (path: string, trash = false): Promise<string> => {
+    const inspect = async (path: string): Promise<string> => {
       await input.current();
       await parents(path);
+      const ignored = await policy(path);
       const entries: unknown[] = [];
       const walk = async (name: string): Promise<void> => {
-        if (entries.length >= TRASH_ENTRY_LIMIT) fail('the folder has too many entries to check');
+        if (entries.length >= TRASH_ENTRY_LIMIT) fail('too many files to check: name smaller folders');
         const stat = (await root.lstat(at(name))) ?? fail('a path is missing or unreadable');
         const identity = (await root.fileIdentity(at(name))) ?? fail('a path cannot be identified');
         if (identity.device !== own.device)
@@ -106,17 +110,16 @@ export async function kernelTrash(input: {
           );
         if (stat.kind === 'other') fail('not a file, folder or link');
         entries.push([name, stat, String(identity.device), String(identity.inode)]);
-        if (stat.kind !== 'directory') return;
+        if (stat.kind !== 'directory' || ignored) return;
         const children = await root.entries(at(name), { strict: true });
-        if (children.length > TRASH_ENTRY_LIMIT - entries.length) fail('the folder has too many entries to check');
+        if (children.length > TRASH_ENTRY_LIMIT - entries.length) fail('too many files to check: name smaller folders');
         for (const child of [...children].sort((a, b) => a.name.localeCompare(b.name))) {
-          if (child.name.toLowerCase() === '.git' || (!trash && child.name.toLowerCase() === TRASH_FOLDER))
+          if (child.name.toLowerCase() === '.git' || child.name.toLowerCase() === TRASH_FOLDER)
             fail('another repository or a protected trash folder');
           await walk(`${name}/${child.name}`);
         }
       };
       await walk(path);
-      if (!trash) await policy(path);
       return JSON.stringify(entries);
     };
     const trashFolder = async () => {
@@ -131,23 +134,38 @@ export async function kernelTrash(input: {
       batch: input.batch,
       inspect: async path => await inspect(path),
       collect: async () => {
-        if (!(await trashFolder())) return;
-        const entries = await root.entries(at(TRASH_FOLDER), { strict: true });
-        if (entries.length > TRASH_ENTRY_LIMIT) fail('the trash has too many entries to check');
-        for (const entry of entries) {
-          if (entry.kind !== 'directory' || !expiredTrash(entry.name, input.nowMs())) continue;
-          const path = `${TRASH_FOLDER}/${entry.name}`;
-          await inspect(path, true);
-          const identity = (await root.fileIdentity(at(path))) ?? fail('the old trash changed');
-          await root.remove(at(path), {
-            expectedIdentity: identity,
-            beforeDelete: async () => {
-              // Each removal is identity-bound; parents must still be plain and inside this work folder.
-              await input.current();
-              if (!(await trashFolder()) || !same(await root.fileIdentity(at(path)), identity))
-                fail('the old trash changed');
-            },
-          });
+        const skipped = () => {
+          try {
+            input.skippedCollection?.();
+          } catch {
+            /* Logging cannot block a move either. */
+          }
+        };
+        try {
+          if (!(await trashFolder())) return;
+          const entries = await root.entries(at(TRASH_FOLDER), { strict: true });
+          for (const entry of entries) {
+            if (entry.kind !== 'directory' || !expiredTrash(entry.name, input.nowMs())) continue;
+            try {
+              const path = `${TRASH_FOLDER}/${entry.name}`;
+              await parents(path);
+              if ((await root.lstat(at(path)))?.kind !== 'directory') fail('the old trash changed');
+              const identity = (await root.fileIdentity(at(path))) ?? fail('the old trash changed');
+              await root.remove(at(path), {
+                expectedIdentity: identity,
+                beforeDelete: async () => {
+                  // Each removal is identity-bound; parents must still be plain and inside this work folder.
+                  await input.current();
+                  if (!(await trashFolder()) || !same(await root.fileIdentity(at(path)), identity))
+                    fail('the old trash changed');
+                },
+              });
+            } catch {
+              skipped();
+            }
+          }
+        } catch {
+          skipped();
         }
       },
       prepare: async batch => {
@@ -162,7 +180,7 @@ export async function kernelTrash(input: {
         if ((await root.lstat(at(`${TRASH_FOLDER}/${batch}`))) !== undefined) fail('this trash batch already exists');
         await root.makeDirectory(at(`${TRASH_FOLDER}/${batch}`));
       },
-      move: async (path, batch, proof) => {
+      move: async (path, batch, proof): Promise<void | 'missing' | 'uncertain'> => {
         const identity = (await root.fileIdentity(at(path))) ?? fail('the source changed');
         const target = `${TRASH_FOLDER}/${batch}/${path}`;
         await root.makeDirectory(at(dirname(target)));
@@ -179,6 +197,14 @@ export async function kernelTrash(input: {
             await input.current();
           });
         } catch (error) {
+          // A sync or second look can fail after rename. Report retained bytes as moved, never as refused.
+          try {
+            const source = await root.fileIdentity(at(path));
+            const retained = await root.fileIdentity(at(target));
+            if (!same(source, identity)) return same(retained, identity) ? undefined : 'missing';
+          } catch {
+            return 'uncertain';
+          }
           const reason =
             typeof error === 'object' && error !== null ? (error as { readonly refusal?: unknown }).refusal : undefined;
           if (reason === 'no_descriptor_reach' || reason === 'cross_device')

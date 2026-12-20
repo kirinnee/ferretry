@@ -1,5 +1,16 @@
 import { afterEach, expect, test } from 'bun:test';
-import { mkdir, mkdtemp, readFile, readlink, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  readlink,
+  realpath,
+  rename,
+  rm,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { ok } from '@ferretry/std';
 import type { FencedPath, FerretId, RootHandle, SpawnPort } from '@ferretry/kernel/contract';
@@ -331,7 +342,7 @@ test('a mount, special entry, vanished identity or unreadable folder refuses', a
   });
   expect(await readFile(`${f.folder}/clean`, 'utf8')).toBe('committed');
 });
-test('wide selections and overlarge trash listings refuse before any move or deletion', async () => {
+test('wide non-ignored selections refuse plainly but collection has no entry limit', async () => {
   const f = await fresh();
   await mkdir(`${f.folder}/tree`);
   await mkdir(`${f.folder}/.fy-trash`);
@@ -344,12 +355,12 @@ test('wide selections and overlarge trash listings refuse before any move or del
     f,
     async ports => {
       await expect(ports.inspect('tree')).rejects.toThrow('too many');
-      await expect(ports.collect()).rejects.toThrow('too many');
+      await ports.collect();
     },
     { root },
   );
 });
-test('a changed old batch is refused at the deletion guard', async () => {
+test('a changed old batch is skipped at the deletion guard without failing the command', async () => {
   const f = await fresh();
   await mkdir(`${f.folder}/.fy-trash/${batch}`, { recursive: true });
   await writeFile(`${f.folder}/.fy-trash/${batch}/a`, 'keep');
@@ -362,12 +373,137 @@ test('a changed old batch is refused at the deletion guard', async () => {
       await options?.beforeDelete?.();
     },
   };
-  await withPorts(f, async ports => await expect(ports.collect()).rejects.toThrow('old trash changed'), {
+  let skipped = 0;
+  await withPorts(f, async ports => await ports.collect(), {
     root,
     nowMs: () => made + TRASH_MAX_AGE_MS + 1,
+    skippedCollection: () => {
+      skipped++;
+    },
   });
+  expect(skipped).toBe(1);
   expect(await readFile(`${f.folder}/.fy-trash/${batch}/a`, 'utf8')).toBe('keep');
 });
+
+test('a whole ignored folder with 20,000 files is moved without walking it; old large batches clear afterward', async () => {
+  const f = await fresh();
+  await writeFile(`${f.folder}/.gitignore`, 'bulk/\n');
+  await setupGit(f.folder, 'add', '.gitignore');
+  await setupGit(f.folder, 'commit', '-qm', 'ignore build files');
+  await mkdir(`${f.folder}/bulk`);
+  for (let at = 0; at < 20_000; at += 64)
+    await Promise.all(
+      Array.from({ length: Math.min(64, 20_000 - at) }, (_, n) =>
+        writeFile(`${f.folder}/bulk/${at + n}`, `bytes-${at + n}`),
+      ),
+    );
+  const old = `${made - TRASH_MAX_AGE_MS - 1}-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa`;
+  await mkdir(`${f.folder}/.fy-trash/${old}/.git`, { recursive: true });
+  await writeFile(`${f.folder}/.fy-trash/${old}/.git/marker`, 'old retained bytes');
+  const root: RootHandle = {
+    ...f.root,
+    entries: async (path, options) => {
+      if (String(path) === `${f.folder}/bulk`) throw new Error('ignored folder must not be walked');
+      return await f.root.entries(path, options);
+    },
+  };
+  const started = performance.now();
+  const answer = await withPorts(f, async ports => await trashPaths(ports, ['bulk']), { root });
+  const elapsedMs = performance.now() - started;
+  expect(answer.refused).toEqual([]);
+  expect(await readdir(answer.moved[0]!.trash)).toHaveLength(20_000);
+  expect(await readFile(`${answer.moved[0]!.trash}/19999`, 'utf8')).toBe('bytes-19999');
+  await expect(readdir(`${f.folder}/.fy-trash/${old}`)).rejects.toMatchObject({ code: 'ENOENT' });
+  console.info(`fy rm ignored folder: 20000 entries, command ${elapsedMs.toFixed(1)}ms`);
+  const next = `${made + TRASH_MAX_AGE_MS + 1}-cccccccccccccccccccccccccccccccc`;
+  const after = await withPorts(f, async ports => await trashPaths(ports, ['.gitignore']), {
+    nowMs: () => made + TRASH_MAX_AGE_MS + 1,
+    batch: () => next,
+  });
+  expect(after.moved).toHaveLength(1);
+  await expect(readdir(`${f.folder}/.fy-trash/${batch}`)).rejects.toMatchObject({ code: 'ENOENT' });
+});
+
+test('one failed expired batch does not block a move or the next expired batch; failed logging is harmless', async () => {
+  const f = await fresh();
+  const old = `${made - TRASH_MAX_AGE_MS - 1}-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa`;
+  const other = `${made - TRASH_MAX_AGE_MS - 2}-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb`;
+  await mkdir(`${f.folder}/.fy-trash/${old}`, { recursive: true });
+  await mkdir(`${f.folder}/.fy-trash/${other}`);
+  await writeFile(`${f.folder}/.fy-trash/${old}/a`, 'retained');
+  let skipped = 0;
+  const root: RootHandle = {
+    ...f.root,
+    remove: async (path, options) => {
+      expect(await Bun.file(`${f.folder}/clean`).exists()).toBe(false);
+      if (String(path).endsWith(old)) throw new Error('unreadable old batch');
+      await f.root.remove(path, options);
+    },
+  };
+  const answer = await withPorts(f, async ports => await trashPaths(ports, ['clean']), {
+    root,
+    skippedCollection: () => {
+      skipped++;
+      throw new Error('logger off');
+    },
+  });
+  expect(answer.moved).toHaveLength(1);
+  expect(skipped).toBe(1);
+  expect(await readFile(`${f.folder}/.fy-trash/${old}/a`, 'utf8')).toBe('retained');
+  await expect(readdir(`${f.folder}/.fy-trash/${other}`)).rejects.toMatchObject({ code: 'ENOENT' });
+});
+
+test('a failed trash listing is logged once and never breaks a successful move', async () => {
+  const f = await fresh();
+  let skipped = 0;
+  const root: RootHandle = {
+    ...f.root,
+    entries: async (path, options) => {
+      if (String(path) === `${f.folder}/.fy-trash`) throw new Error('listing failed');
+      return await f.root.entries(path, options);
+    },
+  };
+  const answer = await withPorts(f, async ports => await trashPaths(ports, ['clean']), {
+    root,
+    skippedCollection: () => {
+      skipped++;
+    },
+  });
+  expect(answer.moved).toHaveLength(1);
+  expect(skipped).toBe(1);
+});
+
+for (const outcome of ['retained', 'missing', 'unreadable'] as const)
+  test(`a post-rename proof or sync error reports ${outcome} honestly`, async () => {
+    const f = await fresh();
+    let moved = false;
+    const root: RootHandle = {
+      ...f.root,
+      trashRename: async (...args) => {
+        await f.root.trashRename!(...args);
+        moved = true;
+        if (outcome === 'missing') await rename(String(args[1]), `${String(args[1])}.elsewhere`);
+        throw new Error('sync or second look failed');
+      },
+      fileIdentity: async path => {
+        if (moved && outcome === 'unreadable') throw new Error('proof unreadable');
+        return await f.root.fileIdentity(path);
+      },
+    };
+    const answer = await withPorts(f, async ports => await trashPaths(ports, ['clean']), { root });
+    expect(answer.refused).toEqual([]);
+    if (outcome === 'retained') {
+      expect(answer.moved[0]?.trash).toBe(`${f.folder}/.fy-trash/${batch}/clean`);
+      expect(await readFile(answer.moved[0]!.trash, 'utf8')).toBe('committed');
+    } else {
+      expect(answer.moved).toEqual([]);
+      expect(answer.uncertain?.[0]?.reason).toContain(`${f.folder}/.fy-trash/${batch}`);
+      if (outcome === 'missing') expect(answer.uncertain?.[0]?.reason).toContain('source is gone');
+      expect(
+        await readFile(`${f.folder}/.fy-trash/${batch}/clean${outcome === 'missing' ? '.elsewhere' : ''}`, 'utf8'),
+      ).toBe('committed');
+    }
+  });
 
 test('the real route gets its work folder only from the session credential and runs with Warden absent', async () => {
   const f = await fresh();
@@ -375,15 +511,18 @@ test('the real route gets its work folder only from the session credential and r
   await state.write(WorktreesFile, { worktrees: [f.managed], intents: [] });
   const id = 'f1' as FerretId;
   let live = true;
+  let currentFolder = f.folder;
+  let workRoot = f.root;
   const served = trashFeature.register({
     ready: async () => {},
     registry: {
-      get: (asked: string) => (asked === id && live ? { id, folder: f.folder, state: 'working' } : undefined),
+      get: (asked: string) => (asked === id && live ? { id, folder: currentFolder, state: 'working' } : undefined),
     },
     kernel: {
       state,
       roots: {
-        root: (kind: string, scope: { subfolder?: string }) => (kind === 'work' ? f.root : f.imports(scope.subfolder!)),
+        root: (kind: string, scope: { subfolder?: string }) =>
+          kind === 'work' ? workRoot : f.imports(scope.subfolder!),
       },
       spawn: f.spawn,
       clock: { nowMs: () => made },
@@ -412,4 +551,18 @@ test('the real route gets its work folder only from the session credential and r
   expect(await readFile(parsed.moved[0]!.trash, 'utf8')).toBe('committed');
   live = false;
   await expect(call({ paths: ['.gitignore'] })).rejects.toMatchObject({ code: 'trash_refused' });
+  live = true;
+  await mkdir(`${f.folder}/src`);
+  await writeFile(`${f.folder}/src/new`, 'subfolder bytes');
+  await state.write(WorktreesFile, { worktrees: [{ ...f.managed, relativeCwd: 'src' }], intents: [] });
+  currentFolder = `${f.folder}/src`;
+  const nested = TrashPathsAnswerSchema.parse(JSON.parse((await call({ paths: [`${f.folder}/src/new`] })).body));
+  // A host that holds the whole work root retains paths in that root's trash, including the subfolder hierarchy.
+  expect(nested.moved[0]?.trash).toContain(`${f.folder}/.fy-trash/`);
+  expect(nested.moved[0]?.trash).toEndWith('/src/new');
+  expect(await readFile(nested.moved[0]!.trash, 'utf8')).toBe('subfolder bytes');
+  await writeFile(`${f.folder}/src/other`, 'keep');
+  workRoot = { ...f.root, resolve: path => f.root.resolve(path === '' ? 'src' : path) };
+  await expect(call({ paths: [`${f.folder}/src/other`] })).rejects.toThrow('whole work folder');
+  expect(await readFile(`${f.folder}/src/other`, 'utf8')).toBe('keep');
 });

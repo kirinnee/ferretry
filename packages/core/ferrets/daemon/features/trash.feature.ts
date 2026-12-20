@@ -1,6 +1,7 @@
 import { ApiError, jsonResponse, type FerretId } from '@ferretry/kernel/contract';
 import { ferretOf } from '@ferretry/core-gate/contract';
 import { randomUUID } from 'node:crypto';
+import { join } from 'node:path';
 import { TrashPathsRequestSchema } from '../../contract/trash.ts';
 import { parseBody } from '../lib/http/body.ts';
 import { StateManagedWorktreeRegistry } from '../adapters/worktrees/state-registry.ts';
@@ -19,7 +20,7 @@ export default {
         throw new Error('fy rm needs a live ferret’s own work folder');
       const managed = (await worktrees.read()).worktrees.find(
         row =>
-          row.path === recorded.folder &&
+          (row.path === recorded.folder || join(row.path, row.relativeCwd) === recorded.folder) &&
           row.origin !== 'adopted' &&
           row.removedAt === undefined &&
           row.removalStartedAt === undefined &&
@@ -28,7 +29,7 @@ export default {
       if (managed === undefined) throw new Error('fy rm works only in your own work folder made by Ferretry');
       const current = async () => {
         const live = registry.get(ferret);
-        const still = (await worktrees.read()).worktrees.find(row => row.path === recorded.folder);
+        const still = (await worktrees.read()).worktrees.find(row => row.path === managed.path);
         if (
           live === undefined ||
           live.state === 'stopped' ||
@@ -45,6 +46,7 @@ export default {
         current,
         nowMs: () => kernel.clock.nowMs(),
         batch: () => `${String(kernel.clock.nowMs())}-${randomUUID().replaceAll('-', '')}`,
+        skippedCollection: () => kernel.log?.info('ferrets.trash_collection_skipped'),
       });
       try {
         return await trashPaths(ports, paths);

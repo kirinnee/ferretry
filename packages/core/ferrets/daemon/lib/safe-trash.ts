@@ -24,6 +24,7 @@ export const selectedPath = (selected: string, path: string): boolean =>
 /** Parsed completely, never a partial clean verdict from a capped or malformed Git reply. */
 export interface TrashGit {
   readonly dirty: readonly string[];
+  readonly ignoredFolders: readonly string[];
   readonly submodules: readonly string[];
 }
 
@@ -31,10 +32,15 @@ export function trashGit(status: string, stages: string, prefix: string): TrashG
   const terminated = (raw: string) => raw === '' || raw.endsWith('\0');
   if (![status, stages].every(terminated)) return undefined;
   const dirty: string[] = [];
+  const ignoredFolders: string[] = [];
   const records = status.split('\0');
   for (let index = 0; index < records.length - 1; index++) {
     const record = records[index] ?? '';
-    if (/^[?!] /u.test(record)) continue;
+    if (/^[?!] /u.test(record)) {
+      if (record.startsWith('! ') && record.endsWith('/') && record.slice(2).startsWith(prefix))
+        ignoredFolders.push(record.slice(2 + prefix.length, -1));
+      continue;
+    }
     const type = record[0];
     const count = type === '1' ? 8 : type === '2' ? 9 : type === 'u' ? 10 : 0;
     const fields = record.split(' ');
@@ -53,7 +59,7 @@ export function trashGit(status: string, stages: string, prefix: string): TrashG
     if (match === null) return undefined;
     if (match[1] === '160000') submodules.push(match[2] ?? '');
   }
-  return { dirty, submodules };
+  return { dirty, ignoredFolders, submodules };
 }
 
 export function trashGitRefusal(git: TrashGit, selected: string): string | undefined {

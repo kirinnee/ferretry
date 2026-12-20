@@ -55,11 +55,11 @@ const hash = 'a'.repeat(40);
 const status = (path: string) => `1 .M N... 100644 100644 100644 ${hash} ${hash} ${path}\0`;
 test('Git parser keeps dirty and submodule paths separate and strips the work-folder prefix', () => {
   const parsed = trashGit(
-    `${status('src/a')}${status('outside')}? src/new\0! src/cache\0`,
+    `${status('src/a')}${status('outside')}? src/new\0! src/cache\0! src/deps/\0! outside/\0`,
     `100644 ${hash} 0\ta\0` + `160000 ${hash} 0\tmodule\0`,
     'src/',
   );
-  expect(parsed).toEqual({ dirty: ['a'], submodules: ['module'] });
+  expect(parsed).toEqual({ dirty: ['a'], ignoredFolders: ['deps'], submodules: ['module'] });
   expect(trashGitRefusal(parsed!, 'a')).toContain('commit or stash');
   expect(trashGitRefusal(parsed!, 'module/file')).toContain('submodule');
   expect(trashGitRefusal(parsed!, 'safe')).toBeUndefined();
@@ -116,10 +116,10 @@ test('every selection is checked before moving, and retained locations are print
   expect(f.calls).toEqual([
     'inspect:a',
     'inspect:src/b',
-    'collect',
     'prepare:batch',
     'move:a:batch:proof:a',
     'move:src/b:batch:proof:src/b',
+    'collect',
   ]);
 });
 test('protected, duplicate and overlapping selections never reach the disk', async () => {
@@ -150,10 +150,10 @@ test('each inspection and move refusal names its own path; successful siblings r
   expect(answer.refused[1]?.reason).toContain('could not prove');
   expect(answer.moved).toEqual([{ path: 'safe', trash: '/work/.fy-trash/batch/safe' }]);
 });
-test('an unreadable trash or failed preparation stops before any move', async () => {
+test('an unreadable old trash never fails a new move; a failed preparation still refuses before moving', async () => {
   const f = fixture();
-  await expect(
-    trashPaths(
+  expect(
+    await trashPaths(
       {
         ...f.ports,
         collect: async () => {
@@ -162,7 +162,8 @@ test('an unreadable trash or failed preparation stops before any move', async ()
       },
       ['a'],
     ),
-  ).rejects.toThrow('unreadable');
+  ).toMatchObject({ moved: [{ path: 'a' }], refused: [] });
+  f.calls.length = 0;
   await expect(
     trashPaths(
       {
@@ -175,4 +176,17 @@ test('an unreadable trash or failed preparation stops before any move', async ()
     ),
   ).rejects.toThrow('changed');
   expect(f.calls.some(call => call.startsWith('move:'))).toBe(false);
+});
+
+test('a missing or unreadable move outcome is unconfirmed, with its batch path, never falsely refused', async () => {
+  for (const outcome of ['missing', 'uncertain'] as const) {
+    const f = fixture();
+    f.ports.move = async () => outcome;
+    const answer = await trashPaths(f.ports, ['a']);
+    expect(answer.moved).toEqual([]);
+    expect(answer.refused).toEqual([]);
+    expect(answer.uncertain?.[0]).toMatchObject({ path: 'a', trash: '/work/.fy-trash/batch/a' });
+    expect(answer.uncertain?.[0]?.reason).toContain('/work/.fy-trash/batch');
+    if (outcome === 'missing') expect(answer.uncertain?.[0]?.reason).toContain('source is gone');
+  }
 });

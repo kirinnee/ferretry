@@ -49,3 +49,28 @@ test('an empty refusal list succeeds, and a daemon refusal is reported without p
   expect(await run({ args: ['a'], options: {} } as never)).toBe(1);
   expect(output.join('')).toContain('not your work folder');
 });
+
+test('an uncertain move names its batch and exits nonzero without calling the move refused', async () => {
+  const output: string[] = [];
+  const context = verbContext({
+    env: { PWD: '/work' },
+    io: { out: (text: string) => output.push(text), err: (text: string) => output.push(text) },
+    client: {
+      call: async () => ({
+        moved: [],
+        refused: [],
+        uncertain: [
+          {
+            path: '/work/a',
+            trash: '/work/.fy-trash/batch/a',
+            reason: 'The source is gone; check /work/.fy-trash/batch.',
+          },
+        ],
+      }),
+    },
+  } as never);
+  expect(await trash.build(context)['rm <paths...>']({ args: ['a'], options: {} } as never)).toBe(1);
+  expect(output.join('')).toContain('Unconfirmed /work/a');
+  expect(output.join('')).toContain('/work/.fy-trash/batch');
+  expect(output.join('')).not.toContain('Refused');
+});
