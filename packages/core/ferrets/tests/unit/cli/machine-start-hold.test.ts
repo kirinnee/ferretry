@@ -6,7 +6,7 @@ import manifest from '../../../manifest.ts';
 import { AGENT_ORIGIN } from '../../../contract/index.ts';
 import { additivesFixture } from '../daemon/ferrets/additives-fixture.ts';
 
-test('fy new prints machine_busy and exits nonzero without starting a ferret', async () => {
+test('fy new prints runner_unavailable and exits nonzero without starting a ferret', async () => {
   const f = additivesFixture({ empty: true });
   f.ports.machineHold = () => ({ reason: 'disk', holdStarts: true, shedOptional: true });
   const out: string[] = [];

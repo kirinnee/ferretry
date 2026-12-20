@@ -108,7 +108,7 @@ export class LessonsMiner implements ScanMinerPort {
     try {
       started = await this.launch(manifest.runId, batch, config().agent, config().model);
     } catch (error) {
-      if (error instanceof ApiError && error.code === 'machine_busy')
+      if (error instanceof ApiError && error.code === 'runner_unavailable')
         await store.saveState({
           ...(await store.loadState()),
           watermarkAt: state.watermarkAt,
@@ -227,7 +227,8 @@ export class LessonsMiner implements ScanMinerPort {
       DAEMON_ORIGIN,
     );
     if (!started.ok) {
-      if (started.error.code === 'machine_busy') throw new ApiError(503, started.error.reason, started.error.code);
+      if (started.error.code === 'runner_unavailable')
+        throw new ApiError(503, started.error.reason, started.error.code);
       throw new Error(`the lesson miner could not start: ${started.error.reason}`);
     }
     return started.value;

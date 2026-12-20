@@ -181,7 +181,6 @@ export interface StartRequest {
 }
 
 export type StartFailure =
-  | { readonly code: 'machine_busy'; readonly reason: string } // retryable: no record or launch was made; the same request id may be retried
   | { readonly code: 'refused' | 'unservable_model'; readonly reason: string } // a start.decide taker said no, or a test-mode runner refused a real harness (`real_harness`) (`unservable_model`: what the start asked of its model cannot be given)
   | { readonly code: 'folder'; readonly reason: string } // WorkFolders refused the folder
   | { readonly code: 'harness_unavailable' | 'runner_unavailable' | 'login_unavailable'; readonly reason: string }

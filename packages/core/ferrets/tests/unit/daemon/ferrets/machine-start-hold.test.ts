@@ -34,7 +34,7 @@ for (const by of callers)
         expect(f.registry.list()).toHaveLength(blocked ? 0 : 1);
         if (!result.ok)
           expect(result.error).toEqual({
-            code: 'machine_busy',
+            code: 'runner_unavailable',
             reason: 'The disk is nearly full; try again in a few minutes.',
           });
       });
@@ -46,7 +46,7 @@ test.each([
   ['delay', 'The machine is overloaded'],
 ] as const)('%s has a retryable plain-language refusal', (reason, sentence) => {
   expect(machineStartRefusal(AGENT_ORIGIN, false, () => reading(reason))).toEqual({
-    code: 'machine_busy',
+    code: 'runner_unavailable',
     reason: `${sentence}; try again in a few minutes.`,
   });
 });
@@ -84,7 +84,7 @@ test.each([AGENT_ORIGIN, DAEMON_ORIGIN, PERSON_ORIGIN])(
     };
     expect(await f.service.start({ folder: '/work', by: 'loop' }, AGENT_ORIGIN)).toMatchObject({
       ok: false,
-      error: { code: 'machine_busy' },
+      error: { code: 'runner_unavailable' },
     });
     reads = 0;
     expect((await f.service.resume(f.id, undefined, { origin, automatic: origin.kind === 'daemon' })).ok).toBe(true);
@@ -126,7 +126,10 @@ test('a held request id works later, and its successful replay under hold does n
   });
   const request: StartRequest = { folder: '/work', by: 'loop' };
   const call = { principal: 'plugin:loops', requestId: 'same-request' };
-  expect(await gate.start(request, AGENT_ORIGIN, call)).toMatchObject({ ok: false, error: { code: 'machine_busy' } });
+  expect(await gate.start(request, AGENT_ORIGIN, call)).toMatchObject({
+    ok: false,
+    error: { code: 'runner_unavailable' },
+  });
   expect(f.registry.list()).toEqual([]);
   expect(f.runner.starts).toBe(0);
   hold = false;

@@ -23,5 +23,5 @@ export function machineStartRefusal(
         : hold.reason === 'load' || hold.reason === 'delay'
           ? 'The machine is overloaded'
           : undefined;
-  return why === undefined ? undefined : { code: 'machine_busy', reason: `${why}; try again in a few minutes.` };
+  return why === undefined ? undefined : { code: 'runner_unavailable', reason: `${why}; try again in a few minutes.` };
 }

@@ -62,7 +62,8 @@ export class PackFerrets {
       DAEMON_ORIGIN,
     );
     if (!started.ok) {
-      if (started.error.code === 'machine_busy') throw new ApiError(503, started.error.reason, started.error.code);
+      if (started.error.code === 'runner_unavailable')
+        throw new ApiError(503, started.error.reason, started.error.code);
       throw new Error(started.error.reason);
     }
     const ferret = await ferrets.get(started.value);

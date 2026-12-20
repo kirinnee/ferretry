@@ -239,7 +239,13 @@ describe('a spawning run', () => {
     );
   });
 
-  it.each([false, true])('a machine hold preserves the batch for retry (previous progress=%s)', async prior => {
+  it.each(
+    [false, true].flatMap(prior =>
+      ['The disk is nearly full; try again in a few minutes.', 'no runner plugin is on'].map(
+        reason => [prior, reason] as const,
+      ),
+    ),
+  )('runner unavailable preserves the batch for retry (previous progress=%s, reason=%s)', async (prior, reason) => {
     await spoken('f-a');
     const before = prior
       ? {
@@ -259,14 +265,14 @@ describe('a spawning run', () => {
         await world.store.saveState({ ...(await world.store.loadState()), runningRunId: 'other-work' });
         return {
           ok: false as const,
-          error: { code: 'machine_busy' as const, reason: 'The disk is nearly full; try again in a few minutes.' },
+          error: { code: 'runner_unavailable' as const, reason },
         };
       },
     };
     await expect(minerWith({ ferrets: refusing }).run(true)).rejects.toMatchObject({
       status: 503,
-      code: 'machine_busy',
-      message: 'The disk is nearly full; try again in a few minutes.',
+      code: 'runner_unavailable',
+      message: reason,
     });
     expect(await world.store.loadState()).toEqual({ ...before, runningRunId: 'other-work' });
     expect((await minerWith().run(true)).ferretsScanned).toBe(1);

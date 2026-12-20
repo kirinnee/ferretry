@@ -58,10 +58,16 @@ test('daemon composition binds the shared hold for in-process starts and request
     const port = host.provided(FerretsPort, 'loops');
     const request = { folder: '/work/loop', by: 'loop' as const };
     const call = { requestId: 'machine-held-retry' };
-    expect(await port.start(request, AGENT_ORIGIN, call)).toMatchObject({ ok: false, error: { code: 'machine_busy' } });
+    expect(await port.start(request, AGENT_ORIGIN, call)).toMatchObject({
+      ok: false,
+      error: { code: 'runner_unavailable' },
+    });
     expect(runner.starts).toBe(0);
     expect(await port.list()).toHaveLength(0);
-    expect(await port.start(request, DAEMON_ORIGIN)).toMatchObject({ ok: false, error: { code: 'machine_busy' } });
+    expect(await port.start(request, DAEMON_ORIGIN)).toMatchObject({
+      ok: false,
+      error: { code: 'runner_unavailable' },
+    });
     expect((await port.start(request, PERSON_ORIGIN)).ok).toBe(true);
     hold = false;
     const started = await port.start(request, AGENT_ORIGIN, call);
