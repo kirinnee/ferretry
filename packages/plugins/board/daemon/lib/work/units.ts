@@ -14,7 +14,7 @@
  * Every function is total and deterministic: ties break by task id, so two reads of one board answer the same.
  */
 import { claimsClash, normaliseClaim } from '../board/clash-queue.ts';
-import type { CardStage, Task, TaskId, WorkUnit, WorkUnitLink } from '../../../contract/index.ts';
+import type { BoardProjectId, CardStage, Task, TaskId, WorkUnit, WorkUnitLink } from '../../../contract/index.ts';
 import { factsOf, workUnitIdOf } from '../../../contract/index.ts';
 
 /** The stages a task stands in once it is shaped and not finished: ready or running, built or proving, or stalled for room. */
@@ -26,6 +26,8 @@ const isUnitStage = (stage: CardStage): boolean => LIVE_STAGES.has(stage);
 /** What the rule reads of a task. */
 export interface UnitTask {
   readonly id: TaskId;
+  /** The project it is on: a unit never spans two (the clash queue compares claims within a project only, and so does this). */
+  readonly project: BoardProjectId;
   readonly stage: CardStage;
   /** The files it claims, as claimed. */
   readonly files: readonly string[];
@@ -45,7 +47,15 @@ export function unitTasksOf(tasks: readonly Task[]): readonly UnitTask[] {
       .filter(dependency => dependency.task.machineId === undefined || dependency.task.machineId === task.machineId)
       .map(dependency => dependency.task.id)
       .filter(id => !claimWaits.includes(id));
-    return [{ id: task.id, stage: task.work.stage, files: task.files, waitsOn: [...new Set(waitsOn)] }];
+    return [
+      {
+        id: task.id,
+        project: task.projectId,
+        stage: task.work.stage,
+        files: task.files,
+        waitsOn: [...new Set(waitsOn)],
+      },
+    ];
   });
 }
 
@@ -122,27 +132,35 @@ export function deriveUnits(tasks: readonly UnitTask[]): readonly WorkUnit[] {
   };
   for (const task of live) {
     for (const on of [...task.waitsOn].sort(compareIds)) {
-      if (byId.has(on) && sets.join(task.id, on)) remember({ kind: 'wait', task: task.id, on }, task.id);
+      if (byId.get(on)?.project === task.project && sets.join(task.id, on))
+        remember({ kind: 'wait', task: task.id, on }, task.id);
     }
   }
   live.forEach((left, at) => {
     for (const right of live.slice(at + 1)) {
-      const path = clashingPath(left.files, right.files);
+      const path = left.project === right.project ? clashingPath(left.files, right.files) : undefined;
       if (path !== undefined && sets.join(left.id, right.id))
         remember({ kind: 'file', tasks: [left.id, right.id], path }, left.id);
     }
   });
-  const members = new Map<TaskId, UnitTask[]>();
-  for (const task of live) members.set(sets.root(task.id), [...(members.get(sets.root(task.id)) ?? []), task]);
-  return [...members].map(([root, group]) => {
+  // Every task of a unit is of one project (no union crosses projects), so the first to arrive names it.
+  const members = new Map<TaskId, { readonly project: BoardProjectId; readonly group: UnitTask[] }>();
+  for (const task of live) {
+    const root = sets.root(task.id);
+    const unit = members.get(root) ?? { project: task.project, group: [] };
+    unit.group.push(task);
+    members.set(root, unit);
+  }
+  return [...members].map(([root, { project, group }]) => {
     const { order, cycle } = buildOrder(group);
     const claimed = new Set(group.flatMap(task => task.files).map(file => normaliseClaim(file) || '.'));
     return {
       id: workUnitIdOf(root),
+      project,
       tasks: [...order, ...cycle],
       files: [...claimed].sort(),
       links: group.flatMap(task => links.get(task.id) ?? []),
-      cycle,
+      cycle: [...cycle],
     };
   });
 }

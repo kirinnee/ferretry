@@ -1,3 +1,5 @@
+| `fy board units` | which tasks one agent builds on one branch (a shared file or a wait joins them); reads only, `--json` ([Work units](work-units.md)) |
+
 # The project board
 
 The contract for the board: where a ferret's work is tracked when the owner wants it tracked. One board per project,
@@ -1793,6 +1795,10 @@ that is not yet reconciled.
 **Who may loosen it** (docs/config-files.md): setting or lowering a limit, or lowering a cap, is a tightening and applies at once.
 Raising a cap, raising or removing a spend limit, or lowering `minCostUsd` is a loosening and is held until the owner confirms it; the tighter value
 stays in force meanwhile.
+
+## Work units (Work wiring W2)
+
+Tasks that share a claimed file or a wait are ONE unit, built by one agent on one branch: [work-units.md](work-units.md) owns the rule, `GET /v1/board/work/units` and `fy board units`.
 
 ## Dependencies
 
