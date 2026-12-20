@@ -159,6 +159,8 @@ export class GitHubWatcher {
     { readonly session: string; readonly stamp: string; readonly work: FerretWork }
   >();
   private remotes: { readonly at: number; readonly projects: readonly ProjectRemote[] } | undefined;
+  /** A settle of the clash queue a tick owes: set when it failed, retried on every tick until it succeeds (the writes it follows are already stored). */
+  private owed = false;
   /** The signal of the run in flight: the job's, aborted when the daemon stops. */
   private aborting: AbortSignal | undefined;
 
@@ -220,18 +222,31 @@ export class GitHubWatcher {
     const budget = { compares: MAX_COMPARES_PER_TICK };
     const written: string[] = [];
     const index = new BoardIndex(tasks, '');
-    // The clash queue is settled ONCE for the tick's writes, not once per task (each settle reads the whole open board).
+    // ORDER keeps the speed from costing a rule: the writes that only cache what GitHub said go first with the clash queue left
+    // alone, the queue is settled ONCE (each settle reads the whole open board), and only then the writes that may BUILD a task
+    // (its stage move waits on the STORED queue, so it is judged after the settle), each settling itself as before.
+    const later: { readonly task: Task; readonly update: PrUpdate }[] = [];
+    const batch = this.ports.board.settle !== undefined;
     let deferred = false;
     try {
       for (const task of watched) {
         if (this.stopped) break;
         const update = await this.updateFor(task, candidates.get(task.id) ?? NO_CANDIDATES, answers, claimed, budget);
-        if (!this.wouldChange(task, update, index, laneSets)) continue;
-        deferred ||= this.ports.board.settle !== undefined;
-        if (await this.record(task, update)) written.push(task.id);
+        const change = this.wouldChange(task, update, index, laneSets);
+        if (change === 'none') continue;
+        if (change === 'build') {
+          later.push({ task, update });
+          continue;
+        }
+        deferred ||= batch;
+        if (await this.record(task, update, batch)) written.push(task.id);
       }
     } finally {
-      if (deferred) await this.settle();
+      if (deferred || this.owed) await this.settle();
+    }
+    for (const { task, update } of later) {
+      if (this.stopped) break;
+      if (await this.record(task, update, false)) written.push(task.id);
     }
     const refiled = this.stopped ? [] : await this.ports.unfiled.run(projects);
     return { polled, written, refiled, reachable };
@@ -562,11 +577,13 @@ export class GitHubWatcher {
 
   /**
    * Whether an update would change the task, decided by the same rules the write applies, on the task as
-   * this tick read it. It keeps a poll that learned nothing from costing a task write.
+   * this tick read it: `none`, a write that only caches what GitHub said (`cache`), or one that may also BUILD the task
+   * (`build`: a make task at work whose PRs are all merged and green, whose stage move waits on the settled clash queue).
+   * It keeps a poll that learned nothing from costing a task write.
    */
-  private wouldChange(task: Task, update: PrUpdate, index: BoardIndex, laneSets: LaneSets): boolean {
+  private wouldChange(task: Task, update: PrUpdate, index: BoardIndex, laneSets: LaneSets): 'none' | 'cache' | 'build' {
     const laneSet = laneSets.get(task.projectId);
-    if (laneSet === undefined || taskCategory(task, laneSets) === null) return false;
+    if (laneSet === undefined || taskCategory(task, laneSets) === null) return 'none';
     const dry = applyPrUpdate(task, update, {
       now: this.ports.clock.now(),
       actor: { kind: 'daemon' },
@@ -578,25 +595,27 @@ export class GitHubWatcher {
     // A stable cache can still hold a build: a make task at work whose PRs are all merged and green goes to the write, which
     // reads its spec (a summary carries none) and moves it only when the spec asks for nothing more; a write that read the spec
     // and found it does not ask is remembered (`declined`), so that task costs no write until it changes.
-    return dry.task !== null || (mayBeBuiltByMerge(task) && this.declined.get(task.id) !== taskRevision(task));
+    const asked = mayBeBuiltByMerge(task) && this.declined.get(task.id) !== taskRevision(task);
+    if (dry.task === null && !asked) return 'none';
+    return mayBeBuiltByMerge(dry.task ?? task) ? 'build' : 'cache';
   }
 
-  /** The one settle of the clash queue a tick's writes left to it; a failure is reported once and the next write settles it. */
+  /** The one settle of the clash queue a tick's writes left to it; a failure is reported once and is owed: the next tick settles again, writes or none. */
   private async settle(): Promise<void> {
     try {
       await this.ports.board.settle?.();
+      this.owed = false;
       this.warned.delete('settle');
     } catch (error) {
+      this.owed = true;
       this.warnOnce('settle', `GitHub watcher: could not settle the clash queue: ${detail(error)}`);
     }
   }
 
   /** Writes one task's update and queues its nudges. `true` when the task was written. */
-  private async record(task: Task, update: PrUpdate): Promise<boolean> {
+  private async record(task: Task, update: PrUpdate, deferSettle: boolean): Promise<boolean> {
     try {
-      const outcome = await this.ports.board.recordPullRequests(task.id, update, taskRevision(task), {
-        deferSettle: this.ports.board.settle !== undefined,
-      });
+      const outcome = await this.ports.board.recordPullRequests(task.id, update, taskRevision(task), deferSettle);
       this.warned.delete(`card:${task.id}`);
       if (outcome.declinedBuild === true && outcome.task === null) this.declined.set(task.id, taskRevision(task));
       for (const nudge of outcome.nudges) {

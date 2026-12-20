@@ -572,8 +572,8 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
       archived,
       board: {
         snapshot: async scope => await service.snapshot(scope),
-        recordPullRequests: async (id, update, seen, options) =>
-          await service.recordPullRequests(id, update, seen, options),
+        recordPullRequests: async (id, update, seen, deferSettle) =>
+          await service.recordPullRequests(id, update, seen, deferSettle),
         settle: async () => await service.settleAfterWrite(),
         act: async (id, request, caller) => await service.act(id, request, caller),
       },

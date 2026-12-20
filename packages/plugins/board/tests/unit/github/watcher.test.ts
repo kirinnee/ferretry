@@ -1304,17 +1304,21 @@ describe('GitHubWatcher: the clash queue is settled once a tick, not once a task
   const numbers = [940, 941, 942, 943];
   const cards = (): Task[] => numbers.map(number => withLinks([link(number)], { id: `F${number}` }));
   const answers = repoAnswer({ prs: Object.fromEntries(numbers.map(number => [number, prNode(number)])) });
-  const offering = (calls: { settles: number; deferred: (boolean | undefined)[] }, failure?: Error) => ({
+  const offering = (
+    calls: { settles: number; deferred: (boolean | undefined)[] },
+    failure?: Error,
+    failFirst = Number.POSITIVE_INFINITY,
+  ) => ({
     board: (service: BoardService) => ({
       snapshot: async () => await service.snapshot(),
       act: async (...parameters: Parameters<BoardService['act']>) => await service.act(...parameters),
       recordPullRequests: async (...parameters: Parameters<BoardService['recordPullRequests']>) => {
-        calls.deferred.push(parameters[3]?.deferSettle);
+        calls.deferred.push(parameters[3]);
         return await service.recordPullRequests(...parameters);
       },
       settle: async () => {
         calls.settles += 1;
-        if (failure !== undefined) throw failure;
+        if (failure !== undefined && calls.settles <= failFirst) throw failure;
       },
     }),
   });
@@ -1351,12 +1355,92 @@ describe('GitHubWatcher: the clash queue is settled once a tick, not once a task
         snapshot: async () => await service.snapshot(),
         act: async (...parameters) => await service.act(...parameters),
         recordPullRequests: async (...parameters) => {
-          deferred.push(parameters[3]?.deferSettle);
+          deferred.push(parameters[3]);
           return await service.recordPullRequests(...parameters);
         },
       }),
     });
     should((await subject.watcher.tick()).written).have.length(numbers.length);
     should(deferred).deepEqual(numbers.map(() => false));
+  });
+
+  it('should retry a settle that failed on the next tick, though that tick writes nothing', async () => {
+    const calls = { settles: 0, deferred: [] as (boolean | undefined)[] };
+    const subject = rig({ cards: cards(), gh: new FakeGh(answers), ...offering(calls, new Error('busy'), 1) });
+    should((await subject.watcher.tick()).written).have.length(numbers.length);
+    should(calls.settles).equal(1);
+    should(subject.warnings).have.length(1);
+    subject.clock.ms += POLL_OPEN_MS * 2;
+    should((await subject.watcher.tick()).written).be.empty();
+    should(calls.settles).equal(2);
+    subject.clock.ms += POLL_OPEN_MS * 2;
+    await subject.watcher.tick();
+    should(calls.settles).equal(2);
+    should(subject.warnings).have.length(1);
+  });
+});
+
+describe('GitHubWatcher: a build waits for the settled clash queue', () => {
+  const x = (overrides: Partial<Task>): Task =>
+    withLinks([link(940)], {
+      laneId: 'doing',
+      files: ['x.ts'],
+      work: {
+        kind: 'make',
+        stage: 'work',
+        triage: triage(),
+        spec: workSpecOf({ version: 1, markdown: '## Built check\n\nmerged green\n' }),
+      },
+      ...overrides,
+    });
+  const MORE = workSpecOf({ version: 1, markdown: '## Built check\n\nmerged green and the smoke test\n' });
+  const mergedGreen = repoAnswer({ prs: { 940: prNode(940, { state: 'MERGED', rollup: 'SUCCESS' }) }, releases: [] });
+  const settling = (service: BoardService) => ({
+    snapshot: async () => await service.snapshot(),
+    act: async (...parameters: Parameters<BoardService['act']>) => await service.act(...parameters),
+    recordPullRequests: async (...parameters: Parameters<BoardService['recordPullRequests']>) =>
+      await service.recordPullRequests(...parameters),
+    settle: async () => await service.settleAfterWrite(),
+  });
+
+  it('should keep a later task that claims the same file at work, waiting on the earlier one, when both merge in one tick', async () => {
+    const first = x({
+      id: 'F1',
+      createdAt: '2026-10-30T07:00:00Z',
+      work: { kind: 'make', stage: 'work', triage: triage(), spec: MORE },
+    });
+    const second = x({ id: 'F2', createdAt: '2026-10-30T07:30:00Z' });
+    const subject = rig({ cards: [first, second], gh: new FakeGh(mergedGreen), board: settling });
+    const report = await subject.watcher.tick();
+    should(report.written).containEql('F2');
+    should(subject.stored('F2').work?.stage).equal('work');
+    should(subject.stored('F2').dependsOn.map(dependency => dependency.task.id)).deepEqual(['F1']);
+    should(subject.stored('F1').work?.stage).equal('work');
+  });
+
+  it('should write the tasks that only cache the poll before the one that may build, and settle between them', async () => {
+    const order: string[] = [];
+    const subject = rig({
+      cards: [x({ id: 'F1' }), withLinks([link(941)], { id: 'F2' })],
+      gh: new FakeGh(
+        repoAnswer({
+          prs: { 940: prNode(940, { state: 'MERGED', rollup: 'SUCCESS' }), 941: prNode(941) },
+          releases: [],
+        }),
+      ),
+      board: service => ({
+        ...settling(service),
+        recordPullRequests: async (id, ...parameters) => {
+          order.push(`write ${id}`);
+          return await service.recordPullRequests(id, ...parameters);
+        },
+        settle: async () => {
+          order.push('settle');
+          await service.settleAfterWrite();
+        },
+      }),
+    });
+    await subject.watcher.tick();
+    should(order).deepEqual(['write F2', 'settle', 'write F1']);
   });
 });

@@ -50,12 +50,7 @@ export interface WatchedBoard {
    * `seen`: the revision of the task the update was built from, which names the write (the same edge twice is one write).
    * `deferSettle`: the write leaves the clash queue to a later {@link settle} (one for a whole tick, not one per task).
    */
-  recordPullRequests(
-    id: TaskId,
-    update: PrUpdate,
-    seen?: number,
-    options?: { readonly deferSettle?: boolean },
-  ): Promise<PrUpdateOutcome>;
+  recordPullRequests(id: TaskId, update: PrUpdate, seen?: number, deferSettle?: boolean): Promise<PrUpdateOutcome>;
   /** Settles the board's clash queue once, for the writes made with `deferSettle`. Absent: every write settles itself. */
   settle?(): Promise<void>;
   act(id: TaskId, request: TaskActionRequest, caller: BoardCaller): Promise<TaskResponse>;

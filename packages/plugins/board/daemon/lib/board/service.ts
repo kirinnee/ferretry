@@ -968,12 +968,7 @@ export class BoardService {
    * notes and the moves they trigger, as ONE daemon write. The nudges are handed back for the watcher to
    * send, because who hears them is not the board's to decide.
    */
-  async recordPullRequests(
-    id: TaskId,
-    update: PrUpdate,
-    seen?: number,
-    options: { readonly deferSettle?: boolean } = {},
-  ): Promise<PrUpdateOutcome> {
+  async recordPullRequests(id: TaskId, update: PrUpdate, seen?: number, deferSettle = false): Promise<PrUpdateOutcome> {
     const caller: BoardCaller = { kind: 'daemon' };
     // Named by the edge: the update built from the task as read (`seen` = its revision), applied twice, is one write.
     // archived: skip — a Work task's stage change waits for the unarchive (the typed skip; a later poll tries again). A card without Work still
@@ -992,7 +987,7 @@ export class BoardService {
         return { task, result: { ...applied, task } };
       },
       'skip',
-      options.deferSettle === true,
+      deferSettle,
     );
     if (outcome.task !== null) await this.afterWrite(caller, outcome.task, [outcome.task.projectId]);
     return outcome;

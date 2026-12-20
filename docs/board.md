@@ -1446,10 +1446,14 @@ and reconciles the task against it, PRs that can no longer change included, so a
 boot migrations) moves its tasks on the first tick after boot, with no call to GitHub.
 
 A tick that writes many tasks costs by what it writes, not by the size of the board: each write judges its task by its neighbourhood (the
-task, its parents, children and dependencies; never the whole open board), and the clash queue is settled ONCE, after the tick's last
-write (`recordPullRequests` takes `deferSettle`, the watcher's `settle()` follows), where settling after every write read the whole open board
-once per task. One query asks about at most 50 PRs of a repository and a tick polls at most 8 repositories, so a tick writes at most 400
-tasks; the rest follow on the next ticks (`tests/perf/github`).
+task, its parents, children and dependencies; never the whole open board), and the clash queue is settled ONCE per tick instead of once per
+write, which read the whole open board once per task. The ORDER keeps every wait a stored row before a stage move reads it: the writes that
+only cache what GitHub said go first with the settle deferred (`recordPullRequests` takes `deferSettle`), the watcher's `settle()` follows,
+and only then the writes that may BUILD a task (a make task at work whose PRs are all merged and green, so its stage move waits on the stored
+queue), each settling itself. A settle that fails is owed: the next tick settles again, whether or not it writes. A query asks about at most 50
+PRs of a repository and a tick polls at most 8 repositories, so a tick POLLS at most 400 PRs; that is a query window, not a write cap (several
+tasks may link one PR, and a cached lane move or a build writes without a poll). The perf rigs (`tests/perf/github`) answer only the PRs a query
+names, as GitHub does.
 
 ## The `work` block: a task's stage, and the lane that follows it
 

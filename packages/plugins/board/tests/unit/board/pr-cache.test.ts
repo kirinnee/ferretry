@@ -667,7 +667,7 @@ describe('BoardService.recordPullRequests: what one write reads of the board', (
 
   it('should scan no board to judge one task, on a board of two hundred', async () => {
     const store = board();
-    await new BoardService(world({ store })).recordPullRequests('F1', closed, undefined, { deferSettle: true });
+    await new BoardService(world({ store })).recordPullRequests('F1', closed, undefined, true);
     should(store.scans).equal(0);
     should(store.writes).have.length(1);
   });
@@ -678,7 +678,7 @@ describe('BoardService.recordPullRequests: what one write reads of the board', (
     should(settled.scans).be.above(0);
     const deferred = board();
     const service = new BoardService(world({ store: deferred }));
-    await service.recordPullRequests('F1', closed, undefined, { deferSettle: true });
+    await service.recordPullRequests('F1', closed, undefined, true);
     should(deferred.scans).equal(0);
     await service.settleAfterWrite();
     should(deferred.scans).equal(1);
