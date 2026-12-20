@@ -28,6 +28,12 @@ export interface LazyPieceOptions<Props> {
   readonly what: string;
   /** Drawn while the chunk is fetched. */
   readonly fallback?: ReactNode;
+  /**
+   * Where the "could not load" line stands. `inline` (the default) is in the row the piece would have drawn in. `screen` is a
+   * card fixed to the bottom of the screen, for a piece that is a screen-level dialog and may be mounted anywhere (the Actions
+   * row's fork form is drawn on the page's floating surface, where an inline line would sit below the app's non-scrolling frame).
+   */
+  readonly dock?: 'inline' | 'screen';
   /** Offers a Dismiss beside Reload when the piece is something the reader opened and can close (the fork form). */
   readonly dismiss?: (props: Props) => () => void;
 }
@@ -43,6 +49,7 @@ export const reloadPage = (): void => window.location.reload();
 
 interface BoundaryProps {
   readonly what: string;
+  readonly dock: 'inline' | 'screen';
   readonly onDismiss: (() => void) | undefined;
   readonly children: ReactNode;
 }
@@ -61,7 +68,16 @@ class PieceBoundary extends Component<BoundaryProps, { readonly failed: boolean 
   override render(): ReactNode {
     if (!this.state.failed) return this.props.children;
     return (
-      <div className="fy-lazy-piece kt-chrome" data-lazy-piece-failed="" role="alert">
+      <div
+        className={
+          this.props.dock === 'screen'
+            ? 'fy-lazy-piece kt-chrome fixed inset-x-2 bottom-2 z-[60] mx-auto flex max-w-md flex-wrap items-center gap-sm rounded-panel border border-border bg-surface p-3'
+            : 'fy-lazy-piece kt-chrome'
+        }
+        data-lazy-piece-dock={this.props.dock}
+        data-lazy-piece-failed=""
+        role="alert"
+      >
         <p>{`Could not load ${this.props.what}. Reloading brings this chat back.`}</p>
         <button className="kt-badge" data-tone="warn" onClick={reloadPage} type="button">
           Reload
@@ -87,7 +103,7 @@ export function lazyPiece<Props extends object>(
 
   function Piece(props: Props): ReactNode {
     return (
-      <PieceBoundary onDismiss={options.dismiss?.(props)} what={options.what}>
+      <PieceBoundary dock={options.dock ?? 'inline'} onDismiss={options.dismiss?.(props)} what={options.what}>
         <Suspense fallback={options.fallback ?? null}>{createElement(shared.current, props)}</Suspense>
       </PieceBoundary>
     );

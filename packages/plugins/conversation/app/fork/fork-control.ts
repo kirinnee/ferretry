@@ -35,6 +35,8 @@ export const LazyForkDialog = lazyPiece<ForkDialogProps>(
   () => loadForkDialog().then(module => ({ default: module.ForkDialog })),
   {
     dismiss: props => props.onClose,
+    // A dialog: its failure is a card on the screen, wherever the dialog was mounted (the Actions row draws it on the page).
+    dock: 'screen',
     what: 'the fork form',
   },
 );

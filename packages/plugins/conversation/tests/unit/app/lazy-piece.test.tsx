@@ -126,6 +126,28 @@ describe('lazyPiece', () => {
     expect(view.container.querySelector('[data-chat]')).not.toBeNull();
   });
 
+  test('docks its line to the screen for a piece that is a dialog, and inline otherwise', async () => {
+    const inline = make();
+    failing(inline, { n: 0 });
+    const docked = make({ dock: 'screen' });
+    failing(docked, { n: 0 });
+    const View = inline;
+    const Dock = docked;
+    const view = await mount(
+      <>
+        <View word="a" />
+        <Dock word="b" />
+      </>,
+    );
+    mounted.push(view);
+    await settle();
+
+    const lines = [...view.container.querySelectorAll<HTMLElement>('[data-lazy-piece-failed]')];
+    expect(lines.map(line => line.dataset.lazyPieceDock)).toEqual(['inline', 'screen']);
+    expect(lines[0]?.className).not.toContain('fixed');
+    expect(lines[1]?.className).toContain('fixed');
+  });
+
   test('says what the button does: Reload, and that the chat comes back', async () => {
     const piece = make();
     failing(piece, { n: 0 });
