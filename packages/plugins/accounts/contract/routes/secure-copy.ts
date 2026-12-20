@@ -741,9 +741,8 @@ export const SecurePasteInputSchema = z.strictObject({
 // ─── a copy saved onto an account (W2-4b) ─────────────────────────────────────────────────────────────────────────────
 
 /** Where the owner's Save stands. `changed`: the account or its field moved since the card was drawn, so nothing was written. */
-export const COPY_SAVE_STATES = ['pending', 'saved', 'declined', 'expired', 'changed', 'gone'] as const;
-export const CopySaveStateSchema = z.enum(COPY_SAVE_STATES);
-export type CopySaveState = z.infer<typeof CopySaveStateSchema>;
+const COPY_SAVE_STATES = ['pending', 'saved', 'declined', 'expired', 'changed', 'gone'] as const;
+const CopySaveStateSchema = z.enum(COPY_SAVE_STATES);
 
 /**
  * What the owner's Save card is drawn from: the facts the DAEMON recorded, never the ferret's words and never a value.
