@@ -21,6 +21,15 @@ afterEach(async () => {
 
 const calls: string[] = [];
 
+/** happy-dom's own viewport switch: assigning `window.innerWidth` leaves an own property that shadows `setViewport` for every later file in the process. */
+const setViewport = (width: number, height: number): void =>
+  (window as unknown as { happyDOM: { setViewport(v: { width: number; height: number }): void } }).happyDOM.setViewport(
+    {
+      width,
+      height,
+    },
+  );
+
 const scripted = (): PluginClient =>
   ({
     call: async (key: string): Promise<unknown> => {
@@ -89,14 +98,20 @@ describe('the Terminals app half mounts the workspace surfaces today drew', () =
     expect(wide.container.querySelector('[aria-label="Terminal keys"]')).toBeNull();
     await wide.unmount();
     open.pop();
-    const before = window.innerWidth;
-    window.innerWidth = 390;
+    const { innerWidth, innerHeight } = window;
+    setViewport(390, innerHeight);
+    let phone: Mounted | undefined;
     try {
-      const phone = await shown('console');
+      phone = await shown('console');
       expect(phone.container.querySelector('[aria-label="Terminal keys"]')).not.toBeNull();
       expect(phone.container.querySelector('[data-terminal-key="esc"]')).not.toBeNull();
     } finally {
-      window.innerWidth = before;
+      // Unmount first: putting the width back resizes the window, and a view still on screen would re-draw outside act.
+      if (phone !== undefined) {
+        await phone.unmount();
+        open.pop();
+      }
+      setViewport(innerWidth, innerHeight);
     }
   });
 

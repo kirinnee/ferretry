@@ -242,8 +242,9 @@ describe('Settings › Browser › Identities', () => {
         identities: [{ identity: 'docs', builtIn: false, engine: 'chromium', running: false, starting: true }],
       },
     });
-    const said = view.container.querySelector('[data-browser-identity="docs"]')?.textContent ?? '';
-    expect(said).toContain('Starting…');
+    const said =
+      view.container.querySelector('[data-browser-identity="docs"] [data-browser-identity-detail]')?.textContent ?? '';
+    expect(view.container.querySelector('[data-browser-identity="docs"]')?.textContent).toContain('Starting…');
     expect(said).not.toMatch(/Via|Now:|direct|Direct|proxy/u);
     await view.unmount();
   });

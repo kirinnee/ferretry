@@ -94,6 +94,9 @@ class FakeInstalls implements InstallFiles {
   heldProjects = new Set<string>();
   /** When set, every write waits for it first: the point at which two acts on one tool would interleave. */
   pause: Promise<void> | undefined;
+  onChange(): () => void {
+    return () => undefined;
+  }
   held(project: string) {
     return this.heldProjects.has(project);
   }

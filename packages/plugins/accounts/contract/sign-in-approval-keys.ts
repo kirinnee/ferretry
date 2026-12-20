@@ -19,6 +19,7 @@ export function signInApprovalKey(ref: Exclude<SignInApprovalRef, { kind: 'ident
     case 'rule-suspended':
       return `${NAMESPACE}${ref.kind}:${ref.rule}`;
     case 'phone-approval':
+    case 'device-code':
       return `${NAMESPACE}${ref.kind}:${ref.id}`;
     case 'recipe-proposal':
       return `${NAMESPACE}${ref.kind}:${ref.signIn}:${ref.proposal}`;
@@ -26,6 +27,8 @@ export function signInApprovalKey(ref: Exclude<SignInApprovalRef, { kind: 'ident
       return `${NAMESPACE}${ref.kind}:${ref.stage}`;
     case 'sign-in-chain':
       return `${NAMESPACE}${ref.kind}:${ref.profile}:${ref.root}`;
+    case 'sign-in-grant':
+      return `${NAMESPACE}${ref.kind}:${ref.ferret}:${ref.profile}:${ref.root}`;
   }
 }
 
@@ -66,6 +69,7 @@ export function signInApprovalRefOfKey(key: string | undefined): SignInApprovalR
       case 'rule-suspended':
         return { kind, rule: first };
       case 'phone-approval':
+      case 'device-code':
         return { kind, id: first };
       case 'recipe-proposal':
         return { kind, signIn: first, proposal: ids[1] ?? '' };
@@ -73,6 +77,8 @@ export function signInApprovalRefOfKey(key: string | undefined): SignInApprovalR
         return { kind, stage: first };
       case 'sign-in-chain':
         return { kind, profile: first, root: ids[1] ?? '' };
+      case 'sign-in-grant':
+        return { kind, ferret: first, profile: ids[1] ?? '', root: ids[2] ?? '' };
       case 'identity-relink':
         return { kind, signIn: first, identity: ids[1] ?? '' };
       default:
