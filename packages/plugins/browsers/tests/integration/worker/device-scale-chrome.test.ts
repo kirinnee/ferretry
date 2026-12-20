@@ -274,38 +274,6 @@ describe('a screen that watches the page sharply', () => {
     }
   }, 60_000);
 
-  it('paints a filled password field over in a sharp frame, as in any other', async () => {
-    await open('/secret');
-    const seen = viewer();
-    await client.startScreencast(pageId, PHONE, seen.listener);
-    try {
-      for (const scale of [1, 2, 3]) {
-        const mark = seen.mark();
-        await client.resize(pageId, { ...PHONE, scale });
-        const frame = await seen.next(each => scaleOf(each) === scale, `frame at ${String(scale)}x`, mark);
-        const rows = 20 * scale;
-        const field = await inspect(frame.dataBase64, 'image/jpeg', {
-          x: 150 * scale,
-          from: 50 * scale,
-          to: 70 * scale,
-        });
-        const clear = await inspect(frame.dataBase64, 'image/jpeg', {
-          x: 350 * scale,
-          from: 50 * scale,
-          to: 70 * scale,
-        });
-        expect(field.width).toBe(PHONE.width * scale);
-        // The dots a password shows could never fill a column: a black box over the field does.
-        expect(field.ink / rows).toBeGreaterThan(0.9);
-        expect(clear.ink / rows).toBeLessThan(0.1);
-      }
-    } finally {
-      await client.stopScreencast(pageId, seen.listener);
-      await client.closePage(pageId);
-      pageId = '';
-    }
-  }, 60_000);
-
   it('lowers a scale that would pass the pixel cap to one that fits, and never refuses it', async () => {
     await open();
     const seen = viewer();
@@ -488,6 +456,40 @@ describe('a screen that watches the page sharply', () => {
       const order = seen.arrivals.slice(from).map(each => each.scale);
       expect(order[0]).toBe(1);
       expect(order.at(-1)).toBe(2);
+    } finally {
+      await client.stopScreencast(pageId, seen.listener);
+      await client.closePage(pageId);
+      pageId = '';
+    }
+  }, 60_000);
+
+  // LAST: a filled password field marks its whole browser context sensitive for good, and every page in it is then drawn from the guard's own
+  // screenshots (the slow, safe path), so the tests above must not run after it.
+  it('paints a filled password field over in a sharp frame, as in any other', async () => {
+    await open('/secret');
+    const seen = viewer();
+    await client.startScreencast(pageId, PHONE, seen.listener);
+    try {
+      for (const scale of [1, 2, 3]) {
+        const mark = seen.mark();
+        await client.resize(pageId, { ...PHONE, scale });
+        const frame = await seen.next(each => scaleOf(each) === scale, `frame at ${String(scale)}x`, mark);
+        const rows = 20 * scale;
+        const field = await inspect(frame.dataBase64, 'image/jpeg', {
+          x: 150 * scale,
+          from: 50 * scale,
+          to: 70 * scale,
+        });
+        const clear = await inspect(frame.dataBase64, 'image/jpeg', {
+          x: 350 * scale,
+          from: 50 * scale,
+          to: 70 * scale,
+        });
+        expect(field.width).toBe(PHONE.width * scale);
+        // The dots a password shows could never fill a column: a black box over the field does.
+        expect(field.ink / rows).toBeGreaterThan(0.9);
+        expect(clear.ink / rows).toBeLessThan(0.1);
+      }
     } finally {
       await client.stopScreencast(pageId, seen.listener);
       await client.closePage(pageId);

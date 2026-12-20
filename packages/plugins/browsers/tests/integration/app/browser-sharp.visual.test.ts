@@ -199,6 +199,7 @@ describe('the swap from the soft picture to the sharp one', () => {
       expect(after.layer).toEqual(before.layer);
       expect(after.parent).toEqual(before.parent);
       expect(after.natural).toBe(before.natural);
+      console.log(`sizes seen: ${JSON.stringify(sizes)} settled=${String(settled)}`);
       expect(sizes.length).toBe(settled);
     } finally {
       await context.close();

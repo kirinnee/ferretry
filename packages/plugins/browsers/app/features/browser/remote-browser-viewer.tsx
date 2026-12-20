@@ -87,6 +87,8 @@ export interface RemoteBrowserViewerProps {
   readonly socketFactory?: RemoteBrowserSocketFactory;
   readonly createObjectUrl?: (frame: Blob) => string;
   readonly revokeObjectUrl?: (url: string) => void;
+  /** Has a picture drawn at another scale ready to show at once (see `defaultPreloadFrame`). Resolves when it can; a failure shows the picture anyway. */
+  readonly preloadFrame?: (url: string, scale: number) => Promise<void>;
   readonly measureFrame?: () => RemoteFrameRect | null;
   /** Lets the host attribute the page's last actor without this owning HTTP. */
   readonly onHumanActivity?: (kind: RemoteHumanActivity) => void;
@@ -120,6 +122,19 @@ const insertTextChunks = (text: string): readonly string[] => {
 };
 const defaultCreateObjectUrl = (frame: Blob): string => URL.createObjectURL(frame);
 const defaultRevokeObjectUrl = (url: string): void => URL.revokeObjectURL(url);
+/**
+ * Decodes a picture whose scale differs from the one on screen BEFORE it replaces it. An image whose `srcset` changes density while its
+ * new bytes are still loading is drawn with the OLD bytes at the NEW density, half its size (or twice it) for a moment: the whole box
+ * jumps. Once the new picture is in the browser's list of available images the swap of `src` and `srcset` completes in the same
+ * task, so the box is the CSS size before and after, and never anything else in between.
+ */
+const defaultPreloadFrame = async (url: string, scale: number): Promise<void> => {
+  if (typeof Image === 'undefined') return;
+  const probe = new Image();
+  probe.srcset = `${url} ${String(scale)}x`;
+  probe.src = url;
+  if (typeof probe.decode === 'function') await probe.decode();
+};
 
 const activePageId = (status: BrowserStatus | null): string | undefined =>
   status !== null && status.state === 'running' && 'activePageId' in status ? status.activePageId : undefined;
@@ -160,6 +175,7 @@ export function RemoteBrowserViewer({
   socketFactory: injectedSocketFactory,
   createObjectUrl = defaultCreateObjectUrl,
   revokeObjectUrl = defaultRevokeObjectUrl,
+  preloadFrame = defaultPreloadFrame,
   measureFrame,
   onHumanActivity,
   onTouchInputFocus,
@@ -170,6 +186,9 @@ export function RemoteBrowserViewer({
   const [frameUrl, setFrameUrl] = useState<string | null>(null);
   // The scale the CURRENT picture was drawn at, kept with it: both change in one render, so the picture is never shown at a size that belongs to another.
   const [frameScale, setFrameScale] = useState(1);
+  /** The scale of the picture on screen, and the number of the newest picture to have arrived: a picture that waits to be decoded is shown only if nothing newer came meanwhile. */
+  const shownScaleRef = useRef(1);
+  const arrivalRef = useRef(0);
   const [error, setError] = useState<string | null>(null);
   const [frameRevision, setFrameRevision] = useState(0);
   const [retry, setRetry] = useState(0);
@@ -462,20 +481,34 @@ export function RemoteBrowserViewer({
       // A frame is only truthful for the daemon's currently active page.
       if (frame.pageId !== livePageId) return;
       const nextUrl = createObjectUrl(new Blob([frame.jpegBytes], { type: 'image/jpeg' }));
-      const previousUrl = previousUrlRef.current;
-      previousUrlRef.current = nextUrl;
-      previousPageRef.current = livePageId;
-      // Not yet painted: the image still shows the frame before this one until it has loaded this, so input keeps naming that one's page.
-      arrivedFramesRef.current.set(nextUrl, frame.pageId);
-      setFrameUrl(nextUrl);
-      setFrameScale(frame.scale);
-      if (previousUrl !== null) {
-        arrivedFramesRef.current.delete(previousUrl);
-        revokeObjectUrl(previousUrl);
-      }
-      setFrameRevision(value => value + 1);
-      setDisplayState('live');
-      setError(null);
+      arrivalRef.current += 1;
+      const arrival = arrivalRef.current;
+      const show = (): void => {
+        // Superseded while it was decoded: a newer picture arrived and is (or will be) the one shown.
+        if (arrival !== arrivalRef.current || superseded()) {
+          revokeObjectUrl(nextUrl);
+          return;
+        }
+        const previousUrl = previousUrlRef.current;
+        previousUrlRef.current = nextUrl;
+        previousPageRef.current = livePageId;
+        // Not yet painted: the image still shows the frame before this one until it has loaded this, so input keeps naming that one's page.
+        arrivedFramesRef.current.set(nextUrl, frame.pageId);
+        shownScaleRef.current = frame.scale;
+        setFrameUrl(nextUrl);
+        setFrameScale(frame.scale);
+        if (previousUrl !== null) {
+          arrivedFramesRef.current.delete(previousUrl);
+          revokeObjectUrl(previousUrl);
+        }
+        setFrameRevision(value => value + 1);
+        setDisplayState('live');
+        setError(null);
+      };
+      // A picture at the scale on screen replaces it as it always did. One at another scale (a still page turning sharp, a moving one soft) is
+      // ready to show before it does, so the picture's box never takes the size of the old bytes at the new density.
+      if (frame.scale === shownScaleRef.current) show();
+      else void preloadFrame(nextUrl, frame.scale).then(show, show);
     });
     socket.addEventListener('error', () => {
       if (!superseded()) setError('The authenticated remote display connection failed.');
@@ -514,6 +547,7 @@ export function RemoteBrowserViewer({
     };
   }, [
     createObjectUrl,
+    preloadFrame,
     documentVisible,
     isActive,
     reconnectAfterMs,

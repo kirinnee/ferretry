@@ -1005,24 +1005,100 @@ describe('RemoteBrowserViewer input', () => {
     expect(canvas.props.style).toMatchObject({ height: 480, maxHeight: 'none', maxWidth: 'none', width: 640 });
   });
 
-  it('describes a picture drawn sharper than 1 by its scale, so its own size is its CSS size', () => {
-    const { renderer, socket } = interactive({ fit: false });
-    const image = () => renderer.root.findByType('img');
-    // A frame at the ordinary scale needs no description: the picture is shown at its own size, as it always was.
-    expect(image().props.srcSet).toBeUndefined();
-
-    // A version-2 frame says how sharp it is; the image and its description change in the same render, never apart.
+  /** A version-2 frame: how sharp it is, in quarters, in the byte after the page id's length. */
+  const sharpFrame = (scale: number): ArrayBuffer => {
     const sharp = new Uint8Array(8 + 6 + 2);
-    sharp.set([0x46, 0x59, 0x42, 0x46, 2, 0, 6, 8]);
+    sharp.set([0x46, 0x59, 0x42, 0x46, 2, 0, 6, scale * 4]);
     sharp.set(new TextEncoder().encode('page-a'), 8);
     sharp.set([1, 2], 14);
-    run(() => socket.emit('message', new MessageEvent('message', { data: sharp.buffer })));
-    expect(image().props.src).toBe('blob:frame');
-    expect(image().props.srcSet).toBe('blob:frame 2x');
+    return sharp.buffer;
+  };
 
-    // The next ordinary frame takes it back.
-    run(() => socket.emit('message', new MessageEvent('message', { data: frame('page-a') })));
+  /** Pictures numbered in the order they arrive, a preload the test settles when it likes, and every URL given up. */
+  const decoding = () => {
+    let made = 0;
+    const revoked: string[] = [];
+    const preloads: { url: string; scale: number; settle: (ok: boolean) => void }[] = [];
+    return {
+      revoked,
+      preloads,
+      props: {
+        createObjectUrl: () => {
+          made += 1;
+          return `blob:frame-${String(made)}`;
+        },
+        revokeObjectUrl: (url: string) => revoked.push(url),
+        preloadFrame: (url: string, scale: number) =>
+          new Promise<void>((resolve, reject) => {
+            preloads.push({ url, scale, settle: ok => (ok ? resolve() : reject(new Error('could not decode'))) });
+          }),
+      },
+    };
+  };
+  const settled = async () => await Promise.resolve().then(() => Promise.resolve());
+
+  it('describes a picture drawn sharper than 1 by its scale, and shows it only once it is decoded, so the box never takes another size', async () => {
+    const pictures = decoding();
+    const { renderer, socket } = interactive({ fit: false, ...pictures.props });
+    const image = () => renderer.root.findByType('img');
+    // A frame at the ordinary scale needs no description and no wait: the picture is shown at its own size, as it always was.
     expect(image().props.srcSet).toBeUndefined();
+    expect(pictures.preloads).toHaveLength(0);
+
+    // A version-2 frame says how sharp it is. Until it is decoded the picture on screen is left exactly as it is.
+    run(() => socket.emit('message', new MessageEvent('message', { data: sharpFrame(2) })));
+    expect(pictures.preloads.map(each => [each.url, each.scale])).toEqual([['blob:frame-2', 2]]);
+    expect(image().props.src).toBe('blob:frame-1');
+    expect(image().props.srcSet).toBeUndefined();
+
+    // Decoded: the image and its description change in the same render, never apart.
+    await runAsync(async () => {
+      pictures.preloads[0]?.settle(true);
+      await settled();
+    });
+    expect(image().props.src).toBe('blob:frame-2');
+    expect(image().props.srcSet).toBe('blob:frame-2 2x');
+
+    // The next ordinary frame takes it back, decoded first like any change of scale.
+    run(() => socket.emit('message', new MessageEvent('message', { data: frame('page-a') })));
+    expect(pictures.preloads).toHaveLength(2);
+    await runAsync(async () => {
+      pictures.preloads[1]?.settle(true);
+      await settled();
+    });
+    expect(image().props.src).toBe('blob:frame-3');
+    expect(image().props.srcSet).toBeUndefined();
+  });
+
+  it('never shows a sharp picture after a newer frame, and gives its URL up', async () => {
+    const pictures = decoding();
+    const { renderer, socket } = interactive({ fit: false, ...pictures.props });
+    const image = () => renderer.root.findByType('img');
+
+    // The sharp picture is still being decoded when the next ordinary frame arrives and is shown at once
+    run(() => socket.emit('message', new MessageEvent('message', { data: sharpFrame(2) })));
+    run(() => socket.emit('message', new MessageEvent('message', { data: frame('page-a') })));
+    expect(image().props.src).toBe('blob:frame-3');
+    await runAsync(async () => {
+      pictures.preloads[0]?.settle(true);
+      await settled();
+    });
+
+    // Assert: still the newer one, and the old sharp one's URL is released
+    expect(image().props.src).toBe('blob:frame-3');
+    expect(image().props.srcSet).toBeUndefined();
+    expect(pictures.revoked).toContain('blob:frame-2');
+  });
+
+  it('shows a picture whose decoding failed rather than hold the screen back', async () => {
+    const pictures = decoding();
+    const { renderer, socket } = interactive({ fit: false, ...pictures.props });
+    run(() => socket.emit('message', new MessageEvent('message', { data: sharpFrame(2) })));
+    await runAsync(async () => {
+      pictures.preloads[0]?.settle(false);
+      await settled();
+    });
+    expect(renderer.root.findByType('img').props.srcSet).toBe('blob:frame-2 2x');
   });
 
   it('maps Fit clicks from the displayed image rectangle, never the letterboxed container', async () => {
