@@ -12,6 +12,9 @@ import { PackageRevisions } from './package-revisions.ts';
 
 const MANIFEST = 'package.json';
 const INDEX = 'files.json';
+// A tool name cannot start with a dot. Archives are siblings, never discoverable below a linked tool skill.
+const skillLocation = (at: string): string =>
+  at.includes('/versions/') ? `.revisions/${at.replace('/versions/', '/')}` : at;
 
 const textOf = (value: unknown): string | undefined =>
   typeof value === 'string' ? value : value instanceof Uint8Array ? new TextDecoder().decode(value) : undefined;
@@ -21,6 +24,7 @@ const textOf = (value: unknown): string | undefined =>
  * skill holds), and the skill folder itself at `skills/<tool>/`. Two trees because the skill folder is what a launch shares:
  * a manifest inside it would be handed to every ferret. An unused legacy folder lands its manifest last. Bundle
  * replacements stage complete immutable revisions and let the atomic project write select which complete tree is read.
+ * One replaced skill tree stays for running ferrets. GAP: a ferret living through two updates can lose its older link.
  */
 export class StatePackageFiles implements PackageFiles {
   readonly #revisions: PackageRevisions;
@@ -102,7 +106,7 @@ export class StatePackageFiles implements PackageFiles {
     const at = await this.#revisions.location(tool, revision);
     const files: SkillFile[] = [];
     for (const path of await this.#paths(at)) {
-      const read = await this.state.read(TOOLS_SKILLS_STATE, `${at}/${path}`).catch(() => undefined);
+      const read = await this.state.read(TOOLS_SKILLS_STATE, `${skillLocation(at)}/${path}`).catch(() => undefined);
       const content = read === undefined || !read.ok ? undefined : textOf(read.value);
       if (content !== undefined) files.push({ path, content });
     }
@@ -128,7 +132,8 @@ export class StatePackageFiles implements PackageFiles {
     const paths = JSON.stringify(skill.map(file => file.path));
     // An interrupted immutable archive remains discoverable and lists every file the existing sweep must release.
     if (at !== pkg.name) await this.state.write(TOOLS_PACKAGES_STATE, paths, `${at}/${INDEX}`);
-    for (const file of skill) await this.state.write(TOOLS_SKILLS_STATE, file.content, `${at}/${file.path}`);
+    for (const file of skill)
+      await this.state.write(TOOLS_SKILLS_STATE, file.content, `${skillLocation(at)}/${file.path}`);
     if (at === pkg.name) await this.state.write(TOOLS_PACKAGES_STATE, paths, `${at}/${INDEX}`);
     await this.state.write(TOOLS_PACKAGES_STATE, JSON.stringify(pkg), `${at}/${MANIFEST}`);
   }
@@ -137,7 +142,7 @@ export class StatePackageFiles implements PackageFiles {
     if (!ToolNameSchema.safeParse(tool).success) return;
     await this.#revisions.remove(tool);
     await this.state.removeEmptyDirectory(TOOLS_PACKAGES_STATE, `${tool}/versions`).catch(() => undefined);
-    await this.state.removeEmptyDirectory(TOOLS_SKILLS_STATE, `${tool}/versions`).catch(() => undefined);
+    await this.state.removeEmptyDirectory(TOOLS_SKILLS_STATE, `.revisions/${tool}`).catch(() => undefined);
     await this.#dropSkill(tool, await this.#paths(tool));
     await this.state.remove(TOOLS_PACKAGES_STATE, `${tool}/${MANIFEST}`);
     await this.state.remove(TOOLS_PACKAGES_STATE, `${tool}/${INDEX}`);
@@ -146,11 +151,12 @@ export class StatePackageFiles implements PackageFiles {
 
   /** Removes exactly these files of a tool's skill, then the folders they leave empty, deepest first. */
   async #dropSkill(tool: string, paths: readonly string[]): Promise<void> {
-    const folders = new Set<string>([tool]);
+    const at = skillLocation(tool);
+    const folders = new Set<string>([at]);
     for (const path of paths) {
-      await this.state.remove(TOOLS_SKILLS_STATE, `${tool}/${path}`);
+      await this.state.remove(TOOLS_SKILLS_STATE, `${at}/${path}`);
       const parts = path.split('/').slice(0, -1);
-      for (let depth = 1; depth <= parts.length; depth += 1) folders.add(`${tool}/${parts.slice(0, depth).join('/')}`);
+      for (let depth = 1; depth <= parts.length; depth += 1) folders.add(`${at}/${parts.slice(0, depth).join('/')}`);
     }
     for (const folder of [...folders].toSorted((left, right) => right.length - left.length))
       await this.state.removeEmptyDirectory(TOOLS_SKILLS_STATE, folder).catch(() => undefined);
@@ -159,7 +165,8 @@ export class StatePackageFiles implements PackageFiles {
   async tree(tool: string, revision?: string): Promise<SharedTree | undefined> {
     if (!ToolNameSchema.safeParse(tool).success) return undefined;
     const at = await this.#revisions.location(tool, revision);
-    if ((await this.state.stat(TOOLS_SKILLS_STATE, at))?.kind !== 'directory') return undefined;
-    return await this.roots.share({ state: TOOLS_SKILLS_STATE, name: at });
+    const skill = skillLocation(at);
+    if ((await this.state.stat(TOOLS_SKILLS_STATE, skill))?.kind !== 'directory') return undefined;
+    return await this.roots.share({ state: TOOLS_SKILLS_STATE, name: skill });
   }
 }

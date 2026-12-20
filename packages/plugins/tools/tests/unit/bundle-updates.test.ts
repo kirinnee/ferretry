@@ -32,6 +32,7 @@ test('an individual update keeps bundle ownership, refuses bundle changes whole,
   await updates.update({ tool: 'aws', project: 'ferretry', approve: await updates.offered('aws', 'ferretry') });
   expect(subject.installs.files.get(ID_A)!.tools.aws!.installs.work!.registry).toEqual(mark);
   const changed = structuredClone(payload);
+  changed.tools[0]!.skill[0]!.content = '# Updated bundled AWS skill\n';
   changed.tools[1]!.manifest.title = 'New cloud tool';
   const nextPart = part(changed);
   const refused = 'aws was updated on its own. Undo that update in Settings > Tools, then update the bundle.';
@@ -43,9 +44,13 @@ test('an individual update keeps bundle ownership, refuses bundle changes whole,
   expect(subject.installs.files.get(ID_A)).toEqual(before);
   expect(subject.installs.writes).toBe(writes);
   await updates.undo({ tool: 'aws', project: 'ferretry' });
+  const formerOffer = await updates.offered('aws', 'ferretry');
   expect(subject.installs.files.get(ID_A)!.tools.aws!.installs.work!.registry).toEqual(mark);
   const unblocked = await subject.provider.prepare({ part: nextPart, target, previous });
   const nextState = await unblocked.apply(approval);
+  await expect(updates.update({ tool: 'aws', project: 'ferretry', approve: formerOffer })).rejects.toThrow('changed');
+  await updates.update({ tool: 'aws', project: 'ferretry', approve: await updates.offered('aws', 'ferretry') });
+  await updates.undo({ tool: 'aws', project: 'ferretry' });
   expect(subject.packages.stored.get('cloud')!.package.title).toBe('New cloud tool');
   const removal = await subject.provider.prepareRemove({ part: nextPart, target, state: nextState });
   await removal.apply();

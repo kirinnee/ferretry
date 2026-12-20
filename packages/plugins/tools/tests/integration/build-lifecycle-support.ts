@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, readFile, readdir, readlink, rm, stat, symlink, writeFi
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { brotliCompressSync } from 'node:zlib';
+import { z } from 'zod';
 import { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
 import { AdmissionPort, cap } from '@ferretry/core-gate/contract';
 import { ownerStanding, StandInAdmission } from '@ferretry/core-gate/contract/testing';
@@ -193,7 +194,10 @@ export async function lifecycleFixture() {
       text: async () => (body === undefined ? '' : JSON.stringify(body)),
     };
     const response = await host.dispatch(request);
-    return { status: response.status, json: response.body === '' ? undefined : JSON.parse(response.body) };
+    return {
+      status: response.status,
+      json: response.body === undefined || response.body === '' ? undefined : JSON.parse(response.body),
+    };
   };
   const use = async (work: typeof action) => {
     action = work;
@@ -217,7 +221,7 @@ export async function lifecycleFixture() {
     started: () => started,
     install: async (bundle: boolean) => {
       if (bundle) {
-        let state: unknown;
+        let state: Parameters<RegistryPartProvider['prepareRemove']>[0]['state'] = null;
         const preview = await use(async provider => {
           const prepared = await provider.prepare({ part: source, target, previous: undefined });
           return prepared.view;
@@ -229,7 +233,7 @@ export async function lifecycleFixture() {
               await (await provider.prepare({ part: source, target, previous: undefined })).apply(approval),
           );
           if (applied.status === 200) {
-            state = applied.json;
+            state = z.json().parse(applied.json);
             return true;
           }
           if (!JSON.stringify(applied.json).includes('building')) throw new Error(JSON.stringify(applied.json));

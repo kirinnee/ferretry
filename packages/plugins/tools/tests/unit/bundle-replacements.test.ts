@@ -174,3 +174,13 @@ test('an install pending in another project blocks package replacement before ei
     w.installs.pause = undefined;
   }
 });
+
+test('another bundle with a different package pin names the pin clash, without suggesting an individual undo', async () => {
+  const w = await installed();
+  const before = structuredClone(w.installs.files.get(ID_A));
+  const next = await w.provider.prepare({ part: changed('pin'), target, previous: undefined });
+  await expect(
+    next.apply({ ...nextApproval, provenance: { ...nextApproval.provenance, itemId: `itm_${'D'.repeat(22)}` } }),
+  ).rejects.toThrow('Tool aws runs');
+  expect(w.installs.files.get(ID_A)).toEqual(before);
+});

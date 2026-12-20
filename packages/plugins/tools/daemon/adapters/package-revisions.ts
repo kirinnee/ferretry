@@ -5,9 +5,11 @@ import { installApproval } from '../lib/need-install.ts';
 import type { InstallFiles } from '../lib/ports.ts';
 
 const Digest = z.string().regex(/^[0-9a-f]{64}$/u);
+const Tree = z.union([z.literal('stored'), Digest]);
 const Head = z.strictObject({
-  current: z.union([z.literal('stored'), Digest]),
-  pending: z.strictObject({ project: z.string().uuid(), before: Digest, after: Digest }).optional(),
+  current: Tree,
+  previous: Tree.optional(),
+  pending: z.strictObject({ project: z.string().uuid(), before: Digest, after: Digest, tree: Tree }).optional(),
   garbage: z.array(Digest).max(4).default([]),
 });
 type PackageHead = z.infer<typeof Head>;
@@ -70,13 +72,15 @@ export class PackageRevisions {
     const original = head?.current ?? 'stored';
     await this.#write(pkg.name, {
       current: original,
+      previous: head?.previous,
       garbage: [...new Set([current, after, ...(head?.garbage ?? [])])].filter(hash => hash !== original),
     });
     await this.deps.put(`${pkg.name}/versions/${current}`, before.package, files);
     await this.deps.put(`${pkg.name}/versions/${after}`, pkg, skill);
     await this.#write(pkg.name, {
       current: original,
-      pending: { project, before: current, after },
+      previous: head?.previous,
+      pending: { project, before: current, after, tree: previous ?? original },
       garbage: head?.garbage.filter(hash => hash !== current && hash !== after) ?? [],
     });
     return after;
@@ -87,11 +91,18 @@ export class PackageRevisions {
     const head = await this.#head(pkg.name);
     if (head === undefined) return false;
     const after = installApproval(pkg, skill).packageHash;
-    await this.#write(pkg.name, { current: head.current, garbage: after === head.current ? [] : [after] });
+    await this.#write(pkg.name, {
+      current: head.current,
+      previous: head.previous,
+      garbage: [...new Set([after, ...head.garbage])].filter(hash => hash !== head.current && hash !== head.previous),
+    });
     await this.deps.put(`${pkg.name}/versions/${after}`, pkg, skill);
     await this.#write(pkg.name, {
       current: after,
-      garbage: head.current === 'stored' || head.current === after ? [] : [head.current],
+      previous: after === head.current ? head.previous : head.current,
+      garbage: [...new Set([head.previous, ...head.garbage])].filter(
+        (hash): hash is string => hash !== undefined && hash !== 'stored' && hash !== head.current && hash !== after,
+      ),
     });
     return true;
   }
@@ -100,17 +111,13 @@ export class PackageRevisions {
     return (await this.#head(tool))?.pending?.project;
   }
 
-  async kept(tool: string): Promise<{ revisions: readonly string[]; pending: boolean; stored: boolean } | undefined> {
+  async kept(tool: string): Promise<{ pending: boolean; stored: boolean } | undefined> {
     const head = await this.#head(tool);
     return head === undefined
       ? undefined
       : {
-          revisions: [
-            head.current,
-            ...(head.pending === undefined ? [] : [head.pending.before, head.pending.after]),
-          ].filter(hash => hash !== 'stored'),
           pending: head.pending !== undefined,
-          stored: head.current === 'stored',
+          stored: head.current === 'stored' || head.previous === 'stored' || head.pending?.tree === 'stored',
         };
   }
 
@@ -119,10 +126,14 @@ export class PackageRevisions {
     if (head?.pending === undefined) return;
     const selected = this.#selected(tool, head);
     if (selected !== head.pending.after && this.deps.installs!.held(head.pending.project)) return;
+    const previous = selected === head.pending.after ? head.pending.tree : head.previous;
     await this.#write(tool, {
       current: selected,
-      garbage: [...new Set([head.current, head.pending.before, head.pending.after, ...head.garbage])].filter(
-        hash => hash !== selected && hash !== 'stored',
+      previous,
+      garbage: [
+        ...new Set([head.current, head.previous, head.pending.before, head.pending.after, ...head.garbage]),
+      ].filter(
+        (hash): hash is string => hash !== undefined && hash !== selected && hash !== previous && hash !== 'stored',
       ),
     });
   }
@@ -133,8 +144,10 @@ export class PackageRevisions {
     if (head === undefined || head.garbage.length === 0) return;
     const protectedRevisions = new Set([
       head.current,
+      head.previous,
       head.pending?.before,
       head.pending?.after,
+      head.pending?.tree,
       ...[...(this.deps.installs?.all().values() ?? [])].flatMap(file => {
         const entry = file.tools[tool];
         return entry !== undefined && Object.keys(entry.installs).length > 0 && entry.packageRevision !== undefined
@@ -149,7 +162,14 @@ export class PackageRevisions {
   async remove(tool: string): Promise<void> {
     const head = await this.#head(tool);
     if (head !== undefined)
-      for (const hash of new Set([head.current, head.pending?.before, head.pending?.after, ...head.garbage]))
+      for (const hash of new Set([
+        head.current,
+        head.previous,
+        head.pending?.before,
+        head.pending?.after,
+        head.pending?.tree,
+        ...head.garbage,
+      ]))
         if (hash !== undefined && hash !== 'stored') await this.deps.drop(tool, hash);
     await this.deps.state.remove(TOOLS_PACKAGES_STATE, `${tool}/head.json`);
   }

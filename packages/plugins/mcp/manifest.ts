@@ -15,6 +15,7 @@ import {
   COMPONENT_MCP_SLOT,
   PROFILE_COMPONENTS_KEY,
   ProfileMcpSource,
+  RuntimesHostMcpPort,
   RuntimesPort,
 } from '@ferretry/plugin-runtimes/contract';
 import {
@@ -75,6 +76,8 @@ export default definePlugin({
     logins: LoginsPort,
     projects: ProjectsPort,
     runtimes: RuntimesPort,
+    // The server tables of the host's own two setup files, for the MCP first run: the port names MCP as its only taker.
+    hostMcp: RuntimesHostMcpPort,
     usage: UsagePort,
   },
   provides: { mcp: McpPort },
@@ -198,6 +201,28 @@ export default definePlugin({
         guard: { none: 'the server name, which switch and its value; no command, address or value' },
         naturallyIdempotent:
           'sets one switch to a value (or clears it); setting it again to the same value changes nothing',
+      }),
+
+      // ── adopting a server this machine declares (the MCP first run): the request names a row and a layer, never a value ──
+      route('GET /v1/mcp/servers/adopt', {
+        minimum: 'operator',
+        caller: 'person',
+        // It shows the commands and arguments written in repository files, so it is a read of files.
+        capability: cap('filesystem', 'use'),
+        noStore: true,
+        audit: { skip: 'a read; nothing is written' },
+        guard: {
+          none: 'programs, arguments and addresses with each key replaced by its name, variable names and non-secret values',
+        },
+      }),
+      route('POST /v1/mcp/servers/adopt', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: cap('fleet', 'configure'),
+        noStore: true,
+        audit: audit(MCP_AUDIT.addMachine),
+        guard: { none: 'the server name, its layer, profile names and secret NAMES; no value' },
+        naturallyIdempotent: 'adding the same server again leaves one server and one secret for each key',
       }),
 
       // ── sign-in (docs/mcp-oauth.md): fleet.configure for every act, fleet.use for the read ───────────────────────
@@ -495,6 +520,8 @@ export default definePlugin({
     // The daemon's own PATH, which a riding server is given (without an entry in a repository), the absolute `env` and the daemon's
     // ordinary variables (user, locale and certificates, never proxies) the neutral launch passes (`hostFacts.neutralLaunch()`), and nothing else of it.
     hostFacts: true,
+    // The MCP first run asks whether an absolute path in a variable is really there: such a value stays plain.
+    checkDirectory: true,
     // A catalog install adds a server to a project's `.mcp.json` (the root of a project or worktree the daemon knows) and nothing else there.
     projectFiles: ['.mcp.json'],
     // `fy mcp serve` reads whether the launch gave Claude the channel flag (the Claude channel, docs/claude-channel.md).
@@ -510,6 +537,9 @@ export default definePlugin({
     secrets: [],
     // The OAuth access tokens a sign-in files in the Vault (`mcpOAuthSecretNames`): today's exact names, and no others.
     mintedSecrets: [SIGN_IN_SECRET_NAME],
+    // Create-only: an adopt never replaces a secret that is held, and takes back its own creates by name. The keys it
+    // files (`MCPKEY_*`) are not minted names, so this plugin can never read one.
+    createSecrets: true,
     // Reads back ONLY a sign-in's access token this plugin itself minted, for the one route above (the Vault's `mintedValueOf` reader).
     revealMinted: true,
   },

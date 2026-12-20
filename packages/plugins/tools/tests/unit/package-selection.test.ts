@@ -39,7 +39,7 @@ test('project summaries, wrappers, skills, bundle snapshots and adds use its com
   expect((await w.service.wrappersForFolder('/work/ferretry'))!.wrappers[0]!.name).toBe('aws-old');
   expect(await w.service.skillTree('aws', '/unknown')).toBeUndefined();
   expect(await w.service.skillTree('absent', '/work/ferretry')).toBeUndefined();
-  expect(await w.service.skillTree('aws', '/work/ferretry')).toEqual({ shared: 'aws' });
+  expect(await w.service.skillTree('aws', '/work/ferretry')).toMatchObject({ shared: 'aws' });
   const contents = await bundleContents(w.packages, w.installs, ID_A, ['aws']);
   expect(contents.packages.aws).toEqual({ manifest: w.older, skill: skill() });
   const hash = installApproval(w.older, skill()).packageHash;

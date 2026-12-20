@@ -180,6 +180,7 @@ describe('MCP sign-in secrets: the use path', () => {
         codex: { current: () => undefined },
         projects: { current: () => undefined },
         runtimes: { current: () => undefined },
+        hostMcp: { current: () => undefined },
       },
       hooks: {} as never,
       kernel: {

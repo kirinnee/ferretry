@@ -66,11 +66,25 @@ for (const width of [390, 1280])
           { app, html },
         );
         await page.locator('[data-mcp-screen-review-link]').waitFor();
+        expect(
+          await page.locator('[data-mcp-screen-review-link]').evaluate(node => getComputedStyle(node).borderTopColor),
+        ).not.toBe('rgba(0, 0, 0, 0)');
+        expect(
+          await page
+            .locator('[data-mcp-screen-review-link]')
+            .evaluate(node => parseFloat(getComputedStyle(node).borderTopWidth)),
+        ).toBeGreaterThan(0);
         expect(await page.locator('[data-mcp-app-note]').textContent()).toBe(
           'This screen is not the one you approved.',
         );
         expect(await page.locator('body').textContent()).toContain('Revenue is 42');
         expect(await page.locator('iframe').count()).toBe(0);
+        // A phone needs a full tap target; a desktop keeps the compact button.
+        const height = await page
+          .locator('[data-mcp-screen-review-link]')
+          .evaluate(node => node.getBoundingClientRect().height);
+        if (width === 390) expect(height).toBeGreaterThanOrEqual(44);
+        else expect(height).toBeLessThan(44);
         if (width === 1280)
           expect(
             await page.locator('[data-mcp-screen-review-link]').evaluate(node => node.getBoundingClientRect().width),

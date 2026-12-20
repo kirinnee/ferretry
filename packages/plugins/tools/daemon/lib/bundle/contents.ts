@@ -54,7 +54,7 @@ export function memberPresent(
     if (bundleFingerprint(effective) !== bundleFingerprint(member.manifest.flake))
       throw new RegistryItemRefusal(
         'registry_install_conflict',
-        install?.registry === undefined
+        install?.registry === undefined || entry.pin === undefined
           ? `Tool ${member.manifest.name} runs ${effective.ref} (${effective.lock}); this bundle asks for ${member.manifest.flake.ref} (${member.manifest.flake.lock})`
           : `${member.manifest.name} was updated on its own. Undo that update in Settings > Tools, then update the bundle.`,
       );

@@ -1,6 +1,6 @@
 /** Complete package revisions on real disk: a restart selects only the atomic project file's bytes. */
 import { afterEach, expect, test } from 'bun:test';
-import { mkdir, mkdtemp, readFile, readdir, rename, rm, rmdir, stat, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rename, rm, rmdir, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import type { StateFileDef } from '@ferretry/kernel/contract';
@@ -133,6 +133,8 @@ test('old files stay unchanged and an unused archived revision leaves with the e
   await w.writeProject();
   const before = await readFile(join(w.root, 'project.json'), 'utf8');
   expect((await w.reboot().read('aws'))!.package).toEqual(manifest());
+  await w.store.sweepRevisions('aws');
+  await w.store.sweepRevisions('../invalid');
   expect(await readFile(join(w.root, 'project.json'), 'utf8')).toBe(before);
   const next = newer();
   await w.store.stageReplacement(ID_A, next.manifest, next.skill);
@@ -166,7 +168,9 @@ for (const failedAt of ['index', 'skill', 'manifest', 'head'] as const)
         failedAt === 'head'
           ? name === 'aws/head.json' && value.includes('pending')
           : name ===
-            `aws/versions/${hash}/${failedAt === 'index' ? 'files.json' : failedAt === 'manifest' ? 'package.json' : 'SKILL.md'}`;
+            (failedAt === 'skill'
+              ? `.revisions/aws/${hash}/SKILL.md`
+              : `aws/versions/${hash}/${failedAt === 'index' ? 'files.json' : 'package.json'}`);
       if (fails) throw new Error('simulated storage failure');
       await write(def, value, name);
     };
@@ -195,7 +199,7 @@ test('an explicit earlier hash selects its complete bytes and survives sweeping 
   await w.reboot().sweepRevisions('aws');
   expect((await w.reboot().read('aws', oldHash))!.package).toEqual(manifest());
   expect(await w.reboot().skill('aws', oldHash)).toEqual(skill());
-  expect(await w.reboot().tree('aws', oldHash)).toEqual({ name: `aws/versions/${oldHash}` });
+  expect(await w.reboot().tree('aws', oldHash)).toMatchObject({ name: `.revisions/aws/${oldHash}` });
   expect((await w.reboot().read('aws'))!.package).toEqual(next.manifest);
   await w.writeProject();
   await w.reboot().sweepRevisions('aws');
@@ -232,4 +236,62 @@ test('an unreadable head fails closed; a byte-encoded head selects the same comp
       name === 'aws/head.json' ? ({ ok: true, value } as never) : await read(def, name);
     await expect(w.reboot().read('aws')).rejects.toThrow('stored package head');
   }
+});
+
+async function linkedSkill(w: Awaited<ReturnType<typeof fixture>>, link: string) {
+  const tree = (await w.store.tree('aws')) as unknown as { name: string };
+  const at = join(w.root, link);
+  await symlink(join(w.root, 'skills', tree.name), at);
+  return at;
+}
+async function filesBelow(folder: string): Promise<string[]> {
+  const files: string[] = [];
+  for (const entry of await readdir(folder, { withFileTypes: true })) {
+    if (entry.isDirectory())
+      files.push(...(await filesBelow(join(folder, entry.name))).map(file => `${entry.name}/${file}`));
+    else files.push(entry.name);
+  }
+  return files.sort();
+}
+
+test('one replaced tree stays readable through a running ferret link; the next settled replacement releases it', async () => {
+  const w = await fixture();
+  await w.store.put(manifest(), skill());
+  await w.writeProject();
+  const firstLink = await linkedSkill(w, 'first-ferret');
+  const second = newer();
+  await w.writeProject(await w.store.stageReplacement(ID_A, second.manifest, second.skill));
+  await w.store.settleReplacement('aws');
+  await w.store.sweepRevisions('aws');
+  expect(await readFile(join(firstLink, 'SKILL.md'), 'utf8')).toBe(skill()[0]!.content);
+  const secondLink = await linkedSkill(w, 'second-ferret');
+  const third = {
+    manifest: { ...second.manifest, title: 'Version 3' },
+    skill: [{ path: 'SKILL.md', content: '# Version 3\n' }],
+  };
+  await w.writeProject(await w.store.stageReplacement(ID_A, third.manifest, third.skill));
+  await w.store.settleReplacement('aws');
+  await w.store.sweepRevisions('aws');
+  await expect(readFile(join(firstLink, 'SKILL.md'), 'utf8')).rejects.toThrow('ENOENT');
+  expect(await readFile(join(secondLink, 'SKILL.md'), 'utf8')).toBe(second.skill[0]!.content);
+  expect(await w.store.skill('aws')).toEqual(third.skill);
+  await w.store.remove('aws');
+  await expect(readFile(join(secondLink, 'SKILL.md'), 'utf8')).rejects.toThrow('ENOENT');
+});
+
+test('a held archive is beside the linked skill tree and cannot be discovered below it', async () => {
+  const w = await fixture();
+  await w.store.put(manifest(), skill());
+  await w.writeProject();
+  await w.store.stageReplacement(ID_A, newer().manifest, newer().skill);
+  w.held.add(ID_A);
+  await w.store.sweepRevisions('aws');
+  const link = await linkedSkill(w, 'held-ferret');
+  expect(await filesBelow(link)).toEqual(
+    skill()
+      .map(file => file.path)
+      .sort(),
+  );
+  expect(await readFile(join(link, 'SKILL.md'), 'utf8')).toBe(skill()[0]!.content);
+  expect(await readdir(join(w.root, 'skills/.revisions/aws'))).toHaveLength(2);
 });
