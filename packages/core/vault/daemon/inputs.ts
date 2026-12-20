@@ -1,4 +1,4 @@
-import { type AsksApiV2, type AskSourceV2 } from '@ferretry/core-asks/contract/v2';
+import type { AsksApiV2, AskSourceV2 } from '@ferretry/core-asks/contract/v2';
 import type { GateApi } from '@ferretry/core-gate/contract';
 import type { FerretId, KernelPorts } from '@ferretry/kernel/contract';
 import type { HookInvoker, ToolHandler } from '@ferretry/kernel/manifest';
@@ -137,7 +137,13 @@ export function buildInputs(ctx: InputsContext, deps: InputsDeps): Inputs {
   };
   ctx.needs.asks.registerSource(INPUT_SOURCE);
   const cardOf = async (requestId: string) => (await openInputCard(ctx.needs.asks, requestId)) as string | undefined;
-  const journal = new InputStateJournal(state, cardOf);
+  const journal = new InputStateJournal(
+    state,
+    cardOf,
+    () => clock.now(),
+    async request => await agenda.reconcile(request),
+    async request => void (await agenda.reconcile(request)),
+  );
   // Who a page is signing in, as the ferret typed it: plain text it held already, for the owner's card only.
   const identities = new TypedIdentities(() => clock.nowMs());
   // Secure copies and the owner's paste rules are Accounts', provided as `input.secure-copy`: looked up on every call, so an
@@ -181,6 +187,8 @@ export function buildInputs(ctx: InputsContext, deps: InputsDeps): Inputs {
     new ScriptRecordOnState(state),
     sentence => log.warn(sentence),
   );
+  // One request queue for raises, closes and reconciliation; the journal restores the producer's durable generation through it.
+  const agenda = new InputAsksAdapter(ctx.needs.asks, journal);
   const acts = new HeardActs(observer, () => service.openSessions());
   const service: InputRequestService = new InputRequestService({
     observer: acts.view(observer),
@@ -193,7 +201,7 @@ export function buildInputs(ctx: InputsContext, deps: InputsDeps): Inputs {
       // names, never returns one.
       deps.secretStore === undefined ? undefined : new SecretStoreTarget(deps.secretStore),
     ),
-    agenda: new InputAsksAdapter(ctx.needs.asks, journal),
+    agenda,
     notifier: new InputAgentNotifierAdapter(ctx.needs.asks),
     journal,
     audit: new InputGateAudit(ctx.needs.gate),
@@ -228,10 +236,16 @@ export function buildInputs(ctx: InputsContext, deps: InputsDeps): Inputs {
     },
     async (ferret, ask) => await service.cardDismissed(ferret, ask as AgendaId),
   );
-  const drainAnswers = async (): Promise<void> =>
+  // The requests are back (restore ran), and the feed may be read: one failed sweep after that never stops it for the whole process.
+  let requestsBack = false;
+  let restored = false;
+  const drainAnswers = async (): Promise<void> => {
+    // Reconciliation can publish AsksChanged while history is still rebuilding the producer. Keep the cursor until its requests exist.
+    if (!restored) return;
     await answerFeed
       .drain()
       .catch(error => log.warn(`vault could not read the owner's input answers: ${String(error)}`));
+  };
   // Every hold comes back before any request does (I82); then the sweep runs on its own interval.
   jobs.add({
     id: 'inputs-restore',
@@ -239,6 +253,13 @@ export function buildInputs(ctx: InputsContext, deps: InputsDeps): Inputs {
     run: async () => {
       await scripts.load();
       await service.restore();
+      requestsBack = true;
+      // Reconcile durable pending generations and every open actual piece. The producer read never expires or closes a request.
+      await agenda.sweep();
+      // Expiry runs here, outside every card's queue: a request past its time ends as expired and closes its card and its small
+      // agenda through the line. A request that ran out of time between the restore and the sweep is ended by this, not left open.
+      await service.sweep();
+      restored = true;
       await drainAnswers();
     },
   });
@@ -248,6 +269,9 @@ export function buildInputs(ctx: InputsContext, deps: InputsDeps): Inputs {
     after: ['inputs-restore'],
     run: async () => {
       await service.sweep();
+      // An end whose one-off pass failed (Asks was down) is retried here, in this process: the agenda is closed by its request's key.
+      if (requestsBack) await agenda.sweep();
+      restored ||= requestsBack;
       // A dismissal whose wake-up was missed, or whose pass failed, is picked up on the next sweep.
       await drainAnswers();
     },

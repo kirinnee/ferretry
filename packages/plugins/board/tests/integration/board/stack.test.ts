@@ -7,6 +7,7 @@ import { afterEach, describe, it } from 'bun:test';
 import should from 'should';
 import {
   CardActionRequestSchema,
+  linkedUnder,
   type PrLink,
   type Task,
   type TaskId,
@@ -80,29 +81,46 @@ const open = async () => {
   });
   keeper = kept;
   const seed = async (task: Task) => await rig.store.write(task.id as TaskId, async () => ({ task, result: null }));
-  /** What a spec save does: stores the new spec text and brings the stack in line. */
+  /**
+   * What a spec save does: stores the new spec text and brings the stack in line. The task's PRs stay the ones of the spec that
+   * stands (these stories are about the stack, not about a superseded spec), so they are linked under the new version.
+   */
   const saveSpec = async (id: string, repos: string, version: number) => {
     await rig.store.write(id as TaskId, async current => {
       const task = current as Task;
+      const work = { ...(task.work as NonNullable<Task['work']>), spec: spec(repos, version) };
       return {
-        task: { ...task, work: { ...(task.work as NonNullable<Task['work']>), spec: spec(repos, version) } },
+        task: {
+          ...task,
+          work,
+          links: { ...task.links, prs: task.links.prs.map(link => ({ ...link, ...linkedUnder(work) })) },
+        },
         result: null,
       };
     });
     return await kept.reconcile(id as TaskId);
   };
-  /** What the watcher does when a PR merges. */
+  /** What the watcher does when a PR merges: the link is made under the spec version that stands. */
   const merge = async (id: string, number: number, refs: Refs = {}) => {
     await rig.store.write(id as TaskId, async current => {
       const task = current as Task;
-      return { task: { ...task, links: { ...task.links, prs: [pr(number, 'merged', refs)] } }, result: null };
+      return {
+        task: {
+          ...task,
+          links: { ...task.links, prs: [{ ...pr(number, 'merged', refs), ...linkedUnder(task.work) }] },
+        },
+        result: null,
+      };
     });
   };
   /** What the watcher does when a PR is retargeted or moved: the open PR now says these branches. */
   const repoint = async (id: string, number: number, refs: Refs) => {
     await rig.store.write(id as TaskId, async current => {
       const task = current as Task;
-      return { task: { ...task, links: { ...task.links, prs: [pr(number, 'open', refs)] } }, result: null };
+      return {
+        task: { ...task, links: { ...task.links, prs: [{ ...pr(number, 'open', refs), ...linkedUnder(task.work) }] } },
+        result: null,
+      };
     });
   };
   /** What the lead does when the build passes: the `builtAt` milestone. */

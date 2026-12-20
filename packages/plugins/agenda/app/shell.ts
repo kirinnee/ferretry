@@ -21,6 +21,7 @@ export {
   browserListRefreshEnvironment,
   databaseName,
   daemonOfClient,
+  openRequest,
   ListRefresh,
   type ListRefreshEnvironment,
   PanelSlot,
@@ -33,6 +34,7 @@ export {
   useFerretWorkspace,
   useSlotHasUsablePanels,
   useReferenceSurface,
+  useOptionalRouter,
   useRouter,
   useScreenHref,
 } from '@ferretry/app';

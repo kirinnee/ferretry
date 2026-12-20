@@ -16,7 +16,7 @@ import {
   danglingBy,
 } from '../../../daemon/lib/board/index.ts';
 import { boardTask, DIRECTORY, FakeLanes, lanes, MACHINE, NOW, PROJECT } from '../../support/board.ts';
-import { workTask, workWorld } from '../../support/work.ts';
+import { APPROVED_SPEC, approveSpec, TOPIC, workTask, workWorld } from '../../support/work.ts';
 import { clarity, triage } from './fixtures.ts';
 
 const OWNER: BoardCaller = { kind: 'owner' };
@@ -271,6 +271,7 @@ describe('WorkService.move', () => {
           outcome: null,
           assumptions: record.assumptions.map(each => ({ ...each, status: 'open' as const })),
         },
+        ...(stage === 'spec' ? { spec: APPROVED_SPEC } : {}),
       },
     });
 
@@ -302,7 +303,10 @@ describe('WorkService.move', () => {
     const world = workWorld([at('triage')]);
 
     // Act
-    for (const stage of ['spec', 'work', 'built', 'done'] as const) await world.work.move(F1, { stage }, OWNER);
+    for (const stage of ['spec', 'work', 'built', 'done'] as const) {
+      if (stage === 'work') approveSpec(world, F1);
+      await world.work.move(F1, { stage }, OWNER);
+    }
 
     // Assert
     const task = stored(world, F1);
@@ -361,6 +365,40 @@ describe('WorkService.move', () => {
     should(error.code).equal('blocked-by');
     should(error.message).containEql('&F2');
     should(parked.card.work?.stage).equal('parked');
+  });
+
+  it('should ask the topic’s word once when its first task reaches work by the move path, whatever its spec needed', async () => {
+    // Arrange: two tasks of one topic with no word yet, both past spec with a yes already given (nothing at spec raised the question)
+    const topic = { ...at('spec'), work: { ...(at('spec').work as WorkBlock), topic: TOPIC } };
+    const world = workWorld(
+      [
+        { ...topic, id: F1 },
+        { ...topic, id: F2 },
+      ],
+      {
+        topics: { A7: { autonomy: undefined, pinned: [] } },
+      },
+    );
+
+    // Act
+    await world.work.move(F1, { stage: 'work' }, OWNER);
+    await world.work.move(F2, { stage: 'work' }, OWNER);
+
+    // Assert: raised exactly once for the topic, and no approval was asked for either task
+    should(world.raised.autonomy.map(draft => draft.topic)).deepEqual([TOPIC]);
+    should(world.raised.approvals).have.length(0);
+  });
+
+  it('should not ask the topic’s word when the topic already has one, or on a move that does not start work', async () => {
+    const topic = { ...at('spec'), work: { ...(at('spec').work as WorkBlock), topic: TOPIC } };
+    const answered = workWorld([{ ...topic, id: F1 }], { topics: { A7: { autonomy: 'own', pinned: [] } } });
+    const parked = workWorld([{ ...topic, id: F1 }], { topics: { A7: { autonomy: undefined, pinned: [] } } });
+
+    await answered.work.move(F1, { stage: 'work' }, OWNER);
+    await parked.work.move(F1, { stage: 'plans' }, OWNER).catch(() => undefined);
+
+    should(answered.raised.autonomy).have.length(0);
+    should(parked.raised.autonomy).have.length(0);
   });
 
   it('should let the work start once what it waited on is done', async () => {
@@ -950,7 +988,9 @@ describe('WorkService: a replayed request answers the first one', () => {
 
   it('should answer a stage replay before checks that can change after the commit: a dependency added later', async () => {
     // Arrange
-    const world = workWorld([{ ...boardTask(), work: { kind: 'make', stage: 'spec', triage: triage() } }]);
+    const world = workWorld([
+      { ...boardTask(), work: { kind: 'make', stage: 'spec', triage: triage(), spec: APPROVED_SPEC } },
+    ]);
     await world.work.move(F1, { stage: 'work' }, OWNER, 'start');
     const started = stored(world, F1);
     world.store.cards.set(F1, { ...started, dependsOn: [{ task: { id: 'F9' }, until: 'shipped' }] });
@@ -1258,6 +1298,7 @@ describe('WorkService: a hold is a recorded fact, never a dependency edge', () =
     world.store.cards.set(F1, { ...stored(world, F1), dependsOn: [] });
     const heldOnOrigin = await refusal(world.work.move(F1, { stage: 'spec' }, LEAD));
     await world.work.move(F2, { stage: 'spec' }, LEAD);
+    approveSpec(world, F2);
     await world.work.move(F2, { stage: 'work' }, LEAD);
     const asBuilt = await refusal(world.work.move(F2, { stage: 'built' }, LEAD));
     world.store.cards.set(F2, {
@@ -1352,6 +1393,7 @@ describe('WorkService: a replay returns the stored response (G7)', () => {
     // Arrange
     const world = workWorld([{ ...boardTask(), work: { kind: 'make', stage: 'triage', triage: triage() } }]);
     const first = await world.work.move(F1, { stage: 'spec' }, OWNER, 'A');
+    approveSpec(world, F1);
     await world.work.move(F1, { stage: 'work' }, OWNER);
 
     // Act
@@ -1472,6 +1514,7 @@ describe('WorkService: every answer is the response the write stored, whatever h
     await pause.arrived;
 
     // Act: A is committed and not yet answered; the task moves on; A is asked again, and then the original is let go
+    approveSpec(world, F1);
     await world.work.move(F1, { stage: 'work' }, OWNER, 'B');
     const replay = await world.work.move(F1, { stage: 'spec' }, OWNER, 'A');
     pause.release();
@@ -1513,6 +1556,7 @@ describe('WorkService: every answer is the response the write stored, whatever h
     // Arrange
     const world = workWorld([{ ...boardTask(), work: { kind: 'make', stage: 'triage', triage: triage() } }]);
     const first = await world.work.move(F1, { stage: 'spec' }, OWNER, 'A');
+    approveSpec(world, F1);
     await world.work.move(F1, { stage: 'work' }, OWNER);
 
     // Act

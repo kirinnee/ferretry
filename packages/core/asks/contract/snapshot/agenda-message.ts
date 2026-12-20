@@ -1,3 +1,4 @@
+import { clipText } from '../v2/text.ts';
 /**
  * THE AGENDA'S CHAT FORMS: the one writer and the one reader of every message that names an agenda item.
  *
@@ -74,7 +75,7 @@ export const AGENDA_QUOTE_CHARS = 120;
 
 /** An ask or title as a heading quotes it: whole, or cut to {@link AGENDA_QUOTE_CHARS} and marked as cut. */
 export const agendaQuote = (text: string): string =>
-  text.length > AGENDA_QUOTE_CHARS ? `${text.slice(0, AGENDA_QUOTE_CHARS)}…` : text;
+  text.length > AGENDA_QUOTE_CHARS ? `${clipText(text, AGENDA_QUOTE_CHARS)}…` : text;
 
 /** The separator between an answer and the owner's note under it. */
 const NOTE_SEPARATOR = ' · note: ';

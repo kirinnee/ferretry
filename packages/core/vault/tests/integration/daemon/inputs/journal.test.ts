@@ -16,7 +16,11 @@ const UNTIL = '2026-11-07T12:02:00.000Z';
 const ALL = () => true;
 function fixture() {
   const folder = new MemoryStateFolder();
-  const journal = new InputStateJournal(folder.port([InputRequestFiles]), async () => undefined);
+  const journal = new InputStateJournal(
+    folder.port([InputRequestFiles]),
+    async () => undefined,
+    () => new Date(0).toISOString(),
+  );
   return { folder, journal };
 }
 test('replay never reads mutable request records beyond the request files; damaged history fails closed', async () => {
@@ -65,6 +69,7 @@ describe('the request records', () => {
     const journal = new InputStateJournal(
       folder.port([InputRequestFiles]),
       async id => cards[id] as AgendaId | undefined,
+      () => new Date(0).toISOString(),
     );
     return { folder, journal };
   }

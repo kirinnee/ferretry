@@ -60,3 +60,19 @@ describe('GET /v1/board/work/units', () => {
     await expect(routes['GET /v1/board/work/units']({} as never)).rejects.toThrow();
   });
 });
+
+test('units answer readable work and name quarantined rows without requiring a strict dispatcher read', async () => {
+  const report = await new WorkUnitsRead({
+    store: {
+      workAt: async (_stages, options) => {
+        expect(options?.requireWhole).not.toBe(true);
+        options?.onQuarantined?.(['F404']);
+        return [tasks[0]!];
+      },
+    },
+    now: () => AT,
+  }).read();
+  expect(report.unreadable).toEqual(['F404']);
+  expect(report.units.map(unit => unit.tasks)).toEqual([['F1']]);
+  expect(WorkUnitsReportSchema.parse(report)).toEqual(report);
+});

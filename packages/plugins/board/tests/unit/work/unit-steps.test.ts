@@ -3,74 +3,94 @@ import type { Task, WorkBlock } from '../../../contract/index.ts';
 import { unitStepsOf } from '../../../daemon/lib/work/unit-steps.ts';
 import { workTask } from '../../support/work.ts';
 
-/** A leaf Work task: `files` decide the unit it is in, `held` is the live ferret that holds it. */
+/** A leaf Work task: `files` decide the unit it is in, `assignee` is who holds it. */
 const step = (id: string, files: string[], work: Partial<WorkBlock> = {}, over: Partial<Task> = {}): Task => ({
   ...workTask({ kind: 'find-out', stage: 'work', ...work }, { files, ...over }),
   id,
 });
 
 const live = (...ferrets: string[]): ReadonlySet<string> => new Set(ferrets);
+const entries = <T>(map: ReadonlyMap<string, T>): [string, T][] => [...map];
 
-describe('one agent per unit: which ready step runs, and who takes it', () => {
-  test('two ready steps of ONE unit: the first runs, the second waits for it, and nobody has an agent yet', () => {
-    const steps = unitStepsOf([step('F1', ['a.ts']), step('F2', ['a.ts'])], live());
-    expect([...steps.waits]).toEqual([['F2', 'F1']]);
-    expect([...steps.agents]).toEqual([]);
+describe('the facts one agent per unit needs: the unit of a step, the busy units, and the idle agents that could take a ready step', () => {
+  test('steps that share a file are ONE unit, disjoint ones are not', () => {
+    const steps = unitStepsOf([step('F1', ['a.ts']), step('F2', ['a.ts']), step('F3', ['c.ts'])], live());
+    expect(steps.units.get('F1')).toBe(steps.units.get('F2'));
+    expect(steps.units.get('F3')).not.toBe(steps.units.get('F1'));
+    expect([...steps.active]).toEqual([]);
+    expect(entries(steps.candidates)).toEqual([]);
   });
 
-  test('ready steps of DISJOINT units do not wait for each other', () => {
-    const steps = unitStepsOf([step('F1', ['a.ts']), step('F2', ['b.ts']), step('F3', ['c.ts'])], live());
-    expect([...steps.waits]).toEqual([]);
-    expect([...steps.agents]).toEqual([]);
-  });
-
-  test('a step a live ferret holds at work keeps the unit busy: every ready step of it waits for that one', () => {
+  test('a unit is ACTIVE while a live ferret holds one of its steps at work', () => {
     const steps = unitStepsOf(
-      [step('F1', ['a.ts'], {}, { assignee: 'h1' }), step('F2', ['a.ts']), step('F3', ['a.ts'])],
+      [step('F1', ['a.ts'], {}, { assignee: 'h1' }), step('F2', ['a.ts']), step('F9', ['z.ts'])],
       live('h1'),
     );
-    expect([...steps.waits]).toEqual([
-      ['F2', 'F1'],
-      ['F3', 'F1'],
-    ]);
-    expect([...steps.agents]).toEqual([]);
+    expect([...steps.active]).toEqual([steps.units.get('F1') as string]);
+    expect(entries(steps.candidates)).toEqual([]);
   });
 
-  test('when the unit’s agent is idle (its step is built) the SAME agent takes the next step, and the third waits for that one', () => {
+  test('the unit’s idle agent (its step is built) is the candidate for the next ready step', () => {
     const steps = unitStepsOf(
-      [step('F1', ['a.ts'], { stage: 'built' }, { assignee: 'h1' }), step('F2', ['a.ts']), step('F3', ['a.ts'])],
+      [step('F1', ['a.ts'], { stage: 'built' }, { assignee: 'h1' }), step('F2', ['a.ts'])],
       live('h1'),
     );
-    expect([...steps.agents]).toEqual([['F2', 'h1']]);
-    expect([...steps.waits]).toEqual([['F3', 'F2']]);
+    expect(entries(steps.candidates)).toEqual([['F2', ['h1']]]);
+    expect([...steps.active]).toEqual([]);
   });
 
-  test('an agent that ended, or that is busy on another unit, is nobody’s: the step starts a new helper', () => {
+  test('an agent that ended, or one busy on another step at work, is nobody’s candidate', () => {
     const built = step('F1', ['a.ts'], { stage: 'built' }, { assignee: 'h1' });
-    expect([...unitStepsOf([built, step('F2', ['a.ts'])], live()).agents]).toEqual([]);
+    expect(entries(unitStepsOf([built, step('F2', ['a.ts'])], live()).candidates)).toEqual([]);
     const elsewhere = step('F9', ['z.ts'], {}, { assignee: 'h1' });
-    expect([...unitStepsOf([built, step('F2', ['a.ts']), elsewhere], live('h1')).agents]).toEqual([]);
+    expect(entries(unitStepsOf([built, step('F2', ['a.ts']), elsewhere], live('h1')).candidates)).toEqual([]);
   });
 
-  test('a make or watch task nobody holds is the lead’s own: it is no step, so it neither waits nor takes the unit', () => {
-    const steps = unitStepsOf([step('F1', ['a.ts'], { kind: 'make' }), step('F2', ['a.ts'])], live());
-    expect([...steps.waits]).toEqual([]);
+  test('the agent of a FINISHED predecessor (which is in no unit) is a candidate too', () => {
+    const steps = unitStepsOf([step('F2', ['a.ts'])], live('h1'), {
+      all: [step('F1', ['a.ts'], { stage: 'done' }, { assignee: 'h1' }), step('F2', ['a.ts'])],
+    });
+    expect(entries(steps.candidates)).toEqual([['F2', ['h1']]]);
+    expect(
+      entries(
+        unitStepsOf([step('F2', ['a.ts'])], live(), {
+          all: [step('F1', ['a.ts'], { stage: 'done' }, { assignee: 'h1' }), step('F2', ['a.ts'])],
+        }).candidates,
+      ),
+    ).toEqual([]);
+  });
+
+  test('a make or watch task nobody holds is the lead’s own: it is no ready step, so nothing is a candidate for it', () => {
+    const steps = unitStepsOf(
+      [step('F1', ['a.ts'], { stage: 'built' }, { assignee: 'h1' }), step('F2', ['a.ts'], { kind: 'make' })],
+      live('h1'),
+    );
+    expect(entries(steps.candidates)).toEqual([]);
   });
 
   test('a parent is no step and its holder (the lead) is never a unit’s agent', () => {
     const parent = step('F1', ['a.ts'], { kind: 'make', stage: 'built' }, { assignee: 'lead' });
     const child = step('F2', ['a.ts'], {}, { parent: { id: 'F1' } as never });
-    const next = step('F3', ['a.ts'], { stage: 'work' });
-    const steps = unitStepsOf([parent, child, next], live('lead'));
-    expect([...steps.agents]).toEqual([]);
-    expect([...steps.waits]).toEqual([['F3', 'F2']]);
+    const steps = unitStepsOf([parent, child, step('F3', ['a.ts'])], live('lead'));
+    expect(entries(steps.candidates)).toEqual([]);
   });
 
   test('a stalled step that resumes to work is a ready step like any other', () => {
     const steps = unitStepsOf(
-      [step('F1', ['a.ts']), step('F2', ['a.ts'], { stage: 'stalled', resumeTo: 'work' })],
-      live(),
+      [
+        step('F1', ['a.ts'], { stage: 'built' }, { assignee: 'h1' }),
+        step('F2', ['a.ts'], { stage: 'stalled', resumeTo: 'work' }),
+      ],
+      live('h1'),
     );
-    expect([...steps.waits]).toEqual([['F2', 'F1']]);
+    expect(entries(steps.candidates)).toEqual([['F2', ['h1']]]);
+  });
+
+  test('the parents come from ALL the Work tasks, not only the eligible ones: a task at work whose only child is still at spec is a parent, not a step', () => {
+    const parent = step('F3', ['a.ts']);
+    const child = step('F4', [], { stage: 'spec' }, { parent: { id: 'F3' } as never });
+    const built = step('F1', ['a.ts'], { stage: 'built' }, { assignee: 'h1' });
+    expect(entries(unitStepsOf([parent, built], live('h1'), { all: [parent, child, built] }).candidates)).toEqual([]);
+    expect(entries(unitStepsOf([parent, built], live('h1')).candidates)).toEqual([['F3', ['h1']]]);
   });
 });

@@ -10,7 +10,7 @@
  */
 import { fromMarkdown } from 'mdast-util-from-markdown';
 import { toString as textOf } from 'mdast-util-to-string';
-import { specSection, type Task, workLaneOfTask } from '../../../contract/index.ts';
+import { livePrs, specSection, type Task, workLaneOfTask } from '../../../contract/index.ts';
 import { applyPrUpdate, type PrUpdate, type PrUpdateOutcome } from '../board/pr-cache.ts';
 import { type TaskContext, withEvent } from '../board/task-actions.ts';
 import { type DependencyPorts, type Waiting, waitingOn } from './dependencies.ts';
@@ -149,8 +149,9 @@ const readTree = (tree: Tree, source: string): boolean => {
  * is one. Green is read only with the head commit it was read for (`checksRevision`): a link that carries none (an older
  * one, or a rollup of another commit) is not green.
  */
-export const mergedGreen = (task: Pick<Task, 'links'>): boolean => {
-  const open = task.links.prs.filter(pr => pr.state !== 'closed');
+export const mergedGreen = (task: Pick<Task, 'links' | 'work'>): boolean => {
+  // Only a PR linked under the spec that stands counts: an older version's PR is history, never the build of the version that replaced it.
+  const open = livePrs(task).filter(pr => pr.state !== 'closed');
   return (
     open.length > 0 &&
     open.every(pr => pr.state === 'merged' && pr.checks === 'passing' && pr.checksRevision !== undefined)
