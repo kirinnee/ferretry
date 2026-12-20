@@ -319,9 +319,10 @@ without ever reading it. It is the same input request, with the store as the des
 - **Audit**: `input.delivered` as for any paste, and `secrets.changed` with the name, `paste` or
   `paste-replace`, the request, the scope and its id when it is not the machine, the host the copy came from, and the rule
   if one allowed it; never the value. The tool's own record (`agent.tool`) names the secret, the scope asked and the host.
-- **A key from a page starts limited to that page's host. NOT BUILT YET (TODO W2-3).** The design writes
-  `hosts: [<source host>]` for the new secret in the same store turn as the value, as a narrowing; it waits for the
-  per-secret limits (PR 3755) to be in this branch's base. Until then a pasted secret has no host limit, from a page or a command. A write that was cut off is
+- **A key from a page starts limited to that page's host. NOT BUILT YET: it is the next slice (W2-4a2).** The per-secret
+  limits are in this base (`config/vault-limits/<key>.yaml`, docs/secrets.md › Per-secret limits), but this save does not
+  write one yet: until W2-4a2 a pasted secret has no host limit, from a page or a command. The design writes
+  `hosts: [<source host>]` for the new secret in the same store turn as the value, as a narrowing. A write that was cut off is
   kept as `paste-uncertain` (outcome `failed`), because the store may hold the copy now.
 - **GAP: a replaced value stops being masked.** The live redactor masks what the store holds, so after a paste
   replaces a secret the OLD value (often still valid after minting a new token) is no longer masked in old
