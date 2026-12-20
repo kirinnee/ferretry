@@ -335,6 +335,13 @@ program's stdin, inside the existing end-to-end session. The worker holds no pol
 refuses with “update this worker”; it never guesses direct. A close is acknowledged by `ended` only after the browser
 program exits. That program closes its relay and waits for Chrome and its driving process to exit before ending.
 
+"The program exits" means its whole tree is gone. The browser host tells the worker, on a pipe the worker gave it, the
+process group of the Chrome it started and when that group is confirmed gone. A stop reaches the host first (it cancels
+its startup, including the debugging-port probe, which also has its own two-second deadline); if the host does not end
+within the grace, the worker kills it, then kills every group still reported and waits until none is left. Only then is
+the identity free for a replacement and `ended` sent. Declared residual: a host killed in the instant between starting
+Chrome and writing its record leaves a Chrome the worker was never told of.
+
 A machine proxy sign-in is copied to a worker only after its exact worker/entry pair was approved with the owner's
 passkey in Settings › Proxies, and after an audit naming the identity and worker id. The sign-in lives in the relay's
 memory only, never the worker's argv, environment, profile, logs or audit. Both the worker and browser host refuse
