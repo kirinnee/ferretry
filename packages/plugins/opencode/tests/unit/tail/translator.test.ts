@@ -295,3 +295,13 @@ describe('reading again, and the cursor’s bounds', () => {
     expect(translate([user('u', 1, 'a'), user('v', 2, 'b')]).consumed).toBe(2);
   });
 });
+
+describe('a part whose message row did not come', () => {
+  test('its message ended earlier, so a tool result that lands now is written, in the order of its own time', () => {
+    const out = translate([
+      tool('old', 0, 7, 'c9', { status: 'completed', input: {}, output: 'late' }),
+      tool('older', 0, 5, 'c8', { status: 'completed', input: {}, output: 'earlier' }),
+    ]);
+    expect(out.records.map(record => record.recordId)).toEqual(['c8:call', 'c8:result', 'c9:call', 'c9:result']);
+  });
+});
