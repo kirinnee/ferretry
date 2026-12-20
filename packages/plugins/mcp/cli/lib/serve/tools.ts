@@ -296,6 +296,11 @@ const TERMINAL_AND_BROWSER_TOOLS: readonly McpToolDefinition[] = [
     inputSchema: object({
       site: { type: 'string', description: 'A host like github.com, or a URL.' },
       tool: { type: 'string', description: 'Or the program at a prompt, like sudo or gh.' },
+      terminal: {
+        type: 'string',
+        description:
+          'With a tool that signs in with a device code (aws, gcloud, az): the terminal it runs in. Its code goes to the owner, never to you.',
+      },
       words: {
         type: 'string',
         maxLength: 80,
@@ -312,6 +317,13 @@ const TERMINAL_AND_BROWSER_TOOLS: readonly McpToolDefinition[] = [
       {
         signIn: { type: 'string', description: 'Its id from account_hint, like si_3f2a….' },
         recipe: { type: 'string', maxLength: LOGIN_RECIPE_MAX_LENGTH, description: 'The whole new recipe.' },
+        hosts: {
+          type: 'array',
+          maxItems: 8,
+          items: { type: 'string', maxLength: 300 },
+          description:
+            'The exact origins (scheme, host, port, like https://accounts.google.com) the recipe may run on. A host the recipe is not bound to yet waits for the owner; it is never applied at once.',
+        },
         preapprove: { type: 'boolean', description: 'Also suggest a standing rule.' },
         identity: {
           type: 'string',

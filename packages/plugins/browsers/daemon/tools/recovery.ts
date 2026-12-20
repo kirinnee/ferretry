@@ -155,6 +155,30 @@ const FIELD_ID: Readonly<Record<BrowserLoginFacts['fields'][number]['role'], str
 };
 const SENSITIVITY = { username: 'plain', password: 'secret', code: 'code' } as const;
 
+/** The exact origins a cleared node's recipe is bound to; none for a node the owner has not bound (or one that is not there). */
+const boundTo = (cleared: BrowserClearedSignIn, node: string): readonly string[] =>
+  Object.hasOwn(cleared.hosts, node) ? (cleared.hosts[node] as readonly string[]) : [];
+
+/**
+ * The host a step must not run on, or nothing when it may (W1-15). A step that raises a sign-in runs on that sign-in's hosts;
+ * any other step (a press, a hand-over) on the hosts of the nodes the owner cleared. Both the page's top-level origin and the
+ * origin of the document the step acts in must be one of them, compared as the same string: a subdomain, a look-alike, another
+ * port or scheme, and a redirect all land elsewhere. An origin the browser could not tell is never one of them.
+ */
+function unexpectedHost(
+  cleared: BrowserClearedSignIn,
+  act: BrowserRecoveryAct,
+  facts: BrowserLoginFacts,
+  top: string | undefined,
+): string | undefined {
+  const bound =
+    act.do === 'raise' ? boundTo(cleared, act.signIn) : cleared.nodes.flatMap(node => boundTo(cleared, node));
+  for (const origin of [top, new URL(facts.url).origin])
+    if (origin === undefined || !bound.includes(origin))
+      return origin === undefined ? facts.host : new URL(origin).host;
+  return undefined;
+}
+
 /** What the page shows now, so a step that changed nothing can be told from one the page has not answered yet. */
 const shape = (facts: BrowserLoginFacts): string =>
   JSON.stringify([facts.host, facts.fields, facts.buttons.map(each => [each.selector, each.label])]);
@@ -423,6 +447,9 @@ export class LoginRecovery {
       if (act.do === 'none') return run.did === 0 ? { say: undefined } : await this.ended(guide, ask, facts, run);
       if (act.do === 'raise' && ask.cleared !== undefined && !ask.cleared.nodes.includes(act.signIn))
         return { say: UNCLEARED };
+      // A step runs only on a host its recipe is bound to (W1-15): the page's origin AND the document it acts in, exactly.
+      const stray = ask.cleared === undefined ? undefined : unexpectedHost(ask.cleared, act, facts, snapshot.top);
+      if (stray !== undefined) return { say: `unexpected host ${stray}` };
       if (lost(run)) return { say: TURN_ENDED };
       // A login wall is showing: the page is signed out, so any earlier "signed in" proof for it is void.
       await guide.walled?.({ page: ask.page, identity: ask.identity, host: ask.from }).catch(() => undefined);

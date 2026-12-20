@@ -351,6 +351,7 @@ function PhoneWorkspace({
     >
       <SideTabRow
         label="Ferret tabs"
+        grid
         active={activeInstance === '' ? CHAT_TAB : activeInstance}
         onClose={key => store.close(key)}
         choices={newTabChoices(panels)}
