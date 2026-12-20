@@ -183,12 +183,14 @@ export class AttemptLedger {
       deps.clock,
       () => deps.onAnomaly?.('an attempt ledger event could not be committed; it remains queued for retry'),
       async () => {
-        await this.run(async () => {
+        const pending = await this.run(async () => {
+          if ((await deps.store.pending()).length === 0) return false;
           const until = instantFromEpochMs(deps.clock.nowMs() + deps.proofWindowMs);
           await deps.store.putGroup([], undefined, undefined, until);
           this.proofGapUntil = until;
+          return true;
         });
-        await this.recover();
+        if (pending) await this.recover();
       },
       () => this.recheckOvertaken(),
     );
