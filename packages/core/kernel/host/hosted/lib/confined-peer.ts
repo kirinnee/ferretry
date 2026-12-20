@@ -11,10 +11,7 @@ import type { HostedSupervisor } from './supervisor.ts';
  * sent (a call answers `not-granted`, a stream ends the same way) or is never heard (an event). The owner's own methods
  * (`tails.*`) are therefore out of reach, whatever the joining plugin asks for.
  */
-export function confinedPeer<Remote extends SendableApi<Remote>>(
-  plugin: PluginId,
-  inner: BusPeer<Remote>,
-): BusPeer<Remote> {
+function confinedPeer<Remote extends SendableApi<Remote>>(plugin: PluginId, inner: BusPeer<Remote>): BusPeer<Remote> {
   const prefix = `${plugin}.`;
   const own = (name: string): boolean => name.startsWith(prefix);
   const upstream = inner as unknown as BusPeer<BusApi>;
