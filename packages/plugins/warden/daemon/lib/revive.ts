@@ -12,11 +12,13 @@
  *   the decision or repeat the failure.
  *
  * THE LIMITS, so a crash can never become a loop. A death older than the window is last week's fleet, not
- * this crash; a session is revived once per cooldown; a session that crashed by itself (non-zero exit) is
- * revived once ever; no ferret is revived more than {@link REVIVE_HOURLY_CAP} times in a rolling hour (the next death is
- * left dead and the owner is told once); a fleet-wide death (three sessions inside ten seconds — the tmux server went) is revived
- * in waves, leads first, children after their lead; and a revived session that dies again within two minutes
- * (or more than half of a wave doing so) opens a circuit breaker that stops every revive for a while.
+ * this crash; a ferret that keeps dying waits longer before each revive (10 s, 20 s, 40 s … 5 min) and goes to another login on
+ * its third death in a row ({@link reviveStep}, `revive-backoff.ts`); no ferret is revived more than {@link REVIVE_HOURLY_CAP}
+ * times in a rolling hour (the next death is left dead and the owner is told once); a fleet-wide death (three sessions inside ten
+ * seconds — the tmux server went) is revived in waves, leads first, children after their lead; and two revived sessions that die
+ * again within two minutes (or more than half of a wave doing so) open a circuit breaker that stops every revive for a while.
+ * (The old per-session cooldown and "a crash is revived once ever" are gone: the backoff and the move are what they were for, and
+ * `revive.cooldownMinutes` is no longer read.)
  *
  * GAP (declared): no out-of-memory evidence is recorded anywhere today — a kill by the kernel's OOM killer
  * looks like SIGKILL (or exit 137) and is worded as exactly that. Nothing here claims "out of memory"; the
@@ -30,6 +32,7 @@
 
 import type { WardenReviveConfig } from './protocol.ts';
 import { focusTaskBrief, type WardenFocusTask } from './focus-task.ts';
+import { reviveStep } from './revive-backoff.ts';
 import { instantMs, pacificOf } from './time.ts';
 
 /** One journal event, as the revive reads it. */
@@ -65,11 +68,9 @@ export type EndVerdict =
 /** Why a session that would have been revived was not, as journalled. */
 export type ReviveRefusal =
   | 'stopped'
-  | 'cooldown'
   | 'breaker_open'
   | 'too_old'
   | 'parent_stopped'
-  | 'crash_repeat'
   | 'hourly_cap'
   | `refused:${string}`;
 
@@ -216,6 +217,8 @@ export interface ReviveSubject {
   readonly parent?: string;
   readonly cause: ReviveCause;
   readonly diedAt: string;
+  /** The login it was on when it died; absent when its record names none (it then never moves to another login). */
+  readonly login?: string;
 }
 
 /** A session as the planner sees the fleet: enough to walk ancestry. */
@@ -226,12 +229,14 @@ export interface ReviveFleetEntry {
 }
 
 /** What the Warden remembers of its own revives, durably. */
-interface ReviveSessionRecord {
+export interface ReviveSessionRecord {
   readonly revivedAt: string;
   /** How many times it was revived, ever. */
   readonly attempts: number;
   /** How many of those were for a non-zero exit — only one is ever allowed. */
   readonly crashRevives: number;
+  /** The login it was on when it was last revived: a ferret on another login starts a new streak (`revive-backoff.ts`). */
+  readonly login?: string;
   /**
    * When it was revived, newest last, kept for the last {@link REVIVE_CAP_WINDOW_MS} only: the rolling-hour cap counts
    * these. Absent in a document written before the cap existed, which reads as its one `revivedAt`.
@@ -272,6 +277,9 @@ export const REVIVE_BATCH_LIMIT = 10;
 
 /** A death this soon after a revive is the revive not taking. */
 const REVIVE_QUICK_DEATH_MS = 2 * 60_000;
+
+/** This many quick deaths at once open the breaker; a single ferret's are the backoff's (`revive-backoff.ts`). */
+const QUICK_DEATHS_TO_OPEN = 2;
 
 /** This many deaths this close together is one event, not several. */
 const CASCADE_COUNT = 3;
@@ -330,9 +338,13 @@ export function breakerVerdict(
     const diedMs = instantMs(subject.diedAt);
     return revivedMs === undefined || diedMs === undefined || diedMs <= revivedMs ? undefined : diedMs - revivedMs;
   };
-  const quick = subjects.find(subject => (diedAgain(subject) ?? Infinity) <= REVIVE_QUICK_DEATH_MS);
-  if (quick !== undefined) return open(`${quick.id} died again within 2 minutes of being revived`);
+  // One ferret dying again quickly is the backoff's and the move's to handle (`revive-backoff.ts`); two or more is a storm.
+  const quick = subjects.filter(subject => (diedAgain(subject) ?? Infinity) <= REVIVE_QUICK_DEATH_MS);
+  if (quick.length >= QUICK_DEATHS_TO_OPEN)
+    return open(`${quick.length} sessions died again within 2 minutes of being revived`);
   for (const batch of state.batches) {
+    // A wave of one is one ferret: its dying again is the backoff's, not a storm.
+    if (batch.ids.length < QUICK_DEATHS_TO_OPEN) continue;
     const again = batch.ids.filter(id => {
       const subject = subjects.find(candidate => candidate.id === id);
       const batchMs = instantMs(batch.at);
@@ -349,11 +361,17 @@ export function breakerVerdict(
 export interface PlannedRevive extends ReviveSubject {
   /** One-based. */
   readonly wave: number;
+  /** Which death in a row this is on its login (1 is the first): the third goes to another login. */
+  readonly crash: number;
+  /** Move it to another login rather than start it where it was. */
+  readonly move: boolean;
 }
 
 export interface RevivePlan {
   readonly waves: readonly (readonly PlannedRevive[])[];
   readonly refused: readonly { readonly subject: ReviveSubject; readonly why: ReviveRefusal }[];
+  /** Deaths whose wait has not run out: not refused, not recorded; the next sweep asks again. */
+  readonly waiting: readonly { readonly subject: ReviveSubject; readonly dueAt: string }[];
   /** Whether this is a fleet-wide death: the caller waits for the tmux server first. */
   readonly cascade: boolean;
 }
@@ -397,13 +415,14 @@ export function planRevives(
   const members = cascadeMembers(subjects);
   const breakerOpen = state.breaker !== undefined && (instantMs(state.breaker.until) ?? 0) > nowMs;
   const accepted: ReviveSubject[] = [];
+  const steps = new Map<string, { readonly crash: number; readonly move: boolean }>();
+  const deferred: { subject: ReviveSubject; dueAt: string }[] = [];
   const refused: { subject: ReviveSubject; why: ReviveRefusal }[] = [];
   for (const raw of subjects) {
     const subject: ReviveSubject =
       raw.cause.kind === 'terminal_gone' && members.has(raw.id) ? { ...raw, cause: { kind: 'tmux_crashed' } } : raw;
     const record = state.sessions[subject.id];
     const diedMs = instantMs(subject.diedAt) ?? 0;
-    const revivedMs = record === undefined ? undefined : instantMs(record.revivedAt);
     const why: ReviveRefusal | undefined =
       nowMs - diedMs > config.windowMinutes * MINUTE_MS
         ? 'too_old'
@@ -413,13 +432,18 @@ export function planRevives(
             ? 'parent_stopped'
             : revivesInCapWindow(record, nowMs).length >= REVIVE_HOURLY_CAP
               ? 'hourly_cap'
-              : revivedMs !== undefined && nowMs - revivedMs < config.cooldownMinutes * MINUTE_MS
-                ? 'cooldown'
-                : subject.cause.kind === 'agent_crashed' && (record?.crashRevives ?? 0) > 0
-                  ? 'crash_repeat'
-                  : undefined;
-    if (why === undefined) accepted.push(subject);
-    else refused.push({ subject, why });
+              : undefined;
+    if (why !== undefined) {
+      refused.push({ subject, why });
+      continue;
+    }
+    // Allowed so far: how long it waits first (10 s, 20 s, 40 s … 5 min), and whether this is the death that moves it.
+    const step = reviveStep(record, subject.login, diedMs, nowMs);
+    if (step.kind === 'wait') deferred.push({ subject, dueAt: new Date(step.dueMs).toISOString() });
+    else {
+      accepted.push(subject);
+      steps.set(subject.id, { crash: step.crash, move: step.kind === 'move' });
+    }
   }
 
   const leads = new Set(accepted.flatMap(subject => (subject.parent === undefined ? [] : [subject.parent])));
@@ -444,8 +468,14 @@ export function planRevives(
       .slice(0, config.waveSize);
     // A parent cycle leaves nobody ready; the earliest is released rather than wedging the rest.
     const wave = ready.length > 0 ? ready : [waiting.toSorted(compare)[0] as ReviveSubject];
-    waves.push(wave.map(subject => ({ ...subject, wave: waves.length + 1 })));
+    waves.push(
+      wave.map(subject => ({
+        ...subject,
+        wave: waves.length + 1,
+        ...(steps.get(subject.id) ?? { crash: 1, move: false }),
+      })),
+    );
     for (const placed of wave) waiting.splice(waiting.indexOf(placed), 1);
   }
-  return { waves, refused, cascade: accepted.some(subject => members.has(subject.id)) };
+  return { waves, refused, waiting: deferred, cascade: accepted.some(subject => members.has(subject.id)) };
 }

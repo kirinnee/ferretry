@@ -29,10 +29,15 @@ const config = (
 
 const view = (
   id: string,
-  overrides: { status?: string; finishedAt?: string; parent?: string } = {},
+  overrides: { status?: string; finishedAt?: string; parent?: string; agent?: string } = {},
 ): WardenSessionView =>
   ({
-    config: { id, mode: 'auto', ...(overrides.parent === undefined ? {} : { parent: overrides.parent }) },
+    config: {
+      id,
+      mode: 'auto',
+      ...(overrides.agent === undefined ? {} : { agent: overrides.agent }),
+      ...(overrides.parent === undefined ? {} : { parent: overrides.parent }),
+    },
     state: { status: overrides.status ?? 'failed', finishedAt: overrides.finishedAt ?? ago(60) },
     hasLiveMonitor: false,
   }) as WardenSessionView;
@@ -50,7 +55,12 @@ const crashed = (time = ago(60)): ReviveEvent => ({
 
 function harness(
   events: Record<string, readonly ReviveEvent[]>,
-  options: { resume?: WardenResumeOutcome; autoResume?: boolean | undefined; withLead?: boolean } = {},
+  options: {
+    resume?: WardenResumeOutcome;
+    autoResume?: boolean | undefined;
+    withLead?: boolean;
+    moveLogin?: () => Promise<{ readonly agent: string }>;
+  } = {},
 ) {
   const told: LeadRequest[] = [];
   const resumed: string[] = [];
@@ -65,6 +75,7 @@ function harness(
     sleep: async () => {},
     notifyOwner: async () => {},
     journal: { record: () => {} },
+    ...(options.moveLogin === undefined ? {} : { moveLogin: options.moveLogin }),
     ...(options.withLead === false
       ? {}
       : {
@@ -124,20 +135,20 @@ describe('a ferret that died and was NOT revived: the lead hears the real reason
     return outcome?.status === 'left' ? outcome.why : undefined;
   };
 
-  it('should say it is inside its cooldown', async () => {
-    // Arrange
-    const h = harness({ a: [gone()] });
+  it('should tell nobody while a ferret waits out its backoff: it is not left, it is not yet revived', async () => {
+    // Arrange: revived 5 minutes ago, dead again 5 s ago, so its second wait (20 s) has not run out.
+    const h = harness({ a: [gone(ago(5))] });
     const previous: ReviveState = {
       ...EMPTY_REVIVE_STATE,
-      sessions: { a: { revivedAt: ago(600), attempts: 1, crashRevives: 0 } },
+      sessions: { a: { revivedAt: ago(300), attempts: 1, crashRevives: 0 } },
     };
 
     // Act
-    await h.run([view('a')], previous);
+    await h.run([view('a', { finishedAt: ago(5) })], previous);
 
     // Assert
     should(h.resumed).eql([]);
-    should(why(h.told)).eql({ code: 'cooldown' });
+    should(h.told).eql([]);
   });
 
   it('should say the hourly cap was reached, with how many times and the cap', async () => {
@@ -162,14 +173,17 @@ describe('a ferret that died and was NOT revived: the lead hears the real reason
 
   it('should say the breaker is open, and until when', async () => {
     // Arrange
-    const h = harness({ a: [gone(ago(20))] });
+    const h = harness({ a: [gone(ago(20))], b: [gone(ago(20))] });
     const previous: ReviveState = {
       ...EMPTY_REVIVE_STATE,
-      sessions: { a: { revivedAt: ago(100), attempts: 1, crashRevives: 0 } },
+      sessions: {
+        a: { revivedAt: ago(100), attempts: 1, crashRevives: 0 },
+        b: { revivedAt: ago(100), attempts: 1, crashRevives: 0 },
+      },
     };
 
-    // Act
-    const result = await h.run([view('a', { finishedAt: ago(20) })], previous);
+    // Act: two ferrets that were revived and died again within two minutes are a storm, not one ferret's backoff.
+    const result = await h.run([view('a', { finishedAt: ago(20) }), view('b', { finishedAt: ago(20) })], previous);
 
     // Assert
     should(h.resumed).eql([]);
@@ -198,19 +212,25 @@ describe('a ferret that died and was NOT revived: the lead hears the real reason
     should(why(h.told)).eql({ code: 'parent_stopped' });
   });
 
-  it('should say a self-crash is revived once only', async () => {
-    // Arrange
-    const h = harness({ a: [crashed()] });
+  it('should say a ferret that keeps crashing was sent to another login for the owner to approve', async () => {
+    // Arrange: revived twice in the last 6 minutes on `work`; this is its third crash in a row.
+    const h = harness({ a: [crashed()] }, { moveLogin: async () => ({ agent: 'home' }) });
     const previous: ReviveState = {
       ...EMPTY_REVIVE_STATE,
-      sessions: { a: { revivedAt: ago(7200), attempts: 1, crashRevives: 1 } },
+      sessions: {
+        a: { revivedAt: ago(120), attempts: 2, crashRevives: 2, login: 'work', recent: [ago(360), ago(120)] },
+      },
     };
 
     // Act
-    await h.run([view('a')], previous);
+    await h.run([view('a', { agent: 'work' })], previous);
 
     // Assert
-    should(why(h.told)).eql({ code: 'crash_repeat' });
+    should(h.resumed).eql([]);
+    should(why(h.told)).eql({
+      code: 'refused',
+      reason: 'it died 3 times in a row on work, so moving it to home was proposed to you',
+    });
     should(h.told[0]?.cause).containEql({ dying: 'died because the agent crashed (exit 2)' });
   });
 

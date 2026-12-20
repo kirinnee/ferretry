@@ -340,24 +340,28 @@ describe('who is revived, and who is refused', () => {
     ).deepEqual(['a', 'b']);
   });
 
-  it('should refuse a session revived within the cooldown, and allow it after', () => {
-    // Arrange
-    const within: ReviveState = {
+  it('should make a ferret that died again wait its backoff, and neither refuse nor record it', () => {
+    // Arrange: revived 5 minutes ago and dead again 5 s ago: its second wait is 20 s.
+    const state: ReviveState = {
       ...EMPTY_REVIVE_STATE,
-      sessions: { a: { revivedAt: ago(10 * 60), attempts: 1, crashRevives: 0 } },
-    };
-    const after: ReviveState = {
-      ...EMPTY_REVIVE_STATE,
-      sessions: { a: { revivedAt: ago(31 * 60), attempts: 1, crashRevives: 0 } },
+      sessions: { a: { revivedAt: ago(300), attempts: 1, crashRevives: 0 } },
     };
 
-    // Act / Assert
-    should(plan([subject('a')], { state: within }).refused.map(entry => entry.why)).deepEqual(['cooldown']);
-    should(plan([subject('a')], { state: after }).waves).have.length(1);
+    // Act
+    const early = plan([subject('a', { diedAt: ago(5) })], { state });
+    const due = plan([subject('a', { diedAt: ago(25) })], { state });
+
+    // Assert
+    should(early.waves).have.length(0);
+    should(early.refused).have.length(0);
+    should(early.waiting).deepEqual([
+      { subject: subject('a', { diedAt: ago(5) }), dueAt: new Date(NOW + 15_000).toISOString() },
+    ]);
+    should(due.waves.flat().map(entry => [entry.id, entry.crash, entry.move])).deepEqual([['a', 2, false]]);
   });
 
-  it('should revive a crash of the agent only once ever', () => {
-    // Arrange
+  it('should not hold a crash of the agent that came after a quiet stretch', () => {
+    // Arrange: a crash was revived 5 hours ago; the old rule revived a crash once ever.
     const crashed = subject('a', { cause: { kind: 'agent_crashed', exitCode: 2 } });
     const state: ReviveState = {
       ...EMPTY_REVIVE_STATE,
@@ -365,8 +369,29 @@ describe('who is revived, and who is refused', () => {
     };
 
     // Act / Assert
-    should(plan([crashed], { state }).refused.map(entry => entry.why)).deepEqual(['crash_repeat']);
-    should(plan([crashed]).waves).have.length(1);
+    should(
+      plan([crashed], { state })
+        .waves.flat()
+        .map(entry => entry.crash),
+    ).deepEqual([1]);
+  });
+
+  it('should plan the third death in a row on one login as a move', () => {
+    // Arrange: revived twice in the last 6 minutes, on `work`.
+    const state: ReviveState = {
+      ...EMPTY_REVIVE_STATE,
+      sessions: {
+        a: { revivedAt: ago(120), attempts: 2, crashRevives: 2, login: 'work', recent: [ago(360), ago(120)] },
+      },
+    };
+
+    // Act
+    const moving = plan([subject('a', { login: 'work', diedAt: ago(60) })], { state });
+    const moved = plan([subject('a', { login: 'home', diedAt: ago(60) })], { state });
+
+    // Assert
+    should(moving.waves.flat().map(entry => [entry.crash, entry.move])).deepEqual([[3, true]]);
+    should(moved.waves.flat().map(entry => [entry.crash, entry.move])).deepEqual([[1, false]]);
   });
 
   it('should report the first rule that applies', () => {
@@ -467,12 +492,42 @@ describe('the circuit breaker', () => {
     sessions: { a: { revivedAt, attempts: 1, crashRevives: 0 } },
   });
 
-  it('should open when a revived session dies again within two minutes', () => {
+  it('should leave one ferret dying again within two minutes to its backoff', () => {
+    // Act / Assert
+    should(breakerVerdict(revivedState(ago(100)), [subject('a', { diedAt: ago(10) })], NOW, config)).equal(undefined);
+  });
+
+  it('should not read a wave of one ferret dying again as a storm', () => {
+    // Arrange: it was revived alone, and died again later.
+    const state: ReviveState = {
+      ...revivedState(ago(3600)),
+      batches: [{ at: ago(3600), ids: ['a'] }],
+    };
+
+    // Act / Assert
+    should(breakerVerdict(state, [subject('a', { diedAt: ago(10) })], NOW, config)).equal(undefined);
+  });
+
+  it('should open when two revived sessions die again within two minutes', () => {
+    // Arrange
+    const state: ReviveState = {
+      ...EMPTY_REVIVE_STATE,
+      sessions: {
+        a: { revivedAt: ago(100), attempts: 1, crashRevives: 0 },
+        b: { revivedAt: ago(100), attempts: 1, crashRevives: 0 },
+      },
+    };
+
     // Act
-    const verdict = breakerVerdict(revivedState(ago(100)), [subject('a', { diedAt: ago(10) })], NOW, config);
+    const verdict = breakerVerdict(
+      state,
+      [subject('a', { diedAt: ago(10) }), subject('b', { diedAt: ago(10) })],
+      NOW,
+      config,
+    );
 
     // Assert
-    should(verdict?.why).containEql('a died again within 2 minutes');
+    should(verdict?.why).containEql('2 sessions died again within 2 minutes');
     should(verdict?.until).equal(new Date(NOW + 30 * 60_000).toISOString());
   });
 

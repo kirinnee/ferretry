@@ -345,6 +345,14 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
     resume: automaticResume,
     // Ferrets owns the runner and refuses a resume it cannot start; there is no separate tmux server to wait for.
     tmuxReady: async () => true,
+    // A ferret's third death in a row on one login: the mover PROPOSES another login (its lock, hold read and cap apply).
+    moveLogin: async (sessionId, from, config, nowMs) => {
+      const summary = await ferrets.get(sessionId as FerretId).catch(() => undefined);
+      const harness = summary === undefined ? undefined : recordedFamilyOfKey(summary.harness);
+      if (autoMoveService === undefined || harness === undefined)
+        throw new Error('nothing can check which login is ready');
+      return await autoMoveService.failover({ sessionId, source: { agent: from, harness }, named: '' }, config, nowMs);
+    },
     // The machine's "Auto-resume after restart" switch, Runtimes' to answer (no per-ferret switch exists). Runtimes off, or
     // unable to say, is no: the revive then does nothing, as a hold that cannot be checked is a hold.
     autoResume: async () => await host.runtimes?.()?.autoResume(),

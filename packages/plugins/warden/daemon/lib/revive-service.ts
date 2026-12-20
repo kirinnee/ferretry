@@ -10,6 +10,9 @@
  * WHAT IT PROMISES.
  * - It never revives faster than the rules in `revive.ts` allow: waves of at most `waveSize`, `waveGapSeconds`
  *   apart, leads before their children.
+ * - A ferret that keeps dying waits 10 s, 20 s, 40 s … 5 min between revives, and its THIRD death in a row on one login is
+ *   not revived there: another login is PROPOSED through `moveLogin` (`revive-backoff.ts`). A wait that has not run out is
+ *   not a refusal: nothing is recorded and the next sweep asks again.
  * - After a fleet-wide death it waits for the tmux server to answer before the first wave. If it never does
  *   the revive is DEFERRED — nothing is recorded, no cooldown is spent — and the next sweep tries again while
  *   the window lasts.
@@ -87,6 +90,13 @@ export interface WardenRevivePorts {
    */
   autoResume(): Promise<boolean | undefined>;
   sleep(ms: number): Promise<void>;
+  /**
+   * A ferret's third death in a row on `from`: move it to another login, through the mover's own guard (its lock, the
+   * owner-hold read, the hourly cap, the allowed logins). The move is PROPOSED to the owner and made on their Yes, so a resolved
+   * call means "asked", not "moved". Throws, with the reason, when it cannot be: the ferret is then revived where it was.
+   * Absent: no ferret is moved, and every death is revived in place.
+   */
+  moveLogin?(sessionId: string, from: string, config: WardenConfig, nowMs: number): Promise<{ readonly agent: string }>;
   /** One notice to the owner. Total. */
   notifyOwner(notice: WardenReviveNotice): Promise<void>;
   /**
@@ -238,7 +248,7 @@ export class WardenReviveService {
       const done: string[] = [];
       const waveActions: WardenAction[] = [];
       for (const planned of wave) {
-        const outcome = await this.reviveOne(planned, state, nowMs);
+        const outcome = await this.reviveOne(planned, state, input);
         state = outcome.state;
         waveActions.push(outcome.action);
         actions.push(outcome.action);
@@ -369,6 +379,7 @@ export class WardenReviveService {
       subjects.push({
         id: view.config.id,
         mode: view.config.mode,
+        ...(view.config.agent === undefined ? {} : { login: view.config.agent }),
         ...(view.config.parent === undefined ? {} : { parent: view.config.parent }),
         cause: verdict.cause,
         diedAt: verdict.diedAt,
@@ -407,6 +418,42 @@ export class WardenReviveService {
     return { ...state, sessions: { ...state.sessions, [subject.id]: { ...record, capNoticedAt: isoFromMs(nowMs) } } };
   }
 
+  /**
+   * The third death in a row on one login: ask for another login. `undefined` when it could not be asked (no mover, no login
+   * ready, the owner holds the screen, the hourly cap): the ferret is then revived where it was, as every other death is.
+   */
+  private async proposeMove(
+    planned: PlannedRevive,
+    from: string,
+    input: WardenReviveInput,
+  ): Promise<Pick<WardenAction, 'outcome' | 'detail'> | undefined> {
+    if (this.ports.moveLogin === undefined) return undefined;
+    try {
+      const { agent } = await this.ports.moveLogin(planned.id, from, input.config, input.nowMs);
+      const why = `it died ${planned.crash} times in a row on ${from}, so moving it to ${agent} was proposed to you`;
+      await this.ports.events.emit(planned.id, 'warden.revive_move_proposed', {
+        from,
+        to: agent,
+        crash: planned.crash,
+      });
+      this.ports.journal.record('fleet.warden_revive_move_proposed', {
+        sessionId: planned.id,
+        from,
+        to: agent,
+        crash: planned.crash,
+      });
+      await this.tellDied(planned, { status: 'left', why: { code: 'refused', reason: why } });
+      return { outcome: 'held', detail: `Not started again on ${from}: ${why}.` };
+    } catch (error) {
+      this.ports.journal.record('fleet.warden_revive_move_refused', {
+        sessionId: planned.id,
+        from,
+        message: failureText(error),
+      });
+      return undefined;
+    }
+  }
+
   private async refuse(sessionId: string, why: ReviveRefusal): Promise<void> {
     await this.ports.events.emit(sessionId, 'warden.revive_refused', { why });
     this.ports.journal.record('fleet.warden_revive_refused', { sessionId, why });
@@ -415,8 +462,9 @@ export class WardenReviveService {
   private async reviveOne(
     planned: PlannedRevive,
     state: ReviveState,
-    nowMs: number,
+    input: WardenReviveInput,
   ): Promise<{ readonly state: ReviveState; readonly action: WardenAction; readonly revived: boolean }> {
+    const { nowMs } = input;
     const at = isoFromMs(nowMs);
     const cause = causeKey(planned.cause);
     const base = {
@@ -426,7 +474,20 @@ export class WardenReviveService {
       by: 'warden' as const,
       actor: 'auto' as const,
     };
-    await this.ports.events.emit(planned.id, 'warden.revive_planned', { cause, wave: planned.wave });
+    await this.ports.events.emit(planned.id, 'warden.revive_planned', {
+      cause,
+      wave: planned.wave,
+      crash: planned.crash,
+    });
+    if (planned.move && planned.login !== undefined) {
+      const moved = await this.proposeMove(planned, planned.login, input);
+      if (moved !== undefined)
+        return {
+          state: { ...state, refused: { ...state.refused, [deathKey(planned)]: at } },
+          action: { ...base, ...moved },
+          revived: false,
+        };
+    }
     // Only an auto ferret is told what to carry on with: an interactive one gets the notice alone.
     const task = planned.mode === 'auto' ? await this.ports.focusCard?.(planned.id).catch(() => undefined) : undefined;
     const outcome = await this.ports.resume(
@@ -469,6 +530,7 @@ export class WardenReviveService {
             revivedAt: at,
             attempts,
             recent: [...revivesInCapWindow(previous, nowMs), at],
+            ...(planned.login === undefined ? {} : { login: planned.login }),
             crashRevives: (previous?.crashRevives ?? 0) + (planned.cause.kind === 'agent_crashed' ? 1 : 0),
             // The cap notice is once per ferret per hour: a revive that rolls the cap window forward must not forget it.
             ...(previous?.capNoticedAt === undefined ? {} : { capNoticedAt: previous.capNoticedAt }),
@@ -485,6 +547,8 @@ export class WardenReviveService {
     };
   }
 }
+
+const failureText = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
 /** A planner refusal as the lead reads it: the same reason, with the facts that make its sentence. */
 function leftWhy(why: ReviveRefusal, state: ReviveState, sessionId: string, nowMs: number): LeftWhy {
