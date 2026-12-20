@@ -1,5 +1,5 @@
 import type { Clock, Cancel } from '../ports/clock.ts';
-import type { LinkAllowedFolder, LinkHostOffer } from '../host-link.ts';
+import type { LinkAllowedFolder, LinkedPanes, LinkedStarted, LinkHostOffer } from '../host-link.ts';
 import type { TailImplementation } from '../kernel.ts';
 import type { BusEffect, BusPayload, BusPeer, BusRequestContext, LedgeredAnswer } from './api.ts';
 import type { BusResult } from './errors.ts';
@@ -85,6 +85,32 @@ export interface HostedProgramContext {
   readonly offer?: () => Promise<LinkHostOffer>;
   /** With `offer`, only on a linked machine: what its owner allowed and asked to stop, read fresh at each call. */
   readonly consent?: LinkConsent;
+  /** With `consent`, on a linked machine that can run ferrets. */
+  readonly ferrets?: LinkedFerrets;
+}
+
+/**
+ * Running ferrets on a linked machine, as its Tail host asks for it. Nothing that decides what runs comes in as a path, an
+ * argument or an environment: the kernel reads consent again by the folder's name and builds the launch on this machine.
+ */
+export interface LinkedFerrets {
+  readonly start: (asked: LinkedStart) => Promise<LinkedStarted>;
+  readonly stop: LinkedPanes['stop'];
+  readonly alive: LinkedPanes['alive'];
+}
+
+export interface LinkedStart {
+  readonly ferret: string;
+  readonly harness: string;
+  readonly model?: string;
+  readonly effort?: string;
+  readonly mode: 'auto' | 'interactive';
+  readonly conversation: { readonly kind: 'new' | 'resume'; readonly id: string };
+  /** Into the home's memory file, never an argument. */
+  readonly instructions: string;
+  readonly prompt?: string;
+  /** The allowed folder by name, and which folder that was when consent was read. */
+  readonly folder: { readonly name: string; readonly identity: string };
 }
 
 export interface LinkConsent {
