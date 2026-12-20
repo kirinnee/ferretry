@@ -149,7 +149,7 @@ describe('the tails wiring', () => {
   test('hands the turn watch look to the host as `tails.look` once the roster names the ferret and the host is up', async () => {
     // Arrange
     const { tails, state, calls, clock } = world();
-    const look = { frame: 'f1', text: 'masked screen', at: instantFromEpochMs(clock.nowMs()) };
+    const look = { frame: 'f1', status: 'masked screen', working: false, atPrompt: true, permission: false };
     tails.look('live', look);
     tails.refresh('live');
     await settled();
@@ -161,6 +161,7 @@ describe('the tails wiring', () => {
     await settled();
     tails.look('live', look);
     tails.look('gone', look); // a stopped ferret has no tail
+    tails.look('live', { frame: 'f2', working: false, atPrompt: true, permission: false }); // a runner with no status text gives the tail nothing
     await settled();
 
     // Assert
@@ -169,7 +170,7 @@ describe('the tails wiring', () => {
 
   test('forgets what it sent of a ferret that left the roster', async () => {
     const { tails, state, calls, clock, ferrets } = world();
-    const look = { frame: 'f1', text: 'masked screen', at: instantFromEpochMs(clock.nowMs()) };
+    const look = { frame: 'f1', status: 'masked screen', working: false, atPrompt: true, permission: false };
     tails.refresh('live');
     state.listener?.('up');
     await settled();

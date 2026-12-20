@@ -126,4 +126,39 @@ describe('tails.look: the daemon hands a pane look to the tail it is attached to
     // the later file read (stamped 1 ms, arrival now) is dated by its own stamp: older than the look, so the turn stays idle
     expect(turnState()).toBe('idle');
   });
+
+  test('the same look of 50 ferrets every 30 s writes nothing to the log: 0 checkpoints after the first', async () => {
+    // Arrange: 50 ferrets, each looked at once (the first look may save its place)
+    const rig = tailRig({ translators: harness => (harness === 'fake' ? paneTranslator : undefined) });
+    rig.host.start();
+    const { peer } = await rig.connect();
+    const names = Array.from({ length: 50 }, (_, index) => `ferret-${index}`);
+    for (const name of names) {
+      rig.files.append(`/h/${name}.jsonl`, line('a'));
+      await peer.call(nextId(), 'tails.attach', { ferretId: name, harness: 'fake', file: `/h/${name}.jsonl` });
+    }
+    for (let turn = 0; turn < 12; turn += 1) await settle();
+    const lookAll = async () => {
+      for (const name of names)
+        await peer.call(nextId(), 'tails.look', {
+          ferretId: name,
+          at: instantFromEpochMs(rig.time.nowMs()),
+          look: 'just a screen',
+        });
+    };
+    await lookAll();
+    await rig.time.advance(1_000);
+    for (let turn = 0; turn < 6; turn += 1) await settle();
+    const written = rig.db.posted.length;
+
+    // Act: ten more rounds, 30 s apart
+    for (let round = 0; round < 10; round += 1) {
+      await rig.time.advance(30_000);
+      await lookAll();
+      for (let turn = 0; turn < 3; turn += 1) await settle();
+    }
+
+    // Assert
+    expect(rig.db.posted).toHaveLength(written);
+  });
 });

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'bun:test';
-import type { FerretId, FerretRecord } from '../../../../../contract/index.ts';
+import type { FerretId, FerretRecord, RunnerLook } from '../../../../../contract/index.ts';
 import { FakeRunner, T0 as RECORD_T0 } from '../../../../../contract/testing/index.ts';
 import { buildTurnWatch } from '../../../../../daemon/modules/turn-watch.ts';
 import { parseSessionId } from '../../../../../daemon/lib/session-id.ts';
@@ -33,7 +33,7 @@ async function watch(withTail = true) {
     createdAt: RECORD_T0,
     stateAt: RECORD_T0,
   } as FerretRecord;
-  const looks: { ferret: string; frame: string; text: string }[] = [];
+  const looks: { ferret: string; look: RunnerLook }[] = [];
   let timer: (() => void) | undefined;
   const { host } = buildTurnWatch({
     storage: made.storage,
@@ -41,7 +41,7 @@ async function watch(withTail = true) {
     record: () => record,
     runner: () => runner,
     turnObserved: async () => undefined,
-    ...(withTail ? { tailLook: (ferret, look) => void looks.push({ ferret, ...look }) } : {}),
+    ...(withTail ? { tailLook: (ferret, look) => void looks.push({ ferret, look }) } : {}),
     clock: { now: () => AT },
     every: (_intervalMs, tick) => {
       timer = tick;
@@ -59,7 +59,7 @@ async function watch(withTail = true) {
 }
 
 describe('the turn watch hands each look to the tail', () => {
-  it('passes the masked status text and the frame, and only a look that has both', async () => {
+  it('hands on the look it took, as the runner gave it', async () => {
     const { runner, handle, looks, tick, id } = await watch();
     runner.screens.set(handle, {
       frame: 'f1',
@@ -69,14 +69,9 @@ describe('the turn watch hands each look to the tail', () => {
       permission: true,
     });
     await tick();
-    expect(looks).toEqual([{ ferret: id, frame: 'f1', text: 'Do you want to run ls?' }]);
-
-    // a runner that offers no status lines, or no frame, has nothing to hand on
-    runner.screens.set(handle, { frame: 'f2', working: false, atPrompt: true, permission: false });
-    await tick();
-    runner.screens.set(handle, { status: 'x', working: false, atPrompt: true, permission: false } as never);
-    await tick();
-    expect(looks).toHaveLength(1);
+    expect(looks).toEqual([
+      { ferret: id, look: expect.objectContaining({ frame: 'f1', status: 'Do you want to run ls?' }) },
+    ]);
   });
 
   it('asks the tail every time (the tail decides what is a repeat) and a missing hook means no looks, as today', async () => {

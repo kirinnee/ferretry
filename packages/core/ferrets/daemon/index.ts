@@ -21,7 +21,7 @@ import { durableLineage, gatedLineageReads, lazyLineageStore, revivalAnnouncer }
 import { forkPortFor } from './features/forks.feature.ts';
 import { worktreePortFor } from './features/worktrees.feature.ts';
 import { RelocationFence, relocationPortFor } from './features/relocation-source.feature.ts';
-import { err, instantFromEpochMs, milliseconds, ok, type Result } from '@ferretry/std';
+import { err, milliseconds, ok, type Result } from '@ferretry/std';
 import {
   type FerretId,
   type Runner,
@@ -584,7 +584,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
   // What a feature builds that this composition's ports reach lazily: the turn watch's wake-up, the managed worktrees and
   // the moves. Assigned when the features register, read only when a call is made.
   const late: LateBindings = {};
-  late.tailLook = (ferret, look) => tails.look(ferret, { ...look, at: instantFromEpochMs(kernel.clock.nowMs()) });
+  late.tailLook = tails.look;
   const lateOf = <T>(held: T | undefined, feature: string): T => {
     if (held === undefined) throw new Error(`ferrets: the ${feature} feature is not registered`);
     return held;

@@ -3,7 +3,7 @@ import type { BusPeer, BusRequestId, BusResult } from '@ferretry/kernel/contract
 import { fixedClock } from '@ferretry/kernel/testing';
 import { instantFromEpochMs } from '@ferretry/std';
 import type { TailsApi } from '../../../tail/lib/api.ts';
-import { LOOK_REPEAT_MS, createLookSender } from '../../../tail/lib/looks.ts';
+import { LOOK_REPEAT_MS, createLookSender, paneLookOf } from '../../../tail/lib/looks.ts';
 
 type Call = {
   readonly body: { ferretId: string; at: string; look: string };
@@ -175,5 +175,13 @@ describe('the look sender: one slot per ferret, sent once answered', () => {
     calls[0]?.answer(yes);
     await flush();
     expect(sender.remembered()).toBe(0);
+  });
+
+  test('a runner look gives the tail its frame and status text, and nothing when it has not both', () => {
+    const at = instantFromEpochMs(5);
+    const base = { working: false, atPrompt: true, permission: false };
+    expect(paneLookOf({ ...base, frame: 'f', status: 's' }, at)).toEqual({ frame: 'f', text: 's', at });
+    expect(paneLookOf({ ...base, frame: 'f' }, at)).toBeUndefined();
+    expect(paneLookOf({ ...base, status: 's' } as never, at)).toBeUndefined();
   });
 });

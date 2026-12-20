@@ -80,8 +80,12 @@ function withSource(
   key: string,
   value: Checkpoint['sources'][string],
 ): Checkpoint['sources'] {
-  const moved = Object.entries(sources).filter(([held]) => held !== key);
-  moved.push([key, value]);
+  // A pane or protocol source keeps its place (only the order of transcript files means anything), so a look never reorders the saved envelope.
+  const placed = !isTranscriptKey(key) && key in sources;
+  const moved = placed
+    ? Object.entries(sources).map(([held, entry]) => (held === key ? [held, value] : [held, entry]))
+    : Object.entries(sources).filter(([held]) => held !== key);
+  if (!placed) moved.push([key, value]);
   const kept = new Set(
     moved
       .map(([held]) => held)
@@ -90,6 +94,15 @@ function withSource(
   );
   return Object.fromEntries(moved.filter(([held]) => !isTranscriptKey(held) || kept.has(held)));
 }
+
+/** The envelope as text, without the pane's count of looks: a look that moves only that count has nothing worth a write. */
+const withoutLookCount = (envelope: Checkpoint): string =>
+  JSON.stringify({
+    ...envelope,
+    sources: Object.fromEntries(
+      Object.entries(envelope.sources).map(([key, entry]) => [key, key === 'pane' ? { ...entry, offset: 0 } : entry]),
+    ),
+  });
 
 /** The envelope with the oldest transcript entries (never `keep`) dropped until it weighs no more than the budget. */
 function withinBudget(envelope: Checkpoint, keep: string): Checkpoint {
@@ -547,10 +560,12 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
     }
     // No row to anchor the progress to: remember it and let it wait for company, instead of one transaction per input.
     if (fresh.length === 0 && merged.length === 0 && (deps.checkpointEveryMs ?? CHECKPOINT_COALESCE_MS) > 0) {
+      // Nothing changed (the same look again, a repeat of the turn): there is nothing to save, so nothing is written.
+      const unchanged = changed.length === 0 && withoutLookCount(next) === withoutLookCount(checkpoint);
       table = staged;
       checkpoint = next;
       conversation.commit(masked, via);
-      waiting();
+      if (!unchanged) waiting();
       return finished();
     }
     const saved = await deps.log.checkpoint({

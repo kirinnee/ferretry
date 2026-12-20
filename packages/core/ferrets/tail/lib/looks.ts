@@ -14,6 +14,7 @@
 import type { BusPeer, BusRequestId, ProcessState } from '@ferretry/kernel/contract/bus';
 import type { Clock } from '@ferretry/kernel/contract';
 import type { Instant } from '@ferretry/std';
+import type { RunnerLook } from '../../contract/index.ts';
 import type { TailsApi } from './api.ts';
 
 /** An unchanged frame is sent again after this long. */
@@ -29,6 +30,12 @@ export interface PaneLook {
   readonly text: string;
   readonly at: Instant;
 }
+
+/** The look the tail takes from a runner's look: its frame and its masked status text, or `undefined` when the runner gave one of them not. */
+export const paneLookOf = (look: RunnerLook, at: Instant): PaneLook | undefined =>
+  typeof look.frame === 'string' && typeof look.status === 'string'
+    ? { frame: look.frame, text: look.status, at }
+    : undefined;
 
 export interface LookSenderDeps {
   readonly clock: Pick<Clock, 'nowMs'>;
