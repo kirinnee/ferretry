@@ -102,7 +102,8 @@ async function world(mode = 'serve'): Promise<World> {
 
 /** Starts the host over the stand-in stdio; the returned promise rejects with the exit it asked for. */
 function start(): Promise<void> {
-  const settled = runBrowserHost();
+  // The process-level protection is proved in a child by core-dumps.test.ts; this fixture lends its own stdin to the host.
+  const settled = runBrowserHost(() => undefined);
   settled.catch(() => undefined);
   return settled;
 }
@@ -393,3 +394,30 @@ test('dump protection is confirmed before the host reads any stdin, and refusal 
     process.exitCode = previous;
   }
 });
+
+test.skipIf(process.platform !== 'linux')(
+  'the real browser-host entry closes piped dumps before its first stdin access',
+  () => {
+    const entry = new URL('../../../daemon/worker/adapters/host-main.ts', import.meta.url).href;
+    const child = Bun.spawnSync(
+      [
+        process.execPath,
+        '--eval',
+        `
+    import { dlopen, FFIType } from 'bun:ffi';
+    import { runBrowserHost } from ${JSON.stringify(entry)};
+    let dumpable;
+    Object.defineProperty(process,'stdin',{configurable:true,get(){
+      const lib=dlopen('libc.so.6',{prctl:{args:[FFIType.i32,FFIType.u64,FFIType.u64,FFIType.u64,FFIType.u64],returns:FFIType.i32}});
+      dumpable=lib.symbols.prctl(3,0n,0n,0n,0n);lib.close();throw new Error('stop after the protected read');
+    }});
+    try { await runBrowserHost(); } catch {}
+    console.log(JSON.stringify({dumpable}));
+  `,
+      ],
+      { stdout: 'pipe', stderr: 'pipe' },
+    );
+    expect(child.exitCode).toBe(0);
+    expect(JSON.parse(child.stdout.toString())).toEqual({ dumpable: 0 });
+  },
+);

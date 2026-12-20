@@ -17,3 +17,23 @@ test('foreground worker refuses before reading an identity when crash-dump prote
     output.mockRestore();
   }
 });
+
+test.skipIf(process.platform !== 'linux')('the foreground worker entry confirms Linux dumpability is closed', () => {
+  const entry = new URL('../../agent/main.ts', import.meta.url).href;
+  const child = Bun.spawnSync(
+    [
+      process.execPath,
+      '--eval',
+      `
+    import {dlopen,FFIType} from 'bun:ffi';
+    import {runWorker} from ${JSON.stringify(entry)};
+    const code=await runWorker(['help'],{});
+    const lib=dlopen('libc.so.6',{prctl:{args:[FFIType.i32,FFIType.u64,FFIType.u64,FFIType.u64,FFIType.u64],returns:FFIType.i32}});
+    const dumpable=lib.symbols.prctl(3,0n,0n,0n,0n);lib.close();console.log(JSON.stringify({code,dumpable}));
+  `,
+    ],
+    { stdout: 'pipe', stderr: 'pipe' },
+  );
+  expect(child.exitCode).toBe(0);
+  expect(JSON.parse(child.stdout.toString().trim().split('\n').at(-1)!)).toEqual({ code: 0, dumpable: 0 });
+});

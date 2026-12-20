@@ -102,9 +102,30 @@ export function closeCoreDumpsAtStart(warn: (line: string) => void, host: CoreDu
     warn('core dumps could not be closed; a crash could write the secrets this process holds to a core file.');
 }
 
-/** A secret-holding standalone host must refuse input unless the kernel confirms both limits closed. */
-export function secretMemoryRefusal(host: CoreDumpHost = THIS_HOST): string | undefined {
-  return coreDumpsClosed(closeCoreDumps(host))
+/** Standalone workers do not lend /proc/<pid>/fd paths to children, so they can also close Linux piped dumps. */
+function linuxWorkerDumpsOff(host: CoreDumpHost): boolean {
+  try {
+    const library = dlopen(host.libc, {
+      prctl: { args: [FFIType.i32, FFIType.u64, FFIType.u64, FFIType.u64, FFIType.u64], returns: FFIType.i32 },
+    });
+    try {
+      return library.symbols.prctl(4, 0n, 0n, 0n, 0n) === 0 && library.symbols.prctl(3, 0n, 0n, 0n, 0n) === 0;
+    } finally {
+      library.close();
+    }
+  } catch {
+    return false;
+  }
+}
+
+/** Refuse secret-bearing input unless both limits, and Linux dumpability, are confirmed closed. */
+export function secretMemoryRefusal(
+  host: CoreDumpHost = THIS_HOST,
+  protectLinux: (host: CoreDumpHost) => boolean = linuxWorkerDumpsOff,
+): string | undefined {
+  // RLIMIT_CORE alone is ignored for a Linux core_pattern pipe (core(5)). The daemon's FD-pinning gap stays separate.
+  const closed = host.platform !== 'linux' || protectLinux(host);
+  return coreDumpsClosed(closeCoreDumps(host)) && closed
     ? undefined
     : 'This machine could not confirm crash dumps are off, so the sign-in was refused before it was read. Enable core-dump protection and retry.';
 }

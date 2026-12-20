@@ -8,7 +8,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   closeCoreDumpsAtStart,
-  secretMemoryRefusal,
   coreDumpsClosed,
   readCoreDumpState,
   THIS_HOST,
@@ -206,10 +205,46 @@ test.skipIf(!supported)(
   },
 );
 
-test('secret-holding workers refuse an unconfirmed kernel state and accept verified Linux and macOS limits', () => {
-  expect(secretMemoryRefusal({ ...THIS_HOST, resource: 9999 })).toContain('sign-in was refused before it was read');
-  expect(secretMemoryRefusal({ ...THIS_HOST, libc: '/nonexistent/libc-for-this-test.so' })).toContain('crash dumps');
-  expect(secretMemoryRefusal({ ...THIS_HOST, platform: 'unsupported' })).toContain('crash dumps');
-  if (supported) expect(secretMemoryRefusal()).toBeUndefined();
-  if (process.platform === 'linux') expect(secretMemoryRefusal({ ...THIS_HOST, platform: 'darwin' })).toBeUndefined();
+/** Dumpability changes belong in a child: this runner also proves daemon FD-pinned spawns. */
+function workerProtection(patch: Record<string, unknown> = {}, confirm = true) {
+  const source = `import { dlopen, FFIType } from 'bun:ffi';
+    import { secretMemoryRefusal, readCoreDumpState, THIS_HOST } from ${JSON.stringify(ADAPTER)};
+    const sentence = secretMemoryRefusal({...THIS_HOST, ...${JSON.stringify(patch)}}, ${confirm ? 'undefined' : '() => false'});
+    let dumpable;
+    if (process.platform === 'linux') {
+      const libc = dlopen(THIS_HOST.libc, {prctl:{args:[FFIType.i32,FFIType.u64,FFIType.u64,FFIType.u64,FFIType.u64],returns:FFIType.i32}});
+      dumpable = libc.symbols.prctl(3,0n,0n,0n,0n); libc.close();
+    }
+    console.log(JSON.stringify({sentence:sentence ?? null,state:readCoreDumpState(),dumpable}));`;
+  const child = Bun.spawnSync([process.execPath, '--eval', source], { stdout: 'pipe', stderr: 'pipe' });
+  expect(child.exitCode).toBe(0);
+  return JSON.parse(child.stdout.toString()) as {
+    sentence: string | null;
+    state: { soft: number; hard: number };
+    dumpable?: number;
+  };
+}
+
+test('secret-holding workers refuse every unconfirmed kernel state before reading a sign-in', () => {
+  expect(workerProtection({ resource: 9999 }).sentence).toContain('sign-in was refused before it was read');
+  expect(workerProtection({ libc: '/nonexistent/libc-for-this-test.so' }).sentence).toContain('crash dumps');
+  expect(workerProtection({ platform: 'unsupported' }).sentence).toContain('crash dumps');
+  if (process.platform === 'linux') expect(workerProtection({}, false).sentence).toContain('crash dumps');
+});
+
+test.skipIf(!supported)(
+  'worker protection reads both closed limits back, plus Linux dumpability for piped dumps',
+  () => {
+    const actual = workerProtection();
+    expect(actual.sentence).toBeNull();
+    expect(actual.state).toMatchObject({ soft: 0, hard: 0 });
+    if (process.platform === 'linux') expect(actual.dumpable).toBe(0);
+  },
+);
+
+test.skipIf(process.platform !== 'linux')('the macOS worker path uses verified core limits without Linux prctl', () => {
+  const actual = workerProtection({ platform: 'darwin' });
+  expect(actual.sentence).toBeNull();
+  expect(actual.state).toMatchObject({ soft: 0, hard: 0 });
+  expect(actual.dumpable).toBe(1);
 });
