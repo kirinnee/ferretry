@@ -35,7 +35,11 @@ const pr = (number: number, over: Partial<PrLink> = {}): PrLink => ({
 });
 const links = (branch: string | null, ...prs: PrLink[]): Task['links'] => ({ prs, branch, commits: [], docs: [] });
 
-const task = (id: string, stage: 'plans' | 'work' | 'built' | 'proven' | 'spec', over: Partial<Task> = {}): Task => ({
+const task = (
+  id: string,
+  stage: 'plans' | 'work' | 'built' | 'proven' | 'spec' | 'triage',
+  over: Partial<Task> = {},
+): Task => ({
   ...workTask(
     { stage, triage: triage(), discovery: { outcome: null, assumptions: [] } },
     { laneId: 'implement', ...over },
