@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import type { CatalogApprovedPart } from '@ferretry/plugin-catalogs/contract';
+import type { RegistryApprovedPart } from '@ferretry/plugin-registry/contract';
 import { AcpInstalledHarnessSchema } from '../../contract/harness-directory.ts';
 import { harnessScope, registryHarnessApproved } from '../../daemon/lib/harness-approval.ts';
 
@@ -9,7 +9,7 @@ const authority = {
   part: { id: 'agent-part', kind: 'harness', payload: entry },
   target,
   provenance: { digest: 'fixture' },
-} as unknown as CatalogApprovedPart;
+} as unknown as RegistryApprovedPart;
 const row = AcpInstalledHarnessSchema.parse({
   entry,
   scope: harnessScope(target),
@@ -28,7 +28,7 @@ test('a receipt alone cannot approve itself; the committed part, target and prov
     { provenance: { digest: 'different' } },
     { target: { scope: 'runtime', runtime: 'other', profile: 'default' } },
   ])
-    expect(registryHarnessApproved(row, [{ ...authority, ...changed } as CatalogApprovedPart])).toBe(false);
+    expect(registryHarnessApproved(row, [{ ...authority, ...changed } as RegistryApprovedPart])).toBe(false);
   expect(registryHarnessApproved({ ...row, scope: { kind: 'runtime', runtime: 'other' } }, [authority])).toBe(false);
 });
 

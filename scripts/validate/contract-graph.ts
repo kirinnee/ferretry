@@ -12,8 +12,8 @@ export const ALLOWED_PLUGIN_EDGES: ReadonlySet<string> = new Set([
   'usage→logins',
   'packs→runtimes',
   'access→connections',
-  // Lead-approved optional use: Catalogs shares pairing's advertised address and directory facts (P80).
-  'catalogs→connections',
+  // Lead-approved optional use: Registry shares pairing's advertised address and directory facts (P80).
+  'registry→connections',
   'tidy→projects', // lead-approved G3 U6: project membership and id for worktree cleanup
   'tidy→pulls', // lead-approved G3 U6: positive merged evidence through the optional Pulls port
   // Warden settings read the runtime list and whether the Jev key is set (britnee, optional uses).

@@ -1,9 +1,9 @@
-import type { CatalogApprovedPart, CatalogPartProvider } from '@ferretry/plugin-catalogs/contract';
+import type { RegistryApprovedPart, RegistryPartProvider } from '@ferretry/plugin-registry/contract';
 import { canonicalJson } from '@ferretry/std';
 import type { AcpInstalledHarness } from '../../contract/harness-directory.ts';
 import { AcpHarnessEntrySchema } from '../../contract/harness-entry.ts';
 
-type RegistryTarget = Parameters<CatalogPartProvider['prepare']>[0]['target'];
+type RegistryTarget = Parameters<RegistryPartProvider['prepare']>[0]['target'];
 
 export const harnessScope = (target: RegistryTarget): AcpInstalledHarness['scope'] =>
   target.scope === 'machine'
@@ -19,7 +19,7 @@ const same = (left: unknown, right: unknown): boolean => {
 };
 
 /** Only the registry's committed ledger can approve a row; ACP's own state is an install receipt. */
-export function registryHarnessApproved(row: AcpInstalledHarness, approved: readonly CatalogApprovedPart[]): boolean {
+export function registryHarnessApproved(row: AcpInstalledHarness, approved: readonly RegistryApprovedPart[]): boolean {
   return approved.some(item => {
     if (item.part.kind !== 'harness' || row.owner !== JSON.stringify({ part: item.part.id, target: item.target }))
       return false;

@@ -119,7 +119,7 @@ describe('a device whose provider fails', () => {
   });
 });
 
-/** A member provider with the standing each test hands it: Catalogs' `credentials:member`, in memory. */
+/** A member provider with the standing each test hands it: Registry' `credentials:member`, in memory. */
 function memberProvider(standing: (holder: HolderId) => MemberHolderStanding | 'unknown' | 'revoked') {
   const provider: CredentialProvider<MemberHolderStanding> = {
     standing: id => standing(id),
@@ -131,7 +131,7 @@ function memberProvider(standing: (holder: HolderId) => MemberHolderStanding | '
 describe('R617 a member is admitted by what its provider says now', () => {
   const route = (fields: Partial<MemberRouteDescriptor> = {}): MemberRouteDescriptor => ({
     method: 'GET',
-    path: '/v1/shared/:catalogId/x',
+    path: '/v1/shared/:registryId/x',
     member: 'key',
     noStore: true,
     audit: { skip: 't' },
@@ -163,11 +163,11 @@ describe('R617 a member is admitted by what its provider says now', () => {
     });
   };
   const given =
-    (catalogs: readonly string[], unlockedUntil?: ReturnType<typeof world>['now']) =>
+    (registries: readonly string[], unlockedUntil?: ReturnType<typeof world>['now']) =>
     (id: HolderId): MemberHolderStanding => ({
       kind: 'member',
       holder: id,
-      catalogs,
+      registries,
       ...(unlockedUntil === undefined ? {} : { unlockedUntil }),
     });
   const status = (decision: ReturnType<typeof ask>) => (decision.outcome === 'refused' ? decision.response.status : 0);
@@ -191,17 +191,17 @@ describe('R617 a member is admitted by what its provider says now', () => {
     }
   });
 
-  test('a catalog named in the path that the member was not given reads as absent: 404 not_found', () => {
-    const missing = ask(given(['other']), route({ catalog: 'path' }), new Map([['catalogId', 'mine']]));
+  test('a registry named in the path that the member was not given reads as absent: 404 not_found', () => {
+    const missing = ask(given(['other']), route({ registry: 'path' }), new Map([['registryId', 'mine']]));
     expect(status(missing)).toBe(404);
     expect(code(missing)).toBe('not_found');
-    const unnamed = ask(given(['mine']), route({ catalog: 'path' }));
+    const unnamed = ask(given(['mine']), route({ registry: 'path' }));
     expect(status(unnamed)).toBe(404);
   });
 
-  test('a catalog the member was given is admitted, whether the path names it catalogId or catalog', () => {
-    for (const key of ['catalogId', 'catalog']) {
-      const decision = ask(given(['mine']), route({ catalog: 'path' }), new Map([[key, 'mine']]));
+  test('a registry the member was given is admitted, whether the path names it registryId or registry', () => {
+    for (const key of ['registryId', 'registry']) {
+      const decision = ask(given(['mine']), route({ registry: 'path' }), new Map([[key, 'mine']]));
       expect(decision.outcome).toBe('admitted');
     }
   });

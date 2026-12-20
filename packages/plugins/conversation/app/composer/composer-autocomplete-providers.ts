@@ -163,7 +163,7 @@ const entryKeywords = (entry: ReferenceCatalogEntry): string =>
 
 // ─── the catalog source ───────────────────────────────────────────────────────────────────────────────────────────
 
-interface CatalogSource {
+interface RegistrySource {
   /** The entries for `prefix` (and `query`, for files), read or awaited; throws when the read failed. */
   read(prefix: ReferenceCatalogPrefix, signal: AbortSignal, query?: string): Promise<readonly ReferenceCatalogEntry[]>;
   /** What is already known without a read, or `undefined`. */
@@ -179,7 +179,7 @@ const NO_ENTRIES: readonly ReferenceCatalogEntry[] = Object.freeze([]);
  * One cache per composer, shared by every provider, so `/` and `$`, the ladder and the direct sigils are one read
  * per prefix rather than one per menu. A read in flight is shared too.
  */
-const catalogSource = (options: ComposerAutocompleteProvidersOptions): CatalogSource => {
+const catalogSource = (options: ComposerAutocompleteProvidersOptions): RegistrySource => {
   const { client, scope, getCatalog, waitForCatalog, daemon } = options;
   const hostedPrefixes = new Set(getCatalog === undefined ? [] : (options.hostedPrefixes ?? []));
   const cache = new Map<string, readonly ReferenceCatalogEntry[]>();
@@ -322,7 +322,7 @@ const unprovedSkillsResult = (
 const skillsProviderFor = (
   sigil: ComposerSkillSigil,
   options: ComposerAutocompleteProvidersOptions,
-  source: CatalogSource,
+  source: RegistrySource,
 ): ComposerAutocompleteProvider => {
   const { scope, suggestions = DEFAULT_COMPOSER_SUGGESTIONS } = options;
   const unreadableHarness = typeof options.harness === 'object' ? options.harness.unreadable : undefined;
@@ -535,7 +535,7 @@ const childOf = (directory: string, entry: ReferenceCatalogEntry): boolean => {
   return parent === directory;
 };
 
-const filesProvider = (scope: DaemonFerretScope, source: CatalogSource): ComposerAutocompleteProvider => ({
+const filesProvider = (scope: DaemonFerretScope, source: RegistrySource): ComposerAutocompleteProvider => ({
   id: scopedId('files', scope),
   trigger: '@',
   label: 'Files',
@@ -838,7 +838,7 @@ const unreadFamilyResult = (contextLabel: string, query: string, error: unknown)
  */
 const familyAnswers = (
   scope: DaemonFerretScope,
-  source: CatalogSource,
+  source: RegistrySource,
   includeAgentTasks: () => boolean = () => false,
 ) => ({
   initial: (family: ReferenceFamily, query: string, contextLabel: string): ComposerProviderResult | undefined => {
@@ -866,7 +866,7 @@ const TIER_FAMILY: Readonly<Record<number, ReferenceFamily>> = { 2: ':', 3: ASK_
 
 export function createReferencesProvider(
   options: ComposerAutocompleteProvidersOptions,
-  source: CatalogSource = catalogSource(options),
+  source: RegistrySource = catalogSource(options),
 ): ComposerAutocompleteProvider {
   const { daemon, scope, suggestions = DEFAULT_COMPOSER_SUGGESTIONS } = options;
   assertProviderScope(daemon, scope);
@@ -935,7 +935,7 @@ export function createReferencesProvider(
  */
 export function createDirectReferenceProviders(
   options: ComposerAutocompleteProvidersOptions,
-  source: CatalogSource = catalogSource(options),
+  source: RegistrySource = catalogSource(options),
 ): ComposerAutocompleteProvider[] {
   const { daemon, scope, suggestions = DEFAULT_COMPOSER_SUGGESTIONS } = options;
   assertProviderScope(daemon, scope);
@@ -1003,7 +1003,7 @@ const surfaceCandidates = (
  */
 export function createSurfacesProvider(
   options: ComposerAutocompleteProvidersOptions,
-  source: CatalogSource = catalogSource(options),
+  source: RegistrySource = catalogSource(options),
 ): ComposerAutocompleteProvider {
   const { daemon, scope } = options;
   assertProviderScope(daemon, scope);
@@ -1038,7 +1038,7 @@ export function createSurfacesProvider(
 
 export function createSkillsProvider(
   options: ComposerAutocompleteProvidersOptions,
-  source: CatalogSource = catalogSource(options),
+  source: RegistrySource = catalogSource(options),
 ): ComposerAutocompleteProvider {
   assertProviderScope(options.daemon, options.scope);
   return skillsProviderFor('/', options, source);
@@ -1047,7 +1047,7 @@ export function createSkillsProvider(
 /** `$` — the same insertion contract, one switch away from silent. `/` stays live whatever this switch says. */
 export function createSkillSigilProvider(
   options: ComposerAutocompleteProvidersOptions,
-  source: CatalogSource = catalogSource(options),
+  source: RegistrySource = catalogSource(options),
 ): ComposerAutocompleteProvider {
   assertProviderScope(options.daemon, options.scope);
   return skillsProviderFor('$', options, source);
@@ -1071,7 +1071,7 @@ export function createComposerAutocompleteProviders(
 /** `@` files alone (tier 1 of the ladder), over its own catalog source unless one is shared. */
 export function createFilesProvider(
   options: ComposerAutocompleteProvidersOptions,
-  source: CatalogSource = catalogSource(options),
+  source: RegistrySource = catalogSource(options),
 ): ComposerAutocompleteProvider {
   assertProviderScope(options.daemon, options.scope);
   return filesProvider(options.scope, source);

@@ -21,7 +21,7 @@ test('a governed, unlocked device is admitted with NO approve-connector proof to
   if (decision.outcome !== 'admitted') throw new Error('Gate refused the device before the handler');
   expect(decision.standing.claimFreshStepUp?.(STEP_UP_ACTS.approveConnector)).toBe(false);
   // the unlock buys no other act's proof either
-  expect(decision.standing.claimFreshStepUp?.(STEP_UP_ACTS.catalogInstall)).toBe(false);
+  expect(decision.standing.claimFreshStepUp?.(STEP_UP_ACTS.registryInstall)).toBe(false);
 });
 
 test('a ferret presenting its REAL credential from its own pane is refused as an agent, not as an unknown bearer', () => {
