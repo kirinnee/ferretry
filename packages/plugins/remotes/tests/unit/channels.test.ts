@@ -1,0 +1,275 @@
+import { describe, expect, test } from 'bun:test';
+import { LINK_CLOSES } from '../../contract/index.ts';
+import { OPEN_DEADLINE_MS } from '../../daemon/lib/channels.ts';
+import { WorkerRegistry } from '../../daemon/lib/registry.ts';
+import { hubOver, linkedWorker, manualClock } from '../support/far-end.ts';
+
+const LAUNCH = '{"v":1}';
+const read = async (stream: ReadableStream<Uint8Array>): Promise<string> => await new Response(stream).text();
+
+function rig(name = 'mac-mini', capabilities?: Parameters<typeof linkedWorker>[3]) {
+  const registry = new WorkerRegistry();
+  const clock = manualClock();
+  const hub = hubOver(registry, clock);
+  const worker = linkedWorker(registry, 'w1', name, capabilities);
+  return { registry, clock, hub, worker };
+}
+
+describe('channels to a worker machine', () => {
+  test('a machine is unknown until linked, online while linked and offline after it drops', () => {
+    const registry = new WorkerRegistry();
+    const hub = hubOver(registry);
+    expect(hub.state('mac-mini')).toBe('unknown');
+    const worker = linkedWorker(registry, 'w1', 'mac-mini');
+    expect(hub.state('mac-mini')).toBe('online');
+    expect(hub.state('other')).toBe('unknown');
+    registry.end('w1', LINK_CLOSES.revoked);
+    expect(worker.ended[0]).toEqual(LINK_CLOSES.revoked);
+    expect(hub.state('mac-mini')).toBe('offline');
+  });
+
+  test('a channel opens, carries text both ways in chunks, and ends with the far end’s own words', async () => {
+    const { hub, worker } = rig();
+    const opening = hub.open('mac-mini', 'browser', LAUNCH);
+    expect(worker.heard).toEqual([{ t: 'open', ch: 1, kind: 'browser', launch: LAUNCH }]);
+    worker.say({ t: 'opened', ch: 1 });
+    const answer = await opening;
+    if (!answer.ok) throw new Error(answer.sentence);
+
+    answer.process.write('x'.repeat(70_000) + '\n');
+    const sent = worker.heard.slice(1);
+    expect(sent.map(frame => frame.t)).toEqual(['data', 'data', 'data']);
+    expect(sent.map(frame => (frame.t === 'data' ? frame.text.length : 0)).reduce((a, b) => a + b)).toBe(70_001);
+
+    worker.say({ t: 'data', ch: 1, text: '{"type":"ready"}\n' });
+    worker.say({ t: 'ended', ch: 1, code: 0 });
+    expect(await read(answer.process.output)).toBe('{"type":"ready"}\n');
+    expect(await answer.process.ended).toEqual({ code: 0, sentence: 'The process on "mac-mini" ended.' });
+    answer.process.write('after the end');
+    expect(worker.heard).toHaveLength(4);
+  });
+
+  test('asking a channel to close sends one close, and nothing after it ended', async () => {
+    const { hub, worker } = rig();
+    const opening = hub.open('mac-mini', 'browser', LAUNCH);
+    worker.say({ t: 'opened', ch: 1 });
+    const answer = await opening;
+    if (!answer.ok) throw new Error(answer.sentence);
+    answer.process.close();
+    expect(worker.heard.at(-1)).toEqual({ t: 'close', ch: 1 });
+    worker.say({ t: 'ended', ch: 1, code: null, sentence: 'stopped' });
+    expect(await answer.process.ended).toEqual({ code: null, sentence: 'stopped' });
+    const count = worker.heard.length;
+    answer.process.close();
+    expect(worker.heard).toHaveLength(count);
+  });
+
+  test('a worker that refuses, or ends before answering, gives its sentence; one that is silent is told it timed out', async () => {
+    const { hub, worker, clock } = rig();
+    const refused = hub.open('mac-mini', 'browser', LAUNCH);
+    worker.say({ t: 'refused', ch: 1, sentence: 'Chrome is not installed on this machine.' });
+    expect(await refused).toEqual({ ok: false, sentence: 'Chrome is not installed on this machine.' });
+
+    const ended = hub.open('mac-mini', 'browser', LAUNCH);
+    worker.say({ t: 'data', ch: 2, text: 'ignored before opened' });
+    worker.say({ t: 'ended', ch: 2, code: 1, sentence: 'it would not start' });
+    expect(await ended).toEqual({ ok: false, sentence: 'it would not start' });
+    const bare = hub.open('mac-mini', 'browser', LAUNCH);
+    worker.say({ t: 'ended', ch: 3, code: 1 });
+    expect(await bare).toEqual({ ok: false, sentence: 'The machine "mac-mini" could not start it.' });
+
+    const silent = hub.open('mac-mini', 'browser', LAUNCH);
+    clock.fire();
+    expect(await silent).toEqual({ ok: false, sentence: 'The machine "mac-mini" did not answer in time.' });
+    expect(worker.heard.at(-1)).toEqual({ t: 'close', ch: 4 });
+    expect(OPEN_DEADLINE_MS).toBe(10_000);
+  });
+
+  test('refuses what the worker did not offer, what is too big, and what would be a ninth channel', async () => {
+    const { hub, worker } = rig('mac-mini', ['android']);
+    expect(await hub.open('mac-mini', 'browser', LAUNCH)).toEqual({
+      ok: false,
+      sentence: 'The machine "mac-mini" does not offer browser. Start its worker with --offer browser.',
+    });
+    expect(worker.heard).toEqual([]);
+
+    const full = rig();
+    for (let each = 0; each < 8; each += 1) void full.hub.open('mac-mini', 'browser', LAUNCH);
+    expect(await full.hub.open('mac-mini', 'browser', LAUNCH)).toMatchObject({
+      ok: false,
+      sentence: expect.stringContaining('as many'),
+    });
+    expect(await rig().hub.open('mac-mini', 'browser', 'x'.repeat(17_000))).toMatchObject({
+      ok: false,
+      sentence: expect.stringContaining('larger than the link allows'),
+    });
+  });
+
+  test('a worker is named by its device id too, and a secret-bearing open reaches only the id, after its record is written', async () => {
+    const { hub, worker } = rig();
+    const wrote: string[] = [];
+    const by = { byId: true as const, before: async (id: string) => void wrote.push(id) };
+    expect(hub.state('w1')).toBe('online');
+
+    // The name is only what the worker calls itself: a secret does not go to it.
+    expect(await hub.open('mac-mini', 'browser', LAUNCH, by)).toMatchObject({
+      ok: false,
+      sentence: expect.stringContaining('named by its device id'),
+    });
+    expect(await hub.open('nobody', 'browser', LAUNCH, by)).toMatchObject({
+      sentence: expect.stringContaining('not linked'),
+    });
+    expect(wrote).toEqual([]);
+    expect(worker.heard).toEqual([]);
+
+    const opening = hub.open('w1', 'browser', LAUNCH, by);
+    await Promise.resolve();
+    worker.say({ t: 'opened', ch: 1 });
+    expect((await opening).ok).toBe(true);
+    expect(wrote).toEqual(['w1']);
+    expect(worker.heard).toEqual([{ t: 'open', ch: 1, kind: 'browser', launch: LAUNCH }]);
+  });
+
+  test('a record that cannot be written sends nothing', async () => {
+    const { hub, worker } = rig();
+    const answer = await hub.open('w1', 'browser', LAUNCH, {
+      byId: true,
+      before: async () => Promise.reject(new Error('no log')),
+    });
+    expect(answer).toMatchObject({ ok: false, sentence: expect.stringContaining('Nothing was sent') });
+    expect(worker.heard).toEqual([]);
+  });
+
+  test('a machine that is not linked refuses, and two links with one name are never guessed between', async () => {
+    const registry = new WorkerRegistry();
+    const hub = hubOver(registry);
+    expect(await hub.open('mac-mini', 'browser', LAUNCH)).toEqual({
+      ok: false,
+      sentence: 'The machine "mac-mini" is not linked right now.',
+    });
+    linkedWorker(registry, 'w1', 'mac-mini');
+    linkedWorker(registry, 'w2', 'mac-mini');
+    expect(await hub.open('mac-mini', 'browser', LAUNCH)).toMatchObject({
+      ok: false,
+      sentence: expect.stringContaining('Two workers call themselves "mac-mini"'),
+    });
+  });
+
+  test('a link that drops ends every open channel, and every one still opening, naming the machine', async () => {
+    const { hub, worker } = rig();
+    const opening = hub.open('mac-mini', 'browser', LAUNCH);
+    worker.say({ t: 'opened', ch: 1 });
+    const live = await opening;
+    const waiting = hub.open('mac-mini', 'browser', LAUNCH);
+    worker.drop();
+    if (!live.ok) throw new Error(live.sentence);
+    expect((await live.process.ended).sentence).toBe('The link to "mac-mini" ended: The link ended.');
+    expect(await read(live.process.output)).toBe('');
+    expect(await waiting).toEqual({ ok: false, sentence: 'The link to "mac-mini" ended: The link ended.' });
+    expect(await hub.open('mac-mini', 'browser', LAUNCH)).toMatchObject({ ok: false });
+    expect(hub.state('mac-mini')).toBe('offline');
+  });
+
+  test('a link that drops while the record of an open is being written says the machine is offline', async () => {
+    const { hub, worker } = rig();
+    const opening = hub.open('w1', 'browser', LAUNCH, {
+      byId: true,
+      before: async () => {
+        worker.drop();
+      },
+    });
+    expect(await opening).toEqual({ ok: false, sentence: 'The machine "mac-mini" is offline.' });
+  });
+
+  test('a reader that gave up on the output does not stop the end being told', async () => {
+    const { hub, worker } = rig();
+    const opening = hub.open('mac-mini', 'browser', LAUNCH);
+    worker.say({ t: 'opened', ch: 1 });
+    const answer = await opening;
+    if (!answer.ok) throw new Error(answer.sentence);
+    await answer.process.output.cancel();
+    worker.say({ t: 'ended', ch: 1, code: 0 });
+    expect(await answer.process.ended).toEqual({ code: 0, sentence: 'The process on "mac-mini" ended.' });
+  });
+
+  test('a worker that sends a frame it should not is cut off, and its session is ended', async () => {
+    const { hub, worker } = rig();
+    const opening = hub.open('mac-mini', 'browser', LAUNCH);
+    worker.far.send({ t: 'data', ch: 1, text: 'x' });
+    worker.say({ t: 'opened', ch: 1 });
+    await opening;
+    worker.drop();
+    expect(worker.ended).toEqual([{ code: 4400, reason: 'The link ended.' }]);
+  });
+
+  test('a newer link of the same worker replaces the older one, whose channels end; the newer stays online', async () => {
+    const registry = new WorkerRegistry();
+    const hub = hubOver(registry);
+    const first = linkedWorker(registry, 'w1', 'mac-mini');
+    const opening = hub.open('mac-mini', 'browser', LAUNCH);
+    first.say({ t: 'opened', ch: 1 });
+    const live = await opening;
+    linkedWorker(registry, 'w1', 'mac-mini');
+    if (!live.ok) throw new Error(live.sentence);
+    expect((await live.process.ended).code).toBeNull();
+    expect(hub.state('mac-mini')).toBe('online');
+  });
+
+  describe('a worker that says it is another worker', () => {
+    const X = 'fy_device_id_AAAAAAAAAAAAAAAAAAAAAA';
+    const LAUNCH_X = '{"v":1,"identity":"x"}';
+
+    test('is not reached by the id of one that is offline: state stays offline and nothing is sent', async () => {
+      const registry = new WorkerRegistry();
+      const hub = hubOver(registry);
+      linkedWorker(registry, X, 'real box');
+      registry.end(X, LINK_CLOSES.revoked);
+      // The worker that linked after calls itself by the missing worker's id (the hello refuses it; the lookup must not depend on that).
+      const imposter = linkedWorker(registry, 'fy_device_id_BBBBBBBBBBBBBBBBBBBBBB', X);
+      expect(hub.state(X)).toBe('offline');
+      for (const options of [{}, { byId: true as const }]) {
+        expect(await hub.open(X, 'browser', LAUNCH_X, options)).toMatchObject({
+          ok: false,
+          sentence: expect.stringContaining('not linked'),
+        });
+      }
+      expect(imposter.heard).toEqual([]);
+    });
+
+    test('cannot take the launches of one that is online either: the real one is reached, with no "two workers" refusal', async () => {
+      const registry = new WorkerRegistry();
+      const hub = hubOver(registry);
+      // The liar linked first, while nobody held that id, so the registry could not refuse it: the lookup has to hold alone.
+      const imposter = linkedWorker(registry, 'fy_device_id_BBBBBBBBBBBBBBBBBBBBBB', X);
+      const real = linkedWorker(registry, X, 'real box');
+      expect(hub.state(X)).toBe('online');
+      const opening = hub.open(X, 'browser', LAUNCH_X);
+      await Promise.resolve();
+      real.say({ t: 'opened', ch: 1 });
+      expect((await opening).ok).toBe(true);
+      expect(real.heard).toEqual([{ t: 'open', ch: 1, kind: 'browser', launch: LAUNCH_X }]);
+      expect(imposter.heard).toEqual([]);
+    });
+
+    test('a name that is not id-shaped still reaches a worker by what it calls itself', async () => {
+      const registry = new WorkerRegistry();
+      const hub = hubOver(registry);
+      const worker = linkedWorker(registry, X, 'real box');
+      const opening = hub.open('real box', 'browser', LAUNCH_X);
+      worker.say({ t: 'opened', ch: 1 });
+      expect((await opening).ok).toBe(true);
+    });
+  });
+
+  test('the names it remembers are bounded', () => {
+    const registry = new WorkerRegistry(1_000);
+    const hub = hubOver(registry);
+    for (let each = 0; each < 300; each += 1) {
+      linkedWorker(registry, `w${each}`, `box-${each}`);
+      registry.end(`w${each}`, LINK_CLOSES.revoked);
+    }
+    expect(hub.state('box-299')).toBe('offline');
+    expect(hub.state('box-0')).toBe('unknown');
+    void manualClock;
+  });
+});

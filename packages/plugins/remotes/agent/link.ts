@@ -28,6 +28,8 @@ export interface LinkPorts {
   readonly now: () => number;
   /** Called once the daemon has welcomed this worker. */
   readonly onWelcome?: () => void;
+  /** The bytes the daemon sends after the welcome (channel frames), as the session delivered them. */
+  readonly onBinary?: (bytes: Uint8Array) => void;
   /** Runs `run` after `delayMs`; the returned function cancels it. */
   readonly after: (delayMs: number, run: () => void) => () => void;
 }
@@ -45,6 +47,10 @@ export interface LinkEnd {
 /** The link's end, plus a way to leave it on purpose. */
 export interface RunningLink {
   readonly ended: Promise<LinkEnd>;
+  /** Sends bytes to the daemon (after the welcome). */
+  readonly send: (bytes: Uint8Array) => void;
+  /** Bytes `send` accepted that the session has not sent yet (0 when the socket cannot say). */
+  readonly queued: () => number;
   readonly leave: () => void;
 }
 
@@ -82,7 +88,10 @@ export function openLink(ports: LinkPorts): RunningLink {
   socket = ports.transport.socket(LINK_PATH, {
     onOpen: () => socket?.send(hello(ports)),
     onFrame: frame => {
-      if (typeof frame !== 'string') return;
+      if (typeof frame !== 'string') {
+        if (welcomedAt !== undefined) ports.onBinary?.(frame);
+        return;
+      }
       if (welcomedAt !== undefined) return;
       let parsed: unknown;
       try {
@@ -100,6 +109,8 @@ export function openLink(ports: LinkPorts): RunningLink {
   });
   return {
     ended,
+    send: bytes => socket?.send(bytes),
+    queued: () => socket?.queued?.() ?? 0,
     leave: () => {
       socket?.close(1000, 'this worker stopped');
       finish('this worker stopped', 1000);

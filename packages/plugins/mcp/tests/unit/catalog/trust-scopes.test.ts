@@ -355,15 +355,15 @@ describe('what was approved, narrowed and taken back', () => {
   });
 });
 
-/** Every stdio server starts in the checkout and reads its files: a script, a host binary, a package runner. */
+/** A server that names a file of the checkout needs it (place-only); a host binary and a package runner name none and ride (neutral launch). */
 const FILE = { type: 'stdio', command: 'node', args: ['mcp/server.js'] };
 const HOST_BINARY = { type: 'stdio', command: '/usr/bin/build-mcp', args: ['--serve'] };
 const PACKAGE = { type: 'stdio', command: 'npx', args: ['-y', 'build-mcp@1.0.0'] };
 const everywhere = (entry: object): Record<string, unknown> =>
   Object.fromEntries(Object.keys(FOLDERS).map(root => [`${root}/.mcp.json`, server(entry)]));
 
-describe('a stdio server is good only where it was approved; an address server rides', () => {
-  const stdioEntries = { 'a repository file': FILE, 'a host binary': HOST_BINARY, 'a package runner': PACKAGE };
+describe('a server that needs the checkout is good only where it was approved; an address, a host binary and a package runner ride', () => {
+  const stdioEntries = { 'a repository file': FILE };
   for (const [label, entry] of Object.entries(stdioEntries))
     test.each(['org', 'repo'] as const)(
       `${label}, approved at %s scope, runs here and asks again on another branch, another checkout, a clone and the organization's other repositories`,
@@ -381,13 +381,49 @@ describe('a stdio server is good only where it was approved; an address server r
       },
     );
 
-  test.each([
-    ['org', ['/w/app', '/w/app-wt', '/w/app-wt2', '/w/app-clone', '/w/api']],
-    ['repo', ['/w/app', '/w/app-wt', '/w/app-wt2', '/w/app-clone']],
-  ] as const)('an address server approved at %s scope rides to the places it covers', async (scope, places) => {
-    const w = world(everywhere(BUILD));
-    await w.approve('/w/app', scope, true);
-    for (const folder of places) expect([folder, await w.runs(folder)]).toEqual([folder, ['build']]);
+  const riders = { 'an address server': BUILD, 'a host binary': HOST_BINARY, 'a package runner': PACKAGE };
+  for (const [label, entry] of Object.entries(riders))
+    test.each([
+      ['org', ['/w/app', '/w/app-wt', '/w/app-wt2', '/w/app-clone', '/w/api']],
+      ['repo', ['/w/app', '/w/app-wt', '/w/app-wt2', '/w/app-clone']],
+    ] as const)(`${label} approved at %s scope rides to the places it covers`, async (scope, places) => {
+      const w = world(everywhere(entry));
+      await w.approve('/w/app', scope, true);
+      for (const folder of places) expect([folder, await w.runs(folder)]).toEqual([folder, ['build']]);
+    });
+
+  test('a stdio server that rides is launched neutrally in every place; one that needs the checkout is not', async () => {
+    const w = world(everywhere(PACKAGE));
+    await w.approve('/w/app', 'repo', true);
+    for (const folder of ['/w/app', '/w/app-wt'])
+      expect((await w.catalog.live(subject(folder))).repo.map(entry => [entry.name, entry.neutral])).toEqual([
+        ['build', true],
+      ]);
+    const file = world(everywhere(FILE));
+    await file.approve('/w/app', 'repo', true, true);
+    expect((await file.catalog.live(subject('/w/app'))).repo.map(entry => [entry.name, entry.neutral])).toEqual([
+      ['build', false],
+    ]);
+  });
+
+  test('its places are every repository of the project and the main checkout of a worktree, so a PATH entry there is left out', async () => {
+    const w = world(everywhere(PACKAGE));
+    await w.approve('/w/app', 'repo', true);
+    const [entry] = (await w.catalog.live(subject('/w/app'))).repo;
+    expect(entry?.places).toContain('/w/app');
+  });
+
+  test('the catalog says whether a definition is place-only for a repository', async () => {
+    const w = world();
+    const stdio = {
+      name: 'build',
+      transport: 'stdio',
+      command: 'node',
+      args: ['/w/app/mcp/server.js'],
+      env: {},
+    } as const;
+    expect(await w.catalog.placeOnly('/w/app', stdio)).toBe(true);
+    expect(await w.catalog.placeOnly('/w/app', { ...stdio, command: 'build-mcp', args: ['--serve'] })).toBe(false);
   });
 
   test('approving it elsewhere is its own approval and takes nothing from the first', async () => {
@@ -406,6 +442,9 @@ describe('a stdio server is good only where it was approved; an address server r
     const w = world();
     expect(await w.catalog.trustContext('/w/app', true)).toMatchObject({ placeOnly: true });
     expect(await w.catalog.trustContext('/w/app', false)).not.toHaveProperty('placeOnly');
+    // A program that rides says it is started in an empty folder, not in the checkout.
+    expect(await w.catalog.trustContext('/w/app', false, true)).toMatchObject({ neutral: true });
+    expect(await w.catalog.trustContext('/w/app', false)).not.toHaveProperty('neutral');
   });
 
   test('narrowing keeps what is placed', async () => {
