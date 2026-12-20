@@ -58,6 +58,7 @@ function fixture(withParts = true) {
   const state = new Map<string, unknown>();
   const failures = new Set<string>();
   const providers = new Map<string, CatalogPartProvider>();
+  const partWrites: string[] = [];
   for (const kind of ['test.program', 'test.skill'])
     providers.set(kind, {
       kind,
@@ -72,6 +73,7 @@ function fixture(withParts = true) {
             placeholders: kind === 'test.program' ? ['TOOL_LOGIN'] : [],
           },
           apply: async () => {
+            partWrites.push(`apply:${kind}`);
             state.set(kind, part.payload);
             if (failures.has(kind)) throw new Error('part failed');
             return part.payload;
@@ -86,6 +88,7 @@ function fixture(withParts = true) {
         const before = state.get(kind);
         return {
           apply: async () => {
+            partWrites.push(`remove:${kind}`);
             state.delete(kind);
           },
           rollback: async () => {
@@ -96,10 +99,72 @@ function fixture(withParts = true) {
     });
   const parts = new CatalogPartInstalls(kind => providers.get(kind));
   const r = rig(withParts ? { parts } : {});
-  return { ...r, state, failures, providers };
+  return { ...r, state, failures, providers, partWrites };
 }
 
 describe('signed package installs', () => {
+  test.each([false, true])(
+    'refuses review A after intermediate B adds a part (reviewed predecessor exists: %s)',
+    async existing => {
+      // Arrange
+      const subject = fixture();
+      const target = { scope: 'machine' } as const;
+      const programOnly = (version: number) => {
+        const candidate = item();
+        if (candidate.kind !== 'tool') throw new Error('expected tool');
+        candidate.itemVersion = version;
+        candidate.package.parts = candidate.package.parts.filter(part => part.id === 'program');
+        return candidate;
+      };
+      if (existing) {
+        const original = await subject.service.preview('machine', await request(identity, programOnly(1), target));
+        await subject.service.apply(
+          'machine',
+          { previewId: original.previewId, secretBindings: { TOOL_LOGIN: null } },
+          GOVERNANCE,
+        );
+      }
+      // A's version/revision is newer than B's, so neither downgrade guard can hide this race.
+      const reviewA = await subject.service.preview(
+        'machine',
+        await request(identity, programOnly(3), target, { revision: 3 }),
+      );
+      const intermediate = item();
+      intermediate.itemVersion = 2;
+      const reviewB = await subject.service.preview(
+        'machine',
+        await request(identity, intermediate, target, { revision: 2 }),
+      );
+      const installedB = await subject.service.apply(
+        'machine',
+        { previewId: reviewB.previewId, secretBindings: { TOOL_LOGIN: null } },
+        GOVERNANCE,
+      );
+      const ledger = structuredClone(subject.store.state);
+      const parts = [...subject.state];
+      const writes = [...subject.partWrites];
+      const ledgerWrites = subject.store.writes;
+      // Act
+      const actual = subject.service.apply(
+        'machine',
+        { previewId: reviewA.previewId, secretBindings: { TOOL_LOGIN: null } },
+        GOVERNANCE,
+      );
+      // Assert
+      await expect(actual).rejects.toMatchObject({
+        code: 'catalog_install_conflict',
+        message: 'The installed package changed after this review. Preview the item again. Nothing was written.',
+      });
+      expect(subject.partWrites).toEqual(writes);
+      expect([...subject.state]).toEqual(parts);
+      expect(subject.store.writes).toBe(ledgerWrites);
+      expect(subject.store.state).toEqual(ledger);
+      const approvals = await subject.inner.approvedParts('test.skill');
+      expect(approvals).toHaveLength(1);
+      expect(approvals[0]?.installId).toBe(installedB.install.installId);
+    },
+  );
+
   test('replaces a machine package and its live approval as one install', async () => {
     // Arrange
     const subject = fixture();

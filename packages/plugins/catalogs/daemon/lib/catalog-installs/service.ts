@@ -408,7 +408,7 @@ export class CatalogInstallService {
         target,
         allowOlder,
         placeholders,
-        ...(parts === undefined ? {} : { parts }),
+        ...(parts === undefined ? {} : { parts: { ...parts, predecessorInstallId: replaces?.installId ?? null } }),
         ...(editedNow === undefined ? {} : { edited }),
       },
       now,
@@ -502,6 +502,11 @@ export class CatalogInstallService {
       // The machine may have moved on since the review: judge again against what is true now.
       const state = await this.deps.store.read();
       const judged = this.#judge(state, held.provenance, held.revision, held.target, held.allowOlder);
+      if (held.parts !== undefined && held.parts.predecessorInstallId !== (judged.replaces?.installId ?? null))
+        refuse(
+          'catalog_install_conflict',
+          'The installed package changed after this review. Preview the item again. Nothing was written.',
+        );
       const resolved = await this.#resolveTarget(held.item, held.target);
       const { replaces, reading, edited, entrySeen } = await this.#destinationState(
         held.item,

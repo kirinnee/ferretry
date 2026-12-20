@@ -5,6 +5,7 @@
  */
 import type {
   CatalogInstallPreviewId,
+  CatalogInstallId,
   CatalogInstallTarget,
   CatalogProvenance,
   SharedCatalogItem,
@@ -27,7 +28,8 @@ export interface HeldPreview {
   readonly target: CatalogInstallTarget;
   readonly allowOlder: boolean;
   readonly placeholders: readonly string[];
-  readonly parts?: CatalogPartsPlan;
+  /** Bind the plan to the install it reviewed; null means the destination had no committed install. */
+  readonly parts?: CatalogPartsPlan & { readonly predecessorInstallId: CatalogInstallId | null };
   /** Only a Replace: the edits the person reviewed, by the hash each had. An apply refuses unless they are still exactly these. */
   readonly edited?: EditedHashes;
 }
