@@ -152,7 +152,8 @@ test('a machine that is not home cannot show an overlay; the home machine does, 
   expect(view.container.querySelector('[data-plugin-overlay="board.dog"]')).toBeNull();
   const box = view.container.querySelector('[data-plugin-overlay="notes.cat"]') as HTMLElement;
   expect(box.getAttribute('data-corner')).toBe('bottom-right');
-  expect(box.style.bottom).toContain('safe-area-inset-bottom');
+  // Bottom boxes stand above the strip kept free for a ferret's message box.
+  expect(box.style.bottom).toBe('192px');
   expect(box.style.right).toContain('safe-area-inset-right');
   // The home machine stays home however the person moves between machines; a different pick moves it.
   await interact(() => s.home.choose('b'));
@@ -229,6 +230,8 @@ test('no home machine, a layout naming a missing view, or a broken plugin falls 
   s.home.setLayoutOn(true);
   view = await mount(host(s, screen('a'), 'a'));
   expect(text(view.container)).toContain('Choose a home machine');
+  // A notice that already shows the normal page does not offer "Use normal layout": it offers to stop trying the layout.
+  expect(view.container.querySelector('[data-use-normal-layout]')?.textContent).toBe('Turn off plugin layout');
   expect(view.container.querySelector('[data-normal]')).not.toBeNull();
   await interact(() => s.home.choose('a'));
   expect(view.container.querySelector('[data-plugin-layout]')).not.toBeNull();
@@ -358,16 +361,16 @@ test('overlay sizes are fitted so no two boxes can touch, one per corner, whatev
   for (const area of [
     { width: 390, height: 700 },
     { width: 1_000, height: 800 },
-    { width: 120, height: 320 },
+    { width: 120, height: 600 },
   ]) {
-    const fitted = fitOverlays(placed, area, 56);
+    const fitted = fitOverlays(placed, area, 56, 192);
     expect(fitted.map(item => item.decl.id)).toEqual(['a', 'c']);
     const [top, bottom] = fitted;
     if (top === undefined || bottom === undefined) throw new Error('two boxes');
     expect(top.width).toBeLessThanOrEqual(Math.max(48, Math.floor((area.width - 24) / 2)));
     // Stacked in one column, the top box ends above where the bottom box begins (44 px app line + 2 px border each).
     const topEnd = 56 + 44 + 2 + top.height;
-    const bottomStart = area.height - 8 - (44 + 2 + bottom.height);
+    const bottomStart = area.height - 192 - (44 + 2 + bottom.height);
     expect(topEnd).toBeLessThanOrEqual(bottomStart);
   }
 });

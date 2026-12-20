@@ -152,7 +152,7 @@ describe('P3 in the real shell: a hostile plugin cannot cover the app', () => {
           expect(box.x, 'inside the main area (left)').toBeGreaterThanOrEqual(main.x - 1);
           expect(box.right, 'inside the main area (right)').toBeLessThanOrEqual(main.right + 1);
           expect(box.y, 'inside the main area (top)').toBeGreaterThanOrEqual(main.y - 1);
-          expect(box.bottom, 'inside the main area (bottom)').toBeLessThanOrEqual(main.bottom + 1);
+          expect(box.bottom, 'above the strip kept for the message box').toBeLessThanOrEqual(main.bottom - 192 + 1);
           expect(box.w, 'a box asked for 100 000 px is clamped').toBeLessThanOrEqual(480 + 1);
           expect(box.h, 'and so is its height (frame + the app line)').toBeLessThanOrEqual(360 + 44 + 4);
         }

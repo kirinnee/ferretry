@@ -50,10 +50,14 @@ export function fitOverlays(
   overlays: readonly PlacedOverlay[],
   area: { readonly width: number; readonly height: number },
   topStripPx: number,
+  bottomStripPx: number,
 ): readonly PlacedOverlay[] {
   const seen = new Set<string>();
   const maxWidth = Math.max(48, Math.floor((area.width - 3 * GAP_PX) / 2));
-  const maxHeight = Math.max(32, Math.floor((area.height - topStripPx - 3 * GAP_PX) / 2) - HEADER_PX - 2);
+  const maxHeight = Math.max(
+    32,
+    Math.floor((area.height - topStripPx - bottomStripPx - 3 * GAP_PX) / 2) - HEADER_PX - 2,
+  );
   return overlays
     .filter(overlay => {
       if (seen.has(overlay.decl.corner)) return false;
@@ -81,9 +85,15 @@ const drawFrame: DrawOverlay = (overlay, home) => (
 /** The strip at the top of the main area that is never covered: a notice and "Use normal layout" are drawn there. */
 const TOP_STRIP_PX = 56;
 const TOP_STRIP = `${TOP_STRIP_PX}px`;
+/**
+ * The strip at the foot of the main area that is never covered either: a ferret's message box (a few lines and its chips)
+ * sits there. Bottom boxes stand above it, so three overlays on one phone screen cannot hide the box a person types in.
+ */
+const BOTTOM_STRIP_PX = 192;
+const BOTTOM_STRIP = `${BOTTOM_STRIP_PX}px`;
 
 const place = (corner: OverlayDecl['corner']): Record<string, string> => ({
-  ...(corner.startsWith('top') ? { top: TOP_STRIP } : { bottom: 'calc(env(safe-area-inset-bottom, 0px) + 0.5rem)' }),
+  ...(corner.startsWith('top') ? { top: TOP_STRIP } : { bottom: BOTTOM_STRIP }),
   ...(corner.endsWith('left')
     ? { left: 'calc(env(safe-area-inset-left, 0px) + 0.5rem)' }
     : { right: 'calc(env(safe-area-inset-right, 0px) + 0.5rem)' }),
@@ -164,6 +174,7 @@ export function OverlayLayer({
     overlaysOf(runtime.loading.plugins(home), plugin => runtime.uiHidden(home, plugin)),
     area,
     TOP_STRIP_PX,
+    BOTTOM_STRIP_PX,
   ).filter(overlay => !hiding.has(`${overlay.plugin}.${overlay.decl.id}`));
   if (overlays.length === 0) return null;
   return (

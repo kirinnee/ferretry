@@ -150,7 +150,10 @@ describe('P3 visible parts', () => {
         const [topRight, bottomRight, bottomLeft] = overlays;
         expect(corners).toEqual(['top-right', 'bottom-right', 'bottom-left']);
         expect(topRight && topRight.right > variant.width - 24).toBe(true);
-        expect(bottomRight && bottomRight.bottom > variant.height - 24).toBe(true);
+        // Bottom boxes stand above the strip kept free for a ferret's message box, and top boxes below the top strip.
+        expect(bottomRight && bottomRight.bottom).toBeLessThanOrEqual(variant.height - 192 + 0.5);
+        expect(bottomRight && bottomRight.bottom).toBeGreaterThan(variant.height - 192 - 24);
+        expect(topRight && topRight.y).toBeGreaterThanOrEqual(56 - 0.5);
         expect(bottomLeft && bottomLeft.x < 24).toBe(true);
         // The biggest asked box is clamped to the window on a phone, so it never covers the page edge to edge unclamped.
         expect(bottomRight && bottomRight.w).toBeLessThanOrEqual(Math.min(480, variant.width - 16) + 0.5);
@@ -187,6 +190,7 @@ describe('P3 visible parts', () => {
         const text = (await tab.textContent('[data-case]')) ?? '';
         expect(text).toContain('offers no layout right now');
         expect(text).toContain('The normal page.');
+        expect(await tab.textContent('[data-use-normal-layout]')).toBe('Turn off plugin layout');
         const [button] = await boxes(tab, '[data-use-normal-layout]');
         if (variant.phone) expect(button?.h).toBeGreaterThanOrEqual(43.5);
       } finally {

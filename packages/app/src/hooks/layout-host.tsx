@@ -117,7 +117,7 @@ export function PluginLayoutHost({
       .sort((a, b) => a.plugin.localeCompare(b.plugin))[0];
   }, [home, runtime, version]);
   if (!on || !isLayoutRoute(route) || daemon === undefined) return children;
-  const normal = (
+  const control = (label: string) => (
     <button
       className="fy-btn fy-btn--quiet"
       data-use-normal-layout=""
@@ -127,13 +127,17 @@ export function PluginLayoutHost({
       }}
       type="button"
     >
-      Use normal layout
+      {label}
     </button>
   );
+  // The bar over a layout that IS showing offers the normal layout; a notice that already shows the normal page offers
+  // to stop trying the plugin layout, since "use normal layout" would be what it is already doing.
+  const normal = control('Use normal layout');
+  const off = control('Turn off plugin layout');
   if (home === undefined)
     return (
       <>
-        <Notice action={normal}>
+        <Notice action={off}>
           Choose a home machine in Settings to use a plugin layout. Showing the normal layout.
         </Notice>
         {children}
@@ -142,7 +146,7 @@ export function PluginLayoutHost({
   if (offered === undefined)
     return (
       <>
-        <Notice action={normal}>The home machine offers no layout right now. Showing the normal layout.</Notice>
+        <Notice action={off}>The home machine offers no layout right now. Showing the normal layout.</Notice>
         {children}
       </>
     );
@@ -155,7 +159,7 @@ export function PluginLayoutHost({
   if (!planned.ok)
     return (
       <>
-        <Notice action={normal}>{planned.why} Showing the normal layout.</Notice>
+        <Notice action={off}>{planned.why} Showing the normal layout.</Notice>
         {children}
       </>
     );
@@ -176,9 +180,7 @@ export function PluginLayoutHost({
   if (reason !== undefined)
     return (
       <>
-        <Notice action={normal}>
-          This layout cannot be shown on this machine: {reason}. Showing the normal layout.
-        </Notice>
+        <Notice action={off}>This layout cannot be shown on this machine: {reason}. Showing the normal layout.</Notice>
         {children}
       </>
     );

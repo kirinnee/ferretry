@@ -153,6 +153,14 @@ test('the words only show the host when they ARE the host, not when they merely 
   ];
   for (const words of different) expect(wordsShowHost(words, 'evil.io'), words).toBe(false);
   expect(wordsShowHost('github.com.evil.io', 'github.com')).toBe(false);
+  // A look-alike letter (Cyrillic "а") reads as the host but spells another one: it never counts as showing it.
+  const lookAlike = 'аpple.com';
+  expect(new URL(`https://${lookAlike}`).host, 'the link and the words share one punycode host').toBe(
+    'xn--pple-43d.com',
+  );
+  expect(wordsShowHost(lookAlike, 'xn--pple-43d.com')).toBe(false);
+  expect(wordsShowHost('https://аpple.com/login', 'xn--pple-43d.com')).toBe(false);
+  expect(wordsShowHost('apple.com', 'apple.com')).toBe(true);
   expect(wordsShowHost('https://github.com@evil.io', 'evil.io'), 'user info makes the words misleading').toBe(false);
   view = await mount(
     <Spans spans={[{ kind: 'link', text: 'github.com/login?to=evil.io', href: 'https://evil.io/' }]} />,

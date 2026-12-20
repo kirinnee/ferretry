@@ -23,6 +23,9 @@ const hiddenHost = (span: Extract<DisplaySpan, { kind: 'link' }>): string | unde
  * show nothing of where the link goes, so the real host is written beside them.
  */
 export function wordsShowHost(words: string, host: string): boolean {
+  // Only plain ASCII words can be the host: a look-alike letter (a Cyrillic "а") reads as the host but is another one, and
+  // its address spells the same punycode host, so the real host must stay in sight.
+  for (const char of words) if ((char.codePointAt(0) as number) > 0x7f) return false;
   const text = words.trim().toLowerCase();
   const want = host.toLowerCase();
   if (text === want) return true;
