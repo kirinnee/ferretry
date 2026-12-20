@@ -425,9 +425,11 @@ describe('a screen that watches the page sharply', () => {
         const at = spots[(spot + 2) % 3] ?? 0;
         spot = (spot + 2) % 3;
         const mark = seen.base.mark();
+        const t0 = performance.now();
         await placeBox(before);
         await seen.base.next(each => scaleOf(each) === 1, `the 1x frame of the box at ${String(before)}`, mark);
         await Bun.sleep(offset);
+        const t1 = performance.now() - t0;
         await placeBox(at);
         await Bun.sleep(1_000);
         const arrivals = seen.arrivals;
@@ -441,7 +443,10 @@ describe('a screen that watches the page sharply', () => {
           from: 610,
           to: 670,
         });
-        expect({ offset, now: now.ink / 60 > 0.8, old: old.ink / 60 < 0.2 }).toEqual({ offset, now: true, old: true });
+        const ok = now.ink / 60 > 0.8 && old.ink / 60 < 0.2;
+        // On a failure, the timeline says what the viewer was sent: [ms after the first change, scale] and when the second change was made.
+        const timeline = arrivals.slice(mark).map(each => [Math.round(each.at - t0), each.scale]);
+        expect({ offset, ok, ...(ok ? {} : { secondChangeAt: Math.round(t1), timeline }) }).toEqual({ offset, ok: true });
         // ... and the chain ended: a still page is not asked again (the look at the window's frames repeats the frame it follows)
         const quiet = arrivals.length;
         await Bun.sleep(700);
