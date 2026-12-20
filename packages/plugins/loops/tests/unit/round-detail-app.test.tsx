@@ -102,12 +102,7 @@ describe('the loops-owned rounds panel', () => {
     window.history.pushState(null, '', '/d/lap/board/F4');
     try {
       mounted = await mount(
-        <RouterProvider
-          browser={window}
-          newEntryKey={() => 'k'}
-          parseRoute={path => ({ path }) as never}
-          trailStorage={{ read: () => null, write: () => undefined } as never}
-        >
+        <RouterProvider>
           <RoundDetailSections detail={detail} now={10} />
         </RouterProvider>,
       );
