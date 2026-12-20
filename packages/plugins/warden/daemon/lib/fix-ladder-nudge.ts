@@ -86,9 +86,11 @@ export async function settleNudges(
         : await ports.remedies.nudgeStatus?.(id, row.sendId).catch((): NudgeStatus => ({ state: 'unknown' }));
     if (status !== undefined) {
       const delivery =
-        status.state === 'unknown' && (row.delivery === 'not-delivered' || row.delivered === true)
-          ? (row.delivery ?? 'delivered')
-          : status.state;
+        row.delivered === true || row.provenAt !== undefined
+          ? 'delivered'
+          : status.state === 'unknown' && row.delivery === 'not-delivered'
+            ? 'not-delivered'
+            : status.state;
       row = {
         ...row,
         delivery,

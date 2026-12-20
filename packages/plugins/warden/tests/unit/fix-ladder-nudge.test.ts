@@ -122,6 +122,11 @@ test('later delivery is read from the same send, and its transcript proof is ret
   await settle();
   expect(w.state.ladderNudges!.f!.delivery).toBe('delivered');
   expect(w.calls).toHaveLength(1);
+  w.readThrows = false;
+  w.status = 'not-delivered';
+  await settle();
+  expect(w.state.ladderNudges!.f!.delivery).toBe('delivered');
+  expect(w.calls).toHaveLength(1);
 });
 test.each(['unsent', 'throw'] as const)(
   'an unproven loop note leaves its lead word owing through %s until accepted',
