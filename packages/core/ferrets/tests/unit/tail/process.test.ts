@@ -60,3 +60,53 @@ test('a half that declares a format is found by that format alone, never by a ha
   expect(byName?.ok).toBe(false);
   await process.stop();
 });
+
+test('a half with rows opens its database through the host’s source, found by its format', async () => {
+  const opened: string[] = [];
+  const rows = {
+    descriptor: {
+      session: { table: 's', key: 'id', columns: ['a'] },
+      messages: { table: 'm', session: 'sid', time: 't', key: ['id'], parent: 'id', columns: ['id'] },
+      parts: { table: 'p', session: 'sid', time: 't', key: ['mid', 'o'], parent: 'mid', columns: ['mid'] },
+    },
+    plan: () => ({ mark: 0, openMessages: [] }),
+    events: () => [],
+  };
+  const db = sqliteDouble();
+  const process = createTailProcess({
+    db,
+    clock: fixedClock(),
+    boot: 'b1',
+    files: memoryFiles(),
+    halves: [half('codex'), { ...half('opencode'), format: 'opencode-db', rows }],
+    masker: literalMasker(),
+    emit: () => undefined,
+    send: { deliver: () => true, settled: () => undefined, proof: () => undefined },
+    rows: file => {
+      opened.push(file);
+      return {
+        version: async () => ({ ok: false, error: 'missing' }),
+        poll: async () => ({ ok: false, error: 'missing' }),
+        close: async () => undefined,
+      };
+    },
+  });
+  const attached = await process.handlers['tails.attach']?.({
+    ferretId: 'oak',
+    harness: 'opencode',
+    file: '/h/opencode.db',
+    format: 'opencode-db',
+    session: 'ses_1',
+  });
+  expect(attached?.ok).toBe(true);
+  // A database named for a half with no rows is refused, as is any when the process has no reader.
+  const plain = await process.handlers['tails.attach']?.({
+    ferretId: 'elm',
+    harness: 'codex',
+    file: '/h/x.db',
+    session: 'ses_1',
+  });
+  expect(plain?.ok === false && plain.error.code === 'refused' && plain.error.reason).toBe('unknown-harness');
+  expect(opened).toEqual(['/h/opencode.db']);
+  await process.stop();
+});

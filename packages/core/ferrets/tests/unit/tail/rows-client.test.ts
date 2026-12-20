@@ -1,0 +1,387 @@
+import { describe, expect, test } from 'bun:test';
+import type { WorkerExit, WorkerHandle } from '@ferretry/kernel/contract';
+import { err, ok } from '@ferretry/std';
+import type { RowsDescriptor } from '../../../contract/index.ts';
+import type { RowsReply, RowsRequest } from '../../../daemon/lib/tail-rows/serve.ts';
+import {
+  HOLD_FIRST_MS,
+  HOLD_MAX_MS,
+  MAX_IN_FLIGHT,
+  ROWS_DEADLINE_MS,
+  createRowsClient,
+} from '../../../tail/lib/rows-client.ts';
+import type { TranscriptFiles } from '../../../tail/lib/taps.ts';
+
+const descriptor = {} as RowsDescriptor;
+const request = { session: 's', mark: 0, overlapMs: 1, openMessages: [], pageRows: 1, capRows: 1 };
+
+interface Thread {
+  posted: RowsRequest[];
+  reply(message: unknown): void;
+  exit(exit: WorkerExit): void;
+  ended: number;
+}
+
+/** A thread the test drives: it sees each request and answers (or not) when told. `autoAnswer` answers every request but a hanging key's. */
+function rig(
+  options: {
+    startFails?: boolean;
+    startFailsFrom?: number;
+    postFails?: boolean;
+    endFails?: boolean;
+    hangs?: ReadonlySet<string>;
+    auto?: boolean;
+  } = {},
+) {
+  const started: Thread[] = [];
+  const timers: { at: number; fn: () => void; live: boolean }[] = [];
+  let now = 0;
+  const warns: string[] = [];
+  const fence = new Map<string, 'missing' | 'unreadable' | 'throws' | string>();
+  const files: Pick<TranscriptFiles, 'read'> = {
+    read: async file => {
+      const verdict = fence.get(file) ?? `obj:${file}`;
+      if (verdict === 'throws') throw new Error('walk failed');
+      if (verdict === 'missing' || verdict === 'unreadable') return err(verdict);
+      return ok({ bytes: new Uint8Array(), size: 1, identity: verdict });
+    },
+  };
+  const client = createRowsClient({
+    url: new URL('file:///worker.ts'),
+    files,
+    warn: sentence => warns.push(sentence),
+    clock: {
+      nowMs: () => now,
+      after: (delay, fn) => {
+        const timer = { at: now + Number(delay), fn, live: true };
+        timers.push(timer);
+        return () => {
+          timer.live = false;
+        };
+      },
+    },
+    workers: {
+      start: () => {
+        if (options.startFails || (options.startFailsFrom !== undefined && started.length >= options.startFailsFrom))
+          throw new Error('no thread');
+        const messages = new Set<(message: unknown) => void>();
+        const exits = new Set<(exit: WorkerExit) => void>();
+        let blocked = false;
+        const thread: Thread = {
+          posted: [],
+          ended: 0,
+          reply: message => {
+            for (const listener of [...messages]) listener(message);
+          },
+          exit: exit => {
+            for (const listener of [...exits]) listener(exit);
+          },
+        };
+        started.push(thread);
+        const handle: WorkerHandle = {
+          post: message => {
+            if (options.postFails) throw new Error('closed');
+            const posted = message as RowsRequest;
+            thread.posted.push(posted);
+            // The thread answers in order: a request of a hanging key blocks it for good, and everything after waits.
+            if (options.hangs?.has(posted.key)) blocked = true;
+            if (options.auto && !blocked)
+              queueMicrotask(() => thread.reply({ id: posted.id, ok: true, value: posted.op === 'close' ? null : 1 }));
+          },
+          onMessage: listener => {
+            messages.add(listener);
+            return () => messages.delete(listener);
+          },
+          onExit: listener => {
+            exits.add(listener);
+            return () => exits.delete(listener);
+          },
+          terminate: async () => {
+            thread.ended += 1;
+            if (options.endFails) throw new Error('already gone');
+          },
+        };
+        return handle;
+      },
+    },
+  });
+  const advance = (ms: number): void => {
+    now += ms;
+    for (const timer of timers.filter(t => t.live && t.at <= now)) {
+      if (!timer.live) continue;
+      timer.live = false;
+      timer.fn();
+    }
+  };
+  return { client, started, warns, advance, fence };
+}
+const answer = (id: number, value: Extract<RowsReply, { ok: true }>['value']): RowsReply => ({ id, ok: true, value });
+const tick = () => new Promise<void>(resolve => setTimeout(resolve, 0));
+/** Lets the fence's promise run and the request be posted. */
+const posted = async (): Promise<void> => {
+  await tick();
+};
+
+describe('the rows client', () => {
+  test('starts the thread with the first request, not before; the request names the object the fence proved', async () => {
+    const r = rig();
+    const source = r.client.source('/db', descriptor);
+    expect(r.started).toHaveLength(0);
+    const asked = source.version();
+    await posted();
+    expect(r.started).toHaveLength(1);
+    expect(r.started[0]?.posted[0]).toMatchObject({ op: 'version', file: '/db', identity: 'obj:/db', key: '1' });
+    r.started[0]?.reply(answer(r.started[0].posted[0]?.id ?? 0, 4));
+    expect(await asked).toEqual({ ok: true, value: 4 });
+    const polled = source.poll(request);
+    await posted();
+    const second = r.started[0]?.posted[1];
+    expect(second).toMatchObject({ op: 'poll', descriptor, request, identity: 'obj:/db' });
+    r.started[0]?.reply(answer(second?.id ?? 0, { ok: true, rows: [], truncated: false }));
+    expect(await polled).toEqual({ ok: true, value: { ok: true, rows: [], truncated: false } });
+    expect(r.started).toHaveLength(1);
+  });
+
+  test('a path the fence does not prove is never posted: missing is missing, a link or a path outside is unreadable', async () => {
+    const r = rig();
+    const source = r.client.source('/db', descriptor);
+    r.fence.set('/db', 'missing');
+    expect(await source.version()).toEqual({ ok: false, error: 'missing' });
+    r.fence.set('/db', 'unreadable');
+    expect(await source.poll(request)).toEqual({ ok: false, error: 'unreadable' });
+    r.fence.set('/db', 'throws');
+    expect(await source.version()).toEqual({ ok: false, error: 'unreadable' });
+    expect(r.started).toHaveLength(0);
+  });
+
+  test('a failure answer, or one of the wrong shape, is a failure the tap can name', async () => {
+    const r = rig();
+    const source = r.client.source('/db', descriptor);
+    const a = source.version();
+    await posted();
+    r.started[0]?.reply({ id: r.started[0].posted[0]?.id, ok: false, error: 'missing' });
+    expect(await a).toEqual({ ok: false, error: 'missing' });
+    const b = source.version();
+    await posted();
+    r.started[0]?.reply(answer(r.started[0].posted[1]?.id ?? 0, null));
+    expect(await b).toEqual({ ok: false, error: 'unreadable' });
+    const c = source.poll(request);
+    await posted();
+    r.started[0]?.reply(answer(r.started[0].posted[2]?.id ?? 0, 3));
+    expect(await c).toEqual({ ok: false, error: 'unreadable' });
+  });
+
+  test('a late answer, and an answer nobody waits for, change nothing', async () => {
+    const r = rig();
+    const source = r.client.source('/db', descriptor);
+    const asked = source.version();
+    await posted();
+    r.advance(ROWS_DEADLINE_MS);
+    expect(await asked).toEqual({ ok: false, error: 'timeout' });
+    r.started[0]?.reply(answer(999, 4));
+    // The one request that missed is the oldest: the thread is ended (a fresh one starts with the next request that is posted).
+    expect(r.started[0]?.ended).toBe(1);
+    expect(r.started).toHaveLength(1);
+  });
+});
+
+describe('one bad database does not hang the others', () => {
+  test('the oldest request that misses its deadline is blamed: the thread is ended, that ferret is left out 30 s, doubling to 10 min, and one reply forgives', async () => {
+    const r = rig({ hangs: new Set(['1']), auto: true });
+    const bad = r.client.source('/bad', descriptor);
+    const first = bad.version();
+    await posted();
+    r.advance(ROWS_DEADLINE_MS);
+    expect(await first).toEqual({ ok: false, error: 'timeout' });
+    await tick();
+    expect(r.started[0]?.ended).toBe(1);
+    expect(r.warns).toHaveLength(1);
+    // Left out: nothing is posted for it for 30 s, then one try; the next miss doubles the leave.
+    const postedBefore = r.started.reduce((n, thread) => n + thread.posted.length, 0);
+    expect(await bad.version()).toEqual({ ok: false, error: 'timeout' });
+    expect(r.started.reduce((n, thread) => n + thread.posted.length, 0)).toBe(postedBefore);
+    r.advance(HOLD_FIRST_MS);
+    const again = bad.version();
+    await posted();
+    r.advance(ROWS_DEADLINE_MS);
+    await again;
+    r.advance(HOLD_FIRST_MS);
+    expect(await bad.version()).toEqual({ ok: false, error: 'timeout' });
+    r.advance(HOLD_FIRST_MS);
+    const third = bad.version();
+    await posted();
+    r.advance(ROWS_DEADLINE_MS);
+    await third;
+    // The leave never passes 10 minutes.
+    for (let miss = 0; miss < 12; miss += 1) {
+      r.advance(HOLD_MAX_MS);
+      const next = bad.version();
+      await posted();
+      r.advance(ROWS_DEADLINE_MS);
+      await next;
+    }
+    const before = r.started.reduce((n, thread) => n + thread.posted.length, 0);
+    r.advance(HOLD_MAX_MS - 1);
+    await bad.version();
+    expect(r.started.reduce((n, thread) => n + thread.posted.length, 0)).toBe(before);
+  });
+
+  test('1 hanging and 10 healthy ferrets: the healthy ones are read again on a fresh thread and answer inside their deadline', async () => {
+    const r = rig({ hangs: new Set(['1']), auto: true });
+    const bad = r.client.source('/bad', descriptor);
+    const healthy = Array.from({ length: 10 }, (_, index) => r.client.source(`/ok${index}`, descriptor));
+    const asks = [bad.version(), ...healthy.map(source => source.version())];
+    await posted();
+    // Nothing answers after the hanging one, so far.
+    expect(r.started).toHaveLength(1);
+    r.advance(ROWS_DEADLINE_MS - 1);
+    await tick();
+    expect(r.started).toHaveLength(1);
+    r.advance(1);
+    const answers = await Promise.all(asks);
+    expect(answers[0]).toEqual({ ok: false, error: 'timeout' });
+    await tick();
+    expect(r.started).toHaveLength(2);
+    expect(r.started[0]?.ended).toBe(1);
+    expect(answers.slice(1).every(answered => answered.ok)).toBe(true);
+    // The next looks: the healthy ones answer at once, the bad one is left out.
+    const next = await Promise.all(healthy.map(source => source.version()));
+    expect(next.every(answered => answered.ok)).toBe(true);
+    expect(await bad.version()).toEqual({ ok: false, error: 'timeout' });
+  });
+});
+
+describe('two hung databases', () => {
+  test('the one behind is read again with a deadline of its own, and when it hangs too it is the next to be left out', async () => {
+    const r = rig({ hangs: new Set(['1', '2']), auto: true });
+    const one = r.client.source('/one', descriptor);
+    const two = r.client.source('/two', descriptor);
+    const first = one.version();
+    await posted();
+    const second = two.version();
+    await posted();
+    r.advance(ROWS_DEADLINE_MS);
+    expect(await first).toEqual({ ok: false, error: 'timeout' });
+    // The second waited behind the first: it was posted again to a fresh thread, with a fresh deadline.
+    await tick();
+    expect(r.started).toHaveLength(2);
+    expect(r.started[1]?.posted[0]).toMatchObject({ key: '2' });
+    r.advance(ROWS_DEADLINE_MS - 1);
+    await tick();
+    r.advance(1);
+    expect(await second).toEqual({ ok: false, error: 'timeout' });
+    expect(r.warns).toHaveLength(2);
+  });
+});
+
+describe('the thread itself', () => {
+  test('a hung thread that cannot be ended is still let go, and the next request starts another', async () => {
+    const r = rig({ hangs: new Set(['1']), endFails: true });
+    const source = r.client.source('/bad', descriptor);
+    const asked = source.version();
+    await posted();
+    r.advance(ROWS_DEADLINE_MS);
+    expect(await asked).toEqual({ ok: false, error: 'timeout' });
+    await tick();
+    expect(r.started[0]?.ended).toBe(1);
+    r.advance(HOLD_FIRST_MS);
+    void source.version();
+    await posted();
+    expect(r.started).toHaveLength(2);
+  });
+
+  test('when the fresh thread cannot start, the ones that waited behind the hung one answer timeout, not hang', async () => {
+    const r = rig({ hangs: new Set(['1']), startFailsFrom: 1 });
+    // The first thread starts (the rig lets it), then none can.
+    const bad = r.client.source('/bad', descriptor);
+    const good = r.client.source('/good', descriptor);
+    const first = bad.version();
+    await posted();
+    const second = good.version();
+    await posted();
+    r.advance(ROWS_DEADLINE_MS);
+    expect(await first).toEqual({ ok: false, error: 'timeout' });
+    expect(await second).toEqual({ ok: false, error: 'timeout' });
+  });
+
+  test('a thread that exits answers what it held as timeout, says why, and the next request starts another', async () => {
+    const r = rig();
+    const source = r.client.source('/db', descriptor);
+    const a = source.version();
+    await posted();
+    r.started[0]?.exit({ code: 1, reason: 'out of memory' });
+    expect(await a).toEqual({ ok: false, error: 'timeout' });
+    expect(r.warns[0]).toContain('out of memory');
+    const b = source.version();
+    await posted();
+    expect(r.started).toHaveLength(2);
+    r.started[1]?.exit({ code: 3 });
+    await b;
+    expect(r.warns[1]).toContain('code 3');
+    // An exit of a thread that was already replaced says nothing more.
+    r.started[0]?.exit({ code: 9 });
+    expect(r.warns).toHaveLength(2);
+  });
+
+  test('a thread that cannot start or take a post is a timeout, never a throw', async () => {
+    const dead = rig({ startFails: true });
+    expect(await dead.client.source('/db', descriptor).version()).toEqual({ ok: false, error: 'timeout' });
+    expect(dead.warns[0]).toContain('could not be started');
+    const closed = rig({ postFails: true });
+    expect(await closed.client.source('/db', descriptor).version()).toEqual({ ok: false, error: 'timeout' });
+    expect(closed.warns[0]).toContain('could not be started');
+  });
+
+  test('more than the bound in flight is busy at once', async () => {
+    const r = rig();
+    const source = r.client.source('/db', descriptor);
+    const held = Array.from({ length: MAX_IN_FLIGHT }, () => source.version());
+    await posted();
+    expect(await source.version()).toEqual({ ok: false, error: 'busy' });
+    await r.client.stop();
+    await Promise.all(held);
+  });
+
+  test('close asks the thread to let go of that source only, and asks nothing when no thread runs', async () => {
+    const r = rig();
+    const one = r.client.source('/one', descriptor);
+    const two = r.client.source('/two', descriptor);
+    await one.close();
+    expect(r.started).toHaveLength(0);
+    const a = one.version();
+    await posted();
+    const b = two.version();
+    await posted();
+    expect(r.started[0]?.posted.map(entry => entry.key)).toEqual(['1', '2']);
+    r.started[0]?.reply(answer(r.started[0].posted[0]?.id ?? 0, 1));
+    r.started[0]?.reply(answer(r.started[0].posted[1]?.id ?? 0, 1));
+    await Promise.all([a, b]);
+    const closing = one.close();
+    expect(r.started[0]?.posted.at(-1)).toMatchObject({ op: 'close', key: '1' });
+    r.started[0]?.reply({ id: r.started[0].posted.at(-1)?.id, ok: true, value: null });
+    await closing;
+  });
+
+  test('stop ends the thread without a sentence, answers what waits, and later requests answer timeout', async () => {
+    const r = rig();
+    const source = r.client.source('/db', descriptor);
+    const waiting = source.version();
+    await posted();
+    await r.client.stop();
+    expect(await waiting).toEqual({ ok: false, error: 'timeout' });
+    expect(r.started[0]?.ended).toBe(1);
+    expect(r.warns).toEqual([]);
+    expect(await source.version()).toEqual({ ok: false, error: 'timeout' });
+    expect(r.started).toHaveLength(1);
+    await r.client.stop();
+  });
+
+  test('a thread that cannot be ended is still let go', async () => {
+    const r = rig({ endFails: true });
+    const source = r.client.source('/db', descriptor);
+    void source.version();
+    await posted();
+    await r.client.stop();
+    expect(r.started[0]?.ended).toBe(1);
+  });
+});

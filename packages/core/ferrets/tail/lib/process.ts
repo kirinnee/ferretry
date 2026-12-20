@@ -27,6 +27,8 @@ export interface TailProcessDeps {
   readonly halves: readonly FerretTailImplementation[];
   /** Masks for the host. One that is also a supply (`forFerret`, `ready`) gates what is served until masks are available. */
   readonly masker: Masker;
+  /** Opens one ferret's database read-only (the worker thread's client): absent, a ferret whose file is a database is refused. */
+  readonly rows?: TailHostDeps['rows'] extends infer R ? (R extends { source: infer S } ? S : never) : never;
   readonly emit: (event: RegistersWire) => void;
   readonly send: TailHostDeps['send'];
 }
@@ -47,6 +49,14 @@ export function createTailProcess(deps: TailProcessDeps): TailHost {
     files: deps.files,
     translators: (harness, format) => halfOf(harness, format)?.translator,
     channelsOf: (harness, format) => halfOf(harness, format)?.channels ?? [],
+    ...(deps.rows === undefined
+      ? {}
+      : {
+          rows: {
+            of: (harness: string, format: string | undefined) => halfOf(harness, format)?.rows,
+            source: deps.rows,
+          },
+        }),
     masker: deps.masker,
     emit: deps.emit,
     send: deps.send,

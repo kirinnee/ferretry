@@ -101,3 +101,35 @@ test('unmaskable and oversized source selections never reach the database', asyn
   expect(rig.db.posted).toHaveLength(0);
   rig.db.raw.close();
 });
+
+test('the cursor of the protocol source is the translator’s own, none before the first input and kept across a restart', async () => {
+  const rig = subject();
+  expect(rig.runtime.cursor('protocol')).toBeUndefined();
+  const event = { input: { source: 'protocol', events: [] } } satisfies TranslatorInput<never>;
+  const translate = rig.deps.translator.translate;
+  rig.deps.translator.translate = input => ({ ...translate(input), cursor: 'db-position-7' });
+  const rebuilt = createTailRuntime(rig.deps);
+  expect((await rebuilt.ingest(event)).ok).toBe(true);
+  expect(rebuilt.cursor('protocol')).toBe('db-position-7');
+  // A transcript's cursor is its file's, never the protocol source's.
+  expect(rebuilt.cursor('protocol')).not.toBe(rebuilt.currentFile());
+});
+
+test('a protocol source that cannot be read is one gap row, and its cursor and offset are kept', async () => {
+  const rig = subject();
+  rig.deps.translator.translate = input => ({
+    records: [],
+    registers: [],
+    proofs: [],
+    gaps: [],
+    cursor: input.input.source === 'protocol' ? 'position-9' : '',
+    consumed: 0,
+  });
+  const runtime = createTailRuntime(rig.deps);
+  expect((await runtime.ingest({ input: { source: 'protocol', events: [] } })).ok).toBe(true);
+  const said = await runtime.ingest({ input: { source: 'protocol', events: [], lost: { why: 'source-unreadable' } } });
+  expect(said.ok && said.value.gaps).toBe(1);
+  expect(runtime.cursor('protocol')).toBe('position-9');
+  // The marker never reaches the translator, and it moved nothing.
+  expect(said.ok && said.value.offset).toBe(0);
+});

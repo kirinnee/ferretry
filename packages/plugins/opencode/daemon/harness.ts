@@ -5,6 +5,7 @@ import {
   LaunchRefusal,
   whichHarness,
   type Harness,
+  type TailFileHarness,
   type HarnessInstallSource,
   type LaunchSpec,
   type Runner,
@@ -15,7 +16,7 @@ import {
 } from '@ferretry/core-ferrets/contract';
 import { acpHarnessReaders, acpTailFile, type AcpApi } from '@ferretry/plugin-acp/contract';
 import { err, milliseconds, ok, seconds } from '@ferretry/std';
-import { HarnessConfigSchema, type HarnessConfig } from '../contract/index.ts';
+import { HarnessConfigSchema, type HarnessConfig, OPENCODE_SESSIONS, OPENCODE_TAIL_FORMAT } from '../contract/index.ts';
 import {
   isolatedAcpCommand,
   isolatedCommand,
@@ -228,6 +229,23 @@ export function opencodeHarness(
       }
     },
     screenReader: opencodeScreen,
+    // The database a pane ferret's session lives in, for the Tail host to read read-only. A ferret on the ACP runner has its own
+    // record feed (that tail names it), and one with no proved session names nothing. NOT `transcriptStamp`: today's live readout
+    // would then read a file it has no reader for.
+    tailFile: async ferret => {
+      try {
+        if (await runsOnAcp(ferret)) return undefined;
+        const bound = await kernel.state.read(OPENCODE_SESSIONS, ferret);
+        if (!bound.ok || bound.value === undefined) return undefined;
+        return {
+          file: `${await homes.homeFor(ferret)}/${OPENCODE_HOME_ENV.OPENCODE_DB}`,
+          format: OPENCODE_TAIL_FORMAT,
+          session: bound.value.session,
+        };
+      } catch {
+        return undefined;
+      }
+    },
     facts: OPENCODE_FACTS,
     // Both of OpenCode's launch rules: prepare a replacement before releasing the live pane, and refuse an Anthropic subscription.
     stagesRelaunch: true,

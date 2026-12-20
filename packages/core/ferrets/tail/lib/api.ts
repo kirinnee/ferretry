@@ -65,6 +65,8 @@ export const AttachSchema = z.object({
   file: z.string().min(1).max(4096),
   /** What the file is, when it is not the harness's own transcript: it chooses the translator. */
   format: z.string().min(1).max(64).optional(),
+  /** Set when `file` is a database: the session of it this ferret is in. */
+  session: z.string().min(1).max(256).optional(),
 });
 export const FerretOnlySchema = z.object({ ferretId: FerretNameSchema });
 export const ReadSchema = z.object({ ferretId: FerretNameSchema, epoch: count, after: count });

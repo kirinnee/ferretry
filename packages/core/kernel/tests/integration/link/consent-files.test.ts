@@ -131,7 +131,11 @@ describe('where a folder may not be allowed', () => {
       '/home/box/.ferretry/fleet/homes',
       '/home/box/.ferretry/state/copilot/agent-homes',
       '/home/box/.ferretry/state/kiro/agent-homes',
+<<<<<<< d2aaa6d8ca4ef5351ee1f0107d27664ef116fec7
       '/home/box/.ferretry/state/acp/transcripts',
+=======
+      '/home/box/.ferretry/state/opencode/agent-homes',
+>>>>>>> df167bc87e
       '/srv/claude',
     ]);
   });

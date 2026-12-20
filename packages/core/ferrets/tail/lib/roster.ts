@@ -79,6 +79,7 @@ export function createTailRoster(source: RosterSource): TailRoster {
         harness,
         file: found.file,
         ...(found.format === undefined ? {} : { format: found.format }),
+        ...(found.session === undefined ? {} : { session: found.session }),
       });
     }
     const moved = JSON.stringify(next);

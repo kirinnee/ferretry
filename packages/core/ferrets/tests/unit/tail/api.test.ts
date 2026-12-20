@@ -108,3 +108,10 @@ test('the attach on the wire carries what the file is, and may leave it unsaid',
   expect(AttachSchema.parse(plain)).toEqual(plain);
   expect(AttachSchema.parse({ ...plain, format: 'acp-v1' })).toEqual({ ...plain, format: 'acp-v1' });
 });
+
+test('the attach on the wire may name the session of a database, and a session is never empty or enormous', () => {
+  const plain = { ferretId: 'oak', harness: 'opencode', file: '/h/opencode.db', format: 'opencode-db' };
+  expect(AttachSchema.parse({ ...plain, session: 'ses_1' })).toEqual({ ...plain, session: 'ses_1' });
+  expect(AttachSchema.safeParse({ ...plain, session: '' }).success).toBe(false);
+  expect(AttachSchema.safeParse({ ...plain, session: 's'.repeat(257) }).success).toBe(false);
+});
