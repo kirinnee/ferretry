@@ -235,6 +235,7 @@ export function AskPage({ runtime, ask: id, onBack }: AskPageProps) {
       {agenda && open ? (
         <AskReferences ferret={subject.from} runtime={runtime}>
           <AgendaRoundView
+            daemon={daemon}
             disabled={!sendable}
             id={id}
             onChoose={(held, reply) => void choose(held, reply)}

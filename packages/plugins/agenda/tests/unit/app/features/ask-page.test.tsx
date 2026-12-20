@@ -545,6 +545,22 @@ describe('an agenda ask (an E7a object, whoever raised it)', () => {
     expect(root.querySelector('[data-ask-sent]')).toBeNull();
   });
 
+  it('hands each linked task to Board’s own reference renderer, so it is proved before it links', async () => {
+    const table = setup();
+    const drawn: Record<string, unknown>[] = [];
+    mounted = await mount(
+      <ShellContext.Provider value={shellWithInputOwner(drawn, 'board', 'reference:&')}>
+        <RouterProvider>
+          <AskPage ask="A9" onBack={() => {}} runtime={table.runtime} />
+        </RouterProvider>
+      </ShellContext.Provider>,
+    );
+    await spin();
+
+    expect(drawn.map(value => value.id)).toContain('F1');
+    expect(mounted.container.querySelector('[data-agenda-tasks] [data-probe-input-form]')).not.toBeNull();
+  });
+
   it('answers a got-it round, says a form is answered with the CLI, and says when the round cannot be read', async () => {
     const gotIt = {
       ...SPEC_ROUND,

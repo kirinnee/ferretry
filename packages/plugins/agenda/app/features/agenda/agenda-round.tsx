@@ -8,7 +8,7 @@
 import { useEffect, useState } from 'react';
 import { type AgendaRound, readAgendaRound } from '../../lib/agenda-round.ts';
 import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
-import { Button, WorkProse } from '../../shell.ts';
+import { Button, RendererView, WorkProse } from '../../shell.ts';
 
 type Read =
   | { readonly kind: 'reading' }
@@ -35,6 +35,8 @@ export function useAgendaRound(runtime: AgendaRuntime, id: string, enabled: bool
 
 interface AgendaRoundViewProps {
   readonly id: string;
+  /** The machine the page is drawn for: the owner of `reference:&` (Board) proves and opens a linked task on it. */
+  readonly daemon: string;
   readonly read: Read;
   /** The answer cannot be sent right now (one is on its way, or was sent). */
   readonly disabled: boolean;
@@ -45,7 +47,7 @@ interface AgendaRoundViewProps {
   ) => void;
 }
 
-export function AgendaRoundView({ id, read, disabled, pressed, onChoose }: AgendaRoundViewProps) {
+export function AgendaRoundView({ id, daemon, read, disabled, pressed, onChoose }: AgendaRoundViewProps) {
   if (read.kind === 'reading') return <p role="status">Reading…</p>;
   if (read.kind === 'failed') return <p className="fy-ask-page__error">Couldn’t read this agenda’s round.</p>;
   const { round } = read;
@@ -60,7 +62,11 @@ export function AgendaRoundView({ id, read, disabled, pressed, onChoose }: Agend
       {agenda.links.tasks.length === 0 ? null : (
         <div data-agenda-tasks="">
           <span className="fy-ask-page__label">About </span>
-          <WorkProse docKey={`agenda:${id}:tasks`} text={agenda.links.tasks.map(task => `&${task}`).join(' ')} />
+          {agenda.links.tasks.map(task => (
+            <span key={task}>
+              <RendererView daemon={daemon} fallback={`&${task}`} rendererKey="reference:&" value={{ id: task }} />{' '}
+            </span>
+          ))}
         </div>
       )}
       {action.type === 'choice' ? (
