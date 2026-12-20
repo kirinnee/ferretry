@@ -651,9 +651,10 @@ export class PluginHost {
    * version, is tried as an ordinary reload beside it. So a version that was approved but never started cannot take the place
    * of one that ran: a restart after a failed reload brings the old version back, and the failure shows on the row again.
    */
-  async boot(): Promise<void> {
+  async boot(only?: string): Promise<void> {
     const records = await this.#deps.approvals.all();
     for (const [id, record] of Object.entries(records)) {
+      if (only !== undefined && id !== only) continue;
       const entry = this.#entry(id);
       try {
         const proven = record.running;

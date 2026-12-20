@@ -352,3 +352,27 @@ arriving or on a row nobody has scrolled to. A message or notice a plugin change
 - A `Manifest` that is not data (anything computed) cannot be an added plugin; the starter and every built-in manifest are
   data already. The reader restates the builders: a builder added to the SDK is not available to an added plugin until the
   reader learns it (it is refused by name until then).
+
+## Signed registry installation
+
+Plugin Host provides Registry's `plugin` part provider. Its strict payload is an id and a bounded list of
+source files, as full UTF-8 text or canonical base64 for an accepted image or font, each with its byte
+size. Both `check` and `prepare` use the host's existing source, manifest and review rules. Every text
+file is shown in full; binary assets show their size, digest and exact base64 bytes. State, settings,
+secrets, dotfiles and dependencies cannot travel in a plugin package.
+
+A plugin part installs only on the whole machine, from a signed registry, always with a fresh passkey.
+That install writes source to `$FY_HOME/plugins/<id>/` and approves nothing. The ordinary plugin
+review and a separate owner passkey decide when the code may run. On update the approved copy keeps
+running while the new source waits. Removing the install follows Plugin Host's own stop and revoke
+path; a failed registry transaction restores the folder, approval and built copies.
+
+Whole folders are staged under `.registry-stage/`, moved with the existing fenced root handle, and
+never exposed as partial plugins. Plugin Host alone owns `plugin-sources`; that root permits rename
+for staged replacements but does not permit creating links. At startup a backup with no destination
+is restored before scanning; incomplete staging is removed. This is compensating rollback, not a
+transaction with the registry ledger: a crash after the new folder lands but before the registry ledger
+commits may leave an unapproved source folder. An exact retry recognizes that folder byte for byte and
+records the install without writing the folder again. An extra, missing or changed file still refuses.
+Nothing in that state grants code approval. Symbolic and hard links are refused. A local edit is never replaced
+unless the owner chooses Replace my edits in the held registry review; later edits invalidate it.

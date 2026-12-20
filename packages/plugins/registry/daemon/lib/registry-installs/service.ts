@@ -438,7 +438,7 @@ export class RegistryInstallService {
     const changes = replaces === undefined ? undefined : await this.#changes(replaces, item, resolved, reading);
     const parts =
       item.kind === 'tool' || item.kind === 'plugin'
-        ? await this.#parts().preview(item.package.parts, target, replaces?.parts)
+        ? await this.#parts().preview(item.package.parts, target, replaces?.parts, request.replaceEdited)
         : undefined;
     if (
       (item.kind === 'tool' || item.kind === 'plugin') &&

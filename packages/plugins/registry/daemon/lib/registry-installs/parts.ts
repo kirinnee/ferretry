@@ -24,6 +24,7 @@ interface PlannedPart {
 }
 
 export interface RegistryPartsPlan {
+  readonly replaceEdited?: true;
   readonly target: RegistryInstallTarget;
   readonly parts: readonly PlannedPart[];
   readonly previous: readonly RegistryPartReceipt[];
@@ -57,6 +58,7 @@ export class RegistryPartInstalls {
     parts: readonly RegistryPart[],
     target: RegistryInstallTarget,
     previous: readonly RegistryPartReceipt[] = [],
+    replaceEdited?: true,
   ): Promise<RegistryPartsPlan> {
     const planned: PlannedPart[] = [];
     const destinations = new Set<string>();
@@ -68,7 +70,12 @@ export class RegistryPartInstalls {
       if (prior !== undefined && (prior.part.kind !== part.kind || !same(prior.target, target)))
         refuse('A part changed its provider or target. Remove the earlier install first.');
       const provider = this.#provider(part.kind);
-      const prepared = await provider.prepare({ part, target, previous: prior });
+      const prepared = await provider.prepare({
+        part,
+        target,
+        previous: prior,
+        ...(replaceEdited === true ? { replaceEdited } : {}),
+      });
       const view = RegistryPartPreviewSchema.parse(prepared.view);
       if (destinations.has(view.destination)) refuse('Two parts write the same destination. Nothing was written.');
       destinations.add(view.destination);
@@ -77,7 +84,7 @@ export class RegistryPartInstalls {
     // Check removals before offering a review too: an unavailable kind cannot leave half an update behind.
     for (const receipt of previous.filter(receipt => !ids.has(receipt.part.id)))
       await this.#provider(receipt.part.kind).prepareRemove(receipt);
-    return { parts: planned, target, previous };
+    return { parts: planned, target, previous, ...(replaceEdited === true ? { replaceEdited } : {}) };
   }
 
   async install<T>(
@@ -97,6 +104,7 @@ export class RegistryPartInstalls {
         part: entry.part,
         target: plan.target,
         previous: plan.previous.find(receipt => receipt.part.id === entry.part.id),
+        ...(plan.replaceEdited === true ? { replaceEdited: true } : {}),
       });
       if (publicDoor && operation.view.trustedSourceOnly === true)
         throw new RegistryItemRefusal(

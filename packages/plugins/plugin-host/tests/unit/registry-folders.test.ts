@@ -1,0 +1,245 @@
+import { describe, expect, test } from 'bun:test';
+import type { RootHandle } from '@ferretry/kernel/contract';
+import { definePlugin, implementDaemon } from '@ferretry/kernel/manifest';
+import { testHost } from '@ferretry/kernel/testing';
+import { RootPluginInstallFolders } from '../../daemon/adapters/registry-folders.ts';
+import { RootSourceFolders } from '../../daemon/adapters/source-folders.ts';
+import { fenced } from '../../daemon/adapters/roots.ts';
+import { files, hashOf, sha256 } from './support.ts';
+
+async function memoryRoot(id = 'plugin-host') {
+  let root!: RootHandle;
+  const manifest = definePlugin({
+    id,
+    title: id,
+    version: '1.0.0',
+    api: 5,
+    core: false,
+    kinds: [],
+    permissions: { roots: ['plugin-sources'] },
+  });
+  const host = await testHost({
+    plugins: [
+      implementDaemon(manifest, {
+        build: ({ kernel }) => {
+          root = kernel.roots.root('plugin-sources');
+          return {};
+        },
+      }),
+    ],
+  });
+  const source = root;
+  root = wrapper(source, {
+    openBytes: async path => {
+      const stat = await source.lstat(path);
+      if (stat === undefined) return undefined;
+      const bytes = await source.readBytes(path);
+      return {
+        identity: { ...stat, device: 1, inode: 1 } as never,
+        birthNs: undefined,
+        read: async (offset, length) => bytes.slice(offset, offset + length),
+        stat: async () => ({ size: bytes.length, mtimeMs: 0 }),
+        stillNames: async () => true,
+        close: async () => {},
+      };
+    },
+  });
+  return { root, host };
+}
+const wrapper = (root: RootHandle, overrides: Partial<RootHandle>): RootHandle =>
+  new Proxy(root, {
+    get(target, key) {
+      return key in overrides ? Reflect.get(overrides, key) : Reflect.get(target, key);
+    },
+  });
+
+describe('whole-folder registry writes through the fenced root', () => {
+  test('stages a whole folder, replaces it, enforces compare-and-swap, then removes it', async () => {
+    const { root, host } = await memoryRoot();
+    const store = new RootPluginInstallFolders(root, sha256);
+    await store.recover();
+    const one = files({ 'manifest.ts': 'first', 'daemon/index.ts': 'one' });
+    const two = files({ 'manifest.ts': 'second', 'daemon/index.ts': 'two' });
+    expect(await store.read('standup')).toBeUndefined();
+    await store.replace('standup', undefined, one);
+    expect(await store.read('standup')).toEqual(one);
+    await expect(store.replace('standup', undefined, two)).rejects.toThrow('changed after review');
+    await store.replace('standup', await hashOf(one), two);
+    expect(await store.read('standup')).toEqual(two);
+    await store.replace('standup', await hashOf(two), undefined);
+    expect(await store.read('standup')).toBeUndefined();
+    await host.stop();
+  });
+  test.each(['written-next', 'moved-before', 'moved-next'])(
+    'recovers the %s crash point before the host reads plugin folders',
+    async point => {
+      const { root, host } = await memoryRoot();
+      const source = new RootSourceFolders(root);
+      const store = new RootPluginInstallFolders(root, sha256);
+      const one = files({ 'manifest.ts': 'before' });
+      const two = files({ 'manifest.ts': 'next' });
+      await source.create('standup', one);
+      await source.create('.registry-stage/standup/next', two);
+      if (point !== 'written-next')
+        await root.rename(fenced(root, 'standup'), fenced(root, '.registry-stage/standup/before'));
+      if (point === 'moved-next')
+        await root.rename(fenced(root, '.registry-stage/standup/next'), fenced(root, 'standup'));
+      await store.recover();
+      expect(await store.read('standup')).toEqual(point === 'moved-next' ? two : one);
+      expect(await root.lstat(fenced(root, '.registry-stage/standup'))).toBeUndefined();
+      expect((await source.ids()).filter(id => /^[a-z]/u.test(id))).toEqual(['standup']);
+      await host.stop();
+    },
+  );
+  test('a failed staged write or second rename preserves the exact original, including its generated listing', async () => {
+    for (const phase of ['write', 'rename']) {
+      const { root, host } = await memoryRoot();
+      const source = new RootSourceFolders(root);
+      const one = files({ 'manifest.ts': 'first', 'plugin.yaml': 'listing' });
+      await source.create('standup', one);
+      const fault = wrapper(
+        root,
+        phase === 'write'
+          ? {
+              publish: async () => {
+                throw new Error('staging failed');
+              },
+            }
+          : {
+              rename: async (from, to) => {
+                if (String(from).endsWith('/next')) throw new Error('rename failed');
+                await root.rename(from, to);
+              },
+            },
+      );
+      const store = new RootPluginInstallFolders(fault, sha256);
+      await expect(store.replace('standup', await hashOf(one), files({ 'manifest.ts': 'second' }))).rejects.toThrow(
+        'failed',
+      );
+      expect(await store.read('standup')).toEqual(one);
+      await host.stop();
+    }
+  });
+  test('a save while staging is refused and kept', async () => {
+    const { root, host } = await memoryRoot();
+    const source = new RootSourceFolders(root);
+    const before = files({ 'manifest.ts': 'first' });
+    await source.create('standup', before);
+    const fault = wrapper(root, {
+      publish: async (...args) => {
+        const result = await root.publish(...args);
+        if (String(args[0]).includes('/next/')) await root.writeText(fenced(root, 'standup/manifest.ts'), 'edited');
+        return result;
+      },
+    });
+    const store = new RootPluginInstallFolders(fault, sha256);
+    await expect(store.replace('standup', await hashOf(before), files({ 'manifest.ts': 'second' }))).rejects.toThrow(
+      'while its replacement',
+    );
+    expect(new TextDecoder().decode((await store.read('standup'))!.get('manifest.ts'))).toBe('edited');
+    await host.stop();
+  });
+  test('another plugin cannot open plugin-sources, and the root cannot link or move anything outside itself', async () => {
+    await expect(memoryRoot('unrelated')).rejects.toThrow();
+    const { root, host } = await memoryRoot();
+    await root.writeText(fenced(root, 'standup/a.ts'), 'a');
+    await expect(root.rename(fenced(root, 'standup/a.ts'), '/outside/a.ts' as never)).rejects.toThrow();
+    await expect(
+      root.linkTo(fenced(root, 'standup/link.ts'), { root, path: fenced(root, 'standup/a.ts') }),
+    ).rejects.toThrow();
+    await host.stop();
+  });
+  test('refuses a non-directory destination and named unsafe files without reading them', async () => {
+    const { root, host } = await memoryRoot();
+    await root.writeText(fenced(root, 'taken'), 'file');
+    const store = new RootPluginInstallFolders(root, sha256);
+    await expect(store.read('taken')).rejects.toThrow('not a plain plugin folder');
+    await root.writeText(fenced(root, 'standup/a.ts'), 'file');
+    const linked = wrapper(root, {
+      entries: async path =>
+        (await root.entries(path)).map(entry => (entry.name === 'a.ts' ? { ...entry, links: 2 } : entry)),
+    });
+    await expect(new RootPluginInstallFolders(linked, sha256).read('standup')).rejects.toThrow('a.ts');
+    await root.makeDirectory(fenced(root, 'standup/node_modules'));
+    await expect(store.read('standup')).rejects.toThrow('node_modules');
+    await host.stop();
+  });
+  test('strict reads hold each file, refuse changed/unsupported descriptors and always close them', async () => {
+    const { root, host } = await memoryRoot();
+    await root.writeText(fenced(root, 'standup/a.ts'), 'a');
+    const unsupported = wrapper(root, { openBytes: undefined });
+    expect(await new RootSourceFolders(unsupported).read('standup', { strict: true })).toMatchObject({
+      ok: false,
+      reason: expect.stringContaining('held'),
+    });
+    for (const phase of ['hardlink', 'renamed', 'grown']) {
+      let closed = false;
+      const fault = wrapper(root, {
+        lstat: async path => {
+          const value = await root.lstat(path);
+          return value !== undefined && phase === 'hardlink' && String(path).endsWith('/a.ts')
+            ? { ...value, links: 2 }
+            : value;
+        },
+        openBytes: async path => {
+          const held = (await root.openBytes!(path))!;
+          return {
+            ...held,
+            identity: { ...held.identity, links: phase === 'hardlink' ? 2 : 1 },
+            read: async (...args) => (phase === 'grown' ? new Uint8Array(1024 * 1024 + 1) : await held.read(...args)),
+            stillNames: async () => phase !== 'renamed',
+            close: async () => {
+              closed = true;
+              await held.close();
+            },
+          };
+        },
+      });
+      expect(await new RootSourceFolders(fault).read('standup', { strict: true })).toMatchObject({ ok: false });
+      expect(closed).toBe(true);
+    }
+    await host.stop();
+  });
+});
+
+test('the shared folder reader lists, marks, reads and removes complete ordinary folders and names each refusal', async () => {
+  const { root, host } = await memoryRoot();
+  const source = new RootSourceFolders(root);
+  expect(await source.ids()).toEqual([]);
+  expect(await source.mark('missing')).toBeUndefined();
+  expect(await source.read('missing')).toBeUndefined();
+  expect(await source.create('standup', files({ 'manifest.ts': 'manifest', 'daemon/index.ts': 'code' }))).toBe(true);
+  expect(await source.create('standup', files({ 'manifest.ts': 'again' }))).toBe(false);
+  await source.writeGenerated('standup', 'plugin.yaml', 'generated');
+  expect(await source.mark('standup')).toContain('manifest.ts:file:8:');
+  expect((await source.read('standup'))?.ok).toBe(true);
+  await root.makeDirectory(fenced(root, 'standup/node_modules'));
+  expect((await source.read('standup'))?.ok).toBe(true);
+  for (const mode of ['odd', 'link', 'count', 'large', 'total']) {
+    const fake = wrapper(root, {
+      entries: async () =>
+        Array.from({ length: mode === 'count' ? 201 : mode === 'total' ? 9 : 1 }, (_, i) => ({
+          name: mode === 'odd' ? 'bad\\path' : `file${i}.ts`,
+          kind: mode === 'link' ? 'symlink' : 'file',
+          size: mode === 'large' ? 1024 * 1024 + 1 : mode === 'total' ? 1024 * 1024 : 1,
+          links: 1,
+          mode: 0o600,
+          modified: '2026-12-17T08:00:00.000Z' as never,
+        })),
+    });
+    expect(await new RootSourceFolders(fake).read('standup')).toMatchObject({ ok: false });
+  }
+  await source.remove('standup');
+  expect(await source.ids()).toEqual([]);
+  await host.stop();
+});
+
+test('a taken staging name refuses without replacing the plugin', async () => {
+  const { root, host } = await memoryRoot();
+  const fault = wrapper(root, { publish: async () => ({ outcome: 'exists' }) });
+  await expect(
+    new RootPluginInstallFolders(fault, sha256).replace('standup', undefined, files({ 'manifest.ts': 'a' })),
+  ).rejects.toThrow('staged plugin already exists');
+  expect(await root.lstat(fenced(root, 'standup'))).toBeUndefined();
+  await host.stop();
+});

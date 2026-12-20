@@ -1965,3 +1965,14 @@ review text, never silently filled values, and secret placeholders still require
 
 Declared gap: a container's exact image tag can still be replaced by its owner after review. The review says,
 “The owner of this container can change what this version holds later.” The tag is not an immutable image digest.
+
+## Code plugin source folders
+
+The `plugin` part provider belongs to Plugin Host. Installing a signed plugin writes its reviewed
+source folder and leaves it waiting for the existing plugin approval. Publishing and installation do
+not grant runtime approval: each version still needs the owner's separate plugin passkey. Updates
+retain the running approved copy. Uninstall stops the plugin and forgets its approval through Plugin
+Host's ordinary removal path. Public sources remain refused. The part plan carries an optional
+`replaceEdited: true` only when the owner chose that option in the held review, and forwards the same
+choice at apply; other part providers may ignore it. Plugin Host's full format and crash-recovery
+limits are in [Code plugins](code-plugins.md#signed-registry-installation).

@@ -1,0 +1,168 @@
+import { describe, expect, test } from 'bun:test';
+import type { RegistryPartReceipt } from '@ferretry/plugin-registry/contract';
+import { contentHash } from '../../daemon/lib/files.ts';
+import { registryRig, partOf, packageOf, provenance, target } from './registry-support.ts';
+import { files, sha256 } from './support.ts';
+
+describe('registry plugin provider', () => {
+  test('an exact retry adopts source left before a ledger crash without writing or erasing the folder on rollback', async () => {
+    const rig = registryRig();
+    await rig.install();
+    const orphan = rig.source.folders.get('standup');
+    const retry = await rig.provider.prepare({ part: partOf(), target, previous: undefined });
+    await retry.apply({ provenance, bindings: {}, governance: undefined });
+    expect(rig.source.folders.get('standup')).toBe(orphan);
+    await retry.rollback();
+    expect(rig.source.folders.get('standup')).toBe(orphan);
+    expect(rig.approvals.record).toEqual({});
+    await rig.host.stop();
+  });
+  test('installs only source, waits for normal approval, then updates while the approved version keeps running', async () => {
+    const rig = registryRig();
+    await rig.provider.check!(partOf());
+    const operation = await rig.provider.prepare({ part: partOf(), target, previous: undefined });
+    expect(operation.view).toMatchObject({
+      requiresPasskey: true,
+      trustedSourceOnly: true,
+      destination: 'plugins:standup',
+      fingerprint: 'absent',
+      placeholders: [],
+    });
+    expect(operation.view.review.some(entry => entry.text.includes('Waiting for approval'))).toBe(true);
+    const receipt = {
+      part: partOf(),
+      target,
+      state: await operation.apply({ provenance, bindings: {}, governance: undefined }),
+    };
+    expect(rig.approvals.record).toEqual({});
+    expect(rig.launcher.started).toHaveLength(0);
+    expect((await rig.host.view('standup')).state).toBe('pending-approval');
+    await rig.host.approve('standup', (await rig.host.view('standup')).pending!.hash);
+    expect(rig.launcher.started).toHaveLength(1);
+    const approved = rig.approvals.record.standup!.hash;
+    const updated = await rig.install('1.1.0', receipt);
+    expect(rig.approvals.record.standup!.hash).toBe(approved);
+    expect((await rig.host.view('standup')).pending?.version).toBe('1.1.0');
+    await rig.host.approve('standup', (await rig.host.view('standup')).pending!.hash);
+    expect(rig.launcher.started).toHaveLength(2);
+    const remove = await rig.provider.prepareRemove(updated);
+    await remove.apply();
+    expect(rig.source.folders.has('standup')).toBe(false);
+    expect(rig.approvals.record.standup).toBeUndefined();
+    expect(rig.launcher.started.at(-1)?.channel.sent.some(message => message.t === 'stop')).toBe(true);
+    await rig.host.stop();
+  });
+  test('never overwrites another folder, a different plugin id, a different target or a forged receipt', async () => {
+    const rig = registryRig();
+    await expect(rig.provider.check!({ ...partOf(), kind: 'tool' })).rejects.toThrow('not a code plugin');
+    await expect(
+      rig.provider.prepare({
+        part: partOf(),
+        target: { scope: 'runtime', runtime: 'r', profile: 'p' },
+        previous: undefined,
+      }),
+    ).rejects.toThrow('whole machine');
+    rig.source.folders.set('standup', files({ 'readme.txt': 'mine' }));
+    await expect(rig.provider.prepare({ part: partOf(), target, previous: undefined })).rejects.toThrow(
+      'another plugin',
+    );
+    rig.source.folders.clear();
+    const receipt = await rig.install();
+    await expect(
+      rig.provider.prepare({ part: partOf(packageOf('1.0.0', 'different')), target, previous: receipt }),
+    ).rejects.toThrow('does not own');
+    for (const bad of [
+      { ...receipt, state: { ...(receipt.state as object), owner: 'forged' } },
+      { ...receipt, target: { scope: 'runtime', runtime: 'r', profile: 'p' } },
+      { ...receipt, part: { ...receipt.part, kind: 'tool' } },
+    ]) {
+      await expect(rig.provider.prepareRemove(bad as RegistryPartReceipt)).rejects.toThrow();
+    }
+    await rig.host.stop();
+  });
+  test('holds the destination fingerprint, refuses local edits, and honors only the held replace-edits choice', async () => {
+    const rig = registryRig();
+    const receipt = await rig.install();
+    rig.edit('readme.txt', new TextEncoder().encode('my edit'));
+    await expect(rig.provider.prepare({ part: partOf(packageOf('1.1.0')), target, previous: receipt })).rejects.toThrow(
+      'Replace my edits',
+    );
+    await expect(rig.provider.prepareRemove(receipt)).rejects.toThrow('edited locally');
+    const replace = await rig.provider.prepare({
+      part: partOf(packageOf('1.1.0')),
+      target,
+      previous: receipt,
+      replaceEdited: true,
+    });
+    const old = await contentHash(rig.source.folders.get('standup')!, sha256);
+    await replace.apply({ provenance, bindings: {}, governance: undefined });
+    await replace.rollback();
+    expect(await contentHash(rig.source.folders.get('standup')!, sha256)).toBe(old);
+    await replace.rollback();
+    const stale = await rig.provider.prepare({
+      part: partOf(packageOf('1.2.0')),
+      target,
+      previous: receipt,
+      replaceEdited: true,
+    });
+    rig.edit('new.txt', new TextEncoder().encode('later edit'));
+    await expect(stale.apply({ provenance, bindings: {}, governance: undefined })).rejects.toThrow('changed');
+    await expect(stale.rollback()).rejects.toThrow('changes were kept');
+    await rig.host.stop();
+  });
+  test('rolls back partial writes and an unapproved first install without granting approval', async () => {
+    const rig = registryRig();
+    const op = await rig.provider.prepare({ part: partOf(), target, previous: undefined });
+    await op.rollback();
+    rig.failNext();
+    await expect(op.apply({ provenance, bindings: {}, governance: undefined })).rejects.toThrow('after swapping');
+    await op.rollback();
+    expect(rig.source.folders.size).toBe(0);
+    expect(rig.approvals.record).toEqual({});
+    const fresh = await rig.provider.prepare({ part: partOf(), target, previous: undefined });
+    await fresh.apply({ provenance, bindings: {}, governance: undefined });
+    await fresh.rollback();
+    expect(rig.source.folders.size).toBe(0);
+    await rig.host.stop();
+  });
+  test('refuses unsigned provenance even if a caller reaches apply directly', async () => {
+    const rig = registryRig();
+    const op = await rig.provider.prepare({ part: partOf(), target, previous: undefined });
+    await expect(
+      op.apply({ provenance: { ...provenance, source: 'public' } as never, bindings: {}, governance: undefined }),
+    ).rejects.toThrow('signed registry');
+    await op.rollback();
+    expect(rig.source.folders.size).toBe(0);
+  });
+  test('restores the approved source, both built halves, rejection history and running state after a failed uninstall', async () => {
+    const rig = registryRig();
+    const receipt = await rig.install();
+    await rig.host.approve('standup', (await rig.host.view('standup')).pending!.hash);
+    const record = structuredClone(rig.approvals.record.standup!);
+    await rig.approvals.reject('standup', 'f'.repeat(64));
+    const remove = await rig.provider.prepareRemove(receipt);
+    await remove.rollback();
+    await remove.apply();
+    await remove.rollback();
+    await remove.rollback();
+    expect(rig.approvals.record.standup).toEqual(record);
+    expect((await rig.approvals.rejected()).standup).toEqual(['f'.repeat(64)]);
+    expect(rig.source.folders.has('standup')).toBe(true);
+    expect((await rig.host.view('standup')).state).toBe('running');
+    const staleRemove = await rig.provider.prepareRemove(receipt);
+    rig.edit('later.txt', new Uint8Array([1]));
+    await expect(staleRemove.apply()).rejects.toThrow('changed before removal');
+    await rig.host.stop();
+  });
+  test('uses the live committed approval reader for the source mark, never a prepared install', async () => {
+    const rig = registryRig();
+    expect(await rig.installed('standup')).toBeUndefined();
+    rig.provider.approvedReader!(async () => [
+      { installId: `ins_${'A'.repeat(22)}`, part: partOf(), target, provenance },
+    ]);
+    expect((await rig.installed('standup'))?.part).toEqual(partOf());
+    expect(await rig.installed('other')).toBeUndefined();
+    rig.provider.approvedReader!(async () => []);
+    expect(await rig.installed('standup')).toBeUndefined();
+  });
+});

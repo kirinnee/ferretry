@@ -1,0 +1,153 @@
+import { z } from 'zod';
+import { canonicalJson } from '@ferretry/std';
+import type {
+  RegistryPart,
+  RegistryPartProvider,
+  RegistryPartReceipt,
+  RegistryApprovedPart,
+} from '@ferretry/plugin-registry/contract';
+import { PluginHostIdSchema, ClientHashSchema } from '../../../contract/index.ts';
+import { contentHash } from '../files.ts';
+import type { ApprovalRecord, ApprovedCopies } from '../ports.ts';
+import type { PluginHost } from '../service.ts';
+import { checkedPluginPackage, pluginPackageReview, refusePlugin, type PackageChecks } from './package.ts';
+import type { PluginInstallFolders } from './ports.ts';
+import { pluginRemoval } from './removal.ts';
+
+const Receipt = z.strictObject({ id: PluginHostIdSchema, hash: ClientHashSchema, owner: z.string().max(4096) });
+const ownerOf = (part: RegistryPart, target: RegistryPartReceipt['target']) => {
+  const encoded = canonicalJson({ id: part.id, kind: part.kind, target });
+  if (!encoded.ok) return refusePlugin('This plugin has no canonical owner.');
+  return encoded.text;
+};
+
+export interface PluginProviderDeps extends PackageChecks {
+  readonly folders: PluginInstallFolders;
+  readonly approvals: ApprovalRecord;
+  readonly copies: ApprovedCopies;
+  readonly host: Pick<PluginHost, 'remove' | 'boot' | 'scan'>;
+}
+
+/** Installs only editable source. A signature and a registry passkey never approve or execute the plugin. */
+export function pluginPartProvider(deps: PluginProviderDeps) {
+  let readApproved: () => Promise<readonly RegistryApprovedPart[]> = async () => [];
+  const checked = async (part: RegistryPart) => {
+    if (part.kind !== 'plugin') return refusePlugin('This registry part is not a code plugin.');
+    return await checkedPluginPackage(part.payload, deps);
+  };
+  const hashOf = async (files: Awaited<ReturnType<PluginInstallFolders['read']>>) =>
+    files === undefined ? undefined : await contentHash(files, deps.sha256);
+  const snapshot = async (id: string) => {
+    const read = await deps.folders.read(id);
+    return read === undefined ? undefined : new Map([...read].map(([path, bytes]) => [path, new Uint8Array(bytes)]));
+  };
+  const previousOf = (receipt: RegistryPartReceipt, id: string) => {
+    const record = Receipt.parse(receipt.state);
+    if (
+      receipt.part.kind !== 'plugin' ||
+      receipt.target.scope !== 'machine' ||
+      record.id !== id ||
+      record.owner !== ownerOf(receipt.part, receipt.target)
+    )
+      return refusePlugin('This registry receipt does not own this plugin folder.');
+    return record;
+  };
+  const provider: RegistryPartProvider = {
+    kind: 'plugin',
+    approvedReader(read) {
+      readApproved = read;
+    },
+    async check(part) {
+      await checked(part);
+    },
+    async prepare({ part, target, previous, replaceEdited }) {
+      if (target.scope !== 'machine') return refusePlugin('Code plugins install on the whole machine.');
+      const next = await checked(part);
+      const old = previous === undefined ? undefined : previousOf(previous, next.pkg.id);
+      if (previous !== undefined) {
+        const prior = await checked(previous.part);
+        if (prior.pkg.id !== next.pkg.id) return refusePlugin('A plugin update cannot change its id.');
+        if (prior.hash !== old?.hash) return refusePlugin('This plugin receipt no longer matches its source files.');
+      }
+      const before = await snapshot(next.pkg.id);
+      const beforeHash = await hashOf(before);
+      if (old === undefined && before !== undefined && beforeHash !== next.hash)
+        return refusePlugin(`${next.pkg.id}: this folder already belongs to another plugin. Nothing was written.`);
+      if (old !== undefined && beforeHash !== old.hash && beforeHash !== next.hash && replaceEdited !== true)
+        return refusePlugin(
+          `${next.pkg.id}: edited on this machine. Review again and choose Replace my edits to replace this folder.`,
+        );
+      let attempted = false;
+      return {
+        view: {
+          requiresPasskey: true,
+          trustedSourceOnly: true,
+          destination: `plugins:${next.pkg.id}`,
+          fingerprint: beforeHash ?? 'absent',
+          review: [
+            ...(await pluginPackageReview(next.pkg, next.files, deps.sha256)),
+            { label: 'Where it hooks in', text: next.manifest.hookPoints.join('\n') || 'none', document: false },
+            {
+              label: 'After installation',
+              text: 'Waiting for approval. Read this plugin in Settings › Plugins and approve it with your passkey before it can run.',
+              document: false,
+            },
+          ],
+          warnings: [
+            {
+              code: 'code-plugin',
+              text: 'This plugin is code that runs with this machine’s full rights, including access to your files and secret store. Installation does not approve it.',
+            },
+          ],
+          placeholders: [],
+        },
+        async apply({ provenance }) {
+          if (provenance.source !== 'registry')
+            return refusePlugin('Code plugins require a signed registry you trust.');
+          attempted = true;
+          // A crash can land the whole source folder before the ledger commits. An exact retry adopts it without
+          // overwriting any bytes; every extra, missing or edited file still follows the ordinary conflict rules.
+          if (beforeHash !== next.hash) await deps.folders.replace(next.pkg.id, beforeHash, next.files);
+          await deps.host.scan();
+          return Receipt.parse({ id: next.pkg.id, hash: next.hash, owner: ownerOf(part, target) });
+        },
+        async rollback() {
+          if (!attempted) return;
+          const now = await hashOf(await deps.folders.read(next.pkg.id));
+          if (now === next.hash && now !== beforeHash) {
+            if (before === undefined) await deps.host.remove(next.pkg.id);
+            else await deps.folders.replace(next.pkg.id, next.hash, before);
+          } else if (now !== beforeHash)
+            return refusePlugin(`${next.pkg.id}: changed again before rollback; your changes were kept.`);
+          await deps.host.scan();
+          attempted = false;
+        },
+      };
+    },
+    async prepareRemove(receipt) {
+      const pkg = await checked(receipt.part);
+      const record = previousOf(receipt, pkg.pkg.id);
+      if (record.hash !== pkg.hash) return refusePlugin('This plugin receipt no longer matches its source files.');
+      const before = await snapshot(record.id);
+      const beforeHash = await hashOf(before);
+      if (before !== undefined && (await hashOf(before)) !== record.hash)
+        return refusePlugin(`${record.id}: this plugin was edited locally; removal would erase your changes.`);
+      const removal = await pluginRemoval(record.id, before, deps);
+      return {
+        async apply() {
+          if ((await hashOf(await deps.folders.read(record.id))) !== beforeHash)
+            return refusePlugin(`${record.id}: the plugin changed before removal.`);
+          await removal.apply();
+        },
+        rollback: removal.rollback,
+      };
+    },
+  };
+  return {
+    provider,
+    installed: async (id: string) =>
+      (await readApproved()).find(
+        entry => entry.part.kind === 'plugin' && (entry.part.payload as { id?: unknown } | null)?.id === id,
+      ),
+  };
+}

@@ -21,9 +21,11 @@ export function takesLinks(name: RootName): boolean {
 
 /**
  * The roots an entry may be MOVED inside (`RootHandle.rename`): the same internal, writable, kernel-made roots a link
- * may be written into, and no other. Never an owner's root, never a read-only one.
+ * may be written into, plus plugin-sources. Although people edit plugins there, that root is kernel-made and
+ * exclusive to Plugin Host; it needs whole-folder staged replacements. This does not permit making links there.
+ * Never an owner's root, never a read-only one.
  */
-const RENAME_ROOTS: ReadonlySet<RootName> = new Set(['fleet', 'agent-homes']);
+const RENAME_ROOTS: ReadonlySet<RootName> = new Set(['fleet', 'agent-homes', 'plugin-sources']);
 
 /** Whether `rename` may move an entry inside this root. */
 export function takesRenames(name: RootName): boolean {

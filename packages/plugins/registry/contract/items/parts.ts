@@ -74,6 +74,8 @@ export interface RegistryPartProvider {
     readonly part: RegistryPart;
     readonly target: RegistryInstallTarget;
     readonly previous: RegistryPartReceipt | undefined;
+    /** The owner's held review chose to replace local edits. Tools and ACP may ignore this choice. */
+    readonly replaceEdited?: true;
   }): Promise<RegistryPreparedPart>;
   prepareRemove(receipt: RegistryPartReceipt): Promise<RegistryPreparedRemoval>;
 }
