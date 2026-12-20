@@ -32,6 +32,7 @@
  */
 import { z } from 'zod';
 import { canonicalJson } from '@ferretry/std';
+import { CatalogPackageSchema } from '../items/package.ts';
 import { isCanonicalAssetPath } from './foreign.ts';
 import { InstantSchema } from './foreign.ts';
 import { DaemonIdSchema } from './foreign.ts';
@@ -420,6 +421,8 @@ export const SharedCatalogItemSchema = z.discriminatedUnion('kind', [
   z.strictObject({ ...ItemHeadShape, kind: z.literal('skill'), skill: CatalogSkillSchema }),
   z.strictObject({ ...ItemHeadShape, kind: z.literal('mcp'), mcp: CatalogMcpSetupSchema }),
   z.strictObject({ ...ItemHeadShape, kind: z.literal('artifact'), artifact: CatalogArtifactSchema }),
+  z.strictObject({ ...ItemHeadShape, kind: z.literal('tool'), package: CatalogPackageSchema }),
+  z.strictObject({ ...ItemHeadShape, kind: z.literal('plugin'), package: CatalogPackageSchema }),
 ]);
 export type SharedCatalogItem = z.infer<typeof SharedCatalogItemSchema>;
 

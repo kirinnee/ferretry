@@ -2153,6 +2153,77 @@ describe('PairingService rows the cases above do not name', () => {
   });
 });
 
+describe('AuditedPairingService redeeming a host code', () => {
+  const HOST_ID = `fy_device_id_${'7'.padStart(22, 'h')}`;
+  const redeemHost = async () => {
+    const drafts: { event?: string }[] = [];
+    const alerted: PairingGrant[] = [];
+    const reported: string[] = [];
+    const service = new AuditedPairingService(
+      {
+        daemonId: DAEMON_ID,
+        daemonName: 'workstation',
+        reach: () => ({
+          advertisement: { kind: 'address', url: 'https://workstation.example.test', origin: 'operator' },
+        }),
+        carriers: { current: () => CARRIERS },
+        clock: new FakeClock(),
+        cryptography: new FakeCryptography(),
+        devices: new RecordingDevices(),
+        credentials: new PairingDeviceRegistry(DAEMON_ID),
+        hosts: {
+          enroll: async () => ({
+            ok: true,
+            host: { id: HOST_ID, name: 'build box', pairedAt: '2026-08-03T12:00:00.000Z' as never, local: false },
+          }),
+        },
+      },
+      {
+        log: async draft => void drafts.push(draft),
+        alert: {
+          newDevicePaired: async grant => {
+            alerted.push(grant);
+            if (reported.length === 0 && grant.deviceName === 'broken') throw new Error('the push service is down');
+          },
+        },
+        failures: sentence => reported.push(sentence),
+      },
+    );
+    return { service, drafts, alerted, reported };
+  };
+
+  it('should alert the other devices that a host was paired, and write no row of its own (Gate wrote host.paired)', async () => {
+    // Arrange
+    const { service, drafts, alerted } = await redeemHost();
+    service.mint('host');
+
+    // Act
+    const redemption = await redeemRelayed(service, { code: CODE, deviceName: 'build box' });
+    await Bun.sleep(0);
+
+    // Assert
+    should(redemption.kind).equal('paired');
+    should(drafts).deepEqual([]);
+    should(alerted.map(grant => [grant.kind, grant.deviceId, grant.deviceName, grant.carrier])).deepEqual([
+      ['host', HOST_ID, 'build box', 'relay'],
+    ]);
+  });
+
+  it('should report a host alert that cannot be sent as a host, and still pair', async () => {
+    // Arrange
+    const { service, reported } = await redeemHost();
+    service.mint('host');
+
+    // Act
+    const redemption = await redeemRelayed(service, { code: CODE, deviceName: 'broken' });
+    await Bun.sleep(0);
+
+    // Assert
+    should(redemption.kind).equal('paired');
+    should(reported).eql(['the other devices could not be told that a host was paired: the push service is down']);
+  });
+});
+
 describe('a machine the owner renames while the daemon runs', () => {
   it('is called its new name by the next mint, with no restart', () => {
     // Arrange — the runtime hands the name as a getter over the kernel's identity, which follows `config/host.yaml`.
@@ -2225,6 +2296,23 @@ describe('PushNewDeviceAlert (every other enrolled browser hears of a new device
     should(String(relayed?.body)).containEql('with workstation over the relay at 2026-08-03T12:00:00.000Z');
     should(String(local?.body)).containEql('with workstation on the local network at');
     should(relayed?.eventKey).equal(`device-paired:${FIRST_DEVICE_ID}`);
+  });
+
+  it('words a HOST alert as a host, and says where to revoke it', async () => {
+    // Arrange
+    const sent: Array<Record<string, unknown>> = [];
+    const alert = alertWith(['push-a'], async dispatch => {
+      sent.push(dispatch.payload as Record<string, unknown>);
+    });
+
+    // Act
+    await alert.newDevicePaired({ ...grant('relay'), kind: 'host', deviceName: 'build box' });
+
+    // Assert
+    should(sent[0]).containEql({ kind: 'device-paired', title: 'A new host was linked' });
+    should(String(sent[0]?.body)).containEql('A host calling itself “build box”');
+    should(String(sent[0]?.body)).containEql('revoke it in Settings › Linked hosts');
+    should(String(sent[0]?.body)).not.containEql('remove it in Settings.');
   });
 
   it('sends nothing when no browser is enrolled, and says nothing about it', async () => {
@@ -2487,8 +2575,47 @@ describe('PairingService redeeming a host code', () => {
     should(asked).deepEqual([{ name: 'build box', key: DEVICE_KEY }]);
     should(devices.records).deepEqual([]);
     should(await service.devices()).deepEqual([]);
-    should(granted).deepEqual([]);
+    should(actual.kind === 'paired' && actual.host).equal(true);
+    should(granted).deepEqual([
+      {
+        deviceId: `fy_device_id_${'7'.padStart(22, 'h')}`,
+        deviceName: 'build box',
+        carrier: 'direct',
+        createdAt: granted.length === 1 ? (granted[0] as PairingGrant).createdAt : '',
+        kind: 'host',
+      },
+    ]);
     should(service.status(PAIRING_ID)?.status).equal('redeemed');
+  });
+
+  it('should refuse a host name Gate would refuse BEFORE the code is spent, so a corrected name still pairs', async () => {
+    // Arrange: 65 characters is a valid pairing name and one too many for a host name
+    const { hosts, asked } = enrolling(HOST);
+    const { service, devices } = fixture({ hosts });
+    service.mint('host');
+
+    // Act
+    const tooLong = await redeemDirect(service, { code: CODE, deviceName: 'h'.repeat(65) }, 'peer');
+    const corrected = await redeemDirect(service, { code: CODE, deviceName: 'h'.repeat(64) }, 'peer');
+
+    // Assert
+    should(tooLong.kind).equal('refused');
+    should(corrected.kind).equal('paired');
+    should(asked).deepEqual([{ name: 'h'.repeat(64), key: DEVICE_KEY }]);
+    should(devices.records).deepEqual([]);
+  });
+
+  it('should still take a 65 to 100 character name for a DEVICE code', async () => {
+    // Arrange
+    const { service } = fixture({ hosts: enrolling(HOST).hosts });
+    service.mint();
+
+    // Act
+    const actual = await redeemDirect(service, { code: CODE, deviceName: 'p'.repeat(100) }, 'peer');
+
+    // Assert
+    should(actual.kind).equal('paired');
+    should(actual.kind === 'paired' && actual.host).equal(undefined);
   });
 
   it('should answer a host mint with no form, whatever the mint was handed: a host is not a device', () => {
@@ -2519,7 +2646,7 @@ describe('PairingService redeeming a host code', () => {
     should(devices.records[0]?.platform).equal('worker');
   });
 
-  it('should tell the observer about a device grant with its kind, and about a host grant not at all', async () => {
+  it('should tell the observer about a device grant with its kind, and about a host grant as a host', async () => {
     // Arrange
     const granted: { kind?: string }[] = [];
     const { hosts } = enrolling(HOST);
@@ -2532,7 +2659,7 @@ describe('PairingService redeeming a host code', () => {
     await redeemDirect(service, { code: SECOND_CODE, deviceName: 'phone' }, 'peer-two');
 
     // Assert
-    should(granted.map(grant => grant.kind)).deepEqual(['device']);
+    should(granted.map(grant => grant.kind)).deepEqual(['host', 'device']);
   });
 
   it.each([
