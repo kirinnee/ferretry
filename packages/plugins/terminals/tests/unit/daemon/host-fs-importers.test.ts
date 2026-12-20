@@ -34,6 +34,10 @@ describe('the Terminals host-fs seam', () => {
         'daemon/adapters/cgroups/host-facts.ts',
         'daemon/adapters/cgroups/proc-placements.ts',
         'daemon/adapters/cgroups/service-weights.ts',
+        // Reads only a held child's own pid, start and exit numbers, and stats its output and pipe, in its private folder.
+        'daemon/adapters/held-pipes/files.ts',
+        // Reads only `/proc/<pid>/stat` of a held child, to tell an ended process from a running one.
+        'daemon/adapters/held-pipes/process-proof.ts',
         'daemon/adapters/jobs/executable-identity.ts',
         'daemon/adapters/jobs/harness-ancestry.ts',
         'daemon/adapters/jobs/job-files.ts',
