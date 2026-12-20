@@ -8,6 +8,7 @@ import {
   type SendState,
   type StoredAttempt,
   lastAttempt,
+  attemptText,
   moveAttempt,
   newEntry,
   nextChannel,
@@ -101,6 +102,8 @@ export interface AttemptLedgerDeps {
   readonly gate?: { open(): boolean };
   /** Ownership/order is checked in this ledger's own lane, immediately before the durable handed move. */
   readonly beforeHand?: (sendId: string) => Promise<boolean>;
+  /** A native attempt keeps the full prose; only a prepared typed attempt reserves its real pointer. */
+  readonly prepareTyped?: (entry: SendEntry) => Promise<{ readonly text: string; readonly matchWords: string }>;
   /** Absent only for callers without process fencing. An unreadable current process leaves the send prepared. */
   readonly processIdentity?: () => Promise<string | undefined>;
   /** Positive own-words idle looks, before the new hand; a failed or busy look never withholds that hand. */
@@ -408,13 +411,26 @@ export class AttemptLedger {
   private async hand(entry: SendEntry): Promise<SendEntry> {
     if (this.deps.gate?.open() === false) return entry;
     if ((await this.deps.beforeHand?.(entry.sendId)) === false) return entry;
+    const prepared = lastAttempt(entry);
+    if (prepared?.channel === 'typed' && prepared.typedText === undefined && this.deps.prepareTyped !== undefined) {
+      const payload = await this.deps.prepareTyped(entry);
+      entry = {
+        ...entry,
+        words: payload.matchWords,
+        attempts: entry.attempts.map(attempt =>
+          attempt === prepared ? { ...attempt, typedText: payload.text, typedWords: payload.matchWords } : attempt,
+        ),
+      };
+      await this.deps.store.put(entry);
+      this.dirty = true;
+    }
     const processIdentity = await this.deps.processIdentity?.();
     if (this.deps.processIdentity !== undefined && processIdentity === undefined) return entry;
     const n = (lastAttempt(entry) as StoredAttempt).n;
     // `handed` is on disk too, so a restart that finds it knows bytes MAY have left, and looks (S-6).
     const order = ++this.sequence;
     const processId = this.deps.process?.id ?? 'unscoped';
-    const words = entry.words ?? wordKey(entry.text ?? '');
+    const words = lastAttempt(entry)?.typedWords ?? entry.words ?? wordKey(entry.text ?? '');
     const pending = await this.deps.store.pending();
     if (processIdentity !== undefined && this.deps.idleBeforeHand !== undefined) {
       const older = pending.filter(item => {
@@ -470,7 +486,7 @@ export class AttemptLedger {
       await this.deps.port.deliver({
         sendId: entry.sendId,
         attempt: lastAttempt(handed) as StoredAttempt,
-        text: entry.text ?? '',
+        text: attemptText(entry),
       });
     } catch {
       await this.unknown(await this.move(handed, n, 'unknown'));

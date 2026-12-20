@@ -3,12 +3,16 @@ import type { TailDeliveryRequest } from '@ferretry/core-ferrets/contract';
 import type { Instant } from '@ferretry/std';
 import { AttemptsFile, type AttemptLine } from '../../contract/attempts.state.ts';
 import type { AttemptStore, BufferedProof, WordBarrier } from '../lib/attempts/ledger.ts';
-import { type SendEntry, isFinished } from '../lib/attempts/rules.ts';
+import { type SendEntry, isFinished, attemptText } from '../lib/attempts/rules.ts';
 
 /** What the store needs of the kernel's state: one JSONL file, appended to, read in pieces and replaced whole. */
 export type AttemptState = Pick<StatePort, 'append' | 'lines' | 'write'>;
 
 export interface AttemptStoreOptions {
+  /** The live coordinator clears this debt only after the public ledger and effects have committed. */
+  readonly trackProjection?: boolean;
+  /** Wake-up only; the durable debt, rather than this callback, owns the work. */
+  readonly changed?: () => void;
   /** How many finished sends the file keeps when it is rewritten; the newest win. Unfinished sends are always kept. */
   readonly keepFinished?: number;
   /** How many lines past one per send the file may hold before it is rewritten. */
@@ -49,6 +53,7 @@ export class AttemptStateStore implements AttemptStore {
     private proofGapUntil: Instant | null,
     private proofs: readonly BufferedProof[],
     private readonly consumedRecords: Set<string>,
+    private readonly projection: Pick<AttemptStoreOptions, 'trackProjection' | 'changed'>,
   ) {}
 
   static async open(
@@ -100,6 +105,7 @@ export class AttemptStateStore implements AttemptStore {
       proofGapUntil,
       [...proofs.values()],
       consumedRecords,
+      options,
     );
     await store.serial(() => store.compact());
     return store;
@@ -109,11 +115,25 @@ export class AttemptStateStore implements AttemptStore {
     return this.serial(() => this.save(this.withExecution(entry)));
   }
 
+  pendingProjections(): Promise<readonly SendEntry[]> {
+    return Promise.resolve([...this.entries.values()].filter(entry => entry.projectionPending === true));
+  }
+
+  /** A later proof or fate cannot be acknowledged by a worker holding an earlier snapshot. */
+  acknowledgeProjection(expected: SendEntry): Promise<boolean> {
+    return this.serial(async () => {
+      if (this.entries.get(expected.sendId) !== expected || expected.projectionPending !== true) return false;
+      const { projectionPending: _pending, ...applied } = expected;
+      await this.save(applied);
+      return true;
+    });
+  }
+
   private executable(request: TailDeliveryRequest): SendEntry | undefined {
     const entry = this.entries.get(request.sendId);
     const attempt = entry?.attempts.at(-1);
     return entry !== undefined &&
-      entry.text === request.text &&
+      attemptText(entry) === request.text &&
       attempt?.n === request.n &&
       attempt.channel === request.channel &&
       attempt.phase === 'handed' &&
@@ -144,6 +164,7 @@ export class AttemptStateStore implements AttemptStore {
     const current = this.entries.get(entry.sendId);
     return {
       ...entry,
+      ...(this.projection.trackProjection === true && isFinished(entry) ? { projectionPending: true as const } : {}),
       attempts: entry.attempts.map(attempt => {
         const execution = current?.attempts.find(
           item => item.n === attempt.n && item.channel === attempt.channel,
@@ -160,6 +181,15 @@ export class AttemptStateStore implements AttemptStore {
     rememberEntry(this.consumedRecords, entry);
     this.lines += 1;
     await this.compact();
+    if (entry.projectionPending === true) this.changed();
+  }
+
+  private changed(): void {
+    try {
+      this.projection.changed?.();
+    } catch {
+      /* The committed debt survives a missed wake-up. */
+    }
   }
 
   get(sendId: string): Promise<SendEntry | undefined> {
@@ -228,6 +258,7 @@ export class AttemptStateStore implements AttemptStore {
       if (proofGapUntil !== undefined) this.proofGapUntil = proofGapUntil;
       this.lines += 1;
       await this.compact();
+      if (entries.some(entry => entry.projectionPending === true)) this.changed();
     });
   }
 
@@ -240,7 +271,9 @@ export class AttemptStateStore implements AttemptStore {
   /** Replaces the file with the live sends once it has grown far past them, dropping the oldest finished ones. */
   private async compact(): Promise<void> {
     if (this.lines <= this.entries.size + this.slackLines) return;
-    const finished = [...this.entries.values()].filter(entry => isFinished(entry) && entry.words === undefined);
+    const finished = [...this.entries.values()].filter(
+      entry => isFinished(entry) && entry.words === undefined && entry.projectionPending !== true,
+    );
     const drop = finished.slice(0, Math.max(0, finished.length - this.keepFinished));
     const kept = [...this.entries.values()].filter(entry => !drop.includes(entry));
     // A JSONL file is replaced with an ARRAY of its lines (the port's own rule), whatever one line's shape is.
