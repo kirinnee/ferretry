@@ -122,3 +122,71 @@ describe('the reply Claude Code is painting', () => {
     expect(of('  Reading the logs showed the cause.')).toBe('Words first.\n\nReading the logs showed the cause.');
   });
 });
+
+/** Claude Code 2.1.353 (110 columns) painting tool calls whose display name has a space (`Web Search(`): see `docs/reply-streaming.md`. */
+describe('a tool heading is never the reply, whatever its display name', () => {
+  const rule = '─'.repeat(40);
+  const composer = `${rule}\n❯ \n${rule}`;
+  const of = (...block: string[]) => parseClaudeReply(`❯ go\n\n${block.join('\n')}\n\n${composer}`, COLUMNS);
+
+  it('the two owner lines (a Web Search heading cut before its closing parenthesis) are not a draft', () => {
+    expect(
+      of('● Web Search("used EPYC 9554 OR 9534 OR 9654 price 2026 eBay Genoa 64 core motherboard DDR5 RDIMM cost home'),
+    ).toBeUndefined();
+    expect(of('● Web Search("Claude Opus 5.5 vs Sonnet 5.5 vs Haiku 5.5 output speed tokens p')).toBeUndefined();
+  });
+
+  it('reads the real captures of a Web Search call as no draft, wrapped, group running or collapsed', () => {
+    expect(parseClaudeReply(pane('web-search-wrapped'), COLUMNS)).toBeUndefined();
+    expect(parseClaudeReply(pane('web-search-wrapped-marker-off'), COLUMNS)).toBeUndefined();
+    expect(parseClaudeReply(pane('web-search-four-running'), COLUMNS)).toBeUndefined();
+    expect(parseClaudeReply(pane('web-search-after-words'), COLUMNS)).toBeUndefined();
+    expect(parseClaudeReply(pane('tools-mixed-running'), COLUMNS)).toBeUndefined();
+    expect(parseClaudeReply(pane('tools-mixed-group-done'), COLUMNS)).toBeUndefined();
+  });
+
+  it('keeps only the words above a heading whose marker is blinked off (it then reads as a row of the words block)', () => {
+    expect(parseClaudeReply(pane('web-search-after-words-marker-off'), COLUMNS)).toBe(
+      "I'll search the web for current used EPYC pricing and then compare it with the Opus, Sonnet and Haiku speeds.",
+    );
+  });
+
+  it('skips every heading form: spaced names, other tools, MCP, wrapped, closed, cut, and a collapsed group row', () => {
+    const forms = [
+      ['  Web Search("abc")'],
+      ['  Web Search("abc', '              def")'],
+      ['  Web Fetch(https://example.com/a)'],
+      [
+        '  Fetch(http://10.255.255.1/some/very/long/path/that/goes/on/and/on/for/a/while/to/force/the/row/to/wrap/aroun',
+        '       d/the/edge)',
+      ],
+      ['  Read Notebook(a.ipynb)'],
+      ['  Agent(Explore the repo)'],
+      ['  Update(src/a.ts)'],
+      ['  Search(pattern: "x", path: "y")'],
+      ['  my server - do the thing (MCP)(query: a long', '       query that wraps)'],
+      ['  Searching for 2 patterns, reading 1 file, running 1 shell command · 2s…'],
+      ['  Searched for 2 patterns, read 1 file, ran 1 shell command · 3 failed'],
+      ['  Searched for 2 patterns, read 3 files'],
+    ];
+    for (const form of forms) {
+      expect(of('● Words first.', '', ...form)).toBe('Words first.');
+      expect(of('● Words first.', ...form)).toBe('Words first.');
+      expect(of(`● ${form.join('\n').trimStart()}`)).toBeUndefined();
+    }
+  });
+
+  it('keeps real prose that only contains parentheses as words', () => {
+    expect(of('● See (1) below.')).toBe('See (1) below.');
+    expect(of('● Words first.', '', '  See (1) below for the details.', '  Note (a) and (b) both hold.')).toBe(
+      'Words first.\n\nSee (1) below for the details.\nNote (a) and (b) both hold.',
+    );
+    expect(of('● The Web Search tool (the one with the query) found nothing.')).toBe(
+      'The Web Search tool (the one with the query) found nothing.',
+    );
+    expect(of('● Read the docs (see below) for more.')).toBe('Read the docs (see below) for more.');
+    expect(of('● Searched for the answer in the docs and found it.')).toBe(
+      'Searched for the answer in the docs and found it.',
+    );
+  });
+});
