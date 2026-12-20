@@ -8,6 +8,8 @@
  *     prefix is dropped, said once);
  *   - a name that clashes with the host's own methods or an earlier service's leaves THAT service out entirely;
  *   - a service that throws while it is built, started or stopped never stops the tails, and no tail failure stops a service;
+ *   - a host that runs LINKED, on a machine of its own, runs no service at all: a service starts things for the daemon (the MCP
+ *     wrappers are processes), and that machine's owner allowed folders for ferrets and nothing else;
  *   - a service whose stop does not settle in {@link TAIL_SERVICE_STOP_MS} is left behind, said once: it never holds up the tails' flush.
  */
 import type { TailImplementation } from '@ferretry/kernel/contract';
@@ -54,7 +56,7 @@ export function mergeTailServices(deps: ServicesDeps): Services {
   };
 
   for (const half of deps.halves) {
-    if (half.service === undefined) continue;
+    if (half.service === undefined || deps.context.linked === true) continue;
     const { plugin } = half;
     const prefix = `${plugin}.`;
     const context: TailServiceContext = {

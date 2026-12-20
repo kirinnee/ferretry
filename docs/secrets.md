@@ -2079,7 +2079,7 @@ nothing to a caller; it is narrow in these ways at once:
 What this does NOT protect against: a process of the same user on this machine that can read the Tail host's or the wrapper's memory
 (`/proc/<pid>/mem`, a debugger) holds the token while it lives, as it could hold the daemon's; a core dump of the daemon, the host or the
 wrapper (the operating system writes it, not Ferretry) can hold it too. "Never in a crash report" is said only of the reports Ferretry
-writes itself. A host on another machine is refused today; the owner's yes to send a token there is a later change, not built. Tests:
+writes itself. A host on another machine is refused today, and runs no wrapper at all (a linked host builds no plugin service); the owner's yes to send a token there is a later change, not built. Tests:
 `packages/plugins/mcp/tests/unit/tail-wrapper-host.test.ts`, `packages/plugins/mcp/tests/unit/tail-link-wrapper.test.ts` and
 `packages/plugins/mcp/tests/integration/tail-wrapper-child.test.ts`.
 

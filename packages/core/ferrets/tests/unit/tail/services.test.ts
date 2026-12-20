@@ -23,7 +23,7 @@ const half = (plugin: string, build: (context: TailServiceContext) => TailServic
   service: build,
 });
 
-function setup(halves: readonly TailImplementation[], taken: string[] = []) {
+function setup(halves: readonly TailImplementation[], taken: string[] = [], linked?: true) {
   const said: string[] = [];
   const announced: { topic: string; body: BusPayload }[] = [];
   const clock = fixedClock();
@@ -32,6 +32,7 @@ function setup(halves: readonly TailImplementation[], taken: string[] = []) {
     say: line => said.push(line),
     identity: {} as ProcessIdentity,
     environment: {},
+    ...(linked === undefined ? {} : { linked }),
     host: (async () => ({ ok: true, value: null })) as never,
     announce: (topic, body) => announced.push({ topic, body }),
   };
@@ -39,6 +40,25 @@ function setup(halves: readonly TailImplementation[], taken: string[] = []) {
 }
 
 describe('the services other plugins run in the Tail host', () => {
+  test('a host linked from another machine runs none: nothing is built, started or answered there', async () => {
+    const log: string[] = [];
+    const { services } = setup(
+      [
+        half('mcp', () => {
+          log.push('built');
+          return service('mcp', log);
+        }),
+      ],
+      [],
+      true,
+    );
+    services.start();
+    await services.stop();
+    expect(log).toEqual([]);
+    expect(services.methods).toEqual({});
+    expect(services.handlers).toEqual({});
+  });
+
   test('a service whose stop never settles is left behind after a bound, said once, and never holds the others up', async () => {
     const log: string[] = [];
     const { services, said, clock } = setup([

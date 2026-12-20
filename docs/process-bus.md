@@ -406,6 +406,8 @@ A host that ran `fyd tails link <code> --url <daemon address> --fingerprint <dae
   link would hold each host's requests apart only by a name rewrite. It is for the day something must share ONE bus across links.
 - **What a linked host may ask: `tails.link`, and no more.** The welcome says `hostMethods: ['redaction.mask']` and every grant empty. The engine answers
   every other host method `not-granted` (its handler never runs) and any other name `unknown-method`.
+- **What a linked host runs for the daemon: tails, and the ferrets its owner allowed.** No plugin service is built there (the MCP wrappers are processes the
+  daemon starts, and that machine's owner allowed folders for ferrets and nothing else): `mcp.*` is an `unknown-method` on it.
 - **Who it is.** Gate's verdict names the principal `{ kind: 'host', hostId }` from the host KEY. The kernel refuses a verdict that names anything else, a
   hello of another kind or owner, and a build that is not this daemon's (`host-build-mismatch`: "update that machine").
 - **A peer per host, one for the daemon's life.** Each linked host is registered in the hosted registry as `tails@<hostId>`, under the owner of the local
