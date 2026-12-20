@@ -31,6 +31,8 @@ type ObjectStatus =
 /** One object as a screen reads it. A new object is made on every change, so `===` says whether it moved. */
 export interface ObjectView {
   readonly id: string;
+  /** A wipe starts another generation, including for a copy held by a stopped store. */
+  readonly generation: number;
   readonly status: ObjectStatus;
   readonly value: JsonValue | undefined;
   readonly version: SyncVersion | undefined;
@@ -74,8 +76,9 @@ interface Entry {
   usedAt: number;
 }
 
-const blank = (id: string): ObjectView => ({
+const blank = (id: string, generation: number): ObjectView => ({
   id,
+  generation,
   status: 'loading',
   value: undefined,
   version: undefined,
@@ -130,13 +133,18 @@ export class SyncStore {
       onDown: () => this.#down(),
       probe: () => this.#resubscribe(),
     });
+    this.#watchWipes();
+  }
+
+  #watchWipes(): void {
+    this.#cancelWiped ??= this.deps.wiped?.(() => this.#purge());
   }
 
   /** Read what the device already holds, then dial. The cached copies are on screen before the daemon says a word. */
   async start(): Promise<void> {
     if (this.#started) return;
     this.#started = true;
-    this.#cancelWiped = this.deps.wiped?.(() => this.#purge());
+    this.#watchWipes();
     const lifecycle = ++this.#lifecycle;
     const generation = this.#generation;
     await new Promise<void>(resolve => {
@@ -158,8 +166,10 @@ export class SyncStore {
     });
     if (!this.#started || lifecycle !== this.#lifecycle) return;
     this.#cancelLoad = undefined;
-    this.#connection = 'connecting';
-    this.#keeper.start();
+    if (this.#keeper.state === 'stopped') {
+      this.#connection = 'connecting';
+      this.#keeper.start();
+    }
   }
 
   #hydrate(held: readonly HeldObject[]): void {
@@ -175,7 +185,7 @@ export class SyncStore {
         asked: entry?.asked,
         usedAt: row.usedAt,
         view: {
-          ...blank(row.id),
+          ...blank(row.id, this.#generation),
           status: 'stale',
           value: row.value,
           version: row.version,
@@ -197,22 +207,23 @@ export class SyncStore {
     this.#lifecycle += 1;
     this.#cancelLoad?.();
     this.#cancelLoad = undefined;
-    this.#cancelWiped?.();
-    this.#cancelWiped = undefined;
     this.#keeper.stop();
-    this.#connection = 'offline';
+    this.#down();
     await this.flush();
     this.#changed();
   }
 
   /** Forget this machine (an unpair): the copies, here and in the cache. */
   async forget(): Promise<void> {
+    this.#purge(false);
     await this.stop();
     this.#entries.clear();
     this.#dirty.clear();
     this.#dropped.clear();
     this.echo.clear();
-    await this.deps.cache.wipe(this.deps.daemonId).catch(() => undefined);
+    await this.#wiping;
+    this.#cancelWiped?.();
+    this.#cancelWiped = undefined;
     this.#changed();
   }
 
@@ -221,7 +232,7 @@ export class SyncStore {
    * nothing unwritten is written, a write in flight is followed by a wipe of the cache, and every followed object is asked
    * for again as new, so the daemon says what is true under its present standing.
    */
-  #purge(): void {
+  #purge(restart = true): void {
     this.#generation += 1;
     this.#cancelFlush?.();
     this.#cancelFlush = undefined;
@@ -230,24 +241,29 @@ export class SyncStore {
     for (const [id, entry] of [...this.#entries]) {
       if (entry.followers === 0) this.#entries.delete(id);
       else {
-        entry.view = blank(id);
+        entry.view = blank(id, this.#generation);
         entry.asked = undefined;
       }
     }
     this.echo.clear();
-    const writing = this.#job ?? Promise.resolve();
-    this.#wiping = writing.then(() => this.deps.cache.wipe(this.deps.daemonId)).catch(() => undefined);
-    this.#resubscribe();
+    this.#wiping = Promise.all([this.#job, this.#wiping])
+      .then(() => this.deps.cache.wipe(this.deps.daemonId))
+      .catch(() => undefined);
+    // A frame has no generation on the wire. A fresh socket makes every callback of the old one obsolete.
+    this.#keeper.stop();
+    this.#connection = this.#started && restart ? 'connecting' : 'offline';
+    if (this.#started && restart) this.#keeper.start();
     this.#changed();
   }
 
   /** Follow an object until the returned release is called. The first follower subscribes; the last unsubscribes. */
   follow(id: string): () => void {
+    this.#watchWipes();
     let entry = this.#entries.get(id);
     if (entry === undefined) {
       if (this.#followed() >= MAX_FOLLOWED)
         throw new RangeError(`a device follows at most ${MAX_FOLLOWED} objects at once`);
-      entry = { followers: 0, view: blank(id), asked: undefined, usedAt: this.deps.now() };
+      entry = { followers: 0, view: blank(id, this.#generation), asked: undefined, usedAt: this.deps.now() };
       this.#entries.set(id, entry);
     } else if (entry.followers === 0 && this.#followed() >= MAX_FOLLOWED) {
       throw new RangeError(`a device follows at most ${MAX_FOLLOWED} objects at once`);
@@ -304,9 +320,12 @@ export class SyncStore {
   }
 
   async #writes(): Promise<void> {
+    const generation = this.#generation;
+    const wiping = this.#wiping;
     try {
+      await wiping;
       while (this.#dirty.size > 0 || this.#dropped.size > 0) {
-        const generation = this.#generation;
+        if (generation !== this.#generation) return;
         const rows = [...this.#dirty.values()];
         const drop = [...this.#dropped];
         const keep = new Set(this.#wanted().map(entry => entry.view.id));
@@ -318,10 +337,11 @@ export class SyncStore {
           // A cache that will not write is a cache: memory is the truth.
         }
         // A purge during the write has already cleared what was waiting; the loop ends with nothing left.
-        if (generation !== this.#generation) continue;
+        if (generation !== this.#generation) return;
       }
     } finally {
       this.#job = undefined;
+      if (this.#dirty.size > 0 || this.#dropped.size > 0) this.#scheduleFlush();
     }
   }
 

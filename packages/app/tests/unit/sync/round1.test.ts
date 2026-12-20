@@ -133,6 +133,7 @@ test('a: the store forgets its values and echo bodies the moment the held store 
   expect(JSON.stringify(store.get('a:1'))).not.toContain('secret-value');
   expect(store.get('a:1')).toMatchObject({ status: 'loading', value: undefined, version: undefined });
   expect(JSON.stringify(store.echo.entries())).not.toContain('secret-body');
+  transport.last.open();
   expect(sent(transport.last).at(-1)).toEqual({ t: 'sync-subscribe', objects: [{ id: 'a:1', from: 'none' }] });
 });
 
