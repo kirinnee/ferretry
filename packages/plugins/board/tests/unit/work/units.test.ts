@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { type CardStage, factsOf } from '../../../contract/index.ts';
+import { type CardPhase, type CardStage, factsOf } from '../../../contract/index.ts';
 import { claimsClash } from '../../../daemon/lib/board/clash-queue.ts';
 import { deriveUnits, UNIT_READ_STAGES, type UnitTask, unitTasksOf } from '../../../daemon/lib/work/units.ts';
 import { boardTask, MACHINE, PROJECT } from '../../support/board.ts';
@@ -217,7 +217,7 @@ describe('unitTasksOf: the stored tasks as the rule reads them', () => {
   });
 
   it('reads a stalled task at the stage it resumes to: a stalled spec is still an unshaped spec', () => {
-    const stalled = (id: string, resumeTo?: CardStage) =>
+    const stalled = (id: string, resumeTo?: CardPhase) =>
       workTask({ stage: 'stalled', ...(resumeTo === undefined ? {} : { resumeTo }) }, { id, files: ['a'] });
     const tasks = [
       workTask({ stage: 'work' }, { id: 'F1', files: ['a'] }),

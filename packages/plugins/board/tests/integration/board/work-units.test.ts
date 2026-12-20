@@ -5,7 +5,7 @@
  */
 import { afterEach, describe, it } from 'bun:test';
 import should from 'should';
-import { type CardStage, type Task, type TaskId, type WorkBlock } from '../../../contract/index.ts';
+import { type CardPhase, type CardStage, type Task, type TaskId, type WorkBlock } from '../../../contract/index.ts';
 import { WorkUnitsRead } from '../../../daemon/lib/work/units-read.ts';
 import { OTHER_PROJECT, PROJECT } from '../../support/board.ts';
 import { type BoardDbRig, boardDbRig } from '../../support/board-db-rig.ts';
@@ -69,7 +69,7 @@ describe('the work units read on board.sqlite', () => {
   });
 
   it('judges a stalled task by the stage it resumes to: a stalled spec stays out, as does an old row with no resume stage', async () => {
-    const stalled = (id: string, resumeTo?: CardStage) =>
+    const stalled = (id: string, resumeTo?: CardPhase) =>
       task(id, 'stalled', { files: ['a.ts'] }, resumeTo === undefined ? {} : { resumeTo });
     should(
       await shape([
