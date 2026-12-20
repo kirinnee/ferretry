@@ -137,6 +137,8 @@ export const SendLineFateSchema = z.enum([
  */
 export const SendLineSchema = z.strictObject({
   owner: z.enum(['mailbox', 'tail']).optional(),
+  retryOf: z.string().min(1).optional(),
+  evidenceAliases: z.array(z.string().min(1)).readonly().optional(),
   sendId: z.string().min(1),
   acceptedAt: InstantSchema,
   acceptedTurn: NonNegativeInteger,

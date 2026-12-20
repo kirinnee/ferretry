@@ -41,3 +41,17 @@ test('an absent owner remains Mailbox, and neither an absent nor explicit Mailbo
     expect((await w.ledger.settle(ferret, 'invented-send', { fate: 'queued' }))?.owner).toBe(owner);
   }
 });
+
+test('evidence names only grow under stale writes; a repeated alias-only settlement appends nothing', async () => {
+  const w = world();
+  await w.ledger.accept(ferret, { ...record('tail'), evidenceAliases: ['old-name'] });
+  await w.ledger.settle(ferret, 'invented-send', { evidenceAliases: ['new-name', 'old-name'] });
+  const before = (await w.state.version(SENDS_STATE, ferret))?.size;
+  expect(before).toBeGreaterThan(0);
+  await w.ledger.settle(ferret, 'invented-send', { evidenceAliases: ['old-name'] });
+  expect((await w.state.version(SENDS_STATE, ferret))?.size).toBe(before);
+  await w.ledger.settle(ferret, 'invented-send', { evidenceAliases: undefined, fate: 'unaccounted' });
+  expect((await w.ledger.list(ferret))[0]?.evidenceAliases).toEqual(['old-name', 'new-name']);
+  const reopened = new StateSendLedger(w.state, fixedClock());
+  expect((await reopened.list(ferret))[0]?.evidenceAliases).toEqual(['old-name', 'new-name']);
+});

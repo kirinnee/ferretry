@@ -26,6 +26,7 @@ import {
   type SendTracking,
   TERMINAL_SEND_STATUSES,
 } from '../../../contract/index.ts';
+import { evidenceClaims, gateProofs, type PermittedEvidence, type SendProofGate } from '../attempts/proof-gate.ts';
 
 /**
  * Where a send WENT — the matcher the send ledger always said belonged to a monitor that did not
@@ -118,6 +119,8 @@ interface SendRoster {
 export interface SendTrackerPorts {
   readonly ledger: Pick<SendLedger, 'list' | 'settle'>;
   readonly evidence: SendEvidenceSource;
+  /** Optional mixed-cohort attribution. Without it, matching and absence use their ordinary behavior. */
+  readonly proofs?: SendProofGate;
   readonly terminal: Pick<SendTerminal, 'observe' | 'heldAt'>;
   readonly repository: Pick<SendRepository, 'read' | 'journal'>;
   readonly attempts: SendReattempter;
@@ -238,6 +241,7 @@ export class SendTracker implements SendTracking, SendTrackingLoop {
    * answered by the agent anyway — the transcript simply had not been read far enough to say so.
    */
   private watches(record: SendRecord, now: number): boolean {
+    if (record.owner === 'tail') return false;
     if (record.held === true || record.passive === true) return false;
     // The v4 → 5.0 conversion could not prove which transcript input such a send's ledger claimed, so ANY input
     // might be the one an earlier send already used: the transcript neither confirms it, nor expires and retypes it.
@@ -327,15 +331,35 @@ export class SendTracker implements SendTracking, SendTrackingLoop {
     const oldest = Math.min(...watched.map(record => Date.parse(record.acceptedAt)));
     const since = new Date(oldest - this.settings.matchSlackMs).toISOString();
     const reading = await this.ports.evidence.read(id, since).catch(() => UNREADABLE);
-    const claimed = new Set(records.flatMap(record => (record.evidence === undefined ? [] : [record.evidence.key])));
+    const gated = await gateProofs(this.ports.proofs, { ferret: id, rows: records, inputs: reading.inputs });
+    const claimed = evidenceClaims(records);
+    for (const key of gated?.claimed ?? []) claimed.add(key);
     // Presence is proof whatever else could not be read: a record that carries the send IS the send
     // arriving. Only absence needs the whole transcript, and `expire` is where absence is decided.
     const verdicts = judgeWatchedSends(watched, claimed, reading.inputs, this.settings.matchSlackMs);
     let next: number | undefined;
     for (const record of watched) {
-      const verdict = verdicts.get(record.sendId);
+      const ordinary = verdicts.get(record.sendId);
+      const permitted = record.untyped === true ? undefined : gated?.delivered.get(record.sendId);
+      const verdict =
+        permitted == null
+          ? ordinary
+          : { ...(ordinary ?? { holding: false, released: false }), delivered: permitted.evidence };
+      if (permitted === null) {
+        const queued =
+          ordinary?.queuedAt !== undefined && record.fate === 'accepted'
+            ? await this.queued(id, record, ordinary.queuedAt, 'transcript')
+            : record;
+        const held = await this.holdOff(id, queued, now);
+        if (isOpenSend(held))
+          next =
+            next === undefined
+              ? now + this.settings.busyExtensionMs
+              : Math.min(next, now + this.settings.busyExtensionMs);
+        continue;
+      }
       if (verdict?.delivered !== undefined) {
-        await this.deliver(id, record, verdict);
+        await this.deliver(id, record, verdict, permitted);
         continue;
       }
       if (!isOpenSend(record)) {
@@ -471,12 +495,28 @@ export class SendTracker implements SendTracking, SendTrackingLoop {
     return now + this.settings.busyExtensionMs;
   }
 
-  private async deliver(id: SessionId, record: SendRecord, verdict: SendVerdict): Promise<void> {
+  private async deliver(
+    id: SessionId,
+    record: SendRecord,
+    verdict: SendVerdict,
+    permitted?: PermittedEvidence,
+  ): Promise<void> {
     if (record.path === 'channel') this.ports.channel.received(id, record.sendId);
     await this.ports.ledger.settle(id, record.sendId, {
       fate: 'delivered',
       fateAt: this.ports.clock.now(),
       evidence: verdict.delivered,
+      ...(permitted?.aliases === undefined && record.evidenceAliases === undefined
+        ? {}
+        : {
+            evidenceAliases: [
+              ...new Set([
+                ...(record.evidenceAliases ?? []),
+                ...(record.evidence === undefined ? [] : [record.evidence.key]),
+                ...(permitted?.aliases ?? []),
+              ]),
+            ],
+          }),
       deadlineAt: undefined,
       unaccountedReason: undefined,
       retryable: undefined,
