@@ -1,8 +1,6 @@
 import { definePlugin, route } from '@ferretry/kernel/manifest';
-import type { ConfigDef } from '@ferretry/kernel/contract';
 import { ArchiveKeeps, FERRET_WAKE_KEY, FerretChanged, FerretWake, FerretsPort } from '@ferretry/core-ferrets/contract';
 import { AttemptsFile } from './contract/attempts.state.ts';
-import { MailboxConfigFile } from './contract/config.ts';
 import { DeliveryWays, MailboxHosts, MailboxPort, QueueChanged } from './contract/index.ts';
 import {
   cap,
@@ -49,7 +47,7 @@ export default definePlugin({
   ],
   needs: { ferrets: FerretsPort },
   provides: { mailbox: MailboxPort },
-  data: { publishes: [QueueChanged], config: [MailboxConfigFile as ConfigDef] },
+  data: { publishes: [QueueChanged] },
   state: [AttemptsFile],
   // The Mailbox offers the delivery-way slot and contributes the first way itself (the ferret's terminal, through Ferrets).
   hooks: {
