@@ -24,6 +24,8 @@ export * from './leftovers.ts';
 export * from './liveness.ts';
 export * from './ladder-steps.ts';
 export * from './liveness-monitor.ts';
+export * from './stop-check.ts';
+export * from './terminal-holds.ts';
 export * from './stuck-asker.ts';
 export * from './stuck-ladder.ts';
 export * from './stuck-judge.ts';
