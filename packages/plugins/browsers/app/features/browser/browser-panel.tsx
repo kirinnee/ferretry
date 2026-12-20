@@ -69,24 +69,17 @@ export function BrowserPanel({ daemon, sessionId, dependencies, loginStore, inte
   const page = activeId === undefined ? undefined : browserPageForKey(status, activeId);
   const key = page === undefined ? undefined : (page.name ?? page.id);
   const close = useBrowserPageClose(pages, candidate => control.driverFor(candidate.name ?? candidate.id));
-  const livePages = (status?.pages ?? []).filter(
-    candidate => candidate.ownerSessionId === undefined || candidate.ownerSessionId === sessionId,
-  );
   const workspace = useWorkspaceInstanceList(
     'browsers.browser',
-    [
-      ...livePages.map(candidate => browserPageInstance(candidate, control.driverFor(candidate.name ?? candidate.id))),
-      // A page that closed elsewhere stays as an "ended" tab until the reader clears it (its × is only a clear).
-      ...pages.ended
-        .filter(gone => !livePages.some(candidate => candidate.id === gone.id))
-        .map(gone => browserPageInstance(gone, null, true)),
-    ],
+    (status?.pages ?? [])
+      .filter(candidate => candidate.ownerSessionId === undefined || candidate.ownerSessionId === sessionId)
+      .map(candidate => browserPageInstance(candidate, control.driverFor(candidate.name ?? candidate.id))),
     {
       select: pageId => setFocused({ request: owner?.nextRequest() ?? 0, pageId }),
       // The tab's × is the page list's ✕: one ask, only when a ferret opened or drives the page. A declined ask or a
       // refused close returns false, so the tab and the page both stay.
       close: async id => {
-        const candidate = [...livePages, ...pages.ended].find(item => item.id === id);
+        const candidate = status?.pages.find(item => item.id === id);
         if (candidate === undefined) return;
         return await close.requestClose(candidate);
       },

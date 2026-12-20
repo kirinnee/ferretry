@@ -15,7 +15,6 @@ describe('browserPageInstance', () => {
       id: 'PAGE1',
       label: 'app',
       opener: 'You',
-      state: 'running',
       inUse: false,
     });
   });
@@ -31,10 +30,5 @@ describe('browserPageInstance', () => {
     const plain = browserPageInstance(page({ ownerSessionId: 'S1', ownerName: 'Kit' }), null);
     expect(plain.inUse).toBe(false);
     expect('opener' in plain).toBe(false);
-  });
-
-  test('a page that closed elsewhere is an ended tab and is never in use', () => {
-    const gone = page({ openedBy: { by: 'agent', sessionId: 'S1' }, ownerName: 'Kit' });
-    expect(browserPageInstance(gone, { name: 'Kit' }, true)).toMatchObject({ state: 'ended', inUse: false });
   });
 });

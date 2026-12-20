@@ -22,14 +22,12 @@ const openerOf = (page: BrowserPageSummary, driver: Driver | null): string | und
   return page.openedBy?.by === 'human' ? 'You' : undefined;
 };
 
-/** `ended`: the page closed elsewhere and the panel keeps its last view until the reader clears it (its × is only a clear). */
-export const browserPageInstance = (page: BrowserPageSummary, driver: Driver | null, ended = false): PanelInstance => {
+export const browserPageInstance = (page: BrowserPageSummary, driver: Driver | null): PanelInstance => {
   const opener = openerOf(page, driver);
   return {
     id: page.id,
     label: browserPageLabel(page),
     ...(opener === undefined ? {} : { opener }),
-    state: ended ? 'ended' : 'running',
-    inUse: !ended && (driver !== null || page.openedBy?.by === 'agent'),
+    inUse: driver !== null || page.openedBy?.by === 'agent',
   };
 };
