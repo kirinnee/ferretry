@@ -71,3 +71,32 @@ describe('the production proxy consent routes and port', () => {
     }
   });
 });
+
+test('deleting and recreating a pool entry cannot revive its production consent record', async () => {
+  // Arrange
+  const subject = await world();
+  try {
+    const first = await subject.request('POST', '/v1/proxies/workers/approve', { body: pair, as: owner() });
+    const demand = first.json<{ demand: { subject: string } }>().demand;
+    await subject.request('POST', '/v1/proxies/workers/approve', {
+      body: pair,
+      as: ownerWithPasskey((_act, bound) => bound === demand.subject),
+    });
+    expect(await subject.provided(ProxiesPort).workerProxy?.(worker)).toBeDefined();
+    // Act: two accepted edits, even if no browser launched between them.
+    subject.setConfig('proxies.yaml', { pool: {}, machine: { via: 'off', onDown: 'stop', scope: ['ferrets'] } });
+    subject.setConfig('proxies.yaml', {
+      pool: { home: entry },
+      machine: { via: 'home', onDown: 'stop', scope: ['ferrets'] },
+    });
+    // Assert
+    await expect(subject.provided(ProxiesPort).workerProxy?.(worker)).rejects.toThrow('not approved');
+    const replay = await subject.request('POST', '/v1/proxies/workers/approve', {
+      body: pair,
+      as: ownerWithPasskey((_act, bound) => bound === demand.subject),
+    });
+    expect(replay.status).toBe(403);
+  } finally {
+    await subject.stop();
+  }
+});

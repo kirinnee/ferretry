@@ -34,6 +34,11 @@ export class WorkerProxyApprovals {
     void this.loaded.catch(() => undefined);
   }
 
+  stamp(): () => boolean {
+    const revision = this.revision;
+    return () => revision === this.revision;
+  }
+
   onChange(listener: () => void): () => void {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
@@ -125,7 +130,7 @@ export class WorkerProxyApprovals {
     this.removed.delete(worker);
   }
 
-  async view(): Promise<readonly { id: string; name: string; approved: readonly string[] }[]> {
+  async view() {
     await this.loaded;
     await this.writes;
     return (await this.ports.workers())

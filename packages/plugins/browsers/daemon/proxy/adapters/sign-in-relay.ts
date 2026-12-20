@@ -253,11 +253,12 @@ export class ProxySignInRelay {
     } catch {
       // A failed handshake never echoes an upstream header or a sign-in.
     }
+    const sent = written;
     written = false;
     socket?.destroy();
     if (this.closed || client.destroyed || malformed) return;
     if (this.onDown !== 'direct') return this.refuse(client, gatewayFailure(why + ', and onDown is stop'));
-    if (!declined && !['GET', 'HEAD', 'OPTIONS'].includes(head.method))
+    if (sent && !declined && !['GET', 'HEAD', 'OPTIONS'].includes(head.method))
       return this.refuse(
         client,
         gatewayFailure(
@@ -309,10 +310,10 @@ export class ProxySignInRelay {
     });
     if (tunnel.ok && this.closed) {
       tunnel.socket.destroy();
-      return 'The machine proxy policy ended. Reconnect the worker and retry.';
+      return 'The browser proxy relay ended. Start the browser again.';
     }
     if (tunnel.ok) return { socket: tunnel.socket, leftover: tunnel.leftover };
-    if (this.closed) return 'The machine proxy policy ended. Reconnect the worker and retry.';
+    if (this.closed) return 'The browser proxy relay ended. Start the browser again.';
     if (this.onDown === undefined) return tunnel.sentence;
     const decision = proxyFailureDecision(this.onDown, { why: tunnel.sentence, refusedTarget: tunnel.refusedTarget });
     if (decision.kind === 'refuse') return decision.why;
@@ -328,7 +329,7 @@ export class ProxySignInRelay {
       );
       if (this.closed) {
         socket.destroy();
-        return 'The machine proxy policy ended. Reconnect the worker and retry.';
+        return 'The browser proxy relay ended. Start the browser again.';
       }
       return { socket, leftover: new Uint8Array(0) };
     } catch {

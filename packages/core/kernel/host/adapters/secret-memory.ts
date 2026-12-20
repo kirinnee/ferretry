@@ -2,29 +2,35 @@ import { dlopen, FFIType, ptr } from 'bun:ffi';
 import { LIBC } from './pinned/directory-syscalls.ts';
 
 /** Standalone secret holders refuse input until the kernel confirms core limits and Linux dumpability are closed. */
-export function secretMemoryRefusal(): string | undefined {
+export function secretMemoryRefusal(
+  host = { platform: process.platform as string, libc: LIBC, resource: 4 },
+  load: typeof dlopen = dlopen,
+): string | undefined {
   try {
-    if (process.platform !== 'linux' && process.platform !== 'darwin') throw new Error('unsupported host');
-    const library = dlopen(LIBC, {
+    if (host.platform !== 'linux' && host.platform !== 'darwin') throw new Error('unsupported host');
+    const library = load(host.libc, {
       setrlimit: { args: [FFIType.i32, FFIType.ptr], returns: FFIType.i32 },
       getrlimit: { args: [FFIType.i32, FFIType.ptr], returns: FFIType.i32 },
-      ...(process.platform === 'linux'
+      ...(host.platform === 'linux'
         ? {
-            prctl: { args: [FFIType.i32, FFIType.u64, FFIType.u64, FFIType.u64, FFIType.u64], returns: FFIType.i32 },
+            prctl: {
+              args: [FFIType.i32, FFIType.u64, FFIType.u64, FFIType.u64, FFIType.u64] as const,
+              returns: FFIType.i32,
+            },
           }
         : {}),
     });
     try {
       const limits = new BigUint64Array(2);
       if (
-        library.symbols.setrlimit(4, ptr(limits)) !== 0 ||
-        library.symbols.getrlimit(4, ptr(limits)) !== 0 ||
+        library.symbols.setrlimit(host.resource, ptr(limits)) !== 0 ||
+        library.symbols.getrlimit(host.resource, ptr(limits)) !== 0 ||
         limits[0] !== 0n ||
         limits[1] !== 0n
       )
         throw new Error('core limits');
       if (
-        process.platform === 'linux' &&
+        host.platform === 'linux' &&
         (library.symbols.prctl?.(4, 0n, 0n, 0n, 0n) !== 0 || library.symbols.prctl?.(3, 0n, 0n, 0n, 0n) !== 0)
       )
         throw new Error('dumpability');

@@ -95,7 +95,7 @@ describe('install and uninstall', () => {
     m.commands.length = 0;
     await install(m.ports, plan);
     expect(m.commands.some(c => c.includes('restart'))).toBe(false);
-    await install(m.ports, { ...plan, offers: ['browser'] });
+    await install(m.ports, { ...plan, offers: ['ios'] });
     expect(m.files.get(UNIT)).not.toBe(before);
     expect(m.commands.at(-1)).toBe(`systemctl --user restart ${UNIT_NAME}`);
   });

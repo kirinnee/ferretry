@@ -37,7 +37,7 @@ describe('worker proxy consent', () => {
     expect(pair.approved).toBe(false);
     expect(await subject.approve(worker, 'home')).toBe(pair.subject);
     expect(await subject.approve(worker, 'home', (() => false) as ClaimFreshStepUp)).toBe(pair.subject);
-    const claim = ((act, bound) =>
+    const claim = ((act: unknown, bound: unknown) =>
       act === STEP_UP_ACTS.approveWorkerProxy && bound === pair.subject) as ClaimFreshStepUp;
     expect(await subject.approve(worker, 'home', claim)).toBeUndefined();
     expect((await subject.pair(worker, 'home')).approved).toBe(true);
@@ -93,10 +93,51 @@ describe('worker proxy consent', () => {
       await subject.approve(
         worker,
         'home',
-        ((act, bound) => act === STEP_UP_ACTS.approveWorkerProxy && bound === pair.subject) as ClaimFreshStepUp,
+        ((act: unknown, bound: unknown) =>
+          act === STEP_UP_ACTS.approveWorkerProxy && bound === pair.subject) as ClaimFreshStepUp,
       ),
     ).not.toBeUndefined();
     expect(saved()).toBeDefined();
     cancel();
   });
+});
+
+test('restored consent is read as a record; state damage refuses, and a failed save never grants in memory', async () => {
+  // Arrange
+  const file = ProxiesFileSchema.parse({ pool: { home: entry } });
+  const ports = { file: () => file, workers: async () => [{ id: worker, name: 'worker', platform: 'worker' }] };
+  const restored = new WorkerProxyApprovals({
+    ...ports,
+    state: {
+      read: async () => ({ ok: true, value: [{ worker, proxy: 'home', entry }] }) as never,
+      write: async () => undefined,
+    },
+  });
+  // Act + assert
+  expect((await restored.pair(worker, 'home')).approved).toBe(true);
+  expect((await restored.view())[0]?.approved).toEqual(['home']);
+  const valid = restored.stamp();
+  await restored.stop();
+  expect(valid()).toBe(false);
+  const damaged = new WorkerProxyApprovals({
+    ...ports,
+    state: {
+      read: async () => ({ ok: false, error: {} }) as never,
+      write: async () => undefined,
+    },
+  });
+  await expect(damaged.pair(worker, 'home')).rejects.toThrow('could not be read');
+  const failing = new WorkerProxyApprovals({
+    ...ports,
+    state: {
+      read: async () => ({ ok: true, value: undefined }),
+      write: async () => {
+        throw new Error('cannot write');
+      },
+    },
+  });
+  await expect(failing.approve(worker, 'home', (() => true) as ClaimFreshStepUp)).rejects.toThrow('cannot write');
+  expect((await failing.pair(worker, 'home')).approved).toBe(false);
+  await expect(restored.pair('unknown', 'home')).rejects.toThrow('current worker');
+  await expect(restored.pair(worker, 'missing')).rejects.toThrow('current worker');
 });

@@ -45,12 +45,12 @@ export default implementDaemon(manifest, {
           onWorkerProxyChange: listener => approvals.onChange(listener),
           workerProxy: async worker => {
             const machine = proxies.machine();
-            if (machine.via === 'off') {
-              const choice = JSON.stringify(machine);
-              return { onDown: machine.onDown, valid: () => JSON.stringify(proxies.machine()) === choice };
-            }
-            const pair = await approvals.pair(worker, machine.via);
-            if (!pair.approved)
+            const unchanged = approvals.stamp();
+            if (machine.via === 'off') return { onDown: machine.onDown, valid: unchanged };
+            // Without a sign-in nothing secret crosses the link and no placement consent is needed.
+            const pair =
+              file().pool[machine.via]?.username === undefined ? undefined : await approvals.pair(worker, machine.via);
+            if (pair !== undefined && !pair.approved)
               throw new ApiError(
                 403,
                 'This worker is not approved for this proxy sign-in. Approve it with your passkey in Settings › Proxies.',
@@ -63,13 +63,14 @@ export default implementDaemon(manifest, {
                 'The selected machine proxy cannot be resolved. Check Settings › Proxies; this browser will not go direct.',
                 'proxy_unresolved',
               );
-            if (!pair.valid())
+            const valid = () => unchanged() && (pair?.valid() ?? true);
+            if (!valid())
               throw new ApiError(
                 409,
                 'The proxy changed while it was being resolved. Start the browser again.',
                 'proxy_changed',
               );
-            return { proxy: found.proxy, onDown: machine.onDown, valid: pair.valid };
+            return { proxy: found.proxy, onDown: machine.onDown, valid };
           },
           resolve: name => proxies.resolve(name),
           pool: () => proxies.pool(),
