@@ -3,8 +3,11 @@ import { revealHidden } from '../../../contract/wire/shared-registry.ts';
 import { GitHubIntakeError, type GitHubTree, type Marketplace } from './github-shapes.ts';
 import { MarketplacePluginSchema, publicSource, marketplaceEntry, historyFields } from './github-sources.ts';
 import { regularFiles } from './github-files.ts';
-const reason = (error: unknown): string =>
-  error instanceof GitHubIntakeError ? error.message : 'This item has an invalid name, source or skill folder.';
+const reason = (error: unknown): string => {
+  const text =
+    error instanceof GitHubIntakeError ? error.message : 'This item has an invalid name, source or skill folder.';
+  return text.length <= 500 ? text : `${text.slice(0, 240)}...${text.slice(-257)}`;
+};
 
 /** A bad item is unavailable; the other items in a public list remain usable. */
 export async function githubList(

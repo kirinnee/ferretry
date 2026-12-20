@@ -377,3 +377,33 @@ test('listing says not checked yet; an unconfirmed fork commit is refused before
   expect((await f.subject.read(readInput)).repositoryHistory).toBe('confirmed');
   expect((await f.subject.list(input)).entries[0]?.repositoryHistory).toBe('confirmed');
 });
+
+test('malformed marketplace entries are unavailable individually with safe bounded labels', async () => {
+  const marketplace = JSON.stringify({
+    plugins: [null, { name: '', source: './' }, { name: 'bad\nname', source: './' }],
+  });
+  const f = fixture([regular('.claude-plugin/marketplace.json', marketplace)]);
+  f.documents.set(`${raw}/.claude-plugin/marketplace.json`, marketplace);
+  const value = await f.subject.list({ ...input, kind: 'claude-marketplace' });
+  expect(value.entries).toHaveLength(0);
+  expect(value.unavailable).toHaveLength(3);
+  expect(value.unavailable[0]?.name).toBe('Entry 1');
+  expect(value.unavailable[1]?.name).toBe('Entry 2');
+});
+
+test('more than 1,000 skills are listed with an explicit truncation note', async () => {
+  const f = fixture(Array.from({ length: 1001 }, (_, index) => regular(`skill-${index}/SKILL.md`)));
+  const value = await f.subject.list(input);
+  expect(value.entries).toHaveLength(1000);
+  expect(value.truncated).toBe(true);
+  expect(value.note).toBe('Showing the first 1000 of 1001 entries.');
+});
+
+test('a long refused path keeps its cause without exceeding the per-item refusal bound', async () => {
+  const path = `folder/${Array.from({ length: 6 }, () => 'x'.repeat(79)).join('/')}/link`;
+  const f = fixture([regular('folder/SKILL.md'), { ...regular(path), mode: '120000' }]);
+  const value = await f.subject.list(input);
+  expect(value.unavailable).toHaveLength(1);
+  expect(value.unavailable[0]?.reason.length).toBe(500);
+  expect(value.unavailable[0]?.reason).toContain('Links and submodules are not carried');
+});
