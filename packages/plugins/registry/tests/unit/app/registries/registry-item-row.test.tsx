@@ -127,7 +127,7 @@ describe('RegistryItemRow rendering', () => {
     expect(q('[data-row-version]')).toBeNull();
     expect(q('[data-row-from]')).toBeNull();
     await tap('[data-row-more]');
-    expect(menu()).toEqual(['Publish in a registry…']);
+    expect(menu()).toEqual(['Publish in a registry…', 'Share…']);
     await view.unmount();
   });
 
@@ -136,7 +136,7 @@ describe('RegistryItemRow rendering', () => {
     expect(q('[data-row-version]')?.textContent).toBe('v2');
     await tap('[data-row-more]');
     expect(document.querySelector('[role="menu"]')?.getAttribute('aria-label')).toBe('More for /pdf-tools');
-    expect(menu()).toEqual(['Publish in another registry…']);
+    expect(menu()).toEqual(['Publish in another registry…', 'Share…']);
     await view.unmount();
   });
 
@@ -159,14 +159,18 @@ describe('RegistryItemRow rendering', () => {
     await view.unmount();
   });
 
-  it('has no Versions… or Share: they live in Sharing › My registries', async () => {
+  it('offers Share in the menu while versions stay in Sharing › My registries', async () => {
     const { view } = await show({
       ...baseHandlers([ownedRegistry()]),
       'GET /v1/health': () =>
         healthOf('1.0.0', ['registries.items.1', 'registries.versions.1', 'registries.versions.2']),
     });
     await tap('[data-row-more]');
-    expect(menu().join(' ')).not.toMatch(/Versions|Share/u);
+    expect(menu().join(' ')).not.toMatch(/Versions/u);
+    expect(menu()).toContain('Share…');
+    await click(byText(document, '[role="menuitem"]', 'Share…'));
+    expect(q('[data-share-send-copy]')).not.toBeNull();
+    expect(q('[data-share-invite-registry]')).not.toBeNull();
     await view.unmount();
   });
 
@@ -264,7 +268,7 @@ describe('RegistryItemRow Uninstall', () => {
     expect(q('[data-registry-remove-confirm]')).toBeNull();
     expect(q('[data-row-from]')).toBeNull();
     await tap('[data-row-more]');
-    expect(menu()).toEqual(['Publish in a registry…']);
+    expect(menu()).toEqual(['Publish in a registry…', 'Share…']);
     await view.unmount();
   });
 
@@ -332,7 +336,7 @@ describe('RegistryItemRow without a readable registry list', () => {
       },
     });
     await tap('[data-row-more]');
-    expect(menu()).toEqual(['Publish in a registry…']);
+    expect(menu()).toEqual(['Publish in a registry…', 'Share…']);
     await view.unmount();
   });
 

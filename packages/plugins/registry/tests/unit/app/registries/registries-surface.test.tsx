@@ -67,7 +67,7 @@ const rich = (state: Record<string, unknown> = {}) =>
   });
 
 async function open(handlers: Parameters<typeof fakeClient>[0], extra: Record<string, unknown> = {}) {
-  const fake = fakeClient(handlers);
+  const fake = fakeClient({ 'GET /v1/registry-links': () => ({ links: [] }), ...handlers });
   const saved: Array<{ name: string; text: string }> = [];
   const view = await mount(
     <RegistrySurface
@@ -97,7 +97,7 @@ describe('RegistrySurface list', () => {
     const { fake, view } = await open({ 'GET /v1/registries': () => ({ registries: [rich()] }) });
     expect(q('[data-registries-list]')?.textContent).toContain('Team skills');
     expect(q('[data-registries-list]')?.textContent).toContain('2 items · revision 4');
-    expect(fake.calls.map(call => call.path)).toEqual(['/v1/registries']);
+    expect(fake.calls.map(call => call.path)).toEqual(['/v1/registries', '/v1/registry-links']);
     await view.unmount();
   });
 
@@ -126,7 +126,10 @@ describe('RegistrySurface list', () => {
     await tap('[data-registry-preview-again]');
     expect(q('[data-registries-empty]')).not.toBeNull();
     // e-retry: the page's own read is unmarked; the Try again read is the person's press, so a passkey prompt can open.
-    expect(fake.calls.map(call => call.quiet)).toEqual([undefined, false]);
+    expect(fake.calls.filter(call => call.path.startsWith('/v1/registries')).map(call => call.quiet)).toEqual([
+      undefined,
+      false,
+    ]);
     await view.unmount();
   });
 
@@ -348,11 +351,33 @@ describe('RegistrySurface detail', () => {
   it('opens the share sheet from a registry and closes it', async () => {
     const { view } = await open(both({ 'GET /v1/registry-members': () => ({ members: [] }) }));
     await tap('[data-registry-open]');
-    expect(q('[data-registry-share]')?.textContent).toContain('Invite people…');
+    expect(q('[data-registry-share]')?.textContent).toContain('Share…');
     await tap('[data-registry-share]');
+    expect(q('[data-share-send-copy]')).toBeNull();
+    await tap('[data-share-invite-registry]');
     expect(q('[data-registry-sheet="share"]')).not.toBeNull();
     await tap('[aria-label="Close the invite sheet"]');
     expect(q('[data-registry-sheet="share"]')).toBeNull();
+    await view.unmount();
+  });
+
+  it('shares the current kept version of one item even when a newer version exists', async () => {
+    const registry = rich({ current: 1 });
+    const { fake, view } = await open({
+      'GET /v1/registries': () => ({ registries: [registry] }),
+      [`GET ${DETAIL}`]: () => ({ registries: [registry] }),
+      'GET /v1/registry-links/store': () => ({ available: true, sentence: 'Ready' }),
+      'POST /v1/registry-links/preview': () => {
+        throw new Error('stop after selection');
+      },
+    });
+    await tap('[data-registry-open]');
+    await tap('[data-registry-item-share="pdf-tools"]');
+    await tap('[data-share-send-copy]');
+    expect(fake.calls.find(call => call.path === '/v1/registry-links/preview')?.body).toEqual({
+      itemId: ITEM,
+      version: 1,
+    });
     await view.unmount();
   });
 

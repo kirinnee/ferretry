@@ -47,7 +47,8 @@ import {
   roleLabel,
 } from './registries-model.ts';
 import { PublishSkillsSheet } from './publish-skills-sheet.tsx';
-import { ShareSheet } from './share-sheet.tsx';
+import { ShareChoiceSheet } from './share-choice-sheet.tsx';
+import { DownloadLinksList } from './download-links-list.tsx';
 import { VersionsSheet } from './versions-sheet.tsx';
 
 export interface RegistrySurfaceProps {
@@ -123,6 +124,7 @@ export function RegistrySurface({
   const routed = useDaemonClient();
   const createClient: RegistryClientFactory = injected ?? routed;
   const [openId, setOpenId] = useState<string | null>(null);
+  const [linksRevision, setLinksRevision] = useState(0);
   const detail = openId !== null;
   const { read, reload } = useRegistry(connection, createClient, detail);
 
@@ -154,13 +156,19 @@ export function RegistrySurface({
           saveFile={saveFile}
           {...(loadMachineSkills === undefined ? {} : { loadMachineSkills })}
           onBack={() => setOpenId(null)}
-          onChanged={reload}
+          onChanged={() => {
+            reload();
+            setLinksRevision(n => n + 1);
+          }}
           onDeleted={() => {
             setOpenId(null);
             reload();
           }}
         />
       )}
+      {read.kind === 'ready' ? (
+        <DownloadLinksList connection={connection} createClient={createClient} revision={linksRevision} />
+      ) : null}
     </section>
   );
 }
@@ -249,6 +257,7 @@ function RegistryDetail({
   const [publishing, setPublishing] = useState<OwnedRegistryItem | null>(null);
   const [versionsOf, setVersionsOf] = useState<OwnedRegistryItem | null>(null);
   const [sharing, setSharing] = useState(false);
+  const [sharingItem, setSharingItem] = useState<OwnedRegistryItem | null>(null);
   const [picking, setPicking] = useState(false);
   const moreRef = useRef<HTMLButtonElement | null>(null);
   const [anchor, setAnchor] = useState<MenuAnchor | null>(null);
@@ -379,7 +388,7 @@ function RegistryDetail({
           </Button>
           <Button type="button" size="sm" disabled={busy} onClick={() => setSharing(true)} data-registry-share="">
             <Share2 size={16} aria-hidden="true" />
-            Invite people…
+            Share…
           </Button>
           {menu.length === 0 ? null : (
             <Button
@@ -410,6 +419,7 @@ function RegistryDetail({
             busy={busy}
             confirming={typeof confirm === 'object' && confirm !== null && confirm.withdraw === item.itemId}
             onPublish={() => setPublishing(item)}
+            onShare={() => setSharingItem(item)}
             onVersions={features.versions ? () => setVersionsOf(item) : undefined}
             onAskWithdraw={() => setConfirm({ withdraw: item.itemId })}
             onCancel={() => setConfirm(null)}
@@ -492,14 +502,28 @@ function RegistryDetail({
         />
       ) : null}
       {sharing ? (
-        <ShareSheet
+        <ShareChoiceSheet
           connection={connection}
           createClient={createClient}
-          registry={registry}
-          registries={registries}
+          label={registry.name}
+          registries={[registry]}
+          allRegistries={registries}
           onClose={() => setSharing(false)}
+          onChanged={onChanged}
         />
       ) : null}
+      {sharingItem === null ? null : (
+        <ShareChoiceSheet
+          connection={connection}
+          createClient={createClient}
+          label={sharingItem.name}
+          selection={{ itemId: sharingItem.itemId, version: sharingItem.current ?? latestVersion(sharingItem) }}
+          registries={[registry]}
+          allRegistries={registries}
+          onClose={() => setSharingItem(null)}
+          onChanged={onChanged}
+        />
+      )}
       {publishing === null ? null : (
         <AddToRegistrySheet
           connection={connection}
@@ -603,6 +627,7 @@ function ItemRow({
   busy,
   confirming,
   onPublish,
+  onShare,
   onVersions,
   onAskWithdraw,
   onCancel,
@@ -612,6 +637,7 @@ function ItemRow({
   readonly busy: boolean;
   readonly confirming: boolean;
   readonly onPublish: () => void;
+  readonly onShare: () => void;
   /** Present only when the machine advertises versions. */
   readonly onVersions: (() => void) | undefined;
   readonly onAskWithdraw: () => void;
@@ -633,6 +659,14 @@ function ItemRow({
         <span className="text-meta text-faint">Version {latestVersion(item)}</span>
       </div>
       <p className="m-0 break-words text-meta text-muted">{item.summary}</p>
+      {withdrawn || (item.kind !== 'skill' && item.kind !== 'mcp') ? null : (
+        <div>
+          <Button type="button" size="sm" disabled={busy} onClick={onShare} data-registry-item-share={item.name}>
+            <Share2 size={16} aria-hidden="true" />
+            Share…
+          </Button>
+        </div>
+      )}
       {state === null ? null : (
         <p
           className={cn(
