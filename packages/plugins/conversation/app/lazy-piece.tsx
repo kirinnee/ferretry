@@ -1,0 +1,116 @@
+/**
+ * A LAZY PIECE OF A CHAT FAILS ON ITS OWN, NOT THE CHAT'S.
+ *
+ * The MCP App host and the fork dialog are lazy chunks. When their fetch fails (a tab held open across a deploy, a dropped
+ * connection) React rethrows the failure during render, and with nothing closer the shell's view boundary replaces the WHOLE
+ * chat with its sentence. A piece that is only a side of one row must not cost the reader the conversation.
+ *
+ * `lazyPiece` is the one door for such a piece: the piece is loaded behind its own `Suspense` and its own boundary, so a
+ * failed load draws one small inline "could not load" line where the piece would have been, with a Retry that asks for the
+ * chunk again, and everything around it keeps drawing. Retry builds a NEW `lazy()`, because React keeps a rejected one
+ * rejected for good.
+ *
+ * It catches every render error of the piece, not only a chunk error (the same choice as the shell's boundary): a piece
+ * that throws while drawing is also better as one honest line than as a blank chat. The error is reported, never hidden.
+ */
+import {
+  Component,
+  type ComponentType,
+  createElement,
+  type ErrorInfo,
+  lazy,
+  type ReactNode,
+  Suspense,
+  useState,
+} from 'react';
+
+type LoadPiece<Props> = () => Promise<{ readonly default: ComponentType<Props> }>;
+
+export interface LazyPieceOptions<Props> {
+  /** What the reader lost, in the sentence "Could not load …": "the app", "the fork form". */
+  readonly what: string;
+  /** Drawn while the chunk is fetched. */
+  readonly fallback?: ReactNode;
+  /** Offers a Dismiss beside Retry when the piece is something the reader opened and can close (the fork form). */
+  readonly dismiss?: (props: Props) => () => void;
+}
+
+export interface LazyPiece<Props> {
+  (props: Props): ReactNode;
+  /** For suites: load the piece from `next` until the returned function restores the real chunk. */
+  swapLoader: (next: LoadPiece<Props>) => () => void;
+}
+
+interface BoundaryProps {
+  readonly what: string;
+  readonly onRetry: () => void;
+  readonly onDismiss: (() => void) | undefined;
+  readonly children: ReactNode;
+}
+
+class PieceBoundary extends Component<BoundaryProps, { readonly failed: boolean }> {
+  override state = { failed: false };
+
+  static getDerivedStateFromError(): { readonly failed: boolean } {
+    return { failed: true };
+  }
+
+  override componentDidCatch(error: unknown, info: ErrorInfo): void {
+    console.warn(`ferretry: ${this.props.what} failed to load`, error, info.componentStack);
+  }
+
+  override render(): ReactNode {
+    if (!this.state.failed) return this.props.children;
+    return (
+      <div className="fy-lazy-piece kt-chrome" data-lazy-piece-failed="" role="alert">
+        <p>{`Could not load ${this.props.what}.`}</p>
+        <button className="kt-badge" data-tone="warn" onClick={this.props.onRetry} type="button">
+          Retry
+        </button>
+        {this.props.onDismiss === undefined ? null : (
+          <button className="kt-badge" onClick={this.props.onDismiss} type="button">
+            Dismiss
+          </button>
+        )}
+      </div>
+    );
+  }
+}
+
+export function lazyPiece<Props extends object>(
+  load: LoadPiece<Props>,
+  options: LazyPieceOptions<Props>,
+): LazyPiece<Props> {
+  let loadNow = load;
+  const fresh = () => lazy(() => loadNow());
+  // The piece every instance draws until one of them retries: shared, so a second row does not suspend again for a chunk
+  // the first already holds.
+  const shared = { current: fresh() };
+
+  function Piece(props: Props): ReactNode {
+    const [Loaded, setLoaded] = useState(() => shared.current);
+    const [attempt, setAttempt] = useState(0);
+    const retry = (): void => {
+      // Only the first of several instances that retry builds the new `lazy()`; the rest take it.
+      if (shared.current === Loaded) shared.current = fresh();
+      setLoaded(() => shared.current);
+      setAttempt(count => count + 1);
+    };
+    return (
+      <PieceBoundary key={attempt} onDismiss={options.dismiss?.(props)} onRetry={retry} what={options.what}>
+        <Suspense fallback={options.fallback ?? null}>{createElement(Loaded, props)}</Suspense>
+      </PieceBoundary>
+    );
+  }
+
+  return Object.assign(Piece, {
+    swapLoader: (next: LoadPiece<Props>): (() => void) => {
+      loadNow = next;
+      shared.current = fresh();
+      return () => {
+        loadNow = load;
+        shared.current = fresh();
+      };
+    },
+  });
+}

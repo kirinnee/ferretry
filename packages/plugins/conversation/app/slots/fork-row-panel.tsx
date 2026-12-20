@@ -8,7 +8,7 @@
 
 import { type ActionsRowOffer, isActionsRowSlotProps } from '@ferretry/core-ferrets/contract';
 import type { PanelProps } from '@ferretry/kernel/manifest';
-import { type ReactNode, Suspense, useEffect, useState } from 'react';
+import { type ReactNode, useEffect, useState } from 'react';
 import { LazyForkDialog, useForkControl } from '../fork/fork-control.ts';
 
 export const FORK_ROW_ID = 'fork';
@@ -47,8 +47,6 @@ export function ForkRowPanel(props: PanelProps): ReactNode {
   }, [offer, offered, unavailable]);
 
   return open && offered && ferret !== undefined ? (
-    <Suspense fallback={null}>
-      <LazyForkDialog ferret={ferret} onClose={() => setOpen(false)} />
-    </Suspense>
+    <LazyForkDialog ferret={ferret} onClose={() => setOpen(false)} />
   ) : null;
 }

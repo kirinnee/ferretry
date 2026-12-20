@@ -2,7 +2,7 @@
  * The row's side of an MCP App: nothing without the page's scope, one quiet line while the switch is off, the host when it
  * is on — and a refresh that rebuilt every row's objects does not restart a running app.
  */
-import { afterEach, describe, test } from 'bun:test';
+import { afterEach, describe, spyOn, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import type { ReactElement } from 'react';
 import type { ReactTestRenderer } from 'react-test-renderer';
@@ -12,7 +12,12 @@ import { ensureDom, render as mountTree, run, runAsync } from '@ferretry/app/tes
 ensureDom();
 import type { ToolCall } from '../../../../app/chat/transcript-entries.ts';
 import { McpAppGrants } from '../../../../app/render/mcp-app-bridge.ts';
-import { McpAppMount, type McpAppMountContext, McpAppMountScope } from '../../../../app/render/mcp-app-mount.tsx';
+import {
+  McpAppHostPiece,
+  McpAppMount,
+  type McpAppMountContext,
+  McpAppMountScope,
+} from '../../../../app/render/mcp-app-mount.tsx';
 import type { McpAppPorts } from '../../../../app/render/mcp-app-ports.ts';
 import type { AppRef } from '../../../../app/render/mcp-app-wire.ts';
 
@@ -141,5 +146,64 @@ describe('McpAppMount', () => {
       within(scope(), { app: APP, key: 'k4', result: { isError: true, text: 'boom' }, use: { input: [1], name: 'x' } }),
     );
     should(failed.root.findAllByType('iframe')).have.length(1);
+  });
+
+  describe('when the host chunk cannot be fetched', () => {
+    const lost = async (): Promise<never> => {
+      throw new Error('Failed to fetch dynamically imported module');
+    };
+    const inChat = (value: McpAppMountContext | undefined = scope()): ReactElement => (
+      <main>
+        <p data-chat="">the conversation</p>
+        {within(value)}
+      </main>
+    );
+
+    test('should draw one inline could-not-load line in place of the app, and keep the chat around it', async () => {
+      const quiet = [
+        spyOn(console, 'warn').mockImplementation(() => undefined),
+        spyOn(console, 'error').mockImplementation(() => undefined),
+      ];
+      const restore = McpAppHostPiece.swapLoader(lost);
+      try {
+        const tree = await mount(inChat());
+
+        should(String(tree.root.findByProps({ 'data-chat': '' }).children.join(''))).equal('the conversation');
+        should(tree.root.findAllByType('iframe')).have.length(0);
+        const line = tree.root.findByProps({ 'data-lazy-piece-failed': '' });
+        should(line.props.role).equal('alert');
+        should(JSON.stringify(tree.toJSON())).match(/Could not load the app/);
+      } finally {
+        restore();
+        for (const spy of quiet) spy.mockRestore();
+      }
+    });
+
+    test('should ask for the chunk again on Retry and run the app once it arrives', async () => {
+      const quiet = [
+        spyOn(console, 'warn').mockImplementation(() => undefined),
+        spyOn(console, 'error').mockImplementation(() => undefined),
+      ];
+      fetched.n = 0;
+      const restoreLost = McpAppHostPiece.swapLoader(lost);
+      try {
+        const tree = await mount(inChat());
+        should(tree.root.findAllByType('iframe')).have.length(0);
+
+        restoreLost();
+        const retry = tree.root.findByProps({ 'data-lazy-piece-failed': '' }).findByType('button');
+        await runAsync(async () => {
+          retry.props.onClick();
+          await new Promise(resolve => setTimeout(resolve, 50));
+        });
+
+        should(tree.root.findAllByProps({ 'data-lazy-piece-failed': '' })).have.length(0);
+        should(tree.root.findAllByType('iframe')).have.length(1);
+        should(fetched.n).equal(1);
+      } finally {
+        restoreLost();
+        for (const spy of quiet) spy.mockRestore();
+      }
+    });
   });
 });

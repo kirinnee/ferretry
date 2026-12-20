@@ -8,9 +8,10 @@
  * OFF (the default) shows one quiet line, not the app: an owner who never turned apps on can see that one was there and where
  * the switch is. Nothing is fetched and no frame is made while it is off.
  */
-import { createContext, lazy, Suspense, useContext, useMemo } from 'react';
+import { createContext, useContext, useMemo } from 'react';
 import type { ToolCall } from '../chat/transcript-entries.ts';
 import { resultText } from '../chat/tool-extract.ts';
+import { lazyPiece } from '../lazy-piece.tsx';
 import type { McpAppGrants } from './mcp-app-grants.ts';
 import './mcp-app.css';
 import type { McpAppPorts } from './mcp-app-ports.ts';
@@ -31,9 +32,13 @@ export const McpAppMountScope = createContext<McpAppMountContext | undefined>(un
 
 /**
  * The host (frame, bridge, consent sheet) is ~8 KB gz and only a chat that shows an app needs it, so it loads on the first
- * app that mounts, not with the first screen.
+ * app that mounts, not with the first screen. A failed fetch of it draws one inline "could not load" line with a Retry in
+ * place of the app (`lazyPiece`), and the chat stays.
  */
-const McpAppHost = lazy(() => import('./mcp-app-host.tsx').then(module => ({ default: module.McpAppHost })));
+export const McpAppHostPiece = lazyPiece(
+  () => import('./mcp-app-host.tsx').then(module => ({ default: module.McpAppHost })),
+  { fallback: <McpAppPlaceholder />, what: 'the app' },
+);
 
 /**
  * What stands where the host will be until it loads: the host's own loading box (`.fy-mcp-app` with its one-line marker), so
@@ -75,21 +80,19 @@ export function McpAppMount({ call }: { readonly call: ToolCall }) {
     );
   const text = call.result === undefined ? null : (resultText(call.result) ?? '');
   return (
-    <Suspense fallback={<McpAppPlaceholder />}>
-      <McpAppHost
-        app={app}
-        appName={app.server}
-        enabled
-        ferretActive={scope.ferretActive}
-        ferretId={scope.ferretId}
-        grants={scope.grants}
-        ports={scope.ports}
-        resultIsError={call.result?.isError === true}
-        resultText={text}
-        runId={scope.runId}
-        scheme={scope.scheme}
-        toolInput={toolInput}
-      />
-    </Suspense>
+    <McpAppHostPiece
+      app={app}
+      appName={app.server}
+      enabled
+      ferretActive={scope.ferretActive}
+      ferretId={scope.ferretId}
+      grants={scope.grants}
+      ports={scope.ports}
+      resultIsError={call.result?.isError === true}
+      resultText={text}
+      runId={scope.runId}
+      scheme={scope.scheme}
+      toolInput={toolInput}
+    />
   );
 }

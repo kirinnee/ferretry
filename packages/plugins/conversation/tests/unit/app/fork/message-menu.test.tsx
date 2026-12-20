@@ -1,6 +1,7 @@
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 import { ensureDom, interact, type Mounted, mount, must } from '@ferretry/app/testing';
 import { RowSlotProvider } from '../../../../app/chat/row-slots.tsx';
+import { LazyForkDialog } from '../../../../app/fork/fork-control.ts';
 import { MessageMenu } from '../../../../app/fork/message-menu.tsx';
 import { fakeClient } from '../../../support/app/fake-client.ts';
 import { withClient } from '../../../support/app/client.tsx';
@@ -176,5 +177,123 @@ describe('the ⋯ menu on a message', () => {
 
     expect(view.container.querySelector('[data-fork-picker]')).toBeNull();
     expect(view.container.querySelector('[role="alert"]')?.textContent).toContain('could not be found');
+  });
+});
+
+const pressEscape = async (): Promise<void> => {
+  await interact(() => {
+    document.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key: 'Escape' }));
+  });
+  await settle();
+};
+
+describe('the fork dialog a message opens', () => {
+  test('Escape closes it and focus goes back to the ⋯ button that opened it', async () => {
+    const view = await mount(withClient(fakeClient({ [MESSAGES]: () => page }), inChat([10])));
+    mounted.push(view);
+    await interact(() => trigger(view).focus());
+    await choose(view, 'fork');
+    await settle();
+    const dialog = must(view.container.querySelector<HTMLElement>('[data-fork-dialog]'), 'the dialog');
+    expect(dialog.contains(document.activeElement)).toBe(true);
+
+    await pressEscape();
+
+    expect(view.container.querySelector('[data-fork-dialog]')).toBeNull();
+    expect(document.activeElement).toBe(trigger(view));
+  });
+
+  test('its Close button closes it and returns focus the same way', async () => {
+    const view = await mount(withClient(fakeClient({ [MESSAGES]: () => page }), inChat([10])));
+    mounted.push(view);
+    await interact(() => trigger(view).focus());
+    await choose(view, 'fork');
+    await settle();
+
+    const close = must(view.container.querySelector<HTMLButtonElement>('[data-fork-dialog] header button'), 'Close');
+    await interact(() => close.click());
+    await settle();
+
+    expect(view.container.querySelector('[data-fork-dialog]')).toBeNull();
+    expect(document.activeElement).toBe(trigger(view));
+  });
+});
+
+describe('when the fork dialog chunk cannot be fetched', () => {
+  const quiet = {
+    spies: [] as { mockRestore: () => void }[],
+  };
+  const restores: (() => void)[] = [];
+  afterEach(() => {
+    for (const restore of restores.splice(0)) restore();
+    for (const spy of quiet.spies.splice(0)) spy.mockRestore();
+  });
+  const lose = (): { n: number } => {
+    const loads = { n: 0 };
+    quiet.spies.push(
+      spyOn(console, 'warn').mockImplementation(() => undefined),
+      spyOn(console, 'error').mockImplementation(() => undefined),
+    );
+    restores.push(
+      LazyForkDialog.swapLoader(async () => {
+        loads.n += 1;
+        throw new Error('Failed to fetch dynamically imported module');
+      }),
+    );
+    return loads;
+  };
+  const alertOf = (view: Mounted): HTMLElement | null =>
+    view.container.querySelector<HTMLElement>('[data-lazy-piece-failed]');
+  const press = async (view: Mounted, label: string): Promise<void> => {
+    const button = [...view.container.querySelectorAll<HTMLButtonElement>('[data-lazy-piece-failed] button')].find(
+      candidate => candidate.textContent === label,
+    );
+    await interact(() => must(button, label).click());
+    await settle();
+  };
+
+  test('the row shows one inline could-not-load line and keeps its message and its ⋯ button', async () => {
+    const loads = lose();
+    const view = await mount(withClient(fakeClient({ [MESSAGES]: () => page }), inChat([10])));
+    mounted.push(view);
+
+    await choose(view, 'fork');
+    await settle();
+
+    expect(loads.n).toBeGreaterThan(0);
+    expect(must(alertOf(view), 'the inline line').textContent).toContain('Could not load the fork form.');
+    expect(view.container.querySelector('article')).not.toBeNull();
+    expect(trigger(view)).toBeDefined();
+  });
+
+  test('Retry loads the dialog again and the form opens on that message', async () => {
+    lose();
+    const view = await mount(withClient(fakeClient({ [MESSAGES]: () => page }), inChat([10])));
+    mounted.push(view);
+    await choose(view, 'fork');
+    await settle();
+    restores.pop()?.();
+
+    await press(view, 'Retry');
+
+    expect(alertOf(view)).toBeNull();
+    const picked = must(
+      view.container.querySelector('[data-fork-picker] input:checked'),
+      'the picked',
+    ) as HTMLInputElement;
+    expect(picked.value).toBe('10.0');
+  });
+
+  test('Dismiss takes the line away', async () => {
+    lose();
+    const view = await mount(withClient(fakeClient({ [MESSAGES]: () => page }), inChat([10])));
+    mounted.push(view);
+    await choose(view, 'fork');
+    await settle();
+
+    await press(view, 'Dismiss');
+
+    expect(alertOf(view)).toBeNull();
+    expect(view.container.querySelector('article')).not.toBeNull();
   });
 });

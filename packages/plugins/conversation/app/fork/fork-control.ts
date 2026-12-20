@@ -5,7 +5,7 @@
  */
 
 import { controlState, useViewPlace } from '@ferretry/app';
-import { lazy } from 'react';
+import { lazyPiece } from '../lazy-piece.tsx';
 
 /** The route the fork is sent to: what this device may do with it is the form's whole authority. */
 const FORK_ROUTE = 'POST /v1/ferrets/:ferretId/fork';
@@ -23,5 +23,11 @@ export const prefetchForkDialog = (): void => {
   void loadForkDialog().catch(() => undefined);
 };
 
-/** The fork dialog, fetched on first use. */
-export const LazyForkDialog = lazy(() => loadForkDialog().then(module => ({ default: module.ForkDialog })));
+/**
+ * The fork dialog, fetched on first use. A failed fetch draws a small "could not load" line with Retry and Dismiss where the
+ * form would have been, so the chat it was opened over stays.
+ */
+export const LazyForkDialog = lazyPiece(() => loadForkDialog().then(module => ({ default: module.ForkDialog })), {
+  dismiss: props => props.onClose,
+  what: 'the fork form',
+});
