@@ -111,3 +111,109 @@ for (const selection of ['inherit', 'own', 'direct'] as const)
       }
     }
   }, 30_000);
+
+for (const machine of ['local', 'worker'])
+  test(`a configured-on but unavailable Proxies provider refuses the production ${machine} launch`, async () => {
+    // Arrange: the kernel's optional handle says configured on; its damaged/failed provider has no live port.
+    const { implementDaemon } = await import('@ferretry/kernel/manifest');
+    const { buildBrowsers } = await import('../../../daemon/index.ts');
+    const oldChrome = process.env.FY_CHROME_BIN;
+    process.env.FY_CHROME_BIN = process.execPath; // An executable precondition only; refusal must happen before it is run.
+    let opened = 0;
+    const half = implementDaemon(daemon.manifest, {
+      build: ctx =>
+        buildBrowsers({ ...ctx, uses: { ...ctx.uses, proxies: { enabled: () => true, current: () => undefined } } }),
+    });
+    const host = await testHost({
+      plugins: [half],
+      fakes: { gate: new FakeGate(), vault: new FakeVault() },
+      config: { 'browsers.yaml': { identities: { agent: { machine } } } },
+      uses: {
+        ferrets: { get: async () => ({ name: 'fixture' }) },
+        remotes: {
+          state: () => 'online',
+          open: async () => {
+            opened++;
+            throw new Error('must not open');
+          },
+        },
+      },
+    });
+    try {
+      // Act
+      const result = await host.request('POST', '/v1/ferrets/f1/browser', { body: { action: 'start' }, as: owner() });
+      // Assert
+      expect(result.status).not.toBe(200);
+      expect(result.body).toContain('Proxies is enabled but is not serving');
+      expect(result.body).toContain('will not go direct');
+      expect(opened).toBe(0);
+    } finally {
+      await host.stop();
+      if (oldChrome === undefined) delete process.env.FY_CHROME_BIN;
+      else process.env.FY_CHROME_BIN = oldChrome;
+    }
+  });
+
+for (const selection of ['own', 'inherited'] as const)
+  test(`the production ${selection} credential transfer refuses a failed immediate Gate append`, async () => {
+    // Arrange
+    const { fakeProxy } = await import('@ferretry/plugin-proxies/contract/testing');
+    const gate = new FakeGate();
+    gate.auditNow = async () => {
+      throw new Error('audit append failed');
+    };
+    let sent = 0;
+    const worker = `fy_device_id_${'a'.repeat(22)}`;
+    const host = await testHost({
+      plugins: [daemon],
+      fakes: { gate, vault: new FakeVault() },
+      vault: { PROXY_USER: 'fixture-user', PROXY_PASSWORD: 'fixture-password' },
+      config: {
+        'browsers.yaml': {
+          identities: {
+            agent: {
+              machine: worker,
+              ...(selection === 'own'
+                ? {
+                    proxy: {
+                      url: 'http://own.test:8080',
+                      username: '${secret:PROXY_USER}',
+                      password: '${secret:PROXY_PASSWORD}',
+                      bypass: [],
+                    },
+                  }
+                : {}),
+            },
+          },
+        },
+      },
+      uses: {
+        ferrets: { get: async () => ({ name: 'fixture' }) },
+        proxies: {
+          workerProxy: async () => ({
+            proxy: fakeProxy('home', 'http://proxy.test:8080', 'fixture-password'),
+            onDown: 'stop',
+            valid: () => true,
+          }),
+        },
+        remotes: {
+          state: () => 'online',
+          open: async (_machine: string, _kind: string, _launch: string, options: RemoteOpenOptions) => {
+            await options.before?.(worker);
+            sent++;
+            return { ok: false, sentence: 'must not send' };
+          },
+        },
+      },
+    });
+    try {
+      // Act
+      const result = await host.request('POST', '/v1/ferrets/f1/browser', { body: { action: 'start' }, as: owner() });
+      // Assert
+      expect(result.status).not.toBe(200);
+      expect(result.body).toContain('audit append failed');
+      expect(sent).toBe(0);
+    } finally {
+      await host.stop();
+    }
+  });

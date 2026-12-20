@@ -37,6 +37,19 @@ export class FrameLink<In, Out> {
     ];
   }
 
+  /** Includes every layer's accepted bytes. Unknown transport state is never treated as an empty link. */
+  get bufferedBytes(): number {
+    return this.#over
+      ? Number.POSITIVE_INFINITY
+      : this.#queued + (this.pipe.bufferedBytes?.() ?? Number.POSITIVE_INFINITY);
+  }
+
+  /** No await between the final check and the write. A sensitive frame never joins an existing queue. */
+  sendNow(frame: Out, valid: () => boolean): boolean {
+    if (this.bufferedBytes !== 0 || !valid()) return false;
+    return this.send(frame);
+  }
+
   /** Queues one frame. False when the link is over (nothing was sent). */
   send(frame: Out): boolean {
     if (this.#over) return false;

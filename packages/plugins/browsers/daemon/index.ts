@@ -190,7 +190,7 @@ export function buildBrowsers(
       ok: false as const,
       sentence: `The machine "${machine}" is not reachable: this daemon has no remote machines.`,
     };
-  const remoteLaunches = new RemoteLaunches();
+  const remoteLaunches = new RemoteLaunches(kernel.clock);
   let stopProxyWatch: (() => void) | undefined;
   kernel.lifecycle.onStop(() => stopProxyWatch?.());
 
@@ -214,6 +214,10 @@ export function buildBrowsers(
           if (pooled !== undefined) return pooled;
           const current = config();
           const setting = current?.identities?.[identity]?.proxy ?? current?.proxy;
+          if (setting === undefined && ctx.uses.proxies.current() === undefined && ctx.uses.proxies.enabled() !== false)
+            throw new Error(
+              'Proxies is enabled but is not serving. This browser will not go direct; check Settings › Proxies.',
+            );
           return setting === undefined ? undefined : resolveBrowserProxy(setting, await proxySecrets(setting));
         },
         remoteLaunches,
@@ -244,8 +248,13 @@ export function buildBrowsers(
               valid,
             };
           const proxies = ctx.uses.proxies.current();
-          if (proxies === undefined)
-            return { inherited: true, valid: () => valid() && ctx.uses.proxies.current() === undefined };
+          if (proxies === undefined) {
+            if (ctx.uses.proxies.enabled() !== false)
+              throw new Error(
+                'Proxies is enabled but is not serving. This browser will not go direct; check Settings › Proxies.',
+              );
+            return { inherited: true, valid: () => valid() && ctx.uses.proxies.enabled() === false };
+          }
           if (proxies.workerProxy === undefined)
             throw new Error(
               'The worker proxy choice cannot be checked. Check Settings › Proxies before launching this browser.',
@@ -285,7 +294,10 @@ export function buildBrowsers(
         machine: machineOf,
         machineState,
         remote,
-        audit: async draft => await ctx.needs.gate.audit(draft),
+        audit: async draft => {
+          if (!(await ctx.needs.gate.auditNow(draft)))
+            throw new Error('The credential transfer audit was not appended.');
+        },
         engine: identity => engineFor(config()?.identities?.[identity]?.engine ?? config()?.engine),
         // Stealth (docs/browser-mode.md): the machine switch in EFFECT (a held `on` is not read) is on, and this identity has not
         // opted out. Its zone and language come from where its proxy exits, and a direct launch keeps the machine's own.

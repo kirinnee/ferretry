@@ -28,6 +28,10 @@ export class StreamByteLink implements ByteLink {
     private readonly clock: Pick<Clock, 'after'>,
   ) {}
 
+  bufferedBytes(): number {
+    return this.#ended ? Number.POSITIVE_INFINITY : this.downstream.bufferedBytes();
+  }
+
   write(bytes: Uint8Array): number {
     if (this.#ended || bytes.length === 0) return 0;
     if (this.downstream.bufferedBytes() > HIGH_WATER_BYTES) return this.#later();

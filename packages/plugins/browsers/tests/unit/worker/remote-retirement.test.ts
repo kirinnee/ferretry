@@ -5,7 +5,7 @@ import type { RemoteEnd, RemoteProcess } from '@ferretry/plugin-remotes/contract
 
 test('the production launcher registers unanswered processes so a switch change waits for their real exit', async () => {
   // Arrange
-  const lifecycle = new RemoteLaunches();
+  const lifecycle = new RemoteLaunches({ after: () => () => {} });
   const queued = Promise.withResolvers<void>();
   const acknowledged = Promise.withResolvers<void>();
   const exited = Promise.withResolvers<RemoteEnd>();

@@ -82,6 +82,12 @@ export class LaneMux {
     };
     return {
       write: bytes => this.#write(lane, bytes),
+      bufferedBytes: () =>
+        this.#over || lane.ended
+          ? Number.POSITIVE_INFINITY
+          : (this.#current?.length ?? 0) +
+            [...this.#lanes.values()].reduce((sum, one) => sum + (one.pending?.length ?? 0), 0) +
+            (this.raw.bufferedBytes?.() ?? Number.POSITIVE_INFINITY),
       onData: listener => add(lane.data, listener),
       onWritable: listener => add(lane.writable, listener),
       onClose: listener => add(lane.closed, listener),

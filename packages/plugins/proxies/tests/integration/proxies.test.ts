@@ -6,7 +6,7 @@
 import { describe, expect, test } from 'bun:test';
 import { createConfigFiles } from '../../../../core/kernel/host/config/service.ts';
 import { createMemoryHostFs } from '../../../../core/kernel/host/state/memory-fs.ts';
-import { FakeVault } from '@ferretry/core-vault/contract/testing';
+import { FakeVault, FakeSealedDocuments } from '@ferretry/core-vault/contract/testing';
 import { testHost } from '../../../../core/kernel/testing/index.ts';
 import type { Clock, ConfigFileDef, Log } from '@ferretry/kernel/contract';
 import { PROXIES_CONFIG, ProxiesPort, ProxiesFileSchema } from '../../contract/index.ts';
@@ -83,7 +83,7 @@ describe('the Proxies port', () => {
       plugins: [daemon],
       ...(config === undefined ? {} : { config: { 'proxies.yaml': config } }),
       vault,
-      fakes: { vault: new FakeVault() },
+      fakes: { vault: new FakeVault(), sealed: new FakeSealedDocuments() },
     });
     return { host, api: host.provided(ProxiesPort) };
   }
@@ -134,7 +134,7 @@ test('a worker browser needs no approval for an entry without a sign-in, and an 
   // Arrange
   const host = await testHost({
     plugins: [daemon],
-    fakes: { vault: new FakeVault() },
+    fakes: { vault: new FakeVault(), sealed: new FakeSealedDocuments() },
     config: { 'proxies.yaml': { pool: { plain: { url: 'http://plain.test:8080' } }, machine: { via: 'plain' } } },
   });
   try {
@@ -158,7 +158,7 @@ test('turning Access off does not disable the existing host proxy forwarder', as
   // Arrange
   const host = await testHost({
     plugins: [daemon],
-    fakes: { vault: new FakeVault() },
+    fakes: { vault: new FakeVault(), sealed: new FakeSealedDocuments() },
     config: { 'proxies.yaml': { pool: { plain: { url: 'http://plain.test:8080' } }, machine: { via: 'plain' } } },
   });
   try {

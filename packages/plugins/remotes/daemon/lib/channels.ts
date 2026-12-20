@@ -32,6 +32,7 @@ interface Live {
   readonly ended: (end: RemoteEnd) => void;
   closing: boolean;
   discard: boolean;
+  sensitive: boolean;
 }
 
 /**
@@ -63,7 +64,8 @@ class LinkChannels {
         this.#pending.delete(ch);
         entry.done({ ok: false, sentence: gone });
       }
-      for (const [ch, entry] of [...this.#live]) this.#finish(ch, entry, { code: null, sentence: gone });
+      for (const [ch, entry] of [...this.#live])
+        this.#finish(ch, entry, { code: null, sentence: gone, linkLost: true });
       // A fault (a frame the link could not read, a stalled reader) also ends the session; a close that already ended it is a no-op.
       worker.end({ code: 4400, reason: why.slice(0, 200) });
     });
@@ -79,6 +81,7 @@ class LinkChannels {
     before?: RemoteOpenOptions['before'],
     valid?: () => boolean,
     started?: RemoteOpenOptions['started'],
+    sensitive = false,
   ): Promise<RemoteOpen> {
     const name = this.worker.name;
     if (!this.worker.capabilities.includes(kind))
@@ -103,8 +106,12 @@ class LinkChannels {
         ok: false,
         sentence: 'The browser proxy choice changed; start the browser again from Settings › Proxies.',
       };
+    if (this.#over) return { ok: false, sentence: `The machine "${name}" is offline.` };
+    if (sensitive && this.#frames.bufferedBytes !== 0 && !(await this.#waitEmpty()))
+      return { ok: false, sentence: 'The worker link is busy; no proxy sign-in was sent. Try again in a few seconds.' };
     const ch = this.#next++;
     const channel = this.#adopt(ch);
+    this.#live.get(ch)!.sensitive = sensitive;
     try {
       started?.(channel);
     } catch {
@@ -120,12 +127,26 @@ class LinkChannels {
         resolve({ ok: false, sentence: `The machine "${name}" did not answer in time.` });
       });
       this.#pending.set(ch, { done: resolve, cancel });
-      if (!this.#over && this.#frames.send({ t: 'open', ch, kind, launch })) return;
+      const frame: HostFrame = { t: 'open', ch, kind, launch };
+      if (
+        !this.#over &&
+        (sensitive ? this.#frames.sendNow(frame, () => valid?.() !== false) : this.#frames.send(frame))
+      )
+        return;
       cancel();
       this.#pending.delete(ch);
       this.#finish(ch, this.#live.get(ch)!, { code: null, sentence: 'The machine is offline.' });
       resolve({ ok: false, sentence: `The machine "${name}" is offline.` });
     });
+  }
+
+  async #waitEmpty(): Promise<boolean> {
+    for (let attempt = 0; attempt < 120; ++attempt) {
+      if (this.#over) return false;
+      if (this.#frames.bufferedBytes === 0) return true;
+      await new Promise<void>(resolve => this.clock.after(milliseconds(25), resolve));
+    }
+    return false;
   }
 
   #hear(frame: WorkerFrame): void {
@@ -184,7 +205,7 @@ class LinkChannels {
     const settled = new Promise<RemoteEnd>(resolve => {
       ended = resolve;
     });
-    this.#live.set(ch, { output, ended, closing: false, discard: false });
+    this.#live.set(ch, { output, ended, closing: false, discard: false, sensitive: false });
     const remote: RemoteProcess = {
       output: stream,
       ended: settled,
@@ -197,6 +218,10 @@ class LinkChannels {
         if (live !== undefined && !live.closing) {
           live.closing = true;
           live.discard = true;
+          if (live.sensitive && this.#frames.bufferedBytes !== 0) {
+            this.#frames.close();
+            return;
+          }
           this.#frames.send({ t: 'close', ch });
         }
       },
@@ -270,7 +295,7 @@ export class RemoteChannels {
         ok: false,
         sentence: `Two workers call themselves "${machine}". Rename one (FYW_NAME), then try again.`,
       };
-    return await only.open(kind, launch, options.before, options.valid, options.started);
+    return await only.open(kind, launch, options.before, options.valid, options.started, options.byId === true);
   }
 
   /** The links whose device id is exactly `machine`. */

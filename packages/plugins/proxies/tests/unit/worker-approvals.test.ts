@@ -10,10 +10,13 @@ function world() {
   let saved: unknown;
   const subject = new WorkerProxyApprovals({
     file: () => file,
-    workers: async () => [{ id: worker, name: 'W'.repeat(64), platform: 'worker' }],
-    state: {
-      read: async () => ({ ok: true, value: undefined }),
-      write: async (_def, value) => {
+    workers: async () => [
+      { id: worker, name: 'W'.repeat(64), platform: 'worker', createdAt: '2026-12-20T00:00:00.000Z' },
+    ],
+    now: () => '2026-12-20T01:00:00.000Z',
+    document: {
+      get: async () => undefined,
+      put: async (_name, value) => {
         saved = value;
       },
     },
@@ -105,12 +108,26 @@ describe('worker proxy consent', () => {
 test('restored consent is read as a record; state damage refuses, and a failed save never grants in memory', async () => {
   // Arrange
   const file = ProxiesFileSchema.parse({ pool: { home: entry } });
-  const ports = { file: () => file, workers: async () => [{ id: worker, name: 'worker', platform: 'worker' }] };
+  const ports = {
+    file: () => file,
+    workers: async () => [{ id: worker, name: 'worker', platform: 'worker', createdAt: '2026-12-20T00:00:00.000Z' }],
+  };
   const restored = new WorkerProxyApprovals({
     ...ports,
-    state: {
-      read: async () => ({ ok: true, value: [{ worker, proxy: 'home', entry }] }) as never,
-      write: async () => undefined,
+    now: () => '2026-12-20T01:00:00.000Z',
+    document: {
+      get: async () =>
+        JSON.stringify([
+          {
+            worker,
+            proxy: 'home',
+            entry,
+            approvalId: 'a6682ae9-9975-4262-a0cc-f6ddad047b27',
+            approvedAt: '2026-12-20T01:00:00.000Z',
+            workerCreatedAt: '2026-12-20T00:00:00.000Z',
+          },
+        ]),
+      put: async () => undefined,
     },
   });
   // Act + assert
@@ -121,22 +138,27 @@ test('restored consent is read as a record; state damage refuses, and a failed s
   expect(valid()).toBe(false);
   const damaged = new WorkerProxyApprovals({
     ...ports,
-    state: {
-      read: async () => ({ ok: false, error: {} }) as never,
-      write: async () => undefined,
+    now: () => '2026-12-20T01:00:00.000Z',
+    document: {
+      get: async () => {
+        throw new Error('unreadable');
+      },
+      put: async () => undefined,
     },
   });
-  await expect(damaged.pair(worker, 'home')).rejects.toThrow('could not be read');
+  expect((await damaged.pair(worker, 'home')).approved).toBe(false);
+  expect(damaged.sentence()).toContain('could not be opened');
   const failing = new WorkerProxyApprovals({
     ...ports,
-    state: {
-      read: async () => ({ ok: true, value: undefined }),
-      write: async () => {
+    now: () => '2026-12-20T01:00:00.000Z',
+    document: {
+      get: async () => undefined,
+      put: async () => {
         throw new Error('cannot write');
       },
     },
   });
-  await expect(failing.approve(worker, 'home', (() => true) as ClaimFreshStepUp)).rejects.toThrow('cannot write');
+  await expect(failing.approve(worker, 'home', (() => true) as ClaimFreshStepUp)).rejects.toThrow('could not be saved');
   expect((await failing.pair(worker, 'home')).approved).toBe(false);
   await expect(restored.pair('unknown', 'home')).rejects.toThrow('current worker');
   await expect(restored.pair(worker, 'missing')).rejects.toThrow('current worker');
@@ -156,10 +178,11 @@ test('a config change in the claim or while the record is being saved wins over 
   let fired = false;
   during = new WorkerProxyApprovals({
     file: () => ProxiesFileSchema.parse({ pool: { home: entry } }),
-    workers: async () => [{ id: worker, name: 'worker', platform: 'worker' }],
-    state: {
-      read: async () => ({ ok: true, value: undefined }),
-      write: async () => {
+    workers: async () => [{ id: worker, name: 'worker', platform: 'worker', createdAt: '2026-12-20T00:00:00.000Z' }],
+    now: () => '2026-12-20T01:00:00.000Z',
+    document: {
+      get: async () => undefined,
+      put: async () => {
         if (!fired) {
           fired = true;
           during.changed(true);
@@ -187,10 +210,11 @@ test('a delayed approval cannot overwrite a revoke on disk and revive after rest
   let first = true;
   const ports = {
     file: () => ProxiesFileSchema.parse({ pool: { home: entry } }),
-    workers: async () => [{ id: worker, name: 'worker', platform: 'worker' }],
-    state: {
-      read: async () => ({ ok: true, value: saved }) as never,
-      write: async (_def: unknown, value: unknown) => {
+    workers: async () => [{ id: worker, name: 'worker', platform: 'worker', createdAt: '2026-12-20T00:00:00.000Z' }],
+    now: () => '2026-12-20T01:00:00.000Z',
+    document: {
+      get: async () => saved as string | undefined,
+      put: async (_name: unknown, value: unknown) => {
         if (first) {
           first = false;
           started();

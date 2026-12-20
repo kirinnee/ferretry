@@ -36,7 +36,7 @@ describe('channels to a worker machine', () => {
     const answer = await opening;
     if (!answer.ok) throw new Error(answer.sentence);
 
-    answer.process.write('x'.repeat(70_000) + '\n');
+    answer.process.write(`${'x'.repeat(70_000)}\n`);
     const sent = worker.heard.slice(1);
     expect(sent.map(frame => frame.t)).toEqual(['data', 'data', 'data']);
     expect(sent.map(frame => (frame.t === 'data' ? frame.text.length : 0)).reduce((a, b) => a + b)).toBe(70_001);
@@ -362,4 +362,110 @@ test('late output from a retired browser cannot end another browser on the same 
   expect(worker.ended).toEqual([]);
   expect(await read(active.process.output)).toBe('still running');
   expect((await retired.process.ended).code).toBe(0);
+});
+
+test('a sensitive open checks consent at transport admission and ends a link with remaining bytes on withdrawal', async () => {
+  // Arrange: production StreamByteLink and lane mux; a downstream that begins buffering the admitted frame.
+  const { StreamByteLink } = await import('../../daemon/lib/stream-link.ts');
+  const { LaneMux } = await import('../../contract/lanes.ts');
+  let buffered = 0;
+  let sends = 0;
+  const clock = manualClock();
+  const raw = new StreamByteLink(
+    {
+      bufferedBytes: () => buffered,
+      send: (bytes: string | Uint8Array) => {
+        sends++;
+        buffered += bytes.length;
+        return bytes.length;
+      },
+    } as never,
+    clock,
+  );
+  const mux = new LaneMux(raw, () => {});
+  const registry = new WorkerRegistry();
+  const hub = hubOver(registry, clock);
+  const ended: number[] = [];
+  registry.admit(
+    {
+      id: 'w1',
+      name: 'worker',
+      capabilities: ['browser'],
+      linkedAt: '2026-12-20T00:00:00Z',
+      bytes: raw,
+      lane: name => mux.lane(name),
+      end: close => {
+        ended.push(close.code);
+        raw.finish();
+      },
+    },
+    () => {},
+  );
+  let process!: import('../../contract/port.ts').RemoteProcess;
+  // Act
+  const opening = hub.open('w1', 'browser', '{"identity":"work","password":"fixture"}', {
+    byId: true,
+    valid: () => true,
+    started: value => {
+      process = value;
+    },
+  });
+  expect(sends).toBe(1);
+  process.close();
+  // Assert: close is not queued behind the remaining credential bytes.
+  expect(ended).toHaveLength(1);
+  expect(sends).toBe(1);
+  expect((await process.ended).linkLost).toBe(true);
+  expect((await opening).ok).toBe(false);
+});
+
+test('a backed-up credential open is bounded, and final withdrawal sends no open after the link becomes free', async () => {
+  // Arrange
+  for (const release of [false, true]) {
+    const { StreamByteLink } = await import('../../daemon/lib/stream-link.ts');
+    const { LaneMux } = await import('../../contract/lanes.ts');
+    let buffered = 1;
+    let sends = 0;
+    let valid = true;
+    const clock = manualClock();
+    const raw = new StreamByteLink(
+      {
+        bufferedBytes: () => buffered,
+        send: () => {
+          sends++;
+          return 1;
+        },
+      } as never,
+      clock,
+    );
+    const mux = new LaneMux(raw, () => {});
+    const registry = new WorkerRegistry();
+    const hub = hubOver(registry, clock);
+    registry.admit(
+      {
+        id: 'w1',
+        name: 'worker',
+        capabilities: ['browser'],
+        linkedAt: '2026-12-20T00:00:00Z',
+        bytes: raw,
+        lane: name => mux.lane(name),
+        end: () => raw.finish(),
+      },
+      () => {},
+    );
+    // Act
+    const opening = hub.open('w1', 'browser', LAUNCH, { byId: true, valid: () => valid });
+    if (release) {
+      valid = false;
+      buffered = 0;
+    }
+    for (let step = 0; step < 121; step++) {
+      clock.fire();
+      await Promise.resolve();
+    }
+    // Assert
+    expect((await opening).ok).toBe(false);
+    expect(sends).toBe(0);
+    raw.finish();
+  }
 });

@@ -79,3 +79,24 @@ test('a refused consent remains not approved and shows the daemon sentence', asy
     await view.unmount();
   }
 });
+
+test('missing or damaged approval storage is explained alongside the still-visible machine settings', async () => {
+  // Arrange
+  const input = document();
+  input.status.approvalProblem = 'Worker approvals could not be opened. No proxy sign-in is approved.';
+  const view = await mount(
+    <ProxyWorkerApprovals
+      client={{ call: async () => ({}) } as CallClient}
+      document={input}
+      mayChange
+      reload={() => {}}
+    />,
+  );
+  try {
+    // Act + assert
+    expect(view.container.querySelector('[role="status"]')?.textContent).toContain('could not be opened');
+    expect(view.container.textContent).toContain('Not approved for home');
+  } finally {
+    await view.unmount();
+  }
+});

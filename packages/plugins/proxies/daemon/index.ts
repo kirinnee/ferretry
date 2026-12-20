@@ -2,7 +2,7 @@ import { implementDaemon } from '@ferretry/kernel/manifest';
 import { ApiError } from '@ferretry/kernel/contract';
 import { workerApprovalRoutes } from './worker-approval.ts';
 import { WorkerProxyApprovals } from './lib/worker-approvals.ts';
-import { PROXIES_CONFIG, type ProxiesFile, ProxiesFileSchema } from '../contract/index.ts';
+import { PROXIES_CONFIG, WORKER_PROXY_APPROVALS, type ProxiesFile, ProxiesFileSchema } from '../contract/index.ts';
 import manifest from '../manifest.ts';
 import { proxiesRoutes } from './routes.ts';
 import { ForwarderHost } from './lib/forwarder-host.ts';
@@ -16,14 +16,15 @@ import { ProxyResolver } from './lib/resolver.ts';
  * nothing here ever acts on a file the owner has not confirmed.
  */
 export default implementDaemon(manifest, {
-  build: ({ kernel, uses }) => {
+  build: ({ kernel, uses, needs }) => {
     const fallback = ProxiesFileSchema.parse({});
     const file = (): ProxiesFile => (kernel.config.file(PROXIES_CONFIG) as ProxiesFile | undefined) ?? fallback;
     const proxies = new ProxyResolver(file, kernel.secrets);
     const approvals = new WorkerProxyApprovals({
       file,
       workers: () => uses.access.current()?.devices() ?? Promise.resolve([]),
-      state: kernel.state,
+      document: needs.sealed.open(kernel.state, WORKER_PROXY_APPROVALS),
+      now: () => kernel.clock.now(),
     });
     const unwatch = kernel.config.watch(PROXIES_CONFIG, () => approvals.changed());
     const unwatchState = kernel.config.watchState(PROXIES_CONFIG, change => {
@@ -37,7 +38,14 @@ export default implementDaemon(manifest, {
     const forwarder = new ForwarderHost(proxies, kernel.state);
     kernel.lifecycle.onStop(() => forwarder.close());
     return {
-      routes: { ...proxiesRoutes(proxies, () => approvals.view()), ...workerApprovalRoutes(approvals) },
+      routes: {
+        ...proxiesRoutes(
+          proxies,
+          () => approvals.view(),
+          () => approvals.sentence(),
+        ),
+        ...workerApprovalRoutes(approvals),
+      },
       subscribers: {
         'access.devices-changed': async ({ device, change }) => {
           if (change === 'revoked' || change === 'expired') approvals.removedWorker(String(device));

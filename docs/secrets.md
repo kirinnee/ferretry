@@ -3177,3 +3177,5 @@ needs leave its Linux piped-core-dump limitation open.
 
 **GAP:** the relay is a process of the same user as that worker's ferrets. A same-user process there could read its memory,
 as with “In every terminal”. End-to-end transport and crash-dump guards do not protect a compromised worker user.
+
+Worker proxy approvals are authenticated with Vault’s existing per-plugin sealed documents; a same-user process that can use the vault key, or restore an older sealed file, can restore consent here too (it can already read the store).

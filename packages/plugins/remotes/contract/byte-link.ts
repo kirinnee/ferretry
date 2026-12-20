@@ -10,6 +10,8 @@ import type { Cancel } from '@ferretry/kernel/contract';
  */
 export interface ByteLink {
   write(bytes: Uint8Array): number;
+  /** All bytes accepted but not yet sent, including lower layers; absent means unknown (refuse sensitive writes). */
+  bufferedBytes?(): number;
   onData(listener: (chunk: Uint8Array) => void): Cancel;
   onWritable(listener: () => void): Cancel;
   /** The link ended, from either side. Called once. */

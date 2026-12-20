@@ -153,6 +153,10 @@ export class FakeGate implements GateApi {
   async audit(draft: AuditDraft): Promise<void> {
     this.audits.push(draft);
   }
+  async auditNow(draft: AuditDraft): Promise<boolean> {
+    await this.audit(draft);
+    return true;
+  }
   policy(): GateConfig | undefined {
     return this.#policy;
   }

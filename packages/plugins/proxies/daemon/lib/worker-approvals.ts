@@ -1,16 +1,18 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { ApiError, type StatePort } from '@ferretry/kernel/contract';
+import { ApiError } from '@ferretry/kernel/contract';
 import type { ClaimFreshStepUp } from '@ferretry/core-gate/contract';
 import { STEP_UP_ACTS } from '@ferretry/core-gate/contract';
-import { WORKER_PROXY_APPROVALS, type PoolEntry, type ProxiesFile } from '../../contract/index.ts';
+import type { SealedDocumentHandle } from '@ferretry/core-vault/contract';
+import { WorkerProxyRecordsSchema, type ProxiesFile } from '../../contract/index.ts';
 
-type Approval = { worker: string; proxy: string; entry: PoolEntry };
-type Worker = { readonly id: string; readonly name: string; readonly platform: string };
+type Approval = (typeof WorkerProxyRecordsSchema)['_output'][number];
+type Worker = { readonly id: string; readonly name: string; readonly platform: string; readonly createdAt: string };
 const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
 
 /** Daemon-owned consent records. YAML cannot create one. Changes destroy records, including across a later restore. */
 export class WorkerProxyApprovals {
   private approvals: Approval[] = [];
+  private problem: string | undefined;
   private previous: ProxiesFile;
   private revision = randomUUID();
   private readonly listeners = new Set<() => void>();
@@ -22,16 +24,38 @@ export class WorkerProxyApprovals {
     private readonly ports: {
       readonly file: () => ProxiesFile;
       readonly workers: () => Promise<readonly Worker[]>;
-      readonly state: Pick<StatePort, 'read' | 'write'>;
+      readonly document: Pick<SealedDocumentHandle, 'get' | 'put'>;
+      readonly now: () => string;
     },
   ) {
     this.previous = ports.file();
     this.loaded = (async () => {
-      const read = await ports.state.read(WORKER_PROXY_APPROVALS);
-      if (!read.ok) throw new Error('The worker approvals could not be read; check Settings › Proxies.');
-      this.approvals = (read.value ?? []).filter(one => same(this.previous.pool[one.proxy], one.entry));
+      try {
+        const read = await ports.document.get('approvals');
+        if (read === undefined) throw new Error('missing');
+        const records = WorkerProxyRecordsSchema.parse(JSON.parse(read));
+        this.approvals = records.filter(one => same(this.previous.pool[one.proxy], one.entry));
+      } catch {
+        this.problem =
+          'Worker approvals are missing or could not be opened. No proxy sign-in is approved; check Settings › Proxies.';
+      }
     })();
     void this.loaded.catch(() => undefined);
+  }
+
+  sentence(): string | undefined {
+    return this.problem;
+  }
+
+  private async save(next: Approval[]): Promise<void> {
+    try {
+      await this.ports.document.put('approvals', JSON.stringify(next));
+      this.problem = undefined;
+    } catch {
+      this.approvals = [];
+      this.problem = 'Worker approvals could not be saved. No proxy sign-in is approved; check Settings › Proxies.';
+      throw new Error(this.problem);
+    }
   }
 
   stamp(): () => boolean {
@@ -56,7 +80,7 @@ export class WorkerProxyApprovals {
         one =>
           !reset && same(before.pool[one.proxy], current.pool[one.proxy]) && same(one.entry, current.pool[one.proxy]),
       );
-      await this.ports.state.write(WORKER_PROXY_APPROVALS, this.approvals);
+      await this.save(this.approvals);
     });
     void this.writes.catch(() => undefined);
     for (const listener of this.listeners) listener();
@@ -68,7 +92,7 @@ export class WorkerProxyApprovals {
     this.writes = this.writes.then(async () => {
       await this.loaded;
       this.approvals = this.approvals.filter(one => one.worker !== worker);
-      await this.ports.state.write(WORKER_PROXY_APPROVALS, this.approvals);
+      await this.save(this.approvals);
     });
     void this.writes.catch(() => undefined);
     for (const listener of this.listeners) listener();
@@ -76,7 +100,7 @@ export class WorkerProxyApprovals {
 
   async stop(): Promise<void> {
     this.changed();
-    await this.writes;
+    await this.writes.catch(() => undefined);
   }
 
   async pair(worker: string, proxy: string) {
@@ -94,9 +118,16 @@ export class WorkerProxyApprovals {
       .digest('hex')}:${JSON.stringify([found.name, proxy])}`;
     const approved =
       entry.username === undefined ||
-      this.approvals.some(one => one.worker === worker && one.proxy === proxy && same(one.entry, entry));
+      this.approvals.some(
+        one =>
+          one.worker === worker &&
+          one.workerCreatedAt === found.createdAt &&
+          one.proxy === proxy &&
+          same(one.entry, entry),
+      );
     return {
       subject,
+      workerCreatedAt: found.createdAt,
       entry,
       approved,
       valid: () =>
@@ -115,9 +146,16 @@ export class WorkerProxyApprovals {
         throw new ApiError(409, 'The proxy changed during approval; approve it again.', 'proxy_changed');
       const next = [
         ...this.approvals.filter(one => one.worker !== worker || one.proxy !== proxy),
-        { worker, proxy, entry: pair.entry },
+        {
+          worker,
+          proxy,
+          entry: pair.entry,
+          approvalId: randomUUID(),
+          approvedAt: this.ports.now(),
+          workerCreatedAt: pair.workerCreatedAt,
+        },
       ];
-      await this.ports.state.write(WORKER_PROXY_APPROVALS, next);
+      await this.save(next);
       if (!pair.valid())
         throw new ApiError(409, 'The proxy changed during approval; approve it again.', 'proxy_changed');
       this.approvals = next;
@@ -137,14 +175,19 @@ export class WorkerProxyApprovals {
 
   async view() {
     await this.loaded;
-    await this.writes;
+    await this.writes.catch(() => undefined);
     return (await this.ports.workers())
       .filter(one => one.platform === 'worker')
       .map(one => ({
         id: one.id,
         name: one.name,
         approved: this.approvals
-          .filter(pair => pair.worker === one.id && same(this.ports.file().pool[pair.proxy], pair.entry))
+          .filter(
+            pair =>
+              pair.worker === one.id &&
+              pair.workerCreatedAt === one.createdAt &&
+              same(this.ports.file().pool[pair.proxy], pair.entry),
+          )
           .map(pair => pair.proxy),
       }));
   }

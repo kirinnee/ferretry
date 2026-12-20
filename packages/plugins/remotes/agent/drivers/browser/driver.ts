@@ -31,6 +31,8 @@ export interface BrowserDriverPorts {
   /** Runs `run` after `delayMs`; the returned function cancels it. */
   readonly after: (delayMs: number, run: () => void) => () => void;
   readonly say: (line: string) => void;
+  /** Live programs across reconnects, removed only on real child exit; no proxy policy is kept here. */
+  readonly identities?: Map<string, DriverChild>;
 }
 
 /** How long a program asked to stop gets before it is killed. It reaps Chrome itself, so this is generous. */
@@ -39,6 +41,7 @@ export const STOP_GRACE_MS = 10_000;
 /** Serves the daemon's channels on one link. Returns what to call when the link ends: every program it started is stopped. */
 export function serveBrowserChannels(ports: BrowserDriverPorts, pipe: ByteLink): () => void {
   const running = new Map<number, DriverChild>();
+  const identities = ports.identities ?? new Map<string, DriverChild>();
   const frames = new FrameLink<HostFrame, WorkerFrame>(pipe, HostFrameSchema);
 
   const stop = (child: DriverChild): void => {
@@ -49,6 +52,20 @@ export function serveBrowserChannels(ports: BrowserDriverPorts, pipe: ByteLink):
 
   frames.onFrame(frame => {
     if (frame.t === 'open') {
+      let identity: unknown;
+      try {
+        identity = JSON.parse(frame.launch).identity;
+      } catch {
+        /* The browser host refuses malformed launch text. */
+      }
+      if (typeof identity === 'string' && identities.has(identity)) {
+        frames.send({
+          t: 'refused',
+          ch: frame.ch,
+          sentence: 'The earlier browser for this identity is still stopping on this worker. Try again after it exits.',
+        });
+        return;
+      }
       if (running.has(frame.ch) || running.size >= MAX_CHANNELS) {
         frames.send({
           t: 'refused',
@@ -70,6 +87,12 @@ export function serveBrowserChannels(ports: BrowserDriverPorts, pipe: ByteLink):
         return;
       }
       running.set(frame.ch, child);
+      if (typeof identity === 'string') {
+        identities.set(identity, child);
+        void child.exited.then(() => {
+          if (identities.get(identity as string) === child) identities.delete(identity as string);
+        });
+      }
       frames.send({ t: 'opened', ch: frame.ch });
       child.write(`${frame.launch}\n`);
       // The asynchronous output loop must not retain the secret-bearing launch document.

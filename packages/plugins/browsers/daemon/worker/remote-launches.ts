@@ -1,8 +1,31 @@
+import type { Clock } from '@ferretry/kernel/contract';
+import { milliseconds } from '@ferretry/std';
 import type { RemoteProcess } from '@ferretry/plugin-remotes/contract';
 import { BrowserControlError } from './control/index.ts';
 
 /** Daemon-only retirement. The worker holds no policy or acknowledgment state between launches. */
 export class RemoteLaunches {
+  constructor(private readonly clock: Pick<Clock, 'after'>) {}
+
+  private async confirmRetirement(process: RemoteProcess): Promise<void> {
+    let cancel = () => {};
+    const deadline = new Promise<never>((_resolve, reject) => {
+      cancel = this.clock.after(milliseconds(12_000), () =>
+        reject(
+          new BrowserControlError(
+            'launch_failed',
+            'The previous worker browser has not confirmed exit. No replacement was started; try again after it stops.',
+          ),
+        ),
+      );
+    });
+    try {
+      await Promise.race([process.ended, deadline]);
+    } finally {
+      cancel();
+    }
+    // Link loss is not exit. Replacement admission is then the WORKER's live-process check, shared across links.
+  }
   private revision = 0;
   private readonly running = new Map<string, { process: RemoteProcess; inherited: boolean }>();
   private readonly starts = new Map<string, Promise<unknown>>();
@@ -28,7 +51,7 @@ export class RemoteLaunches {
         const previous = this.running.get(identity);
         if (previous !== undefined) {
           previous.process.close();
-          await previous.process.ended;
+          await this.confirmRetirement(previous.process);
         }
         const revision = this.revision;
         let inherited = false;
@@ -36,8 +59,8 @@ export class RemoteLaunches {
         const track = (process: RemoteProcess): void => {
           const entry = { process, inherited };
           this.running.set(identity, entry);
-          void process.ended.then(() => {
-            if (this.running.get(identity) === entry) this.running.delete(identity);
+          void process.ended.then(end => {
+            if (end.linkLost !== true && this.running.get(identity) === entry) this.running.delete(identity);
           });
         };
         return await work({
@@ -50,7 +73,7 @@ export class RemoteLaunches {
             track(process);
             if (!valid()) {
               process.close();
-              await process.ended;
+              await this.confirmRetirement(process);
               throw new BrowserControlError(
                 'launch_failed',
                 'The machine proxy changed during this launch; start the browser again.',

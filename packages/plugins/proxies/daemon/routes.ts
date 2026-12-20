@@ -5,6 +5,7 @@ import type { ProxiesApi, ProxiesStatus } from '../contract/index.ts';
 export function proxiesRoutes(
   proxies: Pick<ProxiesApi, 'machine' | 'pool'>,
   workers?: () => Promise<NonNullable<ProxiesStatus['workers']>>,
+  approvalProblem?: () => string | undefined,
 ) {
   return {
     'GET /v1/proxies': async () => {
@@ -30,6 +31,7 @@ export function proxiesRoutes(
         machine: proxies.machine(),
         pool,
         ...(workers === undefined ? {} : { workers: await workers() }),
+        ...(approvalProblem?.() === undefined ? {} : { approvalProblem: approvalProblem?.() }),
       } satisfies ProxiesStatus);
     },
   };

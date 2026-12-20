@@ -190,7 +190,7 @@ export interface LauncherPorts {
 }
 
 export class NodeSessionBrowserLauncher implements BrowserSessionLauncher {
-  private readonly remoteLaunches = new RemoteLaunches();
+  private readonly remoteLaunches: RemoteLaunches;
   constructor(
     private readonly profile: BrowserProfilePort,
     /** Starts the browser worker PROCESS (`kernel.spawn.start` of the worker program; `../index.ts`). */
@@ -200,7 +200,9 @@ export class NodeSessionBrowserLauncher implements BrowserSessionLauncher {
     private readonly connectWorker: (options: WorkerClientOptions) => Promise<BrowserWorkerClient> = options =>
       BrowserWorkerClient.connect(options),
     private readonly modes: SessionBrowserModeOptions,
-  ) {}
+  ) {
+    this.remoteLaunches = new RemoteLaunches(ports.clock);
+  }
 
   async launch(
     viewport: { readonly width: number; readonly height: number },

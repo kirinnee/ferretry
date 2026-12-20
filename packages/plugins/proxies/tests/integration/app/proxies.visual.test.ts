@@ -78,6 +78,15 @@ describe('Settings › Proxies worker approval', () => {
           expect(await tab.locator('[data-proxy-workers]').innerText()).toContain('Not approved for home');
           expect(await tab.locator('[data-proxy-workers]').innerText()).toContain('W'.repeat(64));
           expect(await tab.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+          for (const row of await tab.locator('[data-proxy-workers] li').all()) {
+            const bounds = await row.boundingBox();
+            expect(bounds).not.toBeNull();
+            if (viewport.phone) expect(bounds!.height).toBeGreaterThan(100);
+            else {
+              expect(bounds!.height).toBeLessThan(80);
+              expect((await row.locator('strong').boundingBox())!.width).toBeGreaterThan(40);
+            }
+          }
           await tab.getByRole('button', { name: 'Approve sign-in', exact: true }).scrollIntoViewIfNeeded();
           await tab.evaluate(() => window.scrollTo(0, 0));
           if (shotsDir !== '') {

@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { owner, ownerWithPasskey, ferret, device, testHost } from '@ferretry/kernel/testing';
 import { fakeAccess } from '@ferretry/plugin-access/contract/testing';
-import { FakeVault } from '@ferretry/core-vault/contract/testing';
+import { FakeVault, FakeSealedDocuments } from '@ferretry/core-vault/contract/testing';
 import { PairedDeviceSchema } from '@ferretry/plugin-access/contract';
 import { NO_DEVICE_GRANTS, STEP_UP_ACTS } from '@ferretry/core-gate/contract';
 import { ProxiesPort } from '../../contract/index.ts';
@@ -17,6 +17,7 @@ async function world() {
     vault: { PROXY_U: 'fixture-user', PROXY_P: 'fixture-password' },
     fakes: {
       vault: new FakeVault(),
+      sealed: new FakeSealedDocuments(),
     },
     uses: {
       access: fakeAccess({
@@ -106,5 +107,82 @@ test('deleting and recreating a pool entry cannot revive its production consent 
     expect(replay.status).toBe(403);
   } finally {
     await subject.stop();
+  }
+});
+
+test('Vault-backed consent refuses hand-written, edited and corrupt records on restart while the machine route keeps serving', async () => {
+  // Arrange: use the real Vault half and its real sealed-document writer, not a fake authenticity check.
+  const { default: vaultDaemon } = await import('@ferretry/core-vault/daemon');
+  const { FakeGate } = await import('@ferretry/core-gate/contract/testing');
+  const { WORKER_PROXY_APPROVALS } = await import('../../contract/index.ts');
+  let host = await testHost({
+    plugins: [vaultDaemon, daemon],
+    config: { 'proxies.yaml': { pool: { home: entry }, machine: { via: 'home' } } },
+    vault: { PROXY_U: 'fixture-user', PROXY_P: 'fixture-password' },
+    fakes: { gate: new FakeGate(), asks: {} },
+    uses: {
+      access: fakeAccess({
+        devices: [
+          PairedDeviceSchema.parse({
+            id: worker,
+            name: 'worker',
+            platform: 'worker',
+            createdAt: '2026-12-20T00:00:00Z',
+            lastSeenAt: '2026-12-20T00:00:00Z',
+            idleExpiresAt: '2027-01-20T00:00:00Z',
+            grants: NO_DEVICE_GRANTS,
+          }),
+        ],
+      }),
+    },
+  });
+  try {
+    const demand = (await host.request('POST', '/v1/proxies/workers/approve', { body: pair, as: owner() })).json<{
+      demand: { subject: string };
+    }>().demand;
+    expect(
+      (
+        await host.request('POST', '/v1/proxies/workers/approve', {
+          body: pair,
+          as: ownerWithPasskey((_act, bound) => bound === demand.subject),
+        })
+      ).status,
+    ).toBe(200);
+    host = await host.restart();
+    expect(
+      (await host.request('GET', '/v1/proxies', { as: owner() })).json<{ workers: { approved: string[] }[] }>()
+        .workers[0]?.approved,
+    ).toEqual(['home']);
+    const bytes = host.state('proxies').rawBytes(WORKER_PROXY_APPROVALS.state)!;
+    const edited = JSON.parse(new TextDecoder().decode(bytes));
+    const ciphertext = edited.entries.approvals.ciphertext as string;
+    edited.entries.approvals.ciphertext = (ciphertext[0] === 'A' ? 'B' : 'A') + ciphertext.slice(1);
+    const handwritten = [
+      {
+        ...pair,
+        entry,
+        approvalId: 'a6682ae9-9975-4262-a0cc-f6ddad047b27',
+        approvedAt: '2026-12-20T01:00:00Z',
+        workerCreatedAt: '2026-12-20T00:00:00Z',
+      },
+    ];
+    for (const invalid of [JSON.stringify(handwritten), JSON.stringify(edited), '{corrupt']) {
+      // Act: plant bytes before the next daemon boot.
+      host.state('proxies').plantBytes(WORKER_PROXY_APPROVALS.state, new TextEncoder().encode(invalid));
+      host = await host.restart();
+      // Assert: approval damage never removes the machine route or grants a direct fallback.
+      const status = await host.request('GET', '/v1/proxies', { as: owner() });
+      expect(status.status).toBe(200);
+      expect(
+        status.json<{ machine: { via: string }; workers: { approved: string[] }[]; approvalProblem: string }>(),
+      ).toMatchObject({
+        machine: { via: 'home' },
+        workers: [{ approved: [] }],
+        approvalProblem: expect.stringContaining('could not be opened'),
+      });
+      await expect(host.provided(ProxiesPort).workerProxy?.(worker)).rejects.toThrow('not approved');
+    }
+  } finally {
+    await host.stop();
   }
 });

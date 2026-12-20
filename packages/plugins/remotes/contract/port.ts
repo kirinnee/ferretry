@@ -9,6 +9,8 @@ export type RemoteMachineState = 'online' | 'offline' | 'unknown';
 
 /** How a remote process ended: its exit code (`null` when stopped by a signal) and one sentence a person can read. */
 export interface RemoteEnd {
+  /** The transport disappeared; this is NOT evidence that the far program exited. */
+  readonly linkLost?: true;
   readonly code: number | null;
   readonly sentence: string;
 }
