@@ -24,12 +24,9 @@ import { BoardIndex, type LaneSets } from '../board/graph.ts';
 import type { BoardStore, LaneSetSource } from '../board/ports.ts';
 import { openWorking } from '../board/working-index.ts';
 import { freedEventOf } from './open.ts';
-import { stackChange, stackedOn } from './stack.ts';
+import { STACK_KIND, stackChange, stackedOn } from './stack.ts';
 import { composeTrains, type GroupWait, type TrainGroup } from './trains.ts';
 import { deriveUnits, unitTasksOf } from './units.ts';
-
-/** The wait kind E23 writes for a stack (spelled in `stack.ts` as `STACK_KIND`; its event is `merged`). */
-const STACK_KIND = 'stack-after';
 
 /** The events a merge supplies: the task is built (a ship wait), or its change has merged (a stack or a conflict). */
 const MERGE_EVENTS: ReadonlySet<string> = new Set(['built', 'merged']);
