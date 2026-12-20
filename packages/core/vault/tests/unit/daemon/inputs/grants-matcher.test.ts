@@ -290,13 +290,13 @@ describe('matchSignInGrant: every check holds or nothing is typed (one row per c
     should(reasonOf(ticked, noKey)).equal('factor-changed');
   });
 
-  it('I211 check 17: the first fill pins the form; a later one with another form misses, the same one fills', () => {
+  it('I211 check 17: a form outside the history misses (form-unseen), the same one fills', () => {
     const first = matchSignInGrant(grant(), sighting(), new Map());
     if (!first.ok) throw new Error('expected a fill');
     const pinned = new Map([[first.fieldSet, first.identity]]);
     should(reasonOf(grant(), sighting(), pinned)).equal('filled');
     const renamed = page({}, [pageField('user'), pageField('pass', {}, { name: 'pwd' })]);
-    should(reasonOf(grant(), sighting({ facts: renamed }), pinned)).equal('form-changed');
+    should(reasonOf(grant(), sighting({ facts: renamed }), pinned)).equal('form-unseen');
   });
 
   it('check 17: with history, a password form must be one of them', () => {
