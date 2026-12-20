@@ -17,7 +17,7 @@ const Folder = z
   );
 
 /** Read from the same manifest/hash as the code. Merely requesting a limit never changes machine settings. */
-export const PluginLimitsSchema = z.strictObject({
+const PluginLimitsSchema = z.strictObject({
   memoryMiB: z.number().int().min(32).max(1_048_576).default(512),
   folders: z
     .array(z.strictObject({ path: Folder, write: z.boolean().default(false) }))
