@@ -363,24 +363,37 @@ export function createNodeHostFs(options: NodeHostFsOptions = {}): HostFs {
     },
     async makeDurable(path, stateRoot) {
       const directories = stateDirectoryChain(path, stateRoot);
-      let handle: FileHandle;
+      let handle: FileHandle | undefined;
       try {
         handle = await open(path, constants.O_RDWR | constants.O_NOFOLLOW);
       } catch (error) {
-        if (isMissing(error)) return;
-        throw error;
+        if (!isMissing(error)) throw error;
       }
       try {
-        const held = await handle.stat({ bigint: true });
-        if (!held.isFile()) throw new Error('not a regular file');
-        await handle.sync();
-        for (const directory of directories) await files.syncDirectory(directory);
+        const held = await handle?.stat({ bigint: true });
+        if (held !== undefined && !held.isFile()) throw new Error('not a regular file');
+        await handle?.sync();
+        // mkdir may have succeeded before a create failed. Certify those existing levels even without a leaf file;
+        // no absent level is made, and a root that has never existed costs no directory sync.
+        for (const directory of directories) {
+          let found: Awaited<ReturnType<typeof lstat>>;
+          try {
+            found = await lstat(directory);
+          } catch (error) {
+            if (isMissing(error)) continue;
+            throw error;
+          }
+          if (!found.isDirectory()) throw new Error('not a directory');
+          await files.syncDirectory(directory);
+        }
         // Keep the inode alive through this comparison: a replacement must not inherit the old file's durability.
-        const named = await lstat(path, { bigint: true });
-        if (!named.isFile() || named.dev !== held.dev || named.ino !== held.ino)
-          throw new Error('the durable file name changed while it was being synced');
+        if (held !== undefined) {
+          const named = await lstat(path, { bigint: true });
+          if (!named.isFile() || named.dev !== held.dev || named.ino !== held.ino)
+            throw new Error('the durable file name changed while it was being synced');
+        }
       } finally {
-        await handle.close();
+        await handle?.close();
       }
     },
     async ensureDirectory(path, mode) {

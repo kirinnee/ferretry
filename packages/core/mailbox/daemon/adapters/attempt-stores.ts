@@ -134,18 +134,27 @@ export class AttemptStores {
     if (!read.ok || (read.value !== undefined && read.value.unreadable - Number(read.value.tornTail === true) !== 0))
       throw new Error('the attempt ledger has unreadable records');
     live(handle);
+    let durable = true;
+    const writeChecked = <T>(work: () => Promise<T>): Promise<T> =>
+      handle.io.runExclusive(async () => {
+        live(handle);
+        try {
+          if (!durable) {
+            await this.deps.state.makeDurable(AttemptsFile, ferret);
+            live(handle);
+            durable = true;
+          }
+          return await work();
+        } catch (error) {
+          // Keep the same event/store in memory, but never retry through a name left uncertified by that failure.
+          durable = false;
+          throw error;
+        }
+      });
     const state: AttemptState = {
       lines: this.deps.state.lines.bind(this.deps.state),
-      append: (file, entry, name) =>
-        handle.io.runExclusive(async () => {
-          live(handle);
-          return await this.deps.state.append(file, entry, name);
-        }),
-      write: (file, value, name) =>
-        handle.io.runExclusive(async () => {
-          live(handle);
-          return await this.deps.state.write(file, value, name);
-        }),
+      append: (file, entry, name) => writeChecked(async () => await this.deps.state.append(file, entry, name)),
+      write: (file, value, name) => writeChecked(async () => await this.deps.state.write(file, value, name)),
     };
     const store = await AttemptStateStore.open(
       state,
