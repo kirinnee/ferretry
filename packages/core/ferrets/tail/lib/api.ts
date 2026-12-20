@@ -5,7 +5,8 @@
  *   - `tails.attach` / `tails.detach`: which ferrets the host tails and which transcript file each one reads. A repeat is
  *     harmless (`none`): the host keeps what it has.
  *   - `tails.resume`: what the host holds NOW: its boot and the newest committed version of every ferret it tails. The daemon's
- *     mirror asks for nothing older than what it already has (resume by version).
+ *     mirror asks for nothing older than what it already has (resume by version). A ferret whose log did not answer is
+ *     listed in `unreadable`, never left out: an empty log and a failed read are different answers.
  *   - `tails.read`: one page (at most 50 rows, fewer when the answer would be too big) of a ferret's COMMITTED log after a
  *     version. It is how a mirror catches up: it pages from the version it holds until it reaches the head it was told of.
  *   - stream `tails.live`: ONE stream for every ferret (a bus allows a caller 128 streams and a host serves 300 tails), carrying
@@ -68,6 +69,8 @@ export type ResumeWire = {
     /** The ferret's registers as saved text, so a mirror that missed the changes while the link was down has them. */
     readonly registers: string;
   }[];
+  /** Ferrets the host tails whose log did not answer: not empty and not lost, so the daemon asks again. Absent from an older host. */
+  readonly unreadable?: string[];
 };
 export type ReadWire = { readonly records: WireRecord[]; readonly gapBefore: boolean };
 export type RegistersWire = { readonly ferretId: string; readonly registers: string };

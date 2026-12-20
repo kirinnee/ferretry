@@ -78,8 +78,8 @@ export function createTailSupervisor(deps: TailSupervisorDeps): TailSupervisor {
           told.clear();
           return;
         }
-        // Whole or not, the link is up: a ferret the roster names is attached either way, and one that could not be caught up is
-        // tried again by the mirror itself.
+        // Whole or not, the link is up: a ferret the roster names is attached either way, and one that could not be caught up, or
+        // that the host did not take, is tried again by the mirror itself (it remembers the attachment).
         await deps.mirror.link(deps.peer());
         await reconcile();
       }),

@@ -257,7 +257,7 @@ describe('tail sync: reading the log by version', () => {
     expect(await sync.read('oak', 1, 0)).toMatchObject({ gapBefore: true });
   });
 
-  test('a log that will not answer is no answer: read says nothing, head says nothing', async () => {
+  test('a log that will not answer is no answer: read says nothing, head says it could not be read (never "empty")', async () => {
     const { reader } = await seeded(2);
     const broken: TailLogReader = {
       ...reader,
@@ -266,8 +266,17 @@ describe('tail sync: reading the log by version', () => {
     };
     const sync = createTailSync({ reader: broken, epoch: EPOCH });
     expect(await sync.read('oak', 1, 0)).toBeUndefined();
-    expect(await sync.head('oak')).toBeUndefined();
-    expect(await createTailSync({ reader, epoch: EPOCH }).head('oak')).toEqual({ epoch: 1, seq: 2 });
+    expect(await sync.head('oak')).toMatchObject({ ok: false, error: 'log-unreadable' });
+    const throwing = createTailSync({
+      reader: { ...reader, head: () => Promise.reject(new Error('disk')) },
+      epoch: EPOCH,
+    });
+    expect(await throwing.head('oak')).toMatchObject({ ok: false });
+    expect(await createTailSync({ reader, epoch: EPOCH }).head('oak')).toEqual({
+      ok: true,
+      value: { epoch: 1, seq: 2 },
+    });
+    expect(await createTailSync({ reader, epoch: EPOCH }).head('nobody')).toEqual({ ok: true, value: undefined });
   });
 });
 
