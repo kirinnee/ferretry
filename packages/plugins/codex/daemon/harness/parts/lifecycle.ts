@@ -28,6 +28,7 @@ import {
   codexToolsServerArguments,
 } from '../../lib/fixed-layer.ts';
 import { codexLaunchSettingsRecord } from '../../lib/launch-settings.ts';
+import { codexSignalArguments } from '../../lib/signal-hook.ts';
 import { codexCorrelationArguments, codexCorrelationServerArguments } from '../../lib/transcript/rollout.ts';
 import type { HarnessPart } from './context.ts';
 
@@ -55,6 +56,7 @@ type LaunchChannel = NonNullable<CodexLaunchSettingsRecord['channel']>;
 export const lifecyclePart: HarnessPart<'start' | 'resume' | 'stop'> = ({
   kernel,
   locate,
+  probe,
   permissionModeNow,
   settingsNow,
   hooksNow,
@@ -81,6 +83,13 @@ export const lifecyclePart: HarnessPart<'start' | 'resume' | 'stop'> = ({
     // tier) costs nothing extra, so it is passed as asked.
     const fast =
       spec.options?.fast === true && !(await options.fastVerified?.(spec.model)) ? undefined : spec.options?.fast;
+    // A failed version read removes optional signals, never the ability to launch Codex.
+    let version: string | undefined;
+    try {
+      version = await probe.launchVersion?.(executable, kernel.clock);
+    } catch {
+      /* unknown capability: omit the optional hook overlay */
+    }
     // The ONE builder, for the TUI and (through its configuration overrides) for the app-server of a protocol launch.
     const argv = buildCodexLaunchArgv({
       executable,
@@ -94,6 +103,7 @@ export const lifecyclePart: HarnessPart<'start' | 'resume' | 'stop'> = ({
         ...(channel === 'protocol' ? [] : codexCorrelationArguments(spec.home)),
         ...CODEX_QUESTIONS_OFF,
         ...codexToolsServerArguments(options.fyCommand ?? 'fy'),
+        ...codexSignalArguments(version, settingsFlags(items)),
       ],
       ...(resume === undefined ? {} : { resume }),
       ...(spec.model === undefined ? {} : { model: spec.model }),

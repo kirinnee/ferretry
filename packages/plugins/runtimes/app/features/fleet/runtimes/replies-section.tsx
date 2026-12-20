@@ -9,7 +9,7 @@ import { useState } from 'react';
 import type { RuntimeView } from '../../../../contract/index.ts';
 import type { AccountChanges } from '../shell/apply-change-panel.tsx';
 import { currentDaemon, followInApp } from '../shell/machine-route.ts';
-import { REPLIES_NOTE, type RepliesChoice, repliesChange, repliesControl } from './replies-model.ts';
+import { type RepliesChoice, repliesChange, repliesControl } from './replies-model.ts';
 
 export function RepliesSection({
   runtime,
@@ -46,7 +46,7 @@ export function RepliesSection({
     <div className="flex flex-col gap-2" data-runtime-replies="">
       <ChoiceCards
         label="Replies"
-        value={control.value}
+        value={control.value ?? ''}
         disabled={!online || changes.busy}
         onChange={next => void pick(next)}
         options={control.cards.map(card => ({
@@ -66,6 +66,11 @@ export function RepliesSection({
           Open Settings
         </a>
       )}
+      {control.condition === undefined ? null : (
+        <p className="m-0 text-cell leading-base text-muted" data-runtime-replies-condition="">
+          {control.condition}
+        </p>
+      )}
       {runtime.channel.why === undefined ? null : (
         <p className="m-0 text-cell leading-base text-warn" data-runtime-replies-why="">
           {runtime.channel.why}
@@ -77,7 +82,7 @@ export function RepliesSection({
         </p>
       )}
       <p className="m-0 text-meta leading-base text-muted" data-runtime-replies-note="">
-        {REPLIES_NOTE}
+        {control.note}
       </p>
     </div>
   );

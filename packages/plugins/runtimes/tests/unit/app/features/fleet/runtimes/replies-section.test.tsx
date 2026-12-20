@@ -110,6 +110,46 @@ describe('the Replies section', () => {
     expect(view.container.querySelector('[data-runtime-replies-why]')?.textContent).toBe(why);
   });
 
+  it('shows the condition under the cards when the default is conditional', async () => {
+    const { view } = await open({
+      ...CHOICE,
+      replies: { ...CHOICE.replies, defaultCondition: 'Starts Live only when trusted.' } as ChannelView['replies'],
+    });
+    expect(view.container.querySelector('[data-runtime-replies-condition]')?.textContent).toBe(
+      'Starts Live only when trusted.',
+    );
+  });
+
+  it('leaves both cards unpicked on a conditional default, and a click on Live from there writes channel: protocol', async () => {
+    const { view, calls } = await open({
+      ...CHOICE,
+      replies: {
+        ...CHOICE.replies,
+        protocol: 'acp',
+        defaultCondition: 'Starts Live only when trusted.',
+      } as ChannelView['replies'],
+    });
+    const checked = [...view.container.querySelectorAll<HTMLInputElement>('input[type="radio"]')].map(
+      input => input.checked,
+    );
+    expect(checked).toEqual([false, false]);
+    await interact(() =>
+      must(view.container.querySelector<HTMLInputElement>('[data-choice="protocol"] input'), 'Live').click(),
+    );
+    await settle();
+    expect(proposed(calls)).toEqual([{ kind: 'runtime.channel', name: base().name, channel: 'protocol' }]);
+  });
+
+  it('says a change reaches new agents only for a harness that fixes its runner at creation', async () => {
+    const { view } = await open({
+      ...CHOICE,
+      replies: { ...CHOICE.replies, newAgentsOnly: true } as ChannelView['replies'],
+    });
+    expect(view.container.querySelector('[data-runtime-replies-note]')?.textContent).toBe(
+      'Applies to new agents only. An existing agent keeps the route it started on.',
+    );
+  });
+
   it('sends Normal as typed, and reads the machine again', async () => {
     const { view, calls, reads } = await open(CHOICE);
     await interact(() =>

@@ -28,7 +28,8 @@ export const NPM_LATEST_URL = `https://registry.npmjs.org/${CODEX_PACKAGES.npm}/
 
 /** The version `codex --version` printed — `codex-cli 0.145.0` — or `undefined` when there is none to read. */
 export function parseCodexVersion(output: string): string | undefined {
-  return /\b(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)\b/u.exec(output)?.[1];
+  const version = /^codex-cli[ \t]+([^\s]+)[ \t]*\r?$/mu.exec(output)?.[1];
+  return version !== undefined && VERSION_PATTERN.test(version) ? version : undefined;
 }
 
 interface ParsedVersion {
