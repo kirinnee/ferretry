@@ -138,11 +138,33 @@ const FILES: DetectorFiles = {
   vad: { path: '/p/vad', bytes: 2, sha256: 'b' },
 };
 
-function detectorRig(script: Script = {}) {
+/** A clock whose timers fire only when a test says so: no real timers anywhere. */
+class TimerClock {
+  readonly waits: number[] = [];
+  private readonly timers: { fn: () => void; live: boolean }[] = [];
+  after = (delay: number, fn: () => void): (() => void) => {
+    const timer = { fn, live: true };
+    this.waits.push(delay);
+    this.timers.push(timer);
+    return () => {
+      timer.live = false;
+    };
+  };
+  /** Every timer still waiting fires now. */
+  elapse(): void {
+    for (const timer of this.timers) {
+      if (!timer.live) continue;
+      timer.live = false;
+      timer.fn();
+    }
+  }
+}
+
+function detectorRig(script: Script = {}, clock: Pick<TimerClock, 'after'> = { after: () => () => undefined }) {
   const threads: ThreadFake[] = [];
   const logged: string[] = [];
   const detector = new DetectorEngine({
-    clock: { after: () => () => undefined },
+    clock,
     start: () => {
       const thread = new ThreadFake(script, SPANS);
       threads.push(thread);
@@ -158,6 +180,81 @@ const SECOND = new Float32Array(16_000).fill(0.25);
 const settle = async (): Promise<void> => {
   await Bun.sleep(5);
 };
+
+/** A detect that never answers until the returned function is called (a channel that is alive but stuck). */
+const stuck = (script: Script): (() => void) => {
+  let release: () => void = () => undefined;
+  script.detectGate = new Promise<void>(resolve => (release = resolve));
+  return release;
+};
+
+describe('the detector engine: a stuck channel', () => {
+  test('a detect that never answers is given up on at the deadline: it answers undefined, so the caller detects itself', async () => {
+    const script: Script = {};
+    const clock = new TimerClock();
+    const test = detectorRig(script, clock);
+    await test.detector.warm(() => FILES);
+    stuck(script);
+    const pending = test.detector.detect(SECOND, () => FILES);
+    await settle();
+    clock.elapse();
+    expect(await pending).toBeUndefined();
+    // About a second, never more: a pause check cannot wait longer than that for a channel that is not answering.
+    expect(clock.waits.at(-1)).toBeLessThanOrEqual(1_000);
+    expect(test.logged).toContain('voice.detector.call_failed');
+  });
+
+  test('three hangs in a row drop the detector like three refusals; it is never called again', async () => {
+    const script: Script = {};
+    const clock = new TimerClock();
+    const test = detectorRig(script, clock);
+    await test.detector.warm(() => FILES);
+    for (let call = 0; call < 3; call += 1) {
+      stuck(script);
+      const pending = test.detector.detect(SECOND, () => FILES);
+      await settle();
+      clock.elapse();
+      expect(await pending).toBeUndefined();
+    }
+    expect(test.logged).toContain('voice.detector.given_up');
+    expect(test.threads[0]?.terminated).toBe(true);
+    expect(await test.detector.detect(SECOND, () => FILES)).toBeUndefined();
+    expect(test.threads).toHaveLength(1);
+    expect(test.threads[0]?.kinds.filter(kind => kind === 'detect')).toHaveLength(3);
+  });
+
+  test('a late answer after the deadline is ignored: it neither throws nor wipes the strikes', async () => {
+    const script: Script = {};
+    const clock = new TimerClock();
+    const test = detectorRig(script, clock);
+    await test.detector.warm(() => FILES);
+    const late = stuck(script);
+    const first = test.detector.detect(SECOND, () => FILES);
+    await settle();
+    clock.elapse();
+    expect(await first).toBeUndefined();
+    late();
+    await settle();
+    // Two more hangs: with the late answer ignored these are strikes two and three, so the thread is given up.
+    for (let call = 0; call < 2; call += 1) {
+      stuck(script);
+      const pending = test.detector.detect(SECOND, () => FILES);
+      await settle();
+      clock.elapse();
+      expect(await pending).toBeUndefined();
+    }
+    expect(test.logged).toContain('voice.detector.given_up');
+  });
+
+  test('an answer inside the deadline is served, and its timer is let go', async () => {
+    const clock = new TimerClock();
+    const test = detectorRig({}, clock);
+    await test.detector.warm(() => FILES);
+    expect(await test.detector.detect(SECOND, () => FILES)).toEqual(SPANS);
+    clock.elapse();
+    expect(test.logged).not.toContain('voice.detector.call_failed');
+  });
+});
 
 describe('the detector engine', () => {
   test('loads Silero alone on a thread of its own, answers its spans, and keeps the one thread for the next call', async () => {
@@ -304,7 +401,14 @@ describe('the detector engine', () => {
 });
 
 /** A speech engine on the native build whose files are all held, with a detector thread of its own beside the engine's thread. */
-function engineRig(options: { script?: Script; detectorScript?: Script; detector?: boolean } = {}) {
+function engineRig(
+  options: {
+    script?: Script;
+    detectorScript?: Script;
+    detector?: boolean;
+    detectorClock?: Pick<TimerClock, 'after'>;
+  } = {},
+) {
   const files = new Files();
   for (const file of [...CATALOG, ...TARGET.files]) files.held.set(file.role, bytesOf(TEXTS.get(file.role) ?? ''));
   const engineThreads: ThreadFake[] = [];
@@ -312,7 +416,7 @@ function engineRig(options: { script?: Script; detectorScript?: Script; detector
   const logged: string[] = [];
   const log = { info: (message: string) => logged.push(message), warn: (message: string) => logged.push(message) };
   const detector = new DetectorEngine({
-    clock: { after: () => () => undefined },
+    clock: options.detectorClock ?? { after: () => () => undefined },
     start: () => {
       const thread = new ThreadFake(options.detectorScript ?? {}, SPANS);
       detectorThreads.push(thread);
@@ -397,6 +501,24 @@ describe('the speech engine on the native build', () => {
     }
     expect(test.logged).toContain('voice.detector.given_up');
     expect(test.engineThreads[0]?.kinds.filter(kind => kind === 'detect')).toHaveLength(5);
+  });
+
+  test('a detector channel that is alive but stuck cannot stall a pause check: the engine’s thread answers at the deadline, and three hangs drop it', async () => {
+    const clock = new TimerClock();
+    const detectorScript: Script = {};
+    const test = engineRig({ detectorScript, detectorClock: clock });
+    await test.engine.detectSpeech(SECOND);
+    await settle();
+    for (let call = 0; call < 3; call += 1) {
+      stuck(detectorScript);
+      const pending = test.engine.detectSpeech(SECOND);
+      await settle();
+      clock.elapse();
+      expect(await pending).toEqual(OWN_SPANS);
+    }
+    expect(test.logged).toContain('voice.detector.given_up');
+    expect(await test.engine.detectSpeech(SECOND)).toEqual(OWN_SPANS);
+    expect(test.detectorThreads[0]?.kinds.filter(kind => kind === 'detect')).toHaveLength(3);
   });
 
   test('an engine without a detector detects on its own thread', async () => {
