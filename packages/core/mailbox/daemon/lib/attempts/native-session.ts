@@ -1,4 +1,4 @@
-import type { FerretTailView, TailSendAccess } from '@ferretry/core-ferrets/contract';
+import type { FerretTailView, SendProof, TailSendAccess } from '@ferretry/core-ferrets/contract';
 import type { Clock } from '@ferretry/kernel/contract';
 import type { SerialExecutor } from '../../../contract/serial-ports.ts';
 import { AttemptLedger, type AttemptStore, type SendStatus } from './ledger.ts';
@@ -27,15 +27,25 @@ export class NativeSession {
     readonly processIdentity: () => Promise<string | undefined>;
     readonly beforeHand: (sendId: string) => Promise<boolean>;
     readonly project: (entry: SendEntry) => Promise<boolean>;
+    /** Exact receipt names arriving after publication; runs in the same retry queue as public fate/effects. */
+    readonly alias?: (proof: SendProof) => Promise<void>;
     readonly warn: (message: string) => void;
   }) {
-    this.proofs = new NativeProofs(deps.view, deps.port);
     this.projection = new AttemptProjection({
       clock: deps.clock,
       store: deps.store,
       apply: deps.project,
-      warn: () => deps.warn('a committed Tail fate could not be published; its durable projection remains owed'),
+      warn: () => deps.warn('a Tail publication could not finish; its queued work will retry'),
     });
+    this.proofs = new NativeProofs(
+      deps.view,
+      deps.port,
+      deps.alias === undefined
+        ? undefined
+        : proof => {
+            this.projection.publishAlias(async () => await deps.alias!(proof));
+          },
+    );
     this.ledger = new AttemptLedger({
       port: this.proofs.port,
       store: deps.store,

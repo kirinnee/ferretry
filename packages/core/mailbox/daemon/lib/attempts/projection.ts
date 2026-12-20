@@ -41,6 +41,14 @@ export class AttemptProjection {
     });
   }
 
+  /** Late exact aliases share the fate/effect queue, so they cannot race a publication already in progress. */
+  publishAlias(work: () => Promise<void>): void {
+    if (this.stopped) return;
+    this.events.enqueue(async () => {
+      if (!this.stopped) await work();
+    });
+  }
+
   dispose(): void {
     this.stopped = true;
     this.events.dispose();

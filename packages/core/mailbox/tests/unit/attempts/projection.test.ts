@@ -55,6 +55,56 @@ function world() {
   };
 }
 
+test('a late alias waits behind the fate publication and runs after its durable debt is acknowledged', async () => {
+  const w = world();
+  const entry = fate('invented-one');
+  w.debt.set(entry.sendId, entry);
+  let finish!: () => void;
+  const gate = new Promise<void>(resolve => {
+    finish = resolve;
+  });
+  const trace: string[] = [];
+  w.apply(async () => {
+    trace.push('fate began');
+    await gate;
+    trace.push('fate published');
+    return true;
+  });
+  w.projection.wake();
+  await flush();
+  w.projection.publishAlias(async () => {
+    expect(w.debt.size).toBe(0);
+    trace.push('alias published');
+  });
+  await flush();
+  expect(trace).toEqual(['fate began']);
+  finish();
+  await flush();
+  expect(trace).toEqual(['fate began', 'fate published', 'alias published']);
+  w.projection.dispose();
+  w.projection.publishAlias(async () => {
+    throw new Error('stopped publication');
+  });
+  await flush();
+  expect(w.warnings()).toBe(0);
+});
+
+test('a failed late alias write stays in the existing retry lane and is retried without another wake', async () => {
+  const w = world();
+  let calls = 0;
+  w.projection.publishAlias(async () => {
+    calls += 1;
+    if (calls === 1) throw new Error('invented alias write failure');
+  });
+  await flush();
+  expect(calls).toBe(1);
+  expect(w.warnings()).toBe(1);
+  await w.clock.advance(1000);
+  await flush();
+  expect(calls).toBe(2);
+  w.projection.dispose();
+});
+
 test('a committed fate is acknowledged only after its public ledger and effects finish', async () => {
   const w = world();
   const entry = fate('invented-one');

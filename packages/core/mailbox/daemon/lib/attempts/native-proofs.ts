@@ -11,7 +11,11 @@ export class NativeProofs implements AttemptEvidence {
   private readonly stops = new Set<() => void>();
   private stopped = false;
 
-  constructor(view: FerretTailView, upstream: SendPort) {
+  constructor(
+    view: FerretTailView,
+    upstream: SendPort,
+    private readonly alias?: (proof: SendProof) => void,
+  ) {
     const remember = (record: TailRecord): void => {
       if (record.sent !== undefined) this.remember({ ...record.sent, recordId: record.recordId });
     };
@@ -73,9 +77,11 @@ export class NativeProofs implements AttemptEvidence {
   private remember(proof: SendProof): void {
     if (this.stopped) return;
     const id = JSON.stringify([proof.recordId, proof.key]);
+    const fresh = !this.proofs.has(id);
     this.proofs.set(id, proof);
     while (this.proofs.size > PROOFS_LIMIT) this.proofs.delete(this.proofs.keys().next().value!);
     for (const listener of this.listeners) this.tell(listener, proof);
+    if (fresh && this.alias !== undefined) this.tell(this.alias, proof);
   }
 
   private tell(listener: (proof: SendProof) => void, proof: SendProof): void {
