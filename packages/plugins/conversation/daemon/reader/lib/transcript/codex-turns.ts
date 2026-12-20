@@ -4,9 +4,9 @@ import type { TranscriptEvent } from './types.ts';
  * The turn a Codex record belongs to, as far as the rollout itself proves it.
  *
  * Codex writes no turn id on its calls and messages: it writes a `task_started` and a `turn_context` record that NAME a turn,
- * and everything after them up to the turn's end belongs to it. `turnId` is that carried-forward id; `turnEnded` says the
- * turn's own `task_complete` or `turn_aborted` record sits LATER in the same read (a call it made and never got an output for
- * was cancelled with the turn).
+ * and everything after them up to the turn's end belongs to it. `turnId` is that carried-forward id; `turnEnded` retains a
+ * LATER end or start/context boundary in the same read. A call before that boundary cannot still be proved pending, even
+ * when an interrupted turn has no end record or the newer boundary names no turn. The tail view drops the markers themselves.
  */
 export interface CodexTurnTag {
   readonly turnId?: string;
@@ -25,18 +25,20 @@ export function codexTurnTags(events: readonly TranscriptEvent[]): readonly Code
   const ends: (string | undefined)[] = [];
   for (const event of events) {
     if (event.kind === 'turn' && event.state === 'started') {
+      const previous = current;
       current = event.turnId;
       turns.push(current);
-      ends.push(undefined);
+      ends.push(previous);
     } else if (event.kind === 'turn') {
       const turn = event.turnId ?? current;
       turns.push(turn);
       ends.push(turn);
       current = undefined;
-    } else if (event.kind === 'settings' && event.turnId !== undefined) {
+    } else if (event.kind === 'settings') {
+      const previous = current;
       current = event.turnId;
       turns.push(current);
-      ends.push(undefined);
+      ends.push(previous);
     } else {
       turns.push(current);
       ends.push(undefined);

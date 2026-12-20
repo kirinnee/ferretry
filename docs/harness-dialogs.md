@@ -295,8 +295,9 @@ makes, so it is a separate, narrowly typed path and not a dialog rule: the three
   result of a call, in the window, of another message: otherwise an older shell call of the same message may wait just outside it, and a message
   longer than the 200-record window is simply refused, however many results sit between its calls; a call that names no message is refused).
   **A Codex pane ferret is answered by TURN, not message** (ST-T): Codex writes no turn on a call, so the reader carries the turn forward from the
-  rollout's `task_started` / `turn_context` records (`turnId`; `turnEnded` when that turn's `task_complete` / `turn_aborted` sits later in the same
-  read, which is a cancelled turn: a call with no output for it). The same rules hold with the turn in the message's place (the window holds the
+  rollout's `task_started` / `turn_context` records (`turnId`; `turnEnded` when a later completion, abort, start or context supersedes a call,
+  including a boundary with no proved turn id). A recorded `typed` launch is required; a missing, unreadable or protocol launch refuses.
+  The same rules hold with the turn in the message's place (the window holds the
   turn's start after a record of another turn, nothing of another turn follows, one waiting call), and the command is the `cmd` of an
   `exec_command` call, MEASURED against codex 0.170.0 to be exactly what its approval prompt prints after `$ ` (any other tool form, `shell`,
   `shell_command`, `local_shell`, is not offered by that Codex and answers nothing). A protocol (app-server) ferret is not read from the

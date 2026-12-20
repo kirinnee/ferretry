@@ -56,7 +56,7 @@ function holdsTurnStart(events: readonly TranscriptEvent[], call: TranscriptEven
 
 /**
  * Whether the turn of `call` is still the newest thing the transcript says: the turn was not completed or aborted after the
- * call (`turnEnded`: a call with no output by then was cancelled with it), and no message or call of another turn, or of none,
+ * call or superseded by a later start/context boundary (`turnEnded`), and no message or call of another turn, or of none,
  * follows it (a later turn began). A later result is an answer to an earlier call and says nothing of the turn.
  */
 function turnStillOpen(events: readonly TranscriptEvent[], newest: TranscriptEvent): boolean {

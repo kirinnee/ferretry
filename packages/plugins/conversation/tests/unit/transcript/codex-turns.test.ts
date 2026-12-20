@@ -25,10 +25,10 @@ const tags = (events: readonly object[]) => codexTurnTags(events as unknown as r
 describe('the turn a Codex record belongs to (codexTurnTags)', () => {
   test('every record after a turn start carries that turn, up to the next marker', () => {
     expect(tags([started('t1'), said(), call('c1'), result('c1'), started('t2'), call('c2')])).toEqual([
-      { turnId: 't1' },
-      { turnId: 't1' },
-      { turnId: 't1' },
-      { turnId: 't1' },
+      { turnId: 't1', turnEnded: true },
+      { turnId: 't1', turnEnded: true },
+      { turnId: 't1', turnEnded: true },
+      { turnId: 't1', turnEnded: true },
       { turnId: 't2' },
       { turnId: 't2' },
     ]);
@@ -38,12 +38,8 @@ describe('the turn a Codex record belongs to (codexTurnTags)', () => {
     expect(tags([call('c0'), context('t1'), call('c1')])).toEqual([{}, { turnId: 't1' }, { turnId: 't1' }]);
   });
 
-  test('a settings record that names no turn changes nothing', () => {
-    expect(tags([started('t1'), context(), call('c1')])).toEqual([
-      { turnId: 't1' },
-      { turnId: 't1' },
-      { turnId: 't1' },
-    ]);
+  test('a settings record that names no turn invalidates the earlier turn and leaves later calls unproved', () => {
+    expect(tags([started('t1'), context(), call('c1')])).toEqual([{ turnId: 't1', turnEnded: true }, {}, {}]);
   });
 
   test('a record after the turn ended, with no new start, belongs to no turn', () => {
@@ -78,7 +74,16 @@ describe('the turn a Codex record belongs to (codexTurnTags)', () => {
   });
 
   test('a start that names no turn leaves the records after it untagged', () => {
-    expect(tags([started('t1'), started(), call('c1')])).toEqual([{ turnId: 't1' }, {}, {}]);
+    expect(tags([started('t1'), started(), call('c1')])).toEqual([{ turnId: 't1', turnEnded: true }, {}, {}]);
+  });
+
+  test('a repeated context retains the turn id but invalidates earlier calls, including after a same-id restart', () => {
+    expect(tags([started('t1'), call('old'), context('t1'), call('new')])).toEqual([
+      { turnId: 't1', turnEnded: true },
+      { turnId: 't1', turnEnded: true },
+      { turnId: 't1' },
+      { turnId: 't1' },
+    ]);
   });
 
   test('an end marker with no turn at all (a cut window) ends nothing', () => {

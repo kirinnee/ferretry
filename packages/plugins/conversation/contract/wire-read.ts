@@ -55,7 +55,7 @@ export const TranscriptEventSchema = z.discriminatedUnion('kind', [
     messageId: z.string().min(1).optional(),
     /** A Codex call's turn, carried forward from the rollout's turn markers (Codex names none on a call). */
     turnId: z.string().min(1).optional(),
-    /** The call's turn was completed or aborted LATER in the same read: a call with no result by then was cancelled. */
+    /** A later end or start/context boundary superseded this call: its turn can no longer be proved active. */
     turnEnded: z.literal(true).optional(),
   }),
   z.strictObject({

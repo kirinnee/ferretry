@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { ferret, owner, testHost } from '@ferretry/kernel/testing';
-import { CodexPort } from '../../contract/index.ts';
+import { ferretId } from '@ferretry/core-ferrets/contract/testing';
+import { CODEX_LAUNCH_SETTINGS, CodexPort } from '../../contract/index.ts';
 import daemon from '../../daemon/index.ts';
 
 /** A machine: `which codex` answers with `path` (or nothing); every other program fails. */
@@ -24,6 +25,31 @@ const npmLatest = async () =>
   new Response(JSON.stringify({ version: '0.145.0' }), { headers: { 'content-type': 'application/json' } });
 
 describe('codex daemon half', () => {
+  test('the recorded launch channel is read-only and refuses missing, older or damaged records', async () => {
+    const { spawn } = machine({});
+    const host = await testHost({ plugins: [daemon], spawn, fetch: npmLatest });
+    try {
+      const read = host.provided(CodexPort).recordedLaunchChannel;
+      expect(read).toBeDefined();
+      const id = ferretId('f1');
+      expect(await read?.(id)).toBeUndefined();
+      for (const channel of ['typed', 'protocol', undefined] as const) {
+        const raw = JSON.stringify({
+          format: 1,
+          sections: { 'permission-mode': 'a'.repeat(64), 'fixed-layer': 'b'.repeat(64), settings: 'c'.repeat(64) },
+          ...(channel === undefined ? {} : { channel }),
+        });
+        host.state('codex').plant(CODEX_LAUNCH_SETTINGS, raw, id);
+        expect(await read?.(id)).toBe(channel);
+        expect(host.state('codex').raw(CODEX_LAUNCH_SETTINGS, id)).toBe(raw);
+      }
+      host.state('codex').plant(CODEX_LAUNCH_SETTINGS, '{broken', id);
+      expect(await read?.(id)).toBeUndefined();
+    } finally {
+      await host.stop();
+    }
+  });
+
   test('the update view says plainly that codex is not on this machine', async () => {
     const { spawn } = machine({});
     const host = await testHost({ plugins: [daemon], spawn, fetch: npmLatest });

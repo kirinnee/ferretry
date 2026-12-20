@@ -187,6 +187,8 @@ export function buildReading(deps: {
   readonly workSources?: () => readonly WorkSource[];
   /** The transcript parsers harness plugins declare (`transcript.parsers`), asked on the first read. */
   readonly parsers?: () => readonly TranscriptParser[];
+  /** Codex's recorded launch route, never the runtime's current preference; absent or unproved means no pane candidate. */
+  readonly codexLaunchChannel?: (ferret: FerretId) => Promise<'typed' | 'protocol' | undefined>;
 }): ReadingHalf {
   const { kernel, ferrets, asks } = deps;
 
@@ -339,7 +341,10 @@ export function buildReading(deps: {
     // The one shell call a ferret waits on, from the masked tail of its own transcript; any failure is "none" (Warden refuses).
     pendingToolUse: async ferret => {
       try {
-        await knownFerret(ferret);
+        const summary = await ferrets.get(ferret);
+        if (summary === undefined) return undefined;
+        if (harnessFamily(summary.harness) === 'codex' && (await deps.codexLaunchChannel?.(ferret)) !== 'typed')
+          return undefined;
         const tail = await reader.reads.transcriptEvents(ferret, PENDING_TOOL_TAIL, true);
         return pendingToolUseIn(tail.events);
       } catch {

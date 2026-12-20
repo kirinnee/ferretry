@@ -66,6 +66,8 @@ export interface CodexApi {
   view(): Promise<HarnessCliView>;
   /** What discovery last found; `undefined` before the first look. Never reads the harness's sign-in files. */
   discovery(): Promise<Discovery | undefined>;
+  /** The route the ferret's last launch recorded; absent or unreadable is unproved, never inferred from runtime config. */
+  recordedLaunchChannel?(ferret: FerretId): Promise<'typed' | 'protocol' | undefined>;
   /**
    * ADDITIVE. Which of a project's `.mcp.json` servers this harness takes for one ferret. Codex has no per-project
    * approval of `.mcp.json` servers: it reads a project's servers from `.codex/config.toml`, and today a Codex launch

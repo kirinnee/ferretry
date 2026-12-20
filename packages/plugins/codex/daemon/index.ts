@@ -1,4 +1,4 @@
-import { harnessFallbackDirectories, type RuntimeModelChoice } from '@ferretry/core-ferrets/contract';
+import { harnessFallbackDirectories, type FerretId, type RuntimeModelChoice } from '@ferretry/core-ferrets/contract';
 import type { ConfigCollectionDef, ConfigFileDef } from '@ferretry/kernel/contract';
 import { implementDaemon } from '@ferretry/kernel/manifest';
 import { milliseconds, seconds } from '@ferretry/std';
@@ -312,13 +312,18 @@ export default implementDaemon(manifest, {
       update: { view, start, settled: () => service.settled() },
     });
 
+    const recordedLaunchChannel = async (ferret: FerretId): Promise<'typed' | 'protocol' | undefined> => {
+      const record = await kernel.state.read(CODEX_LAUNCH_SETTINGS, ferret);
+      return record.ok ? record.value?.channel : undefined;
+    };
+
     return {
       routes,
       // Which `codex` this host runs and by which rule (today's `codex` row), by the same location every start uses.
       doctor: { 'codex-paths': codexDoctor(locate) },
       // `approvedProjectServers` is always `not-taken` (Codex takes no `.mcp.json` server's sign-in, as today); MCP
       // answers `not-taken` for a Codex launch without asking, so this is the contract's answer, not MCP's gate.
-      provides: { codex: { view, discovery, approvedProjectServers: codexProjectApprovals } },
+      provides: { codex: { view, discovery, approvedProjectServers: codexProjectApprovals, recordedLaunchChannel } },
       hooks: {
         // The Warden's read of the screens this plugin draws (it has no nudge to add: a declined Codex screen says nothing).
         'warden.dialog-rules.codex:dialog-rules': { rules: CODEX_DIALOG_RULES },

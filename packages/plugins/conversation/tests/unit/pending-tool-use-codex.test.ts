@@ -96,6 +96,8 @@ describe('transcript candidates require a proved Codex pane launch', () => {
           mailbox: new FakeMailbox(),
           ferrets,
           asks: new StubAsksV2(),
+        },
+        uses: {
           ...(channel === 'no port'
             ? {}
             : {
