@@ -1006,6 +1006,73 @@ describe('a move to a login with no fresh reading', () => {
   });
 });
 
+describe('the words of a proposal raised for a reason that is not an investigation', () => {
+  it('should say the same reason when the owner declines as it was raised with', async () => {
+    // Arrange: Asks answers the open row with the words it was raised with (as the real adapter's row carries them).
+    const reason = 'it died 3 times in a row on claude-a-wrapper';
+    let raised: (() => number) | undefined;
+    const { service, recorded } = subject({
+      approvals: () =>
+        (raised?.() ?? 0) === 0
+          ? { open: 0, rejected: false }
+          : {
+              open: 1,
+              rejected: false,
+              approval: {
+                askId: 'A1',
+                at: new Date(NOW).toISOString(),
+                from: 'claude-a-wrapper',
+                trigger: 'verdict',
+                because: reason,
+              },
+            },
+    });
+    raised = () => recorded.proposed.length;
+    await service.failover(
+      {
+        sessionId: 's1',
+        source: { agent: 'claude-a-wrapper', harness: 'claude' },
+        named: '',
+        because: 'it died 3 times in a row on claude-a-wrapper',
+      },
+      config(),
+      NOW,
+    );
+    const proposal = recorded.proposed.at(-1);
+    if (proposal === undefined) throw new Error('nothing was proposed');
+    const { because: raisedWith, reading: _reading, ...asked } = proposal;
+
+    // Act
+    await service.declined(asked);
+
+    // Assert
+    should(raisedWith).equal('it died 3 times in a row on claude-a-wrapper');
+    should(JSON.stringify(recorded.leads.at(-1)?.cause)).containEql('it died 3 times in a row on claude-a-wrapper');
+    should(JSON.stringify(recorded.leads.at(-1)?.cause)).not.containEql('investigation');
+  });
+
+  it('should still say investigation for a verdict that gave no reason of its own', async () => {
+    // Arrange
+    const { service, recorded } = subject();
+    await service.failover(
+      { sessionId: 's1', source: { agent: 'claude-a-wrapper', harness: 'claude' }, named: '' },
+      config(),
+      NOW,
+    );
+    const {
+      because: _because,
+      reading: _reading,
+      ...asked
+    } = recorded.proposed.at(-1) as (typeof recorded.proposed)[number];
+
+    // Act
+    await service.declined(asked);
+
+    // Assert
+    should(JSON.stringify(recorded.leads.at(-1)?.cause)).containEql('investigation');
+  });
+});
+
 describe('WardenAutoMoveService.failover', () => {
   it('should not propose a verdict’s move for a ferret that was already moved as often as the settings allow in an hour', async () => {
     // Arrange: the owner approved one move a moment ago.

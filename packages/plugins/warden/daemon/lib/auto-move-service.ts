@@ -251,6 +251,9 @@ function resetFacts(
 /** The sentence a verdict's move reads under: the investigation found it stuck. */
 const verdictWords = (agent: string): string => `the Warden's investigation found it stuck on ${agent}`;
 
+/** No login could take the ferret: a DEFINITE answer, reached only after every guard of `failover` (identity, hold, open approval). */
+export class NoMoveTargetError extends Error {}
+
 /** What a refused `failoverTarget` says when no login could take the ferret, minus its first words. */
 const NO_LOGIN = /^no login could take it\. (.*)$/su;
 
@@ -613,7 +616,7 @@ export class WardenAutoMoveService {
       targets: config.autoMove.targets,
       minHeadroomPercent: config.autoMove.minHeadroomPercent,
     });
-    if (choice.kind === 'none') throw new Error(`no login could take it. ${triedLine(choice.tried)}`);
+    if (choice.kind === 'none') throw new NoMoveTargetError(`no login could take it. ${triedLine(choice.tried)}`);
     const refused = 'refusedNamed' in choice ? choice.refusedNamed : undefined;
     return {
       agent: choice.runtime.wrapper,
@@ -1252,7 +1255,7 @@ export class WardenAutoMoveService {
           memory,
           nowMs,
           target,
-          this.proposalBecause(proposal),
+          await this.proposalBecause(proposal),
           askId,
           true,
         );
@@ -1273,7 +1276,7 @@ export class WardenAutoMoveService {
           kind: 'move_rejected',
           from: proposal.from,
           to: proposal.to,
-          because: this.proposalBecause(proposal),
+          because: await this.proposalBecause(proposal),
           why: { code: 'refused', reason: result.refused },
         },
       );
@@ -1289,7 +1292,7 @@ export class WardenAutoMoveService {
         kind: 'move_rejected',
         from: proposal.from,
         to: proposal.to,
-        because: this.proposalBecause(proposal),
+        because: await this.proposalBecause(proposal),
         why: { code: 'owner_declined' },
       },
       false,
@@ -1299,10 +1302,14 @@ export class WardenAutoMoveService {
     return recorded !== 'unsent';
   }
 
-  private proposalBecause(proposal: MoveProposal): string {
-    return proposal.trigger === 'verdict'
-      ? verdictWords(proposal.from)
-      : TRIGGER_WORDS[proposal.trigger](proposal.from);
+  /**
+   * Why the move was proposed, in the words it was raised with. A verdict-trigger proposal remembers its own words (a revive's
+   * "it died 3 times in a row on X"), so an approval or a decline says the same thing and not "investigation".
+   */
+  private async proposalBecause(proposal: MoveProposal): Promise<string> {
+    if (proposal.trigger !== 'verdict') return TRIGGER_WORDS[proposal.trigger](proposal.from);
+    const kept = sessionMemory(await this.load(), proposal.sessionId).proposed;
+    return kept?.from === proposal.from && kept.because !== undefined ? kept.because : verdictWords(proposal.from);
   }
 
   /** Tell the ferret's lead (`lead-teller.ts`). A telling that fails never stops a move. `ownerFallback`: no lead, the owner's list. */

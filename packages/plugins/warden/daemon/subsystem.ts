@@ -349,7 +349,6 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
     // A ferret's third death in a row on one login: the mover PROPOSES another login (its lock, hold read and cap apply).
     moveLogin: reviveMoveLogin({
       harnessOf: harnessOfFerret(id => ferrets.get(id), recordedFamilyOfKey),
-      facts: async () => await facts.facts(),
       mover: () => autoMoveService,
     }),
     // The machine's "Auto-resume after restart" switch, Runtimes' to answer (no per-ferret switch exists). Runtimes off, or

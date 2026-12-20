@@ -585,6 +585,21 @@ describe('auto-revive of a session that died', () => {
       }
     });
 
+    it('should not start it when the end at the same instant was altered: another cause is another death', async () => {
+      // Arrange: planned as a vanished terminal; read again, the same instant now says the agent crashed.
+      const crashedAtSameTime: ReviveEvent[] = [
+        { type: 'session.exited', time: gone().time, data: { status: 'failed', exitCode: 2 } },
+      ];
+      const h = harness({ a: [gone()] }, { afterPlan: () => crashedAtSameTime });
+
+      // Act
+      const result = await run(h, [view('a')]);
+
+      // Assert
+      should(h.resumed).deepEqual([]);
+      should(result.revived.size).equal(0);
+    });
+
     it('should start it when the death is still the one that was planned', async () => {
       // Arrange
       const h = harness({ a: [gone()] }, { afterPlan: () => [gone()] });

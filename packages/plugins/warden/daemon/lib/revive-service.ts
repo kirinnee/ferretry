@@ -47,6 +47,7 @@ import {
   REVIVE_CAP_WINDOW_MS,
   REVIVE_HOURLY_CAP,
   revivesInCapWindow,
+  type ReviveCause,
   type ReviveEvent,
   type ReviveRefusal,
   type ReviveState,
@@ -509,7 +510,10 @@ export class WardenReviveService {
       'failed',
       await this.ports.events.read(planned.id).catch((): readonly ReviveEvent[] => []),
     );
-    if (verdict.kind === 'revive' && verdict.diedAt === planned.diedAt) return undefined;
+    // The WHOLE end must be the one that was planned: when it came and what it was (an altered exit or signal at the same
+    // instant is another death). A terminal that vanished in a fleet-wide death was planned as the tmux server's end.
+    if (verdict.kind === 'revive' && verdict.diedAt === planned.diedAt && sameEnd(planned.cause, verdict.cause))
+      return undefined;
     return 'its end changed after the revive was planned (stopped, finished, started or ended again), so it was not started';
   }
 
@@ -619,6 +623,13 @@ export class WardenReviveService {
       revived: true,
     };
   }
+}
+
+/** Whether the end read now is the one planned: the same cause, a lone vanished terminal being what a cascade planned as tmux's. */
+function sameEnd(planned: ReviveCause, now: ReviveCause): boolean {
+  const key = (cause: ReviveCause): string =>
+    cause.kind === 'tmux_crashed' ? causeKey({ kind: 'terminal_gone' }) : causeKey(cause);
+  return key(planned) === key(now);
 }
 
 const failureText = (error: unknown): string => (error instanceof Error ? error.message : String(error));
