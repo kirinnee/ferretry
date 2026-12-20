@@ -1389,3 +1389,30 @@ it('a persisted hourly cap and breaker hold the obligation until the limit frees
     should(h.resumed).have.length(1);
   }
 });
+
+it('closes an obligation whose ferret is archived or has ended again after the handoff', async () => {
+  const owedIds = new Set(['archived', 'a']);
+  const h = rebootHarness({ a: [gone(new Date(NOW + 1000).toISOString())] }, { owedIds });
+  await run(h, [rebootView('a')]);
+  should([...owedIds]).deepEqual([]);
+  should(h.resumed).have.length(0);
+});
+
+it('closes an obligation when a later launch is found on either checked cause read', async () => {
+  for (const final of [true, false]) {
+    let reads = 0;
+    const h = rebootHarness(
+      { a: [gone()] },
+      {
+        boot: {
+          ...boot,
+          causes: () => [{ act: 'start', bootId: 'boot-2', at: ago(final && ++reads === 1 ? 120 : 20) }],
+        },
+      },
+    );
+    const first = await run(h, [rebootView('a')]);
+    await run(h, [rebootView('a')], first.revive);
+    should(h.resumed).have.length(0);
+    should(h.leads).have.length(1);
+  }
+});
