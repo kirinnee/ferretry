@@ -283,3 +283,13 @@ export function isLoopbackHost(host: string): boolean {
   if (groups === undefined) return false;
   return groups.every((group, index) => group === (index === IPV6_GROUP_COUNT - 1 ? 1 : 0));
 }
+
+/**
+ * The key each harness reads to ALWAYS load one server's tools (`pinned: true` on the item). A harness not listed has
+ * no such setting, so it is written nothing and offered no switch (docs/mcp-scopes.md).
+ */
+export const MCP_PIN_SETTING: Readonly<Record<string, Readonly<Record<string, true | readonly string[]>>>> = {
+  'claude-code': { alwaysLoad: true },
+  // Read by Codex 0.174.0: a server left out of the `deferred` surface has its tools in the first request.
+  codex: { omit_tools_from: ['deferred'] },
+};

@@ -538,8 +538,8 @@ export const McpItemSchema = z
     /** On for EVERY runtime of this machine at launch, whatever its profile stack names (a profile cannot subtract it). */
     everywhere: z.literal(true).optional(),
     /**
-     * PINNED: this server's tools are always loaded into the harness's context, never left behind its tool search (Claude's
-     * own `alwaysLoad`). A harness with no tool search reads nothing of it.
+     * PINNED: this server's tools are always loaded into the harness's context, never left behind its tool search (the
+     * harness's own key: `MCP_PIN_SETTING`). A harness with no such key reads nothing of it.
      */
     pinned: z.literal(true).optional(),
     oauth: McpOAuthClientSchema.optional(),
