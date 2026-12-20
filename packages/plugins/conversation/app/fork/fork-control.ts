@@ -5,6 +5,7 @@
  */
 
 import { controlState, useViewPlace } from '@ferretry/app';
+import type { ComponentProps } from 'react';
 import { lazyPiece } from '../lazy-piece.tsx';
 
 /** The route the fork is sent to: what this device may do with it is the form's whole authority. */
@@ -15,6 +16,9 @@ export function useForkControl(): { readonly shown: boolean; readonly enabled: b
   const place = useViewPlace();
   return place === null ? { shown: true, enabled: true } : controlState(place.authorityOf(FORK_ROUTE));
 }
+
+/** The dialog's props, read off the module without importing it (a static import would put the form in the first screen). */
+type ForkDialogProps = ComponentProps<typeof import('./fork-dialog.tsx')['ForkDialog']>;
 
 const loadForkDialog = () => import('./fork-dialog.tsx');
 
@@ -27,7 +31,10 @@ export const prefetchForkDialog = (): void => {
  * The fork dialog, fetched on first use. A failed fetch draws a small "could not load" line with Retry and Dismiss where the
  * form would have been, so the chat it was opened over stays.
  */
-export const LazyForkDialog = lazyPiece(() => loadForkDialog().then(module => ({ default: module.ForkDialog })), {
-  dismiss: props => props.onClose,
-  what: 'the fork form',
-});
+export const LazyForkDialog = lazyPiece<ForkDialogProps>(
+  () => loadForkDialog().then(module => ({ default: module.ForkDialog })),
+  {
+    dismiss: props => props.onClose,
+    what: 'the fork form',
+  },
+);
