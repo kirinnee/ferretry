@@ -46,18 +46,10 @@ export const RecordSourceSchema: z.ZodType<RecordSource> = z.strictObject({
   length: count,
 });
 
-/** The reference an MCP App's entry carries (the same shape the ACP runner records; the chat asks for the page by `sha256`). */
-export interface RecordApp {
-  readonly server: string;
-  readonly tool: string;
-  readonly resourceUri: string;
-  readonly sha256: string;
-  readonly serverDigest?: string;
-  readonly bytes: number;
-  readonly csp?: { readonly connectDomains?: readonly string[]; readonly resourceDomains?: readonly string[] };
-  readonly prefersBorder?: boolean;
-}
-export const RecordAppSchema: z.ZodType<RecordApp> = z.strictObject({
+/** The most bytes (as JSON) an app's `csp` may take: the lists can name 128 domains of 300 characters, which no row has room for. */
+export const MAX_APP_CSP_BYTES = 4 * 1024;
+
+const AppShape = z.strictObject({
   server: z.string().min(1).max(200),
   tool: z.string().min(1).max(200),
   resourceUri: z.string().min(1).max(2000).startsWith('ui://'),
@@ -73,8 +65,22 @@ export const RecordAppSchema: z.ZodType<RecordApp> = z.strictObject({
   prefersBorder: z.boolean().optional(),
 });
 
+/**
+ * The reference an MCP App's entry carries (the same shape the ACP runner records; the chat asks for the page by `sha256`). A `csp`
+ * over {@link MAX_APP_CSP_BYTES} is left OFF, never cut: an app with no csp is one the chat refuses to draw, which is the safe side.
+ */
+export const RecordAppSchema = AppShape.transform(app =>
+  app.csp !== undefined && new TextEncoder().encode(JSON.stringify(app.csp)).length > MAX_APP_CSP_BYTES
+    ? (({ csp: _cut, ...rest }) => rest)(app)
+    : app,
+);
+export type RecordApp = z.infer<typeof RecordAppSchema>;
+
 /** One picture's media type, as a chat paints it (`image/png`); anything else is not named. */
-export const RecordImageSchema = z.string().regex(/^image\/[a-z0-9][a-z0-9.+-]{0,59}$/u);
+export const RecordImageSchema = z
+  .string()
+  .max(40)
+  .regex(/^image\/[a-z0-9][a-z0-9.+-]*$/u);
 
 /** The fields every record shape (unified, stored, wire, row) carries beside its id, kind, words, tool and time. */
 export interface RecordFields {
