@@ -194,7 +194,13 @@ export class WardenLoopDetector {
           if ((state.recoveryEpisodes?.[id] ?? state.recoveryNotes?.[id]) === undefined)
             await this.drop(state, id, write);
         }
-      } else observed.elapsed = 0;
+      } else {
+        // A still-running repeat supplies no quiet observation time, including the interval before it finishes.
+        observed.elapsed = 0;
+        observed.lastMono = undefined;
+        observed.lastWall = undefined;
+        continue;
+      }
       observed.lastMono = mono;
       observed.lastWall = now;
     }

@@ -486,7 +486,7 @@ export class WardenStuckLadder {
         : {}),
     };
   }
-  private async guard(id: string, act: LadderAct, row?: InterruptEpisode) {
+  private async guard(id: string, act: LadderAct, row?: LadderProof) {
     return await this.ports.gate(id, act, row).catch(() => 'the final check could not be made');
   }
   private async tell(state: WardenRuntimeState, id: string, row: InterruptEpisode, why: Why, write: Write) {

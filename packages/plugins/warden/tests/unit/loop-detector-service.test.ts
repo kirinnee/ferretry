@@ -425,6 +425,54 @@ test('a daemon replacement cannot recount old evidence or repeat a sent nudge', 
   await t.tick();
   expect(t.w.acts).toEqual(['nudge', 'interrupt', 'words']);
 });
+test('an unfinished repeat cannot lend its command time to Escape when it finally fails', async () => {
+  const t = world();
+  await t.nudge();
+  t.advance(1000);
+  t.add(4);
+  await t.tick();
+  t.advance(1000);
+  const id = `c${t.w.serial++}`;
+  t.w.events.push({
+    kind: 'tool-call',
+    role: 'assistant',
+    timestamp: iso(t.w.now - 2),
+    call: { id, name: 'Bash', input: { command: 'secret' } },
+  });
+  await t.tick();
+  t.advance();
+  await t.tick();
+  expect(t.w.acts).toEqual(['nudge']);
+  t.w.events.push({
+    kind: 'tool-result',
+    role: 'tool',
+    timestamp: iso(t.w.now - 1),
+    result: { callId: id, isError: true, text: 'exit 1', content: 'exit 1' },
+  });
+  await t.tick();
+  expect(t.w.acts).toEqual(['nudge']);
+  t.advance(10000);
+  t.add(1);
+  await t.tick();
+  expect(t.w.acts).toEqual(['nudge', 'interrupt', 'words']);
+});
+test('a daemon resumes a saved stopped restart once, records its act, and never nudges its stale snapshot', async () => {
+  const t = world();
+  await t.resumeRung();
+  t.w.live = false;
+  t.w.state = {
+    ...t.w.state,
+    recoveryEpisodes: { f: { ...t.w.state.recoveryEpisodes!.f!, phase: 'restarting', restartAt: iso(t.w.now) } },
+    recoveryRestarts: { f: [iso(t.w.now)] },
+  };
+  t.restartDaemon();
+  await t.tick();
+  expect(t.w.acts).toEqual(['nudge', 'interrupt', 'words', 'restart']);
+  expect(t.w.state.toolLoops?.f).toBeUndefined();
+  expect(t.w.state.recoveryEpisodes?.f).toBeUndefined();
+  expect(t.w.state.recoveryRestarts?.f).toHaveLength(1);
+  expect(t.w.state.actions?.filter(act => act.action === 'restart' && act.outcome === 'done')).toHaveLength(1);
+});
 test('a truncated transcript cannot bridge an unobserved recovery', async () => {
   const t = world();
   await t.nudge();
@@ -484,7 +532,7 @@ test.each(['mask', 'write', 'read'] as const)(
     if (kind === 'mask') t.w.maskFail = true;
     if (kind === 'write') t.w.writeFail = true;
     if (kind === 'read') t.w.readFail = true;
-    await expect(t.tick()).rejects.toThrow();
+    await expect(t.tick()).rejects.toThrow(kind === 'write' ? 'disk' : kind);
     expect(t.w.acts).toEqual([]);
     if (kind === 'write') expect(t.w.masks).toBe(1);
   },
