@@ -112,7 +112,7 @@ describe('who the log says acted', () => {
   });
 });
 
-describe('distinct refusals of one event are distinct records when they name their action', () => {
+describe('the daemon’s per-name refusals are distinct records', () => {
   const paused = (subject: string, action = 'every-terminal-paused') => ({
     event: AUDIT_KINDS['secrets.used'],
     actor: { kind: 'host' as const },
@@ -144,6 +144,15 @@ describe('distinct refusals of one event are distinct records when they name the
     expect(auditFoldKey(paused('A_KEY'))).not.toBe(auditFoldKey(paused('A_KEY', 'every-terminal')));
     // A refusal that names no action folds exactly as it always did.
     expect(auditFoldKey({ ...refused, subject: 'one' })).toBe(auditFoldKey({ ...refused, subject: 'two' }));
+  });
+
+  test('a refused CALL that carries an action still folds whatever subject the caller picked: random names stay one flood', async () => {
+    const { audit, journal } = log();
+
+    for (let at = 0; at < 20; at += 1) await audit.record(paused(`GUESS_${at}`, 'delete'));
+
+    expect(journal.lines).toHaveLength(1);
+    expect(auditFoldKey(paused('A_KEY', 'delete'))).toBe(auditFoldKey(paused('B_KEY', 'delete')));
   });
 });
 

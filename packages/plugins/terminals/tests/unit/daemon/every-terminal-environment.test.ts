@@ -9,6 +9,8 @@ import { ferretStanding, ownerStanding, StandInAdmission } from '@ferretry/core-
 import { implementDaemon } from '@ferretry/kernel/manifest';
 import { testHost } from '@ferretry/kernel/testing';
 import { err, ok } from '@ferretry/std';
+import { TmuxJobRuntime } from '../../../daemon/adapters/jobs/tmux-job-runtime.ts';
+import { TmuxTerminalRuntime } from '../../../daemon/adapters/terminal/tmux-terminal-runtime.ts';
 import { openEnvironment } from '../../../daemon/lib/terminal/every-terminal-environment.ts';
 import { buildTerminals } from '../../../daemon/index.ts';
 import manifest from '../../../manifest.ts';
@@ -67,6 +69,55 @@ describe('openEnvironment: what every open carries', () => {
     );
     expect((nul as Error).message).toContain('API_KEY holds a NUL');
     expect((nul as Error).message).not.toContain(TOKEN);
+  });
+});
+
+describe('a limit saved while an agent open is in flight', () => {
+  const shell = { shell: async () => '/bin/sh' };
+  /** The marked-secrets snapshot as the Vault gives it, and the owner saving a limit while the proxy forwarder starts. */
+  function racing() {
+    let limited = false;
+    return {
+      environment: async (): Promise<Record<string, string>> => (limited ? {} : { STRIPE_KEY: TOKEN }),
+      agentEnvironment: async (): Promise<Record<string, string>> => {
+        limited = true;
+        return { HTTPS_PROXY: 'http://127.0.0.1:4242' };
+      },
+    };
+  }
+
+  it('is not in the terminal: the snapshot is taken after the proxy wait, right before tmux is asked', async () => {
+    const tmux = new ScriptedTmux();
+    const race = racing();
+    const runtime = new TmuxTerminalRuntime(
+      tmux,
+      () => 1_000,
+      shell,
+      undefined,
+      race.environment,
+      race.agentEnvironment,
+    );
+
+    await runtime.create({
+      ownerId: 'session-a',
+      id: '0123456789ab',
+      title: 'Terminal 1',
+      cwd: '/tmp/w',
+      size: { cols: 100, rows: 30 },
+      openedBy: { by: 'agent', sessionId: 'session-a' },
+    });
+
+    expect(opens(tmux)).toEqual([['HTTPS_PROXY=http://127.0.0.1:4242']]);
+  });
+
+  it('is not in the job either', async () => {
+    const tmux = new ScriptedTmux();
+    const race = racing();
+    const runtime = new TmuxJobRuntime(tmux, shell, undefined, race.environment, undefined, race.agentEnvironment);
+
+    await runtime.start({ owner: 'f1', id: 'abcdef012345', dir: '/d', cwd: '/w', command: 'x', limited: true });
+
+    expect(opens(tmux)).toEqual([['HTTPS_PROXY=http://127.0.0.1:4242']]);
   });
 });
 

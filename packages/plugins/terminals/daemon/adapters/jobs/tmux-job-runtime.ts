@@ -48,7 +48,9 @@ export class TmuxJobRuntime implements JobRuntimePort {
       input.limited && this.limits !== undefined
         ? await this.limits.command(input.owner, wrapper, { terminal: true })
         : wrapper;
-    const environment = { ...(await this.environment()), ...(input.limited ? await this.agentEnvironment() : {}) };
+    // The proxy's environment first: the marked-secrets snapshot is the last thing waited on before tmux is asked.
+    const agent = input.limited ? await this.agentEnvironment() : {};
+    const environment = { ...(await this.environment()), ...agent };
     const result = await this.tmux.execute([
       'new-session',
       '-d',

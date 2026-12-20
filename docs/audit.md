@@ -47,7 +47,10 @@ design (`docs/design/zero-trust.md` on `feat/zero-trust`). The wire contract is
 ## Repeats are folded
 
 A refused or failed record opens a 60-second window keyed by actor, event, outcome and carrier — not
-subject, so a flood of random ids is one flood. A SUCCESS of activity opens one keyed by actor, event,
+subject, so a flood of random ids is one flood. The one exception is the daemon's own per-name refusals
+(`action: every-terminal` and `every-terminal-paused`, one record for each marked secret a terminal open could
+not or would not carry, [secrets.md](secrets.md#in-every-terminal-a-secret-you-mark-is-in-every-terminal-and-job)):
+their key also holds the action and the secret's name, so no name hides behind another's. A SUCCESS of activity opens one keyed by actor, event,
 subject and every detail, so "this phone attached to that terminal" is one line a minute with a count,
 and two acts that differ in anything a reader cares about stay apart. A kept event is never folded.
 The first record of a window is written; the rest are counted and written as ONE record with

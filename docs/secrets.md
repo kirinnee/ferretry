@@ -2038,8 +2038,8 @@ grant_step_up_required` otherwise) and the owner at the machine is asked nothing
   answers `NAME → value` to **Terminals alone** (`VaultApi.everyTerminalEnvironment`, handed only to `EVERY_TERMINAL_READER`;
   every other plugin and every core piece has no such member). Terminals puts them in that new tmux session's environment as
   `new-session -e NAME=value`, which the tmux adapter sends on stdin (`lib/tmux/script.ts`), so a value is in no process's argv.
-  Nothing is cached. The security log gets one `secrets.used` record per open that carried any (`action: every-terminal`, the
-  names, never a value).
+  Nothing is cached. The security log gets one `secrets.used` record per secret given in an open (`action: every-terminal`,
+  subject and `name` the secret's name, never a value).
 - **Running terminals keep what they started with.** Turning a mark on or off, or changing the secret's value, reaches only
   the NEXT open; a terminal already running keeps the value it started with and is never rewritten.
 - **A secret with limits never goes in every terminal.** A terminal is an unrestricted shell and it passes its environment to
@@ -2049,9 +2049,14 @@ grant_step_up_required` otherwise) and the owner at the machine is asked nothing
 every_terminal_limited` — "STRIPE_KEY has limits on which programs or sites may use it, so it can't go in every terminal; remove
   its limits first" — before the passkey is asked for, so no proof is spent. (b) A limit added to an **already marked** secret
   **pauses** the mark: limits are read afresh at every open, that open **skips** the secret (the terminal or job still opens, with
-  the others), and the skip is said once by name in the security log (`secrets.used`, `action: every-terminal-paused`, `why:
-has limits`; the names, never a value; said again only after the secret was last in effect). Settings shows the mark as
-  "Paused: has limits"; turning the mark off still works as before. Removing the limits resumes the mark at the next open.
+  the others), and the skip is said once by name in the security log: **one record per name** (`secrets.used`, subject the
+  name, `action: every-terminal-paused`, `why: has limits`; never a value), so long names never overflow a field and no two
+  names fold into one. It is said again only after the secret was last in effect. Settings shows the mark as "Paused: has
+  limits"; turning the mark off still works as before. Removing the limits resumes the mark at the next open.
+  **The limits are read again as the very last step** before the Vault hands the environment to Terminals (after the Vault read
+  and after the security-log write), and Terminals takes that snapshot as the last thing it waits on before asking tmux, so a
+  limit saved while an open is in flight drops its secret. **GAP:** the instant between that answer and tmux creating the
+  session is not ordered against a limit write; a limit saved inside it applies from the next open.
 - **A marked secret that cannot be had refuses the open.** If a marked secret is no longer held, the store or the marks file
   cannot be read, the name is one no shell may carry (`PATH`, `HOME`, `SHELL`, `FY_*`, `LD_*`, `DYLD_*`) or the value holds a
   NUL, the terminal or job is **not opened** and the sentence names the secret and never a value ("The secret X is marked "In

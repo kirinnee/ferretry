@@ -255,10 +255,10 @@ export class TmuxTerminalRuntime implements TerminalRuntimePort {
       input.openedBy?.by === 'agent' && this.limits !== undefined
         ? await this.limits.command(input.openedBy.sessionId, [shell, '-l'], { terminal: true })
         : [shell, '-l'];
-    const environment = {
-      ...(await this.environment()),
-      ...(input.openedBy?.by === 'agent' ? await this.agentEnvironment() : {}),
-    };
+    // The proxy's environment first, so the snapshot with the marked secrets is the LAST thing waited on before tmux is
+    // asked: a secret limit saved while the forwarder starts still counts (docs/secrets.md › In every terminal).
+    const agent = input.openedBy?.by === 'agent' ? await this.agentEnvironment() : {};
+    const environment = { ...(await this.environment()), ...agent };
     const result = await this.tmux.execute([
       'new-session',
       '-d',
