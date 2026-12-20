@@ -3,6 +3,8 @@ import { TrashedWorktreesSchema } from '../../contract/worktree-trash.ts';
 import { defineVerbs } from './context.ts';
 import { on } from '../lib/verb-io.ts';
 
+const shellPath = (value: string): string => `'${value.replaceAll("'", "'\\''")}'`;
+
 export default defineVerbs(({ client, environment, verb, first }) => ({
   'worktree trash': verb(async (invocation, _presenter, io) => {
     const entries = TrashedWorktreesSchema.parse(await client.call('GET /v1/worktrees/trash'));
@@ -14,7 +16,7 @@ export default defineVerbs(({ client, environment, verb, first }) => ({
           : entries
               .map(
                 entry =>
-                  `${entry.path} (${entry.branch}; ${entry.phase}) — restore: fy worktree restore ${JSON.stringify(entry.path)}`,
+                  `${entry.path} (${entry.branch}; ${entry.phase}) — restore: fy worktree restore ${shellPath(entry.path)}`,
               )
               .join('\n'),
     );
