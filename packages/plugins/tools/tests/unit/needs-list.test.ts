@@ -86,7 +86,7 @@ describe('the tool requests still open', () => {
 
   test('the route answers them in the wire shape', async () => {
     const row = { ask: 'A1', tool: 'jq', project: { id: ID_A, name: 'ferretry' }, ferret: 'mira', at: AT };
-    const routes = toolRoutes({} as never, {} as never, {} as never, {} as never, async () => [row]);
+    const routes = toolRoutes({} as never, {} as never, {} as never, {} as never, async () => [row], {} as never);
     const answer = await routes['GET /v1/tools/needs']();
     expect(answer.status).toBe(200);
     expect(JSON.parse(String(answer.body))).toEqual({ needs: [row] });

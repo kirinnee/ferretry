@@ -66,7 +66,7 @@ export interface ComposerReferenceCatalogs {
   readonly failures: Readonly<Partial<Record<ReferenceCatalogPrefix, string>>>;
 }
 
-interface CatalogPatch {
+interface RegistryPatch {
   readonly prefix: ReferenceCatalogPrefix;
   readonly answer?: ReferenceCatalogAnswer;
   readonly failure?: string;
@@ -80,7 +80,7 @@ const EMPTY_CATALOGS: ComposerReferenceCatalogs = Object.freeze({
   failures: Object.freeze({}),
 });
 
-const mergeCatalogPatch = (current: ComposerReferenceCatalogs, patch: CatalogPatch): ComposerReferenceCatalogs => {
+const mergeCatalogPatch = (current: ComposerReferenceCatalogs, patch: RegistryPatch): ComposerReferenceCatalogs => {
   const { [patch.prefix]: _failure, ...failures } = current.failures;
   if (patch.answer === undefined)
     return { ...current, failures: { ...failures, [patch.prefix]: patch.failure ?? 'not read' } };
@@ -100,9 +100,9 @@ async function readCatalogsIncrementally(
   ferretId: string,
   prefixes: readonly ReferenceCatalogPrefix[],
   signal: AbortSignal,
-  publish: (patch: CatalogPatch) => void,
+  publish: (patch: RegistryPatch) => void,
 ): Promise<void> {
-  const publishIfLive = (patch: CatalogPatch): void => {
+  const publishIfLive = (patch: RegistryPatch): void => {
     if (!signal.aborted) publish(patch);
   };
   await Promise.allSettled(
@@ -156,7 +156,7 @@ export function useComposerReferenceCatalogs(
       setSnapshot(null);
       return () => controller.abort();
     }
-    const publish = (patch: CatalogPatch): void => {
+    const publish = (patch: RegistryPatch): void => {
       setSnapshot(current => ({
         ferretId,
         catalogs: mergeCatalogPatch(current?.ferretId === ferretId ? current.catalogs : EMPTY_CATALOGS, patch),

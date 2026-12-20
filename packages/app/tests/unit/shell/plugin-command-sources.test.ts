@@ -234,10 +234,10 @@ describe('destinationCommands', () => {
   });
 
   it('names a tab of a screen by its own id, and leaves out a screen no plugin draws', () => {
-    const source = destinationCommands('catalogs', [
+    const source = destinationCommands('registry', [
       { screen: 'sharing', label: 'Sharing', description: 'a', order: 1 },
       {
-        id: 'screen-catalogs.sharing-shared',
+        id: 'screen-registry.sharing-shared',
         screen: 'sharing',
         params: { tab: 'shared' },
         label: 'Subscriptions',
@@ -245,7 +245,7 @@ describe('destinationCommands', () => {
         order: 2,
       },
       { screen: 'gone', label: 'Gone', description: 'c', order: 3 },
-    ])(context({ 'catalogs.sharing': '/d/d1/sharing', 'catalogs.sharing/shared': '/d/d1/sharing/shared' }, []));
-    expect(source().map(entry => entry.id)).toEqual(['screen-catalogs.sharing', 'screen-catalogs.sharing-shared']);
+    ])(context({ 'registry.sharing': '/d/d1/sharing', 'registry.sharing/shared': '/d/d1/sharing/shared' }, []));
+    expect(source().map(entry => entry.id)).toEqual(['screen-registry.sharing', 'screen-registry.sharing-shared']);
   });
 });

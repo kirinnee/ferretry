@@ -1,0 +1,1659 @@
+/**
+ * The publisher side of registries (docs/registry.md § The publisher side): make a registry, freeze skills
+ * and MCP setups into it, publish new versions, withdraw, and export a signed file.
+ *
+ * ## What the person read is what gets frozen
+ *
+ * A preview answers a content digest. Adding an item or publishing a version sends it back; the service
+ * reads the source AGAIN and refuses unless it hashes the same. The source is read twice because the
+ * source is not ours: a skill is a folder somebody can edit between the review and the click.
+ *
+ * ## Writes are one at a time
+ *
+ * The document is read, changed and written whole, so two writes at once would lose one. They queue.
+ */
+import { basename, dirname } from 'node:path';
+import {
+  type AddRegistryItemRequest,
+  REGISTRY_PUBLIC_UNAVAILABLE,
+  type RegistryChanges,
+  RegistryItemNameSchema,
+  type RegistryItemPreview,
+  type RegistryItemPreviewRequest,
+  type RegistryItemSource,
+  RegistryLabelSchema,
+  type RegistrySourceProblem,
+  type RegistrySourceReference,
+  type RegistrySourceState,
+  type CreateRegistryRequest,
+  registryItemChanges,
+  type DeletedRegistry,
+  type ExportRegistryRequest,
+  type OwnedRegistry,
+  type OwnedRegistryItem,
+  type OwnedRegistryList,
+  type OwnedSharedItem,
+  type OwnedSharedItemList,
+  type PublishedRegistryItem,
+  type PublishedSharedItem,
+  type QuickAddAnswer,
+  type QuickAddRequest,
+  type QuickAddUndone,
+  type RetiredVersion,
+  SHARED_REGISTRY_FILE_FORMAT,
+  SHARED_REGISTRY_FILE_MAX_BYTES,
+  SHARED_REGISTRY_MANIFEST_FORMAT,
+  type SharedRegistryFile,
+  SharedRegistryFileSchema,
+  type SharedRegistryItem,
+  type SharedRegistryItemVersions,
+  SharedRegistryItemSchema,
+  SHARED_REGISTRY_VERSIONS_FORMAT,
+  type SharedRegistryManifestEntry,
+  type SharedItemPreview,
+  type SharedItemVersionDetail,
+  type SignedRegistryItemVersions,
+  type SignedRegistryManifest,
+  type UpdateRegistryRequest,
+  type WithdrawnRegistryItem,
+} from '../boundary.ts';
+import {
+  type RegistrySigningIdentity,
+  type RelayCrypto,
+  signRegistryItemVersions,
+  signRegistryManifest,
+  verifySharedRegistryFile,
+} from '../relay-wire/index.ts';
+import {
+  bindingOf,
+  canBeMadeCurrent,
+  type RegistryBinding,
+  type RegistryEntry,
+  type RegistryDocument,
+  RegistryDocumentSchema,
+  registriesListing,
+  currentVersion,
+  EMPTY_REGISTRIES_DOCUMENT,
+  findRegistry,
+  findEntry,
+  findItem,
+  itemOf,
+  latestVersion,
+  liveEntries,
+  mayServe,
+  offeredVersions,
+  revisionsOf,
+  roleOf,
+  type StoredRegistry,
+  type StoredSharedItem,
+  type StoredVersion,
+  withRegistry,
+  withRegistryPatch,
+  withCurrentVersion,
+  withDefault,
+  withListedItem,
+  withNewItem,
+  withUnlistedItem,
+  withoutRegistry,
+  withoutEntry,
+  withPublishedVersion,
+  withRetired,
+  withWithdrawn,
+} from './document.ts';
+import {
+  canonicalCopy,
+  canonicalOrRefuse,
+  defaultMcpSummary,
+  type FrozenBody,
+  fileCountOf,
+  fingerprint,
+  freezeItem,
+  itemForRegistry,
+  NORMALISED_REGISTRY_ID,
+  NORMALISED_ITEM_ID,
+  readItem,
+  sharedCopy,
+  skillOf,
+  skillSummary,
+} from './freeze.ts';
+import { describeMcpServer, lookupMcpServer, mcpSetupOf } from './mcp-source.ts';
+import type {
+  RegistryBlobStore,
+  RegistryDocumentStore,
+  RegistryIdentitySource,
+  LinkUsage,
+  McpDirectory,
+  SkillDirectory,
+} from './ports.ts';
+import { RegistryRefusal } from './refusal.ts';
+import { readSkillFolder, type SkillTreePort } from './skill-source.ts';
+import { UndoLedger } from './undo-ledger.ts';
+export interface SharedRegistryDeps {
+  readonly documents: RegistryDocumentStore;
+  readonly blobs: RegistryBlobStore;
+  readonly skillTree: SkillTreePort;
+  readonly skills: SkillDirectory;
+  readonly mcp: McpDirectory;
+  readonly identity: RegistryIdentitySource;
+  readonly crypto: RelayCrypto;
+  /** Milliseconds since the epoch. */
+  readonly now: () => number;
+  /** The most an exported file may hold. A reader refuses more, so the file is not made. Defaults to the contract's. */
+  readonly exportMaxBytes?: number;
+  /** The people a registry is shared with: told when a registry is deleted so none keeps a name for it. */
+  readonly membership?: RegistryMembership;
+  /** The links that serve a version: a retire of one is refused, and the item list names them. */
+  readonly linkUsage?: LinkUsage;
+}
+
+/** What the member side does when a registry goes (`RegistryMemberService.forgetRegistry`). */
+export interface RegistryMembership {
+  forgetRegistry(registryId: string): Promise<void>;
+}
+
+/** A source read and frozen as far as a preview goes. */
+interface Prepared {
+  readonly existing: StoredSharedItem | undefined;
+  readonly reference: RegistrySourceReference;
+  readonly body: FrozenBody;
+  readonly name: string;
+  readonly harness: StoredSharedItem['harness'];
+  readonly summary: string;
+  readonly ownSummary: boolean;
+  readonly version: number;
+  readonly location: string;
+  readonly problems: readonly RegistrySourceProblem[];
+}
+
+/** A kept source changed since the item was shared, so no link can carry "the same" item: a registry publishes the new version. */
+export class LinkSourceChanged extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'LinkSourceChanged';
+  }
+}
+
+/** The one item a download link carries, read and frozen. Nothing of it is written until `keep` runs. */
+export interface LinkSubject {
+  readonly itemId: string;
+  readonly version: number;
+  /** True when no kept item has this item yet: `keep` writes it, unlisted. */
+  readonly newItem: boolean;
+  readonly kind: 'skill' | 'mcp';
+  readonly name: string;
+  readonly summary: string;
+  readonly harness?: StoredSharedItem['harness'];
+  readonly location: string;
+  /** The digest of the shared copy: what the person previewed and confirms. */
+  readonly contentDigest: string;
+  readonly publishedAt: string;
+  /** The shared copy, under the placeholder registry, item and version. */
+  readonly shared: SharedRegistryItem;
+  readonly problems: readonly RegistrySourceProblem[];
+  readonly keep: (() => Promise<void>) | undefined;
+}
+
+/** An id of 128 random bits in the characters base64url writes — never the placeholder a shared copy is stored under. */
+function randomId(crypto: RelayCrypto, prefix: 'cat_' | 'itm_'): string {
+  const placeholder = prefix === 'cat_' ? NORMALISED_REGISTRY_ID : NORMALISED_ITEM_ID;
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const bytes = crypto.randomBytes(16);
+    const text = btoa(String.fromCharCode(...bytes))
+      .replaceAll('+', '-')
+      .replaceAll('/', '_')
+      .replaceAll('=', '');
+    if (`${prefix}${text}` !== placeholder) return `${prefix}${text}`;
+  }
+  throw new Error('The random source gave the placeholder id three times, so no id could be made.');
+}
+
+const instant = (ms: number): string => new Date(ms).toISOString();
+
+/** A source with nothing to say about itself and no summary given: one-tap Add answers `review` instead of failing. */
+class NeedsSummary extends RegistryRefusal {}
+
+const sameSource = (left: RegistrySourceReference, right: RegistrySourceReference): boolean =>
+  left.kind === 'skill'
+    ? right.kind === 'skill' && left.path === right.path
+    : right.kind === 'mcp' && left.id === right.id;
+
+/** The label cut by whole characters until `around(cut)` is a label the contract accepts (it counts UTF-16 units, not characters). */
+function cutToFit(label: string, around: (cut: string) => string): string {
+  const characters = Array.from(label);
+  while (characters.length > 0 && !RegistryLabelSchema.safeParse(around(characters.join('').trimEnd())).success)
+    characters.pop();
+  return characters.join('').trimEnd();
+}
+
+/** The names the default registry may take, in order: "<label>'s skills", then the same with 2 to 9, each a valid label. */
+export function defaultRegistryNames(label: string): readonly string[] {
+  return [
+    ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map(number => {
+      const tail = number === 1 ? "'s skills" : `'s skills ${number}`;
+      return `${cutToFit(label, cut => `${cut}${tail}`)}${tail}`;
+    }),
+  ];
+}
+
+/** The name this machine gives itself as a publisher: one clean line, at most 80 characters. */
+export function publisherLabel(name: string): string {
+  const cleaned = Array.from(name.trim())
+    .filter(character => RegistryLabelSchema.safeParse(character).success)
+    .join('')
+    .trim();
+  const bounded = cutToFit(cleaned, cut => cut);
+  return bounded === '' ? 'This machine' : bounded;
+}
+
+export class SharedRegistryService {
+  #queue: Promise<unknown> = Promise.resolve();
+  readonly #ledger: UndoLedger;
+
+  constructor(private readonly deps: SharedRegistryDeps) {
+    this.#ledger = new UndoLedger(deps.crypto);
+  }
+
+  // ── Reads ──────────────────────────────────────────────────────────────────────────────────────
+
+  /**
+   * Every registry. Whether each source has changed is worked out only when asked: it re-reads every live
+   * item's skill folder or MCP declaration, and the list is open to a ferret, which could ask in a loop.
+   */
+  async list(options: { readonly sourceState: boolean } = { sourceState: false }): Promise<OwnedRegistryList> {
+    const identity = await this.#identity();
+    const document = await this.#document();
+    const registries: OwnedRegistry[] = [];
+    for (const registry of document.registries)
+      registries.push(await this.#owned(document, registry, identity, options.sourceState));
+    return {
+      publisher: identity.daemonId,
+      ...(document.defaultRegistryId === undefined ? {} : { defaultRegistryId: document.defaultRegistryId }),
+      registries,
+    };
+  }
+
+  /** Every item this machine keeps, once, with the registries that list it. */
+  async listItems(options: { readonly sourceState: boolean } = { sourceState: false }): Promise<OwnedSharedItemList> {
+    const identity = await this.#identity();
+    const document = await this.#document();
+    const items: OwnedSharedItem[] = [];
+    for (const item of document.items)
+      items.push(await this.#sharedItem(document, identity, item, options.sourceState));
+    return {
+      publisher: identity.daemonId,
+      ...(document.defaultRegistryId === undefined ? {} : { defaultRegistryId: document.defaultRegistryId }),
+      items,
+    };
+  }
+
+  async previewItem(registryId: string, request: RegistryItemPreviewRequest): Promise<RegistryItemPreview> {
+    const identity = await this.#identity();
+    const document = await this.#document();
+    const registry = findRegistry(document, registryId);
+    if ('itemId' in request) {
+      const listed = registry.entries.find(entry => entry.itemId === request.itemId);
+      if (listed === undefined || listed.withdrawnAt !== undefined)
+        return await this.#reviewCurrent(registry, findItem(document, request.itemId));
+    }
+    const prepared =
+      'itemId' in request
+        ? await this.#prepare({ ...this.#listed(document, registry, request.itemId) })
+        : await this.#prepare({ source: request.source, summary: request.summary });
+    return { registryId: registry.id, ...(await this.#preview(identity, document, prepared)) };
+  }
+
+  /** One shared item, as the list shows it. */
+  async getItem(itemId: string, options: { readonly sourceState: boolean }): Promise<OwnedSharedItem> {
+    const identity = await this.#identity();
+    const document = await this.#document();
+    return await this.#sharedItem(document, identity, findItem(document, itemId), options.sourceState);
+  }
+
+  /** The version every registry that lists this item serves. */
+  async currentOf(itemId: string): Promise<number> {
+    return findItem(await this.#document(), itemId).current;
+  }
+
+  /** One frozen version in full: what an installer of exactly that version is shown, read from the kept copy. */
+  async itemVersion(itemId: string, version: number): Promise<SharedItemVersionDetail> {
+    const item = findItem(await this.#document(), itemId);
+    const stored = this.#versionOfItem(item, version);
+    const shared = await this.#sharedCopy(item, stored);
+    return {
+      itemId,
+      version: stored.version,
+      kind: item.kind,
+      name: item.name,
+      summary: stored.summary,
+      ...(item.harness === undefined ? {} : { harness: item.harness }),
+      size: stored.size,
+      publishedAt: stored.publishedAt,
+      ...(stored.retiredAt === undefined ? {} : { retiredAt: stored.retiredAt }),
+      ...readItem(shared),
+    };
+  }
+
+  /** What a person would read differently in version `to` than in version `from`. */
+  async itemChanges(itemId: string, from: number, to: number): Promise<RegistryChanges> {
+    const item = findItem(await this.#document(), itemId);
+    const before = await this.#sharedCopy(item, this.#versionOfItem(item, from));
+    const after = await this.#sharedCopy(item, this.#versionOfItem(item, to));
+    return registryItemChanges(before, after);
+  }
+
+  /** The next version of an item, read from the source it remembers, with what would change from the current one. */
+  async previewItemVersion(itemId: string): Promise<SharedItemPreview> {
+    const identity = await this.#identity();
+    const document = await this.#document();
+    const item = findItem(document, itemId);
+    return await this.#preview(identity, document, await this.#prepare({ item }));
+  }
+
+  #versionOfItem(item: StoredSharedItem, version: number): StoredVersion {
+    const stored = item.versions.find(candidate => candidate.version === version);
+    if (stored === undefined)
+      throw new RegistryRefusal('version_unknown', `${item.name} has no version ${String(version)}.`);
+    return stored;
+  }
+
+  /**
+   * What the next version of an item (or a new item) would be: the candidate frozen from the source as it reads
+   * now, its digest, and — against the CURRENT version, the one every registry serves — what changed.
+   */
+  async #preview(
+    identity: RegistrySigningIdentity,
+    document: RegistryDocument,
+    prepared: Prepared,
+  ): Promise<SharedItemPreview> {
+    const item = freezeItem(
+      this.#input(identity, NORMALISED_REGISTRY_ID, prepared, NORMALISED_ITEM_ID, prepared.version),
+    );
+    const print = await fingerprint(this.deps.crypto, item);
+    const existing = prepared.existing;
+    const current = existing === undefined ? undefined : currentVersion(existing);
+    const same =
+      existing === undefined
+        ? undefined
+        : [currentVersion(existing), ...existing.versions.toReversed()].find(
+            version => version.contentDigest === print.contentDigest && canBeMadeCurrent(document, existing, version),
+          );
+    const retired =
+      existing === undefined || same !== undefined
+        ? undefined
+        : existing.versions
+            .toReversed()
+            .find(version => version.retiredAt !== undefined && version.contentDigest === print.contentDigest);
+    return {
+      ...(existing === undefined ? {} : { itemId: existing.itemId }),
+      kind: prepared.body.kind,
+      name: prepared.name,
+      summary: prepared.summary,
+      ...(prepared.harness === undefined ? {} : { harness: prepared.harness }),
+      location: prepared.location,
+      version: prepared.version,
+      ...(same === undefined ? {} : { sameAsVersion: same.version }),
+      ...(retired === undefined ? {} : { sameAsRetiredVersion: retired.version }),
+      digest: print.contentDigest,
+      size: print.size,
+      ...readItem(item),
+      problems: prepared.problems,
+      ...(existing === undefined || current === undefined
+        ? {}
+        : { changes: registryItemChanges(await this.#sharedCopy(existing, current), item) }),
+    };
+  }
+
+  // ── Download links ─────────────────────────────────────────────────────────────────────────────
+
+  /**
+   * The one item a download link would carry, read and frozen, and NOTHING written: the preview calls this, and
+   * a mint calls it and keeps the item only once the link store has accepted the upload.
+   *
+   * A kept item and version are named by `itemId` and `version`. A source is resolved to what this machine keeps:
+   * no kept item has this source, so a new unlisted item at version 1; a kept item whose current version hashes
+   * the same, so that item; otherwise `item_source_changed`, because publishing a version is a registry's act and
+   * a link never makes one.
+   */
+  async linkSubject(
+    selection: { readonly itemId: string; readonly version: number } | { readonly source: RegistryItemSource },
+    summary?: string,
+  ): Promise<LinkSubject> {
+    const identity = await this.#identity();
+    const document = await this.#document();
+    if ('itemId' in selection) {
+      const item = findItem(document, selection.itemId);
+      const stored = this.#versionOfItem(item, selection.version);
+      if (stored.retiredAt !== undefined)
+        throw new RegistryRefusal('version_retired', `${item.name} version ${stored.version} was retired.`);
+      const shared = await this.#sharedCopy(item, stored);
+      return {
+        itemId: item.itemId,
+        version: stored.version,
+        newItem: false,
+        kind: item.kind,
+        name: item.name,
+        summary: stored.summary,
+        ...(item.harness === undefined ? {} : { harness: item.harness }),
+        location: stored.source.kind === 'skill' ? stored.source.path : stored.source.name,
+        contentDigest: stored.contentDigest,
+        publishedAt: stored.publishedAt,
+        shared,
+        problems: [],
+        keep: undefined,
+      };
+    }
+    const reference = await this.#resolve(selection.source);
+    const kept = document.items.filter(candidate => sameSource(currentVersion(candidate).source, reference));
+    const prepared = await this.#prepare({ reference, summary });
+    const frozen = freezeItem(this.#input(identity, NORMALISED_REGISTRY_ID, prepared, NORMALISED_ITEM_ID, 1));
+    const print = await fingerprint(this.deps.crypto, frozen);
+    const same = kept.filter(candidate => currentVersion(candidate).contentDigest === print.contentDigest);
+    if (kept.length > 0 && same.length === 0)
+      throw new LinkSourceChanged(
+        `${prepared.name} changed since it was shared. Publish a new version of it from a registry, then share that version.`,
+      );
+    const reused = same[0];
+    if (same.length > 1)
+      throw new RegistryRefusal(
+        'source_ambiguous',
+        `More than one kept item is ${prepared.name}. Share one by its version.`,
+      );
+    if (reused !== undefined)
+      return await this.linkSubject({ itemId: reused.itemId, version: currentVersion(reused).version });
+    const itemId = randomId(this.deps.crypto, 'itm_');
+    const version = await this.#versionOf(frozen, prepared, itemId, 1, []);
+    const now = instant(this.deps.now());
+    return {
+      itemId,
+      version: 1,
+      newItem: true,
+      kind: prepared.body.kind,
+      name: prepared.name,
+      summary: prepared.summary,
+      ...(prepared.harness === undefined ? {} : { harness: prepared.harness }),
+      location: prepared.location,
+      contentDigest: version.contentDigest,
+      publishedAt: now,
+      shared: sharedCopy(frozen),
+      problems: prepared.problems,
+      keep: () =>
+        this.#serially(async () => {
+          const writable = await this.#writable();
+          if (writable.items.some(candidate => candidate.itemId === itemId)) return;
+          const item: StoredSharedItem = {
+            itemId,
+            kind: prepared.body.kind,
+            name: prepared.name,
+            ...(prepared.harness === undefined ? {} : { harness: prepared.harness }),
+            ownSummary: summary !== undefined,
+            createdAt: now,
+            current: 1,
+            versions: [version.stored(now)],
+          };
+          await this.deps.blobs.put(version.contentDigest, version.text);
+          await this.#commit(withUnlistedItem(writable, item));
+        }),
+    };
+  }
+
+  /** Whether this machine keeps this version of this item, unretired: what a pending public link needs before it is committed. */
+  holdsLinkVersion(itemId: string, version: number): Promise<boolean> {
+    // In the queue, so a retire already in flight finishes before this reads: it then sees the retired version.
+    return this.#serially(async () => {
+      const item = (await this.#writable()).items.find(candidate => candidate.itemId === itemId);
+      const stored = item?.versions.find(candidate => candidate.version === version);
+      return stored !== undefined && stored.retiredAt === undefined;
+    });
+  }
+
+  // ── Registries ───────────────────────────────────────────────────────────────────────────────────
+
+  create(request: CreateRegistryRequest): Promise<OwnedRegistry> {
+    if (request.visibility === 'public') throw new RegistryRefusal('public_unavailable', REGISTRY_PUBLIC_UNAVAILABLE);
+    return this.#serially(async () => {
+      const identity = await this.#identity();
+      const id = randomId(this.deps.crypto, 'cat_');
+      const next = withRegistry(await this.#writable(), {
+        id,
+        name: request.name,
+        description: request.description ?? '',
+        publisherName: publisherLabel(this.deps.identity.publisherName()),
+        now: instant(this.deps.now()),
+      });
+      await this.#commit(next);
+      return await this.#owned(next, findRegistry(next, id), identity);
+    });
+  }
+
+  update(registryId: string, request: UpdateRegistryRequest): Promise<OwnedRegistry> {
+    if (request.visibility === 'public') throw new RegistryRefusal('public_unavailable', REGISTRY_PUBLIC_UNAVAILABLE);
+    return this.#serially(async () => {
+      const identity = await this.#identity();
+      const document = await this.#writable();
+      const patched = withRegistryPatch(document, registryId, request, instant(this.deps.now()));
+      const next = request.role === 'default' ? withDefault(patched, registryId) : patched;
+      if (next !== document) await this.#commit(next);
+      return await this.#owned(next, findRegistry(next, registryId), identity);
+    });
+  }
+
+  remove(registryId: string): Promise<DeletedRegistry> {
+    return this.#serially(async () => {
+      const next = withoutRegistry(await this.#writable(), registryId);
+      // BEFORE the registry's own file changes: a failure in between leaves people without a registry that still
+      // exists, never holding a name for one that is gone.
+      await this.deps.membership?.forgetRegistry(registryId);
+      await this.#commit(next);
+      return { registryId };
+    });
+  }
+
+  // ── Items ──────────────────────────────────────────────────────────────────────────────────────
+
+  addItem(registryId: string, request: AddRegistryItemRequest): Promise<PublishedRegistryItem> {
+    if ('itemId' in request) return this.#addExisting(registryId, request.itemId, request.version);
+    return this.#serially(async () => {
+      const identity = await this.#identity();
+      const document = await this.#writable();
+      const registry = findRegistry(document, registryId);
+      const prepared = await this.#prepare({ source: request.source, summary: request.summary });
+      await this.#bind(identity, prepared, request.digest);
+      const itemId = randomId(this.deps.crypto, 'itm_');
+      const version = await this.#version(identity, registry.id, prepared, itemId, 1, [registry.id]);
+      const now = instant(this.deps.now());
+      const item: StoredSharedItem = {
+        itemId,
+        kind: prepared.body.kind,
+        name: prepared.name,
+        ...(prepared.harness === undefined ? {} : { harness: prepared.harness }),
+        ownSummary: prepared.ownSummary,
+        createdAt: now,
+        current: 1,
+        versions: [version.stored(now)],
+      };
+      const next = withNewItem(document, registryId, item, now);
+      await this.deps.blobs.put(version.contentDigest, version.text);
+      await this.#commit(next);
+      return await this.#published(next, identity, findRegistry(next, registryId), itemId);
+    });
+  }
+
+  #addExisting(registryId: string, itemId: string, version: number): Promise<PublishedRegistryItem> {
+    return this.#serially(async () => {
+      const identity = await this.#identity();
+      const document = await this.#writable();
+      const registry = findRegistry(document, registryId);
+      const next = await this.#listExisting(document, registry.id, findItem(document, itemId), version);
+      await this.#commit(next);
+      return await this.#published(next, identity, findRegistry(next, registryId), itemId);
+    });
+  }
+
+  /** An item this machine keeps, listed by one more registry (or again): every version bound for it, current as the floor. */
+  async #listExisting(
+    document: RegistryDocument,
+    registryId: string,
+    item: StoredSharedItem,
+    version: number,
+  ): Promise<RegistryDocument> {
+    const registry = findRegistry(document, registryId);
+    const bindings: Record<number, RegistryBinding> = {};
+    if (!registry.entries.some(candidate => candidate.itemId === item.itemId))
+      for (const stored of item.versions) {
+        const shared = await this.#sharedCopy(item, stored);
+        const own = await canonicalOrRefuse(
+          this.deps.crypto,
+          itemForRegistry(shared, { registryId, itemId: item.itemId, itemVersion: stored.version }),
+        );
+        bindings[stored.version] = { digest: own.digest, size: own.size };
+      }
+    return withListedItem(document, registryId, item.itemId, version, bindings, instant(this.deps.now()));
+  }
+
+  // ── One-tap Add, and Undo ──────────────────────────────────────────────────────────────────────
+
+  /**
+   * Lists a source or a kept item in the default registry, only if it is CLEAN, and says how to take it back.
+   * Clean is decided here, from the one frozen object that is stored: any warning, any file left out, a missing
+   * summary, or a kept version with warnings answers `review` and writes nothing.
+   */
+  quickAdd(caller: string, request: QuickAddRequest): Promise<QuickAddAnswer> {
+    return this.#serially(async () => {
+      const identity = await this.#identity();
+      const document = await this.#writable();
+      const reference = 'source' in request ? await this.#resolve(request.source) : undefined;
+      const matches =
+        'itemId' in request
+          ? [findItem(document, request.itemId)]
+          : document.items.filter(item =>
+              sameSource(currentVersion(item).source, reference as RegistrySourceReference),
+            );
+      if (matches.length > 1)
+        throw new RegistryRefusal(
+          'source_ambiguous',
+          `More than one kept item is this source: ${matches.map(item => item.itemId).join(', ')}. Name one by its itemId.`,
+        );
+      const kept = matches[0];
+      return kept === undefined
+        ? await this.#quickAddNew(caller, identity, document, reference as RegistrySourceReference)
+        : await this.#quickAddKept(caller, identity, document, kept);
+    });
+  }
+
+  async #quickAddNew(
+    caller: string,
+    identity: RegistrySigningIdentity,
+    document: RegistryDocument,
+    reference: RegistrySourceReference,
+  ): Promise<QuickAddAnswer> {
+    let prepared: Prepared;
+    try {
+      prepared = await this.#prepare({ reference });
+    } catch (error) {
+      if (error instanceof NeedsSummary) return { outcome: 'review', reasons: ['needs-summary'] };
+      throw error;
+    }
+    const frozen = freezeItem(this.#input(identity, NORMALISED_REGISTRY_ID, prepared, NORMALISED_ITEM_ID, 1));
+    const reading = readItem(frozen);
+    const reasons = [
+      ...(reading.warnings.length > 0 ? (['warnings'] as const) : []),
+      ...(prepared.problems.length > 0 ? (['problems'] as const) : []),
+    ];
+    if (reasons.length > 0) {
+      const print = await fingerprint(this.deps.crypto, frozen);
+      return {
+        outcome: 'review',
+        reasons,
+        preview: {
+          kind: prepared.body.kind,
+          name: prepared.name,
+          summary: prepared.summary,
+          ...(prepared.harness === undefined ? {} : { harness: prepared.harness }),
+          location: prepared.location,
+          version: 1,
+          digest: print.contentDigest,
+          size: print.size,
+          ...reading,
+          problems: prepared.problems,
+        },
+      };
+    }
+    const target = this.#defaultRegistry(document);
+    const itemId = randomId(this.deps.crypto, 'itm_');
+    const version = await this.#versionOf(frozen, prepared, itemId, 1, [target.registryId]);
+    const now = instant(this.deps.now());
+    const item: StoredSharedItem = {
+      itemId,
+      kind: prepared.body.kind,
+      name: prepared.name,
+      ...(prepared.harness === undefined ? {} : { harness: prepared.harness }),
+      ownSummary: prepared.ownSummary,
+      createdAt: now,
+      current: 1,
+      versions: [version.stored(now)],
+    };
+    const next = withNewItem(target.document, target.registryId, item, now);
+    await this.deps.blobs.put(version.contentDigest, version.text);
+    await this.#commit(next);
+    return this.#added(caller, next, target, item, { newItem: true, sourceChanged: false, relisted: false });
+  }
+
+  async #quickAddKept(
+    caller: string,
+    identity: RegistrySigningIdentity,
+    document: RegistryDocument,
+    kept: StoredSharedItem,
+  ): Promise<QuickAddAnswer> {
+    const own = document.registries
+      .find(registry => registry.id === document.defaultRegistryId)
+      ?.entries.find(entry => entry.itemId === kept.itemId);
+    if (own !== undefined && own.withdrawnAt === undefined && document.defaultRegistryId !== undefined)
+      return {
+        outcome: 'already',
+        registryId: document.defaultRegistryId,
+        itemId: kept.itemId,
+        itemVersion: kept.current,
+      };
+    const shared = await this.#sharedCopy(kept, currentVersion(kept));
+    if (readItem(shared).warnings.length > 0)
+      return { outcome: 'review', reasons: ['warnings'], preview: await this.#currentPreview(kept) };
+    const target = this.#defaultRegistry(document);
+    const next = await this.#listExisting(target.document, target.registryId, kept, kept.current);
+    const { state } = await this.#sourceState(identity, kept, {
+      itemId: kept.itemId,
+      addedAt: instant(this.deps.now()),
+    });
+    await this.#commit(next);
+    return this.#added(caller, next, target, kept, {
+      newItem: false,
+      sourceChanged: state === 'changed',
+      relisted: own !== undefined,
+    });
+  }
+
+  #added(
+    caller: string,
+    next: RegistryDocument,
+    target: { readonly registryId: string; readonly created: boolean },
+    item: StoredSharedItem,
+    how: { readonly newItem: boolean; readonly sourceChanged: boolean; readonly relisted: boolean },
+  ): QuickAddAnswer {
+    const registry = findRegistry(next, target.registryId);
+    const stored = itemOf(next, item.itemId);
+    const current = currentVersion(stored);
+    const now = this.deps.now();
+    const undo = this.#ledger.issue(
+      {
+        registryId: registry.id,
+        itemId: item.itemId,
+        revisionAfterAdd: registry.revision,
+        createdItem: how.newItem,
+        createdRegistry: target.created,
+        relisted: how.relisted,
+      },
+      caller,
+      now,
+    );
+    return {
+      outcome: 'added',
+      registry: { registryId: registry.id, name: registry.name, revision: registry.revision, created: target.created },
+      itemId: item.itemId,
+      itemVersion: current.version,
+      digest: bindingOf(current, registry.id).digest,
+      newItem: how.newItem,
+      sourceChanged: how.sourceChanged,
+      undo: { token: undo.token, expiresAt: instant(undo.expiresAt) },
+    };
+  }
+
+  /** The default registry, or the document with the one this machine would make: "<label>'s skills", numbered when taken. */
+  #defaultRegistry(document: RegistryDocument): {
+    readonly document: RegistryDocument;
+    readonly registryId: string;
+    readonly created: boolean;
+  } {
+    if (document.defaultRegistryId !== undefined)
+      return { document, registryId: document.defaultRegistryId, created: false };
+    const label = publisherLabel(this.deps.identity.publisherName());
+    const name = defaultRegistryNames(label).find(
+      candidate => !document.registries.some(registry => registry.name === candidate),
+    );
+    if (name === undefined)
+      throw new RegistryRefusal(
+        'name_taken',
+        'Every name for the default registry is taken. Name one of your registries the default.',
+      );
+    const id = randomId(this.deps.crypto, 'cat_');
+    const made = withRegistry(document, {
+      id,
+      name,
+      description: '',
+      publisherName: label,
+      now: instant(this.deps.now()),
+    });
+    return { document: withDefault(made, id), registryId: id, created: true };
+  }
+
+  /** Takes an add back while its token holds: out with no trace if nobody was shown it, else withdrawn as usual. */
+  undoQuickAdd(caller: string, token: string): Promise<QuickAddUndone> {
+    return this.#serially(async () => {
+      const record = this.#ledger.peek(token, caller, this.deps.now());
+      const gone = () =>
+        new RegistryRefusal(
+          'undo_expired',
+          'That Undo has run out, or was already used. Withdraw the item from the registry instead.',
+        );
+      if (record === undefined) throw gone();
+      const document = await this.#writable();
+      const registry = document.registries.find(candidate => candidate.id === record.registryId);
+      const entry = registry?.entries.find(candidate => candidate.itemId === record.itemId);
+      if (registry === undefined || entry === undefined || entry.withdrawnAt !== undefined) {
+        this.#ledger.spend(token);
+        throw gone();
+      }
+      const now = instant(this.deps.now());
+      const retract =
+        !record.relisted &&
+        registry.revision === record.revisionAfterAdd &&
+        !this.#ledger.wasSigned(registry.id, registry.revision);
+      if (retract) {
+        const taken = withoutEntry(document, registry.id, record.itemId, now, record.createdItem);
+        await this.#commit(taken.document);
+        this.#ledger.spend(token);
+        return {
+          registryId: registry.id,
+          itemId: record.itemId,
+          mode: 'retracted',
+          revision: findRegistry(taken.document, registry.id).revision,
+          itemRemoved: taken.itemRemoved,
+        };
+      }
+      const next = withWithdrawn(document, registry.id, record.itemId, now);
+      await this.#commit(next);
+      this.#ledger.spend(token);
+      return {
+        registryId: registry.id,
+        itemId: record.itemId,
+        mode: 'withdrawn',
+        revision: findRegistry(next, registry.id).revision,
+        itemRemoved: false,
+      };
+    });
+  }
+
+  /** A new version through one registry: the same publish as {@link publishItemVersion}, for an item this registry lists live. */
+  publishVersion(
+    registryId: string,
+    itemId: string,
+    request: { readonly digest: string },
+  ): Promise<PublishedRegistryItem> {
+    return this.#serially(async () => {
+      const identity = await this.#identity();
+      const document = await this.#writable();
+      const registry = findRegistry(document, registryId);
+      const next = await this.#publish(identity, document, this.#listed(document, registry, itemId), request.digest);
+      return await this.#published(next, identity, findRegistry(next, registryId), itemId);
+    });
+  }
+
+  /**
+   * A new version of a shared item, which every registry that lists it live serves from now on, each rising a
+   * revision in the one write. Only if the source still hashes to `digest`.
+   */
+  publishItemVersion(itemId: string, request: { readonly digest: string }): Promise<PublishedSharedItem> {
+    return this.#serially(async () => {
+      const identity = await this.#identity();
+      const document = await this.#writable();
+      const next = await this.#publish(identity, document, { item: findItem(document, itemId) }, request.digest);
+      const stored = itemOf(next, itemId);
+      const current = currentVersion(stored);
+      return {
+        itemId,
+        itemVersion: current.version,
+        current: stored.current,
+        registries: next.registries.flatMap(registry =>
+          liveEntries(registry).some(entry => entry.itemId === itemId)
+            ? [{ registryId: registry.id, revision: registry.revision, digest: bindingOf(current, registry.id).digest }]
+            : [],
+        ),
+        item: await this.#sharedItem(next, identity, stored, true),
+      };
+    });
+  }
+
+  /**
+   * Makes a kept version the one every live registry serves, each rising a revision in the one write. Only if `from` is
+   * still the current version, the version is not retired, and no live registry joined after it (see `withCurrentVersion`).
+   */
+  makeCurrent(
+    itemId: string,
+    request: { readonly version: number; readonly from: number },
+  ): Promise<PublishedSharedItem> {
+    return this.#serially(async () => {
+      const identity = await this.#identity();
+      const document = await this.#writable();
+      const next = withCurrentVersion(document, itemId, request.version, request.from, instant(this.deps.now()));
+      await this.#commit(next);
+      const stored = itemOf(next, itemId);
+      const current = currentVersion(stored);
+      return {
+        itemId,
+        itemVersion: current.version,
+        current: stored.current,
+        registries: next.registries.flatMap(registry =>
+          liveEntries(registry).some(entry => entry.itemId === itemId)
+            ? [{ registryId: registry.id, revision: registry.revision, digest: bindingOf(current, registry.id).digest }]
+            : [],
+        ),
+        item: await this.#sharedItem(next, identity, stored, true),
+      };
+    });
+  }
+
+  /**
+   * Retires a version, or brings it back. Every live registry rises a revision (the version list it signs changes);
+   * asking for the state it is already in writes nothing.
+   */
+  setRetired(itemId: string, version: number, retired: boolean): Promise<RetiredVersion> {
+    return this.#serially(async () => {
+      const document = await this.#writable();
+      if (retired) await this.#refuseLinked(document, itemId, version);
+      const next = withRetired(document, itemId, version, retired, instant(this.deps.now()));
+      if (next !== document) await this.#commit(next);
+      const stored = itemOf(next, itemId).versions.find(candidate => candidate.version === version) as StoredVersion;
+      return {
+        itemId,
+        version,
+        ...(stored.retiredAt === undefined ? {} : { retiredAt: stored.retiredAt }),
+        changed: next !== document,
+        registries: revisionsOf(next, itemId),
+      };
+    });
+  }
+
+  /**
+   * Re-reads the source, refuses unless it still hashes to the digest the person previewed, and writes the next
+   * version: refused when it is the same as the current one (`nothing_to_publish`) or as an older one
+   * (`same_as_version`) that make-current would accept. The document comes back with every live registry bumped.
+   */
+  async #publish(
+    identity: RegistrySigningIdentity,
+    document: RegistryDocument,
+    listed: { readonly item: StoredSharedItem; readonly entry?: RegistryEntry },
+    digest: string,
+  ): Promise<RegistryDocument> {
+    const { item } = listed;
+    const prepared = await this.#prepare(listed);
+    await this.#bind(identity, prepared, digest);
+    const version = await this.#version(
+      identity,
+      NORMALISED_REGISTRY_ID,
+      prepared,
+      item.itemId,
+      prepared.version,
+      registriesListing(document, item.itemId).map(other => other.id),
+    );
+    const current = currentVersion(item);
+    if (version.contentDigest === current.contentDigest)
+      throw new RegistryRefusal(
+        'nothing_to_publish',
+        `${item.name} has not changed since version ${current.version}, so there is nothing new to publish.`,
+      );
+    // Only a version make-current would accept is a version to point back to: a retired one, or one a registry that
+    // joined later may not serve, is published again as a new number instead, so the two never refuse each other.
+    const same = item.versions.find(
+      other => other.contentDigest === version.contentDigest && canBeMadeCurrent(document, item, other),
+    );
+    if (same !== undefined)
+      throw new RegistryRefusal(
+        'same_as_version',
+        `${item.name} is exactly version ${same.version} again. Make that version current instead of publishing it as a new one.`,
+      );
+    const now = instant(this.deps.now());
+    const next = withPublishedVersion(document, item.itemId, version.stored(now), now);
+    await this.deps.blobs.put(version.contentDigest, version.text);
+    await this.#commit(next);
+    return next;
+  }
+
+  withdraw(registryId: string, itemId: string): Promise<WithdrawnRegistryItem> {
+    return this.#serially(async () => {
+      const next = withWithdrawn(await this.#writable(), registryId, itemId, instant(this.deps.now()));
+      await this.#commit(next);
+      const registry = findRegistry(next, registryId);
+      return {
+        registryId,
+        itemId,
+        revision: registry.revision,
+        withdrawnAt: findEntry(registry, itemId).withdrawnAt as string,
+      };
+    });
+  }
+
+  // ── Export ─────────────────────────────────────────────────────────────────────────────────────
+
+  exportRegistry(registryId: string, request: ExportRegistryRequest): Promise<SharedRegistryFile> {
+    return this.#serially(() => this.#export(registryId, request));
+  }
+
+  async #export(registryId: string, request: ExportRegistryRequest): Promise<SharedRegistryFile> {
+    const identity = await this.#identity();
+    const document = await this.#writable();
+    const registry = findRegistry(document, registryId);
+    const live = liveEntries(registry);
+    const chosen = new Set(request.itemIds ?? live.map(entry => entry.itemId));
+    for (const itemId of chosen) {
+      if (findEntry(registry, itemId).withdrawnAt !== undefined)
+        throw new RegistryRefusal(
+          'item_withdrawn',
+          `${itemOf(document, itemId).name} was withdrawn, so it cannot be exported.`,
+        );
+    }
+    const items: SharedRegistryItem[] = [];
+    for (const entry of live)
+      if (chosen.has(entry.itemId)) {
+        const item = itemOf(document, entry.itemId);
+        items.push(await this.#frozen(registry.id, item, currentVersion(item)));
+      }
+    const signed = await this.#signedManifest(document, identity, registry);
+    const parsed = SharedRegistryFileSchema.safeParse({
+      format: SHARED_REGISTRY_FILE_FORMAT,
+      version: 1,
+      exportedAt: registry.issuedAt,
+      signedManifest: signed,
+      items,
+    });
+    if (!parsed.success)
+      throw new RegistryRefusal(
+        'export_failed',
+        `The registry file could not be made: ${parsed.error.issues[0]?.message ?? 'it is malformed'}.`,
+      );
+    const limit = this.deps.exportMaxBytes ?? SHARED_REGISTRY_FILE_MAX_BYTES;
+    if (new TextEncoder().encode(JSON.stringify(parsed.data)).length > limit)
+      throw new RegistryRefusal(
+        'export_too_big',
+        `This registry file would be larger than ${Math.round(limit / 1024 / 1024)} MiB, which is more than a reader will open. Export fewer items.`,
+      );
+    const verified = await verifySharedRegistryFile(this.deps.crypto, parsed.data);
+    if (!verified.ok)
+      throw new RegistryRefusal(
+        'export_failed',
+        `The registry file did not verify before it was handed over: ${verified.reason}`,
+      );
+    return parsed.data;
+  }
+
+  // ── What a member reads ────────────────────────────────────────────────────────────────────────
+
+  /** The registry's signed manifest as it stands, made exactly as an export makes it. */
+  signedManifest(registryId: string): Promise<SignedRegistryManifest> {
+    return this.#serially(async () => {
+      const identity = await this.#identity();
+      const document = await this.#writable();
+      return await this.#signedManifest(document, identity, findRegistry(document, registryId));
+    });
+  }
+
+  /**
+   * The revision a member's version list would be signed at, from a plain read: no write queue, no signing, nothing
+   * noted. The item route asks first so a poll that has nothing new costs a read; `item_unknown` when the registry does
+   * not offer the item (it never listed it, or withdrew it).
+   */
+  async versionsRevision(registryId: string, itemId: string): Promise<number> {
+    const document = await this.#document();
+    const registry = findRegistry(document, registryId);
+    const entry = findEntry(registry, itemId);
+    if (entry.withdrawnAt !== undefined)
+      throw new RegistryRefusal('item_unknown', `${registry.name} does not offer ${itemId}.`);
+    return registry.revision;
+  }
+
+  /**
+   * The versions of one item this registry offers, signed as of the manifest's revision. Made from the same document read
+   * as the manifest, so the two always agree: the revision and instant are the registry's, the current version is its line's.
+   */
+  signedVersions(registryId: string, itemId: string): Promise<SignedRegistryItemVersions> {
+    return this.#serially(async () => {
+      const identity = await this.#identity();
+      const document = await this.#writable();
+      const registry = findRegistry(document, registryId);
+      const entry = findEntry(registry, itemId);
+      const item = itemOf(document, itemId);
+      if (entry.withdrawnAt !== undefined)
+        throw new RegistryRefusal('item_unknown', `${item.name} is not offered by ${registry.name}.`);
+      const versions: SharedRegistryItemVersions = {
+        format: SHARED_REGISTRY_VERSIONS_FORMAT,
+        version: 1,
+        publisher: identity.daemonId,
+        registryId: registry.id,
+        itemId,
+        revision: registry.revision,
+        issuedAt: registry.issuedAt,
+        current: item.current,
+        offered: offeredVersions(item, entry).map(stored => {
+          const binding = bindingOf(stored, registry.id);
+          return {
+            version: stored.version,
+            digest: binding.digest,
+            size: binding.size,
+            publishedAt: stored.publishedAt,
+            summary: stored.summary,
+          };
+        }),
+      };
+      const signed = await signRegistryItemVersions(this.deps.crypto, identity, versions);
+      if (!signed.ok) throw new RegistryRefusal('store_damaged', signed.reason);
+      this.#ledger.noteSigned(registry.id, registry.revision);
+      return signed.value;
+    });
+  }
+
+  /** One frozen version of a live item, checked against the digests the document lists for it. */
+  async frozenItem(registryId: string, itemId: string, version: number): Promise<SharedRegistryItem> {
+    const document = await this.#document();
+    const entry = findEntry(findRegistry(document, registryId), itemId);
+    const item = itemOf(document, itemId);
+    if (entry.withdrawnAt !== undefined)
+      throw new RegistryRefusal('item_withdrawn', `${item.name} was withdrawn, so it cannot be read.`);
+    const stored = item.versions.find(candidate => candidate.version === version);
+    if (stored === undefined)
+      throw new RegistryRefusal('item_unknown', `${item.name} has no version ${String(version)}.`);
+    if (stored.retiredAt !== undefined)
+      throw new RegistryRefusal('item_unknown', `Version ${String(version)} of ${item.name} is not offered.`);
+    // A registry serves the version it was added at and those published after it joined: the person who added the
+    // item reviewed that one, and never the older ones (or newer ones that already existed). The current is always allowed.
+    if (version !== item.current && !mayServe(entry, version))
+      throw new RegistryRefusal('item_unknown', `${item.name} has no version ${String(version)} in this registry.`);
+    return await this.#frozen(registryId, item, stored);
+  }
+
+  // ── Internals ──────────────────────────────────────────────────────────────────────────────────
+
+  async #signedManifest(
+    document: RegistryDocument,
+    identity: RegistrySigningIdentity,
+    registry: StoredRegistry,
+  ): Promise<SignedRegistryManifest> {
+    const entries: SharedRegistryManifestEntry[] = liveEntries(registry).map(entry => {
+      const item = itemOf(document, entry.itemId);
+      const version = currentVersion(item);
+      const binding = bindingOf(version, registry.id);
+      return {
+        itemId: item.itemId,
+        kind: item.kind,
+        name: item.name,
+        summary: version.summary,
+        version: version.version,
+        digest: binding.digest,
+        size: binding.size,
+        publishedAt: version.publishedAt,
+        ...(item.harness === undefined ? {} : { harness: item.harness }),
+      };
+    });
+    const signed = await signRegistryManifest(this.deps.crypto, identity, {
+      format: SHARED_REGISTRY_MANIFEST_FORMAT,
+      version: 1,
+      publisher: identity.daemonId,
+      publisherName: registry.publisherName,
+      registryId: registry.id,
+      name: registry.name,
+      description: registry.description,
+      visibility: registry.visibility,
+      revision: registry.revision,
+      issuedAt: registry.issuedAt,
+      items: entries,
+      withdrawn: registry.entries.flatMap(entry =>
+        entry.withdrawnAt === undefined ? [] : [{ itemId: entry.itemId, at: entry.withdrawnAt }],
+      ),
+    });
+    if (!signed.ok) throw new RegistryRefusal('export_failed', signed.reason);
+    this.#ledger.noteSigned(registry.id, registry.revision);
+    return signed.value;
+  }
+
+  /** The one door to a write: a document the schema would refuse never reaches the file, and nothing is written. */
+  async #commit(next: RegistryDocument): Promise<void> {
+    const checked = RegistryDocumentSchema.safeParse(next);
+    if (!checked.success)
+      throw new RegistryRefusal(
+        'store_damaged',
+        'That change would leave the registries file inconsistent, so nothing was saved.',
+      );
+    await this.deps.documents.write(next);
+  }
+
+  #serially<T>(run: () => Promise<T>): Promise<T> {
+    const result = this.#queue.then(run, run);
+    this.#queue = result.catch(() => undefined);
+    return result;
+  }
+
+  /**
+   * The document for a read: what the file holds, or the empty document when nobody has written one.
+   */
+  async #document(): Promise<RegistryDocument> {
+    return (await this.deps.documents.read()) ?? EMPTY_REGISTRIES_DOCUMENT;
+  }
+
+  async #writable(): Promise<RegistryDocument> {
+    return await this.#document();
+  }
+
+  async #identity(): Promise<RegistrySigningIdentity> {
+    const identity = await this.deps.identity.identity();
+    if (identity === undefined)
+      throw new RegistryRefusal(
+        'signing_unavailable',
+        "This machine's identity cannot be read, so it cannot publish a registry. Restart the daemon, and check its log.",
+      );
+    return identity;
+  }
+
+  /** The registry's line for an item and the item it points at. */
+  #listed(
+    document: RegistryDocument,
+    registry: StoredRegistry,
+    itemId: string,
+  ): { readonly item: StoredSharedItem; readonly entry: RegistryEntry } {
+    const entry = findEntry(registry, itemId);
+    return { item: itemOf(document, itemId), entry };
+  }
+
+  /**
+   * A frozen version read back for one registry. The shared copy is checked against the digest of its content, and
+   * the item made from it against the digest this registry's document lists, so a changed file is never handed on.
+   */
+  async #frozen(registryId: string, item: StoredSharedItem, version: StoredVersion): Promise<SharedRegistryItem> {
+    const shared = await this.#sharedCopy(item, version);
+    const made = itemForRegistry(shared, { registryId, itemId: item.itemId, itemVersion: version.version });
+    const own = await canonicalCopy(this.deps.crypto, made);
+    if (own?.digest !== bindingOf(version, registryId).digest)
+      throw this.#damaged(item, version, 'no longer matches its digest');
+    return made;
+  }
+
+  #damaged(item: StoredSharedItem, version: StoredVersion, why: string): RegistryRefusal {
+    return new RegistryRefusal(
+      'store_damaged',
+      `The frozen copy of ${item.name} version ${version.version} ${why}. Nothing was changed.`,
+    );
+  }
+
+  /** The one copy kept for a version, read back and checked against the digest of its content. */
+  async #sharedCopy(item: StoredSharedItem, version: StoredVersion): Promise<SharedRegistryItem> {
+    const text = await this.deps.blobs.get(version.contentDigest);
+    if (text === undefined) throw this.#damaged(item, version, 'is missing');
+    let document: unknown;
+    try {
+      document = JSON.parse(text);
+    } catch {
+      throw this.#damaged(item, version, 'is not JSON');
+    }
+    const parsed = SharedRegistryItemSchema.safeParse(document);
+    if (!parsed.success) throw this.#damaged(item, version, 'is not a registry item');
+    const shared = await canonicalCopy(this.deps.crypto, parsed.data);
+    if (shared?.digest !== version.contentDigest) throw this.#damaged(item, version, 'no longer matches its digest');
+    return parsed.data;
+  }
+
+  /** What an installer would see of the version a registry would list: read from the frozen copy, never the source. */
+  async #reviewCurrent(registry: StoredRegistry, item: StoredSharedItem): Promise<RegistryItemPreview> {
+    return { registryId: registry.id, ...(await this.#currentPreview(item)) };
+  }
+
+  /** The preview of an item's current version, read from its frozen copy. */
+  async #currentPreview(item: StoredSharedItem): Promise<SharedItemPreview> {
+    const current = currentVersion(item);
+    const shared = await this.#sharedCopy(item, current);
+    return {
+      itemId: item.itemId,
+      kind: item.kind,
+      name: item.name,
+      summary: current.summary,
+      ...(item.harness === undefined ? {} : { harness: item.harness }),
+      location: current.source.kind === 'skill' ? current.source.path : current.source.name,
+      version: current.version,
+      digest: current.contentDigest,
+      size: current.size,
+      ...readItem(shared),
+      problems: [],
+    };
+  }
+
+  /** A version a link serves is not offered to new installs by retiring it: the owner moves the link or turns it off first. */
+  async #refuseLinked(document: RegistryDocument, itemId: string, version: number): Promise<void> {
+    const serving = ((await this.deps.linkUsage?.serving()) ?? []).filter(
+      link => link.itemId === itemId && link.version === version,
+    );
+    if (serving.length === 0) return;
+    const item = findItem(document, itemId);
+    throw new RegistryRefusal(
+      'version_linked',
+      `${item.name} version ${version} is served by ${serving.length === 1 ? '1 link' : `${serving.length} links`}. Move or turn ${serving.length === 1 ? 'it' : 'them'} off first.`,
+    );
+  }
+
+  async #sharedItem(
+    document: RegistryDocument,
+    identity: RegistrySigningIdentity,
+    item: StoredSharedItem,
+    withState: boolean,
+  ): Promise<OwnedSharedItem> {
+    const current = currentVersion(item);
+    const listing = document.registries.flatMap(registry => {
+      const entry = registry.entries.find(candidate => candidate.itemId === item.itemId);
+      return entry === undefined ? [] : [{ registryId: registry.id, entry }];
+    });
+    const live = listing.filter(({ entry }) => entry.withdrawnAt === undefined).map(({ registryId }) => registryId);
+    const serving = (await this.deps.linkUsage?.serving()) ?? [];
+    const { state, note } = withState
+      ? await this.#sourceState(identity, item, { itemId: item.itemId, addedAt: item.createdAt })
+      : {};
+    return {
+      itemId: item.itemId,
+      kind: item.kind,
+      name: item.name,
+      summary: current.summary,
+      ...(item.harness === undefined ? {} : { harness: item.harness }),
+      source: current.source,
+      current: item.current,
+      createdAt: item.createdAt,
+      ...(state === undefined ? {} : { sourceState: state }),
+      ...(note === undefined ? {} : { sourceNote: note }),
+      registries: listing.map(({ registryId, entry }) => ({
+        registryId,
+        state: entry.withdrawnAt === undefined ? ('live' as const) : ('withdrawn' as const),
+        ...(entry.withdrawnAt === undefined ? {} : { withdrawnAt: entry.withdrawnAt }),
+      })),
+      versions: item.versions.map(version => ({
+        version: version.version,
+        size: version.size,
+        publishedAt: version.publishedAt,
+        summary: version.summary,
+        ...(version.retiredAt === undefined ? {} : { retiredAt: version.retiredAt }),
+        ...(version.fileCount === undefined ? {} : { fileCount: version.fileCount }),
+        usedBy: {
+          registryIds: version.version === item.current ? live : [],
+          ...(this.deps.linkUsage === undefined
+            ? {}
+            : {
+                linkIds: serving
+                  .filter(link => link.itemId === item.itemId && link.version === version.version)
+                  .map(link => link.linkId),
+              }),
+        },
+      })),
+    };
+  }
+
+  #input(identity: RegistrySigningIdentity, registryId: string, prepared: Prepared, itemId: string, version: number) {
+    return {
+      publisher: identity.daemonId,
+      registryId,
+      itemId,
+      itemVersion: version,
+      name: prepared.name,
+      summary: prepared.summary,
+      harness: prepared.harness,
+      body: prepared.body,
+    };
+  }
+
+  /**
+   * The item for this version: the shared copy to keep, and its digest for every registry that lists the item,
+   * because each registry's manifest names the item in its own registry's terms.
+   */
+  async #version(
+    identity: RegistrySigningIdentity,
+    registryId: string,
+    prepared: Prepared,
+    itemId: string,
+    version: number,
+    listedBy: readonly string[],
+  ) {
+    return await this.#versionOf(
+      freezeItem(this.#input(identity, registryId, prepared, itemId, version)),
+      prepared,
+      itemId,
+      version,
+      listedBy,
+    );
+  }
+
+  /** The stored version of an item already frozen: the SAME object a clean check read is the one stored. */
+  async #versionOf(
+    item: SharedRegistryItem,
+    prepared: Prepared,
+    itemId: string,
+    version: number,
+    listedBy: readonly string[],
+  ) {
+    const shared = await canonicalOrRefuse(this.deps.crypto, sharedCopy(item));
+    const bindings: Record<string, RegistryBinding> = {};
+    for (const registryId of listedBy) {
+      const own = await canonicalOrRefuse(
+        this.deps.crypto,
+        itemForRegistry(item, { registryId, itemId, itemVersion: version }),
+      );
+      bindings[registryId] = { digest: own.digest, size: own.size };
+    }
+    const fileCount = fileCountOf(item);
+    return {
+      contentDigest: shared.digest,
+      text: shared.text,
+      stored: (publishedAt: string): StoredVersion => ({
+        version,
+        publishedAt,
+        summary: prepared.summary,
+        source: prepared.reference,
+        contentDigest: shared.digest,
+        size: shared.size,
+        ...(fileCount === undefined ? {} : { fileCount }),
+        bindings,
+      }),
+    };
+  }
+
+  /** Refuses unless the source, read now, hashes to the digest the person previewed. */
+  async #bind(identity: RegistrySigningIdentity, prepared: Prepared, digest: string): Promise<void> {
+    const item = freezeItem(
+      this.#input(identity, NORMALISED_REGISTRY_ID, prepared, NORMALISED_ITEM_ID, prepared.version),
+    );
+    const print = await fingerprint(this.deps.crypto, item);
+    if (print.contentDigest !== digest)
+      throw new RegistryRefusal(
+        'changed_since_preview',
+        `${prepared.name} changed since you previewed it. Preview it again, read what it holds now, and then confirm.`,
+      );
+  }
+
+  /**
+   * Reads a source and decides what it would be called and say. A new item names its source; a new
+   * version of an item reads the source that item's latest version remembers.
+   */
+  async #prepare(
+    from:
+      | { readonly source: RegistryItemSource; readonly summary?: string | undefined }
+      | { readonly reference: RegistrySourceReference; readonly summary?: string | undefined }
+      | { readonly item: StoredSharedItem; readonly entry?: RegistryEntry },
+  ): Promise<Prepared> {
+    const existing = 'item' in from ? from.item : undefined;
+    if ('item' in from && from.entry?.withdrawnAt !== undefined)
+      throw new RegistryRefusal('item_withdrawn', `${from.item.name} was withdrawn, so it takes no new version.`);
+    const reference = existing === undefined ? undefined : currentVersion(existing).source;
+    const read =
+      'item' in from
+        ? await this.#read(reference as RegistrySourceReference)
+        : await this.#read('reference' in from ? from.reference : await this.#resolve(from.source));
+    if (existing !== undefined && existing.name !== read.name)
+      throw new RegistryRefusal(
+        'source_refused',
+        `The source is now called ${read.name}, not ${existing.name}. Add it as a new item instead.`,
+      );
+    const own = 'item' in from ? undefined : from.summary;
+    const summary =
+      own ??
+      (existing?.ownSummary === true
+        ? currentVersion(existing).summary
+        : 'summary' in read.derived
+          ? read.derived.summary
+          : read.body.kind === 'mcp'
+            ? defaultMcpSummary(read.name)
+            : this.#noSummary(read.derived));
+    return {
+      existing,
+      reference: read.reference,
+      body: read.body,
+      name: read.name,
+      harness: read.harness,
+      summary,
+      ownSummary: own !== undefined || existing?.ownSummary === true,
+      version: existing === undefined ? 1 : latestVersion(existing).version + 1,
+      location: read.location,
+      problems: read.problems,
+    };
+  }
+
+  #noSummary(derived: { readonly problem: string } | { readonly summary: string }): never {
+    throw new NeedsSummary('source_refused', 'problem' in derived ? derived.problem : 'This needs a summary.');
+  }
+
+  /** What a person named, as the exact path or inventory id it is. */
+  async #resolve(source: RegistryItemSource): Promise<RegistrySourceReference> {
+    if (source.kind === 'skill') {
+      const skills = await this.deps.skills.list();
+      const exact = skills.find(skill => skill.path === source.skill);
+      if (exact !== undefined) return { kind: 'skill', path: exact.path };
+      const named = skills.filter(
+        skill => skill.name === source.skill || basename(dirname(skill.path)) === source.skill,
+      );
+      const paths = [...new Set(named.map(skill => skill.path))];
+      const only = paths[0];
+      if (only === undefined)
+        throw new RegistryRefusal(
+          'source_unknown',
+          `This machine lists no skill ${JSON.stringify(source.skill)}. Name a SKILL.md path from the skills inventory, or the skill's name.`,
+        );
+      if (paths.length > 1)
+        throw new RegistryRefusal(
+          'source_ambiguous',
+          `More than one skill is called ${JSON.stringify(source.skill)}. Name one by its SKILL.md path: ${paths.join(', ')}`,
+        );
+      return { kind: 'skill', path: only };
+    }
+    const lookup = lookupMcpServer(await this.deps.mcp.servers(), source.mcp);
+    if (lookup.kind === 'unknown')
+      throw new RegistryRefusal(
+        'source_unknown',
+        `This machine declares no MCP server ${JSON.stringify(source.mcp)}. Name an id or a name from the MCP inventory.`,
+      );
+    if (lookup.kind === 'ambiguous')
+      throw new RegistryRefusal(
+        'source_ambiguous',
+        `More than one MCP server is called ${JSON.stringify(source.mcp)}. Name one by its id: ${lookup.candidates.map(server => `${server.id} = ${describeMcpServer(server)}`).join('; ')}`,
+      );
+    return { kind: 'mcp', id: lookup.server.id, name: lookup.server.name };
+  }
+
+  /** A resolved reference, read and converted. */
+  async #read(reference: RegistrySourceReference) {
+    if (reference.kind === 'skill') {
+      const listed = (await this.deps.skills.list()).some(skill => skill.path === reference.path);
+      if (!listed)
+        throw new RegistryRefusal('source_unknown', `${reference.path} is not a skill this machine lists any more.`);
+      const name = basename(dirname(reference.path));
+      if (!RegistryItemNameSchema.safeParse(name).success)
+        throw new RegistryRefusal(
+          'source_refused',
+          `${JSON.stringify(name)} is not a name a registry item can have: use letters, digits, - and _.`,
+        );
+      const folder = await readSkillFolder(this.deps.skillTree, reference.path);
+      if (folder.refusal !== undefined) throw new RegistryRefusal('source_refused', folder.refusal);
+      const skill = skillOf(folder.files);
+      if (typeof skill === 'string') throw new RegistryRefusal('source_refused', `${name} cannot be shared: ${skill}.`);
+      return {
+        reference,
+        location: reference.path,
+        name,
+        harness: undefined,
+        body: { kind: 'skill', skill } as FrozenBody,
+        derived: skillSummary(skill),
+        problems: folder.problems,
+      };
+    }
+    const server = (await this.deps.mcp.servers()).find(candidate => candidate.id === reference.id);
+    if (server === undefined)
+      throw new RegistryRefusal(
+        'source_unknown',
+        `${reference.name} is not an MCP server this machine declares any more.`,
+      );
+    const converted = mcpSetupOf(server);
+    if (!converted.ok) throw new RegistryRefusal('source_refused', converted.reason);
+    return {
+      reference,
+      location: describeMcpServer(server),
+      name: server.name,
+      harness: converted.harness,
+      body: { kind: 'mcp', mcp: converted.setup } as FrozenBody,
+      derived: { problem: 'An MCP setup has no description of its own.' } as { problem: string } | { summary: string },
+      problems: converted.problems,
+    };
+  }
+
+  /** Whether the source has changed since the latest version was frozen. */
+  async #sourceState(
+    identity: RegistrySigningIdentity,
+    item: StoredSharedItem,
+    entry: RegistryEntry,
+  ): Promise<{ state: RegistrySourceState; note?: string }> {
+    if (entry.withdrawnAt !== undefined) return { state: 'withdrawn' };
+    try {
+      const prepared = await this.#prepare({ item, entry });
+      const frozen = freezeItem(
+        this.#input(identity, NORMALISED_REGISTRY_ID, prepared, NORMALISED_ITEM_ID, prepared.version),
+      );
+      const print = await fingerprint(this.deps.crypto, frozen);
+      return { state: print.contentDigest === currentVersion(item).contentDigest ? 'unchanged' : 'changed' };
+    } catch (error) {
+      if (error instanceof RegistryRefusal && error.refusal !== 'store_damaged')
+        return { state: 'unavailable', note: error.message.slice(0, 1_024) };
+      throw error;
+    }
+  }
+
+  async #ownedItem(
+    identity: RegistrySigningIdentity,
+    registry: StoredRegistry,
+    item: StoredSharedItem,
+    entry: RegistryEntry,
+    withState: boolean,
+  ): Promise<OwnedRegistryItem> {
+    const current = currentVersion(item);
+    const { state, note } = withState ? await this.#sourceState(identity, item, entry) : {};
+    return {
+      itemId: item.itemId,
+      kind: item.kind,
+      name: item.name,
+      summary: current.summary,
+      ...(item.harness === undefined ? {} : { harness: item.harness }),
+      source: current.source,
+      current: item.current,
+      ...(state === undefined ? {} : { sourceState: state }),
+      ...(note === undefined ? {} : { sourceNote: note }),
+      ...(entry.withdrawnAt === undefined ? {} : { withdrawnAt: entry.withdrawnAt }),
+      versions: item.versions.map(version => {
+        const binding = bindingOf(version, registry.id);
+        return {
+          version: version.version,
+          digest: binding.digest,
+          size: binding.size,
+          publishedAt: version.publishedAt,
+          ...(version.retiredAt === undefined ? {} : { retiredAt: version.retiredAt }),
+        };
+      }),
+    };
+  }
+
+  async #owned(
+    document: RegistryDocument,
+    registry: StoredRegistry,
+    identity: RegistrySigningIdentity,
+    withState = false,
+  ): Promise<OwnedRegistry> {
+    const items: OwnedRegistryItem[] = [];
+    for (const entry of registry.entries)
+      items.push(await this.#ownedItem(identity, registry, itemOf(document, entry.itemId), entry, withState));
+    return {
+      id: registry.id,
+      name: registry.name,
+      description: registry.description,
+      publisherName: registry.publisherName,
+      visibility: registry.visibility,
+      revision: registry.revision,
+      issuedAt: registry.issuedAt,
+      createdAt: registry.createdAt,
+      role: roleOf(document, registry.id),
+      items,
+    };
+  }
+
+  async #published(
+    document: RegistryDocument,
+    identity: RegistrySigningIdentity,
+    registry: StoredRegistry,
+    itemId: string,
+  ): Promise<PublishedRegistryItem> {
+    const stored = itemOf(document, itemId);
+    const current = currentVersion(stored);
+    return {
+      registryId: registry.id,
+      itemId,
+      itemVersion: current.version,
+      digest: bindingOf(current, registry.id).digest,
+      revision: registry.revision,
+      item: await this.#ownedItem(identity, registry, stored, findEntry(registry, itemId), true),
+    };
+  }
+}
+
+export type { RegistryIdentitySource } from './ports.ts';

@@ -34,7 +34,7 @@ const restart = route('POST /v1/restarts', actualFleetRoute('POST /v1/restarts')
 const start = route('POST /v1/ferrets', actualFleetRoute('POST /v1/ferrets'));
 const act = route('POST /v1/ferrets/:ferretId/agenda', {
   ...base,
-  capability: cap('fleet', 'use', { act: STEP_UP_ACTS.catalogInstall }),
+  capability: cap('fleet', 'use', { act: STEP_UP_ACTS.registryInstall }),
 });
 const terminal = route('POST /v1/ferrets/:ferretId/stop', { ...base, capability: cap('terminal', 'use') });
 const connector = (keys: readonly RouteKey[] = [read.key, restart.key, start.key, act.key]) =>

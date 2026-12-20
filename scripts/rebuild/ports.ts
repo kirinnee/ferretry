@@ -38,7 +38,7 @@ const NAME: Record<string, string> = {
   usage: 'Usage',
   lessons: 'Lessons',
   voice: 'Voice',
-  catalogs: 'Catalogs',
+  catalogs: 'Registry',
   mcp: 'MCP',
   skills: 'Skills',
   shells: 'Shells',
@@ -108,7 +108,7 @@ const PORT104: Record<string, string> = {
   packs: 'Packs, Warden, Usage',
   warden: 'Packs, Warden, Usage',
   usage: 'Packs, Warden, Usage',
-  catalogs: 'Catalogs',
+  catalogs: 'Registry',
   mcp: 'MCP + Skills',
   skills: 'MCP + Skills',
   shells: 'Shells',
@@ -443,7 +443,7 @@ Owner counts above are Appendix D's owner column after normalisation (REMOVED ro
   .filter(r => r.owner === 'repo-tooling')
   .map(r => r.id)
   .join(', ')}.
-- Workers are recorded in \`with\` as \`worker:<name>\` and mapped to their package: \`worker:relay\` ("relay Worker", "hosted relay Worker") = the Cloudflare Worker package, which §2.3 gives to **Connections** (${workerRows('worker:relay').length} rows); \`worker:catalogs-link-store\` ("Catalogs link-store Worker (\`packages/plugins/catalogs/worker\`)") = **Catalogs** (${workerRows('worker:catalogs-link-store').length} rows). Old files: \`packages/relay\` link-store files -> catalogs, the rest of the Worker -> connections.
+- Workers are recorded in \`with\` as \`worker:<name>\` and mapped to their package: \`worker:relay\` ("relay Worker", "hosted relay Worker") = the Cloudflare Worker package, which §2.3 gives to **Connections** (${workerRows('worker:relay').length} rows); \`worker:registries-link-store\` ("Registry link-store Worker (\`packages/plugins/registry/worker\`)") = **Registry** (${workerRows('worker:registries-link-store').length} rows). Old files: \`packages/relay\` link-store files -> catalogs, the rest of the Worker -> connections.
 - **REMOVED rows name no owner** in the table. I assigned each by the subject of the row (override list \`REMOVED_OWNER\` in \`guarantees.ts\`): access: G69-G72, G142, G168, P129; gate: G104, P67, S55, S56; accounts: I181, I189, I194, I209, I219, S69, S71, S72, S74, S75, S133; connections: R175-R181, R191; catalogs: R611. I194 ("older daemon refuses \`push: true\`", phone approval) is the least certain (Accounts vs Access).
 
 ## Non-port buckets (declared, not unplaced)
@@ -475,7 +475,7 @@ ${unplaced.length ? unplaced.map(p => `- ${sub(p.path)}`).join('\n') : 'None: ev
 2. **Enforcer count**: Appendix D says 480 rows take the enforcer their source document names; the table shows ${named} kept rows with a named enforcer (${rowsAll.filter(r => r.enforcer === 'behaviour as written').length} say "behaviour as written", 26 SPLIT and 31 REMOVED rows have none). Difference: ${480 - named} (not resolvable from the text).
 3. **REMOVED rows have no owner**, but §10.4 and the \`guarantee-owner\` check key everything by owner; I assigned the 31 (above). The design should name them in the table or in \`overrides.tsv\`.
 4. **\`transcript\`**: §8 gives \`transcript\` to Conversation and "\`transcript\` (Claude half)" to Claude Code; Appendix D has "Conversation (with Claude Code / Codex transcript parsers)". Same files are claimed twice; the placement gives \`session/transcript\` and \`lib/transcript\` to Conversation, \`agent-files\`/\`session-mcp\` to the harness ports. Lead to confirm where the Claude/Codex parsers live (see \`transcript/claude-path.ts\`, \`codex-rollout.ts\`, \`wrapper-home.ts\`).
-5. **Folders claimed by two or more subsystems in §8**: \`speedups\` (Packs and Voice), \`local-skill-installs\` (Catalogs and Skills), \`task-plans\` (Accounts and Board), \`session-mcp\` (Claude Code and MCP), \`harness-update\` (Updates and Claude Code), \`secrets\`, \`session\`, \`fleet\`, \`agenda\`, \`relay\`. Each is split above, but §8 does not say how.
+5. **Folders claimed by two or more subsystems in §8**: \`speedups\` (Packs and Voice), \`local-skill-installs\` (Registry and Skills), \`task-plans\` (Accounts and Board), \`session-mcp\` (Claude Code and MCP), \`harness-update\` (Updates and Claude Code), \`secrets\`, \`session\`, \`fleet\`, \`agenda\`, \`relay\`. Each is split above, but §8 does not say how.
 6. **Subsystems with no Appendix D row**: ${ALL_IDS.filter(i => rowsOwned(i).length === 0).join(', ')}. Their "tests named after rows" duty is empty; they still need the \`guarantees\` check to pass vacuously.
 7. **Counts that cannot be checked from the text**: "221 corrections" (\`overrides.tsv\`) and "fourteen rows carry the read-scoped note by hand" (the table has ${rowsAll.filter(r => /read-scoped/.test(r.notes)).length} rows with a read-scoped note; the rest may attach by enforcer identifier).
 8. **\`fy\` shell vs Shells**: Appendix D's "\`fy\` shell" (CLI router, day-1 slice) shares a word with the **Shells** plugin (§2.3, nix shell items); the owner column uses both. I mapped "\`fy\` shell/CLI" to the non-package \`fy-shell\`.
