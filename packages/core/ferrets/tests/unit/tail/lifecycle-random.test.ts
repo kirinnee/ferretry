@@ -18,8 +18,97 @@ const seeded = (seed: number): (() => number) => {
   };
 };
 
+/** Healthy arrivals and existing readers get a turn even when a different ferret's work cannot finish. */
+async function healthyBound(seed: number): Promise<void> {
+  const random = seeded(seed ^ 0x5a5a);
+  const sick = names[Math.floor(random() * names.length)] as string;
+  const healthy = names.filter(name => name !== sick);
+  const time = fixedClock();
+  let live = [sick];
+  const roster = createTailRoster({
+    live: () => live.map(ferretId => ({ ferretId, harness: 'fake' })),
+    nowMs: time.nowMs,
+    after: time.after,
+    transcript: async id => (id === sick ? await new Promise<string | undefined>(() => {}) : `/h/${id}`),
+  });
+  for (let attempt = 0; attempt < 10; attempt += 1) {
+    const looking = roster.tick();
+    await settle();
+    await time.advance(1_000);
+    await looking;
+    if (attempt < 9) await time.advance(Math.min(60_000, 1_000 * 2 ** attempt));
+  }
+  live = [sick, ...healthy];
+  const looking = roster.tick();
+  await settle();
+  await time.advance(1_000);
+  const learned = roster
+    .list()
+    .map(item => item.ferretId)
+    .sort();
+  live = [];
+  await roster.refreshFerret(sick);
+  await looking;
+  expect(learned).toEqual([...healthy].sort());
+  expect(time.pending()).toBe(0);
+
+  let head = 1;
+  const gate = Promise.withResolvers<unknown>();
+  const peer = {
+    call: async (_id: unknown, method: string, body: { ferretId: string; after: number }) => {
+      if (method === 'tails.resume')
+        return {
+          ok: true,
+          value: {
+            boot: 'invented',
+            ferrets: names.map(ferretId => ({
+              ferretId,
+              epoch: 1,
+              seq: ferretId === sick ? 1 : head,
+              registers: '{}',
+            })),
+          },
+        };
+      if (method === 'tails.detach') return await gate.promise;
+      const top = body.ferretId === sick ? 1 : head;
+      return {
+        ok: true,
+        value: {
+          gapBefore: false,
+          records: Array.from({ length: Math.max(0, top - body.after) }, (_, n) => ({
+            recordId: `${body.ferretId}-${body.after + n + 1}`,
+            epoch: 1,
+            seq: body.after + n + 1,
+            kind: 'assistant-text',
+            text: 'invented row',
+          })),
+        },
+      };
+    },
+    onEvent: () => () => {},
+    open: () => () => {},
+    cancel: () => {},
+  } as unknown as BusPeer<TailsApi>;
+  const mirror = createTailMirror({ newId: nextId, clock: time });
+  await mirror.link(peer);
+  mirror.unlink();
+  await mirror.detach(sick);
+  head = 2;
+  const linking = mirror.link(peer);
+  await settle();
+  await time.advance(1_000);
+  await settle();
+  const caught = healthy.map(id => mirror.view(id)?.head()?.seq);
+  gate.resolve({ ok: true, value: { epoch: 1, seq: 1 } });
+  await linking;
+  mirror.unlink();
+  expect(caught).toEqual(healthy.map(() => 2));
+  expect(time.pending()).toBe(0);
+}
+
 for (const seed of [17, 83, 149, 307, 991]) {
   test(`life seed ${seed}: parked readers, lost detach replies and retired stamp generations converge`, async () => {
+    await healthyBound(seed);
     const random = seeded(seed);
     const rig = tailRig();
     rig.host.start();
@@ -112,6 +201,7 @@ for (const seed of [17, 83, 149, 307, 991]) {
     const refreshed = roster.refresh();
     for (let pass = 0; pass < 30; pass += 1) {
       await rig.time.advance(5_000);
+      void roster.tick();
       await settle();
       followWindows();
     }
