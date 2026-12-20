@@ -76,7 +76,7 @@ test('a task the SECOND sweep fails is stopped by the dispatch of that pass, and
     { task: 'F2', ferret: 'h-F2' },
     { task: 'F3', ferret: 'h-F3' },
   ]);
-  expect(out.failed.sort()).toEqual(['F2', 'F3']);
+  expect([...out.failed].sort()).toEqual(['F2', 'F3']);
   // nothing new is failed next tick, so nothing is asked of a task already stopped
   asked.length = 0;
   await wired.planner.tick();

@@ -333,7 +333,7 @@ describe('the planning tick that acts, on board.sqlite', () => {
     const next = await w.planner.tick();
 
     // Assert: both failures are stopped in the one tick, and the next tick has nothing newly failed to stop
-    should(out.failed.sort()).deepEqual(['F21', 'F22']);
+    should([...out.failed].sort()).deepEqual(['F21', 'F22']);
     should(ferrets.calls.stops).deepEqual(['h-A', 'h-B']);
     should(out.dispatch?.stopped).deepEqual([
       { task: 'F21', ferret: 'h-A' },
@@ -361,7 +361,7 @@ describe('the planning tick that acts, on board.sqlite', () => {
     const out = await w.planner.tick();
 
     // Assert
-    should(out.failed.sort()).deepEqual(['F12', 'F13']);
+    should([...out.failed].sort()).deepEqual(['F12', 'F13']);
     should(ferrets.calls.stops).deepEqual(['h-9']);
     should(w.told.filter(each => each.ferret === 'owner-lead')).have.length(1);
     should((w.told.find(each => each.ferret === 'owner-lead') as { message: string }).message).containEql(
