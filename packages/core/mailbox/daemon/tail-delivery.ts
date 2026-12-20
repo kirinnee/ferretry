@@ -1,6 +1,19 @@
 import { ApiError } from '@ferretry/kernel/contract';
-import type { AttemptResult, FerretsApi, TailDelivery } from '@ferretry/core-ferrets/contract';
-import { type ClaudeChannel, MaybeTyped, PaneBusy, terminalSeam, Unconfirmed } from '../contract/index.ts';
+import type {
+  AttemptResult,
+  FerretId,
+  FerretsApi,
+  HarnessPaneDelivery,
+  TailDelivery,
+} from '@ferretry/core-ferrets/contract';
+import {
+  type ClaudeChannel,
+  MaybeTyped,
+  PaneBusy,
+  terminalSeam,
+  tryParseSessionId,
+  Unconfirmed,
+} from '../contract/index.ts';
 import { SessionSendError } from './lib/delivery/mounts/session-send.ts';
 
 /**
@@ -26,7 +39,7 @@ export interface TailDeliveryDeps {
 }
 
 /**
- * THE DAEMON'S EXECUTOR for a tail send (FT-A2c): what the Tail host's `mcp-channel` and `typed` channels ask for, done with
+ * THE DAEMON'S EXECUTOR for a tail send: what the Tail host's channels ask for, done with
  * the send path's own seams. It adds no send path: the existing one (send-half.ts) is untouched, and this answers ONE attempt
  * with exactly one of the three results (S-3), `refused` only when it can show nothing left.
  *
@@ -37,6 +50,8 @@ export interface TailDeliveryDeps {
  *   - `typed`: the terminal's own typing (`terminalSeam(...).deliver`) on the ferret's lane, so a tail send and an ordinary
  *     send never type into one pane together. Nothing typed (busy, held, refused, no pane): refused. Typed and not proven, or
  *     a failure nobody could classify once keys may have gone: unknown, never typed again.
+ *   - `app-server`: the harness's existing protocol route, on that same send lane. Handed retains its proof key;
+ *     unavailable refuses before sending; uncertain or a throw after dispatch is unknown. It never types or retries.
  *
  * GAPS: the sender's name (`from`) is not on the wire, so a channel push carries none and a typed send is held for a person
  * typing as an agent's words are; both wait for the send-half replacement. Nothing here calls `claude.received()` for a tail send,
@@ -47,6 +62,22 @@ export interface TailDeliveryDeps {
 export function createTailDelivery(deps: TailDeliveryDeps): TailDelivery {
   const refused = (reason: string): AttemptResult => ({ result: 'refused', reason });
   const claimWaitMs = deps.claimWaitMs ?? CHANNEL_CLAIM_WAIT_MS;
+  const harness = deps.ferrets.harness?.bind(deps.ferrets);
+  // Only the Tail's typed attempt bypasses injection; the ordinary send path keeps its existing behaviour.
+  const pane = terminalSeam({
+    harness:
+      harness === undefined
+        ? undefined
+        : async (ferret: FerretId, caller?: FerretId) => {
+            const bound = await harness(ferret, caller);
+            return bound === undefined
+              ? undefined
+              : {
+                  ...bound,
+                  deliver: (delivery: HarnessPaneDelivery) => bound.deliver({ ...delivery, typedOnly: true }),
+                };
+          },
+  });
 
   const pushed = async (ferret: string, sendId: string, text: string): Promise<AttemptResult> => {
     const { claude } = deps;
@@ -73,7 +104,7 @@ export function createTailDelivery(deps: TailDeliveryDeps): TailDelivery {
     /** Set when the first key may go: before it, any failure left nothing typed. */
     let reached = false;
     const type = async (): Promise<AttemptResult> => {
-      const bound = await terminalSeam(deps.ferrets).bind(ferret, 'agent');
+      const bound = await pane.bind(ferret, 'agent');
       reached = true;
       await bound.deliver(text);
       return { result: 'acked' };
@@ -90,10 +121,31 @@ export function createTailDelivery(deps: TailDeliveryDeps): TailDelivery {
     }
   };
 
+  const protocol = async (ferret: string, text: string): Promise<AttemptResult> => {
+    const id = tryParseSessionId(ferret);
+    if (id === undefined) return refused('the protocol send has no valid ferret id');
+    let reached = false;
+    const send = async (): Promise<AttemptResult> => {
+      const bound = await deps.ferrets.harness?.(id);
+      if (bound?.sendProtocol === undefined) return refused('the harness has no protocol send route');
+      reached = true;
+      const answer = await bound.sendProtocol(text);
+      if (answer.outcome === 'handed')
+        return { result: 'acked', ...(answer.key === undefined ? {} : { key: answer.key }) };
+      return answer.outcome === 'unavailable' ? refused(answer.reason) : { result: 'unknown', reason: answer.reason };
+    };
+    try {
+      return await (deps.ferrets.exclusive === undefined ? send() : deps.ferrets.exclusive(id, send));
+    } catch (error) {
+      return reached ? { result: 'unknown', reason: reasonOf(error) } : refused(reasonOf(error));
+    }
+  };
+
   return {
     deliver: async request => {
       if (request.channel === 'mcp-channel') return await pushed(request.ferretId, request.sendId, request.text);
       if (request.channel === 'typed') return await typed(request.ferretId, request.text);
+      if (request.channel === 'app-server') return await protocol(request.ferretId, request.text);
       return refused(`this daemon has no ${request.channel} channel for the Tail host`);
     },
   };
