@@ -1,5 +1,5 @@
 import type { AutoResumeDecideInput } from '@ferretry/core-ferrets/contract';
-import type { HookDecision } from '@ferretry/kernel/contract';
+import type { HookDecision, RouteHandler } from '@ferretry/kernel/contract';
 import type { AsksApiV2 } from '@ferretry/core-asks/contract/v2';
 import type { FerretsApi, JobKeeperSource } from '@ferretry/core-ferrets/contract';
 import type { KernelPorts } from '@ferretry/kernel/contract';
@@ -101,6 +101,7 @@ export interface WardenDialogs {
   learn(request: DialogLearnRequest): Promise<DialogLearnAnswer>;
 }
 export type WardenApi = WardenSubsystem & {
+  readonly routes: Readonly<Record<string, RouteHandler>>;
   readonly dialogs: WardenDialogs;
   takeBootRecovery(input: AutoResumeDecideInput): Promise<HookDecision>;
 };
