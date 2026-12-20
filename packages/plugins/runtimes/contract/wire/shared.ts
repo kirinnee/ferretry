@@ -3,14 +3,14 @@
  *
  * Runtimes may import only Ferrets' contract (§2.4: no plugin→plugin edge but Packs → Runtimes and Usage → Logins), yet
  * today's catalogue and change documents embed pieces that other subsystems own: a login's view and store (Logins), the
- * browser settings (Browsers), a catalog install's provenance (Catalogs), the grant refusal vocabulary (Gate), the
+ * browser settings (Browsers), a catalog install's provenance (Registry), the grant refusal vocabulary (Gate), the
  * auto-resume summary (Ferrets) and a secret name (Vault). Each is copied here as the SMALLEST local shape that keeps
  * today's wire, or loosened to a documented placeholder. Every placeholder is listed in the port's hand-over; when the
  * owner's contract lands, the port compares and (where §2.4 allows) swaps to its import.
  *
  * COPIED, not loosened: HarnessKey (a harness plugin's key), CredentialStore, CredentialStatusWord, Disabled,
  * GrantRefusal, BrowserFirewallFailure, BrowserPortsSetting, AutoResumeSummary, LocalModels, SecretName.
- * PLACEHOLDER (looser than today): CatalogProvenance, CredentialView.
+ * PLACEHOLDER (looser than today): RegistryProvenance, CredentialView.
  */
 import { InstantSchema, NonEmptyStringSchema, NonNegativeIntegerSchema } from '@ferretry/std';
 import { z } from 'zod';
@@ -110,24 +110,24 @@ export const AutoResumeSummarySchema = z.strictObject({
 });
 export type AutoResumeSummary = z.infer<typeof AutoResumeSummarySchema>;
 
-// ─── Catalogs ────────────────────────────────────────────────────────────────────────────────────────────────────
+// ─── Registry ────────────────────────────────────────────────────────────────────────────────────────────────────
 
 /**
  * PLACEHOLDER (field names kept, grammar loosened to non-empty strings). Where an install came from, as the daemon
- * VERIFIED it. Catalogs owns the real grammar (ids, labels, digest).
+ * VERIFIED it. Registry owns the real grammar (ids, labels, digest).
  */
-export const CatalogProvenanceSchema = z.strictObject({
+export const RegistryProvenanceSchema = z.strictObject({
   publisher: NonEmptyStringSchema,
   publisherName: NonEmptyStringSchema,
-  catalogId: NonEmptyStringSchema,
-  catalogName: NonEmptyStringSchema,
+  registryId: NonEmptyStringSchema,
+  registryName: NonEmptyStringSchema,
   itemId: NonEmptyStringSchema,
   kind: NonEmptyStringSchema,
   name: NonEmptyStringSchema,
   version: z.number().int().min(1),
   digest: NonEmptyStringSchema,
 });
-export type CatalogProvenance = z.infer<typeof CatalogProvenanceSchema>;
+export type RegistryProvenance = z.infer<typeof RegistryProvenanceSchema>;
 
 // ─── Vault ───────────────────────────────────────────────────────────────────────────────────────────────────────
 

@@ -8,9 +8,9 @@ vars:
   APP_PKG: packages/app
   # The relay is a Cloudflare Worker, not a Bun program and not part of any release artifact. It is the
   # Connections plugin's, deployed by its operator into their own account, so it has a deploy task and no
-  # build task. The link store is the Catalogs plugin's Worker.
+  # build task. The link store is the Registry plugin's Worker.
   RELAY_DIR: packages/plugins/connections/worker
-  LINK_STORE_DIR: packages/plugins/catalogs/worker
+  LINK_STORE_DIR: packages/plugins/registry/worker
   ARTIFACT_PREFIX:
     sh: jq -r '.bin | to_entries[0].key' {{.CLI_PKG}}/package.json
   ARTIFACT: '{{.ARTIFACT_PREFIX}}-{{OS}}-{{if eq ARCH "arm64"}}arm64{{else}}x64-baseline{{end}}'
