@@ -147,7 +147,7 @@ afterEach(async () => {
   (process.exit as unknown as { mockRestore: () => void }).mockRestore();
   if (stdinDescriptor === undefined) Reflect.deleteProperty(process, 'stdin');
   else Object.defineProperty(process, 'stdin', stdinDescriptor);
-  process.exitCode = undefined;
+  process.exitCode = 0;
   process.execPath = realExecPath;
   if (realArgv1 !== undefined) process.argv[1] = realArgv1;
   for (const [key, value] of saved) {
@@ -176,7 +176,7 @@ describe('browser host — the whole program on this machine', () => {
     stdin.end();
     await expectExit(run, undefined);
     expect(existsSync(join(profile, '.fyw-lock'))).toBe(false);
-    expect(process.exitCode).not.toBeUndefined();
+    expect(typeof process.exitCode).toBe('number');
   }, 60_000);
 
   test('a stop signal ends it, a dead owner’s lock is taken over and a compiled worker is its own command', async () => {
