@@ -80,6 +80,18 @@ const STATES = [
     says: ['As of', 'Locked. Unlock to update.', 'Unlock'],
     not: ['Can’t reach', 'Try again'],
   },
+  {
+    state: 'locked-empty',
+    rows: 0,
+    says: ['Locked. Unlock to update.', 'Unlock'],
+    not: ['As of', 'Reading ferrets', 'Try again'],
+  },
+  {
+    state: 'partial',
+    rows: 4,
+    says: ['As of', 'Can’t reach this machine', 'Older or other ferrets may be missing.'],
+    not: ['Locked.'],
+  },
   { state: 'more', rows: 5, says: ['Older stopped ferrets are not shown.', 'Show all'], not: ['Locked.'] },
 ] as const;
 

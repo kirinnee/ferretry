@@ -8,6 +8,8 @@
  *   ?state=empty     a machine with no ferrets
  *   ?state=locked    the copy, the machine locked
  *   ?state=more      the window left older stopped ferrets out ("Show all")
+ *   ?state=locked-empty   the machine locked, nothing saved on this device
+ *   ?state=partial   offline cold open: a saved window that cannot be completed
  *   ?theme=<family>-<mode>
  */
 
@@ -55,14 +57,30 @@ const listeners = new Set<() => void>();
 const fleet: ObjectView = {
   id: 'fleet:rows',
   generation: 0,
-  status: state === 'live' || state === 'empty' || state === 'more' ? 'live' : 'stale',
-  value: (state === 'empty' ? {} : ROWS) as ObjectView['value'],
+  status:
+    state === 'locked-empty' ? 'loading' : state === 'live' || state === 'empty' || state === 'more' ? 'live' : 'stale',
+  value: (state === 'locked-empty'
+    ? undefined
+    : state === 'empty'
+      ? {}
+      : state === 'partial'
+        ? Object.fromEntries(
+            Object.entries(ROWS).filter(([, each]) => (each as { state?: string }).state !== 'stopped'),
+          )
+        : ROWS) as ObjectView['value'],
   version: undefined,
   asOf: Date.now() - 3_600_000,
   gaps: [],
-  more: state === 'more',
+  more: state === 'more' || state === 'partial',
 };
-const link = state === 'offline' ? 'waiting' : state === 'locked' ? 'locked' : state === 'copy' ? 'connecting' : 'open';
+const link =
+  state === 'offline' || state === 'partial'
+    ? 'waiting'
+    : state === 'locked' || state === 'locked-empty'
+      ? 'locked'
+      : state === 'copy'
+        ? 'connecting'
+        : 'open';
 const sync = {
   store: {
     get: (id: string) => (id === 'fleet:rows' ? fleet : undefined),
@@ -84,7 +102,10 @@ const sync = {
 
 /** The "Show all" read, answered with one older stopped ferret more. */
 const client = {
-  call: (async () => []) as never,
+  call: (async () => {
+    if (state === 'partial') throw new Error('Offline');
+    return [];
+  }) as never,
 };
 
 const screens = [{ plugin: 'ferrets', id: 'ferrets', path: 'ferrets', label: 'Ferrets' }];
