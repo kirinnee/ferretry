@@ -184,12 +184,13 @@ export interface StatePort {
   sqlite(file: StateFileDef, name?: string): SqliteHandle;
   /**
    * The absolute path of one of THIS plugin's own declared `opaque` state files (today's `tmux.sock` under
-   * `state/terminals/`), for a child that makes or opens the file itself; or of one of its own append-only `jsonl` record
-   * files, ONLY to name it to a reader that follows it (the Tail host): it opens, creates and checks nothing, the port stays
-   * the one writer, and the path never goes to a browser or a log line. An opaque def whose path ends `/*` is a
+   * `state/terminals/`), for a child that makes or opens the file itself; or of one of its own `jsonl` record files whose
+   * declaration says {@link StateFileDef.outsideReader}, ONLY to name it to that reader: it opens, creates and checks
+   * nothing, the port stays the one writer, and the path never goes to a browser or a log line. An opaque def whose path ends `/*` is a
    * NAMED TREE: its name may be path-safe segments (`F12/turns/turn-001.md`, today's Conversation files), written
-   * with `write` and handed on by this path. Any other store, or an undeclared file,
-   * throws: no path is handed out for a document the port reads and writes whole, nor for another plugin's file.
+   * with `write` and handed on by this path. Any other file, or an undeclared one,
+   * throws: a path is never handed out for a file the port reads and writes (but the marked record file above), nor for
+   * another plugin's.
    */
   pathOf(file: StateFileDef, name?: string): string;
   /**

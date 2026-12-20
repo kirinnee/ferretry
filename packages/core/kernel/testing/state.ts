@@ -467,8 +467,11 @@ function memoryStatePort(folder: MemoryStateFolder, declared: readonly StateFile
     },
     pathOf(file, name) {
       guard(file);
-      if (file.store !== 'opaque' && file.store !== 'jsonl')
-        throw new TypeError(`state ${file.name}: only an opaque or an append-only record file's path is handed out`);
+      const followed = file.store === 'jsonl' && known.get(file.name)?.outsideReader !== undefined;
+      if (file.store !== 'opaque' && !followed)
+        throw new TypeError(
+          `state ${file.name}: only an opaque file's path, or a followed record file's, is handed out`,
+        );
       return `${folder.realFolder()}/${pathOf(file, name)}`;
     },
     async pinMade(file, name) {
