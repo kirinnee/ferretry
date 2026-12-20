@@ -11,7 +11,7 @@ describe('one site as one Find list', () => {
   test('is named by its host, public, never signed, and says it is reading until it has read', async () => {
     const list = new SiteList(site, fakeWeb({}).web, () => NOW);
     expect(list).toMatchObject({ name: 'market.example.org', type: 'public' });
-    expect(list.read).toBeUndefined();
+    expect('read' in list).toBe(false);
     expect(list.status()).toEqual({
       id: site.id,
       name: 'market.example.org',
@@ -118,6 +118,7 @@ describe('one site as one Find list', () => {
         get: async () => ({
           url: LIST_URL,
           headers: {},
+          body: new Uint8Array(),
           get status(): never {
             throw new RangeError('x');
           },

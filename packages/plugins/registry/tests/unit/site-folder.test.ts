@@ -59,7 +59,7 @@ describe('when a made site may be written into a folder', () => {
   test('a folder that was not made by this feature is refused, with the names that stand in the way', async () => {
     const plan = await planSiteWrite(folder({ 'notes.txt': 'mine', 'v0.1/servers': 'someone else' }), await made());
     expect(plan).toMatchObject({ ok: false, sentence: expect.stringMatching(/not empty/u) });
-    expect((plan as { names: string[] }).names).toContain('notes.txt');
+    expect(plan.ok ? [] : plan.names).toContain('notes.txt');
   });
   test('a made folder with a file of the person’s own beside it is refused by name; nothing is overwritten', async () => {
     const disk = Object.fromEntries((await made()).map(f => [f.path, f.text]));
@@ -86,6 +86,7 @@ describe('when a made site may be written into a folder', () => {
   });
   test('only eight names are said', async () => {
     const disk = Object.fromEntries(Array.from({ length: 12 }, (_, at) => [`f${String(at)}`, 'x']));
-    expect(((await planSiteWrite(folder(disk), await made())) as { names: string[] }).names).toHaveLength(8);
+    const plan = await planSiteWrite(folder(disk), await made());
+    expect(plan.ok ? [] : plan.names).toHaveLength(8);
   });
 });

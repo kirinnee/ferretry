@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import {
   planSiteWrite,
+  type SiteFolderEntry,
   SITE_LEDGER_FILE,
   SITE_LIST_FILE,
   SITE_SIGNED_FILE,
@@ -191,12 +192,10 @@ describe('making a site from a registry', () => {
     const made = await makeSite(file([item('weather', command('npx', ['-y', 'x@1.0.0']))]), NS);
     const disk = new Map<string, string>();
     const view = () => ({
-      entries: [...disk.keys()].flatMap(path =>
-        (path.includes('/') ? [{ path: path.split('/')[0] as string, kind: 'dir' as const }] : []).concat({
-          path,
-          kind: 'file' as const,
-        }),
-      ),
+      entries: [...disk.keys()].flatMap((path): SiteFolderEntry[] => [
+        ...(path.includes('/') ? [{ path: path.split('/')[0] as string, kind: 'dir' as const }] : []),
+        { path, kind: 'file' as const },
+      ]),
       textOf: async (path: string) => disk.get(path),
     });
     expect((await planSiteWrite(view(), made.files)).ok).toBe(true);

@@ -129,8 +129,8 @@ describe('marketplace site routes', () => {
     const answered = await callRoute(routes, 'POST', '/v1/registry-site/preview', {
       body: { registryId, namespace: 'io.github.kirin' },
     });
-    expect(answered.error).toBeUndefined();
-    expect(JSON.parse(String(answered.response?.body))).toMatchObject({
+    if (answered.error !== undefined) throw answered.error;
+    expect(JSON.parse(String(answered.response.body))).toMatchObject({
       registryId,
       namespace: 'io.github.kirin',
       files: [{ path: 'v0.1/servers' }],
