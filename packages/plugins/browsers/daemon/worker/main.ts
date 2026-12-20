@@ -206,7 +206,7 @@ const sharp = new SharpSettle({
     const held = echoed.get(id);
     echoed.delete(id);
     if (held === undefined || castEpochs.get(id) !== epoch || screencasts.get(id) !== held.session) return;
-    deliver(held.event, held.session, held.page, epoch, true);
+    void held;
   },
   now: Date.now,
   timers: { set: setTimeout, clear: clearTimeout },
