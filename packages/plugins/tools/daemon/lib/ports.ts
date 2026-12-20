@@ -85,3 +85,22 @@ export interface ToolPrograms {
 export type EnvironmentOpened =
   | { readonly ok: true; readonly env: ChildEnvironment }
   | { readonly ok: false; readonly unknown: readonly string[] };
+
+/** What a ferret's need asks the owner (REG-W4b-2). */
+export interface NeedRequest {
+  readonly project: KnownProject;
+  readonly tool: string;
+  readonly ferret: string;
+  readonly why: string;
+  /** What the owner is shown about the tool: its title, what it is for and the flake it would run. One line each. */
+  readonly about: readonly string[];
+}
+
+/** The ask that came of it (`repeat`: one was open already, so none was raised), or why none could be raised. */
+export type NeedRaised = { readonly ask: string; readonly repeat: boolean } | { readonly refused: string };
+
+/** The owner's agenda, for the one thing Tools asks it: whether a ferret may have a tool. */
+export interface NeedAsks {
+  /** Raises the ask for this project and tool, or answers the one that is open. Never a second open one. */
+  raise(request: NeedRequest): Promise<NeedRaised>;
+}
