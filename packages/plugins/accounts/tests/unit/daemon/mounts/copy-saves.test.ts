@@ -122,7 +122,7 @@ describe('the owner answers a copy save', () => {
       body: { account: 'new', name: 'Stripe', field: 'Key' },
     });
     should(chosen.status).equal(200);
-    should(w.calls).eql([`save ${ID} {"account":"new","name":"Stripe","field":"Key"}`]);
+    should(w.calls).eql([`save ${ID} {"account":"new","field":"Key","name":"Stripe"}`]);
     const bad = await w.call('POST', '/v1/copy-saves/:saveId/save', {
       params: { saveId: ID },
       standing: machine(),
