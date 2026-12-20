@@ -95,7 +95,7 @@ for (const [from, to] of [
   ['sub/file', 'ordinary'],
   ['sub/file', '.fy-trash/not-ours/sub/file'],
   ['sub/file', `${batch}/wrong`],
-])
+] as const)
   test(`trash refuses protected or malformed names: ${from} -> ${to}`, async () => {
     const f = await fresh();
     await refused(f.root.trashRename!(f.at(from), f.at(to), f.identity), 'outside');
