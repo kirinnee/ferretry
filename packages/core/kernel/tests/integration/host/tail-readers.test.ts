@@ -40,7 +40,7 @@ const READERS: Readonly<Record<string, Readers>> = {
 };
 
 const registered = daemonImplementations.flatMap(implementation =>
-  (implementation.manifest.hooks?.takes ?? []).flatMap(take =>
+  (implementation.manifest.hooks?.takes ?? []).flatMap((take: { readonly hook: unknown }) =>
     take.hook === Harnesses && 'key' in take && typeof take.key === 'string'
       ? [{ key: take.key, plugin: implementation.manifest.id as string }]
       : [],

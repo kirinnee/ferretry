@@ -116,7 +116,7 @@ function world(format: string) {
     },
     rows: async (): Promise<readonly TailRecord[]> => {
       const read = await host.handlers['tails.read']?.({ ferretId: 'F1', epoch: 1, after: 0 });
-      return read?.ok === true ? (read.value as { records: TailRecord[] }).records : [];
+      return read?.ok === true ? (read.value as unknown as { records: TailRecord[] }).records : [];
     },
   };
 }
