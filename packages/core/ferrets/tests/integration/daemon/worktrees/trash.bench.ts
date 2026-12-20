@@ -1,3 +1,4 @@
+import type { LineageIndex } from '../../../../daemon/lib/registry/lineage-index.ts';
 import { nodeHostFacts } from '../../../../../kernel/host/adapters/host-facts.ts';
 /** Run explicitly on a test server: bun <this file> [files=20000] [archived=2000]. No timing assertion or CI budget. */
 import assert from 'node:assert/strict';
@@ -44,6 +45,8 @@ const beforeTmp = process.env.TMPDIR;
 process.env.TMPDIR = sandbox;
 const identity = (id: string) => ({ id, title: id, version: '5.0.0', api: 5 as const, core: false, kinds: [] });
 let state: HostStatePort | undefined, host: TestHost | undefined;
+let lineage: LineageIndex | undefined;
+let diagnostics: (() => Promise<unknown>) | undefined;
 let service: BuiltWorktrees['service'] | undefined;
 let measuring = false,
   tagged = false,
@@ -55,6 +58,11 @@ let queued: ReturnType<BuiltWorktrees['service']['create']> | undefined;
 const register = worktreesFeature.register;
 worktreesFeature.register = ctx => {
   const contribution = register(ctx);
+  lineage = ctx.registry.lineage;
+  diagnostics = async () => ({
+    complete: await ctx.service.rosterComplete(),
+    archived: ctx.registry.lineage.archivedRows().length,
+  });
   service = ctx.late.worktrees!.service;
   const exclusive = service.runExclusive.bind(service);
   service.runExclusive = <T>(act: () => Promise<T>): Promise<T> => {
@@ -226,9 +234,32 @@ try {
         if (waitTemplate !== undefined) await state!.write(FerretWaitFiles, waitTemplate, id);
       }),
     );
-  host = await host.restart();
-  port = host.provided(FerretsPort, 'warden');
-  assert.equal((await port.worktreeTrashCandidates!()).length, 1);
+  const originalRows = lineage!.ids().map(id => lineage!.get(id)!);
+  const archivedTemplate = lineage!.get(reserved.value)!;
+  assert(archivedTemplate.archived);
+  lineage!.load([...originalRows, ...ids.map(id => ({ ...archivedTemplate, id }))]);
+  assert.equal(lineage!.archivedCount(), archived);
+  const candidates = await port.worktreeTrashCandidates!();
+  if (candidates.length !== 1) {
+    const owner = await port.get(reserved.value);
+    console.error(
+      JSON.stringify({
+        diagnostics: await diagnostics!(),
+        owner: owner && {
+          id: owner.id,
+          state: owner.state,
+          folder: owner.folder,
+          mode: owner.mode,
+          birth: owner.birth,
+          machine: owner.machine,
+          stateAt: owner.stateAt,
+        },
+        liveCount: (await port.list()).length,
+        logs: host.logs.slice(-8).map(item => item.message),
+      }),
+    );
+  }
+  assert.equal(candidates.length, 1);
   const generated = path.join(row.path, 'node_modules');
   await mkdir(generated);
   for (let at = 0; at < files; at += 128)
@@ -252,6 +283,13 @@ try {
   await queued;
   const responseAt = performance.now();
   assert.equal(await world.io!.fileSystem.type(quarantinePath(row)), 'missing');
+  const complete = await state!.read(WorktreesFile);
+  assert(
+    complete.ok &&
+      complete.value?.worktrees.some(
+        entry => entry.path === row.path && entry.removedAt !== undefined && entry.trash === undefined,
+      ),
+  );
   console.log(
     JSON.stringify({
       files,
