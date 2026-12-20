@@ -14,11 +14,22 @@ import {
   ToolNameSchema,
   ToolRemoveAnswerSchema,
   ToolRunAnswerSchema,
+  ToolSearchAnswerSchema,
+  SEARCH_LIMIT_MAX,
   ToolShowAnswerSchema,
   ToolUseAnswerSchema,
 } from '../../contract/index.ts';
 import { type PackageFolder, readPackageFolder } from './package-folder.ts';
-import { renderAdd, renderHeld, renderNeed, renderList, renderRemove, renderShow, renderUse } from './render.ts';
+import {
+  renderAdd,
+  renderHeld,
+  renderNeed,
+  renderList,
+  renderRemove,
+  renderSearch,
+  renderShow,
+  renderUse,
+} from './render.ts';
 
 /** An answer that may be the writer's "held for the owner" instead of the act's own. */
 const orHeld = <T extends z.ZodType>(schema: T) => z.union([ToolHeldAnswerSchema, schema]);
@@ -30,7 +41,15 @@ const USAGE = 2;
 const TIMED_OUT = 124;
 /** How long `fy tool run` waits: a run never builds (that is done ahead, in the background) and lasts at most {@link MAX_RUN_MS}; the daemon's listener resets a request idle for 255 s. */
 const RUN_REQUEST_MS = MAX_RUN_MS + 10_000;
-type ToolVerb = 'tool need' | 'tool add' | 'tool ls' | 'tool show' | 'tool rm' | 'tool use' | 'tool run';
+type ToolVerb =
+  | 'tool search'
+  | 'tool need'
+  | 'tool add'
+  | 'tool ls'
+  | 'tool show'
+  | 'tool rm'
+  | 'tool use'
+  | 'tool run';
 
 /**
  * `<tool>[:<install>] -- <args>`: the words as typed. Everything after the first `--` is the tool's, byte for byte (a word that
@@ -176,6 +195,29 @@ export function buildToolVerbs(
         return FAILED;
       }
       return print(invocation, answer, renderNeed(answer));
+    },
+    'tool search': async invocation => {
+      const q = invocation.args.join(' ').trim();
+      if (q === '') return usage('say what to look for: fy tool search <words>');
+      const limitText = textOf(invocation, 'limit');
+      const limit = limitText === undefined ? undefined : Number(limitText);
+      if (limit !== undefined && (!Number.isInteger(limit) || limit < 1 || limit > SEARCH_LIMIT_MAX))
+        return usage(`--limit is a whole number from 1 to ${String(SEARCH_LIMIT_MAX)}`);
+      const system = textOf(invocation, 'system');
+      const answer = ToolSearchAnswerSchema.parse(
+        await client.call('GET /v1/tools/search', {
+          query: {
+            q,
+            ...(limit === undefined ? {} : { limit: String(limit) }),
+            ...(system === undefined ? {} : { system }),
+          },
+        }),
+      );
+      if ('unavailable' in answer) {
+        io.err(`${answer.unavailable}\n`);
+        return FAILED;
+      }
+      return print(invocation, answer, renderSearch(answer));
     },
     'tool ls': async invocation => {
       const answer = ToolListAnswerSchema.parse(await client.call('GET /v1/tools', asks(invocation)));

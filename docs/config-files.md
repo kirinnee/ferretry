@@ -858,10 +858,20 @@ revive, one that exited 0, a Warden investigator, or a ferret whose lead was sto
 
 **How it is paced.**
 
-- Only deaths from the last `windowMinutes` (15); at most once per ferret per `cooldownMinutes` (30), kept across restarts.
+- Only deaths from the last `windowMinutes` (15).
+- **Backoff:** a ferret that dies again waits before each revive: 10 s, then 20 s, 40 s … up to 5 minutes, counted from
+  the death. A quiet 10 minutes starts the count over. A wait that has not run out is not a refusal: nothing is
+  recorded and the next sweep asks again. A lead that is waiting holds its due helpers with it.
+- **Move:** the third death in a row on one login is not revived there. The Warden PROPOSES another login to you (the
+  auto-move guard: its lock, the hold read and the hourly cap) and starts nothing until you answer. The count belongs to
+  one login: a ferret moved to another login starts that login's count at one. The ferret is started again on the login
+  it keeps dying on ONLY when no login at all can take it. If the proposal is held (you hold the ferret, an approval is
+  already open, or the Warden cannot tell), it is left stopped and the lead is told.
+- Right before a ferret is started, its end is read again: a stop, a completion, a start by someone else or another death
+  since the plan leaves it alone. (A stop that lands between that read and Ferrets' own launch is the one race left; it is
+  closed only by Ferrets refusing a resume whose death identity changed, which core/ferrets does not offer yet.)
 - Never more than 3 revives of one ferret in a rolling hour; the next death is left stopped and you get one notice per
-  ferret per hour. With the default 30-minute cooldown a ferret can be revived at most twice an hour, so this cap only
-  binds when `cooldownMinutes` is set below 20.
+  ferret per hour.
 - A death that happened while the machine's "Auto-resume after restart" switch was off is not revived when it is turned
   back on: only deaths after the switch-on count. A switch that cannot be read counts as neither on nor off.
   The switch going off and coming back on are each journalled once (`fleet.warden_revive_switched_off` /
@@ -869,14 +879,14 @@ revive, one that exited 0, a Warden investigator, or a ferret whose lead was sto
 - 3 or more deaths within 10 s are a fleet-wide death (a guess at a tmux crash, so the notice says only that "several terminals ended together"): the Warden waits until the
   tmux server answers, then revives in waves of `waveSize` (max 3), at least `waveGapSeconds` (min 10) apart.
   Interactive ferrets and leads go first; children of a revived lead go in a later wave.
-- **Circuit breaker:** if a revived ferret dies abnormally again within 2 minutes, or more than half of a wave
-  does, all auto-revives stop for `breakerMinutes` (30) and you get one notice. Open and close are journalled
+- **Circuit breaker:** if two or more revived ferrets die abnormally again within 2 minutes, or more than half of a wave
+  of two or more does (counted across sweeps, so members that die one after the other still add up), all auto-revives stop for `breakerMinutes` (30) and you get one notice. Open and close are journalled
   (`fleet.warden_revive_breaker_opened` / `_closed`).
 
 **What the ferret is told.** An automatic ferret is told why in plain words and to re-read its last turn file and
 continue. An interactive one gets only a notice ("Ferretry started your terminal again: it ended because ...", with the time in Pacific) and
 its turn, with no instruction to act. Each ferret's own log gets `warden.revive_planned`, `warden.revived` or
-`warden.revive_refused` (`stopped`, `cooldown`, `breaker_open`, `too_old`, `parent_stopped`, `refused:<reason>`);
+`warden.revive_refused` (`stopped`, `hourly_cap`, `breaker_open`, `too_old`, `parent_stopped`, `refused:<reason>`);
 each revive is a row under Recent triggers and a `fleet.warden_revived` line.
 
 **GAP — no out-of-memory data.** Nothing records whether the kernel's OOM killer ended a process, so the Warden
@@ -884,8 +894,10 @@ never says "out of memory"; an OOM kill shows as a signal (SIGKILL). Archived fe
 flag of their own. A death refused by the breaker is not retried when it lapses.
 
 **Turn it off:** `revive: { enabled: false }` in `warden.yaml`. It is also off whenever `mayActAlone.resume` is
-`false`: a revive is a resume of a dead agent, so a Warden that may not resume alone may not revive alone. Other keys: `windowMinutes`, `cooldownMinutes`,
-`waveSize`, `waveGapSeconds`, `breakerMinutes`.
+`false`: a revive is a resume of a dead agent, so a Warden that may not resume alone may not revive alone. Other keys: `windowMinutes`,
+`waveSize`, `waveGapSeconds`, `breakerMinutes`. **`cooldownMinutes` is no longer read:** it is still accepted, so no
+file breaks, but nothing reads it (the backoff and the move replaced it), and a file that states it gets one warning
+in Settings › Warden › warnings to remove it.
 
 **When it sweeps.** Every `intervalMinutes` (1, 2, 5, 10 or 15; default 2), and also soon after a turn ends,
 a question is waiting or a pane dies (`events.turnEnd`, `events.question`, `events.paneDied`), at most one

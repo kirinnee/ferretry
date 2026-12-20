@@ -327,4 +327,63 @@ describe('a plugin list that did not answer is not a standing change', () => {
     const other = await d.open({}, () => json({ protocol: 99, plugins: [] }));
     expect(await other.holds()).toBe(false);
   });
+
+  describe('the sync store and its cache hear every one of those wipes (they are sealed with the same key)', () => {
+    const watching = (r: ReturnType<typeof rig>) => {
+      const heard: string[] = [];
+      r.held.for('d1').onWipe(() => void heard.push('d1'));
+      r.held.for('other').onWipe(() => void heard.push('other'));
+      return heard;
+    };
+
+    test('on unpair, on 4403, on a replaced daemon: that machine only', async () => {
+      const unpaired = rig(live);
+      const heardUnpair = watching(unpaired);
+      unpaired.runtime.connection('d1');
+      await settle();
+      unpaired.daemons.remove('d1');
+      await settle();
+      expect([...new Set(heardUnpair)]).toEqual(['d1']);
+
+      const refused = rig(() => {
+        throw new RelaySessionError('unknown device credential', RELAY_CLOSE_CODES.authRejected);
+      });
+      const heardRefusal = watching(refused);
+      refused.runtime.connection('d1');
+      await settle();
+      expect([...new Set(heardRefusal)]).toEqual(['d1']);
+
+      const replaced = rig(() => {
+        throw new DaemonReplacedError('not the daemon paired', false);
+      });
+      const heardReplaced = watching(replaced);
+      replaced.runtime.connection('d1');
+      await settle();
+      expect([...new Set(heardReplaced)]).toEqual(['d1']);
+    });
+
+    test("when a plugin's standing changes, and not when it does not", async () => {
+      let off = false;
+      const r = rig(request =>
+        request.path === '/v1/plugins'
+          ? json(inventoryOf(surfaces, off ? { board: { on: false } } : {}))
+          : json({ protocol: 1, version: '5.0.0' }),
+      );
+      const heard = watching(r);
+      r.runtime.connection('d1');
+      await settle();
+      const connection = r.runtime.connection('d1');
+      if (connection.kind !== 'connected') throw new Error('not connected');
+      await connection.client.refresh();
+      await settle();
+      heard.length = 0;
+      await connection.client.refresh();
+      await settle();
+      expect(heard).toEqual([]);
+      off = true;
+      await connection.client.refresh();
+      await settle();
+      expect([...new Set(heard)]).toEqual(['d1']);
+    });
+  });
 });

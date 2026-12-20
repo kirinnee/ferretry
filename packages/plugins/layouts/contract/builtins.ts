@@ -30,6 +30,7 @@ export const DEFAULT_LAYOUT = LayoutSchema.parse({
       'console',
       'processes',
       'browser',
+      'phones',
       'files',
       'ferret-warden',
       'mcp-servers',

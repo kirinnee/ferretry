@@ -9,7 +9,7 @@ import pkg from '../package.json' with { type: 'json' };
 import { childEnvironments } from './adapters/process.ts';
 import { closeCoreDumpsAtStart, readCoreDumpState } from './adapters/core-dumps.ts';
 import { answerArguments, EXIT_USAGE } from './arguments.ts';
-import type { GeneratedRegistry } from './generated-registry.ts';
+import { type GeneratedRegistry, pluginBuildFacts } from './generated-registry.ts';
 import { PRODUCT_BINARIES } from './binaries.ts';
 import { isChildWord, runChildWord } from './hosted/entry.ts';
 import { runCheck } from './check-run.ts';
@@ -110,7 +110,7 @@ async function main(): Promise<number> {
       childEnv: { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: homedir() },
       ...childEnvironments(process.env),
     }),
-    clientHash: id => registry.clientHalfHashes?.[id],
+    ...pluginBuildFacts(registry),
     contractHash: (id, surface) =>
       (surface === 'member' ? registry.contractHashes?.[id]?.member : registry.contractHashes?.[id]?.effective) ??
       'unhashed',
