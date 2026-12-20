@@ -65,7 +65,7 @@ describe('the tails wiring', () => {
     const { tails, state, asked } = world();
 
     // Act
-    tails.refresh();
+    tails.refresh('live');
     await settled();
     state.listener?.('up');
     await settled();
@@ -103,7 +103,7 @@ describe('the tails wiring', () => {
   test('speaks to the Tail host once it is up, and a daemon stop ends the sweep and the listening', async () => {
     // Arrange
     const { tails, clock, state, stops, asked, calls } = world();
-    tails.refresh();
+    tails.refresh('live');
     await settled();
 
     // Act

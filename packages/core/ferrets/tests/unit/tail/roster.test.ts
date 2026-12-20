@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
-import { type RosterSource, createTailRoster } from '../../../tail/lib/roster.ts';
+import { fixedClock } from '@ferretry/kernel/testing';
+import { HOT_MS, ROTATION_TICKS, type RosterSource, createTailRoster } from '../../../tail/lib/roster.ts';
 
 function rig() {
   const state = {
@@ -8,6 +9,7 @@ function rig() {
     failing: new Set<string>(),
   };
   const source: RosterSource = {
+    nowMs: () => 0,
     live: () => state.live,
     transcript: async ferret => {
       if (state.failing.has(ferret)) throw new Error('stat failed');
@@ -83,5 +85,111 @@ describe('the roster of tails', () => {
     const second = roster.refresh();
     await Promise.all([first, second]);
     expect(roster.list()).toEqual([{ ferretId: 'oak', harness: 'codex', file: '/h/a.jsonl' }]);
+  });
+});
+
+describe('the roster looks at what changed, not at everything (review of part 2)', () => {
+  function counted(count = 300) {
+    const time = fixedClock();
+    const state = {
+      live: Array.from({ length: count }, (_, i) => ({
+        ferretId: `f${i}`,
+        harness: 'claude-code' as string | undefined,
+      })),
+      files: new Map<string, string | undefined>(),
+      looked: [] as string[],
+    };
+    for (const ferret of state.live) state.files.set(ferret.ferretId, `/h/${ferret.ferretId}.jsonl`);
+    const source: RosterSource = {
+      nowMs: () => time.nowMs(),
+      live: () => state.live,
+      transcript: async ferret => {
+        state.looked.push(ferret);
+        return state.files.get(ferret);
+      },
+    };
+    const roster = createTailRoster(source);
+    return { state, roster, time };
+  }
+
+  test('a tick looks at a twelfth of 300 ferrets, and every ferret is seen once within a minute', async () => {
+    const { state, roster } = counted();
+    await roster.refresh();
+    expect(state.looked).toHaveLength(300);
+    state.looked.length = 0;
+    const seen = new Set<string>();
+    for (let tick = 0; tick < ROTATION_TICKS; tick += 1) {
+      await roster.tick();
+      expect(state.looked.length).toBeLessThanOrEqual(25);
+      for (const id of state.looked) seen.add(id);
+      state.looked.length = 0;
+    }
+    expect(seen.size).toBe(300);
+  });
+
+  test('a ferret with no proven file is looked at on every tick, until it has one', async () => {
+    const { state, roster } = counted(24);
+    state.files.set('f3', undefined);
+    await roster.refresh();
+    for (let tick = 0; tick < 3; tick += 1) {
+      state.looked.length = 0;
+      await roster.tick();
+      expect(state.looked).toContain('f3');
+    }
+    state.files.set('f3', '/h/f3.jsonl');
+    await roster.tick();
+    expect(roster.list().some(item => item.ferretId === 'f3')).toBe(true);
+  });
+
+  test('refreshFerret looks at that one ferret now and says so when its file moved', async () => {
+    const { state, roster } = counted(50);
+    await roster.refresh();
+    let heard = 0;
+    roster.onChange(() => (heard += 1));
+    state.looked.length = 0;
+    state.files.set('f7', '/h/f7-after-clear.jsonl');
+    await roster.refreshFerret('f7');
+    expect(state.looked).toEqual(['f7']);
+    expect(roster.list().find(item => item.ferretId === 'f7')?.file).toBe('/h/f7-after-clear.jsonl');
+    expect(heard).toBe(1);
+  });
+
+  test('a new transcript after /clear is followed within one tick of the message that made it, then the ferret is left alone again', async () => {
+    const { state, roster, time } = counted(60);
+    await roster.refresh();
+    // The message arrives; the harness has not yet written the new file, so the first look sees the old one.
+    await roster.refreshFerret('f9');
+    expect(roster.list().find(item => item.ferretId === 'f9')?.file).toBe('/h/f9.jsonl');
+    // A moment later the new file exists; the next 5 s tick looks at this ferret because a change touched it.
+    state.files.set('f9', '/h/f9-new.jsonl');
+    await time.advance(5_000);
+    state.looked.length = 0;
+    await roster.tick();
+    expect(state.looked).toContain('f9');
+    expect(roster.list().find(item => item.ferretId === 'f9')?.file).toBe('/h/f9-new.jsonl');
+    // Long after, it is only part of the rotation.
+    await time.advance(HOT_MS + 1_000);
+    const inRotation = new Set<string>();
+    for (let tick = 0; tick < ROTATION_TICKS; tick += 1) {
+      state.looked.length = 0;
+      await roster.tick();
+      if (state.looked.includes('f9')) inRotation.add(String(tick));
+    }
+    expect(inRotation.size).toBe(1);
+  });
+
+  test('a ferret that stopped is dropped without a look, and requests made together are looked at once, in order', async () => {
+    const { state, roster } = counted(10);
+    await roster.refresh();
+    state.looked.length = 0;
+    state.live = state.live.filter(ferret => ferret.ferretId !== 'f2');
+    await roster.refreshFerret('f2');
+    expect(state.looked).toEqual([]);
+    expect(roster.list().some(item => item.ferretId === 'f2')).toBe(false);
+    await Promise.all([roster.refreshFerret('f4'), roster.refreshFerret('f4'), roster.refreshFerret('f5')]);
+    expect(state.looked).toEqual(['f4', 'f5']);
+    state.live = [{ ferretId: 'f4', harness: undefined }];
+    await roster.refreshFerret('f4');
+    expect(roster.list()).toEqual([]);
   });
 });

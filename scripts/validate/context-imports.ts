@@ -4,17 +4,16 @@ import type { Area, ImportEdge } from '../gen/lib/imports.ts';
 import { isRemotesWorkerImport } from './remotes-worker-imports.ts';
 import { tailHostExemption } from './tail-host-exemption.ts';
 import { exemptTestImport } from './test-import-exemptions.ts';
-const CONTRACT_EXTERNALS = new Set(['zod']);
-const MANIFEST_EXTERNALS = new Set(['zod']);
+const ZOD_ONLY = new Set(['zod']);
 
 /** Why an edge is refused, or undefined when it is allowed. Pure; the planted-violation tests drive it. */
 export function refusal(edge: ImportEdge): string | undefined {
   const from = edge.fromArea;
   if (from === 'generated') return undefined;
   if (edge.external !== undefined) {
-    if ((from === 'contract' || from === 'kernel-contract') && !CONTRACT_EXTERNALS.has(edge.external))
+    if ((from === 'contract' || from === 'kernel-contract') && !ZOD_ONLY.has(edge.external))
       return `a contract imports only zod, @ferretry/std, @ferretry/kernel/contract and contracts, not ${edge.external}`;
-    if (from === 'manifest' && !MANIFEST_EXTERNALS.has(edge.external))
+    if (from === 'manifest' && !ZOD_ONLY.has(edge.external))
       return `a manifest imports only the kernel SDK, the kernel contract and contracts, not ${edge.external}`;
     return undefined;
   }
