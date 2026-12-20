@@ -7,12 +7,13 @@ import type { ConfigWriteOutcome, StateFileDef } from '@ferretry/kernel/contract
 import { DiskPackageFolder } from '../../cli/adapters/disk-package-folder.ts';
 import { TOOLS_PACKAGES_STATE, TOOLS_SKILLS_STATE } from '../../contract/index.ts';
 import { ConfigInstallFiles } from '../../daemon/adapters/config-install-files.ts';
+import { NixFacts } from '../../daemon/adapters/nix-facts.ts';
 import { lockedReference, MAX_CONCURRENT_BUILDS, NixPrograms } from '../../daemon/adapters/nix-programs.ts';
 import { RootShimFolders } from '../../daemon/adapters/root-shims.ts';
 import { StatePackageFiles } from '../../daemon/adapters/state-package-files.ts';
 import { StubAsksV2Store, sampleRaise } from '@ferretry/core-asks/contract/v2/testing';
 import { AsksNeeds, AsksOpenNeeds } from '../../daemon/adapters/asks-needs.ts';
-import { ToolsRefused } from '../../daemon/lib/ports.ts';
+import type { ToolsRefused } from '../../daemon/lib/ports.ts';
 import { manifest, skill } from '../unit/support.ts';
 
 const watchers: (() => void)[] = [];
@@ -509,5 +510,80 @@ describe('the agenda half of a tool request', () => {
       raise: async () => Promise.reject(new Error('down')),
     } as unknown as ConstructorParameters<typeof AsksNeeds>[0];
     await expect(new AsksNeeds(broken).raise(request)).rejects.toThrow('down');
+  });
+});
+
+describe('what nix says about a flake, for an update', () => {
+  const FLAKE = { ref: 'nixpkgs#jq', lock: `sha256-${'B'.repeat(43)}=` };
+  type Said = { exitCode: number; stdout: string; stderr: string } | 'throw';
+  const spawnOf = (answers: Said[]) => {
+    const calls: (readonly string[])[] = [];
+    return {
+      calls,
+      spawn: {
+        run: async (_program: string, args: readonly string[]) => {
+          calls.push(args);
+          const next = answers.shift() ?? { exitCode: 1, stdout: '', stderr: '' };
+          if (next === 'throw') throw new Error('ENOENT');
+          return { ...next, signal: null };
+        },
+      },
+    };
+  };
+  const said = (stdout: string, exitCode = 0): Said => ({ exitCode, stdout, stderr: '' });
+
+  test('a version is read from the locked flake once; a failure is asked again', async () => {
+    const { calls, spawn } = spawnOf([said('', 1), 'throw', said('1.7.1\n')]);
+    const facts = new NixFacts(spawn as never);
+    expect(await facts.version(FLAKE)).toBeUndefined();
+    expect(await facts.version(FLAKE)).toBeUndefined();
+    expect(await facts.version(FLAKE)).toBe('1.7.1');
+    expect(await facts.version(FLAKE)).toBe('1.7.1');
+    expect(calls).toHaveLength(3);
+    expect(calls[0]?.slice(0, 2)).toEqual(['eval', '--raw']);
+    expect(calls[0]?.at(-1)).toBe(`${lockedReference(FLAKE.ref, FLAKE.lock)}.version`);
+  });
+
+  test('a flake that names no attribute has no version, and words that are not one are not a version', async () => {
+    const { calls, spawn } = spawnOf([said('two words')]);
+    const facts = new NixFacts(spawn as never);
+    expect(await facts.version({ ref: 'github:o/r', lock: FLAKE.lock })).toBeUndefined();
+    expect(calls).toHaveLength(0);
+    expect(await facts.version(FLAKE)).toBeUndefined();
+  });
+
+  test('the hash of an address is what nix fetched; anything else is a sentence', async () => {
+    const hash = `sha256-${'D'.repeat(43)}=`;
+    const { calls, spawn } = spawnOf([
+      said(JSON.stringify({ hash })),
+      said('not json'),
+      said(JSON.stringify({ hash: 'md5-x' })),
+      said(JSON.stringify({ hash }), 1),
+      'throw',
+    ]);
+    const facts = new NixFacts(spawn as never);
+    expect(await facts.lock('github:NixOS/nixpkgs/abc')).toEqual({ lock: hash });
+    expect(calls[0]?.slice(0, 3)).toEqual(['flake', 'prefetch', '--json']);
+    for (let tries = 0; tries < 3; tries += 1)
+      expect(await facts.lock('x')).toMatchObject({ refused: expect.stringContaining('could not fetch') });
+    expect(await facts.lock('x')).toMatchObject({ refused: expect.stringContaining('could not be started') });
+  });
+
+  test('a build’s state: unknown, building, ready; a failure is remembered until one succeeds', async () => {
+    const settle = async () => await new Promise(resolve => setTimeout(resolve, 5));
+    const { spawn } = spawnOf([said('', 1), said('/nix/store/x\n')]);
+    const programs = new NixPrograms(spawn as never);
+    expect(programs.state(FLAKE)).toEqual({ state: 'unknown' });
+    programs.prepare(FLAKE);
+    expect(programs.state(FLAKE)).toEqual({ state: 'building' });
+    await settle();
+    expect(programs.state(FLAKE)).toMatchObject({
+      state: 'failed',
+      sentence: expect.stringContaining('did not build'),
+    });
+    programs.prepare(FLAKE);
+    expect(programs.state(FLAKE).state).toBe('failed');
+    await settle();
+    expect(programs.state(FLAKE)).toEqual({ state: 'ready' });
   });
 });

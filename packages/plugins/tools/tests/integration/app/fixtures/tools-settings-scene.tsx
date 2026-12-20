@@ -66,6 +66,28 @@ const answers: Record<string, unknown> = {
   'GET /v1/tools/needs': {
     needs: [{ ask: 'A7', tool: 'gh', project: { id: PROJECT, name: 'ferretry' }, ferret: 'mira', at: AT }],
   },
+  'GET /v1/tools/updates': {
+    rows: [
+      {
+        project: { id: PROJECT, name: 'ferretry' },
+        tool: 'jq',
+        version: '1.7.1',
+        next: { version: '1.8.1', rev: 'a'.repeat(40) },
+      },
+      {
+        project: { id: PROJECT, name: 'ferretry' },
+        tool: 'aws',
+        version: '2.19.0',
+        pinned: 'b'.repeat(40),
+        undo: { version: '2.17.4' },
+        build: {
+          state: 'failed',
+          sentence:
+            'its flake did not build (nix said: error: builder for /nix/store/0000000000000000000000000000000-aws.drv failed)',
+        },
+      },
+    ],
+  },
   'GET /v1/ferrets':
     params.get('ferrets') === 'none'
       ? []
@@ -93,8 +115,10 @@ const answers: Record<string, unknown> = {
   'POST /v1/ferrets/:ferretId/send': {},
 };
 
+// An update never answers here, so its row stays as it looks the moment it is pressed.
 const client = {
   call: async (route: string) => {
+    if (route === 'POST /v1/tools/update') return await new Promise(() => undefined);
     if (route === 'POST /v1/ferrets/:ferretId/send' && params.get('send') === 'fail')
       throw new Error('The ferret did not answer.');
     return answers[route];

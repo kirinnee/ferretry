@@ -10,6 +10,8 @@ import {
   type ToolSearchAnswer,
   type ToolShowAnswer,
   type ToolUseAnswer,
+  type ToolMovedAnswer,
+  type ToolUpdatesAnswer,
 } from '../../contract/index.ts';
 
 const SIGN_IN_WORDS = { needed: 'sign-in needed', ok: 'signed in', skipped: 'sign-in skipped' } as const;
@@ -105,3 +107,37 @@ export function renderSearch(answer: Extract<ToolSearchAnswer, { readonly pin: s
     );
   return `${lines.join('\n')}\n`;
 }
+
+/** What an update would change, per project, and the exact command that makes it. */
+export function renderUpdates(tool: string, answer: ToolUpdatesAnswer): string {
+  const lines: string[] = [];
+  for (const row of answer.rows) {
+    const now = row.version ?? 'version unknown';
+    lines.push(`${tool} in ${row.project.name}: ${row.next === undefined ? now : `${now} → ${row.next.version}`}`);
+    if (row.build?.state === 'building') lines.push('  still building; the version before runs until it has');
+    if (row.build?.state === 'failed')
+      lines.push(`  did not build, so the version before still runs: ${row.build.sentence}`);
+    if (row.next !== undefined)
+      lines.push(
+        `  update: fy tool update ${tool} --project '${row.project.name}' --to ${row.next.rev}`,
+        `  a ferret asks instead: fy tool need ${tool} --update --why "<reason>"`,
+      );
+    else if (answer.unavailable === undefined) lines.push('  nothing newer in the Nix list');
+    if (row.undo !== undefined)
+      lines.push(
+        `  undo (back to ${row.undo.version ?? 'the version before'}): fy tool undo ${tool} --project '${row.project.name}'`,
+      );
+  }
+  if (lines.length === 0)
+    lines.push(
+      `${tool} cannot be updated here: update is only for an installed tool built from one package of nixpkgs`,
+    );
+  if (answer.unavailable !== undefined) lines.push(answer.unavailable);
+  return `${lines.join('\n')}\n`;
+}
+
+export const renderUpdated = (answer: ToolMovedAnswer): string =>
+  `${answer.tool} in ${answer.project.name} is set to ${answer.version ?? 'the new version'}${answer.from === undefined ? '' : ` (was ${answer.from})`}. It builds in the background; until then the version before runs. Go back with \`fy tool undo ${answer.tool}\`.\n`;
+
+export const renderUndo = (answer: ToolMovedAnswer): string =>
+  `${answer.tool} in ${answer.project.name} is back to ${answer.version ?? 'the version before'}.\n`;

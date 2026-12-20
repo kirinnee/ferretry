@@ -1,6 +1,6 @@
 import { milliseconds } from '@ferretry/std';
 import type { SpawnPort } from '@ferretry/kernel/contract';
-import type { ProgramLocated, ToolFlake, ToolPrograms } from '../lib/ports.ts';
+import type { FlakeState, ProgramLocated, ToolFlake, ToolPrograms } from '../lib/ports.ts';
 
 /** A cold build can take a long while (the design measured 30 minutes for a tool list); it runs in the background, never inside a request. */
 const BUILD_TIMEOUT_MS = 20 * 60_000;
@@ -37,6 +37,8 @@ interface Slot {
  */
 export class NixPrograms implements ToolPrograms {
   readonly #slots = new Map<string, Slot>();
+  /** The last failure of each flake that has not built since: a rebuild started by a run must not hide that the last one failed. */
+  readonly #failed = new Map<string, string>();
   /** Builds waiting for one of the {@link MAX_CONCURRENT_BUILDS} places, oldest first. */
   readonly #waiting: (() => boolean)[] = [];
   #running = 0;
@@ -67,6 +69,14 @@ export class NixPrograms implements ToolPrograms {
     this.#slots.delete(keyOf(flake));
   }
 
+  state(flake: ToolFlake): FlakeState {
+    const slot = this.#slots.get(keyOf(flake));
+    if (slot?.result !== undefined && 'out' in slot.result) return { state: 'ready' };
+    const sentence = this.#failed.get(keyOf(flake));
+    if (sentence !== undefined) return { state: 'failed', sentence };
+    return { state: slot === undefined ? 'unknown' : 'building' };
+  }
+
   #start(flake: ToolFlake): void {
     const slot: Slot = {};
     this.#slots.set(keyOf(flake), slot);
@@ -76,6 +86,8 @@ export class NixPrograms implements ToolPrograms {
       if (this.#slots.get(key) !== slot) return false;
       void this.#build(lockedReference(flake.ref, flake.lock)).then(built => {
         slot.result = built;
+        if ('out' in built) this.#failed.delete(key);
+        else this.#failed.set(key, built.sentence);
         this.#running -= 1;
         this.#drain();
       });

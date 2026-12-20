@@ -28,6 +28,7 @@ function needWorld(over: { folder?: string | undefined; raised?: NeedRaised } = 
     packages: w.packages,
     installs: w.installs,
     workFolder: async () => ('folder' in over ? over.folder : '/work/ferretry/src'),
+    offer: async () => ({ refused: 'no update is asked for here' }),
     asks: {
       raise: async request => (raised.push(request), over.raised ?? { ask: 'A3', repeat: false }),
     },
@@ -114,6 +115,7 @@ function applyWorld() {
     packages: w.packages,
     installs: w.installs,
     add: async request => await w.service.add(request),
+    update: async () => Promise.reject(new Error('no update is approved here')),
   });
   return { ...w, apply };
 }
@@ -169,6 +171,7 @@ describe('the owner answers a tool request', () => {
       packages: w.packages,
       installs: w.installs,
       add: async () => Promise.reject(new Error('disk gone')),
+      update: async () => Promise.reject(new Error('disk gone')),
     });
     await expect(broken.apply(answerOf())).rejects.toThrow('disk gone');
   });

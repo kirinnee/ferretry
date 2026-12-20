@@ -79,6 +79,20 @@ export interface ToolPrograms {
   locate(flake: ToolFlake, name: string): ProgramLocated;
   /** Drops what is remembered of the flake (its built path is gone), so the next ask builds it again. */
   forget(flake: ToolFlake): void;
+  /** Where the flake's build stands, without starting one. A failed build stays `failed` until one succeeds. */
+  state(flake: ToolFlake): FlakeState;
+}
+
+export type FlakeState =
+  | { readonly state: 'ready' | 'building' | 'unknown' }
+  | { readonly state: 'failed'; readonly sentence: string };
+
+/** What Nix itself says about a flake, for an update: nothing here builds one. */
+export interface FlakeFacts {
+  /** The `version` of the flake's package, or `undefined` when Nix cannot say. */
+  version(flake: ToolFlake): Promise<string | undefined>;
+  /** The hash that locks this flake address, or the sentence why it could not be fetched. */
+  lock(ref: string): Promise<{ readonly lock: string } | { readonly refused: string }>;
 }
 
 /** What opening an install's secret pointers for one child came to: a handle the kernel opens at exec, or the names the store does not hold. */
@@ -94,6 +108,8 @@ export interface NeedRequest {
   readonly why: string;
   /** What the owner is shown about the tool: its title, what it is for and the flake it would run. One line each. */
   readonly about: readonly string[];
+  /** Set when a newer version is asked for: the revision to move to, and the two versions. */
+  readonly update?: { readonly rev: string; readonly version: string; readonly from?: string };
 }
 
 /** The ask that came of it (`repeat`: one was open already, so none was raised), or why none could be raised. */
@@ -113,6 +129,7 @@ export interface OpenNeed {
   readonly tool: string;
   readonly ferret?: string;
   readonly at: string;
+  readonly update?: true;
 }
 
 export interface OpenNeeds {

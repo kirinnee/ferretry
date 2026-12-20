@@ -41,6 +41,8 @@ class FakeFolder implements PackageFolder {
   }
 }
 
+const updatesAnswer: { current: unknown } = { current: { rows: [] } };
+const movedAnswer: { current: unknown } = { current: {} };
 const runAnswer: { current: unknown } = { current: { exitCode: 0, stdout: '', stderr: '' } };
 const needAnswer: { current: unknown } = { current: { ask: 'A1', repeat: false } };
 
@@ -63,6 +65,11 @@ function harness(folder: PackageFolder = new FakeFolder(), pwd: string | null = 
           return await service.add(body as never);
         case 'POST /v1/tools/need':
           return needAnswer.current;
+        case 'GET /v1/tools/updates':
+          return updatesAnswer.current;
+        case 'POST /v1/tools/update':
+        case 'POST /v1/tools/undo':
+          return movedAnswer.current;
         case 'POST /v1/tools/run':
           return runAnswer.current;
         case 'GET /v1/tools':
@@ -90,6 +97,7 @@ describe('fy tool add', () => {
       await run('tool add', ['/pkg'], { project: 'ferretry', as: 'personal', secret: ['AWS_SSO_START_URL=MY_SSO'] }),
     ).toBe(0);
     expect(out.join('')).toContain('Installed aws · personal in ferretry');
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: the pointer’s own spelling
     expect(out.join('')).toContain('AWS_SSO_START_URL -> ${secret:MY_SSO}');
     expect(out.join('')).toContain('Sign-in: needed');
     expect(calls[0]?.init).toMatchObject({
@@ -181,6 +189,7 @@ describe('the other verbs', () => {
     out.length = 0;
     await run('tool show', ['aws']);
     expect(out.join('')).toContain('AWS (aws)');
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: the pointer’s own spelling
     expect(out.join('')).toContain('AWS_SSO_START_URL -> ${secret:AWS_PERSONAL_AWS_SSO_START_URL}');
     out.length = 0;
     expect(await run('tool use', ['aws', 'work'], { project: 'ferretry' })).toBe(0);
@@ -306,9 +315,11 @@ describe('fy tool run', () => {
     const { calls, out, err } = harness();
     const verbs = buildToolVerbs(
       {
-        call: async (route: string, init: unknown) => (
-          calls.push({ route, init }), { exitCode: 3, stdout: 'hello\n', stderr: 'warn\n', truncated: true }
-        ),
+        call: async (route: string, init: unknown) =>
+          (
+            // biome-ignore lint/complexity/noCommaOperator: record the call and answer it, in one expression
+            calls.push({ route, init }), { exitCode: 3, stdout: 'hello\n', stderr: 'warn\n', truncated: true }
+          ),
       } as unknown as PluginClient,
       { out: (text: string) => void out.push(text), err: (text: string) => void err.push(text), isTty: false },
       new FakeFolder(),
@@ -389,5 +400,77 @@ describe('fy tool need', () => {
     expect(await run('tool need', ['jq'], {})).toBe(2);
     expect(await run('tool need', ['jq'], { why: '  ' })).toBe(2);
     expect(err.join('')).toContain('say why');
+  });
+});
+
+describe('fy tool update and undo', () => {
+  const project = { id: ID_A, name: 'ferretry' };
+  const rev = 'a'.repeat(40);
+
+  test('without --to it shows what would change and the exact command; nothing is sent', async () => {
+    updatesAnswer.current = {
+      rows: [
+        { project, tool: 'jq', version: '1.7.1', next: { version: '1.8.0', rev } },
+        { project, tool: 'jq', version: '1.8.0', undo: { version: '1.7.1' }, build: { state: 'building' } },
+        { project, tool: 'jq', undo: {}, build: { state: 'failed', sentence: 'nix said no' } },
+      ],
+    };
+    const { run, out, calls } = harness();
+    expect(await run('tool update', ['jq'], { project: 'ferretry' })).toBe(0);
+    const said = out.join('');
+    expect(said).toContain('jq in ferretry: 1.7.1 → 1.8.0');
+    expect(said).toContain(`fy tool update jq --project 'ferretry' --to ${rev}`);
+    expect(said).toContain('fy tool need jq --update');
+    expect(said).toContain('still building');
+    expect(said).toContain('did not build, so the version before still runs: nix said no');
+    expect(said).toContain('undo (back to the version before)');
+    expect(said).toContain('nothing newer in the Nix list');
+    expect(calls.map(call => call.route)).toEqual(['GET /v1/tools/updates']);
+  });
+
+  test('says when a tool cannot be updated, or the list cannot be read', async () => {
+    const { run, out } = harness();
+    updatesAnswer.current = { rows: [] };
+    await run('tool update', ['aws']);
+    expect(out.join('')).toContain('aws cannot be updated here');
+    out.length = 0;
+    updatesAnswer.current = { rows: [{ project, tool: 'jq', version: '1' }], unavailable: 'offline' };
+    await run('tool update', ['jq']);
+    expect(out.join('')).toContain('offline');
+    expect(out.join('')).not.toContain('nothing newer');
+  });
+
+  test('--to updates, undo goes back, and a held change is printed as such', async () => {
+    const { run, out, calls } = harness();
+    movedAnswer.current = { project, tool: 'jq', version: '1.8.0', from: '1.7.1' };
+    expect(await run('tool update', ['jq'], { to: rev, project: 'ferretry' })).toBe(0);
+    expect(out.join('')).toContain('jq in ferretry is set to 1.8.0 (was 1.7.1)');
+    expect(calls[0]?.init).toMatchObject({ body: { tool: 'jq', to: rev, project: 'ferretry' } });
+    movedAnswer.current = { project, tool: 'jq' };
+    out.length = 0;
+    await run('tool update', ['jq'], { to: rev });
+    expect(out.join('')).toContain('is set to the new version.');
+    out.length = 0;
+    await run('tool undo', ['jq']);
+    expect(out.join('')).toContain('is back to the version before');
+    movedAnswer.current = { held: true, sentence: 'waits for the owner' };
+    out.length = 0;
+    await run('tool undo', ['jq']);
+    await run('tool update', ['jq'], { to: rev });
+    expect(out.join('')).toBe('waits for the owner\nwaits for the owner\n');
+  });
+
+  test('both need the tool’s name', async () => {
+    const { run, err } = harness();
+    expect(await run('tool update', [])).toBe(2);
+    expect(await run('tool undo', [])).toBe(2);
+    expect(err.join('')).toContain('fy tool undo <tool>');
+  });
+
+  test('a need with --update says so to the daemon and waits longer', async () => {
+    needAnswer.current = { ask: 'A2', repeat: false };
+    const { run, calls } = harness();
+    await run('tool need', ['jq'], { why: 'a fix', update: true });
+    expect(calls[0]?.init).toEqual({ body: { tool: 'jq', why: 'a fix', update: true }, timeoutMs: 240_000 });
   });
 });

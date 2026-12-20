@@ -124,6 +124,17 @@ describe('Settings › Project tools', () => {
           }
           await shot('asked');
 
+          // The update list: what is offered and what failed, then the press, said at once.
+          await page.locator('[data-tool-update="jq"] button').scrollIntoViewIfNeeded();
+          await page.screenshot(
+            shotsDir === ''
+              ? {}
+              : { path: join(shotsDir, `${variant.name}-${scheme}-updates.jpg`), type: 'jpeg', quality: 55 },
+          );
+          await page.click('[data-tool-update="jq"] button');
+          await page.waitForSelector('text=Updating…');
+          expect(await sideways(page), 'nothing scrolls sideways').toBeLessThanOrEqual(0);
+
           await page.goto(`${address}&ferrets=none`);
           await page.waitForSelector('[data-tools-no-ferret]');
           expect(await sideways(page), 'nothing scrolls sideways').toBeLessThanOrEqual(0);

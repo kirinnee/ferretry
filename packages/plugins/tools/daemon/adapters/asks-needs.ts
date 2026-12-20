@@ -20,7 +20,7 @@ export class AsksNeeds implements NeedAsks {
     // A closed ask keeps its key for good, so the next free round is found by walking past the closed ones: only OPEN asks are
     // limited (by Asks, per ferret), never how many a tool and project have had in all.
     for (let round = 1; ; round += 1) {
-      const key = RaiseKeySchema.parse(needKey(request.project.id, request.tool, round));
+      const key = RaiseKeySchema.parse(needKey(request.project.id, request.tool, round, request.update?.rev));
       const held = await this.asks.find({ key, state: [...ALL_STATES], limit: 1 });
       const found = held.rows[0];
       if (found?.state === 'open') return { ask: found.id, repeat: true };
@@ -35,14 +35,20 @@ export class AsksNeeds implements NeedAsks {
   }
 
   async #raise(request: NeedRequest, key: string): Promise<string> {
-    const { project, tool, ferret, why } = request;
+    const { project, tool, ferret, why, update } = request;
     return await this.asks.raise(
       {
         kind: 'permission',
-        title: `${ferret} wants the tool ${tool} in ${project.name}`,
+        title:
+          update === undefined
+            ? `${ferret} wants the tool ${tool} in ${project.name}`
+            : `${ferret} wants to update ${tool} to ${update.version} in ${project.name}`,
         why: `${ferret} says: ${why}`,
         context: ['Tool', ...request.about.map(line => `- ${line}`), '', `Project: ${project.name}`].join('\n'),
-        howToResolve: `Allow installs ${tool} in ${project.name}; ${ferret} can then use it with fy tool run ${tool} -- … (once any sign-in it needs is done) and has it on its path from its next start. Not now installs nothing.`,
+        howToResolve:
+          update === undefined
+            ? `Allow installs ${tool} in ${project.name}; ${ferret} can then use it with fy tool run ${tool} -- … (once any sign-in it needs is done) and has it on its path from its next start. Not now installs nothing.`
+            : `Allow updates ${tool} to ${update.version} in ${project.name} only; fy tool undo ${tool} goes back. Not now changes nothing.`,
         about: { kind: 'ferret', ref: ferret },
         from: ferret,
         raisedBy: 'daemon',
@@ -84,6 +90,7 @@ export class AsksOpenNeeds implements OpenNeeds {
           tool: about.tool,
           ...(full.from === undefined ? {} : { ferret: full.from }),
           at: full.at,
+          ...(about.rev === undefined ? {} : { update: true as const }),
         });
       }
       if (held.next === null) break;
