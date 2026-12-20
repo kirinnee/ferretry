@@ -1,0 +1,161 @@
+import { afterEach, describe, expect, test } from 'bun:test';
+import type { FerretId } from '@ferretry/kernel/contract';
+import type { CodexLink, CodexLinkState } from '../../contract/link.ts';
+import type { CodexEvent } from '../../daemon/lib/app-server/events.ts';
+import { CodexProtocolConnections } from '../../daemon/adapters/protocol-threads.ts';
+
+const F = 'f1' as FerretId;
+const binding = { threadId: 'thread-1', home: '/private/f1', binary: '/fake-codex' };
+const cleanups: (() => Promise<void>)[] = [];
+afterEach(async () => {
+  for (const cleanup of cleanups.splice(0)) await cleanup();
+});
+
+class Link implements CodexLink<CodexEvent> {
+  state: CodexLinkState = 'ready';
+  starts = 0;
+  stops = 0;
+  fail = false;
+  #queue: { event: CodexEvent; done: () => void }[] = [];
+  #wake: (() => void) | undefined;
+  start() {
+    this.starts += 1;
+  }
+  async request() {
+    return { ok: true as const, result: {} };
+  }
+  async *events(): AsyncIterable<CodexEvent> {
+    while (this.state !== 'stopped') {
+      if (this.fail) throw new Error('stream failed');
+      const next = this.#queue.shift();
+      if (next === undefined)
+        await new Promise<void>(resolve => {
+          this.#wake = resolve;
+        });
+      else {
+        yield next.event;
+        next.done();
+      }
+    }
+  }
+  emit(event: CodexEvent): Promise<void> {
+    return new Promise(resolve => {
+      this.#queue.push({ event, done: resolve });
+      this.#wake?.();
+    });
+  }
+  break() {
+    this.fail = true;
+    this.#wake?.();
+  }
+  async stop() {
+    if (this.state === 'stopped') return;
+    this.stops += 1;
+    this.state = 'stopped';
+    this.#wake?.();
+  }
+}
+
+function subject(resolve: () => Promise<typeof binding | undefined> = async () => binding) {
+  const links: Link[] = [];
+  const subject = new CodexProtocolConnections({
+    resolve,
+    open: () => {
+      const link = new Link();
+      links.push(link);
+      return link;
+    },
+  });
+  cleanups.push(() => subject.close());
+  return { subject, links };
+}
+
+describe('shared Codex protocol threads', () => {
+  test('concurrent readers share one proxy and one immutable, thread-filtered view', async () => {
+    const { subject: manager, links } = subject();
+    const signal = new AbortController().signal;
+    const [first, second] = await Promise.all([manager.thread(F, signal), manager.thread(F, signal)]);
+    expect(first).toBe(second);
+    expect(first?.threadId).toBe(binding.threadId);
+    expect(links).toHaveLength(1);
+    expect(links[0]?.starts).toBe(1);
+    const before = first!.view();
+    await links[0]!.emit({ type: 'thread-status', threadId: binding.threadId, status: 'idle', flags: [] });
+    await links[0]!.emit({ type: 'thread-status', threadId: 'side-thread', status: 'active', flags: [] });
+    await links[0]!.emit({ type: 'rate-limits', threadId: null, rateLimits: {} });
+    expect(first!.view().threads.get(binding.threadId)?.status).toBe('idle');
+    expect(first!.view().threads.has('side-thread')).toBe(false);
+    expect(before.threads.size).toBe(0);
+  });
+
+  test('typed/unproved bindings, failed resolution, and aborted readers open no link and can retry', async () => {
+    let mode = 'none';
+    const { subject: manager, links } = subject(async () => {
+      if (mode === 'fail') throw new Error('cannot prove');
+      return mode === 'bound' ? binding : undefined;
+    });
+    const signal = new AbortController().signal;
+    expect(await manager.thread(F, AbortSignal.abort())).toBeUndefined();
+    expect(await manager.thread(F, signal)).toBeUndefined();
+    mode = 'fail';
+    expect(await manager.thread(F, signal)).toBeUndefined();
+    expect(links).toHaveLength(0);
+    mode = 'bound';
+    expect(await manager.thread(F, signal)).toBeDefined();
+    expect(links).toHaveLength(1);
+    expect(await manager.thread(F, AbortSignal.abort())).toBeUndefined();
+  });
+
+  test('release during resolution prevents a late link; one reader aborting does not cancel another', async () => {
+    let finish!: (value: typeof binding) => void;
+    const { subject: manager, links } = subject(
+      () =>
+        new Promise(resolve => {
+          finish = resolve;
+        }),
+    );
+    const signal = new AbortController();
+    const first = manager.thread(F, signal.signal);
+    const second = manager.thread(F, new AbortController().signal);
+    signal.abort();
+    finish(binding);
+    expect(await first).toBeUndefined();
+    expect(await second).toBeDefined();
+    await manager.release(F);
+    expect(links[0]?.stops).toBe(1);
+    const late = manager.thread(F, new AbortController().signal);
+    const released = manager.release(F);
+    finish(binding);
+    expect(await late).toBeUndefined();
+    await released;
+    expect(links).toHaveLength(1);
+    await manager.release(F);
+  });
+
+  test('release ends a proxy, a new launch gets a new view, close is final and idempotent', async () => {
+    const { subject: manager, links } = subject();
+    const signal = new AbortController().signal;
+    const old = await manager.thread(F, signal);
+    await manager.release(F);
+    const fresh = await manager.thread(F, signal);
+    expect(fresh).not.toBe(old);
+    expect(links[0]?.stops).toBe(1);
+    await manager.thread('f2' as FerretId, signal);
+    await manager.close();
+    await manager.close();
+    expect(links.map(link => link.stops)).toEqual([1, 1, 1]);
+    expect(await manager.thread(F, signal)).toBeUndefined();
+  });
+
+  test('an ended or failed stream cannot keep an old working view alive', async () => {
+    const { subject: manager, links } = subject();
+    const thread = await manager.thread(F, new AbortController().signal);
+    await links[0]!.emit({ type: 'thread-status', threadId: binding.threadId, status: 'active', flags: [] });
+    links[0]!.break();
+    // The queued microtasks are the stream's notification, not elapsed wall time.
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(thread!.view().threads.get(binding.threadId)?.status).toBe('unknown');
+    expect(links[0]?.state).toBe('stopped');
+  });
+});

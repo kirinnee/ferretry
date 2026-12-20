@@ -9,6 +9,7 @@ import {
   CODEX_DISCOVERY,
   CODEX_FAST_CATALOG,
   CODEX_HOOKS,
+  CODEX_LAUNCH_SETTINGS,
   CODEX_SETTINGS,
   type HooksItem,
   type SettingsItem,
@@ -19,6 +20,9 @@ import {
   HarnessConfigSchema,
 } from '../contract/index.ts';
 import { codexHarness } from './adapters/codex-harness.ts';
+import { CodexAppServerLink } from './adapters/app-server-link.ts';
+import { CodexProtocolConnections } from './adapters/protocol-threads.ts';
+import { appServerSocketPath } from './lib/app-server/launch.ts';
 import { CODEX_DIALOG_RULES } from './dialog-rules.ts';
 import { HostCodexFacts } from './adapters/facts.ts';
 import { HostPrograms } from './adapters/host-programs.ts';
@@ -214,8 +218,40 @@ export default implementDaemon(manifest, {
     };
     const routes = codexUpdateRoutes({ view, start });
 
+    // Shared by drafts and protocol turn operations; lazy after restart, and bound only to a proved launch thread.
+    const protocolThreads: CodexProtocolConnections = new CodexProtocolConnections({
+      resolve: async ferret => {
+        const recorded = await kernel.state.read(CODEX_LAUNCH_SETTINGS, ferret);
+        if (!recorded.ok || recorded.value?.channel !== 'protocol') return undefined;
+        const proof = await harness.provedConversation?.(ferret);
+        if (proof === undefined) return undefined;
+        const home = kernel.roots.root('agent-homes', { ferret, subfolder: ferret }).resolve('');
+        if (!home.ok || home.value !== proof.home) return undefined;
+        const location = await locate();
+        if (location.outcome !== 'located') return undefined;
+        return { threadId: proof.id, home: home.value, binary: location.path };
+      },
+      open: (binding, ferret) =>
+        new CodexAppServerLink({
+          spawn: kernel.spawn,
+          clock: kernel.clock,
+          binary: binding.binary,
+          socketPath: appServerSocketPath(binding.home),
+          threadId: binding.threadId,
+          env: { CODEX_HOME: binding.home },
+          forFerret: ferret,
+          clientName: manifest.id,
+          clientVersion: manifest.version,
+        }),
+    });
+    kernel.lifecycle.onStop(() => protocolThreads.close());
+
     const harness = codexHarness({
       kernel,
+      protocol: {
+        threads: protocolThreads,
+        liveReplies: () => kernel.plugins.inventory().some(plugin => plugin.id === 'streaming' && plugin.on),
+      },
       // A pane draft's capture: the ferret's own pane through Ferrets' harness seam (read late: Ferrets takes this harness).
       replyPane: async ferret => {
         const read = await (await ctx.uses.ferrets.current()?.harness?.(ferret))?.replyPane?.();

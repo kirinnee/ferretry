@@ -43,6 +43,7 @@ export function realSpawn(faults: SpawnFaults = {}): RealSpawn {
   const start = (program: string, args: readonly string[], options?: SpawnOptions): ChildHandle => {
     const child = Bun.spawn([program, ...args], {
       ...(typeof options?.cwd === 'string' ? { cwd: options.cwd } : {}),
+      ...(options?.env === undefined ? {} : { env: options.env }),
       stdin: 'pipe',
       stdout: 'pipe',
       stderr: 'pipe',
