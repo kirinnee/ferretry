@@ -1142,8 +1142,7 @@ function main(root: string): number {
   const listed = spawnSync('git', ['ls-files', '-z', '--', 'packages'], {
     cwd: root,
     encoding: 'utf8',
-    // The list of every tracked file under packages/ passed the default 1 MiB buffer; the check must not fail for that.
-    maxBuffer: 64 * 1024 * 1024,
+    maxBuffer: 256 * 1024 * 1024,
   });
   if (listed.status !== 0) {
     console.error('❌ git ls-files failed');
