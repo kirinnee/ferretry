@@ -105,7 +105,17 @@ export type LeadCause =
       readonly unconfirmed?: true;
       /** Escape was pressed but the words telling it to resume never reached it, so the Warden did NOT stop it. */
       readonly wordsUndelivered?: true;
+    }
+  | {
+      /** The stop check's end (piece 32): a ferret was stopped and was still running after the grace, and the Warden's one more stop did not happen or did not take. */
+      readonly kind: 'stop_unfinished';
+      readonly why: StopUnfinishedWhy;
     };
+
+/** Why the stop check left a survivor running: someone holds its screen, or its second stop did not take. */
+type StopUnfinishedWhy =
+  | { readonly code: 'held'; readonly reason: string }
+  | { readonly code: 'failed'; readonly reason: string };
 
 export type LeadCauseKind = LeadCause['kind'];
 
@@ -408,6 +418,31 @@ function unansweredReport(ferret: LeadFerret, cause: Extract<LeadCause, { kind: 
       };
 }
 
+function stopUnfinishedReport(ferret: LeadFerret, cause: Extract<LeadCause, { kind: 'stop_unfinished' }>): LeadReport {
+  const { why } = cause;
+  return why.code === 'held'
+    ? {
+        kind: 'stop_unfinished',
+        ferret,
+        happened: `${ferret.name} was stopped but is still running. The Warden did not stop it again.`,
+        why: `Someone is using its screen (${why.reason}), and the Warden never stops a ferret a person holds.`,
+        options: [
+          { label: 'Stop it once the screen is free', commands: [stop(ferret)] },
+          { label: 'Leave it running if it is still wanted', commands: [] },
+        ],
+      }
+    : {
+        kind: 'stop_unfinished',
+        ferret,
+        happened: `${ferret.name} was stopped but is still running, and the Warden's second stop did not end it.`,
+        why: `The Warden checked after its stop and stopped it once more; that did not take: ${why.reason}. It tries no third time.`,
+        options: [
+          { label: 'Stop it yourself, and look at its pane if that fails', commands: [stop(ferret)] },
+          { label: 'Leave it running if it is still wanted', commands: [] },
+        ],
+      };
+}
+
 /** The one message a cause makes: what happened, why, and what the lead can do about it. */
 export function buildLeadReport(ferret: LeadFerret, cause: LeadCause): LeadReport {
   switch (cause.kind) {
@@ -419,6 +454,8 @@ export function buildLeadReport(ferret: LeadFerret, cause: LeadCause): LeadRepor
       return cannotMoveReport(ferret, cause);
     case 'unanswered':
       return unansweredReport(ferret, cause);
+    case 'stop_unfinished':
+      return stopUnfinishedReport(ferret, cause);
   }
 }
 

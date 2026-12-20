@@ -69,7 +69,7 @@ export function fakeWorker(id = 'w1', capabilities: LinkedWorker['capabilities']
     name: 'vm',
     capabilities,
     linkedAt: 'now',
-    bytes,
+    lane: () => bytes,
     endBadChannel: () => {
       ended = 'bad';
       for (const l of [...closed]) l();
@@ -118,7 +118,7 @@ export function phoneService(log: Log = recordingLog()) {
   const clock = fixedClock();
   const fakes = new Map<string, FakeWorker>();
   const listeners = new Set<(w: LinkedWorker) => void>();
-  const remotes: RemotesApi = {
+  const remotes: Pick<RemotesApi, 'linked' | 'onLinked' | 'offers'> = {
     linked: () => [...fakes.values()].map(f => f.worker),
     onLinked: l => {
       listeners.add(l);
