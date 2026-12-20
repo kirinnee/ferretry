@@ -57,13 +57,59 @@ describe('the Tail host program', () => {
     const built = await program.build(made);
     if ('refused' in built) throw new Error(built.refused);
     expect(Object.keys(built.methods).sort()).toEqual(
-      ['tails.attach', 'tails.detach', 'tails.read', 'tails.resume', 'tails.send'].sort(),
+      ['tails.attach', 'tails.delivered', 'tails.detach', 'tails.read', 'tails.resume', 'tails.send'].sort(),
     );
     expect((await stat(join(folder, TAIL_STATE_FILE))).mode & 0o777).toBe(0o600);
     expect((await stat(folder)).mode & 0o777).toBe(0o700);
     built.start?.();
     await new Promise(resolve => setImmediate(resolve));
     expect(asked).toEqual([{ method: 'redaction.mask', body: { ferret: 'probe', texts: [] } }]);
+    await built.stop();
+  });
+
+  test('a send goes out as one announced delivery and settles on the answer of the daemon, with the proof key the channel is proved by', async () => {
+    const parent = await mkdtemp(join(tmpdir(), 'ferretry-tail-hosted-'));
+    parents.push(parent);
+    const { made, announced } = context({ STATE: join(parent, 'tails'), ROOTS: JSON.stringify([parent]) });
+    const half = {
+      half: 'tail',
+      plugin: 'fake',
+      channels: ['mcp-channel', 'typed'],
+      translator: {
+        harness: 'fake',
+        translate: () => ({ records: [], registers: [], proofs: [], gaps: [], cursor: '', consumed: 0 }),
+      },
+    };
+    const built = await program.build({ ...made, halves: [half as never] });
+    if ('refused' in built) throw new Error(built.refused);
+    const call = async (method: string, body: unknown) => await built.handlers[method]?.(body as never);
+    expect(
+      await call('tails.attach', { ferretId: 'oak', harness: 'fake', file: join(parent, 'oak.jsonl') }),
+    ).toMatchObject({
+      ok: true,
+    });
+    const attempt = { n: 1, channel: 'mcp-channel', phase: 'prepared', at: '2026-12-20T00:00:00.000Z' };
+    expect(await call('tails.send', { ferretId: 'oak', sendId: 's1', attempt, text: 'hello' })).toEqual({
+      ok: true,
+      value: null,
+    });
+    for (let turn = 0; turn < 8; turn += 1) await new Promise(resolve => setImmediate(resolve));
+    expect(announced.filter(event => event.topic === 'tails.deliver')).toEqual([
+      { topic: 'tails.deliver', body: { ferretId: 'oak', sendId: 's1', n: 1, channel: 'mcp-channel', text: 'hello' } },
+    ]);
+    expect(
+      await call('tails.delivered', {
+        ferretId: 'oak',
+        sendId: 's1',
+        n: 1,
+        channel: 'mcp-channel',
+        result: { result: 'acked' },
+      }),
+    ).toEqual({ ok: true, value: null });
+    for (let turn = 0; turn < 8; turn += 1) await new Promise(resolve => setImmediate(resolve));
+    expect(announced.filter(event => event.topic === 'tails.settled')).toEqual([
+      { topic: 'tails.settled', body: { ferretId: 'oak', sendId: 's1', n: 1, result: { result: 'acked', key: 's1' } } },
+    ]);
     await built.stop();
   });
 

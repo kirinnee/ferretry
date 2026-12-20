@@ -1,152 +1,152 @@
 import { describe, expect, test } from 'bun:test';
-import type { BusErrorCode } from '@ferretry/kernel/contract/bus';
-import { type BusPayload, type BusResult, BUS_ERROR_SENTENCES } from '@ferretry/kernel/contract/bus';
 import { fixedClock } from '@ferretry/kernel/testing';
 import { instantFromEpochMs } from '@ferretry/std';
-import type { ChannelCallWire, DeliverRequest } from '../../../contract/index.ts';
-import {
-  type ChannelTransport,
-  createRemoteChannel,
-  createRemoteChannels,
-  routeChannels,
-} from '../../../tail/lib/channels.ts';
+import type { AttemptResult, ChannelKind, DeliverEventWire, DeliverRequest } from '../../../contract/index.ts';
+import { DELIVER_DEADLINE_MS, createDelivery, routeChannels } from '../../../tail/lib/channels.ts';
 
-const clock = fixedClock(1_000);
-const request = (channel: DeliverRequest['attempt']['channel'], n = 1): DeliverRequest => ({
-  sendId: 'send-1',
+const request = (channel: ChannelKind, n = 1, sendId = 'send-1'): DeliverRequest => ({
+  sendId,
   attempt: { n, channel, phase: 'handed', at: instantFromEpochMs(1_000) },
   text: 'hello oak',
 });
+const answer = (
+  channel: ChannelKind,
+  result: AttemptResult,
+  n = 1,
+  sendId = 'send-1',
+  ferretId = 'oak',
+): Record<string, unknown> => ({ ferretId, sendId, n, channel, result });
 
-/** A daemon that answers what it is told to, and records every call it was asked. */
-function daemon(answer: () => BusResult<BusPayload>) {
-  const calls: ChannelCallWire[] = [];
-  const transport: ChannelTransport = {
-    ask: call => {
-      calls.push(call);
-      return Promise.resolve(answer());
+function host(announces = true) {
+  const clock = fixedClock();
+  const announced: DeliverEventWire[] = [];
+  const delivery = createDelivery({
+    clock,
+    announce: event => {
+      if (announces) announced.push(event);
+      return announces;
     },
-  };
-  return { calls, transport };
+  });
+  const channels = delivery.channels('oak', ['mcp-channel', 'typed']);
+  return { clock, announced, delivery, channels, router: routeChannels(channels) };
 }
-const failed = (code: BusErrorCode): BusResult<BusPayload> => ({
-  ok: false,
-  error:
-    code === 'refused'
-      ? { code, reason: 'x', sentence: BUS_ERROR_SENTENCES[code] }
-      : { code, sentence: BUS_ERROR_SENTENCES[code] },
-});
 
 describe('a remote channel', () => {
-  test('a channel send is acked with the send id as its proof key, whatever key the daemon answered', async () => {
-    const { calls, transport } = daemon(() => ({ ok: true, value: { result: 'acked', key: 'someone-else' } }));
-    const channel = createRemoteChannel({ ferret: 'oak', kind: 'mcp-channel', transport, clock });
-    expect(await channel.deliver(request('mcp-channel'))).toEqual({ result: 'acked', key: 'send-1' });
-    expect(calls).toEqual([{ ferret: 'oak', kind: 'mcp-channel', sendId: 'send-1', n: 1, text: 'hello oak' }]);
-    expect(channel.kind).toBe('mcp-channel');
-    expect(channel.health().state).toBe('up');
+  test('announces one attempt and settles on the first matching answer; a channel send is acked with its send id', async () => {
+    const { announced, delivery, router } = host();
+    const sent = router.deliver(request('mcp-channel'));
+    expect(announced).toEqual([{ ferretId: 'oak', sendId: 'send-1', n: 1, channel: 'mcp-channel', text: 'hello oak' }]);
+    delivery.answered(answer('mcp-channel', { result: 'acked', key: 'someone-else' }));
+    expect(await sent).toEqual({ result: 'acked', key: 'send-1' });
   });
 
-  test('a typed send is acked with no key (the uuid comes later, as a proof), and keeps a key the daemon did name', async () => {
-    const bare = daemon(() => ({ ok: true, value: { result: 'acked' } }));
-    const typed = createRemoteChannel({ ferret: 'oak', kind: 'typed', transport: bare.transport, clock });
-    expect(await typed.deliver(request('typed'))).toEqual({ result: 'acked' });
-    const keyed = daemon(() => ({ ok: true, value: { result: 'acked', key: 'uuid-1' } }));
-    const again = createRemoteChannel({ ferret: 'oak', kind: 'typed', transport: keyed.transport, clock });
-    expect(await again.deliver(request('typed'))).toEqual({ result: 'acked', key: 'uuid-1' });
+  test('a typed send is acked with no key (the uuid comes later as a proof), and keeps a key the daemon did name', async () => {
+    const { delivery, router } = host();
+    const bare = router.deliver(request('typed'));
+    delivery.answered(answer('typed', { result: 'acked' }));
+    expect(await bare).toEqual({ result: 'acked' });
+    const keyed = router.deliver(request('typed', 2));
+    delivery.answered(answer('typed', { result: 'acked', key: 'uuid-1' }, 2));
+    expect(await keyed).toEqual({ result: 'acked', key: 'uuid-1' });
   });
 
-  test("the daemon's own refusal and unknown pass through, and the channel is degraded until it acks again", async () => {
-    let next: BusResult<BusPayload> = { ok: true, value: { result: 'refused', reason: 'nobody is listening' } };
-    const channel = createRemoteChannel({
-      ferret: 'oak',
-      kind: 'mcp-channel',
-      transport: daemon(() => next).transport,
-      clock,
+  test("the daemon's refusal and unknown pass through, and health follows what was last seen", async () => {
+    const { delivery, channels, router } = host();
+    const [channel] = channels;
+    expect(channel?.health()).toMatchObject({ kind: 'mcp-channel', state: 'up' });
+    const refused = router.deliver(request('mcp-channel'));
+    delivery.answered(answer('mcp-channel', { result: 'refused', reason: 'nobody is listening' }));
+    expect(await refused).toEqual({ result: 'refused', reason: 'nobody is listening' });
+    expect(channel?.health()).toMatchObject({ state: 'degraded', errorCode: 'refused' });
+    const same = router.deliver(request('mcp-channel', 2));
+    delivery.answered(answer('mcp-channel', { result: 'unknown', reason: 'claimed, not seen' }, 2));
+    expect(await same).toEqual({ result: 'unknown', reason: 'claimed, not seen' });
+    expect(channel?.health()).toMatchObject({ state: 'degraded', errorCode: 'unknown' });
+    const again = router.deliver(request('mcp-channel', 3));
+    delivery.answered(answer('mcp-channel', { result: 'acked' }, 3));
+    await again;
+    expect(channel?.health()).toMatchObject({ state: 'up' });
+    expect(channel?.health().errorCode).toBeUndefined();
+  });
+
+  test('no answer in time is UNKNOWN (never refused), and a late answer is ignored', async () => {
+    const { clock, delivery, router } = host();
+    const sent = router.deliver(request('mcp-channel'));
+    await clock.advance(DELIVER_DEADLINE_MS);
+    expect(await sent).toEqual({ result: 'unknown', reason: 'the daemon did not answer in time' });
+    delivery.answered(answer('mcp-channel', { result: 'acked' }));
+    // The next attempt is its own: the late answer did not settle it.
+    const next = router.deliver(request('mcp-channel', 2));
+    delivery.answered(answer('mcp-channel', { result: 'acked' }, 1));
+    delivery.answered(answer('mcp-channel', { result: 'refused', reason: 'x' }, 2));
+    expect(await next).toEqual({ result: 'refused', reason: 'x' });
+  });
+
+  test('a second answer is ignored, and an answer nobody asked for or that does not parse changes nothing', async () => {
+    const { clock, delivery, router } = host();
+    const sent = router.deliver(request('typed'));
+    for (const body of [
+      null,
+      { result: 'acked' },
+      answer('typed', { result: 'sent' } as never),
+      answer('typed', { result: 'acked' }, 9),
+      answer('typed', { result: 'acked' }, 1, 'send-1', 'elm'),
+      answer('mcp-channel', { result: 'acked' }),
+    ])
+      delivery.answered(body);
+    delivery.answered(answer('typed', { result: 'unknown', reason: 'first' }));
+    delivery.answered(answer('typed', { result: 'acked' }));
+    expect(await sent).toEqual({ result: 'unknown', reason: 'first' });
+    await clock.advance(DELIVER_DEADLINE_MS);
+  });
+
+  test('a duplicate delivery of the same attempt announces once and joins the first', async () => {
+    const { announced, delivery, router } = host();
+    const first = router.deliver(request('typed'));
+    const second = router.deliver(request('typed'));
+    delivery.answered(answer('typed', { result: 'acked' }));
+    expect(await first).toEqual({ result: 'acked' });
+    expect(await second).toEqual({ result: 'acked' });
+    expect(announced).toHaveLength(1);
+  });
+
+  test('an attempt the host could not announce is refused: nothing left', async () => {
+    const { announced, router } = host(false);
+    expect(await router.deliver(request('typed'))).toEqual({
+      result: 'refused',
+      reason: 'the host could not announce the send to the daemon',
     });
-    expect(await channel.deliver(request('mcp-channel'))).toEqual({ result: 'refused', reason: 'nobody is listening' });
-    expect(channel.health()).toMatchObject({ kind: 'mcp-channel', state: 'degraded', errorCode: 'refused' });
-    const since = channel.health().since;
-    next = { ok: true, value: { result: 'unknown', reason: 'claimed, not seen' } };
-    expect(await channel.deliver(request('mcp-channel', 2))).toEqual({
-      result: 'unknown',
-      reason: 'claimed, not seen',
-    });
-    expect(channel.health()).toMatchObject({ state: 'degraded', errorCode: 'unknown' });
-    next = { ok: true, value: { result: 'acked' } };
-    await channel.deliver(request('mcp-channel', 3));
-    expect(channel.health()).toEqual({ kind: 'mcp-channel', state: 'up', since: channel.health().since });
-    expect(since).toBe(clock.now());
+    expect(announced).toEqual([]);
   });
 
-  test.each(['not-granted', 'unknown-method', 'too-large', 'busy', 'parked', 'conflict', 'refused'] as const)(
-    'a bus that ran nothing (%s) is a refusal, so the ledger may try the next channel',
-    async code => {
-      const channel = createRemoteChannel({
-        ferret: 'oak',
-        kind: 'typed',
-        transport: daemon(() => failed(code)).transport,
-        clock,
-      });
-      const answer = await channel.deliver(request('typed'));
-      expect(answer.result).toBe('refused');
-      expect(answer).toMatchObject({ reason: `the daemon would not take it (${code})` });
-      expect(channel.health().state).toBe(code === 'parked' ? 'down' : 'degraded');
-    },
-  );
-
-  test.each(['closed', 'timeout', 'cancelled', 'failed', 'stale-fence', 'unfenced'] as const)(
-    'a bus that may have run it (%s) is unknown, never refused',
-    async code => {
-      const channel = createRemoteChannel({
-        ferret: 'oak',
-        kind: 'mcp-channel',
-        transport: daemon(() => failed(code)).transport,
-        clock,
-      });
-      expect(await channel.deliver(request('mcp-channel'))).toEqual({
-        result: 'unknown',
-        reason: `the daemon did not answer (${code})`,
-      });
-      expect(channel.health().state).toBe(code === 'closed' ? 'down' : 'degraded');
-    },
-  );
-
-  test('an answer this host cannot read is unknown', async () => {
-    for (const value of [{ result: 'sent' }, null, 'acked', { result: 'refused' }] as BusPayload[]) {
-      const channel = createRemoteChannel({
-        ferret: 'oak',
-        kind: 'typed',
-        transport: daemon(() => ({ ok: true, value })).transport,
-        clock,
-      });
-      expect(await channel.deliver(request('typed'))).toEqual({
-        result: 'unknown',
-        reason: 'the daemon answered in a shape this host does not read',
-      });
-    }
+  test('a ferret that is detached, or a host that stops, leaves what it waits on unknown', async () => {
+    const { delivery, router } = host();
+    const other = delivery.channels('elm', ['typed'])[0];
+    const mine = router.deliver(request('typed'));
+    const elms = other?.deliver(request('typed', 1, 'send-9'));
+    delivery.release('oak');
+    expect(await mine).toEqual({ result: 'unknown', reason: 'the ferret was detached before the daemon answered' });
+    delivery.stop();
+    expect(await elms).toEqual({ result: 'unknown', reason: 'the host stopped before the daemon answered' });
+    delivery.stop();
   });
-});
 
-describe('the channels of a ferret', () => {
-  test('are one per kind in the order named, and the router sends by the kind the attempt names', async () => {
-    const { calls, transport } = daemon(() => ({ ok: true, value: { result: 'acked' } }));
-    const channels = createRemoteChannels({ ferret: 'oak', kinds: ['mcp-channel', 'typed'], transport, clock });
+  test('no second channel is tried by itself: the router sends by the kind the attempt names', async () => {
+    const { announced, delivery, channels, router } = host();
     expect(channels.map(channel => channel.kind)).toEqual(['mcp-channel', 'typed']);
-    const router = routeChannels(channels);
-    expect(await router.deliver(request('typed'))).toEqual({ result: 'acked' });
-    expect(await router.deliver(request('mcp-channel', 2))).toEqual({ result: 'acked', key: 'send-1' });
-    expect(calls.map(call => call.kind)).toEqual(['typed', 'mcp-channel']);
+    const sent = router.deliver(request('mcp-channel'));
+    delivery.stop();
+    expect(await sent).toMatchObject({ result: 'unknown' });
+    expect(announced.map(event => event.channel)).toEqual(['mcp-channel']);
   });
 
-  test('a channel the ferret lacks provably sent nothing, and asks the daemon nothing', async () => {
-    const { calls, transport } = daemon(() => ({ ok: true, value: { result: 'acked' } }));
-    const router = routeChannels(createRemoteChannels({ ferret: 'oak', kinds: ['typed'], transport, clock }));
+  test('a channel the ferret lacks provably sent nothing and announces nothing', async () => {
+    const { announced, delivery } = host();
+    const router = routeChannels(delivery.channels('oak', ['typed']));
     expect(await router.deliver(request('mcp-channel'))).toEqual({
       result: 'refused',
       reason: 'this ferret has no mcp-channel channel',
     });
-    expect(await router.deliver(request('acp'))).toMatchObject({ result: 'refused' });
-    expect(calls).toEqual([]);
+    expect(announced).toEqual([]);
   });
 });

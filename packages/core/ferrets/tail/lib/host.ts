@@ -12,8 +12,9 @@ import type { BusPayload, BusResult } from '@ferretry/kernel/contract/bus';
 import { milliseconds } from '@ferretry/std';
 import type { z } from 'zod';
 import {
+  type ChannelKind,
+  type DeliverEventWire,
   type FerretId,
-  type HarnessChannel,
   type ProofEventWire,
   type SettledEventWire,
   type Translator,
@@ -39,6 +40,7 @@ import {
   type TailMethod,
   type TailStreamSource,
 } from './api.ts';
+import { createDelivery, routeChannels } from './channels.ts';
 import { createTailSync, type TailSync } from './sync.ts';
 import { type Tap, type TranscriptFiles, createTap } from './taps.ts';
 
@@ -60,8 +62,12 @@ export interface TailHostDeps {
   readonly masker: Masker;
   /** A ferret's registers changed. */
   readonly emit: (event: RegistersWire) => void;
+  /** The channels a harness is sent through, in the order its plugin names them. None: every send is refused (S-3). */
+  readonly channelsOf?: (harness: string) => readonly ChannelKind[];
   /** What came of a send: the channel's one answer for an attempt, and a proof the harness's own record gave. */
   readonly send: {
+    /** Announces one attempt for the daemon's channel to carry. `false`: it was not announced (nothing left). */
+    readonly deliver: (event: DeliverEventWire) => boolean;
     readonly settled: (event: SettledEventWire) => void;
     readonly proof: (event: ProofEventWire) => void;
   };
@@ -94,11 +100,6 @@ const refused = (reason: string): BusResult<never> => ({
   error: { code: 'refused', reason, sentence: 'The Tail host refused this request.' },
 });
 
-/** The send channel a tail has until a harness supplies one: it provably sent nothing (S-3). */
-export const NO_CHANNEL: Pick<HarnessChannel, 'deliver'> = {
-  deliver: () => Promise.resolve({ result: 'refused', reason: 'this tail has no way to send yet' }),
-};
-
 export function createTailHost(deps: TailHostDeps): TailHost {
   const sync: TailSync = createTailSync({
     reader: deps.reader,
@@ -107,6 +108,7 @@ export function createTailHost(deps: TailHostDeps): TailHost {
     epoch: deps.clock.nowMs(),
     ...(deps.ring === undefined ? {} : { ring: deps.ring }),
   });
+  const delivery = createDelivery({ clock: deps.clock, announce: deps.send.deliver });
   const tails = new Map<string, Tail>();
   let stops: Cancel[] = [];
   const masksReady = (): boolean => deps.masker.ready?.() !== false;
@@ -147,7 +149,7 @@ export function createTailHost(deps: TailHostDeps): TailHost {
       translator,
       masker,
       log: deps.writer,
-      channel: NO_CHANNEL,
+      channel: routeChannels(delivery.channels(ferret, deps.channelsOf?.(harness) ?? [])),
       clock: deps.clock,
       ...(resume.value === undefined ? {} : { resumeAt: resume.value.sourceOffset }),
       ...(head.value === undefined
@@ -184,10 +186,14 @@ export function createTailHost(deps: TailHostDeps): TailHost {
     const tail = tails.get(ferret);
     if (tail === undefined) return;
     tails.delete(ferret);
-    for (const stop of tail.unhook) stop();
+    // What the tail still waits on is told unknown BEFORE its listeners end, so the daemon hears it.
+    delivery.release(ferret);
+    // One turn of the clock, so the runtime has passed those answers on before its listeners end.
+    await deps.clock.sleep(milliseconds(0));
     tail.tap.stop();
     await tail.tap.settled();
     await tail.runtime.flush();
+    for (const stop of tail.unhook) stop();
     sync.detach(ferret);
   };
 
@@ -227,6 +233,11 @@ export function createTailHost(deps: TailHostDeps): TailHost {
       await tail.runtime.deliver(deliverOf(body));
       return { ok: true, value: null };
     }),
+    // The daemon's answer for an attempt it was told of (`tails.deliver`): the first matching one settles it, any other is ignored.
+    'tails.delivered': async body => {
+      delivery.answered(body);
+      return { ok: true, value: null };
+    },
     'tails.read': handle(ReadSchema, async body => {
       if (!masksReady()) return refused('masks-unavailable');
       const read = await sync.read(body.ferretId, body.epoch, body.after);
@@ -257,6 +268,7 @@ export function createTailHost(deps: TailHostDeps): TailHost {
         );
     },
     stop: async () => {
+      delivery.stop();
       for (const stop of stops) stop();
       stops = [];
       await Promise.all([...tails.keys()].map(detach));

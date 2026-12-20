@@ -26,7 +26,7 @@ const make = () => {
     halves: [half('claude-code'), half('codex')],
     masker: literalMasker(),
     emit: event => events.push(event),
-    send: { settled: () => undefined, proof: () => undefined },
+    send: { deliver: () => true, settled: () => undefined, proof: () => undefined },
   });
   return { db, process, events };
 };
