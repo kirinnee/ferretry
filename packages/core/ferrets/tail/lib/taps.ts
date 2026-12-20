@@ -19,6 +19,11 @@ export interface TranscriptFiles {
   watch(file: string, wake: () => void): Cancel;
 }
 type TapState = 'idle' | 'missing' | 'waiting' | 'stuck';
+type ReadResult = Awaited<ReturnType<TranscriptFiles['read']>>;
+interface Reading {
+  readonly file: string;
+  readonly answer: Promise<ReadResult>;
+}
 export interface Tap {
   poke(): void;
   /** Drains a snapshot of the old EOF before switching. A failed durable write retains the old file for retry. */
@@ -49,31 +54,45 @@ export function createTap(deps: TapDeps): Tap {
   let bound: { ready: Promise<void>; end?: number } | undefined;
   let expiresAt: number | undefined;
   let progress = 0;
+  let dataRead: Reading | undefined;
+  let snapshotRead: Reading | undefined;
   const pending = new Set<{ file: string; cancel(failure: 'missing' | 'unreadable'): void }>();
   let unwatch: Cancel = deps.files.watch(file, () => poke());
   const failed = (error: IngestFailure): TapState => (error.kind === 'translator' ? 'stuck' : 'waiting');
 
   const read = (target: string, from: number, max: number): ReturnType<TranscriptFiles['read']> => {
+    const held = max === 0 ? snapshotRead : dataRead;
+    if (held?.file === target) return held.answer;
     const wait = Math.min(10_000, expiresAt === undefined ? 10_000 : expiresAt - deps.clock.nowMs());
     if (wait <= 0) return Promise.resolve(err('unreadable'));
-    return new Promise(resolve => {
-      let done = false;
-      let cancelTimer: Cancel | undefined;
-      const operation = { file: target, cancel: (failure: 'missing' | 'unreadable') => finish(err(failure)) };
-      const finish = (result: Awaited<ReturnType<TranscriptFiles['read']>>): void => {
-        if (done) return;
-        done = true;
-        cancelTimer?.();
-        pending.delete(operation);
-        resolve(result);
-      };
-      pending.add(operation);
-      cancelTimer = deps.clock.after(milliseconds(wait), () => finish(err('unreadable')));
-      // The adapter owns and closes its descriptors even when this deadline has already answered the tap.
-      void Promise.resolve()
-        .then(() => deps.files.read(target, from, max))
-        .then(finish, () => finish(err('unreadable')));
-    });
+    const answer = Promise.withResolvers<ReadResult>();
+    const mine: Reading = { file: target, answer: answer.promise };
+    if (max === 0) snapshotRead = mine;
+    else dataRead = mine;
+    let done = false;
+    let cancelTimer: Cancel | undefined;
+    const operation = { file: target, cancel: (failure: 'missing' | 'unreadable') => finish(err(failure)) };
+    const finish = (result: Awaited<ReturnType<TranscriptFiles['read']>>): void => {
+      if (done) return;
+      done = true;
+      cancelTimer?.();
+      pending.delete(operation);
+      answer.resolve(result);
+    };
+    const complete = (result: ReadResult): void => {
+      // Only actual I/O completion frees a slot. A deadline answers the tap but cannot launch another read
+      // behind the unanswered one; a superseded source's late cleanup cannot clear its replacement's slot.
+      if (max === 0 && snapshotRead === mine) snapshotRead = undefined;
+      if (max !== 0 && dataRead === mine) dataRead = undefined;
+      finish(result);
+    };
+    pending.add(operation);
+    cancelTimer = deps.clock.after(milliseconds(wait), () => finish(err('unreadable')));
+    // The adapter owns and closes its descriptors even when this deadline has already answered the tap.
+    void Promise.resolve()
+      .then(() => deps.files.read(target, from, max))
+      .then(complete, () => complete(err('unreadable')));
+    return answer.promise;
   };
 
   const pass = async (): Promise<void> => {
@@ -172,6 +191,7 @@ export function createTap(deps: TapDeps): Tap {
       again = true;
       return;
     }
+    if (dataRead?.file === file) return;
     running = (async () => {
       do {
         again = false;
