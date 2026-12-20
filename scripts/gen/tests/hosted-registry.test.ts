@@ -64,6 +64,20 @@ describe('hosted registry', () => {
     );
   });
 
+  test('lists what runs ferrets on a linked machine by the files that hold it', async () => {
+    const launch = 'export const linkedLaunch = { harness: "x", build: async () => ({ failed: "no" }) };\n';
+    const panes = 'export const linkedPanes = () => ({});\n';
+    const text = render(await buildModel(ws({ 'tail/launch.ts': launch, 'tail/runner.ts': panes }, {}).root, false));
+    expect(text).toMatch(
+      /^import \{ linkedLaunch as linkedLaunch_alpha \} from '.*plugins\/alpha\/tail\/launch\.ts';$/mu,
+    );
+    expect(text).toMatch(
+      /^import \{ linkedPanes as linkedPanes_alpha \} from '.*plugins\/alpha\/tail\/runner\.ts';$/mu,
+    );
+    expect(text).toMatch(/linkedLaunches: readonly LinkedLaunchHalf\[\] = \[\s+linkedLaunch_alpha,?\s*\];/u);
+    expect(text).toMatch(/linkedPanes: readonly LinkedPanesFactory\[\] = \[\s+linkedPanes_alpha,?\s*\];/u);
+  });
+
   test('a workspace with no tail folder lists nothing but still says so', async () => {
     const f = ws({}, {});
     const text = render(await buildModel(f.root, false));
