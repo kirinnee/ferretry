@@ -23,8 +23,9 @@ export interface TailProcessDeps {
   /** Names this start of the process (a new one means the registers the daemon holds are stale). */
   readonly boot: string;
   readonly files: TranscriptFiles;
-  /** Every plugin's `tail` half: the host knows a harness when one of them translates it. */
-  readonly halves: readonly FerretTailImplementation[];
+  /** Every plugin's `tail` half: the host knows a harness when one of them translates it. A half that is only a service has no translator. */
+  readonly halves: readonly (Omit<FerretTailImplementation, 'translator'> &
+    Partial<Pick<FerretTailImplementation, 'translator'>>)[];
   /** Masks for the host. One that is also a supply (`forFerret`, `ready`) gates what is served until masks are available. */
   readonly masker: Masker;
   readonly emit: (event: RegistersWire) => void;
