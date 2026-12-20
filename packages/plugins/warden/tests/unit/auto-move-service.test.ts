@@ -2583,6 +2583,27 @@ describe('effort eligibility and recoverable move refusals', () => {
     });
   }
 
+  it('pauses an approved retry before touching jobs, then retries that same approval', async () => {
+    let attempts = 0;
+    const settings = config({ forceStopBackground: true });
+    const it_ = subject({
+      facts: async () => eligible(false),
+      jobs: () => [job],
+      move: () => {
+        if (++attempts === 1)
+          throw new MovePreflightRefusal({ code: 'keep_changed', reason: 'pane changed after the gate' });
+      },
+    });
+    await it_.sweep(NOW, settings);
+    should(await it_.approve(settings, NOW)).have.property('refused');
+    should(it_.recorded.stoppedFor).have.length(1);
+    should(await it_.approve(settings, NOW + 1)).have.property('refused');
+    should(attempts).equal(1);
+    should(it_.recorded.stoppedFor).have.length(1);
+    should(await it_.approve(settings, NOW + 10 * MINUTE)).equal('moved');
+    should(attempts).equal(2);
+  });
+
   it('leaves an immutable typed refusal held for the episode', async () => {
     let attempts = 0;
     const it_ = subject({
