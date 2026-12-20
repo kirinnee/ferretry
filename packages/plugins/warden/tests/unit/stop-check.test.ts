@@ -649,20 +649,40 @@ describe('the stop check against a newer stop', () => {
   });
 
   it('should keep only the newest spent launches', async () => {
-    // Arrange
+    // Arrange — 200 launches are spent, then five more are stopped and checked: the oldest spent are forgotten.
     const many = Array.from({ length: 205 }, (_, index) => `f${index}`);
     const { world, check, pass, stop } = subject(many);
-    for (const ferret of many) {
-      stop(ferret);
-      world.ignores.add(ferret);
-    }
+    for (const ferret of many) world.ignores.add(ferret);
+    for (const ferret of many.slice(0, 200)) stop(ferret);
+    pass(afterGrace);
+    await check.check();
+
+    // Act
+    for (const ferret of many.slice(200)) stop(ferret);
+    pass(afterGrace);
+    await check.check();
+
+    // Assert — every one of the 205 was stopped exactly once.
+    should(world.stops).have.length(205);
+  });
+
+  it('should do nothing when the ferret ended or launched while the stop waited for the queue', async () => {
+    // Arrange
+    const { world, check, pass, stop } = subject(['gone', 'again']);
+    stop('gone');
+    stop('again');
+    world.beforeQueue = ferret => {
+      if (ferret === 'gone') world.states.set(ferret, 'ended');
+      else world.launches.set(ferret, world.now + 1);
+    };
 
     // Act
     pass(afterGrace);
     await check.check();
 
-    // Assert — 200 watches survived the cap, each stopped once.
-    should(world.stops).have.length(200);
+    // Assert
+    should(world.stops).deepEqual([]);
+    should(world.told).deepEqual([]);
   });
 });
 
