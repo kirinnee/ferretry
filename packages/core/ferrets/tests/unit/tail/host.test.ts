@@ -57,6 +57,31 @@ describe('the Tail host over the bus', () => {
     expect(errorOf(await noHead.peer.call(nextId(), 'tails.read', { ferretId: 'oak', epoch: 1, after: 0 }))).toBe('ok');
   });
 
+  test('a head that cannot be read is not an empty log: a repeat attach is refused and the resume names the ferret', async () => {
+    let down = false;
+    const { rig, peer } = await connected(
+      tailRig({}, reader => ({
+        ...reader,
+        head: async ferret =>
+          down ? { ok: false, error: { kind: 'failed', message: 'x' } } : await reader.head(ferret),
+      })),
+    );
+    rig.files.append(FILE, line('a') + line('b'));
+    await attach(peer);
+    await catchUp();
+    down = true;
+    expect(errorOf(await attach(peer))).toBe('refused:log-unreadable');
+    expect(await peer.call(nextId(), 'tails.resume', null)).toEqual({
+      ok: true,
+      value: { boot: 'boot-1', ferrets: [], unreadable: ['oak'] },
+    });
+    down = false;
+    expect(await peer.call(nextId(), 'tails.resume', null)).toMatchObject({
+      ok: true,
+      value: { ferrets: [{ ferretId: 'oak', epoch: 1, seq: 2 }], unreadable: [] },
+    });
+  });
+
   test('a read that the log cannot answer is refused', async () => {
     const { peer } = await connected(
       tailRig({}, reader => ({

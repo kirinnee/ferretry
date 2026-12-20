@@ -21,6 +21,7 @@ import type { TailHost } from './lib/host.ts';
 
 const program: HostedProgramFactory = {
   word: 'tails',
+  owner: 'ferrets',
   build: async context => {
     const folder = context.environment.STATE;
     if (folder === undefined || folder.length === 0)
@@ -35,7 +36,10 @@ const program: HostedProgramFactory = {
       schema: TAIL_LOG_SCHEMA,
       clock: context.clock,
     });
-    if (!opened.ok) return { refused: 'the Tail host could not open its tail log' };
+    if (!opened.ok) {
+      const why = opened.error.kind === 'failed' ? `: ${opened.error.message}` : '';
+      return { refused: `the Tail host could not open its tail log${why}` };
+    }
     const db = opened.value;
     const transport: MaskTransport = {
       ask: (ferret, texts) =>
@@ -49,7 +53,7 @@ const program: HostedProgramFactory = {
         ) as Promise<ReturnType<MaskTransport['ask']> extends Promise<infer R> ? R : never>,
     };
     // One masker per ferret, so each request names whose secrets apply; they share one transport and one readiness.
-    const masks = createMaskSupply({ transport });
+    const masks = createMaskSupply({ transport, clock: context.clock });
     const host: TailHost = createTailProcess({
       db,
       clock: context.clock,
@@ -77,6 +81,7 @@ const program: HostedProgramFactory = {
         void masks.probe();
       },
       stop: async () => {
+        masks.stop();
         await host.stop();
         db.close();
       },

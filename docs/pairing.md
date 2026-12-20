@@ -672,11 +672,16 @@ A **Tail host** on another machine is paired with the same two-minute, single-us
 a code that, when redeemed, registers the redeemer's key as a **linked host** with Gate instead of adding a device. Minting needs
 what `full` needs: the machine, or a device that holds every capability (with its passkey step-up).
 
-1. **Mint.** `fy pair --host` prints a link and a code. The link carries this daemon's address, the code and its fingerprint (as the QR does), so
-   the host can find and PIN the daemon; there is no QR, because nobody can point a camera at a server.
-2. **Redeem.** On the other machine the host generates an Ed25519 key, then sends the ordinary `pair` record (§14) with its PUBLIC half. The
+1. **Mint.** `fy pair --host` prints a command and a code. The command carries this daemon's address, the code and its fingerprint (the QR's facts), so
+   the host can find and PIN the daemon; there is no QR, because nobody can point a camera at a server. **GAP: another machine cannot link yet.** The
+   host link has no relay dial, and the daemon takes direct connections from its own machine only, so with such an address the command says that in one
+   sentence, shows no code and exits with a failure. The command and code are printed when the daemon publishes an address another machine can dial.
+   A tunnel or a port forward to this daemon is not a supported way: neither has been tried.
+2. **Redeem.** On the other machine that command (`fyd tails link <code> --url … --fingerprint …`) makes the host generate an Ed25519 key, then sends the ordinary `pair` record (§14) with its PUBLIC half. The
    daemon keeps only that half and answers a host id. A reserved name, a key already paired, too many hosts (16) or a failed save are the
-   same refusal a wrong code gets.
+   same refusal a wrong code gets. A host name longer than 64 characters (a pairing name may be 100) is refused **before** the code is
+   spent, so a corrected name still redeems it. A host never names this machine: a `machineName` sent beside a host code is ignored.
+   Every other enrolled device is told, as for a new device: "A new host was linked", with where to revoke it.
 3. **Link.** The host opens a `link` session (relay-protocol §18) as that id. A hello from a host on another build is refused with a
    sentence that tells the owner to update that machine; there is one build, never a negotiation.
 4. **Revoke.** Settings › Devices › Linked hosts, or `DELETE /v1/hosts/:id`. The host is removed and **every open link of it ends at once**

@@ -21,3 +21,15 @@ describe('`fyd` words that make it a program the daemon runs', () => {
     }
   });
 });
+
+describe('`fyd tails link`', () => {
+  test('is the Tail host run on its own machine: still a child word, answered by the link command', async () => {
+    expect(isChildWord(['bun', 'fyd', 'tails', 'link'])).toBe(true);
+    const spy = spyOn(process.stderr, 'write').mockImplementation((() => true) as never);
+    try {
+      expect(await runChildWord(['bun', 'fyd', 'tails', 'link', '--bogus'])).toBe(64);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+});

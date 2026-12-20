@@ -4,7 +4,7 @@ import type { PluginId } from '../../../contract/ids.ts';
 import type { Clock } from '../../../contract/ports/clock.ts';
 import type { OwnerDeclaration } from './grants.ts';
 import { type HostedKind, hostedKindForWord } from './kinds.ts';
-import { maskHandler } from './mask-handler.ts';
+import { MASK_METHOD, maskHandler } from './mask-handler.ts';
 import type { HostedRegistry } from './registry.ts';
 import { HostedSupervisor, type HostedSpawn, type SupervisorOptions } from './supervisor.ts';
 
@@ -66,16 +66,25 @@ export function mountTails(options: {
       [TAILS_ROOTS_ENVIRONMENT]: JSON.stringify(adapters.transcriptRoots),
     }),
     declaration: options.declaration,
-    methods: { 'redaction.mask': { effect: 'none' } },
+    methods: { 'redaction.mask': MASK_METHOD },
     handlers: { 'redaction.mask': maskHandler(options.redaction) },
     onState: state => options.registry.notify(kind.kind, state),
   });
   options.registry.register(kind.kind, options.owner, supervisor);
+  // Each start and each stop takes a number: a start that finds a newer number when its folder is made does not go on, so a stop
+  // that came while the folder was being made means the process never starts.
+  let wanted = 0;
   return {
     start: async () => {
+      wanted += 1;
+      const mine = wanted;
       await adapters.makeFolder(options.stateFolder);
+      if (mine !== wanted) return;
       await supervisor.start();
     },
-    stop: () => supervisor.stop(),
+    stop: () => {
+      wanted += 1;
+      return supervisor.stop();
+    },
   };
 }

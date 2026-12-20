@@ -48,7 +48,10 @@ import {
 } from './lib/hashes.ts';
 import { type ImportEdge, importsOf, scannedImportsOf } from './lib/imports.ts';
 import { clientHalfHash } from './lib/client-hashes.ts';
+import { factsOf } from '../../packages/cli/src/lib/facts.ts';
+import { harnessCommandWords } from './lib/harness-words.ts';
 import { readPendingApps } from './lib/pending-apps.ts';
+import { hostedRegistry } from './lib/hosted-registry.ts';
 import { THEME_PACKS_CSS, THEME_PACKS_TS, themePackFiles } from './lib/theme-packs.ts';
 import {
   HALVES,
@@ -90,6 +93,8 @@ export interface Model {
   readonly edges: readonly ImportEdge[];
   readonly consumed: ReadonlyMap<string, ReadonlySet<string>>;
   readonly hashes: ReadonlyMap<string, ContractHashes>;
+  /** The command words of Runtimes' own harnesses, for the `fy` registry (`harnessCommandWords`). */
+  readonly harnessCommands: readonly string[];
 }
 
 /**
@@ -140,6 +145,7 @@ export async function buildModel(root: string, precise = true): Promise<Model> {
     edges: precise ? edges : scanned,
     consumed,
     hashes: effectiveHashes(canonical, consumed, member),
+    harnessCommands: await harnessCommandWords(ws),
   };
 }
 
@@ -215,36 +221,38 @@ function clientHalfHashesLiteral(model: Model): string {
 
 /**
  * `packages/cli/src/generated/commands.ts` in the `fy` shell's shape (`packages/cli/src/lib/registry.ts`):
- * `registry: CommandRegistry = { plugins: [{ id, manifest, contract, load() }] }`. Manifests are imported statically;
- * each CLI half loads lazily, so a verb loads only the plugin it runs.
+ * `registry: CommandRegistry = { kernel: { facts, contract }, plugins: [{ id, facts, contract, manifest(), load() }] }`.
+ * The facts are what the shell reads from each manifest (`packages/cli/src/lib/facts.ts`), written here as data; the
+ * manifest and the CLI half both load lazily, so a verb imports only the plugin it runs and `fy --version` none.
  */
 function commandsRegistry(model: Model): string {
   const out = join(model.ws.root, GENERATED.commands);
-  const imports: string[] = [];
   const entries: string[] = [];
+  const factsLiteral = (id: string): string => {
+    const manifest = model.loaded.find(subsystem => subsystem.id === id)?.manifest;
+    if (manifest === undefined) throw new Error(`no loaded manifest for "${id}"`);
+    return JSON.stringify(factsOf(manifest));
+  };
   // The Kernel has no CLI half, but its routes and its effective hash belong to every client's guard (§9.6).
   const kernel = model.ws.byId('kernel');
   if (kernel?.manifestPath === undefined) throw new Error('the kernel package declares no manifest');
-  imports.push(`import manifest_kernel from '${importPath(out, kernel.manifestPath)}';`);
-  const kernelEntry = `  kernel: { manifest: manifest_kernel, contract: ${JSON.stringify(model.hashes.get('kernel')?.effective ?? 'unhashed')} },`;
+  const kernelEntry = `  kernel: { contract: ${JSON.stringify(model.hashes.get('kernel')?.effective ?? 'unhashed')}, facts: ${factsLiteral('kernel')}, manifest: async () => (await import('${importPath(out, kernel.manifestPath)}')).default },`;
   for (const id of startOrder(model)) {
     const pkg = model.ws.byId(id);
     const cli = pkg === undefined ? undefined : halfPath(pkg, 'cli');
     if (pkg?.manifestPath === undefined || cli === undefined) continue;
-    const name = ident('manifest', id);
-    imports.push(`import ${name} from '${importPath(out, pkg.manifestPath)}';`);
     entries.push(
-      `    { id: ${JSON.stringify(id)}, manifest: ${name}, contract: ${JSON.stringify(model.hashes.get(id)?.effective ?? 'unhashed')}, load: async () => (await import('${importPath(out, cli)}')).default },`,
+      `    { id: ${JSON.stringify(id)}, contract: ${JSON.stringify(model.hashes.get(id)?.effective ?? 'unhashed')}, facts: ${factsLiteral(id)}, manifest: async () => (await import('${importPath(out, pkg.manifestPath)}')).default, load: async () => (await import('${importPath(out, cli)}')).default },`,
     );
   }
   return [
     HEADER,
     "import type { CommandRegistry } from '../lib/registry.ts';",
-    ...imports,
     '',
     '/** Every subsystem with a CLI half, in start order (§7.5). */',
     'export const registry: CommandRegistry = {',
     kernelEntry,
+    `  harnessCommands: ${JSON.stringify(model.harnessCommands)},`,
     '  plugins: [',
     ...entries,
     '  ],',
@@ -854,67 +862,6 @@ export function cliVerbRegistries(model: Model): ReadonlyMap<string, string> {
   return folderRegistries(model.ws.packages, CLI_VERBS_REGISTRY);
 }
 
-/**
- * `packages/core/kernel/src/generated/hosted.ts`: what a hosted process (`fyd tails`, `fyd work`) loads. A package that owns a
- * hosted program writes `tail/hosted.ts` (its default export is the program's factory); a plugin's tail half is `tail/index.ts`
- * (every export that says `half: 'tail'`). Both are listed here in start order, so the kernel imports no package by hand and
- * only a hosted word ever loads this file.
- */
-export function hostedRegistry(model: Model): string {
-  const out = join(model.ws.root, GENERATED.hosted);
-  const programs: { readonly name: string; readonly line: string }[] = [];
-  const halves: { readonly name: string; readonly line: string }[] = [];
-  for (const id of startOrder(model)) {
-    const pkg = model.ws.byId(id);
-    if (pkg === undefined) continue;
-    const program = join(pkg.dir, 'tail', 'hosted.ts');
-    if (existsSync(program)) {
-      const name = ident('hosted', id);
-      programs.push({ name, line: `import ${name} from '${importPath(out, program)}';` });
-    }
-    const half = join(pkg.dir, 'tail', 'index.ts');
-    if (existsSync(half)) {
-      const name = ident('tail', id);
-      halves.push({ name, line: `import * as ${name} from '${importPath(out, half)}';` });
-    }
-  }
-  const sdk = model.ws.byId('kernel');
-  const contract = sdk === undefined ? undefined : join(sdk.dir, 'contract');
-  return [
-    HEADER,
-    contract === undefined
-      ? ''
-      : `import type { HostedProgramFactory } from '${importPath(out, join(contract, 'bus', 'index.ts'))}';`,
-    contract === undefined
-      ? ''
-      : `import type { TailImplementation } from '${importPath(out, join(contract, 'kernel.ts'))}';`,
-    ...programs.map(item => item.line),
-    ...halves.map(item => item.line),
-    '',
-    "/** Every package's hosted program, in start order. */",
-    ...entryList(
-      'export const hostedPrograms: readonly HostedProgramFactory[] = [',
-      programs.map(item => item.name),
-      '];',
-    ),
-    '',
-    '/** The modules of every plugin tail half, in start order. */',
-    ...entryList(
-      'const tailModules: readonly Readonly<Record<string, unknown>>[] = [',
-      halves.map(item => item.name),
-      '];',
-    ),
-    '',
-    "/** Every export that says it is a `tail` half: the Tail host composes the plugins' translators from these. */",
-    'export const tailHalves: readonly TailImplementation[] = tailModules.flatMap(module =>',
-    '  Object.values(module).filter(',
-    "    (value): value is TailImplementation => typeof value === 'object' && value !== null && (value as { half?: unknown }).half === 'tail',",
-    '  ),',
-    ');',
-    '',
-  ].join('\n');
-}
-
 /** The global registries, keyed by root-relative path. */
 export function generateGlobal(model: Model): ReadonlyMap<string, string> {
   return new Map<string, string>([
@@ -927,7 +874,7 @@ export function generateGlobal(model: Model): ReadonlyMap<string, string> {
       GENERATED.plugins,
       halfRegistry(model, GENERATED.plugins, 'daemon', 'DaemonImplementation', 'daemonImplementations'),
     ],
-    [GENERATED.hosted, hostedRegistry(model)],
+    [GENERATED.hosted, hostedRegistry(model.ws, startOrder(model), join(model.ws.root, GENERATED.hosted), HEADER)],
     [GENERATED.glossary, glossary(model)],
     [GENERATED.instructions, instructionTexts(model)],
     [GENERATED.clientBinary, clientBinary(model)],

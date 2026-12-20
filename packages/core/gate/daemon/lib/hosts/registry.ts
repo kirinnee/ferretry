@@ -99,27 +99,29 @@ export class HostRegistry {
    */
   async enroll(input: { name: string; key: string; local?: boolean }, by?: AuditActor): Promise<Enrolled> {
     if (isReservedActorPhrase(input.name)) return { ok: false, refusal: 'reserved-name' };
-    return await this.#serial(async () => {
-      const table = await this.#table();
-      if ([...table.values()].some(host => host.key === input.key))
-        return { ok: false, refusal: 'key-in-use' } as const;
-      if (table.size >= HOSTS_MAX) return { ok: false, refusal: 'too-many' } as const;
-      const host: LinkedHost = {
-        id: this.deps.newId(),
-        name: input.name,
-        key: input.key,
-        pairedAt: this.deps.clock.now(),
-        local: input.local === true,
-      };
-      try {
-        await this.deps.store.write([...table.values(), host]);
-      } catch {
-        return { ok: false, refusal: 'not-saved' } as const;
-      }
-      table.set(host.id, host);
-      await this.#record('host.paired', by ?? linkedHostActor(host), host.name, { local: host.local });
-      return { ok: true, host: viewOf(host) } as const;
-    });
+    return await this.#serial(async () => await this.#enrolled(input, by));
+  }
+
+  /** The pairing itself, for a caller already inside `#serial`: the table is read, checked and written as one step. */
+  async #enrolled(input: { name: string; key: string; local?: boolean }, by?: AuditActor): Promise<Enrolled> {
+    const table = await this.#table();
+    if ([...table.values()].some(host => host.key === input.key)) return { ok: false, refusal: 'key-in-use' };
+    if (table.size >= HOSTS_MAX) return { ok: false, refusal: 'too-many' };
+    const host: LinkedHost = {
+      id: this.deps.newId(),
+      name: input.name,
+      key: input.key,
+      pairedAt: this.deps.clock.now(),
+      local: input.local === true,
+    };
+    try {
+      await this.deps.store.write([...table.values(), host]);
+    } catch {
+      return { ok: false, refusal: 'not-saved' };
+    }
+    table.set(host.id, host);
+    await this.#record('host.paired', by ?? linkedHostActor(host), host.name, { local: host.local });
+    return { ok: true, host: viewOf(host) };
   }
 
   /**
@@ -127,28 +129,37 @@ export class HostRegistry {
    * the old local host (its links end), because the owner at this machine is the one who may say so.
    */
   async enrollLocal(input: { name: string; key: string }, by: AuditActor): Promise<Enrolled> {
-    const table = await this.#table();
-    const existing = [...table.values()].find(host => host.local);
-    if (existing?.key === input.key) return { ok: true, host: viewOf(existing) };
-    // A key another host holds is refused BEFORE the old local host is revoked, so a refusal never costs the owner their host.
-    if ([...table.values()].some(host => host.key === input.key)) return { ok: false, refusal: 'key-in-use' };
-    if (existing !== undefined) await this.revoke(existing.id, by);
-    return await this.enroll({ ...input, local: true }, by);
+    // Refused BEFORE anything is revoked, so a name the log cannot carry never costs the owner their host.
+    if (isReservedActorPhrase(input.name)) return { ok: false, refusal: 'reserved-name' };
+    // The whole decision is ONE step in the queue: two enrolments at once cannot both read "no local host" and pair two.
+    return await this.#serial(async () => {
+      const table = await this.#table();
+      const existing = [...table.values()].find(host => host.local);
+      if (existing?.key === input.key) return { ok: true, host: viewOf(existing) } as const;
+      // A key another host holds is refused BEFORE the old local host is revoked, so a refusal never costs the owner their host.
+      if ([...table.values()].some(host => host.key === input.key))
+        return { ok: false, refusal: 'key-in-use' } as const;
+      if (existing !== undefined) await this.#revoked(existing.id, by);
+      return await this.#enrolled({ ...input, local: true }, by);
+    });
   }
 
   /** Removes the host and ends every link it has open, at once. */
   async revoke(id: string, by: AuditActor): Promise<RevokeOutcome> {
-    return await this.#serial(async () => {
-      const table = await this.#table();
-      const host = table.get(id);
-      if (host === undefined) return 'unknown' as const;
-      const rest = [...table.values()].filter(other => other.id !== id);
-      await this.deps.store.write(rest);
-      table.delete(id);
-      for (const link of [...this.#open.values()]) if (link.host === id) link.watch.revoked();
-      await this.#record('host.revoked', by, host.name, { host: host.id });
-      return 'revoked' as const;
-    });
+    return await this.#serial(async () => await this.#revoked(id, by));
+  }
+
+  /** The removal itself, for a caller already inside `#serial`. */
+  async #revoked(id: string, by: AuditActor): Promise<RevokeOutcome> {
+    const table = await this.#table();
+    const host = table.get(id);
+    if (host === undefined) return 'unknown';
+    const rest = [...table.values()].filter(other => other.id !== id);
+    await this.deps.store.write(rest);
+    table.delete(id);
+    for (const link of [...this.#open.values()]) if (link.host === id) link.watch.revoked();
+    await this.#record('host.revoked', by, host.name, { host: host.id });
+    return 'revoked';
   }
 
   /**
@@ -171,8 +182,12 @@ export class HostRegistry {
     return link === undefined ? undefined : `${link.host}.${link.incarnation}`;
   }
 
-  /** A link was admitted: the host's last link moves and the log says so. */
+  /** The refusal each host was last answered, so one that keeps walking back is recorded once per reason, not per try. */
+  readonly #refusals = new Map<string, string>();
+
+  /** A host's hello was accepted: its last link moves and the log says so. */
   async linked(id: string): Promise<void> {
+    this.#refusals.delete(id);
     await this.#serial(async () => {
       const table = await this.#table();
       const host = table.get(id);
@@ -191,7 +206,8 @@ export class HostRegistry {
   /** A hello the daemon refused (another build, another identity): recorded, so the owner sees why a host is not linking. */
   async refused(id: string, reason: string): Promise<void> {
     const host = (await this.#table().catch(() => undefined))?.get(id);
-    if (host === undefined) return;
+    if (host === undefined || this.#refusals.get(id) === reason) return;
+    this.#refusals.set(id, reason);
     await this.#record('host.linked', linkedHostActor(host), host.name, { reason }, 'refused');
   }
 

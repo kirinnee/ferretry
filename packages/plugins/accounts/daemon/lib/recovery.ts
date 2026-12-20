@@ -1,12 +1,24 @@
 import type {
   BrowserIdentityAnswer,
+  BrowserSeenStep,
   BrowserIdentityGuide,
   BrowserLoginFacts,
   BrowserRecoveryAct,
   BrowserSignInLease,
 } from '@ferretry/plugin-browsers/contract';
-import { type AccountList, type IdentityLink, placeHosts, type SignInSummary } from '../../contract/routes/index.ts';
+import {
+  type AccountList,
+  type IdentityLink,
+  placeHosts,
+  proposedOrder,
+  type RecipeStep,
+  recipeBinding,
+  type SignInId,
+  type SignInSummary,
+  stepsRecipe,
+} from '../../contract/routes/index.ts';
 import { resolveIdentity, recoveryPlan } from './identity-graph.ts';
+import { decideStep, type StepHolds } from './recipe-step.ts';
 import type { ProviderHosts } from './provider-hosts.ts';
 
 /**
@@ -33,7 +45,7 @@ export interface RecoveryDeps {
     readonly ferret: string;
     readonly identity: string;
     readonly host: string;
-    readonly step: 'provider-button' | 'account-chooser' | 'signed-back-in';
+    readonly step: 'provider-button' | 'account-chooser' | 'consent' | 'signed-back-in';
     readonly signIn?: string;
   }) => Promise<void>;
   /** The login hosts each provider kind's button leads to. The product's table, or a test's. */
@@ -54,6 +66,16 @@ export interface RecoveryDeps {
   }) => Promise<boolean>;
   /** The page showed a login wall: the identity observer forgets its earlier "signed in" proof for it (`IdentityObserver.walled`). */
   readonly walled?: (ask: { readonly page: string; readonly identity: string; readonly host: string }) => Promise<void>;
+  /**
+   * Files a PROPOSAL for the owner: the steps a recovery read (W1-16) as the order of this sign-in's recipe. Names and kinds
+   * only; nothing it files is applied until the owner approves it. Absent: the order seen is not kept.
+   */
+  readonly proposeSteps?: (ask: {
+    readonly ferret: string;
+    readonly signIn: SignInId;
+    readonly recipe: string;
+    readonly steps: readonly RecipeStep[];
+  }) => Promise<void>;
 }
 
 /** The chain a provider press would start: the relying site's sign-in and the provider's, in one profile. */
@@ -142,7 +164,8 @@ export class IdentityRecovery implements BrowserIdentityGuide {
       if (host !== from) return NONE;
       if (!facts.login && !formShown(facts)) return NONE;
       if (facts.verify) return { do: 'hand-over' };
-      return formShown(facts) ? { do: 'raise', signIn: step.signIn } : NONE;
+      if (!formShown(facts)) return NONE;
+      return fillOrStop(list, facts, step.signIn);
     }
     if (step.do !== 'click-provider') return NONE;
 
@@ -172,16 +195,83 @@ export class IdentityRecovery implements BrowserIdentityGuide {
       await this.pressed(ask, 'provider-button', viaSite.id);
       return { do: 'click', selector: button.selector, origins: [originOf(button.url) as string], provider: true };
     }
-    if (formShown(facts)) return { do: 'raise', signIn: provider.id };
+    const reading = facts.step;
+    if (reading?.kind === 'consent') {
+      // A consent screen: go on only when it asks nothing the recipe did not record for this exact origin (W1-16).
+      const decision = decideStep(reading, EVERYTHING, recordedAsks([viaSite, provider], originOf(facts.url)));
+      if (decision.do === 'stop') return stopped(decision);
+      const button = facts.buttons.find(each => each.selector === reading.allow);
+      if (reading.allow === undefined || button === undefined)
+        return stopped({ step: 'consent', why: 'the page has no single allow button the machine can tell' });
+      await this.pressed({ ferret, identity, from, facts }, 'consent', provider.id);
+      const here = originOf(facts.url) as string;
+      // The press may land on this page's origin, or on one a recipe on this path is bound to: never on an origin only the
+      // page's own form says (a page-controlled `formAction`).
+      const there = originOf(button.url);
+      const allowed = there !== undefined && [viaSite.id, provider.id].some(id => bound(list, id, there));
+      return {
+        do: 'click',
+        selector: button.selector,
+        origins: allowed ? [...new Set([here, there])] : [here],
+        provider: false,
+      };
+    }
+    if (formShown(facts)) return fillOrStop(list, facts, provider.id);
     // The page says which button mentions the account (its label may read masked once the Vault typed the name there).
     if (!facts.chooser) return NONE;
     const entries = facts.buttons.filter(
       each => each.mentions?.includes(0) === true && each.auth === true && originOf(each.url) === originOf(facts.url),
     );
+    // The step reader names the entry only when exactly one is the cleared account; the press is still checked here (W1-16
+    // review): the entry leads to an authentication address on THIS page's own origin before it is ever pressed.
+    if (reading?.kind === 'picker') {
+      const decision = decideStep(reading, EVERYTHING);
+      if (decision.do === 'stop') return stopped(decision);
+      if (decision.do === 'choose' && !entries.some(each => each.selector === decision.selector))
+        return stopped({
+          step: 'picker',
+          why: 'the entry for the cleared account is not one that stays on this sign-in page',
+        });
+    }
     const entry = entries.length === 1 ? entries[0] : undefined;
     if (entry === undefined) return NONE;
     await this.pressed({ ferret, identity, from, facts }, 'account-chooser', provider.id);
     return { do: 'click', selector: entry.selector, origins: [originOf(facts.url) as string], provider: false };
+  }
+
+  /**
+   * The steps a recovery read, in order (W1-16): each is filed under the sign-in whose recipe is bound to its exact origin, and
+   * a new order becomes a PROPOSAL for the owner. It never writes the recipe and never applies one.
+   */
+  async seen(ask: Parameters<NonNullable<BrowserIdentityGuide['seen']>>[0]): Promise<void> {
+    const propose = this.deps.proposeSteps;
+    if (propose === undefined) return;
+    const from = lower(ask.from);
+    const [links, list] = [await this.deps.links.links(), await this.deps.accounts.list()];
+    const holds = resolveIdentity(links, list, from);
+    if (!('identity' in holds) || holds.identity !== ask.identity) return;
+    const [plan] = recoveryPlan(links, list, from, { providerSignedIn: true, standingRule: false });
+    const through = plan?.do === 'click-provider' ? throughProvider(list, from, plan.provider) : undefined;
+    const ids =
+      plan?.do === 'fill' || plan?.do === 'ask-owner'
+        ? [plan.signIn]
+        : through === undefined
+          ? []
+          : [through.viaSite.id, through.provider.id];
+    // A step belongs to the first sign-in on the path whose recipe is bound to its exact origin; one no recipe is bound to is kept nowhere.
+    const ownerOf = (step: BrowserSeenStep): string | undefined => ids.find(id => bound(list, id, step.origin));
+    for (const signIn of list.signIns.filter(each => ids.includes(each.id))) {
+      const mine = ask.steps.filter(step => ownerOf(step) === signIn.id);
+      const order = proposedOrder(signIn.recipeSteps, mine);
+      if (order === undefined) continue;
+      if (signIn.proposals?.some(waiting => JSON.stringify(waiting.steps) === JSON.stringify(order)) === true) continue;
+      await propose({
+        ferret: ask.ferret,
+        signIn: signIn.id,
+        recipe: signIn.recipe ?? stepsRecipe(order),
+        steps: [...order],
+      }).catch(() => undefined);
+    }
   }
 
   private async covered(ask: ChainAsk): Promise<boolean> {
@@ -190,7 +280,7 @@ export class IdentityRecovery implements BrowserIdentityGuide {
 
   private async pressed(
     ask: Parameters<BrowserIdentityGuide['next']>[0],
-    step: 'provider-button' | 'account-chooser',
+    step: 'provider-button' | 'account-chooser' | 'consent',
     signIn: string,
   ): Promise<void> {
     if (ask.probe === true) return;
@@ -215,9 +305,61 @@ const throughProvider = (
 const usernameOf = (list: Listing, account: string): string | undefined =>
   list.accounts.find(each => each.id === account)?.username;
 
-/** A login form is on the page: a password box, or a box that takes a one-time code. */
+const EVERYTHING: StepHolds = { username: true, password: true, code: true };
+const FORM_STEPS: ReadonlySet<string> = new Set(['username', 'password', 'login', 'code']);
+
+/**
+ * A login form is on the page: a password box, a box that takes a one-time code, or (a split sign-in's first page) a username
+ * box the step reader proved on a page that is a sign-in page.
+ */
 const formShown = (facts: BrowserLoginFacts): boolean =>
-  facts.passwordForm || facts.fields.some(field => field.role === 'code');
+  facts.passwordForm ||
+  facts.fields.some(field => field.role === 'code') ||
+  (facts.step !== undefined && FORM_STEPS.has(facts.step.kind) && (facts.login || facts.chooser));
+
+/** What the account of a sign-in holds, for the step reader's decision: a username, a password, a way to make a code. */
+function holdsOf(list: Listing, signIn: string): StepHolds {
+  const account = list.accounts.find(each => each.id === list.signIns.find(one => one.id === signIn)?.account);
+  return {
+    username: account?.username !== undefined,
+    password: account?.fields.password === true,
+    code: (account?.factors.length ?? 0) > 0,
+  };
+}
+
+/** A stop, as a hand-over that names the step and why (a fixed sentence, never page text). */
+const stopped = (stop: { readonly step: string; readonly why: string }): BrowserRecoveryAct => ({
+  do: 'hand-over',
+  stop: { step: stop.step, why: stop.why },
+});
+
+/**
+ * Raise the Vault's card for exactly the boxes the step reader proved, only when it is confident AND the account holds every
+ * field the step asks for; anything else stops and hands the page to the owner (W1-16). No reading at all: the login facts' fields.
+ */
+function fillOrStop(list: Listing, facts: BrowserLoginFacts, signIn: string): BrowserRecoveryAct {
+  if (facts.step === undefined) return { do: 'raise', signIn };
+  const decision = decideStep(facts.step, holdsOf(list, signIn));
+  if (decision.do === 'fill') return { do: 'raise', signIn, fields: decision.fields };
+  return stopped(
+    decision.do === 'stop' ? decision : { step: facts.step.kind, why: 'this is not a step that asks for a sign-in' },
+  );
+}
+
+/** The consent lines the owner approved for this exact origin on any of these sign-ins (none: nothing recorded). */
+const recordedAsks = (signIns: readonly SignInSummary[], origin: string | undefined): readonly string[] | undefined => {
+  const lines = signIns
+    .flatMap(signIn => signIn.recipeSteps ?? [])
+    .filter(step => step.kind === 'consent' && step.origin === origin);
+  return lines.length === 0 ? undefined : lines.flatMap(step => step.asks ?? []);
+};
+
+/** Whether a sign-in's recipe is bound to this exact origin. */
+const bound = (list: Listing, signIn: string, origin: string): boolean => {
+  const found = list.signIns.find(each => each.id === signIn);
+  const binding = found === undefined ? undefined : recipeBinding(found);
+  return binding?.kind === 'bound' && binding.hosts.includes(origin);
+};
 
 const originOf = (url: string | undefined): string | undefined => {
   try {

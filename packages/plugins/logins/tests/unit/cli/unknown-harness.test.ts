@@ -15,7 +15,9 @@ describe('the CLI with a harness Logins has no behaviour for', () => {
   });
 
   test('shows such a login under its own key, never as Claude Code', () => {
-    const row = renderLoginRow(login({ harness: THIRD_HARNESS_KEY, harnesses: [THIRD_HARNESS_KEY] }), 'fy').join('\n');
+    const row = renderLoginRow(login({ harness: THIRD_HARNESS_KEY, harnesses: [THIRD_HARNESS_KEY] }), 'fy', 0).join(
+      '\n',
+    );
 
     expect(row).toContain(THIRD_HARNESS_KEY);
     expect(row).not.toContain('Claude Code');

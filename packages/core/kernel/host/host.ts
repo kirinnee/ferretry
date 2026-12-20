@@ -1,3 +1,4 @@
+import { createMachineLoopMeter as createLoopMeter, type MachineLoopHealth } from './machine-loop.ts';
 import { join, relative } from 'node:path';
 import type {
   BinaryNames,
@@ -46,6 +47,7 @@ import type { ConfigDef, PortToken } from '../contract/define.ts';
 import { ApiError, type ApiRequest, type ApiResponse, errorResponse } from '../contract/http.ts';
 import { BUILD_TIME } from '../contract/build-time.ts';
 import { bootBuild } from './build-identity.ts';
+import { hostLinksAtBoot } from './link/lib/boot.ts';
 import type { ConfigStatus } from './config/service.ts';
 import { type ConfigFileMove, configChangedPayload } from './config/state-change.ts';
 import { CONFIG_FILE_READ, configFrameShown } from './config/bus-frame.ts';
@@ -136,14 +138,7 @@ import { NO_HOST_FACTS } from './no-host-facts.ts';
 import { undeclaredHostFacts } from './adapters/host-facts.ts';
 import { NO_SELF_COUNTERS, undeclaredSelfCounters } from './adapters/self-counters.ts';
 import { NO_FILE_EVENTS, polledOnly, undeclaredFileEvents } from './adapters/file-events.ts';
-import {
-  BUSY_AGE_MS,
-  createLoopMeter,
-  describeLoopStall,
-  type IoPressureSource,
-  type LoopWatchdogPort,
-  startLoopTicks,
-} from './loop-health.ts';
+import { BUSY_AGE_MS, describeLoopStall, startLoopTicks } from './loop-health.ts';
 import { tapFs, tapSpawn, WorkFeed } from './work-feed.ts';
 import { type UpdateHostFiles, undeclaredUpdateHost } from './adapters/update-host.ts';
 import { PRODUCT_BINARIES } from './binaries.ts';
@@ -300,7 +295,7 @@ export interface HostAdapters {
    * disk's reading for stalls and `/healthz` (absent on macOS or without PSI); `watchdog`: starts the thread that
    * ends a process whose loop has stopped (absent: none).
    */
-  readonly loopHealth?: { readonly ioPressure?: IoPressureSource; readonly watchdog?: () => LoopWatchdogPort };
+  readonly loopHealth?: MachineLoopHealth;
   /**
    * A monotonic millisecond clock: the Pacer, the loop meter's lateness and the job charges read it, so a laptop's sleep
    * or a clock step is never work or a stall. Absent: `performance.now`. A suite with a driven clock passes that clock's.
@@ -619,7 +614,10 @@ async function bootLocked(
       // What the watchdog quotes if it has to end the process: the boot step still running, never a path or value.
       onTick: () => watchdog?.beat(serving ? [] : [`boot: ${phases.current(knownIds)?.step ?? 'start'}`]),
     });
-  const stopTick = (): void => loopTicks?.stop();
+  const stopTick = (): void => {
+    loop.stopMachine();
+    loopTicks?.stop();
+  };
   const stopLoopHealth = (): void => {
     stopTick();
     stopIoPressure?.();
@@ -1002,7 +1000,17 @@ async function bootLocked(
       (
         records.get(id)?.half?.resolvers as Readonly<Record<string, (() => readonly string[]) | undefined>> | undefined
       )?.[name];
-  const hosted = hostedAtBoot(adapters.hosted, manifests, home, clock, log, redaction);
+  // Only a plugin of the accepted graph can own the Tail host, and only while it is serving: one that is off, refused or left out by
+  // Simple mode owns nothing, and ambiguity (two owners) still starts nothing.
+  const hosted = hostedAtBoot(
+    adapters.hosted,
+    order,
+    home,
+    clock,
+    log,
+    redaction,
+    plugin => records.get(plugin)?.status === 'serving',
+  );
   const portsFor = (manifest: Manifest, lifecycle: PluginLifecycle): KernelPorts => {
     const rootsPort = rootsPortFor(
       adapters.fs,
@@ -1146,11 +1154,7 @@ async function bootLocked(
       timings: options.timings ?? DEFAULT_DAEMON_TIMINGS,
       relayDirectory: options.relayDirectory ?? relayDirectoryFrom(process.env),
       // Read-only and for every plugin: the same meter `/healthz` reports, never ticked (so 0) unless the root asked.
-      loop: {
-        blockedMs: () => (adapters.loopHealth === undefined ? 0 : loop.blockedMs()),
-        observe: observer => (adapters.loopHealth === undefined ? (): void => {} : loop.observe(observer)),
-        observeWork: observer => work.observe(observer),
-      },
+      loop: loop.port(adapters.loopHealth, work, log),
       // `send` goes through this plugin's OWN guarded fetch, to the exact hosts its manifest names (`./secrets.ts`).
       secrets: ownSecretsPort(
         declaredSecrets(manifest.permissions),
@@ -1698,6 +1702,7 @@ async function bootLocked(
     identity,
     modes: mode => liveMode(hooks, mode),
     linkMode: () => liveMode(hooks, 'link'),
+    ...hostLinksAtBoot(adapters.hosted, hosted.registry, clock, redaction, boundValue, own),
     dispatch: request => dispatcher.dispatch(request),
     sockets: {
       upgrade: request => dispatcher.upgrade(request),
@@ -1774,6 +1779,7 @@ async function bootLocked(
     )
       sessionLayer.close();
     dispatcher.reauthorizeStreams();
+    hosted.reconcile();
   };
   servingChanged = reconcileServing;
   reconcileServing();

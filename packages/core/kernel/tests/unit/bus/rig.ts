@@ -62,6 +62,7 @@ const PROCESS_METHODS: Record<string, EngineMethod> = {
   noreceipt: { effect: 'ledgered' },
   big: { effect: 'none' },
   odd: { effect: 'none' },
+  fresh: { effect: 'none', replay: false },
 };
 
 export interface Rig {
@@ -87,6 +88,10 @@ export interface RigOptions {
   readonly admit?: (hello: HelloFrame) => Admission;
   readonly onUnwell?: (sentence: string) => void;
   readonly onDrain?: () => void;
+  /** Process: runs before `drained` is sent. */
+  readonly beforeDrained?: () => Promise<void>;
+  /** Host: runs after the welcome was sent. */
+  readonly onAdmitted?: () => void;
   /** Do not start the handshake: the test does it by hand. */
   readonly manual?: boolean;
 }
@@ -127,6 +132,10 @@ export async function makeRig(options: RigOptions = {}): Promise<Rig> {
     },
     noreceipt: async () => ({ ok: true, value: { value: 1 } as never }),
     big: async () => ok('x'.repeat(2_000)),
+    fresh: async body => {
+      count('fresh');
+      return ok(body);
+    },
     odd: async (_body, context) =>
       ok({ from: context.from === 'host' ? 'host' : 'process', p: context.principal ?? null }),
   };
@@ -139,7 +148,10 @@ export async function makeRig(options: RigOptions = {}): Promise<Rig> {
     handlers: { ping: async () => ok('pong') },
     ...(options.hostSources === undefined ? {} : { sources: options.hostSources }),
     ...(options.fences === undefined ? {} : { fences: options.fences }),
-    hooks: { ...(options.onUnwell === undefined ? {} : { onUnwell: options.onUnwell }) },
+    hooks: {
+      ...(options.onUnwell === undefined ? {} : { onUnwell: options.onUnwell }),
+      ...(options.onAdmitted === undefined ? {} : { onAdmitted: options.onAdmitted }),
+    },
   });
   const proc = new BusEngine({
     side: 'process',
@@ -151,7 +163,10 @@ export async function makeRig(options: RigOptions = {}): Promise<Rig> {
     ...(options.lanes === undefined ? {} : { lanes: options.lanes }),
     ...(options.procSources === undefined ? {} : { sources: options.procSources }),
     ...(options.fences === undefined ? {} : { fences: options.fences }),
-    hooks: { ...(options.onDrain === undefined ? {} : { onDrain: options.onDrain }) },
+    hooks: {
+      ...(options.onDrain === undefined ? {} : { onDrain: options.onDrain }),
+      ...(options.beforeDrained === undefined ? {} : { beforeDrained: options.beforeDrained }),
+    },
   });
   if (options.manual !== true) {
     host.start();

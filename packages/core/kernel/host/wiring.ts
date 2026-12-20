@@ -2,13 +2,13 @@ import type { Manifest } from '../manifest/types.ts';
 import { systemClock } from './adapters/clock.ts';
 import { nodeFs } from './adapters/node-fs.ts';
 import { homedir, hostname } from 'node:os';
-import { join } from 'node:path';
 import { platformRootPinner } from './adapters/pinned/index.ts';
 import { bunSpawn, bunWebSockets, bunWorkers, globalFetch } from './adapters/process.ts';
-import { realHostedAdapters } from './hosted/adapters/real.ts';
+import { harnessTranscriptRoots, realHostedAdapters } from './hosted/adapters/real.ts';
 import { scratchPort } from './scratch.ts';
 import { nodeHostFacts } from './adapters/host-facts.ts';
 import { nodeSelfCounters } from './adapters/self-counters.ts';
+import { machinePressure } from './adapters/machine-pressure.ts';
 import { configTreeEvents, type FileEvents, nodeFileEvents } from './adapters/file-events.ts';
 import { workerLoopWatchdog } from './adapters/loop-watchdog.ts';
 import { procIoPressure } from './adapters/proc-io-pressure.ts';
@@ -196,6 +196,7 @@ export function configService(
 /** The disk reader and, when the limit is above 0, the watchdog thread (started when the host asks, one per boot). */
 function loopHealthFor(clock: Clock, watchdogLimitMs: number): NonNullable<HostAdapters['loopHealth']> {
   return {
+    pressure: machinePressure,
     ioPressure: procIoPressure(clock),
     ...(watchdogLimitMs > 0
       ? { watchdog: () => workerLoopWatchdog({ limitMs: watchdogLimitMs, nowMs: clock.nowMs, prefix: 'fyd ' }) }
@@ -247,8 +248,7 @@ export function realAdapters(
     hosted: realHostedAdapters({
       release: options.release,
       environment: { ...options.childEnv, ...options.managerEnv },
-      // The harness homes a transcript may live in: the host's own (shared in place) and one per runtime under the fleet folder.
-      transcriptRoots: [join(homedir(), '.claude'), join(homedir(), '.codex'), join(home, 'fleet', 'homes')],
+      transcriptRoots: harnessTranscriptRoots(homedir(), home),
     }),
     fetch: globalFetch(),
     workers: bunWorkers(),

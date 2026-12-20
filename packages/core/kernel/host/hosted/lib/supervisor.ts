@@ -116,8 +116,8 @@ export class HostedSupervisor {
   /** Starts it (the owner's yes). A parked process gets a clean slate; one already running is left alone. */
   async start(): Promise<void> {
     const ending = this.run;
-    if (ending?.phase === 'ending') {
-      // An explicit start replaces an ending run, but cannot overlap the child it is replacing.
+    if (ending !== undefined && (ending.phase === 'ending' || ending.asked)) {
+      // An explicit start replaces an ending run (or one already asked to end: a stop still draining), but cannot overlap the child it is replacing.
       this.stopAsked = false;
       await ending.finished;
       if (this.stopAsked) return;
@@ -275,10 +275,6 @@ export class HostedSupervisor {
           budget: this.budget.state,
           parked: this.budget.parked,
         });
-        if (admission.ok) {
-          run.phase = 'up';
-          this.move('up');
-        }
         return admission;
       },
       ...confineHostMethods(declaration, options.methods ?? {}, options.handlers ?? {}),
@@ -286,6 +282,11 @@ export class HostedSupervisor {
       hooks: {
         onUnwell: () => {
           unwell.said = true;
+        },
+        // Up is told once the welcome has been sent: a listener that calls the process at once reaches one that knows it is welcome.
+        onAdmitted: () => {
+          run.phase = 'up';
+          this.move('up');
         },
       },
     });

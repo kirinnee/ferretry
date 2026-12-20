@@ -12,6 +12,7 @@ export { Caps, Lanes } from './lib/caps.ts';
 export { decodeFrame, encodeFrame } from './lib/codec.ts';
 export { StreamFollower, StreamServer, type StreamItem, type StreamSource, type StreamStart } from './lib/credit.ts';
 export {
+  ADMIT_HELD_BYTES,
   ADMIT_HELD_FRAMES,
   BusEngine,
   type Admission,

@@ -125,7 +125,9 @@ export function createTailHost(deps: TailHostDeps): TailHost {
     if (held !== undefined) {
       held.file = file;
       held.tap.follow(file);
-      return { ok: true, value: (await sync.head(ferret)) ?? null };
+      // A log that did not answer is not an empty one: the daemon is told so and asks again.
+      const head = await sync.head(ferret);
+      return head.ok ? { ok: true, value: head.value ?? null } : refused('log-unreadable');
     }
     const translator = deps.translators(harness);
     if (translator === undefined) return refused('unknown-harness');
@@ -213,18 +215,22 @@ export function createTailHost(deps: TailHostDeps): TailHost {
     }),
     'tails.resume': async () => {
       const ferrets: ResumeWire['ferrets'][number][] = [];
-      for (const ferret of tails.keys()) {
+      const unreadable: string[] = [];
+      for (const ferret of [...tails.keys()]) {
         const head = await sync.head(ferret);
         const tail = tails.get(ferret);
-        if (head !== undefined && tail !== undefined)
+        if (tail === undefined) continue;
+        // Named, never left out: a ferret missing from the answer reads as "the host lost it" and an empty log alike.
+        if (!head.ok) unreadable.push(ferret);
+        else if (head.value !== undefined)
           ferrets.push({
             ferretId: ferret,
-            epoch: head.epoch,
-            seq: head.seq,
+            epoch: head.value.epoch,
+            seq: head.value.seq,
             registers: savedRegisters(tail.runtime.registers()),
           });
       }
-      return { ok: true, value: { boot: deps.boot, ferrets } };
+      return { ok: true, value: { boot: deps.boot, ferrets, unreadable } };
     },
     // One attempt for a ferret's tail: answered once the tail HAS it; what the channel made of it comes as `tails.settled`.
     'tails.send': handle(SendRequestSchema, async body => {
