@@ -36,7 +36,19 @@ export interface FakeIdb {
   readonly opens: () => number;
 }
 
-const request = <T>(): IDBRequest<T> => ({}) as unknown as IDBRequest<T>;
+/** What the fake drives on a request: the answer, the failure and the handlers the code under test sets. */
+interface FakeRequest<T> {
+  result?: T;
+  error?: Error;
+  onsuccess?: () => void;
+  onerror?: () => void;
+  onupgradeneeded?: () => void;
+}
+
+const fakeRequest = <T>(): FakeRequest<T> => ({});
+
+/** The one place a fake request is presented as the DOM request the code under test expects. */
+const asRequest = <R extends IDBRequest | IDBOpenDBRequest>(fake: FakeRequest<unknown>): R => fake as unknown as R;
 
 export function fakeIdb(): FakeIdb {
   const databases = new Map<string, DbData>();
@@ -102,7 +114,7 @@ export function fakeIdb(): FakeIdb {
     oncomplete: (() => void) | null = null;
     onabort: (() => void) | null = null;
     error: Error | null = null;
-    readonly #queue: { run: () => unknown; request: IDBRequest<unknown> }[] = [];
+    readonly #queue: { run: () => unknown; request: FakeRequest<unknown> }[] = [];
     readonly #work = new Map<string, Map<Key, unknown>>();
     #running = false;
     #failed: Error | undefined;
@@ -119,10 +131,10 @@ export function fakeIdb(): FakeIdb {
     }
 
     enqueue<T>(run: () => T): IDBRequest<T> {
-      const req = request<T>();
-      this.#queue.push({ run, request: req as IDBRequest<unknown> });
+      const req = fakeRequest<T>();
+      this.#queue.push({ run, request: req });
       if (this.#started) queueMicrotask(() => this.#pump());
-      return req;
+      return asRequest<IDBRequest<T>>(req);
     }
 
     #started = false;
@@ -153,12 +165,12 @@ export function fakeIdb(): FakeIdb {
       }
       try {
         const result = next.run();
-        (next.request as { result: unknown }).result = result;
-        (next.request as { onsuccess?: () => void }).onsuccess?.();
+        next.request.result = result;
+        next.request.onsuccess?.();
       } catch (error) {
         this.#failed = error instanceof Error ? error : new Error(String(error));
-        (next.request as { error: unknown }).error = this.#failed;
-        (next.request as { onerror?: () => void }).onerror?.();
+        next.request.error = this.#failed;
+        next.request.onerror?.();
       }
       queueMicrotask(() => this.#step());
     }
@@ -184,7 +196,7 @@ export function fakeIdb(): FakeIdb {
   const factory = {
     open: (name: string, version = 1) => {
       opened += 1;
-      const opening = request<IDBDatabase>() as IDBOpenDBRequest;
+      const opening = fakeRequest<IDBDatabase>();
       queueMicrotask(() => {
         let data = databases.get(name);
         const upgrading = data === undefined || data.version < version;
@@ -201,9 +213,9 @@ export function fakeIdb(): FakeIdb {
             return storeOf(created, new Map([[store, created.rows]]), store, {
               mode: 'readwrite',
               enqueue: <T>(run: () => T) => {
-                const req = request<T>();
-                (req as { result: unknown }).result = run();
-                return req;
+                const req = fakeRequest<T>();
+                req.result = run();
+                return asRequest<IDBRequest<T>>(req);
               },
             } as unknown as Tx);
           },
@@ -219,22 +231,22 @@ export function fakeIdb(): FakeIdb {
           },
           close: () => undefined,
         } as unknown as IDBDatabase;
-        (opening as { result: unknown }).result = handle;
+        opening.result = handle;
         if (upgrading) {
           db.version = version;
-          (opening as { onupgradeneeded?: () => void }).onupgradeneeded?.();
+          opening.onupgradeneeded?.();
         }
-        (opening as { onsuccess?: () => void }).onsuccess?.();
+        opening.onsuccess?.();
       });
-      return opening;
+      return asRequest<IDBOpenDBRequest>(opening);
     },
     deleteDatabase: (name: string) => {
-      const req = request<undefined>() as IDBOpenDBRequest;
+      const req = fakeRequest<undefined>();
       queueMicrotask(() => {
         databases.delete(name);
-        (req as { onsuccess?: () => void }).onsuccess?.();
+        req.onsuccess?.();
       });
-      return req;
+      return asRequest<IDBOpenDBRequest>(req);
     },
   } as unknown as IDBFactory;
 

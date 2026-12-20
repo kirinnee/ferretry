@@ -169,7 +169,7 @@ function asked<T>(from: IDBRequest<T>): Promise<T> {
 interface Prepared {
   readonly key: string;
   readonly value: Record<string, unknown>;
-  readonly rollback: boolean;
+  readonly rollback?: true;
   readonly version: SyncVersion;
 }
 
@@ -287,7 +287,7 @@ export class IndexedDbSyncCache implements SyncCache {
       prepared.push({
         key,
         version: row.version,
-        rollback: row.rollback === true,
+        ...(row.rollback === true ? { rollback: true as const } : {}),
         value: {
           key,
           format: RECORD_FORMAT,
