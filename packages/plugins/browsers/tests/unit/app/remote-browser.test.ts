@@ -18,7 +18,6 @@ import {
   remotePageLabel,
   remotePointerButton,
   remoteViewportForContainer,
-  trackViewport,
   runRemoteBrowserAction,
   streamWantsConfirmation,
 } from '../../../app/lib/remote-browser.ts';
@@ -441,23 +440,6 @@ describe('remote browser frame and geometry helpers', () => {
       kind: 'tagged',
       pageId: 'a'.repeat(128),
       jpegBytes: new Uint8Array([1]).buffer,
-    });
-  });
-
-  it('reads a keyboard from a visible window that shrank at an unchanged width, and a rotation as none', () => {
-    const first = trackViewport({ width: 0, tallest: 0 }, { width: 390, height: 800 });
-    expect(first).toEqual({ track: { width: 390, tallest: 800 }, keyboardUp: false });
-    // The address bar collapsing moves the window by tens of pixels: no keyboard.
-    expect(trackViewport(first.track, { width: 390, height: 740 }).keyboardUp).toBe(false);
-    const typing = trackViewport(first.track, { width: 390, height: 480 });
-    expect(typing).toEqual({ track: { width: 390, tallest: 800 }, keyboardUp: true });
-    // Taller than ever, the tallest follows it; the keyboard down again reads as none.
-    expect(trackViewport(typing.track, { width: 390, height: 844 }).track.tallest).toBe(844);
-    expect(trackViewport(typing.track, { width: 390, height: 800 }).keyboardUp).toBe(false);
-    // A new width (rotation) starts afresh, so a landscape phone is not one with a keyboard.
-    expect(trackViewport(typing.track, { width: 844, height: 390 })).toEqual({
-      track: { width: 844, tallest: 390 },
-      keyboardUp: false,
     });
   });
 

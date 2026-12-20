@@ -393,31 +393,6 @@ export const remoteViewportForContainer = (
   };
 };
 
-/**
- * The least a layout viewport must shrink, from the tallest it has been at this width, to count as an on-screen keyboard.
- * A phone's address bar collapsing moves it by tens of pixels; no soft keyboard is shorter than this.
- */
-const KEYBOARD_MIN_SHRINK_PX = 120;
-
-/** What one reading of the visible window says, and the tallest it has been since its width last changed. */
-export interface ViewportTrack {
-  readonly width: number;
-  readonly tallest: number;
-}
-
-/**
- * Reads the visible window once more: `keyboardUp` is true while it is at least {@link KEYBOARD_MIN_SHRINK_PX} shorter than
- * its tallest at this width. A new width (a rotation, a resized window) starts the tallest afresh, so a rotated phone is
- * never taken for one with a keyboard.
- */
-export const trackViewport = (
-  track: ViewportTrack,
-  view: { readonly width: number; readonly height: number },
-): { readonly track: ViewportTrack; readonly keyboardUp: boolean } => {
-  const tallest = view.width === track.width ? Math.max(track.tallest, view.height) : view.height;
-  return { track: { width: view.width, tallest }, keyboardUp: tallest - view.height >= KEYBOARD_MIN_SHRINK_PX };
-};
-
 export const remoteCanvasPoint = (
   rect: { readonly left: number; readonly top: number; readonly width: number; readonly height: number },
   canvasWidth: number,
