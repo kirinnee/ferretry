@@ -88,6 +88,7 @@ export const installAppViewport = (env: AppViewportEnvironment): (() => void) =>
   let frame: number | null = null;
   let keyboardWasOpen = false;
   let hold: { readonly width: number; readonly min: number } | null = null;
+  let lastWidth = env.innerWidth();
   const baselines = new Map<number, number>();
 
   const apply = () => {
@@ -112,8 +113,12 @@ export const installAppViewport = (env: AppViewportEnvironment): (() => void) =>
     let keyboardOpen = phoneLike && (hidden > KEYBOARD_MIN_PX || shortened);
     // A resizes-content phone rotated while typing: the new width has no baseline and nothing is covered, so
     // neither reading can tell. The keyboard that was open stays open until typing ends or the box grows back
-    // (the keyboard put away without a blur); it never outlives either.
-    if (!keyboardOpen && phoneLike && keyboardWasOpen && typing && !baselines.has(width)) {
+    // (the keyboard put away without a blur); it never outlives either. Only the frame that turned the window starts a
+    // hold: at a width the keyboard was already READ at, a covered area going to nothing is the keyboard going down.
+    const turned = width !== lastWidth;
+    lastWidth = width;
+    const mayHold = phoneLike && keyboardWasOpen && typing && (turned || hold?.width === width);
+    if (!keyboardOpen && mayHold && !baselines.has(width)) {
       hold = hold?.width === width ? { width, min: Math.min(hold.min, height) } : { width, min: height };
       if (height > hold.min + KEYBOARD_MIN_PX) {
         baselines.set(width, height);

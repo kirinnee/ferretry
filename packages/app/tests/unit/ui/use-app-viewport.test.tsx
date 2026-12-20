@@ -304,6 +304,18 @@ describe('installAppViewport on a resizes-content window', () => {
     expect(isOpen(fixture)).toBe(false);
   });
 
+  it('lets go when a keyboard that COVERED the turned window goes down without a blur', () => {
+    const { fixture } = typingPortrait();
+    fixture.set({ width: 844, innerHeight: 390, visualHeight: 190 });
+    fixture.viewportEvents.emit('resize');
+    fixture.flush();
+    expect(isOpen(fixture)).toBe(true);
+    fixture.set({ visualHeight: 390 });
+    fixture.viewportEvents.emit('resize');
+    fixture.flush();
+    expect(isOpen(fixture)).toBe(false);
+  });
+
   it('does not invent a keyboard when it was closed before the rotation', () => {
     const fixture = makeEnvironment();
     resize(fixture, 390, 844);
