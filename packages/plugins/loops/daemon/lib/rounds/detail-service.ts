@@ -164,7 +164,8 @@ export class RoundDetailService {
     const verification = verificationWaitReason(queue);
     if (verification !== undefined) return holding(verification);
     const quickFix = await readQuickFixGate(this.deps, run, round, facts, checkpoint.data, ledger);
-    if (round.state === 'reviewing' && 'why' in quickFix) return holding(quickFix.why);
+    if (round.state === 'reviewing' && 'why' in quickFix)
+      return holding(quickFix.why ?? 'the quick fix is not finished');
     const checks = await readRoundChecks(this.deps.ci, run, spec.value, round.headSha, checkpoint.data);
     const checksWait = checksWaitReason(checks, round.headSha);
     return holding(checksWait ?? 'waiting for the runner to record its judgement');
