@@ -42,7 +42,7 @@ type FoldReadsEvents = ConstructorParameters<typeof FoldReads>[0]['events'];
 const bigTranscript: FoldReadsEvents = async (ferret, options) => {
   const size = (ferret === 'big' ? 200 : 16) * MiB;
   const from = options.from ?? 0;
-  const end = Math.min(size, from + options.maxBytes);
+  const end = Math.min(size, from + (options.maxBytes ?? 0));
   const page = Math.floor(from / (4 * MiB));
   return ok({
     v: 1,

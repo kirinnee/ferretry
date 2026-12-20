@@ -2,7 +2,7 @@ import { SelectBox } from '@ferretry/app/ui';
 import type { ContextMember } from '../../../contract/index.ts';
 
 /** Up to this many OTHER ferrets in a pack each get a chip; past it they go behind a searchable picker (a pack can hold 300+). */
-export const CHIPS_UP_TO = 5;
+const CHIPS_UP_TO = 5;
 
 /**
  * The scope: the whole pack, this ferret alone, or another ferret of the pack. A small pack shows a chip for each ferret; a large one shows `Pack` and `This ferret` and one searchable list for all the others

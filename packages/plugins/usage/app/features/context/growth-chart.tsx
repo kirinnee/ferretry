@@ -11,7 +11,7 @@ const SERIES = [
   'var(--viz-5)',
   'var(--viz-6)',
 ] as const;
-export const swatchOf = (index: number): string => SERIES[index % SERIES.length] as string;
+const swatchOf = (index: number): string => SERIES[index % SERIES.length] as string;
 
 /** The colour a ferret's curve is drawn in (the order of the drawn series), or a neutral one for a ferret with no curve. */
 export const colourOfFerret = (analysis: ContextAnalysis, ferret: string): string => {

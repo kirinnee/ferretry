@@ -11,7 +11,7 @@ export interface FoldStore {
   write(ferret: string, fold: FerretFold): Promise<void>;
 }
 
-export type ConversationRefusal = { readonly code: string; readonly message: string };
+type ConversationRefusal = { readonly code: string; readonly message: string };
 
 export interface FoldReadsDeps {
   readonly events: (
@@ -26,7 +26,7 @@ export interface FoldReadsDeps {
 }
 
 /** The sentence for a refusal of the transcript read: why this ferret has no per-turn numbers. */
-export const refusalSentence = (refusal: ConversationRefusal): string => {
+const refusalSentence = (refusal: ConversationRefusal): string => {
   switch (refusal.code) {
     case 'not_found':
       return 'It has no transcript yet that this daemon can prove is its own, so it has no per-turn numbers.';

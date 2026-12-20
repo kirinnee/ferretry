@@ -4,7 +4,7 @@ import { clockText, durationText, estimate, MISS_WORDS, percentText, tokensText,
 import { colourOfFerret } from './growth-chart.tsx';
 
 /** The newest turns the table draws, and how many more a press adds. */
-export const TURNS_PAGE = 50;
+const TURNS_PAGE = 50;
 
 const turnKey = (turn: ContextTurn): string => `${turn.ferret}#${String(turn.n)}`;
 
