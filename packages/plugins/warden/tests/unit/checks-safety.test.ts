@@ -1,0 +1,108 @@
+import { expect, test } from 'bun:test';
+import { WardenLivenessMonitor, type LivenessTarget } from '../../daemon/lib/liveness-monitor.ts';
+import type { LivenessSample } from '../../daemon/lib/liveness.ts';
+import { liveGate } from '../../daemon/lib/stuck-gate.ts';
+import feature from '../../daemon/features/024-three-checks.feature.ts';
+
+const NOW = Date.parse('2026-12-20T01:00:00Z');
+const target: LivenessTarget = { id: 'f', status: 'running', mode: 'auto', turn: 1, waiting: false };
+
+test('grace hooks reach the monitor through the new feature port', () => {
+  const seen: string[] = [];
+  const served = feature.register({ late: { liveness: { compacted: (id: string) => seen.push(id) } } } as never);
+  served.port.compacted('f');
+  expect(seen).toEqual(['f']);
+});
+
+test('compaction refuses every ladder act, even a stop planned before it began', async () => {
+  for (const act of ['interrupt', 'message', 'stop'] as const) {
+    const reason = await liveGate(
+      {
+        ferret: async () => ({ state: 'working', mode: 'auto', waiting: false, finished: false }),
+        prompt: async () => ({ turnState: 'working' }),
+        ownerHold: async () => undefined,
+        launch: async () => 'L1',
+        launchedSince: () => false,
+        fresh: async () => undefined,
+        nowMs: () => NOW,
+        compacting: () => true,
+      },
+      'f',
+      act,
+      { at: new Date(NOW - 1000).toISOString(), launch: 'L1', phase: 'pressed' },
+    );
+    expect(reason).toBe('it is compacting its conversation');
+  }
+});
+
+test.each(['held', 'unreadable'] as const)('%s stays protected throughout a quiet hour', async kind => {
+  let now = NOW;
+  const monitor = new WardenLivenessMonitor(
+    {
+      targets: async () => [{ ...target, waiting: false }],
+      sample: async () => ({ paneHash: 'same', transcriptHash: 'same', subprocessAlive: false }),
+      ownerHold: async () => {
+        if (kind === 'unreadable') throw new Error('no read');
+        return kind === 'held' ? 'held' : undefined;
+      },
+      nowMs: () => now,
+    },
+    30,
+  );
+  const events = [];
+  for (let i = 0; i < 120; i++) {
+    events.push(...(await monitor.tick({ nudgeAllowed: true })));
+    now += 30000;
+  }
+  expect(events).toEqual([]);
+});
+
+test('a learned fast pace cannot shorten a configured frozen wait', async () => {
+  let now = NOW,
+    transcript = 'first';
+  const monitor = new WardenLivenessMonitor(
+    {
+      targets: async () => [{ ...target, killAfterSeconds: 1800 }],
+      sample: async (): Promise<LivenessSample> => ({ paneHash: 'same', transcriptHash: transcript }),
+      nowMs: () => now,
+    },
+    30,
+  );
+  for (let i = 0; i <= 6; i++) {
+    transcript = `t${i}`;
+    await monitor.tick({ nudgeAllowed: true });
+    now += 30000;
+  }
+  expect(monitor.checks('f').progress.hungAfterSeconds).toBe(600);
+  const events: string[] = [];
+  for (let i = 7; i <= 67; i++) {
+    for (const e of await monitor.tick({ nudgeAllowed: true })) events.push(`${i}:${e.kind}`);
+    now += 30000;
+  }
+  expect(events).toEqual(['16:nudge', '67:frozen']);
+});
+
+test('pace and grace are forgotten when a ferret leaves the watched fleet', async () => {
+  let now = NOW,
+    present = true,
+    hash = 'first';
+  const monitor = new WardenLivenessMonitor(
+    {
+      targets: async () => (present ? [target] : []),
+      sample: async () => ({ paneHash: 'same', transcriptHash: hash }),
+      nowMs: () => now,
+    },
+    30,
+  );
+  monitor.launched('f');
+  for (let i = 0; i < 7; i++) {
+    hash = `t${i}`;
+    await monitor.tick({ nudgeAllowed: true });
+    now += 30000;
+  }
+  expect(monitor.checks('f').progress.hungAfterSeconds).toBe(600);
+  present = false;
+  await monitor.tick({ nudgeAllowed: true });
+  expect(monitor.checks('f').progress.hungAfterSeconds).toBeUndefined();
+  expect(monitor.checks('f').started.state).toBe('not-started');
+});

@@ -29,6 +29,16 @@
 import type { SessionTurnState } from './protocol.ts';
 import { ACTIVE_MONITORED } from './detect.ts';
 import {
+  compactionOpen,
+  ferretChecks,
+  foldPace,
+  hungAfterSeconds,
+  startedCheck,
+  type FerretChecks,
+  type PaceTrack,
+  type ReadyInput,
+} from './checks.ts';
+import {
   foldLivenessSample,
   type LivenessSample,
   lookAfterInterrupt,
@@ -152,6 +162,8 @@ export class WardenLivenessMonitor {
   private readonly receipts = new Map<string, string>();
   /** The last launch announced for each ferret, ever this run: a gate refuses an act planned before it. */
   private readonly lastLaunch = new Map<string, number>();
+  private readonly paces = new Map<string, PaceTrack>();
+  private readonly marks = new Map<string, { launchedAtMs?: number; compactedAtMs?: number }>();
   /**
    * Valid observation of silence since the resume words were delivered, per ferret: milliseconds on the monotonic clock, KEYED to
    * the episode (`pressedAt`) — a window of one episode is never another's.
@@ -188,6 +200,33 @@ export class WardenLivenessMonitor {
     this.firstLookAt.set(sessionId, nowMs);
     this.launchedAt.set(sessionId, nowMs);
     this.lastLaunch.set(sessionId, nowMs);
+    this.paces.delete(sessionId);
+    this.marks.set(sessionId, { launchedAtMs: nowMs });
+  }
+
+  /** Sign-in/compaction grace only delays the existing clocks. It never ends a ladder episode. */
+  compacted(sessionId: string): void {
+    this.marks.set(sessionId, { ...this.marks.get(sessionId), compactedAtMs: this.ports.nowMs() });
+  }
+
+  checks(sessionId: string, ready: ReadyInput = {}): FerretChecks {
+    return ferretChecks(
+      { nowMs: this.ports.nowMs(), ...this.marks.get(sessionId), firstSign: false },
+      this.ledger(sessionId),
+      this.paces.get(sessionId)?.pace,
+      ready,
+    );
+  }
+
+  isCompacting(sessionId: string): boolean {
+    return compactionOpen({ nowMs: this.ports.nowMs(), ...this.marks.get(sessionId) });
+  }
+
+  private settings(target: LivenessTarget) {
+    const settings = reflexSettingsFor(target, this.tickSeconds);
+    const learned = hungAfterSeconds(this.paces.get(target.id)?.pace);
+    // Learning may defer the frozen verdict; it must never shorten the existing wait (including explicit settings).
+    return { ...settings, frozenAfterSeconds: Math.max(settings.frozenAfterSeconds, learned ?? 0) };
   }
 
   /**
@@ -272,6 +311,8 @@ export class WardenLivenessMonitor {
       this.missedLooks.delete(id);
       this.firstLookAt.delete(id);
       this.launchedAt.delete(id);
+      this.paces.delete(id);
+      this.marks.delete(id);
     }
     const events: (ReflexEvent | LadderEvent)[] = [];
     const blind: string[] = [];
@@ -284,12 +325,20 @@ export class WardenLivenessMonitor {
       // A launch announced since the last look: the clock began then, not at this look.
       const folded = launchMs === undefined ? looked : { ...looked, anchorAt: new Date(launchMs).toISOString() };
       const anchored = late ? { ...folded, anchorAt: new Date(nowMs).toISOString(), frozenTicks: 0 } : folded;
+      this.paces.set(target.id, foldPace(this.paces.get(target.id), anchored.ledger, target.turn));
       // A ferret at its prompt or on a question is waiting on its owner: a nudge would only type into
       // their conversation. (Its helpers used to look like a live subprocess and hid this.)
       const handedBack = target.waiting || target.mode === 'interactive';
+      const grace = startedCheck({ nowMs, ...this.marks.get(target.id), firstSign: true }).state === 'grace';
+      const ownerHeld = await this.held(target.id);
       const suspended =
-        late || handedBack || waitingOnOwner(target.turnState, false) || declaredLongWork(target, nowMs);
-      const step = reflexStep(anchored, nowMs, reflexSettingsFor(target, this.tickSeconds), {
+        late ||
+        handedBack ||
+        waitingOnOwner(target.turnState, false) ||
+        declaredLongWork(target, nowMs) ||
+        grace ||
+        ownerHeld;
+      const step = reflexStep(anchored, nowMs, this.settings(target), {
         nudgeAllowed: options.nudgeAllowed,
         suspended,
       });
@@ -342,8 +391,8 @@ export class WardenLivenessMonitor {
         // Silence is observed time only: an unreadable look, a late tick or a first look adds none (and starts the count again).
         // Only time after the resume words were DELIVERED, and never time the owner held it (a hold, or one that cannot be read, restarts it).
         const before = this.silent.get(target.id);
-        const held = watch.messaged === 'delivered' && (await this.held(target.id));
-        const counting = watch.messaged === 'delivered' && read && !late && !held;
+        const counting =
+          watch.messaged === 'delivered' && read && !late && !ownerHeld && !grace && !declaredLongWork(target, nowMs);
         const same = before !== undefined && before.key === watch.pressedAt;
         const counted = counting && same ? before.ms + Math.max(0, mono - before.lastMono) : 0;
         this.silent.set(target.id, { key: watch.pressedAt, ms: counted, lastMono: mono });
@@ -394,7 +443,7 @@ export class WardenLivenessMonitor {
   ): Promise<ReflexStep> {
     const ports = this.ports;
     if (ports.judge === undefined || !workCountersMoved(step.track.ledger)) return step;
-    const settings = reflexSettingsFor(target, this.tickSeconds);
+    const settings = this.settings(target);
     /** No nudge, nothing frozen on a guess: the track as it was, minus the nudge, with the question's time. */
     const hold = (judgedAt: string | undefined): ReflexStep => {
       const { nudgedAt: _nudged, judgedUnsure: _unsure, ...rest } = step.track;
