@@ -144,7 +144,9 @@ test('a signed export drops its fetched query without changing any signed facts'
   if (result.kind !== 'registry') throw new Error('expected registry');
   expect(result.fetchedFrom).toBe(url);
   expect(result).toHaveProperty('queryOmitted', true);
-  expect(result.signed).toEqual({ signedManifest: signed.signedManifest, item: signed.items[0] });
+  const item = signed.items[0];
+  if (item === undefined) throw new Error('expected one signed item');
+  expect(result.signed).toEqual({ signedManifest: signed.signedManifest, item });
   expect(JSON.stringify(result)).not.toContain('private-marker');
 });
 

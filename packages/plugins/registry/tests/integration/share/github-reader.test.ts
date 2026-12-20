@@ -150,12 +150,13 @@ describe('anonymous bounded GitHub transport through the checked port', () => {
     });
   });
   test('checks completed decoded payloads too, even if a port double lies about their size', async () => {
-    for (const headers of [
+    const replies: readonly Readonly<Record<string, string>>[] = [
       {},
       { 'content-length': '1' },
       { 'content-length': '100' },
       { 'content-length': 'nonsense' },
-    ]) {
+    ];
+    for (const headers of replies) {
       const f = fixture(url => answer(url, '12345', { headers }));
       await expect(f.subject.text(RAW, 3, f.deadline())).rejects.toThrow('size limit');
     }
