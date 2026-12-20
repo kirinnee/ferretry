@@ -5,6 +5,7 @@ import {
   type Harness,
   type LaunchSpec,
   type Runner,
+  type TailFileHarness,
   type RunSpec,
 } from '@ferretry/core-ferrets/contract';
 import { acpHarnessReaders, type AcpApi } from '@ferretry/plugin-acp/contract';
@@ -74,7 +75,7 @@ export function kiroHarness(
   runtimes: () => RuntimesApi | undefined,
   install: typeof installRelease = installRelease,
   repoFilesAvailable: () => boolean = () => false,
-): Harness & { readonly signedInOnHost: () => Promise<boolean> } {
+): Harness & TailFileHarness & { readonly signedInOnHost: () => Promise<boolean> } {
   const homes = kiroHomes(kernel);
   const sessions = sessionStore(kernel);
   const readers = acpHarnessReaders(kernel, acp);
