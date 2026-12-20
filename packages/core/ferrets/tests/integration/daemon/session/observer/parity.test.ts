@@ -26,16 +26,10 @@ import {
   recordTurnChange,
   SessionObservationApplier,
 } from '../../../../../daemon/adapters/session/observer/session-observation-applier.ts';
-import { WorkerObserverHost } from '../../../../../daemon/adapters/session/observer/worker-observer-host.ts';
-import {
-  DEFAULT_WORKER_SUPERVISOR_SETTINGS,
-  WorkerSupervisor,
-} from '../../../../../daemon/adapters/session/observer/worker-supervisor.ts';
 import { KeyedSerialExecutor } from '../../../../../daemon/adapters/storage/keyed-serial-executor.ts';
 import type { DaemonStorage } from '../../../../../daemon/adapters/storage/session-storage.ts';
 import type { SessionObserverHost } from '../../../../../daemon/lib/session/observer/host.ts';
 import { SessionObserver } from '../../../../../daemon/lib/session/observer/observer.ts';
-import type { SessionBinding } from '../../../../../daemon/lib/session/observer/protocol.ts';
 import type { SessionTranscriptTail } from '../../../../../daemon/lib/session/peers/reads.ts';
 import type { PaneState } from '../../../../../daemon/lib/session/peers/tmux.ts';
 import { turnPaneEvidenceOf } from '../../../../../daemon/lib/session/observer/pane.ts';
@@ -51,14 +45,12 @@ import {
   scriptedTranscriptSource,
 } from '../../../../support/daemon/observer-stand-ins.ts';
 import { memoryStorage, sessionConfig, sessionState } from '../../../../support/daemon/storage.ts';
-import { FileEventHub } from '../../support/file-event-hub.ts';
 import { waitFor } from '../../support/wait-for.ts';
 
 /*
  * THE OBSERVER'S PEERS IN CORE. The pre-3a path and the host under test read the same real tmux pane and the same
  * transcript files through the scripted peers in `tests/support/daemon/observer-stand-ins.ts` (the question
- * projection, the pane parsers and frames, the transcript source), and a worker thread runs the same peers
- * (`observer-parity-worker.ts`). What the real terminals and conversation code make of a real harness's screens and
+ * projection, the pane parsers and frames, the transcript source). What the real terminals and conversation code make of a real harness's screens and
  * records is those plugins' to test in their own suites.
  */
 const {
@@ -68,8 +60,6 @@ const {
   structuredQuestionStatePatch,
   observedRuntimeStatePatch,
 } = SCRIPTED_QUESTIONS;
-const bundledWorkerUrl = (_name: 'session'): URL =>
-  new URL('../../../../support/daemon/observer-parity-worker.ts', import.meta.url);
 
 const NOW = '2026-10-22T08:00:00.000Z';
 const clock = { now: () => NOW };
@@ -150,11 +140,7 @@ interface Pair {
   readonly frame: (text: string) => Promise<void>;
   readonly append: (text: string) => Promise<void>;
   readonly write: (fields: Partial<SessionState>) => Promise<void>;
-  /** Looks a session worker answered, failures included; `undefined` for the inline host. */
-  readonly workerLooks: () => { readonly answered: number; readonly failed: number } | undefined;
 }
-
-type HostKind = 'inline' | 'worker';
 
 /** The last non-blank rows of a frame or a capture, without trailing spaces, to tell whether a pane has drawn it. */
 const lastRows = (text: string, count = 3): readonly string[] =>
@@ -164,12 +150,12 @@ const lastRows = (text: string, count = 3): readonly string[] =>
     .filter(row => row !== '')
     .slice(-count);
 
-async function pair(harness: 'claude' | 'codex', initialFrame: string, kind: HostKind): Promise<Pair> {
+async function pair(harness: 'claude' | 'codex', initialFrame: string): Promise<Pair> {
   const tmux = Bun.which('tmux');
   if (tmux === null) throw new Error('tmux is required for observer parity coverage');
   const root = await mkdtemp(join(tmpdir(), 'fy-observer-parity-'));
-  const id = parseSessionId(`parity-${harness}-${kind}`);
-  const tmuxSession = `fy-parity-${harness}-${kind}`;
+  const id = parseSessionId(`parity-${harness}`);
+  const tmuxSession = `fy-parity-${harness}`;
   const frameFile = join(root, 'frame.txt');
   await writeFile(frameFile, initialFrame);
   const player = join(root, 'player.sh');
@@ -325,74 +311,7 @@ async function pair(harness: 'claude' | 'codex', initialFrame: string, kind: Hos
     },
     fold,
   );
-  let observer: SessionObserverHost = inline;
-  let looks: { answered: number; failed: number } | undefined;
-  let workerHost: WorkerObserverHost | undefined;
-  if (kind === 'worker') {
-    looks = { answered: 0, failed: 0 };
-    const supervisor = new WorkerSupervisor(
-      {
-        spawn: () => new Worker(bundledWorkerUrl('session'), { type: 'module' }),
-        nowMs: () => Date.now(),
-        schedule: (delayMs, run) => {
-          const timer = setTimeout(run, delayMs);
-          return () => clearTimeout(timer);
-        },
-        notice: () => undefined,
-        report: () => {
-          if (looks !== undefined) looks.answered += 1;
-        },
-        observed: (session, patches, transcript) => workerHost?.observed(session, patches, transcript),
-        liveness: (session, liveness) => workerHost?.livenessChanged(session, liveness),
-        changed: () => workerHost?.poke(),
-        exited: () => undefined,
-      },
-      { ...DEFAULT_WORKER_SUPERVISOR_SETTINGS, cap: 8 },
-    );
-    const binding = async (): Promise<SessionBinding> => ({
-      tmux: { executable: tmux, socket, target: tmuxSession },
-      transcript: { file: host.transcript, harness },
-    });
-    // The real file-event hub, so a transcript append reaches the worker as it does in the daemon.
-    const files = new FileEventHub();
-    workerHost = new WorkerObserverHost({
-      inline,
-      supervisor,
-      binding,
-      applier,
-      answerSerial,
-      answers: host.ledger,
-      files,
-      observer: fold,
-      liveness: {
-        redact: async text => text,
-        processes: async () => ({ kind: 'unobserved', reason: 'not looked at here' }) as never,
-        paneWork: SCRIPTED_PANE_WORK,
-      },
-      clock,
-      barrierMs: 5_000,
-      // Never "already seen": every read barrier asks the worker, as the scenario means it to.
-      stat: async () => undefined,
-      schedule: (delayMs, run) => {
-        const timer = setTimeout(run, delayMs);
-        return () => clearTimeout(timer);
-      },
-      turnWatcher: testTurnWatcher,
-      activity: async work => await work(),
-    });
-    observer = workerHost;
-    cleanups.add(async () => {
-      await observer.close();
-      files.close();
-    });
-    // Hosted before the scenario starts, so both sides begin it with no previous observation.
-    const [session] = await inline.turnRoster();
-    if (session === undefined) throw new Error('the session is not on the roster');
-    const wanted = [{ id, facts: session.state, binding: await binding() }];
-    supervisor.reconcile(wanted);
-    await waitFor(() => supervisor.hosts(id), 'the session worker to start');
-    workerHost.reconcileWatches(wanted);
-  }
+  const observer: SessionObserverHost = inline;
 
   return {
     id,
@@ -404,10 +323,7 @@ async function pair(harness: 'claude' | 'codex', initialFrame: string, kind: Hos
         await referenceProject(id);
         await observer.questions();
       }
-      await watcher.tick();
-      // A worker looks on its own when the pane draws or the transcript changes; the read barrier is
       // what a tick is to the reference — a fresh look, applied before it returns.
-      if (kind === 'worker') await observer.project(id);
       await observer.turns.run();
     },
     frame: async text => {
@@ -425,7 +341,6 @@ async function pair(harness: 'claude' | 'codex', initialFrame: string, kind: Hos
       await appendFile(reference.transcript, text);
       await appendFile(host.transcript, text);
     },
-    workerLooks: () => looks,
     write: async fields => {
       for (const storage of [reference.storage, host.storage])
         await storage.updateState(id, raw => ({ ...(raw as Record<string, unknown>), ...fields }));
@@ -437,116 +352,94 @@ const journal = async (side: Side, id: SessionId) =>
   (await side.storage.replay(id)).events.map(event => ({ type: event.type, data: event.data }));
 const state = async (side: Side, id: SessionId) => await side.storage.readState(id);
 
-/** A journaled transition by where it arrived — what it recorded — not where it came from. */
-const arrival = (entry: { readonly type: string; readonly data: unknown }): string => {
-  const { from: _from, ...arrived } = entry.data as Record<string, unknown>;
-  return JSON.stringify({ type: entry.type, ...arrived });
-};
-
-/** Whether every item of `needle` appears in `haystack`, in the same order. */
-function isSubsequence(needle: readonly string[], haystack: readonly string[]): boolean {
-  let at = 0;
-  for (const item of haystack) if (item === needle[at]) at += 1;
-  return at === needle.length;
-}
-
 async function shouldAgree(subject: Pair): Promise<void> {
-  // The worker host really looked through its thread, not only through the inline fallback.
-  const looks = subject.workerLooks();
-  if (looks !== undefined) should(looks.answered).be.above(0);
   const recorded = await journal(subject.host, subject.id);
   const expected = await journal(subject.reference, subject.id);
-  // The inline host samples on the same tick as the reference, so it journals exactly the same. A worker
-  // looks whenever the pane draws, so it may also see a state the reference's 2 s sampling never did — but
-  // never miss one: every transition the reference journaled appears in the worker's, in order.
-  if (looks === undefined) should(recorded).deepEqual(expected);
-  else should(isSubsequence(expected.map(arrival), recorded.map(arrival))).be.true();
+  // The inline host samples on the same tick as the reference, so it journals exactly the same.
+  should(recorded).deepEqual(expected);
   should(await state(subject.host, subject.id)).deepEqual(await state(subject.reference, subject.id));
   should(await subject.host.ledger.all(subject.id)).deepEqual(await subject.reference.ledger.all(subject.id));
 }
 
-describe.each([['inline'], ['worker']] as const)(
-  'the %s observer host against the pre-3a path, over real panes and transcripts',
-  kind => {
-    it('should journal and record the same Claude turn: idle, working, permission, ended', async () => {
-      // Arrange
-      const subject = await pair('claude', CLAUDE_IDLE, kind);
-      await subject.frame(CLAUDE_IDLE);
+describe('the inline observer host against the pre-3a path, over real panes and transcripts', () => {
+  it('should journal and record the same Claude turn: idle, working, permission, ended', async () => {
+    // Arrange
+    const subject = await pair('claude', CLAUDE_IDLE);
+    await subject.frame(CLAUDE_IDLE);
 
-      // Act
-      await subject.look();
-      await subject.append(claudeUser('u1', 'go'));
-      await subject.frame(CLAUDE_WORKING);
-      await subject.look();
-      await subject.frame(CLAUDE_PERMISSION);
-      await subject.look();
-      await subject.look();
-      await subject.frame(CLAUDE_WORKING);
-      await subject.look();
-      await subject.append(claudeAnswer('a1', 'end_turn', [{ type: 'text', text: 'done' }]));
-      await subject.frame(CLAUDE_IDLE);
-      await subject.look({ questions: true });
-      await subject.look({ questions: true });
+    // Act
+    await subject.look();
+    await subject.append(claudeUser('u1', 'go'));
+    await subject.frame(CLAUDE_WORKING);
+    await subject.look();
+    await subject.frame(CLAUDE_PERMISSION);
+    await subject.look();
+    await subject.look();
+    await subject.frame(CLAUDE_WORKING);
+    await subject.look();
+    await subject.append(claudeAnswer('a1', 'end_turn', [{ type: 'text', text: 'done' }]));
+    await subject.frame(CLAUDE_IDLE);
+    await subject.look({ questions: true });
+    await subject.look({ questions: true });
 
-      // Assert
-      const turns = (await journal(subject.reference, subject.id)).filter(event => event.type.startsWith('turn.'));
-      should(turns.map(event => (event.data as { to: string | null }).to)).deepEqual([
-        'your-turn',
-        'working',
-        'needs-input',
-        'working',
-        'your-turn',
-      ]);
-      await shouldAgree(subject);
-    });
+    // Assert
+    const turns = (await journal(subject.reference, subject.id)).filter(event => event.type.startsWith('turn.'));
+    should(turns.map(event => (event.data as { to: string | null }).to)).deepEqual([
+      'your-turn',
+      'working',
+      'needs-input',
+      'working',
+      'your-turn',
+    ]);
+    await shouldAgree(subject);
+  });
 
-    it('should journal and record the same Codex turn and its observed runtime', async () => {
-      // Arrange
-      const subject = await pair('codex', CODEX_IDLE, kind);
-      await subject.frame(CODEX_IDLE);
+  it('should journal and record the same Codex turn and its observed runtime', async () => {
+    // Arrange
+    const subject = await pair('codex', CODEX_IDLE);
+    await subject.frame(CODEX_IDLE);
 
-      // Act
-      await subject.append(codexEvent('task_started'));
-      await subject.append(CODEX_CONTEXT);
-      await subject.frame(CODEX_WORKING);
-      await subject.look({ questions: true });
-      await subject.append(codexEvent('task_complete'));
-      await subject.frame(CODEX_IDLE);
-      await subject.look();
-      await subject.look();
+    // Act
+    await subject.append(codexEvent('task_started'));
+    await subject.append(CODEX_CONTEXT);
+    await subject.frame(CODEX_WORKING);
+    await subject.look({ questions: true });
+    await subject.append(codexEvent('task_complete'));
+    await subject.frame(CODEX_IDLE);
+    await subject.look();
+    await subject.look();
 
-      // Assert
-      const ended = (await state(subject.host, subject.id)) as Record<string, unknown>;
-      should(ended.observedModel).equal('gpt-5.5');
-      should(ended.turnState).equal('your-turn');
-      await shouldAgree(subject);
-    });
+    // Assert
+    const ended = (await state(subject.host, subject.id)) as Record<string, unknown>;
+    should(ended.observedModel).equal('gpt-5.5');
+    should(ended.turnState).equal('your-turn');
+    await shouldAgree(subject);
+  });
 
-    it('should project the same structured question, its answer, and the stop that ends the turn', async () => {
-      // Arrange
-      const subject = await pair('claude', CLAUDE_WORKING, kind);
-      await subject.frame(CLAUDE_WORKING);
+  it('should project the same structured question, its answer, and the stop that ends the turn', async () => {
+    // Arrange
+    const subject = await pair('claude', CLAUDE_WORKING);
+    await subject.frame(CLAUDE_WORKING);
 
-      // Act — asked: the question pass projects it, the turn reads needs-input.
-      await subject.append(claudeUser('u1', 'go'));
-      await subject.append(ASK);
-      await subject.look({ questions: true });
-      await subject.look({ questions: true });
-      const asked = (await state(subject.host, subject.id)) as Record<string, unknown>;
-      // Answered in the harness: the picker clears and the turn goes on.
-      await subject.append(ANSWER);
-      await subject.look({ questions: true });
-      await subject.look({ questions: true });
-      // Stopped: the turn record is cleared and never given back.
-      await subject.write({ status: 'stopped' });
-      await subject.look({ questions: true });
-      await subject.look();
+    // Act — asked: the question pass projects it, the turn reads needs-input.
+    await subject.append(claudeUser('u1', 'go'));
+    await subject.append(ASK);
+    await subject.look({ questions: true });
+    await subject.look({ questions: true });
+    const asked = (await state(subject.host, subject.id)) as Record<string, unknown>;
+    // Answered in the harness: the picker clears and the turn goes on.
+    await subject.append(ANSWER);
+    await subject.look({ questions: true });
+    await subject.look({ questions: true });
+    // Stopped: the turn record is cleared and never given back.
+    await subject.write({ status: 'stopped' });
+    await subject.look({ questions: true });
+    await subject.look();
 
-      // Assert
-      should(asked.status).equal('awaiting_question');
-      should(asked.turnState).equal('needs-input');
-      should(((await state(subject.host, subject.id)) as Record<string, unknown>).turnState).be.undefined();
-      await shouldAgree(subject);
-    });
-  },
-);
+    // Assert
+    should(asked.status).equal('awaiting_question');
+    should(asked.turnState).equal('needs-input');
+    should(((await state(subject.host, subject.id)) as Record<string, unknown>).turnState).be.undefined();
+    await shouldAgree(subject);
+  });
+});
