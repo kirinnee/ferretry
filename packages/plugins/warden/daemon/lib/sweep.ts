@@ -276,7 +276,6 @@ import { DEFAULT_TICK_SECONDS, type HostLoad, loadFactor } from './sus.ts';
 import { instantMs } from './time.ts';
 import {
   effectiveLayers,
-  firstResponse,
   forgetPassedOn,
   guardBackingOff,
   guardHealthAfter,

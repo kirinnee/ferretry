@@ -86,16 +86,18 @@ export async function liveGate(
   } else if (act !== 'interrupt' && act !== 'nudge') return 'there is no episode for it';
   const asked = await ports.prompt(sessionId);
   if (asked === undefined) return 'what its screen asks could not be read';
-  const notReady = notReadyReason({ ...asked, compacting: act !== 'message' && ports.compacting(sessionId) });
+  const physical = act !== 'message' && act !== 'nudge';
+  const notReady = notReadyReason({ ...asked, compacting: physical && ports.compacting(sessionId) });
   if (notReady !== undefined) return notReady;
   // Escape needs the turn to be worked right now: a prompt that came back is a ferret that finished, not one that is stuck.
   if ((act === 'interrupt' || act === 'nudge') && (ferret.state !== 'working' || asked.turnState !== 'working'))
     return 'it is not in the middle of a turn';
-  const held = await ports.ownerHold(sessionId);
+  // Courtesy nudges go through Mailbox, which waits for the person typing. Holds govern the physical recovery steps.
+  const held = act === 'nudge' ? undefined : await ports.ownerHold(sessionId);
   if (held !== undefined) return held;
   const fresh = await ports.fresh(sessionId);
   if (fresh !== undefined) return fresh;
-  const lastHold = await ports.ownerHold(sessionId);
+  const lastHold = act === 'nudge' ? undefined : await ports.ownerHold(sessionId);
   if (lastHold !== undefined) return lastHold;
-  return notReadyReason({ compacting: act !== 'message' && ports.compacting(sessionId) });
+  return notReadyReason({ compacting: physical && ports.compacting(sessionId) });
 }

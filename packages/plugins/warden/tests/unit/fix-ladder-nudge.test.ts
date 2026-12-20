@@ -299,3 +299,20 @@ test('a closed loop note without a debt is not read, retried, or newly reported'
   expect(w.calls).toHaveLength(1);
   expect(w.told).toEqual([]);
 });
+
+test('proven non-delivery survives a later unreadable status and alone permits the second attempt after its wait', async () => {
+  const { w, run, settle } = world();
+  w.send = 'queued';
+  await run();
+  w.status = 'not-delivered';
+  await settle();
+  w.status = 'unknown';
+  await settle();
+  expect(w.state.recoveryNotes?.f?.delivery).toBe('not-delivered');
+  expect(w.calls).toHaveLength(1);
+  w.now += 10000;
+  await settle();
+  expect(w.calls).toHaveLength(2);
+  expect(w.calls[1]).not.toBe(w.calls[0]);
+  expect(w.state.recoveryNotes?.f?.tries).toBe(2);
+});

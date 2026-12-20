@@ -6,7 +6,7 @@ import { fakeRuntimes } from '@ferretry/plugin-runtimes/contract/testing';
 import { fakeTerminals } from '@ferretry/plugin-terminals/contract/testing';
 import type { LivenessSample } from '@ferretry/plugin-terminals/contract';
 import { WARDEN_STATE } from '../../contract/index.ts';
-import { INTERRUPT_MESSAGE, LADDER_STOP_REASON } from '../../daemon/lib/index.ts';
+import { INTERRUPT_MESSAGE, LADDER_STOP_REASON, REFLEX_NUDGE_MESSAGE } from '../../daemon/lib/index.ts';
 import { findAll } from '../../daemon/ask-reads.ts';
 import { createWardenSubsystem } from '../../daemon/subsystem.ts';
 import { wardenAsks } from '../support/asks.ts';
@@ -75,7 +75,7 @@ function world(
               kind: 'read',
               causes: [
                 {
-                  at: new Date(fake.clock.nowMs()).toISOString(),
+                  at: new Date(fake.clock.nowMs()).toISOString() as never,
                   act: 'stop',
                   actor: { kind: options.restartRefusal === 'owner-stop' ? 'owner' : 'warden' },
                   bootId: 'test-boot',
@@ -556,5 +556,19 @@ it.each(['machine', 'login', 'folder', 'unreadable', 'cause', 'owner-stop'] as c
     should(told[0]).containEql(
       stopped ? 'could not be started again' : 'left f1 running because its restart prerequisites were refused',
     );
+  },
+);
+
+it.each(['page', 'terminals-fail'] as const)(
+  'a courtesy nudge and frozen flag still reach a ferret with %s; recovery leaves the held surface alone',
+  async surfaces => {
+    const w = world({ surfaces });
+    await w.pass(20 * 60);
+    await w.sweep();
+    should((await w.typedTo('f1')).filter(text => text === REFLEX_NUDGE_MESSAGE)).have.length(1);
+    const flags = (await w.state()).lastAnomalies as readonly { kind: string; sessionId: string }[];
+    should(flags.some(flag => flag.kind === 'agent_frozen' && flag.sessionId === 'f1')).be.true();
+    should(w.pressed).eql([]);
+    should(w.ferrets.stops).eql([]);
   },
 );

@@ -98,3 +98,29 @@ test.each(['clear', 'held', 'launched', 'config', 'unknown'] as const)(
     expect(told.length).toBe(kind === 'clear' ? 1 : 0);
   },
 );
+
+test.each(['held', 'unreadable', 'compacting'] as const)(
+  'a %s courtesy nudge stays with Mailbox while physical recovery is protected',
+  async kind => {
+    const { liveGate } = await import('../../daemon/lib/stuck-gate.ts');
+    let reads = 0;
+    const ports = {
+      ferret: async () => ({ state: 'working' as const, mode: 'auto' as const, waiting: false, finished: false }),
+      prompt: async () => ({ turnState: 'working' as const }),
+      ownerHold: async () => {
+        reads++;
+        if (kind === 'unreadable') throw Error('surface unknown');
+        return 'owner holds it';
+      },
+      launch: async () => '%1',
+      launchedSince: () => false,
+      fresh: async () => undefined,
+      nowMs: () => NOW,
+      compacting: () => kind === 'compacting',
+    };
+    const proof = { at: AT, launch: '%1', phase: 'intended' as const };
+    expect(await liveGate(ports, 'f', 'nudge', proof)).toBeUndefined();
+    expect(reads).toBe(0);
+    expect(await liveGate(ports, 'f', 'interrupt', proof).catch(() => 'unreadable')).not.toBeUndefined();
+  },
+);

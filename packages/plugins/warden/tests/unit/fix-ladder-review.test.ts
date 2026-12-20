@@ -236,9 +236,17 @@ test('lead reports distinguish an unknown restart, stopped without replacement, 
   const unknown = buildLeadReport(ferret, { kind: 'unanswered', stopped: false, restart: 'unknown' });
   const stopped = buildLeadReport(ferret, { kind: 'unanswered', stopped: false, restart: 'stopped' });
   const note = buildLeadReport(ferret, { kind: 'unanswered', stopped: false, nudgeUnproven: true });
+  const refused = buildLeadReport(ferret, {
+    kind: 'unanswered',
+    stopped: false,
+    restart: 'refused',
+    restartWhy: 'the work folder is missing',
+  });
   expect(unknown.happened).toContain('will not repeat');
   expect(stopped.happened).toContain('could not be started again');
   expect(note.happened).toContain('did not interrupt or stop');
+  expect(refused.happened).toContain('left ferret running');
+  expect(refused.why).toBe('the work folder is missing');
 });
 
 test('a crash before an undelivered word was reported retains that debt even through disabled recovery', async () => {
@@ -289,4 +297,40 @@ test('monitor watches restore the durable nudge and latest action, excluding clo
   expect(watches.get('f')).toMatchObject({ at: AT, lastActAt: AT, nudge: { at: AT, delivery: 'unknown', tries: 1 } });
   expect(watches.get('pressed')).toMatchObject({ at: AT, lastActAt: AT, phase: 'pressed' });
   expect(watches.has('closed')).toBe(false);
+});
+
+test('a future recovery deadline is clamped and saved once rather than renewed at every look', async () => {
+  const { w, run } = world();
+  const future = new Date(NOW + 3600000).toISOString();
+  w.state = {
+    recoveryEpisodes: { f: { ...row, phase: 'resume-requested', restartAt: future, stopCause: 'own-stop' } },
+    recoveryRestarts: { f: [future] },
+  };
+  await run('none', false);
+  const clamped = new Date(NOW).toISOString();
+  expect(w.state.recoveryEpisodes?.f?.restartAt).toBe(clamped);
+  expect(w.state.recoveryRestarts?.f).toEqual([clamped]);
+  w.now += 5000;
+  await run('none', false);
+  expect(w.state.recoveryEpisodes?.f?.restartAt).toBe(clamped);
+  expect(w.calls).toEqual([]);
+});
+test('a throwing lead outbox keeps its word and budget until acceptance, then permits recovery cleanup', async () => {
+  const { w, ports, run } = world();
+  const lead = ports.lead;
+  ports.lead = async () => {
+    throw Error('outbox unavailable');
+  };
+  w.throwDoor = true;
+  await run();
+  expect(w.state.recoveryEpisodes?.f?.leadOwed).toBe('restart-unknown');
+  expect(w.state.recoveryEpisodes?.f?.told).toBeUndefined();
+  expect(w.state.recoveryRestarts?.f).toHaveLength(1);
+  ports.lead = lead;
+  w.lead = 'pending';
+  await run('answered');
+  await run('none');
+  expect(w.state.recoveryEpisodes?.f).toBeUndefined();
+  expect(w.told).toHaveLength(1);
+  expect(w.state.recoveryRestarts?.f).toHaveLength(1);
 });
