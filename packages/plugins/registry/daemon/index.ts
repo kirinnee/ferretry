@@ -24,6 +24,7 @@ import {
 import { itemProviders } from './adapters/items.ts';
 import { FIND_INDEX_WORKER_URL, findIndexClient } from './adapters/find/index-client.ts';
 import { RegistryFindService } from './lib/find/service.ts';
+import { findOwnLists } from './lib/find/own-lists.ts';
 import { registryFindRoutes } from './lib/routes/registry-find.ts';
 import { APP_ORIGIN, DIRECTORY_ORIGIN, connectionFacts, type RegistryKernel } from './adapters/host-facts.ts';
 import { toBase64Url } from './lib/relay-wire/index.ts';
@@ -297,7 +298,8 @@ export default implementDaemon(manifest, {
     });
     const find = new RegistryFindService({
       index: findIndex,
-      own: async () => ({ sources: [], installed: [] }),
+      own: async () =>
+        await findOwnLists({ registries: async () => await registries.list(), installs: () => installs.list() }),
       // A list whose plugin is off provides nothing, so its rows go.
       lists: () =>
         [...ctx.hooks.providers(RegistryFindSources)].map(([id, list]) => ({
