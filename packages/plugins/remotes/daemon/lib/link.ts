@@ -99,7 +99,7 @@ export class WorkerLink implements SocketHandler {
           t: 'welcome',
           protocol: REMOTES_PROTOCOL,
           worker: this.deps.workerId,
-          ...(parsed.notes === undefined ? {} : { notes: parsed.notes }),
+          ...(parsed.notes === undefined ? {} : { notes: [...parsed.notes] }),
         };
         this.deps.downstream.send(JSON.stringify(welcome));
       },
