@@ -127,3 +127,21 @@ test('drained: at once when nothing is buffered, on the socket drain when someth
   expect(calls).toBe(101);
   expect(r.handler.ended).toBe(1);
 });
+
+test('a drain listener that throws is its own failure: the others are still told, the socket stays up', async () => {
+  const r = await rig();
+  const told: string[] = [];
+  r.buffered = 10;
+  r.down().drained?.(() => {
+    throw new Error('boom');
+  });
+  r.down().drained?.(() => void told.push('after'));
+  socketBehaviour.drain?.(r.socket);
+  expect(told).toEqual(['after']);
+  r.buffered = 0;
+  r.down().drained?.(() => {
+    throw new Error('boom again');
+  });
+  await Bun.sleep(1);
+  expect(r.closes).toEqual([]);
+});
