@@ -47,9 +47,17 @@ const HOSTED_PROVIDER_KEYS: Readonly<Record<string, readonly string[]>> = {
   minimax: ['MINIMAX_API_KEY'],
 };
 
-/** Whether the variables a login hands OpenCode include one of `names`. */
+/**
+ * Whether a provider variable is a CREDENTIAL (a key, token, secret or credentials file). A provider's `env` list also names account
+ * and resource METADATA (`AZURE_RESOURCE_NAME`, `CLOUDFLARE_ACCOUNT_ID`, `*_BASE_URL`), which authenticates nothing: holding only
+ * those never makes a login eligible for a provider's list.
+ */
+const CREDENTIAL_NAME = /(?:KEY|TOKEN|SECRET|CREDENTIALS)(?:_ID)?$/u;
+const isCredentialName = (name: string): boolean => CREDENTIAL_NAME.test(name);
+
+/** Whether the variables a login hands OpenCode (its own half, or a legacy shared environment) include a CREDENTIAL among `names`. */
 const holdsKey = (given: Readonly<Record<string, string>>, names: readonly string[] | undefined): boolean =>
-  names?.some(name => Object.hasOwn(given, name)) === true;
+  names?.some(name => isCredentialName(name) && Object.hasOwn(given, name)) === true;
 
 /**
  * Presets whose Claude or Codex half names the SAME ids OpenCode's provider serves (checked against models.dev): only
@@ -142,9 +150,7 @@ export async function opencodeModels(
       : hostedChoices(sources.catalogs[catalogId], named, template.preset);
   }
   const providers = sources.discovery.providers;
-  const matches = Object.entries(providers).filter(([, provider]) =>
-    provider.env?.some(name => Object.hasOwn(given, name)),
-  );
+  const matches = Object.entries(providers).filter(([, provider]) => holdsKey(given, provider.env));
   const providerId =
     presetProvider ??
     (catalogId === undefined

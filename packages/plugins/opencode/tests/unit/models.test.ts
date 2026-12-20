@@ -482,3 +482,59 @@ test('with discovery a catalog-backed login that holds only another provider’s
   ]);
   expect((await opencodeModels(f.logins, 'key', now)).choices.length).toBeGreaterThan(0);
 });
+
+test('a login holding only a provider’s account or resource METADATA lists nothing; it needs an actual key or token, for every kind of environment', async () => {
+  const f = fixture({ preset: false });
+  // The provider's env list names metadata beside its key (models.dev: AZURE_RESOURCE_NAME, CLOUDFLARE_ACCOUNT_ID, *_BASE_URL).
+  f.sources.discovery!.providers.deepseek!.env = [
+    'DEEPSEEK_ACCOUNT_ID',
+    'DEEPSEEK_BASE_URL',
+    'DEEPSEEK_RESOURCE_NAME',
+    'DEEPSEEK_API_KEY',
+  ];
+  const give = (shape: 'env' | 'opencode', env: Record<string, string>) =>
+    f.logins.setTemplates([
+      {
+        id: 'key',
+        kind: 'templates',
+        harness: HarnessKeySchema.parse('opencode'),
+        ...(shape === 'env' ? { env } : { opencode: { env } }),
+      },
+    ]);
+  const metadata = {
+    DEEPSEEK_ACCOUNT_ID: 'acct-1',
+    DEEPSEEK_BASE_URL: 'https://example.test',
+    DEEPSEEK_RESOURCE_NAME: 'res',
+  };
+  for (const shape of ['env', 'opencode'] as const) {
+    give(shape, metadata);
+    expect(await opencodeModels(f.logins, 'key', now)).toEqual({ choices: [] }); // no provider is even matched by a metadata name
+    give(shape, { ...metadata, DEEPSEEK_API_KEY: '${secret:DEEPSEEK_API_KEY}' });
+    expect((await opencodeModels(f.logins, 'key', now)).choices.length).toBeGreaterThan(0);
+  }
+});
+
+test('a preset or catalog names the provider, and metadata alone still lists nothing (the legacy shared environment too)', async () => {
+  const f = fixture();
+  f.sources.discovery!.providers.deepseek!.env = ['DEEPSEEK_BASE_URL', 'DEEPSEEK_API_KEY'];
+  f.logins.setTemplates([
+    {
+      id: 'key',
+      kind: 'templates',
+      harness: HarnessKeySchema.parse('opencode'),
+      preset: 'deepseek',
+      env: { DEEPSEEK_BASE_URL: 'https://example.test' },
+    },
+  ]);
+  expect(await opencodeModels(f.logins, 'key', now)).toEqual({ choices: [] });
+  f.logins.setTemplates([
+    {
+      id: 'key',
+      kind: 'templates',
+      harness: HarnessKeySchema.parse('opencode'),
+      preset: 'deepseek',
+      env: { DEEPSEEK_BASE_URL: 'https://example.test', DEEPSEEK_API_KEY: '${secret:DEEPSEEK_API_KEY}' },
+    },
+  ]);
+  expect((await opencodeModels(f.logins, 'key', now)).choices.length).toBeGreaterThan(0);
+});
