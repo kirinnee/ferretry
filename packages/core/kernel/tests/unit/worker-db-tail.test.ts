@@ -254,3 +254,56 @@ describe('a format step and an appended CREATE together', () => {
     expect(resumed.tail.steps).toHaveLength(1);
   });
 });
+
+/** The two shapes the shipped stores append: the asks index (a multi-line fts5 CREATE, then a trigger whose body holds `;`). */
+const FTS = `CREATE VIRTUAL TABLE cards_fts USING fts5(
+     title, body UNINDEXED,
+     tokenize = 'unicode61 remove_diacritics 2', prefix = '2 3')`;
+const FTS_OUT =
+  'CREATE TRIGGER cards_fts_out AFTER DELETE ON cards BEGIN DELETE FROM cards_fts WHERE rowid = old.id; END';
+
+describe('an appended full-text table is an additive CREATE (the asks_fts / tasks_fts open bug)', () => {
+  test('a file built before the index gains the fts5 table and its trigger, the hash follows, the rows are untouched', () => {
+    const db = built();
+    const { tail } = openSchema(db, [CARDS, FTS, FTS_OUT], 'f');
+    expect(tail.steps.map(step => step.sql)).toEqual([FTS, FTS_OUT]);
+    while (tailPending(tail)) runTailStep(db, tail);
+    expect(objects(db)).toEqual(expect.arrayContaining(['cards_fts', 'cards_fts_out']));
+    expect(hashOf(db)).toBe(schemaHash([CARDS, FTS, FTS_OUT]));
+    db.run("INSERT INTO cards_fts (rowid, title) VALUES (1, 'kept')");
+    expect(db.query('SELECT rowid FROM cards_fts WHERE cards_fts MATCH ?', ['kep*'])).toEqual([{ rowid: 1 }]);
+    db.run('DELETE FROM cards WHERE id = 1');
+    expect(db.query('SELECT rowid FROM cards_fts')).toEqual([]); // the trigger after it works too
+    expect(installSchema(db, [CARDS, FTS, FTS_OUT], 'f')).toBeUndefined(); // reopening is a no-op
+  });
+
+  test('a quoted table name and any case of the keywords are accepted', () => {
+    const db = built();
+    installSchema(db, [CARDS, 'create virtual table "cards fts" using FTS5(title)'], 'f');
+    expect(objects(db)).toContain('cards fts');
+  });
+
+  test.each([
+    ['another module', 'CREATE VIRTUAL TABLE cards_r USING rtree(id, a, b)'],
+    ['the fts5vocab module', 'CREATE VIRTUAL TABLE cards_v USING fts5vocab(cards_fts, row)'],
+    ['a second statement', `${FTS}; DROP TABLE cards`],
+    ['a comment', `${FTS} -- and then some`],
+    ['a block comment', 'CREATE VIRTUAL TABLE cards_c USING fts5(title /* x */)'],
+    ['a temp virtual table', 'CREATE VIRTUAL TABLE temp.cards_t USING fts5(title)'],
+    ['a plain ALTER', 'ALTER TABLE cards ADD COLUMN extra TEXT'],
+    ['a DROP', 'DROP TABLE cards'],
+  ])('%s is still refused by sentence, nothing runs, the file is untouched', (_name, statement) => {
+    const db = built();
+    const before = objects(db);
+    let message = '';
+    try {
+      installSchema(db, [CARDS, statement], 'f');
+    } catch (error) {
+      message = error instanceof Error ? error.message : String(error);
+    }
+    expect(message).toContain('refused');
+    expect(objects(db)).toEqual(before);
+    expect(hashOf(db)).toBe(schemaHash([CARDS]));
+    expect(db.query('SELECT title FROM cards')).toEqual([{ title: 'kept' }]);
+  });
+});

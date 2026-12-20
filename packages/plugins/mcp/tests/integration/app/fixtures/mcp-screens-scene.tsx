@@ -1,7 +1,7 @@
 import { createRoot } from 'react-dom/client';
 import { McpScreensPanel } from '../../../../app/mcp-apps/review.tsx';
 import { sha256Hex } from '../../../../contract/rules.ts';
-import { scriptedClient } from '../../../unit/app/mcp-fixtures.ts';
+import { scriptedClient, type Call } from '../../../unit/app/mcp-fixtures.ts';
 
 const params = new URLSearchParams(location.search);
 document.documentElement.dataset.theme = params.get('theme') ?? 'studio-light';
@@ -18,7 +18,7 @@ const screen = {
   bytes: new TextEncoder().encode(html).byteLength,
   tools: ['chart', 'refresh'],
 };
-const calls: { route: string; body?: unknown }[] = [];
+const calls: Call[] = [];
 let on = false;
 let approved = view === 'approved';
 const client = scriptedClient(
