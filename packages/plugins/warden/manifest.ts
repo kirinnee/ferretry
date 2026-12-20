@@ -1,3 +1,4 @@
+import { WARDEN_BOOT_RECOVERY } from './contract/boot-recovery.ts';
 import { BoardPort } from '@ferretry/plugin-board/contract';
 import { BrowsersPort } from '@ferretry/plugin-browsers/contract';
 import { ConversationPort, TurnEnded } from '@ferretry/plugin-conversation/contract';
@@ -8,6 +9,7 @@ import { appAction, definePlugin, panel, route, screen, settingsTab, verb } from
 import { AsksPortV2 } from '@ferretry/core-asks/contract/v2';
 import {
   ACTIONS_ROW_SLOT,
+  AutoResumeDecide,
   FerretChanged,
   FerretSignal,
   FerretStopIntent,
@@ -248,6 +250,7 @@ export default definePlugin({
   data: {
     state: [
       WARDEN_STATE,
+      WARDEN_BOOT_RECOVERY,
       WARDEN_REPORTS,
       WARDEN_JEV_CHECKS,
       WARDEN_REMEMBERED,
@@ -265,7 +268,13 @@ export default definePlugin({
   // The built-in dialog rules are the harness plugins' (`warden.dialog-rules.<harness>`): each takes its hook, this plugin
   // OFFERS them and reads what is provided (the Runtimes' component sources are the same shape).
   hooks: {
-    takes: [{ hook: FerretChanged }, { hook: FerretSignal }, { hook: FerretStopIntent }, { hook: TurnEnded }],
+    takes: [
+      { hook: AutoResumeDecide, priority: 100 },
+      { hook: FerretChanged },
+      { hook: FerretSignal },
+      { hook: FerretStopIntent },
+      { hook: TurnEnded },
+    ],
     offers: [{ hook: WardenDialogRulesClaude }, { hook: WardenDialogRulesCodex }],
   },
 
@@ -281,6 +290,9 @@ export default definePlugin({
       asked: false,
     },
   ],
+  // Every ferret's brief carries the three ways to reach the owner (Warden › People: ask, input, notice), so a
+  // ferret that needs the owner raises an ask instead of asking in its own chat. `role: 'any'`, every harness.
+  instructions: [{ id: 'reaching-owner', text: 'instructions/reaching-owner.md', when: { role: 'any' } }],
   doctor: ['warden-sweep'],
   // It reads reports and the Jev guard model over the network; it starts wardens (ferrets) through Ferrets, not a process.
   permissions: { roots: [], network: ['api.typesafe.ai'], spawn: [], secrets: ['JEV_API_KEY'] },

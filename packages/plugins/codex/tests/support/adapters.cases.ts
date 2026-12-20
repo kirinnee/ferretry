@@ -39,6 +39,33 @@ export function adaptersCases(): void {
   }
 
   describe('what the host says about programs', () => {
+    it('identifies Linux and macOS executables with fixed platform stat flags and refuses unknown output', async () => {
+      for (const [platform, metadata, flags] of [
+        [
+          'Linux',
+          '1:2:100:2026-12-20 01:00:00.000000001 +0000:2026-12-20 01:00:00.000000002 +0000',
+          ['-c', '%d:%i:%s:%y:%z', '/real/codex'],
+        ],
+        ['Darwin', '1:2:100:1790000000.123456789:1790000001.123456789', ['-f', '%d:%i:%z:%Fm:%Fc', '/real/codex']],
+      ] as const) {
+        let output: string | undefined = metadata;
+        const scripted = new Scripted(program => {
+          if (program === 'realpath') return { stdout: '/real/codex' };
+          if (program === 'uname') return { stdout: platform };
+          return output === undefined ? { exitCode: 1 } : { stdout: output };
+        });
+        const host = new HostPrograms(scripted);
+        should(await host.executableIdentity('/bin/codex')).equal(JSON.stringify(['/real/codex', metadata]));
+        should(scripted.asked.find(question => question.program === 'stat')?.args).eql(flags);
+        for (const unknown of [undefined, '', 'unrecognized format']) {
+          output = unknown;
+          should(await host.executableIdentity('/bin/codex')).be.undefined();
+        }
+      }
+      const absent = new HostPrograms(new Scripted(() => ({ exitCode: 1 })));
+      should(await absent.executableIdentity('/bin/codex')).be.undefined();
+    });
+
     it('resolves a name through `which`, and answers nothing for a program that is missing or refused', async () => {
       const host = new HostPrograms(
         new Scripted(program => (program === 'which' ? { stdout: '/usr/bin/npm\n' } : 'throws')),

@@ -182,14 +182,14 @@ describe('ports-pending', () => {
     ).toContain('pendingHalves names the app half of alpha, but it is a real half');
   });
   test('pendingHalves only shrinks: a re-added entry fails, the one-time correction passes', async () => {
-    const f = ws([{ id: 'alpha' }, { id: 'catalogs' }], {
-      pending: ['alpha', 'catalogs'],
-      pendingHalves: { alpha: ['app'], catalogs: ['app'] },
+    const f = ws([{ id: 'alpha' }, { id: 'registry' }], {
+      pending: ['alpha', 'registry'],
+      pendingHalves: { alpha: ['app'], registry: ['app'] },
     });
-    f.write('base.json', JSON.stringify({ format: 1, pending: ['alpha', 'catalogs'] }));
+    f.write('base.json', JSON.stringify({ format: 1, pending: ['alpha', 'registry'] }));
     const found = messages(await run(portsPending, f, { base: `file:${join(f.root, 'base.json')}` }));
     expect(found).toContain('pendingHalves alpha app was added; pendingHalves may only shrink');
-    expect(found).not.toContain('pendingHalves catalogs app was added');
+    expect(found).not.toContain('pendingHalves registry app was added');
   });
   test('pending only shrinks: a ruled id may re-enter by a one-time ruling; any other new id fails', async () => {
     const base = JSON.stringify({ format: 1, pending: ['alpha'], pendingHalves: { alpha: ALL } });
@@ -871,7 +871,7 @@ describe('source scans', () => {
           'daemon/adapters/webrtc/other.ts': 'const platform = process.platform;',
         },
       },
-      { id: 'catalogs', files: { 'worker/src/worker.ts': 'await fetch("https://fixture.invalid");' } },
+      { id: 'registry', files: { 'worker/src/worker.ts': 'await fetch("https://fixture.invalid");' } },
       {
         id: 'browsers',
         files: {
@@ -969,7 +969,7 @@ describe('source scans', () => {
       'catalog-word.ts',
       "export const retiredAt = 'version_retired';\nexport const legacyRetired = 'migration';\n",
     );
-    const own = compatIn(source, 'packages/plugins/catalogs/daemon/lib/document.ts');
+    const own = compatIn(source, 'packages/plugins/registry/daemon/lib/document.ts');
     expect(own.length).toBe(2);
     expect(own.every(finding => finding.where.endsWith(':2'))).toBe(true);
     expect(compatIn(source, 'packages/plugins/access/daemon/lib/document.ts').length).toBe(4);
@@ -1958,7 +1958,7 @@ describe('shell-provides', () => {
       found(
         half('agenda', { fragments: [{ form: 'keyed', key: 'agenda' }], device: ['deep-link'] }),
         half('runtimes', { fragments: [{ form: 'keyed', key: 'machines', strip: false }] }),
-        half('catalogs', { fragments: [{ form: 'path', screen: 'join' }] }),
+        half('registry', { fragments: [{ form: 'path', screen: 'join' }] }),
       ),
     ).toEqual([]);
   });
@@ -1988,10 +1988,10 @@ describe('shell-provides', () => {
       ]);
   });
   test('planted: a path on a screen the plugin does not declare, or one that is not daemon-less, is found', () => {
-    expect(found(half('catalogs', { fragments: [{ form: 'path', screen: 'pair' }] }))).toEqual([
+    expect(found(half('registry', { fragments: [{ form: 'path', screen: 'pair' }] }))).toEqual([
       'declares a path fragment on screen "pair", which its manifest does not declare',
     ]);
-    expect(found(half('catalogs', { fragments: [{ form: 'path', screen: 'main' }] }))).toEqual([
+    expect(found(half('registry', { fragments: [{ form: 'path', screen: 'main' }] }))).toEqual([
       'declares a path fragment on screen "main", which is not daemon-less',
     ]);
   });

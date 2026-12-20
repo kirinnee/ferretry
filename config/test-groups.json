@@ -20,7 +20,7 @@
     {
       "name": "plugins-a",
       "prefixes": [
-        "packages/plugins/catalogs/",
+        "packages/plugins/registry/",
         "packages/plugins/browsers/",
         "packages/plugins/terminals/",
         "packages/std/"
@@ -95,7 +95,7 @@
         "packages/app/tests/integration/a",
         "packages/plugins/pulls/",
         "packages/app/tests/integration/st",
-        "packages/plugins/catalogs/",
+        "packages/plugins/registry/",
         "packages/core/vault/",
         "packages/app/tests/integration/g"
       ]

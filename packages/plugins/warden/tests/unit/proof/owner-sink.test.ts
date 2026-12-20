@@ -247,6 +247,7 @@ const moverOver = (options: { readonly broken?: boolean } = {}): AutoMoveBasePor
     stopJobs: async () => ({ stopped: [], survivors: [] }),
     move: async () => undefined,
     resume: async () => undefined,
+    launchOf: async () => ({ model: 'exact-model' }),
     agentOf: async () => 'claude-a-wrapper',
     ledger: {
       read: async () => memory,
@@ -302,6 +303,7 @@ describe('the ports the sink hands the services', () => {
       stopJobs: async () => ({ stopped: [], survivors: [] }),
       move: async () => undefined,
       resume: async () => undefined,
+      launchOf: async () => ({ model: 'exact-model' }),
       agentOf: async () => undefined,
       ledger: { read: async () => undefined, write: async () => undefined },
       emit: async () => undefined,

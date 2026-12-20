@@ -4,7 +4,12 @@ import {
   type FyEventStreamIdleScope,
 } from '../../protocol/session.ts';
 import type { SessionLiveActivity } from '../../protocol/session-live.ts';
-import type { SocketDownstream, SocketFrame, SocketHandler } from '@ferretry/kernel/contract';
+import {
+  STREAM_CATCH_UP,
+  type SocketDownstream,
+  type SocketFrame,
+  type SocketHandler,
+} from '@ferretry/kernel/contract';
 import { sameLiveReading } from '../live/policy.ts';
 import { type DraftMemory, type DraftReading, planDraftFrames } from './draft-frames.ts';
 import { journalEventToFyEvent, type StoredSessionEvent } from '../peers/reads.ts';
@@ -15,20 +20,22 @@ import { journalEventToFyEvent, type StoredSessionEvent } from '../peers/reads.t
  */
 export const FLEET_EVENT_BACKLOG_LIMIT = 5_000;
 /**
+ * The four bounds below are the kernel's one catch-up policy (`STREAM_CATCH_UP`, shared with Device Sync), never a copy.
+ *
  * How much history a reconnecting reader is handed before it is told to re-read instead. A reader that slept through
  * thousands of events would otherwise pull all of them through a relay just to catch up, and the socket's own buffer
  * bound ({@link EVENT_STREAM_MAX_BUFFER_BYTES}) would then drop it as a slow reader. Past either bound the daemon sends one
  * `reset` frame instead: the reader's ordinary reads are the truth, and the stream continues live from there.
  */
-export const CATCHUP_MAX_EVENTS = 128;
+export const CATCHUP_MAX_EVENTS = STREAM_CATCH_UP.maxEvents;
 /** The same bound in encoded frame bytes, for a gap of few but large events (and the fleet tail's byte cap). */
-export const CATCHUP_MAX_BYTES = 1_024 * 1_024;
+export const CATCHUP_MAX_BYTES = STREAM_CATCH_UP.maxBytes;
 /** A quiet socket proves it is live after the same window the polling port established. */
 export const EVENT_STREAM_IDLE_MS = 30_000;
 /** Live appends admitted while durable replay is still in flight. */
-export const EVENT_STREAM_MAX_PENDING = 4_096;
+export const EVENT_STREAM_MAX_PENDING = STREAM_CATCH_UP.maxPending;
 /** A slow reader may hold at most one MiB in the host socket. */
-export const EVENT_STREAM_MAX_BUFFER_BYTES = 1_024 * 1_024;
+export const EVENT_STREAM_MAX_BUFFER_BYTES = STREAM_CATCH_UP.maxBufferBytes;
 /**
  * How often a `?live=1` stream samples its working turn: twice a second. Fast enough that the
  * reader's count-up always has a fresh target, slow enough that a watched session costs one pane

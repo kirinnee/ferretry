@@ -249,7 +249,8 @@ jobs:
       - name: Run the static parts
         env:
           FY_CI_QUICK_PARALLEL: '3'
-          FY_CI_GATE_PARALLEL: '4'
+          # Two gates at once: with four, typecheck's tsc was OOM-killed on this 8x16 three times on train 12 (Dec 20).
+          FY_CI_GATE_PARALLEL: '2'
           # quick.sh derives FY_TSC_CACHE_DIR from $HOME, the directory mounted above, and on main empties it first.
           FY_CI_MAIN: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && '1' || '' }}
           FY_CI_CACHE_HIT: ${{ steps.cache.outputs.cache-hit }}

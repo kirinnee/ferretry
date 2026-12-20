@@ -1,5 +1,5 @@
 /**
- * A group's default sub-verb (parity rows V-0161 / V-0321): v4 RAN `catalog ls` for a bare `fy catalog` and `member ls`
+ * A group's default sub-verb (parity rows V-0161 / V-0321): v4 RAN `registry ls` for a bare `fy registry` and `member ls`
  * for a bare `fy member` (commander's `isDefault`), where 5.0 refused with "needs a sub-verb". A manifest `verb(...)` can
  * be declared its group's default; a bare group with one runs it with the flags passed through, a bare group without one
  * keeps the refusal, and an unknown sub-verb is still refused (exit 2) whatever stands before it.
@@ -147,7 +147,7 @@ describe('through the shell', () => {
 
 /** The groups v4 ran a default for that 5.0 has as a group, and the default each declares (the rest: see the unit's report). */
 const DECLARED: Readonly<Record<string, string>> = {
-  catalog: 'catalog ls',
+  registry: 'registry ls',
   member: 'member ls',
   device: 'device ls',
   account: 'account ls',
@@ -188,7 +188,7 @@ describe('the real registry', () => {
   it('V-0023 a bare `fy account site recipe` shows a sign-in’s recipe', () =>
     bare('account site recipe', 'account site recipe show'));
   it('V-0009 a bare `fy account factor` lists the 2FA keys', () => bare('account factor', 'account factor ls'));
-  it('V-0161 a bare `fy catalog` lists the catalogs', () => bare('catalog', 'catalog ls'));
+  it('V-0161 a bare `fy registry` lists the registries', () => bare('registry', 'registry ls'));
   it('V-0321 a bare `fy member` lists the members', () => bare('member', 'member ls'));
 
   for (const [group, line] of Object.entries(DECLARED))

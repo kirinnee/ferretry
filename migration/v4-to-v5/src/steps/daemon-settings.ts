@@ -32,7 +32,7 @@
  * key both would write fails the step.
  */
 import { ConnectionsConfigSchema } from '@ferretry/plugin-connections/contract';
-import { CatalogsConfigSchema, catalogConfigLoosens } from '@ferretry/plugin-catalogs/contract';
+import { RegistryConfigSchema, registryConfigLoosens } from '@ferretry/plugin-registry/contract';
 import {
   CAPABILITY_NAMES,
   GateConfigSchema,
@@ -290,7 +290,7 @@ function planAgenda(plan: Plan, document: V4DaemonDocument): void {
 }
 
 /**
- * `daemon.json` `catalogs` → `catalogs.yaml` (Catalogs reads both keys live): the link store as written (discovery,
+ * `daemon.json` `catalogs` → `catalogs.yaml` (Registry reads both keys live): the link store as written (discovery,
  * the owner's own store, or download links off) and v4's effective member unlock. Gate keeps its own copy of the
  * member unlock in `gate.yaml` `security`, written with the security settings.
  */
@@ -414,8 +414,8 @@ function widened(
   const found: string[] = [];
   if (catalogsText !== undefined && plan.catalogs !== undefined) {
     // The contract's own rule: what would loosen against what v4 enforced.
-    const was = CatalogsConfigSchema.parse(plan.catalogs);
-    for (const sentence of catalogConfigLoosens(was, CatalogsConfigSchema.parse(readBack(catalogsText))))
+    const was = RegistryConfigSchema.parse(plan.catalogs);
+    for (const sentence of registryConfigLoosens(was, RegistryConfigSchema.parse(readBack(catalogsText))))
       found.push(`catalogs (${sentence})`);
   }
   if (gateText !== undefined && plan.grants !== undefined && plan.security !== undefined) {

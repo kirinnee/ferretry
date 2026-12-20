@@ -70,7 +70,7 @@ describe('the Tail host at boot', () => {
     expect(warned).toEqual([]);
   });
 
-  test('a start that fails is said once, never thrown into the boot', async () => {
+  test('a folder failure is reported as a restarting host instead of escaping into boot', async () => {
     const warned: string[] = [];
     const failing = adapters(new FakeSpawn(() => undefined), []);
     const booted = hostedAtBoot(
@@ -83,8 +83,11 @@ describe('the Tail host at boot', () => {
     );
     booted.start();
     await settle();
-    expect(warned).toHaveLength(1);
-    expect(warned[0]).toContain('could not start');
+    expect(warned).toEqual([]);
+    const states: string[] = [];
+    booted.registry.portFor('ferrets' as never).onState('tails', state => states.push(state));
+    expect(states).toEqual(['restarting']);
+    await booted.stop();
   });
 
   test('with no adapters, no owner or two owners, nothing starts and the port answers nothing', async () => {
@@ -178,4 +181,30 @@ describe('the Tail host while its owner is, or is not, serving (review round 1)'
     await settle();
     expect(spawn.starts).toHaveLength(0);
   });
+});
+
+test('a transient state folder failure follows the bounded supervisor restart path', async () => {
+  const clock = clockAt();
+  const spawn = new FakeSpawn(() => {});
+  let attempts = 0;
+  const booted = hostedAtBoot(
+    {
+      ...adapters(spawn, []),
+      makeFolder: async () => {
+        if (++attempts === 1) throw new Error('temporary disk failure');
+      },
+    },
+    [manifest('ferrets', { entry: 'tail/hosted.ts', hosts: 'tails' })],
+    '/h',
+    clock,
+    { warn: () => {} },
+    NO_MASK,
+  );
+  booted.start();
+  await settle();
+  expect(spawn.starts).toHaveLength(0);
+  await clock.advance(1_000);
+  await settle();
+  expect(spawn.starts).toHaveLength(1);
+  await booted.stop();
 });

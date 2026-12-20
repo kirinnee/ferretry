@@ -17,7 +17,8 @@ import type { AttemptResult, AttemptSettled, ChannelKind, DeliverRequest, SendPr
  *     settles the attempt on the FIRST matching answer and ignores a second or late one.
  *
  * Proof keys keep the lead's rules: a Claude CHANNEL send is proved by the wrapper's channel `send_id`, a TYPED send by the
- * Claude user-message uuid, Codex by the turn id. Cursors are position only.
+ * Claude user-message uuid, Codex by the client message id (the turn id only for a message without one).
+ * Cursors are position only.
  */
 
 const CHANNELS = [
@@ -58,7 +59,7 @@ export type SendRequestWire = z.infer<typeof SendRequestSchema>;
 export const AttemptResultSchema = z.discriminatedUnion('result', [
   z.object({ result: z.literal('acked'), key: z.string().min(1).max(512).optional() }),
   z.object({ result: z.literal('refused'), reason: z.string().max(512) }),
-  z.object({ result: z.literal('unknown'), reason: z.string().max(512) }),
+  z.object({ result: z.literal('unknown'), reason: z.string().max(512), key: z.string().min(1).max(512).optional() }),
 ]);
 
 export const SettledEventSchema = z.object({

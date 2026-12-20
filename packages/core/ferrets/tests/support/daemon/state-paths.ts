@@ -62,7 +62,7 @@ export interface FoundationPaths {
   readonly securityAudit: string;
   /**
    * The catalogs this machine PUBLISHES: the document that lists them and the frozen item versions
-   * beside it (docs/catalogs.md § The publisher side). STATE, never config: nobody hand-edits a
+   * beside it (docs/registry.md § The publisher side). STATE, never config: nobody hand-edits a
    * revision, and a damaged document is an error rather than an empty list.
    */
   readonly catalogs: string;
@@ -72,12 +72,12 @@ export interface FoundationPaths {
   readonly catalogsBackupV2: string;
   readonly catalogBlobs: string;
   /**
-   * The people this machine shares catalogs with and the codes that let them in (docs/catalogs.md § Members).
+   * The people this machine shares catalogs with and the codes that let them in (docs/registry.md § Members).
    * STATE: a damaged file is an error, never an empty list. `catalogShares` holds the SHA-256 of each code and
    * never a code.
    */
   /**
-   * The download links this machine made, and what it must remember about each (docs/catalogs.md § Links).
+   * The download links this machine made, and what it must remember about each (docs/registry.md § Links).
    * STATE: a damaged file is an error, never an empty list. It holds no key and no URL.
    */
   readonly catalogLinks: string;
@@ -138,18 +138,18 @@ export function createFoundationPaths(home: StateHome): FoundationPaths {
     temporary: join(state, 'tmp'),
     grantAudit: join(state, 'grant-audit.jsonl'),
     securityAudit: join(state, 'security-audit.jsonl'),
-    catalogs: join(state, 'catalogs'),
-    catalogsDocument: join(state, 'catalogs', 'catalogs.json'),
-    catalogsBackupV1: join(state, 'catalogs', 'catalogs.v1.json'),
-    catalogsBackupV2: join(state, 'catalogs', 'catalogs.v2.json'),
-    catalogBlobs: join(state, 'catalogs', 'blobs'),
-    catalogLinks: join(state, 'catalogs', 'links.json'),
-    catalogLinkKeys: join(state, 'catalogs', 'link-keys.json'),
-    catalogMembers: join(state, 'catalogs', 'members.json'),
-    catalogMembersBeforeUniqueNames: join(state, 'catalogs', 'members.before-unique-names.json'),
-    catalogShares: join(state, 'catalogs', 'shares.json'),
-    catalogMemberPasskeys: join(state, 'catalogs', 'member-passkeys.json'),
-    catalogMemberUnlocks: join(state, 'catalogs', 'member-unlocks.json'),
+    catalogs: join(state, 'registry'),
+    catalogsDocument: join(state, 'registry', 'catalogs.json'),
+    catalogsBackupV1: join(state, 'registry', 'catalogs.v1.json'),
+    catalogsBackupV2: join(state, 'registry', 'catalogs.v2.json'),
+    catalogBlobs: join(state, 'registry', 'blobs'),
+    catalogLinks: join(state, 'registry', 'links.json'),
+    catalogLinkKeys: join(state, 'registry', 'link-keys.json'),
+    catalogMembers: join(state, 'registry', 'members.json'),
+    catalogMembersBeforeUniqueNames: join(state, 'registry', 'members.before-unique-names.json'),
+    catalogShares: join(state, 'registry', 'shares.json'),
+    catalogMemberPasskeys: join(state, 'registry', 'member-passkeys.json'),
+    catalogMemberUnlocks: join(state, 'registry', 'member-unlocks.json'),
   };
 }
 

@@ -14,6 +14,7 @@ import { openLocalWorkerDb } from '@ferretry/kernel/worker-db';
 import { TAIL_LOG_SCHEMA } from '../daemon/lib/tail-log/schema.ts';
 import { nodeTranscriptFiles } from './adapters/transcript-files.ts';
 import { createMaskSupply, type MaskTransport } from './lib/remote-masker.ts';
+import { withOffer } from './lib/offer.ts';
 import { createTailProcess } from './lib/process.ts';
 import { transcriptRootsOf } from './lib/roots.ts';
 import { TAIL_MASK_DEADLINE_MS, TAIL_STATE_FILE } from './lib/names.ts';
@@ -73,15 +74,16 @@ const program: HostedProgramFactory = {
         proof: event => context.announce('tails.proof', event as unknown as BusPayload),
       },
     });
+    const served = withOffer(host, context.offer);
     // Other plugins' services (the MCP wrappers) answer beside the tails; neither one's failure stops the other.
     const services = mergeTailServices({
       halves: context.halves,
       context,
-      taken: new Set([...Object.keys(host.methods), ...Object.keys(host.handlers)]),
+      taken: new Set([...Object.keys(served.methods), ...Object.keys(served.handlers)]),
     });
     return {
-      methods: { ...services.methods, ...host.methods },
-      handlers: { ...services.handlers, ...(host.handlers as unknown as Record<string, HostedHandler>) },
+      methods: { ...services.methods, ...served.methods },
+      handlers: { ...services.handlers, ...(served.handlers as unknown as Record<string, HostedHandler>) },
       sources: host.sources as never,
       // A tails start failure ends the process (the supervisor starts it again); a service fails alone, said once.
       start: () => {

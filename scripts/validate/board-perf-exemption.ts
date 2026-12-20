@@ -1,4 +1,5 @@
 import type { ImportEdge } from '../gen/lib/imports.ts';
+import { boardDispatchLoopsExemption } from './board-dispatch-loops-exemption.ts';
 
 /** The board tests that drive Work search over BOTH real indexed stores (Work wiring E22), and its related check over the real agenda. */
 const SEARCH_TESTS: readonly string[] = [
@@ -30,11 +31,12 @@ function boardSearchExemption(edge: ImportEdge): boolean {
 /**
  * Exemption of `context-imports`: the board scale bench measures what a board read costs in AGENDA reads, so Board's PERF
  * tests boot Asks' real daemon half. Only `@ferretry/plugin-board` tests under `/tests/perf/` may reach `@ferretry/core-asks`'
- * daemon half.
+ * daemon half. The Work dispatch's one integration test (`boardDispatchLoopsExemption`) is folded in here too, so the checker itself does not grow.
  */
 export function boardPerfExemption(edge: ImportEdge): boolean {
   return (
     boardSearchExemption(edge) ||
+    boardDispatchLoopsExemption(edge) ||
     (edge.fromArea === 'tests' &&
       edge.fromPkg.name === '@ferretry/plugin-board' &&
       edge.from.includes('/tests/perf/') &&

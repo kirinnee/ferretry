@@ -26,8 +26,16 @@ import * as React from 'react';
 import { Component, createElement, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { admittedFyRenderHtmlTokens } from '../../src/fy-render/html-kit.ts';
+import { HookDeclsSchema, parseSpans } from '../../src/hooks/decls.ts';
 import type { Described } from '../../src/loading/wall-wire.ts';
-import { buildClientHalf, createPortClient } from '../../src/plugin-kit/index.ts';
+import {
+  buildClientHalf,
+  createPortClient,
+  type HalfHooks,
+  FrameViewSchema,
+  frameViewElement,
+  type FrameView,
+} from '../../src/plugin-kit/index.ts';
 
 type Paint = { readonly scheme: 'dark' | 'light'; readonly tokens: Readonly<Record<string, string>> };
 type Load = {
@@ -36,15 +44,24 @@ type Load = {
   readonly source: string;
   readonly paint: Paint;
   readonly mode: 'describe' | 'mount';
-  readonly panel?: string;
-  readonly subject?: string;
+  readonly view?: FrameView;
+  readonly compiled: boolean;
 };
 type Incoming =
   | Load
   | { readonly kind: 'paint'; readonly paint: Paint }
-  | { readonly kind: 'subject'; readonly subject: string | undefined }
+  | { readonly kind: 'view'; readonly view: FrameView }
   | { readonly kind: 'response'; readonly id: number; readonly status: number; readonly body: unknown }
-  | { readonly kind: 'event'; readonly event: string; readonly payload: unknown };
+  | { readonly kind: 'event'; readonly event: string; readonly payload: unknown }
+  | { readonly kind: 'socket' | 'feed' }
+  | {
+      readonly kind: 'hook';
+      readonly id: number;
+      readonly hook: 'post-process' | 'menu-select';
+      readonly decl: string;
+      readonly text?: string;
+      readonly subject?: string;
+    };
 
 type Half = AppImplementation<Manifest>;
 
@@ -72,7 +89,8 @@ type Half = AppImplementation<Manifest>;
 
   let port: MessagePort | null = null;
   let consumed = false;
-  let subjectListener: ((subject: string | undefined) => void) | undefined;
+  let hooks: HalfHooks = {};
+  let viewListener: ((view: FrameView) => void) | undefined;
   let announcer: ReturnType<typeof setInterval> | null = null;
 
   const send = (message: unknown): void => port?.postMessage(message);
@@ -109,7 +127,7 @@ type Half = AppImplementation<Manifest>;
 
   const run = async (load: Load): Promise<void> => {
     portClient.close();
-    portClient = createPortClient(send);
+    portClient = createPortClient(send, { compiled: load.compiled });
     const client = portClient.client;
     apply(load.paint);
     // The host's own React, for halves that draw with hooks. Set BEFORE the half is imported.
@@ -139,28 +157,38 @@ type Half = AppImplementation<Manifest>;
       fail(built.kind === 'failed' ? built.reason : 'The client half did not start.');
       return;
     }
+    hooks = built.hooks ?? {};
     if (load.mode === 'describe') {
+      // The hooks the manifest declares, checked here so one bad entry turns the hooks off without failing the panels.
+      const offered = HookDeclsSchema.safeParse({
+        ...(half.manifest.ui?.contextMenus === undefined ? {} : { contextMenus: half.manifest.ui.contextMenus }),
+        ...(half.manifest.ui?.postProcessing === undefined ? {} : { postProcessing: half.manifest.ui.postProcessing }),
+        ...(half.manifest.ui?.overlays === undefined ? {} : { overlays: half.manifest.ui.overlays }),
+        ...(half.manifest.ui?.layout === undefined ? {} : { layout: half.manifest.ui.layout }),
+      });
       const described: Described = {
         title: String(half.manifest.title ?? load.pluginId).slice(0, 80),
         panels: (half.manifest.ui?.panels ?? []).map(panel => ({ id: panel.id, slot: panel.slot, order: panel.order })),
+        ...(offered.success && Object.keys(offered.data).length > 0 ? { hooks: offered.data } : {}),
       };
       send({ kind: 'described', described });
       return;
     }
-    const View = built.panels[load.panel ?? ''];
-    if (View === undefined) {
-      fail('This plugin has no such panel.');
+    const parsedView = FrameViewSchema.safeParse(load.view);
+    if (!parsedView.success || frameViewElement(built, parsedView.data) === undefined) {
+      fail('This plugin has no such view.');
       return;
     }
     const mount = document.createElement('div');
     mount.id = 'fy-plugin-root';
     body.append(mount);
     const reactRoot = createRoot(mount);
-    let subject = load.subject;
-    const paintView = (): void =>
-      reactRoot.render(createElement(Boundary, null, createElement(View, subject === undefined ? {} : { subject })));
-    subjectListener = next => {
-      subject = next;
+    let view = parsedView.data;
+    const paintView = (): void => reactRoot.render(createElement(Boundary, null, frameViewElement(built, view)));
+    viewListener = next => {
+      const parsed = FrameViewSchema.safeParse(next);
+      if (!parsed.success || parsed.data.section !== view.section || parsed.data.id !== view.id) return;
+      view = parsed.data;
       paintView();
     };
     paintView();
@@ -192,16 +220,42 @@ type Half = AppImplementation<Manifest>;
       case 'paint':
         apply(message.paint);
         return;
-      case 'subject':
-        subjectListener?.(message.subject);
+      case 'view':
+        viewListener?.(message.view);
         return;
       case 'response':
         portClient.receive(message);
         return;
+      case 'hook':
+        void answerHook(message);
+        return;
       case 'event':
+      case 'socket':
+      case 'feed':
         portClient.receive(message);
         return;
     }
+  };
+
+  const answerHook = async (message: Extract<Incoming, { readonly kind: 'hook' }>): Promise<void> => {
+    if (message.hook === 'menu-select') {
+      try {
+        await hooks.contextMenus?.[message.decl]?.(message.subject);
+      } catch {
+        /* A menu entry that throws did nothing; it is not told to anyone. */
+      }
+      return;
+    }
+    let result: unknown;
+    try {
+      const supply = hooks.postProcessing?.[message.decl];
+      // Bounded HERE, before anything crosses the port: the same parser the app applies, which refuses a list by its length
+      // before it walks it, so an oversized or unsafe answer is never posted at all.
+      result = supply === undefined ? undefined : parseSpans(await supply(message.text ?? ''));
+    } catch {
+      result = undefined;
+    }
+    send({ kind: 'hook-result', id: message.id, result });
   };
 
   const onInit = (event: MessageEvent): void => {

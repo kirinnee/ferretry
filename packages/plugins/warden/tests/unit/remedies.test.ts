@@ -83,6 +83,19 @@ const refuseSends = (conversation: ConversationApi): void => {
 };
 
 describe('the Warden stops a ferret', () => {
+  it('should publish no stop act when a conditional stop returns OK for an already-ended ferret', async () => {
+    const { ferrets, stopIf, acted } = subject();
+    ferrets.add({ id: ferretId('f1'), state: 'stopped' });
+    let confirms = 0;
+    await stopIf('f1', 'old-pane', 'done', async () => {
+      confirms++;
+      return true;
+    });
+    should(confirms).equal(0);
+    should(ferrets.stops).eql([]);
+    should(acted).eql([]);
+  });
+
   it('should give Ferrets the Warden reason, so the history does not say "stopped by client"', async () => {
     // Arrange
     const { ferrets, remedies } = subject();

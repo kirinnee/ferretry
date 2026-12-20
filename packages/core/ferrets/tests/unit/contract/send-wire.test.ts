@@ -41,6 +41,7 @@ describe('the send wire', () => {
       { result: 'acked' },
       { result: 'refused', reason: 'no pane' },
       { result: 'unknown', reason: 'timed out' },
+      { result: 'unknown', reason: 'timed out', key: 'client-demo' },
     ] as const) {
       const settled: AttemptSettled = { sendId: 's1', n: 2, result };
       const wire = wireOfSettled('oak', settled);

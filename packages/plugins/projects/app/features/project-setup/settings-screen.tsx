@@ -7,7 +7,7 @@
  * a name typed in one does not travel with the Save of another, and a failed save keeps the person's edit with the
  * daemon's sentence beside it.
  */
-import { useAppHook } from '@ferretry/app';
+import { useAppHook, usePluginOffered } from '@ferretry/app';
 import { Button, useLayoutMode } from '@ferretry/app/ui';
 import { ArrowLeft } from 'lucide-react';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -49,16 +49,16 @@ import {
   unarchiveProject,
 } from '../archive/archive-api.ts';
 import { type ReposState, ReposSection } from './sections/repos-section.tsx';
-import {
-  defaultsSummary,
-  githubSummary,
-  nameVerdict,
-  reposLine,
-  SECTION_TITLES,
-  type SettingsSectionId,
-} from './settings-model.ts';
+import { defaultsSummary, githubSummary, nameVerdict, reposLine, SECTION_TITLES } from './settings-model.ts';
 import { readRepos } from './read-repos.ts';
 import { useProjectSettings } from './use-project-settings.ts';
+import {
+  BoardFilePanel,
+  LoopsFilePanel,
+  PullsFilePanel,
+  ToolsFilePanel,
+} from './domain-files/domain-files-section.tsx';
+import { DOMAIN_FILES, MCP_LINE, NO_PROJECT_FILE_LINE } from './domain-files/domain-files-model.ts';
 
 export interface ProjectSettingsProps {
   readonly client: ProjectsClient;
@@ -76,7 +76,11 @@ export function ProjectSettings({ client, daemon, project, onNavigate }: Project
   const connectAccount = isProjectsConnectAccount(connectProvided) ? connectProvided : undefined;
   const saved = useProjectSettings(client, project.id);
   const toggle = (id: string) => () => setOpenId(known => (known === id ? null : id));
-  const panel = (id: SettingsSectionId, title: string, summary: string, body: ReactNode) => (
+  const loopsOffered = usePluginOffered(daemon, DOMAIN_FILES.loops.plugin);
+  const toolsOffered = usePluginOffered(daemon, DOMAIN_FILES.tools.plugin);
+  const pullsOffered = usePluginOffered(daemon, DOMAIN_FILES.pulls.plugin);
+  const boardOffered = usePluginOffered(daemon, DOMAIN_FILES.board.plugin);
+  const panel = (id: string, title: string, summary: string, body: ReactNode) => (
     <SectionPanel id={id} title={title} summary={summary} folded={folded} open={openId === id} onToggle={toggle(id)}>
       {body}
     </SectionPanel>
@@ -364,6 +368,37 @@ export function ProjectSettings({ client, daemon, project, onNavigate }: Project
               />
             </>,
           )}
+          {loopsOffered &&
+            panel(
+              'loops',
+              DOMAIN_FILES.loops.title,
+              DOMAIN_FILES.loops.blurb,
+              <LoopsFilePanel client={client} projectId={project.id} />,
+            )}
+          {toolsOffered &&
+            panel(
+              'tools',
+              DOMAIN_FILES.tools.title,
+              DOMAIN_FILES.tools.blurb,
+              <ToolsFilePanel client={client} projectId={project.id} />,
+            )}
+          {pullsOffered &&
+            panel(
+              'pulls',
+              DOMAIN_FILES.pulls.title,
+              DOMAIN_FILES.pulls.blurb,
+              <PullsFilePanel client={client} daemon={daemon} projectId={project.id} onNavigate={onNavigate} />,
+            )}
+          {boardOffered &&
+            panel(
+              'board',
+              DOMAIN_FILES.board.title,
+              DOMAIN_FILES.board.blurb,
+              <BoardFilePanel client={client} projectId={project.id} />,
+            )}
+          <p className="m-0 text-meta text-muted" data-domain-files-gap="">
+            {NO_PROJECT_FILE_LINE} {MCP_LINE}
+          </p>
           {panel(
             'copy',
             SECTION_TITLES.copy,

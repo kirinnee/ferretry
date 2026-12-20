@@ -10,6 +10,7 @@ import { isMoveRelayFixtureImport } from './move-relay-imports.ts';
 import { streamingRealRedactionExemption } from './streaming-real-redaction-exemption.ts';
 import { tailFenceExemption } from './tail-fence-exemption.ts';
 import { tailHostExemption } from './tail-host-exemption.ts';
+import { wardenBootRecoveryExemption } from './warden-boot-recovery-exemption.ts';
 import { wardenMoveApprovalExemption } from './warden-move-approval-exemption.ts';
 
 /**
@@ -38,6 +39,41 @@ const FLOW_DRIVING_TESTS: ReadonlySet<string> = new Set([
 const inside = (edge: ImportEdge): string => edge.from.slice(edge.fromPkg.dir.length + 1);
 
 const ROWS: readonly Row[] = [
+  // One source-path regression needs the daemon's real redaction and Vault values to prove checkpoints stay safe.
+  ({ edge, from, toPkg }) =>
+    from === 'tests' &&
+    edge.fromPkg.name === '@ferretry/core-ferrets' &&
+    inside(edge) === 'tests/unit/tail/source-paths.test.ts' &&
+    [
+      ['@ferretry/core-vault', 'daemon/lib/secrets/read-scope.ts'],
+      ['@ferretry/kernel', 'host/hosted/lib/mask-handler.ts'],
+    ].some(
+      ([name, file]) =>
+        toPkg.name === name && resolve(dirname(edge.from), edge.specifier) === resolve(toPkg.dir, file!),
+    ),
+  // The one-gap regression needs the shipped Codex cursor decoder together with Ferrets' real tail runtime.
+  ({ edge, from, toPkg }) =>
+    from === 'tests' &&
+    edge.fromPkg.name === '@ferretry/core-ferrets' &&
+    inside(edge) === 'tests/unit/tail/data-unreadable-gap.test.ts' &&
+    toPkg.name === '@ferretry/plugin-codex' &&
+    resolve(dirname(edge.from), edge.specifier) === resolve(toPkg.dir, 'tail/lib/translator.ts'),
+  // Codex's pinned send SIT composes the real Mailbox executor, mutation lane and harness facade. Only these
+  // three exact imports can show whether a protocol send waits on the exclusive lane it already holds.
+  ({ edge, from, to, toPkg }) =>
+    from === 'tests' &&
+    edge.fromPkg.name === '@ferretry/plugin-codex' &&
+    resolve(edge.from) === resolve(edge.fromPkg.dir, 'tests/sit/protocol-turns.test.ts') &&
+    to === 'daemon' &&
+    [
+      ['@ferretry/core-mailbox', 'daemon/tail-delivery.ts'],
+      ['@ferretry/core-ferrets', 'daemon/lib/ferrets/serial.ts'],
+      ['@ferretry/core-ferrets', 'daemon/lib/ferrets/harness-facade.ts'],
+    ].some(
+      ([name, file]) =>
+        toPkg.name === name && resolve(dirname(edge.from), edge.specifier) === resolve(toPkg.dir, file!),
+    ),
+
   // ONE EXEMPTION: the send path is one path split by ownership (Conversation keeps the files, the Mailbox the rules), and
   // its integration proof drives the real halves together. Only Conversation's tests may reach the Mailbox's daemon half.
   ({ edge, from, to, toPkg }) =>
@@ -169,6 +205,14 @@ const ROWS: readonly Row[] = [
     edge.from.endsWith('/antigravity/tests/unit/delivery.test.ts') &&
     /\/terminals\/daemon\/(adapters|lib)\/tmux\/(pane-delivery|contracts|harness-screen)\.ts$/u.test(edge.specifier),
 
+  // A followed conversation survives a stop and a revive only if the REAL Tail mirror and its REAL window sit under the sync feed
+  // (FT-14 blocker 2): a stand-in window cannot tell a parked window from a dropped one. Only Conversation's tests may reach that one file.
+  ({ edge, from, toPkg }) =>
+    from === 'tests' &&
+    edge.fromPkg.name === '@ferretry/plugin-conversation' &&
+    toPkg.name === '@ferretry/core-ferrets' &&
+    /\/ferrets\/tail\/lib\/mirror\.ts$/u.test(edge.specifier),
+
   // The exemptions named in their own files, each with its own reason.
   ({ edge }) => identityJourneyExemption(edge),
   ({ edge }) => isMoveRelayFixtureImport(edge),
@@ -180,6 +224,7 @@ const ROWS: readonly Row[] = [
   ({ edge }) => tailHostExemption(edge), // The Tail link's daemon end and the Tail host's own database, named in its own file
   ({ edge }) => boardPerfExemption(edge), // Board's perf tests boot Asks' real daemon half
   ({ edge }) => wardenMoveApprovalExemption(edge), // One real Asks/Warden approval-race integration test
+  ({ edge }) => wardenBootRecoveryExemption(edge), // Warden's boot handoff proof drives core's real boot job
   ({ edge }) => streamingRealRedactionExemption(edge), // Live replies' real-redaction test
 ];
 

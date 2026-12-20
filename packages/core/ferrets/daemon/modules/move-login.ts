@@ -2,6 +2,7 @@ import type { RuntimeStartResolution } from '../../contract/index.ts';
 import type { RuntimeModelCatalog } from '../../contract/view/runtime-control.ts';
 import type { BoundConversation } from '../lib/ferrets/bound-conversation.ts';
 import { planLoginMove } from '../lib/moves/login-plan.ts';
+import { currentLaunchEffort, currentLaunchModel } from '../lib/session/launch/index.ts';
 import type { SessionConfig, SessionState, SessionView } from '../lib/protocol/session.ts';
 import { SessionMoveError, type SessionMoveSubsystem } from '../lib/runtime/mounts/session-move.ts';
 import type { SessionId } from '../lib/session-id.ts';
@@ -96,6 +97,20 @@ export async function moveToLogin(
   if (plan.kind === 'unservable_model') throw new SessionMoveError('unservable_model', plan.reason);
   if (plan.kind === 'context_downgrade')
     throw new SessionMoveError('context_downgrade', plan.reason, { downgrade: plan.downgrade });
+  // THE CALLER'S KEEP, under the move lock and before the first write: the ferret must still be on exactly the model (selector
+  // included) and effort the caller read, and the plan must land on them. Never the target's default quietly.
+  const keep = request.keep;
+  if (
+    keep !== undefined &&
+    (currentLaunchModel(config, state, () => true) !== keep.model ||
+      (keep.effort !== undefined && currentLaunchEffort(config, state) !== keep.effort) ||
+      plan.model !== keep.model ||
+      (keep.effort !== undefined && plan.effort !== keep.effort))
+  )
+    throw new SessionMoveError(
+      'keep_changed',
+      `this move would not keep the model and effort the ferret runs on (${keep.model}), so nothing was changed`,
+    );
 
   // NEVER A SILENT NEW CONVERSATION: still before the first write, so a refusal leaves the ferret exactly as it was and the
   // person can choose to start fresh. A doubt (a harness that cannot tell) resumes as asked, as a launch does.

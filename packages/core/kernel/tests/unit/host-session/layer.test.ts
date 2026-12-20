@@ -39,7 +39,7 @@ test('a carrier signer enforces SIGNER_USERS: claims and tunnels only, never cat
   const nonce = toBase64Url(relayCrypto.randomBytes(32));
   expect((await signer.sign({ host: 'relay.example.test', nonce })).signature).not.toBe('');
   expect((await signer.signTunnel({ action: 'release', host: 'relay.example.test', nonce })).signature).not.toBe('');
-  await expect(signer.signCatalog({ kind: 'manifest', canonical: utf8Bytes('{}') })).rejects.toThrow(
+  await expect(signer.signRegistry({ kind: 'manifest', canonical: utf8Bytes('{}') })).rejects.toThrow(
     'connections may not ask',
   );
   await expect(
@@ -1001,6 +1001,145 @@ describe('the session layer: streams', () => {
     expect(client.end?.code).toBe(4400);
   });
 
+  test('a frame denied with a handler of its own is dropped unsent, its sequence unspent, and the stream goes on', async () => {
+    const fx = await fixture();
+    const { handler } = streamFixture(fx);
+    const client = await streaming(fx);
+    let denied = 0;
+    let kept = true;
+    handler.downstream?.send(
+      '{"n":1}',
+      () => false,
+      () => {
+        denied += 1;
+      },
+    );
+    handler.downstream?.send('{"n":2}', () => kept);
+    await client.pump();
+    expect(denied).toBe(1);
+    expect(client.records.filter(record => record['t'] === 'data').map(record => record['text'])).toEqual(['{"n":2}']);
+    expect(client.end).toBeUndefined();
+    const sequences = client.sequences.slice();
+    kept = false;
+    handler.downstream?.send('{"n":3}', () => kept);
+    await client.pump();
+    expect(client.end?.code).toBe(4400);
+    expect(sequences.at(-1)).toBeDefined();
+  });
+
+  test('a denied record frees the queue: a listener waiting for the drain is told, and one told to stop is not', async () => {
+    const fx = await fixture();
+    const { handler } = streamFixture(fx);
+    const client = await streaming(fx);
+    const told: string[] = [];
+    handler.downstream?.send(
+      '{"n":1}',
+      () => false,
+      () => void told.push('denied'),
+    );
+    handler.downstream?.drained?.(() => void told.push('drained'));
+    const cancel = handler.downstream?.drained?.(() => void told.push('cancelled'));
+    cancel?.();
+    await client.pump();
+    expect(told).toEqual(['denied', 'drained']);
+  });
+
+  test('drained: at once when nothing waits, after the next record leaves when something does, never after the session ends', async () => {
+    const fx = await fixture();
+    const { handler } = streamFixture(fx);
+    const client = await streaming(fx);
+    const told: string[] = [];
+    handler.downstream?.drained?.(() => void told.push('idle'));
+    await settle(2);
+    expect(told).toEqual(['idle']);
+    handler.downstream?.send('{"n":1}');
+    handler.downstream?.drained?.(() => void told.push('left'));
+    expect(told).toEqual(['idle']);
+    await client.pump();
+    expect(told).toEqual(['idle', 'left']);
+    handler.downstream?.send('{"n":2}');
+    handler.downstream?.drained?.(() => void told.push('late'));
+    fx.layer.close();
+    await client.pump();
+    expect(told).toEqual(['idle', 'left']);
+  });
+
+  test('a drain listener that ends the session cannot do it inside the pull: the record returned and the end do not share a nonce', async () => {
+    const fx = await fixture();
+    const { handler } = streamFixture(fx);
+    const client = await streaming(fx);
+    handler.downstream?.send('{"n":1}');
+    handler.downstream?.drained?.(() => fx.layer.close());
+    await client.pump();
+    expect(client.records.filter(record => record['t'] === 'data').map(record => record['text'])).toEqual(['{"n":1}']);
+    expect(client.end).toBeDefined();
+  });
+
+  test('a drain listener that throws never stops the others or the pull; one that sends more has it delivered', async () => {
+    const fx = await fixture();
+    const { handler } = streamFixture(fx);
+    const client = await streaming(fx);
+    const told: string[] = [];
+    handler.downstream?.send('{"n":1}');
+    handler.downstream?.drained?.(() => {
+      throw new Error('listener failed');
+    });
+    handler.downstream?.drained?.(() => {
+      told.push('second');
+      handler.downstream?.send('{"n":2}');
+    });
+    await client.pump();
+    await client.pump();
+    expect(told).toEqual(['second']);
+    expect(client.records.filter(record => record['t'] === 'data').map(record => record['text'])).toEqual([
+      '{"n":1}',
+      '{"n":2}',
+    ]);
+    expect(client.end).toBeUndefined();
+  });
+
+  test('a denial handler that throws does not lose the pull: the next record still leaves', async () => {
+    const fx = await fixture();
+    const { handler } = streamFixture(fx);
+    const client = await streaming(fx);
+    handler.downstream?.send(
+      '{"n":1}',
+      () => false,
+      () => {
+        throw new Error('handler failed');
+      },
+    );
+    handler.downstream?.send('{"n":2}');
+    await client.pump();
+    expect(client.records.filter(record => record['t'] === 'data').map(record => record['text'])).toEqual(['{"n":2}']);
+    expect(client.end).toBeUndefined();
+  });
+
+  test('a permit that throws is a no: with no denial handler the session ends, and nothing of the record is sent', async () => {
+    const fx = await fixture();
+    const { handler } = streamFixture(fx);
+    const client = await streaming(fx);
+    handler.downstream?.send('{"n":1}', () => {
+      throw new Error('permit failed');
+    });
+    await client.pump();
+    expect(client.end?.code).toBe(4400);
+    expect(client.records.filter(record => record['t'] === 'data')).toEqual([]);
+  });
+
+  test('a drain listener told while nothing waits can be cancelled harmlessly', async () => {
+    const fx = await fixture();
+    const { handler } = streamFixture(fx);
+    await streaming(fx);
+    let told = 0;
+    const cancel = handler.downstream?.drained?.(() => {
+      told += 1;
+    });
+    cancel?.();
+    await settle(2);
+    expect(told).toBe(1);
+  });
+
   test('a narrowed grant ends an open stream with a sealed 1008, never 4403', async () => {
     const fx = await fixture();
     streamFixture(fx);
@@ -1278,15 +1417,17 @@ describe('the session layer: the identity signer it offers carriers', () => {
     const nonce = toBase64Url(relayCrypto.randomBytes(32));
     const signed = await fx.layer.signer.sign({ host: 'relay.example.test', nonce });
     expect(signed.daemonId).toBe(fx.daemonId);
-    expect(Object.keys(fx.layer.signer).sort()).toEqual([
-      'sign',
-      'signCatalog',
-      'signLinkStoreRequest',
-      'signRelocateBundle',
-      'signRelocateOffer',
-      'signSecretOffer',
-      'signTunnel',
-    ]);
+    expect(Object.keys(fx.layer.signer).sort()).toEqual(
+      [
+        'sign',
+        'signRegistry',
+        'signLinkStoreRequest',
+        'signRelocateBundle',
+        'signRelocateOffer',
+        'signSecretOffer',
+        'signTunnel',
+      ].sort(),
+    );
   });
 });
 

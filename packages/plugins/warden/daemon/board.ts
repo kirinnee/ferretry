@@ -4,6 +4,8 @@ import type { WardenBoardPort, WardenBoardRead } from './lib/index.ts';
 /** What the reader needs beyond Board's contract: whether a ferret was started by another ferret (a helper). */
 export interface BoardReaderFacts {
   readonly isHelper: (ferret: string) => Promise<boolean>;
+  /** The "Your jobs" section for a ferret about to be started again (`keptJobsSection`); total, so a keeper that cannot answer adds nothing. */
+  readonly jobsSection?: (ferret: string) => Promise<string | undefined>;
 }
 
 /**
@@ -26,10 +28,12 @@ export function boardReader(board: BoardApi, facts: BoardReaderFacts): WardenBoa
     focusCard: async sessionId => {
       const focus = await board.focusOf(sessionId as Parameters<BoardApi['focusOf']>[0]);
       if (focus === undefined) return undefined;
+      const jobs = await facts.jobsSection?.(sessionId).catch(() => undefined);
       return {
         task: focus.card,
         laneSet: focus.laneSet,
         ...((await facts.isHelper(sessionId)) ? { subFerret: true } : {}),
+        ...(jobs === undefined ? {} : { jobs }),
       };
     },
   };

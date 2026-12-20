@@ -169,7 +169,7 @@ describe('ingest: translate → mask → log', () => {
     });
     expect(log.entries[0]!.view).toBeUndefined();
     expect(Object.values(JSON.parse(log.entries[1]!.view!.cursors!).sources)).toEqual([
-      { offset: 1_120, cursor: 'c-9' },
+      { offset: 1_120, cursor: 'c-9', file: 'a.jsonl' },
     ]);
     expect(parseSavedRegisters(log.entries[1]!.view!.registers!).turn?.value.state).toBe('working');
   });
@@ -399,6 +399,25 @@ describe('send and the other lanes', () => {
     await runtime.deliver(request('x'));
     await flush();
     expect(settled[0]?.result).toEqual({ result: 'unknown', reason: 'the channel could not confirm the send' });
+  });
+
+  test('an unknown channel result keeps its proof key while its diagnostic stays safe', async () => {
+    const { runtime, channel } = rig(scripted());
+    channel.answer = async () => ({ result: 'unknown', key: 'client-demo', reason: 'invented private diagnostic' });
+    const settled = settledOf(runtime);
+    await runtime.deliver(request('unknown-key'));
+    await flush();
+    expect(settled).toEqual([
+      {
+        sendId: 'unknown-key',
+        n: 1,
+        result: {
+          result: 'unknown',
+          key: 'client-demo',
+          reason: 'the channel could not confirm the send',
+        },
+      },
+    ]);
   });
 
   test('a send lane with no room refuses at once: provably nothing left', async () => {

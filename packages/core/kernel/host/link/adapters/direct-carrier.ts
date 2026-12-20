@@ -1,7 +1,8 @@
 /**
- * THE DIRECT CARRIER, host side: a WebSocket to the daemon's own listener at `/v1/rendezvous/<daemonId>/client`, which plays the
- * rendezvous's part, so everything above the socket is the same sealed session a relay carries (docs/relay-protocol.md §3, §15).
- * One WebSocket message is exactly one session frame, in either direction.
+ * THE LINK'S SOCKET, host side: a WebSocket at `/v1/rendezvous/<daemonId>/client`. On the daemon's own listener (the DIRECT
+ * carrier) the daemon plays the rendezvous's part; on a relay the rendezvous does. Everything above the socket is the same sealed
+ * session either way (docs/relay-protocol.md §3, §15), so one function dials both. One WebSocket message is exactly one session
+ * frame, in either direction; the two heartbeat strings of §8 are the only text messages.
  *
  * The socket constructor is injected, so nothing here reaches a global: Bun's `WebSocket` in production, a loopback fake in a suite.
  */
@@ -9,6 +10,7 @@ import { z } from 'zod';
 import {
   decodeFrame,
   FRAME_KINDS,
+  HEARTBEAT_REQUEST,
   RELAY_PROTOCOL_ID,
   SESSION_CLOSE_CODES,
   utf8Text,
@@ -19,6 +21,9 @@ import type { CarrierEnd, ClientCarrier } from '../../session/client/lib/client.
 /** A WebSocket's close code when the far end sent no close frame (RFC 6455 §7.4.1). */
 const ABNORMAL_CLOSURE = 1006;
 
+/** How often a relayed link pings, under §8's 30 s; a ping with nothing heard since the last one drops the socket. */
+export const RELAY_LINK_PING_MS = 15_000;
+
 /** The part of a WebSocket this adapter uses. Bun's and the DOM's both satisfy it. */
 export interface DirectSocket {
   binaryType: string;
@@ -26,14 +31,26 @@ export interface DirectSocket {
   onclose: ((event: { code: number; reason: string }) => void) | null;
   onerror: (() => void) | null;
   onmessage: ((event: { data: unknown }) => void) | null;
-  send(data: Uint8Array): void;
+  send(data: Uint8Array | string): void;
   close(code?: number, reason?: string): void;
+}
+
+/** What a dial may be told beyond the address. */
+export interface DialOptions {
+  readonly signal?: AbortSignal | undefined;
+  /**
+   * Keep the socket alive and notice a dead one (§8): a rendezvous evicts a silent socket, and a dead path says nothing.
+   * The direct listener needs neither, so it is dialled without.
+   */
+  readonly keepalive?: { readonly after: (delayMs: number, run: () => void) => Cancel; readonly pingMs: number };
+  /** Told why the socket ended, opened or not: what a relay said no with. */
+  readonly ended?: (end: CarrierEnd) => void;
 }
 
 /** The session URL on a daemon's own address: `http` becomes `ws`, `https` becomes `wss`. */
 export function directLinkUrl(address: string, daemonId: string): string {
   const url = new URL(`/v1/rendezvous/${encodeURIComponent(daemonId)}/client`, address);
-  url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
+  url.protocol = url.protocol === 'https:' || url.protocol === 'wss:' ? 'wss:' : 'ws:';
   return url.toString();
 }
 
@@ -55,6 +72,17 @@ export function dialDirect(
   openSocket: (url: string) => DirectSocket,
   signal?: AbortSignal,
 ): Promise<ClientCarrier | undefined> {
+  return dialRendezvous(address, daemonId, openSocket, { signal });
+}
+
+/** The same socket at a rendezvous or at the daemon: `address` is whichever is being dialled. */
+export function dialRendezvous(
+  address: string,
+  daemonId: string,
+  openSocket: (url: string) => DirectSocket,
+  options: DialOptions = {},
+): Promise<ClientCarrier | undefined> {
+  const { signal, keepalive } = options;
   if (signal?.aborted) return Promise.resolve(undefined);
   return new Promise(resolve => {
     let socket: DirectSocket;
@@ -70,10 +98,24 @@ export function dialDirect(
     const ends = new Set<(end: CarrierEnd) => void>();
     let opened = false;
     let ended = false;
+    let heard = true;
+    let stopBeat: Cancel | undefined;
+    const beat = (): void => {
+      if (!heard) {
+        socket.close(SESSION_CLOSE_CODES.heartbeatTimeout, 'the relay stopped answering');
+        finish({ code: SESSION_CLOSE_CODES.heartbeatTimeout, reason: 'the relay stopped answering' });
+        return;
+      }
+      heard = false;
+      socket.send(HEARTBEAT_REQUEST);
+      stopBeat = keepalive?.after(keepalive.pingMs, beat);
+    };
     const finish = (end: CarrierEnd): void => {
       if (ended) return;
       ended = true;
+      stopBeat?.();
       signal?.removeEventListener('abort', abort);
+      options.ended?.(end);
       if (!opened) resolve(undefined);
       for (const listener of [...ends]) listener(end);
       frames.clear();
@@ -96,6 +138,7 @@ export function dialDirect(
     const accept = (sessionId: NonNullable<ClientCarrier['sessionId']>): void => {
       opened = true;
       signal?.removeEventListener('abort', abort);
+      stopBeat = keepalive?.after(keepalive.pingMs, beat);
       resolve({
         sessionId,
         send: bytes => socket.send(bytes),
@@ -108,6 +151,8 @@ export function dialDirect(
       });
     };
     socket.onmessage = event => {
+      // Anything at all, a `fy-pong` included, is evidence the path is alive.
+      heard = true;
       if (ended || !(event.data instanceof ArrayBuffer)) return;
       const bytes = new Uint8Array(event.data);
       const decoded = decodeFrame(bytes);

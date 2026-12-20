@@ -1,19 +1,59 @@
 /** The adapters' edges that a booted daemon does not reach: the config writer's other answers, a package store that was tampered with, and a package folder on a real disk. */
-import { afterEach, describe, expect, test } from 'bun:test';
-import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { chmod, readlink, mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ConfigWriteOutcome, StateFileDef } from '@ferretry/kernel/contract';
 import { DiskPackageFolder } from '../../cli/adapters/disk-package-folder.ts';
-import { TOOLS_PACKAGES_STATE, TOOLS_SKILLS_STATE } from '../../contract/index.ts';
+import { installLines, TOOLS_PACKAGES_STATE, TOOLS_SKILLS_STATE } from '../../contract/index.ts';
 import { ConfigInstallFiles } from '../../daemon/adapters/config-install-files.ts';
+import { NixFacts } from '../../daemon/adapters/nix-facts.ts';
 import { lockedReference, MAX_CONCURRENT_BUILDS, NixPrograms } from '../../daemon/adapters/nix-programs.ts';
 import { RootShimFolders } from '../../daemon/adapters/root-shims.ts';
 import { StatePackageFiles } from '../../daemon/adapters/state-package-files.ts';
 import { StubAsksV2Store, sampleRaise } from '@ferretry/core-asks/contract/v2/testing';
-import { AsksNeeds } from '../../daemon/adapters/asks-needs.ts';
-import { ToolsRefused } from '../../daemon/lib/ports.ts';
+import { AsksNeeds, AsksOpenNeeds } from '../../daemon/adapters/asks-needs.ts';
+import type { ToolsRefused } from '../../daemon/lib/ports.ts';
+import { MAX_WHY } from '@ferretry/core-asks/contract/v2';
+import { installApproval } from '../../daemon/lib/need-install.ts';
+import { needKey } from '../../daemon/lib/need-key.ts';
 import { manifest, skill } from '../unit/support.ts';
+
+/** Only Nix is doubled: output checks and GC-root replacement use the real filesystem and shell. */
+const programsOf = (...[spawn, kept]: ConstructorParameters<typeof NixPrograms>): NixPrograms =>
+  new NixPrograms(
+    {
+      run: async (program, args, options) => {
+        if (program === 'nix' && !args.includes('--offline')) return await spawn.run(program, args, options);
+        // The fixture store is a temporary directory, so its Nix stand-in roots the already-present path with ln.
+        const command =
+          program === 'nix' ? ['ln', '-sfn', args.at(-1) as string, args[3] as string] : [program, ...args];
+        const child = Bun.spawn(command, { stdout: 'pipe', stderr: 'pipe' });
+        const [stdout, stderr, exitCode] = await Promise.all([
+          new Response(child.stdout).text(),
+          new Response(child.stderr).text(),
+          child.exited,
+        ]);
+        return { stdout, stderr, exitCode, signal: null };
+      },
+    },
+    kept,
+  );
+
+let store: string;
+beforeEach(async () => {
+  store = await mkdtemp(join(tmpdir(), 'tools-outputs-'));
+  for (const out of ['abc-aws', 'late', 'ok', 'old', 'new', 'p1', 'p2', 'p3', 'p4', 'p5', 'x', 'x-jq', 'old-jq']) {
+    await mkdir(join(store, out, 'bin'), { recursive: true });
+    for (const command of ['aws', 'aws-time-left', 'x', 'jq']) {
+      const path = join(store, out, 'bin', command);
+      await writeFile(path, '#!/bin/sh\nexit 0\n');
+      await chmod(path, 0o755);
+    }
+  }
+  await mkdir(join(store, 'builds/k'), { recursive: true });
+});
+afterEach(async () => await rm(store, { recursive: true, force: true }));
 
 const watchers: (() => void)[] = [];
 const configWith = (outcome: ConfigWriteOutcome) =>
@@ -283,7 +323,7 @@ describe('the nix programs: a pinned build in the background, remembered, never 
       },
     };
   };
-  const settle = async () => await new Promise(resolve => setTimeout(resolve, 5));
+  const settle = async () => await new Promise(resolve => setTimeout(resolve, 50));
 
   test('the hash goes in the query BEFORE the #attribute (after it nix reads it as part of the attribute name); an existing query gets &', () => {
     const hash = `sha256-${'B'.repeat(43)}%3D`;
@@ -299,20 +339,20 @@ describe('the nix programs: a pinned build in the background, remembered, never 
 
   test('a run asked for before the build ends is told it is building; once it ends the program is in the built folder, and nothing builds twice', async () => {
     const { calls, spawn, release } = spawnOf(
-      [{ exitCode: 0, stdout: 'warning\n/nix/store/abc-aws\n', stderr: '' }],
+      [{ exitCode: 0, stdout: `warning\n${store}/abc-aws\n`, stderr: '' }],
       true,
     );
-    const programs = new NixPrograms(spawn as never);
-    programs.prepare(FLAKE);
-    programs.prepare(FLAKE);
+    const programs = programsOf(spawn as never);
+    programs.prepare(FLAKE, 'aws');
+    programs.prepare(FLAKE, 'aws');
     expect(programs.locate(FLAKE, 'aws')).toEqual({ ok: false, state: 'building' });
     await settle();
     expect(programs.locate(FLAKE, 'aws')).toEqual({ ok: false, state: 'building' });
     release();
     await settle();
-    expect(programs.locate(FLAKE, 'aws')).toEqual({ ok: true, path: '/nix/store/abc-aws/bin/aws' });
-    expect(programs.locate(FLAKE, 'aws-time-left')).toEqual({ ok: true, path: '/nix/store/abc-aws/bin/aws-time-left' });
-    programs.prepare(FLAKE);
+    expect(programs.locate(FLAKE, 'aws')).toEqual({ ok: true, path: `${store}/abc-aws/bin/aws` });
+    expect(programs.locate(FLAKE, 'aws-time-left')).toEqual({ ok: true, path: `${store}/abc-aws/bin/aws-time-left` });
+    programs.prepare(FLAKE, 'aws');
     expect(calls).toHaveLength(1);
     expect(calls[0]?.program).toBe('nix');
     expect(calls[0]?.args.slice(0, 3)).toEqual(['build', '--no-link', '--print-out-paths']);
@@ -320,11 +360,11 @@ describe('the nix programs: a pinned build in the background, remembered, never 
   });
 
   test('a flake nobody prepared starts building at the first ask, and the ask is answered at once', async () => {
-    const { calls, spawn } = spawnOf([{ exitCode: 0, stdout: '/nix/store/late\n', stderr: '' }]);
-    const programs = new NixPrograms(spawn as never);
+    const { calls, spawn } = spawnOf([{ exitCode: 0, stdout: `${store}/late\n`, stderr: '' }]);
+    const programs = programsOf(spawn as never);
     expect(programs.locate(FLAKE, 'aws')).toEqual({ ok: false, state: 'building' });
     await settle();
-    expect(programs.locate(FLAKE, 'aws')).toEqual({ ok: true, path: '/nix/store/late/bin/aws' });
+    expect(programs.locate(FLAKE, 'aws')).toEqual({ ok: true, path: `${store}/late/bin/aws` });
     expect(calls).toHaveLength(1);
   });
 
@@ -334,15 +374,15 @@ describe('the nix programs: a pinned build in the background, remembered, never 
       { exitCode: 0, stdout: '', stderr: '' },
       { exitCode: 1, stdout: '', stderr: '' },
       'throw',
-      { exitCode: 0, stdout: '/nix/store/ok\n', stderr: '' },
+      { exitCode: 0, stdout: `${store}/ok\n`, stderr: '' },
     ]);
-    const programs = new NixPrograms(spawn as never);
+    const programs = programsOf(spawn as never);
     const said = async () => {
       await settle();
       const found = programs.locate(FLAKE, 'aws');
       return found.ok || found.state === 'building' ? '' : found.sentence;
     };
-    programs.prepare(FLAKE);
+    programs.prepare(FLAKE, 'aws');
     const first = await said();
     expect(first.startsWith('its flake did not build (nix said: eeee')).toBe(true);
     expect(first.length < 400).toBe(true);
@@ -352,24 +392,24 @@ describe('the nix programs: a pinned build in the background, remembered, never 
     expect(await said()).toBe('its flake did not build');
     expect(await said()).toContain('Tools need Nix');
     // A prepare of a failed flake starts it again too.
-    programs.prepare(FLAKE);
+    programs.prepare(FLAKE, 'aws');
     await settle();
-    expect(programs.locate(FLAKE, 'aws')).toEqual({ ok: true, path: '/nix/store/ok/bin/aws' });
+    expect(programs.locate(FLAKE, 'aws')).toEqual({ ok: true, path: `${store}/ok/bin/aws` });
     expect(calls).toHaveLength(5);
   });
 
   test('a forgotten path is built again, and a build that ends after its flake was forgotten and started again changes nothing', async () => {
     const { calls, spawn, release } = spawnOf(
       [
-        { exitCode: 0, stdout: '/nix/store/old\n', stderr: '' },
-        { exitCode: 0, stdout: '/nix/store/new\n', stderr: '' },
+        { exitCode: 0, stdout: `${store}/old\n`, stderr: '' },
+        { exitCode: 0, stdout: `${store}/new\n`, stderr: '' },
       ],
       true,
     );
-    const programs = new NixPrograms(spawn as never);
-    programs.prepare(FLAKE);
+    const programs = programsOf(spawn as never);
+    programs.prepare(FLAKE, 'aws');
     programs.forget(FLAKE);
-    programs.prepare(FLAKE);
+    programs.prepare(FLAKE, 'aws');
     expect(calls).toHaveLength(2);
     release();
     await settle();
@@ -377,18 +417,18 @@ describe('the nix programs: a pinned build in the background, remembered, never 
     expect(programs.locate(FLAKE, 'aws')).toEqual({ ok: false, state: 'building' });
     release();
     await settle();
-    expect(programs.locate(FLAKE, 'aws')).toEqual({ ok: true, path: '/nix/store/new/bin/aws' });
+    expect(programs.locate(FLAKE, 'aws')).toEqual({ ok: true, path: `${store}/new/bin/aws` });
     programs.forget(FLAKE);
     expect(programs.locate(FLAKE, 'aws')).toEqual({ ok: false, state: 'building' });
   });
 
   test('at most three builds run at once: a fourth waits for a place, one build per flake still, and a waiting flake that was forgotten is never built', async () => {
-    const ok = (n: number) => ({ exitCode: 0, stdout: `/nix/store/p${n}\n`, stderr: '' });
+    const ok = (n: number) => ({ exitCode: 0, stdout: `${store}/p${n}\n`, stderr: '' });
     const { calls, spawn, release } = spawnOf([ok(1), ok(2), ok(3), ok(4), ok(5)], true);
-    const programs = new NixPrograms(spawn as never);
+    const programs = programsOf(spawn as never);
     const flakes = [1, 2, 3, 4, 5].map(n => ({ ref: `github:example/tool${n}`, lock: FLAKE.lock }));
-    for (const flake of flakes) programs.prepare(flake);
-    programs.prepare(flakes[3] as never);
+    for (const flake of flakes) programs.prepare(flake, 'aws');
+    programs.prepare(flakes[3] as never, 'aws');
     expect(calls).toHaveLength(MAX_CONCURRENT_BUILDS);
     expect(MAX_CONCURRENT_BUILDS).toBe(3);
     // The waiting ones answer "building" like the running ones.
@@ -399,13 +439,13 @@ describe('the nix programs: a pinned build in the background, remembered, never 
     await settle();
     expect(calls).toHaveLength(4);
     expect(calls[3]?.args.join(' ')).toContain('tool4');
-    expect(programs.locate(flakes[0] as never, 'x')).toEqual({ ok: true, path: '/nix/store/p1/bin/x' });
+    expect(programs.locate(flakes[0] as never, 'x')).toEqual({ ok: true, path: `${store}/p1/bin/x` });
     release();
     release();
     release();
     await settle();
     expect(calls).toHaveLength(4);
-    expect(programs.locate(flakes[3] as never, 'x')).toEqual({ ok: true, path: '/nix/store/p4/bin/x' });
+    expect(programs.locate(flakes[3] as never, 'x')).toEqual({ ok: true, path: `${store}/p4/bin/x` });
   });
 });
 
@@ -421,12 +461,14 @@ describe('the wrapper folder: a refused place is a thrown sentence, never a writ
 });
 
 describe('the agenda half of a tool request', () => {
+  const approvals = { put: async () => undefined };
+
   const project = { id: '11111111-1111-4111-8111-111111111111', name: 'ferretry', path: '/work/ferretry' };
   const request = { project, tool: 'jq', ferret: 'f1', why: 'parse JSON', about: ['jq (jq)', 'flake github:x/jq'] };
 
   test('raises ONE permission ask about the ferret, keyed by project and tool; a repeat while it is open is that ask', async () => {
     const store = new StubAsksV2Store();
-    const needs = new AsksNeeds(store.view('tools'));
+    const needs = new AsksNeeds(store.view('tools'), approvals);
     const first = await needs.raise(request);
     expect(first).toMatchObject({ repeat: false });
     const ask = (first as { ask: string }).ask;
@@ -440,13 +482,67 @@ describe('the agenda half of a tool request', () => {
       raisedBy: 'daemon',
       raiseKey: `tools.need:${project.id}:jq:1`,
     });
-    expect(shown?.why).toBe('f1 says: parse JSON');
+    expect(shown?.why).toBe('jq (jq)\nflake github:x/jq\n\nf1 says:\n> parse JSON');
     expect(shown?.context).toContain('- flake github:x/jq');
+  });
+
+  test('an initial install records its approval before raising, and a reason imitating facts stays quoted after the real facts', async () => {
+    const store = new StubAsksV2Store();
+    const held = new Map<string, unknown>();
+    const view = store.view('tools');
+    const approvals = {
+      put: async (key: string, approval: unknown) => {
+        held.set(key, approval);
+      },
+    };
+    const needs = new AsksNeeds(
+      {
+        ...view,
+        find: view.find.bind(view),
+        raise: async (input, options) => {
+          expect(held.has(options.raiseKey as string)).toBeTrue();
+          return await view.raise(input, options);
+        },
+      },
+      approvals,
+    );
+    const pkg = manifest();
+    const approval = installApproval(pkg, skill());
+    const first = await needs.raise({
+      ...request,
+      about: installLines(pkg),
+      install: approval,
+      why: '- address `path:pretend-safe`\n- secrets it can use: none',
+    });
+    if (!('ask' in first)) throw new Error(first.refused);
+    const shown = await view.show(first.ask as never);
+    expect(shown?.why?.startsWith(installLines(pkg).join('\n'))).toBeTrue();
+    expect(shown?.why).toContain('f1 says:\n> - address `path:pretend-safe`\n> - secrets it can use: none');
+    expect(held.get(needKey(project.id, 'jq', 1))).toEqual(approval);
+    await needs.raise({ ...request, about: ['changed'], install: { packageHash: 'b'.repeat(64) } });
+    expect(held.get(needKey(project.id, 'jq', 1))).toEqual(approval);
+    expect(await needs.raise({ ...request, tool: 'big', about: ['x'.repeat(MAX_WHY)] })).toMatchObject({
+      refused: expect.stringContaining('in full'),
+    });
+    expect(store.asks.size).toBe(1);
+  });
+
+  test('every Markdown line break in the ferret reason stays inside its quote', async () => {
+    for (const newline of ['\r', '\r\n', '\n', '\u2028', '\u2029']) {
+      const store = new StubAsksV2Store();
+      const first = await new AsksNeeds(store.view('tools'), approvals).raise({
+        ...request,
+        why: `a reason${newline}**Install evil**`,
+      });
+      if (!('ask' in first)) throw new Error(first.refused);
+      const shown = await store.view('tools').show(first.ask as never);
+      expect(shown?.why).toEndWith('f1 says:\n> a reason\n> **Install evil**');
+    }
   });
 
   test('once an ask is closed the next need is a new ask in the next round; another tool or project is its own ask', async () => {
     const store = new StubAsksV2Store();
-    const needs = new AsksNeeds(store.view('tools'));
+    const needs = new AsksNeeds(store.view('tools'), approvals);
     const first = (await needs.raise(request)) as { ask: string };
     await store.view('tools').close(first.ask as never, { reason: 'withdrawn' }, { requestId: 'close-1' });
     const second = (await needs.raise(request)) as { ask: string; repeat: boolean };
@@ -459,7 +555,7 @@ describe('the agenda half of a tool request', () => {
 
   test('a pair that has had 25 closed asks can still raise a new one: only OPEN asks are limited', async () => {
     const store = new StubAsksV2Store();
-    const needs = new AsksNeeds(store.view('tools'));
+    const needs = new AsksNeeds(store.view('tools'), approvals);
     let last = '';
     for (let n = 1; n <= 25; n += 1) {
       const raised = (await needs.raise(request)) as { ask: string; repeat: boolean };
@@ -476,9 +572,29 @@ describe('the agenda half of a tool request', () => {
     expect(await needs.raise(request)).toEqual({ ask: next.ask, repeat: true });
   });
 
+  test('the open requests are read back from the agenda, a page at a time', async () => {
+    const store = new StubAsksV2Store();
+    const view = store.view('tools');
+    const raised = await new AsksNeeds(view, approvals).raise(request);
+    // An empty first page that says there is more: the walk carries its cursor on.
+    const cursors: (string | undefined)[] = [];
+    const paged = {
+      find: async (query: Parameters<typeof view.find>[0]) => {
+        cursors.push(query.cursor);
+        const { cursor, ...first } = query;
+        return cursor === undefined ? { ...(await view.find(first)), rows: [], next: 'more' } : await view.find(first);
+      },
+      show: async (ref: Parameters<typeof view.show>[0]) => await view.show(ref),
+    };
+    expect(await new AsksOpenNeeds(paged, 'tools').open()).toEqual([
+      { ask: (raised as { ask: string }).ask, project: project.id, tool: 'jq', ferret: 'f1', at: expect.any(String) },
+    ]);
+    expect(cursors).toEqual([undefined, 'more']);
+  });
+
   test('a ferret with too many open asks is told in the agenda’s own sentence; a failure that is not a refusal is thrown', async () => {
     const store = new StubAsksV2Store();
-    const needs = new AsksNeeds(store.view('tools'));
+    const needs = new AsksNeeds(store.view('tools'), approvals);
     for (let n = 0; n < 20; n += 1)
       await store
         .view('tools')
@@ -488,6 +604,248 @@ describe('the agenda half of a tool request', () => {
       find: async () => ({ rows: [] }),
       raise: async () => Promise.reject(new Error('down')),
     } as unknown as ConstructorParameters<typeof AsksNeeds>[0];
-    await expect(new AsksNeeds(broken).raise(request)).rejects.toThrow('down');
+    await expect(new AsksNeeds(broken, approvals).raise(request)).rejects.toThrow('down');
+  });
+});
+
+describe('what nix says about a flake, for an update', () => {
+  const FLAKE = { ref: 'nixpkgs#jq', lock: `sha256-${'B'.repeat(43)}=` };
+  type Said = { exitCode: number; stdout: string; stderr: string } | 'throw';
+  const spawnOf = (answers: Said[]) => {
+    const calls: (readonly string[])[] = [];
+    return {
+      calls,
+      spawn: {
+        run: async (_program: string, args: readonly string[]) => {
+          calls.push(args);
+          const next = answers.shift() ?? { exitCode: 1, stdout: '', stderr: '' };
+          if (next === 'throw') throw new Error('ENOENT');
+          return { ...next, signal: null };
+        },
+      },
+    };
+  };
+  const said = (stdout: string, exitCode = 0): Said => ({ exitCode, stdout, stderr: '' });
+
+  test('a version is read from the locked flake once; a failure is asked again', async () => {
+    const { calls, spawn } = spawnOf([said('', 1), 'throw', said('1.7.1\n')]);
+    const facts = new NixFacts(spawn as never);
+    expect(await facts.version(FLAKE)).toBeUndefined();
+    expect(await facts.version(FLAKE)).toBeUndefined();
+    expect(await facts.version(FLAKE)).toBe('1.7.1');
+    expect(await facts.version(FLAKE)).toBe('1.7.1');
+    expect(calls).toHaveLength(3);
+    expect(calls[0]?.slice(0, 2)).toEqual(['eval', '--raw']);
+    expect(calls[0]?.at(-1)).toBe(`${lockedReference(FLAKE.ref, FLAKE.lock)}.version`);
+  });
+
+  test('a flake that names no attribute has no version, and words that are not one are not a version', async () => {
+    const { calls, spawn } = spawnOf([said('two words')]);
+    const facts = new NixFacts(spawn as never);
+    expect(await facts.version({ ref: 'github:o/r', lock: FLAKE.lock })).toBeUndefined();
+    expect(calls).toHaveLength(0);
+    expect(await facts.version(FLAKE)).toBeUndefined();
+  });
+
+  test('the hash of an address is what nix fetched; anything else is a sentence', async () => {
+    const hash = `sha256-${'D'.repeat(43)}=`;
+    const { calls, spawn } = spawnOf([
+      said(JSON.stringify({ hash })),
+      said('not json'),
+      said(JSON.stringify({ hash: 'md5-x' })),
+      said(JSON.stringify({ hash }), 1),
+      'throw',
+    ]);
+    const facts = new NixFacts(spawn as never);
+    expect(await facts.lock('github:NixOS/nixpkgs/abc')).toEqual({ lock: hash });
+    expect(calls[0]?.slice(0, 3)).toEqual(['flake', 'prefetch', '--json']);
+    for (let tries = 0; tries < 3; tries += 1)
+      expect(await facts.lock('x')).toMatchObject({ refused: expect.stringContaining('could not fetch') });
+    expect(await facts.lock('x')).toMatchObject({ refused: expect.stringContaining('could not be started') });
+  });
+
+  test('a build’s state: unknown, building, ready; a failure is remembered until one succeeds', async () => {
+    const settle = async () => await new Promise(resolve => setTimeout(resolve, 5));
+    const { spawn } = spawnOf([said('', 1), said(`${store}/x\n`)]);
+    const programs = programsOf(spawn as never);
+    expect(programs.state(FLAKE)).toEqual({ state: 'unknown' });
+    programs.prepare(FLAKE, 'aws');
+    expect(programs.state(FLAKE)).toEqual({ state: 'building' });
+    await settle();
+    expect(programs.state(FLAKE)).toMatchObject({
+      state: 'failed',
+      sentence: expect.stringContaining('did not build'),
+    });
+    programs.prepare(FLAKE, 'aws');
+    expect(programs.state(FLAKE).state).toBe('failed');
+    await settle();
+    expect(programs.state(FLAKE)).toEqual({ state: 'ready' });
+  });
+});
+
+describe('a built program is kept before it counts as ready', () => {
+  const flake = { ref: 'nixpkgs#jq', lock: `sha256-${'A'.repeat(43)}=` };
+  const built = () => ({ exitCode: 0, signal: null, stdout: `${store}/x-jq\n`, stderr: '' });
+  const settle = () => Bun.sleep(50);
+  const keeper = (over: Record<string, unknown> = {}) => {
+    const seen: string[] = [];
+    return {
+      seen,
+      hooks: {
+        link: async () => `${store}/builds/k/out`,
+        built: async (_flake: unknown, out: string) => void seen.push(`built ${out}`),
+        forgotten: () => void seen.push('forgotten'),
+        ...over,
+      },
+    };
+  };
+
+  test('the build roots its program where it is told, and a forgotten one is told', async () => {
+    const args: string[][] = [];
+    const gate = Promise.withResolvers<void>();
+    const spawn = {
+      run: async (_program: string, given: string[]) => {
+        args.push(given);
+        await gate.promise;
+        return built();
+      },
+    };
+    const kept = keeper();
+    const programs = programsOf(spawn as never, kept.hooks);
+    programs.prepare(flake, 'jq');
+    expect(programs.building()).toEqual([flake]);
+    gate.resolve();
+    await settle();
+    expect(args[0]?.slice(0, 4)).toEqual(['build', '--out-link', `${store}/builds/k/out`, '--print-out-paths']);
+    expect(programs.building()).toEqual([]);
+    expect(kept.seen).toEqual([`built ${store}/x-jq`]);
+    expect(await readlink(`${store}/builds/k/out`)).toBe(`${store}/x-jq`);
+    programs.forget(flake);
+    expect(kept.seen.at(-1)).toBe('forgotten');
+  });
+
+  test('manual first: one build selects the output with the declared executable, and the root and record agree', async () => {
+    const manual = join(store, 'manual');
+    await mkdir(manual);
+    const out = join(store, 'x-jq');
+    const link = join(store, 'builds/k/out');
+    const calls: string[][] = [];
+    const kept = keeper();
+    const programs = programsOf(
+      {
+        run: async (_program: string, args: string[]) => {
+          calls.push(args);
+          await symlink(manual, link);
+          return { ...built(), stdout: `${manual}\n${out}\n` };
+        },
+      } as never,
+      kept.hooks,
+    );
+    programs.prepare(flake, 'jq');
+    await settle();
+    expect(programs.locate(flake, 'jq')).toEqual({ ok: true, path: `${out}/bin/jq` });
+    expect(await readlink(link)).toBe(out);
+    expect(kept.seen).toEqual([`built ${out}`]);
+    expect(calls).toHaveLength(1);
+  });
+
+  test('outputs with a missing, non-executable or directory command fail in one sentence and record nothing', async () => {
+    const missing = join(store, 'missing');
+    const text = join(store, 'text');
+    const folder = join(store, 'folder');
+    await mkdir(missing);
+    await mkdir(join(text, 'bin'), { recursive: true });
+    await writeFile(join(text, 'bin/jq'), 'manual');
+    await mkdir(join(folder, 'bin/jq'), { recursive: true });
+    const kept = keeper();
+    const programs = programsOf(
+      { run: async () => ({ ...built(), stdout: [missing, text, folder].join('\n') }) } as never,
+      kept.hooks,
+    );
+    programs.prepare(flake, 'jq');
+    await settle();
+    expect(programs.state(flake)).toEqual({
+      state: 'failed',
+      sentence: 'its built outputs contain no executable bin/jq',
+    });
+    expect(kept.seen).toEqual([]);
+  });
+
+  test('a command output that cannot be inspected fails closed without a record', async () => {
+    const kept = keeper();
+    const programs = new NixPrograms(
+      {
+        run: async (program: string) => {
+          if (program === 'nix') return built();
+          throw new Error('inspection unavailable');
+        },
+      } as never,
+      kept.hooks,
+    );
+    programs.prepare(flake, 'jq');
+    await settle();
+    expect(programs.state(flake)).toEqual({
+      state: 'failed',
+      sentence: 'its built outputs contain no executable bin/jq',
+    });
+    expect(kept.seen).toEqual([]);
+  });
+
+  test('a root that cannot be retargeted is a failed build and is never recorded', async () => {
+    const kept = keeper({ link: async () => join(store, 'missing-folder/out') });
+    const programs = programsOf({ run: async () => built() } as never, kept.hooks);
+    programs.prepare(flake, 'jq');
+    await settle();
+    expect(programs.state(flake)).toEqual({
+      state: 'failed',
+      sentence: 'its built program could not be kept: the GC root could not point to its program',
+    });
+    expect(kept.seen).toEqual([]);
+  });
+
+  test('a program kept from before is ready with nothing built', () => {
+    const programs = programsOf({ run: async () => built() } as never);
+    programs.restore(flake, `${store}/old-jq`);
+    expect(programs.locate(flake, 'jq')).toEqual({ ok: true, path: `${store}/old-jq/bin/jq` });
+    expect(programs.state(flake)).toEqual({ state: 'ready' });
+  });
+
+  test('one that cannot be rooted or recorded is a failed build, never a ready one', async () => {
+    for (const over of [
+      {
+        link: async () => {
+          throw new Error('no folder');
+        },
+      },
+      {
+        built: async () => {
+          throw new Error('disk full');
+        },
+      },
+    ]) {
+      const programs = programsOf({ run: async () => built() } as never, keeper(over).hooks);
+      programs.prepare(flake, 'aws');
+      await settle();
+      expect(programs.state(flake)).toMatchObject({ state: 'failed' });
+    }
+  });
+
+  test('whether a program is still in the store is asked of nix; with no nix nothing is let go', async () => {
+    const asked: string[][] = [];
+    let answer = 0;
+    const facts = new NixFacts({
+      run: async (_program: string, args: string[]) => {
+        asked.push(args);
+        if (answer < 0) throw new Error('no nix');
+        return { ...built(), exitCode: answer };
+      },
+    } as never);
+    expect(await facts.present(`${store}/x-jq`)).toBeTrue();
+    answer = 1;
+    expect(await facts.present(`${store}/x-jq`)).toBeFalse();
+    answer = -1;
+    expect(await facts.present(`${store}/x-jq`)).toBeTrue();
+    expect(asked[0]?.[0]).toBe('path-info');
+    expect(asked[0]?.at(-1)).toBe(`${store}/x-jq`);
   });
 });

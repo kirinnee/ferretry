@@ -25,12 +25,19 @@ const call = (query: [string, string][]) =>
 
 describe('GET /v1/tools/search', () => {
   const seen: ToolSearchQuery[] = [];
-  const routes = toolRoutes({} as never, {} as never, {} as never, {
-    search: async query => {
-      seen.push(query);
-      return FOUND;
+  const routes = toolRoutes(
+    {} as never,
+    {} as never,
+    {} as never,
+    {
+      search: async query => {
+        seen.push(query);
+        return FOUND;
+      },
     },
-  });
+    async () => [],
+    {} as never,
+  );
   const route = routes['GET /v1/tools/search'];
 
   test('the words, the limit and the system reach the search; the answer is the search’s', async () => {

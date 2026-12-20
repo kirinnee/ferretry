@@ -530,6 +530,29 @@ describe('ContextMenu', () => {
     await menu.unmount();
   });
 
+  it('draws a group heading the app owns above a flagged row, which is no menu item', async () => {
+    const menu = await openMenu({
+      items: [
+        { key: 'a', label: 'Stop', onSelect: () => {} },
+        {
+          key: 'b',
+          label: 'Open in notes',
+          detail: 'notes',
+          separatorBefore: true,
+          heading: 'From plugins',
+          onSelect: () => {},
+        },
+      ],
+    });
+    const heading = menu.menu.querySelector('[data-menu-heading]');
+    expect(heading?.textContent).toBe('From plugins');
+    expect(heading?.getAttribute('role')).toBe('presentation');
+    expect(heading?.nextElementSibling).toBe(menu.rows()[1] as Element);
+    expect(menu.rows()).toHaveLength(2);
+    expect(menu.rows()[1]?.textContent).toContain('notes');
+    await menu.unmount();
+  });
+
   it('stays hidden until it has been measured, so it never flashes off-edge', async () => {
     // happy-dom reports zero offsets, so the clamp lands the menu at the anchor
     // and the visibility flips to visible in the same commit.

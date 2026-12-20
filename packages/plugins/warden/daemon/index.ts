@@ -59,8 +59,19 @@ export default implementDaemon(manifest, {
   build(ctx) {
     const { kernel } = ctx;
     const { ferrets, conversation, asks } = ctx.needs;
+    // One decision API for the Warden's own command prompts and for the plugins that ask through the `decisions` port.
+    const decisions = new WardenDecisions({
+      config: () => ((kernel.config.file(WARDEN_CONFIG) ?? {}) as WardenFile).decisionApi,
+      jevKeyNamed: () => wardenNamesJevKey((kernel.config.file(WARDEN_CONFIG) ?? {}) as WardenFile),
+      authorizer: kernelSecretSender(kernel.secrets),
+      stopwatch,
+      redactor: maskedRedactor(kernel.redaction),
+      budget: new CallBudget(() => kernel.clock.nowMs()),
+      warn: (what, detail) => kernel.log.warn(`warden: ${what}`, detail),
+    });
     const subsystem = createWardenSubsystem({
       kernel,
+      decisions,
       ferrets,
       conversation,
       asks,
@@ -93,15 +104,7 @@ export default implementDaemon(manifest, {
     return {
       routes: wardenRoutes(subsystem, ferrets, subsystem.dialogs),
       provides: {
-        decisions: new WardenDecisions({
-          config: () => ((kernel.config.file(WARDEN_CONFIG) ?? {}) as WardenFile).decisionApi,
-          jevKeyNamed: () => wardenNamesJevKey((kernel.config.file(WARDEN_CONFIG) ?? {}) as WardenFile),
-          authorizer: kernelSecretSender(kernel.secrets),
-          stopwatch,
-          redactor: maskedRedactor(kernel.redaction),
-          budget: new CallBudget(() => kernel.clock.nowMs()),
-          warn: (what, detail) => kernel.log.warn(`warden: ${what}`, detail),
-        }),
+        decisions,
         warden: {
           flags: async () => wardenFlags(await subsystem.status()).map(toWireFlag),
           config: async () => (await subsystem.config()).config,
@@ -119,6 +122,7 @@ export default implementDaemon(manifest, {
         },
       },
       hooks: {
+        'auto-resume.decide': input => subsystem.takeBootRecovery(input),
         // A stop of a ferret was attempted (anyone's, a whole tree's one by one): the stop check looks again after its grace. It reads
         // the intent, so a move's or a restart's release (which can fail with the old ferret still live) is never taken for a stop.
         'ferret.stop_intent': payload => subsystem.stopping(payload.ferret, payload.intent, payload.launch),
