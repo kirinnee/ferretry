@@ -8,6 +8,19 @@ import type { RegistryInstallList } from '../../../contract/wire/registry-instal
 import type { OwnedRegistryList } from '../../../contract/wire/shared-registry-owner.ts';
 import type { FindListSource } from './read-list.ts';
 import type { FindOwnLists } from './service.ts';
+import type { FindInstalledFact } from './port.ts';
+
+/** Current install marks, independent of reading any registry or public list. */
+export function findInstalledFacts({ installs }: RegistryInstallList): readonly FindInstalledFact[] {
+  const facts = new Map<string, FindInstalledFact>();
+  for (const { provenance } of installs) {
+    const match = `registry:${provenance.registryId}/${provenance.itemId}`;
+    const held = facts.get(match);
+    if (held === undefined || Number(held.version) < provenance.version)
+      facts.set(match, { match, version: String(provenance.version) });
+  }
+  return [...facts.values()];
+}
 
 export interface FindOwnDeps {
   /** This machine's registries; a damaged store throws, and the older copy of them stays. */
