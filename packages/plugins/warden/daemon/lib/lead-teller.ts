@@ -215,7 +215,10 @@ export async function sendToLead(
 const unresolvedCause = (cause: LeadCause): boolean =>
   cause.kind === 'died'
     ? cause.outcome.status === 'left'
-    : cause.kind !== 'unanswered' && cause.kind !== 'stop_unfinished' && cause.kind !== 'prompt_stuck';
+    : cause.kind !== 'unanswered' &&
+      cause.kind !== 'finished' &&
+      cause.kind !== 'stop_unfinished' &&
+      cause.kind !== 'prompt_stuck';
 
 /** The id one incident is stored under for one lead: a restart or a replay finds the same receipt, never a second one. */
 const leadSendId = (key: string, lead: string): string =>
@@ -326,6 +329,7 @@ export class WardenLeadTeller {
         ...(request.cause.kind === 'died'
           ? { diedAt: request.cause.diedAt }
           : request.cause.kind === 'unanswered' ||
+              request.cause.kind === 'finished' ||
               request.cause.kind === 'stop_unfinished' ||
               request.cause.kind === 'prompt_stuck'
             ? {}
