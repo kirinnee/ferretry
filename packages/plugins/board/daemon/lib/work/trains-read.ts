@@ -1,91 +1,184 @@
 /**
- * The trains read (Work wiring W3): the tasks that can be in a unit, handed through the work units rule (W2) and the train rule, as
- * the route answers it. A read: it writes nothing, so looking at the trains never changes them. Units are derived here from the same
- * tasks by the same rule `fy board units` reads, so the two answers cannot disagree about which tasks are one unit.
+ * The trains read (Work wiring W3): one snapshot of the open board, handed through the board's OWN rules for what merges together,
+ * what waits for what and what is stacked on what, and then through the train rule (`trains.ts`), as the route answers it. A read: it
+ * writes nothing, so looking at the trains never changes them.
+ *
+ * Where each fact comes from (nothing here re-derives merge readiness):
+ * - WHAT MERGES TOGETHER is the merge gate's unit (`mergeGateOf`: every task that links the PR and the tasks that ship in it, by the
+ *   shipping-unit identities), joined across PRs that share a task. A pull request is in exactly one group, so it is on one train.
+ * - WHAT WAITS FOR WHAT is the gate's live waits (`dependencyStatus` with the project's REAL lane sets, so a legacy blocker in a
+ *   closed lane frees its wait) plus E23's stack resolution (`stackedOn`/`stackChange`, with its waiver and refusal rules) for a
+ *   stack the keeper has not written a row for yet. A prerequisite is put AHEAD of a waiter only when merging it supplies the event
+ *   that frees the wait (`built` or `merged`); any other wait (a decision, a release, a proof) is an open wait and holds the group.
+ * - W2's work units stay the PLANNING grouping (one agent, one branch): here they only say when a unit is too big for one train.
  */
-import type { CardStage, Task, TaskId } from '../../../contract/index.ts';
-import { DEFAULT_TRAIN_CAP, type WorkTrainsReport } from '../../../contract/work-trains.ts';
-import type { WorkUnit, WorkUnitId } from '../../../contract/work-units.ts';
-import { factsOf, kindOfUntil } from '../../../contract/index.ts';
-import { BoardIndex, dependencyStatus, type LaneSets } from '../board/graph.ts';
-import type { BoardStore } from '../board/ports.ts';
-import { composeTrains, type TrainUnit, type UnitWait } from './trains.ts';
-import { deriveUnits, UNIT_READ_STAGES, unitTasksOf } from './units.ts';
+import { type CardStage, type Task, type TaskId, type TaskRef, factsOf, kindOfUntil } from '../../../contract/index.ts';
+import {
+  DEFAULT_TRAIN_CAP,
+  type WorkMergeId,
+  type WorkTrainsReport,
+  workMergeIdOf,
+} from '../../../contract/work-trains.ts';
+import { mergeGateOf } from '../board/merge-gate.ts';
+import { BoardIndex, type LaneSets } from '../board/graph.ts';
+import type { BoardStore, LaneSetSource } from '../board/ports.ts';
+import { openWorking } from '../board/working-index.ts';
+import { freedEventOf } from './open.ts';
+import { STACK_KIND, stackChange, stackedOn } from './stack.ts';
+import { composeTrains, type GroupWait, type TrainGroup } from './trains.ts';
+import { deriveUnits, unitTasksOf } from './units.ts';
 
-/** The stages of a task whose change has already merged (built is "merged green", proven is built and proved): nothing of it is left to ride a train. */
-const SHIPPED_STAGES: ReadonlySet<CardStage> = new Set<CardStage>(['built', 'proven']);
+/** The events a merge supplies: the task is built (a ship wait), or its change has merged (a stack or a conflict). */
+const MERGE_EVENTS: ReadonlySet<string> = new Set(['built', 'merged']);
+
+/** The stage a task has to be at to merge: it is being made. */
+const MERGE_STAGE: CardStage = 'work';
+
+/** A pull request URL of a task that is still open. */
+const openPrs = (task: Task): readonly string[] => task.links.prs.filter(pr => pr.state === 'open').map(pr => pr.url);
 
 /**
- * The block kind of a stacked task's wait on the task below it (`work/stack.ts` of E23, which writes the row). Spelled here and not
- * imported because E23 is not merged yet; the one place to point at its constant once it is.
- */
-const STACK_KIND = 'stack-after';
-
-/** Every task a unit holds is Work, so a wait's status needs no lane set: a legacy blocker with none reads as not done. */
-const NO_LANES: LaneSets = new Map();
-
-/**
- * Whether a task is ready to merge: it is being made (stage `work`) and has an open pull request, none of its open ones is a draft,
- * and every open one has passing checks. A task with no open pull request, a draft or red checks is still being built.
+ * Whether a task is ready to merge: it is being made (stage `work`) and every open pull request it links is finished (not a draft)
+ * with passing checks; and it links at least one. A task with no open pull request, a draft or red checks is still being built.
  */
 export const isReadyToMerge = (task: Task): boolean => {
   const open = task.links.prs.filter(pr => pr.state === 'open');
-  return task.work?.stage === 'work' && open.length > 0 && open.every(pr => !pr.draft && pr.checks === 'passing');
+  return task.work?.stage === MERGE_STAGE && open.length > 0 && open.every(pr => !pr.draft && pr.checks === 'passing');
 };
 
+/** `F12` before `F100`: by number, then by kind letter. */
+const compareIds = (a: TaskId, b: TaskId): number => {
+  const byNumber = Number(a.slice(1)) - Number(b.slice(1));
+  if (byNumber !== 0) return byNumber;
+  return a < b ? -1 : a > b ? 1 : 0;
+};
+
+/** Union-find over task ids (the root is any member; groups are read back by root). */
+class Joined {
+  private readonly parent = new Map<TaskId, TaskId>();
+
+  root(id: TaskId): TaskId {
+    let at = id;
+    for (let next = this.parent.get(at); next !== undefined && next !== at; next = this.parent.get(at)) at = next;
+    this.parent.set(id, at);
+    return at;
+  }
+
+  join(a: TaskId, b: TaskId): void {
+    const [left, right] = [this.root(a), this.root(b)];
+    if (left !== right) this.parent.set(right, left);
+  }
+}
+
+/** What the read needs of the board: one snapshot, already read. */
+export interface TrainBoard {
+  readonly index: BoardIndex;
+  readonly laneSets: LaneSets;
+  /** Tasks the daemon could not read (the gate names them: any might link a PR). */
+  readonly unreadable: readonly string[];
+}
+
+/** A wait of a task of a group, before it is placed: on a task, and the event that frees it. */
+interface Wanted {
+  readonly task: TaskId;
+  readonly on: TaskRef;
+  readonly until: string;
+  readonly event: string;
+}
+
 /**
- * What the rule reads of each unit: the tasks still to merge (a task built or proven has merged already), whether each is ready, and
- * every wait of those tasks that still holds. A unit whose tasks have all merged has nothing to ride and is left out; a wait on a task
- * of such a unit, or of no unit, that has not finished is an open wait.
+ * The merge groups of the board and what each waits for. Pure over one snapshot.
  */
-export function trainUnitsOf(
-  units: readonly WorkUnit[],
-  tasks: readonly Task[],
-  machineId: string,
-): readonly TrainUnit[] {
-  const index = new BoardIndex(tasks, machineId);
-  const toMerge = (unit: WorkUnit): readonly Task[] =>
-    unit.tasks.flatMap(id => index.get({ id }) ?? []).filter(task => !SHIPPED_STAGES.has(task.work?.stage ?? 'triage'));
-  const riding = units.filter(unit => toMerge(unit).length > 0);
-  const unitOf = new Map<TaskId, WorkUnitId>(
-    riding.flatMap(unit => toMerge(unit).map(task => [task.id, unit.id] as const)),
-  );
-  return riding.map(unit => {
-    const members = toMerge(unit);
-    const waits = new Map<WorkUnitId, UnitWait>();
-    const openWaits: { task: TaskId; on: TaskId }[] = [];
-    for (const task of members) {
-      // The daemon's own claim waits are the clash queue's: they say again what the claimed files say (W2 reads them as order only).
-      const claimWaits = factsOf(task).claimWaits.map(wait => wait.id);
-      for (const dependency of task.dependsOn) {
-        if (!index.isLocal(dependency.task) || claimWaits.includes(dependency.task.id)) continue;
-        if (dependencyStatus(dependency, index, NO_LANES) === 'freed') continue;
-        const on = unitOf.get(dependency.task.id);
-        if (on === unit.id) continue;
-        if (on === undefined) {
-          openWaits.push({ task: task.id, on: dependency.task.id });
-          continue;
-        }
-        const stack = kindOfUntil(dependency.until) === STACK_KIND && (waits.get(on)?.stack ?? true);
-        waits.set(on, { on, stack });
+export function trainGroupsOf(board: TrainBoard): readonly TrainGroup[] {
+  const { index } = board;
+  const live = index.cards.filter(task => task.dropped === null);
+  const urls = [...new Set(live.flatMap(openPrs))];
+  const gates = urls.flatMap(url => {
+    const gate = mergeGateOf(url, board);
+    return gate === null ? [] : [gate];
+  });
+  const joined = new Joined();
+  const inGate = new Set<TaskId>();
+  for (const { unit } of gates) {
+    for (const member of unit) {
+      inGate.add(member.id);
+      joined.join((unit[0] as TaskRef).id, member.id);
+    }
+  }
+  const members = new Map<TaskId, Task[]>();
+  for (const task of live) {
+    if (!inGate.has(task.id)) continue;
+    const root = joined.root(task.id);
+    members.set(root, [...(members.get(root) ?? []), task]);
+  }
+  const groupOf = new Map<TaskId, WorkMergeId>();
+  const named = [...members.values()].map(tasks => {
+    const sorted = [...tasks].sort((a, b) => compareIds(a.id, b.id));
+    const id = workMergeIdOf((sorted[0] as Task).id);
+    for (const task of sorted) groupOf.set(task.id, id);
+    return { id, tasks: sorted };
+  });
+  // W2's work units, only to say when one is too big for a train: the pull requests its tasks carry.
+  const unitPrs = new Map<TaskId, number>();
+  for (const unit of deriveUnits(unitTasksOf(index.cards))) {
+    const prs = new Set(unit.tasks.flatMap(id => openPrs(index.get({ id }) as Task)));
+    for (const id of unit.tasks) unitPrs.set(id, prs.size);
+  }
+  return named.map(({ id, tasks }) => {
+    const ids = new Set(tasks.map(task => task.id));
+    const prs = [...new Set(tasks.flatMap(openPrs))];
+    const wanted: Wanted[] = [];
+    for (const gate of gates.filter(each => each.unit.some(member => ids.has(member.id)))) {
+      for (const wait of gate.waits) {
+        const dependency = index.get(wait.card)?.dependsOn.find(each => each.task.id === wait.on.id);
+        wanted.push({
+          task: wait.card.id,
+          on: wait.on,
+          until: wait.until,
+          event: freedEventOf(wait.until, dependency?.freedBy),
+        });
       }
     }
+    // A stack the keeper has not written a row for yet: the board's own resolution (waived and refused stacks are left out).
+    for (const task of tasks) {
+      if (task.work?.kind !== 'make' || task.work.stage === 'done') continue;
+      const found = stackedOn(task, index);
+      if (!found.ok) continue;
+      for (const target of stackChange(task, found, index, factsOf(task).released).add)
+        wanted.push({ task: task.id, on: target.on, until: STACK_KIND, event: 'merged' });
+    }
+    const waits = new Map<WorkMergeId, GroupWait>();
+    const openWaits: { task: TaskId; on: TaskId }[] = [];
+    for (const wait of wanted) {
+      const target = index.isLocal(wait.on) ? groupOf.get(wait.on.id) : undefined;
+      if (target === id) continue;
+      if (target === undefined || !MERGE_EVENTS.has(wait.event)) {
+        if (!openWaits.some(each => each.task === wait.task && each.on === wait.on.id))
+          openWaits.push({ task: wait.task, on: wait.on.id });
+        continue;
+      }
+      const stack = kindOfUntil(wait.until) === STACK_KIND && (waits.get(target)?.stack ?? true);
+      waits.set(target, { on: target, stack });
+    }
     return {
-      id: unit.id,
-      project: unit.project,
-      tasks: members.map(task => task.id),
-      files: unit.files,
-      building: members.filter(task => !isReadyToMerge(task)).map(task => task.id),
-      cycle: unit.cycle,
+      id,
+      project: (tasks[0] as Task).projectId,
+      tasks: tasks.map(task => task.id),
+      prs,
+      files: tasks.flatMap(task => task.files),
+      building: tasks.filter(task => openPrs(task).length > 0 && !isReadyToMerge(task)).map(task => task.id),
       openWaits,
+      unitPrs: Math.max(0, ...tasks.map(task => unitPrs.get(task.id) ?? 0)),
       waits: [...waits.values()],
     };
   });
 }
 
 export interface WorkTrainsPorts {
-  /** The board's tasks by stage, and any task by id (a wait names tasks outside the eligible stages). */
-  readonly store: Pick<BoardStore, 'workAt' | 'many'>;
+  /** The open board's tasks and the ones they name (the merge gate's own read). */
+  readonly store: Pick<BoardStore, 'read' | 'many' | 'childrenOf' | 'get'>;
+  /** Each project's REAL lane set: a legacy blocker's status is read through it. */
+  readonly lanes: Pick<LaneSetSource, 'laneSet'>;
   /** This machine's id (a wait on a task of another machine is no wait of a train). */
   readonly machineId: () => string | undefined;
   /** The injected clock's instant. */
@@ -99,17 +192,26 @@ export class WorkTrainsRead {
   ) {}
 
   async read(): Promise<WorkTrainsReport> {
-    const eligible = await this.ports.store.workAt(UNIT_READ_STAGES);
-    const have = new Set(eligible.map(task => task.id));
-    // A wait names tasks outside the eligible stages (a spec being written, a task that is done): read them, so a wait on a finished task is freed and not "missing".
-    const named = [...new Set(eligible.flatMap(task => task.dependsOn.map(dependency => dependency.task.id)))].filter(
-      id => !have.has(id),
+    const snapshot = await openWorking(this.ports.store);
+    // A listing carries a spec as a summary; the stack rule reads its text (`Repos`), so the tasks that can be stacked are read in full.
+    const full = new Map(
+      (
+        await Promise.all(
+          snapshot.cards
+            .filter(task => task.work?.kind === 'make' && task.dropped === null && openPrs(task).length > 0)
+            .map(async task => await this.ports.store.get(task.id)),
+        )
+      ).flatMap(task => (task === undefined ? [] : [[task.id, task] as const])),
     );
-    const tasks = [...eligible, ...(named.length === 0 ? [] : await this.ports.store.many(named))];
-    const plan = composeTrains(
-      trainUnitsOf(deriveUnits(unitTasksOf(eligible)), tasks, this.ports.machineId() ?? eligible[0]?.machineId ?? ''),
-      this.cap,
+    const cards = snapshot.cards.map(task => full.get(task.id) ?? task);
+    const projects = [...new Set(cards.map(task => task.projectId))];
+    const found = await Promise.all(
+      projects.map(async project => [project, await this.ports.lanes.laneSet(project)] as const),
     );
+    const laneSets: LaneSets = new Map(found.flatMap(([project, lanes]) => (lanes === null ? [] : [[project, lanes]])));
+    const index = new BoardIndex(cards, this.ports.machineId() ?? cards[0]?.machineId ?? '');
+    const unreadable = snapshot.quarantined.map(task => task.id);
+    const plan = composeTrains(trainGroupsOf({ index, laneSets, unreadable }), this.cap);
     return { at: this.ports.now(), cap: this.cap, trains: [...plan.trains], held: [...plan.held] };
   }
 }

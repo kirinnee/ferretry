@@ -1,142 +1,171 @@
 import { describe, expect, test } from 'bun:test';
-import { composeTrains, type TrainUnit } from '../../../daemon/lib/work/trains.ts';
-import type { WorkUnitId } from '../../../contract/work-units.ts';
+import type { WorkMergeId } from '../../../contract/work-trains.ts';
+import { composeTrains, type TrainGroup } from '../../../daemon/lib/work/trains.ts';
 
 const PROJECT = '11111111-1111-4111-8111-111111111111';
 const OTHER = '22222222-2222-4222-8222-222222222222';
-const unit = (n: number, over: Partial<TrainUnit> = {}): TrainUnit => ({
-  id: `unit-F${n}` as WorkUnitId,
+const group = (n: number, over: Partial<TrainGroup> = {}): TrainGroup => ({
+  id: `merge-F${n}` as WorkMergeId,
   project: PROJECT,
   tasks: [`F${n}`],
+  prs: [`https://github.com/o/r/pull/${String(n)}`],
   files: [`src/f${n}.ts`],
   building: [],
-  cycle: [],
   openWaits: [],
   waits: [],
   ...over,
 });
-const waits = (n: number, stack = false) => ({ on: `unit-F${n}` as WorkUnitId, stack });
-const ids = (plan: ReturnType<typeof composeTrains>) => plan.trains.map(train => train.units.map(each => each.unit));
+const waits = (n: number, stack = false) => ({ on: `merge-F${n}` as WorkMergeId, stack });
+const ids = (plan: ReturnType<typeof composeTrains>) => plan.trains.map(train => train.groups.map(each => each.group));
 
 describe('composeTrains', () => {
-  test('puts disjoint ready units on one train, in unit order whatever order they are handed over', () => {
-    const plan = composeTrains([unit(20), unit(3), unit(100)], 12);
-    expect(ids(plan)).toEqual([['unit-F3', 'unit-F20', 'unit-F100']]);
+  test('puts disjoint ready groups on one train, in group order whatever order they are handed over', () => {
+    const plan = composeTrains([group(20), group(3), group(100)], 12);
+    expect(ids(plan)).toEqual([['merge-F3', 'merge-F20', 'merge-F100']]);
     expect(plan.trains[0]?.id).toBe('train-1');
     expect(plan.trains[0]?.tasks).toEqual(['F3', 'F20', 'F100']);
+    expect(plan.trains[0]?.prs).toHaveLength(3);
     expect(plan.trains[0]?.files).toEqual(['src/f100.ts', 'src/f20.ts', 'src/f3.ts']);
     expect(plan.held).toEqual([]);
   });
 
-  test('says nothing at all when there are no units', () => {
+  test('says nothing at all when there are no groups', () => {
     expect(composeTrains([], 12)).toEqual({ trains: [], held: [] });
   });
 
-  test('a unit that waits rides a LATER train than the unit it waits for, however the ids run', () => {
-    const plan = composeTrains([unit(1, { waits: [waits(2)] }), unit(2), unit(3, { waits: [waits(1)] })], 12);
-    expect(ids(plan)).toEqual([['unit-F2'], ['unit-F1'], ['unit-F3']]);
-    expect(plan.trains[1]?.units[0]?.passed).toEqual([{ train: 1, because: { kind: 'waits', on: 'unit-F2' } }]);
-    expect(plan.trains[2]?.units[0]?.passed.map(passed => passed.train)).toEqual([1, 2]);
+  test('a group that waits rides a LATER train than the group it waits for, however the ids run', () => {
+    const plan = composeTrains([group(1, { waits: [waits(2)] }), group(2), group(3, { waits: [waits(1)] })], 12);
+    expect(ids(plan)).toEqual([['merge-F2'], ['merge-F1'], ['merge-F3']]);
+    expect(plan.trains[1]?.groups[0]?.passed).toEqual([{ train: 1, because: { kind: 'waits', on: 'merge-F2' } }]);
+    expect(plan.trains[2]?.groups[0]?.passed.map(passed => passed.train)).toEqual([1, 2]);
   });
 
-  test('two units that claim one file never share a train: the later goes to the next train without a clash', () => {
-    const plan = composeTrains([unit(1, { files: ['docs'] }), unit(2, { files: ['docs/a.md'] }), unit(3)], 12);
-    expect(ids(plan)).toEqual([['unit-F1', 'unit-F3'], ['unit-F2']]);
-    expect(plan.trains[1]?.units[0]?.passed).toEqual([
-      { train: 1, because: { kind: 'clash', with: 'unit-F1', path: 'docs/a.md' } },
+  test('two groups that claim one file never share a train: the later goes to the next train without a clash', () => {
+    const plan = composeTrains([group(1, { files: ['docs'] }), group(2, { files: ['docs/a.md'] }), group(3)], 12);
+    expect(ids(plan)).toEqual([['merge-F1', 'merge-F3'], ['merge-F2']]);
+    expect(plan.trains[1]?.groups[0]?.passed).toEqual([
+      { train: 1, because: { kind: 'clash', with: 'merge-F1', path: 'docs/a.md' } },
     ]);
   });
 
-  test('a clash does not stop a unit from riding an even later train than the one it was split to', () => {
-    const plan = composeTrains([unit(1), unit(2, { files: ['src/f1.ts'] }), unit(3, { files: ['src/f1.ts'] })], 12);
-    expect(ids(plan)).toEqual([['unit-F1'], ['unit-F2'], ['unit-F3']]);
+  test('a clash does not stop a group from riding an even later train than the one it was split to', () => {
+    const plan = composeTrains([group(1), group(2, { files: ['src/f1.ts'] }), group(3, { files: ['src/f1.ts'] })], 12);
+    expect(ids(plan)).toEqual([['merge-F1'], ['merge-F2'], ['merge-F3']]);
   });
 
-  test('units of two projects claim files of different repositories, so one file name never splits them', () => {
-    const other = { ...unit(2, { files: ['src/f1.ts'] }), project: OTHER };
-    expect(ids(composeTrains([unit(1), other], 12))).toEqual([['unit-F1', 'unit-F2']]);
-    expect(ids(composeTrains([unit(1), { ...other, project: PROJECT }], 12))).toEqual([['unit-F1'], ['unit-F2']]);
+  test('groups of two projects claim files of different repositories, so one file name never splits them', () => {
+    const other = { ...group(2, { files: ['src/f1.ts'] }), project: OTHER };
+    expect(ids(composeTrains([group(1), other], 12))).toEqual([['merge-F1', 'merge-F2']]);
+    expect(ids(composeTrains([group(1), { ...other, project: PROJECT }], 12))).toEqual([['merge-F1'], ['merge-F2']]);
   });
 
-  test('a stacked unit rides WITH its base, the base first, or after it; never before', () => {
-    const same = composeTrains([unit(1, { waits: [waits(2, true)] }), unit(2)], 12);
-    expect(ids(same)).toEqual([['unit-F2', 'unit-F1']]);
+  test('a stacked group rides WITH its base, the base first, or after it; never before', () => {
+    const same = composeTrains([group(1, { waits: [waits(2, true)] }), group(2)], 12);
+    expect(ids(same)).toEqual([['merge-F2', 'merge-F1']]);
     expect(same.trains[0]?.tasks).toEqual(['F2', 'F1']);
-    const after = composeTrains([unit(1, { waits: [waits(2, true)], files: ['src/f2.ts'] }), unit(2)], 12);
-    expect(ids(after)).toEqual([['unit-F2'], ['unit-F1']]);
-    expect(after.trains[1]?.units[0]?.passed).toEqual([
-      { train: 1, because: { kind: 'clash', with: 'unit-F2', path: 'src/f2.ts' } },
+    const after = composeTrains([group(1, { waits: [waits(2, true)], files: ['src/f2.ts'] }), group(2)], 12);
+    expect(ids(after)).toEqual([['merge-F2'], ['merge-F1']]);
+    expect(after.trains[1]?.groups[0]?.passed).toEqual([
+      { train: 1, because: { kind: 'clash', with: 'merge-F2', path: 'src/f2.ts' } },
     ]);
   });
 
   test('a stack whose base rides a later train waits for it, and says it is stacked', () => {
-    const plan = composeTrains([unit(1, { waits: [waits(3, true)] }), unit(3, { waits: [waits(4)] }), unit(4)], 12);
-    expect(ids(plan)).toEqual([['unit-F4'], ['unit-F3', 'unit-F1']]);
-    expect(plan.trains[1]?.units[1]?.passed).toEqual([{ train: 1, because: { kind: 'stacked', on: 'unit-F3' } }]);
+    const plan = composeTrains([group(1, { waits: [waits(3, true)] }), group(3, { waits: [waits(4)] }), group(4)], 12);
+    expect(ids(plan)).toEqual([['merge-F4'], ['merge-F3', 'merge-F1']]);
+    expect(plan.trains[1]?.groups[1]?.passed).toEqual([{ train: 1, because: { kind: 'stacked', on: 'merge-F3' } }]);
   });
 
-  test('stops at the cap in tasks and starts the next train; a unit larger than the cap rides alone', () => {
-    const three = (n: number) => unit(n, { tasks: [`F${n}`, `F${n}b`, `F${n}c`] });
-    const plan = composeTrains(
-      [three(1), three(2), unit(3), unit(4, { tasks: ['F4', 'F4b', 'F4c', 'F4d', 'F4e'] })],
-      6,
-    );
-    expect(ids(plan)).toEqual([
-      ['unit-F1', 'unit-F2'],
-      ['unit-F3', 'unit-F4'],
+  test('counts the cap in pull requests: a group of many tasks on one PR is one slot, and a train that is full starts the next', () => {
+    const many = group(1, { tasks: ['F1', 'F1b', 'F1c', 'F1d'], prs: ['https://github.com/o/r/pull/1'] });
+    expect(ids(composeTrains([many, group(2), group(3)], 2))).toEqual([['merge-F1', 'merge-F2'], ['merge-F3']]);
+    const full = composeTrains([group(1), group(2), group(3)], 2);
+    expect(full.trains[1]?.groups[0]?.passed).toEqual([{ train: 1, because: { kind: 'full', used: 2, cap: 2 } }]);
+    expect(composeTrains([group(1, { prs: [] }), group(2, { prs: [] })], 1).trains).toHaveLength(2);
+  });
+
+  test('holds a group, whole, that carries more pull requests than the cap, or sits in a work unit that does', () => {
+    const big = group(1, { prs: ['a', 'b', 'c'] });
+    const inBigUnit = group(2, { unitPrs: 13 });
+    const plan = composeTrains([big, inBigUnit, group(3)], 2);
+    expect(ids(plan)).toEqual([['merge-F3']]);
+    expect(plan.held.map(held => held.why)).toEqual([
+      { kind: 'oversize', size: 3, cap: 2 },
+      { kind: 'oversize', size: 13, cap: 2 },
     ]);
-    const big = composeTrains([unit(1, { tasks: ['F1', 'F1b', 'F1c'] }), unit(2)], 2);
-    expect(ids(big)).toEqual([['unit-F1'], ['unit-F2']]);
-    expect(big.trains[1]?.units[0]?.passed).toEqual([{ train: 1, because: { kind: 'full', used: 3, cap: 2 } }]);
   });
 
-  test('holds a unit that is not ready, saying which tasks, and every unit that waits for it', () => {
+  test('holds a group that is not ready, saying which tasks, and every group that waits for it', () => {
     const plan = composeTrains(
-      [unit(1, { building: ['F1'] }), unit(2, { waits: [waits(1)] }), unit(3, { waits: [waits(2, true)] }), unit(4)],
+      [
+        group(1, { building: ['F1'] }),
+        group(2, { waits: [waits(1)] }),
+        group(3, { waits: [waits(2, true)] }),
+        group(4),
+      ],
       12,
     );
-    expect(ids(plan)).toEqual([['unit-F4']]);
+    expect(ids(plan)).toEqual([['merge-F4']]);
     expect(plan.held).toEqual([
-      { unit: 'unit-F1', project: PROJECT, tasks: ['F1'], why: { kind: 'building', tasks: ['F1'] } },
-      { unit: 'unit-F2', project: PROJECT, tasks: ['F2'], why: { kind: 'behind', on: 'unit-F1' } },
-      { unit: 'unit-F3', project: PROJECT, tasks: ['F3'], why: { kind: 'behind', on: 'unit-F2' } },
+      {
+        group: 'merge-F1',
+        project: PROJECT,
+        tasks: ['F1'],
+        prs: ['https://github.com/o/r/pull/1'],
+        why: { kind: 'building', tasks: ['F1'] },
+      },
+      {
+        group: 'merge-F2',
+        project: PROJECT,
+        tasks: ['F2'],
+        prs: ['https://github.com/o/r/pull/2'],
+        why: { kind: 'behind', on: 'merge-F1' },
+      },
+      {
+        group: 'merge-F3',
+        project: PROJECT,
+        tasks: ['F3'],
+        prs: ['https://github.com/o/r/pull/3'],
+        why: { kind: 'behind', on: 'merge-F2' },
+      },
     ]);
   });
 
-  test('holds a unit with an open wait on a task of no unit, and one whose own waits go in a circle', () => {
-    const plan = composeTrains(
-      [unit(1, { openWaits: [{ task: 'F1', on: 'F9' }] }), unit(2, { tasks: ['F2', 'F5'], cycle: ['F2', 'F5'] })],
-      12,
-    );
+  test('holds a group with an open wait that merging cannot free', () => {
+    const plan = composeTrains([group(1, { openWaits: [{ task: 'F1', on: 'F9' }] })], 12);
     expect(plan.trains).toEqual([]);
-    expect(plan.held.map(held => held.why)).toEqual([
-      { kind: 'open-wait', task: 'F1', on: 'F9' },
-      { kind: 'cycle', tasks: ['F2', 'F5'] },
-    ]);
+    expect(plan.held.map(held => held.why)).toEqual([{ kind: 'open-wait', task: 'F1', on: 'F9' }]);
   });
 
-  test('holds units whose waits go in a circle between them, and a unit that waits on a unit it was not handed', () => {
+  test('names only the groups ON a circle of waits, and holds the ones behind it as behind', () => {
     const plan = composeTrains(
-      [unit(1, { waits: [waits(2)] }), unit(2, { waits: [waits(1)] }), unit(3, { waits: [waits(99)] }), unit(4)],
+      [
+        group(1, { waits: [waits(2)] }),
+        group(2, { waits: [waits(1)] }),
+        group(3, { waits: [waits(1)] }),
+        group(4, { waits: [waits(99)] }),
+        group(5),
+      ],
       12,
     );
-    expect(ids(plan)).toEqual([['unit-F4']]);
+    expect(ids(plan)).toEqual([['merge-F5']]);
     expect(plan.held.map(held => held.why)).toEqual([
       { kind: 'cycle', tasks: ['F1', 'F2'] },
       { kind: 'cycle', tasks: ['F1', 'F2'] },
-      { kind: 'behind', on: 'unit-F99' },
+      { kind: 'behind', on: 'merge-F1' },
+      { kind: 'behind', on: 'merge-F99' },
     ]);
   });
 
-  test('answers the same for any order of the units it is handed', () => {
-    const units = [unit(1, { waits: [waits(2)] }), unit(2, { files: ['x'] }), unit(3, { files: ['x'] }), unit(4)];
-    expect(composeTrains([...units].reverse(), 12)).toEqual(composeTrains(units, 12));
+  test('answers the same for any order of the groups it is handed', () => {
+    const groups = [group(1, { waits: [waits(2)] }), group(2, { files: ['x'] }), group(3, { files: ['x'] }), group(4)];
+    expect(composeTrains([...groups].reverse(), 12)).toEqual(composeTrains(groups, 12));
   });
 
-  test('two units whose first tasks have one number are ordered by the kind letter', () => {
-    const a = { ...unit(5), id: 'unit-F5' as WorkUnitId };
-    const b = { ...unit(5), id: 'unit-B5' as WorkUnitId, files: ['src/other.ts'] };
-    expect(ids(composeTrains([a, b], 12))).toEqual([['unit-B5', 'unit-F5']]);
-    expect(ids(composeTrains([b, a], 12))).toEqual([['unit-B5', 'unit-F5']]);
+  test('two groups whose first tasks have one number are ordered by the kind letter', () => {
+    const a = { ...group(5), id: 'merge-F5' as WorkMergeId };
+    const b = { ...group(5), id: 'merge-B5' as WorkMergeId, files: ['src/other.ts'] };
+    expect(ids(composeTrains([a, b], 12))).toEqual([['merge-B5', 'merge-F5']]);
+    expect(ids(composeTrains([b, a], 12))).toEqual([['merge-B5', 'merge-F5']]);
   });
 });
