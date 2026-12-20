@@ -314,9 +314,10 @@ describe('Warden reads the current launch through the composed Ferrets port', ()
     w.ferrets.setState(ferretId('f1'), 'idle');
     await w.sweep();
     const failed = (await daemonNotices(w.asks)).filter(item => item.key === 'warden:auto-move-failed');
-    should(JSON.stringify(failed)).containEql('A login can take it now');
-    should(JSON.stringify(failed)).containEql('claude-c-wrapper');
-    should(JSON.stringify(failed)).not.containEql('Wait for a login to reset');
+    const details = JSON.stringify(await Promise.all(failed.map(item => w.asks.show(item.id as AskRef))));
+    should(details).containEql('A login can take it now');
+    should(details).containEql('claude-c-wrapper');
+    should(details).not.containEql('Wait for a login to reset');
   });
 });
 
