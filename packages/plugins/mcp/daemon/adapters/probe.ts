@@ -368,7 +368,7 @@ async function messagesOf(
   const sse = (response.header('content-type') ?? '').includes('text/event-stream');
   const body = response.pieces();
   const input = new ProbeInput(sse, yieldInput);
-  const inbox = new ProbeInbox();
+  const inbox = new ProbeInbox(yieldInput);
   if (id !== undefined) inbox.expect(id);
   let pieces: string[] = [];
   const blocks: string[] = [];
@@ -473,7 +473,7 @@ async function probeSse(ports: ProbePorts, secrets: ProbeSecrets | undefined, sp
   }
   const body = stream.pieces();
   const input = new ProbeInput(true, () => ports.clock.sleep(1 as never));
-  const inbox = new ProbeInbox();
+  const inbox = new ProbeInbox(() => ports.clock.sleep(1 as never));
   let receivedBytes = 0;
   let endpoint: string | undefined;
   const pump = async (): Promise<boolean> => {

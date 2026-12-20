@@ -36,7 +36,7 @@ test('the gate uses the persisted launch identity, never a new definition’s ap
       check: {
         screenServer: async () => ({ id: 'chart', name: 'chart', source: 'Machine', serverId, digest: next }),
         readScreens: async () => ({
-          server: { id: 'chart', name: 'chart', source: 'Machine', digest: next },
+          server: { id: 'chart', name: 'chart', source: 'Machine', serverId, digest: next },
           screens: [],
         }),
       },
