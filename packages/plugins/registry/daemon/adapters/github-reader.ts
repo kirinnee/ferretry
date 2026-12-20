@@ -105,9 +105,9 @@ export class HttpGitHubReader implements GitHubReadPort {
             );
           }
           throw new GitHubIntakeError(
-            'github_unavailable',
+            response.status === 404 ? 'github_not_found' : 'github_unavailable',
             'This public GitHub commit or file could not be read. Try again later.',
-            502,
+            response.status === 404 ? 404 : 502,
           );
         }
         const length = response.headers.get('content-length');

@@ -25,6 +25,14 @@ function fixture(tree: GitHubTree = [regular('skills/helper/SKILL.md')]) {
   let now = 0;
   const seen: string[] = [];
   const documents = new Map<string, string>([
+    [`${api}/`, JSON.stringify({ default_branch: 'main' })],
+    [`${api}/git/ref/heads/main`, JSON.stringify({ ref: 'refs/heads/main', object: { type: 'commit', sha: COMMIT } })],
+    [
+      `${api}/commits/${COMMIT}`,
+      JSON.stringify({ sha: COMMIT, commit: { committer: { date: '2026-12-19T20:00:00Z' } } }),
+    ],
+    [`${api}/compare/main...${COMMIT}`, JSON.stringify({ status: 'behind' })],
+    [`${api}/tags?per_page=100&page=1`, '[]'],
     [`${api}/git/trees/${COMMIT}?recursive=1`, JSON.stringify({ truncated: false, tree })],
     [`${raw}/skills/helper/SKILL.md`, skillText],
   ]);
@@ -32,7 +40,7 @@ function fixture(tree: GitHubTree = [regular('skills/helper/SKILL.md')]) {
     text: async url => {
       seen.push(url);
       const text = documents.get(url);
-      if (text === undefined) throw new GitHubIntakeError('github_unavailable', 'unavailable');
+      if (text === undefined) throw new GitHubIntakeError('github_not_found', 'unavailable', 404);
       return text;
     },
   };
@@ -59,6 +67,7 @@ describe('GitHub pinned intake', () => {
     );
     // Act
     const pin = await subject.resolve(REPOSITORY);
+    const resolutionReads = seen.length;
     const list = await subject.list({ ...input, commit: pin.commit });
     const folder = await subject.read(readInput);
     // Assert
@@ -67,22 +76,29 @@ describe('GitHub pinned intake', () => {
       commit: COMMIT,
       committedAt: '2026-12-19T20:00:00Z',
       signedByPerson: false,
+      ref: 'refs/heads/main',
+      repositoryHistory: 'confirmed',
     });
     expect(list.entries[0]?.source).toMatchObject({ revision: COMMIT, signedByPerson: false });
     expect(folder.files).toEqual([{ path: 'SKILL.md', content: skillText }]);
     expect(folder.review).toEqual([{ label: 'Skill file SKILL.md', text: skillText, document: true }]);
     expect(folder.warnings[0]?.code).toBe('unsigned-public-source');
     expect(seen.filter(url => url.includes('/commits/'))).toHaveLength(1);
-    expect(seen.slice(1).every(url => url.includes(COMMIT))).toBe(true);
+    expect(seen.slice(resolutionReads).every(url => url.includes(COMMIT))).toBe(true);
+    expect(list.entries[0]?.repositoryHistory).toBe('confirmed');
   });
   test('an update resolves the chosen tag again and pins its new hash', async () => {
     const { subject, documents, seen } = fixture();
-    const url = `${api}/commits/release%2Fv1`;
-    documents.set(url, JSON.stringify({ sha: COMMIT, commit: { committer: { date: '2026-12-19T20:00:00Z' } } }));
+    const url = `${api}/git/ref/tags/release/v1`;
+    documents.set(url, JSON.stringify({ ref: 'refs/tags/release/v1', object: { type: 'commit', sha: COMMIT } }));
     expect((await subject.resolve(REPOSITORY, 'release/v1')).commit).toBe(COMMIT);
-    documents.set(url, JSON.stringify({ sha: OTHER, commit: { committer: { date: '2026-12-20T20:00:00Z' } } }));
+    documents.set(url, JSON.stringify({ ref: 'refs/tags/release/v1', object: { type: 'commit', sha: OTHER } }));
+    documents.set(
+      `${api}/commits/${OTHER}`,
+      JSON.stringify({ sha: OTHER, commit: { committer: { date: '2026-12-20T20:00:00Z' } } }),
+    );
     expect((await subject.resolve(REPOSITORY, 'release/v1')).commit).toBe(OTHER);
-    expect(seen).toEqual([url, url]);
+    expect(seen.filter(value => value === url)).toHaveLength(2);
   });
   test('branch names, tags, short hashes and traversal never enter a file read', () => {
     for (const commit of ['main', 'v1', 'abc123', '../main', 'a'.repeat(41)])
@@ -346,4 +362,18 @@ test('non-GitHub repository URLs and unpinned source forms are unavailable witho
       COMMIT,
     ),
   ).toThrow('full GitHub commit hash');
+});
+
+test('listing says not checked yet; an unconfirmed fork commit is refused before any file is read', async () => {
+  const f = fixture();
+  f.documents.set(`${api}/compare/main...${COMMIT}`, JSON.stringify({ status: 'ahead' }));
+  const list = await f.subject.list(input);
+  expect(list.entries[0]?.repositoryHistory).toBe('not-checked-yet');
+  expect(list.entries[0]?.historyNote).toContain('not checked yet');
+  expect(f.seen).toHaveLength(1);
+  await expect(f.subject.read(readInput)).rejects.toMatchObject({ code: 'github_commit_unconfirmed' });
+  expect(f.seen.filter(url => url.startsWith('https://raw.'))).toHaveLength(0);
+  f.documents.set(`${api}/compare/main...${COMMIT}`, JSON.stringify({ status: 'behind' }));
+  expect((await f.subject.read(readInput)).repositoryHistory).toBe('confirmed');
+  expect((await f.subject.list(input)).entries[0]?.repositoryHistory).toBe('confirmed');
 });

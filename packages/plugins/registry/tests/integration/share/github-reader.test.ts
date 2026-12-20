@@ -124,8 +124,8 @@ describe('anonymous bounded GitHub transport', () => {
     await expect(fallback.subject.text(TREE, 100, fallback.deadline())).rejects.toThrow('next hourly reset');
     const denied = fixture(() => new Response(null, { status: 404 }));
     await expect(denied.subject.text(TREE, 100, denied.deadline())).rejects.toMatchObject({
-      code: 'github_unavailable',
-      status: 502,
+      code: 'github_not_found',
+      status: 404,
     });
   });
   test('counts streamed decoded bytes, ignoring a missing or false length, and closes the stream', async () => {

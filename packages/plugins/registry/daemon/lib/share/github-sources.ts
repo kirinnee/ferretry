@@ -37,6 +37,14 @@ const ExternalSourceSchema = z.discriminatedUnion('source', [
   }),
 ]);
 const folderPath = (value: string) => GitHubFolderPathSchema.parse(value.startsWith('./') ? value.slice(2) : value);
+export function historyFields(repository: string, confirmed = false) {
+  return {
+    repositoryHistory: confirmed ? ('confirmed' as const) : ('not-checked-yet' as const),
+    historyNote: confirmed
+      ? `This commit is confirmed in ${repository}'s own history.`
+      : `This commit's membership in ${repository}'s own history is not checked yet.`,
+  };
+}
 export function publicSource(repository: string, commit: string, path: string) {
   return {
     type: 'public' as const,
@@ -111,5 +119,6 @@ export function marketplaceEntry(
     path,
     ...(skills === undefined ? {} : { skills: skills.map(folderPath) }),
     source: publicSource(repository, commit, path),
+    ...historyFields(repository),
   };
 }

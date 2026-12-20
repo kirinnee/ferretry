@@ -1,7 +1,7 @@
 import { GitHubListSchema, GITHUB_LIST_MAX_ITEMS, type GitHubListRequest } from '../../../contract/github.ts';
 import { revealHidden } from '../../../contract/wire/shared-registry.ts';
 import { GitHubIntakeError, type GitHubTree, type Marketplace } from './github-shapes.ts';
-import { MarketplacePluginSchema, publicSource, marketplaceEntry } from './github-sources.ts';
+import { MarketplacePluginSchema, publicSource, marketplaceEntry, historyFields } from './github-sources.ts';
 import { regularFiles } from './github-files.ts';
 const reason = (error: unknown): string =>
   error instanceof GitHubIntakeError ? error.message : 'This item has an invalid name, source or skill folder.';
@@ -11,6 +11,7 @@ export async function githubList(
   request: GitHubListRequest,
   tree: GitHubTree,
   marketplace: () => Promise<Marketplace>,
+  confirmed: (repository: string, commit: string) => boolean,
 ) {
   const entries = [];
   const unavailable = [];
@@ -30,6 +31,7 @@ export async function githubList(
           commit: request.commit,
           path,
           source: publicSource(request.repository, request.commit, path),
+          ...historyFields(request.repository),
         };
         entries.push(GitHubListSchema.shape.entries.element.parse(entry));
       } catch (error) {
@@ -65,7 +67,10 @@ export async function githubList(
     repository: request.repository,
     commit: request.commit,
     signedByPerson: false,
-    entries,
+    entries: entries.map(entry => ({
+      ...entry,
+      ...historyFields(entry.repository, confirmed(entry.repository, entry.commit)),
+    })),
     unavailable,
     total,
     truncated: total > GITHUB_LIST_MAX_ITEMS,

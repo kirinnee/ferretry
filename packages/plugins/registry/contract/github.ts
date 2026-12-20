@@ -13,19 +13,34 @@ export const GitHubRepositorySchema = z
   .refine(value => !['.', '..'].includes(value.split('/')[1] ?? ''));
 export const GitHubCommitSchema = z.string().regex(/^[0-9a-f]{40}$/u, 'a full 40-character commit hash is required');
 export const GitHubFolderPathSchema = z.union([z.literal(''), RegistrySkillFileSchema.shape.path]);
+/** A named branch or tag, never a raw object id, pull-request ref or Git revision expression. */
+export const GitHubNamedRefSchema = z
+  .string()
+  .min(1)
+  .max(256)
+  .refine(value => {
+    if (value.startsWith('refs/') && !/^refs\/(?:heads|tags)\//u.test(value)) return false;
+    const name = value.replace(/^refs\/(?:heads|tags)\//u, '');
+    return (
+      /^[A-Za-z0-9_][A-Za-z0-9._/-]*$/u.test(name) &&
+      name !== 'HEAD' &&
+      !/^[0-9a-f]{40}$/iu.test(name) &&
+      !name.includes('..') &&
+      !name.endsWith('/') &&
+      !name.endsWith('.') &&
+      name.split('/').every(part => part !== '' && !part.startsWith('.') && !part.endsWith('.lock'))
+    );
+  }, 'name a branch or tag, not a commit hash or pull-request ref');
 export const GitHubResolveRequestSchema = z.strictObject({
   repository: GitHubRepositorySchema,
-  ref: z
-    .string()
-    .min(1)
-    .max(256)
-    .refine(value => !/[\p{Cc}\p{Cf}]/u.test(value))
-    .optional(),
+  ref: GitHubNamedRefSchema.optional(),
 });
 export const GitHubPinSchema = z.strictObject({
   repository: GitHubRepositorySchema,
   commit: GitHubCommitSchema,
   committedAt: z.iso.datetime({ offset: true }),
+  ref: GitHubNamedRefSchema,
+  repositoryHistory: z.literal('confirmed'),
   signedByPerson: z.literal(false),
 });
 export const GitHubListRequestSchema = z.strictObject({
@@ -41,6 +56,8 @@ const GitHubEntrySchema = z.strictObject({
   commit: GitHubCommitSchema,
   path: GitHubFolderPathSchema,
   skills: z.array(GitHubFolderPathSchema).max(200).optional(),
+  repositoryHistory: z.enum(['not-checked-yet', 'confirmed']),
+  historyNote: z.string().min(1).max(500),
   source: RegistrySourceSchema.options[1],
 });
 export type GitHubEntry = z.infer<typeof GitHubEntrySchema>;
@@ -56,9 +73,15 @@ export const GitHubListSchema = z.strictObject({
   truncated: z.boolean(),
   note: z.string().max(500).optional(),
 });
-export const GitHubReadRequestSchema = GitHubEntrySchema.omit({ source: true, name: true });
+export const GitHubReadRequestSchema = GitHubEntrySchema.omit({
+  source: true,
+  name: true,
+  repositoryHistory: true,
+  historyNote: true,
+});
 export type GitHubReadRequest = z.infer<typeof GitHubReadRequestSchema>;
 export const GitHubFolderSchema = z.strictObject({
+  repositoryHistory: z.literal('confirmed'),
   source: RegistrySourceSchema.options[1],
   kind: z.enum(['skill', 'claude-plugin']),
   files: z.array(RegistrySkillFileSchema).min(1).max(200),
