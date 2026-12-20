@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { MemoryStateFolder } from '@ferretry/kernel/testing';
 import type { StatePort } from '@ferretry/kernel/contract';
-import { instantFromEpochMs } from '@ferretry/std';
+import { instantFromEpochMs, ok } from '@ferretry/std';
 import { AttemptsFile } from '../../../contract/attempts.state.ts';
 import { AttemptStores } from '../../../daemon/adapters/attempt-stores.ts';
 import type { SendEntry, StoredAttempt } from '../../../daemon/lib/attempts/rules.ts';
@@ -79,9 +79,9 @@ test('no entries is no unfinished send, and a failed load is retried instead of 
   let broken = true;
   const w = world(state => ({
     ...state,
-    records: async (...args) => {
+    checkedRecords: async (...args) => {
       if (broken) throw new Error('invented read failure');
-      return await state.records(...args);
+      return await state.checkedRecords(...args);
     },
   }));
   expect(await w.stores.inUse('a')).toBe('its attempt ledger could not be read');
@@ -90,7 +90,7 @@ test('no entries is no unfinished send, and a failed load is retried instead of 
 });
 
 test('unreadable records and an unknown purge status are never treated as an empty store', async () => {
-  const w = world(state => ({ ...state, records: async () => ({ records: [], unreadable: 1 }) }));
+  const w = world(state => ({ ...state, checkedRecords: async () => ok({ records: [], unreadable: 1 }) }));
   expect(await w.stores.inUse('a')).toBe('its attempt ledger could not be read');
   const unknown = new AttemptStores({
     state: w.state,

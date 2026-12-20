@@ -1,6 +1,6 @@
 import type { StatePort } from '@ferretry/kernel/contract';
 import type { TailDeliveryRequest } from '@ferretry/core-ferrets/contract';
-import { AttemptsFile } from '../../contract/attempts.state.ts';
+import { AttemptsFile, type AttemptLine } from '../../contract/attempts.state.ts';
 import type { AttemptStore, BufferedProof, WordBarrier } from '../lib/attempts/ledger.ts';
 import { type SendEntry, isFinished } from '../lib/attempts/rules.ts';
 
@@ -53,6 +53,8 @@ export class AttemptStateStore implements AttemptStore {
     state: AttemptState,
     ferret: string,
     options: AttemptStoreOptions = {},
+    /** The owner's already-checked read, so opening does not parse the same file twice. */
+    records?: readonly AttemptLine[],
   ): Promise<AttemptStateStore> {
     const entries = new Map<string, SendEntry>();
     let lines = 0;
@@ -60,7 +62,7 @@ export class AttemptStateStore implements AttemptStore {
     let wordBarrier: WordBarrier | null = null;
     const proofs = new Map<string, BufferedProof>();
     const consumedRecords = new Set<string>();
-    for await (const line of state.lines(AttemptsFile, ferret)) {
+    for await (const line of records ?? state.lines(AttemptsFile, ferret)) {
       lines += 1;
       if ('entries' in line && line.wordsUntrusted !== undefined) wordsUntrusted = line.wordsUntrusted;
       if ('entries' in line) {

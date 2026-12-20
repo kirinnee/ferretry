@@ -1,4 +1,4 @@
-import type { StatePort } from '@ferretry/kernel/contract';
+import { MAX_STATE_TAIL_BYTES, type StatePort } from '@ferretry/kernel/contract';
 import { AttemptsFile } from '../../contract/attempts.state.ts';
 import { KeyedSerialExecutor } from '../../contract/serial.ts';
 import { lastAttempt } from '../lib/attempts/rules.ts';
@@ -17,6 +17,7 @@ const live = (handle: Handle): void => {
 /** One store per ferret: a second reader must never compact a stale snapshot over a live writer. */
 export class AttemptStores {
   private readonly handles = new Map<string, Handle>();
+  private readonly warned = new Set<string>();
 
   constructor(
     private readonly deps: {
@@ -42,6 +43,14 @@ export class AttemptStores {
     this.handles.set(ferret, handle);
     void handle.store.catch(() => {
       if (this.handles.get(ferret) === handle) this.handles.delete(ferret);
+      if (!this.warned.has(ferret)) {
+        this.warned.add(ferret);
+        try {
+          this.deps.warn(`the attempt ledger for ${ferret} could not be read; its Tail sends and purge stay closed`);
+        } catch {
+          /* Reporting must not turn an already handled storage refusal into a rejected promise. */
+        }
+      }
     });
     return handle.store;
   }
@@ -102,7 +111,8 @@ export class AttemptStores {
     const purged = await this.deps.purgeDone(ferret);
     if (purged !== false) throw new Error('the ferret is purged or its purge status is unavailable');
     live(handle);
-    if ((await this.deps.state.records(AttemptsFile, ferret)).unreadable !== 0)
+    const read = await this.deps.state.checkedRecords(AttemptsFile, { name: ferret, maxBytes: MAX_STATE_TAIL_BYTES });
+    if (!read.ok || (read.value !== undefined && read.value.unreadable - Number(read.value.tornTail === true) !== 0))
       throw new Error('the attempt ledger has unreadable records');
     live(handle);
     const state: AttemptState = {
@@ -118,7 +128,7 @@ export class AttemptStores {
           return await this.deps.state.write(file, value, name);
         }),
     };
-    const store = await AttemptStateStore.open(state, ferret);
+    const store = await AttemptStateStore.open(state, ferret, {}, read.value?.records ?? []);
     live(handle);
     return store;
   }

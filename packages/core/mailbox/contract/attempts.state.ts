@@ -68,6 +68,8 @@ const AttemptLineSchema = z.union([
   }),
 ]);
 
+export type AttemptLine = z.infer<typeof AttemptLineSchema>;
+
 /**
  * One ferret's attempt file (`state/mailbox/<ferret>/attempts.jsonl`, `0600`): one JSON line per move, written before the move is
  * believed (S-2). A torn or foreign line is skipped on read, so a crash can only lose the move being written. The ledger
@@ -80,4 +82,5 @@ export const AttemptsFile = defineState({
   format: 1,
   schema: AttemptLineSchema,
   mode: 0o600,
+  onDamaged: { narrower: 'a damaged attempt file disables Tail admission and purge only for this ferret' },
 });
