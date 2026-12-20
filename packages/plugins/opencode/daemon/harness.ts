@@ -11,8 +11,9 @@ import {
   type RunSpec,
   type RuntimeChannel,
   type HarnessRuntimeDescriptor,
+  type TailFileHarness,
 } from '@ferretry/core-ferrets/contract';
-import { acpHarnessReaders, type AcpApi } from '@ferretry/plugin-acp/contract';
+import { acpHarnessReaders, acpTailFile, type AcpApi } from '@ferretry/plugin-acp/contract';
 import { err, milliseconds, ok, seconds } from '@ferretry/std';
 import { HarnessConfigSchema, type HarnessConfig } from '../contract/index.ts';
 import {
@@ -65,7 +66,7 @@ export function opencodeHarness(
   channel?: OpencodeChannelSource,
   /** The provider key variables the model catalog knows (models.dev's `env` lists), so a launch can strip the ones its login does not give. */
   providers: ProviderCatalog = providerCatalog(async () => []),
-): Harness {
+): Harness & TailFileHarness {
   const acp = () => acpOf?.();
   /**
    * The catalog's provider variables for THIS launch: the one snapshot its own start decision took (spent here), never a read of the
@@ -287,6 +288,8 @@ export function opencodeHarness(
     async replyDraft(ferret) {
       return acp()?.draft(ferret);
     },
+    // Over ACP the Tail reads the runner's record file; a pane ferret's database has its own reader.
+    tailFile: async ferret => ((await runsOnAcp(ferret)) ? await acpTailFile(acp(), ferret) : undefined),
     // Transcript and usage follow the route the ferret runs on: the runner's own record over ACP, the session export in a pane.
     transcript: {
       read: async (ferret, after, limit) => (await transcriptOf(ferret)).read(ferret, after, limit),

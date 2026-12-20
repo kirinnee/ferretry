@@ -293,15 +293,25 @@ export const AcpRecordSchema = z.discriminatedUnion('kind', [
 ]);
 export type AcpRecord = z.infer<typeof AcpRecordSchema>;
 
-/** One transcript per ferret and ACP session, `<ferret>.<digest of the session id>`: the agent's own id never names a file. */
+/**
+ * One transcript per ferret and ACP session, `<ferret>.<digest of the session id>`: the agent's own id never names a file. In a
+ * folder of their own, which is all the Tail host may read of this plugin's state; it follows them (`outsideReader`): it only
+ * reads, a record is appended whole and masked before it is written, and a line counts at its newline.
+ */
 export const ACP_TRANSCRIPTS = defineState({
   name: 'transcripts',
-  path: '*.jsonl',
+  path: 'transcripts/*.jsonl',
   store: 'jsonl',
   format: 1,
   schema: AcpRecordSchema,
   onDamaged: 'subsystem',
+  outsideReader: 'tail',
 });
+
+/** The name of the record file's format to the Tail (`TailFile.format`): which `tail` half translates it. */
+export const ACP_RECORDS = 'acp-v1';
+/** The same records when Ferretry's own agent wrote them: a harness's code names this one, and its MCP Apps are then rows. */
+export const FERRETRY_ACP_RECORDS = 'ferretry-acp-v1';
 
 /**
  * `pending/<ferret>.json`: the one turn a ferret's agent is running, written before its prompt is sent and removed when the turn
@@ -388,6 +398,11 @@ export interface AcpApi {
   trustEnvironment(names: readonly string[]): void;
   /** The ACP session id of the ferret's running agent: the `harnessConversation` a harness records after a start or resume. */
   session(ferret: string): Promise<string | undefined>;
+  /**
+   * The absolute path of the record file the Tail reads for this ferret: the session its agent has open now, else the newest
+   * one it left; `undefined` for a ferret that never ran here. Only for a harness's `tailFile`: never shown, never logged.
+   */
+  recordFile(ferret: string): Promise<string | undefined>;
   /** The ferret's transcript records, oldest first, newest `limit` of them: for a harness to build its `TranscriptReader` from. */
   records(ferret: string, limit: number): Promise<readonly AcpRecord[]>;
   /**
@@ -411,6 +426,16 @@ export interface AcpApi {
   ): Promise<Result<unknown, RpcFailure>>;
 }
 export const AcpPort = definePort<AcpApi>('acp');
+
+/** A harness's `tailFile` for a ferret on this runner. No runner on this daemon, or no file yet: no tail. */
+export async function acpTailFile(
+  acp: AcpApi | undefined,
+  ferret: string,
+  format: string = ACP_RECORDS,
+): Promise<{ readonly file: string; readonly format: string } | undefined> {
+  const file = await acp?.recordFile(ferret);
+  return file === undefined ? undefined : { file, format };
+}
 export * from './transcript-reader.ts';
 export * from './harness-entry.ts';
 export * from './harness-quirks.ts';

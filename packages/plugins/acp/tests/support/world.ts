@@ -119,6 +119,9 @@ function memoryState(): StatePort {
       if (next !== current) documents.set(key(file, name), next);
       return { ok: true, value: next };
     },
+    pathOf(file: { readonly name: string }, name?: string) {
+      return `/state/acp/${file.name}/${name}`;
+    },
     async list(file: { readonly name: string }) {
       return namesOf(file, [...files.keys(), ...documents.keys()]);
     },
