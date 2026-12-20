@@ -379,7 +379,16 @@ describe('verifying and swapping in a standalone release', () => {
     };
   }
 
-  async function fixture(options: { platform?: string; arch?: string; unpack?: string[]; alongside?: string[] } = {}) {
+  async function fixture(
+    options: {
+      platform?: string;
+      arch?: string;
+      unpack?: string[];
+      alongside?: string[];
+      binaries?: string[];
+      nonRegular?: string;
+    } = {},
+  ) {
     const dir = await temp();
     await writeFile(join(dir, 'fyd'), 'old daemon');
     await writeFile(join(dir, 'fy'), 'old shell');
@@ -400,7 +409,7 @@ describe('verifying and swapping in a standalone release', () => {
         clientName: 'fy',
         platform: options.platform ?? 'linux',
         arch: options.arch ?? 'x64',
-        binaries: ['fy', 'fyd'],
+        binaries: options.binaries ?? ['fy', 'fyd'],
         alongside: options.alongside,
         keys,
         fetcher: async url => {
@@ -414,7 +423,10 @@ describe('verifying and swapping in a standalone release', () => {
         run: async argv => {
           ran.push([...argv]);
           const scratch = argv.at(-1) as string;
-          for (const name of options.unpack ?? ['fy', 'fyd']) await writeFile(join(scratch, name), `new ${name}`);
+          for (const name of options.unpack ?? ['fy', 'fyd']) {
+            if (name === options.nonRegular) await mkdir(join(scratch, name));
+            else await writeFile(join(scratch, name), `new ${name}`);
+          }
           return { code: behaviour.tar, stdout: '', stderr: behaviour.stderr };
         },
       });
@@ -525,6 +537,19 @@ describe('verifying and swapping in a standalone release', () => {
     const staged = await f.subject().stage('5.0.1', f.dir);
     should(staged).eql({ refused: 'the release archive is missing fyd; nothing changed' });
     should((await readdir(f.dir)).sort()).eql(['fy', 'fyd']);
+  });
+
+  it('refuses directory entries and an empty target definition before staging any binary', async () => {
+    const bad = await fixture({ nonRegular: 'fyd' });
+    should(await bad.subject().stage('5.0.1', bad.dir)).eql({
+      refused: 'the release archive has no regular fyd binary; nothing changed',
+    });
+    should((await readdir(bad.dir)).sort()).eql(['fy', 'fyd']);
+    const empty = await fixture({ binaries: [] });
+    should(await empty.subject().stage('5.0.1', empty.dir)).eql({
+      refused: 'the release archive carries none of the expected binaries',
+    });
+    should((await readdir(empty.dir)).sort()).eql(['fy', 'fyd']);
   });
 
   it('refuses a release missing an installed worker component before touching any live path', async () => {

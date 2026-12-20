@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from 'bun:test';
-import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { StandaloneRelease } from '../../../src/adapters/update/standalone-release.ts';
@@ -73,14 +73,53 @@ async function command(directory: string, standalone: IStandaloneReleasePort) {
   return { out, host };
 }
 
-for (let failure = 1; failure <= 10; failure += 1) {
+test('the updater refuses a damaged staged binary before changing any live executable', async () => {
+  const directory = await fixture();
+  await rm(join(directory, 'fyw.new'));
+  await mkdir(join(directory, 'fyw.new'));
+  const real = adapter();
+  const { out } = await command(directory, {
+    stage: async () => ({ directory, names }),
+    swap: staged => real.swap(staged),
+    rollback: dir => real.rollback(dir),
+  });
+  expect(out.exitCode).toBe(1);
+  for (const name of names) expect(await readFile(join(directory, name), 'utf8')).toBe(`old ${name}`);
+});
+
+test('an unreadable journal stops recovery before the updater plans a new activation', async () => {
+  const directory = await fixture();
+  await mkdir(join(directory, '.update-transaction.json'));
+  const { out } = await command(directory, adapter());
+  expect(out.exitCode).toBe(1);
+  for (const name of names) expect(await readFile(join(directory, name), 'utf8')).toBe(`old ${name}`);
+});
+
+test('an unreadable installed target refuses activation before replacing the other executables', async () => {
+  const directory = await fixture();
+  await rm(join(directory, 'fyw'));
+  await symlink('fyw', join(directory, 'fyw'));
+  const real = adapter();
+  const { out } = await command(directory, {
+    stage: async () => ({ directory, names }),
+    swap: staged => real.swap(staged),
+    rollback: dir => real.rollback(dir),
+  });
+  expect(out.exitCode).toBe(1);
+  for (const name of names.filter(name => name !== 'fyw'))
+    expect(await readFile(join(directory, name), 'utf8')).toBe(`old ${name}`);
+});
+
+for (let failure = 1; failure <= 6; failure += 1) {
   test(`the updater restores the entire installed set when activation rename ${failure} fails`, async () => {
     const directory = await fixture();
     let step = 0;
     const real = adapter(async (from, to) => {
+      for (const name of names) expect(await Bun.file(join(directory, name)).exists()).toBe(true);
       step += 1;
       if (step === failure) throw new Error('injected rename failure');
       await rename(from, to);
+      for (const name of names) expect(await Bun.file(join(directory, name)).exists()).toBe(true);
     });
     const { out, host } = await command(directory, {
       stage: async () => ({ directory, names }),
@@ -96,7 +135,7 @@ for (let failure = 1; failure <= 10; failure += 1) {
   });
 }
 
-for (let crash = 1; crash <= 9; crash += 1) {
+for (let crash = 1; crash <= 5; crash += 1) {
   test(`a new updater repairs a process crash after rename ${crash}`, async () => {
     const directory = await fixture();
     const source = new URL('../../../src/adapters/update/standalone-release.ts', import.meta.url).href;
@@ -124,6 +163,33 @@ for (let crash = 1; crash <= 9; crash += 1) {
     for (const name of names) expect(await readFile(join(directory, name), 'utf8')).toBe(`old ${name}`);
   });
 }
+
+test('a crash after backing up fy leaves it callable so the next updater can recover', async () => {
+  const directory = await fixture();
+  const source = new URL('../../../src/adapters/update/standalone-release.ts', import.meta.url).href;
+  const child = Bun.spawn(
+    [
+      process.execPath,
+      '--eval',
+      `
+    import { rename } from 'node:fs/promises';
+    import { StandaloneRelease } from ${JSON.stringify(source)};
+    const adapter = new StandaloneRelease({ clientName: 'fy', platform: 'linux', arch: 'x64',
+      binaries: ${JSON.stringify(names)}, keys: [], run: async () => ({ code: 0, stdout: '', stderr: '' }),
+      rename: async (from, to) => {
+        if (from.endsWith('/fy.new')) process.exit(23);
+        await rename(from, to);
+      } });
+    await adapter.swap({ directory: ${JSON.stringify(directory)}, names: ${JSON.stringify(names)} });
+  `,
+    ],
+    { stdout: 'ignore', stderr: 'pipe' },
+  );
+  expect(await child.exited).toBe(23);
+  for (const name of names) expect(await readFile(join(directory, name), 'utf8')).toBe(`old ${name}`);
+  await command(directory, adapter());
+  for (const name of names) expect(await readFile(join(directory, name), 'utf8')).toBe(`old ${name}`);
+});
 
 test('a failed cleanup before a second update cannot reuse the prior generation’s undo plan', async () => {
   const directory = await fixture();

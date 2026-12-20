@@ -297,8 +297,8 @@ keeps a signature made for this file from meaning anything anywhere else. The up
 3. verifies the archive's SHA-256 against its line in `checksums.txt`;
 4. unpacks `fy` and `fyd` next to the current ones as `*.new`, and `fyw` and `fyd-browser-worker` too **when they are already installed beside `fy`**
    (a worker machine; an update never puts a worker where there was none), each verified by the same signature and checksum;
-5. renames each current binary to `*.previous` and each `*.new` into place (a rename is atomic on one
-   filesystem);
+5. hard-links each current binary as `*.previous`, then atomically renames each `*.new` over its live name on the same
+   filesystem; every executable, including `fy` itself, remains callable throughout activation;
 6. restarts and health-checks; on failure renames `*.previous` back.
 
 Every required binary, including each installed worker component, must be present in the archive before staging begins. Activation records a

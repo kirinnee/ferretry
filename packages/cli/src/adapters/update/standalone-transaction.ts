@@ -1,4 +1,4 @@
-import { open, readFile, rename, rm, stat } from 'node:fs/promises';
+import { link, open, readFile, rename, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
 import type { StagedRelease } from '../../lib/update/ports.ts';
@@ -43,7 +43,12 @@ export class StandaloneTransaction {
     try {
       for (const { name, existed } of targets) {
         const live = join(directory, name);
-        if (existed) await this.move(live, `${live}.previous`);
+        // Keep every live executable callable, including fy itself, so the next updater can repair a crash.
+        // A backup is another name for the old inode; activation then atomically replaces the live name.
+        if (existed) {
+          await link(live, `${live}.previous`);
+          await syncDirectory(directory);
+        }
         await this.move(`${live}.new`, live);
         await syncDirectory(directory);
       }
@@ -64,6 +69,7 @@ export class StandaloneTransaction {
       const live = join(directory, name);
       if (existed && (await present(`${live}.previous`))) await this.move(`${live}.previous`, live);
       else if (!existed) await rm(live, { force: true });
+      await rm(`${live}.previous`, { force: true });
       await rm(`${live}.new`, { force: true });
       await syncDirectory(directory);
     }
