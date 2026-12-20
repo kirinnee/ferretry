@@ -9,7 +9,7 @@
  */
 import type { ApprovalRaising, AttemptSettling, MirrorResuming } from '../link-state/index.ts';
 
-export interface Neighbours {
+interface Neighbours {
   readonly attempts: AttemptSettling;
   readonly approvals: ApprovalRaising;
   readonly mirror: MirrorResuming;

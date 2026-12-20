@@ -12,12 +12,12 @@ function onMachine(outcome: RemoteOutcome | undefined) {
   const base = f.registry.get(f.id) as FerretRecord;
   f.registry.put({ ...base, machine: 'h1', state: 'idle' });
   if (outcome !== undefined)
-    f.ports.remote = {
-      stop: async (ferret, how) => {
+    (f.ports as { remote?: RemoteFerrets }).remote = {
+      stop: async (ferret: string, how: string) => {
         asked.push(`stop ${ferret} ${how}`);
         return outcome;
       },
-      restart: async ferret => {
+      restart: async (ferret: string) => {
         asked.push(`restart ${ferret}`);
         return outcome;
       },

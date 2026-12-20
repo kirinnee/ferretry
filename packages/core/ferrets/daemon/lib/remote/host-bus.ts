@@ -31,13 +31,13 @@ export interface HostPeer {
     options?: { readonly deadlineMs: number },
   ): Promise<{ readonly ok: true; readonly value: unknown } | { readonly ok: false; readonly error: HostPeerError }>;
 }
-export interface HostPeerError {
+interface HostPeerError {
   readonly code: string;
   readonly sentence: string;
   readonly reason?: string;
 }
 
-export interface HostBusDeps {
+interface HostBusDeps {
   /** The peer of `tails@<host>`, or nothing while no such host is linked. */
   readonly peerOf: (host: TailHostId) => HostPeer | undefined;
   readonly newId: () => BusRequestId;
@@ -61,7 +61,7 @@ export interface HostBus {
 }
 
 /** How long a return waits for the host's `tails.resume`. */
-export const RETURN_DEADLINE_MS = 10_000;
+const RETURN_DEADLINE_MS = 10_000;
 const CONTROL_DEADLINE_MS = 30_000;
 
 const ResumeSchema = z.object({

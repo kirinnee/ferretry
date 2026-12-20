@@ -9,12 +9,12 @@ import type { FerretSummary, LinkChip } from '../../../contract/index.ts';
  * reads learning about a second kind of mark. Derived on every read: the chip is never stored, because the link is not the
  * ferret's fact but the daemon's.
  */
-export interface LinkMarkPorts {
+interface LinkMarkPorts {
   /** The chip for the machine this ferret's record names; `none` for a ferret on this machine. */
   readonly chip: (summary: FerretSummary) => LinkChip;
 }
 
-export interface Marks {
+interface Marks {
   list(summaries: readonly FerretSummary[]): Promise<readonly FerretSummary[]>;
   one(summary: FerretSummary): Promise<FerretSummary>;
 }

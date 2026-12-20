@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { fixedClock } from '@ferretry/kernel/testing';
 import type { ProcessState } from '@ferretry/kernel/contract/bus';
+import type { Instant } from '@ferretry/std';
 import type { DeliverRequest, FerretId, HostReturn } from '../../../../contract/index.ts';
 import { createLinkState } from '../../../../daemon/lib/link-state/index.ts';
 import {
@@ -111,7 +112,7 @@ describe('what a link looks like from the ferret rows', () => {
   test('a ferret on this machine has no chip, one on a machine that never linked is unreachable since the daemon started', () => {
     const { remote } = rig();
     expect(remote.chip(local)).toEqual({ show: 'none' });
-    expect(remote.chip(mine)).toEqual({ show: 'unreachable', since: '2026-11-06T09:00:00.000Z', held: 0 });
+    expect(remote.chip(mine)).toEqual({ show: 'unreachable', since: '2026-11-06T09:00:00.000Z' as Instant, held: 0 });
   });
 
   test('a link that comes up clears the chip, and a drop heard on the state brings it back at once', async () => {
@@ -121,7 +122,7 @@ describe('what a link looks like from the ferret rows', () => {
     await clock.advance(60_000);
     listeners.get(kindOfHost('h1'))?.('stopped');
     await flush();
-    expect(remote.chip(mine)).toEqual({ show: 'unreachable', since: '2026-11-06T09:01:00.000Z', held: 0 });
+    expect(remote.chip(mine)).toEqual({ show: 'unreachable', since: '2026-11-06T09:01:00.000Z' as Instant, held: 0 });
   });
 
   test('the first word on a state is the host being up and changes nothing', async () => {
@@ -243,13 +244,19 @@ describe('stop and restart of a remote ferret', () => {
     listeners.get(kindOfHost('h1'))?.('stopped');
     await flush();
     calls.length = 0;
-    expect(await remote.stop(mine, 'polite')).toEqual({ outcome: 'unreachable', since: '2026-11-06T09:00:01.000Z' });
+    expect(await remote.stop(mine, 'polite')).toEqual({
+      outcome: 'unreachable',
+      since: '2026-11-06T09:00:01.000Z' as Instant,
+    });
     expect(calls).toEqual([]);
   });
 
   test('a machine that never linked is unreachable since the daemon started', async () => {
     const { remote } = rig();
-    expect(await remote.restart(mine)).toEqual({ outcome: 'unreachable', since: '2026-11-06T09:00:00.000Z' });
+    expect(await remote.restart(mine)).toEqual({
+      outcome: 'unreachable',
+      since: '2026-11-06T09:00:00.000Z' as Instant,
+    });
   });
 
   test('a link that drops between the look and the call is unreachable too', async () => {

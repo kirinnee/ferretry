@@ -69,7 +69,7 @@ describe('returned', () => {
     const { bus, seen } = rig(() => ({ ok: true, value: resume }));
     expect(await bus.returned('h1')).toEqual({
       boot: 'boot-1',
-      resume: [{ ferretId: 'f-1', version: { epoch: 2, seq: 7 } }],
+      resume: [{ ferretId: f1, version: { epoch: 2, seq: 7 } }],
     });
     expect(seen[0]?.method).toBe('tails.resume');
     expect(seen[0]?.body).toBeNull();

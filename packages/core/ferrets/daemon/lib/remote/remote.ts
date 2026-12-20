@@ -31,7 +31,7 @@ import type { HostBus } from './host-bus.ts';
 /** The bus name of the process a linked host runs: the kernel's `linkedKind` (host/link/lib/link-bus.ts), spelled again here because Ferrets imports no kernel internals. */
 export const kindOfHost = (host: TailHostId): string => `tails@${host}`;
 
-export interface RemoteDeps {
+interface RemoteDeps {
   readonly link: LinkState;
   readonly bus: HostBus;
   /** The machine a ferret's RECORD names, or nothing for a ferret on this machine. */
