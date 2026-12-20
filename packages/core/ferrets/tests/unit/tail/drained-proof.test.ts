@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { err } from '@ferretry/std';
 import type { BusPayload, BusPeer, BusRequestId } from '@ferretry/kernel/contract/bus';
 import type { TailsApi } from '../../../tail/lib/api.ts';
 import { createTailMirror } from '../../../tail/lib/mirror.ts';
@@ -132,3 +133,84 @@ for (const kind of ['complete', 'partial'] as const)
     expect(r.proofs).toHaveLength(kind === 'complete' ? 1 : 0);
     await r.cleanup();
   });
+
+test('a refused desired selection cannot be announced as physically drained', async () => {
+  const old = '/invented/selected.jsonl';
+  const desired = '/invented/refused.jsonl';
+  const rig: ReturnType<typeof tailRig> = tailRig({
+    writer: {
+      ensureFormat: id => rig.writer.ensureFormat(id),
+      append: (entry, group) => rig.writer.append(entry, group),
+      checkpoint: saved => {
+        const latest = Object.values(JSON.parse(saved.cursors).sources as Record<string, { file: string }>).at(
+          -1,
+        )?.file;
+        return latest === desired
+          ? Promise.resolve(err({ kind: 'failed', message: 'invented selection refusal' }))
+          : rig.writer.checkpoint(saved);
+      },
+      stop: () => rig.writer.stop(),
+      flush: () => rig.writer.flush(),
+    },
+  });
+  rig.files.append(old, '');
+  rig.files.append(desired, line('unread'));
+  const { peer } = await rig.connect();
+  const proofs: (string | undefined)[] = [];
+  const mirror = createTailMirror({ clock: rig.time, newId: nextId, onDrained: (_ferret, file) => proofs.push(file) });
+  await mirror.link(peer);
+  await mirror.attach('oak', 'fake', old);
+  const leave = mirror.view('oak')?.subscribe(() => {});
+  const selecting = mirror.attach('oak', 'fake', desired);
+  for (let step = 0; step < 20; step += 1) {
+    await settle();
+    await rig.time.advance(100);
+  }
+  expect(await selecting).toBeUndefined();
+  expect(rig.files.watched.get(old)?.size).toBe(1);
+  expect(rig.files.watched.get(desired)?.size ?? 0).toBe(0);
+  await mirror.detach('oak');
+  leave?.();
+  mirror.unlink();
+  await rig.host.stop();
+  expect(proofs).toEqual([]);
+});
+
+test('a new link cannot reuse an earlier link attach ACK when its own replay answer is lost', async () => {
+  const rig = tailRig();
+  const file = '/invented/reconnect.jsonl';
+  rig.files.append(file, '');
+  const old = await rig.connect();
+  const proofs: (string | undefined)[] = [];
+  const mirror = createTailMirror({ clock: rig.time, newId: nextId, onDrained: (_ferret, path) => proofs.push(path) });
+  await mirror.link(old.peer);
+  await mirror.attach('oak', 'fake', file);
+  const leave = mirror.view('oak')?.subscribe(() => {});
+  mirror.unlink();
+  old.daemon.close('ended');
+  old.process.close('ended');
+  const next = await rig.connect();
+  const dropping = {
+    ...next.peer,
+    call: async (id: never, method: string, body: never, options: never) => {
+      const answer = await next.peer.call(id, method as never, body, options);
+      return method === 'tails.attach'
+        ? { ok: false, error: { code: 'closed', sentence: 'Invented lost attach ACK.' } }
+        : answer;
+    },
+  } as unknown as Parameters<typeof mirror.link>[0];
+  expect(await mirror.link(dropping)).toBe(false);
+  await mirror.detach('oak');
+  expect(proofs).toEqual([]);
+  mirror.unlink();
+  next.daemon.close('ended');
+  next.process.close('ended');
+  const confirmed = await rig.connect();
+  await mirror.link(confirmed.peer);
+  await mirror.attach('oak', 'fake', file);
+  await mirror.detach('oak');
+  expect(proofs).toEqual([file]);
+  leave?.();
+  mirror.unlink();
+  await rig.host.stop();
+});
