@@ -64,6 +64,8 @@ test('a code Request expires into the Inbox with its default applied once, and t
     rows: [{ id, cause: 'code', login: 'github', default: 'wait-for-reset', waiting: 2 }],
   });
 
+  // The agenda summary's deferred count is read while the clock still stands: a read the driven clock jumps over times out and is retried.
+  await host.runJob('asks-sync-summary');
   // Before its time nothing happens; after it, the one job that wakes snoozes applies the default.
   await host.clock.advance(10 * 60_000);
   await host.runJob('asks-wake');
