@@ -18,6 +18,7 @@ import {
 } from '../../../contract/index.ts';
 import { BoardError } from './errors.ts';
 import { taskVisibility } from './visibility.ts';
+import { livePrs } from '../../../contract/pr-selection.ts';
 
 /** A view with the category of its lane; `undefined` when its board has no lanes this build knows. */
 export interface ScopedView {
@@ -79,7 +80,7 @@ export const inScope = (query: BoardQuery, scoped: ScopedView): boolean => {
 export const passesFilters = (query: BoardQuery, scoped: ScopedView): boolean =>
   inState(query, scoped) &&
   (query.activity === undefined || matchesActivity(query.activity, scoped)) &&
-  (query.prState === undefined || matchesPrState(query.prState, scoped.view.links.prs));
+  (query.prState === undefined || matchesPrState(query.prState, livePrs(scoped.view)));
 
 /** Whether a task is on the default board (state `open`): neither dropped nor in a closed lane; no known lanes reads open. */
 export const isOpenOnBoard = (category: LaneCategory | undefined, dropped: boolean): boolean =>

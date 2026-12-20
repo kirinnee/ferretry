@@ -19,6 +19,7 @@ import {
 } from '../../../contract/index.ts';
 import { taskVisibility } from '../../lib/board/visibility.ts';
 import { storedWork } from './work-rows.ts';
+import { prHistory } from '../../../contract/pr-selection.ts';
 
 /** The most bytes of an event's text kept in its `text` column (the exact event is in `data`). */
 const EVENT_TEXT_BYTES = 4096;
@@ -189,7 +190,7 @@ export function linkRows(task: Task, local: Locality): readonly LinkRow[] {
   const facts = factsOf(task);
   const waits = new Set(facts.claimWaits.filter(wait => local(wait.machineId)).map(wait => wait.id));
   const rows: LinkRow[] = [];
-  for (const pr of task.links.prs) rows.push([task.id, 'pr', pr.url, pr.state, pr.polledAt]);
+  for (const pr of prHistory(task)) rows.push([task.id, 'pr', pr.url, pr.state, pr.polledAt]);
   if (task.links.branch !== null) rows.push([task.id, 'branch', task.links.branch, null, null]);
   for (const commit of task.links.commits) rows.push([task.id, 'commit', commit, null, null]);
   for (const doc of task.links.docs) rows.push([task.id, 'doc', doc, null, null]);

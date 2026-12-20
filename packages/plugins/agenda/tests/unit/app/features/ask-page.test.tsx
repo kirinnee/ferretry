@@ -483,6 +483,14 @@ describe('an agenda ask (an E7a object, whoever raised it)', () => {
     expect(root.querySelector('[data-agenda-details]')?.textContent).toContain('The spec is right: start the work.');
     expect(root.querySelector('[data-agenda-round]')?.textContent).toContain('nothing starts until you say yes');
     expect(root.querySelector('[data-agenda-tasks]')?.textContent).toContain('F1');
+    // The owner reads what the spec is for BEFORE the choices he is asked to make.
+    const round = root.querySelector('[data-agenda-round]') as HTMLElement;
+    const context = round.querySelector('[data-agenda-context]') as HTMLElement;
+    expect(context.textContent).toContain('Intent: a clearer badge.');
+    expect(
+      context.compareDocumentPosition(round.querySelector('[data-agenda-choices]') as HTMLElement) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
     // The generic Done row does not stand in for the round.
     expect([...root.querySelectorAll('button')].some(button => button.textContent === 'Done')).toBe(false);
   });
@@ -559,6 +567,66 @@ describe('an agenda ask (an E7a object, whoever raised it)', () => {
 
     expect(drawn.map(value => value.id)).toContain('F1');
     expect(mounted.container.querySelector('[data-agenda-tasks] [data-probe-input-form]')).not.toBeNull();
+  });
+
+  it('lets the owner press the same button again after a refused answer: busy is in flight only', async () => {
+    const table = setup();
+    table.world.daemon.answer = { status: 503, code: 'unavailable', message: 'The machine is busy.' };
+    const root = await open(table, 'A9');
+
+    await click(root, { text: 'Approve (recommended)' });
+    expect(root.querySelector('[data-ask-refused]')?.textContent).toBe('The machine is busy.');
+    expect(answers(table)).toHaveLength(1);
+
+    table.world.daemon.answer = { status: 200 };
+    await click(root, { text: 'Approve (recommended)' });
+
+    expect(answers(table)).toHaveLength(2);
+    expect(root.querySelector('[data-ask-sent]')?.textContent).toBe('Sent');
+    expect(root.querySelector('[data-ask-refused]')).toBeNull();
+    // The round was read again after the refusal: a stale etag is the usual reason a reply is turned away.
+    expect(table.world.daemon.asked.filter(each => each.route === 'GET /v1/agendas/:id').length).toBeGreaterThan(1);
+  });
+
+  it('reads a rewritten round again after a stale refusal, answers under its new etag and clears the old press', async () => {
+    const table = setup();
+    table.world.daemon.answer = { status: 409, code: 'stale', message: 'That round was rewritten.' };
+    const root = await open(table, 'A9');
+
+    // The writer rewrote the round while the page stayed open: the reply under the etag the page holds is turned away.
+    table.world.daemon.agendas.A9 = { ...SPEC_ROUND, etag: 'etag-2' };
+    await click(root, { text: 'Change' });
+    await spin();
+    // The round was read again under its new etag, and the refusal's words stay so the owner can see why.
+    expect(root.querySelector('[data-ask-refused]')?.textContent).toBe('That round was rewritten.');
+
+    table.world.daemon.answer = { status: 200 };
+    await click(root, { text: 'Not now' });
+    await spin();
+
+    expect(answers(table).map(each => (each.body as { etag: string }).etag)).toEqual(['etag-1', 'etag-2']);
+    expect(answers(table)[1]?.body).toEqual({ etag: 'etag-2', reply: { type: 'choice', choice: 'not-now' } });
+    expect(root.querySelector('[data-ask-sent]')?.textContent).toBe('Sent');
+    expect(root.querySelector('[data-ask-refused]')).toBeNull();
+  });
+
+  it('draws a Later round as its own reply, and offers no generic snooze on an agenda round', async () => {
+    const later = {
+      ...SPEC_ROUND,
+      action: { type: 'later' },
+      agenda: { ...SPEC_ROUND.agenda, rounds: [{ action: { type: 'later' }, after: 'It comes back in 14 days.' }] },
+    };
+    const table = setup(later);
+    const root = await open(table, 'A9');
+
+    expect([...root.querySelectorAll('button')].map(button => button.textContent)).not.toContain('In 1 hour');
+    expect(root.querySelector('.fy-ask-page__tools')?.textContent).not.toContain('Tomorrow');
+    await click(root, { text: 'Later' });
+
+    expect(answers(table)).toHaveLength(1);
+    expect(answers(table)[0]?.body).toEqual({ etag: 'etag-1', reply: { type: 'later' } });
+    expect(table.world.daemon.asked.some(each => each.route === 'POST /v1/machine/agenda')).toBe(false);
+    expect(root.querySelector('[data-ask-sent]')?.textContent).toBe('Sent');
   });
 
   it('answers a got-it round, says a form is answered with the CLI, and says when the round cannot be read', async () => {

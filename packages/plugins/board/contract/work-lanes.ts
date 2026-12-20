@@ -249,12 +249,5 @@ export const linkedUnder = (work: WorkBlock | undefined): { readonly specVersion
 export const prCoversSpec = (pr: { readonly specVersion?: number | undefined }, work: WorkBlock | undefined): boolean =>
   work?.spec === undefined || (pr.specVersion ?? 1) === work.spec.version;
 
-/**
- * The PRs that speak for the spec that stands: THE one selection every reader of a task's build, merge and release facts uses
- * (the dependency graph, the merge gate's build check, the watcher's stage move). An older version's PR stays on the task as
- * history and is read nowhere as the current spec's evidence.
- */
-export const currentPrs = <Pr extends { readonly specVersion?: number | undefined }>(task: {
-  readonly work?: WorkBlock | undefined;
-  readonly links: { readonly prs: readonly Pr[] };
-}): readonly Pr[] => task.links.prs.filter(pr => prCoversSpec(pr, task.work));
+/** The one place a task's PR links are chosen (see the module): re-exported with the work-lane facts they decide. */
+export * from './pr-selection.ts';

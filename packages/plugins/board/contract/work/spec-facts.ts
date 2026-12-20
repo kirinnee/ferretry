@@ -14,7 +14,7 @@
 import type { ApprovalInput, Autonomy, DecisionSource, Idea } from './approval.ts';
 import { DECISION_SOURCES } from './approval.ts';
 import type { RiskTag, WorkKind } from './kinds.ts';
-import { specSection, specSectionGroups } from './spec.ts';
+import { specFirstSectionWords, specSection, specSectionGroups } from './spec.ts';
 
 /** A step that says there is no way back: "no undo", "undo: none", "irreversible", "cannot be undone". */
 const NO_UNDO =
@@ -104,11 +104,12 @@ export const specPhaseFacts = (
   };
 };
 
-/** The spec's intent: its first section's words, the text the owner is asked about when the spec is long. */
+/**
+ * The spec's intent: its first real section's words (read by the validator's own scanner: a `## Example` heading inside a code
+ * block or a comment is not a section; a section with no words is passed over). The text the owner is asked about when the spec is long.
+ */
 export const specIntent = (markdown: string, maxChars = 600): string => {
-  const first = /^ {0,3}##[ \t]+(.+?)[ \t]*$/mu.exec(markdown);
-  if (first?.[1] === undefined) return '';
-  const words = specSection(markdown, first[1].replace(/[ \t]+#+$/u, '').trim()) ?? '';
+  const words = specFirstSectionWords(markdown) ?? '';
   return words.length <= maxChars ? words : `${words.slice(0, maxChars - 1).trimEnd()}…`;
 };
 

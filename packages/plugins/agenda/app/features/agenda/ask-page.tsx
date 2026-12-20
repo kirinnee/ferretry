@@ -23,7 +23,7 @@ import {
   useReferenceSurface,
   useRouter,
 } from '../../shell.ts';
-import { type AgendaRound, answerAgendaRound } from '../../lib/agenda-round.ts';
+import { type AgendaRound, type AgendaRoundReply, answerAgendaRound } from '../../lib/agenda-round.ts';
 import { AgendaRoundView, useAgendaRound } from './agenda-round.tsx';
 import { askFormFor, askFromOf } from './ask-renderers.tsx';
 
@@ -98,6 +98,18 @@ export function AskPage({ runtime, ask: id, onBack }: AskPageProps) {
   const agenda = subject?.type === 'agenda';
   const [roundTurn, setRoundTurn] = useState(0);
   const round = useAgendaRound(runtime, id, agenda, String(roundTurn));
+  // A NEW open round (rewritten since, or the next one after a reply) starts with nothing pressed and no "Sent" lock; a refusal's
+  // words stay until the next press, so the owner can read why the round moved on.
+  const roundEtag = round.kind === 'ready' && round.round.state === 'open' ? round.round.etag : undefined;
+  const lastEtag = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (roundEtag === undefined) return;
+    if (lastEtag.current !== undefined && lastEtag.current !== roundEtag) {
+      setPhase(held => (held.kind === 'sent' ? { kind: 'idle' } : held));
+      setPressed(null);
+    }
+    lastEtag.current = roundEtag;
+  }, [roundEtag]);
   /** Set the moment a press starts, so a second press in the same frame (before the page redraws) sends nothing. */
   const giving = useRef(false);
   const give = async (key: string, body: ReturnType<AskAnswer['body']>): Promise<void> => {
@@ -115,13 +127,10 @@ export function AskPage({ runtime, ask: id, onBack }: AskPageProps) {
       giving.current = false;
     }
   };
-  const choose = async (
-    held: AgendaRound,
-    reply: { readonly type: 'got-it' } | { readonly type: 'choice'; readonly choice: string },
-  ): Promise<void> => {
+  const choose = async (held: AgendaRound, reply: AgendaRoundReply): Promise<void> => {
     if (giving.current) return;
     giving.current = true;
-    setPressed(reply.type === 'choice' ? reply.choice : 'got-it');
+    setPressed(reply.type === 'choice' ? reply.choice : reply.type);
     setPhase({ kind: 'sending' });
     try {
       await answerAgendaRound(runtime.client, held, reply);
@@ -129,7 +138,10 @@ export function AskPage({ runtime, ask: id, onBack }: AskPageProps) {
       reload();
       setRoundTurn(turn => turn + 1);
     } catch (failure) {
+      // Nothing is in flight any more: the same button can be pressed again, and the round is read afresh (a stale etag is why a reply is refused).
+      setPressed(null);
       setPhase({ kind: 'refused', message: wordsOf(failure) });
+      setRoundTurn(turn => turn + 1);
     } finally {
       giving.current = false;
     }
@@ -215,7 +227,7 @@ export function AskPage({ runtime, ask: id, onBack }: AskPageProps) {
             >
               Skip
             </Button>
-            {SNOOZES.map(snooze => (
+            {(agenda ? [] : SNOOZES).map(snooze => (
               <Button
                 busy={spinning(snooze.label)}
                 busyLabel="Sending…"
@@ -239,7 +251,7 @@ export function AskPage({ runtime, ask: id, onBack }: AskPageProps) {
             disabled={!sendable}
             id={id}
             onChoose={(held, reply) => void choose(held, reply)}
-            pressed={pressed}
+            pressed={phase.kind === 'sending' ? pressed : null}
             read={round}
           />
         </AskReferences>

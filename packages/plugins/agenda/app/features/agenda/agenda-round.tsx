@@ -6,7 +6,7 @@
  */
 
 import { useEffect, useState } from 'react';
-import { type AgendaRound, readAgendaRound } from '../../lib/agenda-round.ts';
+import { type AgendaRound, type AgendaRoundReply, readAgendaRound } from '../../lib/agenda-round.ts';
 import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
 import { Button, RendererView, WorkProse } from '../../shell.ts';
 
@@ -40,11 +40,9 @@ interface AgendaRoundViewProps {
   readonly read: Read;
   /** The answer cannot be sent right now (one is on its way, or was sent). */
   readonly disabled: boolean;
+  /** The button whose answer is IN FLIGHT: `null` when none is (a refused press is not busy, it can be pressed again). */
   readonly pressed: string | null;
-  readonly onChoose: (
-    round: AgendaRound,
-    reply: { readonly type: 'got-it' } | { readonly type: 'choice'; readonly choice: string },
-  ) => void;
+  readonly onChoose: (round: AgendaRound, reply: AgendaRoundReply) => void;
 }
 
 export function AgendaRoundView({ id, daemon, read, disabled, pressed, onChoose }: AgendaRoundViewProps) {
@@ -59,6 +57,12 @@ export function AgendaRoundView({ id, daemon, read, disabled, pressed, onChoose 
       <WorkProse docKey={`agenda:${id}:premise`} text={agenda.premise} />
       <p className="fy-ask-page__label">Where we are</p>
       <WorkProse docKey={`agenda:${id}:where`} text={agenda.whereWeAre} />
+      {agenda.context === '' ? null : (
+        <div data-agenda-context="">
+          <p className="fy-ask-page__label">What it is for</p>
+          <WorkProse docKey={`agenda:${id}:context`} text={agenda.context} />
+        </div>
+      )}
       {agenda.links.tasks.length === 0 ? null : (
         <div data-agenda-tasks="">
           <span className="fy-ask-page__label">About </span>
@@ -109,6 +113,18 @@ export function AgendaRoundView({ id, daemon, read, disabled, pressed, onChoose 
             type="button"
           >
             Got it
+          </Button>
+        </div>
+      ) : action.type === 'later' ? (
+        <div className="fy-ask-page__answers">
+          <Button
+            busy={pressed === 'later'}
+            data-primary=""
+            disabled={disabled || !open}
+            onClick={() => onChoose(round, { type: 'later' })}
+            type="button"
+          >
+            Later
           </Button>
         </div>
       ) : action.type === 'form' ? (

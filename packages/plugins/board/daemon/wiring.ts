@@ -131,6 +131,7 @@ import {
   expandProjectRoots,
   LaneProposalAcceptance,
 } from './lib/lanes/index.ts';
+import { prHistory } from '../contract/pr-selection.ts';
 
 /** The state files and config this half reads, from the manifest's own declarations. */
 export interface BoardDefs {
@@ -913,7 +914,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
       const laneSets = await service.laneSetsFor(held.map(task => task.projectId));
       return held.map(task => {
         const lane = laneSets.get(task.projectId)?.lanes.find(candidate => candidate.id === task.laneId)?.name;
-        const pr = prOf(task.links.prs);
+        const pr = prOf(prHistory(task));
         return {
           kind: 'card' as const,
           text: `${task.title}${task.progress?.now ? `: ${task.progress.now}` : ''}`,

@@ -23,6 +23,7 @@ import {
   workLaneOfTask,
 } from '../../../contract/index.ts';
 import type { LaneSets } from '../board/index.ts';
+import { prHistory } from '../../../contract/pr-selection.ts';
 
 /** About once a minute while a repository has an open PR linked. */
 export const POLL_OPEN_MS = 60_000;
@@ -100,7 +101,7 @@ export const isWatched = (task: Task, laneSets: LaneSets): boolean =>
  * version to reach its release, which moves it on. The watcher leaves a settled task out of its walk.
  */
 export const isSettled = (task: Task, laneSets: LaneSets): boolean =>
-  taskCategory(task, laneSets) === 'verify' && !task.links.prs.some(needsPoll);
+  taskCategory(task, laneSets) === 'verify' && !prHistory(task).some(needsPoll);
 
 const LINKABLE: ReadonlySet<LaneCategory | null> = new Set<LaneCategory | null>(['backlog', 'active', 'review']);
 
@@ -142,7 +143,7 @@ export const refileTargets = (
 ): readonly RefileTarget[] =>
   tasks.flatMap(task => {
     if (!isRefilable(task, laneSets)) return [];
-    const pr = task.links.prs.find(link => owners.has(repoKey(link.repo)));
+    const pr = prHistory(task).find(link => owners.has(repoKey(link.repo)));
     const owner = pr === undefined ? undefined : owners.get(repoKey(pr.repo));
     if (pr === undefined || owner === undefined) return [];
     return [

@@ -26,7 +26,7 @@ import {
   type BoardDependency,
   workLaneCategory,
   workLaneOfTask,
-  currentPrs,
+  livePrs,
 } from '../../../contract/index.ts';
 
 import { blockStatus, freedEventOf, type BlockStatus, type TargetEvents, type TargetFacts } from '../work/open.ts';
@@ -106,7 +106,7 @@ export const storedCategory = async (
 /** The earliest release any of the PRs of the spec that stands shipped in (an older version's release is history, not this one's). */
 export const shippedIn = (task: Task): ReleasedIn | null => {
   let earliest: ReleasedIn | null = null;
-  for (const pr of currentPrs(task)) {
+  for (const pr of livePrs(task)) {
     if (pr.releasedIn !== null && (earliest === null || pr.releasedIn.at < earliest.at)) earliest = pr.releasedIn;
   }
   return earliest;
@@ -127,7 +127,7 @@ const isReleased = (task: Task, laneSets: LaneSets): boolean => {
 };
 
 /** The PR states a task has linked under the spec that stands: a `merged` one is the task's change landing. */
-const hasMergedPr = (task: Task): boolean => currentPrs(task).some(pr => pr.state === 'merged');
+const hasMergedPr = (task: Task): boolean => livePrs(task).some(pr => pr.state === 'merged');
 
 /**
  * What has happened to a task that others may wait for, one flag per event the board can see (`CARD_BLOCK_EVENTS`). ONE

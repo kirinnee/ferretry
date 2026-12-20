@@ -45,6 +45,8 @@ export const workWorld = (
     readonly topics?: Readonly<Record<string, TopicFields>>;
     /** The topic question cannot be raised (Asks is down): the message its failure carries. */
     readonly autonomyFails?: string;
+    /** The first withdrawal of an ask is lost (the process ended after the write, before its follow-up). */
+    readonly firstWithdrawalLost?: boolean;
     /** What a pause does (E6's hook); absent: none. */
     readonly pause?: (ids: readonly TaskId[]) => Promise<void>;
   } = {},
@@ -76,6 +78,7 @@ export const workWorld = (
     autonomy: [],
     withdrawn: [],
   };
+  let lost = false;
   const asks: SpecAsks = {
     // Asks answers a raise of the same key with the same ask: a repeat is no second question.
     approval: async draft => {
@@ -86,7 +89,13 @@ export const workWorld = (
       if (options.autonomyFails !== undefined) throw new Error(options.autonomyFails);
       if (!raised.autonomy.some(each => each.topic.id === draft.topic.id)) raised.autonomy.push(draft);
     },
-    withdraw: async entry => void raised.withdrawn.push(entry),
+    withdraw: async entry => {
+      if (options.firstWithdrawalLost === true && !lost) {
+        lost = true;
+        throw new Error('the process ended before the follow-up');
+      }
+      raised.withdrawn.push(entry);
+    },
   };
   const topics: SpecTopics = { fieldsOf: async topic => options.topics?.[topic.id] };
   const spec = new SpecService(

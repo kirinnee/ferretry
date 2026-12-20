@@ -89,6 +89,7 @@ import { holdersOf } from '../work/holds.ts';
 import { laneFromFacts } from './lane-facts.ts';
 import { closedLaneOf, shippedCloseReason, SUB_TASK_SHIPPED_REASON } from './sub-task-close.ts';
 import { taskVisibility, visibilityChosen, visibilityVerdict, withDefaultVisibility } from './visibility.ts';
+import { livePrs, prHistory } from '../../../contract/pr-selection.ts';
 
 /** The facts every rule may consult, gathered by the service before it calls one. */
 export interface TaskContext {
@@ -525,7 +526,7 @@ const reportedBy = (moved: Task, context: Pick<TaskContext, 'actor'>): Task => (
  */
 export const reconcileFacts = (task: Task, context: TaskContext): Task | null => {
   const move = laneFromFacts(task, context.laneSet, task.workflow, {
-    prs: task.links.prs,
+    prs: livePrs(task),
     runningVersion: context.runningVersion ?? null,
   });
   const moved =
@@ -541,7 +542,7 @@ export const reconcileFacts = (task: Task, context: TaskContext): Task | null =>
 const closeTrigger = (task: Task, reason: string): LaneTrigger =>
   reason !== SUB_TASK_SHIPPED_REASON
     ? 'signal.done'
-    : task.links.prs.some(pr => pr.releasedIn !== null)
+    : livePrs(task).some(pr => pr.releasedIn !== null)
       ? 'release.published'
       : 'pr.merged';
 
@@ -785,7 +786,7 @@ const cachedElsewhere = (url: string, index: BoardIndex): PrLink | null => {
   if (parts === null) return null;
   let freshest: PrLink | null = null;
   for (const other of index.cards) {
-    for (const pr of other.links.prs) {
+    for (const pr of prHistory(other)) {
       if (pr.state === 'unknown' || pr.polledAt === null) continue;
       if (pr.number !== parts.number || pr.repo.toLowerCase() !== parts.repo.toLowerCase()) continue;
       if (freshest === null || (freshest.polledAt ?? '') < pr.polledAt) freshest = pr;
@@ -826,10 +827,13 @@ const link = (
   };
   const { links } = task;
   if (action.pr !== undefined) {
-    if (links.prs.some(pr => pr.url === action.pr)) already(action.pr);
+    if (prHistory(task).some(pr => pr.url === action.pr)) already(action.pr);
     const linked: Task = {
       ...withEvent(task, { type: 'linked', field: 'pr', value: action.pr }, context),
-      links: { ...links, prs: [...links.prs, { ...unpolledPr(action.pr, context.index), ...linkedUnder(task.work) }] },
+      links: {
+        ...links,
+        prs: [...prHistory(task), { ...unpolledPr(action.pr, context.index), ...linkedUnder(task.work) }],
+      },
     };
     return { task: reconcileFacts(linked, context) ?? linked };
   }
@@ -1009,7 +1013,7 @@ const factsLandingLane = (task: Task, target: LaneSet, context: TaskContext): La
   const lanes = variantLanesOf(target, task.workflow);
   const resume = lanes.findLast(lane => lane.category === 'active') ?? entryLane(target, task.workflow);
   const move = laneFromFacts({ ...task, laneId: resume.id }, target, task.workflow, {
-    prs: task.links.prs,
+    prs: livePrs(task),
     runningVersion: context.runningVersion ?? null,
   });
   return move === null ? undefined : resume;
