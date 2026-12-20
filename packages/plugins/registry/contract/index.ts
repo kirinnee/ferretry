@@ -6,3 +6,4 @@ export * from './words.ts';
 export * from './items/index.ts';
 export * from './find.ts';
 export * from './config.ts';
+export * from './slots.ts';
