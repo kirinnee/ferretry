@@ -1,0 +1,120 @@
+import { createHash } from 'node:crypto';
+import { type AgendaCreate, type AsksApiV2, AskIdSchema } from '@ferretry/core-asks/contract/v2';
+import { formatTaskRef } from '../../contract/index.ts';
+import {
+  autonomyEntry,
+  specEntry,
+  type AutonomyDraft,
+  type SpecApprovalDraft,
+  type SpecAsks,
+} from '../lib/work/spec-service.ts';
+import { boardKeyOf } from './asks.ts';
+
+/** The options of the owner's yes to a spec. A reply names an option by its id, and these ids are the one spelling. */
+export const SPEC_APPROVE = 'approve';
+export const SPEC_CHANGE = 'change';
+export const SPEC_NOT_NOW = 'not-now';
+/** The options of the once-per-topic word (core/asks reads these two ids exactly when it applies the owner's answer). */
+export const AUTONOMY_OWN = 'own';
+export const AUTONOMY_ASK = 'ask';
+
+/** The same act is the same request id, so a retry is a replay and never a second agenda. */
+const requestIdOf = (verb: string, ...parts: readonly string[]): string =>
+  `board.${verb}.${createHash('sha256').update(parts.join('\u0000')).digest('hex').slice(0, 40)}`;
+
+/** A title or a line in one piece: a task's own words may hold a line break, an agenda's one-line fields may not. */
+const oneLine = (text: string, max: number): string => text.replace(/\s+/gu, ' ').trim().slice(0, max);
+
+/**
+ * The asks a spec raises, as AGENDAS on the task's topic (E7a's objects, written by Asks' `TopicsService`): the owner's yes to one
+ * version of one spec (linked to the task, so the topic shows what it is about) and the topic's once-asked word. Each is ONE
+ * agenda per entry (its raise key is `board.<entry>`): raising again finds the agenda the key made, so a retry, a replay, a re-write
+ * of the same spec and a SECOND task on the same unanswered topic never make a second question. The autonomy agenda's words are the
+ * topic's alone and name no task, so every task that needs the answer reads the same question. The owner's answer reaches the board
+ * through the committed-answer feed (`spec-wiring.ts`), never through a hook that runs before it is recorded.
+ */
+export class AsksSpecAsks implements SpecAsks {
+  constructor(private readonly asks: Pick<AsksApiV2, 'raiseAgenda' | 'find' | 'close'>) {}
+
+  async approval(draft: SpecApprovalDraft): Promise<void> {
+    const ref = formatTaskRef(draft.task);
+    const because = draft.reasons.join('; ');
+    await this.raise(specEntry(draft.task.id, draft.version), {
+      agenda: {
+        title: oneLine(`Approve the spec of ${draft.task.title}`, 200),
+        topic: AskIdSchema.parse(draft.topic.id),
+        premise: oneLine(`${ref} has a spec (version ${String(draft.version)}) that needs your yes: ${because}.`, 2000),
+        context: draft.intent === '' ? `The spec of ${ref}.` : `Intent: ${draft.intent}`,
+        whereWeAre: `${ref} waits at spec version ${String(draft.version)}: nothing starts until you say yes.`,
+        rounds: [
+          {
+            action: {
+              type: 'choice',
+              options: [
+                { id: SPEC_APPROVE, label: 'Approve', detail: 'The spec is right: start the work.' },
+                { id: SPEC_CHANGE, label: 'Change', detail: 'It needs changes: the lead writes a new version.' },
+                { id: SPEC_NOT_NOW, label: 'Not now', detail: 'Park the task until you ask for it again.' },
+              ],
+              recommended: SPEC_APPROVE,
+              why: 'Approve starts the work when you say yes; Change or Not now keep it from starting.',
+            },
+            after:
+              'Approve starts the work, Change sends it back to its lead for a new version, Not now parks the task.',
+          },
+        ],
+        links: { tasks: [draft.task.id], artifacts: [] },
+      },
+      urgency: 1,
+    });
+  }
+
+  async autonomy(draft: AutonomyDraft): Promise<void> {
+    await this.raise(autonomyEntry(draft.topic), {
+      agenda: {
+        title: 'How should this topic run?',
+        topic: AskIdSchema.parse(draft.topic.id),
+        premise:
+          'Work on this topic needs one answer, once: should its ferrets keep experimenting, running specs and merging on their own, or ask you every time?',
+        context:
+          'It holds for the whole topic until you change it. Until you answer, every agent spec on the topic comes to you.',
+        whereWeAre: 'No answer yet: an agent’s spec on this topic waits for your yes.',
+        rounds: [
+          {
+            action: {
+              type: 'choice',
+              options: [
+                {
+                  id: AUTONOMY_OWN,
+                  label: 'Keep going on its own',
+                  detail: 'Specs run on and the lead decides when to merge. You are asked about risky steps.',
+                },
+                {
+                  id: AUTONOMY_ASK,
+                  label: 'Ask me every time',
+                  detail: 'Every spec and every merge on this topic comes to you.',
+                },
+              ],
+              recommended: AUTONOMY_OWN,
+              why: 'You still hear about anything that is hard to undo, crosses its bound or is a new decision.',
+            },
+            after: 'Your pick is the topic’s word from then on.',
+          },
+        ],
+        links: { tasks: [], artifacts: [] },
+      },
+      urgency: 1,
+    });
+  }
+
+  async withdraw(entry: string, reason: 'withdrawn' | 'superseded'): Promise<void> {
+    const open = await this.asks.find({ key: boardKeyOf(entry), state: ['open'] });
+    for (const ask of open.rows)
+      await this.asks.close(ask.id, { reason }, { requestId: requestIdOf('spec-close', ask.id, reason) });
+  }
+
+  private async raise(entry: string, input: AgendaCreate): Promise<void> {
+    const key = boardKeyOf(entry);
+    // A build with no topics has nothing to raise on: the spec still stands, and `fy task approve` says the yes.
+    await this.asks.raiseAgenda?.(input, { requestId: requestIdOf('spec', key), raiseKey: key });
+  }
+}

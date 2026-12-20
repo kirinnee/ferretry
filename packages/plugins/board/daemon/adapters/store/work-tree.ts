@@ -54,10 +54,10 @@ const MARK_BELOW_SQL = `WITH RECURSIVE ${BELOW}
   INSERT INTO changes (entity, id, tombstone, at) SELECT DISTINCT ?, id, 0, ? FROM below LIMIT ${MAX_FIND_DELTA + 1}`;
 
 /** The topic a task holds on its own: only a top task has one. */
-const ownTopic = (task: Task | undefined): string | null =>
+export const ownTopic = (task: Task | undefined): string | null =>
   task === undefined || task.parent !== null || task.work?.topic === undefined ? null : topicKey(task.work.topic);
 
-const parentKey = (task: Task | undefined): string | null =>
+export const parentKey = (task: Task | undefined): string | null =>
   task?.parent == null ? null : `${task.parent.machineId ?? ''}/${task.parent.id}`;
 
 interface TreeStatement {

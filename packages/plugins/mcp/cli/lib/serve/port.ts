@@ -34,11 +34,11 @@ const matchedOf = (result: McpToolResult): boolean | undefined => {
 };
 
 /**
- * `search_work.kind` as the public schema words it (v4's `task` | `agenda`) and as Conversation's tool reads it
- * (`card` | `ask`, wire-search.ts). The public words stay; the translation is here, at the seam. Any other value is
- * passed on untouched, so the tool's own refusal still names it.
+ * `search_work.kind` as the public schema words it (`task` | `topic` | `agenda`) and as Conversation's tool reads it (wire-search.ts: `task`
+ * is `card`'s other name; `topic` and `agenda` read the ask row's own kind and pass untouched). Any other value is passed on untouched,
+ * so the tool's own refusal still names it.
  */
-const WORK_KINDS: Readonly<Record<string, string>> = { task: 'card', agenda: 'ask' };
+const WORK_KINDS: Readonly<Record<string, string>> = { task: 'card' };
 
 function withWorkKind(args: Readonly<Record<string, unknown>>): Readonly<Record<string, unknown>> {
   const { kind } = args;

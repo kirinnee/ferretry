@@ -154,7 +154,12 @@ describe('the app half the shell builds', () => {
   });
 
   it('S-0129 LeanGroupPanel: a ferret’s cards are a panel beside the ferret, drawing that ferret’s cards', async () => {
-    expect(Object.keys(half?.panels ?? {}).sort()).toEqual(['card-progress', 'cards-of-ferret']);
+    expect(Object.keys(half?.panels ?? {}).sort()).toEqual([
+      'card-progress',
+      'cards-of-ferret',
+      'topic-health',
+      'topic-tasks',
+    ]);
     expect(manifest.ui?.panels?.find(entry => entry.id === 'cards-of-ferret')).toMatchObject({ slot: 'ferret.side' });
     const root = await draw<PanelProps>(
       half?.panels['cards-of-ferret'],
@@ -215,6 +220,13 @@ describe('the app half the shell builds', () => {
     );
     expect(reference.querySelector('a')?.getAttribute('href')).toBe(taskPagePath('F1'));
     expect(reference.querySelector('a')?.getAttribute('title')).toBe('Fix the scroller');
+    // A plain click opens the task in the app (a link with no opener was inert), through the address and the shell's router.
+    const before = globalThis.location.pathname;
+    (reference.querySelector('a') as HTMLAnchorElement).dispatchEvent(
+      new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 }),
+    );
+    expect(globalThis.location.pathname).toBe(taskPagePath('F1'));
+    globalThis.history.replaceState(null, '', before);
     await view?.unmount();
 
     const ask = await draw<RendererProps>(

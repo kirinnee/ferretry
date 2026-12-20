@@ -3,7 +3,7 @@
  * port that cannot be answered (a plugin that is off) THROWS, so a tick leaves the run where it was and says so, never reading a
  * missing answer as "no" (a run is stopped only on a fact, never on an absence).
  */
-import type { BoardApi, TaskView } from '@ferretry/plugin-board/contract';
+import { type BoardApi, type TaskView, livePrs } from '@ferretry/plugin-board/contract';
 import type { FerretId, FerretsApi } from '@ferretry/core-ferrets/contract';
 import type { AsksApiV2 } from '@ferretry/core-asks/contract/v2';
 import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
@@ -67,7 +67,7 @@ export const factsOf = (view: TaskView): TaskFacts => {
       work?.spec?.markdown === undefined ? undefined : createHash('sha256').update(work.spec.markdown).digest('hex'),
     specApproved: work?.spec?.approved !== undefined,
     deadlineMs: deadline === undefined || Number.isNaN(deadline) ? undefined : deadline,
-    prUrl: view.links.prs[0]?.url,
+    prUrl: livePrs(view)[0]?.url,
     holder: view.assignee ?? view.owner,
   };
 };

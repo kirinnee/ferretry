@@ -474,3 +474,30 @@ describe('UnfiledRefiler: the live audit after 4.147.0', () => {
     should(subject.sessions.asked).be.empty();
   });
 });
+
+describe('UnfiledRefiler: project placement reads the PRs of the spec that stands', () => {
+  const revised = (prs: readonly PrLink[], overrides: Partial<Task> = {}): Task =>
+    withPrs(prs, { work: { kind: 'make', stage: 'work', spec: { version: 2, bytes: 0 } }, ...overrides });
+  const old = (number: number, repo: string): PrLink => ({ ...merged(number, repo), specVersion: 1 });
+  const now = (number: number, repo: string): PrLink => ({ ...merged(number, repo), specVersion: 2 });
+
+  it('should place a revised task by its current PR, never by an older version’s PR in another project', async () => {
+    const subject = rig({ cards: [revised([old(7, 'kirinnee/docs'), now(8, REPO)])] });
+
+    await subject.refiler.run(REMOTES);
+
+    should(subject.stored()).match({ projectId: PROJECT });
+  });
+
+  it('should fall back to the folder placement when only an older version’s PRs are linked', async () => {
+    const subject = rig({ cards: [revised([old(7, 'kirinnee/docs')])], sessions: new Boards({ lead: PROJECT }) });
+
+    const refiled = await subject.refiler.run(REMOTES);
+
+    should(refiled).deepEqual(['F1']);
+    should(subject.stored()).match({ projectId: PROJECT });
+    should(subject.stored().history.find(event => event.type === 'refiled')).match({
+      reason: "&F1's ferret lead works in Ferretry, so the task belongs on its board",
+    });
+  });
+});
