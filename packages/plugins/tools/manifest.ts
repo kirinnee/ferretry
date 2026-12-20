@@ -1,12 +1,16 @@
 import { AsksPortV2 } from '@ferretry/core-asks/contract/v2';
 import { audit, cap } from '@ferretry/core-gate/contract';
 import { FerretsPort, LaunchParts } from '@ferretry/core-ferrets/contract';
+import { MailboxPort } from '@ferretry/core-mailbox/contract';
 import { VaultPort } from '@ferretry/core-vault/contract';
-import { definePlugin, route, verb } from '@ferretry/kernel/manifest';
+import { definePlugin, route, settingsTab, verb } from '@ferretry/kernel/manifest';
 import { ProjectsPort } from '@ferretry/plugin-projects/contract';
 import {
   TOOL_INSTALLS_CONFIG,
   TOOLS_PACKAGES_STATE,
+  CHANNEL_HOST,
+  CHANNEL_RELEASE_HOST,
+  TOOLS_SEARCH_STATE,
   TOOLS_SKILLS_STATE,
   ToolsPort,
   TOOLS_WORDS,
@@ -39,8 +43,11 @@ export default definePlugin({
   /** The Vault opens an install's secret pointers for one child; Ferrets says which folder a calling ferret works in. */
   needs: { vault: VaultPort, ferrets: FerretsPort, asks: AsksPortV2 },
 
-  /** Projects: a tool installs into one. Optional, so a machine without it boots and says why an add cannot be done. */
-  uses: { projects: ProjectsPort },
+  /**
+   * Projects: a tool installs into one. Optional, so a machine without it boots and says why an add cannot be done. Mailbox:
+   * the Tools page asks for a tool by sending one message to a ferret (the app half only; the daemon sends nothing).
+   */
+  uses: { projects: ProjectsPort, mailbox: MailboxPort },
   provides: { tools: ToolsPort },
 
   actions: {
@@ -52,6 +59,27 @@ export default definePlugin({
         noStore: true,
         audit: READ,
         guard: TEXT,
+      }),
+      route('GET /v1/tools/search', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: use,
+        noStore: true,
+        audit: READ,
+        guard: {
+          none: 'package names, versions, descriptions and licences from the public Nix channel; never a secret',
+        },
+      }),
+      // The requests the owner has not answered, for the Tools page. Answering one stays on the ask itself.
+      route('GET /v1/tools/needs', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: use,
+        noStore: true,
+        audit: READ,
+        guard: {
+          none: 'ask ids and tool, project and ferret names; never the words of the ask or a secret value',
+        },
       }),
       route('GET /v1/tools/sign-ins', {
         minimum: 'operator',
@@ -168,6 +196,15 @@ export default definePlugin({
           { flag: '--json', help: 'print the answer as JSON' },
         ],
       }),
+      verb('tool search', {
+        summary: 'search the Nix package list for a tool (read once per pin, searched on this machine)',
+        args: [{ name: 'query', help: 'words in the package name or its description', variadic: true }],
+        options: [
+          { flag: '--limit <n>', help: 'how many to show (at most 50; 20 by default)' },
+          { flag: '--system <system>', help: 'only what builds on this Nix system, such as aarch64-darwin' },
+          { flag: '--json', help: 'print the answer as JSON' },
+        ],
+      }),
       verb('tool ls', {
         summary: 'the tools added, and every install of them',
         args: [],
@@ -209,8 +246,12 @@ export default definePlugin({
     ],
   },
 
+  ui: {
+    settings: [settingsTab('tools', { icon: 'wand-sparkles', group: 'tools', label: 'Project tools', order: 30 })],
+  },
+
   data: {
-    state: [TOOLS_PACKAGES_STATE, TOOLS_SKILLS_STATE],
+    state: [TOOLS_PACKAGES_STATE, TOOLS_SKILLS_STATE, TOOLS_SEARCH_STATE],
     config: [TOOL_INSTALLS_CONFIG],
   },
 
@@ -224,7 +265,8 @@ export default definePlugin({
     roots: ['work', 'agent-homes'],
     // The skill folder is what a launch shares; the manifest beside it is not.
     shareTrees: true,
-    network: [],
+    // The Nix channel: its revision and package list (TL-1), read once per pin.
+    network: [CHANNEL_HOST, CHANNEL_RELEASE_HOST],
     // `nix` builds a tool's pinned flake; the program of a run is allowed only while it runs (`tool-programs`).
     spawn: ['nix', { resolver: 'tool-programs' }],
     secrets: [],
