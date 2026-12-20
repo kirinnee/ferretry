@@ -180,6 +180,30 @@ describe('a record too large to mask whole (review of part 2)', () => {
     expect(second.source).toBeUndefined();
   });
 
+  test('a daemon that calls a long prefix too large gets a shorter one: the stored text is that safe prefix, marked, not cut again', async () => {
+    const limited: MaskTransport = {
+      ask: async (_ferret, texts) =>
+        texts.some(text => text.length > 40 * 1024)
+          ? { ok: false, error: { code: 'too-large', sentence: 'too large' } }
+          : {
+              ok: true,
+              value: { masked: texts.map(text => text), partial: texts.map(text => text.slice(0, text.length - 11)) },
+            },
+    };
+    const supply = createMaskSupply({ transport: limited, clock: fixedClock() });
+    const text = 'z'.repeat(300 * 1024);
+    const { runtime, entries } = rig(
+      supply.forFerret('oak'),
+      output({ records: [{ recordId: 'r1', kind: 'assistant-text', text }] }),
+    );
+    expect((await runtime.ingest(input)).ok).toBe(true);
+    const stored = JSON.parse(entries[0]?.body ?? '{}') as { text: string; source?: { length: number } };
+    expect(stored.source?.length).toBe(text.length);
+    expect(stored.text.length).toBeGreaterThan(1024);
+    expect(stored.text.length).toBeLessThanOrEqual(40 * 1024);
+    expect(stored.text).not.toContain('…');
+  });
+
   test('what an ingest asked about is let go when it is over, and a daemon that is down still keeps the place and logs nothing', async () => {
     const supply = createMaskSupply({ transport: daemon(), clock: fixedClock() });
     const oak = supply.forFerret('oak');
