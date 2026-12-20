@@ -99,7 +99,7 @@ const failedEntry = (episode: string, tries: number, held: number, absent = 0): 
  * How many readable looks in a row must show NO prompt before a ferret's saved key attempts are forgotten. One look is not enough:
  * Ferrets answers a failed read of its stored state as "no prompt", which cannot be told apart from a prompt that is really gone.
  */
-export const ABSENT_LOOKS_TO_FORGET = 2;
+const ABSENT_LOOKS_TO_FORGET = 2;
 
 /** How many looks a prompt of an autonomous ferret may be held by a hold that lasts before it is handed to the watch (which tells the lead). Nothing is pressed meanwhile. */
 const HELD_HANDBACK = 3;
