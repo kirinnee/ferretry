@@ -66,6 +66,20 @@ export interface OpencodeLoginShape {
 }
 
 /**
+ * Whether a login made for a preset that spends ONE provider key on several tools gives OpenCode none: no `opencode:` half and no
+ * whole `${secret:NAME}` reference its preset maps. A launch is refused for it (and its model list is empty) rather than started
+ * with nothing to sign in with, and the sentence says what to do.
+ */
+export function opencodeKeyMissing(login: OpencodeLoginShape): boolean {
+  return (
+    login.opencode === undefined &&
+    login.preset !== undefined &&
+    PRESET_NATIVE_KEY[login.preset] !== undefined &&
+    opencodeNativeEnv(login) === undefined
+  );
+}
+
+/**
  * The provider variables OpenCode is given by a login: its own `opencode:` half, else — for a login made before that half — the one
  * key variable its preset maps from a whole `${secret:NAME}` reference the login already holds (never a raw value, never a partial
  * reference). `undefined` when the login gives OpenCode no native provider key, so a model list and a launch agree on the same fact.

@@ -261,3 +261,96 @@ describe('structured questions: the runner’s form seam', () => {
     expect(held.server.calls.some(call => call[0] === 'paste-buffer')).toBe(false);
   });
 });
+
+describe('reply streaming: the runner’s pane draft capture', () => {
+  const size = (world: ReturnType<typeof subject>, answer: string, code = 0) => {
+    const serve = world.server.execute.bind(world.server);
+    world.server.execute = async (argv, stdin) =>
+      argv[0] === 'display-message' && argv.at(-1) === '#{pane_width}|#{pane_height}'
+        ? { code, stdout: answer, stderr: '' }
+        : await serve(argv, stdin);
+  };
+  const clock = (ms: number) => () => new Date(ms).toISOString() as never;
+
+  it('replyPane reads the scrollback and the screen inside ONE read act and masks it, writing nothing', async () => {
+    const world = subject({ redaction: redacting('hunter2'), now: clock(1_000) });
+    world.server.transcript = '● the password is hunter2';
+    size(world, '110|45\n');
+    const seen = await world.runner.replyPane(world.handle);
+    expect(seen).toMatchObject({ alive: true, dead: false, columns: 110 });
+    expect(seen?.screen).toContain('the password is *******');
+    expect(seen?.screen).not.toContain('hunter2');
+    // The scrollback is asked for by its TAIL (400 lines), never the whole history.
+    const captures = world.server.calls.filter(call => call[0] === 'capture-pane');
+    expect(captures.map(call => call[call.indexOf('-S') + 1])).toEqual(['-400']);
+    expect(world.acts.map(act => act.op)).toEqual(['read']);
+    expect(keys(world)).toEqual([]);
+  });
+
+  it('replyPane reads a working pane as activeWork, and holds one capture for 150 ms however many readers ask', async () => {
+    let now = 1_000;
+    const world = subject({ redaction: identity, now: () => new Date(now).toISOString() as never });
+    world.server.working = true;
+    size(world, '100|40');
+    const [first, second] = await Promise.all([
+      world.runner.replyPane(world.handle),
+      world.runner.replyPane(world.handle),
+    ]);
+    expect(first?.activeWork).toBe(true);
+    expect(second).toBe(first);
+    now = 1_100;
+    await world.runner.replyPane(world.handle);
+    expect(world.acts.length).toBe(1);
+    now = 1_200;
+    await world.runner.replyPane(world.handle);
+    expect(world.acts.length).toBe(2);
+  });
+
+  it('replyPane reports a dead pane with nothing of its screen read', async () => {
+    const world = subject({ redaction: identity, now: clock(1_000) });
+    world.server.transcript = 'the last words of a process that exited';
+    world.server.dead = true;
+    expect(await world.runner.replyPane(world.handle)).toEqual({
+      alive: true,
+      dead: true,
+      activeWork: false,
+      columns: 0,
+      screen: '',
+    });
+    expect(world.server.calls.some(call => call[0] === 'capture-pane')).toBe(false);
+  });
+
+  it('replyPane answers nothing for a pane that is gone, another ferret’s, a size tmux did not give, a failed capture or a throwing tmux', async () => {
+    const gone = subject({ redaction: identity, now: clock(1_000) });
+    gone.server.alive = false;
+    expect(await gone.runner.replyPane(gone.handle)).toBeUndefined();
+    const other = subject({ redaction: identity, now: clock(1_000) });
+    expect(await other.runner.replyPane(other.handle, 'someone-else' as never)).toBeUndefined();
+    const blind = subject({ redaction: identity, now: clock(1_000) });
+    size(blind, 'x|y');
+    expect(await blind.runner.replyPane(blind.handle)).toBeUndefined();
+    const refused = subject({ redaction: identity, now: clock(1_000) });
+    size(refused, '', 1);
+    expect(await refused.runner.replyPane(refused.handle)).toBeUndefined();
+    const failed = subject({ redaction: identity, now: clock(1_000) });
+    size(failed, '100|40');
+    const serve = failed.server.execute.bind(failed.server);
+    failed.server.execute = async (argv, stdin) =>
+      argv[0] === 'capture-pane' ? { code: 1, stdout: '', stderr: 'no' } : await serve(argv, stdin);
+    expect(await failed.runner.replyPane(failed.handle)).toBeUndefined();
+    const throwing = subject({ redaction: identity, now: clock(1_000) });
+    throwing.throwOn('capture-pane');
+    size(throwing, '100|40');
+    expect(await throwing.runner.replyPane(throwing.handle)).toBeUndefined();
+  });
+
+  it('replyPane answers nothing under a Vault hold, a malformed handle or without a look configured', async () => {
+    const held = subject({ redaction: identity, now: clock(1_000) });
+    held.hold();
+    size(held, '100|40');
+    expect(await held.runner.replyPane(held.handle)).toBeUndefined();
+    expect(await held.runner.replyPane('not-a-pane' as never)).toBeUndefined();
+    const unlooked = subject({ now: clock(1_000) });
+    expect(await unlooked.runner.replyPane(unlooked.handle)).toBeUndefined();
+  });
+});

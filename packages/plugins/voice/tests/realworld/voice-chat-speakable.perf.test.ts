@@ -1,6 +1,7 @@
 // Realworld: asserts wall-clock speed; the outcome depends on the machine, not the code.
 import { describe, test } from 'bun:test';
 import should from 'should';
+import { callProblems, describeCalls, P90_CALLS, P99_CALLS, timeCallsSync } from '@ferretry/std/testing/gaps';
 import { sentencesOf, speakableSegments } from '../../app/lib/voice-chat/speakable.ts';
 
 /**
@@ -9,10 +10,25 @@ import { sentencesOf, speakableSegments } from '../../app/lib/voice-chat/speakab
  * virtual and could never fail a time assertion.
  */
 
-const elapsed = (work: () => unknown): number => {
-  const started = performance.now();
-  work();
-  return performance.now() - started;
+/** A call under this many ms is cheap enough to time 101 times; a slower one is timed 11 times. */
+const SLOW_CALL_MS = 30;
+
+/**
+ * Times `work` many times, so the verdict is a percentile and not the max of one call (owner rule 2026-12-17): the first
+ * call says how many: a cheap one (under 30 ms) runs 101 times and is judged by its p99, a slow one 11 times by its p90.
+ * Judged against the case's own budget (unchanged), with at most 2 calls over it and none over 10x it.
+ */
+const durationsOf = (work: () => unknown): number[] => {
+  const [first = 0] = timeCallsSync(work, 1).durations;
+  const rest = timeCallsSync(work, (first < SLOW_CALL_MS ? P99_CALLS : P90_CALLS) - 1).durations;
+  return [first, ...rest];
+};
+
+/** Asserts `work` holds `budgetMs` as a percentile of many calls, and says how it did. */
+const holds = (work: () => unknown, budgetMs: number): void => {
+  const durations = durationsOf(work);
+  console.info(`${describeCalls(durations, budgetMs)}`);
+  should(callProblems(durations, budgetMs)).eql([]);
 };
 
 describe('Read aloud — hostile input is read quickly', () => {
@@ -44,21 +60,19 @@ describe('Read aloud — hostile input is read quickly', () => {
 
   for (const [name, markdown] of cases) {
     test(`should read ${name} in well under 250 ms`, () => {
-      should(elapsed(() => speakableSegments(markdown))).be.below(250);
+      holds(() => speakableSegments(markdown), 250);
     });
   }
 
   test('should split a long run of marks and thousands of sentences in well under 500 ms', () => {
-    should(
-      elapsed(() => {
-        sentencesOf(`a${'.'.repeat(50_000)}b`);
-        sentencesOf(`${'a'.repeat(50_000)}. Next one.`);
-        sentencesOf('A. '.repeat(20_000));
-      }),
-    ).be.below(500);
+    holds(() => {
+      sentencesOf(`a${'.'.repeat(50_000)}b`);
+      sentencesOf(`${'a'.repeat(50_000)}. Next one.`);
+      sentencesOf('A. '.repeat(20_000));
+    }, 500);
   });
 
   test('should bound a huge reply to a couple of seconds', () => {
-    should(elapsed(() => speakableSegments('A sentence here. '.repeat(100_000)))).be.below(2000);
+    holds(() => speakableSegments('A sentence here. '.repeat(100_000)), 2000);
   });
 });

@@ -22,11 +22,13 @@ import {
   type OwnSecretRefusal,
   type SecretsPort,
 } from '../contract/secrets.ts';
-import type { PermissionEntry } from '../manifest/types.ts';
+import type { PermissionEntry, Permissions } from '../manifest/types.ts';
 import { WILDCARD } from '../manifest/reach.ts';
 import type { OutboundSecretTransport } from './adapters/outbound-secret.ts';
 
 const WHOLE_NAME = /^[A-Z][A-Z0-9_]{0,63}$/u;
+/** A declared prefix: letters, digits and `_`, starts with a letter, ends in `_`, 3 to 32 characters. Anything else is no prefix. */
+const PREFIX = /^[A-Z][A-Z0-9_]{1,30}_$/u;
 
 export { secretReferencesIn };
 
@@ -83,14 +85,34 @@ function echoes(payload: unknown, value: string): boolean {
 
 const refused = (why: OutboundSecretRefusal): OutboundSecretOutcome => ({ kind: 'refused', refused: why });
 
+/** What a manifest declares for `kernel.secrets`: whole names, and prefixes (`permissions.secretPrefixes`). */
+export interface DeclaredSecrets {
+  readonly names: readonly string[];
+  readonly prefixes: readonly string[];
+}
+
+/** The one place a manifest's `permissions` become what `ownSecretsPort` checks a name against. */
+export const declaredSecrets = (
+  permissions: Pick<Permissions, 'secrets' | 'secretPrefixes'> | undefined,
+): DeclaredSecrets => ({
+  names: permissions?.secrets ?? [],
+  prefixes: permissions?.secretPrefixes ?? [],
+});
+
 export function ownSecretsPort(
-  declared: readonly string[],
+  declared: readonly string[] | DeclaredSecrets,
   references: () => ReadonlySet<string> | Promise<ReadonlySet<string>>,
   resolver: () => SecretResolver | undefined,
   sending?: OwnSecretSending,
 ): SecretsPort {
-  const names = new Set(declared);
-  const isDeclared = (name: string): boolean => WHOLE_NAME.test(name) && names.has(name);
+  const { names: listed, prefixes } =
+    'names' in declared ? declared : { names: declared, prefixes: [] as readonly string[] };
+  const names = new Set<string>(listed);
+  // A malformed prefix (`_`, `A_`, `proxy_`, ``) names nothing: it never widens, and it never throws at boot.
+  const prefixed = prefixes.filter(prefix => PREFIX.test(prefix));
+  const isDeclared = (name: string): boolean =>
+    WHOLE_NAME.test(name) &&
+    (names.has(name) || prefixed.some(prefix => name.startsWith(prefix) && name.length > prefix.length));
   const isConfigured = async (name: string): Promise<boolean> => {
     try {
       return (await references()).has(name);
@@ -98,11 +120,21 @@ export function ownSecretsPort(
       return false;
     }
   };
-  const owned = async (name: string): Promise<Owned> => {
+  /** Whether the secret's OWN host limit refuses this use; a limit check that throws refuses (fail closed). */
+  const limitRefuses = (vault: SecretResolver, name: string, host: string | undefined): boolean => {
+    try {
+      return vault.mayGoTo(name, host) !== undefined;
+    } catch {
+      return true;
+    }
+  };
+  const owned = async (name: string, destination?: { readonly host: string | undefined }): Promise<Owned> => {
     if (!isDeclared(name)) return { refused: 'not_declared' };
     if (!(await isConfigured(name))) return { refused: 'not_configured' };
     const vault = resolver();
     if (vault === undefined) return { refused: 'unknown' };
+    // `resolve` names no destination, so a secret limited to hosts is not handed to plugin code at all.
+    if (destination !== undefined && limitRefuses(vault, name, destination.host)) return { refused: 'unknown' };
     try {
       const value = await vault.resolve(name);
       return value === undefined ? { refused: 'unknown' } : { value };
@@ -127,6 +159,11 @@ export function ownSecretsPort(
     if (carriesHeader(request.headers, placement.header)) return refused('placement');
     // A caller `Host` header is never forwarded: the connection goes to the declared host, and nothing re-aims it.
     if (carriesHeader(request.headers, 'host')) return refused('destination');
+    // The secret's OWN host limit holds on the kernel's send path too: the manifest's hosts say where the PLUGIN may
+    // go, the secret's list says where THIS KEY may go, and both must allow it.
+    const vaultForLimit = resolver();
+    if (vaultForLimit !== undefined && limitRefuses(vaultForLimit, secret, url.host.toLowerCase()))
+      return refused('destination');
     const found = await owned(secret);
     if ('refused' in found) return refused(found.refused);
     if ('damaged' in found) return { kind: 'vault_damaged' };
@@ -156,7 +193,7 @@ export function ownSecretsPort(
 
   return Object.freeze({
     resolve: async (name: string) => {
-      const found = await owned(name);
+      const found = await owned(name, { host: undefined });
       if ('refused' in found) return { refused: found.refused };
       // A store that cannot be opened is `unknown` here, as it always was.
       if ('damaged' in found) return { refused: 'unknown' as const };

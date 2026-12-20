@@ -259,3 +259,33 @@ describe('Claude Code project server approvals', () => {
     expect((await claudeCodeConformance(fakeClaudeCode)).ok).toBe(true);
   });
 });
+
+describe('Ferretry’s own tools server in a ferret’s Claude launch', () => {
+  const loaded = (file: Entry | undefined) => approvalsOver(() => home(file === undefined ? {} : { 'mcp.json': file }));
+
+  test('is loaded when the launch’s --mcp-config file names it, and only then', async () => {
+    expect(
+      await loaded(JSON.stringify({ mcpServers: { ferretry: { command: 'fy' }, docs: {} } })).toolsServerLoaded(FERRET),
+    ).toBe(true);
+    expect(await loaded(JSON.stringify({ mcpServers: { docs: {} } })).toolsServerLoaded(FERRET)).toBe(false);
+  });
+
+  test('is not loaded where the file is absent, empty of servers, not an object, unreadable or the home cannot be opened', async () => {
+    expect(await loaded(undefined).toolsServerLoaded(FERRET)).toBe(false);
+    expect(await loaded(JSON.stringify({})).toolsServerLoaded(FERRET)).toBe(false);
+    expect(await loaded(JSON.stringify({ mcpServers: 'no' })).toolsServerLoaded(FERRET)).toBe(false);
+    expect(await loaded(JSON.stringify([1])).toolsServerLoaded(FERRET)).toBe(false);
+    expect(await loaded(BROKEN).toolsServerLoaded(FERRET)).toBe(false);
+    const closed = approvalsOver(() => {
+      throw new Error('not declared');
+    });
+    expect(await closed.toolsServerLoaded(FERRET)).toBe(false);
+  });
+
+  test('the fake answers what it was told, off by default', async () => {
+    const fake = fakeClaudeCode();
+    expect(await fake.toolsServerLoaded(FERRET)).toBe(false);
+    fake.setToolsServerLoaded(true);
+    expect(await fake.toolsServerLoaded(FERRET)).toBe(true);
+  });
+});

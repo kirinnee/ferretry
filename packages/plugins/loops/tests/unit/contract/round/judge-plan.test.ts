@@ -296,6 +296,44 @@ describe('reviewPlan', () => {
   });
 });
 
+describe('judge: check names are exact (finding 11)', () => {
+  test('`lint` and `lint ` are two checks: a failing `lint ` does not block a required `lint`, and parsing never throws', () => {
+    const checks = [
+      { name: 'lint', sha: HEAD, status: 'pass' },
+      { name: 'lint ', sha: HEAD, status: 'fail' },
+      { name: 'unit', sha: HEAD, status: 'pass' },
+    ];
+    const parsed = JudgeInputSchema.safeParse({ ...ready(), requiredChecks: ['lint', 'unit'], checks });
+    should(parsed.success).be.true();
+    if (parsed.success) {
+      should(parsed.data.checks.map(c => c.name)).eql(['lint', 'lint ', 'unit']);
+      should(judge(parsed.data)).eql({ outcome: 'pass' });
+    }
+  });
+
+  test('a REQUIRED name keeps its trailing space: `lint ` required is not met by a green `lint`', () => {
+    const j = JudgeInputSchema.parse({
+      ...ready(),
+      requiredChecks: ['lint '],
+      checks: [{ name: 'lint', sha: HEAD, status: 'pass' }],
+    });
+    should(j.requiredChecks).eql(['lint ']);
+    should(judge(j).outcome).equal('another-round');
+  });
+
+  test('the exact same name twice on the head is still refused by the schema (the engine collapses it first)', () => {
+    should(
+      JudgeInputSchema.safeParse({
+        ...ready(),
+        checks: [
+          { name: 'lint ', sha: HEAD, status: 'fail' },
+          { name: 'lint ', sha: HEAD, status: 'pass' },
+        ],
+      }).success,
+    ).be.false();
+  });
+});
+
 describe('judge: every REQUIRED check must be reported on the head and pass (r2 blocker 1)', () => {
   const two = (over: Record<string, unknown> = {}): JudgeInput => ready({ requiredChecks: ['lint', 'unit'], ...over });
 

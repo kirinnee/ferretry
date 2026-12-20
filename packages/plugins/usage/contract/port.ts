@@ -11,6 +11,7 @@ import type {
 import type { LoginId } from './ids.ts';
 import type { LoginPause } from './pause.ts';
 import type { UsageFeedView } from './feed.ts';
+import type { SpentToday, SpentTodayRequest } from './spend.ts';
 import type { PerformanceProfileView } from './performance.ts';
 import type { BudgetsView } from './wire.ts';
 
@@ -42,6 +43,8 @@ export interface PaneLimitView {
  * catalog. Nothing returns a token: a provider is asked inside Usage and only the reading comes out.
  */
 export interface UsageApi {
+  /** The zone of the owner device last in use, from Usage's runtime state (never usage.yaml); the host zone on a fresh install until one reports; `undefined` while the stored file is damaged and no device has reported this run (reminders stay quiet). */
+  reminderTimeZone(): Promise<string | undefined>;
   /** Percent of the 5-hour/weekly quota left for a login (the tighter of the two), or `undefined` when unknown. */
   headroomPercent(login: string): Promise<number | undefined>;
   /** The account-health feed: one cached reading per daemon, shared by every reader. */
@@ -66,6 +69,11 @@ export interface UsageApi {
     readonly session?: string;
     readonly timeZone?: string;
   }): Promise<AnalyticsResponse>;
+  /**
+   * What was spent today in these folders (or on the whole machine): whole micros, or `unknown` and why, never a guessed
+   * zero. Folders match by whole path segments inside Usage; a caller never writes a query. See `contract/spend.ts`.
+   */
+  spentToday(request: SpentTodayRequest): Promise<SpentToday>;
   pricing(): Promise<AnalyticsPricingView>;
   patchPricing(patch: AnalyticsPricingPatch): Promise<AnalyticsPricingView>;
   previewPricing(request: AnalyticsPricingSyncPreviewRequest): Promise<AnalyticsPricingSyncPreview>;
@@ -76,4 +84,14 @@ export interface UsageApi {
 export const UsagePort = definePort<UsageApi>('usage');
 
 /** The read models others and the app may call (`manifest.data.readModels`). */
-export const USAGE_READ_MODELS = ['feed', 'pauses', 'paneLimits', 'budgets', 'quota', 'insights', 'pricing'] as const;
+export const USAGE_READ_MODELS = [
+  'reminderTimeZone',
+  'feed',
+  'pauses',
+  'paneLimits',
+  'budgets',
+  'quota',
+  'insights',
+  'spentToday',
+  'pricing',
+] as const;

@@ -1,4 +1,5 @@
 import type { VerbInvocation } from '@ferretry/kernel/manifest';
+import { RUNTIME_CHANNELS, type RuntimeChannel } from '@ferretry/core-ferrets/contract';
 import type { RuntimeView } from '../../../contract/index.ts';
 import { runChange } from '../fleet/account-change.ts';
 import { flagOn, flagText, positional, writeFlags } from '../fleet/account-commands.ts';
@@ -85,16 +86,33 @@ export async function runtimeShow(deps: AccountCommandDeps, invocation: VerbInvo
   deps.out.report(flagOn(invocation.options, 'json') ? JSON.stringify(found, null, 2) : renderRuntime(found));
 }
 
-/** `runtime set <name> [--login <id>] [--profile <name>] `. */
+/** The word `--channel` takes, or a refusal naming the three. */
+function channelWord(text: string): RuntimeChannel {
+  const word = RUNTIME_CHANNELS.find(channel => channel === text);
+  if (word === undefined)
+    throw new AccountCommandError(`--channel is one of ${RUNTIME_CHANNELS.join(', ')} (not "${text}").`);
+  return word;
+}
+
+/** `runtime set <name> [--login <id>] [--profile <name>] [--channel default|typed|protocol]`. */
 export async function runtimeSet(deps: AccountCommandDeps, invocation: VerbInvocation): Promise<void> {
   const { options } = invocation;
   const name = positional(invocation, 0, 'runtime to change');
   const login = flagText(options, 'login');
   const profile = flagText(options, 'profile');
-  if (login === undefined && profile === undefined) {
-    throw new AccountCommandError('Say what to change: --login or --profile.');
+  const channelText = flagText(options, 'channel');
+  if (login === undefined && profile === undefined && channelText === undefined) {
+    throw new AccountCommandError('Say what to change: --login or --profile (or --channel).');
   }
+  const channel = channelText === undefined ? undefined : channelWord(channelText);
   const current = await findRuntime(deps, name);
+  if (channel !== undefined)
+    await runChange(deps, {
+      change: { kind: 'runtime.channel', name, channel },
+      destructive: false,
+      options: writeFlags(options),
+    });
+  if (login === undefined && profile === undefined) return;
   await runChange(deps, {
     change: {
       kind: 'runtime.put',

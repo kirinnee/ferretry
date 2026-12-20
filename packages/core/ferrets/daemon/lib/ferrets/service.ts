@@ -1,9 +1,10 @@
 import { reserveForLogin } from './login-owned-env.ts';
 import { posix } from 'node:path';
+import { canonicalFolder, canonicalHome } from './folder-spelling.ts';
 import { FerretFolderGuard } from '../worktrees/ferret-folders.ts';
 import type { AsksApiV2 } from '@ferretry/core-asks/contract/v2';
 import { secretReferencesIn, type ChildEnvironment, type VaultApi } from '@ferretry/core-vault/contract';
-import type { FencedPath, HookDecision, InstructionEntry, SharedCredential } from '@ferretry/kernel/contract';
+import type { FencedPath, HookDecision, InstructionEntry } from '@ferretry/kernel/contract';
 import { ApiError } from '@ferretry/kernel/contract';
 import { applicableInstructions, sectionDigests } from './launch-sections.ts';
 import { err, type Instant, ok, type Result } from '@ferretry/std';
@@ -18,6 +19,7 @@ import {
   movedLaunchOptions,
 } from './launch-options.ts';
 import { collectLaunchParts, prepareLaunchHome, type PreparedLaunch } from './launch-preparation.ts';
+import { launchCredentials } from './launch-credentials.ts';
 import type { FerretsCore } from './core.ts';
 import { compactAt, setCompactAt } from './compact-at.ts';
 import { agentControl, effectiveLimits, revokeToken, turnUsage } from './insights.ts';
@@ -25,6 +27,8 @@ import { accountOf, repointRuntime, runtimeRecords, withRuntimeModel } from './r
 import { lastSnapshot, prompt, turnObserved, turns } from './turns.ts';
 import { endOfExit } from './exit-cause.ts';
 import { ENDED_ON_PURPOSE, FAILED_ENDS, endedOnPurpose, tellCarried } from './end-rules.ts';
+import { type CauseLedger, DAEMON_ACTOR, reviveActorOf, reviveReason, startActorOf } from './causes.ts';
+import type { CauseActor } from '../../../contract/causes.ts';
 import { createLoginEnded, type LoginEnded } from './login-ended.ts';
 import { KeyedSerialExecutor } from './serial.ts';
 import { MAX_GIT_TEXT, workBranchOf } from './work-branch.ts';
@@ -36,6 +40,7 @@ import { beforePane, type LaunchGuard, type LaunchSteps, paneOpened, paneVariabl
 import { paneEnvironment } from './pane-env.ts';
 import type { SessionCutOffMark } from '../tokens/cut-off-mark.ts';
 import { ambiguousAgentAddressMessage, resolveAgentAddress } from '../../../contract/agent-address.ts';
+import { withEffectiveSecureBrowser } from './secure-browser.ts';
 import { relocatedRefusal, unpackRelocated, conversationForLaunch } from './start-conversation.ts';
 import {
   type FerretBirth,
@@ -81,6 +86,7 @@ import type {
   ConversationStageSource,
   LaunchSpec,
   LoginCredentialAnswer,
+  MachineCredentialAnswer,
   FerretWorkBranch,
   ManagedWorktreeSummary,
   PackId,
@@ -116,6 +122,7 @@ import { launchMode } from '../session/peers/fleet.ts';
 import { STOP_UNCONFIRMED, withStampedLabel } from './restart-guards.ts';
 import { defaultHarnessKey } from './default-harness.ts';
 import { stageConversation } from './stage-conversation.ts';
+import { chooseRunner, noteRunnerFallback } from './runner-choice.ts';
 import { runnerRefusal } from './runner-refusal.ts';
 import { resumeUnderCutOff } from '../session/resume/cut-off.ts';
 import { resumeTurnAuthor } from '../session/resume/policy.ts';
@@ -207,6 +214,12 @@ export interface FerretsPorts {
    * resume refuses. Unbound only in a unit fixture, where no document says so.
    */
   stopUnconfirmed?(ferret: FerretId): Promise<boolean>;
+  /**
+   * Whether the project holding `folder` asks for secure browsing by default (Projects' `browser.secure`). Every start asks it
+   * (`secure-browser.ts`); unbound, no project asks. A read that throws refuses the start: it cannot tell, so it does not
+   * guess "not secure".
+   */
+  projectSecureBrowser?(folder: string): Promise<boolean>;
   harness(key: HarnessKey): Harness | undefined;
   harnessKeys(): readonly HarnessKey[];
   runner(ferret: FerretId): Runner | undefined;
@@ -306,6 +319,8 @@ export interface FerretsPorts {
     write(ferret: FerretId, sections: Readonly<Record<string, string>>): Promise<void>;
     forget(ferret: FerretId): Promise<void>;
   };
+  /** Where every start, stop and revive writes its cause FIRST, and "your stop sticks" is asked (unbound in a unit fixture only). */
+  causes?: CauseLedger;
   /** `limits.yaml` as it is now (the kernel's config port), read fresh for every agent-control answer. */
   limits?(): LimitsFile | undefined;
   /** Ferret id → the instant the owner pinned it (`agent-pins.json`). */
@@ -316,6 +331,7 @@ export interface FerretsPorts {
   readWorkText?(ferret: FerretId, path: string, limitBytes: number): Promise<string | undefined>;
   /** The managed worktree registry's durable facts (`ManagedWorktreeService.records()`). Unbound: none. */
   managedWorktrees?(): Promise<readonly ManagedWorktreeSummary[]>;
+  relocateWorktrees?(from: string, to: string): Promise<void>;
   /**
    * The moves module's flow (today's move of a session) for one ferret onto `runtime`. Its relaunch is a resume of this service
    * with `replaceLiveTerminal`. Unbound, a move answers `plugin_unavailable`.
@@ -359,6 +375,8 @@ export interface FerretsPorts {
    * credential and is never quoted). Unbound: no credential.
    */
   loginCredential?(login: string, harness: HarnessKey): Promise<LoginCredentialAnswer>;
+  /** A no-login harness's machine sign-in (`MachineCredentials`), under the same launch-only guarantees as {@link loginCredential}. */
+  machineCredential?(harness: HarnessKey): Promise<MachineCredentialAnswer>;
   /** Passes a harness's `login-ended` hint to the kind that holds the login (`LoginKind.hintEnded`). Never throws, never awaited. */
   loginHint?(login: string): void;
   vault: Pick<VaultApi, 'childEnvironment'>;
@@ -604,34 +622,6 @@ const refusedBy = (decision: { readonly reason: string; readonly code?: string }
   return failed(code.success && code.data !== 'fast_unverified' ? code.data : 'refused', decision.reason);
 };
 
-/** Every code unit is ASCII, so no Unicode normalization form can make two spellings name one folder. */
-const isAscii = (text: string): boolean => {
-  for (let i = 0; i < text.length; i += 1) if (text.charCodeAt(i) > 0x7f) return false;
-  return true;
-};
-
-/**
- * A home answer Ferrets can judge by spelling: an ASCII absolute path that `posix.normalize` leaves unchanged (no `.`
- * or `..` segment, no doubled `/`), with no trailing `/`, no NUL, and not `/` itself. Checked, never normalized.
- */
-const canonicalHome = (home: unknown): home is FencedPath =>
-  typeof home === 'string' &&
-  home.startsWith('/') &&
-  home !== '/' &&
-  !home.endsWith('/') &&
-  !home.includes('\0') &&
-  isAscii(home) &&
-  posix.normalize(home) === home;
-
-/** An absolute path with no NUL and no `.`, `..` or empty segment (so no trailing or doubled `/`, and not `/` itself). */
-const canonicalFolder = (path: string): boolean =>
-  path.startsWith('/') &&
-  !path.includes('\0') &&
-  path
-    .slice(1)
-    .split('/')
-    .every(segment => segment !== '' && segment !== '.' && segment !== '..');
-
 /** The harness and login a runtime launches with, as Runtimes resolved them. */
 type RuntimeAccount = Pick<Extract<RuntimeStartResolution, { ok: true }>, 'harness' | 'login' | 'model'>;
 
@@ -672,8 +662,13 @@ export interface ResumeTarget {
  * route supplies for a cut-off ferret, and what a MOVE sets — replacing a live pane, and the {@link ResumeTarget} the
  * relaunch is on.
  */
-export interface ServiceResumeOptions extends Omit<ResumeOptions, 'actor'> {
+export interface ServiceResumeOptions extends Omit<ResumeOptions, 'actor' | 'queued'> {
   readonly confirmRestore?: () => void;
+  /**
+   * Who the revive's cause names, decided by the consumer's PORT from who the consumer is (never from the origin a plugin
+   * states). Absent: the service decides from the admitted origin, for its own routes.
+   */
+  readonly causeActor?: CauseActor;
   /**
    * Replace a LIVE pane instead of keeping the ferret running as it is: the pane is stopped and the ferret relaunched
    * through the ordinary launch (new token, harness home, environment). A move sets it, and so does the Warden's own
@@ -894,6 +889,11 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve'> {
     return await this.ports.summaryText(ferret);
   }
 
+  /** A project's folder moved: the managed worktree records under it follow (the contract's `relocateWorktrees()`). */
+  async relocateWorktrees(from: string, to: string): Promise<void> {
+    await this.ports.relocateWorktrees?.(from, to);
+  }
+
   /** The managed worktree registry, durable facts only (the contract's `managedWorktrees()`). */
   async managedWorktrees(): Promise<readonly ManagedWorktreeSummary[]> {
     return (await this.ports.managedWorktrees?.()) ?? [];
@@ -1010,6 +1010,19 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve'> {
       return failed('refused', 'the harness conversation id must contain between 1 and 256 characters');
     if (request.parent !== undefined && this.registry.get(request.parent) === undefined)
       return failed('refused', `no ferret ${request.parent} to be the lead of this one`);
+    // Secure browsing is decided HERE, for every caller of `FerretsApi.start`: a helper inherits it from its parent and a project's
+    // default applies, whatever the request carries; the effective value is what the record persists.
+    try {
+      request = await withEffectiveSecureBrowser(request, origin, {
+        secureFerret: ferret => this.registry.detailsOf(ferret)?.options?.secureBrowser === true,
+        projectDefault: async folder => (await this.ports.projectSecureBrowser?.(folder)) ?? false,
+      });
+    } catch (error) {
+      return failed(
+        'refused',
+        `secure browsing could not be decided for this start (${error instanceof Error ? error.message : String(error)}), so nothing was started`,
+      );
+    }
     const id = admission.ferret ?? this.ports.newId();
     const named = await this.takeName(id, request);
     if (!named.ok) return named;
@@ -1226,6 +1239,7 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve'> {
               ...(title === undefined ? {} : { title, titleSource: 'owner' as const }),
             });
           }
+          const runner = await chooseRunner(this.ports.harness(harnessKey), runtimeName);
           const at = this.ports.now();
           const record: FerretRecord = {
             format: 1,
@@ -1237,7 +1251,7 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve'> {
             harness: harnessKey,
             mode: launchMode(request.options?.mode),
             birth: birthOf(origin),
-            runner: this.ports.harness(harnessKey)?.runner ?? 'tmux',
+            runner: runner.runner,
             ...(runtimeName === undefined ? {} : { runtime: runtimeName }),
             ...(login === undefined ? {} : { login }),
             folder: folder.value,
@@ -1256,7 +1270,11 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve'> {
           recorded.catch(() => undefined); // read below only when detached; otherwise the start's own result carries the failure
           const launched = this.serial.run(id, async () => {
             try {
+              // The cause is on disk before the ferret's record: a start with no cause is an unwanted one.
+              const no = await this.ports.causes?.begin(id, 'start', startActorOf(request), `started by ${request.by}`);
+              if (no !== undefined) throw new Error(no);
               await this.write(record, undefined, 'started');
+              await noteRunnerFallback(runner, (type, data) => this.ports.history?.(id, type, data));
               this.ports.started?.({
                 ferret: id,
                 name,
@@ -1344,8 +1362,9 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve'> {
     how: 'polite' | 'now',
     reason?: string,
     cause: FerretEndCause = { kind: 'stopped' },
+    by: CauseActor = DAEMON_ACTOR,
   ): Promise<void> {
-    return await this.serial.run(ferret, () => this.stopHeld(ferret, how, reason, cause));
+    return await this.serial.run(ferret, () => this.stopHeld(ferret, how, reason, cause, by));
   }
 
   /**
@@ -1357,10 +1376,15 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve'> {
     how: 'polite' | 'now',
     reason: string | undefined,
     cause: FerretEndCause,
+    by: CauseActor = DAEMON_ACTOR,
   ): Promise<void> {
     await this.ports.ready?.();
     const record = this.registry.get(ferret);
     if (record === undefined) return;
+    // The cause is on disk BEFORE anything is stopped; a stop always happens (no cause kept: the journal says so).
+    const said = reason?.trim() || DEFAULT_STOP_REASON;
+    if ((await this.ports.causes?.stopped(ferret, by, said, record.state === 'stopped')) === false)
+      await this.ports.history?.(ferret, 'session.cause_unrecorded', { act: 'stop' }).catch(() => undefined);
     if (record.state === 'stopped') return await this.restateStop(record, reason, cause);
     this.ports.stopping?.(ferret);
     const harness = this.ports.harness(record.harness);
@@ -1575,6 +1599,8 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve'> {
     // The launch is the DAEMON's, with no `expect` to judge the ferret's standing, so a stop its owner chose, or an end
     // that finished its work, is checked here: this method never revives what somebody ended on purpose.
     const held = this.registry.get(ferret);
+    const kept = await this.ports.causes?.refusal(ferret, DAEMON_ACTOR);
+    if (kept !== undefined) return failed('refused', kept);
     if (held !== undefined && endedOnPurpose(held)) return failed('refused', ENDED_ON_PURPOSE);
     return await this.resumeHeld(ferret, undefined, { origin: DAEMON_ORIGIN, noTurn: true });
   }
@@ -1592,6 +1618,8 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve'> {
     const held = this.registry.get(ferret);
     if (held === undefined) return `no ferret ${ferret}`;
     if (await this.isCutOff(ferret)) return 'the owner cut off this ferret; a confirmed owner resume is required';
+    const kept = await this.ports.causes?.refusal(ferret, DAEMON_ACTOR);
+    if (kept !== undefined) return kept;
     if (endedOnPurpose(held)) return ENDED_ON_PURPOSE;
     if (held.state !== 'stopped')
       return `ferret ${ferret} is recorded as ${held.state}, so a launch would open no pane and only re-issue its credential: stop it first`;
@@ -1626,6 +1654,10 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve'> {
       tellDecided(options, 'running');
       return ok(ferret);
     }
+    // YOUR STOP STICKS: only the owner starts a ferret the owner stopped; asked before anything is written or launched.
+    const reviver = reviveActorOf(options);
+    const stuck = await this.ports.causes?.refusal(ferret, reviver);
+    if (stuck !== undefined) return failed('refused', stuck);
     // Judge the target, admission and launch preconditions before stopping a live pane.
     const target = options.target;
     const retargetedRecord = target === undefined ? found : this.retarget(found, target);
@@ -1687,6 +1719,9 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve'> {
           }
         }
         await options.committed?.();
+        // Everything that can refuse has passed: the cause is on disk before the live pane is released or the record written.
+        const unwritten = await this.ports.causes?.begin(ferret, 'revive', reviver, reviveReason(options, replacing));
+        if (unwritten !== undefined) return failed('refused', unwritten);
         const settled = replacing ? await this.releaseLive(found) : found;
         // The target is written with the record's `starting` state, then launched: one owner of the runtime, login and harness.
         const record =
@@ -1936,7 +1971,7 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve'> {
     for (const read of [
       async () => await this.loginEnvironment(record),
       async () => await this.loginLaunchEnvironment(record),
-      async () => await this.loginCredential(record),
+      async () => await launchCredentials(record, this.ports),
     ]) {
       const answer = await read();
       if (!answer.ok) return failed('login_unavailable', answer.error);
@@ -2313,7 +2348,7 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve'> {
     if (!login.ok) return failed('login_unavailable', login.error);
     const signedIn = await this.loginLaunchEnvironment(record);
     if (!signedIn.ok) return failed('login_unavailable', signedIn.error);
-    const credential = await this.loginCredential(record);
+    const credential = await launchCredentials(record, this.ports);
     if (!credential.ok) return failed('login_unavailable', credential.error);
     const issued = issueToken(record.id, this.ports.now());
     if (!staged) {
@@ -2341,8 +2376,8 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve'> {
       harness: record.harness,
       ...(record.runtime === undefined ? {} : { runtime: record.runtime }),
       ...(record.login === undefined ? {} : { login: record.login }),
-      // Set from the login only, never by a launch part: the spec field has no other writer.
-      ...(credential.value === undefined ? {} : { credential: credential.value }),
+      // Set from the login or machine sign-in only, never by a launch part.
+      ...credential.value,
       ...launchOptions(options ?? this.registry.detailsOf(record.id)?.options, launchFastOf(decidedFast, liveFast)),
       ...(mode === undefined ? {} : { mode }),
       ...(ownCompactAt === undefined ? {} : { compactAt: ownCompactAt }),
@@ -2353,8 +2388,8 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve'> {
       ...(conversation === undefined ? {} : { harnessConversation: conversation }),
       ...(readable.length === 0 ? {} : { readable }),
     };
-    // A `launch.parts` taker is handed the spec WITHOUT the sign-in credential: only the harness asks the kernel to link it.
-    const { credential: _kept, ...forTakers } = base;
+    // A `launch.parts` taker receives no sign-in files: only the harness asks the kernel to link them.
+    const { credential: _kept, credentialFiles: _keptFiles, ...forTakers } = base;
     const collected = await collectLaunchParts(this.ports.launchParts(), forTakers);
     if (!collected.ok) return collected;
     const spec: LaunchSpec = { ...base, parts: collected.value };
@@ -2876,19 +2911,6 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve'> {
       .catch(() => err(`the login ${record.login} could not be read, so the ferret was not started`));
     if (!found.ok) return found;
     return ok(Object.fromEntries(Object.entries(found.value).filter(([name]) => loginEnvAllowed(name))));
-  }
-
-  /** The login's sign-in file for the ferret's harness, shared by the kernel, or why none can be used. None with no login. */
-  private async loginCredential(record: FerretRecord): Promise<Result<SharedCredential | undefined, string>> {
-    if (record.login === undefined || this.ports.loginCredential === undefined) return ok(undefined);
-    const answer = await this.ports.loginCredential(record.login, record.harness).catch(
-      (): LoginCredentialAnswer => ({
-        kind: 'unavailable',
-        sentence: `the login ${record.login} could not be checked, so the ferret was not started`,
-      }),
-    );
-    if (answer.kind === 'unavailable') return err(answer.sentence);
-    return ok(answer.kind === 'file' ? answer.credential : undefined);
   }
 
   /** What Ferretry sets so the ferret is signed in on its login (the Claude store variable), minus the reserved names. */

@@ -41,6 +41,8 @@ interface RuntimeModelEntry {
   readonly label: string;
   readonly tier?: ModelTier;
   readonly context?: number;
+  /** `context` is the owner's own number (`ownContext`), which beats a harness's report; absent it is the list's. */
+  readonly contextOwn?: true;
   readonly reasoning?: boolean;
   readonly efforts: readonly string[];
   readonly defaultEffort?: string;
@@ -99,7 +101,11 @@ const entry = (model: CatalogHalf['models'][number], usable: ReadonlySet<string>
     id: value,
     label: model.label,
     tier: model.tier,
-    ...(model.context === undefined ? {} : { context: model.context }),
+    ...(model.ownContext !== undefined
+      ? { context: model.ownContext, contextOwn: true as const }
+      : model.context === undefined
+        ? {}
+        : { context: model.context }),
     ...(model.reasoning === undefined && model.efforts.length === 0
       ? {}
       : { reasoning: model.reasoning ?? model.efforts.length > 0 }),

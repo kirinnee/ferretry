@@ -1,4 +1,4 @@
-import type { RuntimeCatalog, RuntimeView, StackView } from '../../../contract/index.ts';
+import type { ChannelView, RuntimeCatalog, RuntimeView, StackView } from '../../../contract/index.ts';
 import { disabledWords, indent, listOrNone, unavailable } from '../fleet/account-render.ts';
 import { harnessName } from '../../../contract/harness-words.ts';
 
@@ -36,6 +36,14 @@ export function renderStack(stack: StackView): string[] {
   ];
 }
 
+/** How its replies are talked to: what runs now, what was asked for, and the plain line when there is nothing to switch. */
+const repliesLine = (channel: ChannelView): string => {
+  if (channel.replies.control === 'line') return `Replies: ${channel.replies.line}`;
+  const now = channel.resolved === 'protocol' ? 'Live' : 'Normal';
+  const asked = channel.asked === 'default' ? 'default' : `set to ${channel.asked}`;
+  return `Replies: ${now} (${asked})${channel.why === undefined ? '' : ` — ${channel.why}`}`;
+};
+
 /** One runtime: its login, its profile's stack, its models and, for an agent, the fixed layer. */
 export function renderRuntime(runtime: RuntimeView): string {
   const lines = [
@@ -47,6 +55,7 @@ export function renderRuntime(runtime: RuntimeView): string {
         : [`Switch: ${disabledWords(runtime.disabled)} (on its ${runtime.disabled.source})`]),
       `Login: ${login(runtime)}`,
       `Profile: ${runtime.profile}`,
+      ...(runtime.channel === undefined ? [] : [repliesLine(runtime.channel)]),
       ...renderStack(runtime.stack).map(line => `  ${line}`),
     ]),
   ];

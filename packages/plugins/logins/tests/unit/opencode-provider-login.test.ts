@@ -1,12 +1,20 @@
 import { describe, expect, test } from 'bun:test';
 import { secretReference } from '@ferretry/core-vault/contract';
+import { definePlugin, implementDaemon } from '@ferretry/kernel/manifest';
+import { testHost } from '@ferretry/kernel/testing';
+import { Logins } from '@ferretry/core-ferrets/contract';
+import { FakeGate } from '@ferretry/core-gate/contract/testing';
 import {
   isOpencodeProviderVariable,
   keyReferenceIssue,
   LoginFileSchema,
+  LoginsPort,
+  opencodeKeyMissing,
   opencodeVariableIssue,
   type LoginFile,
 } from '../../contract/index.ts';
+import daemon from '../../daemon/index.ts';
+import { emptyVault } from '../support/fake-vault.ts';
 import { sampleLogin } from '../../contract/testing/index.ts';
 import { deriveLoginChange, LoginChangeRefusal, type LoginChangeFacts } from '../../daemon/lib/changes/derive.ts';
 import { loginKinds } from '../../daemon/lib/kinds.ts';
@@ -382,5 +390,57 @@ describe('one rule for an opencode half, in a login file and in a preset', () =>
     expect(isOpencodeProviderVariable('NEWCO_API_KEY')).toBe(true);
     expect(isOpencodeProviderVariable('OPENCODE_API_KEY')).toBe(false);
     expect(isOpencodeProviderVariable('API_KEY')).toBe(false);
+  });
+});
+
+/** The Ferrets half that offers the Logins hook, so the plugin under test can register its kinds. */
+const owner = implementDaemon(
+  definePlugin({
+    id: 'ferrets',
+    title: 'Login owner',
+    version: '5.0.0',
+    api: 5,
+    core: true,
+    kinds: [],
+    hooks: { offers: [{ hook: Logins }] },
+  }),
+  { build: () => ({}) },
+);
+
+describe('a login made for a shared-key preset that gives OpenCode no key', () => {
+  const shared = (extra: Record<string, unknown>) => ({ ...file({ opencode: undefined }), ...extra }) as LoginFile;
+
+  test('is detected: no opencode half and no whole reference its preset maps', () => {
+    expect(opencodeKeyMissing(file())).toBe(false);
+    expect(opencodeKeyMissing(file({ opencode: undefined }))).toBe(false);
+    expect(opencodeKeyMissing(shared({ claude: { env: { ANTHROPIC_AUTH_TOKEN: 'sk-raw-value-123456789' } } }))).toBe(
+      true,
+    );
+    expect(opencodeKeyMissing(shared({ claude: { env: {} } }))).toBe(true);
+    // A preset outside the table, or no preset at all, keeps the shared variables it always handed OpenCode.
+    expect(opencodeKeyMissing(shared({ preset: 'deepseek', claude: { env: {} } }))).toBe(false);
+    expect(opencodeKeyMissing(shared({ preset: undefined, claude: { env: {} } }))).toBe(false);
+  });
+
+  test('is refused at launch in a sentence that says what to add, and a login that has the key is not', async () => {
+    const host = await testHost({
+      plugins: [owner, daemon],
+      fakes: { gate: new FakeGate(), vault: emptyVault() },
+      config: {
+        logins: {
+          'zai-mapped': file({ opencode: undefined }),
+          'zai-unkeyed': shared({ claude: { env: { ANTHROPIC_BASE_URL: 'https://api.z.ai/api/anthropic' } } }),
+        },
+      },
+    });
+    try {
+      const api = host.provided(LoginsPort);
+      expect(await api.launchRefusal('zai-mapped', 'opencode')).toBeUndefined();
+      expect(await api.launchRefusal('zai-unkeyed', 'opencode')).toBe(
+        "Login zai-unkeyed gives OpenCode no provider key; add its OpenCode key in the login's environment",
+      );
+    } finally {
+      await host.stop();
+    }
   });
 });

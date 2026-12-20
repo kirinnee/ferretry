@@ -1,3 +1,4 @@
+import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
 import { describe, expect, test } from 'bun:test';
 import type { StatePort } from '@ferretry/kernel/contract';
 import type { DaemonContext } from '@ferretry/kernel/manifest';
@@ -169,10 +170,12 @@ describe('MCP sign-in secrets: the use path', () => {
     const own = mcpState(state.createMemoryHostFs());
     const half = daemon.build?.({
       manifest,
-      needs: { ferrets: new FakeFerrets(), vault: new FakeVault(), sealed },
+      needs: { asks: new StubAsksV2(), ferrets: new FakeFerrets(), vault: new FakeVault(), sealed },
       uses: {
+        usage: { current: () => undefined },
         claudeCode: { current: () => undefined },
         conversation: { current: () => undefined },
+        kiro: { current: () => undefined },
         logins: { current: () => undefined },
         codex: { current: () => undefined },
         projects: { current: () => undefined },
@@ -180,9 +183,11 @@ describe('MCP sign-in secrets: the use path', () => {
       },
       hooks: {} as never,
       kernel: {
+        jobs: { add: () => undefined },
         state: own,
         // U7: the launch's headersHelper names the product's client binary, read when the half is built.
         identity: { binaries: { client: 'fy' } },
+        lifecycle: { onStop: () => undefined },
         config: { collection: () => new Map() },
       } as unknown as DaemonContext<typeof manifest>['kernel'],
     } as DaemonContext<typeof manifest>);

@@ -62,8 +62,9 @@ import {
   requireOwnerOrRaiser,
   WARDEN_RAISER,
 } from '../../contract/v2/index.ts';
-import { FindReader } from '../find/index.ts';
+import { AskSearch, FindReader } from '../find/index.ts';
 import { patchedWords, readDocument } from './document.ts';
+import type { FerretReach } from './routes/visibility.ts';
 import { type AsksStorePort, unwrap } from './store/ports.ts';
 import { type FeedScope, planBoard, planCloseNotes, planDismissers, planFeed, planVersion } from './store/queries.ts';
 import { type AskDb, idNumber, idText, toFull } from './store/rows.ts';
@@ -89,8 +90,15 @@ export interface AsksServiceDeps {
   /** The vault's read-scoped redaction: every title, summary and child text a Find read serves leaves it masked. */
   readonly redaction: Pick<Redaction, 'read'>;
   readonly lineage: AskLineage;
+  /** Who is in whose lineage and who the Warden started: what a ferret's SEARCH is judged by (the per-ferret board reads' rule). Absent: a ferret's search finds nothing. */
+  readonly reach?: FerretReach;
   /** `after` is the kernel clock's timer (a cancel is returned): the apply deadline never reads a global timer. */
-  readonly clock: { now(): string; nowMs(): number; after(delayMs: number, fn: () => void): () => void };
+  readonly clock: {
+    now(): string;
+    nowMs(): number;
+    after(delayMs: number, fn: () => void): () => void;
+    yieldToLoop?(): Promise<void>;
+  };
   readonly publish: {
     answered(payload: { readonly ask: AskId; readonly answerId: AnswerId; readonly raiser: string }): void;
     changed(payload: { readonly ask: AskId }): void;
@@ -159,10 +167,43 @@ export class AsksService {
   readonly #late = new Map<number, { readonly answerId: string; readonly running: Promise<unknown> }>();
 
   readonly #reader: FindReader;
+  readonly #search: AskSearch;
 
   constructor(deps: AsksServiceDeps) {
-    this.#deps = deps;
+    // A change that landed marks its ask for the search index; the index job (never waited for) masks and writes it now.
+    this.#deps = {
+      ...deps,
+      publish: {
+        ...deps.publish,
+        changed: payload => {
+          deps.publish.changed(payload);
+          this.#search.kick();
+        },
+      },
+    };
     this.#reader = new FindReader({ store: deps.store, clock: deps.clock, redaction: deps.redaction });
+    this.#search = new AskSearch({
+      store: deps.store,
+      clock: deps.clock,
+      redaction: deps.redaction,
+      ...(deps.reach === undefined ? {} : { reach: deps.reach }),
+      ...(deps.warn === undefined ? {} : { warn: deps.warn }),
+    });
+  }
+
+  /** Starts the search index job (never waited for): once when the plugin starts, so marks left from before a restart are taken with no write and no search. */
+  kickSearchIndex(): void {
+    this.#search.kick();
+  }
+
+  /** Stops the search index job (its retry timer) and waits for the one in flight, on shutdown. */
+  async closeSearchIndex(): Promise<void> {
+    await this.#search.close();
+  }
+
+  /** Waits for this service's index job before shutdown or a fixture starts measuring ready searches. */
+  async settled(): Promise<void> {
+    await this.#search.settled();
   }
 
   /** One caller's view of the machine: the id of the plugin (or transport) the kernel handed the port to. */
@@ -176,8 +217,11 @@ export class AsksService {
       ownerAction: (action, meta) => this.ownerAction(caller, action, meta),
       answer: (ref, answer, meta) => this.answer(caller, ref, answer, meta),
       close: (ref, input, meta) => this.close(caller, ref, input, meta),
+      closeIfRevision: (ref, revision, input, meta) => this.closeIfRevision(caller, ref, revision, input, meta),
       snooze: (ref, input, meta) => this.snooze(caller, ref, input, meta),
       find: query => this.find(caller, query),
+      // read-scoped: none — AskSearch opens the vault's read scope itself and answers masked text only
+      search: (query, options) => this.#search.search(query, options),
       show: ref => this.show(ref),
       child: ((ref: AskRef, which: AskChild, query?: AskChildQuery) =>
         this.child(ref, which, query)) as AsksApiV2['child'],
@@ -286,17 +330,49 @@ export class AsksService {
   }
 
   async close(caller: string, ref: AskRef, input: CloseInput, meta: RequestMeta): Promise<void> {
+    await this.#close(caller, ref, input, meta, undefined);
+  }
+
+  /**
+   * Closes the ask ONLY IF it is open at exactly `revision` (the `version` a reader saw), and says whether THIS call did it.
+   * The check and the close are one decision inside the ask's own queue and one commit, so an edit that moved the version
+   * (an agenda patch, a standing re-word) makes the stale close `consumed: false` and leaves the ask open. A replay of the
+   * same request answers `false` too (its first result is not kept): the caller reads the ask, never assumes.
+   */
+  async closeIfRevision(
+    caller: string,
+    ref: AskRef,
+    revision: number,
+    input: CloseInput,
+    meta: RequestMeta,
+  ): Promise<{ readonly consumed: boolean }> {
+    const state = { consumed: false };
+    await this.#close(caller, ref, input, meta, { revision, state });
+    return { consumed: state.consumed };
+  }
+
+  async #close(
+    caller: string,
+    ref: AskRef,
+    input: CloseInput,
+    meta: RequestMeta,
+    only: { readonly revision: number; readonly state: { consumed: boolean } } | undefined,
+  ): Promise<void> {
     const closing = CloseInputSchema.parse(input);
     const { requestId } = RequestMetaSchema.parse(meta);
     const by = actorOf(caller, meta.by, 'close');
-    await this.#act(by, requestId, 'close', ref, closing, {
+    await this.#act(by, requestId, only === undefined ? 'close' : `close-if:${String(only.revision)}`, ref, closing, {
       authorize: async row => {
         // A lead may also dismiss its sub-ferret's ask; every other reason is the owner's or the raiser's.
         if (closing.reason === 'dismissed' && (await isOwnerOrLead(by, targetOf(row), this.#deps.lineage))) return;
         requireOwnerOrRaiser(by, row.raiser);
       },
       decide: async row => {
+        // Reset on every attempt: a commit that lost to another writer is decided again from the row it now sees.
+        if (only !== undefined) only.state.consumed = false;
         if (row.state !== 'open') return { statements: [] };
+        if (only !== undefined && row.version !== only.revision) return { statements: [] };
+        if (only !== undefined) only.state.consumed = true;
         const at = this.#deps.clock.now();
         const statements: Statement[] = [
           moveAsk(row.id, row.version, {

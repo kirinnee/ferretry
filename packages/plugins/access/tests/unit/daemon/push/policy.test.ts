@@ -74,6 +74,8 @@ describe('buzzPayload (K-push: a tag is never a reason to lose a buzz)', () => {
   it('should carry the kind a buzz names, so the phone can filter it, and none when it names none', () => {
     should(buzzPayload({ ...words, tag: 'pr-o:r-1', kind: 'ci' }).kind).equal('ci');
     should(buzzPayload({ ...words, tag: 'pr-o:r-1', kind: 'pr' }).kind).equal('pr');
+    // W0-5: a Request names no ferret, so it carries no session id either
+    should(buzzPayload({ ...words, tag: 'pa-pa_0123456789abcdef01234567', kind: 'request' }).kind).equal('request');
     should(buzzPayload({ ...words, tag: 'agenda-f1' })).not.have.property('kind');
   });
 

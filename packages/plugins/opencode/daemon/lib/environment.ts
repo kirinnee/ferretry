@@ -50,8 +50,8 @@ const UNSET = [
 /**
  * The variables OpenCode reads a model provider's key from (models.dev's `env` lists), for the providers people most often hold a
  * key for. A launch strips every one the login does not give itself, so another provider's key inherited from the daemon never rides
- * into a ferret that was not given it. The catalog's own lists (`isolatedCommand`'s `known`) widen this to every provider models.dev
- * knows; this list is what still holds when no catalog was read.
+ * into a ferret that was not given it. The catalog's own lists (`known`) widen this to every provider models.dev knows; this list is
+ * what still holds when no catalog was read.
  */
 export const BUILT_IN_PROVIDER_ENVIRONMENT = [
   'ANTHROPIC_API_KEY',
@@ -95,10 +95,21 @@ export function unsetNames(provided: readonly string[] = [], known: readonly str
 }
 
 /**
- * Prefixing opaque Vault environments changes only public selectors; no credential is opened here. `provided` is the NAMES the
- * login's own environment sets (`ChildEnvironment.names`, never a value): those provider variables are left alone and every other
- * one is unset ({@link unsetNames}).
+ * The wrapper both routes share: the unset list, the private home, no self-update. Prefixing opaque Vault environments changes only
+ * public selectors; no credential is opened here. `provided` is the NAMES the login's own environment sets (`ChildEnvironment.names`,
+ * never a value) and `known` the catalog's provider variables: the pane and the ACP route get the SAME strip.
  */
+function wrapper(home: string, provided: readonly string[], known: readonly string[]): readonly string[] {
+  return [
+    'env',
+    ...unsetNames(provided, known).flatMap(name => ['-u', name]),
+    ...Object.entries(isolatedEnvironment(home)).map(([name, value]) => `${name}=${value}`),
+    // The pinned program must not replace itself with a newer release (measured: the 2.4.5 binary reads this name).
+    'OPENCODE_DISABLE_AUTOUPDATE=1',
+  ];
+}
+
+/** The pane's command. */
 export function isolatedCommand(
   home: string,
   binary: string,
@@ -106,14 +117,24 @@ export function isolatedCommand(
   provided: readonly string[] = [],
   known: readonly string[] = [],
 ): readonly string[] {
-  return [
-    'env',
-    ...unsetNames(provided, known).flatMap(name => ['-u', name]),
-    ...Object.entries(isolatedEnvironment(home)).map(([name, value]) => `${name}=${value}`),
-    // The pinned program must not replace itself with a newer release (measured: the 2.4.5 binary reads this name).
-    'OPENCODE_DISABLE_AUTOUPDATE=1',
-    binary,
-    ...args,
-    '--standalone',
-  ];
+  return [...wrapper(home, provided, known), binary, ...args, '--standalone'];
 }
+
+/**
+ * The ACP route's command: the same wrapper, then the program and `acp`, and nothing after it (the ACP runner starts only that exact
+ * shape, so `--standalone` cannot follow; `opencode acp` runs its own server over stdio).
+ */
+export function isolatedAcpCommand(
+  home: string,
+  binary: string,
+  provided: readonly string[] = [],
+  known: readonly string[] = [],
+): readonly string[] {
+  return [...wrapper(home, provided, known), binary, 'acp'];
+}
+
+/** The variables the wrapper sets, which the ACP runner must be told it may (it accepts an assignment only of a name a harness registered). */
+export const OPENCODE_SETTABLE_NAMES: readonly string[] = [
+  ...Object.keys(OPENCODE_HOME_ENV),
+  'OPENCODE_DISABLE_AUTOUPDATE',
+];

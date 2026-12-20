@@ -53,6 +53,12 @@ const PROVIDER_ENVIRONMENT = [
 ] as const;
 
 /**
+ * GitHub's documented child-env filter, the same word on the pane and the ACP route: shell tools and MCP servers must inherit
+ * neither the login's GitHub token nor a provider key. Listing a name the login does not set changes nothing.
+ */
+export const COPILOT_SECRET_ENV_FLAG = '--secret-env-vars=COPILOT_GITHUB_TOKEN,COPILOT_PROVIDER_API_KEY';
+
+/**
  * Whether Copilot would read `name` to choose a provider: a listed one, or any `COPILOT_PROVIDER…` name a later release adds.
  * It is what Ferrets reserves for the login (`Harness.loginOwnedEnv`): no launch part, plugin or shell may set one.
  */

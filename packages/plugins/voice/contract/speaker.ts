@@ -38,6 +38,40 @@ export type SpeakerVerdict = z.infer<typeof SpeakerVerdictSchema>;
 /** The largest question id: the machine counts its questions up from 0 within one stream. */
 export const SPEAKER_ASK_MAX = 1_000;
 
+/** The most turns the lock dropped that the machine keeps (in memory, for the call only) so "That was me" can still send one. */
+export const SPEAKER_CLAIM_KEPT = 3;
+
+/**
+ * What a claim that cannot send is told as: a fixed code, never a sentence. `claim_expired`: the machine no longer holds that turn
+ * (too old, never dropped by the lock, or not heard on this stream).
+ */
+export const SPEAKER_CLAIM_CODES = { expired: 'claim_expired' } as const;
+
+/**
+ * How a claim ("That was me", below) ended, in a turn outcome's own shape and words: `sent` with the turn's usual send id; `dropped` with
+ * {@link SPEAKER_CLAIM_CODES} when the machine no longer holds the turn; `failed` with the send's code when the ferret could not be
+ * handed the words. It rides the `speaker` key (a claim is the speaker lock's), NOT `last`: `last` is the newest turn's outcome, and
+ * a claim settles an OLDER turn, so putting it there would make the page think the newest turn were still open.
+ */
+export const ClaimOutcomeSchema = z.strictObject({
+  turn: z.number().int().nonnegative(),
+  outcome: z.enum(['sent', 'dropped', 'failed']),
+  sendId: z.string().min(1).max(160).optional(),
+  code: z.string().min(1).max(64).optional(),
+});
+export type ClaimOutcome = z.infer<typeof ClaimOutcomeSchema>;
+
+/**
+ * How long a claim's result rides the snapshot after it settles. A result is shown to the page, not kept: the key shares the 510 byte
+ * slot of link class A with the live words, the last outcome and the reply audio, so a result that stayed for the whole stream
+ * (the way the newest turn's `last` stays) would push the words out of it. A few downlink units (200 ms each) are enough for the page
+ * to see it, and a repeated tap settles it again.
+ */
+export const SPEAKER_CLAIM_SHOWN_MS = 2_000;
+
+/** The most claim results a snapshot carries (the newest: with two, class A had 27 of its 142 characters of live words left beside the reply audio). */
+export const SPEAKER_CLAIMS_MAX = 1;
+
 /** The `speaker` key of a snapshot (only to a page that sent `speaker` in its start record). */
 export const SpeakerSnapshotSchema = z.strictObject({
   lock: SpeakerLockStateSchema,
@@ -45,6 +79,8 @@ export const SpeakerSnapshotSchema = z.strictObject({
   verdict: SpeakerVerdictSchema.optional(),
   /** An open question ({@link SPEAKER_ASK_SENTENCE}): its id, which the answer echoes. Absent when none is open. */
   ask: z.number().int().nonnegative().max(SPEAKER_ASK_MAX).optional(),
+  /** How the person's "That was me" taps ended, newest last; absent until the first tap. */
+  claims: z.array(ClaimOutcomeSchema).min(1).max(SPEAKER_CLAIMS_MAX).optional(),
 });
 export type SpeakerSnapshot = z.infer<typeof SpeakerSnapshotSchema>;
 
@@ -79,6 +115,18 @@ export const SpeakerFrameSchema = z.strictObject({
   answer: SpeakerAnswerSchema,
 });
 export type SpeakerFrame = z.infer<typeof SpeakerFrameSchema>;
+
+/**
+ * "THAT WAS ME" (owner order 2026-12-16): a turn the lock dropped (`other_speaker` or `speaker_unsure`) is shown greyed, and ONE tap
+ * sends its words at once as the person's message and teaches the voiceprint that voice as the person's own. The frame names the
+ * turn; it carries no words (the machine holds them, in memory only, for the last {@link SPEAKER_CLAIM_KEPT} dropped turns).
+ * A text frame of the stream's one fixed size, accepted whether or not the stream has the reply voice.
+ */
+export const ClaimFrameSchema = z.strictObject({
+  t: z.literal('claim'),
+  turn: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+});
+export type ClaimFrame = z.infer<typeof ClaimFrameSchema>;
 
 /** Whether this machine can make voiceprints, and if not, the one sentence voice mode says about it. */
 export type SpeakerAvailability = { readonly ok: true } | { readonly ok: false; readonly sentence: string };

@@ -1,6 +1,6 @@
 import type { EngineFile } from './catalog.ts';
 import type { ReplyCall, ReplyReply } from '../reply/protocol.ts';
-import type { SpeechCall, SpeechReply } from './protocol.ts';
+import type { KeywordCall, KeywordReply, SpeechCall, SpeechReply } from './protocol.ts';
 
 /**
  * The downloaded files; a present file is one whose hash was checked before it was written. No file is ever read whole into
@@ -52,5 +52,22 @@ export interface RequestThread<Call, Reply> {
 /** One running speech thread, as the engine drives it. */
 export type SpeechThread = RequestThread<SpeechCall, SpeechReply & { readonly ok: true }>;
 
+/** One running keyword-spotter thread (the speech worker program, loaded with the spotter), as its engine drives it. */
+export type KeywordThread = RequestThread<KeywordCall, KeywordReply & { readonly ok: true }>;
+
 /** One running reply-voice thread, as its engine drives it. */
 export type ReplyThread = RequestThread<ReplyCall, ReplyReply & { readonly ok: true }>;
+
+/**
+ * A model another feature fetches beside the native speech engine (the speaker model): it is counted in the Install's size, its
+ * licence notice goes out with the engine's view, and Remove deletes it. The engine knows nothing else about it.
+ */
+export interface EngineCompanion {
+  readonly model: EngineFile;
+  /** The credit and licence of the model, shown wherever it is named. */
+  readonly notice: string;
+  /** Bytes of the model on disk now when it is whole, else 0. */
+  bytesOnDisk(): Promise<number>;
+  /** Ends whatever uses the model and deletes it (and any download of it in flight). Never rejects for a file that is not there. */
+  remove(): Promise<void>;
+}

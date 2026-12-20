@@ -70,7 +70,7 @@ export interface SidePaneToggleProps {
 
 export function SidePaneToggle({ daemon, subject, paneless = false }: SidePaneToggleProps) {
   const phone = useLayoutMode() === 'drawer';
-  const placed: readonly PanelRef[] = useSlotPanels(SIDE);
+  const placed: readonly PanelRef[] = useSlotPanels(SIDE, daemon);
   const open = useSyncExternalStore(sidePaneOpen.subscribe, sidePaneOpen.get, sidePaneOpen.get);
   // Only a CLOSED column hides the asks: open, the agenda tab is on screen and says them itself.
   const waiting = useWaitingAsks(daemon, subject);

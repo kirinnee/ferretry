@@ -25,11 +25,11 @@
  *
  * - Every agent launch names its permission mode EXPLICITLY. Claude 2.1.296 made `auto` its default,
  *   so leaving the flag off would hand the choice to whichever version is installed.
- * - Codex's trust override is the TOML inline table `-c projects={"<cwd>"={trust_level="trusted"}}`.
- *   The design's dotted spelling makes the quotes part of the key and does not work. The table
- *   MERGES with `config.toml`'s own `projects`, so it names the launch folder alone — which also
- *   keeps a launch in a subdirectory of a Git repository from the prompt whose yes trusts the whole
- *   repository. From 0.160 Codex no longer asks about a folder with NO project marker and instead
+ * - Codex's trust override is the TOML inline table `-c projects={"<cwd>"={trust_level="trusted"},"<parent>"={trust_level="untrusted"},…}`
+ *   (the Codex plugin's `codexProjectTrustOverride`). The design's dotted spelling makes the quotes part of the key and does
+ *   not work. The table MERGES with `config.toml`'s own `projects`: it trusts the launch folder, which keeps a launch in a
+ *   subdirectory of a Git repository from the prompt whose yes trusts the whole repository, and marks every folder above it
+ *   untrusted so a host-imported trust of the repository's top loads no project file but the launch folder's own. From 0.160 Codex no longer asks about a folder with NO project marker and instead
  *   starts it on workspace-write with granular approvals; the explicit `approval_policy` and
  *   `sandbox_mode` below (and the trust entry, either alone) keep that default off, so an agent starts
  *   in the mode the machine chose on 0.145 and 0.163 alike (`tests/contract/codex-launch.test.ts`).
@@ -310,7 +310,7 @@ export const FERRET_SECTIONS = (fy: string): readonly FerretSection[] => [
 
 /** The built-in instruction: the tools exist, and how names work. Short on purpose — it is in every prompt. */
 export const AGENT_TOOLS_INSTRUCTION =
-  "Ferretry tools: you drive terminals and browser pages the person watches (MCP terminal_*, browser_*). Name each lowercase (dev, app); write %terminal:dev or %browser:app. When a job needs a login, sudo or a website step, do it yourself first, filling every non-secret field. account_hint before sign-in. At a password prompt, and ALWAYS for sudo, call terminal_request_input with sensitivity secret; for a web form, browser_request_input, one field per input. Then input_wait: the owner types each value in an input; you never receive it, type it or ask in chat; terminal_send is blocked until answered (not for a code). The input flags any risk; still ask. Use plain for a username, email, y/N, code for a 2FA/email code: you see both. Or read it from an inbox you have; type it only on its sign-in page. Phone prompt (tap Yes, a number): request_input push: true. Call terminal_ask_owner or browser_ask_owner (or askOwner on open) only for a person's hands (captcha, passkey or hardware-key tap, consent, payment), saying exactly what to do; wait. Never create passkeys or spend money unattended. Never put a secret in chat or a tool call. If a person took a tab, wait or ask. Before every push, rebase your own branch onto the latest base (`git fetch && git rebase origin/<base>`) and push with `--force-with-lease`; never rewrite main, a release or integration branch, or a branch another PR stacks on: merge the base into those.";
+  "Ferretry tools: you drive terminals and browser pages the person watches (MCP terminal_*, browser_*). Name each lowercase (dev, app); write %terminal:dev or %browser:app. When a job needs a login, sudo or a website step, do it yourself first, filling every non-secret field. account_hint before sign-in. To sign in to a site, call sign_in; never type a password. At a password prompt, and ALWAYS for sudo, call terminal_request_input with sensitivity secret; for a web form, browser_request_input, one field per input. Then input_wait: the owner types each value in an input; you never receive it, type it or ask in chat; terminal_send is blocked until answered (not for a code). The input flags any risk; still ask. Use plain for a username, email, y/N, code for a 2FA/email code: you see both. Or read it from an inbox you have; type it only on its sign-in page. Phone prompt (tap Yes, a number): request_input push: true. Call terminal_ask_owner or browser_ask_owner (or askOwner on open) only for a person's hands (captcha, passkey or hardware-key tap, consent, payment), saying exactly what to do; wait. Never create passkeys or spend money unattended. Never put a secret in chat or a tool call. If a person took a tab, wait or ask. Before every push, rebase your own branch onto the latest base (`git fetch && git rebase origin/<base>`) and push with `--force-with-lease`; never rewrite main, a release or integration branch, or a branch another PR stacks on: merge the base into those.";
 
 /**
  * The launch variable the Browsers plugin writes from its ONE stealth switch (`1` stealth is on in effect, `0` it is not).

@@ -22,6 +22,7 @@ import type { SocketAccept } from '../contract/socket.ts';
 import { busAccept, type BusSources } from './bus-socket.ts';
 import type kernelManifest from '../plugin.ts';
 import { type ConfigRouteSources, configRoutes } from './config/routes.ts';
+import { pluginSwitchRoute, type SwitchableManifest } from './config/plugin-switch-route.ts';
 import { type RetentionRouteSources, retentionRoutes } from './retention/routes.ts';
 import { type AgentConfigSources, agentConfig, agentDoorRefusal, configStatusView } from './config/agent.ts';
 import {
@@ -63,6 +64,8 @@ export interface KernelHalfSources {
   readonly testInstance?: TestInstanceKind;
   /** What this machine is called now (the owner's name, else its host name), read at every call. */
   daemonName(): string;
+  /** The daemon booted in simple mode (`plugins.yaml` `simple: on`): `GET /v1/plugins` says so. Absent is false. */
+  readonly simpleMode?: boolean;
   inventory(): readonly InventoryEntry[];
   /** Gate's per-standing projection (§9.6). `undefined` (no Gate, or it threw) = only the five core pieces. */
   project(request: ApiRequest, entries: readonly InventoryEntry[]): readonly InventoryEntry[] | undefined;
@@ -91,6 +94,11 @@ export interface KernelHalfSources {
   };
   /** What the configuration-file routes act through (`./config/routes.ts`). */
   readonly config: ConfigRouteSources;
+  /** What the plugin switch reads besides the config door: the compiled-in plugins and what the daemon runs now. */
+  readonly switching: {
+    manifests(): readonly SwitchableManifest[];
+    running(id: string): boolean | undefined;
+  };
   /** What the retention routes act through (`./retention/routes.ts`). */
   readonly retention: RetentionRouteSources;
   /** What the agent's config door acts through (`./config/agent.ts`). */
@@ -152,6 +160,7 @@ export function kernelSockets(sources: KernelHalfSources): Readonly<Record<Kerne
 export function kernelRoutes(sources: KernelHalfSources): Readonly<Record<KernelRouteKey, RouteHandler>> {
   return {
     ...configRoutes(sources.config),
+    ...pluginSwitchRoute({ ...sources.config, ...sources.switching }),
     ...retentionRoutes(sources.retention),
     'GET /v1/config/status': async () => jsonResponse(configStatusView(sources.agentConfig)),
     'POST /v1/agent/config': async call => {
@@ -216,6 +225,7 @@ export function kernelRoutes(sources: KernelHalfSources): Readonly<Record<Kernel
       return jsonResponse({
         protocol: PROTOCOL,
         daemonName: sources.daemonName(),
+        ...(sources.simpleMode === true ? { simpleMode: true as const } : {}),
         plugins: projected.map(entry => ({ id: entry.id, on: entry.on, contract: entry.contract })),
       } satisfies PluginInventory);
     },

@@ -21,17 +21,33 @@ import {
 } from '../../../contract/index.ts';
 import { projectsStoreFor } from '../../views/context.ts';
 import type { ProjectsClient } from '../../lib/client.ts';
-import { projectPath, projectsPath } from '../../lib/paths.ts';
+import { projectPath, projectSettingsScreenPath, projectsPath } from '../../lib/paths.ts';
+import { ProjectSwitchHeading } from '../project-switch/project-switch-heading.tsx';
 import { readRemovalPreview, removeProject, renameProject } from '../../lib/projects-api.ts';
-import { saveDefaultRuntime, saveMergeSetting } from '../../lib/settings-api.ts';
+import { saveDefaultRuntime, saveHomeProfile, saveMergeSetting } from '../../lib/settings-api.ts';
+import { COPY_SECTION_SUMMARY, CopySettingsSection } from '../settings-copy/copy-section.tsx';
+import { ProposalCard } from '../settings-copy/proposal-card.tsx';
 import { ExtraReposSection } from '../extra-repos/extra-repos-section.tsx';
+import { RepoOrderSection } from './repo-order-section.tsx';
+import { listedRepos } from './repo-order-model.ts';
 import { GithubPanel } from './github-panel.tsx';
 import { SectionPanel, SaveBar, useSave } from './section-panel.tsx';
 import { DefaultsSection } from './sections/defaults-section.tsx';
+import { HomeProfileSection } from './sections/home-profile-section.tsx';
+import { homeProfileSummary, profileProblem } from './home-profile-model.ts';
 import { MergingSection } from './sections/merging-section.tsx';
 import { HELD_WORDS, mergeSummary } from './merging-model.ts';
 import { NameSection } from './sections/name-section.tsx';
 import { RemoveSection } from './sections/remove-section.tsx';
+import { ArchiveSection } from '../archive/archive-section.tsx';
+import {
+  archiveProject,
+  cleanWorktrees,
+  type CleanableWorktree,
+  readCleanable,
+  readRunning,
+  unarchiveProject,
+} from '../archive/archive-api.ts';
 import { type ReposState, ReposSection } from './sections/repos-section.tsx';
 import {
   defaultsSummary,
@@ -108,6 +124,10 @@ export function ProjectSettings({ client, daemon, project, onNavigate }: Project
     [refresh, scans, scanOnOpen],
   );
 
+  // MERGE ORDER. What the settings file saves, then the repos a scan found and nobody named.
+  const savedOrder = saved.reading.phase === 'ready' ? saved.reading.settings.repos?.order : undefined;
+  const repoOrder = useMemo(() => listedRepos(project.repos, savedOrder), [project.repos, savedOrder]);
+
   // DEFAULTS. The runtime picked ('' is the machine's) against the one the file names.
   const [runtime, setRuntime] = useState('');
   const [savedRuntime, setSavedRuntime] = useState('');
@@ -123,6 +143,22 @@ export function ProjectSettings({ client, daemon, project, onNavigate }: Project
       setSavedRuntime(runtime);
       saved.reload();
     });
+
+  // HOME PROFILE. The browser profile picked ('' is the machine's) against the one the file names; saved by this section alone.
+  const fileProfile = saved.reading.phase === 'ready' ? (saved.reading.settings.browser?.homeProfile ?? '') : undefined;
+  const [profile, setProfile] = useState('');
+  const profileSave = useSave();
+  // The file's own value is the starting point once it has been read, and again after a save lands.
+  useEffect(() => {
+    if (fileProfile !== undefined) setProfile(fileProfile);
+  }, [fileProfile]);
+  const profileFault = profileProblem(profile);
+  const saveProfile = (): void => {
+    profileSave.run(async () => {
+      await saveHomeProfile(client, project.id, profile);
+      saved.reload();
+    });
+  };
 
   // MERGING (owner, Q4). The choice is the screen's own; `always` is held for the owner's confirm, and the screen says so.
   const fileMerge = saved.reading.phase === 'ready' ? (saved.reading.settings.consent?.merge ?? 'ask') : undefined;
@@ -141,6 +177,22 @@ export function ProjectSettings({ client, daemon, project, onNavigate }: Project
       setMergeTick(known => known + 1);
       saved.reload();
     });
+
+  // ARCHIVE. Cleaning merged worktrees first is Tidy's act on the rows it listed; a failed cleanup stops before anything is archived.
+  const archiving = useSave();
+  const archive = (clean: readonly CleanableWorktree[]): void =>
+    archiving.run(async () => {
+      await cleanWorktrees(client, project.id, clean);
+      await archiveProject(client, project.id);
+      await refresh();
+    });
+  const unarchive = (): void =>
+    archiving.run(async () => {
+      await unarchiveProject(client, project.id);
+      await refresh();
+    });
+  const loadCleanable = useCallback(() => readCleanable(client, project.id), [client, project.id]);
+  const loadRunning = useCallback(() => readRunning(client, project.id), [client, project.id]);
 
   // REMOVE.
   const removal = useSave();
@@ -168,8 +220,17 @@ export function ProjectSettings({ client, daemon, project, onNavigate }: Project
           <ArrowLeft size={14} aria-hidden="true" /> Back to {project.name}
         </button>
         <h1 className="m-0 font-display text-display font-bold tracking-display">Settings</h1>
-        <p className="m-0 text-ui text-muted">{project.name}</p>
+        <ProjectSwitchHeading
+          as="p"
+          client={client}
+          daemon={daemon}
+          project={project}
+          target={id => projectSettingsScreenPath(daemon, id)}
+          onNavigate={onNavigate}
+          className="m-0 text-ui text-muted"
+        />
       </div>
+      <ProposalCard client={client} projectId={project.id} onApplied={saved.reload} />
       <div className="grid min-w-0 content-start gap-panel lg:grid-cols-2" data-settings-sections="">
         <div className="grid min-w-0 content-start gap-panel">
           {panel(
@@ -212,6 +273,7 @@ export function ProjectSettings({ client, daemon, project, onNavigate }: Project
                 Scan again
               </Button>
               <ExtraReposSection client={client} project={project} onChanged={() => void refresh()} />
+              <RepoOrderSection client={client} projectId={project.id} order={repoOrder} onSaved={saved.reload} />
               <p className="m-0 text-meta text-muted">
                 To clone another repo into this project, use Repositories on the project page.
               </p>
@@ -255,6 +317,25 @@ export function ProjectSettings({ client, daemon, project, onNavigate }: Project
             </>,
           )}
           {panel(
+            'browser',
+            SECTION_TITLES.browser,
+            homeProfileSummary(fileProfile),
+            <>
+              <HomeProfileSection
+                client={client}
+                value={profile}
+                onChange={setProfile}
+                disabled={fileProfile === undefined || profileSave.state.phase === 'saving'}
+              />
+              <SaveBar
+                section="browser"
+                state={profileSave.state}
+                changed={fileProfile !== undefined && profile.trim() !== fileProfile && profileFault === null}
+                onSave={saveProfile}
+              />
+            </>,
+          )}
+          {panel(
             'merging',
             SECTION_TITLES.merging,
             mergeSummary(fileMerge),
@@ -282,6 +363,26 @@ export function ProjectSettings({ client, daemon, project, onNavigate }: Project
                 onSave={saveMerge}
               />
             </>,
+          )}
+          {panel(
+            'copy',
+            SECTION_TITLES.copy,
+            COPY_SECTION_SUMMARY,
+            <CopySettingsSection client={client} daemon={daemon} project={project} />,
+          )}
+          {panel(
+            'archive',
+            SECTION_TITLES.archive,
+            project.archivedAt === undefined ? 'Hide this project' : 'Archived',
+            <ArchiveSection
+              name={project.name}
+              archivedAt={project.archivedAt}
+              state={archiving.state}
+              loadCleanable={loadCleanable}
+              loadRunning={loadRunning}
+              onArchive={archive}
+              onUnarchive={unarchive}
+            />,
           )}
           {panel(
             'remove',

@@ -29,24 +29,35 @@ export const ProjectAccountIdSchema = z
     message: 'an account id has no padding space or control character',
   });
 
+/** A folder relative to the project, `/`-separated, no `..`; `.` is the project folder itself. */
+const RepoPathSchema = z
+  .string()
+  .min(1)
+  .max(1024)
+  .refine(
+    path =>
+      path === '.' ||
+      (!path.startsWith('/') && !path.split('/').some(part => part === '' || part === '..' || part === '.')),
+    {
+      message: 'a repository path is relative to the project and has no . or .. in it',
+    },
+  );
+
+/** The most checkout folders one repository row remembers (the owner has a project of about 95). */
+export const MAX_CHECKOUT_PATHS = 200;
+
 /** One git repository inside a project folder. */
 export const ProjectRepoSchema = z.strictObject({
   /** Relative to the project folder, `/`-separated, no `..`; `.` is the project folder itself. */
-  path: z
-    .string()
-    .min(1)
-    .max(1024)
-    .refine(
-      path =>
-        path === '.' ||
-        (!path.startsWith('/') && !path.split('/').some(part => part === '' || part === '..' || part === '.')),
-      {
-        message: 'a repository path is relative to the project and has no . or .. in it',
-      },
-    ),
+  path: RepoPathSchema,
   /** Where `origin` points, as `https://<host>/<owner>/<name>`. Never the remote as written: it may carry a token. */
   remote: z.string().min(1).max(2048).optional(),
   provider: z.enum(GIT_PROVIDERS).optional(),
+  /** Root commits identify a repository with no remote. Unknown history is left absent. */
+  rootCommits: z
+    .array(z.string().regex(/^[a-f0-9]{40,64}$/u))
+    .min(1)
+    .optional(),
   /** The SSH nickname (a host in `~/.ssh/config`, such as `github-atomi`) this repository's remote is written with (as written, letter case included), when it resolves to GitHub. */
   via: z
     .string()
@@ -59,6 +70,11 @@ export const ProjectRepoSchema = z.strictObject({
    * linked work trees). `path` is the first of them. Absent means one; it is only ever written as 2 or more.
    */
   checkouts: z.number().int().min(1).max(100_000).optional(),
+  /**
+   * Where every one of those checkouts is (relative to the project folder, `path` included), so a ferret started in any
+   * clone is known as this repository's. Written only with `checkouts`, sorted, and cut at {@link MAX_CHECKOUT_PATHS}.
+   */
+  checkoutPaths: z.array(RepoPathSchema).min(2).max(MAX_CHECKOUT_PATHS).optional(),
   /** The account this repository uses instead of the project's first one. Kept across scans, by path. */
   account: ProjectAccountIdSchema.optional(),
 });
@@ -90,6 +106,18 @@ export const ExtraRepoSchema = z.strictObject({
    */
   commonDirectory: absoluteFolder,
   addedAt: InstantSchema,
+  /**
+   * Where `origin` pointed when it was added, as `https://<host>/<owner>/<name>` (never the remote as written: it may carry a
+   * token). Absent when the repository had no remote Ferretry can read: such a repository matches no remote.
+   */
+  remote: z.string().min(1).max(2048).optional(),
+  provider: z.enum(GIT_PROVIDERS).optional(),
+  /** The SSH nickname the remote was written with, when it resolves to GitHub (as on a scanned repository). */
+  via: z
+    .string()
+    .regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/u, 'an SSH host is letters, digits, dots, hyphens and underscores')
+    .optional(),
+  viaPort: z.number().int().min(1).max(65_535).optional(),
 });
 export type ExtraRepo = z.infer<typeof ExtraRepoSchema>;
 
@@ -135,3 +163,58 @@ export const accountLinks = (
   const known = new Set(existing);
   return (linked ?? []).map(id => ({ id, removed: !known.has(id) }));
 };
+
+// ─── the order a card's pull requests merge in (owner design: "one card, three repos") ─────────────────────────────
+
+/** A repository as a pull request names it: `owner/name`, any letter case. */
+const REPO_ADDRESS = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u;
+
+/** One repository address (`owner/name`) in a project's merge order. */
+export const RepoAddressSchema = z.string().max(200).regex(REPO_ADDRESS, 'a repository as owner/name');
+
+/** The most addresses one project's merge order lists: every repository it can hold. */
+export const MAX_REPO_ORDER = MAX_PROJECT_REPOS + MAX_EXTRA_REPOS;
+
+/** `PUT /v1/projects/:id/repo-order`: the whole list, first merges first. An empty list goes back to the order the repositories were found in. */
+export const SetRepoOrderRequestSchema = z.strictObject({
+  order: z.array(RepoAddressSchema).max(MAX_REPO_ORDER),
+});
+export type SetRepoOrderRequest = z.infer<typeof SetRepoOrderRequestSchema>;
+
+/** The `owner/name` a repository's `https://<host>/<owner>/<name>` remote names, in lower case; `undefined` for none. Total. */
+export const repoAddressOf = (remote: string | undefined): string | undefined => {
+  if (remote === undefined || !URL.canParse(remote)) return undefined;
+  const [owner, name, ...rest] = new URL(remote).pathname.split('/').filter(part => part !== '');
+  if (owner === undefined || name === undefined || rest.length > 0) return undefined;
+  const address = `${owner}/${name.replace(/\.git$/iu, '')}`.toLowerCase();
+  return REPO_ADDRESS.test(address) ? address : undefined;
+};
+
+/**
+ * The order a project's repositories merge in, as lower-case `owner/name` addresses, first merges first: the owner's
+ * saved order (as far as it names anything), then every found repository the saved order does not name, in the order the
+ * scan found them. Nothing saved reads as the found order. Total; an address appears once.
+ */
+export const repoMergeOrder = (
+  found: readonly Pick<ProjectRepo, 'remote'>[] | undefined,
+  saved: readonly string[] | undefined,
+): readonly string[] => {
+  const order: string[] = [];
+  const add = (address: string | undefined): void => {
+    if (address !== undefined && !order.includes(address)) order.push(address);
+  };
+  for (const address of saved ?? []) add(address.toLowerCase());
+  for (const repo of found ?? []) add(repoAddressOf(repo.remote));
+  return order;
+};
+
+/** Where a repository stands in a merge order: its place in the list; one the list does not name comes after all that it names. */
+export const repoRank = (order: readonly string[], repo: string): number => {
+  const place = order.indexOf(repo.toLowerCase());
+  return place === -1 ? order.length : place;
+};
+
+/** Which of two repositories merges first under an order: negative when `left` does. Unnamed ones are told apart by name, so the answer is total. */
+export const compareRepos = (order: readonly string[], left: string, right: string): number =>
+  repoRank(order, left) - repoRank(order, right) ||
+  (left.toLowerCase() < right.toLowerCase() ? -1 : left.toLowerCase() > right.toLowerCase() ? 1 : 0);

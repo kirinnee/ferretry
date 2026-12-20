@@ -20,8 +20,14 @@ import { localKey } from '../storage/names.ts';
 
 /** What a banner is, most important first. */
 export const BANNER_ORDER = [
-  /** This machine is locked until the person confirms it is them: nothing else on it works. */
+  /**
+   * This machine is locked until the person confirms it is them: nothing else on it works. Drawn ONLY for a device whose
+   * unlock is on — the machine answers `unlock_required` to nobody else (owner ruling 2026-12-17: a phone has none) — so
+   * a part of a page that wants one confirmation is NOT this banner; it is `confirm`.
+   */
   'unlock',
+  /** Part of this page wants the person to confirm it is them; the rest works. */
+  'confirm',
   /** This device holds no passkey for this machine. */
   'passkey',
   /** A device was paired that this one has not seen. */

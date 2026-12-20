@@ -20,6 +20,8 @@ type AccountMode = 'interactive' | 'auto';
 interface CatalogModelFacts {
   readonly tier?: 'best' | 'balanced' | 'fast';
   readonly context?: number;
+  /** `context` is the owner's own number: it beats a harness's report. */
+  readonly contextOwn?: true;
   readonly reasoning?: boolean;
   readonly efforts?: readonly string[];
   readonly defaultEffort?: string;

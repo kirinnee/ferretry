@@ -307,6 +307,11 @@ function RecipeTab({ signIn, ops, busy, error, rules }: SiteDetailProps): ReactN
                 ) : (
                   <RecipeDiff base={proposal.base} recipe={proposal.recipe} />
                 )}
+                {proposal.hosts === undefined ? null : (
+                  <p className="m-0 min-w-0 break-words text-cell text-fg" data-accounts-proposal-hosts="">
+                    Approving binds it to exactly: {proposal.hosts.join(', ')}
+                  </p>
+                )}
                 <div className="flex flex-wrap gap-2">
                   {proposal.unreadable === true ? null : (
                     <ActionButton

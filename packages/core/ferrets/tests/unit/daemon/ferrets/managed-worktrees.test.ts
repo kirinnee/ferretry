@@ -1,5 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { ManagedWorktreeSummary } from '../../../../contract/index.ts';
+import { ferretsPort } from '../../../../daemon/lib/ferrets/port.ts';
+import { additivesFixture } from './additives-fixture.ts';
 import { FakeFerrets } from '../../../../contract/testing/index.ts';
 import { FerretsService, type FerretsPorts } from '../../../../daemon/lib/ferrets/service.ts';
 import { FerretRegistry } from '../../../../daemon/lib/registry/registry.ts';
@@ -37,5 +39,37 @@ describe('the managed worktree registry read (additive contract member, lead rul
     expect(await fake.managedWorktrees()).toEqual([]);
     fake.setManagedWorktrees([ROW]);
     expect(await fake.managedWorktrees()).toEqual([ROW]);
+  });
+});
+
+describe('a project folder that moved', () => {
+  test('the service hands the move to the worktree registry, and with none bound does nothing', async () => {
+    const moves: string[][] = [];
+    const bound = new FerretsService(new FerretRegistry([]), new FerretTokenDirectory(), {
+      ready: async () => undefined,
+      relocateWorktrees: async (from: string, to: string) => void moves.push([from, to]),
+    } as unknown as FerretsPorts);
+    await bound.relocateWorktrees('/a', '/b');
+    expect(moves).toEqual([['/a', '/b']]);
+    await service().relocateWorktrees('/a', '/b');
+  });
+
+  test('the fake writes down what it was asked', async () => {
+    const fake = new FakeFerrets();
+    await fake.relocateWorktrees('/a', '/b');
+    expect(fake.relocations).toEqual([{ from: '/a', to: '/b' }]);
+  });
+
+  test('only Projects may ask the port to relocate records', async () => {
+    const f = additivesFixture();
+    const moves: string[][] = [];
+    const ports = (f.service as unknown as { ports: Record<string, unknown> }).ports;
+    (f.service as unknown as { ports: Record<string, unknown> }).ports = {
+      ...ports,
+      relocateWorktrees: async (from: string, to: string) => void moves.push([from, to]),
+    };
+    await expect(ferretsPort(f.service, 'board').relocateWorktrees!('/a', '/b')).rejects.toMatchObject({ status: 403 });
+    await ferretsPort(f.service, 'projects').relocateWorktrees!('/a', '/b');
+    expect(moves).toEqual([['/a', '/b']]);
   });
 });

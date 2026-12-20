@@ -6,6 +6,8 @@
  * Copied from today's `daemon-restart.ts`. Pure: clock, sleep and attempt are handed in.
  */
 
+import { NO_DAEMON_FOR_HOME_CODE } from './address.ts';
+
 const DAEMON_RESTART_PATIENCE_MS = 60_000;
 const MAX_BACKOFF_MS = 2_000;
 const FIRST_BACKOFF_MS = 250;
@@ -48,6 +50,8 @@ const REFUSED_CODES: ReadonlySet<string> = new Set([
   'FailedToOpenSocket',
   'ECONNREFUSED',
   'ENOENT',
+  // A home whose daemon has recorded no address yet (it was stopped, or is starting): nothing was dialled, so sending again is sending once.
+  NO_DAEMON_FOR_HOME_CODE,
 ]);
 const DROPPED_CODES: ReadonlySet<string> = new Set([
   'ECONNRESET',

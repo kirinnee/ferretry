@@ -39,6 +39,7 @@ import {
   type ProjectRegistration,
   type RegisterProjectRequest,
   RegisterProjectRequestSchema,
+  type TombstoneRef,
 } from '../../contract/index.ts';
 
 /** The three arms a form can produce. The fourth is a confirmation, not a draft. */
@@ -236,6 +237,8 @@ export type ProjectRegistrationStatus =
       readonly inside?: ProjectRef;
       /** The folder is the home folder or one above it, and no person has confirmed it: the screen offers two choices. */
       readonly home?: true;
+      /** The folder or repository was a deleted project's, and nothing was made: the screen offers its board back or a fresh start. */
+      readonly bringBack?: TombstoneRef;
     }
   | {
       readonly phase: 'registered';

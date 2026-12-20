@@ -1,12 +1,20 @@
 import type { RunnerHandle } from '@ferretry/core-ferrets/contract';
 import type { InputHolds, Redaction } from '@ferretry/kernel/contract';
+import type { Instant } from '@ferretry/std';
 import { type ActRecord, testActRunner, TestMintedIds } from '@ferretry/kernel/testing';
 import { TmuxRunner } from '../../../../daemon/adapters/tmux/tmux-runner.ts';
 import { FakeTmuxServer } from '../support/fake-tmux-server.ts';
 import { scriptWords } from '../support/script-words.ts';
 
 // This fixture is an in-memory composer; no tmux process or real sleep is used.
-export function subject(options: { readonly unguarded?: boolean; readonly redaction?: Redaction } = {}) {
+export function subject(
+  options: {
+    readonly unguarded?: boolean;
+    readonly redaction?: Redaction;
+    /** The runner's clock (an ISO instant); default: no real instant, so nothing time-based can be judged. */
+    readonly now?: () => Instant;
+  } = {},
+) {
   const server = new FakeTmuxServer();
   const acts: ActRecord[] = [];
   const handle = '%7' as RunnerHandle;
@@ -107,7 +115,7 @@ export function subject(options: { readonly unguarded?: boolean; readonly redact
       ? {}
       : { look: { act: lookAct, redaction: options.redaction, digest: undefined as never } }),
     instantOf: () => 'now' as never,
-    now: () => 'now' as never,
+    now: options.now ?? (() => 'now' as never),
     delivery:
       options.unguarded === true
         ? undefined

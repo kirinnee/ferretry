@@ -169,6 +169,8 @@ export function wardenFleetSession(
       turn,
       // A wait the ferret declared (`fy signal waiting`): it is parked, not stuck, so nothing nudges it for silence.
       ...(ferret.waiting === undefined || ferret.state === 'stopped' ? {} : { waiting: { ...ferret.waiting } }),
+      // Long work it declared (`fy signal working --for`): not parked, but its silence is expected until then.
+      ...(ferret.working === undefined || ferret.state === 'stopped' ? {} : { working: { ...ferret.working } }),
       ...(questionSince === undefined && ferret.state === 'working'
         ? { turnState: 'working' as const, turnStateAt: ferret.stateAt }
         : {}),
@@ -301,7 +303,8 @@ export function withLiveness(
 
 /**
  * The ferrets the liveness monitor may look at (today's `targets`): every ferret the sweep reads, wardens excluded.
- * A ferret that declared a wait is parked, and each is timed by its own `nudgeAfterSeconds` / `killAfterSeconds`, both
+ * A ferret that declared a wait is parked, one that declared long work (`workingUntil`) is held back until then,
+ * and each is timed by its own `nudgeAfterSeconds` / `killAfterSeconds`, both
  * read from Ferrets' summary (the defaults apply where it names none).
  */
 export function livenessTargets(fleet: readonly WardenFleetSession[]): readonly LivenessTarget[] {
@@ -313,6 +316,7 @@ export function livenessTargets(fleet: readonly WardenFleetSession[]): readonly 
       turn: session.turn ?? 0,
       mode: session.config.mode,
       waiting: session.state.waiting !== undefined,
+      ...(session.state.working === undefined ? {} : { workingUntil: session.state.working.until }),
       ...(session.state.turnState === undefined ? {} : { turnState: session.state.turnState }),
       ...(session.config.nudgeAfterSeconds === undefined
         ? {}
@@ -335,6 +339,25 @@ export async function transcriptDigest(conversation: ConversationApi, ferret: Fe
   if (conversation.transcriptLog === undefined) return undefined;
   const tail = await conversation.transcriptLog(ferret, { limit: LIVENESS_TAIL_EVENTS }).catch(() => undefined);
   return tail?.ok === true ? textFingerprint(tail.value.log) : undefined;
+}
+
+/**
+ * What the MODEL has written, from the transcript's structured tail by AUTHOR: when its newest assistant message or tool call
+ * was written. The Warden's own message and the harness's "Request interrupted" echo are user-role events and are never read as
+ * the ferret answering. Total: a tail that cannot be read, is empty, or whose newest model event carries no instant is
+ * `undefined` — no evidence either way, and never counted as silence. A tail with no model event at all is `{}`.
+ */
+export async function modelEvidence(
+  conversation: ConversationApi,
+  ferret: FerretId,
+): Promise<{ readonly at?: string } | undefined> {
+  const tail = await conversation.transcriptEvents(ferret, { limit: LIVENESS_TAIL_EVENTS }).catch(() => undefined);
+  if (tail?.ok !== true || tail.value.events.length === 0) return undefined;
+  const newest = tail.value.events.findLast(
+    event => event.role === 'assistant' && (event.kind === 'message' || event.kind === 'tool-call'),
+  );
+  if (newest === undefined) return {};
+  return newest.timestamp === undefined ? undefined : { at: newest.timestamp };
 }
 
 /**

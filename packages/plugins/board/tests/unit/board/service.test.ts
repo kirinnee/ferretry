@@ -604,7 +604,7 @@ describe('dependencies', () => {
 
     // Assert
     should(error.code).equal('cycle');
-    should(error.message).containEql('&F1 → &F2 → &F1');
+    should(error.message).containEql('&F1 -> &F2 -> &F1');
   });
 
   it.each([

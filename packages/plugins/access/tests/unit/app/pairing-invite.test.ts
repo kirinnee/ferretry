@@ -9,8 +9,13 @@ import {
 import type { PairedDevice, PairedDevicesView } from '../../../contract/index.ts';
 import should from 'should';
 import {
+  DEVICE_FORM_SENTENCE,
+  DEVICE_UNLOCK_AT_MACHINE_NOTE,
+  DEVICE_UNLOCK_PASSKEY_NOTE,
   deviceAxisControl,
+  deviceFormLabel,
   deviceGrantPatch,
+  deviceUnlockControl,
   isThisDevice,
   orderedPairedDevices,
   PAIRING_EXPIRY_NOTE,
@@ -18,6 +23,7 @@ import {
   pairingCodeDisclosure,
   pairingCountdown,
   pairingRefusal,
+  prefillDeviceForm,
   revokeConsequence,
   SELF_NARROW_NOTE,
 } from '../../../app/lib/pairing-invite.ts';
@@ -231,5 +237,50 @@ describe('pairingCodeDisclosure', () => {
     should(pairingCodeDisclosure('qr')).equal(`${fact} Show it to the phone you are adding and nothing else.`);
     should(pairingCodeDisclosure('local-only')).equal(`${fact} Show it to a browser on this machine and nothing else.`);
     should(pairingCodeDisclosure('refusal')).equal(`${fact} There is no link to hand out, so keep it to yourself.`);
+  });
+});
+
+describe('phone or laptop', () => {
+  it('prefills a phone from a mobile browser and a laptop from anything else, and says one sentence for each', () => {
+    should(prefillDeviceForm('mobile')).equal('phone');
+    should(prefillDeviceForm('desktop')).equal('laptop');
+    should(DEVICE_FORM_SENTENCE.phone).containEql('no unlock screen');
+    should(DEVICE_FORM_SENTENCE.laptop).containEql('passkey first');
+  });
+
+  it('reads a record that names no form as a laptop', () => {
+    should(deviceFormLabel(device())).equal('Laptop');
+    should(deviceFormLabel(device({ form: 'phone' }))).equal('Phone');
+  });
+});
+
+describe('deviceUnlockControl', () => {
+  const OTHER = device({ id: `fy_device_id_${'b'.repeat(22)}` });
+  const view = (overrides: Partial<PairedDevicesView> = {}): PairedDevicesView => ({
+    devices: [device(), OTHER],
+    hostLocal: false,
+    thisDeviceId: device().id,
+    mayWiden: grantsOf(),
+    ...overrides,
+  });
+
+  it('reads a record that says nothing as ON, as the daemon does', () => {
+    should(deviceUnlockControl(view(), device()).on).be.true();
+    should(deviceUnlockControl(view(), device({ unlock: true })).on).be.true();
+    should(deviceUnlockControl(view(), device({ unlock: false })).on).be.false();
+  });
+
+  it('offers turning ON from anywhere: a narrowing is free', () => {
+    should(deviceUnlockControl(view(), OTHER)).containEql({ on: true });
+    should(deviceUnlockControl(view(), { ...OTHER, unlock: false })).eql({ on: false, blocked: false, note: null });
+  });
+
+  it('at the machine, turns any device OFF with nothing to say', () => {
+    should(deviceUnlockControl(view({ hostLocal: true }), OTHER)).eql({ on: true, blocked: false, note: null });
+  });
+
+  it('remotely, lets a device turn only ITSELF off, and says the passkey is asked for', () => {
+    should(deviceUnlockControl(view(), device())).eql({ on: true, blocked: false, note: DEVICE_UNLOCK_PASSKEY_NOTE });
+    should(deviceUnlockControl(view(), OTHER)).eql({ on: true, blocked: true, note: DEVICE_UNLOCK_AT_MACHINE_NOTE });
   });
 });

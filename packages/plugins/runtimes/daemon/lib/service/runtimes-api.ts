@@ -207,6 +207,7 @@ export function createRuntimesApi(deps: RuntimesApiDeps): Omit<
         profile: file.profile,
         launch,
         ...(off === undefined ? {} : { disabled: off }),
+        ...(file.channel === undefined ? {} : { channel: file.channel }),
       },
     };
   };

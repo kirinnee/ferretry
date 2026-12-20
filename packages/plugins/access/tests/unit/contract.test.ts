@@ -12,10 +12,9 @@ describe('access wire', () => {
   test('a device list is strict: no key material can ride along', () => {
     const none = { use: false, configure: false };
     const mayWiden = Object.fromEntries(
-      ['fleet', 'terminal', 'browser', 'filesystem', 'warden', 'pairing', 'secrets', 'sharing', 'voice'].map(name => [
-        name,
-        none,
-      ]),
+      ['fleet', 'terminal', 'browser', 'filesystem', 'warden', 'pairing', 'secrets', 'sharing', 'voice', 'device'].map(
+        name => [name, none],
+      ),
     );
     const view = { devices: [], hostLocal: true, mayWiden };
     expect(PairedDevicesViewSchema.safeParse(view).success).toBe(true);

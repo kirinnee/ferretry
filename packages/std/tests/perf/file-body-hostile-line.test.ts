@@ -7,9 +7,12 @@
  */
 import { describe, expect, test } from 'bun:test';
 import { fileSecretRanges } from '../../src/credential-words/index.ts';
+import { callProblems, describeCalls, P90_CALLS, timeCallsSync } from '../../testing/gaps.ts';
 
 const MIB = 1024 * 1024;
 const BOUND_MS = 1000;
+/** Scans take 20-300 ms, so each shape is scanned 11 times and judged by its p90. */
+const CALLS = P90_CALLS;
 
 describe('the file body net on one 1 MiB line', () => {
   for (const unit of [
@@ -24,8 +27,8 @@ describe('the file body net on one 1 MiB line', () => {
   ])
     test(`finishes ${JSON.stringify(unit)} repeated well under a second`, () => {
       const text = unit.repeat(Math.ceil(MIB / unit.length)).slice(0, MIB);
-      const started = performance.now();
-      fileSecretRanges(text);
-      expect(performance.now() - started).toBeLessThan(BOUND_MS);
+      const { durations } = timeCallsSync(() => fileSecretRanges(text), CALLS);
+      console.info(describeCalls(durations, BOUND_MS));
+      expect(callProblems(durations, BOUND_MS)).toEqual([]);
     });
 });

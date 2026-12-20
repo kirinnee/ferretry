@@ -86,7 +86,6 @@ describe('the launch argv', () => {
       binary: '/opt/bin/claude',
       home: '/state/claude-code/agent-homes/f1',
       permissionMode: 'auto',
-      hasMcp: false,
       conversation: { kind: 'new', id: 'c-1' },
     });
     expect(argv.slice(0, 12)).toEqual([
@@ -110,14 +109,12 @@ describe('the launch argv', () => {
       binary: '/a/claude',
       home: '/h/one',
       permissionMode: 'auto',
-      hasMcp: false,
       conversation: { kind: 'new', id: 'c-1' },
     });
     const two = launchCommand({
       binary: '/b/claude',
       home: '/h/two',
       permissionMode: 'skip',
-      hasMcp: true,
       model: 'claude-opus-5-5',
       conversation: { kind: 'resume', id: 'c-2' },
     });

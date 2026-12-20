@@ -54,12 +54,17 @@ export interface ProcessIdentity {
  * Who a host → process request is ON BEHALF OF, stamped by the host on every such request (`HostRequestFrame`). The
  * process cannot set it: its own requests carry none, and the type refuses one. IDS ONLY — no key, no token, no
  * secret — so it is safe on the wire (it holds nothing `Unsendable`). A plugin that wants to act differently for an
- * owner, a device or an agent reads it from the request's context.
+ * owner, a device, an agent or a linked host reads it from the request's context.
  */
-export type HostPrincipal = {
-  readonly kind: 'owner' | 'device' | 'agent';
-  /** The paired device, when `kind` is `device`. */
-  readonly deviceId?: string;
-  /** The ferret, when `kind` is `agent`. */
-  readonly ferretId?: string;
-};
+export type HostPrincipal =
+  | { readonly kind: 'owner' }
+  /** The paired device. */
+  | { readonly kind: 'device'; readonly deviceId: string }
+  /** The ferret. */
+  | { readonly kind: 'agent'; readonly ferretId: string }
+  /**
+   * A linked host: a Tail host that reached the daemon over a host link, not one it launched. Its id comes from the
+   * host key the gate admitted the link on, never from anything the process said. An id only, and it holds exactly
+   * `tails.link` (the gate's host registry): a union, so a `host` that names no host cannot be written.
+   */
+  | { readonly kind: 'host'; readonly hostId: string };

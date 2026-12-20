@@ -1,0 +1,4 @@
+# packages/plugins/plugin-host: the unbounded reads and unmarked write routes this package may keep, exact both ways.
+# Format, rules and classes: scripts/validate/no-unbounded.ts. A line here names only a file of this package.
+
+4 packages/plugins/plugin-host/manifest.ts::unmarked-write  # the four write verbs of a call to an added plugin's own route: whether it repeats harmlessly is that plugin's to say, not Plugin Host's
