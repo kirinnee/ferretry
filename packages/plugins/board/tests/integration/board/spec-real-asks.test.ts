@@ -399,17 +399,18 @@ describe('a task made the normal way reaches the owner’s approval in the real 
   });
 });
 
-/** The agendas the topic lists as open, with the tasks each is about: the rows of its Decisions tab. */
+/** The open agendas of the topic that are about a task, with those tasks: the spec-gate rows of its Decisions tab (the topic's own word is about none). */
 const openRows = async (topic: string) => {
   const read = await topics.readTopic(topic as never, { existing: false });
-  return await Promise.all(
+  const rows = await Promise.all(
     (read?.agendas ?? [])
       .filter(each => each.state === 'open')
       .map(async each => ({
         id: each.id,
-        tasks: (await topics.readAgenda(each.id, { existing: false }))?.agenda.links.tasks,
+        tasks: (await topics.readAgenda(each.id, { existing: false }))?.agenda.links.tasks ?? [],
       })),
   );
+  return rows.filter(row => row.tasks.length > 0);
 };
 
 /**

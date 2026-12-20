@@ -32,7 +32,8 @@ interface Gate {
 /** The first of the tasks whose spec waits for this owner's yes, as the daemon says it now; none when no read says so. */
 const waitingGate = async (runtime: BoardRuntime, tasks: readonly string[]): Promise<Gate | null> => {
   for (const task of tasks) {
-    const state = await runtime.store.specState(THIS_MACHINE, task).catch(() => null);
+    // The store's port answers `null` when the daemon cannot say; it never throws.
+    const state = await runtime.store.specState(THIS_MACHINE, task);
     if (state !== null && state.state === 'waiting-owner' && state.canApprove && state.version !== null)
       return { task, version: state.version };
   }
