@@ -112,6 +112,11 @@ const shoot = async (tab: Page, viewport: string, theme: string, name: string): 
     fullPage: true,
     path: join(shotsDir, `${viewport}-${theme}-${name}.png`),
   });
+  if (name === 'pack-chart-data')
+    await tab.locator('[data-context-chart]').screenshot({
+      animations: 'disabled',
+      path: join(shotsDir, `${viewport}-${theme}-${name}-detail.png`),
+    });
 };
 
 describe('the Context view in a browser', () => {
