@@ -46,6 +46,7 @@ import {
   LoginRecipeProposeRequestSchema,
   LoginRecipeSchema,
   RecipeHostsSchema,
+  RecipeStepsSchema,
 } from './login-recipes.ts';
 import {
   MAX_PASSWORD_HISTORY,
@@ -441,6 +442,8 @@ const SignInRecordSchema = z.strictObject({
   autoApplyRecipe: z.literal(true).optional(),
   /** The exact origins the recipe's steps may run on, as the owner approved them. Absent: read off the place (recipe-hosts.ts). */
   recipeHosts: RecipeHostsSchema.optional(),
+  /** The order the recipe's steps were seen in, as the owner approved it (W1-16). Names and kinds only. */
+  recipeSteps: RecipeStepsSchema.optional(),
   /** What the daemon saw while typing this sign-in. Written only by the input service. */
   observed: z.array(LoginObservedSchema).max(LOGIN_OBSERVED_MAX).optional(),
   proposals: z.array(LoginRecipeProposalSchema).max(LOGIN_RECIPE_PROPOSALS_MAX).optional(),
@@ -687,6 +690,8 @@ export const SignInSummarySchema = z.strictObject({
   recipeHosts: RecipeHostsSchema.optional(),
   /** No hosts can be told for this recipe: its steps stop until the owner binds it to hosts. Never widened to fit. */
   recipeNeedsApproval: z.literal(true).optional(),
+  /** The order the recipe's steps were seen in, as the owner approved it (W1-16). */
+  recipeSteps: RecipeStepsSchema.optional(),
   observed: z.array(LoginObservedSchema).max(LOGIN_OBSERVED_MAX).readonly().optional(),
   proposals: z.array(LoginRecipeProposalSchema).max(LOGIN_RECIPE_PROPOSALS_MAX).readonly().optional(),
   createdAt: InstantSchema,
